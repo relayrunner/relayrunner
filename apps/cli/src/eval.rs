@@ -745,11 +745,28 @@ fn start(credentials: &Credentials, args: &Args, scope: &mut Scope) -> Result<i3
                 ),
             )
         })?;
+    // Asked like the dashboard's size list, its default preselected, unless --vcpus or --yes
+    // already settled it or there's only the one size.
+    let size = if can_ask && !args.yes && args.vcpus.is_none() && sizes.len() > 1 {
+        let initial = sizes.iter().position(|s| s == size).unwrap_or(0);
+        let choices: Vec<ui::Choice> = sizes
+            .iter()
+            .map(|s| ui::Choice {
+                label: size_text(s),
+                hint: None,
+            })
+            .collect();
+        let index = ui::select("Which machine?", &choices, initial).ok_or_else(cancelled)?;
+        &sizes[index]
+    } else {
+        ui::step(&format!(
+            "Machine {} vCPU Linux{}",
+            size["vcpus"].as_u64().unwrap_or(wanted),
+            paint(Style::Gray, &format!(" · {}", str_of(&size["label"])))
+        ));
+        size
+    };
     let vcpus = size["vcpus"].as_u64().unwrap_or(wanted);
-    ui::step(&format!(
-        "Machine {vcpus} vCPU Linux{}",
-        paint(Style::Gray, &format!(" · {}", str_of(&size["label"])))
-    ));
     let total = workflow["medianMs"]
         .as_u64()
         .map(|ms| format!(", about {} in all", about(ms * 5)))
@@ -2369,6 +2386,15 @@ fn cause_text(kind: &str) -> Option<&'static str> {
 
 // ---- Small things --------------------------------------------------------------------------------
 
+/// A provider size as the dashboard's size list shows it: "4 vCPU Linux · boat".
+fn size_text(size: &Value) -> String {
+    format!(
+        "{} vCPU Linux · {}",
+        size["vcpus"].as_u64().unwrap_or(0),
+        str_of(&size["label"])
+    )
+}
+
 fn str_of(value: &Value) -> &str {
     value.as_str().unwrap_or("")
 }
@@ -2431,6 +2457,12 @@ fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_size_reads_as_the_dashboard_lists_it() {
+        let size = json!({ "vcpus": 8, "label": "boat-large" });
+        assert_eq!(size_text(&size), "8 vCPU Linux · boat-large");
+    }
 
     // A reader left blocked on the terminal kept stdin's lock, so the prompt after "Boat's GitHub
     // App is installed" waited on it forever. Dropping one now stops its thread, keys or none.

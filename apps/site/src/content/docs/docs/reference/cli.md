@@ -142,7 +142,7 @@ Lists the jobs `connect` ran on this machine, newest first, with each one's resu
 ## `benchmark`
 
 ```sh
-relayrunner benchmark depot                                  # in a clone: pick a workflow, then start
+relayrunner benchmark depot                                  # in a clone: pick a workflow and a size, then start
 relayrunner benchmark depot --workflow ci.yml --vcpus 8      # skip the questions you've answered
 relayrunner benchmark depot --workflow ci.yml --yes --json   # for scripts and CI
 relayrunner benchmark watch                                  # follow the one running now
@@ -154,7 +154,7 @@ Evaluates a hosted provider on one of your workflows. It runs the whole workflow
 
 It's the same evaluation as the provider's Evaluate page in the dashboard. The command prints a link where you can follow it, and `benchmark watch` follows one you started in the dashboard. `relayrunner eval`, its old name, still works.
 
-In a clone, the command uses that repo and the workspace on its GitHub account. `--repo` and `--workspace` pick others. Before it starts, it may give you a step to do:
+In a clone, the command uses that repo and the workspace on its GitHub account. `--repo` and `--workspace` pick others. It asks which machine size to run on, from the provider's sizes, with 4 vCPU picked to start with as in the dashboard. `--vcpus` skips the question. Before it starts, it may give you a step to do:
 
 - **Install the provider's GitHub App.** On an organization, the command waits until the App is there. On a personal account, you confirm it yourself.
 - **Route the workflow** with `relayrunner init`, if its jobs don't go through a relay.
