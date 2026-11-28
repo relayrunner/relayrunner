@@ -1,5 +1,11 @@
 # relayrunner
 
+## 0.23.4
+
+### Patch Changes
+
+- a9248fa: `relayrunner benchmark` goes on to pick the repository and workflow once it sees the provider's GitHub App installed, where it used to stop there with nothing on screen.
+
 ## 0.23.3
 
 ### Patch Changes
