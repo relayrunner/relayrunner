@@ -27,6 +27,8 @@ pub struct Prepared {
     pub sha: String,
     /// The remote's default branch, which stays as it is.
     pub base: String,
+    /// The change in a sentence or two, to read before the diff.
+    pub summary: String,
     /// The change, as a unified diff.
     pub diff: String,
     /// What to know before pushing: jobs that stay where they run, other workflows the push runs.
@@ -116,6 +118,7 @@ pub fn prepare(
         branch: format!("relayrunner/benchmark-{provider}"),
         sha: String::new(),
         base,
+        summary: String::new(),
         diff: String::new(),
         notes: Vec::new(),
     };
@@ -126,7 +129,12 @@ pub fn prepare(
         .find(|f| f.file == workflow_path)
         .map(|f| f.source.clone())
         .ok_or_else(|| format!("{workflow_path} isn't on {}.", prepared.base))?;
-    let after = route(&source, workflow_path)?;
+    let Routed {
+        source: after,
+        jobs,
+        trigger_added,
+    } = route(&source, workflow_path)?;
+    prepared.summary = summary(workflow_path, &jobs, trigger_added);
     prepared.notes = notes(&files, workflow_path, &after);
     prepared.diff = diff::unified(&source, &after, workflow_path);
     std::fs::write(prepared.worktree.join(workflow_path), &after)
@@ -156,7 +164,16 @@ fn not_here(repo_name: &str) -> String {
 }
 
 /// The workflow with its jobs routed through the relay and a push trigger for the branch.
-fn route(source: &str, workflow_path: &str) -> Result<String, String> {
+#[derive(Debug)]
+struct Routed {
+    source: String,
+    /// The jobs given a relay.
+    jobs: Vec<String>,
+    /// False when a push to any branch already ran the workflow.
+    trigger_added: bool,
+}
+
+fn route(source: &str, workflow_path: &str) -> Result<Routed, String> {
     let file = WorkflowFile {
         file: workflow_path.to_string(),
         source: source.to_string(),
@@ -192,8 +209,34 @@ fn route(source: &str, workflow_path: &str) -> Result<String, String> {
     }
     let routed = workflows::route_jobs(source, &ready, false)
         .map_err(|reason| format!("Couldn't route {workflow_path}: {reason}."))?;
-    workflows::add_push_branch(&routed, BRANCH_PATTERN)
-        .map_err(|reason| format!("Couldn't add a push trigger to {workflow_path}: {reason}."))
+    let after = workflows::add_push_branch(&routed, BRANCH_PATTERN)
+        .map_err(|reason| format!("Couldn't add a push trigger to {workflow_path}: {reason}."))?;
+    Ok(Routed {
+        trigger_added: after != routed,
+        source: after,
+        jobs: ready.into_iter().map(|j| j.job).collect(),
+    })
+}
+
+/// What the commit changes, in words: which jobs get a relay and what starts the workflow.
+fn summary(workflow_path: &str, jobs: &[String], trigger_added: bool) -> String {
+    let file = workflows::short_file(workflow_path);
+    let names = match jobs {
+        [] => String::new(),
+        [_, _, _, _, _, ..] => format!("{} and {} more", jobs[..3].join(", "), jobs.len() - 3),
+        _ => jobs.join(", "),
+    };
+    let relays = match jobs.len() {
+        0 => format!("{file}'s jobs already go through a relay on this branch."),
+        1 => format!("The change sends {names} through a relay."),
+        n => format!("The change sends {n} jobs through a relay: {names}."),
+    };
+    let trigger = if trigger_added {
+        format!(" It also adds a push trigger, so pushing the branch runs {file}.")
+    } else {
+        format!(" {file} already runs on every push, so its triggers stay as they are.")
+    };
+    format!("{relays}{trigger}")
 }
 
 /// What the person should know before the push: jobs left where they run, jobs that only run on
@@ -338,7 +381,7 @@ mod tests {
 
     #[test]
     fn routes_the_jobs_and_adds_the_branch_push() {
-        let after = route(CI, ".github/workflows/ci.yml").unwrap();
+        let after = route(CI, ".github/workflows/ci.yml").unwrap().source;
         assert!(
             after.contains("branches: [\"relayrunner/benchmark-*\"]"),
             "{after}"
@@ -354,8 +397,32 @@ mod tests {
     }
 
     #[test]
+    fn sums_up_the_change_before_the_diff() {
+        let routed = route(CI, ".github/workflows/ci.yml").unwrap();
+        assert_eq!(routed.jobs, ["test", "comment"]);
+        assert!(routed.trigger_added);
+        assert_eq!(
+            summary(
+                ".github/workflows/ci.yml",
+                &routed.jobs,
+                routed.trigger_added
+            ),
+            "The change sends 2 jobs through a relay: test, comment. It also adds a push trigger, so pushing the branch runs ci.yml."
+        );
+        let many: Vec<String> = ["a", "b", "c", "d", "e"].map(String::from).to_vec();
+        assert_eq!(
+            summary(".github/workflows/ci.yml", &many, false),
+            "The change sends 5 jobs through a relay: a, b, c and 2 more. ci.yml already runs on every push, so its triggers stay as they are."
+        );
+        assert_eq!(
+            summary(".github/workflows/ci.yml", &["test".into()], true),
+            "The change sends test through a relay. It also adds a push trigger, so pushing the branch runs ci.yml."
+        );
+    }
+
+    #[test]
     fn notes_what_the_push_skips_and_starts() {
-        let after = route(CI, ".github/workflows/ci.yml").unwrap();
+        let after = route(CI, ".github/workflows/ci.yml").unwrap().source;
         let files = [
             WorkflowFile {
                 file: ".github/workflows/ci.yml".into(),

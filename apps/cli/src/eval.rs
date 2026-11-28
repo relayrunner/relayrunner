@@ -726,9 +726,7 @@ fn start(credentials: &Credentials, args: &Args, scope: &mut Scope) -> Result<i3
                     &format!("Routed {} on {}", file_of(path), prepared.branch),
                     true,
                 );
-                if !args.json {
-                    println!("{}\n", ui::colored_diff(&prepared.diff));
-                }
+                ui::message(&prepared.summary);
                 for note in &prepared.notes {
                     ui::warn(note);
                 }
@@ -811,12 +809,34 @@ fn start(credentials: &Credentials, args: &Args, scope: &mut Scope) -> Result<i3
                 "Pass --yes to start an evaluation without being asked.",
             ));
         }
-        let question = match &branch {
-            None => "Start 5 runs?".to_string(),
-            Some(b) => format!("Push {} and start 5 runs?", b.branch),
-        };
-        if ui::confirm(&question, true) != Some(true) {
-            return Err(cancelled());
+        match &branch {
+            None => {
+                if ui::confirm("Start 5 runs?", true) != Some(true) {
+                    return Err(cancelled());
+                }
+            }
+            // The diff can be long, so it's there to open rather than printed above the question.
+            Some(b) => loop {
+                let choices = [
+                    ui::Choice {
+                        label: format!("Push {} and start 5 runs", b.branch),
+                        hint: None,
+                    },
+                    ui::Choice {
+                        label: format!("Show the change to {}", file_of(str_of(&workflow["path"]))),
+                        hint: None,
+                    },
+                    ui::Choice {
+                        label: "Cancel".into(),
+                        hint: Some("nothing is pushed".into()),
+                    },
+                ];
+                match ui::select("Push the branch and start?", &choices, 0) {
+                    Some(0) => break,
+                    Some(1) => println!("{}\n", ui::colored_diff(&b.diff)),
+                    _ => return Err(cancelled()),
+                }
+            },
         }
     }
 
