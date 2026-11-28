@@ -1,5 +1,16 @@
 # relayrunner
 
+## 0.24.0
+
+### Minor Changes
+
+- 95f9952: `relayrunner benchmark` now tries a provider on a workflow that doesn't go through a relay yet. Instead of asking you to run `relayrunner init` and come back, it routes the workflow on a branch named `relayrunner/benchmark-<provider>`, shows you the change, and runs the evaluation from a push to that branch, so your default branch stays as it is. Once the evaluation is over, it offers to delete the branch.
+
+### Patch Changes
+
+- d2ed2b6: While `relayrunner benchmark` follows an evaluation, `s` stops it and `o` opens it in the browser again, and Ctrl-C leaves it running. Since 0.23.4 those keys did nothing, and Ctrl-C quit.
+- 06ee6e0: `relayrunner benchmark` asks which of the provider's machine sizes to run on, as the dashboard does, with 4 vCPU picked to start with. `--vcpus` skips the question.
+
 ## 0.23.4
 
 ### Patch Changes
