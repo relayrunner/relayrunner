@@ -1,5 +1,11 @@
 # relayrunner
 
+## 0.24.1
+
+### Patch Changes
+
+- b599b07: `relayrunner benchmark` lists providers alphabetically.
+
 ## 0.24.0
 
 ### Minor Changes
