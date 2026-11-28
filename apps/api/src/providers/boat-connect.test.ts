@@ -146,6 +146,12 @@ describe("Connect Boat", () => {
     expect(row).toMatchObject({ token_hint: "Boat sign-in", account_name: "octocat" });
     const grant = parseGrant(await openToken(env, workspace.id, "boat", row!.token));
     expect(grant).toMatchObject({ access: "boat_access_1", refresh: "boatrt_1" });
+
+    // Settings › Providers leads Boat's card with the same sign-in.
+    const listed = (await (await testing.call(env, "/providers/connections", cookie)).json()) as {
+      signIn: string[];
+    };
+    expect(listed.signIn).toContain("boat");
   });
 
   test("a mismatched state or a cancel saves nothing", async () => {
@@ -184,6 +190,10 @@ describe("Connect Boat", () => {
       await testing.call(bare, "/providers/boat/readiness", active)
     ).json()) as { signIn: boolean };
     expect(readiness.signIn).toBe(false);
+    const listed = (await (await testing.call(bare, "/providers/connections", active)).json()) as {
+      signIn: string[];
+    };
+    expect(listed.signIn).not.toContain("boat");
   });
 });
 

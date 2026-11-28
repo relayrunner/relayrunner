@@ -7,6 +7,7 @@ import { defaultBillingOptions } from "@relayrunner/providers";
 import { type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { errorMessage } from "../errors.ts";
+import { enqueueInstallationTasks } from "../github/installation-queue.ts";
 import { log } from "../log.ts";
 import {
   boatAccountName,
@@ -18,7 +19,7 @@ import {
 import { ProviderAuthError } from "../provider-billing/types.ts";
 import { type BoatGrant, boatOAuthConfigured, connectionBearer } from "./boat-oauth.ts";
 import { workspaceLogin } from "./provider-connections.ts";
-import { byConnection, NO_FAILURE } from "./provider-sync.ts";
+import { byConnection, NO_FAILURE, syncTask } from "./provider-sync.ts";
 import { sealToken } from "./provider-tokens.ts";
 
 /** Save a fresh grant as the workspace's Boat connection, replacing a key or an older grant. */
@@ -54,6 +55,10 @@ export async function saveBoatGrant(
       target: [schema.providerConnection.workspaceId, schema.providerConnection.provider],
       set: values,
     });
+  // As a pasted key does: Settings › Providers shows the first numbers soon after, not next hour.
+  await enqueueInstallationTasks(env, [syncTask(workspaceId, "boat")]).catch((error) =>
+    log.warn("provider.sync_not_queued", "couldn't queue provider sync", { error }),
+  );
 }
 
 export interface BoatReadiness {

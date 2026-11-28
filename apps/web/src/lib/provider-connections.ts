@@ -29,9 +29,9 @@ export function listConnections() {
   }>("/providers/connections");
 }
 
-/** The full-page trip to Groundbox's sign-in ("Connect with Groundbox"), coming back to `next`. */
-export const groundboxConnectUrl = (next: string) =>
-  `/api/providers/groundbox/connect?${new URLSearchParams({ next })}`;
+/** The full-page trip to a provider's own sign-in ("Connect with Boat"), coming back to `next`. */
+export const signInConnectUrl = (provider: BillingProviderId, next: string) =>
+  `/api/providers/${provider}/connect?${new URLSearchParams({ next })}`;
 
 export function connectProvider(provider: string, token: string, options: Record<string, string>) {
   return api<ProviderConnection>(`/providers/${provider}/connection`, {

@@ -132,7 +132,7 @@ describe("Connect with Groundbox", () => {
     const listed = (await (await testing.call(env, "/providers/connections", cookie)).json()) as {
       signIn: string[];
     };
-    expect(listed.signIn).toEqual(["groundbox"]);
+    expect(listed.signIn).toContain("groundbox");
   });
 
   test("connecting again ends the old key, and removing ends the current one", async () => {
@@ -188,6 +188,6 @@ describe("Connect with Groundbox", () => {
     const listed = (await (await testing.call(bare, "/providers/connections", active)).json()) as {
       signIn: string[];
     };
-    expect(listed.signIn).toEqual([]);
+    expect(listed.signIn).not.toContain("groundbox");
   });
 });

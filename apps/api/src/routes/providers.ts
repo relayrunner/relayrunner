@@ -99,7 +99,10 @@ export const providerRoutes = new Hono<AppEnv>()
     c.json({
       connections: await listConnections(c.var.db, c.var.workspace.id),
       // Providers that connect in one trip through their own sign-in here, besides a pasted token.
-      signIn: groundboxOAuthConfigured(c.env) ? ["groundbox"] : [],
+      signIn: [
+        ...(boatOAuthConfigured(c.env) ? (["boat"] as const) : []),
+        ...(groundboxOAuthConfigured(c.env) ? (["groundbox"] as const) : []),
+      ],
     }),
   )
   // The Router's Blacksmith step: the workspace's free Blacksmith minutes this month, counted from
