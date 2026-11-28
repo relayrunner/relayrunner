@@ -14,8 +14,9 @@ use crate::history::duration;
 use crate::ui::{self, Style, paint};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::io::Read;
+use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
@@ -911,24 +912,43 @@ enum Key {
 /// a waiting dispatch again, and Ctrl-C leaves it running.
 struct Keys {
     rx: Option<Receiver<Key>>,
+    reader: Option<Reader>,
 }
 
-static RAW: Mutex<Option<ui::RawMode>> = Mutex::new(None);
+/// The thread reading keys for `Keys`. It reads the terminal unbuffered and without holding
+/// stdin's lock, and stops when dropped, so the next prompt gets the terminal to itself.
+struct Reader {
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
 
-impl Keys {
-    fn start() -> Keys {
-        if !ui::can_ask() {
-            return Keys { rx: None };
-        }
-        let Some(raw) = ui::RawMode::start() else {
-            return Keys { rx: None };
-        };
-        *RAW.lock().unwrap() = Some(raw);
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let mut stdin = std::io::stdin().lock();
+impl Reader {
+    fn spawn(fd: libc::c_int, tx: mpsc::Sender<Key>) -> Reader {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopping = stop.clone();
+        let thread = std::thread::spawn(move || {
             let mut byte = [0u8; 1];
-            while stdin.read(&mut byte).unwrap_or(0) == 1 {
+            while !stopping.load(Ordering::Relaxed) {
+                let mut poll = libc::pollfd {
+                    fd,
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                // 100ms at a time, so a drop never waits longer than that.
+                match unsafe { libc::poll(&mut poll, 1, 100) } {
+                    0 => continue,
+                    n if n < 0 => {
+                        if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
+                        {
+                            continue;
+                        }
+                        break;
+                    }
+                    _ => {}
+                }
+                if unsafe { libc::read(fd, byte.as_mut_ptr().cast(), 1) } != 1 {
+                    break;
+                }
                 let key = match byte[0] {
                     b's' | b'S' => Key::Stop,
                     b'o' | b'O' => Key::Open,
@@ -941,7 +961,42 @@ impl Keys {
                 }
             }
         });
-        Keys { rx: Some(rx) }
+        Reader {
+            stop,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+static RAW: Mutex<Option<ui::RawMode>> = Mutex::new(None);
+
+impl Keys {
+    fn start() -> Keys {
+        let off = Keys {
+            rx: None,
+            reader: None,
+        };
+        if !ui::can_ask() {
+            return off;
+        }
+        let Some(raw) = ui::RawMode::start() else {
+            return off;
+        };
+        *RAW.lock().unwrap() = Some(raw);
+        let (tx, rx) = mpsc::channel();
+        Keys {
+            rx: Some(rx),
+            reader: Some(Reader::spawn(libc::STDIN_FILENO, tx)),
+        }
     }
 
     /// Waits up to `timeout` for a key. Without a terminal it just waits.
@@ -962,6 +1017,9 @@ impl Keys {
 
 impl Drop for Keys {
     fn drop(&mut self) {
+        // Stop reading before the terminal leaves raw mode, so no key meant for what comes next
+        // is taken here.
+        self.reader.take();
         RAW.lock().unwrap().take();
     }
 }
@@ -1939,6 +1997,37 @@ fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A reader left blocked on the terminal kept stdin's lock, so the prompt after "Boat's GitHub
+    // App is installed" waited on it forever. Dropping one now stops its thread, keys or none.
+    #[test]
+    fn a_dropped_key_reader_lets_go_of_the_terminal() {
+        let mut fds = [0; 2];
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        let (tx, rx) = mpsc::channel();
+        let reader = Reader::spawn(fds[0], tx);
+        assert_eq!(unsafe { libc::write(fds[1], b"xs".as_ptr().cast(), 2) }, 2);
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(2)).ok(),
+            Some(Key::Stop)
+        );
+        let started = Instant::now();
+        drop(reader);
+        assert!(started.elapsed() < Duration::from_secs(1));
+        // The thread is gone, so a key typed now is left for whoever reads next.
+        assert_eq!(unsafe { libc::write(fds[1], b"o".as_ptr().cast(), 1) }, 1);
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+        let mut byte = [0u8; 1];
+        assert_eq!(
+            unsafe { libc::read(fds[0], byte.as_mut_ptr().cast(), 1) },
+            1
+        );
+        assert_eq!(&byte, b"o");
+        unsafe {
+            libc::close(fds[0]);
+            libc::close(fds[1]);
+        }
+    }
 
     fn args(list: &[&str]) -> Result<Args, Error> {
         Args::parse(&list.iter().map(|s| s.to_string()).collect::<Vec<_>>())
