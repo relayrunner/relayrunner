@@ -1,5 +1,11 @@
 # relayrunner
 
+## 0.23.2
+
+### Patch Changes
+
+- 3c1bf14: `relayrunner benchmark` ends with charts of time and cost against today's runs, for the whole run and job by job, sized to fit the terminal.
+
 ## 0.23.1
 
 ### Patch Changes
