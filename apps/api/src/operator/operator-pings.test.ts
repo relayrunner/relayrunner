@@ -156,6 +156,29 @@ async function ciRun(installationId: number, seenAt: Date, relayed: boolean, bra
   });
 }
 
+async function startEvaluation(workspaceId: string, startedById: string, createdAt: Date) {
+  ids += 1;
+  await createDb(env.DB)
+    .insert(schema.evaluation)
+    .values({
+      id: `pings-eval-${ids}`,
+      workspaceId,
+      installationId: 8,
+      repositoryId: 6_000 + ids,
+      repositoryFullName: "acme/web",
+      workflowPath: ".github/workflows/ci.yml",
+      workflowName: "CI",
+      provider: "blacksmith",
+      vcpus: 4,
+      label: "blacksmith-4vcpu-ubuntu-2404",
+      ref: "main",
+      runs: 5,
+      state: "dispatching",
+      startedById,
+      createdAt,
+    });
+}
+
 function window() {
   const until = new Date(Date.now() + 1_000);
   return { since: new Date(until.getTime() - PING_WINDOW_MS), until };
@@ -218,6 +241,21 @@ describe("operator pings", () => {
     await machineRun(ws.id, new Date(until.getTime() + 1_000));
     const later = await collectOperatorPings(db, until, new Date(until.getTime() + PING_WINDOW_MS));
     expect(about(later, "First Run")).toEqual([]);
+  });
+
+  test("pings each evaluation started, and not one an operator started", async () => {
+    const { workspace: ws, user } = await workspace("Eval Co");
+    await startEvaluation(ws.id, user.id, new Date(Date.now() - 1_000));
+    const db = createDb(env.DB);
+    const { since, until } = window();
+    expect(about(await collectOperatorPings(db, since, until), "Eval Co")).toEqual([
+      `:test_tube: *Eval Co* started evaluating *Blacksmith* (4 vCPU, 5 runs) on <https://github.com/acme/web/blob/HEAD/.github/workflows/ci.yml|acme/web › CI>, started by ${user.name}`,
+    ]);
+
+    await db.update(schema.user).set({ role: "operator" }).where(eq(schema.user.id, user.id));
+    await startEvaluation(ws.id, user.id, new Date(until.getTime() + 1_000));
+    const later = await collectOperatorPings(db, until, new Date(until.getTime() + PING_WINDOW_MS));
+    expect(about(later, "Eval Co")).toEqual([]);
   });
 
   test("batches unroutable runs into one ping per workspace, naming the latest", async () => {

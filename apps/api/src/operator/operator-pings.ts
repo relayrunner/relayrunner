@@ -1,7 +1,7 @@
 /**
  * Tells operators about early-access milestones in Slack: a new signup, an App install, a
  * workspace's first machine and its first job on a machine, someone's first use of the Mac app,
- * runs that couldn't be routed, and a workspace that adopted the relay and then took it out
+ * a provider evaluation started, runs that couldn't be routed, and a workspace that adopted the relay and then took it out
  * (src/routing/stickiness.ts, judged from default-branch runs). The 15-minute cron (wrangler.jsonc `triggers`) reads what happened in the window that just ended from
  * D1 and posts one message per ping to OPERATOR_SLACK_WEBHOOK_URL. Nothing is stored: each window
  * is read once, so a skipped cron run skips its pings. An uninstall can't wait for the cron, since
@@ -12,6 +12,7 @@
  * (OPERATOR_PINGS_IGNORE_GITHUB_IDS): their signups, their personal account's install, and
  * workspaces where everyone is a test account or an operator.
  */
+import { providerName } from "@relayrunner/providers";
 import { and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import { type Db, createDb, isMissingTable, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
@@ -315,6 +316,42 @@ export async function collectOperatorPings(
     pings.push({
       at: run.createdAt.getTime(),
       text: `:tada: *${esc(run.workspace)}*: first run routed to a machine${where}${who}`,
+    });
+  }
+
+  // A provider evaluation started (src/reports/evaluations.ts), one ping per evaluation. Quiet for
+  // our own workspaces, and when an operator or a test account started it.
+  const evaluations = await db
+    .select({
+      workspaceId: schema.evaluation.workspaceId,
+      workspace: schema.workspace.name,
+      provider: schema.evaluation.provider,
+      vcpus: schema.evaluation.vcpus,
+      runs: schema.evaluation.runs,
+      repository: schema.evaluation.repositoryFullName,
+      workflowPath: schema.evaluation.workflowPath,
+      workflowName: schema.evaluation.workflowName,
+      createdAt: schema.evaluation.createdAt,
+      startedById: schema.evaluation.startedById,
+      person: schema.user.name,
+      role: schema.user.role,
+    })
+    .from(schema.evaluation)
+    .innerJoin(schema.workspace, eq(schema.workspace.id, schema.evaluation.workspaceId))
+    .leftJoin(schema.user, eq(schema.user.id, schema.evaluation.startedById))
+    .where(and(gte(schema.evaluation.createdAt, since), lt(schema.evaluation.createdAt, until)))
+    .orderBy(schema.evaluation.createdAt);
+  for (const evaluation of evaluations) {
+    if (ours.has(evaluation.workspaceId) || evaluation.role === "operator") continue;
+    if (evaluation.startedById && tests.users.has(evaluation.startedById)) continue;
+    const workflow = githubLink(
+      `${evaluation.repository}/blob/HEAD/${evaluation.workflowPath}`,
+      `${evaluation.repository} › ${evaluation.workflowName ?? evaluation.workflowPath}`,
+    );
+    const who = evaluation.person ? `, started by ${esc(evaluation.person)}` : "";
+    pings.push({
+      at: evaluation.createdAt.getTime(),
+      text: `:test_tube: *${esc(evaluation.workspace)}* started evaluating *${esc(providerName(evaluation.provider))}* (${evaluation.vcpus} vCPU, ${evaluation.runs} runs) on ${workflow}${who}`,
     });
   }
 
