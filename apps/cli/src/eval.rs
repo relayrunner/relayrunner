@@ -1471,17 +1471,7 @@ fn comparison_at(report: &Value, name: &str, columns: usize) -> String {
     let usd = |v: Option<f64>| v.map(money).unwrap_or_else(|| "–".into());
 
     out.push('\n');
-    out.push_str(&chart.heading(
-        "Time",
-        &format!(
-            "{} {}  {}  {} {}",
-            paint(Style::Green, "█"),
-            paint(Style::Gray, name),
-            paint(Style::Gray, "░ saved"),
-            paint(Style::Red, "▒"),
-            paint(Style::Gray, "extra"),
-        ),
-    ));
+    out.push_str(&chart.heading("Time"));
     let whole = (baseline["medianMs"].as_f64(), after["ms"].as_f64());
     out.push_str(&chart.row(
         "Whole run",
@@ -1509,9 +1499,18 @@ fn comparison_at(report: &Value, name: &str, columns: usize) -> String {
             }
         }
     }
+    out.push_str(&format!(
+        "\n    {}{} {}  {}  {} {}\n",
+        " ".repeat(chart.label_width + 1),
+        paint(Style::Green, "█"),
+        paint(Style::Gray, name),
+        paint(Style::Gray, "░ saved"),
+        paint(Style::Red, "▒"),
+        paint(Style::Gray, "extra"),
+    ));
 
     out.push('\n');
-    out.push_str(&chart.heading("Cost", ""));
+    out.push_str(&chart.heading("Cost"));
     let per_run = (baseline["usd"].as_f64(), after["usd"].as_f64());
     out.push_str(&chart.row(
         "Per run",
@@ -1630,17 +1629,26 @@ struct Chart {
 }
 
 impl Chart {
-    fn heading(&self, title: &str, legend: &str) -> String {
-        let pad = " ".repeat((self.label_width + 1).saturating_sub(title.chars().count()));
-        let line = format!("    {}{pad}{legend}", paint(Style::Gray, title));
-        format!("{}\n", line.trim_end())
+    /// A bold title and a rule to the chart's right edge, then a blank line.
+    fn heading(&self, title: &str) -> String {
+        let width = self.label_width + 1 + self.bar_width + 1 + NUMBERS;
+        let rule = "─".repeat(width.saturating_sub(title.chars().count() + 1));
+        format!(
+            "    {} {}\n\n",
+            paint(Style::Bold, title),
+            paint(Style::Gray, &rule)
+        )
     }
 
     fn label(&self, text: &str, bold: bool) -> String {
         let count = text.chars().count();
         let fitted = if count > self.label_width {
-            let kept: String = text.chars().take(self.label_width - 1).collect();
-            format!("{kept}…")
+            // Cut the middle: matrix jobs differ at the end ("node 22, shard 1/2").
+            let keep = self.label_width - 1;
+            let head = keep * 2 / 5;
+            let start: String = text.chars().take(head).collect();
+            let end: String = text.chars().skip(count - (keep - head)).collect();
+            format!("{start}…{end}")
         } else {
             format!("{text}{}", " ".repeat(self.label_width - count))
         };
@@ -2112,6 +2120,31 @@ mod tests {
             1,
             "no cost row for a job off the relay"
         );
+        assert!(out.contains("Time ─") && out.contains("Cost ─"), "{out}");
+        assert!(out.contains("░ saved"), "{out}");
+    }
+
+    #[test]
+    fn keeps_the_end_of_long_matrix_job_names() {
+        let jobs = json!([
+            job(
+                "Build and test (ubuntu-latest, node 20, shard 1/2)",
+                331_000,
+                198_000,
+                0.08,
+                0.04
+            ),
+            job(
+                "Build and test (ubuntu-latest, node 22, shard 2/2)",
+                340_000,
+                205_000,
+                0.08,
+                0.04
+            ),
+        ]);
+        let out = comparison_at(&sample(236_000, 0.19, jobs), "Blacksmith", 100);
+        assert!(out.contains("Build and…20, shard 1/2)"), "{out}");
+        assert!(out.contains("Build and…22, shard 2/2)"), "{out}");
     }
 
     #[test]
@@ -2139,7 +2172,7 @@ mod tests {
                     "{width}: {line}"
                 );
             }
-            assert!(out.contains("A very long"), "{out}");
+            assert!(out.contains("A ver") && out.contains("on and on"), "{out}");
             assert!(out.contains('…'), "{out}");
         }
     }
@@ -2167,6 +2200,28 @@ mod tests {
         println!(
             "{}",
             comparison_at(&sample(440_000, 0.42, sample_jobs()), "Blacksmith", columns)
+        );
+        let matrix = json!([
+            job(
+                "Build and test (ubuntu-latest, node 20, shard 1/2)",
+                331_000,
+                198_000,
+                0.08,
+                0.04
+            ),
+            job(
+                "Build and test (ubuntu-latest, node 22, shard 1/2)",
+                340_000,
+                205_000,
+                0.08,
+                0.04
+            ),
+            job("E2E · playwright", 262_000, 289_000, 0.06, 0.07),
+            job("Lint", 72_000, 38_000, 0.02, 0.01),
+        ]);
+        println!(
+            "{}",
+            comparison_at(&sample(236_000, 0.19, matrix), "Blacksmith", columns)
         );
     }
 }
