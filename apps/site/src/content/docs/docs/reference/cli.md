@@ -160,6 +160,8 @@ In a clone, the command uses that repo and the workspace on its GitHub account. 
 - **Route the workflow** with `relayrunner init`, if its jobs don't go through a relay.
 - **Add `workflow_dispatch`** to the workflow. The command shows the line to add, and starts after the next push to the default branch.
 
+When it finishes, it charts time and cost against today's runs, for the whole run and for each job. The solid part of each bar is the provider, the faded rest is what it saved, and a hatched end is what it added.
+
 While it runs, `s` stops it and keeps the runs that finished, `o` opens it in the dashboard, and Ctrl-C leaves it running. Only workspace owners and admins can start or stop one. If this computer isn't signed in, the command signs you in first. An evaluation only sees runs from after the RelayRunner GitHub App was installed, so in a new account, route a workflow and push before evaluating it.
 
 | Exit code | When                                                                                                                           |

@@ -1426,105 +1426,328 @@ fn finish(
     code
 }
 
-/// The table under a finished evaluation: today, cold and warm, for the whole run and by job.
+/// What a finished evaluation shows: a summary, then time and cost charts that put the
+/// provider against today for the whole run and job by job. Each bar is today's length: the
+/// solid part is the provider's time, the faded rest is what it saved, and a hatched end is what
+/// it added. Every chart fits the terminal, however long one job runs.
 pub fn comparison(report: &Value, name: &str) -> String {
-    let ms = |v: &Value| v.as_u64().map(duration).unwrap_or_else(|| "–".into());
-    let usd = |v: &Value| v.as_f64().map(money).unwrap_or_else(|| "–".into());
+    comparison_at(report, name, terminal_columns())
+}
+
+fn comparison_at(report: &Value, name: &str, columns: usize) -> String {
     let baseline = &report["baseline"];
     let cold = &report["cold"];
     let warm = &report["warm"];
     let after = if warm["ms"].is_null() { cold } else { warm };
-    let mut out = String::from("\n");
-    out.push_str(&paint(
-        Style::Gray,
+    let jobs = report["jobs"].as_array().cloned().unwrap_or_default();
+    let mut out = summary_lines(report, name);
+
+    let total = |split: &Value| match (split["waitMs"].as_f64(), split["runMs"].as_f64()) {
+        (Some(w), Some(r)) => Some(w + r),
+        _ => None,
+    };
+    let relayed = |job: &&Value| job["onProvider"] != json!(false);
+    let usd_side = |job: &Value| -> Option<f64> {
+        job["usd"]["warm"].as_f64().or(job["usd"]["cold"].as_f64())
+    };
+
+    let label_width = jobs
+        .iter()
+        .map(|j| str_of(&j["name"]).chars().count())
+        .max()
+        .unwrap_or(0)
+        .clamp(MIN_LABEL, MAX_LABEL)
+        // A narrow terminal shortens names before the bars get any smaller.
+        .min(columns.saturating_sub(INDENT + 2 + MIN_BAR + NUMBERS))
+        .max(NARROW_LABEL);
+    let bar_width = columns
+        .saturating_sub(INDENT + label_width + 1 + 1 + NUMBERS)
+        .clamp(MIN_BAR, MAX_BAR);
+    let chart = Chart {
+        label_width,
+        bar_width,
+    };
+    let ms = |v: Option<f64>| v.map(|v| duration(v as u64)).unwrap_or_else(|| "–".into());
+    let usd = |v: Option<f64>| v.map(money).unwrap_or_else(|| "–".into());
+
+    out.push('\n');
+    out.push_str(&chart.heading(
+        "Time",
         &format!(
-            "    {:<18} {:>10} {:>12} {:>12}   Change\n",
-            "",
-            "Today",
-            format!("{name} cold"),
-            format!("{name} warm")
+            "{} {}  {}  {} {}",
+            paint(Style::Green, "█"),
+            paint(Style::Gray, name),
+            paint(Style::Gray, "░ saved"),
+            paint(Style::Red, "▒"),
+            paint(Style::Gray, "extra"),
         ),
     ));
-    out.push_str(&format!(
-        "    {:<18} {:>10} {:>12} {:>12}   {}\n",
+    let whole = (baseline["medianMs"].as_f64(), after["ms"].as_f64());
+    out.push_str(&chart.row(
         "Whole run",
-        ms(&baseline["medianMs"]),
-        ms(&cold["ms"]),
-        ms(&warm["ms"]),
-        change(
-            baseline["medianMs"].as_f64(),
-            after["ms"].as_f64(),
-            "faster",
-            "slower"
-        )
+        true,
+        whole,
+        whole_scale(whole),
+        &ms,
+        ("faster", "slower"),
     ));
-    out.push_str(&format!(
-        "    {:<18} {:>10} {:>12} {:>12}\n",
-        "  waiting",
-        ms(&baseline["waitMs"]),
-        ms(&cold["waitMs"]),
-        ms(&warm["waitMs"])
-    ));
-    out.push_str(&format!(
-        "    {:<18} {:>10} {:>12} {:>12}   {}\n",
-        "Cost per run",
-        usd(&baseline["usd"]),
-        usd(&cold["usd"]),
-        usd(&warm["usd"]),
-        change(
-            baseline["usd"].as_f64(),
-            after["usd"].as_f64(),
-            "cheaper",
-            "more"
-        )
-    ));
-    let baseline_runs = baseline["runs"].as_u64().unwrap_or(0);
-    out.push_str(&paint(
-        Style::Gray,
-        &if baseline_runs == 0 {
-            "    Today needs a passing run on the default branch to compare with.\n".to_string()
-        } else {
-            format!(
-                "    Today = median of the last {baseline_runs} passing runs on {}.\n",
-                str_of(&report["ref"])
-            )
-        },
-    ));
-    let jobs = report["jobs"].as_array().cloned().unwrap_or_default();
     if !jobs.is_empty() {
-        out.push_str(&paint(
-            Style::Gray,
-            &format!("\n    {:<32} {:>10} {:>10}\n", "By job", "Today", name),
-        ));
+        out.push('\n');
+        let times: Vec<_> = jobs
+            .iter()
+            .filter(relayed)
+            .map(|j| (total(&j["baseline"]), total(side(j))))
+            .collect();
+        let scale = scale_of(&times);
         for job in &jobs {
-            let total = |split: &Value| match (split["waitMs"].as_u64(), split["runMs"].as_u64()) {
-                (Some(w), Some(r)) => duration(w + r),
-                _ => "–".into(),
-            };
-            let theirs = if job["warm"].is_null() {
-                &job["cold"]
+            let label = str_of(&job["name"]);
+            if relayed(&job) {
+                let pair = (total(&job["baseline"]), total(side(job)));
+                out.push_str(&chart.row(label, false, pair, scale, &ms, ("faster", "slower")));
             } else {
-                &job["warm"]
-            };
-            if job["onProvider"] == json!(false) {
-                out.push_str(&format!(
-                    "    {:<32} {:>10} {}\n",
-                    str_of(&job["name"]),
-                    total(&job["baseline"]),
-                    paint(Style::Gray, "  not on a relay, ran on its usual runner")
-                ));
-            } else {
-                out.push_str(&format!(
-                    "    {:<32} {:>10} {:>10}\n",
-                    str_of(&job["name"]),
-                    total(&job["baseline"]),
-                    total(theirs)
-                ));
+                out.push_str(&chart.note(label, "not on a relay, ran on its usual runner"));
             }
+        }
+    }
+
+    out.push('\n');
+    out.push_str(&chart.heading("Cost", ""));
+    let per_run = (baseline["usd"].as_f64(), after["usd"].as_f64());
+    out.push_str(&chart.row(
+        "Per run",
+        true,
+        per_run,
+        whole_scale(per_run),
+        &usd,
+        ("cheaper", "more"),
+    ));
+    let priced: Vec<&Value> = jobs
+        .iter()
+        .filter(relayed)
+        .filter(|j| j["usd"]["baseline"].is_number() || usd_side(j).is_some())
+        .collect();
+    if !priced.is_empty() {
+        out.push('\n');
+        let costs: Vec<_> = priced
+            .iter()
+            .map(|j| (j["usd"]["baseline"].as_f64(), usd_side(j)))
+            .collect();
+        let scale = scale_of(&costs);
+        for (job, pair) in priced.iter().zip(costs) {
+            out.push_str(&chart.row(
+                str_of(&job["name"]),
+                false,
+                pair,
+                scale,
+                &usd,
+                ("cheaper", "more"),
+            ));
         }
     }
     out.push('\n');
     out
+}
+
+fn side(job: &Value) -> &Value {
+    if job["warm"].is_null() {
+        &job["cold"]
+    } else {
+        &job["warm"]
+    }
+}
+
+/// The lines under "finished": the warm result, then the cold first run, against today.
+fn summary_lines(report: &Value, name: &str) -> String {
+    let bar = paint(Style::Gray, "│");
+    let baseline = &report["baseline"];
+    if baseline["runs"].as_u64().unwrap_or(0) == 0 || baseline["medianMs"].is_null() {
+        return format!(
+            "{bar}\n{bar}  {}\n",
+            paint(
+                Style::Gray,
+                &format!("Today needs a passing run on the default branch to compare {name} with.")
+            )
+        );
+    }
+    let against = |side: &Value| {
+        let time = change(
+            baseline["medianMs"].as_f64(),
+            side["ms"].as_f64(),
+            "faster",
+            "slower",
+        );
+        let cost = change(
+            baseline["usd"].as_f64(),
+            side["usd"].as_f64(),
+            "cheaper",
+            "more",
+        );
+        (time, cost)
+    };
+    let mut out = format!("{bar}\n");
+    let warm = &report["warm"];
+    if !warm["ms"].is_null() {
+        let (time, cost) = against(warm);
+        let both = match (time.is_empty(), cost.is_empty()) {
+            (false, false) => format!(
+                "{} and {}",
+                paint(Style::Bold, &time),
+                paint(Style::Bold, &cost)
+            ),
+            (false, true) => paint(Style::Bold, &time),
+            _ => paint(Style::Bold, &cost),
+        };
+        out.push_str(&format!("{bar}  Once warm: {both} than today\n"));
+    }
+    let cold = &report["cold"];
+    if !cold["ms"].is_null() {
+        let (time, cost) = against(cold);
+        let both = [time, cost]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>();
+        out.push_str(&format!(
+            "{bar}  {} {}\n",
+            paint(Style::Gray, "First run, cold cache:"),
+            both.join(&paint(Style::Gray, " · "))
+        ));
+    }
+    out
+}
+
+const INDENT: usize = 4;
+const MIN_LABEL: usize = 17;
+const MAX_LABEL: usize = 24;
+const NARROW_LABEL: usize = 10;
+const MIN_BAR: usize = 8;
+const MAX_BAR: usize = 26;
+/// "6m 40s → 3m 56s  about the same", the widest text after a bar.
+const NUMBERS: usize = 31;
+
+struct Chart {
+    label_width: usize,
+    bar_width: usize,
+}
+
+impl Chart {
+    fn heading(&self, title: &str, legend: &str) -> String {
+        let pad = " ".repeat((self.label_width + 1).saturating_sub(title.chars().count()));
+        let line = format!("    {}{pad}{legend}", paint(Style::Gray, title));
+        format!("{}\n", line.trim_end())
+    }
+
+    fn label(&self, text: &str, bold: bool) -> String {
+        let count = text.chars().count();
+        let fitted = if count > self.label_width {
+            let kept: String = text.chars().take(self.label_width - 1).collect();
+            format!("{kept}…")
+        } else {
+            format!("{text}{}", " ".repeat(self.label_width - count))
+        };
+        if bold {
+            paint(Style::Bold, &fitted)
+        } else {
+            fitted
+        }
+    }
+
+    fn note(&self, label: &str, note: &str) -> String {
+        format!(
+            "    {} {}\n",
+            self.label(label, false),
+            paint(Style::Gray, note)
+        )
+    }
+
+    fn row(
+        &self,
+        label: &str,
+        bold: bool,
+        (today, theirs): (Option<f64>, Option<f64>),
+        scale: f64,
+        fmt: &dyn Fn(Option<f64>) -> String,
+        (better, worse): (&str, &str),
+    ) -> String {
+        let width = if better == "faster" { 6 } else { 5 };
+        let (bar, used) = bar(today, theirs, scale, self.bar_width);
+        let pad = " ".repeat(self.bar_width + 1 - used);
+        let line = format!(
+            "    {} {bar}{pad}{} → {}  {}",
+            self.label(label, bold),
+            paint(Style::Gray, &format!("{:>width$}", fmt(today))),
+            paint(Style::Bold, &format!("{:>width$}", fmt(theirs))),
+            change(today, theirs, better, worse)
+        );
+        format!("{}\n", line.trim_end())
+    }
+}
+
+/// The largest value among the rows, so the longest bar fills the chart and none passes it.
+fn scale_of(pairs: &[(Option<f64>, Option<f64>)]) -> f64 {
+    pairs
+        .iter()
+        .flat_map(|(a, b)| [a.unwrap_or(0.0), b.unwrap_or(0.0)])
+        .fold(0.0, f64::max)
+}
+
+fn whole_scale(pair: (Option<f64>, Option<f64>)) -> f64 {
+    scale_of(&[pair])
+}
+
+/// A bar `width` cells at most, and how many cells it took.
+fn bar(today: Option<f64>, theirs: Option<f64>, scale: f64, width: usize) -> (String, usize) {
+    if scale <= 0.0 {
+        return (String::new(), 0);
+    }
+    let cells = |v: f64| ((v / scale * width as f64).round() as usize).clamp(1, width);
+    match (today, theirs) {
+        (Some(t), Some(w)) if w <= t => {
+            let whole = cells(t);
+            let solid = cells(w).min(whole);
+            (
+                format!(
+                    "{}{}",
+                    paint(Style::Green, &"█".repeat(solid)),
+                    paint(Style::Gray, &"░".repeat(whole - solid))
+                ),
+                whole,
+            )
+        }
+        (Some(t), Some(w)) => {
+            let whole = cells(t);
+            let extra = cells(w)
+                .saturating_sub(whole)
+                .max(1)
+                .min(width - whole.min(width));
+            (
+                format!(
+                    "{}{}",
+                    paint(Style::Yellow, &"█".repeat(whole)),
+                    paint(Style::Red, &"▒".repeat(extra))
+                ),
+                whole + extra,
+            )
+        }
+        (None, Some(w)) => (paint(Style::Green, &"█".repeat(cells(w))), cells(w)),
+        (Some(t), None) => (paint(Style::Gray, &"░".repeat(cells(t))), cells(t)),
+        (None, None) => (String::new(), 0),
+    }
+}
+
+/// The width of the terminal people read, or 80 when it can't be told.
+fn terminal_columns() -> usize {
+    #[cfg(unix)]
+    for fd in [1, 2] {
+        // SAFETY: TIOCGWINSZ only writes a winsize into the struct we pass.
+        let mut size: libc::winsize = unsafe { std::mem::zeroed() };
+        if unsafe { libc::ioctl(fd, libc::TIOCGWINSZ, &mut size) } == 0 && size.ws_col > 0 {
+            return size.ws_col as usize;
+        }
+    }
+    std::env::var("COLUMNS")
+        .ok()
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(80)
 }
 
 /// "41% faster", or "" when either side is missing.
@@ -1534,6 +1757,15 @@ pub fn change(from: Option<f64>, to: Option<f64>, better: &str, worse: &str) -> 
             let pct = ((from - to) / from * 100.0).round();
             if pct > 0.0 {
                 paint(Style::Green, &format!("{pct}% {better}"))
+            } else if to >= from * 2.0 {
+                // "8000% slower" reads worse than "81x slower", and stays short.
+                let times = to / from;
+                let times = if times < 10.0 {
+                    format!("{times:.1}")
+                } else {
+                    format!("{times:.0}")
+                };
+                paint(Style::Yellow, &format!("{times}x {worse}"))
             } else if pct < 0.0 {
                 paint(Style::Yellow, &format!("{}% {worse}", -pct))
             } else {
@@ -1789,6 +2021,14 @@ mod tests {
             "18% more"
         );
         assert_eq!(change(None, Some(1.0), "faster", "slower"), "");
+        assert_eq!(
+            change(Some(60.0), Some(150.0), "faster", "slower"),
+            "2.5x slower"
+        );
+        assert_eq!(
+            change(Some(60.0), Some(4860.0), "faster", "slower"),
+            "81x slower"
+        );
         assert_eq!(money(0.054), "$0.05");
         assert_eq!(about(35 * 60_000), "35 minutes");
     }
@@ -1814,5 +2054,119 @@ mod tests {
         });
         let first = live_lines(&report, None).join("\n");
         assert!(first.contains("Run 2 of 5"), "{first}");
+    }
+
+    fn sample(warm_ms: u64, warm_usd: f64, jobs: Value) -> Value {
+        json!({
+            "runs": 5,
+            "ref": "main",
+            "baseline": { "runs": 20, "medianMs": 400_000, "waitMs": 38_000, "usd": 0.31 },
+            "cold": { "ms": 452_000, "waitMs": 9_000, "usd": 0.33 },
+            "warm": { "ms": warm_ms, "waitMs": 5_000, "usd": warm_usd },
+            "jobs": jobs,
+        })
+    }
+
+    fn job(name: &str, today: u64, theirs: u64, today_usd: f64, usd: f64) -> Value {
+        json!({
+            "name": name,
+            "baseline": { "waitMs": 0, "runMs": today },
+            "cold": { "waitMs": 0, "runMs": theirs + 30_000 },
+            "warm": { "waitMs": 0, "runMs": theirs },
+            "usd": { "baseline": today_usd, "cold": usd, "warm": usd },
+            "onProvider": true,
+        })
+    }
+
+    fn sample_jobs() -> Value {
+        json!([
+            job("Build CLI", 370_000, 221_000, 0.09, 0.05),
+            job("E2E · playwright", 262_000, 289_000, 0.06, 0.07),
+            job("Lint", 72_000, 38_000, 0.02, 0.01),
+            { "name": "Deploy preview", "baseline": { "waitMs": 0, "runMs": 50_000 }, "onProvider": false },
+        ])
+    }
+
+    #[test]
+    fn charts_time_and_cost_against_today() {
+        let out = comparison_at(&sample(236_000, 0.19, sample_jobs()), "Blacksmith", 100);
+        assert!(
+            out.contains("Once warm: 41% faster and 39% cheaper than today"),
+            "{out}"
+        );
+        assert!(
+            out.contains("First run, cold cache: 13% slower · 6% more"),
+            "{out}"
+        );
+        let build = out.lines().find(|l| l.contains("Build CLI")).unwrap();
+        assert!(
+            build.contains("█░") && build.contains("6m 10s → 3m 41s"),
+            "{build}"
+        );
+        let e2e = out.lines().find(|l| l.contains("E2E")).unwrap();
+        assert!(e2e.contains("▒") && e2e.contains("10% slower"), "{e2e}");
+        assert!(out.contains("not on a relay, ran on its usual runner"));
+        assert!(out.contains("$0.31 → $0.19  39% cheaper"), "{out}");
+        assert_eq!(
+            out.matches("Deploy preview").count(),
+            1,
+            "no cost row for a job off the relay"
+        );
+    }
+
+    #[test]
+    fn charts_fit_the_terminal_however_long_a_job_runs() {
+        let jobs = json!([
+            job(
+                "A very long job name that goes on and on",
+                60_000,
+                50_000,
+                0.01,
+                0.01
+            ),
+            job("Nightly soak", 60_000, 9 * 3_600_000, 0.01, 40.0),
+        ]);
+        for columns in [60, 80, 120] {
+            let out = comparison_at(
+                &sample(9 * 3_600_000, 40.0, jobs.clone()),
+                "Blacksmith",
+                columns,
+            );
+            for line in out.lines().filter(|l| l.contains('█') || l.contains('░')) {
+                let width = line.chars().count();
+                assert!(
+                    width <= columns.max(INDENT + NARROW_LABEL + MIN_BAR + NUMBERS + 2),
+                    "{width}: {line}"
+                );
+            }
+            assert!(out.contains("A very long"), "{out}");
+            assert!(out.contains('…'), "{out}");
+        }
+    }
+
+    #[test]
+    fn says_when_there_is_nothing_to_compare_with() {
+        let mut report = sample(236_000, 0.19, json!([]));
+        report["baseline"] = json!({ "runs": 0, "medianMs": null, "waitMs": null, "usd": null });
+        let out = comparison_at(&report, "Blacksmith", 80);
+        assert!(
+            out.contains("Today needs a passing run on the default branch"),
+            "{out}"
+        );
+        assert!(!out.contains("Once warm"), "{out}");
+    }
+
+    #[test]
+    #[ignore = "prints sample charts: script -qc 'cargo test print_samples -- --ignored --nocapture'"]
+    fn print_samples() {
+        let columns = terminal_columns();
+        println!(
+            "{}",
+            comparison_at(&sample(236_000, 0.19, sample_jobs()), "Blacksmith", columns)
+        );
+        println!(
+            "{}",
+            comparison_at(&sample(440_000, 0.42, sample_jobs()), "Blacksmith", columns)
+        );
     }
 }
