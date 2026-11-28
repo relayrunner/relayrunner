@@ -14,6 +14,7 @@ import {
   WorkflowIcon,
 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
+import { CodeBlock } from "@/components/code-block";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -403,7 +404,7 @@ function Choose({
         (workflow.relayed !== false ? (
           <Plan provider={provider} workflow={workflow} />
         ) : (
-          <RouteFirst workflow={workflow} />
+          <RouteFirst provider={provider} workflow={workflow} />
         ))}
 
       {error && <p className="text-sm text-destructive">{error}</p>}
@@ -479,9 +480,11 @@ function Plan({ provider, workflow }: { provider: string; workflow: EvaluationWo
   );
 }
 
-function RouteFirst({ workflow }: { workflow: EvaluationWorkflow }) {
+function RouteFirst({ provider, workflow }: { provider: string; workflow: EvaluationWorkflow }) {
   const title = workflow.workflow ?? workflowFile(workflow.path);
+  const command = `npx relayrunner benchmark ${provider} --workflow ${workflowFile(workflow.path)}`;
   const { copied, copy } = useCopy(routePrompt(workflow.repository, null, false));
+  const { copied: copiedCommand, copy: copyCommand } = useCopy(command);
   return (
     <div className="grid gap-3 rounded-xl border border-run-edge bg-run/10 p-4 text-sm">
       <div className="flex items-start gap-2">
@@ -489,15 +492,23 @@ function RouteFirst({ workflow }: { workflow: EvaluationWorkflow }) {
         <div className="grid gap-1">
           <span className="font-medium">{title}'s jobs don't go through RelayRunner yet</span>
           <span className="text-muted-foreground">
-            An evaluation steers each job through its relay, so route the workflow first. Paste the
-            prompt into your coding agent, or follow the Router's setup. Today's runner stays the
-            relay's only choice, so where jobs run doesn't change. This page picks up once a run
-            with relay jobs comes in.
+            An evaluation steers each job through its relay. To try it without changing{" "}
+            {workflow.repository}'s default branch, run this command in a checkout of the repo. It
+            shows the change, pushes it to a branch of its own, and runs the evaluation there.
           </span>
         </div>
       </div>
+      <CodeBlock code={command} lang="bash" className="rounded-lg" />
+      <span className="text-muted-foreground">
+        To route the workflow on the default branch instead, paste the prompt into your coding agent
+        or follow the Router's setup. Today's runner stays the relay's only choice, so where jobs
+        run doesn't change. This page picks up once a run with relay jobs comes in.
+      </span>
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" onClick={() => void copy()}>
+        <Button size="sm" onClick={() => void copyCommand()}>
+          {copiedCommand ? "Copied" : "Copy command"}
+        </Button>
+        <Button size="sm" variant="outline" onClick={() => void copy()}>
           {copied ? "Copied" : "Copy prompt for your agent"}
         </Button>
         <Button size="sm" variant="outline" asChild>

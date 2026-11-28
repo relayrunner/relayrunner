@@ -709,16 +709,40 @@ fn start(credentials: &Credentials, args: &Args, scope: &mut Scope) -> Result<i3
         }
     };
     let title = workflow_title(workflow);
-    if workflow["relayed"] == json!(false) {
-        ui::warn(&format!(
-            "{title}'s jobs don't go through RelayRunner yet, so an evaluation can't steer them.\nRun `relayrunner init` in this repo to route them. Where they run today doesn't change."
+    // Not routed on the default branch: route it on a branch of its own (init::branch), which the
+    // evaluation runs from instead.
+    let mut branch = if workflow["relayed"] == json!(false) {
+        let path = str_of(&workflow["path"]);
+        ui::info(&format!(
+            "{title}'s jobs don't go through a relay on the default branch, so an evaluation can't steer them there.\nTo try {name} without changing the default branch, this routes {} on a branch of its own.",
+            file_of(path)
         ));
-        ui::outro(&format!(
-            "Then run `relayrunner benchmark {id} --workflow {}` again.",
-            file_of(str_of(&workflow["path"]))
-        ));
-        return Ok(NEEDS_YOU);
-    }
+        let cwd = std::env::current_dir().unwrap_or_default();
+        ui::spinner("Routing the workflow on a branch");
+        match crate::init::branch::prepare(&cwd, str_of(&workflow["repository"]), path, &id, &name)
+        {
+            Ok(prepared) => {
+                ui::stop_spinner(
+                    &format!("Routed {} on {}", file_of(path), prepared.branch),
+                    true,
+                );
+                if !args.json {
+                    println!("{}\n", ui::colored_diff(&prepared.diff));
+                }
+                for note in &prepared.notes {
+                    ui::warn(note);
+                }
+                Some(prepared)
+            }
+            Err(reason) => {
+                ui::stop_spinner("Couldn't route it on a branch", false);
+                ui::error(&reason);
+                return Ok(NEEDS_YOU);
+            }
+        }
+    } else {
+        None
+    };
 
     // Step 3: the size, then what happens.
     let sizes = provider["sizes"].as_array().cloned().unwrap_or_default();
@@ -771,9 +795,15 @@ fn start(credentials: &Credentials, args: &Args, scope: &mut Scope) -> Result<i3
         .as_u64()
         .map(|ms| format!(", about {} in all", about(ms * 5)))
         .unwrap_or_default();
-    ui::message(&format!(
-        "{title} runs 5 times on {name} from the default branch{total}.\nSame commit each time: cold cache first, then warm. Nothing in the repo changes.\nThe runs bill to your {name} account."
-    ));
+    match &branch {
+        None => ui::message(&format!(
+            "{title} runs 5 times on {name} from the default branch{total}.\nSame commit each time: cold cache first, then warm. Nothing in the repo changes.\nThe runs bill to your {name} account."
+        )),
+        Some(b) => ui::message(&format!(
+            "Pushing {} starts {title}, and it runs 5 times on {name}{total}.\nSame commit each time: cold cache first, then warm. {} doesn't change.\nThe runs bill to your {name} account.",
+            b.branch, b.base
+        )),
+    }
     if !args.yes {
         if !can_ask {
             return Err(Error::new(
@@ -781,21 +811,53 @@ fn start(credentials: &Credentials, args: &Args, scope: &mut Scope) -> Result<i3
                 "Pass --yes to start an evaluation without being asked.",
             ));
         }
-        if ui::confirm("Start 5 runs?", true) != Some(true) {
+        let question = match &branch {
+            None => "Start 5 runs?".to_string(),
+            Some(b) => format!("Push {} and start 5 runs?", b.branch),
+        };
+        if ui::confirm(&question, true) != Some(true) {
             return Err(cancelled());
         }
     }
 
     // Step 4: start, then follow it.
-    let body = json!({
+    let mut body = json!({
         "repositoryId": workflow["repositoryId"],
         "workflowPath": workflow["path"],
         "workflowName": workflow["workflow"],
         "provider": id,
         "vcpus": vcpus,
     });
+    if let Some(b) = &branch {
+        // Started before the push, so the push run's first relay job finds the evaluation.
+        body["push"] = json!({ "branch": b.branch, "sha": b.sha });
+    }
+    let mut pushed = None;
     let evaluation = match call(credentials, "POST", "", scope, Some(&body))? {
-        Got::Ok(body) => str_of(&body["id"]).to_string(),
+        Got::Ok(body) => {
+            let evaluation = str_of(&body["id"]).to_string();
+            if let Some(b) = branch.take() {
+                ui::spinner(&format!("Pushing {}", b.branch));
+                match b.push() {
+                    Ok(p) => {
+                        ui::stop_spinner(&format!("Pushed {}", p.branch), true);
+                        pushed = Some(p);
+                    }
+                    Err(reason) => {
+                        ui::stop_spinner("Couldn't push the branch", false);
+                        let _ = call(
+                            credentials,
+                            "POST",
+                            &format!("/{}/cancel", encode(&evaluation)),
+                            scope,
+                            None,
+                        );
+                        return Err(Error::new("PUSH_FAILED", reason));
+                    }
+                }
+            }
+            evaluation
+        }
         Got::Refused(409, code, _) if code == "EVALUATION_ACTIVE" => {
             let running = get(credentials, &format!("?provider={}", encode(&id)), scope)
                 .ok()
@@ -832,24 +894,42 @@ fn start(credentials: &Credentials, args: &Args, scope: &mut Scope) -> Result<i3
         Got::Unclear(_) => return Err(failed("the workspace couldn't be told".into())),
     };
     let url = dashboard_url(&credentials.server, &id, &evaluation, &workspace_slug);
+    let delete_later = |branch: &str| {
+        format!("Delete the branch once it's done: git push origin --delete {branch}")
+    };
     if args.detach {
         if args.json {
-            println!("{}", json!({ "id": evaluation, "url": url }));
+            println!(
+                "{}",
+                json!({ "id": evaluation, "url": url, "branch": pushed.as_ref().map(|p| &p.branch) })
+            );
         } else {
+            let branch_line = pushed
+                .as_ref()
+                .map(|p| format!("\n   {}", delete_later(&p.branch)))
+                .unwrap_or_default();
             ui::outro(&format!(
-                "Started {evaluation}. Follow it with `relayrunner benchmark watch {evaluation}`.\n   {url}"
+                "Started {evaluation}. Follow it with `relayrunner benchmark watch {evaluation}`.\n   {url}{branch_line}"
             ));
         }
         return Ok(0);
     }
     ui::info(&format!("Started. Watch it in the dashboard too:\n{url}"));
-    Ok(watch(
-        credentials,
-        args,
-        scope,
-        &evaluation,
-        &workspace_slug,
-    ))
+    let code = watch(credentials, args, scope, &evaluation, &workspace_slug);
+    if let Some(p) = pushed {
+        // Its re-runs need the branch, so it goes only once the evaluation is over.
+        let over = get(credentials, &format!("/{}", encode(&evaluation)), scope)
+            .is_ok_and(|r| matches!(str_of(&r["state"]), "done" | "failed" | "cancelled"));
+        if over && can_ask && ui::confirm(&format!("Delete {}?", p.branch), true) == Some(true) {
+            match p.delete() {
+                Ok(()) => ui::step(&format!("Deleted {}", p.branch)),
+                Err(reason) => ui::warn(&format!("Couldn't delete {}: {reason}", p.branch)),
+            }
+        } else if !args.json {
+            ui::info(&delete_later(&p.branch));
+        }
+    }
+    Ok(code)
 }
 
 fn cancelled() -> Error {

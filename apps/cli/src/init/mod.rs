@@ -12,6 +12,7 @@
 //!
 //! `--plan --json` and `--apply` are what an agent setting up RelayRunner drives.
 
+pub mod branch;
 mod diff;
 mod repo;
 mod workflows;

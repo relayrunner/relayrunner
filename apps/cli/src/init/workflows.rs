@@ -987,6 +987,212 @@ fn route_job(source: &str, id: &str, inputs: &[(String, String)]) -> Result<Stri
     Ok(out)
 }
 
+/// Lines of `source`, each with its line ending, the last one given one when it had none, and the
+/// ending the file uses.
+fn lines_of(source: &str) -> (Vec<String>, &'static str) {
+    let eol = if source.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let mut lines: Vec<String> = source.split_inclusive('\n').map(String::from).collect();
+    if let Some(last) = lines.last_mut()
+        && !last.ends_with('\n')
+    {
+        last.push_str(eol);
+    }
+    (lines, eol)
+}
+
+/// A line's value after its key, without a trailing comment; empty when the value is a block below.
+fn inline_value(text: &str, value_at: usize) -> &str {
+    scalar_span(text, value_at).map_or("", |(start, end)| &text[start..end])
+}
+
+fn unquote(value: &str) -> &str {
+    value.trim().trim_matches(['"', '\''])
+}
+
+/// Makes a push to a branch named like `pattern` (such as `relayrunner/benchmark-*`) run the
+/// workflow, for `relayrunner benchmark`'s branch: adds `push:` with that branch, or adds the branch
+/// to the push trigger's `branches`. Returns the source as it is when every push already runs it.
+/// Fails, with why, on a layout it can't edit safely, or a push filter that could still skip the run.
+pub fn add_push_branch(source: &str, pattern: &str) -> Result<String, String> {
+    let (mut lines, eol) = lines_of(source);
+    let item = yaml_scalar(pattern);
+    let unsafe_layout =
+        || "its triggers aren't written in a way the CLI can edit safely".to_string();
+    let on_at = lines
+        .iter()
+        .position(|l| {
+            !comment(l)
+                && indent_of(l) == 0
+                && split_key(text_of(l)).is_some_and(|(key, _)| key == "on")
+        })
+        .ok_or("it has no `on:` triggers")?;
+    let on_text = text_of(&lines[on_at]).to_string();
+    let (_, value_at) = split_key(&on_text).ok_or_else(unsafe_layout)?;
+    let inline = inline_value(&on_text, value_at).trim();
+
+    if !inline.is_empty() {
+        // `on: pull_request` or `on: [pull_request, push]`, rewritten as a block.
+        let events: Vec<String> = match inline.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
+            Some(list) => list
+                .split(',')
+                .map(|e| unquote(e).to_string())
+                .filter(|e| !e.is_empty())
+                .collect(),
+            None if inline.starts_with('{') => return Err(unsafe_layout()),
+            None => vec![unquote(inline).to_string()],
+        };
+        if events.iter().any(|e| e == "push") {
+            return Ok(source.to_string());
+        }
+        let mut block = format!("on:{eol}");
+        for event in &events {
+            block.push_str(&format!("  {event}:{eol}"));
+        }
+        block.push_str(&format!("  push:{eol}    branches: [{item}]{eol}"));
+        lines[on_at] = block;
+    } else {
+        let next =
+            |from: usize| (from..lines.len()).find(|&i| !blank(&lines[i]) && !comment(&lines[i]));
+        let first = next(on_at + 1).ok_or("its `on:` has no triggers")?;
+        let ci = indent_of(&lines[first]);
+        if ci == 0 {
+            return Err("its `on:` has no triggers".into());
+        }
+        // The events under `on:`, up to the next top-level key.
+        let end = (first..lines.len())
+            .find(|&i| !blank(&lines[i]) && !comment(&lines[i]) && indent_of(&lines[i]) < ci)
+            .unwrap_or(lines.len());
+        let push_at = (first..end).find(|&i| {
+            !comment(&lines[i])
+                && indent_of(&lines[i]) == ci
+                && split_key(text_of(&lines[i])).is_some_and(|(key, _)| key == "push")
+        });
+        let pad = " ".repeat(ci);
+        match push_at {
+            None => {
+                lines.insert(
+                    on_at + 1,
+                    format!("{pad}push:{eol}{pad}{pad}branches: [{item}]{eol}"),
+                );
+            }
+            Some(push_at) => {
+                let push_text = text_of(&lines[push_at]).to_string();
+                let (_, push_value) = split_key(&push_text).ok_or_else(unsafe_layout)?;
+                let push_inline = inline_value(&push_text, push_value).trim();
+                // The push trigger's filters, one line each.
+                let filters: Vec<(usize, String)> = (push_at + 1..end)
+                    .filter(|&i| !blank(&lines[i]) && !comment(&lines[i]))
+                    .take_while(|&i| indent_of(&lines[i]) > ci)
+                    .filter_map(|i| split_key(text_of(&lines[i])).map(|(key, _)| (i, key)))
+                    .collect();
+                if !push_inline.is_empty() && !matches!(push_inline, "{}" | "null" | "~") {
+                    return Err(unsafe_layout());
+                }
+                let Some(fi) = filters.first().map(|(i, _)| indent_of(&lines[*i])) else {
+                    // A push trigger without filters already runs on every branch.
+                    return Ok(source.to_string());
+                };
+                let filters: Vec<(usize, String)> = filters
+                    .into_iter()
+                    .filter(|(i, _)| indent_of(&lines[*i]) == fi)
+                    .collect();
+                if let Some((_, key)) = filters.iter().find(|(_, key)| {
+                    matches!(key.as_str(), "branches-ignore" | "paths" | "paths-ignore")
+                }) {
+                    return Err(format!(
+                        "its push trigger filters by `{key}`, so a push to the benchmark branch might not run it"
+                    ));
+                }
+                let fpad = " ".repeat(fi);
+                match filters.iter().find(|(_, key)| key == "branches") {
+                    // Only tags: a branch push doesn't run it yet.
+                    None => lines.insert(push_at + 1, format!("{fpad}branches: [{item}]{eol}")),
+                    Some(&(at, _)) => {
+                        let text = text_of(&lines[at]).to_string();
+                        let (_, value_at) = split_key(&text).ok_or_else(unsafe_layout)?;
+                        let value = inline_value(&text, value_at);
+                        if let Some(list) =
+                            value.strip_prefix('[').and_then(|v| v.strip_suffix(']'))
+                        {
+                            let list = list.trim();
+                            let joined = if list.is_empty() {
+                                item.clone()
+                            } else {
+                                format!("{list}, {item}")
+                            };
+                            let (start, end) =
+                                scalar_span(&text, value_at).ok_or_else(unsafe_layout)?;
+                            let ending = &lines[at][text.len()..];
+                            lines[at] =
+                                format!("{}[{joined}]{}{ending}", &text[..start], &text[end..]);
+                        } else if !value.is_empty() {
+                            let (start, end) =
+                                scalar_span(&text, value_at).ok_or_else(unsafe_layout)?;
+                            let ending = &lines[at][text.len()..];
+                            lines[at] = format!(
+                                "{}[{value}, {item}]{}{ending}",
+                                &text[..start],
+                                &text[end..]
+                            );
+                        } else {
+                            // A block list: another `- ` item after its last one.
+                            let items: Vec<usize> = (at + 1..end)
+                                .filter(|&i| !blank(&lines[i]) && !comment(&lines[i]))
+                                .take_while(|&i| {
+                                    indent_of(&lines[i]) >= fi
+                                        && text_of(&lines[i]).trim_start().starts_with('-')
+                                })
+                                .collect();
+                            let last = *items.last().ok_or_else(unsafe_layout)?;
+                            let ipad = " ".repeat(indent_of(&lines[last]));
+                            lines.insert(last + 1, format!("{ipad}- {item}{eol}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let after: String = lines.concat();
+    let after = if source.ends_with('\n') || source.is_empty() {
+        after
+    } else {
+        after.trim_end_matches(['\n', '\r']).to_string()
+    };
+    // Read it back: the push trigger takes the branch, and nothing else about `on:` changed.
+    let on_of = |text: &str| -> Option<Hash> {
+        let doc = YamlLoader::load_from_str(text).ok()?.into_iter().next()?;
+        match get(doc.as_hash()?, "on")? {
+            Yaml::Hash(on) => Some(on.clone()),
+            Yaml::String(event) => {
+                Some(Hash::from_iter([(Yaml::String(event.clone()), Yaml::Null)]))
+            }
+            Yaml::Array(events) => Some(events.iter().map(|e| (e.clone(), Yaml::Null)).collect()),
+            _ => None,
+        }
+    };
+    let (Some(mut before), Some(mut now)) = (on_of(source), on_of(&after)) else {
+        return Err(unsafe_layout());
+    };
+    let push = now.remove(&Yaml::String("push".into()));
+    before.remove(&Yaml::String("push".into()));
+    let takes_branch = match &push {
+        Some(Yaml::Hash(filters)) => match get(filters, "branches") {
+            Some(Yaml::Array(branches)) => branches.iter().any(|b| b.as_str() == Some(pattern)),
+            _ => false,
+        },
+        _ => false,
+    };
+    if before != now || !takes_branch {
+        return Err(unsafe_layout());
+    }
+    Ok(after)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1481,5 +1687,97 @@ jobs:
         let inline = "on: push\njobs: {a: {runs-on: ubuntu-latest}}\n";
         let a = judge(inline, "linux", false).remove(0);
         assert!(route_jobs(inline, &[a], false).is_err());
+    }
+
+    const PATTERN: &str = "relayrunner/benchmark-*";
+
+    #[test]
+    fn a_pull_request_only_workflow_gets_a_push_for_the_branch() {
+        let source = "name: CI\non:\n  pull_request:\n  workflow_call:\n\njobs:\n  test:\n    runs-on: ubuntu-latest\n";
+        assert_eq!(
+            add_push_branch(source, PATTERN).unwrap(),
+            "name: CI\non:\n  push:\n    branches: [\"relayrunner/benchmark-*\"]\n  pull_request:\n  workflow_call:\n\njobs:\n  test:\n    runs-on: ubuntu-latest\n"
+        );
+    }
+
+    #[test]
+    fn inline_triggers_become_a_block() {
+        assert_eq!(
+            add_push_branch("on: pull_request\njobs: {}\n", PATTERN).unwrap(),
+            "on:\n  pull_request:\n  push:\n    branches: [\"relayrunner/benchmark-*\"]\njobs: {}\n"
+        );
+        assert_eq!(
+            add_push_branch(
+                "on: [pull_request, workflow_dispatch] # CI\njobs: {}\n",
+                PATTERN
+            )
+            .unwrap(),
+            "on:\n  pull_request:\n  workflow_dispatch:\n  push:\n    branches: [\"relayrunner/benchmark-*\"]\njobs: {}\n"
+        );
+    }
+
+    #[test]
+    fn a_push_on_every_branch_needs_nothing() {
+        for source in [
+            "on: push\n",
+            "on: [push, pull_request]\n",
+            "on:\n  push:\n  pull_request:\n",
+            "on:\n  push: {}\n",
+        ] {
+            assert_eq!(add_push_branch(source, PATTERN).unwrap(), source);
+        }
+    }
+
+    #[test]
+    fn the_branch_joins_a_push_trigger_s_branches() {
+        assert_eq!(
+            add_push_branch("on:\n  push:\n    branches: [main] # releases\n", PATTERN).unwrap(),
+            "on:\n  push:\n    branches: [main, \"relayrunner/benchmark-*\"] # releases\n"
+        );
+        assert_eq!(
+            add_push_branch("on:\n  push:\n    branches: main\n", PATTERN).unwrap(),
+            "on:\n  push:\n    branches: [main, \"relayrunner/benchmark-*\"]\n"
+        );
+        assert_eq!(
+            add_push_branch(
+                "on:\n  push:\n    branches:\n      - main\n      - 'release/**'\n  pull_request:\n",
+                PATTERN
+            )
+            .unwrap(),
+            "on:\n  push:\n    branches:\n      - main\n      - 'release/**'\n      - \"relayrunner/benchmark-*\"\n  pull_request:\n"
+        );
+        // Tags alone don't run on branch pushes, so the branch is added beside them.
+        assert_eq!(
+            add_push_branch("on:\n  push:\n    tags: ['v*']\n", PATTERN).unwrap(),
+            "on:\n  push:\n    branches: [\"relayrunner/benchmark-*\"]\n    tags: ['v*']\n"
+        );
+    }
+
+    #[test]
+    fn filters_that_could_skip_the_run_are_refused() {
+        for (source, filter) in [
+            ("on:\n  push:\n    paths: ['src/**']\n", "paths"),
+            (
+                "on:\n  push:\n    branches: [main]\n    paths-ignore: [docs/**]\n",
+                "paths-ignore",
+            ),
+            (
+                "on:\n  push:\n    branches-ignore: [wip/**]\n",
+                "branches-ignore",
+            ),
+        ] {
+            let error = add_push_branch(source, PATTERN).unwrap_err();
+            assert!(error.contains(&format!("`{filter}`")), "{error}");
+        }
+        assert!(add_push_branch("on: {pull_request: {}}\n", PATTERN).is_err());
+        assert!(add_push_branch("jobs: {}\n", PATTERN).is_err());
+    }
+
+    #[test]
+    fn crlf_files_stay_crlf() {
+        assert_eq!(
+            add_push_branch("on:\r\n  pull_request:\r\n", PATTERN).unwrap(),
+            "on:\r\n  push:\r\n    branches: [\"relayrunner/benchmark-*\"]\r\n  pull_request:\r\n"
+        );
     }
 }
