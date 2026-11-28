@@ -1397,10 +1397,13 @@ impl Keys {
 
 impl Drop for Keys {
     fn drop(&mut self) {
+        // Only the Keys that put the terminal in raw mode takes it out: one that never read keys
+        // (off the terminal, or the stand-in `start` builds) must leave a live one's raw mode on.
         // Stop reading before the terminal leaves raw mode, so no key meant for what comes next
         // is taken here.
-        self.reader.take();
-        RAW.lock().unwrap().take();
+        if self.reader.take().is_some() {
+            RAW.lock().unwrap().take();
+        }
     }
 }
 
