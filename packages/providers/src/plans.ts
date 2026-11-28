@@ -141,7 +141,7 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     limitsLabel: "Job starts",
     note: "CI needs the $20 plan or higher. Each plan's fee comes back as VM time at machine prices, and unused time ends with the month. boat-xlarge needs $100 or more.",
     platforms: ["x64"],
-    connectUrl: "https://boat.dev/dashboard?tab=billing",
+    connectUrl: "https://boat.dev/dashboard?tab=ci",
     source: "https://docs.boat.dev/pricing",
     checked: "2026-11-17",
   },
