@@ -1,5 +1,11 @@
 # relayrunner
 
+## 0.23.3
+
+### Patch Changes
+
+- 33e2eb4: Signing in with `relayrunner login` or `relayrunner benchmark` on a computer that never ran `relayrunner connect` now saves the token, where it used to stop with "No such file or directory" right after you approved it.
+
 ## 0.23.2
 
 ### Patch Changes
