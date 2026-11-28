@@ -447,7 +447,7 @@ fn list(credentials: &Credentials, args: &Args, scope: &mut Scope) -> Result<i32
             "done" => "done".to_string(),
             "failed" => "failed".to_string(),
             "cancelled" => format!("stopped at {attempt} of {runs}"),
-            "waiting" => "waiting for workflow_dispatch".to_string(),
+            "waiting" => "waiting to start".to_string(),
             _ => format!("run {attempt} of {runs}"),
         };
         let age = crate::history::ago(now.saturating_sub(row["createdAt"].as_u64().unwrap_or(now)));
@@ -1245,8 +1245,11 @@ fn watch(
             finished_shown = done.len();
         }
 
+        // A branch evaluation waits for its push's run, which needs nothing from the person; only a
+        // dispatched one waits on a missing workflow_dispatch.
+        let pushed = report["headSha"].is_string();
         match state.as_str() {
-            "waiting" if !waiting_shown => {
+            "waiting" if !waiting_shown && !pushed => {
                 area.clear();
                 waiting_shown = true;
                 let path = str_of(&report["workflowPath"]);
@@ -1423,9 +1426,14 @@ fn live_lines(report: &Value, elapsed: Option<u64>) -> Vec<String> {
     // The first attempt that isn't done: the later ones are "waiting" until it ends.
     let Some(current) = attempts.iter().find(|a| str_of(&a["status"]) != "done") else {
         let what = match state {
-            "dispatching" => "Asking GitHub to start the run…",
-            "waiting" => "Waiting for workflow_dispatch on the default branch…",
-            _ => "Waiting for GitHub to queue the run…",
+            "dispatching" => "Asking GitHub to start the run…".to_string(),
+            "waiting" if report["headSha"].is_string() => format!(
+                "Waiting for the push to {} to start {}…",
+                str_of(&report["ref"]),
+                workflow_title(report)
+            ),
+            "waiting" => "Waiting for workflow_dispatch on the default branch…".to_string(),
+            _ => "Waiting for GitHub to queue the run…".to_string(),
         };
         return vec![format!("{}  {what}", paint(Style::Cyan, "◐"))];
     };
@@ -2286,6 +2294,30 @@ mod tests {
         });
         let first = live_lines(&report, None).join("\n");
         assert!(first.contains("Run 2 of 5"), "{first}");
+    }
+
+    #[test]
+    fn a_branch_evaluation_waits_for_its_push_not_for_workflow_dispatch() {
+        let waiting = |head_sha: Value| {
+            live_lines(
+                &json!({
+                    "runs": 5,
+                    "state": "waiting",
+                    "ref": "relayrunner/benchmark-boat",
+                    "workflow": "CI",
+                    "headSha": head_sha,
+                    "attempts": [],
+                }),
+                None,
+            )
+            .join("\n")
+        };
+        let pushed = waiting(json!("0123456789abcdef0123456789abcdef01234567"));
+        assert!(
+            pushed.contains("Waiting for the push to relayrunner/benchmark-boat to start CI"),
+            "{pushed}"
+        );
+        assert!(waiting(Value::Null).contains("workflow_dispatch"));
     }
 
     fn sample(warm_ms: u64, warm_usd: f64, jobs: Value) -> Value {
