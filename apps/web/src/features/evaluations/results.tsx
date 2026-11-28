@@ -35,6 +35,13 @@ import { providerInfo } from "@/lib/provider-catalog";
 import { cn } from "@/lib/utils";
 import { workflowFile, about } from "@/features/evaluations/shared";
 
+/** Where the baseline's runs ran, for the note under the comparison. */
+function baselineWhere(report: EvaluationReport) {
+  if (report.baseline.from === "pull_request") return "from pull requests";
+  // A branch evaluation's own branch isn't where its baseline ran.
+  return report.headSha ? "on the default branch" : `on ${report.ref}`;
+}
+
 export function RunMeta({ report }: { report: EvaluationReport }) {
   const url = runUrl(report);
   return (
@@ -48,6 +55,9 @@ export function RunMeta({ report }: { report: EvaluationReport }) {
       <span className="flex items-center gap-1.5">
         <GitBranchIcon aria-hidden className="size-4" />
         {report.ref}
+        {report.headSha && (
+          <span className="font-mono text-[13px]">@ {report.headSha.slice(0, 7)}</span>
+        )}
       </span>
       <span className="font-mono text-[13px]">{report.label}</span>
       {url && (
@@ -383,12 +393,12 @@ export function Results({
       {(finished > 0 || blocked) && !preview && (
         <p className="max-w-3xl text-xs text-muted-foreground">
           Today is the median of the workflow's last {plural(report.baseline.runs, "passing run")}{" "}
-          on {report.ref} over 14 days, on whatever runners they used and at whatever commit each
-          ran. {name}'s runs ran back to back on one commit, so caches were warmer than on a typical
-          day. {hasWarm && `Warm is the median of ${warmRuns}. `}Costs are list prices: each job's
-          minutes, rounded up, at its runner's price per minute, with your own machines free. Every
-          runner is priced at what it charges per minute, even where GitHub's included minutes or a
-          public repo make it free today; plan fees and discounts aren't counted.
+          {baselineWhere(report)} over 14 days, on whatever runners they used and at whatever commit
+          each ran. {name}'s runs ran back to back on one commit, so caches were warmer than on a
+          typical day. {hasWarm && `Warm is the median of ${warmRuns}. `}Costs are list prices: each
+          job's minutes, rounded up, at its runner's price per minute, with your own machines free.
+          Every runner is priced at what it charges per minute, even where GitHub's included minutes
+          or a public repo make it free today; plan fees and discounts aren't counted.
         </p>
       )}
     </div>

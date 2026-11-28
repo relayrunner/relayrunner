@@ -59,10 +59,12 @@ async function evaluation(rest: Partial<typeof schema.evaluation.$inferInsert> =
   });
 }
 
-const context = (runId: number, startedBy = person) => ({
+const context = (runId: number, startedBy = person, sha?: string, runAttempt = 1) => ({
   runId,
+  runAttempt,
   workflowPath: ".github/workflows/ci.yml",
   startedBy,
+  ...(sha && { sha }),
 });
 
 test("only hosted providers with sized labels can be evaluated", () => {
@@ -272,7 +274,13 @@ test("compares runs with the workflow's recent passing runs", async () => {
 
   const report = await evaluationReport(db, "w1", "e1");
   // Two minutes each on ubuntu-latest in a private repo; the relay pick is free.
-  expect(report.baseline).toEqual({ runs: 2, medianMs: 125_000, waitMs: 15_000, usd: 0.012 });
+  expect(report.baseline).toEqual({
+    from: "default_branch",
+    runs: 2,
+    medianMs: 125_000,
+    waitMs: 15_000,
+    usd: 0.012,
+  });
   expect(report.attempts.map((a) => a.status)).toEqual([
     "done",
     "running",
@@ -508,4 +516,180 @@ test("lists recent workflows with whether they relay and were dispatched", async
       dispatched: false,
     },
   ]);
+});
+
+// ---- On a pushed branch --------------------------------------------------------------------------
+
+const sha = "0123456789abcdef0123456789abcdef01234567";
+const onBranch = { ...start, push: { branch: "relayrunner/benchmark-namespace", sha } };
+
+const pushRun = (headSha: string, id = 777, event = "push") =>
+  ({
+    event: "workflow_run",
+    action: "requested",
+    repository: { id: 5, fullName: "acme/web" },
+    run: {
+      id,
+      runAttempt: 1,
+      event,
+      headBranch: "relayrunner/benchmark-namespace",
+      headSha,
+      workflowPath: ".github/workflows/ci.yml",
+    },
+  }) as unknown as Extract<WebhookMessage, { event: "workflow_run" }>;
+
+test("a branch evaluation waits for its push instead of dispatching, and its run event adopts it", async () => {
+  await repo();
+  const fetch = github(Response.json({ workflow_run_id: 321 }));
+  const id = await startEvaluation(env, db, onBranch);
+  const row = () => db.select().from(schema.evaluation).where(eq(schema.evaluation.id, id)).get();
+  expect(await row()).toMatchObject({
+    state: "waiting",
+    runId: null,
+    ref: "relayrunner/benchmark-namespace",
+    headSha: sha,
+  });
+  // It looked for a run of the push (none yet), and never dispatched or asked for the default branch.
+  const paths = fetch.mock.calls.map(([url]) => String(url));
+  expect(paths.some((path) => path.endsWith("/dispatches"))).toBe(false);
+  expect(paths.some((path) => path.endsWith("/repos/acme/web"))).toBe(false);
+  expect(paths.some((path) => path.includes(`head_sha=${sha}`))).toBe(true);
+
+  // Another commit's push, or a pull request's run, isn't it.
+  await resumeWaitingEvaluations(env, db, pushRun("f".repeat(40), 700));
+  await resumeWaitingEvaluations(env, db, pushRun(sha, 701, "pull_request"));
+  expect((await row())?.runId).toBeNull();
+  await resumeWaitingEvaluations(env, db, pushRun(sha));
+  expect(await row()).toMatchObject({ state: "running", runId: 777, attempt: 1 });
+  expect(paths.some((path) => path.endsWith("/dispatches"))).toBe(false);
+});
+
+test("the push run's first relay job adopts it when it comes before the run event", async () => {
+  await evaluation({
+    runId: null,
+    state: "waiting",
+    ref: "relayrunner/benchmark-namespace",
+    headSha: sha,
+  });
+  const sleep = vi.fn(async () => undefined);
+  // A re-run's or another commit's job isn't attempt 1 of this push.
+  expect(await evaluationRunner(db, 5, context(888, person, sha, 2), { sleep })).toBeNull();
+  expect(await evaluationRunner(db, 5, context(888, person, "e".repeat(40)), { sleep })).toBeNull();
+  expect(await evaluationRunner(db, 5, context(888, person, sha), { sleep })).toEqual({
+    evaluationId: "e1",
+    provider: "namespace",
+    label: "nscloud-ubuntu-24.04-amd64-4x16",
+  });
+  expect(await state()).toMatchObject({ runId: 888, state: "running" });
+  // The run event that comes after finds it taken and changes nothing.
+  await resumeWaitingEvaluations(env, db, pushRun(sha, 888));
+  expect(await state()).toMatchObject({ runId: 888, state: "running" });
+  // Its other relay jobs find it by run id.
+  expect((await evaluationRunner(db, 5, context(888, person, sha), { sleep }))?.evaluationId).toBe(
+    "e1",
+  );
+  expect(sleep).not.toHaveBeenCalled();
+});
+
+test("a branch evaluation started after its push adopts the run GitHub lists", async () => {
+  await repo();
+  const fetch = vi.fn(async (url: string | URL | Request) =>
+    String(url).includes("/actions/runs?")
+      ? Response.json({
+          workflow_runs: [
+            { id: 40, path: ".github/workflows/lint.yml" },
+            { id: 41, path: ".github/workflows/ci.yml" },
+          ],
+        })
+      : new Response(null, { status: 404 }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  const id = await startEvaluation(env, db, onBranch);
+  expect(
+    await db.select().from(schema.evaluation).where(eq(schema.evaluation.id, id)).get(),
+  ).toMatchObject({ state: "running", runId: 41 });
+});
+
+test("a push that never ran the workflow stops holding it after 15 minutes", async () => {
+  await repo();
+  github(new Response(null, { status: 404 }));
+  await evaluation({
+    runId: null,
+    state: "waiting",
+    ref: "relayrunner/benchmark-namespace",
+    headSha: sha,
+    createdAt: new Date(Date.now() - 16 * 60_000),
+  });
+  const id = await startEvaluation(env, db, onBranch);
+  expect(await state()).toMatchObject({
+    state: "failed",
+    error: "The push never started the workflow.",
+  });
+  expect(
+    (await db.select().from(schema.evaluation).where(eq(schema.evaluation.id, id)).get())?.state,
+  ).toBe("waiting");
+  // A fresh one still holds it.
+  await expect(startEvaluation(env, db, onBranch)).rejects.toMatchObject({
+    code: "EVALUATION_ACTIVE",
+  });
+});
+
+test("a workflow that runs only on pull requests compares with its pull request runs", async () => {
+  const at = Date.now() - 60 * 60_000;
+  await evaluation({
+    attempt: 2,
+    createdAt: new Date(at),
+    ref: "relayrunner/benchmark-namespace",
+    headSha: sha,
+  });
+  const run = (id: number, event: string, headBranch: string, minutesAgo: number) =>
+    db.insert(schema.workflowRun).values({
+      id,
+      runAttempt: 1,
+      installationId: 8,
+      repositoryId: 5,
+      repositoryFullName: "acme/web",
+      workflowName: "CI",
+      workflowPath: ".github/workflows/ci.yml",
+      defaultBranch: "main",
+      headBranch,
+      headSha: "abc",
+      event,
+      status: "completed",
+      conclusion: "success",
+      runStartedAt: new Date(at - minutesAgo * 60_000),
+      githubUpdatedAt: new Date(at),
+    });
+  await run(1, "pull_request", "fix-a", 120);
+  await run(2, "pull_request", "fix-b", 90);
+  // An earlier branch evaluation's push run isn't a baseline run.
+  await run(3, "push", "relayrunner/benchmark-namespace", 80);
+  let jobId = 1;
+  for (const [runId, ms] of [
+    [1, 100_000],
+    [2, 120_000],
+    [3, 1_000],
+  ] as const)
+    await db.insert(schema.jobTiming).values({
+      id: jobId++,
+      installationId: 8,
+      repositoryId: 5,
+      repositoryFullName: "acme/web",
+      runId,
+      runAttempt: 1,
+      workflowName: "CI",
+      name: "test",
+      labels: ["ubuntu-latest"],
+      conclusion: "success",
+      queuedAt: new Date(at - 60 * 60_000),
+      startedAt: new Date(at - 60 * 60_000),
+      completedAt: new Date(at - 60 * 60_000 + ms),
+    });
+  const report = await evaluationReport(db, "w1", "e1");
+  expect(report.headSha).toBe(sha);
+  expect(report.baseline).toMatchObject({ from: "pull_request", runs: 2, medianMs: 110_000 });
+  expect((await evaluationWorkflows(db, "w1"))[0]).toMatchObject({
+    baselineRuns: 2,
+    medianMs: 110_000,
+  });
 });

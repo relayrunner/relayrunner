@@ -27,6 +27,17 @@ const StartBody = z.object({
   provider: z.string().trim().min(1).max(64),
   vcpus: z.number().int().min(1).max(64),
   workflowName: z.string().trim().max(256).nullish(),
+  // `relayrunner benchmark` on a repo that doesn't route the workflow on its default branch: the
+  // branch it's about to push and the commit, whose push run becomes attempt 1.
+  push: z
+    .object({
+      branch: z.string().trim().min(1).max(255),
+      sha: z
+        .string()
+        .regex(/^[0-9a-f]{40}$/i)
+        .transform((sha) => sha.toLowerCase()),
+    })
+    .nullish(),
 });
 
 const Id = z.coerce.number().int().positive();
@@ -109,8 +120,10 @@ export const evaluationHandlers = new Hono<AppEnv>()
     const body = StartBody.safeParse(await c.req.json().catch(() => null));
     if (!body.success) throw new AppError("INVALID_REQUEST");
     const { workspace } = c.var;
+    const { push, ...rest } = body.data;
     const id = await startEvaluation(c.env, c.var.db, {
-      ...body.data,
+      ...rest,
+      ...(push && { push }),
       workspaceId: workspace.id,
       installationId: workspace.installationId,
       userId: c.var.user?.id ?? null,

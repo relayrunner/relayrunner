@@ -129,6 +129,7 @@ export function sampleEvaluation(
     workflow: "CI",
     workflowPath: ".github/workflows/ci.yml",
     ref: "main",
+    headSha: null,
     runs: EVALUATION_RUNS,
     runId: state === "waiting" ? null : 4421,
     createdAt: Date.now() - 40 * 60_000,
@@ -146,7 +147,7 @@ export function sampleEvaluation(
           }))
         : attempts,
     // Today on 4 vCPU GitHub-hosted runners: 14 billed minutes at $0.016, so the sample reads as a saving.
-    baseline: { runs: 20, medianMs: 520_000, waitMs: 12_000, usd: 0.224 },
+    baseline: { from: "default_branch", runs: 20, medianMs: 520_000, waitMs: 12_000, usd: 0.224 },
     cold:
       done >= 1
         ? { ms: SAMPLE_RUN_MS[0]!, waitMs: 7_000, usd: SAMPLE_RUN_USD[0]! }

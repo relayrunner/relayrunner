@@ -1,7 +1,13 @@
 // One evaluation's page (`?id`): its header, the runs while they go, then the results.
 import { SectionBoundary } from "@/components/error-boundary";
 import { Link } from "@tanstack/react-router";
-import { ArrowRightIcon, ArrowUpRightIcon, RotateCcwIcon, TriangleAlertIcon } from "lucide-react";
+import {
+  ArrowRightIcon,
+  ArrowUpRightIcon,
+  LoaderCircleIcon,
+  RotateCcwIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { CodeBlock } from "@/components/code-block";
 import { providerStyle, TILE } from "@/components/providers";
@@ -87,14 +93,18 @@ export function EvaluationView({
       </>
     );
   const again = () => setRefresh((n) => n + 1);
-  // Still waiting on a dispatch, the evaluation is part of setup; once it runs there's no going
-  // back through the steps, so they give way to the run's details and what to do next.
+  // Still waiting on a dispatch or a push, the evaluation is part of setup; once it runs there's no
+  // going back through the steps, so they give way to the run's details and what to do next.
   if (report.state === "waiting")
     return (
       <>
         <EvaluateHeader provider={provider} />
         <EvaluateStepper at={EVALUATE_STEP.choose} provider={provider} />
-        <NoDispatch report={report} editable={editable} onChange={again} />
+        {report.headSha ? (
+          <PushWait report={report} editable={editable} onChange={again} />
+        ) : (
+          <NoDispatch report={report} editable={editable} onChange={again} />
+        )}
       </>
     );
   return (
@@ -130,6 +140,57 @@ function NextSteps({ report }: { report: EvaluationReport }) {
             <ArrowRightIcon />
           </Link>
         </Button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A branch evaluation from `relayrunner benchmark`, waiting for the push of its commit to start the
+ * workflow. The API gives up after 15 minutes.
+ */
+function PushWait({
+  report,
+  editable,
+  onChange,
+}: {
+  report: EvaluationReport;
+  editable: boolean;
+  onChange: () => void;
+}) {
+  const title = report.workflow ?? workflowFile(report.workflowPath);
+  const [busy, setBusy] = useState(false);
+  const act = (call: () => Promise<unknown>) => async () => {
+    setBusy(true);
+    await call().catch(() => undefined);
+    setBusy(false);
+    onChange();
+  };
+  return (
+    <div className="grid max-w-3xl gap-6">
+      <RunMeta report={report} />
+      <div className="flex items-start gap-2 rounded-xl border bg-card p-4 text-sm">
+        <LoaderCircleIcon aria-hidden className="mt-0.5 size-4 shrink-0 animate-spin text-run" />
+        <div className="grid gap-1">
+          <span className="font-medium">
+            Waiting for {title} to start on {report.ref}
+          </span>
+          <span className="text-muted-foreground">
+            Run 1 is the run that the push of {report.headSha?.slice(0, 7)} starts, and the other
+            runs follow it. If the workflow hasn't started 15 minutes after this evaluation began,
+            the evaluation stops and you can start another.
+          </span>
+        </div>
+      </div>
+      {editable && (
+        <div className="flex flex-wrap items-center gap-3">
+          <Button variant="outline" disabled={busy} onClick={act(() => retryEvaluation(report.id))}>
+            Look again now
+          </Button>
+          <Button variant="ghost" disabled={busy} onClick={act(() => cancelEvaluation(report.id))}>
+            Cancel
+          </Button>
+        </div>
       )}
     </div>
   );

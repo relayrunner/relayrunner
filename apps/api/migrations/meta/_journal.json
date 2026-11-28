@@ -659,6 +659,13 @@
       "when": 1795881089912,
       "tag": "20261128155129_operator_ping_sent",
       "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "6",
+      "when": 1795886850871,
+      "tag": "20261128172730_evaluation_head_sha",
+      "breakpoints": true
     }
   ]
 }

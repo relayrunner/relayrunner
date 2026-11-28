@@ -262,6 +262,26 @@ export async function findDispatchedRun(
   return run?.id ?? null;
 }
 
+/**
+ * The run a push of `sha` to `branch` started for a workflow, for a branch evaluation that was
+ * started after its push. Null when GitHub lists none yet.
+ */
+export async function findPushRun(
+  token: string,
+  repo: string,
+  workflowPath: string,
+  branch: string,
+  sha: string,
+): Promise<number | null> {
+  const body = await getJson<{ workflow_runs?: { id: number; path?: string | null }[] }>(
+    token,
+    `/repos/${repo}/actions/runs?event=push&branch=${encodeURIComponent(branch)}&head_sha=${encodeURIComponent(sha)}&per_page=20`,
+  );
+  // A run's `path` is the workflow file, with `@ref` on a reusable workflow's.
+  const run = (body.workflow_runs ?? []).find((each) => each.path?.split("@")[0] === workflowPath);
+  return run?.id ?? null;
+}
+
 /** Re-runs every job of a finished run as a new attempt (Actions write). Null on success. */
 export async function rerunRun(token: string, repo: string, runId: number): Promise<string | null> {
   return postForMessage(token, `/repos/${repo}/actions/runs/${runId}/rerun`);

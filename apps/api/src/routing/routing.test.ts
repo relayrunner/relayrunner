@@ -458,6 +458,22 @@ describe("jobContext", () => {
     github: { t: 2, d: entries.map(([k, v]) => ({ k, v })) },
   });
 
+  test("reads the run's commit, for a branch evaluation's push run", () => {
+    const of = (sha: unknown) =>
+      jobContext(
+        github([
+          ["repository", "a/b"],
+          ["run_id", "5"],
+          ["sha", sha],
+        ]),
+      )?.sha;
+    expect(of("0123456789ABCDEF0123456789abcdef01234567")).toBe(
+      "0123456789abcdef0123456789abcdef01234567",
+    );
+    expect(of("abc")).toBeUndefined();
+    expect(of(7)).toBeUndefined();
+  });
+
   test("reads the repo and run id from the job's github context", () => {
     expect(
       jobContext(

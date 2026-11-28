@@ -569,6 +569,9 @@ export interface JobContext extends RelayInputs {
   // re-run by someone else. The context has only the login: the id is the actor's when the logins
   // match, else null until the pick looks it up (resolveTriggeredBy).
   triggeredBy: GithubActor | null;
+  // The commit the run is for (`github.sha`), which matches a branch evaluation's pushed commit on
+  // a push run. Left out when missing.
+  sha?: string;
   // The relay's `os`, `arch` and `cpus` inputs (relayShape), left out when it sets none.
   shape?: RelayShape;
 }
@@ -608,6 +611,7 @@ export function jobContext(contextData: unknown): JobContext | null {
   const workflow = scalar(github.get("workflow"));
   const startedBy = actorOf(scalar(github.get("actor")), scalar(github.get("actor_id")));
   const triggeringLogin = scalar(github.get("triggering_actor"));
+  const sha = scalar(github.get("sha"));
   const triggeredBy =
     typeof triggeringLogin === "string" && triggeringLogin
       ? {
@@ -624,6 +628,7 @@ export function jobContext(contextData: unknown): JobContext | null {
     ...byRunnerKey((key) => parseLabels(scalar(inputs?.get(key)))),
     startedBy,
     triggeredBy,
+    ...(typeof sha === "string" && /^[0-9a-f]{40}$/i.test(sha) && { sha: sha.toLowerCase() }),
     ...(hasShape(shape) && { shape }),
   };
 }

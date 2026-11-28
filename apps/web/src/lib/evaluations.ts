@@ -76,12 +76,16 @@ export interface EvaluationReport {
   workflow: string | null;
   workflowPath: string;
   ref: string;
+  /** On a branch `relayrunner benchmark` pushed: the commit whose push run is run 1. */
+  headSha: string | null;
   runs: number;
   runId: number | null;
   createdAt: number;
   finishedAt: number | null;
   attempts: Attempt[];
   baseline: {
+    /** The default branch's runs, or pull requests' for a workflow that runs only on them. */
+    from: "default_branch" | "pull_request";
     runs: number;
     medianMs: number | null;
     waitMs: number | null;
