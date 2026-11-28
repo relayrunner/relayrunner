@@ -1,5 +1,18 @@
+import { globSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
+
+// Vitest's default glob walks the whole repo, including agent worktrees under `.claude/`.
+const testFiles = ["apps", "packages", "tests"].flatMap((dir) =>
+  globSync(`${dir}/**/*.{test,spec}.{ts,tsx,mts,cts,js,mjs}`, {
+    exclude: (path) => path.includes("node_modules"),
+  }),
+);
+const mocksModules = (file: string) => /\bvi\.(do)?[mM]ock\(/.test(readFileSync(file, "utf8"));
+const tests = {
+  shared: testFiles.filter((file) => !mocksModules(file)),
+  isolated: testFiles.filter(mocksModules),
+};
 
 export default defineConfig({
   // `.md` imports as text, the way Wrangler bundles them (apps/agents/src/skills.ts).
@@ -19,10 +32,21 @@ export default defineConfig({
     },
   },
   test: {
-    // Vitest's default glob walks the whole repo, including agent worktrees under `.claude/`.
-    include: ["{apps,packages,tests}/**/*.{test,spec}.?(c|m)[jt]s?(x)"],
     // Generous for slow CI runners: an API test that enrolls a machine makes dozens of requests.
     testTimeout: 15_000,
     setupFiles: ["tests/no-network.ts"],
+    projects: [
+      // Most files share one module graph per worker, so each doesn't load the app again. That
+      // load was about two thirds of the suite's time.
+      {
+        extends: true,
+        test: { name: "shared", include: tests.shared, isolate: false },
+      },
+      // A file that mocks a module gets its own graph, or the mock would leak into other files.
+      {
+        extends: true,
+        test: { name: "isolated", include: tests.isolated, isolate: true },
+      },
+    ],
   },
 });

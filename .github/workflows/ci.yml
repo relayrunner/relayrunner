@@ -18,8 +18,8 @@ permissions:
   contents: read
 
 jobs:
-  # Asks RelayRunner where to run `check`: any provider in the workspace's Router with a Linux
-  # runner, at the job's size from the Router page. The repo is public, so it never gets a machine.
+  # Asks RelayRunner where to run `check` and `cli`: any provider in the workspace's Router with a
+  # Linux runner, at the job's size from the Router page. The repo is public, so it never gets a machine.
   relay:
     uses: relayrunner/actions/.github/workflows/relay.yml@v1
     with:
@@ -35,21 +35,47 @@ jobs:
       - uses: useblacksmith/checkout@v1
         with:
           persist-credentials: false
-          # A pull request checks out its merge commit; HEAD^1 is the base, for the CLI check below.
-          fetch-depth: 2
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm check
+      # `pnpm check` (package.json), with the tests running beside the other checks instead of
+      # after them. Each side's output prints as its own group once both finish.
+      - name: Lint, type-check, and test
+        run: |
+          set +e
+          pnpm test > "$RUNNER_TEMP/test.log" 2>&1 &
+          tests=$!
+          (pnpm lint && pnpm knip && pnpm format:check && pnpm typecheck) > "$RUNNER_TEMP/static.log" 2>&1
+          static=$?
+          wait "$tests"
+          test=$?
+          echo "::group::Lint, knip, format, and type-check (exit $static)"; cat "$RUNNER_TEMP/static.log"; echo "::endgroup::"
+          echo "::group::Tests (exit $test)"; cat "$RUNNER_TEMP/test.log"; echo "::endgroup::"
+          [ "$static" -eq 0 ] || echo "::error::Lint, knip, format, or type-check failed"
+          [ "$test" -eq 0 ] || echo "::error::Tests failed"
+          [ "$static" -eq 0 ] && [ "$test" -eq 0 ]
       # Keeps page code out of the dashboard's first load (scripts/web-entry-size.mjs).
       - name: Check the dashboard's first load
         run: pnpm --filter @relayrunner/web build && node scripts/web-entry-size.mjs
       # A changeset naming anything but the CLI or the Mac app would stop the
       # Release workflow after merge, so catch it here.
       - run: pnpm changeset:lint
+
+  # The CLI, which npm ships and the Mac menu bar app bundles. Its own job, beside `check`, so
+  # its Rust build doesn't wait behind the TypeScript checks. It needs Node but not pnpm.
+  cli:
+    name: Test the Rust CLI
+    needs: relay
+    runs-on: ${{ needs.relay.outputs.runner }}
+    steps:
+      - uses: useblacksmith/checkout@v1
+        with:
+          persist-credentials: false
+          # A pull request checks out its merge commit; HEAD^1 is the base, for the check below.
+          fetch-depth: 2
       # Pull requests that leave the CLI alone skip its steps. Main always runs them.
       - name: Check for CLI changes
         id: cli
@@ -62,11 +88,14 @@ jobs:
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
+      - uses: actions/setup-node@v6
+        if: steps.cli.outputs.changed != 'false'
+        with:
+          node-version-file: .nvmrc
       - uses: Swatinem/rust-cache@v2
         if: steps.cli.outputs.changed != 'false'
         with:
           workspaces: apps/cli
-      # The CLI, which npm ships and the Mac menu bar app bundles.
       - name: Test the Rust CLI
         if: steps.cli.outputs.changed != 'false'
         working-directory: apps/cli
