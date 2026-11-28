@@ -473,10 +473,11 @@ fn start(credentials: &Credentials, args: &Args, scope: &mut Scope) -> Result<i3
         .map(|(owner, _)| owner.to_string());
 
     // The provider: named, or picked from the ones an evaluation can run on.
-    let providers = get(credentials, "/providers", scope)?["providers"]
+    let mut providers = get(credentials, "/providers", scope)?["providers"]
         .as_array()
         .cloned()
         .unwrap_or_default();
+    providers.sort_by_key(|p| str_of(&p["name"]).to_lowercase());
     let ids: Vec<&str> = providers.iter().map(|p| str_of(&p["id"])).collect();
     let provider = match args.target.as_deref() {
         Some(wanted) => providers
