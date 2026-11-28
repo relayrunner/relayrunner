@@ -134,7 +134,11 @@ export async function evaluationWorkflows(
       sum(${runs.conclusion} = 'success' and ${runs.event} = 'pull_request') as pull_request_runs,
       max(${runs.event} = 'workflow_dispatch') as dispatched,
       max(exists (select 1 from ${jobs} where ${jobs.runId} = ${runs.id}
-        and ${jobs.runAttempt} = ${runs.runAttempt} and ${PICK})) as relayed
+        and ${jobs.runAttempt} = ${runs.runAttempt} and ${PICK})
+        -- An evaluation's own run says nothing about how the workflow runs day to day: a branch
+        -- evaluation's push run has relay jobs that the default branch doesn't.
+        and not exists (select 1 from ${table} where ${table.repositoryId} = ${runs.repositoryId}
+          and ${table.runId} = ${runs.id})) as relayed
     from ${runs}
     where ${inWorkspace(workspaceId, runs.installationId)} and ${runs.runStartedAt} >= ${since}
       and ${runs.workflowPath} is not null

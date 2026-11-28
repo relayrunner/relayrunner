@@ -664,6 +664,51 @@ test("a push that never ran the workflow stops holding it after 15 minutes", asy
   });
 });
 
+test("a branch evaluation's own run doesn't make its workflow look routed", async () => {
+  const now = Date.now();
+  // The evaluation's push run on its branch had relay jobs; the default branch's runs don't.
+  await evaluation({
+    runId: 7,
+    ref: "relayrunner/benchmark-namespace",
+    headSha: sha,
+    state: "done",
+  });
+  const run = (id: number, headBranch: string, event: string) =>
+    db.insert(schema.workflowRun).values({
+      id,
+      runAttempt: 1,
+      installationId: 8,
+      repositoryId: 5,
+      repositoryFullName: "acme/web",
+      workflowName: "CI",
+      workflowPath: ".github/workflows/ci.yml",
+      defaultBranch: "main",
+      headBranch,
+      headSha: "abc",
+      event,
+      status: "completed",
+      conclusion: "success",
+      runStartedAt: new Date(now - 60_000),
+      githubUpdatedAt: new Date(now),
+    });
+  await run(7, "relayrunner/benchmark-namespace", "push");
+  await run(8, "fix-a", "pull_request");
+  await db.insert(schema.jobTiming).values({
+    id: 1,
+    installationId: 8,
+    repositoryId: 5,
+    repositoryFullName: "acme/web",
+    runId: 7,
+    runAttempt: 1,
+    name: "relay",
+    labels: ["relayrunner"],
+    queuedAt: new Date(now - 60_000),
+    startedAt: new Date(now - 59_000),
+    completedAt: new Date(now - 58_000),
+  });
+  expect((await evaluationWorkflows(db, "w1", now))[0]?.relayed).toBe(false);
+});
+
 test("a workflow that runs only on pull requests compares with its pull request runs", async () => {
   const at = Date.now() - 60 * 60_000;
   await evaluation({
