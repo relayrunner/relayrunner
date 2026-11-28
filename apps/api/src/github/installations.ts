@@ -4,6 +4,7 @@ import { type Db, schema } from "../db/index.ts";
 import type { GitHubInstallation } from "./github.ts";
 import { runnerScope } from "./runners-api.ts";
 import { isExpired } from "./user-tokens.ts";
+import { enqueueOperatorPing } from "../operator/ping-queue.ts";
 
 // Records what GitHub says about an installation: the account it's on, which repos it sees, and
 // whether it's suspended. `observedAt` orders updates: a retried `suspend` that lands after a newer
@@ -68,18 +69,24 @@ export async function ensureWorkspace(db: Db, installationId: number) {
         target: schema.workspace.installationId,
         set: { ...fields, slug },
       })
-      .returning({ id: schema.workspace.id });
+      .returning({ id: schema.workspace.id, createdAt: schema.workspace.createdAt });
+  let row: { id: string; createdAt: Date };
   try {
-    const [row] = await upsert(fields.slug);
-    return row!.id;
+    [row] = (await upsert(fields.slug)) as [typeof row];
   } catch (error) {
     // Another workspace still holds the login as its slug: an account renamed to a login another
     // install had, before that one's rename reached us. Installation ids never collide.
     if (!String(error).includes("workspace.slug")) throw error;
-    const [row] = await upsert(`${fields.slug}-${installationId}`);
-    return row!.id;
+    [row] = (await upsert(`${fields.slug}-${installationId}`)) as [typeof row];
   }
+  // A workspace made just now: tell operators (the consumer posts it once).
+  if (row.createdAt.getTime() > Date.now() - NEW_WORKSPACE_MS)
+    await enqueueOperatorPing({ kind: "install", workspaceId: row.id });
+  return row.id;
 }
+
+// How recently a workspace counts as made by this ensureWorkspace call, for its install ping.
+const NEW_WORKSPACE_MS = 10 * 60 * 1000;
 
 /** The workspace of an installation, or null when there's none (an install we never recorded). */
 export async function workspaceIdForInstallation(db: Db, installationId: number) {

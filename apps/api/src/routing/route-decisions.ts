@@ -4,6 +4,7 @@ import { HOSTED_PROVIDER_IDS } from "@relayrunner/providers";
 import { relayInputs } from "@relayrunner/runner-order";
 import { and, desc, eq, inArray, lt } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
+import { enqueueOperatorPing } from "../operator/ping-queue.ts";
 import type { JobContext, RouteDecision } from "./routing.ts";
 
 const table = schema.routeDecision;
@@ -57,6 +58,9 @@ export async function recordPick(db: Db, pick: PickRecord) {
         triggeredByLogin: context.triggeredBy?.login ?? null,
       })
       .onConflictDoNothing();
+  // A run on a machine may be the workspace's first, which operators hear about.
+  if (decision?.runner != null && decision.step === "machine" && pick.repositoryId !== null)
+    await enqueueOperatorPing({ kind: "first_machine_run", workspaceId: pick.workspaceId });
   if (pick.reason !== null)
     await recordEvent(db, {
       workspaceId: pick.workspaceId,

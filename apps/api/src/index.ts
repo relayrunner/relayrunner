@@ -9,7 +9,8 @@ import type { Env } from "./env.ts";
 import { purgeOldJobTimings } from "./ingest/job-timings.ts";
 import { loadCatalog } from "./providers/provider-catalog.ts";
 import { sendOperatorDigests } from "./operator/operator-digest.ts";
-import { sendOperatorPings } from "./operator/operator-pings.ts";
+import { handleOperatorPingBatch, sendOperatorPings } from "./operator/operator-pings.ts";
+import { OPERATOR_PINGS_QUEUE, type OperatorPingMessage } from "./operator/ping-queue.ts";
 import { sendProductEvents } from "./operator/product-events.ts";
 import { checkPrices } from "./providers/price-check.ts";
 import { purgeExpiredAiAnswers, purgeOldActivity } from "./ingest/retention.ts";
@@ -61,13 +62,15 @@ export default {
       return handleTelemetryBatch(batch as MessageBatch<TelemetryMessage>, env);
     if (batch.queue === JOB_LOG_QUEUE)
       return handleJobLogBatch(batch as MessageBatch<JobLogMessage>, env);
+    if (batch.queue === OPERATOR_PINGS_QUEUE)
+      return handleOperatorPingBatch(batch as MessageBatch<OperatorPingMessage>, env);
     return handleWebhookBatch(batch as MessageBatch<WebhookMessage>, env);
   },
   // Every 15 minutes: queue a read of each org's Actions usage from GitHub billing (#116), rescue
   // stuck relay jobs, queue a sweep for leftover pick runners, end routed jobs the Router lost
   // track of (src/routing/pick-sweep.ts), check which hosted provider runner types stopped picking up jobs
   // (src/routing/provider-health.ts), and post the
-  // window's operator pings to Slack (src/operator/operator-pings.ts) and its product events to PostHog
+  // window's rolled-up operator pings to Slack (src/operator/operator-pings.ts) and its product events to PostHog
   // (src/operator/product-events.ts). Hourly: alert when
   // webhook dead letters pile up, drop job timings, workflow runs and Activity rows past retention, reconcile
   // which orgs installed the Spend App (src/github/spend-app.ts) and which enterprises installed the App
@@ -117,5 +120,5 @@ export default {
   },
 } satisfies ExportedHandler<
   Env,
-  WebhookMessage | InstallationTask | TelemetryMessage | JobLogMessage
+  WebhookMessage | InstallationTask | TelemetryMessage | JobLogMessage | OperatorPingMessage
 >;

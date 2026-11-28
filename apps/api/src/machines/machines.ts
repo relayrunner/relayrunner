@@ -14,6 +14,7 @@ import { type RunnerRelease, runnerUpdate } from "./runner-releases.ts";
 import type { MachineSharing } from "@relayrunner/activity";
 import { isolatedLabels, machineLabels } from "../routing/routing.ts";
 import { log } from "../log.ts";
+import { enqueueOperatorPing } from "../operator/ping-queue.ts";
 
 // Machine tokens: what `relayrunner connect` holds after enrolling, and sends on the MachineLink
 // WebSocket upgrade. Only their SHA-256 is stored, so a leaked database can't impersonate a
@@ -532,16 +533,19 @@ export async function recordMacAppFirstUse(
   now: Date,
 ) {
   if (!macAppVersion || !machine.userId || machine.macAppVersion) return;
-  await db
+  const saved = await db
     .insert(schema.macAppFirstUse)
     .values({ userId: machine.userId, machineId: machine.id, macAppVersion, firstUsedAt: now })
     .onConflictDoNothing()
-    .catch((error: unknown) =>
+    .returning({ userId: schema.macAppFirstUse.userId })
+    .catch((error: unknown) => {
       log.warn("machine.mac_app_first_use_not_saved", "Mac app first use not saved", {
         machineId: machine.id,
         error,
-      }),
-    );
+      });
+      return [];
+    });
+  if (saved.length > 0) await enqueueOperatorPing({ kind: "mac_app", userId: machine.userId });
 }
 
 /**

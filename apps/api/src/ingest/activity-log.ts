@@ -1,6 +1,7 @@
 // Writes to a workspace's Activity log. Reading it, for the Activity page, is activity.ts.
 import { ActivityEvent } from "@relayrunner/activity";
 import { type Db, schema } from "../db/index.ts";
+import { enqueueOperatorPing } from "../operator/ping-queue.ts";
 
 const table = schema.activityEvent;
 
@@ -31,4 +32,7 @@ export async function recordEvent(db: Db, event: NewActivityEvent) {
       occurredAt: event.occurredAt ?? new Date(),
     })
     .onConflictDoNothing();
+  // A machine arriving may be the workspace's first, which operators hear about.
+  if (type === "machine.enrolled" || type === "machine.connected")
+    await enqueueOperatorPing({ kind: "first_machine", workspaceId: event.workspaceId });
 }

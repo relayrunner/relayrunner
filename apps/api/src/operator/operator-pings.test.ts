@@ -5,11 +5,16 @@ import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import {
   collectOperatorPings,
+  FIRST_FRESH_MS,
+  handleOperatorPingBatch,
+  loadExclusions,
   parseGithubIds,
   PING_WINDOW_MS,
-  pingUninstall,
+  renderOperatorPing,
   sendOperatorPings,
+  uninstallPingText,
 } from "./operator-pings.ts";
+import type { OperatorPingMessage } from "./ping-queue.ts";
 import { SETTLE_MS } from "../routing/stickiness.ts";
 import * as testing from "../testing.ts";
 
@@ -158,10 +163,11 @@ async function ciRun(installationId: number, seenAt: Date, relayed: boolean, bra
 
 async function startEvaluation(workspaceId: string, startedById: string, createdAt: Date) {
   ids += 1;
+  const id = `pings-eval-${ids}`;
   await createDb(env.DB)
     .insert(schema.evaluation)
     .values({
-      id: `pings-eval-${ids}`,
+      id,
       workspaceId,
       installationId: 8,
       repositoryId: 6_000 + ids,
@@ -177,6 +183,7 @@ async function startEvaluation(workspaceId: string, startedById: string, created
       startedById,
       createdAt,
     });
+  return id;
 }
 
 function window() {
@@ -188,74 +195,147 @@ function about(pings: string[], name: string) {
   return pings.filter((ping) => ping.includes(name));
 }
 
+/** A queued ping's text, leaving out `ignored` test accounts. */
+function render(message: OperatorPingMessage, ignored: number[] = [], now = Date.now()) {
+  const db = createDb(env.DB);
+  return renderOperatorPing(db, message, now, () => loadExclusions(db, ignored));
+}
+
+/** A queue batch of `bodies`, recording what was acked and retried. */
+function batchOf(...bodies: OperatorPingMessage[]) {
+  const acked: OperatorPingMessage[] = [];
+  const retried: OperatorPingMessage[] = [];
+  const messages = bodies.map((body) => ({
+    id: crypto.randomUUID(),
+    timestamp: new Date(),
+    attempts: 1,
+    body,
+    ack: () => acked.push(body),
+    retry: () => retried.push(body),
+  }));
+  const batch = {
+    queue: "relayrunner-operator-pings",
+    messages,
+    ackAll: () => acked.push(...bodies),
+    retryAll: () => retried.push(...bodies),
+  } as unknown as MessageBatch<OperatorPingMessage>;
+  return { batch, acked, retried };
+}
+
+function slackTexts(fetcher: { mock: { calls: unknown[][] } }) {
+  return fetcher.mock.calls.map(
+    (call) => (JSON.parse((call[1] as RequestInit).body as string) as { text: string }).text,
+  );
+}
+
 describe("operator pings", () => {
   test("pings a signup and an App install", async () => {
     const { workspace: ws, user } = await workspace("Kiln Dev");
-    const { since, until } = window();
-    const pings = await collectOperatorPings(createDb(env.DB), since, until);
-    expect(about(pings, user.email)).toEqual([`:wave: New signup: *${user.name}* (${user.email})`]);
-    expect(about(pings, ws.slug)).toEqual([
+    expect(await render({ kind: "signup", userId: user.id })).toBe(
+      `:wave: New signup: *${user.name}* (${user.email})`,
+    );
+    expect(await render({ kind: "install", workspaceId: ws.id })).toBe(
       `:electric_plug: App installed on the org *<https://github.com/${ws.slug}|${ws.slug}>* (all repos)`,
-    ]);
+    );
+    // A sign-in re-saving an old workspace isn't an install.
+    expect(
+      await render({ kind: "install", workspaceId: ws.id }, [], Date.now() + FIRST_FRESH_MS + 1),
+    ).toBeNull();
   });
 
-  test("pings a workspace's first machine once, not later arrivals", async () => {
+  test("pings a workspace's first machine, not one that arrived long ago", async () => {
     const { workspace: ws } = await workspace("First Machine");
     const now = Date.now();
     await machineArrives(ws.id, "machine.enrolled", new Date(now - 1_000));
     await machineArrives(ws.id, "machine.connected", new Date(now - 500));
-    const db = createDb(env.DB);
-    const { since, until } = window();
-    expect(about(await collectOperatorPings(db, since, until), "First Machine")).toEqual([
+    expect(await render({ kind: "first_machine", workspaceId: ws.id })).toBe(
       ":computer: *First Machine*: first machine connected, studio (Mac mini, macos)",
-    ]);
-
-    // The next window: another connect isn't a first.
-    await machineArrives(ws.id, "machine.connected", new Date(until.getTime() + 1_000));
-    const later = await collectOperatorPings(db, until, new Date(until.getTime() + PING_WINDOW_MS));
-    expect(about(later, "First Machine")).toEqual([]);
+    );
+    // A reconnect hours later: the first arrival is old news.
+    expect(
+      await render({ kind: "first_machine", workspaceId: ws.id }, [], now + FIRST_FRESH_MS + 1),
+    ).toBeNull();
   });
 
-  test("pings someone's first use of the Mac app once", async () => {
+  test("pings someone's first use of the Mac app", async () => {
     const { workspace: ws, user } = await workspace("Mac Co");
     await macAppUse(user.id, ws.id, new Date(Date.now() - 500));
-    const db = createDb(env.DB);
-    const { since, until } = window();
-    expect(about(await collectOperatorPings(db, since, until), "Mac Co")).toEqual([
+    expect(await render({ kind: "mac_app", userId: user.id })).toBe(
       `:apple: *${user.name}* started using the Mac app 0.7.0 on studio (MacBook Pro) for *Mac Co*`,
-    ]);
-    const later = await collectOperatorPings(db, until, new Date(until.getTime() + PING_WINDOW_MS));
-    expect(about(later, "Mac Co")).toEqual([]);
+    );
   });
 
-  test("pings a workspace's first run on a machine once", async () => {
+  test("pings a workspace's first run on a machine, not one long ago", async () => {
     const { workspace: ws } = await workspace("First Run");
     const now = Date.now();
     await machineRun(ws.id, new Date(now - 2_000));
     await machineRun(ws.id, new Date(now - 1_000));
-    const db = createDb(env.DB);
-    const { since, until } = window();
-    expect(about(await collectOperatorPings(db, since, until), "First Run")).toEqual([
+    expect(await render({ kind: "first_machine_run", workspaceId: ws.id })).toBe(
       ":tada: *First Run*: first run routed to a machine, started by dana",
-    ]);
-    await machineRun(ws.id, new Date(until.getTime() + 1_000));
-    const later = await collectOperatorPings(db, until, new Date(until.getTime() + PING_WINDOW_MS));
-    expect(about(later, "First Run")).toEqual([]);
+    );
+    expect(
+      await render({ kind: "first_machine_run", workspaceId: ws.id }, [], now + FIRST_FRESH_MS + 1),
+    ).toBeNull();
   });
 
   test("pings each evaluation started, and not one an operator started", async () => {
     const { workspace: ws, user } = await workspace("Eval Co");
-    await startEvaluation(ws.id, user.id, new Date(Date.now() - 1_000));
-    const db = createDb(env.DB);
-    const { since, until } = window();
-    expect(about(await collectOperatorPings(db, since, until), "Eval Co")).toEqual([
+    const id = await startEvaluation(ws.id, user.id, new Date(Date.now() - 1_000));
+    expect(await render({ kind: "evaluation", evaluationId: id })).toBe(
       `:test_tube: *Eval Co* started evaluating *Blacksmith* (4 vCPU, 5 runs) on <https://github.com/acme/web/blob/HEAD/.github/workflows/ci.yml|acme/web › CI>, started by ${user.name}`,
-    ]);
-
+    );
+    const db = createDb(env.DB);
     await db.update(schema.user).set({ role: "operator" }).where(eq(schema.user.id, user.id));
-    await startEvaluation(ws.id, user.id, new Date(until.getTime() + 1_000));
-    const later = await collectOperatorPings(db, until, new Date(until.getTime() + PING_WINDOW_MS));
-    expect(about(later, "Eval Co")).toEqual([]);
+    const later = await startEvaluation(ws.id, user.id, new Date());
+    expect(await render({ kind: "evaluation", evaluationId: later })).toBeNull();
+  });
+
+  test("the queue posts a ping once, however often it's queued", async () => {
+    const { workspace: ws } = await workspace("Once Co");
+    await machineArrives(ws.id, "machine.enrolled", new Date());
+    await machineArrives(ws.id, "machine.connected", new Date());
+    const fetcher = vi.fn(async () => new Response("ok"));
+    const env2 = { ...env, OPERATOR_SLACK_WEBHOOK_URL: "https://hooks.slack.com/x" };
+    const message: OperatorPingMessage = { kind: "first_machine", workspaceId: ws.id };
+    const first = batchOf(message, message);
+    await handleOperatorPingBatch(first.batch, env2, Date.now(), fetcher as never);
+    const second = batchOf(message);
+    await handleOperatorPingBatch(second.batch, env2, Date.now(), fetcher as never);
+    expect(slackTexts(fetcher)).toEqual([
+      ":computer: *Once Co*: first machine connected, studio (Mac mini, macos)",
+    ]);
+    expect(first.acked).toHaveLength(2);
+    expect(second.acked).toHaveLength(1);
+  });
+
+  test("a failed post retries, and the retry still posts", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { user } = await workspace("Retry Co");
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("no", { status: 500 }))
+      .mockResolvedValue(new Response("ok"));
+    const env2 = { ...env, OPERATOR_SLACK_WEBHOOK_URL: "https://hooks.slack.com/x" };
+    const message: OperatorPingMessage = { kind: "signup", userId: user.id };
+    const failed = batchOf(message, { kind: "text", text: "after" });
+    await handleOperatorPingBatch(failed.batch, env2, Date.now(), fetcher as never);
+    expect(failed.retried).toEqual([message]);
+    expect(failed.acked).toEqual([{ kind: "text", text: "after" }]);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("operator ping not sent"));
+
+    const retry = batchOf(message);
+    await handleOperatorPingBatch(retry.batch, env2, Date.now(), fetcher as never);
+    expect(retry.acked).toEqual([message]);
+    expect(slackTexts(fetcher).filter((text) => text.includes(user.email))).toHaveLength(2);
+    error.mockRestore();
+  });
+
+  test("the queue drops pings without a Slack webhook", async () => {
+    const fetcher = vi.fn(async () => new Response("ok"));
+    const { batch, acked } = batchOf({ kind: "text", text: "hi" });
+    await handleOperatorPingBatch(batch, env, Date.now(), fetcher as never);
+    expect(acked).toHaveLength(1);
+    expect(fetcher).not.toHaveBeenCalled();
   });
 
   test("batches unroutable runs into one ping per workspace, naming the latest", async () => {
@@ -314,23 +394,19 @@ describe("operator pings", () => {
     expect(about(await collectOperatorPings(db, since, until), "Branch Co")).toEqual([]);
   });
 
-  test("pings an uninstall before the workspace is forgotten", async () => {
+  test("writes an uninstall's ping before the workspace is forgotten", async () => {
     const { workspace: ws } = await workspace("Gone Co");
     const db = createDb(env.DB);
     const [row] = await db
       .select({ installationId: schema.workspace.installationId })
       .from(schema.workspace)
       .where(eq(schema.workspace.id, ws.id));
-    const fetcher = vi.fn().mockResolvedValue(new Response("ok"));
-    const env2 = { ...env, OPERATOR_SLACK_WEBHOOK_URL: "https://hooks.slack.com/x" };
     const at = Date.now() + 3 * 24 * 3_600_000;
-    const sent = await pingUninstall(env2, db, row!.installationId, at, fetcher as never);
-    expect(sent).toBe(true);
-    const body = JSON.parse(fetcher.mock.calls[0]![1].body as string) as { text: string };
-    expect(body.text).toMatch(/^:wastebasket: App uninstalled from the .+ after 3 days$/);
+    expect(await uninstallPingText(env, db, row!.installationId, at)).toMatch(
+      /^:wastebasket: App uninstalled from the .+ after 3 days$/,
+    );
     // Already gone (an operator delete): nothing to say.
-    expect(await pingUninstall(env2, db, 987_654_321, at, fetcher as never)).toBe(false);
-    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(await uninstallPingText(env, db, 987_654_321, at)).toBeNull();
   });
 
   test("leaves out operators' signups and our own workspaces, but not a user's org with an operator in it", async () => {
@@ -369,10 +445,15 @@ describe("operator pings", () => {
     const pings = await collectOperatorPings(db, since, until);
     expect(about(pings, "Theirs With Us")).toHaveLength(1);
     expect(about(pings, "Ours")).toEqual([]);
-    expect(about(pings, member.user.email)).toEqual([]);
-    expect(about(pings, `*${member.user.name}* started using the Mac app`)).toEqual([]);
-    expect(about(pings, member.workspace.slug)).toEqual([]);
-    expect(about(pings, installed.workspace.slug)).toEqual([]);
+    expect(await render({ kind: "signup", userId: member.user.id })).toBeNull();
+    expect(await render({ kind: "mac_app", userId: member.user.id })).toBeNull();
+    expect(await render({ kind: "install", workspaceId: member.workspace.id })).toBeNull();
+    expect(await render({ kind: "first_machine", workspaceId: member.workspace.id })).toBeNull();
+    expect(await render({ kind: "install", workspaceId: installed.workspace.id })).toBeNull();
+    expect(
+      await render({ kind: "first_machine_run", workspaceId: installed.workspace.id }),
+    ).toBeNull();
+    expect(await render({ kind: "install", workspaceId: theirs.workspace.id })).not.toBeNull();
   });
 
   test("leaves out test accounts by GitHub id, but not workspaces real users are in", async () => {
@@ -402,18 +483,26 @@ describe("operator pings", () => {
     await machineRun(personal.workspace.id, new Date());
 
     const { since, until } = window();
-    const pings = await collectOperatorPings(db, since, until, [tester.githubId]);
-    expect(about(pings, tester.user.email)).toEqual([]);
+    const ignored = [tester.githubId];
+    const pings = await collectOperatorPings(db, since, until, ignored);
     expect(about(pings, "Tester Only")).toEqual([]);
-    expect(about(pings, tester.workspace.slug)).toEqual([]);
-    expect(about(pings, "Tester Personal")).toEqual([]);
-    expect(about(pings, personal.workspace.slug)).toEqual([]);
     expect(about(pings, "Shared With Tester")).toHaveLength(1);
+    expect(await render({ kind: "signup", userId: tester.user.id }, ignored)).toBeNull();
+    expect(await render({ kind: "install", workspaceId: tester.workspace.id }, ignored)).toBeNull();
+    expect(
+      await render({ kind: "install", workspaceId: personal.workspace.id }, ignored),
+    ).toBeNull();
+    expect(
+      await render({ kind: "first_machine_run", workspaceId: personal.workspace.id }, ignored),
+    ).toBeNull();
+    expect(
+      await render({ kind: "install", workspaceId: shared.workspace.id }, ignored),
+    ).not.toBeNull();
 
     // Without the list, the test account pings like anyone.
     const unfiltered = await collectOperatorPings(db, since, until);
-    expect(about(unfiltered, tester.user.email)).toHaveLength(1);
     expect(about(unfiltered, "Tester Only")).toHaveLength(1);
+    expect(await render({ kind: "signup", userId: tester.user.id })).not.toBeNull();
   });
 
   test("reads the ignore list from a comma-separated var", () => {

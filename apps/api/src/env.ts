@@ -11,6 +11,7 @@ import type { ProviderTakeover } from "./durable-objects/provider-takeover.ts";
 import type { InstallationTask } from "./github/installation-queue.ts";
 import type { TelemetryMessage } from "./telemetry/export.ts";
 import type { JobLogMessage } from "./telemetry/logs.ts";
+import type { OperatorPingMessage } from "./operator/ping-queue.ts";
 
 // Bindings from wrangler.jsonc, plus Worker secrets (`cf workers secrets update`, or .dev.vars locally).
 export interface Env extends AccessEnv {
@@ -25,6 +26,8 @@ export interface Env extends AccessEnv {
   TELEMETRY_QUEUE: Queue<TelemetryMessage>;
   // Finished jobs whose logs go to their workspace's OTLP endpoint (src/telemetry/logs.ts).
   JOB_LOG_QUEUE: Queue<JobLogMessage>;
+  // Operator pings to post to Slack as they happen (src/operator/ping-queue.ts).
+  OPERATOR_PINGS: Queue<OperatorPingMessage>;
   // Alert when more than this many messages are dead-lettered in an hour (src/ingest/dead-letter-alert.ts).
   DEAD_LETTER_ALERT_THRESHOLD?: string;
   // Optional: also POST the alert here (a Slack or Discord incoming webhook), a Worker secret.

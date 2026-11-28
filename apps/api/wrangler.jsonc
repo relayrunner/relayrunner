@@ -250,6 +250,10 @@
       // Finished jobs whose logs workspaces export (src/telemetry/logs.ts). Create once:
       //   cf queues create --queue-name relayrunner-job-logs
       { "binding": "JOB_LOG_QUEUE", "queue": "relayrunner-job-logs" },
+      // Operator pings to Slack as they happen (src/operator/ping-queue.ts). Operator-only: customer
+      // notifications don't go on it. Create once:
+      //   cf queues create --queue-name relayrunner-operator-pings
+      { "binding": "OPERATOR_PINGS", "queue": "relayrunner-operator-pings" },
     ],
     "consumers": [
       {
@@ -281,6 +285,14 @@
         "max_batch_size": 4,
         "max_batch_timeout": 5,
         "max_retries": 2,
+      },
+      // A failed Slack post retries with backoff (src/queue-retry.ts) for about half an hour, then
+      // drops: a late ping is worth little, so no DLQ.
+      {
+        "queue": "relayrunner-operator-pings",
+        "max_batch_size": 10,
+        "max_batch_timeout": 2,
+        "max_retries": 6,
       },
       {
         "queue": "relayrunner-github-webhooks-dlq",
