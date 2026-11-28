@@ -191,9 +191,8 @@ export function RunnersFreshness({
 }
 
 /**
- * One quiet word while the page is current: "Live", with the exact times on hover. It only says
- * more when something needs a look: the time it last heard back once it's stale, or that GitHub
- * couldn't be reached. Nothing ticks.
+ * Nothing while the page is current. It only shows when something needs a look: the time it last
+ * heard back once it's stale, or that GitHub couldn't be reached, with the exact times on hover.
  */
 function Freshness({
   updatedAt,
@@ -212,20 +211,15 @@ function Freshness({
   ]
     .filter(Boolean)
     .join(" · ");
+  if (!stale && !githubDown) return null;
   return (
     <p
       title={detail}
       className="flex flex-wrap items-center justify-end gap-x-1.5 text-xs text-muted-foreground"
     >
-      {stale ? (
-        <span>Last updated {formatTime(updatedAt, CLOCK)}</span>
-      ) : (
-        <span className="inline-flex items-center gap-1.5">
-          <span aria-hidden className="size-1.5 rounded-full bg-go" />
-          Live
-        </span>
-      )}
-      {githubDown && <span>· Couldn't reach GitHub</span>}
+      {stale && <span>Last updated {formatTime(updatedAt, CLOCK)}</span>}
+      {stale && githubDown && <span aria-hidden>·</span>}
+      {githubDown && <span>Couldn't reach GitHub</span>}
     </p>
   );
 }
