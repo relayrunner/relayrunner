@@ -461,16 +461,23 @@ export async function evaluationRunner(
   { waitMs = RUN_ID_WAIT_MS, pollMs = RUN_ID_POLL_MS, sleep = defaultSleep } = {},
 ): Promise<EvaluationPick | null> {
   const deadline = Date.now() + waitMs;
-  for (;;) {
+  // The evaluation that has this run, or undefined when none has it yet.
+  const byRun = async () => {
     const row = await db
       .select({ id: table.id, provider: table.provider, label: table.label, state: table.state })
       .from(table)
       .where(and(eq(table.repositoryId, repositoryId), eq(table.runId, context.runId)))
       .get();
-    if (row)
-      return row.state === "running" && isEvaluable(row.provider)
+    return (
+      row &&
+      (row.state === "running" && isEvaluable(row.provider)
         ? { evaluationId: row.id, provider: row.provider, label: row.label }
-        : null;
+        : null)
+    );
+  };
+  for (;;) {
+    const found = await byRun();
+    if (found !== undefined) return found;
     if (context.sha && context.workflowPath && context.runAttempt === 1) {
       const adopted = await adoptPushRun(
         db,
@@ -481,6 +488,10 @@ export async function evaluationRunner(
       );
       if (adopted && isEvaluable(adopted.provider))
         return { evaluationId: adopted.id, provider: adopted.provider, label: adopted.label };
+      // A run's relay jobs ask at once: another of them can adopt the run between the lookup
+      // above and this job's try, so look again before routing it as usual.
+      const now = await byRun();
+      if (now !== undefined) return now;
     }
     if (!startedByApp(context) || !context.workflowPath || Date.now() >= deadline) return null;
     const waiting = await db

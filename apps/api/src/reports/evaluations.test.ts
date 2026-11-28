@@ -591,6 +591,36 @@ test("the push run's first relay job adopts it when it comes before the run even
   expect(sleep).not.toHaveBeenCalled();
 });
 
+test("a relay job that loses the adoption to another of the run's jobs still gets the label", async () => {
+  await evaluation({
+    runId: null,
+    state: "waiting",
+    ref: "relayrunner/benchmark-namespace",
+    headSha: sha,
+  });
+  // Another relay job of run 888 adopts it between this job's lookup and its own try.
+  vi.spyOn(db, "update").mockImplementationOnce(
+    () =>
+      ({
+        set: () => ({
+          where: () => ({
+            returning: async () => {
+              await env.DB.prepare(
+                "update evaluation set run_id = 888, state = 'running' where id = 'e1'",
+              ).run();
+              return [];
+            },
+          }),
+        }),
+      }) as never,
+  );
+  expect(await evaluationRunner(db, 5, context(888, person, sha))).toEqual({
+    evaluationId: "e1",
+    provider: "namespace",
+    label: "nscloud-ubuntu-24.04-amd64-4x16",
+  });
+});
+
 test("a branch evaluation started after its push adopts the run GitHub lists", async () => {
   await repo();
   const fetch = vi.fn(async (url: string | URL | Request) =>
