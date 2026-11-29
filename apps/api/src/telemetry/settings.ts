@@ -121,14 +121,20 @@ export async function saveTelemetry(
   if (problem) return { ok: false, error: "TELEMETRY_ENDPOINT_INVALID", message: problem };
   const existing = await load(db, workspaceId);
   const saved = existing ? await openHeaders(env, existing) : {};
+  // A saved value only stays for the host it was entered for. Moving the endpoint means entering
+  // each header again, so a secret nobody can read back can't be sent somewhere new.
+  const moved = !!existing && new URL(existing.endpoint).origin !== new URL(endpoint).origin;
+  const keepable = moved ? {} : saved;
   const headers: Record<string, string> = {};
   for (const { name, value } of input.headers) {
-    const kept = value || saved[name];
+    const kept = value || keepable[name];
     if (!kept)
       return {
         ok: false,
         error: "TELEMETRY_HEADER_MISSING",
-        message: `Enter a value for ${name}.`,
+        message: moved
+          ? `The endpoint changed: enter the value for ${name} again.`
+          : `Enter a value for ${name}.`,
       };
     headers[name] = kept;
   }

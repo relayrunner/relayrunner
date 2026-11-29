@@ -78,7 +78,7 @@ Better Auth uses the App's OAuth client as its GitHub provider (`GITHUB_APP_CLIE
 
 - Webhook URL: `https://webhooks.relayrunner.app/api/webhooks/github` (the `apps/webhooks` Worker, see its [README](../apps/webhooks/README.md)).
 - Callback URLs, in this order:
-  1. `<BETTER_AUTH_URL>/api/github/setup`. **Request user authorization (OAuth) during installation** is on, so GitHub signs the user in as part of the install and then sends them to the _first_ callback URL (with `code` and `installation_id`, and no `state`). That has to be the setup route, which links the installation, or signs a new user in and hands them back to `/device` (`apps/api/src/routes/github.ts`).
+  1. `<BETTER_AUTH_URL>/api/github/setup`. **Request user authorization (OAuth) during installation** is on, so GitHub signs the user in as part of the install and then sends them to the _first_ callback URL (with `code` and `installation_id`, plus the install link's `state` when GitHub keeps it). That has to be the setup route, which links the installation, or signs a new user in and hands them back to `/device` (`apps/api/src/routes/github.ts`). It signs a new user in with that `code` only when the signup's `state` came back and matches the browser's signup cookie; otherwise it starts a normal sign-in.
   2. `<BETTER_AUTH_URL>/api/auth/callback/github`, where every sign-in returns. Better Auth names it explicitly, so its place in the list doesn't matter.
   3. `http://localhost:8787/api/auth/callback/github` for local development.
   4. The same two URLs on `https://app.relayrunner.app`, the dashboard's host before the move to relayrunner.dev. They can go once nothing signs in there.

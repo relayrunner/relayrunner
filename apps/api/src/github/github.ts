@@ -22,11 +22,6 @@ export function listUserInstallations(token: string) {
   });
 }
 
-// The App's install page with no state: a signup, where there's no workspace or user to name yet.
-export function appInstallUrl(appSlug: string) {
-  return `https://github.com/apps/${encodeURIComponent(appSlug)}/installations/new`;
-}
-
 export function installUrl(appSlug: string, state: string) {
   return `https://github.com/apps/${encodeURIComponent(appSlug)}/installations/new?state=${encodeURIComponent(state)}`;
 }
@@ -44,14 +39,18 @@ export function installationSettingsUrl(installation: {
 
 // The install link's `state`: who started it, when it stops being valid, and optionally where in
 // the dashboard to land afterwards (the /device page during `relayrunner connect` onboarding) and
-// which origin it started on. HMAC-signed with BETTER_AUTH_SECRET so it can't be forged. It only
-// steers the browser: the installation itself is checked against the user's token.
+// which origin it started on. A signup (no account yet) names no user and carries `signup`, a
+// random value also kept in that browser's cookie. HMAC-signed with BETTER_AUTH_SECRET so it can't
+// be forged. It only steers the browser: the installation itself is checked against the user's
+// token.
 export interface InstallState {
-  userId: string;
+  userId?: string;
   expiresAt: number;
   next?: string;
   /** The dashboard origin the install started on, where the user's session cookie lives. */
   origin?: string;
+  /** For a signup: matches the browser's signup cookie, so GitHub's code signs in only that browser. */
+  signup?: string;
 }
 
 // A dashboard path to send the browser back to: same-origin and path-absolute only, so `next`
@@ -62,7 +61,9 @@ export function dashboardPath(value: unknown): string | null {
   const base = "https://dashboard.invalid";
   try {
     const url = new URL(value, base);
-    return url.origin === base ? `${url.pathname}${url.search}` : null;
+    // `/.//host` resolves to the path `//host`, which a browser reads as another host.
+    if (url.origin !== base || url.pathname.startsWith("//")) return null;
+    return `${url.pathname}${url.search}`;
   } catch {
     return null;
   }
@@ -85,16 +86,19 @@ const STATE_TTL_MS = 60 * 60 * 1000;
 
 export async function signInstallState(
   secret: string,
-  userId: string,
+  userId: string | null,
   {
     next,
     origin,
+    signup,
     now = Date.now(),
-  }: { next?: string | null; origin?: string | null; now?: number } = {},
+  }: { next?: string | null; origin?: string | null; signup?: string; now?: number } = {},
 ) {
-  const fields: Record<string, unknown> = { u: userId, e: now + STATE_TTL_MS };
+  const fields: Record<string, unknown> = { e: now + STATE_TTL_MS };
+  if (userId) fields.u = userId;
   if (next) fields.n = next;
   if (origin) fields.o = origin;
+  if (signup) fields.s = signup;
   const payload = base64url(new TextEncoder().encode(JSON.stringify(fields)));
   return `${payload}.${base64url(await hmac(secret, payload))}`;
 }
@@ -109,15 +113,16 @@ export async function verifyInstallState(
   const expected = base64url(await hmac(secret, payload));
   if (!timingSafeEqual(expected, signature)) return null;
   try {
-    const { u, e, n, o } = JSON.parse(new TextDecoder().decode(fromBase64url(payload)));
-    if (typeof u !== "string" || typeof e !== "number" || e < now) return null;
+    const { u, e, n, o, s } = JSON.parse(new TextDecoder().decode(fromBase64url(payload)));
+    if (typeof e !== "number" || e < now) return null;
     const next = dashboardPath(n);
     const origin = httpOrigin(o);
     return {
-      userId: u,
       expiresAt: e,
+      ...(typeof u === "string" ? { userId: u } : {}),
       ...(next ? { next } : {}),
       ...(origin ? { origin } : {}),
+      ...(typeof s === "string" && s ? { signup: s } : {}),
     };
   } catch {
     return null;

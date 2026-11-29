@@ -20,7 +20,12 @@ export function postHogUrl(url: URL): URL {
   const path = url.pathname.slice(INGEST_PREFIX.length) || "/";
   const asset = path.startsWith("/static/") || path.startsWith("/array/");
   const host = asset ? ASSETS_HOST : API_HOST;
-  return new URL(`${path}${url.search}`, `https://${host}`);
+  // Set the path on a URL whose host is already fixed: resolving the path against a base would
+  // let `/ingest//other.host/x` pick the upstream host.
+  const upstream = new URL(`https://${host}`);
+  upstream.pathname = path;
+  upstream.search = url.search;
+  return upstream;
 }
 
 /**

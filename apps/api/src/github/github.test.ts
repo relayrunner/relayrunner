@@ -3,7 +3,12 @@ import { toWebhookMessage } from "@relayrunner/github-webhooks";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { app } from "../app.ts";
 import type { Env } from "../env.ts";
-import { dashboardPath, type GitHubInstallation, verifyInstallState } from "./github.ts";
+import {
+  dashboardPath,
+  type GitHubInstallation,
+  signInstallState,
+  verifyInstallState,
+} from "./github.ts";
 import { landingAfterSignIn } from "../routes/github.ts";
 import * as testing from "../testing.ts";
 import { processWebhook } from "../ingest/webhook-queue.ts";
@@ -554,18 +559,34 @@ describe("coming back to a dashboard page after the install (next)", () => {
     expect(evil.headers.get("location")).toBe("/settings/github?github=updated");
   });
 
-  test("/signup goes straight to the install page and remembers next in a cookie", async () => {
+  // What /signup leaves behind: a state for GitHub to send back, and this browser's cookies.
+  const signupCookies = (signup: string) =>
+    `rr_signup_next=${encodeURIComponent(device)}; rr_signup=${signup}`;
+  const signupState = (signup: string) =>
+    signInstallState(env.BETTER_AUTH_SECRET, null, { next: device, signup });
+
+  test("/signup goes straight to the install page, with a state only this browser can match", async () => {
     const response = await app.request(
       `${env.BETTER_AUTH_URL}/api/github/signup?next=${encodeURIComponent(device)}`,
       {},
       env,
     );
-    expect(response.headers.get("location")).toBe(
+    const location = new URL(response.headers.get("location")!);
+    expect(`${location.origin}${location.pathname}`).toBe(
       "https://github.com/apps/relayrunner-test/installations/new",
     );
-    const cookie = response.headers.getSetCookie().find((c) => c.startsWith("rr_signup_next="));
-    expect(cookie).toContain(encodeURIComponent(device));
-    expect(cookie).toContain("HttpOnly");
+    const state = await verifyInstallState(
+      env.BETTER_AUTH_SECRET,
+      location.searchParams.get("state")!,
+    );
+    expect(state?.next).toBe(device);
+    expect(state?.userId).toBeUndefined();
+    const cookies = response.headers.getSetCookie();
+    const next = cookies.find((c) => c.startsWith("rr_signup_next="));
+    expect(next).toContain(encodeURIComponent(device));
+    const signup = cookies.find((c) => c.startsWith("rr_signup="));
+    expect(signup).toContain(`rr_signup=${state?.signup};`);
+    expect(signup).toContain("HttpOnly");
   });
 
   test("/signup on another host moves to the production host first", async () => {
@@ -604,9 +625,10 @@ describe("coming back to a dashboard page after the install (next)", () => {
     // GitHub's webhook for the install usually beats the new user's sign-in: it names them as
     // the installer before they have an account.
     await installed(github, 424242);
+    const state = encodeURIComponent(await signupState("browser-1"));
     const response = await app.request(
-      `${env.BETTER_AUTH_URL}/api/github/setup?code=abc&installation_id=${github.id}&setup_action=install`,
-      { headers: { cookie: `rr_signup_next=${encodeURIComponent(device)}` } },
+      `${env.BETTER_AUTH_URL}/api/github/setup?code=abc&installation_id=${github.id}&setup_action=install&state=${state}`,
+      { headers: { cookie: signupCookies("browser-1") } },
       env,
     );
     const back = response.headers.get("location")!;
@@ -638,18 +660,54 @@ describe("coming back to a dashboard page after the install (next)", () => {
 
   test("when GitHub refuses the code, setup falls back to a GitHub sign-in", async () => {
     const realFetch = globalThis.fetch;
+    const exchanged: string[] = [];
     vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
       const url = input instanceof Request ? input.url : String(input);
-      if (url === "https://github.com/login/oauth/access_token")
+      if (url === "https://github.com/login/oauth/access_token") {
+        exchanged.push(url);
         return Promise.resolve(Response.json({ error: "bad_verification_code" }));
+      }
       return realFetch(input, init);
     });
+    const state = encodeURIComponent(await signupState("browser-1"));
     const response = await app.request(
-      `${env.BETTER_AUTH_URL}/api/github/setup?code=abc&installation_id=5&setup_action=install`,
-      { headers: { cookie: `rr_signup_next=${encodeURIComponent(device)}` } },
+      `${env.BETTER_AUTH_URL}/api/github/setup?code=abc&installation_id=5&setup_action=install&state=${state}`,
+      { headers: { cookie: signupCookies("browser-1") } },
       env,
     );
+    expect(exchanged).toHaveLength(1);
     expect(new URL(response.headers.get("location")!).pathname).toBe("/login/oauth/authorize");
+  });
+
+  test("a code without this browser's signup state never signs it in", async () => {
+    const realFetch = globalThis.fetch;
+    const exchanged: string[] = [];
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url === "https://github.com/login/oauth/access_token") {
+        exchanged.push(url);
+        return Promise.resolve(Response.json({ access_token: "gho_other", token_type: "bearer" }));
+      }
+      return realFetch(input, init);
+    });
+    const otherState = encodeURIComponent(await signupState("browser-2"));
+    for (const query of [
+      // GitHub dropped the state: the cookies alone, which any page linking to /signup can set.
+      "",
+      // Someone else's signup state, with their code.
+      `&state=${otherState}`,
+    ]) {
+      const response = await app.request(
+        `${env.BETTER_AUTH_URL}/api/github/setup?code=abc&installation_id=5&setup_action=install${query}`,
+        { headers: { cookie: signupCookies("browser-1") } },
+        env,
+      );
+      expect(new URL(response.headers.get("location")!).pathname).toBe("/login/oauth/authorize");
+      expect(
+        response.headers.getSetCookie().some((c) => c.startsWith("better-auth.session_token=")),
+      ).toBe(false);
+    }
+    expect(exchanged).toHaveLength(0);
   });
 
   test("setup with the signup cookie, already signed in, lands on next", async () => {
@@ -703,6 +761,8 @@ describe("coming back to a dashboard page after the install (next)", () => {
       expect(state?.next).toBeUndefined();
     }
     expect(dashboardPath("/device?user_code=A#frag")).toBe("/device?user_code=A");
+    expect(dashboardPath("/.//evil.example/x")).toBeNull();
+    expect(dashboardPath("/a/..//evil.example/x")).toBeNull();
   });
 });
 

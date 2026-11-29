@@ -40,6 +40,15 @@ export const Route = createFileRoute("/_authed/_workspace/settings/telemetry")({
 });
 
 type PresetId = (typeof PRESETS)[number]["id"];
+
+function originOf(url: string) {
+  try {
+    return new URL(url.trim()).origin;
+  } catch {
+    return null;
+  }
+}
+
 // A header row: a saved one has a hint and may leave its value blank to keep it.
 type HeaderRow = { name: string; value: string; hint?: string };
 
@@ -133,6 +142,8 @@ function ExportForm({
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const help = PRESETS.find((p) => p.id === preset)?.help;
+  // Saved header values only stay for the host they were entered for (the API refuses the rest).
+  const sameHost = telemetry.configured && originOf(endpoint) === originOf(telemetry.endpoint);
 
   function choosePreset(id: PresetId) {
     const next = PRESETS.find((p) => p.id === id)!;
@@ -260,7 +271,7 @@ function ExportForm({
                   className="min-w-0 flex-1 basis-48"
                   value={header.value}
                   onChange={(e) => setHeader(index, { value: e.target.value })}
-                  placeholder={header.hint ? `Saved, ending ${header.hint}` : "Value"}
+                  placeholder={header.hint && sameHost ? `Saved, ending ${header.hint}` : "Value"}
                 />
                 <Button
                   type="button"
@@ -285,7 +296,10 @@ function ExportForm({
               </Button>
             </div>
             <p className="text-xs text-muted-foreground">
-              Values are stored encrypted and never shown again. Leave a saved one blank to keep it.
+              Values are stored encrypted and never shown again.{" "}
+              {sameHost || !telemetry.configured
+                ? "Leave a saved one blank to keep it."
+                : "A new host needs each value again."}
             </p>
           </div>
 
