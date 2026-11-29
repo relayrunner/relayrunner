@@ -10,6 +10,7 @@ import {
   loadExclusions,
   parseGithubIds,
   PING_WINDOW_MS,
+  pingKey,
   renderOperatorPing,
   sendOperatorPings,
   uninstallPingText,
@@ -83,16 +84,16 @@ async function macAppUse(userId: string, workspaceId: string, firstUsedAt: Date)
     .values({ userId, machineId, macAppVersion: "0.7.0", firstUsedAt });
 }
 
-async function machineRun(workspaceId: string, createdAt: Date) {
+async function machineRun(workspaceId: string, createdAt: Date, step = "machine", runId?: number) {
   ids += 1;
   await createDb(env.DB)
     .insert(schema.routeDecision)
     .values({
       workspaceId,
-      repositoryId: 7_000 + ids,
-      runId: ids,
+      repositoryId: runId === undefined ? 7_000 + ids : 6_000 + runId,
+      runId: runId ?? ids,
       runAttempt: 1,
-      step: "machine",
+      step,
       runner: `rr-${ids}`,
       skipped: [],
       notInOrder: [],
@@ -276,6 +277,34 @@ describe("operator pings", () => {
     expect(
       await render({ kind: "first_machine_run", workspaceId: ws.id }, [], now + FIRST_FRESH_MS + 1),
     ).toBeNull();
+  });
+
+  test("pings a workspace's first run on each cloud provider, but not evaluation runs", async () => {
+    const { workspace: ws, user } = await workspace("Cloud Co");
+    const now = Date.now();
+    // An evaluation's run on Ubicloud doesn't count as their first cloud runner.
+    const evaluation = await startEvaluation(ws.id, user.id, new Date(now - 5_000));
+    const evalRun = 900_000 + ids;
+    await createDb(env.DB)
+      .update(schema.evaluation)
+      .set({ runId: evalRun, repositoryId: 6_000 + evalRun })
+      .where(eq(schema.evaluation.id, evaluation));
+    await machineRun(ws.id, new Date(now - 4_000), "ubicloud", evalRun);
+    const cloudRun = (provider: string) =>
+      ({ kind: "first_cloud_run", workspaceId: ws.id, provider }) as const;
+    expect(await render(cloudRun("ubicloud"))).toBeNull();
+
+    await machineRun(ws.id, new Date(now - 3_000), "blacksmith");
+    await machineRun(ws.id, new Date(now - 2_000), "blacksmith");
+    await machineRun(ws.id, new Date(now - 1_000), "boat");
+    expect(await render(cloudRun("blacksmith"))).toBe(
+      ":cloud: *Cloud Co*: first run routed to *Blacksmith* (first cloud runner), started by dana",
+    );
+    expect(await render(cloudRun("boat"))).toBe(
+      ":cloud: *Cloud Co*: first run routed to *Boat*, started by dana",
+    );
+    expect(await render(cloudRun("boat"), [], now + FIRST_FRESH_MS + 1)).toBeNull();
+    expect(pingKey(cloudRun("boat"))).toBe(`first_cloud_run:${ws.id}:boat`);
   });
 
   test("pings each evaluation started, and not one an operator started", async () => {

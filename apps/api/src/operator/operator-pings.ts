@@ -2,7 +2,8 @@
  * Tells operators about early-access milestones in Slack (OPERATOR_SLACK_WEBHOOK_URL).
  *
  * Most pings go out as they happen, through the operator-pings queue (src/operator/ping-queue.ts):
- * a new signup, an App install, a workspace's first machine and its first run on a machine,
+ * a new signup, an App install, a workspace's first machine and its first run on a machine, its
+ * first run on each cloud provider other than GitHub,
  * someone's first use of the Mac app, a provider evaluation started, and an uninstall. The code
  * that writes the row queues a message naming it; handleOperatorPingBatch reads the row back,
  * renders the ping and posts it. A failed post retries with backoff. Each ping is keyed by what it's
@@ -18,8 +19,8 @@
  * (OPERATOR_PINGS_IGNORE_GITHUB_IDS): their signups, their personal account's install, and
  * workspaces where everyone is a test account or an operator.
  */
-import { providerName } from "@relayrunner/providers";
-import { and, asc, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import { HOSTED_PROVIDER_IDS, providerName } from "@relayrunner/providers";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import { type Db, createDb, isMissingTable, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
@@ -146,6 +147,8 @@ export function pingKey(message: OperatorPingMessage): string | null {
     case "first_machine":
     case "first_machine_run":
       return `${message.kind}:${message.workspaceId}`;
+    case "first_cloud_run":
+      return `first_cloud_run:${message.workspaceId}:${message.provider}`;
     case "evaluation":
       return `evaluation:${message.evaluationId}`;
     case "text":
@@ -265,6 +268,61 @@ export async function renderOperatorPing(
         : "";
       const who = run.startedBy ? `, started by ${esc(run.startedBy)}` : "";
       return `:tada: *${esc(run.workspace)}*: first run routed to a machine${where}${who}`;
+    }
+
+    // The workspace's first run routed to this cloud provider, while that's fresh. An evaluation's
+    // runs don't count: starting one has its own ping.
+    case "first_cloud_run": {
+      const decisions = schema.routeDecision;
+      const notEvaluation = isNull(schema.evaluation.id);
+      const fromEvaluation = and(
+        eq(schema.evaluation.repositoryId, decisions.repositoryId),
+        eq(schema.evaluation.runId, decisions.runId),
+      );
+      const [run] = await db
+        .select({
+          workspace: schema.workspace.name,
+          repository: schema.githubRepository.fullName,
+          runId: decisions.runId,
+          startedBy: decisions.startedByLogin,
+          createdAt: decisions.createdAt,
+        })
+        .from(decisions)
+        .innerJoin(schema.workspace, eq(schema.workspace.id, decisions.workspaceId))
+        .leftJoin(schema.githubRepository, eq(schema.githubRepository.id, decisions.repositoryId))
+        .leftJoin(schema.evaluation, fromEvaluation)
+        .where(
+          and(
+            eq(decisions.step, message.provider),
+            eq(decisions.workspaceId, message.workspaceId),
+            notEvaluation,
+          ),
+        )
+        .orderBy(asc(decisions.createdAt), asc(decisions.id))
+        .limit(1);
+      if (!run || !fresh(run.createdAt) || (await exclusions()).ours.has(message.workspaceId))
+        return null;
+      // Whether an earlier run went to another cloud provider, or this is their first.
+      const [earlier] = await db
+        .select({ id: decisions.id })
+        .from(decisions)
+        .leftJoin(schema.evaluation, fromEvaluation)
+        .where(
+          and(
+            eq(decisions.workspaceId, message.workspaceId),
+            inArray(decisions.step, [...HOSTED_PROVIDER_IDS]),
+            ne(decisions.step, message.provider),
+            lt(decisions.createdAt, run.createdAt),
+            notEvaluation,
+          ),
+        )
+        .limit(1);
+      const where = run.repository
+        ? ` in ${githubLink(`${run.repository}/actions/runs/${run.runId}`, run.repository)}`
+        : "";
+      const first = earlier ? "" : " (first cloud runner)";
+      const who = run.startedBy ? `, started by ${esc(run.startedBy)}` : "";
+      return `:cloud: *${esc(run.workspace)}*: first run routed to *${esc(providerName(message.provider))}*${first}${where}${who}`;
     }
 
     // Someone's first Mac app hello (mac_app_first_use, written by MachineLink). Quiet for

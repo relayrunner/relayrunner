@@ -61,6 +61,17 @@ export async function recordPick(db: Db, pick: PickRecord) {
   // A run on a machine may be the workspace's first, which operators hear about.
   if (decision?.runner != null && decision.step === "machine" && pick.repositoryId !== null)
     await enqueueOperatorPing({ kind: "first_machine_run", workspaceId: pick.workspaceId });
+  // So may a run on a cloud provider other than GitHub, for that provider.
+  if (
+    decision?.runner != null &&
+    (HOSTED_PROVIDER_IDS as readonly string[]).includes(decision.step) &&
+    pick.repositoryId !== null
+  )
+    await enqueueOperatorPing({
+      kind: "first_cloud_run",
+      workspaceId: pick.workspaceId,
+      provider: decision.step,
+    });
   if (pick.reason !== null)
     await recordEvent(db, {
       workspaceId: pick.workspaceId,
