@@ -77,12 +77,13 @@
     // <BETTER_AUTH_URL>/api/providers/groundbox/callback. Empty: Groundbox connects by pasted key only.
     "GROUNDBOX_OAUTH_CLIENT_ID": "gbc_oF6Kj06yHehfCxVC3fN7aXyM",
     // Zero Trust team domain and the Access app AUD whose JWTs /api/admin/* accepts
-    // (packages/access). Dashboard previews forward /api/* here with the Access JWT, so this is
-    // the AUDs of "relayrunner-app previews" and "relayrunner-app admin views"
-    // (app.relayrunner.{app,dev}/admin and /api/admin), the same as in apps/web/wrangler.jsonc. Requests to
-    // this Worker's own URLs, or from the dashboard's workers.dev host, carry no JWT and get 403.
+    // (packages/access): only "relayrunner-app admin views" (app.relayrunner.{app,dev}/admin and
+    // /api/admin). Not "relayrunner-app previews": previews run unreviewed code, which must not be
+    // able to pass a visitor's previews JWT on to the production admin API, so admin views work on
+    // the production hosts only. Requests to this Worker's own URLs, from the dashboard's
+    // workers.dev host, or from a preview carry no accepted JWT and get 403.
     "ACCESS_TEAM_DOMAIN": "relayrunner.cloudflareaccess.com",
-    "ACCESS_AUD": "bc8e87c4c78375b0b1e61b4a2a73354543030492e218d02a28c56bc0f95702f7, 45a666d9534b30a03ef5e04e9ce04da805afa430d00b6bffddeb245aef130460",
+    "ACCESS_AUD": "45a666d9534b30a03ef5e04e9ce04da805afa430d00b6bffddeb245aef130460",
     // Alert when at least this many webhook deliveries are dead-lettered in an hour
     // (src/ingest/dead-letter-alert.ts). Set DEAD_LETTER_ALERT_WEBHOOK_URL with `cf workers secrets update` to
     // also post the alert to a Slack or Discord incoming webhook.
