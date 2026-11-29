@@ -113,6 +113,8 @@ describe("product events", () => {
       $group_type: "workspace",
       $group_set: { name: "Kiln Events" },
     });
+    // PostHog discards a personless $groupidentify.
+    expect(install[0]?.properties.$process_person_profile).toBeUndefined();
     expect(install[1]).toMatchObject({
       distinct_id: user.id,
       properties: { $groups: { workspace: ws.id }, account_type: "organization" },

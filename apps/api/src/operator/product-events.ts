@@ -36,14 +36,14 @@ export type ProductEvent = {
 const workspaceActor = (workspaceId: string) => `workspace:${workspaceId}`;
 
 /**
- * The properties every server event carries, putting it in its workspace's group. Only
- * `$groupidentify` is personless: it sets the group's properties and has no person to speak of.
+ * The properties every server event carries, putting it in its workspace's group. None is
+ * personless (`$process_person_profile: false`): PostHog drops the group from personless events,
+ * and discards a personless `$groupidentify` outright.
  */
-function base(workspaceId: string | null, personless = false) {
+function base(workspaceId: string | null) {
   return {
     app: "api",
     ...(workspaceId ? { $groups: { workspace: workspaceId } } : {}),
-    ...(personless ? { $process_person_profile: false } : {}),
   };
 }
 
@@ -106,7 +106,7 @@ export async function collectProductEvents(
       distinct_id: workspaceActor(install.id),
       timestamp,
       properties: {
-        ...base(null, true),
+        ...base(null),
         $group_type: "workspace",
         $group_key: install.id,
         $group_set: { name: install.name, slug: install.slug, account_type: accountType },
