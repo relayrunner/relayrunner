@@ -20,9 +20,9 @@ export type ChartRunner = { key: string; name: string; color: string };
 export type { ChartMetric };
 
 const TOP = 12;
-const PLOT = 210;
-const GAP = 12;
-const VOLUME = 56;
+const PLOT = 150;
+const GAP = 10;
+const VOLUME = 40;
 const AXIS = 26;
 const HEIGHT = TOP + PLOT + GAP + VOLUME + AXIS;
 const RIGHT = 12;
