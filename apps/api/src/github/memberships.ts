@@ -16,7 +16,9 @@ import { log } from "../log.ts";
 // Workspace membership comes from GitHub (#317): you're a member of every workspace whose
 // installation your GitHub sign-in can see in GET /user/installations. That list is synced into
 // workspace_member on sign-in, when the dashboard lists workspaces (at most every SYNC_INTERVAL_MS),
-// and by the Setup URL after an install. Membership is for the dashboard only: routing never
+// by the Setup URL after an install, and before any workspace request once the last sync is older
+// than RECHECK_AFTER_MS (recheckMemberships), so lost access ends even for someone who never lists
+// workspaces or signs in again. Membership is for the dashboard only: routing never
 // trusts it for repo access, and checks with GitHub itself.
 //
 // The installer is the owner: the `installation.created` webhook's sender
@@ -25,6 +27,8 @@ import { log } from "../log.ts";
 // is left alone by later syncs.
 
 export const SYNC_INTERVAL_MS = 5 * 60 * 1000;
+/** How old memberships can get before a workspace request has GitHub confirm them first. */
+export const RECHECK_AFTER_MS = 60 * 60 * 1000;
 
 export interface SyncResult {
   /** Workspaces the user was added to. */
@@ -45,28 +49,76 @@ export async function syncMembershipsFromGitHub(
   { force = false }: { force?: boolean } = {},
 ): Promise<SyncResult | null> {
   if (!force) {
-    const [row] = await db
-      .select({ syncedAt: schema.user.installationsSyncedAt })
-      .from(schema.user)
-      .where(eq(schema.user.id, userId))
-      .limit(1);
-    if (row?.syncedAt && Date.now() - row.syncedAt.getTime() < SYNC_INTERVAL_MS) return null;
+    const syncedAt = await lastSynced(db, userId);
+    if (syncedAt && Date.now() - syncedAt.getTime() < SYNC_INTERVAL_MS) return null;
   }
+  const installations = await readInstallations(auth, db, userId);
+  return Array.isArray(installations) ? syncMemberships(db, userId, installations) : null;
+}
+
+/**
+ * Before a workspace request: once memberships are older than RECHECK_AFTER_MS, sync them from
+ * GitHub first. "unverified" when GitHub can't vouch for the user any more (no token, or GitHub
+ * refused it): the caller refuses the request until they sign in again, which syncs. A GitHub
+ * outage ("unavailable") keeps the memberships as they are, and is retried after a few minutes.
+ */
+export async function recheckMemberships(
+  auth: Auth,
+  db: Db,
+  userId: string,
+  now = Date.now(),
+): Promise<"fresh" | "synced" | "unverified" | "unavailable"> {
+  const syncedAt = await lastSynced(db, userId);
+  if (syncedAt && now - syncedAt.getTime() < RECHECK_AFTER_MS) return "fresh";
+  if ((unavailableUntil.get(userId) ?? 0) > now) return "unavailable";
+  const installations = await readInstallations(auth, db, userId);
+  if (Array.isArray(installations)) {
+    unavailableUntil.delete(userId);
+    await syncMemberships(db, userId, installations);
+    return "synced";
+  }
+  if (installations === "unavailable") {
+    unavailableUntil.set(userId, now + SYNC_INTERVAL_MS);
+    return "unavailable";
+  }
+  return "unverified";
+}
+
+// Users whose last recheck found GitHub down, until when to leave them be. Per isolate.
+const unavailableUntil = new Map<string, number>();
+
+async function lastSynced(db: Db, userId: string) {
+  const [row] = await db
+    .select({ syncedAt: schema.user.installationsSyncedAt })
+    .from(schema.user)
+    .where(eq(schema.user.id, userId))
+    .limit(1);
+  return row?.syncedAt ?? null;
+}
+
+/**
+ * The installations the user's GitHub token can see. "unverified" without a usable token or when
+ * GitHub refuses it (revoked or expired), "unavailable" when GitHub doesn't answer.
+ */
+async function readInstallations(
+  auth: Auth,
+  db: Db,
+  userId: string,
+): Promise<GitHubInstallation[] | "unverified" | "unavailable"> {
   const token = await userGitHubToken(auth, db, userId);
-  if (!token) return null;
-  let installations: GitHubInstallation[];
+  if (!token) return "unverified";
   try {
-    installations = await listUserInstallations(token);
+    return await listUserInstallations(token);
   } catch (error) {
+    const status = error instanceof GitHubError ? error.status : null;
     // Usually the user's GitHub token expired or was revoked; they sign in again.
     log.warn(
       "github.membership_sync_skipped",
       "membership sync skipped: GitHub installations unreadable",
-      { userId, status: error instanceof GitHubError ? error.status : null, error },
+      { userId, status, error },
     );
-    return null;
+    return status === 401 ? "unverified" : "unavailable";
   }
-  return syncMemberships(db, userId, installations);
 }
 
 /**

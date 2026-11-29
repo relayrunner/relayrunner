@@ -15,7 +15,7 @@ import { createDb, schema, type Db } from "../db/index.ts";
 import { isWorkspaceMember } from "../github/installations.ts";
 import { inWorkspace } from "../machines/machines.ts";
 import { requireUser } from "../middleware/session.ts";
-import { requireWorkspace } from "../middleware/workspace.ts";
+import { requireCurrentMemberships, requireWorkspace } from "../middleware/workspace.ts";
 import { canManage, requireManager } from "../auth/roles.ts";
 import { assertCanEditRepo, editableRepos } from "../github/repo-access.ts";
 import { findRepo, publicRepos } from "../github/repositories.ts";
@@ -62,6 +62,7 @@ const requireMember = createMiddleware<AppEnv>(async (c, next) => {
     throw new AppError("NOT_FOUND");
   }
   const userId = c.var.user!.id;
+  await requireCurrentMemberships(c, userId);
   // A miss asks the primary, in case the replica hasn't caught up with a new workspace.
   const membership =
     (await isWorkspaceMember(c.var.db, workspaceId, userId)) ??

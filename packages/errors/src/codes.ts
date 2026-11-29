@@ -174,6 +174,10 @@ export const ERRORS = {
   },
 
   // GitHub
+  GITHUB_ACCESS_UNVERIFIED: {
+    status: 401,
+    message: "Sign in again so GitHub can confirm which workspaces you can see.",
+  },
   GITHUB_UNAVAILABLE: {
     status: 502,
     message: "GitHub didn't answer. Try again shortly.",

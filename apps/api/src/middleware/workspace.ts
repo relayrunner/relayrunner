@@ -1,8 +1,10 @@
 import { and, eq } from "drizzle-orm";
+import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import type { AppEnv } from "../app.ts";
 import { AGENT_WORKSPACE_HEADER, agentWorkspaceId } from "../auth/agent-auth.ts";
 import { createDb, schema, type Db } from "../db/index.ts";
+import { recheckMemberships } from "../github/memberships.ts";
 import { AppError } from "@relayrunner/errors";
 import { annotate } from "../tracing.ts";
 
@@ -22,6 +24,7 @@ export const requireWorkspace = createMiddleware<AppEnv>(async (c, next) => {
   annotate({ "relayrunner.workspace_id": workspaceId });
 
   const userId = c.var.user!.id;
+  await requireCurrentMemberships(c, userId);
   // A workspace an install made a moment ago may not be on a replica yet, so a miss asks the primary.
   const row =
     (await membership(c.var.db, workspaceId, userId)) ??
@@ -48,4 +51,23 @@ export async function membership(db: Db, workspaceId: string, userId: string) {
     )
     .limit(1);
   return row ?? null;
+}
+
+/**
+ * Has GitHub confirm the user's memberships first once they're over an hour old, so access lost
+ * on GitHub ends here too (src/github/memberships.ts). When GitHub can't vouch for them any more
+ * (its token was revoked or lapsed), the session ends and they sign in again, which syncs.
+ */
+export async function requireCurrentMemberships(c: Context<AppEnv>, userId: string) {
+  const recheck = await recheckMemberships(c.var.auth, c.var.db, userId);
+  if (recheck !== "unverified") return;
+  if (c.var.session) {
+    // Sign out, clearing the cookies too, so the dashboard goes straight to its sign-in page.
+    const response = await c.var.auth.api
+      .signOut({ headers: c.req.raw.headers, asResponse: true })
+      .catch(() => null);
+    for (const cookie of response?.headers.getSetCookie() ?? [])
+      c.header("set-cookie", cookie, { append: true });
+  }
+  throw new AppError("GITHUB_ACCESS_UNVERIFIED");
 }
