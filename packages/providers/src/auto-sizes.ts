@@ -95,10 +95,9 @@ const LABELS: Partial<Record<ProviderId, Sized>> = {
     sizes: [2, 4, 8, 16, 32],
     label: (n) => `monkci-ubuntu-24.04-${n}`,
   },
-  // Bigger sizes run once Runloft turns them on for the account.
   runloft: {
-    sizes: [2],
-    label: () => "runloft-ubuntu-24.04",
+    sizes: [2, 4, 8, 16, 32],
+    label: (n) => (n === 2 ? "runloft-ubuntu-24.04" : `runloft-ubuntu-24.04-${n}cpu`),
   },
   latchkey: {
     sizes: [2, 4, 8, 16],
@@ -160,7 +159,7 @@ const UP_TO_16 = [2, 4, 8, 16];
 const one = (vcpus: number, label: string): Sized => ({ sizes: [vcpus], label: () => label });
 
 // The other platforms' sizes, for the providers that sell them to every account. macOS runners
-// come in one size each. Runloft turns on Arm and Windows per account, so it isn't here.
+// come in one size each. Runloft turns on Windows per account, so it's under Arm only.
 const OTHER_LABELS: Partial<Record<ShapePlatform, Partial<Record<ProviderId, Sized>>>> = {
   arm: {
     blacksmith: { sizes: UP_TO_16, label: (n) => `blacksmith-${n}vcpu-ubuntu-2404-arm` },
@@ -170,6 +169,10 @@ const OTHER_LABELS: Partial<Record<ShapePlatform, Partial<Record<ProviderId, Siz
     },
     warpbuild: { sizes: UP_TO_16, label: (n) => `warp-ubuntu-latest-arm64-${n}x` },
     ubicloud: { sizes: UP_TO_16, label: (n) => `ubicloud-standard-${n}-arm` },
+    runloft: {
+      sizes: UP_TO_16,
+      label: (n) => (n === 2 ? "runloft-ubuntu-24.04-arm" : `runloft-ubuntu-24.04-arm-${n}cpu`),
+    },
     "runs-on": {
       sizes: [2, 4, 8, 16, 32, 64],
       label: (n, runId) => `runs-on=${runId}/runner=${n}cpu-linux-arm64`,

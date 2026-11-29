@@ -23,9 +23,16 @@ describe("list prices", () => {
     ["warpbuild", "warp-ubuntu-latest-x64-4x", 0.008],
     ["warpbuild", "warp-ubuntu-latest-arm64-2x", 0.003],
     ["warpbuild", "warp-macos-15-arm64-6x", 0.08],
-    ["ubicloud", "ubicloud", 0.00125],
+    ["warpbuild", "warp-ubuntu-2604-arm64-6x-xfast", 0.08],
+    ["warpbuild", "warp-ubuntu-2604-arm64-12x-xfast", 0.16],
+    // New Ubicloud accounts run x64 on premium by default, whatever the label says.
+    ["ubicloud", "ubicloud", 0.002],
+    ["ubicloud", "ubicloud-standard-4", 0.004],
     ["ubicloud", "ubicloud-standard-8-arm", 0.005],
     ["ubicloud", "ubicloud-premium-4", 0.004],
+    ["runloft", "runloft-windows-2025", 0.007],
+    ["runloft", "runloft-windows-2025-4cpu", 0.014],
+    ["runloft", "runloft-ubuntu-24.04-arm-8cpu", 0.0096],
     ["boat", "boat-small", 0.0003],
     ["boat", "boat", 0.0006],
     ["boat", "boat-large/debug", 0.0012],
@@ -48,11 +55,9 @@ describe("list prices", () => {
 
   test("a job is priced at what a minute cost on the day it ran", () => {
     // Ubicloud's standard 2 vCPU went from $0.001 to $0.00125 on 2026-09-01.
-    expect(rate("ubicloud", "ubicloud", Date.parse("2026-08-31T23:59:59Z"))).toBeCloseTo(0.001, 6);
-    expect(rate("ubicloud", "ubicloud", Date.parse("2026-09-01T00:00:00Z"))).toBeCloseTo(
-      0.00125,
-      6,
-    );
+    const arm = "ubicloud-standard-2-arm";
+    expect(rate("ubicloud", arm, Date.parse("2026-08-31T23:59:59Z"))).toBeCloseTo(0.001, 6);
+    expect(rate("ubicloud", arm, Date.parse("2026-09-01T00:00:00Z"))).toBeCloseTo(0.00125, 6);
     // Groundbox's Linux and Windows prices went up on 2026-12-01; macOS didn't change.
     const nov30 = Date.parse("2026-11-30T23:59:59Z");
     const dec1 = Date.parse("2026-12-01T00:00:00Z");
@@ -62,7 +67,7 @@ describe("list prices", () => {
     expect(rate("groundbox", "groundbox-windows-8vcpu", dec1)).toBeCloseTo(0.026, 6);
     expect(rate("groundbox", "groundbox-macos", dec1)).toBeCloseTo(0.05, 6);
     // Before the oldest known price, that price still holds.
-    expect(rate("ubicloud", "ubicloud", Date.parse("2020-01-01"))).toBeCloseTo(0.0008, 6);
+    expect(rate("ubicloud", arm, Date.parse("2020-01-01"))).toBeCloseTo(0.0008, 6);
     expect(githubRate(BASE_BOOK, "linux-arm-2-core", Date.parse("2020-01-01"))).toBe(0.005);
   });
 

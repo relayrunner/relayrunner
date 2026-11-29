@@ -84,14 +84,14 @@ const RUNNERS: Partial<Record<ProviderId, RunnerOf>> = {
       : null,
   starsling: linuxOnly((n) => `starsling-ubuntu-24.04-${n}`),
   monkci: linuxOnly((n) => `monkci-ubuntu-24.04-${n}`),
-  // Arm and Windows are turned on per account on request; macOS is too, and it isn't sized by vCPU.
+  // Windows and macOS are turned on per account on request, and macOS isn't sized by vCPU.
   runloft: (platform, n) => {
     const size = n === 2 ? "" : `-${n}cpu`;
     return (
       {
         linux: sized(`runloft-ubuntu-24.04${size}`, n),
         arm: sized(`runloft-ubuntu-24.04-arm${size}`, n),
-        windows: sized(`runloft-windows-2025-${n}cpu`, n),
+        windows: sized(`runloft-windows-2025${size}`, n),
         macos: null,
       }[platform] ?? null
     );

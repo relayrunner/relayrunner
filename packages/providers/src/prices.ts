@@ -110,7 +110,7 @@ export const GITHUB_LARGER: GitHubLargerRunner[] = [
 export const RATES = {
   blacksmith: { linux: "vcpu", arm: "vcpu", windows: "vcpu", macos: "vcpu" },
   depot: { linux: "vcpu", arm: "vcpu", windows: "vcpu", macos: "vcpu" },
-  warpbuild: { linux: "vcpu", arm: "vcpu", windows: "vcpu", macos: "vcpu" },
+  warpbuild: { linux: "vcpu", arm: "vcpu", xfast: "vcpu", windows: "vcpu", macos: "vcpu" },
   ubicloud: { standard: "vcpu", premium: "vcpu" },
   // Per runner, by label: boat-xlarge costs more per vCPU than the other sizes.
   boat: { "boat-small": "runner", boat: "runner", "boat-large": "runner", "boat-xlarge": "runner" },
@@ -275,6 +275,9 @@ export const BASE_PRICES: PriceRow[] = [
   // macOS. https://www.warpbuild.com/pricing.json
   { provider: "warpbuild", rate: "linux", usd: vcpu(0.004, 2), from: "2026-11-11" },
   { provider: "warpbuild", rate: "arm", usd: vcpu(0.003, 2), from: "2026-11-11" },
+  // WarpBuild's "xfast" Arm runners (Linux on Apple Silicon), such as
+  // warp-ubuntu-2604-arm64-6x-xfast: $0.08 per 6 vCPU.
+  { provider: "warpbuild", rate: "xfast", usd: vcpu(0.08, 6), from: "2026-11-27" },
   { provider: "warpbuild", rate: "windows", usd: vcpu(0.016, 4), from: "2026-11-11" },
   { provider: "warpbuild", rate: "macos", usd: vcpu(0.08, 6), from: "2026-11-11" },
   // Ubicloud, x64 and Arm alike, from the dated rates its billing reads:
@@ -300,7 +303,7 @@ export const BASE_PRICES: PriceRow[] = [
   { provider: "runloft", rate: "arm", usd: vcpu(0.0024, 2), from: "2026-11-17" },
   { provider: "runloft", rate: "windows", usd: vcpu(0.007, 2), from: "2026-11-17" },
   { provider: "runloft", rate: "macos", usd: 0.06, from: "2026-11-17" },
-  // BerryBox: $0.002 per 2 vCPU (8 GiB a vCPU), memory-heavy $0.003 per 2 vCPU.
+  // BerryBox: $0.002 per 2 vCPU (4 GiB a vCPU), memory-heavy (8 GiB a vCPU) $0.003 per 2 vCPU.
   // https://docs.berrybox.io/docs/teams-and-billing/billing
   { provider: "berrybox", rate: "linux", usd: vcpu(0.002, 2), from: "2026-11-17" },
   { provider: "berrybox", rate: "memory", usd: vcpu(0.003, 2), from: "2026-11-17" },
@@ -309,9 +312,8 @@ export const BASE_PRICES: PriceRow[] = [
   { provider: "latchkey", rate: "latchkey-medium", usd: 0.005, from: "2026-11-17" },
   { provider: "latchkey", rate: "latchkey-large", usd: 0.01, from: "2026-11-17" },
   { provider: "latchkey", rate: "latchkey-xlarge", usd: 0.02, from: "2026-11-17" },
-  // Celesto, per hour: micro $0.015, standard $0.03, memory $0.04, xl $0.16. Small and large
-  // aren't listed with a price; they're worked out from the same per-vCPU and per-GB rates
-  // (1 vCPU/4 GB and 4 vCPU/16 GB). https://celesto.ai/pricing
+  // Celesto, per hour: micro $0.015, small $0.02, standard $0.03, memory $0.04, large $0.08,
+  // xl $0.16. https://celesto.ai/pricing
   { provider: "celesto", rate: "celesto-micro", usd: 0.015 / 60, from: "2026-11-17" },
   { provider: "celesto", rate: "celesto-small", usd: 0.02 / 60, from: "2026-11-17" },
   { provider: "celesto", rate: "celesto-standard", usd: 0.03 / 60, from: "2026-11-17" },
@@ -320,7 +322,7 @@ export const BASE_PRICES: PriceRow[] = [
   { provider: "celesto", rate: "celesto-xl", usd: 0.16 / 60, from: "2026-11-17" },
   // InstaBox: $0.004 per vCPU-hour plus $0.00225 per GiB-hour, so per hour small (2/4) $0.017,
   // medium (4/8) $0.034, large $0.068, xlarge $0.136, 2xlarge $0.272.
-  // https://instabox.sh/docs/pricing
+  // https://instabox.sh/docs/account/pricing
   { provider: "instabox", rate: "instabox-small", usd: 0.017 / 60, from: "2026-11-17" },
   { provider: "instabox", rate: "instabox-medium", usd: 0.034 / 60, from: "2026-11-17" },
   { provider: "instabox", rate: "instabox-large", usd: 0.068 / 60, from: "2026-11-17" },
@@ -680,7 +682,10 @@ function rateOf(provider: ProviderId, label: string): { rate: string; vcpus: num
       };
     // warp-ubuntu-latest-x64-4x, warp-ubuntu-2404-arm64-2x-spot, warp-macos-15-arm64-6x
     case "warpbuild":
-      return { rate: platformOf(label), vcpus: vcpusIn(label, /-(\d+)x(?=-|$)/, 2) };
+      return {
+        rate: label.endsWith("-xfast") ? "xfast" : platformOf(label),
+        vcpus: vcpusIn(label, /-(\d+)x(?=-|$)/, 2),
+      };
     // boat-small, boat, boat-large, boat-xlarge, each optionally followed by /options.
     case "boat": {
       const size = label.split("/")[0]!;
@@ -736,11 +741,14 @@ function rateOf(provider: ProviderId, label: string): { rate: string; vcpus: num
       const size = flamewillSize(label);
       return size ? { rate: `flamewill-${size.vcpus}vcpu`, vcpus: size.vcpus } : null;
     }
-    // ubicloud, ubicloud-standard-4, ubicloud-standard-2-arm, ubicloud-premium-8-ubuntu-2404
+    // ubicloud, ubicloud-standard-4, ubicloud-standard-2-arm, ubicloud-premium-8-ubuntu-2404.
+    // New accounts get premium x64 runners by default, even for -standard- labels, so x64 is
+    // priced at premium. Arm has no premium runners.
+    // https://www.ubicloud.com/docs/about/pricing
     case "ubicloud":
       if (label.includes("gpu")) return null;
       return {
-        rate: label.includes("premium") ? "premium" : "standard",
+        rate: label.includes("premium") || !label.includes("arm") ? "premium" : "standard",
         vcpus: vcpusIn(label, /-(?:standard|premium)-(\d+)/, 2),
       };
     default:

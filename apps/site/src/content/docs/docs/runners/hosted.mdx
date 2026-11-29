@@ -86,7 +86,7 @@ StarSling's label with no size, `starsling-ubuntu-24.04`, is 4 vCPU. Add `-2` fo
 
 <Provider id="runloft" />
 
-Runloft runs 2 vCPU Linux x64 until it turns on bigger sizes, Arm, Windows or macOS for your account, so `auto` always picks `runloft-ubuntu-24.04`.
+Runloft runs Linux x64 and Arm from 2 to 32 vCPU on every account. Windows and macOS run once Runloft turns them on for your account.
 
 <Provider id="latchkey" />
 
@@ -98,7 +98,7 @@ Turn on each BerryBox size you name in its team settings, and keep enough credit
 
 <Provider id="celesto" />
 
-Celesto's trial runs `celesto-micro` (1 vCPU) only, so add credit before routing `auto` jobs there: `auto` starts at `celesto-standard` (2 vCPU).
+Celesto's trial runs sizes up to `celesto-standard` (2 vCPU), which is where `auto` starts. Add credit for bigger sizes.
 
 <Provider id="instabox" />
 
@@ -108,7 +108,7 @@ A label the account can't run sits queued on GitHub. After a few jobs on it go u
 
 <Provider id="lizard" />
 
-Lizard runs Linux x64 in three sizes: `lizard-small-ubuntu-2404` (2 vCPU), `lizard-medium-ubuntu-2404` (4) and `lizard-large-ubuntu-2404` (8). Its trial runs a set number of jobs of each size and then skips that size until you start Pro. On Pro, usage past the included amount is billed as you go, and jobs past 5 at once (20 on Pro 5x and Pro 20x) wait in Lizard's queue.
+Lizard runs Linux x64 in three sizes: `lizard-small-ubuntu-2404` (2 vCPU), `lizard-medium-ubuntu-2404` (4) and `lizard-large-ubuntu-2404` (8). Its 7-day trial includes $5 of usage and runs one small job at a time; medium and large start after your first payment. On Pro, usage past the included amount is billed as you go, and jobs past 40 vCPU at once (220 on Pro 5x, 1,200 on Pro 20x) wait in Lizard's queue.
 
 <Provider id="groundbox" />
 

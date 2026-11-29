@@ -95,8 +95,8 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
     faqs: [
       orgsOnly("Lizard"),
       {
-        q: "What happens when Lizard's trial jobs run out?",
-        a: "The trial runs 50 small, 20 medium and 10 large jobs. Once a size's jobs are used, Lizard skips jobs of that size until you start Pro. On Pro, usage past the plan's included amount is billed as you go, and jobs past its 5 at once wait in Lizard's queue.",
+        q: "What does Lizard's trial run?",
+        a: "The 7-day trial includes $5 of usage and runs one small job at a time; medium and large start after your first payment. On Pro, usage past the plan's included amount is billed as you go, and jobs past its 40 vCPU at once (20 small) wait in Lizard's queue.",
       },
     ],
   },
@@ -186,7 +186,7 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
     faqs: [
       {
         q: "Which runners does Runloft have?",
-        a: "Every account starts with 2 vCPU Linux x64 runners. Larger sizes, Arm, Windows and macOS runners are turned on per account when you ask Runloft.",
+        a: "Every account runs Linux x64 and Arm runners from 2 to 32 vCPU. Windows and macOS runners are turned on per account when you ask Runloft.",
       },
     ],
   },

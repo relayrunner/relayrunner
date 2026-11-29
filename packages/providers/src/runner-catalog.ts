@@ -123,7 +123,8 @@ const CATALOG: Partial<Record<ProviderId, Row[]>> = {
     { platform: "macos", runners: sizes([6, 12], (n) => `warp-macos-latest-arm64-${n}x`) },
   ],
   // https://www.ubicloud.com/docs/github-actions-integration/runner-types (premium runners take
-  // jobs on their own when free, so they're not a separate choice)
+  // jobs on their own when free, so they're not a separate choice; x64 is priced at premium, the
+  // default for new accounts)
   ubicloud: [
     { platform: "linux", runners: sizes([2, 4, 8, 16, 30], (n) => `ubicloud-standard-${n}`) },
     { platform: "arm", runners: sizes([2, 4, 8, 16, 30], (n) => `ubicloud-standard-${n}-arm`) },
@@ -145,7 +146,7 @@ const CATALOG: Partial<Record<ProviderId, Row[]>> = {
   runloft: [
     { platform: "linux", runners: sizes(UP_TO_32, (n) => runloftLabel("ubuntu-24.04", n)) },
     { platform: "arm", runners: sizes(UP_TO_32, (n) => runloftLabel("ubuntu-24.04-arm", n)) },
-    { platform: "windows", runners: sizes(UP_TO_32, (n) => `runloft-windows-2025-${n}cpu`) },
+    { platform: "windows", runners: sizes(UP_TO_32, (n) => runloftLabel("windows-2025", n)) },
     {
       platform: "macos",
       runners: [{ label: "runloft-macos-15", size: { vcpus: 6, memoryGb: 24 } }],

@@ -151,7 +151,7 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     labels: "runloft-*",
     example: "runloft-ubuntu-24.04",
     setup:
-      "Sign in to Runloft with GitHub and install its GitHub App. Runners bigger than 2 vCPU, and Arm, Windows and macOS, run once Runloft turns them on for your account.",
+      "Sign in to Runloft with GitHub and install its GitHub App. Windows and macOS runners run once Runloft turns them on for your account.",
     dashboardUrl: "https://runloft.dev/app/",
     docsUrl: "https://runloft.dev/docs/",
   },
@@ -181,7 +181,7 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     labels: "celesto, celesto-*",
     example: "celesto-standard",
     setup:
-      "Sign up for Celesto and install the celesto-ci GitHub App, then add credit: the trial runs celesto-micro only.",
+      "Sign up for Celesto and install the celesto-ci GitHub App, then add credit for sizes past celesto-standard: the trial runs up to 2 vCPU.",
     dashboardUrl: "https://celesto.ai/dashboard",
     docsUrl: "https://celesto.ai/docs/ci",
   },

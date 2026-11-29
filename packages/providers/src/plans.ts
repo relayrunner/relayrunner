@@ -62,7 +62,7 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     platforms: ["x64", "arm", "mac", "win"],
     connectUrl: "https://app.blacksmith.sh",
     source: "https://www.blacksmith.sh/pricing",
-    checked: "2026-11-17",
+    checked: "2026-11-29",
   },
   depot: {
     plans: [
@@ -74,7 +74,7 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     platforms: ["x64", "arm", "mac", "win"],
     connectUrl: "https://depot.dev/sign-up",
     source: "https://depot.dev/pricing",
-    checked: "2026-11-17",
+    checked: "2026-11-29",
   },
   namespace: {
     plans: [
@@ -84,13 +84,13 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
       { name: "Enterprise", feeUsd: null, included: "Custom", limits: "Custom" },
     ],
     limitsLabel: "Linux at once",
-    note: "A unit minute is 1 vCPU and 2 GB for a minute, so a 2 vCPU Linux runner uses 2 a minute. Windows counts double and macOS ten times.",
+    note: "A unit minute is 1 vCPU and 2 GB for a minute, so a 2 vCPU Linux runner uses 2 a minute. Windows counts double and macOS ten times, and Windows runners need Team or higher. New accounts get a 30-day trial with no card.",
     platforms: ["x64", "arm", "mac", "win"],
     connectUrl: "https://cloud.namespace.so",
     // 2 vCPU, 8 GB on the pay-as-you-go Developer plan; minutes inside a paid plan cost a third less.
     perMinute: 0.006,
     source: "https://namespace.so/pricing",
-    checked: "2026-11-17",
+    checked: "2026-11-29",
   },
   warpbuild: {
     plans: [
@@ -101,15 +101,15 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     platforms: ["x64", "arm", "mac", "win"],
     connectUrl: "https://app.warpbuild.com",
     source: "https://www.warpbuild.com/pricing",
-    checked: "2026-11-17",
+    checked: "2026-11-29",
   },
   ubicloud: {
     plans: [{ name: "Pay as you go", feeUsd: 0, included: "$2.50 credit a month" }],
-    note: "Needs a card on file before it runs anything.",
+    note: "Needs a card on file before it runs anything. New accounts get premium x64 runners by default, at $0.002 per 2 vCPU minute against standard's $0.00125, so RelayRunner prices x64 at premium. Premium can be turned off in Ubicloud's settings.",
     platforms: ["x64", "arm"],
     connectUrl: "https://console.ubicloud.com/?setup=github_actions",
     source: "https://www.ubicloud.com/docs/about/pricing",
-    checked: "2026-11-17",
+    checked: "2026-11-29",
   },
   boat: {
     plans: [
@@ -139,11 +139,11 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
       },
     ],
     limitsLabel: "Job starts",
-    note: "CI needs the $20 plan or higher. Each plan's fee comes back as VM time at machine prices, and unused time ends with the month. boat-xlarge needs $100 or more.",
+    note: "CI needs the $20 plan or higher. The first plan starts with a 7-day trial that needs a card (25 hours, 2 at once, no large sizes). Each plan's fee comes back as VM time at machine prices, and unused time ends with the month. Starts past the plan's cost $0.03 to $0.07 each. boat-xlarge needs $100 or more.",
     platforms: ["x64"],
     connectUrl: "https://boat.dev/dashboard?tab=ci",
     source: "https://docs.boat.dev/pricing",
-    checked: "2026-11-17",
+    checked: "2026-11-29",
   },
   // Listed runner clouds, read from their own pages on 2026-11-17.
   starsling: {
@@ -152,7 +152,7 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     platforms: ["x64"],
     connectUrl: "https://runners.starsling.dev/login",
     source: "https://starsling.dev/pricing",
-    checked: "2026-11-17",
+    checked: "2026-11-29",
   },
   monkci: {
     plans: [
@@ -165,15 +165,15 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     platforms: ["x64"],
     connectUrl: "https://app.monkci.com",
     source: "https://monkci.com/pricing",
-    checked: "2026-11-17",
+    checked: "2026-11-29",
   },
   runloft: {
     plans: [{ name: "Pay as you go", feeUsd: 0, included: "3,000 Linux min a month" }],
-    note: "Credit is prepaid from $5. Arm, Windows and macOS are turned on per account on request, and free minutes don't cover Windows or macOS.",
+    note: "Credit is prepaid from $5. Linux x64 and Arm run up to 32 vCPU on every account, up to 200 jobs at once. Windows and macOS are turned on per account on request, and free minutes don't cover them.",
     platforms: ["x64", "arm", "mac", "win"],
     connectUrl: "https://runloft.dev/app/",
     source: "https://runloft.dev/pricing/",
-    checked: "2026-11-17",
+    checked: "2026-11-29",
   },
   latchkey: {
     plans: [
@@ -202,7 +202,7 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     platforms: ["x64"],
     connectUrl: "https://github.com/apps/latchkey-app",
     source: "https://latchkey.dev/pricing",
-    checked: "2026-11-17",
+    checked: "2026-11-29",
   },
   berrybox: {
     plans: [
@@ -214,15 +214,17 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     platforms: ["x64"],
     connectUrl: "https://berrybox.io/login",
     source: "https://docs.berrybox.io/docs/teams-and-billing/billing",
-    checked: "2026-11-17",
+    checked: "2026-11-29",
   },
   celesto: {
-    plans: [{ name: "Pay as you go", feeUsd: 0, included: "$5 trial credit, Micro only" }],
+    plans: [
+      { name: "Pay as you go", feeUsd: 0, included: "$5 trial credit, up to Standard (2 vCPU)" },
+    ],
     note: "Credit is prepaid from $2.01. The trial credit lasts 30 days.",
     platforms: ["x64"],
     connectUrl: "https://celesto.ai/sign-up",
     source: "https://celesto.ai/pricing",
-    checked: "2026-11-17",
+    checked: "2026-11-29",
   },
   instabox: {
     plans: [
@@ -254,48 +256,48 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
       { name: "Enterprise", feeUsd: null, included: "Custom", limits: "Custom" },
     ],
     limitsLabel: "At once",
-    note: "Usage is $0.004 per vCPU-hour plus $0.00225 per GiB-hour, billed per second, on top of the plan.",
+    note: "Usage is $0.004 per vCPU-hour plus $0.00225 per GiB-hour, billed per second, on top of the plan. Paid plans include a number of machine starts, and each CI job is one: Pro 30 a minute, 200 an hour and 500 a day (Builder 50, 700, 2,500; Team 100, 1,200, 6,000). Past the hour's or day's, jobs are blocked unless an admin allows extra starts at $0.05 each.",
     platforms: ["x64"],
     connectUrl: "https://instabox.sh",
-    source: "https://instabox.sh/docs/pricing",
-    checked: "2026-11-17",
+    source: "https://instabox.sh/docs/account/pricing",
+    checked: "2026-11-29",
   },
   lizard: {
     plans: [
       {
         name: "Trial",
         feeUsd: 0,
-        included: "50 small, 20 medium, 10 large jobs",
-        limits: "5 jobs, 7 days",
+        included: "$5 usage for 7 days",
+        limits: "1 small",
         trial: true,
       },
-      { name: "Pro", feeUsd: 19, included: "$19 usage a month", limits: "5 jobs" },
-      { name: "Pro 5x", feeUsd: 99, included: "$99 usage a month", limits: "20 jobs" },
-      { name: "Pro 20x", feeUsd: 499, included: "$499 usage a month", limits: "20 jobs" },
+      { name: "Pro", feeUsd: 19, included: "$19 usage a month", limits: "40 vCPU" },
+      { name: "Pro 5x", feeUsd: 99, included: "$99 usage a month", limits: "220 vCPU" },
+      { name: "Pro 20x", feeUsd: 499, included: "$499 usage a month", limits: "1,200 vCPU" },
       { name: "Enterprise", feeUsd: null, included: "Custom", limits: "Custom" },
     ],
-    limitsLabel: "Jobs at once",
-    note: "Plans cover all of Lizard (apps, databases, Sandboxes), and usage past the plan's is pay as you go, per second. The trial needs a card, and once a size's trial jobs are used, jobs of that size are skipped until Pro. GitHub organizations only.",
+    limitsLabel: "Running at once",
+    note: "Plans cover all of Lizard (apps, databases, Sandboxes), and usage past the plan's is pay as you go, per second. The trial needs a card and runs one small at a time; medium and large start after the first payment. GitHub organizations only.",
     platforms: ["x64"],
     connectUrl: "https://lizard.build/ci",
     source: "https://lizard.build/pricing",
-    checked: "2026-11-18",
+    checked: "2026-11-29",
   },
   groundbox: {
     plans: [
       {
         name: "Free",
         feeUsd: 0,
-        included: "3,000 min and $5 usage a month",
+        included: "3,000 min a month, and up to $20 usage to start",
         limits: "20 jobs at once, up to 1 hour, no card",
       },
-      { name: "Paid", feeUsd: 20, included: "$20 usage a month", limits: "Jobs up to 6 hours" },
+      { name: "Pro", feeUsd: 20, included: "$20 usage a month", limits: "Jobs up to 6 hours" },
     ],
-    note: "Minutes count in 2 vCPU minutes, so a 4 vCPU minute uses 2. Usage past the plan's is pay as you go, billed per second, and Paid is also $200 a year. Linux x64, Windows and macOS, in public and private repos, for organizations and personal accounts. Windows is $0.006 to $0.042 a minute (2 to 16 vCPU); on the Free plan a Windows minute uses free minutes at 2x its size, so a 4 vCPU minute uses 4. macOS is $0.05 a minute; on the Free plan a macOS minute uses 15 free minutes.",
+    note: "Minutes count in 2 vCPU minutes, so a 4 vCPU minute uses 2. Usage past the plan's is pay as you go, billed per second, and Pro is also $200 a year. The Free plan's usage is one-time: $5 to start, $5 more for connecting GitHub and $10 more for the first CI job. Linux x64, Windows and macOS, in public and private repos, for organizations and personal accounts. Windows is $0.007 to $0.049 a minute (2 to 16 vCPU) from December 1, 2026, $0.006 to $0.042 before; on the Free plan a Windows minute uses free minutes at 2x its size, so a 4 vCPU minute uses 4. macOS is $0.05 a minute; on the Free plan a macOS minute uses 15 free minutes.",
     platforms: ["x64", "mac", "win"],
     connectUrl: "https://app.groundbox.dev",
     source: "https://groundbox.dev/pricing",
-    checked: "2026-11-22",
+    checked: "2026-11-29",
   },
   checklane: {
     plans: [
@@ -390,7 +392,7 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     note: "Each plan includes a dollar amount of runner time in private repositories, reset every billing cycle. Standard runners are free in public repositories.",
     platforms: ["x64", "arm", "mac", "win"],
     source: "https://docs.github.com/en/billing/concepts/product-billing/github-actions",
-    checked: "2026-11-17",
+    checked: "2026-11-29",
   },
 };
 
