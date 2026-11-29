@@ -21,6 +21,8 @@ It works with Claude Code, Codex, Cursor and most other coding agents, and asks 
 
 Run `npx skills update` now and then to get the latest.
 
+If your agent is connected to the [MCP server](/docs/reference/mcp#skills) and supports skills over MCP, it already has them. That page also shows how to install them by hand.
+
 ## Set up with one prompt
 
 Without the skills, your agent can still do the whole setup: sign the machine in, pick which jobs to route, edit the workflows and show you the diff. Paste this into your agent, inside the repo's checkout:
