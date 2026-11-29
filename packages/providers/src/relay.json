@@ -17,6 +17,7 @@
     "celesto": ["celesto-"],
     "instabox": ["instabox-"],
     "lizard": ["lizard-"],
-    "groundbox": ["groundbox-"]
+    "groundbox": ["groundbox-"],
+    "checklane": ["checklane-"]
   }
 }

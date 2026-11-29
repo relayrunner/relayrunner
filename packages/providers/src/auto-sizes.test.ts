@@ -40,6 +40,9 @@ describe("labelForSize", () => {
     ["groundbox", 2, "groundbox-2vcpu"],
     ["groundbox", 16, "groundbox-16vcpu"],
     ["groundbox", 32, null],
+    ["checklane", 2, "checklane-2vcpu"],
+    ["checklane", 6, "checklane-8vcpu"],
+    ["checklane", 32, null],
     ["github", 2, "ubuntu-latest"],
     ["github", 1, "ubuntu-slim"],
     ["github", 4, null],
@@ -129,6 +132,7 @@ describe("labelForShape", () => {
     expect(sellsPlatform("ubicloud", "macos")).toBe(false);
     expect(sellsPlatform("lizard", "linux")).toBe(true);
     expect(sellsPlatform("lizard", "arm")).toBe(false);
+    expect(sellsPlatform("checklane", "macos")).toBe(false);
   });
 
   const PLATFORMS: ShapePlatform[] = ["linux", "arm", "windows", "macos"];
@@ -150,6 +154,7 @@ describe("labelForShape", () => {
       "instabox",
       "lizard",
       "groundbox",
+      "checklane",
     ] as const)
       for (const vcpus of [1, 2, 4, 8, 16, 32, 64]) {
         const label = labelForShape(provider, platform, vcpus, { runId: 1 });

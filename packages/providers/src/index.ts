@@ -22,6 +22,7 @@ export const PROVIDER_IDS = [
   "instabox",
   "lizard",
   "groundbox",
+  "checklane",
   "github",
   "cloudflare",
   "other",
@@ -214,6 +215,18 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     docsUrl: "https://groundbox.dev/docs/ci",
     hidden: true,
   },
+  checklane: {
+    name: "Checklane",
+    summary:
+      "Linux x64 runners for GitHub Actions on bare-metal AMD Ryzen, each job on a fresh VM, billed per second.",
+    labels: "checklane, checklane-2vcpu, -4vcpu, -8vcpu, -16vcpu",
+    example: "checklane-4vcpu",
+    setup:
+      "Sign in to Checklane and install its GitHub App on an organization or a personal account.",
+    dashboardUrl: "https://checklane.sh",
+    docsUrl: "https://checklane.sh/docs",
+    hidden: true,
+  },
   github: {
     name: "GitHub",
     summary: "GitHub's own hosted runners, billed per minute in private repos.",
@@ -263,6 +276,7 @@ export const HOSTED_PROVIDER_IDS = [
   "instabox",
   "lizard",
   "groundbox",
+  "checklane",
 ] as const satisfies readonly ProviderId[];
 
 export type HostedProviderId = (typeof HOSTED_PROVIDER_IDS)[number];
@@ -314,6 +328,7 @@ export const APP_SLUG_PATTERNS: Record<HostedProviderId, RegExp> = {
   instabox: /instabox/,
   lizard: /lizard/,
   groundbox: /groundbox/,
+  checklane: /checklane/,
 };
 
 /**

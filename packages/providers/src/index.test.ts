@@ -30,6 +30,8 @@ describe("hosted provider labels", () => {
     ["groundbox-4vcpu-ubuntu-2404", "groundbox"],
     ["groundbox-flex-8vcpu", "groundbox"],
     ["groundbox-auto-web", "groundbox"],
+    ["checklane", "checklane"],
+    ["checklane-8vcpu-ubuntu-2404-kvm", "checklane"],
     ["groundbox-macos", "groundbox"],
     ["groundbox-windows", "groundbox"],
     ["groundbox-windows-8vcpu", "groundbox"],

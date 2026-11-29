@@ -297,6 +297,22 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     source: "https://groundbox.dev/pricing",
     checked: "2026-11-22",
   },
+  checklane: {
+    plans: [
+      {
+        name: "Pay as you go",
+        feeUsd: 0,
+        included: "3,000 min a month",
+        limits: "64 vCPUs at once",
+      },
+      { name: "Enterprise", feeUsd: null, included: "Custom", limits: "Custom" },
+    ],
+    note: "Minutes count in 2 vCPU minutes, so a 4 vCPU minute uses 2, and they need no card. Past them, jobs run on prepaid credit (from $50, it doesn't expire); with neither left, new jobs wait in the queue. Linux x64 only, for organizations and personal accounts.",
+    platforms: ["x64"],
+    connectUrl: "https://checklane.sh/docs",
+    source: "https://checklane.sh/docs/billing",
+    checked: "2026-11-29",
+  },
   github: {
     plans: [
       { name: "Free", included: "$12 a month, about 2,000 Linux min" },
@@ -335,6 +351,7 @@ const TWO_VCPU_LABEL: Partial<Record<ProviderId, string>> = {
   instabox: "instabox-small",
   lizard: "lizard-small-ubuntu-2404",
   groundbox: "groundbox-2vcpu",
+  checklane: "checklane-2vcpu",
 };
 
 /** USD for a 2 vCPU Linux minute at list price, or null when unknown. */

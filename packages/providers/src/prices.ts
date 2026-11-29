@@ -161,6 +161,7 @@ export const RATES = {
     "groundbox-windows-8vcpu": "runner",
     "groundbox-windows-16vcpu": "runner",
   },
+  checklane: { linux: "vcpu" },
   github: {
     "linux-1-core": "runner",
     "linux-2-core": "runner",
@@ -339,6 +340,9 @@ export const BASE_PRICES: PriceRow[] = [
   { provider: "groundbox", rate: "groundbox-windows-4vcpu", usd: 0.014, from: "2026-12-01" },
   { provider: "groundbox", rate: "groundbox-windows-8vcpu", usd: 0.026, from: "2026-12-01" },
   { provider: "groundbox", rate: "groundbox-windows-16vcpu", usd: 0.049, from: "2026-12-01" },
+  // Checklane: $0.001 per vCPU-minute at every size (2, 4, 8, 16 vCPU), billed per second.
+  // https://checklane.sh/docs/billing
+  { provider: "checklane", rate: "linux", usd: 0.001, from: "2026-11-29" },
   // GitHub, in a private repo; standard runners are free in public ones.
   // https://docs.github.com/en/billing/reference/actions-runner-pricing
   { provider: "github", rate: "linux-1-core", usd: 0.002, from: "2026-11-11" },
@@ -613,6 +617,10 @@ function rateOf(provider: ProviderId, label: string): { rate: string; vcpus: num
     // groundbox-macos; the auto size isn't priced here.
     case "groundbox":
       return groundboxRate(label);
+    // checklane-8vcpu[-ubuntu-2404][-kvm]. A bare `checklane` is the org's default runner, 4 vCPU
+    // until an admin picks another.
+    case "checklane":
+      return { rate: "linux", vcpus: vcpusIn(label, /^checklane-(\d+)vcpu(?=-|$)/, 4) };
     // ubicloud, ubicloud-standard-4, ubicloud-standard-2-arm, ubicloud-premium-8-ubuntu-2404
     case "ubicloud":
       if (label.includes("gpu")) return null;
@@ -706,6 +714,11 @@ export function runnerSize(provider: string, label: string): RunnerSize | null {
       if (label === "groundbox-macos") return GROUNDBOX_MACOS;
       const vcpus = groundboxRate(label)?.vcpus;
       return vcpus ? { vcpus, memoryGb: vcpus * 4 } : null;
+    }
+    // checklane-8vcpu is 8 vCPU · 32 GB: 4 GB a vCPU. https://checklane.sh/docs/runners
+    case "checklane": {
+      const vcpus = rateOf("checklane", label)!.vcpus;
+      return { vcpus, memoryGb: vcpus * 4 };
     }
     // The runner= part of its labels, such as 2cpu-linux-x64.
     case "runs-on": {

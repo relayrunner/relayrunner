@@ -52,6 +52,7 @@ Unlike machines, hosted providers also run public repos' jobs. The Router skips 
 | InstaBox   | `instabox`   |
 | Lizard     | `lizard`     |
 | Groundbox  | `groundbox`  |
+| Checklane  | `checklane`  |
 
 <Provider id="blacksmith" />
 
@@ -112,6 +113,10 @@ Groundbox runs Linux x64 in four sizes: `groundbox-2vcpu`, `groundbox-4vcpu`, `g
 Windows Server 2025 (x64) runs on `groundbox-windows-2vcpu`, `-4vcpu`, `-8vcpu` and `-16vcpu`, at $0.006, $0.012, $0.022 and $0.042 a minute. The bare `groundbox-windows` is 4 vCPU. On the Free plan a Windows minute uses free minutes at 2x its size, so a 4 vCPU minute uses 4.
 
 `groundbox-macos` runs macOS 26 with Xcode 27.2 in one size, 12 vCPU on Apple silicon with 12 GB of memory, at $0.05 a minute. On the Free plan a macOS minute uses 15 free minutes.
+
+<Provider id="checklane" />
+
+Checklane runs Linux x64 on Ubuntu 26.04 in four sizes: `checklane-2vcpu`, `checklane-4vcpu`, `checklane-8vcpu` and `checklane-16vcpu`, with 4 GB of memory a vCPU, at $0.001 per vCPU-minute. Add `-ubuntu-2404` after the size for the older image. A bare `checklane` is the default size your organization picked in Checklane (4 vCPU until changed), so `auto` always asks for a size. Each month comes with 3,000 free minutes counted on 2 vCPU, so a 4 vCPU minute uses 2. Past them, jobs run on prepaid credit, and with neither left, Checklane leaves new jobs queued. An organization runs up to 64 vCPUs at once.
 
 ## Good to know
 

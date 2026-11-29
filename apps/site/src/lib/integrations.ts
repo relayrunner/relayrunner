@@ -58,6 +58,8 @@ const INTROS: Record<IntegrationId, string> = {
     "Lizard runs each GitHub Actions job in its own Firecracker VM, under your Lizard account.",
   groundbox:
     "Groundbox runs each GitHub Actions job in a fresh single-use VM, under your Groundbox account.",
+  checklane:
+    "Checklane runs each GitHub Actions job in a fresh VM on its own bare-metal servers, under your Checklane account.",
   github: "GitHub-hosted runners work in every repository with nothing to set up.",
 };
 
@@ -107,6 +109,18 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
       {
         q: "Does Groundbox run macOS jobs?",
         a: "Yes: runs-on groundbox-macos gets a fresh macOS VM per job, 12 vCPU on Apple silicon M6 with 12 GB of memory, macOS 26 Tahoe and Xcode 27.2. It's $0.05 a minute, billed per second. On the free plan a macOS minute uses 15 free minutes.",
+      },
+    ],
+  },
+  checklane: {
+    faqs: [
+      {
+        q: "How far do Checklane's free minutes go?",
+        a: "Checklane gives 3,000 free minutes a month, counted on a 2 vCPU machine, so they're 1,500 minutes on 4 vCPU and 750 on 8. They reset on the 1st (UTC) and need no card. Past them, jobs run on credit you buy up front. With neither left, Checklane leaves new jobs queued until you buy credit.",
+      },
+      {
+        q: "Which runners does Checklane have?",
+        a: "Linux x64 only, on Ubuntu 26.04: checklane-2vcpu, -4vcpu, -8vcpu and -16vcpu, with 4 GB of memory a vCPU, at $0.001 per vCPU-minute. A bare checklane label is your organization's default size in Checklane, 4 vCPU until you change it, so RelayRunner always asks for a size. An organization runs up to 64 vCPUs at once, and jobs past that wait in Checklane's queue.",
       },
     ],
   },

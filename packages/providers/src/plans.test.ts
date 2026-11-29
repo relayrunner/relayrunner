@@ -19,6 +19,7 @@ describe("plans", () => {
       "instabox",
       "lizard",
       "groundbox",
+      "checklane",
     ]);
   });
 
@@ -37,6 +38,7 @@ describe("plans", () => {
     expect(startsAt(PLANS.monkci!)).toBe("$20/mo");
     expect(startsAt(PLANS.lizard!)).toBe("$19/mo");
     expect(startsAt(PLANS.groundbox!)).toBe("Pay as you go");
+    expect(startsAt(PLANS.checklane!)).toBe("Pay as you go");
   });
 
   it("prices a 2 vCPU Linux minute from the price list, or the plan where the list has none", () => {
@@ -52,6 +54,7 @@ describe("plans", () => {
     expect(twoVcpuMinute("monkci")).toBe(0.004);
     expect(twoVcpuMinute("lizard")).toBeCloseTo(0.00027, 6);
     expect(twoVcpuMinute("groundbox")).toBe(0.003);
+    expect(twoVcpuMinute("checklane")).toBe(0.002);
     expect(twoVcpuMinute("other")).toBeNull();
   });
 });

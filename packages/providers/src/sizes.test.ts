@@ -43,6 +43,9 @@ describe("runnerSize", () => {
     ["groundbox", "groundbox-flex-8vcpu", "8 vCPU · 32 GB"],
     ["groundbox", "groundbox-macos", "12 vCPU · 12 GB"],
     ["groundbox", "groundbox-windows", "4 vCPU · 16 GB"],
+    ["checklane", "checklane", "4 vCPU · 16 GB"],
+    ["checklane", "checklane-2vcpu", "2 vCPU · 8 GB"],
+    ["checklane", "checklane-16vcpu-ubuntu-2404-kvm", "16 vCPU · 64 GB"],
     ["groundbox", "groundbox-windows-2vcpu", "2 vCPU · 8 GB"],
     ["groundbox", "groundbox-windows-16vcpu", "16 vCPU · 64 GB"],
   ])("%s %s is %s", (provider, label, text) => {

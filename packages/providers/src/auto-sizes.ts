@@ -129,6 +129,11 @@ const LABELS: Partial<Record<ProviderId, Sized>> = {
     sizes: [2, 4, 8, 16],
     label: (n) => `groundbox-${n}vcpu`,
   },
+  // Always a sized label: a bare `checklane` is whatever default the org picked.
+  checklane: {
+    sizes: [2, 4, 8, 16],
+    label: (n) => `checklane-${n}vcpu`,
+  },
   // GitHub's standard runners. Bigger ones are larger runners each org names itself.
   github: {
     sizes: [1, 2],

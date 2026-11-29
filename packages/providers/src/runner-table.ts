@@ -123,6 +123,7 @@ const RUNNERS: Partial<Record<ProviderId, RunnerOf>> = {
       windows: sized(`groundbox-windows-${n}vcpu`, n),
       macos: sized("groundbox-macos", 12),
     })[platform],
+  checklane: linuxOnly((n) => `checklane-${n}vcpu`),
 };
 
 // GitHub's runners are priced by rate, not by label.

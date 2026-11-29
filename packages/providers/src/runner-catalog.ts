@@ -207,6 +207,8 @@ const CATALOG: Partial<Record<ProviderId, Row[]>> = {
     { platform: "windows", runners: sizes([2, 4, 8, 16], (n) => `groundbox-windows-${n}vcpu`) },
     { platform: "macos", runners: [{ label: "groundbox-macos", note: "M6" }] },
   ],
+  // https://checklane.sh/docs/runners
+  checklane: [{ platform: "linux", runners: sizes([2, 4, 8, 16], (n) => `checklane-${n}vcpu`) }],
 };
 
 function depotLabel(image: string, n: number) {

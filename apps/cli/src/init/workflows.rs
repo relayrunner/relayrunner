@@ -1251,6 +1251,7 @@ mod tests {
         assert_eq!(hosted_provider_of("celesto"), Some("celesto"));
         assert_eq!(hosted_provider_of("instabox-medium"), Some("instabox"));
         assert_eq!(hosted_provider_of("groundbox"), Some("groundbox"));
+        assert_eq!(hosted_provider_of("checklane"), Some("checklane"));
         assert_eq!(hosted_provider_of("boathouse"), None);
     }
 
@@ -1609,6 +1610,7 @@ jobs:
             ("groundbox-4vcpu", "groundbox", ("linux", None, Some(4))),
             ("boat-large", "boat", ("linux", None, None)),
             ("lizard-medium-ubuntu-2404", "lizard", ("linux", None, None)),
+            ("checklane-8vcpu-ubuntu-2404", "checklane", ("linux", None, Some(8))),
         ] {
             assert_eq!(shape(label, provider), want, "{label}");
         }
