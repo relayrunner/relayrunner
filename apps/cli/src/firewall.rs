@@ -6,14 +6,15 @@
 //! loads them at startup and again every few minutes, in case something else reloaded pf.
 
 use crate::error::Error;
-use crate::isolated::{DAEMON_FILE, JOB_NETWORKS, JOB_NETWORKS_V6, RULES_FILE};
+use crate::isolated::{DAEMON_FILE, JOB_NETWORKS, JOB_NETWORKS_V6, MOST_NETWORKS, RULES_FILE};
 
 // macOS's main ruleset already evaluates every anchor under `com.apple/`.
 const ANCHOR: &str = "com.apple/relayrunner";
 const LABEL: &str = "app.relayrunner.firewall";
 // Apple's tool puts each VM network on its own bridge, numbered from bridge100 as networks come
-// and go. Rules for one that doesn't exist yet wait for it.
-const BRIDGES: std::ops::Range<u32> = 100..164;
+// and go: one for each slot's network and one for Apple's default. Rules for one that doesn't
+// exist yet wait for it.
+const BRIDGES: std::ops::RangeInclusive<u32> = 100..=100 + MOST_NETWORKS;
 
 /// For each VM bridge: a VM may ask for an address (DHCP), look names up (DNS) and reach the
 /// internet. Everything else a job network sends to a private address is dropped, as is anything
@@ -37,8 +38,7 @@ block drop in quick on {i} inet6 from {{ {JOB_NETWORKS_V6}, fe80::/10 }} to any
         .collect()
 }
 
-/// Whether the installed rules are older than this version's, which only cover Apple's default
-/// VM network and not each job's own.
+/// Whether the installed rules differ from this version's.
 pub fn outdated() -> bool {
     std::fs::read_to_string(RULES_FILE).is_ok_and(|installed| installed != rules())
 }
@@ -119,7 +119,7 @@ pub async fn command(state: Option<&str>) -> Result<(), Error> {
     let failed = |message: &str| Err(Error::new("FIREWALL_FAILED", message));
     match state {
         None if crate::isolated::firewall_installed() && outdated() => println!(
-            "The firewall on this Mac is on, but doesn't cover each job's own network yet.\nRun `relayrunner firewall on` again to update it."
+            "The firewall on this Mac is on, from an older version of relayrunner.\nRun `relayrunner firewall on` again to update it."
         ),
         None if crate::isolated::firewall_installed() => println!(
             "The firewall on this Mac is on. Isolated jobs can reach the internet, not this Mac or your local network.\nTurn it off with `relayrunner firewall off`."
@@ -176,7 +176,7 @@ mod tests {
     #[test]
     fn covers_every_vm_bridge() {
         let rules = rules();
-        assert_eq!(rules.lines().count(), 6 * 64);
+        assert_eq!(rules.lines().count(), 6 * (MOST_NETWORKS as usize + 1));
         assert_eq!(
             rules.lines().nth(2),
             Some(

@@ -285,7 +285,7 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
             });
             if crate::firewall::outdated() {
                 log(
-                    "The firewall on this Mac doesn't cover each job's own network yet. Run `relayrunner firewall on` again to update it.",
+                    "The firewall on this Mac is from an older version of relayrunner. Run `relayrunner firewall on` again to update it.",
                 );
             }
         }

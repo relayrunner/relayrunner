@@ -26,7 +26,7 @@ pub const DAEMON_FILE: &str = "/Library/LaunchDaemons/app.relayrunner.firewall.p
 const NETWORK_PREFIX: &str = "relayrunner-slot-";
 pub const JOB_NETWORKS: &str = "192.168.64.0/18";
 pub const JOB_NETWORKS_V6: &str = "fd72:656c:6179::/48";
-const MOST_NETWORKS: u32 = 63;
+pub const MOST_NETWORKS: u32 = 63;
 
 #[derive(Debug, Clone)]
 pub struct Isolation {
@@ -408,15 +408,15 @@ pub async fn prepare(options: Prepare<'_>) -> Result<Isolation, Error> {
     })
 }
 
-pub fn network_name(slot: u32) -> String {
+fn network_name(slot: u32) -> String {
     format!("{NETWORK_PREFIX}{slot}")
 }
 
-pub fn network_subnet(slot: u32) -> String {
+fn network_subnet(slot: u32) -> String {
     format!("192.168.{}.0/24", 64 + slot)
 }
 
-pub fn network_subnet_v6(slot: u32) -> String {
+fn network_subnet_v6(slot: u32) -> String {
     format!("fd72:656c:6179:{slot:x}::/64")
 }
 
@@ -429,7 +429,8 @@ async fn slot_networks(
     log: &(dyn Fn(&str) + Sync),
 ) -> Vec<Option<String>> {
     let (_, listed) = call(&["network", "list", "--quiet"], debug, false).await;
-    for name in listed.lines().map(str::trim) {
+    let listed: Vec<&str> = listed.lines().map(str::trim).collect();
+    for name in &listed {
         let extra = name
             .strip_prefix(NETWORK_PREFIX)
             .and_then(|n| n.parse::<u32>().ok())
@@ -439,33 +440,17 @@ async fn slot_networks(
         }
     }
     let mut networks = Vec::new();
-    let mut shared = Vec::new();
     for slot in 1..=slots {
         let name = network_name(slot);
         let made = slot <= MOST_NETWORKS
-            && (listed.lines().any(|l| l.trim() == name)
-                || call(
-                    &[
-                        "network",
-                        "create",
-                        "--label",
-                        "app.relayrunner=1",
-                        "--subnet",
-                        &network_subnet(slot),
-                        "--subnet-v6",
-                        &network_subnet_v6(slot),
-                        &name,
-                    ],
-                    debug,
-                    false,
-                )
-                .await
-                .0 == Some(0));
-        if !made {
-            shared.push(slot.to_string());
-        }
+            && (listed.contains(&name.as_str()) || create_network(slot, debug).await);
         networks.push(made.then_some(name));
     }
+    let shared: Vec<String> = (1..=slots)
+        .zip(&networks)
+        .filter(|(_, n)| n.is_none())
+        .map(|(slot, _)| slot.to_string())
+        .collect();
     if !shared.is_empty() {
         log(&format!(
             "Couldn't give slot {} a network of its own, so jobs there share one with other VMs on this Mac.",
@@ -473,6 +458,21 @@ async fn slot_networks(
         ));
     }
     networks
+}
+
+async fn create_network(slot: u32, debug: Option<&DebugLog>) -> bool {
+    let args = [
+        "network",
+        "create",
+        "--label",
+        "app.relayrunner=1",
+        "--subnet",
+        &network_subnet(slot),
+        "--subnet-v6",
+        &network_subnet_v6(slot),
+        &network_name(slot),
+    ];
+    call(&args, debug, false).await.0 == Some(0)
 }
 
 /// Deletes images earlier runs downloaded or built that this one doesn't use. Images the user got
