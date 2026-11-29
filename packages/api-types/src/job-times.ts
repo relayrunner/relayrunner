@@ -162,6 +162,9 @@ export type WorkflowRunPoint = {
     ms: number;
     waitMs: number | null;
     usd: number | null;
+    /** When it started (its first leg) and finished (its last), from the run's first job queued. */
+    startMs: number;
+    endMs: number;
   }[];
 };
 

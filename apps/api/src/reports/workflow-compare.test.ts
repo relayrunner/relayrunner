@@ -189,6 +189,13 @@ describe("one workflow's page", () => {
         .jobs.map((job) => job.name)
         .toSorted(),
     ).toEqual(["lint", "test"]);
+    // Each job's place in its run, so the page can tell which one finished last.
+    for (const run of report.runs)
+      for (const job of run.jobs) {
+        expect(job.startMs).toBeLessThanOrEqual(job.endMs);
+        expect(job.endMs).toBeLessThanOrEqual(run.ms);
+      }
+    expect(report.runs.every((run) => run.jobs.some((job) => job.endMs === run.ms))).toBe(true);
     expect(report.untried).toContain("blacksmith");
     expect(report.untried).not.toContain("namespace");
   });

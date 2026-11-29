@@ -91,15 +91,31 @@ export function sampleWorkflowReport(
       const noise = Math.exp(gauss() * 0.09) * (next() < 0.015 ? 1.8 + next() : 1);
       const ms = Math.round(plan.seconds[JOBS.indexOf(name)]! * 1000 * noise * drift * miss);
       const waitMs = Math.round(plan.wait * 1000 * busy * Math.exp(gauss() * 0.6));
-      return { name, environment: env, ms, waitMs, usd: billed(ms) * plan.rate };
+      return {
+        name,
+        environment: env,
+        ms,
+        waitMs,
+        usd: billed(ms) * plan.rate,
+        startMs: waitMs,
+        endMs: waitMs + ms,
+      };
     });
     // A container run sends its build to GitHub, so the run is mixed.
     if (plan.skip) {
       const ms = Math.round(125_000 * Math.exp(gauss() * 0.09) * drift);
       const waitMs = Math.round(9000 * busy * Math.exp(gauss() * 0.6));
-      jobs.push({ name: plan.skip, environment: LINUX, ms, waitMs, usd: billed(ms) * 0.006 });
+      jobs.push({
+        name: plan.skip,
+        environment: LINUX,
+        ms,
+        waitMs,
+        usd: billed(ms) * 0.006,
+        startMs: waitMs,
+        endMs: waitMs + ms,
+      });
     }
-    const slowest = Math.max(...jobs.map((job) => job.ms + (job.waitMs ?? 0)));
+    const slowest = Math.max(...jobs.map((job) => job.endMs));
     runs.push({
       runId: (runId += 1),
       runAttempt: attempt,

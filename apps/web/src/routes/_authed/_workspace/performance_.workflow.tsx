@@ -1,26 +1,22 @@
-// One workflow on every runner it has run on, from the runs it already had (routed runs, GitHub's
-// own and provider evaluations): every successful run over the range, then a row per runner with
-// its median run split into jobs, its cost per run, and each against GitHub's. Opened from a row of
-// Performance's Workflows tab (GET /api/job-times/workflow, apps/api/src/reports/workflow-compare.ts).
+// One workflow over the range, from the runs it already had (routed runs, GitHub's own and provider
+// evaluations), at two levels. A run can use several runners, so runs show how the workflow does
+// with the mix it uses: their time with the job time each used by runner underneath, and the job
+// that sets their length. A job runs on one runner, so runners are compared job by job. Opened from
+// a row of Performance's Workflows tab (GET /api/job-times/workflow,
+// apps/api/src/reports/workflow-compare.ts).
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowLeftIcon, ChevronRightIcon, FlaskConicalIcon } from "lucide-react";
-import { Fragment, useMemo, useState } from "react";
+import { ArrowLeftIcon, FlaskConicalIcon } from "lucide-react";
+import { useMemo, useState } from "react";
 import { SectionBoundary } from "@/components/error-boundary";
 import { PageHeader } from "@/components/page-header";
-import { runnerTitle } from "@/components/performance-workflows";
+import { Change, runnerTitle } from "@/components/performance-workflows";
 import { ProviderMark, providerOf, RunnerMark } from "@/components/providers";
 import { TimeRangePicker } from "@/components/range-picker";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { InfoTip } from "@/components/ui/info-tip";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { type ChartSeries, WorkflowRunsChart } from "@/components/workflow-runs-chart";
+import { type ChartRunner, WorkflowRunsChart } from "@/components/workflow-runs-chart";
+import { lastJobs, median, typicalRun } from "@/lib/workflow-runs";
 import { interpolate } from "@/lib/chart-trend";
 import { loadPage, pageQuery, usePageReport } from "@/lib/query";
 import {
@@ -38,23 +34,19 @@ import { rangeSearch, textParam, useSetSearch } from "@/lib/search-params";
 import { rangePhrase, type TimeRange } from "@/lib/time-range";
 import { cn } from "@/lib/utils";
 
-const DEFAULT_RANGE: TimeRange = "14d";
+const DEFAULT_RANGE: TimeRange = "7d";
 const ranges = rangeSearch(JOB_RANGES, DEFAULT_RANGE);
 
-/** Runners the chart shows at first: the baseline and the busiest others. */
-const CHARTED = 4;
 /** Providers listed under "Not tried" before "Show more". */
 const UNTRIED_SHOWN = 3;
 
 // `repo` and `workflow` name it (no `workflow` for one GitHub didn't name). `metric=cost` charts
-// cost per run instead of time, `metric=wait` the wait for a runner; `job` charts one job instead
-// of the whole run.
+// cost per run instead of time, `metric=wait` the longest wait for a runner in each run.
 type Search = {
   repo: number;
   workflow?: string;
   range?: TimeRange;
   metric?: "cost" | "wait";
-  job?: string;
 };
 
 const validateSearch = (search: Record<string, unknown>): Search => {
@@ -64,7 +56,6 @@ const validateSearch = (search: Record<string, unknown>): Search => {
     workflow: textParam(search.workflow),
     ...ranges.validateSearch(search),
     metric: search.metric === "cost" || search.metric === "wait" ? search.metric : undefined,
-    job: textParam(search.job),
   };
 };
 
@@ -93,9 +84,6 @@ export const Route = createFileRoute("/_authed/_workspace/performance_/workflow"
   component: WorkflowPage,
 });
 
-// The job picker's value for the whole run, which no job is named.
-const WHOLE = "\u0000whole";
-
 function WorkflowPage() {
   const search = Route.useSearch();
   const range = ranges.rangeOf(search);
@@ -115,8 +103,8 @@ function WorkflowPage() {
       </Link>
       <PageHeader title={title}>
         {report
-          ? `${report.repository} · ${plural(report.jobs.length, "job")}. How each runner it has used compares, from the runs it already had.`
-          : "How each runner this workflow has used compares, from the runs it already had."}
+          ? `${report.repository} · ${plural(report.jobs.length, "job")}. How its runs went, and how each runner it used does on each job.`
+          : "How its runs went, and how each runner it used does on each job."}
       </PageHeader>
       <div className="grid gap-6">
         <div className="flex flex-wrap items-center gap-3">
@@ -132,7 +120,7 @@ function WorkflowPage() {
           </p>
         ) : (
           <SectionBoundary>
-            <Comparison report={report} range={range} />
+            <Overview report={report} range={range} />
           </SectionBoundary>
         )}
       </div>
@@ -140,450 +128,409 @@ function WorkflowPage() {
   );
 }
 
-function Comparison({ report, range }: { report: WorkflowReport; range: TimeRange }) {
+function Overview({ report, range }: { report: WorkflowReport; range: TimeRange }) {
   const search = Route.useSearch();
   const setSearch = useSetSearch<Search>();
-  const job = search.job && report.jobs.includes(search.job) ? search.job : null;
   const metric = search.metric ?? "time";
-  const colors = useMemo(
-    () => new Map(report.runners.map((runner, index) => [runner.key, environmentColor(index)!])),
+  const runners: ChartRunner[] = useMemo(
+    () =>
+      report.runners.map((runner, index) => ({
+        key: runner.key,
+        name: runnerTitle(runner),
+        color: environmentColor(index)!,
+      })),
     [report],
   );
-  const [charted, setCharted] = useState<Set<string>>(() => firstCharted(report));
-  const series: ChartSeries[] = report.runners
-    .filter((runner) => charted.has(runner.key))
-    .map((runner) => ({
-      key: runner.key,
-      name: runnerTitle(runner),
-      color: colors.get(runner.key)!,
-    }));
-  const missing = series.filter((each) =>
-    job ? !report.runners.find((runner) => runner.key === each.key)?.jobs[job] : false,
-  );
-  const toggle = (key: string) =>
-    setCharted((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+  const colors = new Map(runners.map((runner) => [runner.key, runner.color]));
+  const lasts = useMemo(() => lastJobs(report), [report]);
+  const slowest = lasts[0] ?? null;
+  const medianRun = median(report.runs.map((run) => run.ms));
+  const evaluations = report.runs.filter((run) => run.evaluation).length;
 
   return (
     <>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Stat label="Median run" value={medianRun === null ? "—" : clock(medianRun)}>
+          First job queued to last job finished
+        </Stat>
+        <Stat label="Passing runs" value={String(report.runs.length)}>
+          {evaluations > 0
+            ? `${plural(evaluations, "evaluation run")} among them`
+            : rangePhrase(range)}
+        </Stat>
+        <Stat label="Finishes last most often" value={slowest?.name ?? "—"} small>
+          {slowest &&
+            `In ${Math.round((slowest.runs / Math.max(report.runs.length, 1)) * 100)}% of runs`}
+        </Stat>
+      </div>
+
       <Card className="gap-0 p-4">
         <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="font-semibold">
-              {job ?? report.workflow ?? "Unnamed workflow"} over {rangePhrase(range)}
-            </h2>
+            <h2 className="font-semibold">Runs over {rangePhrase(range)}</h2>
             <p className="text-sm text-muted-foreground">
               {metric === "cost"
-                ? "Each dot is one passing run's cost at list prices, in the order they finished. Lines follow the median of each runner's nearby runs."
+                ? "Each dot is one passing run's cost at list prices, in the order they finished."
                 : metric === "wait"
-                  ? job
-                    ? "Each dot is how long this job waited for a runner, in the order runs finished. Lines follow the median of each runner's nearby runs."
-                    : "Each dot is the longest any job of one passing run waited for a runner, in the order runs finished. Lines follow the median of each runner's nearby runs."
-                  : "Each dot is one passing run, in the order they finished. Lines follow the median of each runner's nearby runs."}
+                  ? "Each dot is the longest any job of one passing run waited for a runner, in the order runs finished."
+                  : "Each dot is one passing run, from its first job queued to its last job finished, in the order they finished."}{" "}
+              The line follows the median of nearby runs. The bars underneath are the job time each
+              run used, by runner.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Select
-              value={job ?? WHOLE}
-              onValueChange={(next) => setSearch({ job: next === WHOLE ? undefined : next })}
-            >
-              <SelectTrigger size="sm" aria-label="Job">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={WHOLE}>Whole workflow</SelectItem>
-                {report.jobs.map((name) => (
-                  <SelectItem key={name} value={name}>
-                    {name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <div
-              role="group"
-              aria-label="Show"
-              className="inline-flex rounded-md bg-raised-2 p-0.5 text-sm"
-            >
-              {(
-                [
-                  ["Time", undefined],
-                  ["Waiting", "wait"],
-                  ["Cost per run", "cost"],
-                ] as const
-              ).map(([label, value]) => (
-                <button
-                  key={label}
-                  type="button"
-                  aria-pressed={search.metric === value}
-                  onClick={() => setSearch({ metric: value })}
-                  className={cn(
-                    "rounded-[5px] px-2.5 py-0.5 whitespace-nowrap",
-                    search.metric === value
-                      ? "bg-card font-medium shadow-xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="flex w-full flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-            {series.map((each) => (
-              <span key={each.key} className="flex items-center gap-1.5 whitespace-nowrap">
-                <span
-                  className="inline-block h-0.5 w-3 rounded"
-                  style={{ background: each.color }}
-                />
-                {each.name}
-              </span>
-            ))}
-            {report.runs.some((run) => run.evaluation) && (
-              <span className="flex items-center gap-1.5 whitespace-nowrap">
-                <span className="inline-block size-2.5 rounded-full border-2 border-muted-foreground" />
-                Evaluation run
-              </span>
-            )}
-            {missing.map((each) => (
-              <span key={each.key} className="whitespace-nowrap">
-                {each.name} didn't run {job}
-              </span>
+          <div
+            role="group"
+            aria-label="Show"
+            className="inline-flex rounded-md bg-raised-2 p-0.5 text-sm"
+          >
+            {(
+              [
+                ["Time", undefined],
+                ["Waiting", "wait"],
+                ["Cost per run", "cost"],
+              ] as const
+            ).map(([label, value]) => (
+              <button
+                key={label}
+                type="button"
+                aria-pressed={search.metric === value}
+                onClick={() => setSearch({ metric: value })}
+                className={cn(
+                  "rounded-[5px] px-2.5 py-0.5 whitespace-nowrap",
+                  search.metric === value
+                    ? "bg-card font-medium shadow-xs"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {label}
+              </button>
             ))}
           </div>
         </div>
-        <WorkflowRunsChart runs={report.runs} series={series} job={job} metric={metric} />
-        <p className="mt-2 text-xs text-muted-foreground">
-          {job
-            ? "Each runner's runs of this job, wherever the rest of the run went."
-            : "Runs that ran every job on one runner. Check runners below to chart them."}
-        </p>
+        <WorkflowRunsChart runs={report.runs} runners={runners} metric={metric} />
+        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+          {runners.map((runner) => (
+            <span key={runner.key} className="flex items-center gap-1.5 whitespace-nowrap">
+              <span
+                aria-hidden
+                className="inline-block size-2 rounded-[3px]"
+                style={{ background: runner.color }}
+              />
+              {runner.name}
+            </span>
+          ))}
+          {evaluations > 0 && (
+            <span className="flex items-center gap-1.5 whitespace-nowrap">
+              <span className="inline-block size-2.5 rounded-full border-2 border-foreground" />
+              Evaluation run
+            </span>
+          )}
+        </div>
       </Card>
-      <Runners report={report} colors={colors} charted={charted} onToggle={toggle} />
+
+      {lasts.length > 0 && <TypicalRun report={report} lasts={lasts} />}
+
+      <div className="grid gap-3">
+        <div>
+          <h2 className="font-semibold">Each job by runner</h2>
+          <p className="text-sm text-muted-foreground">
+            A job runs on one runner, so this is where runners compare, however a run's jobs were
+            spread. The bar covers most of a runner's runs of the job and the tick marks the median.
+            {report.baseline && " The dashed line is GitHub's median."}
+          </p>
+        </div>
+        <JobTables report={report} colors={colors} />
+      </div>
+
+      <Untried report={report} />
     </>
   );
 }
 
-function firstCharted(report: WorkflowReport) {
-  const keys = report.runners.filter((runner) => runner.wholeRuns > 0).map((runner) => runner.key);
-  const first = new Set(keys.slice(0, CHARTED));
-  if (report.baseline && keys.includes(report.baseline)) {
-    first.add(report.baseline);
-    if (first.size > CHARTED)
-      first.delete(keys.filter((key) => key !== report.baseline)[CHARTED - 1]!);
-  }
-  return first;
-}
-
-/**
- * "44 runs", or "5 eval" for a runner that has only been evaluated, so nobody takes trial runs for
- * routed CI. Once a runner takes real runs, its evaluations stop being worth calling out.
- */
-function RunsText({ runner }: { runner: WorkflowRunner }) {
-  if (runner.runs > 0) return <span>{plural(runner.runs, "run")}</span>;
+function Stat({
+  label,
+  value,
+  small = false,
+  children,
+}: {
+  label: string;
+  value: string;
+  small?: boolean;
+  children?: React.ReactNode;
+}) {
   return (
-    <span className="inline-flex items-center gap-1.5">
-      <FlaskConicalIcon aria-hidden className="size-3" />
-      {runner.evaluations} eval
-    </span>
+    <div className="grid content-start gap-0.5 rounded-xl border bg-card px-4 py-3">
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <span
+        className={cn(
+          "font-semibold tabular-nums",
+          small ? "truncate text-base leading-7" : "text-xl",
+        )}
+        title={small ? value : undefined}
+      >
+        {value}
+      </span>
+      <span className="text-xs text-muted-foreground">{children}</span>
+    </div>
   );
 }
 
-function Runners({
+function TypicalRun({
   report,
-  colors,
-  charted,
-  onToggle,
+  lasts,
 }: {
   report: WorkflowReport;
-  colors: Map<string, string>;
-  charted: Set<string>;
-  onToggle: (key: string) => void;
+  lasts: { name: string; runs: number }[];
 }) {
-  const [open, setOpen] = useState<string | null>(null);
-  const [allUntried, setAllUntried] = useState(false);
-  const rows = report.runners.toSorted(
-    (a, b) => (a.medianMs ?? Infinity) - (b.medianMs ?? Infinity),
+  const jobs = useMemo(() => typicalRun(report), [report]);
+  const slowest = lasts[0]!.name;
+  const max = Math.max(...jobs.map((job) => job.endMs), 1) * 1.04;
+  const at = (ms: number) => `${(ms / max) * 100}%`;
+  return (
+    <Card className="gap-3 p-4">
+      <div>
+        <h2 className="font-semibold">What sets the run time</h2>
+        <p className="text-sm text-muted-foreground">
+          A typical run, from each job's median start and finish across these runs. A run lasts
+          until its last job finishes, so the job that ends last is the one to speed up.
+        </p>
+      </div>
+      <div className="grid gap-2">
+        {jobs.map((job) => (
+          <div
+            key={job.name}
+            className="grid items-center gap-x-4 gap-y-1 text-sm sm:grid-cols-[minmax(0,14rem)_1fr]"
+          >
+            <span className="truncate" title={job.name}>
+              {job.name}
+            </span>
+            <span className="relative h-5 rounded-md bg-raised-2">
+              <span
+                className={cn(
+                  "absolute inset-y-0.5 flex items-center rounded px-1.5 text-[11px] font-medium whitespace-nowrap tabular-nums",
+                  job.name === slowest
+                    ? "bg-foreground text-background"
+                    : "bg-muted-foreground/40 text-foreground",
+                )}
+                style={{
+                  left: at(job.startMs),
+                  width: `max(2.25rem, calc(${at(job.endMs)} - ${at(job.startMs)}))`,
+                }}
+              >
+                {clock(job.endMs - job.startMs)}
+              </span>
+            </span>
+          </div>
+        ))}
+      </div>
+      <p className="text-sm text-muted-foreground">
+        <span className="font-medium text-foreground">{slowest}</span> finishes last in{" "}
+        {Math.round((lasts[0]!.runs / Math.max(report.runs.length, 1)) * 100)}% of runs.
+      </p>
+    </Card>
   );
+}
+
+function JobTables({ report, colors }: { report: WorkflowReport; colors: Map<string, string> }) {
   const spreads = useMemo(() => runnerSpreads(report), [report]);
-  // One scale for every row, so the ranges line up against each other.
-  const maxMs =
-    Math.max(
-      ...[...spreads.values()].flatMap((each) => [
-        each.whole?.hi ?? 0,
-        ...[...each.jobs.values()].map((job) => job.hi),
-      ]),
-      1,
-    ) * 1.05;
-  // Live providers only, the ones people know first.
-  const untried = report.untried
-    .map((id) => providerInfo(id))
-    .filter((provider) => provider.status === "live")
-    .sort((a, b) => Number(b.featured) - Number(a.featured));
-  const shownUntried = allUntried ? untried : untried.slice(0, UNTRIED_SHOWN);
+  const evaluations = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const run of report.runs)
+      if (run.evaluation)
+        for (const job of run.jobs) {
+          const id = `${job.name}\u001f${job.environment}`;
+          counts.set(id, (counts.get(id) ?? 0) + 1);
+        }
+    return counts;
+  }, [report]);
+  return (
+    <div className="grid gap-3">
+      {report.jobs.map((name) => (
+        <JobTable
+          key={name}
+          name={name}
+          report={report}
+          colors={colors}
+          spreads={spreads}
+          evaluations={evaluations}
+        />
+      ))}
+    </div>
+  );
+}
+
+function JobTable({
+  name,
+  report,
+  colors,
+  spreads,
+  evaluations,
+}: {
+  name: string;
+  report: WorkflowReport;
+  colors: Map<string, string>;
+  spreads: Map<string, RunnerSpread>;
+  evaluations: Map<string, number>;
+}) {
+  const rows = report.runners
+    .flatMap((runner) => {
+      const stat = runner.jobs[name];
+      const range = spreads.get(runner.key)?.jobs.get(name);
+      return stat?.medianMs != null && range ? [{ runner, stat, range }] : [];
+    })
+    .sort((a, b) => a.range.mid - b.range.mid);
+  if (rows.length === 0) return null;
+  const base = rows.find((row) => row.runner.key === report.baseline)?.range.mid ?? null;
+  // One scale for this job's rows, so their ranges line up against each other.
+  const max = Math.max(...rows.map((row) => row.range.hi), 1) * 1.05;
+  const only = rows.length === 1 ? rows[0]!.runner : null;
 
   return (
     <div className="overflow-x-auto rounded-xl border bg-card">
       <div className="flex flex-wrap items-baseline justify-between gap-2 px-4 pt-3 pb-2">
-        <h2 className="font-semibold">Runners</h2>
+        <h3 className="font-semibold">{name}</h3>
         <span className="text-xs text-muted-foreground">
-          {plural(rows.length, "runner")} ran this workflow
-          {untried.length > 0 && ` · ${untried.length} not tried yet`}
+          {only ? `Only ran on ${runnerTitle(only)}` : `${plural(rows.length, "runner")}`}
         </span>
       </div>
       <table className="w-full text-sm tabular-nums">
         <thead>
           <tr className="border-y text-left text-xs whitespace-nowrap text-muted-foreground">
-            <th className="w-10 px-4 py-2">
-              <span className="sr-only">Chart</span>
-            </th>
-            <th className="px-2 py-2 font-medium">Runner</th>
-            <th className="w-[36%] min-w-56 px-4 py-2 font-medium">
+            <th className="px-4 py-2 font-medium">Runner</th>
+            <th className="w-[40%] min-w-56 px-4 py-2 font-medium">
               <span className="inline-flex items-center gap-1.5">
-                Run time
-                <InfoTip label="Run time">
+                Running time
+                <InfoTip label="Running time">
                   <p>
-                    The number is the median run. The bar shows where most runs fall, and the tick
-                    marks the median.
+                    The number is the median. The bar shows where most runs of the job fall, and the
+                    tick marks the median. Waiting for a runner isn't included.
                   </p>
                 </InfoTip>
               </span>
             </th>
-            <th className="px-4 py-2 text-right font-medium">
-              <span className="inline-flex items-center gap-1.5">
-                Waiting
-                <InfoTip label="Waiting">
-                  <p>The median time a job waited for this runner to pick it up.</p>
-                </InfoTip>
-              </span>
-            </th>
-            <th className="px-4 py-2 text-right font-medium">Cost per run</th>
+            {base !== null && <th className="px-4 py-2 text-right font-medium">vs GitHub</th>}
+            <th className="px-4 py-2 text-right font-medium">Waiting</th>
+            <th className="px-4 py-2 text-right font-medium">Cost</th>
             <th className="px-4 py-2 text-right font-medium">Runs</th>
           </tr>
         </thead>
         <tbody>
-          {rows.map((runner) => (
-            <RunnerRow
-              key={runner.key}
-              runner={runner}
-              report={report}
-              color={colors.get(runner.key)!}
-              charted={charted.has(runner.key)}
-              onToggle={() => onToggle(runner.key)}
-              open={open === runner.key}
-              onOpen={() => setOpen(open === runner.key ? null : runner.key)}
-              maxMs={maxMs}
-              spread={spreads.get(runner.key)!}
-            />
-          ))}
-          {untried.length > 0 && (
-            <>
-              <tr className="border-b bg-raised-2/30 text-xs text-muted-foreground">
-                <td />
-                <td colSpan={5} className="px-2 py-2 font-medium">
-                  Not tried on this workflow
+          {rows.map(({ runner, stat, range }) => {
+            const spec = runnerSpecText(runner);
+            const evals = evaluations.get(`${name}\u001f${runner.key}`) ?? 0;
+            const wait = spreads.get(runner.key)?.jobWaits.get(name) ?? null;
+            const isBase = runner.key === report.baseline;
+            return (
+              <tr key={runner.key} className="border-b last:border-0">
+                <td className="px-4 py-2.5">
+                  <span className="flex items-center gap-2 whitespace-nowrap">
+                    <RunnerMark runner={runner} className="size-5 rounded-[5px]" />
+                    <span className="font-medium">{runnerTitle(runner)}</span>
+                    {spec && <span className="text-xs text-muted-foreground">{spec}</span>}
+                  </span>
+                </td>
+                <td className="px-4 py-2.5">
+                  <span className="flex items-center gap-4">
+                    <span className="w-12 shrink-0 font-medium whitespace-nowrap">
+                      {clock(range.mid)}
+                    </span>
+                    <RangeBar
+                      range={range}
+                      max={max}
+                      color={colors.get(runner.key)!}
+                      marker={isBase ? null : base}
+                      className="flex-1"
+                    />
+                  </span>
+                </td>
+                {base !== null && (
+                  <td className="px-4 py-2.5 text-right">
+                    {isBase ? (
+                      <span className="text-xs text-muted-foreground">Baseline</span>
+                    ) : (
+                      <Change pct={Math.round(((range.mid - base) / base) * 100)} />
+                    )}
+                  </td>
+                )}
+                <td className="px-4 py-2.5 text-right whitespace-nowrap text-muted-foreground">
+                  {clock(wait)}
+                </td>
+                <td className="px-4 py-2.5 text-right whitespace-nowrap">{runCost(stat.usd)}</td>
+                <td className="px-4 py-2.5 text-right text-xs whitespace-nowrap text-muted-foreground">
+                  {evals === stat.runs ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <FlaskConicalIcon aria-hidden className="size-3" />
+                      {evals} eval
+                    </span>
+                  ) : (
+                    stat.runs
+                  )}
                 </td>
               </tr>
-              {shownUntried.map((provider) => (
-                <tr key={provider.id} className="border-b text-muted-foreground last:border-0">
-                  <td className="px-4 py-3">
-                    <span aria-hidden className="block size-4 rounded-[4px] border border-dashed" />
-                  </td>
-                  <td className="px-2 py-3">
-                    <span className="flex items-center gap-2 whitespace-nowrap">
-                      <span className="size-3.5" />
-                      <ProviderMark provider={provider.id} className="size-5 rounded-[5px]" />
-                      <span className="font-medium text-foreground">{provider.name}</span>
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 text-xs whitespace-nowrap">No runs yet</td>
-                  <td className="px-4 py-3 text-right">—</td>
-                  <td className="px-4 py-3 text-right">—</td>
-                  <td className="px-4 py-2 text-right">
-                    <Button variant="outline" size="sm" className="h-7 gap-1.5 text-xs" asChild>
-                      <Link to="/providers/$provider/evaluate" params={{ provider: provider.id }}>
-                        <FlaskConicalIcon aria-hidden className="size-3.5" />
-                        Evaluate
-                      </Link>
-                    </Button>
-                  </td>
-                </tr>
-              ))}
-              {untried.length > UNTRIED_SHOWN && (
-                <tr>
-                  <td />
-                  <td colSpan={5} className="px-2 py-2">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 text-xs text-muted-foreground"
-                      onClick={() => setAllUntried(!allUntried)}
-                    >
-                      {allUntried ? "Show fewer" : `Show ${untried.length - UNTRIED_SHOWN} more`}
-                    </Button>
-                  </td>
-                </tr>
-              )}
-            </>
-          )}
+            );
+          })}
         </tbody>
       </table>
     </div>
   );
 }
 
-function RunnerRow({
-  runner,
-  report,
-  color,
-  charted,
-  onToggle,
-  open,
-  onOpen,
-  maxMs,
-  spread,
-}: {
-  runner: WorkflowRunner;
-  report: WorkflowReport;
-  color: string;
-  charted: boolean;
-  onToggle: () => void;
-  open: boolean;
-  onOpen: () => void;
-  maxMs: number;
-  spread: RunnerSpread;
-}) {
-  const few = runner.wholeRuns > 0 && runner.wholeRuns < report.fewRuns;
-  const jobs = report.jobs.map((name) => ({ name, stat: runner.jobs[name] ?? null }));
-  const spec = runnerSpecText(runner);
+function Untried({ report }: { report: WorkflowReport }) {
+  const [all, setAll] = useState(false);
+  // Live providers only, the ones people know first.
+  const untried = report.untried
+    .map((id) => providerInfo(id))
+    .filter((provider) => provider.status === "live")
+    .sort((a, b) => Number(b.featured) - Number(a.featured));
+  if (untried.length === 0) return null;
+  const shown = all ? untried : untried.slice(0, UNTRIED_SHOWN);
   return (
-    <Fragment>
-      <tr className={cn("border-b", !charted && "text-muted-foreground", open && "border-b-0")}>
-        <td className="px-4 py-3">
-          <input
-            type="checkbox"
-            checked={charted}
-            onChange={onToggle}
-            aria-label={`Chart ${runnerTitle(runner)}`}
-            className="block size-4 cursor-pointer rounded-[4px]"
-            style={{ accentColor: color }}
-          />
-        </td>
-        <td className="px-2 py-3">
-          <button
-            type="button"
-            aria-expanded={open}
-            onClick={onOpen}
-            className="flex items-center gap-2 rounded-sm text-left whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    <div className="rounded-xl border bg-card">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 px-4 pt-3 pb-2">
+        <h2 className="font-semibold">Not tried on this workflow</h2>
+        <span className="text-xs text-muted-foreground">
+          An evaluation runs the workflow on one of these a few times
+        </span>
+      </div>
+      <ul className="border-t">
+        {shown.map((provider) => (
+          <li
+            key={provider.id}
+            className="flex items-center justify-between gap-3 border-b px-4 py-2.5 last:border-0"
           >
-            <ChevronRightIcon
-              aria-hidden
-              className={cn(
-                "size-3.5 text-muted-foreground transition-transform",
-                open && "rotate-90",
-              )}
-            />
-            <RunnerMark runner={runner} className="size-5 rounded-[5px]" />
-            <span className={cn("font-medium", charted && "text-foreground")}>
-              {runnerTitle(runner)}
+            <span className="flex items-center gap-2 whitespace-nowrap">
+              <ProviderMark provider={provider.id} className="size-5 rounded-[5px]" />
+              <span className="font-medium">{provider.name}</span>
             </span>
-            {spec && <span className="text-xs text-muted-foreground">{spec}</span>}
-          </button>
-        </td>
-        <td className="px-4 py-3">
-          {/* Laid out like the job rows, so every track shares one scale and one left edge. */}
-          <span className="flex items-center gap-4">
-            <span
-              className={cn(
-                "w-12 shrink-0 font-medium whitespace-nowrap",
-                charted && "text-foreground",
-              )}
-            >
-              {runner.medianMs === null ? "—" : `${few ? "~" : ""}${clock(runner.medianMs)}`}
-            </span>
-            {/* A runner that only ran some jobs has no whole-run time, so the dash stands alone. */}
-            {runner.medianMs !== null && (
-              <RangeBar
-                range={spread.whole}
-                max={maxMs}
-                color={color}
-                faded={!charted}
-                className="flex-1"
-              />
-            )}
-          </span>
-        </td>
-        <td className="px-4 py-3 text-right whitespace-nowrap text-muted-foreground">
-          {spread.waitMs === null ? "—" : clock(spread.waitMs)}
-        </td>
-        <td
-          className={cn(
-            "px-4 py-3 text-right font-medium whitespace-nowrap",
-            charted && "text-foreground",
-          )}
-        >
-          {runCost(runner.usd)}
-        </td>
-        <td className="px-4 py-3 text-right text-xs whitespace-nowrap text-muted-foreground">
-          <RunsText runner={runner} />
-        </td>
-      </tr>
-      {open &&
-        jobs.map(({ name, stat }, index) => {
-          const waitMs = spread.jobWaits.get(name) ?? null;
-          return (
-            <tr
-              key={name}
-              className={cn("bg-raised-2/30 text-[13px]", index === jobs.length - 1 && "border-b")}
-            >
-              <td />
-              <td className="py-1.5 pr-2 pl-12 whitespace-nowrap text-muted-foreground">{name}</td>
-              <td className="px-4 py-1.5">
-                {stat?.medianMs == null ? (
-                  <span className="text-muted-foreground">Not run here</span>
-                ) : (
-                  <span className="flex items-center gap-4">
-                    <span className="w-12 shrink-0 whitespace-nowrap">{clock(stat.medianMs)}</span>
-                    <RangeBar
-                      range={spread.jobs.get(name) ?? null}
-                      max={maxMs}
-                      // Gray, so the runner rows keep the only color.
-                      color="var(--muted-foreground)"
-                      faded={!charted}
-                      small
-                      className="flex-1"
-                    />
-                  </span>
-                )}
-              </td>
-              <td className="px-4 py-1.5 text-right whitespace-nowrap text-muted-foreground">
-                {waitMs === null ? "—" : clock(waitMs)}
-              </td>
-              <td className="px-4 py-1.5 text-right whitespace-nowrap text-muted-foreground">
-                {runCost(stat?.usd)}
-              </td>
-              <td className="px-4 py-1.5 text-right text-xs whitespace-nowrap text-muted-foreground">
-                {stat && plural(stat.runs, "run")}
-              </td>
-            </tr>
-          );
-        })}
-    </Fragment>
+            <Button variant="outline" size="sm" className="h-7 gap-1.5 text-xs" asChild>
+              <Link to="/providers/$provider/evaluate" params={{ provider: provider.id }}>
+                <FlaskConicalIcon aria-hidden className="size-3.5" />
+                Evaluate
+              </Link>
+            </Button>
+          </li>
+        ))}
+      </ul>
+      {untried.length > UNTRIED_SHOWN && (
+        <div className="border-t px-2 py-1.5">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 text-xs text-muted-foreground"
+            onClick={() => setAll(!all)}
+          >
+            {all ? "Show fewer" : `Show ${untried.length - UNTRIED_SHOWN} more`}
+          </Button>
+        </div>
+      )}
+    </div>
   );
 }
 
-/** Most of a runner's runs (10th to 90th percentile) and their median, in ms. */
+/** Most of a runner's runs of a job (10th to 90th percentile) and their median, in ms. */
 type Range = { lo: number; mid: number; hi: number };
-/** A runner's run time spreads, and the median wait of its jobs (all, and by job name). */
-type RunnerSpread = {
-  whole: Range | null;
-  jobs: Map<string, Range>;
-  waitMs: number | null;
-  jobWaits: Map<string, number>;
-};
+/** A runner's spread of each job, and the median wait of each job for it. */
+type RunnerSpread = { jobs: Map<string, Range>; jobWaits: Map<string, number> };
 
 function rangeOf(values: number[]): Range | null {
   if (values.length === 0) return null;
@@ -595,90 +542,70 @@ function rangeOf(values: number[]): Range | null {
   };
 }
 
-/**
- * Each runner's spread of successful runs that ran every job there, and each job's spread.
- */
-function runnerSpreads(report: WorkflowReport) {
+/** Each runner's spread of each job's successful runs there, wherever the rest of the run went. */
+function runnerSpreads(report: Pick<WorkflowReport, "runners" | "runs" | "jobs">) {
   const spreads = new Map<string, RunnerSpread>();
   for (const runner of report.runners) {
-    const whole = report.runs.filter((run) => run.environment === runner.key).map((run) => run.ms);
     const jobs = new Map<string, Range>();
-    for (const name of report.jobs) {
-      const range = rangeOf(
-        report.runs.flatMap((run) =>
-          run.jobs
-            .filter((job) => job.name === name && job.environment === runner.key)
-            .map((job) => job.ms),
-        ),
-      );
-      if (range) jobs.set(name, range);
-    }
-    const waits = (name?: string) =>
-      rangeOf(
-        report.runs.flatMap((run) =>
-          run.jobs.flatMap((job) =>
-            job.environment === runner.key &&
-            (name === undefined || job.name === name) &&
-            job.waitMs !== null
-              ? [job.waitMs]
-              : [],
-          ),
-        ),
-      )?.mid ?? null;
     const jobWaits = new Map<string, number>();
     for (const name of report.jobs) {
-      const wait = waits(name);
-      if (wait !== null) jobWaits.set(name, wait);
+      const ran = report.runs.flatMap((run) =>
+        run.jobs.filter((job) => job.name === name && job.environment === runner.key),
+      );
+      const range = rangeOf(ran.map((job) => job.ms));
+      if (range) jobs.set(name, range);
+      const wait = rangeOf(ran.flatMap((job) => (job.waitMs === null ? [] : [job.waitMs])));
+      if (wait) jobWaits.set(name, wait.mid);
     }
-    spreads.set(runner.key, { whole: rangeOf(whole), jobs, waitMs: waits(), jobWaits });
+    spreads.set(runner.key, { jobs, jobWaits });
   }
   return spreads;
 }
 
-/** A track on the table's shared scale: a soft bar over most runs, a tick at the median. */
+/**
+ * A track on its table's shared scale: a soft bar over most runs, a tick at the median, and a
+ * dashed `marker` (GitHub's median) to read it against.
+ */
 function RangeBar({
   range,
   max,
   color,
-  faded,
-  small = false,
+  marker = null,
   className,
 }: {
-  range: Range | null;
+  range: Range;
   max: number;
   color: string;
-  faded: boolean;
-  small?: boolean;
+  marker?: number | null;
   className?: string;
 }) {
   const at = (ms: number) => `${Math.min(ms / max, 1) * 100}%`;
   return (
     <span
-      className={cn("relative flex items-center", small ? "h-3" : "h-4", className)}
-      title={
-        range
-          ? `Most runs ${clock(range.lo)}–${clock(range.hi)} · median ${clock(range.mid)}`
-          : undefined
-      }
+      className={cn("relative flex h-4 items-center", className)}
+      title={`Most runs ${clock(range.lo)}–${clock(range.hi)} · median ${clock(range.mid)}`}
     >
-      <span className={cn("w-full rounded-full bg-raised-2", small ? "h-1.5" : "h-2")} />
-      {range && (
-        <>
-          <span
-            className={cn("absolute rounded-full", small ? "h-1.5" : "h-2")}
-            style={{
-              left: at(range.lo),
-              width: `max(6px, calc(${at(range.hi)} - ${at(range.lo)}))`,
-              background: color,
-              opacity: faded ? 0.2 : 0.4,
-            }}
-          />
-          <span
-            className={cn("absolute w-[3px] -translate-x-1/2 rounded-full", small ? "h-3" : "h-4")}
-            style={{ left: at(range.mid), background: color, opacity: faded ? 0.5 : 1 }}
-          />
-        </>
+      <span className="h-2 w-full rounded-full bg-raised-2" />
+      <span
+        className="absolute h-2 rounded-full"
+        style={{
+          left: at(range.lo),
+          width: `max(6px, calc(${at(range.hi)} - ${at(range.lo)}))`,
+          background: color,
+          opacity: 0.4,
+        }}
+      />
+      {marker !== null && (
+        <span
+          aria-hidden
+          className="absolute -inset-y-1 border-l border-dashed border-muted-foreground"
+          style={{ left: at(marker) }}
+        />
       )}
+      <span
+        className="absolute h-4 w-[3px] -translate-x-1/2 rounded-full"
+        style={{ left: at(range.mid), background: color }}
+      />
     </span>
   );
 }

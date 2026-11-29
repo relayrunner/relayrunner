@@ -1,51 +1,33 @@
 // Every successful run of one workflow over the window, for its page: a faint dot per run in the
-// order they finished, so quiet days take no room, a line through the median of each runner's
-// nearby runs, and evaluation runs as rings. Shows the whole workflow or one job, as time, cost per
-// run or wait.
-import { useMemo } from "react";
-import { OrderAxis, useWidth } from "@/components/chart-parts";
+// order they finished, so quiet days take no room, a line through the median of nearby runs, and
+// evaluation runs as rings. A run can use more than one runner, so runs take no runner's color.
+// Under them, like volume under a stock chart, a bar per run (or per few runs, where they crowd)
+// of the job time it took, stacked by the runner each job ran on.
+import { type PointerEvent, useMemo, useState } from "react";
+import { ChartTip, OrderAxis, TipHead, TipRow, useWidth } from "@/components/chart-parts";
 import { rollingSpreads } from "@/lib/chart-trend";
 import { clock, niceStep, type WorkflowRunPoint } from "@/lib/job-times";
-import { shortDate } from "@/lib/time-zone";
+import { formatDateTime, shortDate } from "@/lib/time-zone";
+import {
+  type ChartMetric,
+  groupRuns,
+  jobTimeByRunner,
+  median,
+  runValue,
+} from "@/lib/workflow-runs";
 
-export type ChartSeries = { key: string; name: string; color: string };
-export type ChartMetric = "time" | "cost" | "wait";
+export type ChartRunner = { key: string; name: string; color: string };
+export type { ChartMetric };
 
-const HEIGHT = 300;
 const TOP = 12;
-const BOTTOM = 26;
+const PLOT = 210;
+const GAP = 12;
+const VOLUME = 56;
+const AXIS = 26;
+const HEIGHT = TOP + PLOT + GAP + VOLUME + AXIS;
 const RIGHT = 12;
-
-/**
- * A point's value for the series: the run, or its one job on that runner. A whole run's wait is
- * its longest-waiting job's.
- */
-export function pointsOf(
-  runs: WorkflowRunPoint[],
-  key: string,
-  job: string | null,
-  metric: ChartMetric,
-): { at: number; value: number; evaluation: boolean; runId: number }[] {
-  return runs.flatMap((run) => {
-    let ms: number;
-    let usd: number | null;
-    let waitMs: number | null;
-    if (job === null) {
-      if (run.environment !== key) return [];
-      ({ ms, usd } = run);
-      const waits = run.jobs.flatMap((each) => (each.waitMs === null ? [] : [each.waitMs]));
-      waitMs = waits.length ? Math.max(...waits) : null;
-    } else {
-      const found = run.jobs.find((each) => each.name === job && each.environment === key);
-      if (!found) return [];
-      ({ ms, usd, waitMs } = found);
-    }
-    const value = metric === "cost" ? usd : metric === "wait" ? waitMs : ms;
-    return value === null
-      ? []
-      : [{ at: run.at, value, evaluation: run.evaluation, runId: run.runId }];
-  });
-}
+/** The narrowest volume bar: runs crowded closer than this share one. */
+const MIN_BAR = 3;
 
 function costStep(max: number) {
   const steps = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10];
@@ -56,59 +38,87 @@ const costText = (usd: number) => (usd === 0 ? "$0" : `$${usd.toFixed(usd < 0.01
 
 export function WorkflowRunsChart({
   runs,
-  series,
-  job,
+  runners,
   metric,
 }: {
+  /** Successful runs, oldest first. */
   runs: WorkflowRunPoint[];
-  series: ChartSeries[];
-  /** One job's name, or null for the whole workflow. */
-  job: string | null;
+  /** Every runner the runs used, for the volume bars' colors. */
+  runners: ChartRunner[];
   metric: ChartMetric;
 }) {
   const [ref, width] = useWidth<HTMLDivElement>();
+  const [hover, setHover] = useState<number | null>(null);
   const cost = metric === "cost";
-  // Every runner's points share one order, so runs side by side finished at about the same time.
-  const { lines, times } = useMemo(() => {
-    const all = series.flatMap((each) =>
-      pointsOf(runs, each.key, job, metric).map((point) => ({ ...point, line: each.key })),
-    );
-    all.sort((a, b) => a.at - b.at);
-    const placed = all.map((point, index) => ({ ...point, index }));
+  const format = cost ? costText : clock;
+
+  const { points, trend } = useMemo(() => {
+    const points = runs.flatMap((run, index) => {
+      const value = runValue(run, metric);
+      return value === null ? [] : [{ run, index, value }];
+    });
+    const routed = points.filter((point) => !point.run.evaluation);
+    const medians = rollingSpreads(routed.map((point) => point.value));
     return {
-      times: all.map((point) => point.at),
-      lines: series.map((each) => {
-        const points = placed.filter((point) => point.line === each.key);
-        const routed = points.filter((point) => !point.evaluation);
-        const medians = rollingSpreads(routed.map((point) => point.value));
-        return {
-          ...each,
-          points,
-          trend: routed.map((point, at) => ({ index: point.index, value: medians[at]!.median })),
-        };
-      }),
+      points,
+      trend: routed.map((point, at) => ({ index: point.index, value: medians[at]!.median })),
     };
-  }, [runs, series, job, metric]);
-  const values = lines.flatMap((line) => line.points.map((point) => point.value));
-  const max = Math.max(...values, cost ? 0.01 : metric === "wait" ? 10_000 : 60_000) * 1.08;
+  }, [runs, metric]);
+
+  const left = cost ? 52 : 44;
+  const plotWidth = Math.max(width - left - RIGHT, 1);
+  const slot = plotWidth / Math.max(runs.length, 1);
+  const size = Math.max(1, Math.ceil(MIN_BAR / slot));
+  const groups = useMemo(
+    () =>
+      groupRuns(
+        runs.map((run, index) => ({ run, index })),
+        size,
+      ).map((group) => ({
+        first: group[0]!.index,
+        runs: group.map((each) => each.run),
+        byRunner: jobTimeByRunner(group.map((each) => each.run)),
+      })),
+    [runs, size],
+  );
+
+  const max =
+    Math.max(
+      ...points.map((point) => point.value),
+      cost ? 0.01 : metric === "wait" ? 10_000 : 60_000,
+    ) * 1.08;
   const step = cost ? costStep(max) : niceStep(max / 4);
   const yMax = Math.ceil(max / step) * step;
   const ticks = Array.from({ length: Math.round(yMax / step) + 1 }, (_, i) => i * step);
-  const format = cost ? costText : clock;
-  const left = cost ? 52 : 44;
-  const slot = Math.max(width - left - RIGHT, 1) / Math.max(times.length, 1);
   const x = (index: number) => left + (index + 0.5) * slot;
-  const y = (value: number) => TOP + (1 - value / yMax) * (HEIGHT - TOP - BOTTOM);
+  const y = (value: number) => TOP + (1 - value / yMax) * PLOT;
+
+  const volumeTop = TOP + PLOT + GAP;
+  const volumeBottom = volumeTop + VOLUME;
+  const volumeMax = Math.max(
+    ...groups.map((group) => [...group.byRunner.values()].reduce((sum, ms) => sum + ms, 0)),
+    1,
+  );
+  const barWidth = Math.max(1, slot * size - (slot * size > 4 ? 1 : 0));
+  const order = runners.map((runner) => runner.key);
+
+  const onMove = (event: PointerEvent<SVGRectElement>) => {
+    const box = event.currentTarget.ownerSVGElement!.getBoundingClientRect();
+    const index = Math.floor((event.clientX - box.left - left) / slot);
+    const group = Math.floor(Math.min(Math.max(index, 0), runs.length - 1) / size);
+    setHover(groups[group] ? group : null);
+  };
+  const hovered = hover === null ? null : groups[hover];
 
   return (
-    <div ref={ref} className="w-full">
+    <div ref={ref} className="relative w-full">
       {width > 0 && (
         <svg
           className="block max-w-full"
           width={width}
           height={HEIGHT}
           role="img"
-          aria-label={`${cost ? "Cost" : metric === "wait" ? "Wait" : "Time"} of each successful run in order, by runner`}
+          aria-label={`${cost ? "Cost" : metric === "wait" ? "Wait" : "Time"} of each successful run in order, with the job time each run used by runner`}
         >
           {ticks.map((tick) => (
             <g key={tick}>
@@ -123,60 +133,166 @@ export function WorkflowRunsChart({
               </text>
             </g>
           ))}
+          <line
+            x1={left}
+            x2={width - RIGHT}
+            y1={volumeBottom}
+            y2={volumeBottom}
+            stroke="var(--border)"
+          />
           <OrderAxis
-            times={times}
+            times={runs.map((run) => run.at)}
             left={left}
             slot={slot}
             maxX={width - RIGHT - 32}
             top={TOP}
-            bottom={HEIGHT - BOTTOM}
+            bottom={volumeBottom}
           />
-          {lines.map((line) => (
-            <g key={line.key}>
-              {line.points.map((point) =>
-                point.evaluation ? null : (
-                  <circle
-                    key={`${point.runId}-${point.at}`}
-                    cx={x(point.index)}
-                    cy={y(point.value)}
-                    r={2.5}
-                    fill={line.color}
-                    fillOpacity={0.3}
-                  >
-                    <title>{`${line.name} · ${format(point.value)} · ${shortDate(point.at)}`}</title>
-                  </circle>
-                ),
-              )}
-              {line.trend.length > 1 && (
-                <polyline
-                  points={line.trend
-                    .map((point) => `${x(point.index)},${y(point.value)}`)
-                    .join(" ")}
-                  fill="none"
-                  stroke={line.color}
-                  strokeWidth={2}
-                  strokeLinejoin="round"
-                />
-              )}
-              {line.points.map((point) =>
-                point.evaluation ? (
-                  <circle
-                    key={`e${point.runId}-${point.at}`}
-                    cx={x(point.index)}
-                    cy={y(point.value)}
-                    r={4.5}
-                    fill="var(--card)"
-                    stroke={line.color}
-                    strokeWidth={2}
-                  >
-                    <title>{`${line.name} evaluation · ${format(point.value)}`}</title>
-                  </circle>
-                ) : null,
-              )}
-            </g>
-          ))}
+          {groups.map((group, at) => {
+            let top = volumeBottom;
+            const bar = left + group.first * slot;
+            return (
+              <g key={group.first} opacity={hover === null || hover === at ? 1 : 0.55}>
+                {order.map((key) => {
+                  const ms = group.byRunner.get(key);
+                  if (!ms) return null;
+                  const height = (ms / volumeMax) * VOLUME;
+                  top -= height;
+                  return (
+                    <rect
+                      key={key}
+                      x={bar}
+                      y={top}
+                      width={barWidth}
+                      height={height}
+                      fill={runners.find((runner) => runner.key === key)!.color}
+                    />
+                  );
+                })}
+              </g>
+            );
+          })}
+          {points.map((point) =>
+            point.run.evaluation ? null : (
+              <circle
+                key={`${point.run.runId}-${point.run.runAttempt}`}
+                cx={x(point.index)}
+                cy={y(point.value)}
+                r={2.5}
+                fill="var(--muted-foreground)"
+                fillOpacity={0.4}
+              />
+            ),
+          )}
+          {trend.length > 1 && (
+            <polyline
+              points={trend.map((point) => `${x(point.index)},${y(point.value)}`).join(" ")}
+              fill="none"
+              stroke="var(--foreground)"
+              strokeWidth={2}
+              strokeLinejoin="round"
+            />
+          )}
+          {points.map((point) =>
+            point.run.evaluation ? (
+              <circle
+                key={`e${point.run.runId}-${point.run.runAttempt}`}
+                cx={x(point.index)}
+                cy={y(point.value)}
+                r={4.5}
+                fill="var(--card)"
+                stroke="var(--foreground)"
+                strokeWidth={1.5}
+              />
+            ) : null,
+          )}
+          {hovered && (
+            <line
+              x1={left + (hovered.first + hovered.runs.length / 2) * slot}
+              x2={left + (hovered.first + hovered.runs.length / 2) * slot}
+              y1={TOP}
+              y2={volumeBottom}
+              stroke="var(--foreground)"
+              strokeDasharray="3 3"
+              pointerEvents="none"
+            />
+          )}
+          <rect
+            x={left}
+            y={TOP}
+            width={plotWidth}
+            height={volumeBottom - TOP}
+            fill="transparent"
+            onPointerMove={onMove}
+            onPointerLeave={() => setHover(null)}
+          />
         </svg>
       )}
+      {hovered && (
+        <ChartTip x={left + (hovered.first + hovered.runs.length / 2) * slot} y={TOP} width={width}>
+          <RunsTip
+            runs={hovered.runs}
+            byRunner={hovered.byRunner}
+            runners={runners}
+            metric={metric}
+          />
+        </ChartTip>
+      )}
     </div>
+  );
+}
+
+function RunsTip({
+  runs,
+  byRunner,
+  runners,
+  metric,
+}: {
+  runs: WorkflowRunPoint[];
+  byRunner: Map<string, number>;
+  runners: ChartRunner[];
+  metric: ChartMetric;
+}) {
+  const one = runs.length === 1 ? runs[0]! : null;
+  const values = runs.flatMap((run) => {
+    const value = runValue(run, metric);
+    return value === null ? [] : [value];
+  });
+  const format = metric === "cost" ? costText : clock;
+  const label = metric === "cost" ? "Cost" : metric === "wait" ? "Longest wait" : "Run time";
+  return (
+    <>
+      <TipHead
+        title={
+          one
+            ? formatDateTime(one.at)
+            : `${shortDate(runs[0]!.at)}${shortDate(runs.at(-1)!.at) === shortDate(runs[0]!.at) ? "" : ` – ${shortDate(runs.at(-1)!.at)}`}`
+        }
+        aside={one?.evaluation ? "Evaluation run" : one ? undefined : `${runs.length} runs`}
+      />
+      {values.length > 0 && (
+        <TipRow
+          label={one ? label : `Median ${label.toLowerCase()}`}
+          value={format(one ? values[0]! : median(values)!)}
+        />
+      )}
+      <p className="mt-1 text-muted-foreground">Job time by runner</p>
+      {runners
+        .filter((runner) => byRunner.has(runner.key))
+        .map((runner) => (
+          <TipRow
+            key={runner.key}
+            mark={
+              <span
+                aria-hidden
+                className="size-2 shrink-0 rounded-[3px]"
+                style={{ background: runner.color }}
+              />
+            }
+            label={runner.name}
+            value={clock(byRunner.get(runner.key)!)}
+          />
+        ))}
+    </>
   );
 }
