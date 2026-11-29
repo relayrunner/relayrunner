@@ -267,6 +267,13 @@ function JobTables({
 }) {
   const spreads = useMemo(() => runnerSpreads(report), [report]);
   const totals = useMemo(() => jobTotals(report), [report]);
+  // One time axis for every job and runner row, so their bars compare across jobs.
+  const max =
+    Math.max(
+      1,
+      ...[...totals.values()].map((total) => total.range.hi),
+      ...[...spreads.values()].flatMap((spread) => [...spread.jobs.values()].map((r) => r.hi)),
+    ) * 1.05;
   const [open, setOpen] = useState(() => new Set(report.jobs.slice(0, 1)));
   const evaluations = useMemo(() => {
     const counts = new Map<string, number>();
@@ -311,6 +318,7 @@ function JobTables({
             spreads={spreads}
             evaluations={evaluations}
             total={totals.get(name) ?? null}
+            max={max}
             slowest={name === slowest}
             open={open.has(name)}
             onToggle={() =>
@@ -353,6 +361,7 @@ function JobRows({
   spreads,
   evaluations,
   total,
+  max,
   slowest,
   open,
   onToggle,
@@ -364,6 +373,8 @@ function JobRows({
   evaluations: Map<string, number>;
   /** The job on every runner together. */
   total: JobTotal | null;
+  /** The shared time axis's end. */
+  max: number;
   slowest: boolean;
   open: boolean;
   onToggle: () => void;
@@ -378,7 +389,7 @@ function JobRows({
   if (rows.length === 0 || !total) return null;
   const base = rows.find((row) => row.runner.key === report.baseline)?.range.mid ?? null;
   // One scale for this job's rows, so their ranges line up against each other.
-  const max = Math.max(total.range.hi, ...rows.map((row) => row.range.hi), 1) * 1.05;
+
   const vs = (ms: number) =>
     base === null ? null : <Change pct={Math.round(((ms - base) / base) * 100)} />;
 
