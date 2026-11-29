@@ -14,7 +14,6 @@ import { ProviderMark, providerOf, RunnerMark } from "@/components/providers";
 import { TimeRangePicker } from "@/components/range-picker";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { InfoTip } from "@/components/ui/info-tip";
 import { type ChartRunner, WorkflowRunsChart } from "@/components/workflow-runs-chart";
 import { lastJobs, median, typicalRun } from "@/lib/workflow-runs";
 import { interpolate } from "@/lib/chart-trend";
@@ -102,9 +101,7 @@ function WorkflowPage() {
         Performance
       </Link>
       <PageHeader title={title}>
-        {report
-          ? `${report.repository} · ${plural(report.jobs.length, "job")}. How its runs went, and how each runner it used does on each job.`
-          : "How its runs went, and how each runner it used does on each job."}
+        {report ? `${report.repository} · ${plural(report.jobs.length, "job")}` : undefined}
       </PageHeader>
       <div className="grid gap-6">
         <div className="flex flex-wrap items-center gap-3">
@@ -120,7 +117,7 @@ function WorkflowPage() {
           </p>
         ) : (
           <SectionBoundary>
-            <Overview report={report} range={range} />
+            <Overview report={report} />
           </SectionBoundary>
         )}
       </div>
@@ -128,7 +125,7 @@ function WorkflowPage() {
   );
 }
 
-function Overview({ report, range }: { report: WorkflowReport; range: TimeRange }) {
+function Overview({ report }: { report: WorkflowReport }) {
   const search = Route.useSearch();
   const setSearch = useSetSearch<Search>();
   const metric = search.metric ?? "time";
@@ -150,34 +147,19 @@ function Overview({ report, range }: { report: WorkflowReport; range: TimeRange 
   return (
     <>
       <div className="grid gap-3 sm:grid-cols-3">
-        <Stat label="Median run" value={medianRun === null ? "—" : clock(medianRun)}>
-          First job queued to last job finished
-        </Stat>
+        <Stat label="Median run" value={medianRun === null ? "—" : clock(medianRun)} />
         <Stat label="Passing runs" value={String(report.runs.length)}>
-          {evaluations > 0
-            ? `${plural(evaluations, "evaluation run")} among them`
-            : rangePhrase(range)}
+          {evaluations > 0 && plural(evaluations, "evaluation")}
         </Stat>
         <Stat label="Finishes last most often" value={slowest?.name ?? "—"} small>
           {slowest &&
-            `In ${Math.round((slowest.runs / Math.max(report.runs.length, 1)) * 100)}% of runs`}
+            `Last in ${Math.round((slowest.runs / Math.max(report.runs.length, 1)) * 100)}% of runs`}
         </Stat>
       </div>
 
       <Card className="gap-0 p-4">
         <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="font-semibold">Runs over {rangePhrase(range)}</h2>
-            <p className="text-sm text-muted-foreground">
-              {metric === "cost"
-                ? "Each dot is one passing run's cost at list prices, in the order they finished."
-                : metric === "wait"
-                  ? "Each dot is the longest any job of one passing run waited for a runner, in the order runs finished."
-                  : "Each dot is one passing run, from its first job queued to its last job finished, in the order they finished."}{" "}
-              The line follows the median of nearby runs. The bars underneath are the job time each
-              run used, by runner.
-            </p>
-          </div>
+          <h2 className="font-semibold">Runs</h2>
           <div
             role="group"
             aria-label="Show"
@@ -219,6 +201,10 @@ function Overview({ report, range }: { report: WorkflowReport; range: TimeRange 
               {runner.name}
             </span>
           ))}
+          <span className="flex items-center gap-1.5 whitespace-nowrap">
+            <span aria-hidden className="inline-block h-0.5 w-3 rounded bg-foreground" />
+            Median
+          </span>
           {evaluations > 0 && (
             <span className="flex items-center gap-1.5 whitespace-nowrap">
               <span className="inline-block size-2.5 rounded-full border-2 border-foreground" />
@@ -231,14 +217,7 @@ function Overview({ report, range }: { report: WorkflowReport; range: TimeRange 
       {lasts.length > 0 && <TypicalRun report={report} lasts={lasts} />}
 
       <div className="grid gap-3">
-        <div>
-          <h2 className="font-semibold">Each job by runner</h2>
-          <p className="text-sm text-muted-foreground">
-            A job runs on one runner, so this is where runners compare, however a run's jobs were
-            spread. The bar covers most of a runner's runs of the job and the tick marks the median.
-            {report.baseline && " The dashed line is GitHub's median."}
-          </p>
-        </div>
+        <h2 className="font-semibold">Jobs by runner</h2>
         <JobTables report={report} colors={colors} />
       </div>
 
@@ -288,13 +267,7 @@ function TypicalRun({
   const at = (ms: number) => `${(ms / max) * 100}%`;
   return (
     <Card className="gap-3 p-4">
-      <div>
-        <h2 className="font-semibold">What sets the run time</h2>
-        <p className="text-sm text-muted-foreground">
-          A typical run, from each job's median start and finish across these runs. A run lasts
-          until its last job finishes, so the job that ends last is the one to speed up.
-        </p>
-      </div>
+      <h2 className="font-semibold">What sets the run time</h2>
       <div className="grid gap-2">
         {jobs.map((job) => (
           <div
@@ -323,10 +296,6 @@ function TypicalRun({
           </div>
         ))}
       </div>
-      <p className="text-sm text-muted-foreground">
-        <span className="font-medium text-foreground">{slowest}</span> finishes last in{" "}
-        {Math.round((lasts[0]!.runs / Math.max(report.runs.length, 1)) * 100)}% of runs.
-      </p>
     </Card>
   );
 }
@@ -389,25 +358,22 @@ function JobTable({
     <div className="overflow-x-auto rounded-xl border bg-card">
       <div className="flex flex-wrap items-baseline justify-between gap-2 px-4 pt-3 pb-2">
         <h3 className="font-semibold">{name}</h3>
-        <span className="text-xs text-muted-foreground">
-          {only ? `Only ran on ${runnerTitle(only)}` : `${plural(rows.length, "runner")}`}
-        </span>
+        {only ? (
+          <span className="text-xs text-muted-foreground">Only on {runnerTitle(only)}</span>
+        ) : (
+          base !== null && (
+            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <span aria-hidden className="h-3 border-l border-dashed border-muted-foreground" />
+              GitHub median
+            </span>
+          )
+        )}
       </div>
       <table className="w-full text-sm tabular-nums">
         <thead>
           <tr className="border-y text-left text-xs whitespace-nowrap text-muted-foreground">
             <th className="px-4 py-2 font-medium">Runner</th>
-            <th className="w-[40%] min-w-56 px-4 py-2 font-medium">
-              <span className="inline-flex items-center gap-1.5">
-                Running time
-                <InfoTip label="Running time">
-                  <p>
-                    The number is the median. The bar shows where most runs of the job fall, and the
-                    tick marks the median. Waiting for a runner isn't included.
-                  </p>
-                </InfoTip>
-              </span>
-            </th>
+            <th className="w-[40%] min-w-56 px-4 py-2 font-medium">Running time</th>
             {base !== null && <th className="px-4 py-2 text-right font-medium">vs GitHub</th>}
             <th className="px-4 py-2 text-right font-medium">Waiting</th>
             <th className="px-4 py-2 text-right font-medium">Cost</th>
@@ -488,9 +454,6 @@ function Untried({ report }: { report: WorkflowReport }) {
     <div className="rounded-xl border bg-card">
       <div className="flex flex-wrap items-baseline justify-between gap-2 px-4 pt-3 pb-2">
         <h2 className="font-semibold">Not tried on this workflow</h2>
-        <span className="text-xs text-muted-foreground">
-          An evaluation runs the workflow on one of these a few times
-        </span>
       </div>
       <ul className="border-t">
         {shown.map((provider) => (
