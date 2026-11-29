@@ -15,7 +15,7 @@ import { TimeRangePicker } from "@/components/range-picker";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { type ChartRunner, WorkflowRunsChart } from "@/components/workflow-runs-chart";
-import { lastJobs, median, typicalRun } from "@/lib/workflow-runs";
+import { lastJobs, median } from "@/lib/workflow-runs";
 import { interpolate } from "@/lib/chart-trend";
 import { loadPage, pageQuery, usePageReport } from "@/lib/query";
 import {
@@ -266,8 +266,7 @@ function JobTables({
   slowest: string | null;
 }) {
   const spreads = useMemo(() => runnerSpreads(report), [report]);
-  const spans = useMemo(() => new Map(typicalRun(report).map((job) => [job.name, job])), [report]);
-  const runEnd = Math.max(...[...spans.values()].map((job) => job.endMs), 1);
+  const totals = useMemo(() => jobTotals(report), [report]);
   const [open, setOpen] = useState(() => new Set(report.jobs.slice(0, 1)));
   const evaluations = useMemo(() => {
     const counts = new Map<string, number>();
@@ -280,40 +279,80 @@ function JobTables({
     return counts;
   }, [report]);
   return (
-    <div className="grid gap-2">
-      {report.jobs.map((name) => (
-        <JobTable
-          key={name}
-          name={name}
-          report={report}
-          colors={colors}
-          spreads={spreads}
-          evaluations={evaluations}
-          span={spans.get(name) ?? null}
-          runEnd={runEnd}
-          slowest={name === slowest}
-          open={open.has(name)}
-          onToggle={() =>
-            setOpen((now) => {
-              const next = new Set(now);
-              if (!next.delete(name)) next.add(name);
-              return next;
-            })
-          }
-        />
-      ))}
+    <div className="overflow-x-auto rounded-xl border bg-card">
+      <table className="w-full text-sm tabular-nums">
+        <thead>
+          <tr className="border-b text-left text-xs whitespace-nowrap text-muted-foreground">
+            <th className="px-4 py-2 font-medium">Job</th>
+            <th className="w-[40%] min-w-56 px-4 py-2 font-medium">
+              <span className="flex items-center justify-between gap-3">
+                Running time
+                <span className="flex items-center gap-1.5 font-normal">
+                  <span
+                    aria-hidden
+                    className="h-3 border-l border-dashed border-muted-foreground"
+                  />
+                  GitHub median
+                </span>
+              </span>
+            </th>
+            <th className="px-4 py-2 text-right font-medium">vs GitHub</th>
+            <th className="px-4 py-2 text-right font-medium">Waiting</th>
+            <th className="px-4 py-2 text-right font-medium">Cost</th>
+            <th className="px-4 py-2 text-right font-medium">Runs</th>
+          </tr>
+        </thead>
+        {report.jobs.map((name) => (
+          <JobRows
+            key={name}
+            name={name}
+            report={report}
+            colors={colors}
+            spreads={spreads}
+            evaluations={evaluations}
+            total={totals.get(name) ?? null}
+            slowest={name === slowest}
+            open={open.has(name)}
+            onToggle={() =>
+              setOpen((now) => {
+                const next = new Set(now);
+                if (!next.delete(name)) next.add(name);
+                return next;
+              })
+            }
+          />
+        ))}
+      </table>
     </div>
   );
 }
 
-function JobTable({
+type JobTotal = { range: Range; wait: number | null; usd: number | null; runs: number };
+
+/** Each job across every runner: its spread, median wait, median cost and how many runs had it. */
+function jobTotals(report: Pick<WorkflowReport, "runs" | "jobs">) {
+  const totals = new Map<string, JobTotal>();
+  for (const name of report.jobs) {
+    const jobs = report.runs.flatMap((run) => run.jobs.filter((job) => job.name === name));
+    const range = rangeOf(jobs.map((job) => job.ms));
+    if (!range) continue;
+    totals.set(name, {
+      range,
+      wait: median(jobs.flatMap((job) => (job.waitMs === null ? [] : [job.waitMs]))),
+      usd: median(jobs.flatMap((job) => (job.usd == null ? [] : [job.usd]))),
+      runs: report.runs.filter((run) => run.jobs.some((job) => job.name === name)).length,
+    });
+  }
+  return totals;
+}
+
+function JobRows({
   name,
   report,
   colors,
   spreads,
   evaluations,
-  span,
-  runEnd,
+  total,
   slowest,
   open,
   onToggle,
@@ -323,10 +362,8 @@ function JobTable({
   colors: Map<string, string>;
   spreads: Map<string, RunnerSpread>;
   evaluations: Map<string, number>;
-  /** When the job usually starts and finishes in a run. */
-  span: { startMs: number; endMs: number } | null;
-  /** When a run usually finishes, the timeline's end. */
-  runEnd: number;
+  /** The job on every runner together. */
+  total: JobTotal | null;
   slowest: boolean;
   open: boolean;
   onToggle: () => void;
@@ -338,150 +375,111 @@ function JobTable({
       return stat?.medianMs != null && range ? [{ runner, stat, range }] : [];
     })
     .sort((a, b) => a.range.mid - b.range.mid);
-  if (rows.length === 0) return null;
+  if (rows.length === 0 || !total) return null;
   const base = rows.find((row) => row.runner.key === report.baseline)?.range.mid ?? null;
   // One scale for this job's rows, so their ranges line up against each other.
-  const max = Math.max(...rows.map((row) => row.range.hi), 1) * 1.05;
-  const only = rows.length === 1 ? rows[0]!.runner : null;
+  const max = Math.max(total.range.hi, ...rows.map((row) => row.range.hi), 1) * 1.05;
+  const vs = (ms: number) =>
+    base === null ? null : <Change pct={Math.round(((ms - base) / base) * 100)} />;
 
   return (
-    <div className="overflow-hidden rounded-xl border bg-card">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={onToggle}
-        className="grid w-full grid-cols-[1rem_minmax(0,9rem)_1fr] items-center gap-x-3 px-4 py-3 text-left hover:bg-raised-2/50 sm:grid-cols-[1rem_minmax(0,11rem)_1fr_auto]"
-      >
-        <ChevronRightIcon
-          aria-hidden
-          className={cn("size-4 text-muted-foreground transition-transform", open && "rotate-90")}
-        />
-        <span className="truncate font-semibold" title={name}>
-          {name}
-        </span>
-        <span className="relative h-[18px] rounded-md bg-raised-2">
-          {span && (
-            <span
+    <tbody className="border-b last:border-0">
+      <tr className="cursor-pointer hover:bg-raised-2/50" onClick={onToggle} aria-expanded={open}>
+        <td className="px-4 py-3">
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={(event) => {
+              event.stopPropagation();
+              onToggle();
+            }}
+            className="flex items-center gap-2 font-semibold whitespace-nowrap"
+          >
+            <ChevronRightIcon
+              aria-hidden
               className={cn(
-                "absolute inset-y-px flex items-center rounded px-1.5 text-[11px] font-medium whitespace-nowrap tabular-nums",
-                slowest
-                  ? "bg-foreground text-background"
-                  : "bg-muted-foreground/40 text-foreground",
+                "size-4 text-muted-foreground transition-transform",
+                open && "rotate-90",
               )}
-              style={{
-                left: `${(span.startMs / runEnd) * 100}%`,
-                width: `max(2.25rem, ${((span.endMs - span.startMs) / runEnd) * 100}%)`,
-              }}
-            >
-              {clock(span.endMs - span.startMs)}
+            />
+            {name}
+          </button>
+        </td>
+        <td className="px-4 py-3">
+          <span className="flex items-center gap-4">
+            <span className="w-12 shrink-0 font-semibold whitespace-nowrap">
+              {clock(total.range.mid)}
             </span>
-          )}
-        </span>
-        <span className="hidden w-52 items-center justify-end gap-2 text-sm whitespace-nowrap tabular-nums sm:flex">
-          {only ? (
-            <>
-              <RunnerMark runner={only} className="size-4 rounded-[4px]" />
-              <span className="text-muted-foreground">Only on {runnerTitle(only)}</span>
-            </>
-          ) : (
-            <>
-              <RunnerMark runner={rows[0]!.runner} className="size-4 rounded-[4px]" />
-              <span className="truncate">{runnerTitle(rows[0]!.runner)}</span>
-              {base !== null && rows[0]!.runner.key !== report.baseline && (
-                <Change pct={Math.round(((rows[0]!.range.mid - base) / base) * 100)} />
-              )}
-            </>
-          )}
-        </span>
-      </button>
-      {open && (
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm tabular-nums">
-            <thead>
-              <tr className="border-y text-left text-xs whitespace-nowrap text-muted-foreground">
-                <th className="px-4 py-2 font-medium">Runner</th>
-                <th className="w-[40%] min-w-56 px-4 py-2 font-medium">
-                  <span className="flex items-center justify-between gap-3">
-                    Running time
-                    {base !== null && (
-                      <span className="flex items-center gap-1.5 font-normal">
-                        <span
-                          aria-hidden
-                          className="h-3 border-l border-dashed border-muted-foreground"
-                        />
-                        GitHub median
-                      </span>
-                    )}
+            <RangeBar
+              range={total.range}
+              max={max}
+              color={slowest ? "var(--foreground)" : "var(--muted-foreground)"}
+              marker={base}
+              className="flex-1"
+            />
+          </span>
+        </td>
+        <td className="px-4 py-3 text-right">{vs(total.range.mid)}</td>
+        <td className="px-4 py-3 text-right whitespace-nowrap text-muted-foreground">
+          {clock(total.wait)}
+        </td>
+        <td className="px-4 py-3 text-right whitespace-nowrap">{runCost(total.usd)}</td>
+        <td className="px-4 py-3 text-right text-xs whitespace-nowrap text-muted-foreground">
+          {total.runs}
+        </td>
+      </tr>
+      {open &&
+        rows.map(({ runner, stat, range }) => {
+          const spec = runnerSpecText(runner);
+          const evals = evaluations.get(`${name}\u001f${runner.key}`) ?? 0;
+          const wait = spreads.get(runner.key)?.jobWaits.get(name) ?? null;
+          const isBase = runner.key === report.baseline;
+          return (
+            <tr key={runner.key} className="border-t border-dashed bg-raised-2/30">
+              <td className="py-2.5 pr-4 pl-10">
+                <span className="flex items-center gap-2 whitespace-nowrap">
+                  <RunnerMark runner={runner} className="size-5 rounded-[5px]" />
+                  <span className="font-medium">{runnerTitle(runner)}</span>
+                  {spec && <span className="text-xs text-muted-foreground">{spec}</span>}
+                </span>
+              </td>
+              <td className="px-4 py-2.5">
+                <span className="flex items-center gap-4">
+                  <span className="w-12 shrink-0 whitespace-nowrap">{clock(range.mid)}</span>
+                  <RangeBar
+                    range={range}
+                    max={max}
+                    color={colors.get(runner.key)!}
+                    marker={isBase ? null : base}
+                    className="flex-1"
+                  />
+                </span>
+              </td>
+              <td className="px-4 py-2.5 text-right">
+                {isBase ? (
+                  <span className="text-xs text-muted-foreground">Baseline</span>
+                ) : (
+                  vs(range.mid)
+                )}
+              </td>
+              <td className="px-4 py-2.5 text-right whitespace-nowrap text-muted-foreground">
+                {clock(wait)}
+              </td>
+              <td className="px-4 py-2.5 text-right whitespace-nowrap">{runCost(stat.usd)}</td>
+              <td className="px-4 py-2.5 text-right text-xs whitespace-nowrap text-muted-foreground">
+                {evals === stat.runs ? (
+                  <span className="inline-flex items-center gap-1.5">
+                    <FlaskConicalIcon aria-hidden className="size-3" />
+                    {evals} eval
                   </span>
-                </th>
-                {base !== null && <th className="px-4 py-2 text-right font-medium">vs GitHub</th>}
-                <th className="px-4 py-2 text-right font-medium">Waiting</th>
-                <th className="px-4 py-2 text-right font-medium">Cost</th>
-                <th className="px-4 py-2 text-right font-medium">Runs</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map(({ runner, stat, range }) => {
-                const spec = runnerSpecText(runner);
-                const evals = evaluations.get(`${name}\u001f${runner.key}`) ?? 0;
-                const wait = spreads.get(runner.key)?.jobWaits.get(name) ?? null;
-                const isBase = runner.key === report.baseline;
-                return (
-                  <tr key={runner.key} className="border-b last:border-0">
-                    <td className="px-4 py-2.5">
-                      <span className="flex items-center gap-2 whitespace-nowrap">
-                        <RunnerMark runner={runner} className="size-5 rounded-[5px]" />
-                        <span className="font-medium">{runnerTitle(runner)}</span>
-                        {spec && <span className="text-xs text-muted-foreground">{spec}</span>}
-                      </span>
-                    </td>
-                    <td className="px-4 py-2.5">
-                      <span className="flex items-center gap-4">
-                        <span className="w-12 shrink-0 font-medium whitespace-nowrap">
-                          {clock(range.mid)}
-                        </span>
-                        <RangeBar
-                          range={range}
-                          max={max}
-                          color={colors.get(runner.key)!}
-                          marker={isBase ? null : base}
-                          className="flex-1"
-                        />
-                      </span>
-                    </td>
-                    {base !== null && (
-                      <td className="px-4 py-2.5 text-right">
-                        {isBase ? (
-                          <span className="text-xs text-muted-foreground">Baseline</span>
-                        ) : (
-                          <Change pct={Math.round(((range.mid - base) / base) * 100)} />
-                        )}
-                      </td>
-                    )}
-                    <td className="px-4 py-2.5 text-right whitespace-nowrap text-muted-foreground">
-                      {clock(wait)}
-                    </td>
-                    <td className="px-4 py-2.5 text-right whitespace-nowrap">
-                      {runCost(stat.usd)}
-                    </td>
-                    <td className="px-4 py-2.5 text-right text-xs whitespace-nowrap text-muted-foreground">
-                      {evals === stat.runs ? (
-                        <span className="inline-flex items-center gap-1.5">
-                          <FlaskConicalIcon aria-hidden className="size-3" />
-                          {evals} eval
-                        </span>
-                      ) : (
-                        stat.runs
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </div>
+                ) : (
+                  stat.runs
+                )}
+              </td>
+            </tr>
+          );
+        })}
+    </tbody>
   );
 }
 
