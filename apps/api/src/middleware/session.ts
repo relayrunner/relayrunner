@@ -11,7 +11,7 @@ import { annotate } from "../tracing.ts";
 // may only reach the read-only agent routes, at AGENT_LIMITER's rate.
 export const attachSession = createMiddleware<AppEnv>(async (c, next) => {
   const url = new URL(c.req.url);
-  const auth = createAuth(c.env, waitUntil(c));
+  const auth = createAuth(c.env, waitUntil(c), url.hostname);
   c.set("auth", auth);
   const token = agentBearer(c.req.raw.headers);
   if (token) {

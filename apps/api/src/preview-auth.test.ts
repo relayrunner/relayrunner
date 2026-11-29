@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { app } from "./app.ts";
+import { sharedCookieDomain } from "./auth/auth.ts";
 import type { Env } from "./env.ts";
 import { createTestEnv } from "./testing.ts";
 
@@ -114,8 +115,11 @@ describe("preview sign-in", () => {
       expect(completed.headers.get("location")).toBe("/runners");
       const cookie = cookiesFrom(completed);
       expect(cookie).toContain("session_token");
-      // Host-only: never shared across relayrun.workers.dev, where other Workers' previews live.
-      for (const set of completed.headers.getSetCookie()) expect(set).not.toMatch(/domain=/i);
+      // Both share the cookie across relayrun.workers.dev, so one sign-in covers every preview URL.
+      const sessionCookie = completed.headers
+        .getSetCookie()
+        .find((set) => set.includes("session_token"))!;
+      expect(/domain=([^;]+)/i.exec(sessionCookie)?.[1]).toBe("relayrun.workers.dev");
 
       const session = await app.request(
         `${preview}/api/auth/get-session`,
@@ -169,5 +173,24 @@ describe("preview sign-in", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("sharedCookieDomain", () => {
+  const env = { SESSION_COOKIE_DOMAIN: "relayrun.workers.dev" };
+  test.each([
+    ["relayrunner-app.relayrun.workers.dev", "relayrun.workers.dev"],
+    ["feature-x-relayrunner-app.relayrun.workers.dev", "relayrun.workers.dev"],
+    ["relayrun.workers.dev", undefined],
+    ["evilrelayrun.workers.dev", undefined],
+    ["relayrun.workers.dev.evil.com", undefined],
+    ["app.relayrunner.app", undefined],
+    ["localhost", undefined],
+  ])("%s -> %s", (host, expected) => {
+    expect(sharedCookieDomain(env, host)).toBe(expected);
+  });
+
+  test("is off without SESSION_COOKIE_DOMAIN", () => {
+    expect(sharedCookieDomain({}, "relayrunner-app.relayrun.workers.dev")).toBeUndefined();
   });
 });
