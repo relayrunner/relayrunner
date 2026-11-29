@@ -4,6 +4,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import type { AppEnv } from "../app.ts";
 import { blacksmithMinutes } from "../providers/blacksmith-minutes.ts";
+import { checklaneMinutes } from "../providers/checklane-minutes.ts";
 import { createDb, schema } from "../db/index.ts";
 import { groundboxMinutesView, readGroundboxAccount } from "../providers/groundbox-account.ts";
 import { requireUser } from "../middleware/session.ts";
@@ -109,6 +110,11 @@ export const providerRoutes = new Hono<AppEnv>()
   // its Blacksmith connection, or why they can't be.
   .get("/blacksmith/minutes", requireUser, requireWorkspace, async (c) =>
     c.json(await blacksmithMinutes(c.var.db, c.var.workspace.id)),
+  )
+  // The Router's Checklane step: the workspace's GitHub account's free Checklane minutes this
+  // month, counted from the Checklane jobs RelayRunner has seen finish. Nothing to connect.
+  .get("/checklane/minutes", requireUser, requireWorkspace, async (c) =>
+    c.json(await checklaneMinutes(c.var.db, c.var.workspace.installationId)),
   )
   // The Router's Groundbox step: its free minutes this month and whether it's holding jobs, read
   // live from the workspace's Groundbox connection, or why they can't be.

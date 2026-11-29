@@ -54,11 +54,11 @@ export const hasSpendLimit = (key: RunnerKey) =>
   (SPEND_LIMIT_PROVIDERS as readonly string[]).includes(key);
 
 /**
- * The providers whose free minutes a step can stop at: GitHub's included minutes, and the free
+ * The providers whose free minutes a step can stop at: GitHub's included minutes, the free
  * minutes of Blacksmith and Groundbox (which need the provider connected in Settings › Providers
- * to count).
+ * to count), and Checklane's (counted from the jobs RelayRunner sees, with nothing to connect).
  */
-export const MINUTES_LIMIT_PROVIDERS = ["github", "blacksmith", "groundbox"] as const;
+export const MINUTES_LIMIT_PROVIDERS = ["github", "blacksmith", "groundbox", "checklane"] as const;
 export type MinutesLimitProvider = (typeof MINUTES_LIMIT_PROVIDERS)[number];
 
 /** Whether a provider's step can take a minutes limit. */
@@ -66,7 +66,7 @@ export const hasMinutesLimit = (key: RunnerKey): key is MinutesLimitProvider =>
   (MINUTES_LIMIT_PROVIDERS as readonly string[]).includes(key);
 
 /** The hosted providers whose monthly free minutes a connection counts, for their steps' limits. */
-export const FREE_MINUTES_PROVIDERS = ["blacksmith", "groundbox"] as const;
+export const FREE_MINUTES_PROVIDERS = ["blacksmith", "groundbox", "checklane"] as const;
 export type FreeMinutesProvider = (typeof FREE_MINUTES_PROVIDERS)[number];
 
 export const isFreeMinutesProvider = (key: string): key is FreeMinutesProvider =>
@@ -82,6 +82,8 @@ export const BLACKSMITH_FREE_MINUTES = 3_000;
 export const FREE_MINUTES: Record<FreeMinutesProvider, number> = {
   blacksmith: BLACKSMITH_FREE_MINUTES,
   groundbox: 3_000,
+  // Counted in 2-vCPU minutes, like Blacksmith's. https://checklane.sh/docs/billing/free-minutes
+  checklane: 3_000,
 };
 
 /** A step's minutes limit, if it's a provider that takes one and has one. */

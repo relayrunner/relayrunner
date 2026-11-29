@@ -5,6 +5,7 @@ import { accountUsage } from "../providers/actions-billing.ts";
 import { accountSpend } from "../providers/provider-spend.ts";
 import { resolveRunnerOrder } from "../routing/runner-orders.ts";
 import { blacksmithMinutes, type BlacksmithMinutes } from "../providers/blacksmith-minutes.ts";
+import { checklaneMinutes, type ChecklaneMinutes } from "../providers/checklane-minutes.ts";
 import { readBoatStarts, StartBudget } from "../providers/boat-limits.ts";
 import {
   ACCOUNT_TTL_MS,
@@ -208,6 +209,7 @@ export class Router extends DurableObject<Env> {
   private ownerAccess = new Recent<string, boolean>();
   private spend = new Recent<string, { account: string; spentUsd: number }>();
   private freeMinutes = new Recent<string, BlacksmithMinutes>();
+  private checklaneMinutes = new Recent<number, ChecklaneMinutes>();
   // Boat's job starts left, from the workspace's Boat connection (src/providers/boat-limits.ts).
   private boatStarts = new StartBudget();
   // Groundbox's account (free minutes, holds), from the workspace's connection.
@@ -399,12 +401,17 @@ export class Router extends DurableObject<Env> {
           accountSpend(db, job.installationId, key),
         ),
       // Blacksmith's count only changes when the hourly sync lands; Groundbox's is read live.
+      // Checklane's is the job's own account's, from its spend, which a minute-old read covers.
       async (key) =>
         key === "groundbox"
           ? groundboxMinutes(await groundboxAccount())
-          : this.freeMinutes.get(job.workspaceId, SPEND_TTL_MS, () =>
-              blacksmithMinutes(db, job.workspaceId),
-            ),
+          : key === "checklane"
+            ? this.checklaneMinutes.get(job.installationId, SPEND_TTL_MS, () =>
+                checklaneMinutes(db, job.installationId),
+              )
+            : this.freeMinutes.get(job.workspaceId, SPEND_TTL_MS, () =>
+                blacksmithMinutes(db, job.workspaceId),
+              ),
       // Only Boat's plans cap job starts, and only its connection can say how many are left.
       async (key) =>
         key === "boat"
