@@ -956,6 +956,27 @@ button {
   height: 18px;
   fill: currentColor;
 }
+.footer-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: -24px;
+  padding-bottom: 48px;
+}
+.footer-badges a {
+  display: inline-flex;
+}
+.footer-badges img {
+  height: 40px;
+  width: auto;
+}
+.footer-badges .badge-dark,
+:root[data-theme="dark"] .footer-badges .badge-light {
+  display: none;
+}
+:root[data-theme="dark"] .footer-badges .badge-dark {
+  display: block;
+}
 @media (max-width: 860px) {
   .footer-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));

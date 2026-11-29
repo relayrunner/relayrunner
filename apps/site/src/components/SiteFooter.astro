@@ -13,6 +13,12 @@ const { home = false } = Astro.props;
 const path = Astro.url.pathname;
 const GITHUB = "https://github.com/relayrunner/relayrunner";
 const X = "https://x.com/relayrunnerCI";
+// Launch badges under the footer columns, from Product Hunt's and Twelve Tools' own embeds.
+const PRODUCT_HUNT =
+  "https://www.producthunt.com/products/relayrunner?embed=true&utm_source=badge-featured&utm_medium=badge&utm_campaign=badge-relayrunner";
+const PRODUCT_HUNT_BADGE =
+  "https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1323229&theme=";
+const TWELVE_TOOLS = "https://twelve.tools";
 
 const columns = [
   {
@@ -103,6 +109,16 @@ const columns = [
         </nav>
       ))
     }
+  </div>
+  <div class="wrap footer-badges">
+    <a href={PRODUCT_HUNT} target="_blank" rel="noopener">
+      <img class="badge-light" src={`${PRODUCT_HUNT_BADGE}light`} alt="RelayRunner on Product Hunt" width="185" height="40" />
+      <img class="badge-dark" src={`${PRODUCT_HUNT_BADGE}dark`} alt="RelayRunner on Product Hunt" width="185" height="40" />
+    </a>
+    <a href={TWELVE_TOOLS} target="_blank" rel="noopener">
+      <img class="badge-light" src="https://twelve.tools/badge1-light.svg" alt="Featured on Twelve Tools" width="148" height="40" />
+      <img class="badge-dark" src="https://twelve.tools/badge1-dark.svg" alt="Featured on Twelve Tools" width="148" height="40" />
+    </a>
   </div>
 </footer>
 
