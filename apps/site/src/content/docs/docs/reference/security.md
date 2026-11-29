@@ -13,6 +13,7 @@ On a Mac with Apple silicon, each job runs in its own Linux VM. In the VM, a job
 
 - Sees none of your files, and not the machine's token.
 - Starts clean. Nothing an earlier job left behind is there, and the VM is deleted when the job ends.
+- Can't reach other jobs running on the Mac at the same time. Each job slot has its own network, and Apple's container tool keeps networks apart.
 - Reaches the internet, but not your Mac or your local network. `--local-network` turns this off. A job that sets out to remove this block can, through Docker. Run `relayrunner firewall on` once to add a firewall on the Mac that no job can remove.
 
 This needs Apple's container tool. Until it's installed, jobs run on the Mac itself, and `connect` says so when it starts. See [Isolated jobs on a Mac](/docs/runners/self-hosted#isolated-jobs-on-a-mac).

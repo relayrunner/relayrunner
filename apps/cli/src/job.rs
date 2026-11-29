@@ -84,7 +84,7 @@ pub async fn run(
                 .current_dir(dir);
         }
         Launcher::Vm(isolation) => {
-            let args = isolated::run_args(&route_id, isolation);
+            let args = isolated::run_args(&route_id, slot, isolation);
             isolation
                 .debug
                 .write(&format!("$ container {}", args.join(" ")));

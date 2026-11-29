@@ -110,9 +110,9 @@ The Mac then runs as many 4 CPU, 16 GB jobs at once as fit, or the number you se
 
 ### Your network
 
-A job can't reach your Mac or your local network. If it needs something there, such as a package registry or a test database, add `--local-network`. The job still can't read your files.
+A job can't reach other jobs running on the Mac, because each job slot has its own network. It also can't reach your Mac or your local network. If it needs something there, such as a package registry or a test database, add `--local-network`. The job still can't read your files.
 
-This block runs inside the VM, where a job that uses Docker could remove it. For a block no job can remove, run `relayrunner firewall on` once. It asks for your password, stays on after a restart, and `relayrunner firewall off` removes it. While it's on, `--local-network` has no effect.
+This block runs inside the VM, where a job that uses Docker could remove it. For a block no job can remove, run `relayrunner firewall on` once. It asks for your password, stays on after a restart, and `relayrunner firewall off` removes it. While it's on, `--local-network` has no effect. If you turned it on with an older CLI, run `relayrunner firewall on` again so it covers each slot's network; `connect` reminds you.
 
 ### Run jobs on the Mac itself
 

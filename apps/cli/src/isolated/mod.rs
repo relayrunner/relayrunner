@@ -19,6 +19,14 @@ const NO_DNS: i32 = 3;
 /// What `relayrunner firewall on` installs.
 pub const RULES_FILE: &str = "/etc/pf.anchors/app.relayrunner";
 pub const DAEMON_FILE: &str = "/Library/LaunchDaemons/app.relayrunner.firewall.plist";
+/// Each slot's VMs get a network of their own, and Apple's tool keeps networks apart, so a job
+/// can't reach another job running at the same time. Slot n gets 192.168.(64 + n).0/24 and
+/// fd72:656c:6179:n::/64, so every job network sits in `JOB_NETWORKS` and `JOB_NETWORKS_V6`, and
+/// Apple's default network (192.168.64.0/24) in the first.
+const NETWORK_PREFIX: &str = "relayrunner-slot-";
+pub const JOB_NETWORKS: &str = "192.168.64.0/18";
+pub const JOB_NETWORKS_V6: &str = "fd72:656c:6179::/48";
+const MOST_NETWORKS: u32 = 63;
 
 #[derive(Debug, Clone)]
 pub struct Isolation {
@@ -29,6 +37,8 @@ pub struct Isolation {
     pub runner_version: String,
     pub cpus: u32,
     pub memory_gb: u32,
+    /// Each slot's network, from slot 1. None shares Apple's default network.
+    pub networks: Vec<Option<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -378,6 +388,7 @@ pub async fn prepare(options: Prepare<'_>) -> Result<Isolation, Error> {
         options.log,
     )
     .await;
+    let networks = slot_networks(options.slots, debug, options.log).await;
     let cores = crate::sys::cpu_count();
     let (cpus, memory_gb) = vm_size(
         options.slots,
@@ -393,7 +404,75 @@ pub async fn prepare(options: Prepare<'_>) -> Result<Isolation, Error> {
         runner_version: options.runner_version.clone(),
         cpus,
         memory_gb,
+        networks,
     })
+}
+
+pub fn network_name(slot: u32) -> String {
+    format!("{NETWORK_PREFIX}{slot}")
+}
+
+pub fn network_subnet(slot: u32) -> String {
+    format!("192.168.{}.0/24", 64 + slot)
+}
+
+pub fn network_subnet_v6(slot: u32) -> String {
+    format!("fd72:656c:6179:{slot:x}::/64")
+}
+
+/// Makes each slot's network, or keeps the one an earlier run made, and deletes ones for slots
+/// this run doesn't have. A slot whose network can't be made shares Apple's default network,
+/// as every job did before.
+async fn slot_networks(
+    slots: u32,
+    debug: Option<&DebugLog>,
+    log: &(dyn Fn(&str) + Sync),
+) -> Vec<Option<String>> {
+    let (_, listed) = call(&["network", "list", "--quiet"], debug, false).await;
+    for name in listed.lines().map(str::trim) {
+        let extra = name
+            .strip_prefix(NETWORK_PREFIX)
+            .and_then(|n| n.parse::<u32>().ok())
+            .is_some_and(|n| n > slots.min(MOST_NETWORKS));
+        if extra {
+            call(&["network", "delete", name], debug, false).await;
+        }
+    }
+    let mut networks = Vec::new();
+    let mut shared = Vec::new();
+    for slot in 1..=slots {
+        let name = network_name(slot);
+        let made = slot <= MOST_NETWORKS
+            && (listed.lines().any(|l| l.trim() == name)
+                || call(
+                    &[
+                        "network",
+                        "create",
+                        "--label",
+                        "app.relayrunner=1",
+                        "--subnet",
+                        &network_subnet(slot),
+                        "--subnet-v6",
+                        &network_subnet_v6(slot),
+                        &name,
+                    ],
+                    debug,
+                    false,
+                )
+                .await
+                .0 == Some(0));
+        if !made {
+            shared.push(slot.to_string());
+        }
+        networks.push(made.then_some(name));
+    }
+    if !shared.is_empty() {
+        log(&format!(
+            "Couldn't give slot {} a network of its own, so jobs there share one with other VMs on this Mac.",
+            shared.join(", ")
+        ));
+    }
+    networks
 }
 
 /// Deletes images earlier runs downloaded or built that this one doesn't use. Images the user got
@@ -446,9 +525,9 @@ pub fn container_name(route_id: &str) -> String {
     name
 }
 
-/// `container run` arguments for one job. The JIT config travels in the environment, so it never
-/// shows in the process list.
-pub fn run_args(route_id: &str, isolation: &Isolation) -> Vec<String> {
+/// `container run` arguments for one job in a slot (from 1). The JIT config travels in the
+/// environment, so it never shows in the process list.
+pub fn run_args(route_id: &str, slot: u32, isolation: &Isolation) -> Vec<String> {
     let mut args: Vec<String> = [
         "run",
         "--rm",
@@ -467,6 +546,9 @@ pub fn run_args(route_id: &str, isolation: &Isolation) -> Vec<String> {
     ]
     .map(String::from)
     .into();
+    if let Some(Some(network)) = isolation.networks.get(slot as usize - 1) {
+        args.extend(["--network".into(), network.clone()]);
+    }
     if isolation.local_network {
         args.extend(["-e".into(), "RELAYRUNNER_LOCAL_NETWORK=1".into()]);
     }
@@ -608,11 +690,17 @@ mod tests {
             runner_version: "2.330.0".into(),
             cpus: 4,
             memory_gb: 8,
+            networks: vec![Some(network_name(1)), None],
         };
-        let args = run_args("rt_1", &isolation).join(" ");
+        let args = run_args("rt_1", 1, &isolation).join(" ");
         assert_eq!(
             args,
-            "run --rm --name relayrunner-rt-1 --cpus 4 --memory 8g --progress none -e RUNNER_JIT_CONFIG -e ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT=false -e RELAYRUNNER_LOCAL_NETWORK=1 --user 0 --cap-add ALL relayrunner-runner:x /usr/local/bin/relayrunner-start"
+            "run --rm --name relayrunner-rt-1 --cpus 4 --memory 8g --progress none -e RUNNER_JIT_CONFIG -e ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT=false --network relayrunner-slot-1 -e RELAYRUNNER_LOCAL_NETWORK=1 --user 0 --cap-add ALL relayrunner-runner:x /usr/local/bin/relayrunner-start"
         );
+        // A slot without a network of its own runs on Apple's default network.
+        assert!(!run_args("rt_1", 2, &isolation).contains(&"--network".to_string()));
+        assert_eq!(network_subnet(1), "192.168.65.0/24");
+        assert_eq!(network_subnet(MOST_NETWORKS), "192.168.127.0/24");
+        assert_eq!(network_subnet_v6(MOST_NETWORKS), "fd72:656c:6179:3f::/64");
     }
 }

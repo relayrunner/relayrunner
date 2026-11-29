@@ -283,6 +283,11 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
             } else {
                 "The firewall on this Mac is on."
             });
+            if crate::firewall::outdated() {
+                log(
+                    "The firewall on this Mac doesn't cover each job's own network yet. Run `relayrunner firewall on` again to update it.",
+                );
+            }
         }
         let runner_version = if args.image.is_some() {
             String::from("custom")

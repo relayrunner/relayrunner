@@ -6,61 +6,41 @@
 //! loads them at startup and again every few minutes, in case something else reloaded pf.
 
 use crate::error::Error;
-use crate::isolated::{DAEMON_FILE, RULES_FILE};
+use crate::isolated::{DAEMON_FILE, JOB_NETWORKS, JOB_NETWORKS_V6, RULES_FILE};
 
 // macOS's main ruleset already evaluates every anchor under `com.apple/`.
 const ANCHOR: &str = "com.apple/relayrunner";
 const LABEL: &str = "app.relayrunner.firewall";
-// The network Apple's container tool gives its VMs, and this Mac's address on it.
-const VM_NETWORK: &str = "192.168.64.0/24";
-const VM_GATEWAY: [u8; 4] = [192, 168, 64, 1];
-// Where that network usually lives. It only exists while a VM does.
-const DEFAULT_INTERFACE: &str = "bridge100";
+// Apple's tool puts each VM network on its own bridge, numbered from bridge100 as networks come
+// and go. Rules for one that doesn't exist yet wait for it.
+const BRIDGES: std::ops::Range<u32> = 100..164;
 
-/// The interface the VM network is on right now, or the usual one when no VM is running.
-fn vm_interface() -> String {
-    // SAFETY: getifaddrs hands back a list we only read, then free with freeifaddrs.
-    unsafe {
-        let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
-        if libc::getifaddrs(&mut list) != 0 {
-            return DEFAULT_INTERFACE.into();
-        }
-        let mut found = None;
-        let mut entry = list;
-        while !entry.is_null() {
-            let addr = (*entry).ifa_addr;
-            if !addr.is_null() && i32::from((*addr).sa_family) == libc::AF_INET {
-                let ip = (*(addr as *const libc::sockaddr_in)).sin_addr.s_addr;
-                if ip.to_ne_bytes() == VM_GATEWAY {
-                    found = Some(
-                        std::ffi::CStr::from_ptr((*entry).ifa_name)
-                            .to_string_lossy()
-                            .into_owned(),
-                    );
-                    break;
-                }
-            }
-            entry = (*entry).ifa_next;
-        }
-        libc::freeifaddrs(list);
-        found.unwrap_or_else(|| DEFAULT_INTERFACE.into())
-    }
+/// For each VM bridge: a VM may ask for an address (DHCP), look names up (DNS) and reach the
+/// internet. Everything else a job network sends to a private address is dropped, as is anything
+/// claiming an address from outside the bridge's own network, and IPv6 from job networks and
+/// link-local addresses, apart from the neighbour discovery the interface needs. Rules match job
+/// networks by address, so other VM apps' networks on these bridges keep working.
+pub fn rules() -> String {
+    BRIDGES
+        .map(|n| {
+            let i = format!("bridge{n}");
+            format!(
+                "pass in quick on {i} proto udp from any port 68 to any port 67
+block drop in quick on {i} inet from ! ({i}:network) to any
+pass in quick on {i} proto {{ udp, tcp }} from {JOB_NETWORKS} to ({i}) port 53
+block drop in quick on {i} inet from {JOB_NETWORKS} to {{ 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 }}
+pass in quick on {i} inet6 proto icmp6 icmp6-type {{ neighbrsol, neighbradv, routersol }}
+block drop in quick on {i} inet6 from {{ {JOB_NETWORKS_V6}, fe80::/10 }} to any
+"
+            )
+        })
+        .collect()
 }
 
-/// A VM may ask for an address (DHCP), look names up (DNS) and reach the internet. Everything else
-/// to a private address is dropped, as is anything claiming an address from outside the VM
-/// network, and all IPv6 apart from the neighbour discovery the interface needs.
-pub fn rules(iface: &str) -> String {
-    let gateway = VM_GATEWAY.map(|b| b.to_string()).join(".");
-    format!(
-        "pass in quick on {iface} proto udp from any port 68 to any port 67
-block drop in quick on {iface} inet from ! {VM_NETWORK} to any
-pass in quick on {iface} proto {{ udp, tcp }} from {VM_NETWORK} to {gateway} port 53
-block drop in quick on {iface} inet to {{ 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 }}
-pass in quick on {iface} inet6 proto icmp6 icmp6-type {{ neighbrsol, neighbradv, routersol }}
-block drop in quick on {iface} inet6 all
-"
-    )
+/// Whether the installed rules are older than this version's, which only cover Apple's default
+/// VM network and not each job's own.
+pub fn outdated() -> bool {
+    std::fs::read_to_string(RULES_FILE).is_ok_and(|installed| installed != rules())
 }
 
 // Loads the rules and turns pf on if it's off. `pfctl -E` keeps a count of who asked, so it only
@@ -138,6 +118,9 @@ pub async fn command(state: Option<&str>) -> Result<(), Error> {
     }
     let failed = |message: &str| Err(Error::new("FIREWALL_FAILED", message));
     match state {
+        None if crate::isolated::firewall_installed() && outdated() => println!(
+            "The firewall on this Mac is on, but doesn't cover each job's own network yet.\nRun `relayrunner firewall on` again to update it."
+        ),
         None if crate::isolated::firewall_installed() => println!(
             "The firewall on this Mac is on. Isolated jobs can reach the internet, not this Mac or your local network.\nTurn it off with `relayrunner firewall off`."
         ),
@@ -159,7 +142,7 @@ pub async fn command(state: Option<&str>) -> Result<(), Error> {
             let io = |e: std::io::Error| Error::new("FIREWALL_FAILED", e.to_string());
             std::fs::create_dir(&dir).map_err(io)?;
             let (rules_path, plist_path) = (dir.join("rules"), dir.join("daemon.plist"));
-            let ok = std::fs::write(&rules_path, rules(&vm_interface()))
+            let ok = std::fs::write(&rules_path, rules())
                 .and_then(|()| std::fs::write(&plist_path, daemon_plist()))
                 .map_err(io)
                 .map(|()| {
@@ -173,7 +156,7 @@ pub async fn command(state: Option<&str>) -> Result<(), Error> {
                 return failed("Couldn't turn the firewall on.");
             }
             println!(
-                "The firewall on this Mac is on. Isolated jobs can reach the internet, not this Mac or your local network.\nIt also applies to other VMs that use Apple's shared VM network. Turn it off with `relayrunner firewall off`."
+                "The firewall on this Mac is on. Isolated jobs can reach the internet, not this Mac or your local network.\nIt also applies to other VMs on Apple's default VM network. Turn it off with `relayrunner firewall off`."
             );
         }
         Some(_) => {
@@ -191,13 +174,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn matches_the_typescript_rules() {
+    fn covers_every_vm_bridge() {
+        let rules = rules();
+        assert_eq!(rules.lines().count(), 6 * 64);
         assert_eq!(
-            rules("bridge100").lines().nth(2),
+            rules.lines().nth(2),
             Some(
-                "pass in quick on bridge100 proto { udp, tcp } from 192.168.64.0/24 to 192.168.64.1 port 53"
+                "pass in quick on bridge100 proto { udp, tcp } from 192.168.64.0/18 to (bridge100) port 53"
             )
         );
+        assert!(
+            rules.contains(
+                "block drop in quick on bridge163 inet from ! (bridge163:network) to any"
+            )
+        );
+        assert!(!rules.contains("bridge164"));
         assert!(daemon_plist().contains("grep -q \"Status: Enabled\" || /sbin/pfctl -q -E"));
     }
 }
