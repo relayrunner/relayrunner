@@ -284,7 +284,7 @@ const CHEVRON = "M6 9l6 6 6-6";
 
 <script>
   // Keep the menus under the header. They are popovers (in the top layer, placed against the
-  // viewport), and the header's bottom moves: the launch banner sits above it until it scrolls away.
+  // viewport), so they need to be told where the header ends.
   const header = document.querySelector<HTMLElement>("[data-header]");
   if (header) {
     const place = () => {
