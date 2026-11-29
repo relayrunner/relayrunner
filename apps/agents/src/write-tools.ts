@@ -21,9 +21,9 @@ import {
 // uses, so the API checks the person's role and logs the change in Activity with the agent's name.
 // They work only where the person turned on Allow changes for this agent in Settings →
 // Agents (apps/api/src/auth/agent-auth.ts); elsewhere the API answers AGENT_CHANGES_OFF. Each answers
-// the new value and the one it replaced (`previous`), so a change can be undone. Changes that stop
-// or drop something (a new runner order, pausing a runner, turning AI off) ask the person first
-// where the client can (confirmFirst).
+// the new value and the one it replaced (`previous`), so a change can be undone. Every change asks
+// the person first where the client can (confirmFirst): the model also reads text anyone can write,
+// such as CI logs, which must never be enough on its own to change a setting.
 
 // Clients ask before running a tool that isn't read-only or is destructive.
 const CHANGES = {
@@ -132,7 +132,15 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
       inputSchema: z.object({ workspace: workspaceArg, size: sizeArg.describe("vCPUs.") }),
       annotations: CHANGES,
     },
-    ({ workspace, size }) => answer(() => put(workspace, "auto-size", { size })),
+    ({ workspace, size }, ctx) =>
+      answer(async () => {
+        const asked = confirmFirst(
+          ctx,
+          `Run auto jobs in ${workspaceName(workspace)} at ${size} vCPUs unless they have their own size?`,
+        );
+        if (asked) return asked;
+        return put(workspace, "auto-size", { size });
+      }),
   );
 
   server.registerTool(
@@ -153,8 +161,19 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
       annotations: CHANGES,
     },
     // The API keeps what's left out.
-    ({ workspace, job, size, first }) =>
-      answer(() => put(workspace, `auto-jobs/${job}`, { size, first })),
+    ({ workspace, job, size, first }, ctx) =>
+      answer(async () => {
+        const changes = [
+          size === undefined ? null : size === null ? "the default size" : `${size} vCPUs`,
+          first === undefined ? null : first === null ? "the runner order first" : `${first} first`,
+        ].filter(Boolean);
+        const asked = confirmFirst(
+          ctx,
+          `Change auto job ${job} in ${workspaceName(workspace)} to ${changes.join(" and ") || "what it has now"}?`,
+        );
+        if (asked) return asked;
+        return put(workspace, `auto-jobs/${job}`, { size, first });
+      }),
   );
 
   server.registerTool(
@@ -173,7 +192,15 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
       }),
       annotations: CHANGES,
     },
-    ({ workspace, ...settings }) => answer(() => put(workspace, "retry-settings", settings)),
+    ({ workspace, ...settings }, ctx) =>
+      answer(async () => {
+        const asked = confirmFirst(
+          ctx,
+          `Turn automatic retries ${settings.enabled ? "on" : "off"} in ${workspaceName(workspace)}?`,
+        );
+        if (asked) return asked;
+        return put(workspace, "retry-settings", settings);
+      }),
   );
 
   server.registerTool(
@@ -186,12 +213,12 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
     },
     ({ workspace, enabled }, ctx) =>
       answer(async () => {
-        const asked =
-          !enabled &&
-          confirmFirst(
-            ctx,
-            `Turn AI off in ${workspaceName(workspace)}? This also deletes the AI answers saved so far.`,
-          );
+        const asked = confirmFirst(
+          ctx,
+          enabled
+            ? `Turn AI on in ${workspaceName(workspace)}?`
+            : `Turn AI off in ${workspaceName(workspace)}? This also deletes the AI answers saved so far.`,
+        );
         if (asked) return asked;
         return put(workspace, "ai", { enabled });
       }),
@@ -213,12 +240,12 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
           { workspaceId: id },
         );
         const named = findNamed(machines, runner, { noun: "runner", listTool: "list_runners" });
-        const asked =
-          action === "pause" &&
-          confirmFirst(
-            ctx,
-            `Pause ${named.name}? No jobs route to it, in any workspace, until it's resumed.`,
-          );
+        const asked = confirmFirst(
+          ctx,
+          action === "pause"
+            ? `Pause ${named.name}? No jobs route to it, in any workspace, until it's resumed.`
+            : `Resume ${named.name}? Jobs route to it again, in every workspace.`,
+        );
         if (asked) return asked;
         const { machine } = await request<{ machine: Record<string, unknown> }>(
           `/machines/${encodeURIComponent(named.id)}/${action}`,

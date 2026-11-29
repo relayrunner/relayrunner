@@ -712,20 +712,29 @@ describe("mcp server", () => {
     );
     expect(pause.result.inputRequests.confirm.params.message).toContain("Pause Mac?");
 
-    // Turning AI back on, or a URL-only client, doesn't ask.
-    await modernRpc(
-      env,
-      "tools/call",
-      { name: "set_ai", arguments: { enabled: true } },
-      elicitation,
-    );
+    // Every other change asks too: the model reads text anyone can write, such as CI logs.
+    for (const [name, args, message] of [
+      ["set_ai", { enabled: true }, "Turn AI on in Acme?"],
+      ["resume_runner", { runner: "mac" }, "Resume Mac?"],
+      ["set_retries", { enabled: true }, "Turn automatic retries on in Acme?"],
+      ["set_default_size", { size: 4 }, "Run auto jobs in Acme at 4 vCPUs"],
+      ["set_job_size", { job: 7, size: 8, first: null }, "Change auto job 7 in Acme to 8 vCPUs"],
+    ] as const) {
+      const before = changes().length;
+      const asked = await modernRpc(env, "tools/call", { name, arguments: args }, elicitation);
+      expect(asked.result.resultType, name).toBe("input_required");
+      expect(asked.result.inputRequests.confirm.params.message).toContain(message);
+      expect(changes(), name).toHaveLength(before);
+    }
+
+    // A URL-only client can't show a form, so the change goes through.
     await modernRpc(
       env,
       "tools/call",
       { name: "set_ai", arguments: { enabled: false } },
       { elicitation: { url: {} } },
     );
-    expect(changes().slice(-2)).toEqual(["PUT /api/workspaces/w1/ai", "PUT /api/workspaces/w1/ai"]);
+    expect(changes().at(-1)).toBe("PUT /api/workspaces/w1/ai");
   });
 
   test("an API refusal is a tool error, not a crash", async () => {
