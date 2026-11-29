@@ -4,21 +4,21 @@
   <channel>
     <title>RelayRunner for Mac</title>
     <item>
-      <title>0.7.0</title>
-      <pubDate>Tue, 24 Nov 2026 02:14:07 +0000</pubDate>
-      <sparkle:version>0.7.0</sparkle:version>
-      <sparkle:shortVersionString>0.7.0</sparkle:shortVersionString>
+      <title>0.7.1</title>
+      <pubDate>Sun, 29 Nov 2026 21:21:32 +0000</pubDate>
+      <sparkle:version>0.7.1</sparkle:version>
+      <sparkle:shortVersionString>0.7.1</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
       <description sparkle:format="markdown"><![CDATA[
 
-### New
+### Fixes and improvements
 
-- After RelayRunner or its CLI crashes, the next launch offers to send the crash report. It shows everything in it first: the app and macOS versions, the error and where in the code it happened, with no repos, paths or logs. It goes without your name or email unless you tick the box to include them, so we can follow up. Choose Send Report or Don't Send, or tick Don't ask again. Settings › General can turn the offer back on.
+- A machine that takes only your jobs is now called a personal runner, and one shared with anyone is a shared runner. `connect`, `share`, `whoami` and `workspaces` say which it is, as does the Mac app's sharing setting.
 
-Includes the relayrunner CLI 0.20.0.
+Includes the relayrunner CLI 0.25.0.
 ]]></description>
       <sparkle:fullReleaseNotesLink>https://github.com/relayrunner/relayrunner/blob/main/apps/mac/CHANGELOG.md</sparkle:fullReleaseNotesLink>
-      <enclosure url="https://github.com/relayrunner/relayrunner/releases/download/mac-v0.7.0/RelayRunner-0.7.0.zip" sparkle:edSignature="dmOGXyjnxXyZzuJb3QgzoWa0Wz3z0d+Rfe6mkcP7BRMUo/2jJyORfECzvNkTV6vw07YJlVHLxeHl0unCR9ceBA==" length="3197459" type="application/octet-stream"/>
+      <enclosure url="https://github.com/relayrunner/relayrunner/releases/download/mac-v0.7.1/RelayRunner-0.7.1.zip" sparkle:edSignature="mb5lcq117gqs9SL4PUVgvLGG81PYhMRihgkBn4YsW9bI+RoamNL0jhSF39GNjZZE9aT/s2K+pnOWDigPoNOiBg==" length="3269748" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>
