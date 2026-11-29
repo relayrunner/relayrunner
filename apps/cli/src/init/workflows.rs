@@ -1610,7 +1610,11 @@ jobs:
             ("groundbox-4vcpu", "groundbox", ("linux", None, Some(4))),
             ("boat-large", "boat", ("linux", None, None)),
             ("lizard-medium-ubuntu-2404", "lizard", ("linux", None, None)),
-            ("checklane-8vcpu-ubuntu-2404", "checklane", ("linux", None, Some(8))),
+            (
+                "checklane-8vcpu-ubuntu-2404",
+                "checklane",
+                ("linux", None, Some(8)),
+            ),
         ] {
             assert_eq!(shape(label, provider), want, "{label}");
         }
