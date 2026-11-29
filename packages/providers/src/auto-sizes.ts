@@ -134,6 +134,21 @@ const LABELS: Partial<Record<ProviderId, Sized>> = {
     sizes: [2, 4, 8, 16],
     label: (n) => `checklane-${n}vcpu`,
   },
+  // Pinned to Ubuntu 24.04: avrea-ubuntu-latest is moving to 26.04 org by org.
+  avrea: {
+    sizes: [2, 4, 8, 16, 32],
+    label: (n) => `avrea-ubuntu-24.04-${n}-vcpu`,
+  },
+  // Luxor's Starter plan runs up to 4 cores and 8 GB.
+  luxor: {
+    sizes: [2, 4],
+    label: (n) => (n === 2 ? "luxor-ubuntu-small-2c-4g" : "luxor-ubuntu-medium-4c-8g"),
+  },
+  // Homemade's free Hobby plan runs nano and tiny only, so auto stops at tiny (2 vCPU).
+  homemade: {
+    sizes: [2],
+    label: () => "homemade-tiny",
+  },
   // GitHub's standard runners. Bigger ones are larger runners each org names itself.
   github: {
     sizes: [1, 2],
@@ -159,6 +174,8 @@ const OTHER_LABELS: Partial<Record<ShapePlatform, Partial<Record<ProviderId, Siz
       sizes: [2, 4, 8, 16, 32, 64],
       label: (n, runId) => `runs-on=${runId}/runner=${n}cpu-linux-arm64`,
     },
+    avrea: { sizes: UP_TO_16, label: (n) => `avrea-ubuntu-24.04-arm-${n}-vcpu` },
+    flamewill: { sizes: UP_TO_16, label: (n) => `flamewill-${n}vcpu-${n * 4}gb-ubuntu-2404` },
     github: one(2, "ubuntu-24.04-arm"),
   },
   windows: {
@@ -169,6 +186,7 @@ const OTHER_LABELS: Partial<Record<ShapePlatform, Partial<Record<ProviderId, Siz
     },
     // WarpBuild's Windows runners start at 4 vCPU.
     warpbuild: { sizes: [4, 8, 16], label: (n) => `warp-windows-latest-x64-${n}x` },
+    avrea: { sizes: UP_TO_16, label: (n) => `avrea-windows-2025-${n}-vcpu` },
     github: one(2, "windows-latest"),
   },
   macos: {
@@ -176,6 +194,12 @@ const OTHER_LABELS: Partial<Record<ShapePlatform, Partial<Record<ProviderId, Siz
     depot: one(8, "depot-macos-15"),
     warpbuild: one(6, "warp-macos-latest-arm64-6x"),
     groundbox: one(12, "groundbox-macos"),
+    avrea: one(8, "avrea-macos-26-8-vcpu"),
+    // Luxor's Starter plan runs up to 4 cores.
+    luxor: {
+      sizes: [2, 4],
+      label: (n) => (n === 2 ? "luxor-macos-26-mini" : "luxor-macos-26-small"),
+    },
     github: one(3, "macos-latest"),
   },
 };

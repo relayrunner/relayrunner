@@ -68,6 +68,10 @@ Any input can say `auto` instead of a label. The Router then picks that provider
 | `lizard`     | none    | One Lizard label, such as `lizard-medium-ubuntu-2404`. Organizations' repos only.                                                                                                                            |
 | `groundbox`  | none    | One Groundbox label, such as `groundbox-4vcpu`, `groundbox-windows-4vcpu` or `groundbox-macos`.                                                                                                              |
 | `checklane`  | none    | One Checklane label, such as `checklane-4vcpu`.                                                                                                                                                              |
+| `avrea`      | none    | One Avrea label, such as `avrea-ubuntu-24.04-4-vcpu`, `avrea-windows-2025-4-vcpu` or `avrea-macos-26-8-vcpu`.                                                                                                |
+| `luxor`      | none    | One Luxor label, such as `luxor-ubuntu-medium-4c-8g` or `luxor-macos-26-small`.                                                                                                                              |
+| `flamewill`  | none    | One FlameWill label, such as `flamewill-4vcpu-16gb-ubuntu-2404`. Linux Arm only, organizations' repos only.                                                                                                  |
+| `homemade`   | none    | One Homemade label, such as `homemade-small`. Organizations' repos only.                                                                                                                                     |
 | `runs-on`    | none    | One RunsOn label, such as `runs-on=${{ github.run_id }}/runner=2cpu-linux-x64`.                                                                                                                              |
 
 ## Auto sizes

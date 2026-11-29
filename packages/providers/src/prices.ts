@@ -162,6 +162,31 @@ export const RATES = {
     "groundbox-windows-16vcpu": "runner",
   },
   checklane: { linux: "vcpu" },
+  // Avrea's half-memory sizes (-4-vcpu-8gb, -8-vcpu-16gb) cost less per vCPU than the 4 GB-a-vCPU
+  // ones, so they have rates of their own.
+  avrea: {
+    linux: "vcpu",
+    "linux-half-memory": "vcpu",
+    arm: "vcpu",
+    "arm-half-memory": "vcpu",
+    windows: "vcpu",
+    macos: "vcpu",
+  },
+  luxor: { linux: "vcpu", macos: "vcpu" },
+  // Per runner: FlameWill's sizes aren't priced per vCPU.
+  flamewill: {
+    "flamewill-2vcpu": "runner",
+    "flamewill-4vcpu": "runner",
+    "flamewill-8vcpu": "runner",
+    "flamewill-16vcpu": "runner",
+  },
+  homemade: {
+    "homemade-nano": "runner",
+    "homemade-tiny": "runner",
+    "homemade-small": "runner",
+    "homemade-medium": "runner",
+    "homemade-large": "runner",
+  },
   github: {
     "linux-1-core": "runner",
     "linux-2-core": "runner",
@@ -343,6 +368,32 @@ export const BASE_PRICES: PriceRow[] = [
   // Checklane: $0.001 per vCPU-minute at every size (2, 4, 8, 16 vCPU), billed per second.
   // https://checklane.sh/docs/billing
   { provider: "checklane", rate: "linux", usd: 0.001, from: "2026-11-29" },
+  // Avrea, per vCPU-minute, billed per second: Linux x64 $0.002 (4 GB a vCPU, so 4 vCPU is
+  // $0.008) or $0.0015 at half the memory; Linux Arm on M5 Max $0.006 or $0.0045; Windows $0.004;
+  // macOS $0.01 (8 vCPU $0.08). https://avrea.com/pricing
+  { provider: "avrea", rate: "linux", usd: 0.002, from: "2026-11-29" },
+  { provider: "avrea", rate: "linux-half-memory", usd: 0.0015, from: "2026-11-29" },
+  { provider: "avrea", rate: "arm", usd: 0.006, from: "2026-11-29" },
+  { provider: "avrea", rate: "arm-half-memory", usd: 0.0045, from: "2026-11-29" },
+  { provider: "avrea", rate: "windows", usd: 0.004, from: "2026-11-29" },
+  { provider: "avrea", rate: "macos", usd: 0.01, from: "2026-11-29" },
+  // Luxor: $0.002 per vCPU-minute on Linux x64, $0.02 on macOS, billed per second.
+  // https://luxor.ai/docs/pricing
+  { provider: "luxor", rate: "linux", usd: 0.002, from: "2026-11-29" },
+  { provider: "luxor", rate: "macos", usd: 0.02, from: "2026-11-29" },
+  // FlameWill (Linux Arm): 2 vCPU $0.0009, 4 vCPU $0.0022, 8 vCPU $0.005, 16 vCPU $0.0096 a minute,
+  // billed per minute. https://flamewill.com/pricing/
+  { provider: "flamewill", rate: "flamewill-2vcpu", usd: 0.0009, from: "2026-11-29" },
+  { provider: "flamewill", rate: "flamewill-4vcpu", usd: 0.0022, from: "2026-11-29" },
+  { provider: "flamewill", rate: "flamewill-8vcpu", usd: 0.005, from: "2026-11-29" },
+  { provider: "flamewill", rate: "flamewill-16vcpu", usd: 0.0096, from: "2026-11-29" },
+  // Homemade, per hour: nano $0.012, tiny $0.0162, small $0.0324, medium $0.0648, large $0.18,
+  // billed per second. https://docs.homemade.dev/ci-runners
+  { provider: "homemade", rate: "homemade-nano", usd: 0.012 / 60, from: "2026-11-29" },
+  { provider: "homemade", rate: "homemade-tiny", usd: 0.0162 / 60, from: "2026-11-29" },
+  { provider: "homemade", rate: "homemade-small", usd: 0.0324 / 60, from: "2026-11-29" },
+  { provider: "homemade", rate: "homemade-medium", usd: 0.0648 / 60, from: "2026-11-29" },
+  { provider: "homemade", rate: "homemade-large", usd: 0.18 / 60, from: "2026-11-29" },
   // GitHub, in a private repo; standard runners are free in public ones.
   // https://docs.github.com/en/billing/reference/actions-runner-pricing
   { provider: "github", rate: "linux-1-core", usd: 0.002, from: "2026-11-11" },
@@ -477,6 +528,8 @@ export function runnerPlatform(provider: string, label: string): RunnerPlatform 
   if (provider === "github" && !Object.hasOwn(RATES.github, lower)) return null;
   if (provider === "namespace" && lower.startsWith("namespace-profile-")) return null;
   if (provider === "ubicloud") return lower.includes("gpu") ? null : platformOf(lower);
+  // FlameWill runs Linux Arm only, and its labels don't say so.
+  if (provider === "flamewill") return "arm";
   const platform = platformOf(lower);
   return platform === "windows" && lower.includes("arm") ? "windows-arm" : platform;
 }
@@ -528,7 +581,53 @@ const NAMED_RUNNERS: Partial<Record<string, RunnerSize>> = {
   "lizard-small": { vcpus: 2, memoryGb: 4 },
   "lizard-medium": { vcpus: 4, memoryGb: 8 },
   "lizard-large": { vcpus: 8, memoryGb: 16 },
+  // https://docs.homemade.dev/ci-runners (nano is half a shared vCPU)
+  "homemade-nano": { vcpus: 0.5, memoryGb: 1 },
+  "homemade-tiny": { vcpus: 2, memoryGb: 4 },
+  "homemade-small": { vcpus: 4, memoryGb: 8 },
+  "homemade-medium": { vcpus: 8, memoryGb: 16 },
+  "homemade-large": { vcpus: 16, memoryGb: 32 },
 };
+
+// An Avrea label's size: avrea-ubuntu-24.04-4-vcpu is 4 vCPU · 16 GB (4 GB a vCPU),
+// avrea-ubuntu-latest-arm-8-vcpu-16gb the half-memory 8 vCPU, avrea-windows-2025-4-vcpu 4 · 16,
+// avrea-macos-26-8-vcpu 8 · 24 (3 GB a vCPU). A bare avrea-ubuntu-latest is 2 vCPU · 8 GB.
+// https://docs.avrea.com/runners/
+function avreaRunner(label: string): { rate: string; size: RunnerSize } {
+  const platform = platformOf(label);
+  const match = /-(\d+)-vcpu(?:-(\d+)gb)?$/.exec(label);
+  const vcpus = match ? Number(match[1]) : 2;
+  const memoryGb = match?.[2] ? Number(match[2]) : vcpus * (platform === "macos" ? 3 : 4);
+  const half = (platform === "linux" || platform === "arm") && memoryGb < vcpus * 4;
+  return { rate: half ? `${platform}-half-memory` : platform, size: { vcpus, memoryGb } };
+}
+
+// Luxor's macOS sizes, by label. https://luxor.ai/docs/runners/sizes
+const LUXOR_MACOS: Partial<Record<string, RunnerSize>> = {
+  mini: { vcpus: 2, memoryGb: 4 },
+  small: { vcpus: 4, memoryGb: 8 },
+  medium: { vcpus: 6, memoryGb: 16 },
+  large: { vcpus: 8, memoryGb: 32 },
+  xlarge: { vcpus: 14, memoryGb: 38 },
+};
+
+// A Luxor label's size: luxor-ubuntu-medium-4c-8g (or the older tenki-standard-medium-4c-8g) says
+// its vCPUs and memory; luxor-macos-26-small names a macOS size.
+function luxorSize(label: string): RunnerSize | null {
+  const linux = /-(\d+)c-(\d+)g$/.exec(label);
+  if (linux) return { vcpus: Number(linux[1]), memoryGb: Number(linux[2]) };
+  const macos = /^luxor-macos-[\d.]+-([a-z]+)$/.exec(label);
+  return macos ? (LUXOR_MACOS[macos[1]!] ?? null) : null;
+}
+
+// A FlameWill label's size. Its sizes have 4 GB a vCPU, and the older 2vcpu-16gb and 4vcpu-32gb
+// labels run (and are billed) as the size with that memory, 4 and 8 vCPU.
+// https://flamewill.com/docs/
+function flamewillSize(label: string): RunnerSize | null {
+  const memoryGb = Number(/^flamewill-\d+vcpu-(\d+)gb/.exec(label)?.[1]);
+  const vcpus = memoryGb / 4;
+  return [2, 4, 8, 16].includes(vcpus) ? { vcpus, memoryGb } : null;
+}
 
 // Groundbox's sizes, 4 GB a vCPU, on Linux and Windows. https://groundbox.dev/pricing and
 // https://groundbox.dev/windows-ci
@@ -608,7 +707,8 @@ function rateOf(provider: ProviderId, label: string): { rate: string; vcpus: num
     case "latchkey":
     case "celesto":
     case "instabox":
-    case "lizard": {
+    case "lizard":
+    case "homemade": {
       const rate = namedRunner(label);
       const size = NAMED_RUNNERS[rate];
       return size ? { rate, vcpus: size.vcpus } : null;
@@ -621,6 +721,21 @@ function rateOf(provider: ProviderId, label: string): { rate: string; vcpus: num
     // until an admin picks another.
     case "checklane":
       return { rate: "linux", vcpus: vcpusIn(label, /^checklane-(\d+)vcpu(?=-|$)/, 4) };
+    // avrea-ubuntu-24.04[-arm]-4-vcpu[-8gb], avrea-windows-2025-4-vcpu, avrea-macos-26-8-vcpu
+    case "avrea": {
+      const { rate, size } = avreaRunner(label);
+      return { rate, vcpus: size.vcpus };
+    }
+    // luxor-ubuntu-medium-4c-8g, luxor-macos-26-small
+    case "luxor": {
+      const size = luxorSize(label);
+      return size ? { rate: platformOf(label), vcpus: size.vcpus } : null;
+    }
+    // flamewill-4vcpu-16gb-ubuntu-2404
+    case "flamewill": {
+      const size = flamewillSize(label);
+      return size ? { rate: `flamewill-${size.vcpus}vcpu`, vcpus: size.vcpus } : null;
+    }
     // ubicloud, ubicloud-standard-4, ubicloud-standard-2-arm, ubicloud-premium-8-ubuntu-2404
     case "ubicloud":
       if (label.includes("gpu")) return null;
@@ -707,7 +822,14 @@ export function runnerSize(provider: string, label: string): RunnerSize | null {
     case "celesto":
     case "instabox":
     case "lizard":
+    case "homemade":
       return NAMED_RUNNERS[namedRunner(label)] ?? null;
+    case "avrea":
+      return avreaRunner(label).size;
+    case "luxor":
+      return luxorSize(label);
+    case "flamewill":
+      return flamewillSize(label);
     // groundbox-8vcpu and groundbox-windows-8vcpu are 8 vCPU · 32 GB, groundbox-macos 12 vCPU · 12 GB.
     // The auto size doesn't say.
     case "groundbox": {

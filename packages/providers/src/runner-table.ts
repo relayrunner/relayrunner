@@ -124,6 +124,34 @@ const RUNNERS: Partial<Record<ProviderId, RunnerOf>> = {
       macos: sized("groundbox-macos", 12),
     })[platform],
   checklane: linuxOnly((n) => `checklane-${n}vcpu`),
+  avrea: (platform, n) =>
+    ({
+      linux: sized(`avrea-ubuntu-24.04-${n}-vcpu`, n),
+      arm: sized(`avrea-ubuntu-24.04-arm-${n}-vcpu`, n),
+      windows: sized(`avrea-windows-2025-${n}-vcpu`, n),
+      macos: sized("avrea-macos-26-8-vcpu", 8),
+    })[platform],
+  luxor: (platform, n) => {
+    const linux = ({ 2: "small-2c-4g", 4: "medium-4c-8g", 8: "large-8c-16g" } as const)[
+      n as 2 | 4 | 8
+    ];
+    return (
+      {
+        linux: linux
+          ? sized(`luxor-ubuntu-${linux}`, n)
+          : sized("luxor-ubuntu-large-plus-16c-32g", 16),
+        arm: null,
+        windows: null,
+        macos: sized("luxor-macos-26-small", 4),
+      }[platform] ?? null
+    );
+  },
+  flamewill: (platform, n) =>
+    platform === "arm" ? sized(`flamewill-${n}vcpu-${n * 4}gb-ubuntu-2404`, n) : null,
+  homemade: linuxOnly(
+    (n) =>
+      ({ 2: "homemade-tiny", 4: "homemade-small", 8: "homemade-medium", 16: "homemade-large" })[n],
+  ),
 };
 
 // GitHub's runners are priced by rate, not by label.

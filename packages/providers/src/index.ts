@@ -23,6 +23,10 @@ export const PROVIDER_IDS = [
   "lizard",
   "groundbox",
   "checklane",
+  "avrea",
+  "luxor",
+  "flamewill",
+  "homemade",
   "github",
   "cloudflare",
   "other",
@@ -227,6 +231,55 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     docsUrl: "https://checklane.sh/docs",
     hidden: true,
   },
+  avrea: {
+    name: "Avrea",
+    summary:
+      "Runners for GitHub Actions on Linux x64 and Arm, Windows and macOS, on dedicated hardware, billed per second.",
+    labels:
+      "avrea-ubuntu-24.04-<n>-vcpu, -arm-<n>-vcpu, avrea-windows-2025-<n>-vcpu, avrea-macos-26-8-vcpu",
+    example: "avrea-ubuntu-24.04-4-vcpu",
+    setup:
+      "Sign in to Avrea and install its GitHub App: the Organization App on an organization, or the Repository App on a personal account.",
+    dashboardUrl: "https://console.avrea.com",
+    docsUrl: "https://docs.avrea.com/runners/",
+    hidden: true,
+  },
+  luxor: {
+    name: "Luxor",
+    summary:
+      "Linux x64 runners for GitHub Actions on bare-metal AMD Ryzen, and Apple silicon macOS runners, billed per second.",
+    labels: "luxor-ubuntu-small-2c-4g, -medium-4c-8g, -large-8c-16g, luxor-macos-26-*",
+    example: "luxor-ubuntu-medium-4c-8g",
+    setup:
+      "Sign up for Luxor Agent Cloud, open Runners and connect your GitHub organization. The free credit needs a card on file.",
+    dashboardUrl: "https://luxor.ai",
+    docsUrl: "https://luxor.ai/docs/runners/quickstart",
+    hidden: true,
+  },
+  flamewill: {
+    name: "FlameWill",
+    summary:
+      "Linux Arm runners for GitHub Actions, a fresh machine with local NVMe per job, billed per minute from prepaid credit.",
+    labels: "flamewill-2vcpu-8gb, -4vcpu-16gb, -8vcpu-32gb, -16vcpu-64gb-ubuntu-2404",
+    example: "flamewill-4vcpu-16gb-ubuntu-2404",
+    setup:
+      "Sign up for FlameWill with GitHub, install its GitHub App on your organization and add prepaid credit. Its runners don't take personal accounts' repos.",
+    dashboardUrl: "https://flamewill.com",
+    docsUrl: "https://flamewill.com/docs/",
+    hidden: true,
+  },
+  homemade: {
+    name: "Homemade",
+    summary:
+      "Linux x64 runners for GitHub Actions on Homemade's VMs, a fresh one per job, billed per second.",
+    labels: "homemade-nano, -tiny, -small, -medium, -large",
+    example: "homemade-small",
+    setup:
+      "Sign up for Homemade, then install its GitHub App on your organization from Team settings › Integrations. Its runners don't take personal accounts' repos.",
+    dashboardUrl: "https://homemade.dev",
+    docsUrl: "https://docs.homemade.dev/ci-runners",
+    hidden: true,
+  },
   github: {
     name: "GitHub",
     summary: "GitHub's own hosted runners, billed per minute in private repos.",
@@ -277,6 +330,10 @@ export const HOSTED_PROVIDER_IDS = [
   "lizard",
   "groundbox",
   "checklane",
+  "avrea",
+  "luxor",
+  "flamewill",
+  "homemade",
 ] as const satisfies readonly ProviderId[];
 
 export type HostedProviderId = (typeof HOSTED_PROVIDER_IDS)[number];
@@ -329,6 +386,10 @@ export const APP_SLUG_PATTERNS: Record<HostedProviderId, RegExp> = {
   lizard: /lizard/,
   groundbox: /groundbox/,
   checklane: /checklane/,
+  avrea: /avrea/,
+  luxor: /luxor|tenki/,
+  flamewill: /flamewill/,
+  homemade: /homemade/,
 };
 
 /**
@@ -344,7 +405,8 @@ export const SKIPS_PUBLIC_REPOS: readonly HostedProviderId[] = ["boat", "berrybo
  * personal account's repos instead of leaving the job queued.
  * https://docs.starsling.dev, https://monkci.com/docs/quickstart,
  * https://latchkey.dev/documentation/install-the-github-app,
- * https://docs.berrybox.io/docs/getting-started/availability, https://lizard.build/ci
+ * https://docs.berrybox.io/docs/getting-started/availability, https://lizard.build/ci,
+ * https://flamewill.com/docs/, https://docs.homemade.dev/ci-runners
  */
 export const SKIPS_PERSONAL_ACCOUNTS: readonly HostedProviderId[] = [
   "starsling",
@@ -352,6 +414,8 @@ export const SKIPS_PERSONAL_ACCOUNTS: readonly HostedProviderId[] = [
   "latchkey",
   "berrybox",
   "lizard",
+  "flamewill",
+  "homemade",
 ];
 
 /** The hosted providers whose GitHub App is among these installed app slugs. */

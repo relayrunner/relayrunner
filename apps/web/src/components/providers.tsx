@@ -53,6 +53,10 @@ const LOGO_PROVIDERS = [
   "instabox",
   "lizard",
   "checklane",
+  "avrea",
+  "luxor",
+  "flamewill",
+  "homemade",
 ] as const satisfies readonly ProviderId[];
 
 // A runner cloud's logo, served from public/providers, on a plain tile.

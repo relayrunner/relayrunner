@@ -60,6 +60,14 @@ const INTROS: Record<IntegrationId, string> = {
     "Groundbox runs each GitHub Actions job in a fresh single-use VM, under your Groundbox account.",
   checklane:
     "Checklane runs each GitHub Actions job in a fresh VM on its own bare-metal servers, under your Checklane account.",
+  avrea:
+    "Avrea runs each GitHub Actions job in a fresh VM on dedicated hardware, on Linux, Windows or macOS, under your Avrea account.",
+  luxor:
+    "Luxor runs each GitHub Actions job in a fresh VM on bare-metal AMD Ryzen or Apple silicon, under your Luxor account.",
+  flamewill:
+    "FlameWill runs each GitHub Actions job on its own fresh Arm machine with local NVMe, under your FlameWill account.",
+  homemade:
+    "Homemade runs each GitHub Actions job in a fresh VM that's deleted when the job ends, under your Homemade account.",
   github: "GitHub-hosted runners work in every repository with nothing to set up.",
 };
 
@@ -109,6 +117,56 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
       {
         q: "Does Groundbox run macOS jobs?",
         a: "Yes: runs-on groundbox-macos gets a fresh macOS VM per job, 12 vCPU on Apple silicon M6 with 12 GB of memory, macOS 26 Tahoe and Xcode 27.2. It's $0.05 a minute, billed per second. On the free plan a macOS minute uses 15 free minutes.",
+      },
+    ],
+  },
+  avrea: {
+    faqs: [
+      {
+        q: "What does Avrea cost?",
+        a: "Avrea has no subscription. Each month comes with $12 of credit, and usage past it is billed per second: Linux x64 is $0.002 per vCPU-minute (4 vCPU with 16 GB is $0.008 a minute), Linux Arm on Apple M5 Max is $0.006, Windows $0.004, and macOS $0.08 a minute for 8 vCPU. The -4-vcpu-8gb and -8-vcpu-16gb sizes have half the memory for less.",
+      },
+      {
+        q: "Which Ubuntu does RelayRunner ask Avrea for?",
+        a: "24.04. Avrea's avrea-ubuntu-latest labels are moving to Ubuntu 26.04 one organization at a time, so RelayRunner's auto sizes pin avrea-ubuntu-24.04-<n>-vcpu to match GitHub's ubuntu-latest. Your own labels go through as you write them.",
+      },
+    ],
+  },
+  luxor: {
+    faqs: [
+      {
+        q: "Do I need a paid Luxor plan?",
+        a: "No. The Starter plan is free and comes with $100 of credit once you add a card. It runs up to 5 jobs at once and machines up to 4 vCPU and 8 GB, so RelayRunner's auto sizes stop at 4 vCPU. Team is $250 a month ($200 billed yearly) with $100 of credit a month, 100 jobs at once and up to 16 vCPU. Past the credit, Linux x64 is $0.002 and macOS $0.02 per vCPU-minute.",
+      },
+      {
+        q: "Do my old Tenki labels still work?",
+        a: "Yes. Luxor was called Tenki, and labels that start with tenki- keep running there. RelayRunner counts them as Luxor's.",
+      },
+    ],
+  },
+  flamewill: {
+    faqs: [
+      orgsOnly("FlameWill"),
+      {
+        q: "Is there a free tier?",
+        a: "No. FlameWill has no subscription, but an organization only runs jobs once it has prepaid credit, from $10, which never expires. Jobs are billed per minute of their steps: $0.0009 a minute for 2 vCPU, $0.0022 for 4, $0.005 for 8 and $0.0096 for 16.",
+      },
+      {
+        q: "Can FlameWill run x64 jobs?",
+        a: "Not yet. Every FlameWill machine is Linux Arm (ARM64), so the Router only sends it jobs that ask for Arm. An x64-only binary or Docker image won't run there.",
+      },
+    ],
+  },
+  homemade: {
+    faqs: [
+      orgsOnly("Homemade"),
+      {
+        q: "Does the free plan work for CI?",
+        a: "For small jobs. Hobby is free with 25 VM-hours a month, but it runs one VM at a time and only the nano and tiny (2 vCPU) sizes, so RelayRunner's auto sizes stop at tiny. Pro is $20 a month with $20 of usage included, every size up to 16 vCPU and no cap on VMs at once.",
+      },
+      {
+        q: "What's on a Homemade runner?",
+        a: "Ubuntu 24.04 with Docker, git and the basics. Unlike GitHub's image, Node, Python and Go aren't preinstalled, so add actions/setup-node and the like to jobs that need them.",
       },
     ],
   },

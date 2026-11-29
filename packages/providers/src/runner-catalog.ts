@@ -209,6 +209,70 @@ const CATALOG: Partial<Record<ProviderId, Row[]>> = {
   ],
   // https://checklane.sh/docs/runners
   checklane: [{ platform: "linux", runners: sizes([2, 4, 8, 16], (n) => `checklane-${n}vcpu`) }],
+  // https://docs.avrea.com/runners/ and https://avrea.com/pricing
+  avrea: [
+    {
+      platform: "linux",
+      runners: sizes([1, 2, 4, 8, 16, 32], (n) => `avrea-ubuntu-24.04-${n}-vcpu`),
+    },
+    {
+      platform: "linux",
+      variant: "Half memory",
+      runners: [
+        { label: "avrea-ubuntu-24.04-4-vcpu-8gb" },
+        { label: "avrea-ubuntu-24.04-8-vcpu-16gb" },
+      ],
+    },
+    {
+      platform: "arm",
+      runners: sizes([1, 2, 4, 8, 16], (n) => `avrea-ubuntu-24.04-arm-${n}-vcpu`),
+    },
+    {
+      platform: "arm",
+      variant: "Half memory",
+      runners: [
+        { label: "avrea-ubuntu-24.04-arm-4-vcpu-8gb" },
+        { label: "avrea-ubuntu-24.04-arm-8-vcpu-16gb" },
+      ],
+    },
+    { platform: "windows", runners: sizes([2, 4, 8, 16], (n) => `avrea-windows-2025-${n}-vcpu`) },
+    {
+      platform: "macos",
+      runners: [8, 16].map((n) => ({ label: `avrea-macos-26-${n}-vcpu`, note: "M5 Max" })),
+    },
+  ],
+  // https://luxor.ai/docs/runners/sizes
+  luxor: [
+    {
+      platform: "linux",
+      runners: ["small-2c-4g", "medium-4c-8g", "large-8c-16g", "large-plus-16c-32g"].map(
+        (size) => ({ label: `luxor-ubuntu-${size}` }),
+      ),
+    },
+    {
+      platform: "macos",
+      runners: ["mini", "small", "medium", "large", "xlarge"].map((size) => ({
+        label: `luxor-macos-26-${size}`,
+        note: "M4 Pro",
+      })),
+    },
+  ],
+  // https://flamewill.com/pricing/
+  flamewill: [
+    {
+      platform: "arm",
+      runners: sizes([2, 4, 8, 16], (n) => `flamewill-${n}vcpu-${n * 4}gb-ubuntu-2404`),
+    },
+  ],
+  // https://docs.homemade.dev/ci-runners
+  homemade: [
+    {
+      platform: "linux",
+      runners: ["nano", "tiny", "small", "medium", "large"].map((size) => ({
+        label: `homemade-${size}`,
+      })),
+    },
+  ],
 };
 
 function depotLabel(image: string, n: number) {

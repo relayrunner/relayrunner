@@ -18,6 +18,10 @@
     "instabox": ["instabox-"],
     "lizard": ["lizard-"],
     "groundbox": ["groundbox-"],
-    "checklane": ["checklane-"]
+    "checklane": ["checklane-"],
+    "avrea": ["avrea-"],
+    "luxor": ["luxor-", "tenki-"],
+    "flamewill": ["flamewill-"],
+    "homemade": ["homemade-"]
   }
 }

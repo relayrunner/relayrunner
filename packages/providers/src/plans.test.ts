@@ -20,6 +20,10 @@ describe("plans", () => {
       "lizard",
       "groundbox",
       "checklane",
+      "avrea",
+      "luxor",
+      "flamewill",
+      "homemade",
     ]);
   });
 
@@ -39,6 +43,11 @@ describe("plans", () => {
     expect(startsAt(PLANS.lizard!)).toBe("$19/mo");
     expect(startsAt(PLANS.groundbox!)).toBe("Pay as you go");
     expect(startsAt(PLANS.checklane!)).toBe("Pay as you go");
+    expect(startsAt(PLANS.avrea!)).toBe("Pay as you go");
+    expect(startsAt(PLANS.luxor!)).toBe("Pay as you go");
+    expect(startsAt(PLANS.flamewill!)).toBe("Pay as you go");
+    // Hobby runs one VM at a time, so it's Pro that counts.
+    expect(startsAt(PLANS.homemade!)).toBe("$20/mo");
   });
 
   it("prices a 2 vCPU Linux minute from the price list, or the plan where the list has none", () => {
@@ -55,6 +64,10 @@ describe("plans", () => {
     expect(twoVcpuMinute("lizard")).toBeCloseTo(0.00027, 6);
     expect(twoVcpuMinute("groundbox")).toBe(0.003);
     expect(twoVcpuMinute("checklane")).toBe(0.002);
+    expect(twoVcpuMinute("avrea")).toBe(0.004);
+    expect(twoVcpuMinute("luxor")).toBe(0.004);
+    expect(twoVcpuMinute("flamewill")).toBe(0.0009);
+    expect(twoVcpuMinute("homemade")).toBeCloseTo(0.00027, 6);
     expect(twoVcpuMinute("other")).toBeNull();
   });
 });

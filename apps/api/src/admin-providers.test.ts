@@ -151,23 +151,23 @@ describe("/api/admin/providers", () => {
     const flags = (id: string, body: object) => send(op.cookie, "PATCH", `/${id}`, body);
     const find = async (id: string) => (await providers(op.cookie)).find((p) => p.id === id)!;
 
-    const avreaBody = {
-      id: "avrea",
-      name: "Avrea",
+    const zephyrBody = {
+      id: "zephyr",
+      name: "Zephyr",
       summary: "Hosted runners.",
-      labels: "avrea-*",
-      prefixes: ["avrea-"],
+      labels: "zephyr-*",
+      prefixes: ["zephyr-"],
     };
-    expect((await send(op.cookie, "POST", "", avreaBody)).status).toBe(201);
+    expect((await send(op.cookie, "POST", "", zephyrBody)).status).toBe(201);
     // A provider an operator adds starts Hidden.
-    expect(await find("avrea")).toMatchObject({ status: "hidden", featured: false });
-    expect((await flags("avrea", { status: "live", featured: true })).status).toBe(200);
-    expect(await find("avrea")).toMatchObject({ status: "live", featured: true });
-    const avrea = await find("avrea");
-    expect((await send(op.cookie, "PUT", "/avrea", { ...avrea, status: undefined })).status).toBe(
+    expect(await find("zephyr")).toMatchObject({ status: "hidden", featured: false });
+    expect((await flags("zephyr", { status: "live", featured: true })).status).toBe(200);
+    expect(await find("zephyr")).toMatchObject({ status: "live", featured: true });
+    const zephyr = await find("zephyr");
+    expect((await send(op.cookie, "PUT", "/zephyr", { ...zephyr, status: undefined })).status).toBe(
       200,
     );
-    expect(await find("avrea")).toMatchObject({ status: "live", featured: true });
+    expect(await find("zephyr")).toMatchObject({ status: "live", featured: true });
 
     // A provider in code keeps its text when only its flags change, and can't be turned off.
     expect(await find("blacksmith")).toMatchObject({ status: "live", featured: true });
@@ -179,8 +179,8 @@ describe("/api/admin/providers", () => {
     expect((await flags("github", { status: "hidden" })).status).toBe(200);
     expect(await find("github")).toMatchObject({ status: "live" });
 
-    expect((await flags("avrea", {})).status).toBe(400);
-    expect((await flags("avrea", { status: "gone" })).status).toBe(400);
+    expect((await flags("zephyr", {})).status).toBe(400);
+    expect((await flags("zephyr", { status: "gone" })).status).toBe(400);
     expect((await flags("nobody", { status: "live" })).status).toBe(404);
   });
 

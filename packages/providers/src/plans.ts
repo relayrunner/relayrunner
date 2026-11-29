@@ -313,6 +313,73 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     source: "https://checklane.sh/docs/billing",
     checked: "2026-11-29",
   },
+  avrea: {
+    plans: [
+      { name: "Pay as you go", feeUsd: 0, included: "$12 credit a month" },
+      { name: "Enterprise", feeUsd: null, included: "Custom", limits: "Custom" },
+    ],
+    note: "Billed per second, with no per-seat fees. Concurrency caps start lower on the free credit and rise with paid usage. For organizations and personal accounts.",
+    platforms: ["x64", "arm", "mac", "win"],
+    connectUrl: "https://console.avrea.com",
+    source: "https://avrea.com/pricing",
+    checked: "2026-11-29",
+  },
+  luxor: {
+    plans: [
+      {
+        name: "Starter",
+        feeUsd: 0,
+        included: "$100 credit once, with a card",
+        limits: "5 jobs at once, up to 4 vCPU",
+      },
+      {
+        name: "Team",
+        feeUsd: 250,
+        included: "$100 credit a month",
+        limits: "100 jobs at once, up to 16 vCPU",
+      },
+      { name: "Enterprise", feeUsd: null, included: "Custom", limits: "Custom" },
+    ],
+    note: "Billed per second. Team is $200 a month billed yearly. Linux x64 and macOS, no Arm.",
+    platforms: ["x64", "mac"],
+    connectUrl: "https://luxor.ai/docs/runners/quickstart",
+    source: "https://luxor.ai/docs/pricing",
+    checked: "2026-11-29",
+  },
+  flamewill: {
+    plans: [
+      {
+        name: "Prepaid",
+        feeUsd: 0,
+        included: "Credit from $10, it doesn't expire",
+        limits: "20 jobs at once",
+      },
+      { name: "Pro", feeUsd: null, included: "On request", limits: "More jobs at once" },
+    ],
+    note: "No subscription and no free tier: an organization runs jobs once it has credit. Billed per minute of the job's steps. Linux Arm only, for organizations.",
+    platforms: ["arm"],
+    connectUrl: "https://flamewill.com/docs/",
+    source: "https://flamewill.com/pricing/",
+    checked: "2026-11-29",
+  },
+  homemade: {
+    plans: [
+      {
+        name: "Hobby",
+        feeUsd: 0,
+        included: "25 VM-hours a month",
+        limits: "1 VM at once, nano and tiny only",
+        trial: true,
+      },
+      { name: "Pro", feeUsd: 20, included: "$20 credit a month", limits: "No cap, every size" },
+      { name: "Enterprise", feeUsd: null, included: "Custom", limits: "Custom" },
+    ],
+    note: "Runners count toward the plan's VM limits, and a job over a limit waits in the queue. Billed per second. Linux x64 only, for organizations.",
+    platforms: ["x64"],
+    connectUrl: "https://docs.homemade.dev/ci-runners",
+    source: "https://docs.homemade.dev/pricing",
+    checked: "2026-11-29",
+  },
   github: {
     plans: [
       { name: "Free", included: "$12 a month, about 2,000 Linux min" },
@@ -352,6 +419,11 @@ const TWO_VCPU_LABEL: Partial<Record<ProviderId, string>> = {
   lizard: "lizard-small-ubuntu-2404",
   groundbox: "groundbox-2vcpu",
   checklane: "checklane-2vcpu",
+  avrea: "avrea-ubuntu-24.04-2-vcpu",
+  luxor: "luxor-ubuntu-small-2c-4g",
+  // FlameWill has no x64, so its 2 vCPU Arm runner stands in.
+  flamewill: "flamewill-2vcpu-8gb-ubuntu-2404",
+  homemade: "homemade-tiny",
 };
 
 /** USD for a 2 vCPU Linux minute at list price, or null when unknown. */
