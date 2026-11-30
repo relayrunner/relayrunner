@@ -5,7 +5,7 @@ import { Link } from "@tanstack/react-router";
 import { ChevronRightIcon } from "lucide-react";
 import { memo, useMemo } from "react";
 import { Count } from "@/components/count";
-import { providerOf, providerStyle, RunnerMark } from "@/components/providers";
+import { providerOf, providerStyle } from "@/components/providers";
 import { StatTile } from "@/components/stat-tile";
 import { createCellContext, DataTable, dataTableColumns } from "@/components/ui/data-table";
 import {
@@ -21,6 +21,7 @@ import { type TimeRange, trendPhrase } from "@/lib/time-range";
 import { type ExportColumn, seconds } from "@/lib/table-export";
 import { cn, count } from "@/lib/utils";
 import { PublicRepoMark } from "@/components/public-repo";
+import { RunnerMarks } from "@/components/runner-marks";
 
 /** Runners that need no provider's name to read: GitHub's images, machines, containers. */
 const NAMED_BY_LABEL = new Set(["github", "machine", "self-hosted", "container", "other"]);
@@ -52,29 +53,6 @@ export function Change({ pct, className }: { pct: number | null; className?: str
       </span>
       <span className="sr-only">{less ? "down" : "up"}</span>
       {Math.abs(pct)}%
-    </span>
-  );
-}
-
-/** The runners a workflow ran on, as marks, `max` of them and "+N" for the rest. */
-function RunnerMarks({ keys, environments }: { keys: string[]; environments: Environment[] }) {
-  const max = 4;
-  const byKey = new Map(environments.map((env) => [env.key, env]));
-  return (
-    <span className="flex items-center gap-2">
-      <span className="flex gap-1">
-        {keys.slice(0, max).map((key) => {
-          const env = byKey.get(key) ?? { key, label: key };
-          return (
-            <span key={key} title={runnerTitle(env)}>
-              <RunnerMark runner={env} className="size-5 rounded-[5px]" />
-            </span>
-          );
-        })}
-      </span>
-      {keys.length > max && (
-        <span className="text-xs text-muted-foreground">+{keys.length - max}</span>
-      )}
     </span>
   );
 }
@@ -294,7 +272,10 @@ function WorkflowCell({ row }: { row: Row }) {
 function RanOnCell({ row }: { row: Row }) {
   const { environments } = useContext();
   if (row.environments.length === 0) return <span className="text-muted-foreground">—</span>;
-  return <RunnerMarks keys={row.environments} environments={environments} />;
+  const byKey = new Map(environments.map((env) => [env.key, env]));
+  return (
+    <RunnerMarks runners={row.environments.map((key) => byKey.get(key) ?? { key, label: key })} />
+  );
 }
 
 function FastestCell({ row }: { row: Row }) {

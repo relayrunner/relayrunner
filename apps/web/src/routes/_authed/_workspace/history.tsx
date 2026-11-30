@@ -10,15 +10,9 @@ import { PublicRepoMark } from "@/components/public-repo";
 import { RepoSelect, repositoriesOf } from "@/components/repo-select";
 import { AgentMark, RunFilterBar } from "@/components/run-filters";
 import { HISTORY_TABS as TABS, PageTabs, viewOf } from "@/components/page-tabs";
-import {
-  providerStyle,
-  type Provider,
-  ProviderMark,
-  providerOf,
-  runnerName,
-} from "@/components/providers";
 import { TimeRangePicker } from "@/components/range-picker";
 import { type Environments, RunLink, RunSheet, runJobsQuery } from "@/components/run-sheet";
+import { RunnerMarks } from "@/components/runner-marks";
 import { StatusIcon } from "@/components/status-icon";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { SECTION_HEADING } from "@/components/ui/data-table";
@@ -405,31 +399,10 @@ const RunRow = memo(function RunRow({
   );
 });
 
-/** Where a run's jobs ran, one mark per provider, each naming its runners on hover. */
+/** Where a run's jobs ran, one mark per provider, each listing its runners on hover. */
 function RanOn({ keys, environments }: { keys: string[]; environments: Environments }) {
-  const byProvider = new Map<Provider, string[]>();
-  for (const key of keys) {
-    const provider = providerOf({ key });
-    const names = byProvider.get(provider) ?? [];
-    names.push(runnerName(provider, environments.get(key)?.label ?? key));
-    byProvider.set(provider, names);
-  }
-  const marks = [...byProvider].map(([provider, names]) => {
-    const { name } = providerStyle(provider);
-    return { provider, title: names.join(", ") === name ? name : `${name}: ${names.join(", ")}` };
-  });
-  return (
-    <span
-      className="hidden items-center gap-1 sm:flex"
-      aria-label={`Ran on ${marks.map((mark) => mark.title).join("; ")}`}
-    >
-      {marks.map(({ provider, title }) => (
-        <span key={provider} title={title}>
-          <ProviderMark provider={provider} />
-        </span>
-      ))}
-    </span>
-  );
+  const runners = keys.map((key) => environments.get(key) ?? { key, label: key });
+  return <RunnerMarks runners={runners} className="hidden sm:flex" />;
 }
 
 /**
