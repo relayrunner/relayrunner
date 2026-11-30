@@ -53,6 +53,9 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 22.20.5
+      everystate:
+        specifier: 0.4.3
+        version: 0.4.3
       husky:
         specifier: ^9.1.7
         version: 9.1.7
@@ -4478,6 +4481,11 @@ packages:
 
   estree-walker@3.0.3:
     resolution: {integrity: sha512-7RUKfXgSMMkzt6ZuXmqapOurLGPPfgj6l9uRZ7lRGolvk0y2yocc35LdcxKC5PQZdn2DMqioAQ2NoWcrTKmm6g==}
+
+  everystate@0.4.3:
+    resolution: {integrity: sha512-zG2jpVd194+ZAItfGB7wwMhJmUwHD32QBIZpa1rTS/hBhr1L+Do/69l+g4lu0VyPQ9rz6t4lSMF3G7tt+4SK8g==}
+    engines: {node: '>=20'}
+    hasBin: true
 
   expect-type@1.4.0:
     resolution: {integrity: sha512-KfYbmpRm0VbLjEvVa9yGwCi9GI34xvi7A/HXYWQO65CSD2u3MczUJSuwXKFIxlGsgBQizV9q5J9NHj4VG0n+pA==}
@@ -9410,6 +9418,8 @@ snapshots:
   estree-walker@3.0.3:
     dependencies:
       '@types/estree': 1.0.10
+
+  everystate@0.4.3: {}
 
   expect-type@1.4.0: {}
 
