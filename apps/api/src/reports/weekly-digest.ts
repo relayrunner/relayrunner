@@ -9,7 +9,13 @@
  * stored. People turn it off in Account settings › Email, for all their workspaces or one, or for one
  * workspace from the email's unsubscribe link.
  */
-import type { DigestChange, DigestProvider, WeeklyDigestInput } from "@relayrunner/email";
+import type {
+  DigestAllowance,
+  DigestChange,
+  DigestLimit,
+  DigestProvider,
+  WeeklyDigestInput,
+} from "@relayrunner/email";
 import { providerName, providerOfEnvironment } from "@relayrunner/providers";
 import { and, eq, gte, isNull, lt, sql } from "drizzle-orm";
 import { type Db, createDb, schema } from "../db/index.ts";
@@ -18,6 +24,13 @@ import { sendEmail } from "../email.ts";
 import type { Env } from "../env.ts";
 import { enqueueInstallationTasks } from "../github/installation-queue.ts";
 import { workspaceActionsUsage } from "../providers/actions-billing.ts";
+import { blacksmithMinutes } from "../providers/blacksmith-minutes.ts";
+import { checklaneMinutes } from "../providers/checklane-minutes.ts";
+import {
+  type GroundboxReading,
+  groundboxMinutesView,
+  readGroundboxAccount,
+} from "../providers/groundbox-account.ts";
 import { currentProviders, isCatalogProvider } from "../providers/provider-catalog.ts";
 import { DAY_MS, utcDay } from "../time.ts";
 import { unsubscribeUrl } from "../unsubscribe.ts";
@@ -93,10 +106,14 @@ export async function sendWeeklyDigest(env: Env, workspaceId: string, from: numb
   if (!workspace) return;
   const recipients = await workspaceRecipients(db, workspaceId, "weekly-digest");
   if (!recipients.length) return;
-  const digest = await collectWeeklyDigest(db, workspaceId, workspace.name, {
-    from,
-    to: from + WEEK_MS,
-  });
+  const digest = await collectWeeklyDigest(
+    db,
+    workspaceId,
+    workspace.name,
+    { from, to: from + WEEK_MS },
+    Date.now(),
+    () => readGroundboxAccount(env, db, workspaceId),
+  );
   if (!digest) return;
   // The recipients already left out anyone who turned it off, so sendEmail needn't check again.
   await Promise.all(
@@ -134,10 +151,15 @@ export async function collectWeeklyDigest(
   workspace: string,
   week: Window,
   now = Date.now(),
+  // Groundbox's free minutes are read live with the workspace's token, so only the send passes it.
+  readGroundbox: () => Promise<GroundboxReading> = async () => ({
+    ok: false,
+    reason: "not_connected",
+  }),
 ): Promise<WeeklyDigest | null> {
   const { prior } = withPrior(week);
   const decisions = schema.routeDecision;
-  const [byProvider, workflows, priorWorkflows, spend, priorSpend, [unroutable], actions] =
+  const [byProvider, workflows, priorWorkflows, spend, priorSpend, [unroutable], actions, limits] =
     await Promise.all([
       breakdown(db, workspaceId, week, { by: "provider", perDay: true, limit: 100, now }),
       breakdown(db, workspaceId, week, { by: "workflow", limit: WORKFLOW_ROWS, now }),
@@ -157,8 +179,10 @@ export async function collectWeeklyDigest(
         ),
       // GitHub's minutes are a nice-to-have here: a failed read leaves the line out.
       workspaceActionsUsage(db, workspaceId, new Date(now)).catch(() => ({ accounts: [] })),
+      limitsReached(db, workspaceId, week),
     ]);
   if (!byProvider.total.jobs) return null;
+  const allowances = await includedMinutes(db, workspaceId, actions.accounts, readGroundbox, now);
 
   const costOf = new Map(spend.providers.map((p) => [p.provider, p]));
   const providers = new Map<string, DigestProvider>();
@@ -204,6 +228,8 @@ export async function collectWeeklyDigest(
       new Date(day).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "narrow" }),
     ),
     providers: [...providers.values()].sort((a, b) => b.minutes - a.minutes),
+    allowances,
+    limits,
     changes: digestChanges({
       actions: actions.accounts,
       workflows: workflows.rows,
@@ -216,6 +242,82 @@ export async function collectWeeklyDigest(
       minutes: row.minutes,
     })),
   };
+}
+
+/**
+ * Each provider's included minutes this month so far, where we can count them: GitHub's per
+ * account from the billing poll, and the free minutes of Blacksmith, Groundbox and Checklane from
+ * the workspace's connections. Providers it hasn't used this month are left out. A read that fails
+ * leaves its provider out, since this is context, not the week's numbers.
+ */
+async function includedMinutes(
+  db: Db,
+  workspaceId: string,
+  github: ActionsAccount[],
+  readGroundbox: () => Promise<GroundboxReading>,
+  now: number,
+): Promise<DigestAllowance[]> {
+  const counted = github.filter((a) => a.status === "ok" && a.quotaMinutes);
+  const allowances: DigestAllowance[] = counted.map((account) => ({
+    name: counted.length > 1 ? `GitHub · ${account.accountLogin}` : "GitHub",
+    used: account.usedMinutes,
+    included: account.quotaMinutes!,
+    // GitHub bills an account past its quota; netAmount says so even when usage lags.
+    billed: account.usedMinutes >= account.quotaMinutes! || account.netAmount > 0,
+  }));
+  const [installation] = await db
+    .select({ id: schema.workspace.installationId })
+    .from(schema.workspace)
+    .where(eq(schema.workspace.id, workspaceId));
+  const others = await Promise.all(
+    [
+      blacksmithMinutes(db, workspaceId, now).then((usage) => ["blacksmith", usage] as const),
+      readGroundbox().then((reading) => ["groundbox", groundboxMinutesView(reading, now)] as const),
+      installation?.id
+        ? checklaneMinutes(db, installation.id, now).then((usage) => ["checklane", usage] as const)
+        : null,
+    ].map((read) => read?.catch(() => null) ?? null),
+  );
+  for (const read of others) {
+    if (!read) continue;
+    const [id, usage] = read;
+    if (usage.status !== "ok" || !usage.quotaMinutes || usage.usedMinutes < 1) continue;
+    allowances.push({
+      name: nameOf(id),
+      used: usage.usedMinutes,
+      included: usage.quotaMinutes,
+      billed: usage.usedMinutes >= usage.quotaMinutes,
+    });
+  }
+  return allowances;
+}
+
+/**
+ * Jobs that passed a provider in the runner order last week because of a limit on its step (or
+ * its plan's job starts), by provider and kind, most jobs first.
+ */
+async function limitsReached(db: Db, workspaceId: string, week: Window): Promise<DigestLimit[]> {
+  const decisions = schema.routeDecision;
+  const reason = sql`json_extract(skip.value, '$.reason')`;
+  const rows = await db
+    .select({
+      key: sql<string>`json_extract(skip.value, '$.key')`,
+      kind: sql<DigestLimit["kind"]>`case ${reason}
+        when 'spend_limit' then 'spend' when 'start_limit' then 'starts' else 'minutes' end`,
+      jobs: sql<number>`count(distinct ${decisions}.id)`,
+    })
+    .from(sql`${decisions}, json_each(${decisions.skipped}) as skip`)
+    .where(
+      and(
+        eq(decisions.workspaceId, workspaceId),
+        gte(decisions.createdAt, new Date(week.from)),
+        lt(decisions.createdAt, new Date(week.to)),
+        sql`${reason} in ('minutes_limit', 'minutes_runway', 'spend_limit', 'start_limit')`,
+      ),
+    )
+    .groupBy(sql`1`, sql`2`)
+    .orderBy(sql`3 desc`);
+  return rows.map((row) => ({ name: nameOf(row.key), kind: row.kind, jobs: Number(row.jobs) }));
 }
 
 type WorkflowRow = Awaited<ReturnType<typeof breakdown>>["rows"][number];

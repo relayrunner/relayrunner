@@ -17,7 +17,9 @@ export { renderPriceCheckEmail } from "./price-check.ts";
 export { renderWelcomeEmail } from "./welcome.ts";
 export {
   renderWeeklyDigestEmail,
+  type DigestAllowance,
   type DigestChange,
+  type DigestLimit,
   type DigestProvider,
   type WeeklyDigestInput,
 } from "./weekly-digest.ts";

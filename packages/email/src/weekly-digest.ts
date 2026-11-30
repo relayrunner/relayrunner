@@ -14,6 +14,24 @@ export type DigestProvider = {
   spend: number | null;
 };
 
+/** A provider's included minutes this month so far: GitHub's quota or a provider's free minutes. */
+export type DigestAllowance = {
+  /** "GitHub", or "GitHub · acme" with several GitHub accounts. */
+  name: string;
+  used: number;
+  included: number;
+  /** Past the included minutes, so the provider bills what runs there now. */
+  billed: boolean;
+};
+
+/** Jobs that went past a provider last week because a limit in the runner order was reached. */
+export type DigestLimit = {
+  name: string;
+  /** Which limit: the step's minutes or spend limit, or the plan's job starts. */
+  kind: "minutes" | "spend" | "starts";
+  jobs: number;
+};
+
 /** One line under "What changed": a bold lead, the detail, and where to look. */
 export type DigestChange = { lead: string; detail: string; url: string };
 
@@ -32,6 +50,9 @@ export type WeeklyDigestInput = {
   /** One letter per day, such as "M", for the chart's axis. */
   dayLabels: string[];
   providers: DigestProvider[];
+  /** Included minutes this month, for the providers that have them. */
+  allowances: DigestAllowance[];
+  limits: DigestLimit[];
   changes: DigestChange[];
   /** The busiest workflows, in order; the email lists every one it gets. */
   workflows: { name: string; repository: string; minutes: number }[];
@@ -44,6 +65,8 @@ export type WeeklyDigestInput = {
 const PROVIDER_COLORS: Record<string, string> = { machine: GO, github: "#8b949e" };
 const OTHER_COLORS = ["#2a78d6", "#eda100", "#e87ba4", "#6250d6", "#1baf7a"];
 const CHART_HEIGHT = 96;
+// A meter past its included minutes, in the chart's amber.
+const BILLED = "#eda100";
 
 // 950, 12.4K, 1.2M, as the dashboard's counts (apps/web/src/lib/utils.ts): CI time stays in
 // minutes, so big numbers get short.
@@ -157,6 +180,53 @@ function providerRows(input: WeeklyDigestInput, colors: Map<string, string>) {
     .join("")}</table>`;
 }
 
+/** Each allowance as a name, a thin meter, and used of included. */
+function allowanceRows(allowances: DigestAllowance[]) {
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0">${allowances
+    .map((a) => {
+      const share = Math.min(100, Math.max(1, Math.round((a.used / a.included) * 100)));
+      const color = a.billed ? BILLED : GO;
+      const meter = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:6px;"><tr><td width="${share}%" height="4" style="height:4px;background-color:${color};font-size:0;line-height:0;">&nbsp;</td>${share < 100 ? `<td height="4" style="height:4px;background-color:${LINE};font-size:0;line-height:0;">&nbsp;</td>` : ""}</tr></table>`;
+      return row([
+        td(`${cellStyle}color:${INK};`, `${escapeHtml(a.name)}${meter}`),
+        td(
+          `${cellStyle}padding-left:12px;color:${BODY};white-space:nowrap;vertical-align:top;`,
+          `${allowanceMinutes(a.used)} of ${allowanceMinutes(a.included)} min`,
+          ' align="right"',
+        ),
+        td(
+          `${cellStyle}padding-left:10px;color:${a.billed ? BILLED : MUTED};white-space:nowrap;vertical-align:top;`,
+          a.billed ? "Billed now" : percent((a.used / a.included) * 100),
+          ' align="right" width="72"',
+        ),
+      ]);
+    })
+    .join("")}</table>`;
+}
+
+// Exact under 10K, so 3,150 of 3,000 still reads as past the line; compact above, like 10K of 50K.
+const allowanceMinutes = (n: number) =>
+  n < 10_000 ? Math.round(n).toLocaleString("en-US") : compact(n);
+
+const jobs = (n: number) => `${n.toLocaleString("en-US")} ${n === 1 ? "job" : "jobs"}`;
+
+/** "Blacksmith hit its minutes limit, so 42 jobs went to the next runner." */
+export function limitText(limit: DigestLimit) {
+  const moved = `${jobs(limit.jobs)} went to the next runner`;
+  if (limit.kind === "starts")
+    return `${limit.name} had no job starts left on its plan, so ${moved}.`;
+  return `${limit.name} hit its ${limit.kind} limit, so ${moved}.`;
+}
+
+function limitRows(limits: DigestLimit[]) {
+  return limits
+    .map(
+      (l) =>
+        `<div style="font-family:${SANS};font-size:14px;line-height:1.55;color:${BODY};padding:7px 0;border-top:1px solid ${LINE};">${escapeHtml(limitText(l))}</div>`,
+    )
+    .join("");
+}
+
 function changeRows(changes: DigestChange[]) {
   return changes
     .map(
@@ -189,6 +259,10 @@ export function renderWeeklyDigestEmail(input: WeeklyDigestInput): RenderedEmail
     input.providers.length
       ? heading("Minutes by day") + chart(input, colors) + providerRows(input, colors)
       : "",
+    input.allowances.length
+      ? heading("Included minutes this month") + allowanceRows(input.allowances)
+      : "",
+    input.limits.length ? heading("Limits reached") + limitRows(input.limits) : "",
     input.changes.length ? heading("What changed") + changeRows(input.changes) : "",
     top
       ? `<div style="font-family:${SANS};font-size:14px;line-height:1.6;color:${MUTED};padding-top:16px;">Most minutes: ${escapeHtml(top)}.</div>`
@@ -209,6 +283,17 @@ export function renderWeeklyDigestEmail(input: WeeklyDigestInput): RenderedEmail
           ),
         ]
       : []),
+    ...(input.allowances.length
+      ? [
+          "",
+          "Included minutes this month:",
+          ...input.allowances.map(
+            (a) =>
+              `${a.name}: ${allowanceMinutes(a.used)} of ${allowanceMinutes(a.included)} min${a.billed ? ", billed now" : ""}`,
+          ),
+        ]
+      : []),
+    ...(input.limits.length ? ["", "Limits reached:", ...input.limits.map(limitText)] : []),
     ...(input.changes.length
       ? ["", "What changed:", ...input.changes.map((c) => `- ${c.lead} ${c.detail}`)]
       : []),
