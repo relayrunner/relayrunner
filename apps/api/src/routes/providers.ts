@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import type { AppEnv } from "../app.ts";
-import { blacksmithMinutes } from "../providers/blacksmith-minutes.ts";
+import { blacksmithDirectMinutes, blacksmithMinutes } from "../providers/blacksmith-minutes.ts";
 import { checklaneMinutes } from "../providers/checklane-minutes.ts";
 import { createDb, schema } from "../db/index.ts";
 import { groundboxMinutesView, readGroundboxAccount } from "../providers/groundbox-account.ts";
@@ -107,10 +107,18 @@ export const providerRoutes = new Hono<AppEnv>()
     }),
   )
   // The Router's Blacksmith step: the workspace's free Blacksmith minutes this month, counted from
-  // its Blacksmith connection, or why they can't be.
-  .get("/blacksmith/minutes", requireUser, requireWorkspace, async (c) =>
-    c.json(await blacksmithMinutes(c.var.db, c.var.workspace.id)),
-  )
+  // its Blacksmith connection, or why they can't be, with the share from jobs that skipped the router.
+  .get("/blacksmith/minutes", requireUser, requireWorkspace, async (c) => {
+    const [minutes, direct] = await Promise.all([
+      blacksmithMinutes(c.var.db, c.var.workspace.id),
+      blacksmithDirectMinutes(c.var.db, c.var.workspace.id),
+    ]);
+    // The daily totals and the job list sync separately, so the jobs can run a little ahead.
+    return c.json({
+      ...minutes,
+      direct: { ...direct, minutes: Math.min(direct.minutes, minutes.usedMinutes) },
+    });
+  })
   // The Router's Checklane step: the workspace's GitHub account's free Checklane minutes this
   // month, counted from the Checklane jobs RelayRunner has seen finish. Nothing to connect.
   .get("/checklane/minutes", requireUser, requireWorkspace, async (c) =>

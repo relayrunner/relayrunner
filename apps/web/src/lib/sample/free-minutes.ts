@@ -15,6 +15,18 @@ export function sampleFreeMinutes(provider: FreeMinutesProvider, connected: bool
     burnRatePerHour: connected && provider === "blacksmith" ? 24 : null,
     cycleStart: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString(),
     syncedAt: connected ? new Date(now.getTime() - 20 * 60_000).toISOString() : null,
+    // Some of Blacksmith's from jobs that ask for it by name, past the router.
+    ...(connected && provider === "blacksmith"
+      ? {
+          direct: {
+            minutes: 640,
+            jobs: [
+              { repository: "acme/api", workflow: "Deploy", job: "migrate", minutes: 410 },
+              { repository: "acme/web", workflow: "Nightly", job: "e2e", minutes: 230 },
+            ],
+          },
+        }
+      : {}),
     ...(provider === "groundbox" ? { held: null, ciSpentUsd: connected ? 0 : null } : {}),
   };
 }

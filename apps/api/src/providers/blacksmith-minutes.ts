@@ -13,9 +13,13 @@ import { and, eq, gte, lte, sql } from "drizzle-orm";
 import { cycleStart } from "./actions-billing.ts";
 import { type Db, schema } from "../db/index.ts";
 import type { MinutesUsage } from "../routing/minutes-rule.ts";
+import { DAY_MS } from "../time.ts";
 
 /** The vCPUs one free minute covers: a 4-vCPU job's minute uses two. */
 export const VCPUS_PER_FREE_MINUTE = 2;
+
+/** A job's billable seconds as Blacksmith's free minutes. */
+const freeMinutes = (seconds: number) => Number(seconds ?? 0) / 60 / VCPUS_PER_FREE_MINUTE;
 
 // Burn is read over the synced jobs of the last few hours before the last sync.
 const BURN_WINDOW_MS = 6 * 60 * 60_000;
@@ -33,6 +37,20 @@ export interface BlacksmithMinutes extends MinutesUsage {
   cycleStart: string;
   syncedAt: string | null;
 }
+
+/** Free minutes used by jobs that skipped the router, and the jobs that used the most. */
+export interface DirectMinutes {
+  minutes: number;
+  jobs: {
+    repository: string | null;
+    workflow: string | null;
+    job: string | null;
+    minutes: number;
+  }[];
+}
+
+// The busiest jobs that skipped the router, for the Router page to name.
+const DIRECT_JOBS = 5;
 
 /** The workspace's Blacksmith free minutes this month, as far as its connection has synced. */
 export async function blacksmithMinutes(
@@ -93,7 +111,7 @@ export async function blacksmithMinutes(
       ),
   ]);
   const hours = Math.min(BURN_WINDOW_MS, syncedAt - month.getTime()) / 3_600_000;
-  const burned = (recent?.seconds ?? 0) / 60 / VCPUS_PER_FREE_MINUTE;
+  const burned = freeMinutes(recent?.seconds ?? 0);
   return {
     ...base,
     // A sync that failed for another reason keeps the count it last read: still the best there
@@ -102,5 +120,56 @@ export async function blacksmithMinutes(
     reason: connection.failure ? "sync_failed" : null,
     usedMinutes: (billed?.minutes ?? 0) / VCPUS_PER_FREE_MINUTE,
     burnRatePerHour: hours > 0 && burned > 0 ? burned / hours : null,
+  };
+}
+
+/**
+ * This month's Blacksmith jobs that no relay sent there, for the Router page: their run has no pick
+ * that answered Blacksmith. A run with both kinds counts all its Blacksmith jobs as routed, so this
+ * can fall short, never over. Jobs Blacksmith reports without a run aren't counted either way.
+ */
+export async function blacksmithDirectMinutes(
+  db: Db,
+  workspaceId: string,
+  now = Date.now(),
+): Promise<DirectMinutes> {
+  const month = cycleStart(new Date(now)).getTime();
+  const jobs = schema.providerJobUsage;
+  const decisions = schema.routeDecision;
+  const timing = schema.jobTiming;
+  // The busiest jobs, each with every job's total beside it, and the workflow looked up for just
+  // those. The routed runs are read once, not per job.
+  const rows = await db.all<{
+    repository: string | null;
+    workflow: string | null;
+    job: string | null;
+    seconds: number;
+    total: number;
+  }>(sql`
+    with direct as (
+      select ${jobs.repository} as repository, ${jobs.jobName} as job,
+        max(${jobs.jobId}) as job_id, sum(${jobs.billableSeconds}) as seconds
+      from ${jobs}
+      where ${jobs.workspaceId} = ${workspaceId} and ${jobs.provider} = 'blacksmith'
+        and ${jobs.finishedAt} >= ${month} and ${jobs.runId} is not null
+        and ${jobs.runId} not in (
+          select cast(${decisions.runId} as text) from ${decisions}
+          where ${decisions.workspaceId} = ${workspaceId} and ${decisions.step} = 'blacksmith'
+            -- A pick is made before its job starts, so one from the day before the month can count.
+            and ${decisions.createdAt} >= ${month - DAY_MS})
+      group by ${jobs.repository}, ${jobs.jobName}),
+    top as (
+      select *, sum(seconds) over () as total from direct order by seconds desc limit ${DIRECT_JOBS})
+    select top.repository, ${timing.workflowName} as workflow, top.job, top.seconds, top.total
+    from top left join ${timing} on ${timing.id} = cast(top.job_id as integer)
+    order by top.seconds desc`);
+  return {
+    minutes: freeMinutes(rows[0]?.total ?? 0),
+    jobs: rows.map(({ repository, workflow, job, seconds }) => ({
+      repository,
+      workflow,
+      job,
+      minutes: freeMinutes(seconds),
+    })),
   };
 }

@@ -47,6 +47,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { TipHead, TipNote, TipRow } from "@/components/chart-parts";
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { utcShortDate } from "@/lib/time-zone";
 import { hasQuota, type AccountUsage } from "@/lib/actions-usage";
@@ -60,6 +62,7 @@ import {
 } from "@/lib/spend-caps";
 import {
   counted,
+  type DirectMinutes,
   type FreeMinutes,
   type FreeMinutesByProvider,
   noFreeMinutes,
@@ -932,6 +935,8 @@ type UsageBar = {
   /** What the minutes are, for screen readers, and how the caption counts them. */
   kind: string;
   unit: string;
+  /** The minutes from jobs that skipped the router, which the cap can't hold back. */
+  direct?: DirectMinutes;
 };
 
 const accountBar = (account: AccountUsage, many: boolean): UsageBar => ({
@@ -956,6 +961,11 @@ function UsageBars({ bars, percent }: { bars: UsageBar[]; percent: number }) {
           (bar.quotaMinutes * percent) / 100,
           bar.quotaMinutes,
         );
+        // Under a minute from skipped jobs isn't worth a line.
+        const directShare =
+          bar.direct && bar.direct.minutes >= 0.5 && bar.usedMinutes > 0
+            ? bar.direct.minutes / bar.usedMinutes
+            : 0;
         return (
           <div key={bar.id} className="grid max-w-sm gap-1.5">
             <div
@@ -965,11 +975,19 @@ function UsageBars({ bars, percent }: { bars: UsageBar[]; percent: number }) {
             >
               <div
                 className={cn(
-                  "absolute inset-y-0 left-0 rounded-full",
+                  "absolute inset-y-0 left-0 flex overflow-hidden rounded-full",
                   used >= percent ? "bg-[var(--rr-run)]" : "bg-[var(--rr-idle)]",
                 )}
                 style={{ width: `${marks.fill}%` }}
-              />
+              >
+                {/* Routed minutes solid, then the ones that skipped the router hatched. */}
+                {directShare > 0 && (
+                  <span
+                    className="ml-auto h-full"
+                    style={{ width: `${directShare * 100}%`, background: DIRECT_HATCH }}
+                  />
+                )}
+              </div>
               <div
                 className="absolute -inset-y-1 w-0.5 rounded-full bg-foreground"
                 style={{ left: `calc(${marks.tick}% - 1px)` }}
@@ -981,10 +999,52 @@ function UsageBars({ bars, percent }: { bars: UsageBar[]; percent: number }) {
               {bar.quotaMinutes.toLocaleString("en-US")} {bar.unit} · cap{" "}
               {minutes((bar.quotaMinutes * percent) / 100)} · resets {nextCycle(bar.cycleStart)}
             </p>
+            {directShare > 0 && <DirectLine direct={bar.direct!} />}
           </div>
         );
       })}
     </div>
+  );
+}
+
+// Stripes over a bar's fill for the minutes the router never saw.
+const DIRECT_HATCH =
+  "repeating-linear-gradient(-45deg, transparent 0 2px, color-mix(in oklab, var(--background) 65%, transparent) 2px 4px)";
+
+/**
+ * The minutes from jobs that ask for a provider by name, so no relay sends them and no cap holds them
+ * back. Hovering names the busiest of those jobs.
+ */
+function DirectLine({ direct }: { direct: DirectMinutes }) {
+  return (
+    <p className="text-xs text-muted-foreground">
+      <HoverCard openDelay={150}>
+        <HoverCardTrigger asChild>
+          <button
+            type="button"
+            className="cursor-default underline decoration-dotted underline-offset-2 focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            {minutes(direct.minutes)} min skipped the router
+          </button>
+        </HoverCardTrigger>
+        <HoverCardContent className="w-80 text-xs">
+          <TipHead title="Jobs that skip the router" />
+          <TipNote>
+            They ask for this provider by name in runs-on. Route them to keep them under the cap.
+          </TipNote>
+          <div className="mt-2 grid gap-1">
+            {direct.jobs.map((job) => (
+              <TipRow
+                key={`${job.repository}:${job.workflow}:${job.job}`}
+                label={[job.repository, job.workflow, job.job].filter(Boolean).join(" › ")}
+                value={`${minutes(job.minutes)} min`}
+              />
+            ))}
+          </div>
+        </HoverCardContent>
+      </HoverCard>
+      . Caps only hold routed jobs.
+    </p>
   );
 }
 
@@ -1082,6 +1142,7 @@ function FreeMinutesUsage({
               cycleStart: free.cycleStart,
               kind: "free minutes",
               unit: "free min",
+              direct: free.direct,
             },
           ]}
           percent={percent}

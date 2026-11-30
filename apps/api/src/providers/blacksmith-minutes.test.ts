@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from "vitest";
-import { blacksmithMinutes } from "./blacksmith-minutes.ts";
+import { blacksmithDirectMinutes, blacksmithMinutes } from "./blacksmith-minutes.ts";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import * as testing from "../testing.ts";
@@ -120,6 +120,63 @@ describe("blacksmithMinutes", () => {
       status: "ok",
       reason: "sync_failed",
       usedMinutes: 200,
+    });
+  });
+});
+
+describe("blacksmithDirectMinutes", () => {
+  test("counts the jobs no relay sent to Blacksmith, busiest first", async () => {
+    const id = await workspace();
+    await connect(id);
+    const db = createDb(env.DB);
+    await db
+      .insert(schema.providerDailyUsage)
+      .values({ workspaceId: id, ...day("2026-11-10T00:00:00Z", 1000) });
+    const job = (jobId: string, runId: string | null, minutes: number, jobName = "test") => ({
+      workspaceId: id,
+      provider: "blacksmith",
+      jobId,
+      runId,
+      repository: "acme/app",
+      jobName,
+      finishedAt: new Date(now - 2 * hour),
+      billableSeconds: minutes * 60,
+      syncedAt: new Date(now),
+    });
+    await db.insert(schema.providerJobUsage).values([
+      // Routed: its run has a pick that answered Blacksmith.
+      job("1", "100", 400),
+      // Direct: a run with no pick, and one whose pick went elsewhere.
+      job("2", "200", 300, "migrate"),
+      job("3", "300", 100),
+      // No run to check, so it's left out.
+      job("4", null, 50),
+    ]);
+    const decision = (runId: number, step: string) => ({
+      workspaceId: id,
+      repositoryId: 1,
+      runId,
+      runAttempt: 1,
+      pickJobId: `pick-${runId}`,
+      step,
+      runner: step,
+      skipped: [],
+      notInOrder: [],
+      machine: [],
+      github: [],
+      createdAt: new Date(now - 3 * hour),
+    });
+    await db
+      .insert(schema.routeDecision)
+      .values([decision(100, "blacksmith"), decision(300, "github")]);
+
+    expect(await blacksmithDirectMinutes(db, id, now)).toEqual({
+      // 400 billable minutes over two vCPUs.
+      minutes: 200,
+      jobs: [
+        { repository: "acme/app", workflow: null, job: "migrate", minutes: 150 },
+        { repository: "acme/app", workflow: null, job: "test", minutes: 50 },
+      ],
     });
   });
 });
