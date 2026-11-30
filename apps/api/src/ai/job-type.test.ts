@@ -142,8 +142,8 @@ describe("classifyJobTypes", () => {
 
   test("asks once for workflows named per run", async () => {
     await enableAi();
-    await job("ship", "Review #2552 [8nwq2]");
-    await job("ship", "Review #2560 [a0qnp]");
+    await job("ship", "Review #123 [ab12c]");
+    await job("ship", "Review #124 [x9y8z]");
     expect(await classifyJobTypes(env, installationId)).toBe(1);
     const report = await jobTimesReport(createDb(env.DB), workspaceId);
     expect(report.workflows.flatMap((w) => w.jobs).map((j) => j.type)).toEqual([

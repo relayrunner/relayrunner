@@ -59,8 +59,8 @@ const MAX_STEPS = 12;
 const WORK = new Set<Part>(["test", "build", "other"]);
 
 /**
- * A workflow's name with run-specific parts taken out, so workflows named per run ("Review #2552
- * [8nwq2]", "Update #1731363446") share their jobs' types: numbers, short ids in brackets and
+ * A workflow's name with run-specific parts taken out, so workflows named per run ("Review #123
+ * [ab12c]", "Update #456") share their jobs' types: numbers, short ids in brackets and
  * commit SHAs.
  */
 export function stableWorkflowName(workflow: string | null) {
