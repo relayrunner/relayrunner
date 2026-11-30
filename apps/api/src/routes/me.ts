@@ -7,13 +7,17 @@ import { createDb, schema } from "../db/index.ts";
 import { requireUser } from "../middleware/session.ts";
 import {
   isNotificationType,
+  managesWorkspace,
+  NOTIFICATION_TYPES,
   notificationSettings,
   notificationTypesFor,
   setNotification,
+  setWorkspaceNotification,
 } from "../notifications.ts";
 import { AppError } from "@relayrunner/errors";
 
-const NotificationBody = z.object({ enabled: z.boolean() });
+// With a workspace, the choice for that workspace only (emails about a workspace).
+const NotificationBody = z.object({ enabled: z.boolean(), workspaceId: z.string().optional() });
 
 // The versions the dashboard showed, so the record is what the person actually read.
 const LegalBody = z.object({ terms: z.string(), privacy: z.string() });
@@ -60,8 +64,20 @@ export const meRoutes = new Hono<AppEnv>()
     }
     const body = NotificationBody.safeParse(await c.req.json().catch(() => null));
     if (!body.success) throw new AppError("INVALID_REQUEST");
-    await setNotification(createDb(c.env.DB), c.var.user!.id, type, body.data.enabled);
-    return c.json({ type, enabled: body.data.enabled });
+    const db = createDb(c.env.DB);
+    const { enabled, workspaceId } = body.data;
+    if (workspaceId === undefined) {
+      await setNotification(db, c.var.user!.id, type, enabled);
+      return c.json({ type, enabled });
+    }
+    if (
+      !NOTIFICATION_TYPES[type].workspace ||
+      !(await managesWorkspace(db, c.var.user!.id, workspaceId))
+    ) {
+      throw new AppError("NOT_FOUND");
+    }
+    await setWorkspaceNotification(db, c.var.user!.id, workspaceId, type, enabled);
+    return c.json({ type, workspaceId, enabled });
   })
   // Agreeing to the Terms of Service and Privacy Policy (apps/web/src/routes/agree.tsx). Only the
   // current versions: a page left open across a change gets `outdated` and shows the new ones.

@@ -230,7 +230,7 @@ describe("templates", () => {
       expect(email.html).toContain("Minutes by day");
       expect(email.text).toContain("- e2e fails more often. 31 failed jobs, up from 9.");
       expect(email.text).toContain(
-        "Unsubscribe from the weekly digest: https://app.example/api/unsubscribe/t",
+        "Unsubscribe from this workspace's digest: https://app.example/api/unsubscribe/t",
       );
       expect(email.headers).toEqual({
         "List-Unsubscribe": "<https://app.example/api/unsubscribe/t>",

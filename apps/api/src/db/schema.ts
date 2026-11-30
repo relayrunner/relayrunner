@@ -1609,6 +1609,26 @@ export const notificationSetting = sqliteTable(
   (table) => [primaryKey({ columns: [table.userId, table.type] })],
 );
 
+// One workspace's choice for an email about a workspace (the weekly digest, integration problems),
+// which wins over the person's notificationSetting for that type. No row follows that setting.
+export const notificationWorkspaceSetting = sqliteTable(
+  "notification_workspace_setting",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id, { onDelete: "cascade" }),
+    type: text("type").notNull(),
+    enabled: integer("enabled", { mode: "boolean" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.workspaceId, table.type] })],
+);
+
 // A third-party runner provider account a workspace connected for real usage and billing
 // (src/provider-billing): the read-only API token its owner or an admin pasted, encrypted with
 // PROVIDER_TOKEN_KEY (src/providers/provider-tokens.ts). The token is never sent back; the dashboard sees

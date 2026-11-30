@@ -6,7 +6,8 @@
  * The daily digest cron (src/index.ts) queues one installation task per workspace that finished a
  * job last week, so each workspace's reads run in their own invocation. Everything is read first
  * and the emails go last, so a task that throws and retries hasn't sent anything yet. Nothing is
- * stored. People turn it off in Account settings › Email or from the email's unsubscribe link.
+ * stored. People turn it off in Account settings › Email, for all their workspaces or one, or for one
+ * workspace from the email's unsubscribe link.
  */
 import type { DigestChange, DigestProvider, WeeklyDigestInput } from "@relayrunner/email";
 import { providerName, providerOfEnvironment } from "@relayrunner/providers";
@@ -106,7 +107,7 @@ export async function sendWeeklyDigest(env: Env, workspaceId: string, from: numb
         context: {
           ...digest,
           slug: workspace.slug,
-          unsubscribeUrl: await unsubscribeUrl(env, userId, "weekly-digest"),
+          unsubscribeUrl: await unsubscribeUrl(env, userId, workspaceId, "weekly-digest"),
         },
       }),
     ),

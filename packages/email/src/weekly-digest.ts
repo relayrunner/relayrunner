@@ -216,7 +216,7 @@ export function renderWeeklyDigestEmail(input: WeeklyDigestInput): RenderedEmail
     "",
     `Open usage: ${input.usageUrl}`,
     "",
-    `Unsubscribe from the weekly digest: ${input.unsubscribeUrl}`,
+    `Unsubscribe from this workspace's digest: ${input.unsubscribeUrl}`,
   ].join("\n");
 
   const email = renderEmailCard({
@@ -227,7 +227,7 @@ export function renderWeeklyDigestEmail(input: WeeklyDigestInput): RenderedEmail
     bodyHtml,
     text,
     cta: { url: input.usageUrl, label: "Open usage →" },
-    footNoteHtml: `You get this because you own or admin ${escapeHtml(input.workspace)} on RelayRunner. <a href="${escapeHtml(input.unsubscribeUrl)}" style="color:${BODY};text-decoration:underline;">Unsubscribe from the weekly digest</a> · <a href="${escapeHtml(input.settingsUrl)}" style="color:${BODY};text-decoration:underline;">Email settings</a>`,
+    footNoteHtml: `You get this because you own or admin ${escapeHtml(input.workspace)} on RelayRunner. <a href="${escapeHtml(input.unsubscribeUrl)}" style="color:${BODY};text-decoration:underline;">Unsubscribe from this workspace's digest</a> · <a href="${escapeHtml(input.settingsUrl)}" style="color:${BODY};text-decoration:underline;">Email settings</a>`,
   });
   // Gmail and Yahoo's one-click unsubscribe (RFC 8058). Email Sending turns down a send whose
   // List-Unsubscribe isn't https, so a local http URL leaves the headers off.

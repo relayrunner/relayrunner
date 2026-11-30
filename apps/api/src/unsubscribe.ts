@@ -1,16 +1,24 @@
 /**
  * Unsubscribe links for emails people get on a schedule (the weekly digest), so turning one off
- * needs no sign-in. The link carries the user and the email type, signed with BETTER_AUTH_SECRET;
- * opening it shows a button, since mail scanners open links on their own, and the POST (the
- * button, or a mail client's one-click unsubscribe per RFC 8058) turns that type off.
+ * needs no sign-in. The link carries the user, the workspace and the email type, signed with
+ * BETTER_AUTH_SECRET; opening it shows a button, since mail scanners open links on their own, and
+ * the POST (the button, or a mail client's one-click unsubscribe per RFC 8058) turns that email off
+ * for that workspace. Links from the first digests carry no workspace and turn the type off.
  */
+import { escapeHtml } from "@relayrunner/email";
 import { Hono } from "hono";
 import type { AppEnv } from "./app.ts";
 import { base64url, fromBase64url } from "./base64url.ts";
-import { createDb } from "./db/index.ts";
+import { eq } from "drizzle-orm";
+import { createDb, schema } from "./db/index.ts";
 import { dashboardUrl } from "./email.ts";
 import type { Env } from "./env.ts";
-import { isNotificationType, type NotificationType, setNotification } from "./notifications.ts";
+import {
+  isNotificationType,
+  type NotificationType,
+  setNotification,
+  setWorkspaceNotification,
+} from "./notifications.ts";
 
 // What each email is called on the page, for the types an unsubscribe link can turn off.
 const NAMES: Partial<Record<NotificationType, string>> = {
@@ -29,31 +37,51 @@ function key(secret: string, usage: "sign" | "verify") {
   );
 }
 
-const payload = (userId: string, type: string) => encoder.encode(`unsubscribe:${userId}:${type}`);
+const payload = (userId: string, workspaceId: string | null, type: string) =>
+  encoder.encode(
+    workspaceId === null
+      ? `unsubscribe:${userId}:${type}`
+      : `unsubscribe:${userId}:${workspaceId}:${type}`,
+  );
 
-/** `<user>.<type>.<signature>`, the user id base64url'd since ids can hold any character. */
-export async function unsubscribeToken(secret: string, userId: string, type: NotificationType) {
+const encode = (value: string) => base64url(encoder.encode(value));
+const decode = (value: string) => new TextDecoder().decode(fromBase64url(value));
+
+/** `<user>.<workspace>.<type>.<signature>`, the ids base64url'd since they can hold any character. */
+export async function unsubscribeToken(
+  secret: string,
+  userId: string,
+  workspaceId: string,
+  type: NotificationType,
+) {
   const signature = await crypto.subtle.sign(
     "HMAC",
     await key(secret, "sign"),
-    payload(userId, type),
+    payload(userId, workspaceId, type),
   );
-  return `${base64url(encoder.encode(userId))}.${type}.${base64url(new Uint8Array(signature))}`;
+  return `${encode(userId)}.${encode(workspaceId)}.${type}.${base64url(new Uint8Array(signature))}`;
 }
 
-/** The user and email type a token names, or null when it's not one we signed. */
+/**
+ * The user, workspace and email type a token names, or null when it's not one we signed. The
+ * first digests' links have no workspace part (`<user>.<type>.<signature>`): workspace is null.
+ */
 export async function readUnsubscribeToken(secret: string, token: string) {
-  const [user, type, signature, extra] = token.split(".");
-  if (!user || !type || !signature || extra !== undefined || !isNotificationType(type)) return null;
+  const parts = token.split(".");
+  const [user, workspace, type, signature] =
+    parts.length === 3 ? [parts[0], null, parts[1], parts[2]] : parts;
+  if (parts.length > 4 || !user || workspace === "" || !type || !signature) return null;
+  if (!isNotificationType(type)) return null;
   try {
-    const userId = new TextDecoder().decode(fromBase64url(user));
+    const userId = decode(user);
+    const workspaceId = workspace === null || workspace === undefined ? null : decode(workspace);
     const ok = await crypto.subtle.verify(
       "HMAC",
       await key(secret, "verify"),
       fromBase64url(signature),
-      payload(userId, type),
+      payload(userId, workspaceId, type),
     );
-    return ok ? { userId, type } : null;
+    return ok ? { userId, workspaceId, type } : null;
   } catch {
     return null;
   }
@@ -62,9 +90,10 @@ export async function readUnsubscribeToken(secret: string, token: string) {
 export async function unsubscribeUrl(
   env: Pick<Env, "DASHBOARD_URL" | "BETTER_AUTH_URL" | "BETTER_AUTH_SECRET">,
   userId: string,
+  workspaceId: string,
   type: NotificationType,
 ) {
-  return `${dashboardUrl(env)}/api/unsubscribe/${await unsubscribeToken(env.BETTER_AUTH_SECRET, userId, type)}`;
+  return `${dashboardUrl(env)}/api/unsubscribe/${await unsubscribeToken(env.BETTER_AUTH_SECRET, userId, workspaceId, type)}`;
 }
 
 function page(env: Env, title: string, body: string, status: 200 | 404 = 200) {
@@ -94,11 +123,24 @@ const notFound = (env: Env) =>
     404,
   );
 
-// The user, email type and its name a link's token names, or null for a link that doesn't work.
+// What a link's token names, with the email's name on the page, or null for a link that doesn't
+// work (including one for a workspace that's gone).
 async function linkOf(env: Env, token: string) {
   const found = await readUnsubscribeToken(env.BETTER_AUTH_SECRET, token);
   const name = found && NAMES[found.type];
-  return name ? { ...found, name } : null;
+  if (!name) return null;
+  if (found.workspaceId === null) return { ...found, workspaceId: null, name };
+  const [workspace] = await createDb(env.DB)
+    .select({ name: schema.workspace.name })
+    .from(schema.workspace)
+    .where(eq(schema.workspace.id, found.workspaceId));
+  return workspace
+    ? {
+        ...found,
+        workspaceId: found.workspaceId,
+        name: `${name} for ${escapeHtml(workspace.name)}`,
+      }
+    : null;
 }
 
 export const unsubscribeRoutes = new Hono<AppEnv>()
@@ -117,7 +159,10 @@ export const unsubscribeRoutes = new Hono<AppEnv>()
   .post("/:token", async (c) => {
     const link = await linkOf(c.env, c.req.param("token"));
     if (!link) return notFound(c.env);
-    await setNotification(createDb(c.env.DB), link.userId, link.type, false);
+    const db = createDb(c.env.DB);
+    await (link.workspaceId === null
+      ? setNotification(db, link.userId, link.type, false)
+      : setWorkspaceNotification(db, link.userId, link.workspaceId, link.type, false));
     return page(
       c.env,
       "You're unsubscribed",

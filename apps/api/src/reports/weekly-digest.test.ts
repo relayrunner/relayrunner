@@ -1,9 +1,10 @@
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import { setNotification } from "../notifications.ts";
+import { notificationSettings, setNotification } from "../notifications.ts";
 import * as testing from "../testing.ts";
 import { DAY_MS } from "../time.ts";
+import { base64url } from "../base64url.ts";
 import { readUnsubscribeToken, unsubscribeToken } from "../unsubscribe.ts";
 import type { breakdown } from "./breakdown.ts";
 import {
@@ -215,32 +216,60 @@ describe("weekly digest email", () => {
     expect(url).toMatch(/^https:\/\/app\.example\/api\/unsubscribe\//);
     expect(sent.headers["List-Unsubscribe-Post"]).toBe("List-Unsubscribe=One-Click");
 
-    // The mail client's one-click POST turns it off, and the next week skips them.
+    // The mail client's one-click POST turns it off for this workspace, and the next week skips
+    // them; their other workspaces still send.
     const path = new URL(url).pathname.replace(/^\/api/, "");
     const page = await testing.call(env, path, "", undefined, "GET");
     expect(page.status).toBe(200);
-    expect(await page.text()).toContain("Unsubscribe from the weekly CI digest?");
+    expect(await page.text()).toContain("Unsubscribe from the weekly CI digest for Mail?");
     const done = await testing.call(env, path, "", "List-Unsubscribe=One-Click");
     expect(done.status).toBe(200);
     send.mockClear();
     await sendWeeklyDigest(mailEnv, workspace.id, WEEK);
     expect(send).not.toHaveBeenCalled();
+    const settings = await notificationSettings(createDb(env.DB), owner.user);
+    expect(settings.find((n) => n.type === "weekly-digest")).toMatchObject({
+      enabled: true,
+      workspaces: [{ id: workspace.id, enabled: false }],
+    });
   });
 });
 
 describe("unsubscribe tokens", () => {
   test("read back what was signed, and nothing tampered with", async () => {
-    const token = await unsubscribeToken("secret", "user.1", "weekly-digest");
+    const token = await unsubscribeToken("secret", "user.1", "ws.1", "weekly-digest");
     expect(await readUnsubscribeToken("secret", token)).toEqual({
       userId: "user.1",
+      workspaceId: "ws.1",
       type: "weekly-digest",
     });
     expect(await readUnsubscribeToken("other", token)).toBeNull();
-    const [user, , signature] = token.split(".");
+    const [user, workspace, , signature] = token.split(".");
     expect(
-      await readUnsubscribeToken("secret", `${user}.machine-connected.${signature}`),
+      await readUnsubscribeToken("secret", `${user}.${workspace}.machine-connected.${signature}`),
     ).toBeNull();
+    expect(await readUnsubscribeToken("secret", `${user}.weekly-digest.${signature}`)).toBeNull();
     expect(await readUnsubscribeToken("secret", "nonsense")).toBeNull();
+  });
+
+  test("still reads the first digests' links, which name no workspace", async () => {
+    const signature = await crypto.subtle.sign(
+      "HMAC",
+      await crypto.subtle.importKey(
+        "raw",
+        new TextEncoder().encode("secret"),
+        { name: "HMAC", hash: "SHA-256" },
+        false,
+        ["sign"],
+      ),
+      new TextEncoder().encode("unsubscribe:user.1:weekly-digest"),
+    );
+    const token = `${base64url(new TextEncoder().encode("user.1"))}.weekly-digest.${base64url(new Uint8Array(signature))}`;
+    expect(await readUnsubscribeToken("secret", token)).toEqual({
+      userId: "user.1",
+      workspaceId: null,
+      type: "weekly-digest",
+    });
   });
 
   test("a bad link shows a page, not a JSON error", async () => {

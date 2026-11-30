@@ -666,6 +666,13 @@
       "when": 1795886850871,
       "tag": "20261128172730_evaluation_head_sha",
       "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "6",
+      "when": 1796043376429,
+      "tag": "20261130125616_notification_workspace_setting",
+      "breakpoints": true
     }
   ]
 }
