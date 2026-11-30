@@ -94,6 +94,19 @@ Use `.claude/skills` inside a repo instead to share it with everyone who works t
 - "Run the e2e job on 8 vCPU." (needs Allow changes)
 - "Pause my Mac until tomorrow's demo is over." (needs Allow changes)
 
+## Prompts
+
+The server also offers ready-made questions as MCP prompts. In Claude Code they're slash commands, such as `/mcp__relayrunner__ci_status`. A run prompt takes a run's GitHub URL, or uses your latest run without one.
+
+| Prompt            | What it asks                                                |
+| ----------------- | ----------------------------------------------------------- |
+| `ci_status`       | Are my runners online, and does anything need attention?    |
+| `explain_route`   | Where did each job of a run go, and why?                    |
+| `explain_failure` | Why did a run fail: a flake, my code or the runner?         |
+| `ci_costs`        | Where did my CI minutes and money go?                       |
+| `speed_up_ci`     | What's making CI slow, and what would speed it up?          |
+| `route_workflows` | Which workflows aren't routed yet, and how do I route them? |
+
 ## Tools
 
 | Tool                  | What it reads                                                           |

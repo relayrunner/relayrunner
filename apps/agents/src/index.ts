@@ -3,7 +3,7 @@ import { AppError } from "@relayrunner/errors";
  * RelayRunner's MCP server, at https://agents.relayrunner.app/mcp. Agents sign in with OAuth
  * against the dashboard (apps/api/src/auth/agent-auth.ts) and get a token for the workspaces they pick.
  * They read (tools.ts), and change routing settings where the person allows it
- * (write-tools.ts).
+ * (write-tools.ts). Example prompts (prompts.ts) give clients ready-made questions.
  * This Worker holds no state and no secrets: it answers each MCP request with a fresh server whose
  * tools call relayrunner-api with the agent's own token, and the API decides what that token sees.
  * The server also serves the agent skills in skills/ (skills.ts), and speaks both the 2025 protocol
@@ -19,6 +19,7 @@ import { tracing } from "cloudflare:workers";
 import { apiClient, type Me } from "./api.ts";
 import type { Env } from "./env.ts";
 import { SERVER_CARD_TYPE, SERVER_VERSION, serverCard } from "./server-card.ts";
+import { registerPrompts } from "./prompts.ts";
 import { skillCatalog } from "./skills.ts";
 import { toolContext } from "./context.ts";
 import { registerTools } from "./tools.ts";
@@ -69,6 +70,7 @@ export default {
       const context = toolContext(api, me.agent.workspaces);
       registerTools(server, context);
       registerWriteTools(server, context);
+      registerPrompts(server);
       skills.attach(server);
       return server;
     };

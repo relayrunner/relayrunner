@@ -64,6 +64,13 @@ const structuredData = {
       operatingSystem: "macOS, Linux",
       keywords: "GitHub Actions, self-hosted runners, CI runner",
       license: "https://www.apache.org/licenses/LICENSE-2.0",
+      // Free and open source; providers bill their own minutes (FAQ).
+      offers: {
+        "@type": "Offer",
+        price: "0",
+        priceCurrency: "USD",
+        url: `${site}/docs/reference/faq#is-relayrunner-free`,
+      },
       softwareHelp: `${site}/docs`,
       publisher: { "@id": `${site}/#organization` },
     },

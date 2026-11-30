@@ -4,6 +4,9 @@
 //   slashes are dropped by the asset server (html_handling in wrangler.jsonc). /sitemap.xml, where
 //   crawlers look first, goes to the sitemap index. The older well-known MCP card paths go to the
 //   server's own card (apps/agents/src/server-card.ts); /.well-known/ai-catalog.json points there too.
+//   The OAuth discovery paths go to the dashboard's, the auth server the MCP server and API use
+//   (apps/api/src/auth/well-known.ts), for agents that look on the main domain first. /pricing goes
+//   to the FAQ's answer.
 //   /mac/download goes to the newest Mac app DMG, read from the Sparkle feed release.sh writes, so
 //   download links never name a version. /mac goes to the Mac app's docs page.
 // - _headers: long-lived caching for Astro's hashed files in /_astro/ (CSS, JS, fonts). Without
@@ -17,6 +20,8 @@ const appcast = readFileSync(new URL("../public/mac/appcast.xml", import.meta.ur
 const macZip = appcast.match(/<enclosure url="([^"]+\.zip)"/)?.[1];
 if (!macZip) throw new Error("public/mac/appcast.xml has no .zip enclosure to find the DMG from");
 const macDmg = macZip.replace(/\.zip$/, ".dmg");
+
+const AUTH_METADATA = "https://app.relayrunner.dev/.well-known";
 
 writeFileSync(
   new URL("../dist/_redirects", import.meta.url),
@@ -36,6 +41,9 @@ writeFileSync(
     `/mac/download ${macDmg} 302`,
     "/.well-known/mcp.json https://agents.relayrunner.app/mcp/server-card 302",
     "/.well-known/mcp/server-card.json https://agents.relayrunner.app/mcp/server-card 302",
+    `/.well-known/oauth-authorization-server ${AUTH_METADATA}/oauth-authorization-server/api/auth 302`,
+    `/.well-known/openid-configuration ${AUTH_METADATA}/openid-configuration/api/auth 302`,
+    "/pricing /docs/reference/faq#is-relayrunner-free 302",
     "",
   ].join("\n"),
 );

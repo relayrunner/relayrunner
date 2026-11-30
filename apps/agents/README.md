@@ -44,6 +44,10 @@ This Worker holds no secrets and no state. It doesn't call GitHub or the Router:
 | `get_router_settings` | Auto jobs' sizes, the default size, automatic retries and AI                |
 | `send_feedback`       | Writes: reports a bug, confusing result or missing tool to the team         |
 
+## Prompts
+
+`src/prompts.ts` offers example questions over `prompts/list` (`ci_status`, `explain_route`, `explain_failure`, `ci_costs`, `speed_up_ci`, `route_workflows`), which clients show as slash commands or suggestions. Each is one user message that names the tools that answer it; a test checks those names are real tools. Arguments are optional strings.
+
 ## Changing settings
 
 These tools (`src/write-tools.ts`) change a workspace's routing, each through the dashboard's own route:
