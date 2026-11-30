@@ -161,7 +161,9 @@ function AiPage() {
                 Save
               </Button>
             </div>
-            <p className="text-xs text-muted-foreground">Model: {data.model}</p>
+            <p className="text-xs text-muted-foreground">
+              Model: {data.model}, and @cf/cloudflare/clef for job types
+            </p>
           </form>
         </CardContent>
       </Card>
@@ -197,9 +199,11 @@ function AiPage() {
   );
 }
 
-// Clef-flash's input price; output tokens are free.
-const USD_PER_TOKEN = 0.038 / 1_000_000;
-const cost = (tokens: number) => `About ${money(tokens * USD_PER_TOKEN)} a day`;
+// Input prices per token for Clef-flash (failure causes) and Clef (job types); output tokens are free.
+const FLASH_USD_PER_TOKEN = 0.038 / 1_000_000;
+const CLEF_USD_PER_TOKEN = 0.24 / 1_000_000;
+const cost = (tokens: number) =>
+  `${money(tokens * FLASH_USD_PER_TOKEN)} to ${money(tokens * CLEF_USD_PER_TOKEN)} a day`;
 
 function TestCall({ workspaces }: { workspaces: Row[] }) {
   const [workspaceId, setWorkspaceId] = useState(
