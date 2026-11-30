@@ -2,7 +2,7 @@ import type { RunnerStep } from "@relayrunner/runner-order";
 import { describe, expect, test } from "vitest";
 import type { AccountUsage } from "./actions-usage";
 import { sampleFreeMinutes } from "./sample/free-minutes.ts";
-import { barMarks, capText, handoffText, unreachableText } from "./spend-caps";
+import { barMarks, capReached, capText, handoffText, unreachableText } from "./spend-caps";
 
 const account: AccountUsage = {
   installationId: 1,
@@ -143,5 +143,36 @@ describe("Groundbox", () => {
       text: "When Groundbox would hold the job",
       warn: false,
     });
+  });
+});
+
+describe("capReached", () => {
+  const capped = (step: RunnerStep, accounts = [account], spend = {}) =>
+    capReached(step, accounts, blacksmith, spend);
+
+  test("a minutes limit is reached once the used share meets it", () => {
+    expect(capped({ key: "github", limit: { percent: 40 } })).toBe(true);
+    expect(capped({ key: "github", limit: { percent: 50 } })).toBe(false);
+    // The sample's Blacksmith has used 2,140 of 3,000.
+    expect(capped({ key: "blacksmith", limit: { percent: 70 } })).toBe(true);
+    expect(capped({ key: "blacksmith", limit: { percent: 90 } })).toBe(false);
+  });
+
+  test("a spend cap is reached once the month's spend meets it", () => {
+    expect(capped({ key: "ubicloud", spendLimit: { usd: 50 } }, [account], { ubicloud: 50 })).toBe(
+      true,
+    );
+    expect(capped({ key: "ubicloud", spendLimit: { usd: 50 } }, [account], { ubicloud: 12 })).toBe(
+      false,
+    );
+    expect(capped({ key: "ubicloud", spendLimit: { usd: 50 } }, [account], {})).toBe(false);
+    expect(capped({ key: "github", spendLimit: { usd: 5 } }, [{ ...account, netAmount: 6 }])).toBe(
+      true,
+    );
+  });
+
+  test("a step without a cap never is", () => {
+    expect(capped({ key: "github" })).toBe(false);
+    expect(capped({ key: "machine" })).toBe(false);
   });
 });

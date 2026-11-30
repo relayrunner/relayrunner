@@ -55,6 +55,7 @@ import { utcShortDate } from "@/lib/time-zone";
 import { hasQuota, type AccountUsage } from "@/lib/actions-usage";
 import {
   barMarks,
+  capReached,
   capText,
   type Handoff,
   handoffText,
@@ -417,6 +418,8 @@ function StepCard({
   const withQuota = accounts.filter(hasQuota);
   // The free minutes this step's provider counts, if it's one that does.
   const free = isFreeMinutesProvider(step.key) ? (freeMinutes[step.key] ?? null) : null;
+  // Its own cap is used up, so jobs go past it until the month resets, whatever the steps above do.
+  const closed = capReached(step, accounts, freeMinutes, spend);
 
   return (
     <li
@@ -451,7 +454,13 @@ function StepCard({
         </div>
       )}
       <div
-        className={cn("rounded-lg border bg-card", isDragging && "shadow-lg ring-1 ring-ring/40")}
+        className={cn(
+          "rounded-lg border",
+          // A closed step drops its fill for a dashed edge, so it stands apart from the steps that
+          // take jobs.
+          closed ? "border-dashed" : "bg-card",
+          isDragging && "shadow-lg ring-1 ring-ring/40",
+        )}
       >
         <div className="flex flex-wrap items-center gap-2.5 py-2.5 pr-2.5 pl-2">
           {editable ? (
@@ -479,13 +488,21 @@ function StepCard({
                   Next job
                 </span>
               )}
-              {verdict?.state === "skipped" && (
-                <span
-                  title={verdict.reason}
-                  className="rounded-full border px-2 text-[11.5px] text-muted-foreground"
-                >
-                  Skipped
+              {closed ? (
+                <span className="flex items-center gap-1 text-xs text-[var(--rr-run)]">
+                  <CircleSlashIcon aria-hidden className="size-3.5" />
+                  Skipped until {nextCycle(new Date().toISOString())}
                 </span>
+              ) : (
+                verdict?.state === "skipped" && (
+                  <span
+                    title={verdict.reason}
+                    className="flex items-center gap-1 text-xs text-muted-foreground"
+                  >
+                    <CircleSlashIcon aria-hidden className="size-3.5" />
+                    Skipped
+                  </span>
+                )
               )}
             </div>
             {step.key === "machine" && (
@@ -1012,9 +1029,8 @@ function UsageBars({ bars, percent }: { bars: UsageBar[]; percent: number }) {
 /** A step whose cap is used up: the Router passes every job on until the month resets. */
 function CapReached({ resets }: { resets: string }) {
   return (
-    <p className="flex items-start gap-1.5 text-xs text-foreground">
-      <CircleSlashIcon aria-hidden className="mt-px size-3.5 shrink-0 text-[var(--rr-run)]" />
-      Jobs skip this step until {resets}. Raise or remove the cap to use it sooner.
+    <p className="text-xs text-foreground">
+      Cap reached. Raise or remove it to use this step before {resets}.
     </p>
   );
 }

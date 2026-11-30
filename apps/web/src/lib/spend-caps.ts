@@ -5,7 +5,7 @@ import {
   type RunnerStep,
 } from "@relayrunner/runner-order";
 import { hasQuota, type AccountUsage } from "./actions-usage";
-import { type FreeMinutesByProvider, noFreeMinutes } from "./free-minutes";
+import { counted, type FreeMinutesByProvider, noFreeMinutes } from "./free-minutes";
 
 // What the Router's steps say about their spend caps: each cap button, the connector text that
 // says what hands a job on to the next step, and where a usage bar's cap tick sits.
@@ -152,4 +152,34 @@ const TICK_EDGE = 10;
 export function barMarks(used: number, cap: number, full: number) {
   const scale = Math.min(Math.max(full, cap / ((100 - TICK_EDGE) / 100)), cap / (TICK_EDGE / 100));
   return { fill: Math.min((used / scale) * 100, 100), tick: (cap / scale) * 100 };
+}
+
+/**
+ * Whether a step's own cap is used up this month, so the Router passes every job on until the
+ * month resets, whatever the steps above it do. GitHub's minutes limit counts the account furthest
+ * along, like the Router.
+ */
+export function capReached(
+  step: RunnerStep,
+  accounts: AccountUsage[],
+  free: FreeMinutesByProvider,
+  spend: Partial<Record<string, number>> | null,
+) {
+  if ("limit" in step && step.limit) {
+    const percent = step.limit.percent / 100;
+    if (step.key === "github")
+      return accounts
+        .filter(hasQuota)
+        .some((account) => account.usedMinutes >= account.quotaMinutes! * percent);
+    const count = isFreeMinutesProvider(step.key) ? free[step.key] : null;
+    return counted(count) && count.usedMinutes >= count.quotaMinutes * percent;
+  }
+  if ("spendLimit" in step && step.spendLimit) {
+    const spent =
+      step.key === "github"
+        ? accounts.reduce((sum, account) => sum + account.netAmount, 0)
+        : spend?.[step.key];
+    return spent !== undefined && spent >= step.spendLimit.usd;
+  }
+  return false;
 }
