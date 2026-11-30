@@ -67,6 +67,31 @@ export function TipStats({ stats }: { stats: { value: string; unit?: string }[] 
   );
 }
 
+/** Diagonal stripes for an SVG fill (`url(#id)`), drawn in `fill` with gaps between. */
+export function HatchPattern({
+  id,
+  fill,
+  className,
+  opacity,
+}: {
+  id: string;
+  fill?: string;
+  className?: string;
+  opacity?: number;
+}) {
+  return (
+    <pattern
+      id={id}
+      width={5}
+      height={5}
+      patternUnits="userSpaceOnUse"
+      patternTransform="rotate(45)"
+    >
+      <rect width={2} height={5} fill={fill} className={className} opacity={opacity} />
+    </pattern>
+  );
+}
+
 /** A bar segment standing on `bottom`, with its top corners rounded. */
 export function topRounded(x: number, bottom: number, width: number, height: number, r: number) {
   const radius = Math.min(r, width / 2, height);

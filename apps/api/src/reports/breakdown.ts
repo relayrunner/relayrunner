@@ -21,7 +21,7 @@ import {
   type RunFilters,
 } from "@relayrunner/api-types";
 import { type SQL, sql } from "drizzle-orm";
-import { jobTypeKey, readJobTypes } from "../ai/job-type.ts";
+import { readJobTypes } from "../ai/job-type.ts";
 import { aiAccess } from "../ai/settings.ts";
 import { type Db, schema } from "../db/index.ts";
 import { loadPriceBook } from "../providers/prices.ts";
@@ -278,8 +278,7 @@ export async function breakdown(
         return [key, { key }];
       }
       case "job_type": {
-        const key =
-          types?.get(jobTypeKey(Number(values[0]), text(1), String(values[2]))) ?? "unknown";
+        const key = types?.(Number(values[0]), text(1), String(values[2])) ?? "unknown";
         return [key, { key }];
       }
       case "provider": {

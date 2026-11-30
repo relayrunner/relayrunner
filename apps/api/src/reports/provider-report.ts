@@ -176,7 +176,8 @@ interface Group extends Sums {
   bucket: Bucket;
 }
 
-const PUBLIC = sql`coalesce(${repo.private} = 0, 0)`;
+/** A job in a public repo, where GitHub's standard runners are free. */
+export const PUBLIC = sql`coalesce(${repo.private} = 0, 0)`;
 
 // Machines are never a provider, so their jobs are left out in SQL.
 export const where = (workspaceId: string, { from, to }: Window) =>
@@ -200,6 +201,24 @@ function perMinuteOf(
   if (provider !== "github") return listRate(book, provider, env.label, at);
   const cls = runnerClass(labels, runnerGroupName);
   return cls === "other" || cls === "self-hosted" ? null : classRate(book, cls, at);
+}
+
+/**
+ * What a minute of one job cost: nothing on machines and self-hosted runners, or on GitHub's runners
+ * in a public repo; otherwise as perMinuteOf. Null when unknown.
+ */
+export function jobPerMinute(
+  book: PriceBook,
+  provider: string,
+  env: Environment,
+  labels: string[],
+  runnerGroupName: string | null,
+  at: number,
+  isPublic: boolean,
+) {
+  if (provider === "machine" || (provider === "github" && isPublic)) return 0;
+  if (provider === "other") return null;
+  return perMinuteOf(book, provider, env, labels, runnerGroupName, at);
 }
 
 // Every provider runner type the workspace's jobs used, by environment key. Several label sets

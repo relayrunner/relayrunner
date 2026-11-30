@@ -31,6 +31,7 @@ import { getPullRequests, PULL_REQUEST_RANGES, sortSearchParam } from "@/lib/pul
 import {
   type RangeSearch,
   rangeSearch,
+  optionParam,
   textParam,
   unlessDefault,
   useSetSearch,
@@ -48,6 +49,8 @@ import {
 } from "@/lib/usage";
 import { ExportMenu } from "@/components/export-menu";
 import { JobLengths } from "@/components/job-lengths";
+import { RouterFlowChart } from "@/components/router-flow";
+import { FLOW_MEASURES, type FlowMeasure } from "@/lib/router-flow";
 import type { ExportColumn } from "@/lib/table-export";
 
 // As far back as the API keeps jobs, starting on this month since GitHub's included minutes reset
@@ -72,7 +75,8 @@ function load(range: TimeRange, filters: RunFilters): Promise<UsageData> {
 const ranges = rangeSearch(RANGES, DEFAULT_RANGE);
 
 type View = (typeof TABS)[number]["value"];
-type UsageSearch = RangeSearch & RunFilters & { view?: View; repo?: string; sort?: string };
+type UsageSearch = RangeSearch &
+  RunFilters & { view?: View; repo?: string; sort?: string; flow?: FlowMeasure };
 type Loaded =
   | { view: "overview"; usage: UsageData }
   | { view: "pull-requests"; pullRequests: InfiniteData<PullRequestReport, number> };
@@ -108,6 +112,8 @@ export const Route = createFileRoute("/_authed/_workspace/usage")({
     ...ranges.validateSearch(search),
     repo: textParam(search.repo),
     sort: sortSearchParam(parsePullRequestSort(search.sort)),
+    // What Where jobs went sizes by, when not jobs.
+    flow: optionParam(search.flow, FLOW_MEASURES),
     ...parseRunFilters(search),
   }),
   loaderDeps: ({ search }) => ({ view: search.view ?? "overview" }),
@@ -241,6 +247,15 @@ function Overview({ loaded }: { loaded: UsageData }) {
 
           <SectionBoundary>
             <JobLengths report={report} />
+          </SectionBoundary>
+
+          <SectionBoundary>
+            <RouterFlowChart
+              range={range}
+              filters={filters}
+              measure={search.flow ?? "jobs"}
+              onMeasure={(measure) => setSearch({ flow: unlessDefault(measure, "jobs") })}
+            />
           </SectionBoundary>
 
           <SectionBoundary>

@@ -33,9 +33,9 @@ The comparison column lines up the jobs a runner shares with `ubuntu-latest` (or
 
 ## Job types
 
-Where your CI time goes by what each job does: tests, builds, lint, end-to-end tests, deploys and everything else. The [AI model](/docs/dashboard/ai) sorts each job by its name, its workflow and its runner labels, and reads new jobs every hour. You see the run minutes and share for each type, with **Change** against the range before (except for last month). Open a type to see the jobs that take most of its time. The chart below shows the minutes on each day, stacked by type.
+Where your CI time goes by what each job does: tests, builds, lint, end-to-end tests, deploys and everything else. A job named for its work, like `lint` or `deploy web`, is sorted by its name. The [AI model](/docs/dashboard/ai) sorts the rest by their steps, name, workflow and runner labels, and reads new jobs every hour. You see the run minutes and share for each type, with **Change** against the range before (except for last month). Open a type to see the jobs that take most of its time. The chart below shows the minutes on each day, stacked by type.
 
-Jobs the model hasn't read yet, or wasn't sure about, count as **Not sorted**. Time spent waiting for a runner isn't counted. If AI is off for your workspace, the tab asks you to turn it on in Settings.
+Jobs the model hasn't read yet, or wasn't sure about, count as **Not sorted**. Time spent waiting for a runner isn't counted. If AI is off for your workspace, only jobs named for their work are sorted.
 
 ### Setup, build and test
 
