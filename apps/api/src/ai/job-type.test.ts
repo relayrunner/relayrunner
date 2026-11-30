@@ -67,6 +67,7 @@ beforeEach(async () => {
           confidence: unsure.has(input.state.job) ? 0.3 : 0.9,
           probabilities: { [choice]: 0.9 },
         },
+        several: { type: "noul", noul: 0.1 },
       },
       usage: { input_tokens: 150, output_tokens: 10 },
     };

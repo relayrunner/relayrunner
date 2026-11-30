@@ -36,6 +36,14 @@ const jobType = defineClassifier({
         "What does this CI job mostly do? Judge by the job's name and its steps first. The workflow's name is only a hint, since one workflow often holds several kinds of jobs. When a job does several things, pick the main one.",
       criteria: JOB_TYPES,
     },
+    // Not used yet: a second, narrow question to calibrate against. After a week of answers
+    // (kept in ai_cache), check whether unsure kinds are mostly jobs that do several kinds of
+    // work, which would make a low confidence an honest split rather than a wrong answer.
+    several: {
+      type: "noul",
+      instructions:
+        "Does this job do more than one kind of work, such as lint and test, test and build, or build and deploy?",
+    },
   },
   state: (input: JobInput) => ({
     workflow: input.workflow,
