@@ -198,6 +198,21 @@ describe("auto relays", () => {
     expect(preferFirst(order, "namespace")).toBe(order);
   });
 
+  test("preferFirst moves the first step that's on, not one turned off", () => {
+    const order: RunnerOrder = {
+      steps: [
+        { key: "blacksmith", limit: { percent: 80 }, skipped: true },
+        { key: "github" },
+        { key: "blacksmith" },
+      ],
+    };
+    expect(preferFirst(order, "blacksmith").steps).toEqual([
+      { key: "blacksmith" },
+      { key: "blacksmith", limit: { percent: 80 }, skipped: true },
+      { key: "github" },
+    ]);
+  });
+
   test("preferFirst moves only a repeated provider's first step", () => {
     const order: RunnerOrder = {
       steps: [

@@ -235,10 +235,11 @@ export function resolveAutoInputs(
 /**
  * The order with `first`'s first step moved to the top, the rest as they were. A provider that
  * comes back later (Blacksmith's free minutes, then GitHub, then paid Blacksmith) keeps its later
- * steps where they are, so trying it first doesn't jump its paid step ahead of the fallbacks.
+ * steps where they are, so trying it first doesn't jump its paid step ahead of the fallbacks. A
+ * step turned off doesn't count.
  */
 export function preferFirst(order: RunnerOrder, first: RunnerKey | null | undefined): RunnerOrder {
-  const at = first ? order.steps.findIndex((step) => step.key === first) : -1;
+  const at = first ? order.steps.findIndex((step) => step.key === first && !step.skipped) : -1;
   if (at <= 0) return order;
   return { ...order, steps: [order.steps[at]!, ...order.steps.toSpliced(at, 1)] };
 }

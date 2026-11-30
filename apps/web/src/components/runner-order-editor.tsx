@@ -168,6 +168,7 @@ export function RunnerOrderEditor({
   }
 
   const hasMachine = steps.some((step) => step.key === "machine");
+  const onCount = steps.filter((step) => !step.skipped).length;
   function addStep(key: RunnerKey) {
     // A provider already in the order comes back capped, ready to be the next tier.
     const again = steps.some((step) => step.key === key);
@@ -199,7 +200,7 @@ export function RunnerOrderEditor({
                     }
                     index={index}
                     count={steps.length}
-                    lastOn={!step.skipped && steps.filter((other) => !other.skipped).length === 1}
+                    lastOn={!step.skipped && onCount === 1}
                     verdict={preview.steps[index]}
                     editable={editable}
                     accounts={accounts}

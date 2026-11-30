@@ -173,7 +173,11 @@ function RouterPage() {
             setup={setup}
             jobs={auto.jobs?.jobs ?? []}
             defaultSize={auto.jobs?.size ?? AUTO_SIZES[0]}
-            steps={[...new Set(loaded.order.steps.map((step) => step.key))]}
+            steps={[
+              ...new Set(
+                loaded.order.steps.filter((step) => !step.skipped).map((step) => step.key),
+              ),
+            ]}
             onChange={auto.setJob}
             toRoute={new Set(progress.left.map((repo) => repo.id))}
             onSetUp={(repoId) => setRouteStart({ repoId })}

@@ -135,7 +135,6 @@ export function previewRoute(
     !installedApps.includes(step.key);
   // What sends jobs past a step whether or not one above takes them: turned off, its GitHub App
   // missing, or its own cap used up until the month resets.
-
   const standingSkip = (step: RunnerStep) =>
     step.skipped
       ? TURNED_OFF
