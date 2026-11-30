@@ -86,7 +86,7 @@ export const runnerOrderSchema = z.object({
     .array(runnerStepSchema)
     .min(1, "Add at least one provider.")
     .superRefine((steps, ctx) => {
-      if (steps.every((step) => step.skipped))
+      if (steps.length > 0 && steps.every((step) => step.skipped))
         ctx.addIssue({ code: "custom", message: "Keep at least one step turned on." });
       // A provider may come back any number of times with any cap (Blacksmith to 50%, GitHub to
       // 80%, Blacksmith to 90%, then GitHub). Self-hosted comes once: a second step would see the
