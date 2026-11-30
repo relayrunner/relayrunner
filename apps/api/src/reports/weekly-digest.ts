@@ -7,7 +7,6 @@
  * job last week, so each workspace's reads run in their own invocation. Everything is read first
  * and the emails go last, so a task that throws and retries hasn't sent anything yet. Nothing is
  * stored. People turn it off in Account settings › Email or from the email's unsubscribe link.
- * Until it's released, only workspaces with the weekly-digest flag get it.
  */
 import type { DigestChange, DigestProvider, WeeklyDigestInput } from "@relayrunner/email";
 import { providerName, providerOfEnvironment } from "@relayrunner/providers";
@@ -16,7 +15,6 @@ import { type Db, createDb, schema } from "../db/index.ts";
 import { workspaceRecipients } from "../notifications.ts";
 import { sendEmail } from "../email.ts";
 import type { Env } from "../env.ts";
-import { isWorkspaceFlagOn } from "../flags.ts";
 import { enqueueInstallationTasks } from "../github/installation-queue.ts";
 import { workspaceActionsUsage } from "../providers/actions-billing.ts";
 import { currentProviders, isCatalogProvider } from "../providers/provider-catalog.ts";
@@ -91,11 +89,7 @@ export async function sendWeeklyDigest(env: Env, workspaceId: string, from: numb
     .select({ name: schema.workspace.name, slug: schema.workspace.slug })
     .from(schema.workspace)
     .where(eq(schema.workspace.id, workspaceId));
-  if (
-    !workspace ||
-    !(await isWorkspaceFlagOn(env, "weekly-digest", { id: workspaceId, ...workspace }))
-  )
-    return;
+  if (!workspace) return;
   const recipients = await workspaceRecipients(db, workspaceId, "weekly-digest");
   if (!recipients.length) return;
   const digest = await collectWeeklyDigest(db, workspaceId, workspace.name, {

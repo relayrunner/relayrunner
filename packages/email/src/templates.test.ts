@@ -222,7 +222,7 @@ describe("templates", () => {
 
     it("leads with the numbers and what changed, escaping the workspace name", () => {
       const email = renderWeeklyDigestEmail(digest);
-      expect(email.subject).toBe("Your CI last week: 12.4K minutes, 94% passed (Acme <&> Co)");
+      expect(email.subject).toBe("Your CI, Nov 23 – 29: 12.4K minutes, 94% passed (Acme <&> Co)");
       expect(email.html).toContain("Acme &lt;&amp;&gt; Co · Nov 23 – 29");
       expect(email.html).not.toContain("Acme <&> Co");
       expect(email.html).toContain("+14%");

@@ -203,14 +203,13 @@ describe("weekly digest email", () => {
       ...env,
       DASHBOARD_URL: "https://app.example",
       EMAIL: { send },
-      FLAGS: { getBooleanValue: async () => true },
     } as unknown as Env;
     await sendWeeklyDigest(mailEnv, workspace.id, WEEK);
 
     expect(send.mock.calls.map(([message]) => message.to)).toEqual([owner.user.email]);
     expect(member.user.email).not.toBe(owner.user.email);
     const sent = send.mock.calls[0]![0];
-    expect(sent.subject).toBe("Your CI last week: 12 minutes, 100% passed (Mail)");
+    expect(sent.subject).toBe("Your CI, Jan 6 – 12: 12 minutes, 100% passed (Mail)");
     expect(sent.html).toContain("https://app.example/usage?workspace=digest-mail");
     const url = sent.headers["List-Unsubscribe"]!.slice(1, -1);
     expect(url).toMatch(/^https:\/\/app\.example\/api\/unsubscribe\//);
@@ -225,15 +224,6 @@ describe("weekly digest email", () => {
     expect(done.status).toBe(200);
     send.mockClear();
     await sendWeeklyDigest(mailEnv, workspace.id, WEEK);
-    expect(send).not.toHaveBeenCalled();
-  });
-
-  test("sends nothing while the workspace doesn't have the flag", async () => {
-    const owner = await testing.signIn(env);
-    const { workspace } = await testing.createWorkspace(env, owner.cookie, "Off", "digest-off");
-    await job(workspace.installationId, WEEK + DAY_MS, { minutes: 5 });
-    const send = vi.fn(async () => ({ messageId: "m" }));
-    await sendWeeklyDigest({ ...env, EMAIL: { send } } as unknown as Env, workspace.id, WEEK);
     expect(send).not.toHaveBeenCalled();
   });
 });

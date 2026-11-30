@@ -220,7 +220,7 @@ export function renderWeeklyDigestEmail(input: WeeklyDigestInput): RenderedEmail
   ].join("\n");
 
   const email = renderEmailCard({
-    subject: `Your CI last week: ${compact(input.minutes)} minutes${passed ? `, ${passed}` : ""} (${input.workspace})`,
+    subject: `Your CI, ${input.period}: ${compact(input.minutes)} minutes${passed ? `, ${passed}` : ""} (${input.workspace})`,
     preheader: input.changes.length ? input.changes.map((c) => c.lead).join(" ") : sub,
     overline: `${input.workspace} · ${input.period}`,
     title: "Your CI last week",
