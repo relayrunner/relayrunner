@@ -1,0 +1,5 @@
+# The dashboard sits behind sign-in. /evaluate/<provider> is public and fine to crawl; the API,
+# including the GitHub sign-up and install redirects, is not a page.
+User-agent: *
+Disallow: /api/
+Disallow: /admin
