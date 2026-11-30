@@ -16,7 +16,9 @@ export type InstallationTask =
   // One installation's last days of signals (src/reports/signals.ts), hourly.
   | { kind: "signals"; installationId: number }
   // A new installation's recent runs, read from GitHub once (src/ingest/run-history.ts).
-  | { kind: "run-history"; installationId: number };
+  | { kind: "run-history"; installationId: number }
+  // One workspace's weekly CI digest for the week starting at `from` (src/reports/weekly-digest.ts).
+  | { kind: "weekly-digest"; workspaceId: string; from: number };
 
 // sendBatch takes at most 100 messages.
 const SEND_BATCH = 100;

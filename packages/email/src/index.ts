@@ -15,3 +15,9 @@ export { renderMachineConnectedEmail } from "./machine-connected.ts";
 export { renderMachineTakenOverEmail, type ConnectionPlace } from "./machine-taken-over.ts";
 export { renderPriceCheckEmail } from "./price-check.ts";
 export { renderWelcomeEmail } from "./welcome.ts";
+export {
+  renderWeeklyDigestEmail,
+  type DigestChange,
+  type DigestProvider,
+  type WeeklyDigestInput,
+} from "./weekly-digest.ts";

@@ -9,15 +9,15 @@
  * two reminders over a week, then quiet): to the workspace's owners and admins by email, and to
  * operators in Slack.
  */
-import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import { and, eq, isNotNull, isNull } from "drizzle-orm";
 import type { WorkspaceProblem } from "@relayrunner/email";
 import { providerName } from "@relayrunner/providers";
 import { type Db, schema } from "../db/index.ts";
 import { sendEmail } from "../email.ts";
+import { workspaceRecipients } from "../notifications.ts";
 import type { Env } from "../env.ts";
 import { installationSettingsUrl } from "../github/github.ts";
 import { type HealthAlert, recordOutcomes } from "./health-issues.ts";
-import { MANAGER_ROLES } from "../auth/roles.ts";
 
 /** A problem, its health issue key, and what operators read about it. */
 export type IntegrationProblem = WorkspaceProblem & {
@@ -132,25 +132,18 @@ export async function emailWorkspaceAdmins(env: Env, db: Db, alerts: HealthAlert
 }
 
 async function emailProblem(env: Env, db: Db, problem: IntegrationProblem, reminder: boolean) {
-  const admins = await db
-    .select({ userId: schema.user.id, email: schema.user.email, workspace: w.name })
-    .from(schema.workspaceMember)
-    .innerJoin(schema.user, eq(schema.user.id, schema.workspaceMember.userId))
-    .innerJoin(w, eq(w.id, schema.workspaceMember.workspaceId))
-    .where(
-      and(
-        eq(schema.workspaceMember.workspaceId, problem.workspaceId),
-        inArray(schema.workspaceMember.role, [...MANAGER_ROLES]),
-      ),
-    );
+  const [admins, [named]] = await Promise.all([
+    workspaceRecipients(db, problem.workspaceId, "integration-problem"),
+    db.select({ name: w.name }).from(w).where(eq(w.id, problem.workspaceId)),
+  ]);
+  if (!named) return;
   const { key: _key, workspaceId: _workspaceId, summary: _summary, ...context } = problem;
   await Promise.all(
-    admins.map(({ userId, email, workspace }) =>
+    admins.map(({ email }) =>
       sendEmail(env, {
         to: email,
-        userId,
         template: "integration-problem",
-        context: { ...context, workspace, reminder },
+        context: { ...context, workspace: named.name, reminder },
       }),
     ),
   );

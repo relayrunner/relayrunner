@@ -3,6 +3,7 @@ import { createMiddleware } from "hono/factory";
 import { FLAG_KEYS, type FlagKey, type Flags } from "@relayrunner/api-types";
 import { AppError } from "@relayrunner/errors";
 import type { AppEnv } from "./app.ts";
+import type { Env } from "./env.ts";
 import { isOperator } from "./auth/roles.ts";
 import { log } from "./log.ts";
 
@@ -42,7 +43,7 @@ export function flagContext(c: Context<AppEnv>) {
 export async function isFlagOn(c: Context<AppEnv>, key: FlagKey): Promise<boolean> {
   const cached = c.var.flags?.[key];
   if (cached !== undefined) return cached;
-  const value = await evaluate(c, key);
+  const value = await evaluate(c.env, key, flagContext(c));
   c.set("flags", { ...c.var.flags, [key]: value });
   return value;
 }
@@ -64,11 +65,27 @@ export function requireFlag(key: FlagKey) {
   });
 }
 
-async function evaluate(c: Context<AppEnv>, key: string) {
-  const flags = c.env.FLAGS;
+/**
+ * Whether `key` is on for a workspace outside a request, such as in a cron task. Rules that target
+ * the workspace's id or slug apply; with no user, the workspace stands in for the targeting key.
+ */
+export function isWorkspaceFlagOn(
+  env: Pick<Env, "FLAGS">,
+  key: FlagKey,
+  workspace: { id: string; slug: string },
+) {
+  return evaluate(env, key, {
+    targetingKey: workspace.id,
+    workspaceId: workspace.id,
+    workspaceSlug: workspace.slug,
+  });
+}
+
+async function evaluate(env: Pick<Env, "FLAGS">, key: string, context: Record<string, string>) {
+  const flags = env.FLAGS;
   if (!flags) return false;
   try {
-    return await flags.getBooleanValue(key, false, flagContext(c));
+    return await flags.getBooleanValue(key, false, context);
   } catch (error) {
     // The binding returns the default for known failures; anything else stays off too.
     log.warn("flags.evaluation_failed", "flag evaluation failed", { flag: key, error });

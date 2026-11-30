@@ -13,6 +13,7 @@ import {
   renderMachineTakenOverEmail,
   renderPriceCheckEmail,
   renderWelcomeEmail,
+  renderWeeklyDigestEmail,
   type ConnectionPlace,
   type RenderedEmail,
   type WorkspaceProblem,
@@ -23,6 +24,7 @@ import { createDb } from "./db/index.ts";
 import type { DistributiveOmit } from "./machines/machines.ts";
 import { isNotificationType, operatorRecipients, wantsEmail } from "./notifications.ts";
 import { log } from "./log.ts";
+import type { WeeklyDigest } from "./reports/weekly-digest.ts";
 
 // send.relayrunner.app is the domain onboarded for Email Sending. Keep EMAIL_FROM inside the
 // binding's allowed_sender_addresses in wrangler.jsonc.
@@ -73,6 +75,11 @@ export type EmailArgs = (
         applied: PriceChange[];
         failures: { provider: string; error: string }[];
       };
+    }
+  | {
+      to: string;
+      template: "weekly-digest";
+      context: WeeklyDigest & { slug: string; unsubscribeUrl: string };
     }
   | {
       to: string;
@@ -130,6 +137,17 @@ function render(env: Env, args: EmailArgs): RenderedEmail {
     }
     case "feedback":
       return renderFeedbackEmail(args.context);
+    case "weekly-digest": {
+      const { slug, ...digest } = args.context;
+      // Links open the digest's workspace, whichever one the reader had open last.
+      const page = (path: string) => `${dashboard}${path}?workspace=${encodeURIComponent(slug)}`;
+      return renderWeeklyDigestEmail({
+        ...digest,
+        changes: digest.changes.map((change) => ({ ...change, url: page(change.url) })),
+        usageUrl: page("/usage"),
+        settingsUrl: `${dashboard}/settings/notifications`,
+      });
+    }
   }
 }
 
@@ -154,11 +172,12 @@ export async function sendEmail(env: Env, args: EmailArgs): Promise<void> {
     return;
   }
   try {
-    const { subject, text, html } = rendered;
+    const { subject, text, html, headers } = rendered;
     await env.EMAIL.send({
       to: args.to,
       from: { name: "RelayRunner", email: env.EMAIL_FROM || DEFAULT_FROM },
       ...(args.replyTo && { replyTo: args.replyTo }),
+      ...(headers && { headers }),
       subject,
       text,
       html,

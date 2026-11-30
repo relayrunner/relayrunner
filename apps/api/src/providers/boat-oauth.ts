@@ -14,6 +14,7 @@
 // that died mid-refresh doesn't strand the row; the next one sends the same refresh token again,
 // which Boat answers within a minute.
 import { and, eq } from "drizzle-orm";
+import { base64url } from "../base64url.ts";
 import { type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { ProviderAuthError, ProviderApiError } from "../provider-billing/types.ts";
@@ -73,12 +74,6 @@ export function parseGrant(opened: string): BoatGrant | null {
     return null;
   }
 }
-
-const base64url = (bytes: Uint8Array) =>
-  btoa(String.fromCharCode(...bytes))
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replace(/=+$/, "");
 
 /** A PKCE verifier and its S256 challenge, plus a random state. */
 export async function pkce(): Promise<{ verifier: string; challenge: string; state: string }> {

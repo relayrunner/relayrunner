@@ -3,6 +3,7 @@ import { useState } from "react";
 import { PageHeader } from "@/components/page-header";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { errorText } from "@/lib/api";
+import { useFlag } from "@/lib/flags";
 import { listNotifications, setNotification, type NotificationSetting } from "@/lib/notifications";
 
 export const Route = createFileRoute("/_authed/_workspace/settings/notifications")({
@@ -20,6 +21,11 @@ const EMAILS: Record<string, { label: string; description: string }> = {
     label: "Integration problems",
     description:
       "When something in a workspace you own or admin stops working, like the GitHub App being paused.",
+  },
+  "weekly-digest": {
+    label: "Weekly CI digest",
+    description:
+      "On Mondays, last week's CI minutes, spend and what changed, for each workspace you own or admin.",
   },
   feedback: {
     label: "Feedback",
@@ -42,7 +48,10 @@ const EMAILS: Record<string, { label: string; description: string }> = {
 function NotificationSettingsPage() {
   const { user } = Route.useRouteContext();
   const { notifications } = Route.useLoaderData();
-  const known = notifications.filter((n) => EMAILS[n.type]);
+  const digest = useFlag("weekly-digest");
+  const known = notifications.filter(
+    (n) => EMAILS[n.type] && (n.type !== "weekly-digest" || digest),
+  );
   const yours = known.filter((n) => !n.operator);
   const operator = known.filter((n) => n.operator);
 

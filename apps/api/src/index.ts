@@ -9,6 +9,7 @@ import type { Env } from "./env.ts";
 import { purgeOldJobTimings } from "./ingest/job-timings.ts";
 import { loadCatalog } from "./providers/provider-catalog.ts";
 import { sendOperatorDigests } from "./operator/operator-digest.ts";
+import { enqueueWeeklyDigests } from "./reports/weekly-digest.ts";
 import { handleOperatorPingBatch, sendOperatorPings } from "./operator/operator-pings.ts";
 import { OPERATOR_PINGS_QUEUE, type OperatorPingMessage } from "./operator/ping-queue.ts";
 import { sendProductEvents } from "./operator/product-events.ts";
@@ -78,7 +79,8 @@ export default {
   // provider account and drop its old usage (src/providers/provider-sync.ts), drop expired cached AI
   // answers (src/ingest/retention.ts), and queue each installation's
   // signals (src/reports/signals.ts), and save new actions/runner releases (src/machines/runner-releases.ts). Daily: check providers' price pages
-  // (src/providers/price-check.ts), and post the operator digests to Slack (src/operator/operator-digest.ts).
+  // (src/providers/price-check.ts), post the operator digests to Slack (src/operator/operator-digest.ts),
+  // and on Mondays queue each workspace's weekly CI digest email (src/reports/weekly-digest.ts).
   async scheduled(controller, env) {
     const at = new Date(controller.scheduledTime);
     const db = createDb(env.DB);
@@ -97,7 +99,10 @@ export default {
       : controller.cron === PRICE_CRON
         ? { checkPrices: checkPrices(env, at) }
         : controller.cron === DIGEST_CRON
-          ? { sendOperatorDigests: sendOperatorDigests(env, at) }
+          ? {
+              sendOperatorDigests: sendOperatorDigests(env, at),
+              enqueueWeeklyDigests: enqueueWeeklyDigests(env, at),
+            }
           : {
               checkDeadLetterGrowth: checkDeadLetterGrowth(env),
               purgeOldJobTimings: purgeOldJobTimings(db),

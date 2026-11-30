@@ -21,6 +21,7 @@ import { classifyJobTypes } from "../ai/job-type.ts";
 import { type Outcome, recordOutcomes } from "../operator/health-issues.ts";
 import { importRunHistory } from "../ingest/run-history.ts";
 import { log } from "../log.ts";
+import { sendWeeklyDigest } from "../reports/weekly-digest.ts";
 
 export function runInstallationTask(env: Env, task: InstallationTask): Promise<void> {
   switch (task.kind) {
@@ -34,6 +35,8 @@ export function runInstallationTask(env: Env, task: InstallationTask): Promise<v
       return signals(env, task.installationId);
     case "run-history":
       return importRunHistory(env, task.installationId);
+    case "weekly-digest":
+      return sendWeeklyDigest(env, task.workspaceId, task.from);
   }
 }
 

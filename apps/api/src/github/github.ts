@@ -2,6 +2,7 @@
 // workspace through the GitHub App install page.
 
 import { listAll } from "./github-api.ts";
+import { base64url, fromBase64url } from "../base64url.ts";
 
 // The slice of a GitHub App installation the gateway stores. Both GET /user/installations and
 // installation webhooks send this shape.
@@ -141,18 +142,6 @@ async function hmac(secret: string, data: string) {
   return new Uint8Array(
     await crypto.subtle.sign("HMAC", key, encoder.encode(`github-install-state:${data}`)),
   );
-}
-
-function base64url(bytes: Uint8Array) {
-  return btoa(String.fromCharCode(...bytes))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-}
-
-function fromBase64url(text: string) {
-  const binary = atob(text.replace(/-/g, "+").replace(/_/g, "/"));
-  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
 }
 
 function timingSafeEqual(a: string, b: string) {

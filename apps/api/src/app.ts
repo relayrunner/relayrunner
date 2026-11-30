@@ -25,6 +25,7 @@ import { githubRoutes } from "./routes/github.ts";
 import { healthRoutes } from "./routes/health.ts";
 import { machineRoutes } from "./routes/machines/index.ts";
 import { meRoutes } from "./routes/me.ts";
+import { unsubscribeRoutes } from "./unsubscribe.ts";
 import { jobTimesRoutes } from "./routes/job-times.ts";
 import { signalRoutes } from "./routes/signals.ts";
 import { statusRoutes } from "./routes/status.ts";
@@ -68,9 +69,11 @@ app.use("*", (c, next) =>
   }),
 );
 
-// Public routes. These never touch auth or D1.
+// Public routes. These never touch auth, and only the unsubscribe link touches D1.
 app.route("/health", healthRoutes);
 app.route("/status", statusRoutes);
+// Signed unsubscribe links from emails: no session, only D1 when one is used.
+app.route("/unsubscribe", unsubscribeRoutes);
 // Operator admin: everything under /api/admin checks the Access JWT (docs/cloudflare-access.md).
 // Webhook dead letters need no session or D1, so they work while D1 is down.
 app.use("/admin/*", requireAccess);

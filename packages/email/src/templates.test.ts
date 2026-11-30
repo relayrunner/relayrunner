@@ -8,7 +8,10 @@ import {
   renderMachineConnectedEmail,
   renderMachineTakenOverEmail,
   renderWelcomeEmail,
+  renderWeeklyDigestEmail,
+  type WeeklyDigestInput,
 } from "./index.ts";
+import { compact, usd } from "./weekly-digest.ts";
 
 describe("templates", () => {
   it("feedback from an agent names who sent it and escapes every agent-written field", () => {
@@ -176,5 +179,86 @@ describe("templates", () => {
     expect(email.subject).toBe("[prices] 1 price changed");
     expect(email.text).toContain("Applied from the providers' own price files:");
     expect(email.text).not.toContain("Waiting for your approval");
+  });
+
+  describe("weekly digest", () => {
+    const digest: WeeklyDigestInput = {
+      workspace: "Acme <&> Co",
+      period: "Nov 23 – 29",
+      minutes: 12_400,
+      runs: 1284,
+      passed: 94,
+      spend: 35,
+      prior: { minutes: 10_900, runs: 1211, passed: 96, spend: 58 },
+      dayLabels: ["M", "T", "W", "T", "F", "S", "S"],
+      providers: [
+        {
+          id: "machine",
+          name: "Your machines",
+          minutes: 6900,
+          perDay: [1150, 1240, 1310, 1190, 1080, 420, 510],
+          spend: 0,
+        },
+        {
+          id: "blacksmith",
+          name: "Blacksmith",
+          minutes: 2200,
+          perDay: [380, 410, 430, 400, 360, 100, 120],
+          spend: 35,
+        },
+      ],
+      changes: [
+        {
+          lead: "e2e fails more often.",
+          detail: "31 failed jobs, up from 9.",
+          url: "https://app.example/history",
+        },
+      ],
+      workflows: [{ name: "ci", repository: "acme/web", minutes: 4100 }],
+      usageUrl: "https://app.example/usage?workspace=acme",
+      settingsUrl: "https://app.example/settings/notifications",
+      unsubscribeUrl: "https://app.example/api/unsubscribe/t",
+    };
+
+    it("leads with the numbers and what changed, escaping the workspace name", () => {
+      const email = renderWeeklyDigestEmail(digest);
+      expect(email.subject).toBe("Your CI last week: 12.4K minutes, 94% passed (Acme <&> Co)");
+      expect(email.html).toContain("Acme &lt;&amp;&gt; Co · Nov 23 – 29");
+      expect(email.html).not.toContain("Acme <&> Co");
+      expect(email.html).toContain("+14%");
+      expect(email.html).toContain("was $58");
+      expect(email.html).toContain("Minutes by day");
+      expect(email.text).toContain("- e2e fails more often. 31 failed jobs, up from 9.");
+      expect(email.text).toContain(
+        "Unsubscribe from the weekly digest: https://app.example/api/unsubscribe/t",
+      );
+      expect(email.headers).toEqual({
+        "List-Unsubscribe": "<https://app.example/api/unsubscribe/t>",
+        "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+      });
+    });
+
+    it("hides empty sections and leaves the headers off a local http link", () => {
+      const email = renderWeeklyDigestEmail({
+        ...digest,
+        prior: null,
+        changes: [],
+        unsubscribeUrl: "http://localhost:5173/api/unsubscribe/t",
+      });
+      expect(email.html).not.toContain("What changed");
+      expect(email.html).not.toContain("was $");
+      expect(email.headers).toBeUndefined();
+    });
+
+    it("keeps numbers short", () => {
+      expect([950, 1000, 12_400, 999_999, 1_250_000].map(compact)).toEqual([
+        "950",
+        "1K",
+        "12.4K",
+        "1M",
+        "1.3M",
+      ]);
+      expect([0, 3.4, 35.2, 1234].map(usd)).toEqual(["$0", "$3.40", "$35", "$1.2K"]);
+    });
   });
 });

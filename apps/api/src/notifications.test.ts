@@ -28,12 +28,14 @@ describe("/api/me/notifications", () => {
     expect(await list(person.cookie)).toEqual([
       { type: "machine-connected", operator: false, enabled: true },
       { type: "integration-problem", operator: false, enabled: true },
+      { type: "weekly-digest", operator: false, enabled: true },
     ]);
 
     const op = await operator();
     expect(await list(op.cookie)).toEqual([
       { type: "machine-connected", operator: false, enabled: true },
       { type: "integration-problem", operator: false, enabled: true },
+      { type: "weekly-digest", operator: false, enabled: true },
       { type: "feedback", operator: true, enabled: false },
       { type: "dead-letter-alert", operator: true, enabled: false },
       { type: "health-alert", operator: true, enabled: false },

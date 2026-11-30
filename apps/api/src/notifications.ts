@@ -4,15 +4,17 @@
  * list always send: the welcome email (sent once, before anyone could choose) and a machine taken
  * over (it's how you learn someone else has your machine's token).
  */
-import { and, eq, isNull, or } from "drizzle-orm";
+import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import { schema, type Db } from "./db/index.ts";
-import { isOperator } from "./auth/roles.ts";
+import { isOperator, MANAGER_ROLES } from "./auth/roles.ts";
 
 export const NOTIFICATION_TYPES = {
   // To the person who approved the machine in the CLI.
   "machine-connected": { operator: false, on: true },
   // To a workspace's owners and admins when one of its integrations stops working.
   "integration-problem": { operator: false, on: true },
+  // To a workspace's owners and admins on Mondays: its CI last week (src/reports/weekly-digest.ts).
+  "weekly-digest": { operator: false, on: true },
   // Operator alerts always go to the team inbox (FEEDBACK_EMAIL, OPERATOR_ALERT_EMAIL). An
   // operator can also get a copy at their own address; off by default, since the team inbox
   // forwards to operators already.
@@ -74,16 +76,35 @@ export async function operatorRecipients(db: Db, type: NotificationType) {
     .select({ email: schema.user.email })
     .from(schema.user)
     .leftJoin(setting, and(eq(setting.userId, schema.user.id), eq(setting.type, type)))
-    .where(
-      and(
-        eq(schema.user.role, "operator"),
-        NOTIFICATION_TYPES[type].on
-          ? or(isNull(setting.enabled), eq(setting.enabled, true))
-          : eq(setting.enabled, true),
-      ),
-    );
+    .where(and(eq(schema.user.role, "operator"), wanted(type)));
   return rows.map((row) => row.email);
 }
+
+/** A workspace's owners and admins who want this email, for the emails about a workspace. */
+export async function workspaceRecipients(db: Db, workspaceId: string, type: NotificationType) {
+  const member = schema.workspaceMember;
+  const setting = schema.notificationSetting;
+  return db
+    .select({ userId: schema.user.id, email: schema.user.email })
+    .from(member)
+    .innerJoin(schema.user, eq(schema.user.id, member.userId))
+    .leftJoin(setting, and(eq(setting.userId, member.userId), eq(setting.type, type)))
+    .where(
+      and(
+        eq(member.workspaceId, workspaceId),
+        inArray(member.role, [...MANAGER_ROLES]),
+        wanted(type),
+      ),
+    );
+}
+
+// The setting join's condition for "wants this type": its choice, or the type's default.
+const wanted = (type: NotificationType) => {
+  const setting = schema.notificationSetting;
+  return NOTIFICATION_TYPES[type].on
+    ? or(isNull(setting.enabled), eq(setting.enabled, true))
+    : eq(setting.enabled, true);
+};
 
 /** What the user chose for each type they changed. */
 async function choices(db: Db, userId: string) {
