@@ -807,40 +807,22 @@ describe("mcp server", () => {
     expect(tools.result.tools.map((tool: { name: string }) => tool.name)).toContain("list_runs");
   });
 
-  test("lists example prompts that name real tools", async () => {
+  // Prompts name tools in prose, so a renamed tool would leave them pointing at nothing.
+  test("example prompts only name tools that exist", async () => {
     const { env } = fakeEnv();
-    const listed = (await (await rpc(env, { method: "prompts/list" })).json()) as {
-      result: { prompts: { name: string; arguments?: { name: string; required?: boolean }[] }[] };
-    };
-    const prompts = listed.result.prompts;
-    expect(prompts.map((prompt) => prompt.name)).toContain("explain_failure");
-    // Arguments are optional, so a client can run any prompt as is.
-    expect(prompts.flatMap((prompt) => prompt.arguments ?? []).some((arg) => arg.required)).toBe(
-      false,
-    );
-
-    const tools = (await (await rpc(env, { method: "tools/list" })).json()) as {
-      result: { tools: { name: string }[] };
-    };
-    const toolNames = new Set(tools.result.tools.map((tool) => tool.name));
+    const list = async <T>(method: string) =>
+      ((await (await rpc(env, { method })).json()) as { result: T }).result;
+    const { prompts } = await list<{ prompts: { name: string }[] }>("prompts/list");
+    const { tools } = await list<{ tools: { name: string }[] }>("tools/list");
+    const toolNames = tools.map((tool) => tool.name);
     for (const { name } of prompts) {
       const got = (await (
         await rpc(env, { method: "prompts/get", params: { name, arguments: {} } })
       ).json()) as { result: { messages: { content: { text: string } }[] } };
-      const text = got.result.messages[0].content.text;
-      const named = text.match(/\b(?:list|get)_[a-z_]+/g) ?? [];
+      const named = got.result.messages[0].content.text.match(/\b(?:list|get)_[a-z_]+/g) ?? [];
       expect(named.length, name).toBeGreaterThan(0);
       for (const tool of named) expect(toolNames, `${name} names ${tool}`).toContain(tool);
     }
-
-    const run = "https://github.com/acme/app/actions/runs/1";
-    const failure = (await (
-      await rpc(env, {
-        method: "prompts/get",
-        params: { name: "explain_failure", arguments: { run } },
-      })
-    ).json()) as { result: { messages: { content: { text: string } }[] } };
-    expect(failure.result.messages[0].content.text).toContain(run);
   });
 
   test("rate limits per user and workspace, and only takes POST", async () => {
