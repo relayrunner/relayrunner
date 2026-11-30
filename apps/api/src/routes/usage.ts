@@ -21,6 +21,7 @@ import {
 import { AppError } from "@relayrunner/errors";
 import { z } from "zod";
 import { breakdown } from "../reports/breakdown.ts";
+import { routerFlow } from "../reports/router-flow.ts";
 
 const BreakdownQuery = z.object({
   by: z.enum(BREAKDOWN_BY),
@@ -45,7 +46,8 @@ const PullRequestQuery = z.object({
 // filters (src/reports/run-filters.ts). /checks is what the free checks
 // saved over the same range, for the Usage and Activity pages. /actions is each connected GitHub
 // account's Actions minutes this billing cycle, read from GitHub billing (#116). /pull-requests is
-// CI minutes per pull request (one ?repo=, in ?sort= order, a page at ?offset=&limit=). /breakdown is every job's minutes cut one way, for agents
+// CI minutes per pull request (one ?repo=, in ?sort= order, a page at ?offset=&limit=). /flow is
+// where jobs went through the router, for the flow chart. /breakdown is every job's minutes cut one way, for agents
 // (src/reports/breakdown.ts).
 // As far back as job_timing_daily and activity_event keep.
 const USAGE_RANGE = { maxDays: JOB_TIMING_RETENTION_DAYS, defaultDays: 30 };
@@ -55,6 +57,13 @@ export const usageRoutes = new Hono<AppEnv>()
     const query = c.req.query();
     const window = requireWindow(query, USAGE_RANGE);
     return c.json(await usageReport(c.var.db, c.var.workspace.id, window, parseRunFilters(query)));
+  })
+  // Each repo's jobs by how the router placed them and the provider that ran them
+  // (src/reports/router-flow.ts). A range past RAW_RETENTION_DAYS reads its last days.
+  .get("/flow", requireUser, requireWorkspace, async (c) => {
+    const query = c.req.query();
+    const window = requireWindow(query, USAGE_RANGE);
+    return c.json(await routerFlow(c.var.db, c.var.workspace.id, window, parseRunFilters(query)));
   })
   // CI minutes per pull request (src/reports/pull-request-minutes.ts), as far back as job_timing
   // keeps its own rows.

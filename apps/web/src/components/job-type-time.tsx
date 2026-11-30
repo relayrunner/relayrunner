@@ -6,7 +6,7 @@ import { ChevronRightIcon } from "lucide-react";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { Change } from "@/components/change";
 import { Count } from "@/components/count";
-import { countStat, TipHead, TipStats } from "@/components/chart-parts";
+import { countStat, HatchPattern, TipHead, TipStats } from "@/components/chart-parts";
 import { ShareBar } from "@/components/share-bar";
 import { Legend, StackedBars, Swatch } from "@/components/stacked-bars";
 import { TypeInside } from "@/components/job-phases";
@@ -318,17 +318,7 @@ function Daily({ summary }: { summary: TypeSummary }) {
         format={(minutes) => `${minutesText(minutes * 60_000)} min`}
         label="Run minutes on each day, stacked by job type"
         totalText={(total) => `${minutesText(total * 60_000)} min`}
-        defs={
-          <pattern
-            id={HATCH}
-            width={5}
-            height={5}
-            patternUnits="userSpaceOnUse"
-            patternTransform="rotate(45)"
-          >
-            <rect width={2} height={5} fill={typeColor("none")} />
-          </pattern>
-        }
+        defs={<HatchPattern id={HATCH} fill={typeColor("none")} />}
       />
       <Legend series={series} />
     </section>
