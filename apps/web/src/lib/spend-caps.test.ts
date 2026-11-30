@@ -171,6 +171,13 @@ describe("capReached", () => {
     );
   });
 
+  test("a step with both caps closes at either", () => {
+    const step: RunnerStep = { key: "blacksmith", limit: { percent: 90 }, spendLimit: { usd: 50 } };
+    expect(capped(step, [account], { blacksmith: 60 })).toBe(true);
+    expect(capped(step, [account], { blacksmith: 10 })).toBe(false);
+    expect(capped({ ...step, limit: { percent: 70 } }, [account], { blacksmith: 10 })).toBe(true);
+  });
+
   test("a step without a cap never is", () => {
     expect(capped({ key: "github" })).toBe(false);
     expect(capped({ key: "machine" })).toBe(false);

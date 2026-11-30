@@ -51,11 +51,10 @@ import {
 import { TipHead, TipNote, TipRow } from "@/components/chart-parts";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { utcShortDate } from "@/lib/time-zone";
+import { monthReset } from "@/lib/time-zone";
 import { hasQuota, type AccountUsage } from "@/lib/actions-usage";
 import {
   barMarks,
-  capReached,
   capText,
   type Handoff,
   handoffText,
@@ -132,7 +131,7 @@ export function RunnerOrderEditor({
   const steps = items.map((item) => item.step);
   const [status, setStatus] = useState<SaveStatus>({ kind: "idle" });
   const dirty = JSON.stringify(steps) !== JSON.stringify(saved.steps);
-  const preview = previewRoute(steps, machines, accounts, freeMinutes);
+  const preview = previewRoute(steps, machines, accounts, freeMinutes, { spend, installedApps });
   const limits = limitAvailability(accounts);
 
   function change(next: StepItem[]) {
@@ -418,8 +417,8 @@ function StepCard({
   const withQuota = accounts.filter(hasQuota);
   // The free minutes this step's provider counts, if it's one that does.
   const free = isFreeMinutesProvider(step.key) ? (freeMinutes[step.key] ?? null) : null;
-  // Its own cap is used up, so jobs go past it until the month resets, whatever the steps above do.
-  const closed = capReached(step, accounts, freeMinutes, spend);
+  // Why jobs go past this step, if they do.
+  const skip = verdict?.skip ?? null;
 
   return (
     <li
@@ -456,9 +455,9 @@ function StepCard({
       <div
         className={cn(
           "rounded-lg border",
-          // A closed step drops its fill for a dashed edge, so it stands apart from the steps that
+          // A skipped step drops its fill for a dashed edge, so it stands apart from the steps that
           // take jobs.
-          closed ? "border-dashed" : "bg-card",
+          skip !== null ? "border-dashed" : "bg-card",
           isDragging && "shadow-lg ring-1 ring-ring/40",
         )}
       >
@@ -488,21 +487,14 @@ function StepCard({
                   Next job
                 </span>
               )}
-              {closed ? (
-                <span className="flex items-center gap-1 text-xs text-[var(--rr-run)]">
+              {skip !== null && (
+                <span
+                  title={verdict?.reason || undefined}
+                  className="flex items-center gap-1 text-xs text-[var(--rr-run)]"
+                >
                   <CircleSlashIcon aria-hidden className="size-3.5" />
-                  Skipped until {nextCycle(new Date().toISOString())}
+                  {skip}
                 </span>
-              ) : (
-                verdict?.state === "skipped" && (
-                  <span
-                    title={verdict.reason}
-                    className="flex items-center gap-1 text-xs text-muted-foreground"
-                  >
-                    <CircleSlashIcon aria-hidden className="size-3.5" />
-                    Skipped
-                  </span>
-                )
               )}
             </div>
             {step.key === "machine" && (
@@ -524,9 +516,8 @@ function StepCard({
             )}
             {unreachable && <p className="text-xs text-muted-foreground">{unreachable}</p>}
             {appMissing && (
-              <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0 text-destructive" />
-                GitHub app not installed, so jobs here won't start.
+              <p className="text-xs text-muted-foreground">
+                Install its GitHub app so the Router can send jobs here.
               </p>
             )}
           </div>
@@ -1015,9 +1006,9 @@ function UsageBars({ bars, percent }: { bars: UsageBar[]; percent: number }) {
               {bar.who && `${bar.who} · `}
               {Math.round(bar.usedMinutes).toLocaleString("en-US")} of{" "}
               {bar.quotaMinutes.toLocaleString("en-US")} {bar.unit} · cap{" "}
-              {minutes((bar.quotaMinutes * percent) / 100)} · resets {nextCycle(bar.cycleStart)}
+              {minutes((bar.quotaMinutes * percent) / 100)} · resets {monthReset(bar.cycleStart)}
             </p>
-            {used >= percent && <CapReached resets={nextCycle(bar.cycleStart)} />}
+            {used >= percent && <CapReached resets={monthReset(bar.cycleStart)} />}
             {directShare > 0 && <DirectLine direct={bar.direct!} />}
           </div>
         );
@@ -1097,7 +1088,7 @@ function SpendBar({
   spent?: string;
 }) {
   if (spentUsd === null) return null;
-  const resets = nextCycle(new Date().toISOString());
+  const resets = monthReset(new Date());
   if (capUsd === null)
     return (
       <p className="pr-4 pb-3 pl-11 text-xs text-muted-foreground">
@@ -1247,10 +1238,4 @@ function freeMinutesWarning(
 function planName(provider: FreeMinutesProvider, free: FreeMinutes | null) {
   const plan = free?.plan?.trim();
   return `${RUNNER_LABELS[provider]}'s ${plan ? `${plan} ` : ""}plan`;
-}
-
-function nextCycle(cycleStart: string) {
-  const start = new Date(cycleStart);
-  const next = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1));
-  return utcShortDate(next);
 }

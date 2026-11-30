@@ -1,10 +1,13 @@
-import { heldText } from "@relayrunner/activity";
+import { accessText, heldText, spendText } from "@relayrunner/activity";
+import type { HostedProviderId } from "@relayrunner/providers";
 import { isFreeMinutesProvider, RUNNER_LABELS, type RunnerStep } from "@relayrunner/runner-order";
 import { hasQuota, type AccountUsage } from "./actions-usage.ts";
 import { counted, type FreeMinutesByProvider } from "./free-minutes.ts";
 import { capacity } from "./capacity.ts";
 import type { Machine } from "./machines.ts";
 import { fullText } from "./route-walk.ts";
+import { capReached, spendCapReached } from "./spend-caps.ts";
+import { monthReset } from "./time-zone.ts";
 
 /**
  * Where a private-repo job that names every provider would go right now, worked out in the
@@ -18,6 +21,11 @@ export type StepVerdict = {
    */
   state: "next" | "skipped" | "unreached" | "unknown";
   reason: string;
+  /**
+   * Why jobs pass the step, in a few words beside its name: "Skipped until Dec 1", "Skipped · all
+   * busy". Set on a skipped step, and on an unreached one whose own cap or missing app would skip it.
+   */
+  skip?: string;
 };
 
 export type RoutePreview = {
@@ -36,7 +44,12 @@ export function mostUsed(accounts: AccountUsage[]) {
   return worst;
 }
 
-function machineVerdict(machines: Machine[]): { takes: boolean; reason: string; name?: string } {
+function machineVerdict(machines: Machine[]): {
+  takes: boolean;
+  reason: string;
+  skip?: string;
+  name?: string;
+} {
   const active = machines.filter((machine) => !machine.revokedAt);
   const online = active.filter((machine) => machine.status?.online);
   const ready = online.filter((machine) => !machine.paused);
@@ -50,25 +63,30 @@ function machineVerdict(machines: Machine[]): { takes: boolean; reason: string; 
         : `${open.name} has a free runner (${running} of ${slots} running)`;
     return { takes: true, reason, name: open.name };
   }
-  if (active.length === 0) return { takes: false, reason: "No self-hosted runner is connected" };
+  if (active.length === 0)
+    return {
+      takes: false,
+      reason: "No self-hosted runner is connected",
+      skip: "Skipped · none connected",
+    };
   if (online.length === 0)
-    return {
-      takes: false,
-      reason:
-        active.length === 1 ? `${active[0]!.name} is offline` : "No self-hosted runner is online",
-    };
+    return active.length === 1
+      ? { takes: false, reason: `${active[0]!.name} is offline`, skip: "Skipped · offline" }
+      : { takes: false, reason: "No self-hosted runner is online", skip: "Skipped · all offline" };
   if (ready.length === 0)
-    return {
-      takes: false,
-      reason:
-        online.length === 1 ? `${online[0]!.name} is paused` : "Every online runner is paused",
-    };
+    return online.length === 1
+      ? { takes: false, reason: `${online[0]!.name} is paused`, skip: "Skipped · paused" }
+      : { takes: false, reason: "Every online runner is paused", skip: "Skipped · all paused" };
   // Every ready machine is full: the gateway's machine_full wording.
   const full = ready.map((machine) => {
     const { slots, running } = capacity(machine.status);
     return { machine: machine.name, running: Math.min(running, slots), slots };
   });
-  return { takes: false, reason: fullText(full, full.length > 3) };
+  return {
+    takes: false,
+    reason: fullText(full, full.length > 3),
+    skip: full.length === 1 ? "Skipped · busy" : "Skipped · all busy",
+  };
 }
 
 /**
@@ -78,22 +96,46 @@ function machineVerdict(machines: Machine[]): { takes: boolean; reason: string; 
 function minutesVerdict(
   usage: { usedMinutes: number; quotaMinutes: number; burnRatePerHour: number | null },
   limit: number,
+  until: string,
 ) {
   const { usedMinutes, quotaMinutes, burnRatePerHour } = usage;
   const percent = Math.floor((usedMinutes / quotaMinutes) * 100);
   const past = usedMinutes >= (quotaMinutes * limit) / 100;
   const runwayShort = !!burnRatePerHour && quotaMinutes - usedMinutes < burnRatePerHour * 2;
-  return { percent, past, runwayShort, takes: !past && !runwayShort };
+  const skip = past ? until : runwayShort ? "Skipped · under 2 hours left" : undefined;
+  return { percent, past, runwayShort, takes: !skip, skip };
 }
+
+const APP_MISSING = "Skipped · app not installed";
+
+/** The rest of what the Router page knows about the workspace, for the steps that use it. */
+export type PreviewContext = {
+  /** This month's spend per usage-billed provider at list prices, or null when unread. */
+  spend?: Partial<Record<string, number>> | null;
+  /** The providers whose GitHub App the org has installed, or null when we can't tell. */
+  installedApps?: HostedProviderId[] | null;
+  now?: Date;
+};
 
 export function previewRoute(
   steps: RunnerStep[],
   machines: Machine[] | null,
   accounts: AccountUsage[],
   free: FreeMinutesByProvider = {},
+  { spend = null, installedApps = null, now = new Date() }: PreviewContext = {},
 ): RoutePreview {
   const worst = mostUsed(accounts);
   const many = accounts.filter(hasQuota).length > 1;
+  const until = `Skipped until ${monthReset(now)}`;
+  const appMissing = (step: RunnerStep) =>
+    step.key !== "machine" &&
+    step.key !== "github" &&
+    !!installedApps &&
+    !installedApps.includes(step.key);
+  // What sends jobs past a step whether or not one above takes them: its GitHub App missing, or its
+  // own cap used up until the month resets.
+  const standingSkip = (step: RunnerStep) =>
+    appMissing(step) ? APP_MISSING : capReached(step, accounts, free, spend) ? until : undefined;
   const verdicts: StepVerdict[] = [];
   const skipped: string[] = [];
   let next: RoutePreview["next"] = null;
@@ -101,30 +143,43 @@ export function previewRoute(
   let unknown = false;
   for (const step of steps) {
     if (next) {
-      verdicts.push({ state: "unreached", reason: "" });
+      verdicts.push({ state: "unreached", reason: "", skip: standingSkip(step) });
       continue;
     }
     // Past a machine step whose status hasn't loaded, whether a step is reached isn't known yet.
     if (unknown || (step.key === "machine" && !machines)) {
       unknown = true;
-      verdicts.push({ state: "unknown", reason: "" });
+      verdicts.push({ state: "unknown", reason: "", skip: standingSkip(step) });
       continue;
     }
+    const label = RUNNER_LABELS[step.key];
     let takes = true;
-    let reason = `${RUNNER_LABELS[step.key]} takes every job`;
-    let title: string = RUNNER_LABELS[step.key];
+    let reason = `${label} takes every job`;
+    let skip: string | undefined;
+    let title: string = label;
     if (step.key === "machine") {
       const verdict = machineVerdict(machines!);
       takes = verdict.takes;
       reason = verdict.reason;
+      skip = verdict.skip;
       if (verdict.name) title = `Self-hosted · ${verdict.name}`;
+    } else if (appMissing(step)) {
+      // The Router skips a provider whose GitHub App can't see the job's account (provider_no_access).
+      takes = false;
+      reason = accessText(label, { cause: "not_installed" });
+      skip = APP_MISSING;
     } else if (step.key === "github" && step.limit) {
       if (!worst) reason = "No minutes quota to check against, so GitHub takes it";
       else {
         const who = many ? `${worst.account.accountLogin} has used` : "Used";
         const quota = worst.account.quotaMinutes!;
-        const check = minutesVerdict({ ...worst.account, quotaMinutes: quota }, step.limit.percent);
+        const check = minutesVerdict(
+          { ...worst.account, quotaMinutes: quota },
+          step.limit.percent,
+          until,
+        );
         takes = check.takes;
+        skip = check.skip;
         reason = check.past
           ? `${who} ${check.percent}% of included minutes, past the ${step.limit.percent}% limit`
           : check.runwayShort
@@ -135,12 +190,12 @@ export function previewRoute(
       reason = "Past the included minutes, so GitHub bills overage";
     } else if (isFreeMinutesProvider(step.key) && "limit" in step && step.limit) {
       const count = free[step.key];
-      const label = RUNNER_LABELS[step.key];
       if (!counted(count))
         reason = `${label}'s free minutes aren't counted yet, so ${label} takes it`;
       else {
-        const check = minutesVerdict(count, step.limit.percent);
+        const check = minutesVerdict(count, step.limit.percent, until);
         takes = check.takes;
+        skip = check.skip;
         reason = check.past
           ? `Used ${check.percent}% of the free minutes, past the ${step.limit.percent}% limit`
           : check.runwayShort
@@ -154,17 +209,26 @@ export function previewRoute(
     ) {
       reason = "Past the free minutes, so Blacksmith bills each minute";
     }
+    // A spend limit that's used up passes every job on until the month resets, like the Router's
+    // spend_limit skip.
+    const over = takes ? spendCapReached(step, accounts, spend) : null;
+    if (over) {
+      takes = false;
+      reason = spendText(label, { account: "This workspace", ...over });
+      skip = until;
+    }
     // Groundbox would hold the job: the Router passes it on (apps/api/src/providers/groundbox-account.ts).
     if (takes && step.key === "groundbox" && free.groundbox?.held) {
       takes = false;
       reason = heldText("Groundbox", { reason: free.groundbox.held });
+      skip = "Skipped · account on hold";
     }
     if (takes) {
       next = { title, why: skipped.length ? skipped.join(" · ") : reason };
       verdicts.push({ state: "next", reason });
     } else {
       skipped.push(reason);
-      verdicts.push({ state: "skipped", reason });
+      verdicts.push({ state: "skipped", reason, skip: skip ?? "Skipped" });
     }
   }
   return { steps: verdicts, next };

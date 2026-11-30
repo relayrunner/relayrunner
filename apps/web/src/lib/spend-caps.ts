@@ -155,9 +155,30 @@ export function barMarks(used: number, cap: number, full: number) {
 }
 
 /**
+ * A step's spend limit when this month's spend has reached it, with that spend: GitHub's bill past
+ * included minutes across connected accounts, or a usage-billed provider's list-price spend. Null
+ * under the limit, without one, or when the spend couldn't be read.
+ */
+export function spendCapReached(
+  step: RunnerStep,
+  accounts: AccountUsage[],
+  spend: Partial<Record<string, number>> | null,
+) {
+  if (!("spendLimit" in step) || !step.spendLimit) return null;
+  const spentUsd =
+    step.key !== "github"
+      ? spend?.[step.key]
+      : accounts.length
+        ? accounts.reduce((sum, account) => sum + account.netAmount, 0)
+        : undefined;
+  const limitUsd = step.spendLimit.usd;
+  return spentUsd !== undefined && spentUsd >= limitUsd ? { spentUsd, limitUsd } : null;
+}
+
+/**
  * Whether a step's own cap is used up this month, so the Router passes every job on until the
  * month resets, whatever the steps above it do. GitHub's minutes limit counts the account furthest
- * along, like the Router.
+ * along, like the Router. A step with both a minutes limit and a spend limit closes at either.
  */
 export function capReached(
   step: RunnerStep,
@@ -167,19 +188,14 @@ export function capReached(
 ) {
   if ("limit" in step && step.limit) {
     const percent = step.limit.percent / 100;
-    if (step.key === "github")
-      return accounts
-        .filter(hasQuota)
-        .some((account) => account.usedMinutes >= account.quotaMinutes! * percent);
-    const count = isFreeMinutesProvider(step.key) ? free[step.key] : null;
-    return counted(count) && count.usedMinutes >= count.quotaMinutes * percent;
+    if (step.key === "github") {
+      const past = (account: AccountUsage) =>
+        account.usedMinutes >= account.quotaMinutes! * percent;
+      if (accounts.filter(hasQuota).some(past)) return true;
+    } else {
+      const count = isFreeMinutesProvider(step.key) ? free[step.key] : null;
+      if (counted(count) && count.usedMinutes >= count.quotaMinutes * percent) return true;
+    }
   }
-  if ("spendLimit" in step && step.spendLimit) {
-    const spent =
-      step.key === "github"
-        ? accounts.reduce((sum, account) => sum + account.netAmount, 0)
-        : spend?.[step.key];
-    return spent !== undefined && spent >= step.spendLimit.usd;
-  }
-  return false;
+  return spendCapReached(step, accounts, spend) !== null;
 }

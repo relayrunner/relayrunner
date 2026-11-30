@@ -163,6 +163,12 @@ export const shortDate = (ms: number) => formatTime(ms, { month: "short", day: "
 export const utcShortDate = (ms: number | string | Date) =>
   new Date(ms).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
+/** The first of the month after `from`, in UTC, when monthly limits and caps start over: "Dec 1". */
+export function monthReset(from: Date | string) {
+  const date = new Date(from);
+  return utcShortDate(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1));
+}
+
 /** A list's heading for the day `ms` falls in: "Today", "Yesterday", "Nov 14", "Nov 14, 2025". */
 export function dayHeading(ms: number, now = Date.now()) {
   const today = startOfDay(now);
