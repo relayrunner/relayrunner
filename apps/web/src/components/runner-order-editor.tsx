@@ -32,6 +32,7 @@ import { Link, useRouter } from "@tanstack/react-router";
 import {
   CheckIcon,
   ChevronDownIcon,
+  CircleSlashIcon,
   GripVerticalIcon,
   MoreHorizontalIcon,
   PlusIcon,
@@ -999,11 +1000,22 @@ function UsageBars({ bars, percent }: { bars: UsageBar[]; percent: number }) {
               {bar.quotaMinutes.toLocaleString("en-US")} {bar.unit} · cap{" "}
               {minutes((bar.quotaMinutes * percent) / 100)} · resets {nextCycle(bar.cycleStart)}
             </p>
+            {used >= percent && <CapReached resets={nextCycle(bar.cycleStart)} />}
             {directShare > 0 && <DirectLine direct={bar.direct!} />}
           </div>
         );
       })}
     </div>
+  );
+}
+
+/** A step whose cap is used up: the Router passes every job on until the month resets. */
+function CapReached({ resets }: { resets: string }) {
+  return (
+    <p className="flex items-start gap-1.5 text-xs text-foreground">
+      <CircleSlashIcon aria-hidden className="mt-px size-3.5 shrink-0 text-[var(--rr-run)]" />
+      Jobs skip this step until {resets}. Raise or remove the cap to use it sooner.
+    </p>
   );
 }
 
@@ -1110,6 +1122,7 @@ function SpendBar({
           {spentUsd > capUsd ? `${usd(spentUsd - capUsd)} over` : `${usd(capUsd - spentUsd)} left`}{" "}
           · resets {resets}
         </p>
+        {spentUsd >= capUsd && <CapReached resets={resets} />}
       </div>
     </div>
   );
