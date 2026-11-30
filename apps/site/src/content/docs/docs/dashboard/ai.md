@@ -20,7 +20,7 @@ AI never reads your code.
 
 ## Where it goes
 
-A decision model called Clef-flash answers. Cloudflare hosts it on Workers AI, the same platform the rest of RelayRunner runs on. Your data doesn't go to any other AI company.
+Cloudflare's Clef decision models answer: Clef sorts job types and the faster Clef-flash reads failures. Cloudflare hosts them on Workers AI, the same platform the rest of RelayRunner runs on. Your data doesn't go to any other AI company.
 
 - **Nothing is kept.** Cloudflare doesn't keep what we send once it answers, and we don't keep it either. We only save the answer, such as "flaky test".
 - **Nothing trains models.** Cloudflare doesn't train on it, and neither do we.

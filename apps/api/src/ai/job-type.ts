@@ -45,6 +45,9 @@ const jobType = defineClassifier({
   }),
   // A job's name rarely changes what it does, so its answer lasts as long as the cache allows.
   cacheDays: 90,
+  // The full Clef rather than Clef-flash: a job is asked about once, so the higher per-token
+  // price adds up to cents, and Clef is the more precise of the two.
+  model: "@cf/cloudflare/clef",
 });
 
 // Jobs seen this recently are worth classifying; at most this many per workspace an hour, so a
@@ -76,8 +79,10 @@ export function stableWorkflowName(workflow: string | null) {
 export const jobTypeKey = (repositoryId: number, workflow: string | null, job: string) =>
   `${repositoryId}\0${stableWorkflowName(workflow)}\0${matrixName(job) ?? job}`;
 
-// Clef-flash's confidence runs low even when its choice is right: on last week's jobs, answers
-// from 0.5 up were nearly all right, and wrong answers gathered below that. An answer below
+// Confidence comes from the shape of the model's answer probabilities, not a calibrated chance
+// of being right. Clef-flash's ran low even when its choice was right: on a week of jobs,
+// answers from 0.5 up were nearly all right, and wrong answers gathered below that. Check these
+// against Clef's answers once it has sorted a week of jobs. An answer below
 // SHOWN is kept (the job isn't asked about again for a while) but not shown, and one below SURE
 // is asked again after RECHECK_DAYS.
 const SHOWN = 0.5;
