@@ -88,8 +88,10 @@ export function JobTypes({ range, repository }: { range: TimeRange; repository: 
           {report.days > 1 && <Daily summary={summary} />}
           <TypeInside summary={summary} />
           <p className="max-w-[62ch] text-sm text-muted-foreground">
-            The AI model sorts each job by its name, its workflow and its runner labels, and reads
-            new jobs every hour. Jobs it hasn't read yet, or wasn't sure about, count as Not sorted.
+            A job named for its work, like lint or deploy, is sorted by its name.{" "}
+            {report.ai
+              ? "The AI model sorts the rest by their steps, name and workflow, and reads new jobs every hour. Jobs it hasn't read yet, or wasn't sure about, count as Not sorted."
+              : "The AI model, which sorts the rest, is off for this workspace."}
           </p>
         </>
       )}

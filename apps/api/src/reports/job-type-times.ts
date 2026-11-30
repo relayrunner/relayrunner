@@ -121,7 +121,7 @@ export async function jobTypeTimes(
         repository: row.repository,
         workflow: row.workflow_name,
         job: matrixName(row.name) ?? row.name,
-        type: types.get(key) ?? null,
+        type: types(row.repository_id, row.workflow_name, row.name),
         runs: 0,
         ms: 0,
         priorMs: compare ? 0 : null,
