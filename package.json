@@ -43,6 +43,7 @@
   },
   "type": "module",
   "skills": [
-    "cloudflare/security-audit-skill@security-audit"
+    "cloudflare/security-audit-skill@security-audit",
+    "mattzcarey/everystate@formal-verification"
   ]
 }
