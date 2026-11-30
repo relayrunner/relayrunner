@@ -76,6 +76,20 @@ describe("handoffText", () => {
   });
 });
 
+describe("a step turned off", () => {
+  test("hands every job on, and doesn't block the same provider below", () => {
+    expect(handoffText({ key: "depot", skipped: true }, [account], blacksmith)).toEqual({
+      text: "While it's turned off, every job goes on",
+      warn: false,
+    });
+    const steps: RunnerStep[] = [
+      { key: "blacksmith", limit: { percent: 90 }, skipped: true },
+      { key: "blacksmith", limit: { percent: 50 } },
+    ];
+    expect(unreachableText(steps, 1)).toBeNull();
+  });
+});
+
 describe("unreachableText", () => {
   test("flags a repeat whose cap the same provider above already passed", () => {
     const steps: RunnerStep[] = [

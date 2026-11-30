@@ -49,13 +49,20 @@ const OTHER_HOSTED_IDS = HOSTED_PROVIDER_IDS.filter(
   (id): id is OtherHostedId => !isFreeMinutesProvider(id),
 ) as [OtherHostedId, ...OtherHostedId[]];
 
+/**
+ * Turned off for now: the step keeps its place and caps in the order, and the Router passes every
+ * job over it until it's turned back on.
+ */
+const skipped = z.literal(true).optional();
+
 export const runnerStepSchema = z.discriminatedUnion("key", [
-  z.object({ key: z.literal("machine") }),
+  z.object({ key: z.literal("machine"), skipped }),
   // GitHub: its included minutes, or what it bills past them (read from GitHub billing).
   z.object({
     key: z.literal("github"),
     limit: minutesLimitSchema.optional(),
     spendLimit: spendLimitSchema.optional(),
+    skipped,
   }),
   // Blacksmith and Groundbox: hosted providers whose free minutes RelayRunner can count, once
   // connected.
@@ -63,9 +70,14 @@ export const runnerStepSchema = z.discriminatedUnion("key", [
     key: z.enum(FREE_MINUTES_PROVIDERS),
     limit: minutesLimitSchema.optional(),
     spendLimit: spendLimitSchema.optional(),
+    skipped,
   }),
   // A hosted provider: it takes any job whose relay names one of its labels.
-  z.object({ key: z.enum(OTHER_HOSTED_IDS), spendLimit: spendLimitSchema.optional() }),
+  z.object({
+    key: z.enum(OTHER_HOSTED_IDS),
+    spendLimit: spendLimitSchema.optional(),
+    skipped,
+  }),
 ]);
 export type RunnerStep = z.infer<typeof runnerStepSchema>;
 
@@ -74,6 +86,8 @@ export const runnerOrderSchema = z.object({
     .array(runnerStepSchema)
     .min(1, "Add at least one provider.")
     .superRefine((steps, ctx) => {
+      if (steps.every((step) => step.skipped))
+        ctx.addIssue({ code: "custom", message: "Keep at least one step turned on." });
       // A provider may come back any number of times with any cap (Blacksmith to 50%, GitHub to
       // 80%, Blacksmith to 90%, then GitHub). Self-hosted comes once: a second step would see the
       // same machines.

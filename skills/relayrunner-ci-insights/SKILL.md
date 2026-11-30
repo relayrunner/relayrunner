@@ -31,7 +31,7 @@ If no RelayRunner MCP tools are available, help the user add the remote server `
 | Runs, minutes, cost or failures by workflow, person, agent, day   | `get_breakdown`                                           |
 | How each provider performs; where the Router sent routed runs     | `get_providers`                                           |
 | Auto jobs' sizes, the default size, retries and AI                | `get_router_settings`                                     |
-| Reorder providers or change their limits                          | `set_runner_order` (`version` from `get_runner_order`)    |
+| Reorder providers, change their limits, or turn one off for now   | `set_runner_order` (`version` from `get_runner_order`)    |
 | Put a repo with its own order back on the workspace's             | `use_workspace_order`                                     |
 | The size auto jobs get unless they have their own                 | `set_default_size`                                        |
 | One auto job's size or the provider it tries first                | `set_job_size` (`job` id from `get_router_settings`)      |

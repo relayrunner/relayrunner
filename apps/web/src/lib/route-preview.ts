@@ -1,4 +1,4 @@
-import { accessText, heldText, spendText } from "@relayrunner/activity";
+import { accessText, heldText, spendText, turnedOffText } from "@relayrunner/activity";
 import type { HostedProviderId } from "@relayrunner/providers";
 import { isFreeMinutesProvider, RUNNER_LABELS, type RunnerStep } from "@relayrunner/runner-order";
 import { hasQuota, type AccountUsage } from "./actions-usage.ts";
@@ -107,6 +107,7 @@ function minutesVerdict(
 }
 
 const APP_MISSING = "Skipped · app not installed";
+const TURNED_OFF = "Skipped · turned off";
 
 /** The rest of what the Router page knows about the workspace, for the steps that use it. */
 export type PreviewContext = {
@@ -132,10 +133,17 @@ export function previewRoute(
     step.key !== "github" &&
     !!installedApps &&
     !installedApps.includes(step.key);
-  // What sends jobs past a step whether or not one above takes them: its GitHub App missing, or its
-  // own cap used up until the month resets.
+  // What sends jobs past a step whether or not one above takes them: turned off, its GitHub App
+  // missing, or its own cap used up until the month resets.
+
   const standingSkip = (step: RunnerStep) =>
-    appMissing(step) ? APP_MISSING : capReached(step, accounts, free, spend) ? until : undefined;
+    step.skipped
+      ? TURNED_OFF
+      : appMissing(step)
+        ? APP_MISSING
+        : capReached(step, accounts, free, spend)
+          ? until
+          : undefined;
   const verdicts: StepVerdict[] = [];
   const skipped: string[] = [];
   let next: RoutePreview["next"] = null;
@@ -147,7 +155,7 @@ export function previewRoute(
       continue;
     }
     // Past a machine step whose status hasn't loaded, whether a step is reached isn't known yet.
-    if (unknown || (step.key === "machine" && !machines)) {
+    if (unknown || (step.key === "machine" && !step.skipped && !machines)) {
       unknown = true;
       verdicts.push({ state: "unknown", reason: "", skip: standingSkip(step) });
       continue;
@@ -157,7 +165,11 @@ export function previewRoute(
     let reason = `${label} takes every job`;
     let skip: string | undefined;
     let title: string = label;
-    if (step.key === "machine") {
+    if (step.skipped) {
+      takes = false;
+      reason = turnedOffText(label);
+      skip = TURNED_OFF;
+    } else if (step.key === "machine") {
       const verdict = machineVerdict(machines!);
       takes = verdict.takes;
       reason = verdict.reason;

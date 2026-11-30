@@ -83,6 +83,7 @@ export function handoffText(
   free: FreeMinutesByProvider,
   boatConnected = false,
 ): Handoff {
+  if (prev.skipped) return { text: "While it's turned off, every job goes on", warn: false };
   if (prev.key === "machine") return { text: "When every machine is busy or offline", warn: false };
   const label = RUNNER_LABELS[prev.key];
   // A limit on free minutes the plan doesn't have never stops a job: the step reads as uncapped.
@@ -116,15 +117,15 @@ export function handoffText(
  * Why a step can never take a job, or null when it can: the same provider earlier in the order
  * with the same kind of cap set at least as high has already passed on every job this one would
  * see ("Blacksmith to 90%, then Blacksmith to 50%"). An uncapped step above is the connector's
- * warning instead.
+ * warning instead. A step turned off above doesn't count.
  */
 export function unreachableText(steps: RunnerStep[], index: number) {
   const step = steps[index]!;
-  if (step.key === "machine") return null;
+  if (step.key === "machine" || step.skipped) return null;
   const cap = capOf(step);
   if (!cap) return null;
   const above = steps.slice(0, index).some((prev) => {
-    const prevCap = prev.key === step.key ? capOf(prev) : null;
+    const prevCap = prev.key === step.key && !prev.skipped ? capOf(prev) : null;
     return prevCap?.kind === cap.kind && prevCap.value >= cap.value;
   });
   return above

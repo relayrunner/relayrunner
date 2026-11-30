@@ -205,6 +205,23 @@ describe("previewRoute", () => {
     expect(below({ spend: { depot: 2 } })?.skip).toBeUndefined();
   });
 
+  test("a step turned off passes the job on, wherever it sits", () => {
+    const steps = [
+      { key: "machine" as const, skipped: true as const },
+      { key: "github" as const },
+      { key: "depot" as const, skipped: true as const },
+    ];
+    const preview = previewRoute(steps, null, []);
+    expect(preview.steps[0]).toEqual({
+      state: "skipped",
+      reason: "Self-hosted is turned off in the runner order",
+      skip: "Skipped · turned off",
+    });
+    // Machines still loading don't matter once Self-hosted is off.
+    expect(preview.next?.title).toBe("GitHub-hosted");
+    expect(preview.steps[2]?.skip).toBe("Skipped · turned off");
+  });
+
   test("a skipped machine step says why in a few words", () => {
     const steps = [{ key: "machine" as const }, { key: "github" as const }];
     const skip = (machines: Machine[]) => previewRoute(steps, machines, []).steps[0]?.skip;

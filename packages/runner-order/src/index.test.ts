@@ -32,6 +32,13 @@ describe("runnerOrderSchema", () => {
     expect(result.error?.issues[0]?.message).toBe("Add at least one provider.");
   });
 
+  test("a step can be turned off, as long as one stays on", () => {
+    const off = { steps: [{ key: "machine", skipped: true }, { key: "github" }] };
+    expect(runnerOrderSchema.parse(off)).toEqual(off);
+    const allOff = runnerOrderSchema.safeParse({ steps: [{ key: "github", skipped: true }] });
+    expect(allOff.error?.issues[0]?.message).toBe("Keep at least one step turned on.");
+  });
+
   test("rejects Self-hosted listed twice", () => {
     const result = runnerOrderSchema.safeParse({
       steps: [{ key: "machine" }, { key: "github" }, { key: "machine" }],

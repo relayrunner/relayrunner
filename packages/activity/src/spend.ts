@@ -43,3 +43,6 @@ export function accessText(provider: string, access: ProviderAccess | undefined)
     return `${provider}'s GitHub App isn't installed on this account`;
   return `${provider} didn't pick up this repo's last job, so its GitHub App may not have access to the repo`;
 }
+
+/** "Depot is turned off in the runner order", for a turned_off skip. */
+export const turnedOffText = (provider: string) => `${provider} is turned off in the runner order`;

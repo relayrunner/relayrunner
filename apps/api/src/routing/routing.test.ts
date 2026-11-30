@@ -1803,6 +1803,18 @@ describe("decideRoute with Blacksmith's free minutes", () => {
     expect(read).toHaveBeenCalledTimes(1);
   });
 
+  test("a step turned off passes every job on, keeping its limit", async () => {
+    const read = minutes(100);
+    const decision = await decide(read, {
+      steps: [{ key: "blacksmith", limit: { percent: 80 }, skipped: true }, { key: "machine" }],
+    });
+    expect(decision.skipped.map((s) => s.reason)).toEqual(["turned_off", "no_machine"]);
+    expect(read).not.toHaveBeenCalled();
+    expect(decision.runner === null && decision.reason).toContain(
+      "Blacksmith is turned off in the runner order",
+    );
+  });
+
   test("minutes are only read for a step with a limit, and say why when nothing else fits", async () => {
     const read = minutes(2900);
     await decide(read, { steps: [{ key: "blacksmith" }] });

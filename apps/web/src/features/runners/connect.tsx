@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
 // Where a job goes when no self-hosted runner can take it: the first step after self-hosted.
 export function fallbackAfterMachine(steps: RunnerStep[]): RunnerKey | null {
   const at = steps.findIndex((step) => step.key === "machine");
-  return steps.slice(at + 1).find((step) => step.key !== "machine")?.key ?? null;
+  return steps.slice(at + 1).find((step) => step.key !== "machine" && !step.skipped)?.key ?? null;
 }
 
 // No self-hosted runners yet: the section says what connecting does, then hands over the one command.

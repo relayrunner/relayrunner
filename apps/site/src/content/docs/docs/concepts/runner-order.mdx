@@ -23,6 +23,8 @@ The runner order is your workspace's list of providers, top to bottom. Each job 
 
 A step that can't take the job is skipped with a reason, and the next one is tried. The Router page says what sends a job from one step to the next, such as "Once 2,400 min are used". It also warns under a step with no cap, since the steps below it rarely run.
 
+To stop sending jobs to a step for a while without losing its place or caps, open its **⋯** menu and pick **Skip for now**. Jobs pass over it until you pick **Use again**. At least one step has to stay on.
+
 ## Common orders
 
 **Machines first** (the default for a new workspace). Use your own hardware when it's free, and GitHub otherwise.

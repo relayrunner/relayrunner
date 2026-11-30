@@ -107,7 +107,11 @@ export function ruleText(step: RunnerStep) {
 export function stepText(step: RunnerStep) {
   const label = RUNNER_LABELS[step.key];
   const limited = ("limit" in step && step.limit) || ("spendLimit" in step && step.spendLimit);
-  return limited ? `${label} (${ruleText(step).toLowerCase()})` : label;
+  const notes = [
+    ...(limited ? [ruleText(step).toLowerCase()] : []),
+    ...(step.skipped ? ["turned off"] : []),
+  ];
+  return notes.length ? `${label} (${notes.join(", ")})` : label;
 }
 
 /** A label each provider's relay input takes, such as `depot-ubuntu-24.04`. */

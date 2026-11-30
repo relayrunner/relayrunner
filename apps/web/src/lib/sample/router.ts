@@ -31,7 +31,7 @@ export function sampleRunnerOrder(): RunnerOrderResponse {
         sample === "no-blacksmith"
           ? { key: "blacksmith" }
           : { key: "blacksmith", limit: { percent: 90 } },
-        { key: "boat", spendLimit: { usd: 50 } },
+        { key: "boat", spendLimit: { usd: 50 }, skipped: true },
         sample === "no-groundbox"
           ? { key: "groundbox" }
           : { key: "groundbox", limit: { percent: 90 } },

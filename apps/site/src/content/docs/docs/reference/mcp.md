@@ -130,13 +130,13 @@ The server also offers ready-made questions as MCP prompts. In Claude Code they'
 
 These change settings, with Allow changes on:
 
-| Tool                            | What it changes                                     |
-| ------------------------------- | --------------------------------------------------- |
-| `set_runner_order`              | The providers jobs are tried on, and their limits   |
-| `set_default_size`              | The size auto jobs get unless they have their own   |
-| `set_job_size`                  | One auto job's size and the provider it tries first |
-| `set_retries`                   | Automatic retries, on or off                        |
-| `set_ai`                        | AI features, on or off                              |
-| `pause_runner`, `resume_runner` | Whether jobs route to a runner                      |
+| Tool                            | What it changes                                                         |
+| ------------------------------- | ----------------------------------------------------------------------- |
+| `set_runner_order`              | The providers jobs are tried on, their limits, and which are turned off |
+| `set_default_size`              | The size auto jobs get unless they have their own                       |
+| `set_job_size`                  | One auto job's size and the provider it tries first                     |
+| `set_retries`                   | Automatic retries, on or off                                            |
+| `set_ai`                        | AI features, on or off                                                  |
+| `pause_runner`, `resume_runner` | Whether jobs route to a runner                                          |
 
 Every tool takes an optional `workspace`, needed only when the agent can read more than one.

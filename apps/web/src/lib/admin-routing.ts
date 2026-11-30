@@ -89,6 +89,7 @@ const ROUTING_REASONS: Record<string, string> = {
   start_limit: "out of job starts",
   provider_held: "provider would hold it",
   provider_no_access: "provider can't see the repo",
+  turned_off: "turned off in the runner order",
   not_in_order: "not in the runner order",
 };
 

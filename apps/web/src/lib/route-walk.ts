@@ -5,6 +5,7 @@ import {
   spendText,
   startLimitText,
   startsPerWindow,
+  turnedOffText,
   type FullMachine,
   type MinutesUsage,
   type NotSharedMachine,
@@ -126,6 +127,8 @@ function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
         : `${RUNNER_LABELS[key]} can't see this repo`;
     case "no_size":
       return noSizeText(key, step.vcpus, step.platform);
+    case "turned_off":
+      return `${RUNNER_LABELS[key]} turned off`;
     case "not_configured":
       // Leaving a provider out of the relay is a choice, not news.
       return null;
@@ -185,6 +188,8 @@ function longSkip(walk: RouteWalk, step: SkippedStep): string {
       return accessText(RUNNER_LABELS[key], step.access);
     case "no_size":
       return noSizeText(key, step.vcpus, step.platform);
+    case "turned_off":
+      return turnedOffText(RUNNER_LABELS[key]);
     case "not_configured":
       return `the relay doesn't set ${key}`;
   }
@@ -203,7 +208,7 @@ export function walkSummary(walk: RouteWalk): { text: string; tone: WalkTone } |
   for (const step of walk.skipped) {
     const text = shortSkip(walk, step);
     if (text) parts.push(text);
-    if (!["not_configured", "public_repo", "personal_account"].includes(step.reason))
+    if (!["not_configured", "public_repo", "personal_account", "turned_off"].includes(step.reason))
       tone = "fallback";
   }
   for (const key of walk.notInOrder) parts.push(`${key} is set but not in ${orderName(walk)}`);
