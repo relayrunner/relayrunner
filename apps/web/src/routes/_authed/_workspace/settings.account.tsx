@@ -3,6 +3,7 @@ import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { LogOutIcon, MonitorIcon, MoonIcon, SunIcon } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 import { PageHeader } from "@/components/page-header";
+import { DeleteAccountCard } from "@/features/account/delete-account";
 import { UserAvatar } from "@/components/workspace-menu";
 import { Button } from "@/components/ui/button";
 import {
@@ -96,6 +97,12 @@ function AccountSettingsPage() {
               </CardAction>
             </CardHeader>
           </Card>
+        )}
+
+        {(user || authDisabled) && (
+          <SectionBoundary>
+            <DeleteAccountCard />
+          </SectionBoundary>
         )}
       </div>
     </section>

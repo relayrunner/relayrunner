@@ -46,6 +46,11 @@ export const ERRORS = {
   },
   CANNOT_DEMOTE_SELF: { status: 400, message: "You can't remove your own operator role." },
   CANNOT_DELETE_SELF: { status: 400, message: "You can't delete your own account here." },
+  ACCOUNT_LAST_MEMBER: {
+    status: 409,
+    message:
+      "You're the last member of a workspace you can't delete. Ask an owner of the GitHub organization to uninstall the App, or have someone else sign in to it first.",
+  },
   USER_HAS_SHARED_WORKSPACES: {
     status: 409,
     message: "The user is in workspaces with other members. Remove them from those first.",
