@@ -3,7 +3,7 @@
 // evaluation runs as rings. A run can use more than one runner, so runs take no runner's color.
 // Under them, like volume under a stock chart, a bar per run (or per few runs, where they crowd)
 // of the job time it took, stacked by the runner each job ran on.
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   Bar,
   type BarShapeProps,
@@ -24,9 +24,10 @@ import {
   TipRow,
   useWidth,
 } from "@/components/chart-parts";
+import { aroundText, ChartStats, type Hovered, HoverReport } from "@/components/chart-stats";
 import { ChartContainer, ChartTooltip } from "@/components/ui/chart";
-import { rollingSpreads } from "@/lib/chart-trend";
-import { clock, niceStep, type WorkflowRunPoint } from "@/lib/job-times";
+import { MIN_TYPICAL, rollingSpreads, type Spread, typicalOf } from "@/lib/chart-trend";
+import { clock, niceStep, plural, spanText, type WorkflowRunPoint } from "@/lib/job-times";
 import { formatDateTime, shortDate } from "@/lib/time-zone";
 import {
   type ChartMetric,
@@ -61,8 +62,8 @@ type Row = {
   x: number;
   run: WorkflowRunPoint;
   value: number | null;
-  /** The median of the routed runs around it. */
-  median?: number;
+  /** The median and spread of the routed runs around it. */
+  spread?: Spread;
   /** Which volume bar it's in. */
   group: number;
   /** Its bar's job time by runner, on the run in the middle of the bar. */
@@ -90,7 +91,9 @@ export function WorkflowRunsChart({
   const slot = plotWidth / Math.max(runs.length, 1);
   const size = Math.max(1, Math.ceil(MIN_BAR / slot));
 
-  const { rows, groups, routed, evaluation } = useMemo(() => {
+  // The p50, p90 and max over the chart follow the hovered run.
+  const [hovered, setHovered] = useState<Hovered>();
+  const { rows, groups, routed, evaluation, typical } = useMemo(() => {
     const groups = groupRuns(
       runs.map((run, index) => ({ run, index })),
       size,
@@ -114,9 +117,15 @@ export function WorkflowRunsChart({
     });
     const valued = rows.filter((row) => row.value !== null);
     const routed = valued.filter((row) => !row.run.evaluation);
-    const medians = rollingSpreads(routed.map((row) => row.value!));
-    routed.forEach((row, at) => (row.median = medians[at]!.median));
-    return { rows, groups, routed, evaluation: valued.filter((row) => row.run.evaluation) };
+    const spreads = rollingSpreads(routed.map((row) => row.value!));
+    routed.forEach((row, at) => (row.spread = spreads[at]));
+    return {
+      rows,
+      groups,
+      routed,
+      evaluation: valued.filter((row) => row.run.evaluation),
+      typical: typicalOf(routed.map((row) => row.value!)),
+    };
   }, [runs, metric, size]);
 
   const max =
@@ -142,7 +151,16 @@ export function WorkflowRunsChart({
   );
 
   return (
-    <div ref={ref} className="w-full">
+    <div ref={ref} className="grid w-full gap-3">
+      {typical && (
+        <ChartStats
+          stats={hovered ?? typical}
+          format={cost ? costText : spanText}
+          mark={<MedianMark />}
+          dim={!hovered && typical.count < MIN_TYPICAL}
+          note={hovered ? aroundText(hovered.at) : plural(typical.count, "run")}
+        />
+      )}
       {width > 0 && (
         <ChartContainer config={{}} className="aspect-auto w-full" style={{ height: HEIGHT }}>
           <ComposedChart
@@ -226,7 +244,7 @@ export function WorkflowRunsChart({
             {routed.length > 1 && (
               <Line
                 yAxisId="value"
-                dataKey="median"
+                dataKey={(row: Row) => row.spread?.median}
                 connectNulls
                 stroke="var(--foreground)"
                 strokeWidth={2}
@@ -254,11 +272,20 @@ export function WorkflowRunsChart({
               tooltipType="none"
               isAnimationActive={false}
             />
+            <HoverReport rows={rows} pick={hoverSpread} onHover={setHovered} />
           </ComposedChart>
         </ChartContainer>
       )}
     </div>
   );
+}
+
+const hoverSpread = (row: Row): Hovered | undefined =>
+  row.spread && { ...row.spread, at: row.run.at };
+
+/** The median line's mark. */
+function MedianMark() {
+  return <span aria-hidden className="block h-0.5 w-3 rounded bg-foreground" />;
 }
 
 function RunsTip({

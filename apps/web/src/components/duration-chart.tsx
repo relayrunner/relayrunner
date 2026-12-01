@@ -1,6 +1,13 @@
 import { ChartColumnStackedIcon, ChartLineIcon } from "lucide-react";
+import {
+  aroundText,
+  ChartStats,
+  FINISHED_FORMAT,
+  type Hovered,
+  HoverReport,
+} from "@/components/chart-stats";
 import { Count } from "@/components/count";
-import { memo, type ReactNode, useEffect, useMemo, useState } from "react";
+import { memo, type ReactNode, useMemo, useState } from "react";
 import {
   Area,
   CartesianGrid,
@@ -468,9 +475,6 @@ const timesOf = (points: ChartPoint[], result: Result, group?: string) =>
     point.result === result && (group === undefined || point.group === group) ? [point.ms] : [],
   );
 
-/** The median, p90 and most of the successes around a hovered dot, and when it finished. */
-type Hovered = Spread & { at: number };
-
 /**
  * The range's p50, p90 and slowest, or the ones around the hovered dot, over the chart, with how
  * the p50 moved since the stretch before. A handful of runs is too few to go on, so they're dimmed.
@@ -494,9 +498,8 @@ function TimeStats({
 }) {
   if (!typical) return <p className="text-xs text-muted-foreground">No {noun}s in this range</p>;
   const few = !hovered && typical.count < MIN_TYPICAL;
-  const shown = hovered ?? typical;
   let note: string;
-  if (hovered) note = `Around ${formatTime(hovered.at, FINISHED_FORMAT)}`;
+  if (hovered) note = aroundText(hovered.at);
   else if (few) note = `From ${plural(typical.count, noun)}`;
   else if (capped) note = `${plural(typical.count, noun)}, ${capped}`;
   else if (change !== null && phrase)
@@ -505,31 +508,14 @@ function TimeStats({
         ? `About the same as ${phrase}`
         : `${spanText(Math.abs(change))} ${change < 0 ? "faster" : "slower"} than ${phrase}`;
   else note = plural(typical.count, noun);
-  const stats = [
-    { label: "p50", value: shown.median, mark: <TrendMark /> },
-    { label: "p90", value: shown.p90 },
-    { label: "max", value: shown.max },
-  ];
   return (
-    <div className="flex flex-wrap items-baseline justify-between gap-x-5 gap-y-1 text-xs text-muted-foreground">
-      <dl className="flex flex-wrap gap-x-5 gap-y-1">
-        {stats.map(({ label, value, mark }) => (
-          <div key={label} className="inline-flex items-baseline gap-1.5">
-            {mark && <span className="self-center">{mark}</span>}
-            <dt>{label}</dt>
-            <dd
-              className={cn(
-                "text-sm font-medium tabular-nums",
-                few ? "text-muted-foreground" : "text-foreground",
-              )}
-            >
-              {spanText(value)}
-            </dd>
-          </div>
-        ))}
-      </dl>
-      <p>{note}</p>
-    </div>
+    <ChartStats
+      stats={hovered ?? typical}
+      format={spanText}
+      mark={<TrendMark />}
+      dim={few}
+      note={note}
+    />
   );
 }
 
@@ -794,29 +780,16 @@ const Trend = memo(function Trend({
           isAnimationActive={false}
         />
         <TrendHover rows={rows} />
-        <HoverReport rows={rows} onHover={onHover} />
+        <HoverReport rows={rows} pick={hoverSpread} onHover={onHover} />
       </ComposedChart>
     </ChartContainer>
   );
 });
 
-/** Tells the chart's stats what's around the hovered dot: the successes' spread there. */
-function HoverReport({
-  rows,
-  onHover,
-}: {
-  rows: TrendRow[];
-  onHover: (hovered: Hovered | undefined) => void;
-}) {
-  const row = rowAt(rows, useActiveTooltipLabel());
-  const spread = row?.spread ?? row?.near;
-  const at = row?.point.at;
-  useEffect(
-    () => onHover(spread && at !== undefined ? { ...spread, at } : undefined),
-    [spread, at, onHover],
-  );
-  useEffect(() => () => onHover(undefined), [onHover]);
-  return null;
+/** The spread of the successes around a run, or nearest it when it didn't succeed. */
+function hoverSpread(row: TrendRow): Hovered | undefined {
+  const spread = row.spread ?? row.near;
+  return spread && { ...spread, at: row.point.at };
 }
 
 /**
@@ -925,13 +898,6 @@ function ResultBars({
     />
   );
 }
-
-const FINISHED_FORMAT: Intl.DateTimeFormatOptions = {
-  month: "short",
-  day: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-};
 
 /** The hour or midnight at or before `at`, on a `stepMs` boundary (1, 6 or 12 hours, or a day). */
 const floorTo = (at: number, stepMs: number) =>
