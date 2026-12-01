@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { PLANS, RUNNER_CLOUD_IDS, startsAt, twoVcpuMinute } from "./plans.ts";
+
+// Prices change on set days, so pin the clock: these tests check the prices in force on this day.
+// Bump it when a test needs a price that starts later.
+vi.hoisted(() => vi.setSystemTime(new Date("2026-12-01T12:00:00Z")));
 
 describe("plans", () => {
   it("offers the third-party runner clouds, not GitHub", () => {
@@ -62,7 +66,7 @@ describe("plans", () => {
     expect(twoVcpuMinute("instabox")).toBeCloseTo(0.000283, 6);
     expect(twoVcpuMinute("monkci")).toBe(0.004);
     expect(twoVcpuMinute("lizard")).toBeCloseTo(0.00027, 6);
-    expect(twoVcpuMinute("groundbox")).toBe(0.003);
+    expect(twoVcpuMinute("groundbox")).toBe(0.0035);
     expect(twoVcpuMinute("checklane")).toBe(0.002);
     expect(twoVcpuMinute("avrea")).toBe(0.004);
     expect(twoVcpuMinute("luxor")).toBe(0.004);

@@ -6,7 +6,11 @@ import {
   priceBook,
   type ProviderId,
 } from "@relayrunner/providers";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
+
+// Prices change on set days, so pin the clock: these tests check the prices in force on this day.
+// Bump it when a test needs a price that starts later.
+vi.hoisted(() => vi.setSystemTime(new Date("2026-12-01T12:00:00Z")));
 
 const rate = (provider: ProviderId, label: string, at?: number) =>
   listRate(BASE_BOOK, provider, label, at);
@@ -38,10 +42,10 @@ describe("list prices", () => {
     ["boat", "boat-large/debug", 0.0012],
     ["boat", "boat-xlarge", 0.2 / 60],
     ["groundbox", "groundbox-macos", 0.05],
-    ["groundbox", "groundbox-windows", 0.012],
-    ["groundbox", "groundbox-windows-2vcpu", 0.006],
-    ["groundbox", "groundbox-windows-8vcpu", 0.022],
-    ["groundbox", "groundbox-windows-16vcpu", 0.042],
+    ["groundbox", "groundbox-windows", 0.014],
+    ["groundbox", "groundbox-windows-2vcpu", 0.007],
+    ["groundbox", "groundbox-windows-8vcpu", 0.026],
+    ["groundbox", "groundbox-windows-16vcpu", 0.049],
   ] as const)("%s %s costs $%d a minute", (provider, label, usd) => {
     expect(rate(provider, label)).toBeCloseTo(usd, 6);
   });

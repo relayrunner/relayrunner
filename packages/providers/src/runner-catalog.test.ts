@@ -1,7 +1,11 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { BASE_BOOK, BASE_PRICES, priceBook, rateName } from "./prices.ts";
 import { runnerCatalog } from "./runner-catalog.ts";
 import { RUNNER_TABLE_ROWS } from "./runner-table.ts";
+
+// Prices change on set days, so pin the clock: these tests check the prices in force on this day.
+// Bump it when a test needs a price that starts later.
+vi.hoisted(() => vi.setSystemTime(new Date("2026-12-01T12:00:00Z")));
 
 describe("runnerCatalog", () => {
   test("lists GitHub's larger runners next to its standard ones", () => {
@@ -68,15 +72,15 @@ describe("runnerCatalog", () => {
   test("lists Groundbox's Windows runners, priced per runner", () => {
     const windows = runnerCatalog(BASE_BOOK, "groundbox").find((row) => row.platform === "windows");
     expect(windows?.runners.map((runner) => [runner.label, runner.size, runner.usd])).toEqual([
-      ["groundbox-windows-2vcpu", { vcpus: 2, memoryGb: 8 }, 0.006],
-      ["groundbox-windows-4vcpu", { vcpus: 4, memoryGb: 16 }, 0.012],
-      ["groundbox-windows-8vcpu", { vcpus: 8, memoryGb: 32 }, 0.022],
-      ["groundbox-windows-16vcpu", { vcpus: 16, memoryGb: 64 }, 0.042],
+      ["groundbox-windows-2vcpu", { vcpus: 2, memoryGb: 8 }, 0.007],
+      ["groundbox-windows-4vcpu", { vcpus: 4, memoryGb: 16 }, 0.014],
+      ["groundbox-windows-8vcpu", { vcpus: 8, memoryGb: 32 }, 0.026],
+      ["groundbox-windows-16vcpu", { vcpus: 16, memoryGb: 64 }, 0.049],
     ]);
     const row = RUNNER_TABLE_ROWS.find((row) => row.id === "groundbox");
     expect(row?.cells["windows-16"]).toMatchObject({
       label: "groundbox-windows-16vcpu",
-      usd: 0.042,
+      usd: 0.049,
     });
   });
 
