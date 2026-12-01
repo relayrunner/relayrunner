@@ -174,7 +174,7 @@ describe("walkSummary", () => {
   });
 });
 
-test("walkLines walks the order, then the providers outside it", () => {
+test("walkLines walks the order, then the providers outside it when nothing ran", () => {
   expect(
     walkLines(
       walk({
@@ -209,11 +209,12 @@ test("walkLines walks the order, then the providers outside it", () => {
     { position: null, key: "github", state: "not_tried", text: "not in your runner order" },
   ]);
   expect(
-    walkLines(
-      walk({ step: "github", notInOrder: ["machine"], ownOrder: true }),
-      "ubuntu-latest",
-    )[1],
+    walkLines(walk({ step: null, notInOrder: ["machine"], ownOrder: true }), null)[0],
   ).toMatchObject({ text: "not in this repo's own runner order" });
+  // Once a runner took it, the providers outside the order are left out.
+  expect(
+    walkLines(walk({ step: "github", notInOrder: ["machine", "depot"] }), "ubuntu-latest"),
+  ).toEqual([{ position: 1, key: "github", state: "ran", text: "on ubuntu-latest" }]);
 });
 
 test("failureText drops the prefix GitHub shows", () => {

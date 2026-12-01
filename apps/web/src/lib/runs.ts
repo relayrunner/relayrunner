@@ -38,6 +38,8 @@ export type Run = {
   /** When the run last changed. */
   updatedAt: number;
   wallMs: number | null;
+  /** Its finished jobs' run times added up: the CI time it used. */
+  jobMs: number;
   /** Environment keys, as in RunsReport.environments. */
   environments: string[];
   routed: boolean;

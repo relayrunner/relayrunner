@@ -241,13 +241,16 @@ export function walkLines(walk: RouteWalk, runner: string | null): WalkLine[] {
       state: "ran",
       text: runner ? `on ${runner}` : "",
     });
-  for (const key of walk.notInOrder)
-    lines.push({
-      position: null,
-      key,
-      state: "not_tried",
-      text: `not in ${orderName(walk, false)}`,
-    });
+  // Once a runner took the job, the providers its labels name but the order leaves out are noise:
+  // a relay often lists every provider. They only help explain a job nothing could take.
+  if (!walk.step)
+    for (const key of walk.notInOrder)
+      lines.push({
+        position: null,
+        key,
+        state: "not_tried",
+        text: `not in ${orderName(walk, false)}`,
+      });
   return lines;
 }
 

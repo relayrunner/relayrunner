@@ -50,14 +50,7 @@ export function BranchHeading({
           <span className="truncate font-medium text-foreground">{group.branch}</span>
         </span>
       )}
-      <span className="shrink-0">· {plural(group.jobs.length, "job")}</span>
+      <span className="shrink-0">· {plural(group.items.length, "job")}</span>
     </span>
   );
-}
-
-/** Which groups someone folded away, by key. Groups start open. */
-export function toggleKey(keys: ReadonlySet<string>, key: string) {
-  const next = new Set(keys);
-  if (!next.delete(key)) next.add(key);
-  return next;
 }
