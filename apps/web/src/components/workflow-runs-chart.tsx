@@ -3,8 +3,28 @@
 // evaluation runs as rings. A run can use more than one runner, so runs take no runner's color.
 // Under them, like volume under a stock chart, a bar per run (or per few runs, where they crowd)
 // of the job time it took, stacked by the runner each job ran on.
-import { type PointerEvent, useMemo, useState } from "react";
-import { ChartTip, OrderAxis, TipHead, TipRow, useWidth } from "@/components/chart-parts";
+import { useMemo } from "react";
+import {
+  Bar,
+  type BarShapeProps,
+  CartesianGrid,
+  ComposedChart,
+  Line,
+  ReferenceLine,
+  Scatter,
+  XAxis,
+  YAxis,
+} from "recharts";
+import {
+  DASHED_CURSOR,
+  orderAxis,
+  rowAt,
+  TIP_CARD,
+  TipHead,
+  TipRow,
+  useWidth,
+} from "@/components/chart-parts";
+import { ChartContainer, ChartTooltip } from "@/components/ui/chart";
 import { rollingSpreads } from "@/lib/chart-trend";
 import { clock, niceStep, type WorkflowRunPoint } from "@/lib/job-times";
 import { formatDateTime, shortDate } from "@/lib/time-zone";
@@ -36,6 +56,21 @@ function costStep(max: number) {
 
 const costText = (usd: number) => (usd === 0 ? "$0" : `$${usd.toFixed(usd < 0.01 ? 3 : 2)}`);
 
+/** One run on the chart, at `x` in run order. */
+type Row = {
+  x: number;
+  run: WorkflowRunPoint;
+  value: number | null;
+  /** The median of the routed runs around it. */
+  median?: number;
+  /** Which volume bar it's in. */
+  group: number;
+  /** Its bar's job time by runner, on the run in the middle of the bar. */
+  volume?: Map<string, number>;
+  /** How many runs from that bar's left edge to this run's centre. */
+  volumeOffset?: number;
+};
+
 export function WorkflowRunsChart({
   runs,
   runners,
@@ -48,195 +83,179 @@ export function WorkflowRunsChart({
   metric: ChartMetric;
 }) {
   const [ref, width] = useWidth<HTMLDivElement>();
-  const [hover, setHover] = useState<number | null>(null);
   const cost = metric === "cost";
   const format = cost ? costText : clock;
-
-  const { points, trend } = useMemo(() => {
-    const points = runs.flatMap((run, index) => {
-      const value = runValue(run, metric);
-      return value === null ? [] : [{ run, index, value }];
-    });
-    const routed = points.filter((point) => !point.run.evaluation);
-    const medians = rollingSpreads(routed.map((point) => point.value));
-    return {
-      points,
-      trend: routed.map((point, at) => ({ index: point.index, value: medians[at]!.median })),
-    };
-  }, [runs, metric]);
-
   const left = cost ? 52 : 44;
   const plotWidth = Math.max(width - left - RIGHT, 1);
   const slot = plotWidth / Math.max(runs.length, 1);
   const size = Math.max(1, Math.ceil(MIN_BAR / slot));
-  const groups = useMemo(
-    () =>
-      groupRuns(
-        runs.map((run, index) => ({ run, index })),
-        size,
-      ).map((group) => ({
-        first: group[0]!.index,
-        runs: group.map((each) => each.run),
-        byRunner: jobTimeByRunner(group.map((each) => each.run)),
-      })),
-    [runs, size],
-  );
+
+  const { rows, groups, routed, evaluation } = useMemo(() => {
+    const groups = groupRuns(
+      runs.map((run, index) => ({ run, index })),
+      size,
+    ).map((group) => ({
+      first: group[0]!.index,
+      runs: group.map((each) => each.run),
+      byRunner: jobTimeByRunner(group.map((each) => each.run)),
+    }));
+    const rows: Row[] = runs.map((run, index) => ({
+      x: index + 0.5,
+      run,
+      value: runValue(run, metric),
+      group: 0,
+    }));
+    groups.forEach((group, at) => {
+      for (let index = group.first; index < group.first + group.runs.length; index++)
+        rows[index]!.group = at;
+      const middle = rows[group.first + Math.floor(group.runs.length / 2)]!;
+      middle.volume = group.byRunner;
+      middle.volumeOffset = middle.x - group.first;
+    });
+    const valued = rows.filter((row) => row.value !== null);
+    const routed = valued.filter((row) => !row.run.evaluation);
+    const medians = rollingSpreads(routed.map((row) => row.value!));
+    routed.forEach((row, at) => (row.median = medians[at]!.median));
+    return { rows, groups, routed, evaluation: valued.filter((row) => row.run.evaluation) };
+  }, [runs, metric, size]);
 
   const max =
     Math.max(
-      ...points.map((point) => point.value),
+      ...rows.map((row) => row.value ?? 0),
       cost ? 0.01 : metric === "wait" ? 10_000 : 60_000,
     ) * 1.08;
   const step = cost ? costStep(max) : niceStep(max / 4);
   const yMax = Math.ceil(max / step) * step;
   const ticks = Array.from({ length: Math.round(yMax / step) + 1 }, (_, i) => i * step);
-  const x = (index: number) => left + (index + 0.5) * slot;
-  const y = (value: number) => TOP + (1 - value / yMax) * PLOT;
-
-  const volumeTop = TOP + PLOT + GAP;
-  const volumeBottom = volumeTop + VOLUME;
   const volumeMax = Math.max(
     ...groups.map((group) => [...group.byRunner.values()].reduce((sum, ms) => sum + ms, 0)),
     1,
   );
   const barWidth = Math.max(1, slot * size - (slot * size > 4 ? 1 : 0));
-  const order = runners.map((runner) => runner.key);
-
-  const onMove = (event: PointerEvent<SVGRectElement>) => {
-    const box = event.currentTarget.ownerSVGElement!.getBoundingClientRect();
-    const index = Math.floor((event.clientX - box.left - left) / slot);
-    const group = Math.floor(Math.min(Math.max(index, 0), runs.length - 1) / size);
-    setHover(groups[group] ? group : null);
-  };
-  const hovered = hover === null ? null : groups[hover];
+  const axis = useMemo(
+    () =>
+      orderAxis(
+        runs.map((run) => run.at),
+        plotWidth,
+      ),
+    [runs, plotWidth],
+  );
 
   return (
-    <div ref={ref} className="relative w-full">
+    <div ref={ref} className="w-full">
       {width > 0 && (
-        <svg
-          className="block max-w-full"
-          width={width}
-          height={HEIGHT}
-          role="img"
-          aria-label={`${cost ? "Cost" : metric === "wait" ? "Wait" : "Time"} of each successful run in order, with the job time each run used by runner`}
-        >
-          {ticks.map((tick) => (
-            <g key={tick}>
-              <line x1={left} x2={width - RIGHT} y1={y(tick)} y2={y(tick)} stroke="var(--border)" />
-              <text
-                x={left - 8}
-                y={y(tick) + 3.5}
-                textAnchor="end"
-                className="fill-muted-foreground text-[11px] tabular-nums"
-              >
-                {format(tick)}
-              </text>
-            </g>
-          ))}
-          <line
-            x1={left}
-            x2={width - RIGHT}
-            y1={volumeBottom}
-            y2={volumeBottom}
-            stroke="var(--border)"
-          />
-          <OrderAxis
-            times={runs.map((run) => run.at)}
-            left={left}
-            slot={slot}
-            maxX={width - RIGHT - 32}
-            top={TOP}
-            bottom={volumeBottom}
-          />
-          {groups.map((group, at) => {
-            let top = volumeBottom;
-            const bar = left + group.first * slot;
-            return (
-              <g key={group.first} opacity={hover === null || hover === at ? 1 : 0.55}>
-                {order.map((key) => {
-                  const ms = group.byRunner.get(key);
-                  if (!ms) return null;
-                  const height = (ms / volumeMax) * VOLUME;
-                  top -= height;
-                  return (
-                    <rect
-                      key={key}
-                      x={bar}
-                      y={top}
-                      width={barWidth}
-                      height={height}
-                      fill={runners.find((runner) => runner.key === key)!.color}
+        <ChartContainer config={{}} className="aspect-auto w-full" style={{ height: HEIGHT }}>
+          <ComposedChart
+            data={rows}
+            aria-label={`${cost ? "Cost" : metric === "wait" ? "Wait" : "Time"} of each successful run in order, with the job time each run used by runner`}
+            margin={{ top: TOP, right: RIGHT, bottom: 0, left: 0 }}
+          >
+            <CartesianGrid vertical={false} yAxisId="value" stroke="var(--border)" />
+            {axis.dayLines.map((index) => (
+              <ReferenceLine key={index} x={index} yAxisId="value" {...axis.dayLine} />
+            ))}
+            <XAxis {...axis.props} height={AXIS} axisLine={{ stroke: "var(--border)" }} />
+            {/* Both axes span the plot: values in its top PLOT px, the volume bars in its bottom VOLUME px. */}
+            <YAxis
+              yAxisId="value"
+              domain={[(-yMax * (GAP + VOLUME)) / PLOT, yMax]}
+              ticks={ticks}
+              tickFormatter={format}
+              width={left}
+              tickLine={false}
+              axisLine={false}
+              fontSize={11}
+              allowDataOverflow
+            />
+            <YAxis
+              yAxisId="volume"
+              hide
+              domain={[0, (volumeMax * (PLOT + GAP + VOLUME)) / VOLUME]}
+              allowDataOverflow
+            />
+            <ChartTooltip
+              cursor={DASHED_CURSOR}
+              isAnimationActive={false}
+              content={({ active, label }) => {
+                const row = active ? rowAt(rows, label) : undefined;
+                const group = row && groups[row.group];
+                if (!group) return null;
+                return (
+                  <div className={TIP_CARD}>
+                    <RunsTip
+                      runs={group.runs}
+                      byRunner={group.byRunner}
+                      runners={runners}
+                      metric={metric}
                     />
-                  );
-                })}
-              </g>
-            );
-          })}
-          {points.map((point) =>
-            point.run.evaluation ? null : (
-              <circle
-                key={`${point.run.runId}-${point.run.runAttempt}`}
-                cx={x(point.index)}
-                cy={y(point.value)}
-                r={2.5}
-                fill="var(--muted-foreground)"
-                fillOpacity={0.4}
-              />
-            ),
-          )}
-          {trend.length > 1 && (
-            <polyline
-              points={trend.map((point) => `${x(point.index)},${y(point.value)}`).join(" ")}
-              fill="none"
-              stroke="var(--foreground)"
-              strokeWidth={2}
-              strokeLinejoin="round"
+                  </div>
+                );
+              }}
             />
-          )}
-          {points.map((point) =>
-            point.run.evaluation ? (
-              <circle
-                key={`e${point.run.runId}-${point.run.runAttempt}`}
-                cx={x(point.index)}
-                cy={y(point.value)}
-                r={4.5}
-                fill="var(--card)"
+            {runners.map((runner) => (
+              <Bar
+                key={runner.key}
+                yAxisId="volume"
+                stackId="volume"
+                dataKey={(row: Row) => row.volume?.get(runner.key)}
+                fill={runner.color}
+                // A bar spans every run in its group, from the group's first.
+                shape={({ x = 0, y, width = 0, height, payload }: BarShapeProps) => (
+                  <rect
+                    x={x + width / 2 - (payload as Row).volumeOffset! * slot}
+                    y={y}
+                    width={barWidth}
+                    height={height}
+                    fill={runner.color}
+                  />
+                )}
+                tooltipType="none"
+                isAnimationActive={false}
+              />
+            ))}
+            <Scatter
+              yAxisId="value"
+              data={routed}
+              dataKey="value"
+              shape={({ cx, cy }: { cx?: number; cy?: number }) => (
+                <circle cx={cx} cy={cy} r={2.5} fill="var(--muted-foreground)" fillOpacity={0.4} />
+              )}
+              tooltipType="none"
+              isAnimationActive={false}
+            />
+            {routed.length > 1 && (
+              <Line
+                yAxisId="value"
+                dataKey="median"
+                connectNulls
                 stroke="var(--foreground)"
-                strokeWidth={1.5}
+                strokeWidth={2}
+                strokeLinejoin="round"
+                dot={false}
+                activeDot={false}
+                tooltipType="none"
+                isAnimationActive={false}
               />
-            ) : null,
-          )}
-          {hovered && (
-            <line
-              x1={left + (hovered.first + hovered.runs.length / 2) * slot}
-              x2={left + (hovered.first + hovered.runs.length / 2) * slot}
-              y1={TOP}
-              y2={volumeBottom}
-              stroke="var(--foreground)"
-              strokeDasharray="3 3"
-              pointerEvents="none"
+            )}
+            <Scatter
+              yAxisId="value"
+              data={evaluation}
+              dataKey="value"
+              shape={({ cx, cy }: { cx?: number; cy?: number }) => (
+                <circle
+                  cx={cx}
+                  cy={cy}
+                  r={4.5}
+                  fill="var(--card)"
+                  stroke="var(--foreground)"
+                  strokeWidth={1.5}
+                />
+              )}
+              tooltipType="none"
+              isAnimationActive={false}
             />
-          )}
-          <rect
-            x={left}
-            y={TOP}
-            width={plotWidth}
-            height={volumeBottom - TOP}
-            fill="transparent"
-            onPointerMove={onMove}
-            onPointerLeave={() => setHover(null)}
-          />
-        </svg>
-      )}
-      {hovered && (
-        <ChartTip x={left + (hovered.first + hovered.runs.length / 2) * slot} y={TOP} width={width}>
-          <RunsTip
-            runs={hovered.runs}
-            byRunner={hovered.byRunner}
-            runners={runners}
-            metric={metric}
-          />
-        </ChartTip>
+          </ComposedChart>
+        </ChartContainer>
       )}
     </div>
   );

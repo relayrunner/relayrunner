@@ -2,19 +2,31 @@ import { ChartColumnStackedIcon, ChartLineIcon } from "lucide-react";
 import { Count } from "@/components/count";
 import { memo, type ReactNode, useMemo, useState } from "react";
 import {
-  ChartTip,
-  DAY_FORMAT,
-  HOUR_FORMAT,
-  OrderAxis,
-  roundStep,
-  thinLabels,
+  Area,
+  CartesianGrid,
+  ComposedChart,
+  Line,
+  ReferenceLine,
+  Scatter,
+  XAxis,
+  YAxis,
+  ZIndexLayer,
+  useActiveTooltipLabel,
+  usePlotArea,
+  useXAxisScale,
+  useYAxisScale,
+} from "recharts";
+import {
+  orderAxis,
+  rowAt,
+  TIP_CARD,
   TipHead,
   TipNote,
-  TipRow,
   TipStats,
-  topRounded,
   useWidth,
 } from "@/components/chart-parts";
+import { type StackedBucket, StackedBars } from "@/components/stacked-bars";
+import { ChartContainer, ChartTooltip } from "@/components/ui/chart";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -34,7 +46,7 @@ import { DAY_MS, HOUR_MS, niceStep, plural } from "@/lib/job-times";
 import { type HistoryJob, isFailure, type JobUsage, type Run } from "@/lib/runs";
 import { readFlag, saveFlag } from "@/lib/stored-flag";
 import { formatMemory } from "@/lib/device";
-import { formatTime, startOfDay, startOfHours, zoneFormat } from "@/lib/time-zone";
+import { formatTime, startOfHours } from "@/lib/time-zone";
 import { resolveRange, type TimeRange } from "@/lib/time-range";
 import { cn, count, elapsed, percent } from "@/lib/utils";
 
@@ -105,8 +117,8 @@ const METRIC: Record<
 const METRICS: Metric[] = ["duration", "cpu", "memory"];
 
 const HEIGHT = 168;
-const PAD = { top: 8, right: 8, bottom: 22, left: 40 };
-const PLOT_HEIGHT = HEIGHT - PAD.top - PAD.bottom;
+const MARGIN = { top: 8, right: 8, bottom: 0, left: 0 };
+const Y_WIDTH = 40;
 const BARS_FLAG = "rr:history-chart-bars";
 const DAILY_FLAG = "rr:history-chart-daily";
 
@@ -257,7 +269,7 @@ export const DurationChart = memo(function DurationChart({
             No finished {noun}s in this range.
           </p>
         ) : frame.width === 0 ? null : bars ? (
-          <Bars
+          <ResultBars
             tallies={tallies}
             frame={frame}
             bucketMs={bucketMs}
@@ -328,7 +340,7 @@ export const CountChart = memo(function CountChart({
             No finished {noun}s in this range.
           </p>
         ) : frame.width === 0 ? null : (
-          <Bars
+          <ResultBars
             tallies={tallies}
             frame={frame}
             bucketMs={bucketMs}
@@ -466,66 +478,13 @@ function Mark({ result, x, y, big }: { result: Result; x: number; y: number; big
 }
 
 type Frame = { start: number; end: number; width: number };
-const plotX = ({ start, end, width }: Frame, t: number) =>
-  PAD.left + ((t - start) / (end - start)) * (width - PAD.left - PAD.right);
 
-/** A y scale from 0 to a round number at or over `max`, with a tick every `step`. */
+/** A y axis from 0 to a round number at or over `max`, with a tick every `step`. */
 // The axis ends at the next whole step above the tallest mark with some headroom, so the tallest
-// bar or dot doesn't touch the top. A fixed scale such as CPU (0 to 100%) passes `exact`.
+// dot doesn't touch the top. A fixed scale such as CPU (0 to 100%) passes `exact`.
 function yScale(max: number, step: number, exact = false) {
   const top = Math.max(step, Math.ceil((exact ? max : max * 1.1) / step) * step);
-  return {
-    y: (value: number) => PAD.top + (1 - value / top) * PLOT_HEIGHT,
-    ticks: Array.from({ length: Math.round(top / step) + 1 }, (_, i) => i * step),
-  };
-}
-
-/** The plot's axes and hover tooltip around its marks. */
-function Plot({
-  width,
-  label,
-  xAxis,
-  ticks,
-  y,
-  tickText,
-  onPointerMove,
-  onLeave,
-  tip,
-  children,
-}: {
-  width: number;
-  label: string;
-  /** The labels along the bottom. */
-  xAxis: ReactNode;
-  ticks: number[];
-  y: (value: number) => number;
-  tickText: (value: number) => string;
-  onPointerMove?: (event: React.PointerEvent<SVGSVGElement>) => void;
-  onLeave: () => void;
-  tip: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <>
-      <svg
-        className="block max-w-full"
-        width={width}
-        height={HEIGHT}
-        role="img"
-        aria-label={label}
-        onPointerMove={onPointerMove}
-        // A tap picks the nearest dot too, since a touch doesn't move before it lands.
-        onPointerDown={onPointerMove}
-        // A touch leaves as soon as the finger lifts: keep its tip until the next tap.
-        onPointerLeave={(event) => event.pointerType !== "touch" && onLeave()}
-      >
-        <YAxis ticks={ticks} y={y} width={width} tickText={tickText} />
-        {xAxis}
-        {children}
-      </svg>
-      {tip}
-    </>
-  );
+  return { top, ticks: Array.from({ length: Math.round(top / step) + 1 }, (_, i) => i * step) };
 }
 
 const BAND = { fill: "var(--rr-go)", fillOpacity: 0.2 };
@@ -535,6 +494,17 @@ const LINE = {
   fill: "none",
   strokeLinejoin: "round",
 } as const;
+
+/** One run on the trend, at `x` in run order, with the spread of the successes around it. */
+type TrendRow = {
+  x: number;
+  point: ChartPoint;
+  value: number;
+  /** A success's median and spread of the successes around it. */
+  spread?: ReturnType<typeof rollingSpreads>[number];
+  /** The median of the successes nearest it, for a failure's hover. */
+  near?: number;
+};
 
 /**
  * Each run as a dot, oldest first and evenly spaced, so hours with nothing in them take no room.
@@ -555,8 +525,6 @@ function Trend({
   label: string;
 }) {
   const { value, scale, tickText, tipText } = METRIC[metric];
-  // The hovered run's place in `shown`. Held as is, so moving within its column doesn't re-render.
-  const [hover, setHover] = useState<number | null>(null);
   const shown = useMemo(
     () =>
       points
@@ -564,120 +532,182 @@ function Trend({
         .sort((a, b) => a.at - b.at),
     [points, showCancelled],
   );
-  // Each success's place in `shown`, with the spread of the successes around it.
-  const successes = useMemo(() => {
+  const { rows, successes } = useMemo(() => {
     const list = shown.flatMap((point, index) => (point.result === "success" ? [index] : []));
     const stats = rollingSpreads(list.map((index) => value(shown[index]!)));
-    return list.map((index, at) => ({ index, ...stats[at]! }));
-  }, [shown, value]);
-  // For each run, the median of the successes around it, for a failure's hover.
-  const medians = useMemo(() => {
-    const list: number[] = [];
+    const spread = new Map(list.map((index, at) => [index, stats[at]!]));
     let next = 0;
-    shown.forEach((_, index) => {
-      while (next < successes.length - 1 && successes[next]!.index < index) next++;
-      list.push(successes[next]?.median ?? 0);
+    const rows = shown.map((point, index): TrendRow => {
+      while (next < list.length - 1 && list[next]! < index) next++;
+      return {
+        x: index + 0.5,
+        point,
+        value: value(point),
+        spread: spread.get(index),
+        near: list.length > 0 ? stats[next]!.median : undefined,
+      };
     });
-    return list;
-  }, [shown, successes]);
-  const slot = (width - PAD.left - PAD.right) / Math.max(shown.length, 1);
-  const x = useMemo(() => (index: number) => PAD.left + (index + 0.5) * slot, [slot]);
+    return { rows, successes: list.length };
+  }, [shown, value]);
   // The top fits the band and the marks; a lone slow success doesn't squash the rest.
-  const { y, ticks } = useMemo(() => {
+  const { top, ticks } = useMemo(() => {
     let max = 0;
-    for (const spread of successes) max = Math.max(max, spread.p90);
-    for (const point of shown) if (point.result !== "success") max = Math.max(max, value(point));
+    for (const row of rows) max = Math.max(max, row.spread ? row.spread.p90 : row.value);
     return scale(max);
-  }, [successes, shown, scale, value]);
-
-  // Drawn once per data or size change, not on every hover.
-  const drawn = useMemo(() => {
-    const marked = shown
-      .map((point, index) => ({ point, index }))
-      .filter(({ point }) => point.result !== "success")
-      .sort((a, b) => RESULT[a.point.result].z - RESULT[b.point.result].z);
-    const r = slot < 4 ? 1.5 : slot < 12 ? 2.25 : 3;
-    const upper = successes.map((spread) => `${x(spread.index)} ${y(spread.p90)}`);
-    const lower = successes.map((spread) => `${x(spread.index)} ${y(spread.p10)}`).reverse();
-    return (
-      <>
-        {successes.length > 1 && (
-          <>
-            {/* With only a few, the middle 80% of a handful of neighbours is just their range. */}
-            {successes.length >= MIN_BAND && (
-              <path d={`M${[...upper, ...lower].join("L")}Z`} {...BAND} />
-            )}
-            <path
-              d={`M${successes.map((spread) => `${x(spread.index)} ${y(spread.median)}`).join("L")}`}
-              {...LINE}
-            />
-          </>
-        )}
-        {successes.map(({ index }) => (
-          <circle
-            key={index}
-            cx={x(index)}
-            cy={y(value(shown[index]!))}
-            r={successes.length === 1 ? 3.5 : r}
-            fill={RESULT.success.color}
-            fillOpacity={successes.length === 1 ? 0.8 : 0.45}
-          />
-        ))}
-        {marked.map(({ point, index }) => (
-          <Mark key={point.key} result={point.result} x={x(index)} y={y(value(point))} />
-        ))}
-      </>
-    );
-  }, [shown, successes, slot, x, y, value]);
-
+  }, [rows, scale]);
+  const plotWidth = Math.max(width - Y_WIDTH - MARGIN.right, 1);
+  const slot = plotWidth / Math.max(shown.length, 1);
   const axis = useMemo(
-    () => (
-      <OrderAxis
-        times={shown.map((each) => each.at)}
-        left={PAD.left}
-        slot={slot}
-        maxX={width - PAD.right - 32}
-        top={PAD.top}
-        bottom={HEIGHT - PAD.bottom}
-      />
-    ),
-    [shown, slot, width],
+    () =>
+      orderAxis(
+        shown.map((each) => each.at),
+        plotWidth,
+      ),
+    [shown, plotWidth],
   );
+  const marks = useMemo(() => {
+    const dot = successes === 1 ? 3.5 : slot < 4 ? 1.5 : slot < 12 ? 2.25 : 3;
+    const opacity = successes === 1 ? 0.8 : 0.45;
+    return {
+      successes: rows.filter((row) => row.point.result === "success"),
+      // Failures last, so they sit on top where dots crowd.
+      marked: rows
+        .filter((row) => row.point.result !== "success")
+        .sort((a, b) => RESULT[a.point.result].z - RESULT[b.point.result].z),
+      dot: ({ cx, cy }: { cx?: number; cy?: number }) => (
+        <circle cx={cx} cy={cy} r={dot} fill={RESULT.success.color} fillOpacity={opacity} />
+      ),
+    };
+  }, [rows, successes, slot]);
 
-  // The run in the column under the pointer.
-  function onPointerMove(event: React.PointerEvent<SVGSVGElement>) {
-    const px = event.clientX - event.currentTarget.getBoundingClientRect().left;
-    const index = Math.floor((px - PAD.left) / slot);
-    setHover(Math.min(Math.max(index, 0), shown.length - 1));
-  }
+  return (
+    <ChartContainer config={{}} className="aspect-auto h-full w-full">
+      <ComposedChart data={rows} aria-label={label} margin={MARGIN}>
+        <CartesianGrid vertical={false} stroke="var(--border)" />
+        {axis.dayLines.map((index) => (
+          <ReferenceLine key={index} x={index} {...axis.dayLine} />
+        ))}
+        <XAxis {...axis.props} height={22} />
+        <YAxis
+          domain={[0, top]}
+          ticks={ticks}
+          tickFormatter={tickText}
+          width={Y_WIDTH}
+          tickLine={false}
+          axisLine={false}
+          fontSize={10}
+          allowDataOverflow
+        />
+        <ChartTooltip
+          cursor={false}
+          isAnimationActive={false}
+          content={({ active, label: at }) => {
+            const row = active ? rowAt(rows, at) : undefined;
+            if (!row) return null;
+            return (
+              <div className={TIP_CARD}>
+                <TipHead mark={<ResultMark result={row.point.result} />} title={row.point.name} />
+                <TipNote>Finished {formatTime(row.point.at, FINISHED_FORMAT)}</TipNote>
+                <TipStats
+                  stats={[
+                    { value: tipText(row.point) },
+                    { value: RESULT[row.point.result].label.toLowerCase() },
+                  ]}
+                />
+              </div>
+            );
+          }}
+        />
+        <TrendColumn rows={rows} slot={slot} />
+        {/* With only a few, the middle 80% of a handful of neighbours is just their range. */}
+        {successes >= MIN_BAND && (
+          <Area
+            dataKey={(row: TrendRow) => row.spread && [row.spread.p10, row.spread.p90]}
+            {...BAND}
+            stroke="none"
+            connectNulls
+            activeDot={false}
+            tooltipType="none"
+            isAnimationActive={false}
+          />
+        )}
+        {successes > 1 && (
+          <Line
+            dataKey={(row: TrendRow) => row.spread?.median}
+            {...LINE}
+            connectNulls
+            dot={false}
+            activeDot={false}
+            tooltipType="none"
+            isAnimationActive={false}
+          />
+        )}
+        <Scatter
+          data={marks.successes}
+          dataKey="value"
+          shape={marks.dot}
+          tooltipType="none"
+          isAnimationActive={false}
+        />
+        <Scatter
+          data={marks.marked}
+          dataKey="value"
+          shape={({
+            cx = 0,
+            cy = 0,
+            payload,
+          }: {
+            cx?: number;
+            cy?: number;
+            payload?: TrendRow;
+          }) => <Mark result={payload!.point.result} x={cx} y={cy} />}
+          tooltipType="none"
+          isAnimationActive={false}
+        />
+        <TrendHover rows={rows} />
+      </ComposedChart>
+    </ChartContainer>
+  );
+}
 
-  let tip: ReactNode = null;
-  let highlight: ReactNode = null;
-  const point = hover === null ? undefined : shown[hover];
-  if (hover !== null && point) {
-    const hx = x(hover);
-    const hy = y(value(point));
-    tip = (
-      <ChartTip x={hx} y={hy} width={width}>
-        <TipHead mark={<ResultMark result={point.result} />} title={point.name} />
-        <TipNote>Finished {formatTime(point.at, FINISHED_FORMAT)}</TipNote>
-        <TipStats
-          stats={[{ value: tipText(point) }, { value: RESULT[point.result].label.toLowerCase() }]}
-        />
-      </ChartTip>
-    );
-    highlight = (
-      <>
-        <rect
-          x={hx - Math.max(slot, 8) / 2}
-          y={PAD.top}
-          width={Math.max(slot, 8)}
-          height={PLOT_HEIGHT}
-          fill="var(--foreground)"
-          fillOpacity={0.05}
-        />
-        {point.result !== "success" && successes.length > 0 && (
-          <circle cx={hx} cy={y(medians[hover]!)} r={3} fill="var(--rr-go)" />
+/**
+ * The hovered run's column, faintly, behind the marks. Drawn here rather than as the tooltip's
+ * cursor, which doesn't land on the hovered run on this number axis.
+ */
+function TrendColumn({ rows, slot }: { rows: TrendRow[]; slot: number }) {
+  const row = rowAt(rows, useActiveTooltipLabel());
+  const plot = usePlotArea();
+  const x = useXAxisScale();
+  if (!row || !plot || !x) return null;
+  const width = Math.max(slot, 8);
+  return (
+    <ZIndexLayer zIndex={50}>
+      <rect
+        x={Number(x(row.x)) - width / 2}
+        y={plot.y}
+        width={width}
+        height={plot.height}
+        fill="var(--foreground)"
+        fillOpacity={0.05}
+        pointerEvents="none"
+      />
+    </ZIndexLayer>
+  );
+}
+
+/** The hovered run's mark, ringed, with the median it's measured against when it didn't succeed. */
+function TrendHover({ rows }: { rows: TrendRow[] }) {
+  const row = rowAt(rows, useActiveTooltipLabel());
+  const x = useXAxisScale();
+  const y = useYAxisScale();
+  if (!row || !x || !y) return null;
+  const hx = Number(x(row.x));
+  const hy = Number(y(row.value));
+  return (
+    <ZIndexLayer zIndex={1200}>
+      <g pointerEvents="none">
+        {row.point.result !== "success" && row.near !== undefined && (
+          <circle cx={hx} cy={Number(y(row.near))} r={3} fill="var(--rr-go)" />
         )}
         <circle
           cx={hx}
@@ -687,37 +717,14 @@ function Trend({
           stroke="var(--foreground)"
           strokeOpacity={0.4}
         />
-        <Mark result={point.result} x={hx} y={hy} big />
-      </>
-    );
-  }
-
-  return (
-    <Plot
-      width={width}
-      label={label}
-      xAxis={axis}
-      ticks={ticks}
-      y={y}
-      tickText={tickText}
-      onPointerMove={onPointerMove}
-      onLeave={() => setHover(null)}
-      tip={tip}
-    >
-      {highlight}
-      {drawn}
-    </Plot>
+        <Mark result={row.point.result} x={hx} y={hy} big />
+      </g>
+    </ZIndexLayer>
   );
 }
 
 /** How many successes it takes before the middle 80% is shaded. */
 const MIN_BAND = 12;
-
-/** A bucket's day, or its span of hours. */
-const bucketText = (at: number, bucketMs: number) =>
-  bucketMs >= DAY_MS
-    ? zoneFormat(DAY_FORMAT).format(at)
-    : zoneFormat(BUCKET_FORMAT).formatRange(at, at + bucketMs);
 
 /** The legend's mark for a trend: a line through its band. */
 function TrendMark() {
@@ -729,9 +736,14 @@ function TrendMark() {
   );
 }
 
-type Bucket = Tally & { total: number };
+const RESULT_SERIES = RESULTS.map((result) => ({
+  key: result,
+  label: RESULT[result].label,
+  color: RESULT[result].color,
+}));
 
-function Bars({
+/** How many finished per bucket over the frame, each bar stacked by result. */
+function ResultBars({
   tallies,
   bucketMs,
   frame,
@@ -742,168 +754,35 @@ function Bars({
   frame: Frame;
   label: string;
 }) {
-  const [hover, setHover] = useState<Bucket | null>(null);
   const buckets = useMemo(() => {
-    const list: Bucket[] = [];
+    const list: StackedBucket[] = [];
     for (let at = frame.start; at < frame.end; at += bucketMs)
-      list.push({ at, total: 0, success: 0, failed: 0, cancelled: 0 });
+      list.push({ start: at, values: Object.fromEntries(RESULTS.map((result) => [result, 0])) });
     for (const tally of tallies) {
-      const bucket = list[bucketIndex(tally.at, frame.start, frame.end, bucketMs)]!;
-      for (const result of RESULTS) {
-        bucket[result] += tally[result];
-        bucket.total += tally[result];
-      }
+      const { values } = list[bucketIndex(tally.at, frame.start, frame.end, bucketMs)]!;
+      for (const result of RESULTS) values[result]! += tally[result];
     }
     return list;
   }, [tallies, bucketMs, frame.start, frame.end]);
-  const maxCount = Math.max(...buckets.map((bucket) => bucket.total), 1);
-  const { y, ticks } = yScale(maxCount, roundStep(maxCount));
-  const slot = plotX(frame, frame.start + bucketMs) - plotX(frame, frame.start);
-  // A 4px gap, or a quarter of the slot when bars are narrow (hours over a week).
-  const barWidth = Math.max(Math.min(slot - Math.min(4, slot / 4), 24), 1);
-
   return (
-    <Plot
-      width={frame.width}
+    <StackedBars
+      buckets={buckets}
+      bucketMs={bucketMs}
+      series={RESULT_SERIES}
+      format={String}
+      totalText={count}
       label={label}
-      xAxis={<XAxis frame={frame} />}
-      ticks={ticks}
-      y={y}
-      tickText={String}
-      onLeave={() => setHover(null)}
-      tip={
-        hover && (
-          <ChartTip x={plotX(frame, hover.at) + slot / 2} y={PAD.top} width={frame.width}>
-            <TipHead title={bucketText(hover.at, bucketMs)} aside={count(hover.total)} />
-            {RESULTS.map((result) => (
-              <TipRow
-                key={result}
-                mark={<ResultMark result={result} />}
-                label={RESULT[result].label}
-                value={String(hover[result])}
-              />
-            ))}
-          </ChartTip>
-        )
-      }
-    >
-      {buckets.map((bucket) => {
-        const x = plotX(frame, bucket.at);
-        let below = 0;
-        return (
-          <g key={bucket.at} onPointerEnter={() => setHover(bucket)}>
-            {/* The whole column is the hover target, not just the bar. */}
-            <rect
-              x={x}
-              y={PAD.top}
-              width={slot}
-              height={PLOT_HEIGHT}
-              fill={hover === bucket ? "var(--foreground)" : "transparent"}
-              fillOpacity={0.05}
-            />
-            {RESULTS.map((result) => {
-              if (!bucket[result]) return null;
-              // A 2px gap between stacked segments; the top one gets rounded corners.
-              const gap = below ? 2 : 0;
-              const base = y(below) - gap;
-              below += bucket[result];
-              const d = topRounded(
-                x + (slot - barWidth) / 2,
-                base,
-                barWidth,
-                Math.max(base - y(below), 1),
-                below === bucket.total ? 2 : 0,
-              );
-              return <path key={result} d={d} fill={RESULT[result].color} />;
-            })}
-          </g>
-        );
-      })}
-    </Plot>
+      height={HEIGHT}
+    />
   );
 }
 
-function YAxis({
-  ticks,
-  y,
-  width,
-  tickText,
-}: {
-  ticks: number[];
-  y: (value: number) => number;
-  width: number;
-  tickText: (value: number) => string;
-}) {
-  return ticks.map((value) => (
-    <g key={value}>
-      <line
-        x1={PAD.left}
-        x2={width - PAD.right}
-        y1={y(value)}
-        y2={y(value)}
-        stroke={value === 0 ? "var(--rr-line)" : "var(--rr-line-soft)"}
-      />
-      <text
-        x={PAD.left - 8}
-        y={y(value) + 3.5}
-        textAnchor="end"
-        className="fill-muted-foreground text-[10px] tabular-nums"
-      >
-        {tickText(value)}
-      </text>
-    </g>
-  ));
-}
-
-const BUCKET_FORMAT: Intl.DateTimeFormatOptions = {
+const FINISHED_FORMAT: Intl.DateTimeFormatOptions = {
   month: "short",
   day: "numeric",
   hour: "numeric",
+  minute: "2-digit",
 };
-const FINISHED_FORMAT: Intl.DateTimeFormatOptions = { ...BUCKET_FORMAT, minute: "2-digit" };
-
-/** Up to each span, the gap between time labels; past the last, two days. */
-const TICK_STEPS = [
-  [12 * HOUR_MS, 3 * HOUR_MS],
-  [2.5 * DAY_MS, 6 * HOUR_MS],
-  [9 * DAY_MS, DAY_MS],
-] as const;
-
-/**
- * Time labels along the bottom, spaced for the span shown: every 3 or 6 hours, with the date at
- * each midnight, or every day or two.
- */
-function XAxis({ frame }: { frame: Frame }) {
-  const span = frame.end - frame.start;
-  const stepMs = TICK_STEPS.find(([upTo]) => span <= upTo)?.[1] ?? 2 * DAY_MS;
-  const hour = zoneFormat(HOUR_FORMAT);
-  const day = zoneFormat(DAY_FORMAT);
-  const ticks: number[] = [];
-  for (let at = floorTo(frame.start, stepMs) + stepMs; at < frame.end; at += stepMs) {
-    // Daylight saving can shift a step off the hour; snap back to it.
-    ticks.push(floorTo(at, Math.min(stepMs, DAY_MS)));
-  }
-  const isDay = (at: number) => stepMs >= DAY_MS || startOfDay(at) === at;
-  const label = (at: number) => ({
-    x: plotX(frame, at),
-    text: (isDay(at) ? day : hour).format(at),
-  });
-  const kept = thinLabels(
-    [...ticks.filter(isDay).map(label), ...ticks.filter((at) => !isDay(at)).map(label)],
-    frame.width - PAD.right - 16,
-  );
-  return kept.map(({ x, text }) => (
-    <text
-      key={x}
-      x={x}
-      y={HEIGHT - 6}
-      textAnchor="middle"
-      className="fill-muted-foreground text-[10px] tabular-nums"
-    >
-      {text}
-    </text>
-  ));
-}
 
 /** The hour or midnight at or before `at`, on a `stepMs` boundary (1, 6 or 12 hours, or a day). */
 const floorTo = (at: number, stepMs: number) =>
