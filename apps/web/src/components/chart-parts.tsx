@@ -242,29 +242,24 @@ export function countScale(max: number, top: number, bottom: number) {
   return { y, ticks };
 }
 
-/** Gridlines at each tick, with its count on the left, ending at `left`. */
-export function CountGrid({
-  ticks,
-  y,
-  left,
-  right,
-}: {
-  ticks: number[];
-  y: (value: number) => number;
-  left: number;
-  right: number;
-}) {
-  return ticks.map((tick) => (
-    <g key={tick}>
-      <line x1={left} x2={right} y1={y(tick)} y2={y(tick)} stroke="var(--border)" strokeWidth={1} />
-      <text
-        x={left - 8}
-        y={y(tick) + 3.5}
-        textAnchor="end"
-        className="fill-muted-foreground text-[10px] tabular-nums"
-      >
-        {count(tick)}
-      </text>
-    </g>
-  ));
+/** A Recharts count axis from 0 past `max`, on the same round steps as `countScale`. */
+export function countAxis(max: number) {
+  const { ticks } = countScale(max, 0, 1);
+  return {
+    domain: [0, ticks.at(-1)!],
+    ticks,
+    tickFormatter: count,
+    width: 40,
+    tickLine: false,
+    axisLine: false,
+    fontSize: 10,
+    allowDataOverflow: true,
+  };
 }
+
+/** Recharts' hover band behind a bar: the whole column, faintly. Inline, so the chart's own
+ * cursor style doesn't win. */
+export const BAR_CURSOR = {
+  stroke: "none",
+  style: { fill: "var(--foreground)", fillOpacity: 0.05 },
+};

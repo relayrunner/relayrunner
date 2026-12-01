@@ -1,15 +1,16 @@
 // A bar per hour, day or week stacked by series. The Providers page stacks billed minutes by provider,
 // the Router page runs by how they were routed.
-import { type PointerEvent, type ReactNode, useState } from "react";
+import type { ReactNode } from "react";
+import { Bar, BarChart, type BarShapeProps, CartesianGrid, XAxis, YAxis } from "recharts";
 import {
-  ChartTip,
-  CountGrid,
-  countScale,
+  BAR_CURSOR,
+  countAxis,
+  TIP_CARD,
   TipHead,
   TipRow,
   topRounded,
-  useWidth,
 } from "@/components/chart-parts";
+import { ChartContainer, ChartTooltip } from "@/components/ui/chart";
 import { DAY_MS } from "@/lib/job-times";
 import { shortDate, startOfDay, zoneFormat, zoneParts } from "@/lib/time-zone";
 import { cn } from "@/lib/utils";
@@ -23,9 +24,6 @@ export type Series<K extends string = string> = {
 };
 export type StackedBucket = { start: number; values: Record<string, number> };
 
-const PAD = { top: 10, right: 0, bottom: 22, left: 40 };
-// Half a date label's width, about.
-const EDGE = 18;
 const DAY_LABEL: Intl.DateTimeFormatOptions = { weekday: "short", month: "short", day: "numeric" };
 const HOUR_LABEL: Intl.DateTimeFormatOptions = { hour: "numeric" };
 // How many hours apart hourly bars' labels may be.
@@ -94,23 +92,12 @@ export function StackedBars({
   /** SVG patterns the series' colours refer to. */
   defs?: ReactNode;
 }) {
-  const [ref, width] = useWidth<HTMLDivElement>();
-  // The bar under the pointer, by index.
-  const [hover, setHover] = useState<number | null>(null);
-  const totals = buckets.map((b) => series.reduce((n, s) => n + (b.values[s.key] ?? 0), 0));
-  const max = Math.max(...totals, 1);
-  const plotHeight = height - PAD.top - PAD.bottom;
-  const { y, ticks } = countScale(max, PAD.top, PAD.top + plotHeight);
-  const slot = width ? (width - PAD.left - PAD.right) / buckets.length : 0;
-  // Slim bars when there are many, wider (up to 72px) when a few weeks fill the plot.
-  const barWidth = Math.max(
-    Math.min(slot - Math.min(4, slot / 4), Math.max(28, slot * 0.4), 72),
-    1,
-  );
+  const valuesOf = (bucket: StackedBucket) => series.map((s) => bucket.values[s.key] ?? 0);
+  const totals = buckets.map((bucket) => valuesOf(bucket).reduce((n, v) => n + v, 0));
   const hourly = bucketMs < DAY_MS;
-  // About one label per 70px: hourly bars' every 1, 2, 3, 6 or 12 hours from midnight, so they
-  // land on round hours; day and week bars' counted back from the last.
-  const labelEvery = Math.max(1, Math.ceil(70 / Math.max(slot, 1)));
+  // About 14 labels, fewer when the axis drops ones that would touch: hourly bars' every 1, 2, 3, 6
+  // or 12 hours from midnight, so they land on round hours; day and week bars' counted back from the last.
+  const labelEvery = Math.max(1, Math.ceil(buckets.length / 14));
   const labelHours = HOUR_STEPS.find((hours) => hours >= labelEvery) ?? 24;
   const labelled = (bucket: StackedBucket, i: number) =>
     hourly
@@ -124,96 +111,81 @@ export function StackedBars({
     hourly
       ? `${zoneFormat(DAY_LABEL).format(bucket.start)}, ${zoneFormat(HOUR_LABEL).format(bucket.start)} – ${zoneFormat(HOUR_LABEL).format(bucket.start + bucketMs)}`
       : `${bucketMs > DAY_MS ? "Week of " : ""}${zoneFormat(DAY_LABEL).format(noon(bucket))}`;
-  const hovered = hover === null ? undefined : buckets[hover];
-  // The bar under the pointer, from where it is across the plot, so the highlighted column and the
-  // tooltip always match what's under it.
-  function pointAt(event: PointerEvent<SVGSVGElement>) {
-    if (!slot) return;
-    const left = event.currentTarget.getBoundingClientRect().left;
-    const index = Math.floor((event.clientX - left - PAD.left) / slot);
-    setHover(index >= 0 && index < buckets.length ? index : null);
-  }
+  const data = buckets.map((bucket, i) => ({ ...bucket, i }));
+
+  // A segment with a 2px gap below it when something sits under it, and rounded corners when it's
+  // the top of its bar.
+  const segment =
+    (index: number) =>
+    ({ x, y, width, height, index: at }: BarShapeProps) => {
+      const values = valuesOf(buckets[at]!);
+      if (!values[index]) return <g />;
+      const gap = values.slice(0, index).some(Boolean) ? 2 : 0;
+      const top = !values.slice(index + 1).some(Boolean);
+      const d = topRounded(x, y + height - gap, width, Math.max(height - gap, 1), top ? 2 : 0);
+      return <path d={d} fill={series[index]!.color} />;
+    };
 
   return (
-    <div ref={ref} className="relative">
-      {width > 0 && (
-        <svg
-          width={width}
-          height={height}
-          role="img"
-          aria-label={label}
-          className="block max-w-full"
-          onPointerMove={pointAt}
-          onPointerDown={pointAt}
-          onPointerLeave={(event) => event.pointerType !== "touch" && setHover(null)}
-        >
-          <CountGrid ticks={ticks} y={y} left={PAD.left} right={width - PAD.right} />
-          {buckets.map((bucket, i) => {
-            const x = PAD.left + i * slot;
-            const total = totals[i] ?? 0;
-            let below = 0;
+    <ChartContainer config={{}} className="aspect-auto w-full" style={{ height }}>
+      <BarChart
+        data={data}
+        aria-label={label}
+        margin={{ top: 10, right: 0, bottom: 0, left: 0 }}
+        barCategoryGap="25%"
+        style={{ overflow: "visible" }}
+      >
+        {defs && <defs>{defs}</defs>}
+        <CartesianGrid vertical={false} stroke="var(--border)" />
+        <XAxis
+          dataKey="i"
+          // Recharts drops labels that would touch on a narrow chart, keeping the last.
+          ticks={data.filter(({ i }) => labelled(buckets[i]!, i)).map(({ i }) => i)}
+          interval="preserveEnd"
+          minTickGap={12}
+          tickFormatter={(i: number) => tick(buckets[i]!)}
+          tickLine={false}
+          axisLine={false}
+          fontSize={10}
+        />
+        <YAxis {...countAxis(Math.max(...totals, 1))} />
+        <ChartTooltip
+          cursor={BAR_CURSOR}
+          isAnimationActive={false}
+          content={({ active, payload }) => {
+            const bucket = payload?.[0]?.payload as (typeof data)[number] | undefined;
+            if (!active || !bucket) return null;
             return (
-              // By position, so a bar never takes another's place when the range changes.
-              <g key={i}>
-                {/* The whole column is highlighted, not just the bar. */}
-                <rect
-                  x={x}
-                  y={PAD.top}
-                  width={slot}
-                  height={plotHeight}
-                  fill={hover === i ? "var(--foreground)" : "transparent"}
-                  fillOpacity={0.05}
-                />
-                {series.map((s) => {
+              <div className={TIP_CARD}>
+                <TipHead title={heading(bucket)} aside={totalText?.(totals[bucket.i] ?? 0)} />
+                {series.toReversed().map((s) => {
                   const value = bucket.values[s.key] ?? 0;
                   if (!value) return null;
-                  // A 2px gap between stacked segments; the top one gets rounded corners.
-                  const gap = below ? 2 : 0;
-                  const base = y(below) - gap;
-                  below += value;
-                  const d = topRounded(
-                    x + (slot - barWidth) / 2,
-                    base,
-                    barWidth,
-                    Math.max(base - y(below), 1),
-                    below >= total - 1e-9 ? 2 : 0,
+                  return (
+                    <TipRow
+                      key={s.key}
+                      mark={<Swatch color={s.swatch ?? s.color} className="size-2" />}
+                      label={s.label}
+                      value={format(value)}
+                    />
                   );
-                  return <path key={s.key} d={d} fill={s.color} />;
                 })}
-                {labelled(bucket, i) && (
-                  <text
-                    // A label too close to the edge ends there, so it isn't cut off.
-                    x={Math.min(x + slot / 2, width - PAD.right - EDGE)}
-                    y={height - 6}
-                    textAnchor="middle"
-                    className="fill-muted-foreground text-[10px]"
-                  >
-                    {tick(bucket)}
-                  </text>
-                )}
-              </g>
+              </div>
             );
-          })}
-          {defs && <defs>{defs}</defs>}
-        </svg>
-      )}
-      {hover !== null && hovered && (
-        <ChartTip x={PAD.left + (hover + 0.5) * slot} y={PAD.top} width={width}>
-          <TipHead title={heading(hovered)} aside={totalText?.(totals[hover] ?? 0)} />
-          {series.toReversed().map((s) => {
-            const value = hovered.values[s.key] ?? 0;
-            if (!value) return null;
-            return (
-              <TipRow
-                key={s.key}
-                mark={<Swatch color={s.swatch ?? s.color} className="size-2" />}
-                label={s.label}
-                value={format(value)}
-              />
-            );
-          })}
-        </ChartTip>
-      )}
-    </div>
+          }}
+        />
+        {series.map((s, index) => (
+          <Bar
+            key={s.key}
+            dataKey={(row: (typeof data)[number]) => row.values[s.key] ?? 0}
+            stackId="bars"
+            fill={s.color}
+            maxBarSize={72}
+            shape={segment(index)}
+            isAnimationActive={false}
+          />
+        ))}
+      </BarChart>
+    </ChartContainer>
   );
 }
