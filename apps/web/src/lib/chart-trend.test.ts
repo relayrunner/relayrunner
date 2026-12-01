@@ -80,7 +80,7 @@ describe("rollingSpreads", () => {
   it("finds the median and middle 80% of each value's neighbours", () => {
     const result = rollingSpreads([10, 20, 30, 40, 50], 3);
     expect(result.map((spread) => spread.median)).toEqual([20, 20, 30, 40, 40]);
-    expect(result[2]).toEqual({ p10: 22, median: 30, p90: 38 });
+    expect(result[2]).toEqual({ p10: 22, median: 30, p90: 38, max: 40 });
   });
 
   it("uses every value when there are fewer than the window", () => {
@@ -99,12 +99,12 @@ describe("periodStarts", () => {
 describe("typicalOf", () => {
   it("is the median and p90 of the values", () => {
     expect(typicalOf([])).toBeNull();
-    expect(typicalOf([30, 10, 20])).toEqual({ median: 20, p90: 28, count: 3 });
+    expect(typicalOf([30, 10, 20])).toEqual({ median: 20, p90: 28, max: 30, count: 3 });
   });
 });
 
 describe("typicalChange", () => {
-  const typical = (median: number, count = 10) => ({ median, p90: median, count });
+  const typical = (median: number, count = 10) => ({ median, p90: median, max: median, count });
   it("is the change in median", () => {
     expect(typicalChange(typical(50_000), typical(60_000))).toBe(-10_000);
     expect(typicalChange(typical(70_000), typical(60_000))).toBe(10_000);

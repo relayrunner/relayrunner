@@ -1,6 +1,6 @@
 import { ChartColumnStackedIcon, ChartLineIcon } from "lucide-react";
 import { Count } from "@/components/count";
-import { memo, type ReactNode, useMemo, useState } from "react";
+import { memo, type ReactNode, useEffect, useMemo, useState } from "react";
 import {
   Area,
   CartesianGrid,
@@ -42,6 +42,7 @@ import {
   groupsByCount,
   MIN_TYPICAL,
   rollingSpreads,
+  type Spread,
   typicalChange,
   typicalOf,
 } from "@/lib/chart-trend";
@@ -126,7 +127,8 @@ const DAILY_FLAG = "rr:history-chart-daily";
  * How long one workflow's (or job's) runs took over the page's range, one dot per run in the order
  * they finished: the median of nearby runs as a line, the middle 80% shaded around it, and each
  * failure marked on top. Quiet hours take no room, and cancelled runs show only when picked. Above it,
- * the typical (median) time of the successes, or of the result picked. Or how many finished per
+ * the p50, p90 and max of the successes (or of the result picked), or of those around the hovered
+ * dot. Or how many finished per
  * bucket, by result, on a clock-time axis. Pressing a result in the legend shows only that result.
  */
 export const DurationChart = memo(function DurationChart({
@@ -169,6 +171,8 @@ export const DurationChart = memo(function DurationChart({
   const [daily, setDaily] = useState(() => readFlag(DAILY_FLAG));
   const [picked, setMetric] = useState<Metric>("duration");
   const [own, setOwn] = useState<Result>();
+  // The median, p90 and most of the successes around the hovered dot, in place of the range's.
+  const [hovered, setHovered] = useState<Hovered>();
   const result = onResult ? filter : own;
   const pick = onResult ?? setOwn;
   const groups = useMemo(() => groupsByCount(all.map((point) => point.group)), [all]);
@@ -236,37 +240,26 @@ export const DurationChart = memo(function DurationChart({
 
   return (
     <div className="grid gap-3 rounded-xl border bg-card px-4 pt-3 pb-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="grid min-w-0 gap-2">
-          {!bars && sampled.length > 0 ? (
-            <div role="group" aria-label="Measure" className="flex gap-1">
-              {METRICS.map((value) => (
-                <Button
-                  key={value}
-                  size="xs"
-                  variant={metric === value ? "secondary" : "ghost"}
-                  aria-pressed={metric === value}
-                  onClick={() => setMetric(value)}
-                >
-                  {METRIC[value].label}
-                </Button>
-              ))}
-            </div>
-          ) : (
-            <h2 className="text-sm font-medium first-letter:uppercase">
-              {bars ? `${noun}s per ${per}` : `How long ${noun}s took`}
-            </h2>
-          )}
-          {!bars && metric === "duration" && (
-            <Headline
-              typical={typical}
-              noun={`${RESULT[typicalResult].adjective} ${noun}`}
-              change={change}
-              phrase={prior?.phrase}
-              capped={capped ? `newest ${count(capped)} ${noun}s` : undefined}
-            />
-          )}
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        {!bars && sampled.length > 0 ? (
+          <div role="group" aria-label="Measure" className="flex gap-1">
+            {METRICS.map((value) => (
+              <Button
+                key={value}
+                size="xs"
+                variant={metric === value ? "secondary" : "ghost"}
+                aria-pressed={metric === value}
+                onClick={() => setMetric(value)}
+              >
+                {METRIC[value].label}
+              </Button>
+            ))}
+          </div>
+        ) : (
+          <h2 className="text-sm font-medium first-letter:uppercase">
+            {bars ? `${noun}s per ${per}` : `How long ${noun}s took`}
+          </h2>
+        )}
         <div className="flex min-w-0 items-center gap-2">
           {groups.length > 1 && (
             <Select
@@ -308,6 +301,16 @@ export const DurationChart = memo(function DurationChart({
           </div>
         </div>
       </div>
+      {!bars && metric === "duration" && points.length > 0 && (
+        <TimeStats
+          typical={typical}
+          hovered={hovered}
+          noun={`${RESULT[typicalResult].adjective} ${noun}`}
+          change={change}
+          phrase={prior?.phrase}
+          capped={capped ? `newest ${count(capped)} ${noun}s` : undefined}
+        />
+      )}
       <div ref={ref} className="relative" style={{ height: HEIGHT }}>
         {points.length === 0 ? (
           <p className="grid h-full place-items-center text-sm text-muted-foreground">
@@ -325,6 +328,7 @@ export const DurationChart = memo(function DurationChart({
             points={metric === "duration" ? points : sampled}
             metric={metric}
             showCancelled={result === "cancelled"}
+            onHover={setHovered}
             width={frame.width}
             label={`${METRIC[metric].label} of each of the ${name}, in order: the median of nearby ${noun}s, the middle 80%, and each failure`}
           />
@@ -464,18 +468,23 @@ const timesOf = (points: ChartPoint[], result: Result, group?: string) =>
     point.result === result && (group === undefined || point.group === group) ? [point.ms] : [],
   );
 
+/** The median, p90 and most of the successes around a hovered dot, and when it finished. */
+type Hovered = Spread & { at: number };
+
 /**
- * The typical (median) time as the chart's headline, with its p90 and how it moved since the
- * stretch before. A handful of runs is too few to call typical, so the number is dimmed then.
+ * The range's p50, p90 and slowest, or the ones around the hovered dot, over the chart, with how
+ * the p50 moved since the stretch before. A handful of runs is too few to go on, so they're dimmed.
  */
-function Headline({
+function TimeStats({
   typical,
+  hovered,
   noun,
   change,
   phrase,
   capped,
 }: {
   typical: ReturnType<typeof typicalOf>;
+  hovered: Hovered | undefined;
   /** What one is, such as "successful job". */
   noun: string;
   change: number | null;
@@ -483,33 +492,43 @@ function Headline({
   /** Why there's no change, when the list stopped short: "newest 500 jobs". */
   capped: string | undefined;
 }) {
-  if (!typical) return <p className="text-sm text-muted-foreground">No {noun}s in this range</p>;
-  const few = typical.count < MIN_TYPICAL;
-  const notes = [
-    few ? `From ${plural(typical.count, noun)}` : `Median of ${plural(typical.count, noun)}`,
-  ];
-  if (!few) notes.push(`p90 ${spanText(typical.p90)}`);
-  if (capped) notes.push(capped);
+  if (!typical) return <p className="text-xs text-muted-foreground">No {noun}s in this range</p>;
+  const few = !hovered && typical.count < MIN_TYPICAL;
+  const shown = hovered ?? typical;
+  let note: string;
+  if (hovered) note = `Around ${formatTime(hovered.at, FINISHED_FORMAT)}`;
+  else if (few) note = `From ${plural(typical.count, noun)}`;
+  else if (capped) note = `${plural(typical.count, noun)}, ${capped}`;
   else if (change !== null && phrase)
-    notes.push(
+    note =
       change === 0
         ? `About the same as ${phrase}`
-        : `${spanText(Math.abs(change))} ${change < 0 ? "faster" : "slower"} than ${phrase}`,
-    );
+        : `${spanText(Math.abs(change))} ${change < 0 ? "faster" : "slower"} than ${phrase}`;
+  else note = plural(typical.count, noun);
+  const stats = [
+    { label: "p50", value: shown.median, mark: <TrendMark /> },
+    { label: "p90", value: shown.p90 },
+    { label: "max", value: shown.max },
+  ];
   return (
-    <div className="grid gap-0.5">
-      <p className="flex items-baseline gap-1.5">
-        <span
-          className={cn(
-            "text-2xl leading-none font-semibold tabular-nums",
-            few && "text-muted-foreground",
-          )}
-        >
-          {spanText(typical.median)}
-        </span>
-        <span className="text-sm text-muted-foreground">typical</span>
-      </p>
-      <p className="text-xs text-muted-foreground">{notes.join(" · ")}</p>
+    <div className="flex flex-wrap items-baseline justify-between gap-x-5 gap-y-1 text-xs text-muted-foreground">
+      <dl className="flex flex-wrap gap-x-5 gap-y-1">
+        {stats.map(({ label, value, mark }) => (
+          <div key={label} className="inline-flex items-baseline gap-1.5">
+            {mark && <span className="self-center">{mark}</span>}
+            <dt>{label}</dt>
+            <dd
+              className={cn(
+                "text-sm font-medium tabular-nums",
+                few ? "text-muted-foreground" : "text-foreground",
+              )}
+            >
+              {spanText(value)}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <p>{note}</p>
     </div>
   );
 }
@@ -609,8 +628,8 @@ type TrendRow = {
   value: number;
   /** A success's median and spread of the successes around it. */
   spread?: ReturnType<typeof rollingSpreads>[number];
-  /** The median of the successes nearest it, for a failure's hover. */
-  near?: number;
+  /** The spread of the successes nearest it, for a failure's hover. */
+  near?: Spread;
 };
 
 /**
@@ -618,18 +637,21 @@ type TrendRow = {
  * The median of the successes around each one is a line, with their 10th to 90th percentile shaded
  * around it. Failures (and cancelled runs, when shown) are marked on top.
  */
-function Trend({
+const Trend = memo(function Trend({
   points,
   metric,
   showCancelled,
   width,
   label,
+  onHover,
 }: {
   points: ChartPoint[];
   metric: Metric;
   showCancelled: boolean;
   width: number;
   label: string;
+  /** Gets the spread around the hovered dot, and undefined when nothing is hovered. */
+  onHover: (hovered: Hovered | undefined) => void;
 }) {
   const { value, scale, tickText, tipText } = METRIC[metric];
   const shown = useMemo(
@@ -651,7 +673,7 @@ function Trend({
         point,
         value: value(point),
         spread: spread.get(index),
-        near: list.length > 0 ? stats[next]!.median : undefined,
+        near: list.length > 0 ? stats[next] : undefined,
       };
     });
     return { rows, successes: list.length };
@@ -772,9 +794,29 @@ function Trend({
           isAnimationActive={false}
         />
         <TrendHover rows={rows} />
+        <HoverReport rows={rows} onHover={onHover} />
       </ComposedChart>
     </ChartContainer>
   );
+});
+
+/** Tells the chart's stats what's around the hovered dot: the successes' spread there. */
+function HoverReport({
+  rows,
+  onHover,
+}: {
+  rows: TrendRow[];
+  onHover: (hovered: Hovered | undefined) => void;
+}) {
+  const row = rowAt(rows, useActiveTooltipLabel());
+  const spread = row?.spread ?? row?.near;
+  const at = row?.point.at;
+  useEffect(
+    () => onHover(spread && at !== undefined ? { ...spread, at } : undefined),
+    [spread, at, onHover],
+  );
+  useEffect(() => () => onHover(undefined), [onHover]);
+  return null;
 }
 
 /**
@@ -814,7 +856,7 @@ function TrendHover({ rows }: { rows: TrendRow[] }) {
     <ZIndexLayer zIndex={1200}>
       <g pointerEvents="none">
         {row.point.result !== "success" && row.near !== undefined && (
-          <circle cx={hx} cy={Number(y(row.near))} r={3} fill="var(--rr-go)" />
+          <circle cx={hx} cy={Number(y(row.near.median))} r={3} fill="var(--rr-go)" />
         )}
         <circle
           cx={hx}
