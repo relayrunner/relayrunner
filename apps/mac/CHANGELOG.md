@@ -1,5 +1,11 @@
 # @relayrunner/mac
 
+## 0.8.0
+
+### Minor Changes
+
+- 37416a3: Settings › Linux VMs can turn off the tool caches jobs keep between runs, change how much they keep, and clear them.
+
 ## 0.7.1
 
 ### Patch Changes
