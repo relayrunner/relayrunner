@@ -485,7 +485,7 @@ function NavLink({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
           {awaiting && collapsed && (
             <span
               aria-hidden
-              className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-primary ring-2 ring-sidebar"
+              className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-blue-600 ring-2 ring-sidebar"
             />
           )}
         </span>
@@ -496,11 +496,13 @@ function NavLink({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
   );
 }
 
-/** Marks a page whose setup step isn't done yet: no runner, or no job through the Router. */
+/**
+ * Marks a page whose setup step isn't done yet: no runner, or no job through the Router. Blue, so it
+ * stays apart from green (live and actions) and reads as a next step rather than a warning.
+ */
 function SetupCue() {
   return (
-    <span className="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground group-data-[collapsed]/sidebar:sr-only">
-      <span aria-hidden className="size-1.5 rounded-full bg-primary" />
+    <span className="ml-auto rounded-full bg-blue-600 px-1.5 py-px text-[11px] leading-4 font-medium text-white group-data-[collapsed]/sidebar:sr-only">
       Set up
     </span>
   );
