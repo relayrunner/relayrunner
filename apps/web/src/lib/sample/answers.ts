@@ -178,6 +178,7 @@ const ANSWERS: [RegExp, Answer][] = [
   [/^\/job-times\/runner$/, (_, q) => sampleRunnerReport(q.get("key") ?? "", windowOf(q))],
   [/^\/machines$/, () => ({ machines: SAMPLE_MACHINES, others: [] })],
   [/^\/machines\/mine$/, () => ({ machines: SAMPLE_MACHINES })],
+  [/^\/workspaces\/current\/setup$/, () => ({ runners: SAMPLE_MACHINES.length > 0, routed: true })],
   [
     /^\/runs$/,
     (_, q) => {

@@ -120,6 +120,32 @@ export const workspaceRoutes = new Hono<AppEnv>()
     for (const row of rows) if (row.userId) counts[row.userId] = row.machines;
     return c.json({ counts });
   })
+  // What's left to set up, for the sidebar's cue on Runners and Router: whether the workspace has a
+  // runner (same filter as GET /api/machines), and whether any job has gone through the Router yet.
+  // Each is one row read off an index.
+  .get("/current/setup", requireUser, requireWorkspace, async (c) => {
+    const { db } = c.var;
+    const workspaceId = c.var.workspace.id;
+    const [runner, routed] = await Promise.all([
+      db
+        .select({ id: schema.machine.id })
+        .from(schema.machine)
+        .where(
+          and(
+            inWorkspace(db, workspaceId),
+            isNotNull(schema.machine.os),
+            isNull(schema.machine.revokedAt),
+          ),
+        )
+        .limit(1),
+      db
+        .select({ id: schema.routeDecision.id })
+        .from(schema.routeDecision)
+        .where(eq(schema.routeDecision.workspaceId, workspaceId))
+        .limit(1),
+    ]);
+    return c.json({ runners: runner.length > 0, routed: routed.length > 0 });
+  })
   // The workspace's runner order (#110), or with `?repo=owner/name` the order that repo's jobs walk:
   // its own (#709), or the workspace's when it has none (`scope` says which). The workspace's also
   // lists the repos with their own order (`ownOrders`).

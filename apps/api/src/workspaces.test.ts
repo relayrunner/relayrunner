@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, test } from "vitest";
 import { app } from "./app.ts";
 import type { Env } from "./env.ts";
 import * as testing from "./testing.ts";
+import { createDb, schema } from "./db/index.ts";
 
 let env: Env;
 
@@ -416,6 +417,52 @@ describe("machine counts (#136)", () => {
         counts: { [user.id]: 2, [member.user.id]: 1 },
       });
     }
+  });
+});
+
+describe("setup status", () => {
+  test("says whether the workspace has a runner and has routed a job", async () => {
+    const { user, cookie } = await signIn();
+    const { workspace, cookie: jar } = await createWorkspace(cookie, "Setup", "setup-status");
+    const read = async () => (await call("/workspaces/current/setup", jar)).json();
+
+    expect(await read()).toEqual({ runners: false, routed: false });
+
+    // A pending machine (no os yet) doesn't count; a claimed one does.
+    await env.DB.prepare(
+      `insert into machine (id, user_id, name, os, arch, created_at, updated_at)
+       values ('setup-pending', ?, 'pending', null, null, 1, 1), ('setup-mac', ?, 'mac', 'macos', 'arm64', 1, 1)`,
+    )
+      .bind(user.id, user.id)
+      .run();
+    await env.DB.prepare(
+      "insert into machine_workspace (machine_id, workspace_id, created_at) values ('setup-pending', ?, 1)",
+    )
+      .bind(workspace.id)
+      .run();
+    expect(await read()).toEqual({ runners: false, routed: false });
+    await env.DB.prepare(
+      "insert into machine_workspace (machine_id, workspace_id, created_at) values ('setup-mac', ?, 1)",
+    )
+      .bind(workspace.id)
+      .run();
+    expect(await read()).toEqual({ runners: true, routed: false });
+
+    await createDb(env.DB)
+      .insert(schema.routeDecision)
+      .values({
+        workspaceId: workspace.id,
+        repositoryId: 1,
+        runId: 1,
+        runAttempt: 1,
+        step: "github",
+        runner: "ubuntu-latest",
+        skipped: [],
+        notInOrder: [],
+        machine: [],
+        github: ["ubuntu-latest"],
+      });
+    expect(await read()).toEqual({ runners: true, routed: true });
   });
 });
 
