@@ -128,12 +128,13 @@ They work with Claude Code, Codex, Cursor and most other agents. See [`skills/`]
 In Claude Code or Codex, you can install the plugin instead, which adds the skills and the MCP server together:
 
 ```sh
-# Claude Code: run inside a session
+# Claude Code: run inside a session, then run /mcp to sign in
 /plugin install relayrunner --marketplace relayrunner/relayrunner
 
 # Codex
 codex plugin marketplace add relayrunner/relayrunner
 codex plugin add relayrunner@relayrunner
+codex mcp login relayrunner
 ```
 
 Without them, the [setup guide](https://relayrunner.dev/setup.md) ([source](docs/agent-install.md)) walks an agent through the whole setup in one prompt.

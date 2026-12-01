@@ -9,11 +9,12 @@ const json = (path: string) => JSON.parse(readFileSync(new URL(path, root), "utf
 const skillFiles = (dir: string) => {
   const base = fileURLToPath(new URL(dir, root));
   return readdirSync(base, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name !== "README.md")
+    .filter((entry) => entry.isFile())
     .map((entry) => {
       const file = join(entry.parentPath, entry.name);
       return [relative(base, file), readFileSync(file, "utf8")];
     })
+    .filter(([path]) => path !== "README.md")
     .sort(([a], [b]) => a.localeCompare(b));
 };
 
