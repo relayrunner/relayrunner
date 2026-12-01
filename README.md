@@ -131,8 +131,9 @@ In Claude Code or Codex, you can install the plugin instead, which adds the skil
 # Claude Code: run inside a session
 /plugin install relayrunner --marketplace relayrunner/relayrunner
 
-# Codex: add the marketplace, then install RelayRunner from /plugins
+# Codex
 codex plugin marketplace add relayrunner/relayrunner
+codex plugin add relayrunner@relayrunner
 ```
 
 Without them, the [setup guide](https://relayrunner.dev/setup.md) ([source](docs/agent-install.md)) walks an agent through the whole setup in one prompt.

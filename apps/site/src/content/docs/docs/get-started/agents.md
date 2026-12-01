@@ -31,10 +31,12 @@ In Claude Code, run this inside a session, then run `/mcp` to sign in:
 /plugin install relayrunner --marketplace relayrunner/relayrunner
 ```
 
-In Codex, add the marketplace, then open `/plugins` in Codex and install RelayRunner:
+In Codex, add the marketplace and install the plugin, then sign in to the server:
 
 ```sh
 codex plugin marketplace add relayrunner/relayrunner
+codex plugin add relayrunner@relayrunner
+codex mcp login relayrunner
 ```
 
 If your agent is connected to the [MCP server](/docs/reference/mcp#skills) and supports skills over MCP, it already has them. That page also shows how to install them by hand.
