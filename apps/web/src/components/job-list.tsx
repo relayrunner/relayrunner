@@ -72,6 +72,8 @@ type Row = HistoryJob & {
   runMs: number;
   group?: BranchGroup<Row>;
   runHead?: true;
+  /** On a run line: someone other than the group's newest author started it. */
+  byline?: boolean;
   subRows?: Row[];
 };
 
@@ -89,9 +91,12 @@ function groupRows(rows: Row[]): Row[] {
       if (jobs) jobs.push(job);
       else runs.set(key, [job]);
     }
+    // A PR's runs nearly all come from one person, so a run line names only someone else.
+    const author = group.items[0]!.actor;
     const subRows = [...runs.values()].map((jobs): Row => ({
       ...jobs[0]!,
       runHead: true,
+      byline: jobs[0]!.actor !== author,
       subRows: jobs,
     }));
     return { ...group.items[0]!, group, subRows };
@@ -284,9 +289,8 @@ function JobCell({ job, inRun }: { job: Row; inRun: boolean }) {
   );
 }
 
-/** A run's line inside its group: its workflow, commit, who started it and when it finished. */
+/** A run's line inside its group: its workflow, commit, who started it if not the usual, and when. */
 function RunHeading({ job }: { job: Row }) {
-  const { showRepository } = useListContext();
   return (
     <span className="flex min-w-0 items-center gap-x-2.5 text-xs text-muted-foreground">
       <RunLink
@@ -295,8 +299,7 @@ function RunHeading({ job }: { job: Row }) {
       >
         {job.workflow ?? "Unnamed workflow"}
       </RunLink>
-      {showRepository && <span className="truncate">{job.repository}</span>}
-      <CommitBy actor={job.actor} sha={job.sha} repository={job.repository} />
+      <CommitBy actor={job.byline ? job.actor : null} sha={job.sha} repository={job.repository} />
       <AgentMark agent={job.agent} />
       <span className="shrink-0">{timeAgo(job.completedAt)}</span>
     </span>

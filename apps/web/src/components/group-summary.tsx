@@ -1,4 +1,4 @@
-import { ChevronRightIcon, GitBranchIcon, GitPullRequestIcon, PinIcon } from "lucide-react";
+import { ChevronRightIcon, GitBranchIcon, GitPullRequestIcon } from "lucide-react";
 import { type ReactNode, useCallback, useState } from "react";
 import { StatusIcon } from "@/components/status-icon";
 import {
@@ -8,7 +8,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { type BranchGroup, isDefaultBranch } from "@/lib/branch-groups";
+import type { BranchGroup } from "@/lib/branch-groups";
 import { timeAgo } from "@/lib/activity";
 import { minutesText, plural } from "@/lib/job-times";
 import { isFailure, pullRequestUrl } from "@/lib/runs";
@@ -61,13 +61,10 @@ export function GroupSummary<Item extends Resulted>({
   className?: string;
 }) {
   const pr = group.pullRequest;
-  const commits = new Set(group.items.map((item) => item.sha)).size;
   const meta: ReactNode[] = [
     showRepository && group.repository,
-    pr && group.branch,
     workflow,
     plural(group.items.length, noun),
-    commits > 1 && plural(commits, "commit"),
     `updated ${timeAgo(updatedAt)}`,
   ].filter(Boolean);
   const result = latestResult(group.items);
@@ -107,13 +104,6 @@ export function GroupSummary<Item extends Resulted>({
               #{pr.number}
             </a>
           )}
-          {isDefaultBranch(group) && (
-            <PinIcon
-              role="img"
-              aria-label="Pinned to the top"
-              className="size-3 shrink-0 text-muted-foreground"
-            />
-          )}
         </span>
         <span className="block truncate text-xs text-muted-foreground">
           {meta.map((part, i) => (
@@ -126,11 +116,10 @@ export function GroupSummary<Item extends Resulted>({
       </span>
       <span className="flex items-center gap-2">
         <span
-          className="grid justify-items-end tabular-nums"
+          className="text-sm font-semibold tabular-nums"
           title="CI time: its jobs' run times added up"
         >
-          <span className="text-sm font-semibold">{minutesText(ciMs)} min</span>
-          <span className="text-xs text-muted-foreground">CI time</span>
+          {minutesText(ciMs)} min
         </span>
         <ChevronRightIcon
           aria-hidden
