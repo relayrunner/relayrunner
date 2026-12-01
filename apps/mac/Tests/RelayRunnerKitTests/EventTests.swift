@@ -101,5 +101,12 @@ final class EventTests: XCTestCase {
       LaunchOptions(concurrency: 2, cpus: 4, memoryGB: 8, macOSJobs: true, localNetwork: true, share: .anyone).arguments,
       ["connect", "--events", "--concurrency", "2", "--cpus", "4", "--memory", "8", "--macos", "--local-network", "--share", "anyone"]
     )
+    XCTAssertEqual(
+      LaunchOptions(cacheGB: 5, cacheTotalGB: 50, cacheDays: 14).arguments,
+      ["connect", "--events", "--cache-gb", "5", "--cache-total-gb", "50", "--cache-days", "14"]
+    )
+    XCTAssertEqual(
+      LaunchOptions(cacheOff: true, cacheGB: 5).arguments, ["connect", "--events", "--no-cache"]
+    )
   }
 }

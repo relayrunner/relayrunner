@@ -157,6 +157,10 @@ export const RunJob = z.object({
   // How long this job usually runs on this machine: the median of its recent successful runs
   // here, in milliseconds. Null when it hasn't run here often enough to say.
   typicalMs: z.number().int().nonnegative().nullable(),
+  // Whether the job may save to the machine's tool cache for its repo: true only for runs of the
+  // repo's default branch started by a push, a schedule or by hand. Any other job, or one sent
+  // without it, gets that cache read-only.
+  savesCache: z.boolean().optional(),
 });
 
 // Run one job: start `run.sh --jitconfig <jitConfig>` in a fresh work directory. The config is

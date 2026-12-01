@@ -45,7 +45,7 @@ If jobs went to another runner in the last hour because every slot was busy, a n
 
 ## Settings
 
-Settings has the same options as `connect`'s flags: how many jobs run at once, each VM's CPUs and memory, whether the Mac also takes macOS jobs, and whether jobs can reach your local network. See [Isolated jobs on a Mac](/docs/runners/self-hosted#isolated-jobs-on-a-mac) for what each one does.
+Settings has the same options as `connect`'s flags: how many jobs run at once, each VM's CPUs and memory, whether the Mac also takes macOS jobs, whether jobs can reach your local network, and how much each repo's [tool cache](/docs/runners/self-hosted#tool-caches) can keep. Clear Caches there clears them. See [Isolated jobs on a Mac](/docs/runners/self-hosted#isolated-jobs-on-a-mac) for what each one does.
 
 The **Workspaces** tab picks which workspaces the Mac takes jobs from and who can run them.
 

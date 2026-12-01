@@ -63,6 +63,7 @@ On a Mac with Apple silicon, macOS 26 and Apple's `container` tool (started once
 - `--cpus <n>` and `--memory <gb>`: a fixed size for every job's VM.
 - `--macos`: also take macOS jobs, which run on the Mac itself, not in a VM. Only for repos the user trusts.
 - `--local-network`: let job VMs reach the Mac and local network.
+- `--no-cache`: start each VM with no tool caches. By default each repo keeps npm, pip, Cargo and other caches in `~/.relayrunner/cache`; only default-branch jobs save to them, other jobs read them. Limits: `--cache-gb` (10 per repo), `--cache-total-gb` (20), `--cache-days` (7 unused). `relayrunner cache` lists them, `relayrunner cache clear [owner/name]` clears them.
 - `--image <image>`: start VMs from the user's own runner image.
 - `--no-isolated`: run jobs on the Mac itself, where they can read the user's files.
 - `--isolated`: fail instead of falling back when VMs aren't available.

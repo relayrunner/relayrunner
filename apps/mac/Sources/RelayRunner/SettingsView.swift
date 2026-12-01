@@ -68,10 +68,66 @@ private struct VMSettings: View {
       } footer: {
         Text("Each job runs in its own Linux VM on a Mac with Apple silicon, macOS 26 and Apple's container tool.")
       }
+      CacheSettings()
       ApplyNote()
     }
     .formStyle(.grouped)
     .fixedSize(horizontal: false, vertical: true)
+  }
+}
+
+/// The tool caches each repo keeps between jobs (`relayrunner cache`). 0 is the CLI's default.
+private struct CacheSettings: View {
+  @AppStorage(AppSettings.Key.cacheOff) private var cacheOff = false
+  @AppStorage(AppSettings.Key.cacheGB) private var cacheGB = 0
+  @AppStorage(AppSettings.Key.cacheTotalGB) private var cacheTotalGB = 0
+  @AppStorage(AppSettings.Key.cacheDays) private var cacheDays = 0
+  @State private var used: Int64?
+  @State private var clearing = false
+
+  var body: some View {
+    Section {
+      Toggle("Keep tool caches between jobs", isOn: Binding(get: { !cacheOff }, set: { cacheOff = !$0 }))
+      if !cacheOff {
+        Picker("Size per repo", selection: $cacheGB) {
+          ForEach([(5, "5 GB"), (0, "10 GB"), (20, "20 GB"), (50, "50 GB")], id: \.0) { Text($0.1).tag($0.0) }
+        }
+        Picker("Size in all", selection: $cacheTotalGB) {
+          ForEach([(10, "10 GB"), (0, "20 GB"), (50, "50 GB"), (100, "100 GB")], id: \.0) { Text($0.1).tag($0.0) }
+        }
+        Picker("Clear after unused for", selection: $cacheDays) {
+          ForEach([(1, "1 day"), (3, "3 days"), (0, "7 days"), (14, "14 days"), (30, "30 days")], id: \.0) {
+            Text($0.1).tag($0.0)
+          }
+        }
+      }
+      LabeledContent("In use") {
+        HStack {
+          Text(used.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "…")
+            .foregroundStyle(.secondary)
+          Button("Clear Caches") { Task { await clear() } }
+            .disabled(clearing || used == 0)
+        }
+      }
+    } footer: {
+      Text("Each repo keeps its own npm, pip, Cargo and other caches. Only jobs from the default branch save to them. Other jobs can read them, and anything they change goes away with the VM.")
+    }
+    .task { await measure() }
+  }
+
+  private func measure() async {
+    guard let output = try? await CLI.run(["cache", "--json"]), output.status == 0,
+      let json = try? JSONSerialization.jsonObject(with: output.stdout) as? [String: Any],
+      let caches = json["caches"] as? [[String: Any]]
+    else { return }
+    used = caches.reduce(0) { $0 + (($1["bytes"] as? NSNumber)?.int64Value ?? 0) }
+  }
+
+  private func clear() async {
+    clearing = true
+    _ = try? await CLI.run(["cache", "clear"])
+    await measure()
+    clearing = false
   }
 }
 

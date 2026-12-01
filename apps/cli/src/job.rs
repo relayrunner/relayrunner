@@ -70,6 +70,7 @@ pub async fn run(
     }
 
     let mut command;
+    let mut lease = None;
     match &launcher {
         Launcher::Host(dir) => {
             if !take_lock(&dir.join("job.lock")) {
@@ -84,7 +85,23 @@ pub async fn run(
                 .current_dir(dir);
         }
         Launcher::Vm(isolation) => {
-            let args = isolated::run_args(&route_id, slot, isolation);
+            let saves = run.job.as_ref().is_some_and(|j| j.saves_cache);
+            lease = isolation
+                .cache
+                .as_ref()
+                .zip(repo.as_deref())
+                .and_then(|(cache, repo)| cache.lease(repo, saves));
+            if let Some(lease) = &lease {
+                isolation.debug.write(&format!(
+                    "{route_id}: {} the cache in {}",
+                    match lease.access {
+                        isolated::cache::Access::Save => "saves to",
+                        isolated::cache::Access::ReadOnly => "reads",
+                    },
+                    lease.dir.display()
+                ));
+            }
+            let args = isolated::run_args(&route_id, slot, isolation, lease.as_ref());
             isolation
                 .debug
                 .write(&format!("$ container {}", args.join(" ")));
@@ -186,6 +203,17 @@ pub async fn run(
         // `--rm` deletes the VM after a clean exit. Anything else may have left it behind.
         Launcher::Vm(i) if !clean_exit => isolated::cleanup(&route_id, i).await,
         Launcher::Vm(_) => {}
+    }
+    // A job that saved may have taken its cache, or all of them, over their limits.
+    if let Some(lease) = lease {
+        let saved = lease.access == isolated::cache::Access::Save;
+        drop(lease);
+        if saved
+            && let Launcher::Vm(i) = &launcher
+            && let Some(cache) = i.cache.clone()
+        {
+            let _ = tokio::task::spawn_blocking(move || cache.trim()).await;
+        }
     }
     if let Some((started_at, started_at_ms, clock)) = started {
         let entry = history::Entry::from(history::Finished {

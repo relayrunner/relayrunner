@@ -27,6 +27,10 @@ Run inside a repo with no routed jobs, it offers to route them, the same as `ini
 | `--memory <gb>`           | Memory for each job's VM. Defaults to an even share of half the Mac's.       |
 | `--image <image>`         | Your own runner image for the VMs, used with the tools it has.               |
 | `--local-network`         | Let jobs in VMs reach your Mac and your local network.                       |
+| `--no-cache`              | Start each job's VM with no tool caches from earlier jobs.                   |
+| `--cache-gb <gb>`         | Clear a repo's tool cache when it passes this size. Defaults to 10.          |
+| `--cache-total-gb <gb>`   | Clear the least recently used caches past this total. Defaults to 20.        |
+| `--cache-days <n>`        | Clear a repo's cache after this many days unused. Defaults to 7.             |
 | `--no-isolated`           | Run jobs on the Mac itself, where they can read your files.                  |
 | `--isolated`              | Stop with an error when jobs can't run in VMs, where the default falls back. |
 | `--events`                | For apps that run `connect`. See [Events](#events).                          |
@@ -196,6 +200,17 @@ relayrunner feedback --anonymous "The menu icon stays faded"
 ```
 
 Sends a message to the RelayRunner team with your name and email, so we can reply. `--anonymous` sends it without them. `--category` is `bug`, `confusing`, `feature_request` or `other` (the default). Anything that looks like a token or password is replaced before it's stored. The Mac app sends crash reports this way, after you've seen what's in them, and anonymously unless you choose to include your name and email.
+
+## `cache`
+
+```sh
+relayrunner cache              # each repo's tool cache and its size
+relayrunner cache clear        # clear them all
+relayrunner cache clear acme/app
+relayrunner cache --json
+```
+
+Shows or clears the [tool caches](/docs/runners/self-hosted#tool-caches) that jobs in VMs keep for each repo on a Mac.
 
 ## `firewall`
 

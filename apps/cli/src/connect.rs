@@ -37,6 +37,10 @@ pub struct Args {
     pub memory: Option<String>,
     pub image: Option<String>,
     pub local_network: bool,
+    pub no_cache: bool,
+    pub cache_gb: Option<String>,
+    pub cache_total_gb: Option<String>,
+    pub cache_days: Option<String>,
     pub events: bool,
 }
 
@@ -67,6 +71,10 @@ impl Args {
                 "--no-isolated" => out.isolated = Some(false),
                 "--macos" => out.macos = true,
                 "--local-network" => out.local_network = true,
+                "--no-cache" => out.no_cache = true,
+                "--cache-gb" => out.cache_gb = Some(value()?),
+                "--cache-total-gb" => out.cache_total_gb = Some(value()?),
+                "--cache-days" => out.cache_days = Some(value()?),
                 "--events" => out.events = true,
                 other => {
                     return Err(Error::new(
@@ -78,6 +86,36 @@ impl Args {
         }
         Ok(out)
     }
+}
+
+/// The tool caches VM jobs keep, or None with --no-cache.
+fn cache_limits(args: &Args) -> Result<Option<isolated::cache::Limits>, Error> {
+    if args.no_cache {
+        return Ok(None);
+    }
+    let defaults = isolated::cache::Limits::default();
+    let whole = |flag: &str, value: &Option<String>, default: u64| match value
+        .as_deref()
+        .filter(|v| !v.is_empty())
+    {
+        None => Ok(default),
+        Some(v) => v
+            .trim()
+            .parse::<u64>()
+            .ok()
+            .filter(|n| (1..=10_000).contains(n))
+            .ok_or_else(|| {
+                Error::new(
+                    "USAGE",
+                    format!("{flag} takes a whole number from 1 to 10000, not \"{v}\"."),
+                )
+            }),
+    };
+    Ok(Some(isolated::cache::Limits {
+        repo_gb: whole("--cache-gb", &args.cache_gb, defaults.repo_gb)?,
+        total_gb: whole("--cache-total-gb", &args.cache_total_gb, defaults.total_gb)?,
+        days: whole("--cache-days", &args.cache_days, defaults.days)?,
+    }))
 }
 
 fn fail(error: &Error) {
@@ -295,6 +333,12 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
             let r = runners.clone();
             blocking(move || install::latest_version(&r, &events::log)).await?
         };
+        let cache = cache_limits(args)?.map(|limits| {
+            let cache = isolated::cache::Cache::new(isolated::cache::root(&home), limits);
+            let trim = cache.clone();
+            tokio::task::spawn_blocking(move || trim.trim());
+            cache
+        });
         let isolation = isolated::prepare(isolated::Prepare {
             slots,
             image: args.image.clone(),
@@ -305,6 +349,7 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
             home: home.clone(),
             runner_version,
             keep: Vec::new(),
+            cache,
         })
         .await?;
         log(&format!(
@@ -313,6 +358,12 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
         ));
         if isolation.local_network {
             log("Jobs can reach this Mac and your local network.");
+        }
+        if isolation.cache.is_some() {
+            log(&format!(
+                "Jobs keep tool caches between runs in {}. Only default-branch jobs save to them. Turn them off with --no-cache.",
+                isolated::cache::root(&home).display()
+            ));
         }
         log(&format!(
             "If something goes wrong, {} has the details.",
@@ -670,6 +721,10 @@ pub async fn login_command(args: &[String]) -> i32 {
             || args.memory.is_some()
             || args.image.is_some()
             || args.local_network
+            || args.no_cache
+            || args.cache_gb.is_some()
+            || args.cache_total_gb.is_some()
+            || args.cache_days.is_some()
             || args.events
         {
             return Err(Error::new(
@@ -836,6 +891,7 @@ async fn update(ctx: &UpdateContext, version: &str) -> Result<(), Error> {
                 runner_version: version.to_string(),
                 // Jobs may still be running from the old images.
                 keep: vec![old.base.clone(), old.image.clone()],
+                cache: old.cache.clone(),
             })
             .await?;
             let mut now = ctx.current.lock().unwrap();

@@ -1,6 +1,7 @@
 //! Isolated jobs: each job runs in its own Linux VM with Apple's `container` tool, from GitHub's
-//! runner image with nothing of the Mac mounted. The start script and
-//! Dockerfile match older (TypeScript) versions' byte for byte, so images they built are reused.
+//! runner image. The only part of the Mac a VM sees is its repo's tool cache (cache.rs).
+
+pub mod cache;
 
 use crate::error::Error;
 use sha2::{Digest, Sha256};
@@ -13,6 +14,8 @@ const RUNNER_IMAGE: &str = "ghcr.io/actions/actions-runner";
 const RELEASES: &str = "https://github.com/apple/container/releases";
 pub const START_SCRIPT: &str = include_str!("start.sh");
 const START_PATH: &str = "/usr/local/bin/relayrunner-start";
+/// Where a job's repo cache is mounted in its VM. The start script points the tools at it.
+const CACHE_MOUNT: &str = "/relayrunner/shared";
 const GH_KEYRING: &str = "/usr/share/keyrings/githubcli-archive-keyring.gpg";
 const TOOLS: &str = "build-essential pkg-config cmake python3-pip python3-venv python-is-python3 zip xz-utils zstd bzip2 wget rsync file gettext-base bc time git-lfs sqlite3 docker-compose-v2 netcat-openbsd iputils-ping dnsutils iproute2 libssl-dev gh";
 const NO_DNS: i32 = 3;
@@ -39,6 +42,8 @@ pub struct Isolation {
     pub memory_gb: u32,
     /// Each slot's network, from slot 1. None shares Apple's default network.
     pub networks: Vec<Option<String>>,
+    /// The tool caches jobs keep between runs, or None when they're off (`--no-cache`).
+    pub cache: Option<Arc<cache::Cache>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -267,6 +272,7 @@ pub struct Prepare<'a> {
     pub runner_version: String,
     /// Images jobs may still be running from, kept until the next update.
     pub keep: Vec<String>,
+    pub cache: Option<Arc<cache::Cache>>,
 }
 
 /// Checks Apple's container tool runs and gets the job image ready, so the first job doesn't wait.
@@ -405,6 +411,7 @@ pub async fn prepare(options: Prepare<'_>) -> Result<Isolation, Error> {
         cpus,
         memory_gb,
         networks,
+        cache: options.cache,
     })
 }
 
@@ -527,7 +534,12 @@ pub fn container_name(route_id: &str) -> String {
 
 /// `container run` arguments for one job in a slot (from 1). The JIT config travels in the
 /// environment, so it never shows in the process list.
-pub fn run_args(route_id: &str, slot: u32, isolation: &Isolation) -> Vec<String> {
+pub fn run_args(
+    route_id: &str,
+    slot: u32,
+    isolation: &Isolation,
+    cache: Option<&cache::Lease>,
+) -> Vec<String> {
     let mut args: Vec<String> = [
         "run",
         "--rm",
@@ -551,6 +563,22 @@ pub fn run_args(route_id: &str, slot: u32, isolation: &Isolation) -> Vec<String>
     }
     if isolation.local_network {
         args.extend(["-e".into(), "RELAYRUNNER_LOCAL_NETWORK=1".into()]);
+    }
+    // A comma would end the mount's source early, so a path with one goes without a cache.
+    if let Some(lease) = cache.filter(|l| !l.dir.to_string_lossy().contains(',')) {
+        let (readonly, access) = match lease.access {
+            cache::Access::Save => ("", "save"),
+            cache::Access::ReadOnly => (",readonly", "read"),
+        };
+        args.extend([
+            "--mount".into(),
+            format!(
+                "type=bind,source={},target={CACHE_MOUNT}{readonly}",
+                lease.dir.display()
+            ),
+            "-e".into(),
+            format!("RELAYRUNNER_CACHE={access}"),
+        ]);
     }
     args.extend(
         [
@@ -619,11 +647,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn job_images_match_older_versions() {
-        // The tags older (TypeScript) versions gave the same base, so their images are reused.
+    fn tags_job_images_by_what_builds_them() {
+        // A change to the Dockerfile or start script changes the tag, so the image is built again.
         let base = "ghcr.io/actions/actions-runner:2.330.0";
-        assert_eq!(job_image(base, true), "relayrunner-runner:3d4e65219708");
-        assert_eq!(job_image(base, false), "relayrunner-runner:2bc0e1cc2f65");
+        assert_eq!(job_image(base, true), "relayrunner-runner:4f711b7814ee");
+        assert_eq!(job_image(base, false), "relayrunner-runner:c71878d053bc");
     }
 
     #[test]
@@ -691,14 +719,36 @@ mod tests {
             cpus: 4,
             memory_gb: 8,
             networks: vec![Some(network_name(1)), None],
+            cache: None,
         };
-        let args = run_args("rt_1", 1, &isolation).join(" ");
+        let args = run_args("rt_1", 1, &isolation, None).join(" ");
         assert_eq!(
             args,
             "run --rm --name relayrunner-rt-1 --cpus 4 --memory 8g --progress none -e RUNNER_JIT_CONFIG -e ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT=false --network relayrunner-slot-1 -e RELAYRUNNER_LOCAL_NETWORK=1 --user 0 --cap-add ALL relayrunner-runner:x /usr/local/bin/relayrunner-start"
         );
         // A slot without a network of its own runs on Apple's default network.
-        assert!(!run_args("rt_1", 2, &isolation).contains(&"--network".to_string()));
+        assert!(!run_args("rt_1", 2, &isolation, None).contains(&"--network".to_string()));
+        // A job that saves mounts its repo's cache read-write; any other, read-only.
+        let home = std::env::temp_dir().join(format!("rr-args-{}", fastrand::u64(..)));
+        let caches = cache::Cache::new(home.clone(), cache::Limits::default());
+        let saving = caches.lease("acme/app", true).unwrap();
+        let reading = caches.lease("acme/app", true).unwrap();
+        let mount = |lease| {
+            let args = run_args("rt_1", 2, &isolation, Some(lease));
+            let at = args.iter().position(|a| a == "--mount").unwrap();
+            format!("{} {}", args[at + 1], args[at + 3])
+        };
+        let dir = home.join("acme/app").display().to_string();
+        assert_eq!(
+            mount(&saving),
+            format!("type=bind,source={dir},target=/relayrunner/shared RELAYRUNNER_CACHE=save")
+        );
+        assert_eq!(
+            mount(&reading),
+            format!(
+                "type=bind,source={dir},target=/relayrunner/shared,readonly RELAYRUNNER_CACHE=read"
+            )
+        );
         assert_eq!(network_subnet(1), "192.168.65.0/24");
         assert_eq!(network_subnet(MOST_NETWORKS), "192.168.127.0/24");
         assert_eq!(network_subnet_v6(MOST_NETWORKS), "fd72:656c:6179:3f::/64");

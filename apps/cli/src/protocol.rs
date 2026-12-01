@@ -132,6 +132,9 @@ pub struct RunJob {
     pub run_attempt: u32,
     /// The median of the job's recent successful runs on this machine.
     pub typical_ms: Option<u64>,
+    /// Whether the job may save to the repo's tool cache. Otherwise a VM gets it read-only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub saves_cache: bool,
 }
 
 fn first_attempt() -> u32 {
@@ -377,6 +380,7 @@ mod tests {
                 url: "https://github.com/acme/app/actions/runs/42/job/7".into(),
                 run_attempt: 1,
                 typical_ms: Some(312_000),
+                saves_cache: false,
             })
         );
         let odd = parse_gateway(

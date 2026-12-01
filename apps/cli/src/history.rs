@@ -302,6 +302,7 @@ mod tests {
             url: "https://github.com/acme/app/actions/runs/1/job/2".into(),
             run_attempt: 2,
             typical_ms: Some(300_000),
+            saves_cache: false,
         };
         let entry = Entry::from(Finished {
             route_id: "r",
