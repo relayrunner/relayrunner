@@ -33,6 +33,7 @@ import {
 } from "@/lib/providers";
 import { rangeDays, rangePhrase, resolveRange, type TimeRange } from "@/lib/time-range";
 import { startOfDay } from "@/lib/time-zone";
+import { ChartCard } from "@/components/chart-card";
 
 /** The overview, with where its range started, so its bars never meet another range's start. */
 type LoadedOverview = ProvidersOverview & { from: number };
@@ -213,14 +214,15 @@ function MinutesChart({
   if (overview.buckets.length < 2 || series.length === 0) return null;
   const title = `Billed minutes ${perText(overview.bucketMs)}`;
   return (
-    <section className="grid gap-3 rounded-xl border bg-card p-4 sm:p-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h3 className="text-sm font-semibold">{title}</h3>
-          <p className="text-sm text-muted-foreground">Stacked by provider.</p>
-        </div>
-        {per && <OptionPicker label="Bars" options={PER_OPTIONS} value={per} onChange={onPer} />}
-      </div>
+    <ChartCard
+      heading="h3"
+      title={title}
+      note="Stacked by provider."
+      name="billed-minutes-by-provider"
+      actions={
+        per && <OptionPicker label="Bars" options={PER_OPTIONS} value={per} onChange={onPer} />
+      }
+    >
       <StackedBars
         buckets={overview.buckets.map((b) => ({
           start: Math.max(b.start, startOfDay(overview.from)),
@@ -234,7 +236,7 @@ function MinutesChart({
         select={select}
       />
       <Legend series={series} {...legend} />
-    </section>
+    </ChartCard>
   );
 }
 

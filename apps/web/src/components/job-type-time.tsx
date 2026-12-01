@@ -28,6 +28,7 @@ import {
 import { rangePhrase, type TimeRange, trendPhrase } from "@/lib/time-range";
 import { cn, percent } from "@/lib/utils";
 import { PublicRepoMark } from "@/components/public-repo";
+import { ChartCard } from "@/components/chart-card";
 
 const share = (ms: number, total: number) => percent(total ? ms / total : 0);
 
@@ -311,11 +312,7 @@ function Daily({ summary, repository }: { summary: TypeSummary; repository: stri
   const { shown, legend } = useSeriesPick(series);
   const select = useHistoryDrill(DAY_MS, repository);
   return (
-    <section className="grid gap-3 rounded-xl border bg-card p-4 sm:p-5">
-      <div>
-        <h2 className="text-sm font-semibold">Minutes per day</h2>
-        <p className="text-sm text-muted-foreground">Stacked by type.</p>
-      </div>
+    <ChartCard title="Minutes per day" note="Stacked by type." name="minutes-by-job-type">
       <StackedBars
         buckets={buckets}
         bucketMs={DAY_MS}
@@ -327,6 +324,6 @@ function Daily({ summary, repository }: { summary: TypeSummary; repository: stri
         select={select}
       />
       <Legend series={series} {...legend} />
-    </section>
+    </ChartCard>
   );
 }

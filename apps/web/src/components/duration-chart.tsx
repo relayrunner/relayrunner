@@ -60,6 +60,8 @@ import { formatMemory } from "@/lib/device";
 import { formatTime, startOfHours } from "@/lib/time-zone";
 import { resolveRange, type TimeRange } from "@/lib/time-range";
 import { cn, count, elapsed, percent } from "@/lib/utils";
+import { CopyChart } from "@/components/chart-card";
+import { CHART_CARD, SHARE_HIDE } from "@/lib/chart-share";
 
 /** How many runs or jobs ended each way from `at`, in one bar or less. */
 export type Tally = { at: number } & Record<Result, number>;
@@ -246,7 +248,7 @@ export const DurationChart = memo(function DurationChart({
   const name = groups.length > 1 ? `${shown} ${noun}s` : `${noun}s`;
 
   return (
-    <div className="grid gap-3 rounded-xl border bg-card px-4 pt-3 pb-4">
+    <div {...CHART_CARD} className="grid gap-3 rounded-xl border bg-card px-4 pt-3 pb-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         {!bars && sampled.length > 0 ? (
           <div role="group" aria-label="Measure" className="flex gap-1">
@@ -273,7 +275,12 @@ export const DurationChart = memo(function DurationChart({
               value={shown}
               onValueChange={(next) => onGroup(next === groups[0] ? undefined : next)}
             >
-              <SelectTrigger size="sm" aria-label={groupLabel} className="h-7 min-w-0 max-w-64">
+              <SelectTrigger
+                {...SHARE_HIDE}
+                size="sm"
+                aria-label={groupLabel}
+                className="h-7 min-w-0 max-w-64"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent align="end">
@@ -287,6 +294,7 @@ export const DurationChart = memo(function DurationChart({
           )}
           {bars && spansDays && (
             <Button
+              {...SHARE_HIDE}
               size="xs"
               variant={daily ? "secondary" : "ghost"}
               aria-pressed={daily}
@@ -298,7 +306,7 @@ export const DurationChart = memo(function DurationChart({
               Per day
             </Button>
           )}
-          <div role="group" aria-label="Chart" className="flex gap-1">
+          <div role="group" aria-label="Chart" {...SHARE_HIDE} className="flex gap-1">
             <ChartToggle label="Duration" pressed={!bars} onClick={() => choose(false)}>
               <ChartLineIcon />
             </ChartToggle>
@@ -306,6 +314,7 @@ export const DurationChart = memo(function DurationChart({
               <ChartColumnStackedIcon />
             </ChartToggle>
           </div>
+          <CopyChart name={bars ? `${noun}s-per-${per}` : `${noun}-times`} />
         </div>
       </div>
       {!bars && metric === "duration" && points.length > 0 && (
@@ -388,8 +397,11 @@ export const CountChart = memo(function CountChart({
   const per = perBar(bucketMs);
 
   return (
-    <div className="grid gap-3 rounded-xl border bg-card px-4 pt-3 pb-4">
-      <h2 className="text-sm font-medium first-letter:uppercase">{`${noun}s per ${per}`}</h2>
+    <div {...CHART_CARD} className="grid gap-3 rounded-xl border bg-card px-4 pt-3 pb-4">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-sm font-medium first-letter:uppercase">{`${noun}s per ${per}`}</h2>
+        <CopyChart name={`${noun}s-per-${per}`} />
+      </div>
       <div ref={ref} className="relative" style={{ height: HEIGHT }}>
         {total === 0 ? (
           <p className="grid h-full place-items-center text-sm text-muted-foreground">

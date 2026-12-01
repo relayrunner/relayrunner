@@ -33,6 +33,7 @@ import {
 import { rangeDays, type TimeRange } from "@/lib/time-range";
 import { money } from "@/lib/usage";
 import { cn, count, percent } from "@/lib/utils";
+import { ChartCard } from "@/components/chart-card";
 
 const MEASURES: Record<FlowMeasure, { label: string; noun: string }> = {
   jobs: { label: "Jobs", noun: "jobs" },
@@ -138,23 +139,23 @@ function FlowCard({
   const routed = all - direct;
 
   return (
-    <section className="grid gap-3 rounded-xl border bg-card p-4 sm:p-5">
-      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
-        <div className="min-w-0">
-          <h2 className="text-sm font-semibold">Where jobs went</h2>
-          <p className="text-sm text-muted-foreground">
-            {all === 0
-              ? "Every job in this range ran on a runner that costs nothing."
-              : `${percent(routed ? first / routed : 0)} of routed ${MEASURES[measure].noun} went to the first choice. ${format(direct, measure)} skipped the router.`}
-          </p>
-        </div>
+    <ChartCard
+      title="Where jobs went"
+      note={
+        all === 0
+          ? "Every job in this range ran on a runner that costs nothing."
+          : `${percent(routed ? first / routed : 0)} of routed ${MEASURES[measure].noun} went to the first choice. ${format(direct, measure)} skipped the router.`
+      }
+      name="where-jobs-went"
+      actions={
         <OptionPicker
           label="Size by"
           options={MEASURE_OPTIONS}
           value={measure}
           onChange={onMeasure}
         />
-      </div>
+      }
+    >
       {all > 0 && <FlowPlot links={links} measure={measure} />}
       <p className="text-xs text-muted-foreground">
         {measure === "cost"
@@ -162,7 +163,7 @@ function FlowCard({
           : "Hatched jobs named their runner in runs-on, so the router and its limits never saw them."}
         {longRange && ` Covers the last ${RAW_RETENTION_DAYS} days.`}
       </p>
-    </section>
+    </ChartCard>
   );
 }
 
