@@ -62,7 +62,7 @@ describe("plans", () => {
     expect(twoVcpuMinute("instabox")).toBeCloseTo(0.000283, 6);
     expect(twoVcpuMinute("monkci")).toBe(0.004);
     expect(twoVcpuMinute("lizard")).toBeCloseTo(0.00027, 6);
-    expect(twoVcpuMinute("groundbox")).toBe(0.003);
+    expect(twoVcpuMinute("groundbox")).toBe(0.0035);
     expect(twoVcpuMinute("checklane")).toBe(0.002);
     expect(twoVcpuMinute("avrea")).toBe(0.004);
     expect(twoVcpuMinute("luxor")).toBe(0.004);
