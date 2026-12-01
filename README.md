@@ -129,7 +129,8 @@ In Claude Code or Codex, you can install the plugin instead, which adds the skil
 
 ```sh
 # Claude Code: run inside a session, then run /mcp to sign in
-/plugin install relayrunner --marketplace relayrunner/relayrunner
+/plugin marketplace add relayrunner/relayrunner
+/plugin install relayrunner@relayrunner
 
 # Codex
 codex plugin marketplace add relayrunner/relayrunner

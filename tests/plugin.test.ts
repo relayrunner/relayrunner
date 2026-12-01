@@ -18,20 +18,21 @@ const skillFiles = (dir: string) => {
     .sort(([a], [b]) => a.localeCompare(b));
 };
 
-// Hosts install plugins/relayrunner on its own, so it carries a copy of skills/.
-test("the plugin's skills match skills/ (run `pnpm plugin:sync`)", () => {
-  expect(skillFiles("plugins/relayrunner/skills")).toEqual(skillFiles("skills"));
+// Hosts install plugins/claude/relayrunner on its own, so it carries a copy of skills/.
+test("the plugin's skills match skills/ (run `pnpm plugin-skills:sync`)", () => {
+  expect(skillFiles("plugins/claude/relayrunner/skills")).toEqual(skillFiles("skills"));
 });
 
 test("the Claude Code and Codex manifests name the same plugin and MCP server", () => {
-  const claude = json("plugins/relayrunner/.claude-plugin/plugin.json");
-  const portable = json("plugins/relayrunner/plugin.json");
-  const mcp = json("plugins/relayrunner/mcp.json");
+  const claude = json("plugins/claude/relayrunner/.claude-plugin/plugin.json");
+  const portable = json("plugins/claude/relayrunner/plugin.json");
+  const mcp = json("plugins/claude/relayrunner/mcp.json");
+  const claudeMcp = json("plugins/claude/relayrunner/.mcp.json");
   expect(portable.name).toBe(claude.name);
-  expect(mcp.mcpServers.relayrunner.url).toBe(claude.mcpServers.relayrunner.url);
+  expect(mcp.mcpServers.relayrunner.url).toBe(claudeMcp.mcpServers.relayrunner.url);
   for (const file of [".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json"]) {
     const [entry] = json(file).plugins;
     expect(entry.name).toBe(claude.name);
-    expect(entry.source.path ?? entry.source).toBe("./plugins/relayrunner");
+    expect(entry.source.path ?? entry.source).toBe("./plugins/claude/relayrunner");
   }
 });

@@ -28,7 +28,8 @@ In Claude Code or Codex, install the RelayRunner plugin instead. It adds the sam
 In Claude Code, run this inside a session, then run `/mcp` to sign in:
 
 ```text
-/plugin install relayrunner --marketplace relayrunner/relayrunner
+/plugin marketplace add relayrunner/relayrunner
+/plugin install relayrunner@relayrunner
 ```
 
 In Codex, add the marketplace and install the plugin, then sign in to the server:

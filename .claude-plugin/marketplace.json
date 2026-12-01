@@ -5,7 +5,7 @@
   "plugins": [
     {
       "name": "relayrunner",
-      "source": "./plugins/relayrunner",
+      "source": "./plugins/claude/relayrunner",
       "description": "Route GitHub Actions jobs and read your CI from Claude Code.",
       "category": "development"
     }
