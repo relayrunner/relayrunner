@@ -1,18 +1,21 @@
 import { readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 
 const root = new URL("../", import.meta.url);
-const read = (path: string) => readFileSync(new URL(path, root), "utf8");
-const json = (path: string) => JSON.parse(read(path));
+const json = (path: string) => JSON.parse(readFileSync(new URL(path, root), "utf8"));
 
-const skillFiles = (dir: string) =>
-  readdirSync(new URL(dir, root), { recursive: true, withFileTypes: true })
+const skillFiles = (dir: string) => {
+  const base = fileURLToPath(new URL(dir, root));
+  return readdirSync(base, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile() && entry.name !== "README.md")
     .map((entry) => {
-      const path = `${entry.parentPath}/${entry.name}`.split(`${dir}/`).pop()!;
-      return [path, read(`${dir}/${path}`)];
+      const file = join(entry.parentPath, entry.name);
+      return [relative(base, file), readFileSync(file, "utf8")];
     })
     .sort(([a], [b]) => a.localeCompare(b));
+};
 
 // Hosts install plugins/relayrunner on its own, so it carries a copy of skills/.
 test("the plugin's skills match skills/ (run `pnpm plugin:sync`)", () => {
