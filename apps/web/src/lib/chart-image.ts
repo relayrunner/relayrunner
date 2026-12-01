@@ -121,11 +121,20 @@ function loadImage(src: string) {
   });
 }
 
+/** Cuts `text` with an ellipsis until it fits `width`. */
+function fit(ctx: CanvasRenderingContext2D, text: string, width: number) {
+  if (ctx.measureText(text).width <= width) return text;
+  let end = text.length;
+  while (end > 0 && ctx.measureText(`${text.slice(0, end)}…`).width > width) end--;
+  return end ? `${text.slice(0, end)}…` : "";
+}
+
 /**
- * Draws a chart card as a PNG: the card as it shows, less its controls, on the page background
- * with a small relayrunner.dev mark under it. Follows the dashboard's light or dark theme.
+ * Draws a chart card as a PNG: the card as it shows, less its controls, on the page background.
+ * Under it, `scope` (the workspace, and the repo when the chart covers one) sits on the left and
+ * a small relayrunner.dev mark on the right. Follows the dashboard's light or dark theme.
  */
-export async function chartImage(card: HTMLElement): Promise<Blob> {
+export async function chartImage(card: HTMLElement, scope: string): Promise<Blob> {
   const page = getComputedStyle(document.body);
   const [shot, mark] = await Promise.all([
     domToCanvas(card, {
@@ -144,18 +153,23 @@ export async function chartImage(card: HTMLElement): Promise<Blob> {
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(shot, MARGIN * SCALE, MARGIN * SCALE);
 
-  // The mark sits right-aligned in the strip under the card.
+  // The strip under the card: scope on the left, the mark on the right.
   ctx.scale(SCALE, SCALE);
   const width = canvas.width / SCALE;
   const middle = canvas.height / SCALE - FOOTER / 2;
   ctx.font = `500 12px ${page.fontFamily}`;
   ctx.textBaseline = "middle";
   ctx.textAlign = "right";
-  ctx.fillStyle = getComputedStyle(card).getPropertyValue("--muted-foreground") || page.color;
+  const muted = getComputedStyle(card).getPropertyValue("--muted-foreground") || page.color;
+  ctx.fillStyle = muted;
   const right = width - MARGIN;
   ctx.fillText(WATERMARK, right, middle);
-  const text = ctx.measureText(WATERMARK).width;
-  ctx.drawImage(mark, right - text - 6 - LOGO, middle - LOGO / 2, LOGO, LOGO);
+  const markLeft = right - ctx.measureText(WATERMARK).width - 6 - LOGO;
+  ctx.drawImage(mark, markLeft, middle - LOGO / 2, LOGO, LOGO);
+
+  ctx.textAlign = "left";
+  ctx.fillStyle = page.color;
+  ctx.fillText(fit(ctx, scope, markLeft - MARGIN * 2), MARGIN, middle);
 
   return new Promise((resolve, reject) =>
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("No image"))), "image/png"),

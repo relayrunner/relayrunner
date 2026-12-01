@@ -312,7 +312,12 @@ function Daily({ summary, repository }: { summary: TypeSummary; repository: stri
   const { shown, legend } = useSeriesPick(series);
   const select = useHistoryDrill(DAY_MS, repository);
   return (
-    <ChartCard title="Minutes per day" note="Stacked by type." name="minutes-by-job-type">
+    <ChartCard
+      title="Minutes per day"
+      note="Stacked by type."
+      name="minutes-by-job-type"
+      repo={repository === "all" ? undefined : repository}
+    >
       <StackedBars
         buckets={buckets}
         bucketMs={DAY_MS}

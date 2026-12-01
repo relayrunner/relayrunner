@@ -194,7 +194,7 @@ function Overview({ report }: { report: WorkflowReport }) {
                 </button>
               ))}
             </div>
-            <CopyChart name="workflow-runs" />
+            <CopyChart name="workflow-runs" repo={report.repository} />
           </div>
         </div>
         <WorkflowRunsChart runs={report.runs} runners={runners} metric={metric} />

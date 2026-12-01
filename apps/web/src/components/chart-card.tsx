@@ -1,4 +1,5 @@
 import { CheckIcon, ImageIcon, LoaderCircleIcon } from "lucide-react";
+import { useRouteContext, useSearch } from "@tanstack/react-router";
 import { type ReactNode, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
@@ -6,7 +7,22 @@ import { CHART_CARD, CHART_CARDS, SHARE_HIDE } from "@/lib/chart-share";
 import { downloadBlob } from "@/lib/table-export";
 
 // The capture code loads on the first copy, not with the app.
-const draw = (card: HTMLElement) => import("@/lib/chart-image").then((m) => m.chartImage(card));
+const draw = (card: HTMLElement, scope: string) =>
+  import("@/lib/chart-image").then((m) => m.chartImage(card, scope));
+
+/**
+ * What the image says it covers: the workspace, then the repo when the chart shows one. `repo`
+ * names it where the page knows it another way; otherwise a `repo` filter in the URL does.
+ */
+function useScope(repo?: string) {
+  const { current } = useRouteContext({ from: "/_authed/_workspace" });
+  const search: { repo?: unknown } = useSearch({ strict: false });
+  // A repo filter names the repo (owner/name); some pages key it by id instead.
+  const named =
+    repo ??
+    (typeof search.repo === "string" && search.repo.includes("/") ? search.repo : undefined);
+  return [current.workspace.name, named].filter(Boolean).join(" · ");
+}
 
 const LABELS = {
   idle: "Copy as image",
@@ -18,17 +34,19 @@ const LABELS = {
 /**
  * Copies the chart card it sits in (marked with CHART_CARD) as a PNG with a small relayrunner.dev
  * mark, ready to paste into a chat or doc. Where the browser can't put images on the clipboard it
- * saves the file instead, named `<name>-<today>.png`.
+ * saves the file instead, named `<name>-<today>.png`. Under the card the image names the
+ * workspace, and the repo when there is one (see useScope).
  */
-export function CopyChart({ name }: { name: string }) {
+export function CopyChart({ name, repo }: { name: string; repo?: string }) {
   const ref = useRef<HTMLButtonElement>(null);
+  const scope = useScope(repo);
   const [state, setState] = useState<keyof typeof LABELS>("idle");
 
   async function copy() {
     const card = ref.current?.closest<HTMLElement>(CHART_CARDS);
     if (!card || state === "drawing") return;
     setState("drawing");
-    const image = draw(card);
+    const image = draw(card, scope);
     try {
       // Safari only allows the write inside the click, so it gets the image as a promise.
       await navigator.clipboard.write([new ClipboardItem({ "image/png": image })]);
@@ -82,6 +100,7 @@ export function ChartCard({
   title,
   note,
   name,
+  repo,
   actions,
   heading: Heading = "h2",
   children,
@@ -89,6 +108,8 @@ export function ChartCard({
   title: ReactNode;
   note?: ReactNode;
   name: string;
+  /** The repo the chart covers, when the URL's `repo` filter doesn't say. */
+  repo?: string;
   actions?: ReactNode;
   heading?: "h2" | "h3";
   children: ReactNode;
@@ -106,7 +127,7 @@ export function ChartCard({
               {actions}
             </div>
           )}
-          <CopyChart name={name} />
+          <CopyChart name={name} repo={repo} />
         </div>
       </div>
       {children}
