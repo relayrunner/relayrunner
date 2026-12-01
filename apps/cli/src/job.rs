@@ -91,16 +91,6 @@ pub async fn run(
                 .as_ref()
                 .zip(repo.as_deref())
                 .and_then(|(cache, repo)| cache.lease(repo, saves));
-            if let Some(lease) = &lease {
-                isolation.debug.write(&format!(
-                    "{route_id}: {} the cache in {}",
-                    match lease.access {
-                        isolated::cache::Access::Save => "saves to",
-                        isolated::cache::Access::ReadOnly => "reads",
-                    },
-                    lease.dir.display()
-                ));
-            }
             let args = isolated::run_args(&route_id, slot, isolation, lease.as_ref());
             isolation
                 .debug
@@ -204,16 +194,8 @@ pub async fn run(
         Launcher::Vm(i) if !clean_exit => isolated::cleanup(&route_id, i).await,
         Launcher::Vm(_) => {}
     }
-    // A job that saved may have taken its cache, or all of them, over their limits.
     if let Some(lease) = lease {
-        let saved = lease.access == isolated::cache::Access::Save;
-        drop(lease);
-        if saved
-            && let Launcher::Vm(i) = &launcher
-            && let Some(cache) = i.cache.clone()
-        {
-            let _ = tokio::task::spawn_blocking(move || cache.trim()).await;
-        }
+        lease.finish();
     }
     if let Some((started_at, started_at_ms, clock)) = started {
         let entry = history::Entry::from(history::Finished {

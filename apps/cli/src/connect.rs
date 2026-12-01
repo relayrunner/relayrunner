@@ -88,33 +88,37 @@ impl Args {
     }
 }
 
+/// A flag's whole number from 1 to `most`, or None when it's left out.
+fn whole_flag(flag: &str, value: Option<&str>, most: u64) -> Result<Option<u64>, Error> {
+    let Some(v) = value.filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    v.trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|n| (1..=most).contains(n))
+        .map(Some)
+        .ok_or_else(|| {
+            Error::new(
+                "USAGE",
+                format!("{flag} takes a whole number from 1 to {most}, not \"{v}\"."),
+            )
+        })
+}
+
 /// The tool caches VM jobs keep, or None with --no-cache.
 fn cache_limits(args: &Args) -> Result<Option<isolated::cache::Limits>, Error> {
     if args.no_cache {
         return Ok(None);
     }
     let defaults = isolated::cache::Limits::default();
-    let whole = |flag: &str, value: &Option<String>, default: u64| match value
-        .as_deref()
-        .filter(|v| !v.is_empty())
-    {
-        None => Ok(default),
-        Some(v) => v
-            .trim()
-            .parse::<u64>()
-            .ok()
-            .filter(|n| (1..=10_000).contains(n))
-            .ok_or_else(|| {
-                Error::new(
-                    "USAGE",
-                    format!("{flag} takes a whole number from 1 to 10000, not \"{v}\"."),
-                )
-            }),
+    let limit = |flag, value: &Option<String>, default| {
+        Ok::<_, Error>(whole_flag(flag, value.as_deref(), 10_000)?.unwrap_or(default))
     };
     Ok(Some(isolated::cache::Limits {
-        repo_gb: whole("--cache-gb", &args.cache_gb, defaults.repo_gb)?,
-        total_gb: whole("--cache-total-gb", &args.cache_total_gb, defaults.total_gb)?,
-        days: whole("--cache-days", &args.cache_days, defaults.days)?,
+        repo_gb: limit("--cache-gb", &args.cache_gb, defaults.repo_gb)?,
+        total_gb: limit("--cache-total-gb", &args.cache_total_gb, defaults.total_gb)?,
+        days: limit("--cache-days", &args.cache_days, defaults.days)?,
     }))
 }
 
@@ -126,22 +130,10 @@ fn fail(error: &Error) {
 /// The number of jobs at once: --concurrency, or as many VMs of the asked size as fit, or 2 with
 /// 8 or more cores.
 fn concurrency(value: Option<&str>, size: Wanted, cores: u32, memory: u64) -> Result<u32, Error> {
-    match value.filter(|v| !v.is_empty()) {
-        Some(v) => v
-            .trim()
-            .parse::<u32>()
-            .ok()
-            .filter(|n| (1..=1000).contains(n))
-            .ok_or_else(|| {
-                Error::new(
-                    "USAGE",
-                    format!("--concurrency takes a whole number from 1 to 1000, not \"{v}\"."),
-                )
-            }),
-        None => {
-            Ok(isolated::slots_for(size, cores, memory).unwrap_or(if cores >= 8 { 2 } else { 1 }))
-        }
-    }
+    Ok(match whole_flag("--concurrency", value, 1000)? {
+        Some(n) => n as u32,
+        None => isolated::slots_for(size, cores, memory).unwrap_or(if cores >= 8 { 2 } else { 1 }),
+    })
 }
 
 pub async fn command(args: Args) -> i32 {
@@ -335,8 +327,11 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
         };
         let cache = cache_limits(args)?.map(|limits| {
             let cache = isolated::cache::Cache::new(isolated::cache::root(&home), limits);
-            let trim = cache.clone();
-            tokio::task::spawn_blocking(move || trim.trim());
+            let start = cache.clone();
+            tokio::task::spawn_blocking(move || {
+                start.set_up();
+                start.trim_in_background();
+            });
             cache
         });
         let isolation = isolated::prepare(isolated::Prepare {

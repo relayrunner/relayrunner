@@ -1,4 +1,5 @@
 import AppKit
+import RelayRunnerKit
 import SwiftUI
 
 /// The Settings window: General, Workspaces, Linux VMs and About.
@@ -116,17 +117,13 @@ private struct CacheSettings: View {
   }
 
   private func measure() async {
-    guard let output = try? await CLI.run(["cache", "--json"]), output.status == 0,
-      let json = try? JSONSerialization.jsonObject(with: output.stdout) as? [String: Any],
-      let caches = json["caches"] as? [[String: Any]]
-    else { return }
-    used = caches.reduce(0) { $0 + (($1["bytes"] as? NSNumber)?.int64Value ?? 0) }
+    guard let output = try? await CLI.run(["cache", "--json"]), output.status == 0 else { return }
+    used = MachineCaches.parse(output.stdout)?.bytes
   }
 
   private func clear() async {
     clearing = true
-    _ = try? await CLI.run(["cache", "clear"])
-    await measure()
+    if let output = try? await CLI.run(["cache", "clear"]), output.status == 0 { used = 0 }
     clearing = false
   }
 }

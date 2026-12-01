@@ -2,8 +2,8 @@
 // Mac app can name it, link to it and show how long it usually takes there. Read from job_timing,
 // whose row the job's `queued` webhook writes before the job is claimed.
 //
-// Database cost: one primary-key read of job_timing and one of workflow_run, then typicalJobTime's
-// range of job_timing_job_idx.
+// Database cost: one primary-key read of job_timing, joined to its run's workflow_run row by
+// primary key, then typicalJobTime's range of job_timing_job_idx.
 import type { RunJob } from "@relayrunner/machine-protocol";
 import { and, eq } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
@@ -42,6 +42,7 @@ export async function runJob(
   job: { jobId: number; machineId: string },
   now = Date.now(),
 ): Promise<RunJob | undefined> {
+  const run = schema.workflowRun;
   const [row] = await db
     .select({
       repositoryId: table.repositoryId,
@@ -50,23 +51,16 @@ export async function runJob(
       runAttempt: table.runAttempt,
       workflow: table.workflowName,
       name: table.name,
+      // Null until the run's row is stored, and then the job only reads the cache.
+      event: run.event,
+      headBranch: run.headBranch,
+      defaultBranch: run.defaultBranch,
     })
     .from(table)
+    .leftJoin(run, and(eq(run.id, table.runId), eq(run.runAttempt, table.runAttempt)))
     .where(eq(table.id, job.jobId))
     .limit(1);
   if (!row) return undefined;
-  // The run's row may not be stored yet, and then the job only reads the cache.
-  const [run] = await db
-    .select({
-      event: schema.workflowRun.event,
-      headBranch: schema.workflowRun.headBranch,
-      defaultBranch: schema.workflowRun.defaultBranch,
-    })
-    .from(schema.workflowRun)
-    .where(
-      and(eq(schema.workflowRun.id, row.runId), eq(schema.workflowRun.runAttempt, row.runAttempt)),
-    )
-    .limit(1);
   const typical = await typicalJobTime(
     db,
     workspaceId,
@@ -86,6 +80,8 @@ export async function runJob(
     runAttempt: row.runAttempt,
     typicalMs: typical?.medianMs ?? null,
     savesCache:
-      !!run?.headBranch && run.headBranch === run.defaultBranch && SAVING_EVENTS.has(run.event),
+      !!row.headBranch &&
+      row.headBranch === row.defaultBranch &&
+      SAVING_EVENTS.has(row.event ?? ""),
   };
 }

@@ -214,7 +214,7 @@ pub fn parse_size(
         };
     Ok(Wanted {
         cpus: whole("--cpus", cpus, u64::from(cores), "CPU cores")?,
-        memory_gb: whole("--memory", memory, memory_bytes / (1 << 30), "GB of memory")?,
+        memory_gb: whole("--memory", memory, memory_bytes / cache::GB, "GB of memory")?,
     })
 }
 
@@ -232,7 +232,7 @@ pub fn slots_for(size: Wanted, cores: u32, memory_bytes: u64) -> Option<u32> {
 }
 
 pub fn check_fits(size: Wanted, slots: u32, memory_bytes: u64) -> Result<(), Error> {
-    let gb = memory_bytes / (1 << 30);
+    let gb = memory_bytes / cache::GB;
     match size.memory_gb {
         Some(m) if u64::from(m) * u64::from(slots) > gb => Err(Error::new(
             "USAGE",
@@ -650,8 +650,8 @@ mod tests {
     fn tags_job_images_by_what_builds_them() {
         // A change to the Dockerfile or start script changes the tag, so the image is built again.
         let base = "ghcr.io/actions/actions-runner:2.330.0";
-        assert_eq!(job_image(base, true), "relayrunner-runner:4f711b7814ee");
-        assert_eq!(job_image(base, false), "relayrunner-runner:c71878d053bc");
+        assert_eq!(job_image(base, true), "relayrunner-runner:d475108cc5b5");
+        assert_eq!(job_image(base, false), "relayrunner-runner:138ad945f5ce");
     }
 
     #[test]

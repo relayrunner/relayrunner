@@ -6,13 +6,17 @@
 //! can't plant something a later release build picks up. The Mac enforces read-only: root in the
 //! VM can't write through it.
 
+use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-const GB: u64 = 1 << 30;
-const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+pub(super) const GB: u64 = 1 << 30;
+const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+/// Where a clear moves a cache before deleting it, so no job ever mounts a half-deleted one.
+const CLEARING: &str = ".clearing-";
 
 /// When caches are cleared. The defaults match GitHub's for actions/cache (10 GB a repo, cleared
 /// after 7 days unused), with a cap on all of them so they can't fill the disk.
@@ -39,34 +43,39 @@ pub enum Access {
     ReadOnly,
 }
 
-/// Which repos' caches are mounted in a VM right now, so they're never cleared under a job.
-#[derive(Default)]
+/// How many jobs have a repo's cache mounted, so it's never cleared under one.
+#[derive(Debug, Default)]
 struct InUse {
     readers: u32,
     saving: bool,
 }
 
+#[derive(Debug)]
 pub struct Cache {
     root: PathBuf,
     limits: Limits,
     in_use: Mutex<HashMap<String, InUse>>,
+    trimming: AtomicBool,
 }
 
-impl std::fmt::Debug for Cache {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Cache")
-            .field("root", &self.root)
-            .field("limits", &self.limits)
-            .finish_non_exhaustive()
-    }
-}
-
-/// A repo's cache, mounted in one job's VM until this is dropped.
+/// A repo's cache, mounted in one job's VM until this is dropped or finished.
 pub struct Lease {
     cache: Arc<Cache>,
     repo: String,
     pub dir: PathBuf,
     pub access: Access,
+}
+
+impl Lease {
+    /// Ends the lease once the VM is gone. A job that saved may have taken caches over their
+    /// limits, so they're trimmed in the background.
+    pub fn finish(self) {
+        let cache = (self.access == Access::Save).then(|| self.cache.clone());
+        drop(self);
+        if let Some(cache) = cache {
+            cache.trim_in_background();
+        }
+    }
 }
 
 impl Drop for Lease {
@@ -95,17 +104,34 @@ impl Cache {
             root,
             limits,
             in_use: Mutex::default(),
+            trimming: AtomicBool::new(false),
         })
+    }
+
+    /// Makes the cache folder, keeps it out of Time Machine (caches come back from the network
+    /// anyway), and finishes clears that stopped partway. Blocks, so `connect` runs it off the
+    /// async threads before its first trim.
+    pub fn set_up(&self) {
+        let _ = std::fs::create_dir_all(&self.root);
+        if cfg!(target_os = "macos") {
+            let _ = std::process::Command::new("tmutil")
+                .arg("addexclusion")
+                .arg(&self.root)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
+        for entry in read_dir(&self.root) {
+            if entry.file_name().to_string_lossy().starts_with(CLEARING) {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
     }
 
     /// Mounts `repo`'s cache for a job. It saves when `saves` and no other job is saving to it,
     /// and is read-only otherwise. None for a repo name that can't be a folder.
     pub fn lease(self: &Arc<Self>, repo: &str, saves: bool) -> Option<Lease> {
         let dir = repo_dir(&self.root, repo)?;
-        if !self.root.exists() {
-            std::fs::create_dir_all(&self.root).ok()?;
-            exclude_from_backups(&self.root);
-        }
         std::fs::create_dir_all(&dir).ok()?;
         let mut in_use = self.in_use.lock().unwrap();
         let entry = in_use.entry(repo.to_string()).or_default();
@@ -117,7 +143,7 @@ impl Cache {
             Access::ReadOnly
         };
         drop(in_use);
-        mark_used(&dir);
+        let _ = std::fs::write(used_file(&dir), b"");
         Some(Lease {
             cache: self.clone(),
             repo: repo.to_string(),
@@ -126,24 +152,32 @@ impl Cache {
         })
     }
 
+    /// Trims on a blocking thread, unless a trim is already running.
+    pub fn trim_in_background(self: &Arc<Self>) {
+        if self.trimming.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let cache = self.clone();
+        tokio::task::spawn_blocking(move || {
+            cache.trim();
+            cache.trimming.store(false, Ordering::Release);
+        });
+    }
+
     /// Clears caches that went unused too long, are over their size limit, or don't fit in the
-    /// total, least recently used first. Caches a job has mounted stay. Walks every cache, so run
-    /// it off the async threads.
-    pub fn trim(&self) -> Vec<String> {
+    /// total, least recently used first. Caches a job has mounted stay. Walks every cache.
+    fn trim(&self) -> Vec<String> {
         let mut caches = list(&self.root);
-        let now = SystemTime::now();
-        let max_age = DAY * self.limits.days as u32;
-        caches.sort_by_key(|c| c.used);
+        let max_age = self.limits.days * DAY_MS;
+        let now = now_ms();
+        caches.sort_by_key(|c| c.used_at);
         let mut total: u64 = caches.iter().map(|c| c.bytes).sum();
         let mut cleared = Vec::new();
         for cache in &caches {
-            let stale = now.duration_since(cache.used).unwrap_or_default() > max_age;
+            let stale = now.saturating_sub(cache.used_at) > max_age;
             let too_big = cache.bytes > self.limits.repo_gb * GB;
             let over_total = total > self.limits.total_gb * GB;
-            if !(stale || too_big || over_total) {
-                continue;
-            }
-            if self.remove_unless_in_use(&cache.repo) {
+            if (stale || too_big || over_total) && self.clear_unless_in_use(&cache.repo) {
                 total -= cache.bytes;
                 cleared.push(cache.repo.clone());
             }
@@ -151,27 +185,29 @@ impl Cache {
         cleared
     }
 
-    fn remove_unless_in_use(&self, repo: &str) -> bool {
+    fn clear_unless_in_use(&self, repo: &str) -> bool {
         let in_use = self.in_use.lock().unwrap();
         if in_use.contains_key(repo) {
             return false;
         }
-        // Moved aside while locked, so a job starting now gets an empty folder, not a half-deleted one.
-        let Some(trash) = set_aside(&self.root, repo) else {
+        // Moved aside while locked, so a job starting now gets an empty folder.
+        let Some(aside) = set_aside(&self.root, repo) else {
             return false;
         };
         drop(in_use);
-        let _ = std::fs::remove_dir_all(trash);
+        let _ = std::fs::remove_dir_all(aside);
         true
     }
 }
 
-/// One repo's cache on disk.
-#[derive(Debug, Clone, PartialEq)]
+/// One repo's cache on disk, as `relayrunner cache --json` prints it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Entry {
     pub repo: String,
     pub bytes: u64,
-    pub used: SystemTime,
+    /// When a job last mounted it, in ms since the epoch.
+    pub used_at: u64,
 }
 
 /// `owner/name`'s folder, or None for a name GitHub wouldn't give a repo.
@@ -195,58 +231,65 @@ fn used_file(dir: &Path) -> PathBuf {
     dir.with_file_name(name)
 }
 
-fn mark_used(dir: &Path) {
-    let _ = std::fs::write(used_file(dir), b"");
+fn now_ms() -> u64 {
+    ms(SystemTime::now())
 }
 
-fn last_used(dir: &Path) -> SystemTime {
-    std::fs::metadata(used_file(dir))
-        .or_else(|_| std::fs::metadata(dir))
-        .and_then(|m| m.modified())
-        .unwrap_or(SystemTime::UNIX_EPOCH)
+fn ms(time: SystemTime) -> u64 {
+    time.duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
+/// Moves a repo's cache aside for deleting, or None when it has none.
 fn set_aside(root: &Path, repo: &str) -> Option<PathBuf> {
     let dir = repo_dir(root, repo)?;
-    let trash = root.join(format!(".clearing-{}", fastrand::u64(..)));
-    std::fs::rename(&dir, &trash).ok()?;
+    let aside = root.join(format!("{CLEARING}{}", fastrand::u64(..)));
+    std::fs::rename(&dir, &aside).ok()?;
     let _ = std::fs::remove_file(used_file(&dir));
     if let Some(owner) = dir.parent() {
         // Only goes when empty.
         let _ = std::fs::remove_dir(owner);
     }
-    Some(trash)
+    Some(aside)
+}
+
+/// Deletes a repo's cache. False when it has none.
+fn clear(root: &Path, repo: &str) -> bool {
+    set_aside(root, repo).map(std::fs::remove_dir_all).is_some()
+}
+
+/// Every repo with a cache, and its folder.
+fn repos(root: &Path) -> Vec<(String, PathBuf)> {
+    let mut out = Vec::new();
+    for owner in read_dir(root).filter(is_dir) {
+        let owner_name = owner.file_name().to_string_lossy().into_owned();
+        if owner_name.starts_with(CLEARING) {
+            continue;
+        }
+        for repo in read_dir(&owner.path()).filter(is_dir) {
+            let name = format!("{owner_name}/{}", repo.file_name().to_string_lossy());
+            out.push((name, repo.path()));
+        }
+    }
+    out.sort();
+    out
 }
 
 /// Every repo's cache, with its size and when it was last used.
 pub fn list(root: &Path) -> Vec<Entry> {
-    let mut out = Vec::new();
-    // Leftovers from a clear that stopped partway.
-    for entry in read_dir(root) {
-        if entry
-            .file_name()
-            .to_string_lossy()
-            .starts_with(".clearing-")
-        {
-            let _ = std::fs::remove_dir_all(entry.path());
-        }
-    }
-    for owner in read_dir(root).filter(is_dir) {
-        for repo in read_dir(&owner.path()).filter(is_dir) {
-            let path = repo.path();
-            out.push(Entry {
-                repo: format!(
-                    "{}/{}",
-                    owner.file_name().to_string_lossy(),
-                    repo.file_name().to_string_lossy()
-                ),
-                bytes: size(&path),
-                used: last_used(&path),
-            });
-        }
-    }
-    out.sort_by(|a, b| a.repo.cmp(&b.repo));
-    out
+    repos(root)
+        .into_iter()
+        .map(|(repo, dir)| Entry {
+            repo,
+            bytes: size(&dir),
+            used_at: std::fs::metadata(used_file(&dir))
+                .or_else(|_| std::fs::metadata(&dir))
+                .and_then(|m| m.modified())
+                .map(ms)
+                .unwrap_or(0),
+        })
+        .collect()
 }
 
 fn read_dir(dir: &Path) -> impl Iterator<Item = std::fs::DirEntry> {
@@ -273,18 +316,6 @@ fn size(dir: &Path) -> u64 {
     total
 }
 
-/// Keeps caches out of Time Machine: they're rebuilt from the network anyway.
-fn exclude_from_backups(dir: &Path) {
-    if cfg!(target_os = "macos") {
-        let _ = std::process::Command::new("tmutil")
-            .arg("addexclusion")
-            .arg(dir)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-    }
-}
-
 /// `relayrunner cache`: lists caches, or clears one repo's or all of them.
 pub fn command(home: &Path, args: &[String]) -> Result<(), crate::error::Error> {
     use crate::error::Error;
@@ -299,17 +330,6 @@ pub fn command(home: &Path, args: &[String]) -> Result<(), crate::error::Error> 
         [] | ["list"] => {
             let caches = list(&root);
             if json {
-                let caches: Vec<_> = caches
-                    .iter()
-                    .map(|c| {
-                        serde_json::json!({
-                            "repo": c.repo,
-                            "bytes": c.bytes,
-                            "usedAt": c.used.duration_since(SystemTime::UNIX_EPOCH)
-                                .map(|d| d.as_millis() as u64).unwrap_or(0),
-                        })
-                    })
-                    .collect();
                 println!("{}", serde_json::json!({ "path": root, "caches": caches }));
             } else if caches.is_empty() {
                 println!(
@@ -326,17 +346,14 @@ pub fn command(home: &Path, args: &[String]) -> Result<(), crate::error::Error> 
             Ok(())
         }
         ["clear"] => {
-            let caches = list(&root);
-            for c in &caches {
-                if let Some(trash) = set_aside(&root, &c.repo) {
-                    let _ = std::fs::remove_dir_all(trash);
-                }
-            }
+            let cleared = repos(&root)
+                .iter()
+                .filter(|(repo, _)| clear(&root, repo))
+                .count();
             if !json {
                 println!(
-                    "Cleared {} cache{}.",
-                    caches.len(),
-                    if caches.len() == 1 { "" } else { "s" }
+                    "Cleared {cleared} cache{}.",
+                    if cleared == 1 { "" } else { "s" }
                 );
             }
             Ok(())
@@ -348,9 +365,7 @@ pub fn command(home: &Path, args: &[String]) -> Result<(), crate::error::Error> 
                     format!("{repo} isn't an owner/name repo."),
                 ));
             }
-            let cleared = set_aside(&root, repo)
-                .map(std::fs::remove_dir_all)
-                .is_some();
+            let cleared = clear(&root, repo);
             if !json {
                 println!(
                     "{}",
@@ -456,6 +471,16 @@ mod tests {
         let caches = list(&root);
         assert_eq!(caches.len(), 1);
         assert_eq!(caches[0].bytes, 5);
+    }
+
+    #[test]
+    fn finishes_a_partly_done_clear() {
+        let root = temp();
+        let cache = Cache::new(root.clone(), Limits::default());
+        std::fs::create_dir_all(root.join(format!("{CLEARING}1/x"))).unwrap();
+        assert!(repos(&root).is_empty());
+        cache.set_up();
+        assert!(!root.join(format!("{CLEARING}1")).exists());
     }
 
     #[test]

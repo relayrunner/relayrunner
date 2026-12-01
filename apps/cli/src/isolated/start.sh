@@ -55,12 +55,14 @@ if [ -n "${RELAYRUNNER_CACHE:-}" ] && [ -d /relayrunner/shared ]; then
   fi
 fi
 if [ -n "$cache" ]; then
-  for dir in npm cache pnpm yarn cargo-registry cargo-git go-mod gradle m2 tool; do
-    mkdir -p "$cache/$dir"
-  done
-  chown runner:runner "$cache"/* 2>/dev/null || true
+  # In the shared folder, files show as owned by whoever looks at them. Under the layer they show
+  # as root's, so the runner takes them over there; only their metadata is copied up.
+  [ "$cache" = /relayrunner/shared ] || chown -R runner:runner "$cache"
+  # Points a tool's cache folder in the runner's home at its folder in the cache.
   link() {
-    mkdir -p "$(dirname "$2")"
+    mkdir -p "$cache/$1"
+    chown runner:runner "$cache/$1"
+    setpriv --reuid runner --regid runner --init-groups mkdir -p "$(dirname "$2")"
     rm -rf "$2"
     ln -s "$cache/$1" "$2"
     chown -h runner:runner "$2"
@@ -74,10 +76,8 @@ if [ -n "$cache" ]; then
   link go-mod /home/runner/go/pkg/mod
   link gradle /home/runner/.gradle/caches
   link m2 /home/runner/.m2/repository
-  # The folders above the links, which mkdir made as root.
-  for dir in .local .local/share .yarn .yarn/berry .cargo go go/pkg .gradle .m2; do
-    chown runner:runner "/home/runner/$dir"
-  done
+  mkdir -p "$cache/tool"
+  chown runner:runner "$cache/tool"
 fi
 cd /home/runner
 # With arguments, runs them in place of the runner, to check the VM by hand.
