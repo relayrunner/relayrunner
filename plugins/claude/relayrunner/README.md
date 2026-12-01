@@ -2,7 +2,7 @@
 
 Route your GitHub Actions jobs across your own machines and other runner providers, and ask your agent about your CI. The plugin bundles RelayRunner's skills and its hosted MCP server.
 
-The plugin is this one folder. `.claude-plugin/plugin.json` is the Claude Code manifest and `.mcp.json` declares the MCP server for it. `plugin.json` and `mcp.json` are the same plugin in the Agent Plugins format that Codex reads. `skills/` is a copy of the repo's [`skills/`](../../../skills): edit those, then run `pnpm plugin-skills:sync`.
+The plugin is this one folder. `.claude-plugin/plugin.json` is the Claude Code manifest and `.mcp.json` declares the MCP server for it. `plugin.json` and `mcp.json` are the same plugin in the Agent Plugins format that Codex reads. `skills/` is a copy of the repo's [`skills/`](../../../skills): edit those, then run `pnpm plugin-skills:sync`. See [docs/agent-plugin.md](../../../docs/agent-plugin.md) for maintaining the plugin.
 
 ## What it bundles
 
