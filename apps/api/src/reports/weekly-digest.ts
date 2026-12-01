@@ -14,8 +14,10 @@ import type {
   DigestChange,
   DigestLimit,
   DigestProvider,
+  UnreadGitHubMinutes,
   WeeklyDigestInput,
 } from "@relayrunner/email";
+import { isUnreadReason } from "@relayrunner/email";
 import { providerName, providerOfEnvironment } from "@relayrunner/providers";
 import { and, eq, gte, isNull, lt, sql } from "drizzle-orm";
 import { type Db, createDb, schema } from "../db/index.ts";
@@ -25,6 +27,7 @@ import type { Env } from "../env.ts";
 import { enqueueInstallationTasks } from "../github/installation-queue.ts";
 import { workspaceActionsUsage } from "../providers/actions-billing.ts";
 import { blacksmithMinutes } from "../providers/blacksmith-minutes.ts";
+import { workspacesLimitingGitHubMinutes } from "../routing/runner-orders.ts";
 import { checklaneMinutes } from "../providers/checklane-minutes.ts";
 import {
   type GroundboxReading,
@@ -182,7 +185,10 @@ export async function collectWeeklyDigest(
       limitsReached(db, workspaceId, week),
     ]);
   if (!byProvider.total.jobs) return null;
-  const allowances = await includedMinutes(db, workspaceId, actions.accounts, readGroundbox, now);
+  const [allowances, unreadMinutes] = await Promise.all([
+    includedMinutes(db, workspaceId, actions.accounts, readGroundbox, now),
+    unreadGitHubMinutes(db, workspaceId, actions.accounts),
+  ]);
 
   const costOf = new Map(spend.providers.map((p) => [p.provider, p]));
   const providers = new Map<string, DigestProvider>();
@@ -229,6 +235,7 @@ export async function collectWeeklyDigest(
     ),
     providers: [...providers.values()].sort((a, b) => b.minutes - a.minutes),
     allowances,
+    unreadMinutes,
     limits,
     changes: digestChanges({
       actions: actions.accounts,
@@ -242,6 +249,24 @@ export async function collectWeeklyDigest(
       minutes: row.minutes,
     })),
   };
+}
+
+/**
+ * GitHub accounts whose minutes can't be read for a reason someone has to fix, when a GitHub step
+ * has a minutes limit: the Router lets jobs through while it can't judge the limit, so the digest
+ * says so rather than leaving the account's line out.
+ */
+async function unreadGitHubMinutes(
+  db: Db,
+  workspaceId: string,
+  github: ActionsAccount[],
+): Promise<UnreadGitHubMinutes[]> {
+  const unread = github.flatMap(({ accountLogin, accountType, reason }) =>
+    isUnreadReason(reason) ? [{ account: accountLogin, accountType, reason }] : [],
+  );
+  if (!unread.length) return [];
+  const limited = await workspacesLimitingGitHubMinutes(db, [workspaceId]);
+  return limited.has(workspaceId) ? unread : [];
 }
 
 /**

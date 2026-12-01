@@ -1,22 +1,30 @@
 /**
  * Workspace integrations that stopped working and need someone in the workspace to fix them: the
- * App paused (suspended) on GitHub, a provider rejecting its API token, or a telemetry export or log bucket
- * that paused after days of failed sends. A permission the App lacks, like billing reads, isn't one:
- * GitHub already asks owners to accept new permissions, and the dashboard shows what's missing.
+ * App paused (suspended) on GitHub, a provider rejecting its API token, a telemetry export or log
+ * bucket that paused after days of failed sends, or GitHub minutes that can't be read while a
+ * GitHub step has a minutes limit. Unreadable minutes alone aren't one: GitHub already asks owners
+ * to accept new permissions and the dashboard shows what's missing. With a limit, though, the
+ * Router lets every job through (src/routing/minutes-rule.ts), so the limit is quietly off.
  * The hourly cron reads them
  * from the rows that already record each failure and keeps one health issue per problem
  * (src/operator/health-issues.ts). The health alert sweep then tells each one on its schedule (first alert,
  * two reminders over a week, then quiet): to the workspace's owners and admins by email, and to
  * operators in Slack.
  */
-import { and, eq, isNotNull, isNull } from "drizzle-orm";
-import type { WorkspaceProblem } from "@relayrunner/email";
+import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import {
+  isUnreadReason,
+  UNREAD_REASONS,
+  type UnreadGitHubMinutes,
+  type WorkspaceProblem,
+} from "@relayrunner/email";
 import { providerName } from "@relayrunner/providers";
 import { type Db, schema } from "../db/index.ts";
 import { sendEmail } from "../email.ts";
 import { workspaceRecipients } from "../notifications.ts";
 import type { Env } from "../env.ts";
 import { installationSettingsUrl } from "../github/github.ts";
+import { workspacesLimitingGitHubMinutes } from "../routing/runner-orders.ts";
 import { type HealthAlert, recordOutcomes } from "./health-issues.ts";
 
 /** A problem, its health issue key, and what operators read about it. */
@@ -30,7 +38,7 @@ const w = schema.workspace;
 
 /** Every problem open now, by its health issue key. */
 export async function findIntegrationProblems(db: Db): Promise<IntegrationProblem[]> {
-  const [suspended, providers, exports, buckets] = await Promise.all([
+  const [suspended, providers, exports, buckets, unread] = await Promise.all([
     db
       .select({
         workspaceId: w.id,
@@ -56,6 +64,7 @@ export async function findIntegrationProblems(db: Db): Promise<IntegrationProble
       .select({ workspaceId: schema.logBucket.workspaceId })
       .from(schema.logBucket)
       .where(isNotNull(schema.logBucket.pausedAt)),
+    unreadGitHubMinutes(db),
   ]);
   return [
     ...suspended.map(({ workspaceId, ...installation }) => ({
@@ -85,7 +94,48 @@ export async function findIntegrationProblems(db: Db): Promise<IntegrationProble
       kind: "log-bucket-paused" as const,
       summary: "the log archive paused",
     })),
+    ...unread.map(({ workspaceId, ...account }) => ({
+      key: `integration:github-minutes:${workspaceId}`,
+      workspaceId,
+      kind: "github-minutes-unread" as const,
+      ...account,
+      summary: `the GitHub minutes limit is off: ${account.account}'s minutes can't be read (${account.reason})`,
+    })),
   ];
+}
+
+/**
+ * Workspaces whose own GitHub account's minutes can't be read for a reason someone has to fix,
+ * while their order, or a repository's own, limits the GitHub step's minutes.
+ */
+async function unreadGitHubMinutes(
+  db: Db,
+): Promise<(UnreadGitHubMinutes & { workspaceId: string })[]> {
+  const billing = schema.actionsBilling;
+  const rows = await db
+    .select({
+      workspaceId: w.id,
+      account: schema.githubInstallation.accountLogin,
+      accountType: schema.githubInstallation.accountType,
+      reason: billing.failure,
+    })
+    .from(w)
+    .innerJoin(
+      billing,
+      and(
+        eq(billing.installationId, w.installationId),
+        inArray(billing.failure, [...UNREAD_REASONS]),
+      ),
+    )
+    .innerJoin(schema.githubInstallation, eq(schema.githubInstallation.id, w.installationId));
+  const unread = rows.flatMap(({ reason, ...row }) =>
+    isUnreadReason(reason) ? [{ ...row, reason }] : [],
+  );
+  const limited = await workspacesLimitingGitHubMinutes(
+    db,
+    unread.map((row) => row.workspaceId),
+  );
+  return unread.filter((row) => limited.has(row.workspaceId));
 }
 
 /** The hourly check: opens an issue for each new problem and clears issues whose problem is gone. */

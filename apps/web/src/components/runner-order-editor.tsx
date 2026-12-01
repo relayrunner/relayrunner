@@ -52,7 +52,7 @@ import { TipHead, TipNote, TipRow } from "@/components/chart-parts";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { monthReset } from "@/lib/time-zone";
-import { hasQuota, type AccountUsage } from "@/lib/actions-usage";
+import { hasQuota, unavailableText, type AccountUsage } from "@/lib/actions-usage";
 import {
   barMarks,
   capText,
@@ -367,6 +367,32 @@ function limitAvailability(accounts: AccountUsage[]): LimitAvailability {
   return blocked("Your GitHub plan's minutes aren't known.");
 }
 
+/**
+ * Every account the Router can't judge, so it lets their jobs through this step's minutes limit
+ * (apps/api/src/routing/minutes-rule.ts). Broader on purpose than the emails, which only go out
+ * for reasons someone has to fix: here, a retried read error or an unknown plan is worth seeing
+ * too. A first reading on its way isn't one.
+ */
+function UnappliedLimits({ accounts }: { accounts: AccountUsage[] }) {
+  const unread = accounts.filter(
+    (account) => account.status !== "ok" && account.reason !== "not_read_yet",
+  );
+  if (!unread.length) return null;
+  return (
+    <ul className="grid gap-1.5 pr-4 pb-3 pl-11">
+      {unread.map((account) => (
+        <li key={account.installationId} className="flex gap-1.5 text-xs text-[var(--rr-run)]">
+          <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+          <span>
+            The limit isn't applied to {account.accountLogin}'s jobs right now.{" "}
+            {unavailableText(account)}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function StepCard({
   id,
   step,
@@ -596,6 +622,7 @@ function StepCard({
             percent={limit.percent}
           />
         )}
+        {limit && step.key === "github" && <UnappliedLimits accounts={accounts} />}
         {limit && isFreeMinutesProvider(step.key) && (
           <FreeMinutesUsage provider={step.key} free={free} percent={limit.percent} />
         )}

@@ -1,4 +1,5 @@
 import { EMAIL_STYLE, escapeHtml, renderEmailCard, type RenderedEmail } from "./card.ts";
+import { githubMinutesFix, type UnreadGitHubMinutes } from "./integration-problem.ts";
 
 const { SANS, LINE, INK, BODY, MUTED, GO } = EMAIL_STYLE;
 
@@ -52,6 +53,11 @@ export type WeeklyDigestInput = {
   providers: DigestProvider[];
   /** Included minutes this month, for the providers that have them. */
   allowances: DigestAllowance[];
+  /**
+   * GitHub accounts whose minutes can't be read while a GitHub step has a minutes limit, so the
+   * limit isn't being applied.
+   */
+  unreadMinutes: UnreadGitHubMinutes[];
   limits: DigestLimit[];
   changes: DigestChange[];
   /** The busiest workflows, in order; the email lists every one it gets. */
@@ -180,7 +186,21 @@ function providerRows(input: WeeklyDigestInput, colors: Map<string, string>) {
     .join("")}</table>`;
 }
 
+/** A GitHub account whose minutes limit isn't being applied, and what fixes it. */
+const unreadText = (account: UnreadGitHubMinutes) =>
+  `${account.account}'s GitHub minutes couldn't be read, so the GitHub step's minutes limit wasn't applied. ${githubMinutesFix(account)}`;
+
+function unreadRows(lines: string[]) {
+  return lines
+    .map(
+      (line) =>
+        `<div style="font-family:${SANS};font-size:14px;line-height:1.6;color:${BODY};padding-top:8px;">${escapeHtml(line)}</div>`,
+    )
+    .join("");
+}
+
 /** Each allowance as a name, a thin meter, and used of included. */
+
 function allowanceRows(allowances: DigestAllowance[]) {
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0">${allowances
     .map((a) => {
@@ -252,6 +272,8 @@ export function renderWeeklyDigestEmail(input: WeeklyDigestInput): RenderedEmail
   const passed = input.passed === null ? null : `${percent(input.passed)} passed`;
   const top = input.workflows.map((w) => `${w.name} ${compact(w.minutes)} min`).join(", ");
   const sub = subtitle(input);
+  const unread = input.unreadMinutes.map(unreadText);
+  const included = input.allowances.length > 0 || unread.length > 0;
 
   const bodyHtml = [
     `<div style="padding-bottom:20px;">${escapeHtml(sub)}</div>`,
@@ -259,8 +281,10 @@ export function renderWeeklyDigestEmail(input: WeeklyDigestInput): RenderedEmail
     input.providers.length
       ? heading("Minutes by day") + chart(input, colors) + providerRows(input, colors)
       : "",
-    input.allowances.length
-      ? heading("Included minutes this month") + allowanceRows(input.allowances)
+    included
+      ? heading("Included minutes this month") +
+        (input.allowances.length ? allowanceRows(input.allowances) : "") +
+        unreadRows(unread)
       : "",
     input.limits.length ? heading("Limits reached") + limitRows(input.limits) : "",
     input.changes.length ? heading("What changed") + changeRows(input.changes) : "",
@@ -283,7 +307,7 @@ export function renderWeeklyDigestEmail(input: WeeklyDigestInput): RenderedEmail
           ),
         ]
       : []),
-    ...(input.allowances.length
+    ...(included
       ? [
           "",
           "Included minutes this month:",
@@ -291,6 +315,7 @@ export function renderWeeklyDigestEmail(input: WeeklyDigestInput): RenderedEmail
             (a) =>
               `${a.name}: ${allowanceMinutes(a.used)} of ${allowanceMinutes(a.included)} min${a.billed ? ", billed now" : ""}`,
           ),
+          ...unread,
         ]
       : []),
     ...(input.limits.length ? ["", "Limits reached:", ...input.limits.map(limitText)] : []),

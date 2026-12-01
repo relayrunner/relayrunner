@@ -31,6 +31,7 @@ import {
   or,
   sql,
 } from "drizzle-orm";
+import { UNREAD_REASONS } from "@relayrunner/email";
 import { recordOverage } from "../reports/activity.ts";
 import { createAuth } from "../auth/auth.ts";
 import { createDb, type Db, isMissingTable, prepare, schema } from "../db/index.ts";
@@ -89,8 +90,8 @@ export const READING_RETENTION_MS = 48 * HOUR_MS;
 export const REFUSED_RETRY_MS = 6 * HOUR_MS;
 // Failures that mean the read can't work until someone acts, as opposed to an error. A personal
 // account's owner whose token stopped refreshing is one: asking again only gets GitHub to refuse
-// the same refresh token.
-const REFUSALS = ["missing_permission", "enterprise_permission", "sign_in_needed"];
+// the same refresh token. The same list decides who's told a minutes limit isn't applied.
+const REFUSALS = [...UNREAD_REASONS];
 
 export type AccountUsageReason =
   // An enterprise org, and the App isn't installed on its enterprise.

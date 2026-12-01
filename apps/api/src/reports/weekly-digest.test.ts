@@ -212,6 +212,34 @@ describe("weekly digest email", () => {
     expect(digest!.allowances).toEqual([]);
   });
 
+  test("notes a GitHub minutes limit it couldn't apply, only while there's a limit", async () => {
+    const { cookie, user } = await testing.signIn(env);
+    const { workspace } = await testing.createWorkspace(env, cookie, "Acme", "digest-unread");
+    const db = createDb(env.DB);
+    await job(workspace.installationId, WEEK + DAY_MS, { minutes: 10 });
+    await db.insert(schema.actionsBilling).values({
+      installationId: workspace.installationId,
+      checkedAt: new Date(WEEK),
+      failure: "missing_permission",
+      error: "refused",
+    });
+    const collect = () =>
+      collectWeeklyDigest(db, workspace.id, "Acme", { from: WEEK, to: WEEK + 7 * DAY_MS });
+
+    expect((await collect())!.unreadMinutes).toEqual([]);
+    await db.insert(schema.repoRunnerOrder).values({
+      workspaceId: workspace.id,
+      repositoryId: 6_000,
+      repository: "digest-unread/web",
+      runnerOrder: JSON.stringify({ steps: [{ key: "github", limit: { percent: 80 } }] }),
+      updatedBy: user.id,
+      updatedAt: new Date(WEEK),
+    });
+    expect((await collect())!.unreadMinutes).toEqual([
+      { account: "digest-unread", accountType: "Organization", reason: "missing_permission" },
+    ]);
+  });
+
   test("skips a week with no jobs", async () => {
     const { cookie } = await testing.signIn(env);
     const { workspace } = await testing.createWorkspace(env, cookie, "Quiet", "digest-quiet");

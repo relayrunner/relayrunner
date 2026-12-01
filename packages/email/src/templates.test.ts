@@ -156,6 +156,20 @@ describe("templates", () => {
     expect(reminder.subject).toBe("Reminder: Your telemetry export paused (Acme)");
   });
 
+  it("integration problem says a GitHub minutes limit is off and what fixes it", () => {
+    const email = renderIntegrationProblemEmail({
+      kind: "github-minutes-unread",
+      account: "acme",
+      accountType: "Organization",
+      reason: "missing_permission",
+      workspace: "Acme",
+      dashboardUrl: "https://app.example",
+    });
+    expect(email.subject).toBe("Your GitHub minutes limit isn't being applied (Acme)");
+    expect(email.text).toContain("Install the RelayRunner Spend App on acme to share its billing.");
+    expect(email.text).toContain("https://app.example/settings/github");
+  });
+
   it("price check lists changes and unreadable pages", () => {
     const email = renderPriceCheckEmail({
       changes: [{ name: "Depot linux", price: "$0.0035/min", from: "2026-11-20" }],
@@ -211,6 +225,7 @@ describe("templates", () => {
         { name: "GitHub", used: 10_000, included: 50_000, billed: false },
         { name: "Blacksmith", used: 3_150, included: 3_000, billed: true },
       ],
+      unreadMinutes: [],
       limits: [{ name: "Blacksmith", kind: "minutes", jobs: 42 }],
       changes: [
         {
@@ -265,6 +280,18 @@ describe("templates", () => {
       expect(email.html).not.toContain("Limits reached");
       expect(email.html).not.toContain("was $");
       expect(email.headers).toBeUndefined();
+    });
+
+    it("says when a GitHub minutes limit wasn't applied, and how to fix it", () => {
+      const email = renderWeeklyDigestEmail({
+        ...digest,
+        allowances: [],
+        unreadMinutes: [{ account: "octo", accountType: "User", reason: "sign_in_needed" }],
+      });
+      expect(email.html).toContain("Included minutes this month");
+      expect(email.text).toContain(
+        "octo's GitHub minutes couldn't be read, so the GitHub step's minutes limit wasn't applied. GitHub only shows a personal account's minutes to its owner, so octo needs to sign in to RelayRunner again.",
+      );
     });
 
     it("keeps numbers short", () => {
