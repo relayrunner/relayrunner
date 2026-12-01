@@ -1,12 +1,17 @@
 // A bar per hour, day or week stacked by series. The Providers page stacks billed minutes by provider,
 // the Router page runs by how they were routed.
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { Bar, BarChart, type BarShapeProps, CartesianGrid, XAxis, YAxis } from "recharts";
 import {
   BAR_CURSOR,
   countAxis,
+  DAY_LABEL,
+  dayHeading,
+  dayTick,
+  INDEX_AXIS,
   TIP_CARD,
   TipHead,
+  TipNote,
   TipRow,
   topRounded,
 } from "@/components/chart-parts";
@@ -24,7 +29,6 @@ export type Series<K extends string = string> = {
 };
 export type StackedBucket = { start: number; values: Record<string, number> };
 
-const DAY_LABEL: Intl.DateTimeFormatOptions = { weekday: "short", month: "short", day: "numeric" };
 const HOUR_LABEL: Intl.DateTimeFormatOptions = { hour: "numeric" };
 // How many hours apart hourly bars' labels may be.
 const HOUR_STEPS = [1, 2, 3, 6, 12, 24];
@@ -57,17 +61,70 @@ export function Swatch({ color, className }: { color: string; className?: string
   );
 }
 
-export function Legend({ series }: { series: Series[] }) {
+/**
+ * A chart's legend. With `onPick`, each entry is a button that shows only its series, and the
+ * others fade until it's picked again.
+ */
+const ITEM = "inline-flex items-center gap-1.5";
+
+export function Legend({
+  series,
+  only,
+  onPick,
+}: {
+  series: Series[];
+  only?: string | null;
+  onPick?: (key: string) => void;
+}) {
   return (
     <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-      {series.map((s) => (
-        <span key={s.key} className="inline-flex items-center gap-1.5">
-          <Swatch color={s.swatch ?? s.color} />
-          {s.label}
-        </span>
-      ))}
+      {series.map((s) => {
+        const mark = (
+          <>
+            <Swatch color={s.swatch ?? s.color} />
+            {s.label}
+          </>
+        );
+        const picked = only === s.key;
+        return onPick ? (
+          <button
+            key={s.key}
+            type="button"
+            aria-pressed={picked}
+            title={picked ? "Show every series" : `Show only ${s.label}`}
+            onClick={() => onPick(s.key)}
+            className={cn(
+              ITEM,
+              "rounded-sm transition-opacity hover:text-foreground",
+              only && !picked && "opacity-40",
+            )}
+          >
+            {mark}
+          </button>
+        ) : (
+          <span key={s.key} className={ITEM}>
+            {mark}
+          </span>
+        );
+      })}
     </div>
   );
+}
+
+/**
+ * Which series a chart shows when its legend can pick one: all of them, or only the picked one.
+ * Spread `legend` into the Legend and draw `shown`.
+ */
+export function useSeriesPick<S extends { key: string }>(series: S[]) {
+  const [only, setOnly] = useState<string | null>(null);
+  const picked = only !== null && series.some((s) => s.key === only) ? only : null;
+  return {
+    shown: picked === null ? series : series.filter((s) => s.key === picked),
+    legend: {
+      only: picked,
+      onPick: (key: string) => setOnly((current) => (current === key ? null : key)),
+    },
+  };
 }
 
 /** Bars stacked bottom up in `series` order. `format` writes a value for the tooltip. */
@@ -80,6 +137,7 @@ export function StackedBars({
   height = 200,
   totalText,
   defs,
+  select,
 }: {
   buckets: StackedBucket[];
   bucketMs: number;
@@ -91,6 +149,8 @@ export function StackedBars({
   totalText?: (total: number) => string;
   /** SVG patterns the series' colours refer to. */
   defs?: ReactNode;
+  /** Where a click on a bar goes, with a line for its hover card, or null when it goes nowhere. */
+  select?: (bucket: StackedBucket) => { hint: string; go: () => void } | null;
 }) {
   const valuesOf = (bucket: StackedBucket) => series.map((s) => bucket.values[s.key] ?? 0);
   const totals = buckets.map((bucket) => valuesOf(bucket).reduce((n, v) => n + v, 0));
@@ -103,14 +163,11 @@ export function StackedBars({
     hourly
       ? zoneParts(bucket.start).hour % labelHours === 0
       : (buckets.length - 1 - i) % labelEvery === 0;
-  // Day labels and the tooltip read midday, so a daylight saving change doesn't move the date.
-  const noon = (bucket: StackedBucket) => bucket.start + DAY_MS / 2;
-  const tick = (bucket: StackedBucket) =>
-    hourly ? hourTick(bucket.start) : shortDate(noon(bucket));
+  const tick = (bucket: StackedBucket) => (hourly ? hourTick(bucket.start) : dayTick(bucket.start));
   const heading = (bucket: StackedBucket) =>
     hourly
       ? `${zoneFormat(DAY_LABEL).format(bucket.start)}, ${zoneFormat(HOUR_LABEL).format(bucket.start)} – ${zoneFormat(HOUR_LABEL).format(bucket.start + bucketMs)}`
-      : `${bucketMs > DAY_MS ? "Week of " : ""}${zoneFormat(DAY_LABEL).format(noon(bucket))}`;
+      : dayHeading(bucket.start, bucketMs);
   const data = buckets.map((bucket, i) => ({ ...bucket, i }));
 
   // A segment with a 2px gap below it when something sits under it, and rounded corners when it's
@@ -133,20 +190,18 @@ export function StackedBars({
         aria-label={label}
         margin={{ top: 10, right: 0, bottom: 0, left: 0 }}
         barCategoryGap="25%"
-        style={{ overflow: "visible" }}
+        style={{ overflow: "visible", cursor: select ? "pointer" : undefined }}
+        onClick={(state) => {
+          const bucket = buckets[Number(state.activeTooltipIndex)];
+          if (bucket) select?.(bucket)?.go();
+        }}
       >
         {defs && <defs>{defs}</defs>}
         <CartesianGrid vertical={false} stroke="var(--border)" />
         <XAxis
-          dataKey="i"
-          // Recharts drops labels that would touch on a narrow chart, keeping the last.
+          {...INDEX_AXIS}
           ticks={data.filter(({ i }) => labelled(buckets[i]!, i)).map(({ i }) => i)}
-          interval="preserveEnd"
-          minTickGap={12}
           tickFormatter={(i: number) => tick(buckets[i]!)}
-          tickLine={false}
-          axisLine={false}
-          fontSize={10}
         />
         <YAxis {...countAxis(Math.max(...totals, 1))} />
         <ChartTooltip
@@ -155,6 +210,7 @@ export function StackedBars({
           content={({ active, payload }) => {
             const bucket = payload?.[0]?.payload as (typeof data)[number] | undefined;
             if (!active || !bucket) return null;
+            const drill = select?.(bucket);
             return (
               <div className={TIP_CARD}>
                 <TipHead title={heading(bucket)} aside={totalText?.(totals[bucket.i] ?? 0)} />
@@ -170,6 +226,7 @@ export function StackedBars({
                     />
                   );
                 })}
+                {drill && <TipNote>{drill.hint}</TipNote>}
               </div>
             );
           }}

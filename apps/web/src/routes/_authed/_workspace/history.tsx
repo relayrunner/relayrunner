@@ -25,13 +25,14 @@ import {
 } from "@/components/ui/select";
 import { timeAgo } from "@/lib/activity";
 import { authDisabled } from "@/lib/auth-client";
-import { type Environment, JOB_RANGES, plural } from "@/lib/job-times";
+import { type Environment, plural } from "@/lib/job-times";
 import { useLiveRefresh } from "@/lib/live-refresh";
 import { loadPage, queryClient, usePageReport } from "@/lib/query";
 import { dayHeading } from "@/lib/time-zone";
 import { useNow } from "@/lib/use-now";
 import {
   HISTORY_DEFAULT_RANGE,
+  HISTORY_RANGES,
   isFailure,
   type JobsReport,
   parseRunParam,
@@ -53,7 +54,7 @@ import { parseRunFilters, type RunFilters } from "@relayrunner/api-types";
 import { rangePhrase, type TimeRange } from "@/lib/time-range";
 import { cn, elapsed } from "@/lib/utils";
 
-const ranges = rangeSearch(JOB_RANGES, HISTORY_DEFAULT_RANGE);
+const ranges = rangeSearch(HISTORY_RANGES, HISTORY_DEFAULT_RANGE);
 // While a run is going, how often the list is refetched. Paused while the tab is hidden or idle
 // (lib/live-refresh.ts).
 const LIST_REFRESH_MS = 15_000;
@@ -221,7 +222,7 @@ function WorkflowRuns({ loaded }: { loaded: RunsReport }) {
   return (
     <div className="grid gap-6">
       <div className="flex flex-wrap items-center gap-3">
-        <TimeRangePicker {...JOB_RANGES} value={range} onChange={setRange} />
+        <TimeRangePicker {...HISTORY_RANGES} value={range} onChange={setRange} />
         <RepoSelect value={repository} repositories={repositories} onChange={setRepository} />
         <RunFilterBar range={range} value={filters} onChange={setSearch} />
         <Select value={result} onValueChange={(value) => setResult(value as ResultFilter)}>

@@ -2,9 +2,10 @@ import type { FailureCause, RunAgent, RunFilters } from "@relayrunner/api-types"
 import { api } from "@/lib/api";
 import { pageQuery } from "@/lib/query";
 import type { RouteWalk } from "@/lib/route-walk";
-import type { Environment, JobRun, TypicalTime } from "@/lib/job-times";
+import { type Environment, JOB_RANGES, type JobRun, type TypicalTime } from "@/lib/job-times";
 import type { WorkflowRef } from "@/lib/workflow-ref";
-import { reportQuery, type TimeRange } from "@/lib/time-range";
+import { RAW_RETENTION_DAYS } from "@relayrunner/api-types";
+import { type RangeOptions, reportQuery, type TimeRange } from "@/lib/time-range";
 export type RunStatus = "queued" | "in_progress" | "completed";
 
 /** One attempt of a workflow run (GET /api/runs). Times are epoch ms. */
@@ -149,6 +150,8 @@ export const pullRequestUrl = (repository: string, number: number) =>
 
 /** Both History views open on the last week. */
 export const HISTORY_DEFAULT_RANGE: TimeRange = "7d";
+/** History's ranges: the usual job ranges, or any days as far back as jobs keep their own rows. */
+export const HISTORY_RANGES: RangeOptions = { ...JOB_RANGES, customDays: RAW_RETENTION_DAYS };
 
 /** The workspace's runs in a range, or with `only`, just one workflow's. */
 export function getRuns(range: TimeRange, only?: WorkflowRef, filters: RunFilters = {}) {

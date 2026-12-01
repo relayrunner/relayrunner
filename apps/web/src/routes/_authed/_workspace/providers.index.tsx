@@ -7,7 +7,8 @@ import { HostedRunnersTable } from "@/components/hosted-runners-table";
 import { ProviderMark } from "@/components/providers";
 import { Change } from "@/components/change";
 import { OptionPicker, TimeRangePicker } from "@/components/range-picker";
-import { Legend, seriesColor, StackedBars } from "@/components/stacked-bars";
+import { Legend, seriesColor, StackedBars, useSeriesPick } from "@/components/stacked-bars";
+import { useHistoryDrill } from "@/lib/history-link";
 import { DataTable, dataTableColumns, NUM } from "@/components/ui/data-table";
 import { type ExportColumn, seconds } from "@/lib/table-export";
 import { loadPage, pageQuery, usePageReport } from "@/lib/query";
@@ -206,6 +207,8 @@ function MinutesChart({
         })),
     [overview],
   );
+  const { shown, legend } = useSeriesPick(series);
+  const select = useHistoryDrill(overview.bucketMs);
   // One bar says nothing a table row doesn't.
   if (overview.buckets.length < 2 || series.length === 0) return null;
   const title = `Billed minutes ${perText(overview.bucketMs)}`;
@@ -224,12 +227,13 @@ function MinutesChart({
           values: b.minutes,
         }))}
         bucketMs={overview.bucketMs}
-        series={series}
+        series={shown}
         format={(minutes) => `${minutes.toLocaleString()} min`}
         label={`${title} by provider`}
         totalText={(total) => `${total.toLocaleString()} min`}
+        select={select}
       />
-      <Legend series={series} />
+      <Legend series={series} {...legend} />
     </section>
   );
 }

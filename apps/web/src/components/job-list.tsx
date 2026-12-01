@@ -33,6 +33,7 @@ import { type BranchGroup, groupByBranch } from "@/lib/branch-groups";
 import { readFlag, saveFlag } from "@/lib/stored-flag";
 import {
   HISTORY_DEFAULT_RANGE,
+  HISTORY_RANGES,
   type HistoryJob,
   isFailure,
   type JobsReport,
@@ -41,14 +42,13 @@ import {
   jobUrl,
 } from "@/lib/runs";
 import { type ExportColumn, isoTime, seconds } from "@/lib/table-export";
-import { JOB_RANGES } from "@/lib/job-times";
 import { rangeSearch, unlessDefault, useSetSearch } from "@/lib/search-params";
 import { rangePhrase } from "@/lib/time-range";
 import { cn, elapsed, percent } from "@/lib/utils";
 import type { HistorySearch } from "@/routes/_authed/_workspace/history";
 import { PublicRepoMark } from "@/components/public-repo";
 
-const ranges = rangeSearch(JOB_RANGES, HISTORY_DEFAULT_RANGE);
+const ranges = rangeSearch(HISTORY_RANGES, HISTORY_DEFAULT_RANGE);
 // The range and filters live in the History page's URL.
 const history = getRouteApi("/_authed/_workspace/history");
 
@@ -350,7 +350,7 @@ export const JobList = memo(function JobList({ report: first }: { report: JobsRe
     <div className="grid gap-6">
       <div className="flex flex-wrap items-center gap-3">
         <TimeRangePicker
-          {...JOB_RANGES}
+          {...HISTORY_RANGES}
           value={range}
           onChange={(next) => setSearch(ranges.toSearch(next))}
         />

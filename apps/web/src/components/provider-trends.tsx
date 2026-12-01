@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { type Line, LineChart } from "@/components/line-chart";
 import { runnerName } from "@/components/providers";
 import { OptionPicker } from "@/components/range-picker";
-import { Legend, seriesColor } from "@/components/stacked-bars";
+import { Legend, seriesColor, useSeriesPick } from "@/components/stacked-bars";
 import { clock } from "@/lib/job-times";
 import {
   getProviderTrends,
@@ -62,9 +62,6 @@ export function ProviderTrendsCard({
 
   const runners = trends?.runners ?? [];
   const starts = runners[0]?.points.map((p) => p.start) ?? [];
-  // One point says nothing the tiles don't.
-  if (!trends || starts.length < 2) return null;
-
   // Colours follow the runner types, so a quiet one dropping out doesn't recolour the rest.
   const lines: Line[] = runners
     .map((runner, i) => ({
@@ -78,6 +75,10 @@ export function ProviderTrendsCard({
       }),
     }))
     .filter((line) => line.values.some((value) => value !== null));
+  const { shown, legend } = useSeriesPick(lines);
+  // One point says nothing the tiles don't.
+  if (!trends || starts.length < 2) return null;
+
   const failures = metric === "failures";
   const title = TREND_METRICS.find((m) => m.value === metric)!.label;
 
@@ -107,7 +108,7 @@ export function ProviderTrendsCard({
       <LineChart
         starts={starts}
         bucketMs={trends.bucketMs}
-        lines={lines}
+        lines={shown}
         step={failures ? shareStep : timeStep}
         ceiling={failures ? 100 : undefined}
         axis={failures ? (v) => `${v}%` : timeAxis}
@@ -116,7 +117,7 @@ export function ProviderTrendsCard({
         // A day with too few jobs for a rate stays blank rather than guessing one.
         bridge={!failures}
       />
-      <Legend series={lines} />
+      <Legend series={lines} {...legend} />
     </section>
   );
 }

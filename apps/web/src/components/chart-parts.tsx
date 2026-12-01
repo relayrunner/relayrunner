@@ -2,7 +2,8 @@
 // a chart draws at.
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { periodStarts } from "@/lib/chart-trend";
-import { startOfDay, startOfHours, zoneFormat } from "@/lib/time-zone";
+import { DAY_MS } from "@/lib/job-times";
+import { shortDate, startOfDay, startOfHours, zoneFormat } from "@/lib/time-zone";
 import { cn, count } from "@/lib/utils";
 
 /** A tooltip line: a label, with its value on the right. */
@@ -263,3 +264,35 @@ export const BAR_CURSOR = {
   stroke: "none",
   style: { fill: "var(--foreground)", fillOpacity: 0.05 },
 };
+
+/** Recharts' hover line down a line chart. Inline, like BAR_CURSOR. */
+export const LINE_CURSOR = { style: { stroke: "var(--foreground)", strokeOpacity: 0.15 } };
+
+/** A Recharts x axis over bar indexes `i`: Recharts drops labels that would touch, keeping the last. */
+export const INDEX_AXIS = {
+  dataKey: "i",
+  interval: "preserveEnd" as const,
+  minTickGap: 12,
+  tickLine: false,
+  axisLine: false,
+  fontSize: 10,
+};
+
+/** Which of `n` bars get labels: about 14, counted back from the last. */
+export function labelledIndexes(n: number) {
+  const every = Math.max(1, Math.ceil(n / 14));
+  return Array.from({ length: n }, (_, i) => i).filter((i) => (n - 1 - i) % every === 0);
+}
+
+export const DAY_LABEL: Intl.DateTimeFormatOptions = {
+  weekday: "short",
+  month: "short",
+  day: "numeric",
+};
+// Day and week bars read midday, so a daylight saving change doesn't move the date.
+const noon = (start: number) => start + DAY_MS / 2;
+/** A day or week bar's axis label. */
+export const dayTick = (start: number) => shortDate(noon(start));
+/** A day or week bar's hover card title. */
+export const dayHeading = (start: number, bucketMs: number) =>
+  `${bucketMs > DAY_MS ? "Week of " : ""}${zoneFormat(DAY_LABEL).format(noon(start))}`;
