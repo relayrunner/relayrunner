@@ -135,6 +135,7 @@ const API_EVENTS = [
   "retry.requested",
   "github.membership_sync_failed",
   "github.token_refresh_refused",
+  "github.token_save_failed",
   "github.authorization_revoked",
   "d1_cache.unreadable",
   "report_cache.put_failed",

@@ -106,6 +106,7 @@ export function createAuth(
         refreshAccessToken: refreshGitHubToken({
           clientId: env.GITHUB_APP_CLIENT_ID,
           clientSecret: env.GITHUB_APP_CLIENT_SECRET,
+          db: createDb(env.DB),
         }),
       },
     },
