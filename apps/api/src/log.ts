@@ -38,6 +38,8 @@ const API_EVENTS = [
   "provider.repo_missed",
   "provider.repo_recovered",
   // Everything else, by area.
+  "account.deleted",
+  "account.github_grant_revoke_failed",
   "admin.dead_letter_discarded",
   "admin.dead_letter_replayed",
   "admin.dead_letters_replayed",

@@ -8,6 +8,7 @@
 // are older than REVALIDATE_MS, when the tab comes back, and when the API answers 401 or
 // `no_active_workspace`). If the answer changed, the router re-runs the guards, which redirect as
 // before: to /login when signed out, to /agree for new terms, to /welcome without a workspace.
+import type { AccountDeletionPlan } from "@relayrunner/api-types";
 import { resetAnalytics } from "@/lib/analytics";
 import { AppError } from "@relayrunner/errors";
 import { api, onApiError } from "@/lib/api";
@@ -75,11 +76,29 @@ export async function saveTimeZone(timeZone: string | null) {
 export async function signOut() {
   forgetSession();
   const result = await authClient.signOut();
+  forgetLocalState();
+  return result;
+}
+
+// Nothing read as this user stays around for whoever signs in next.
+function forgetLocalState() {
   forgetSession();
-  // Nothing read as this user stays around for whoever signs in next.
   clearWorkspaceCaches();
   resetAnalytics();
-  return result;
+}
+
+/** What deleting the account deletes and leaves (apps/api/src/account-deletion.ts). */
+export function accountDeletionPlan() {
+  return api<AccountDeletionPlan>("/me/deletion");
+}
+
+/**
+ * Deletes the signed-in account, and the last-member workspaces in `deleteWorkspaces` with it.
+ * Also signs this browser out.
+ */
+export async function deleteAccount(deleteWorkspaces: string[]) {
+  await api("/me", { method: "DELETE", body: JSON.stringify({ confirm: true, deleteWorkspaces }) });
+  forgetLocalState();
 }
 
 const stale = (cached: Cached<unknown>) => Date.now() - cached.at >= REVALIDATE_MS;

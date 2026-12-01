@@ -2,6 +2,7 @@ import { LEGAL_VERSIONS } from "@relayrunner/activity";
 import { eq } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
+import { accountDeletionPlan, canDeleteAccount, deleteAccount } from "../account-deletion.ts";
 import type { AppEnv } from "../app.ts";
 import { createDb, schema } from "../db/index.ts";
 import { requireUser } from "../middleware/session.ts";
@@ -15,12 +16,20 @@ import {
   setWorkspaceNotification,
 } from "../notifications.ts";
 import { AppError } from "@relayrunner/errors";
+import { log } from "../log.ts";
 
 // With a workspace, the choice for that workspace only (emails about a workspace).
 const NotificationBody = z.object({ enabled: z.boolean(), workspaceId: z.string().optional() });
 
 // The versions the dashboard showed, so the record is what the person actually read.
 const LegalBody = z.object({ terms: z.string(), privacy: z.string() });
+
+// The dashboard's confirm step (Settings › Profile) sends this, so no stray DELETE removes an account.
+// `deleteWorkspaces` names the last-member workspaces they chose to delete with it.
+const DeleteBody = z.object({
+  confirm: z.literal(true),
+  deleteWorkspaces: z.array(z.string()).max(100).default([]),
+});
 
 // An IANA zone such as "Europe/Berlin", or null to follow the browser's.
 const TimeZoneBody = z.object({ timeZone: z.string().max(64).nullable() });
@@ -115,4 +124,33 @@ export const meRoutes = new Hono<AppEnv>()
       .where(eq(schema.user.id, c.var.user!.id));
     await refreshSessionCookie(c);
     return c.json({ timeZone });
+  })
+  // What deleting the account would delete and what it leaves (src/account-deletion.ts).
+  .get("/deletion", requireUser, async (c) =>
+    c.json(await accountDeletionPlan(createDb(c.env.DB), c.var.user!.id)),
+  )
+  // Deletes the signed-in user's account. Signs this browser out first, for the cookies that clear
+  // the session and its cookie cache; every other session goes with the user row.
+  .delete("/", requireUser, async (c) => {
+    const parsed = DeleteBody.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) throw new AppError("INVALID_REQUEST");
+    const userId = c.var.user!.id;
+    const db = createDb(c.env.DB);
+    const ids = [...new Set(parsed.data.deleteWorkspaces)];
+    const plan = await accountDeletionPlan(db, userId);
+    if (!canDeleteAccount(plan, ids)) throw new AppError("ACCOUNT_LAST_MEMBER");
+    const { headers } = await c.var.auth.api.signOut({
+      headers: c.req.raw.headers,
+      returnHeaders: true,
+    });
+    await deleteAccount(c.env, db, userId, plan, ids);
+    log.info("account.deleted", "account deleted", {
+      userId,
+      deletedWorkspaces: plan.deleted.length + ids.length,
+      orphanedWorkspaces: plan.lastMember.length - ids.length,
+      keptWorkspaces: plan.kept.length,
+      machines: plan.machines,
+    });
+    for (const cookie of headers.getSetCookie()) c.header("set-cookie", cookie, { append: true });
+    return c.json(plan);
   });

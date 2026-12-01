@@ -34,6 +34,17 @@ Remove any [existing runners](/docs/runners/self-hosted#runners-your-org-already
 
 On GitHub, go to your organization's or account's **Settings → GitHub Apps** and uninstall **RelayRunner**, and **RelayRunner Checks** if you installed it.
 
-## 5. Delete your data
+## 5. Delete your account
 
-Email [privacy@relayrunner.app](mailto:privacy@relayrunner.app) to have your account and workspace data deleted. See [Data and privacy](/docs/reference/privacy).
+In the dashboard, go to **Settings → Profile** and choose **Delete account**. The dialog lists what goes before you confirm:
+
+- Your profile, GitHub sign-in, agent access and email settings.
+- Your personal runners. They stop taking jobs right away.
+- The workspace for your own GitHub account, with its data. The GitHub App is uninstalled from your account too.
+
+Workspaces for GitHub organizations stay for their other members, and Activity there keeps what happened without your name. If nobody else has signed in to an organization's workspace, you choose:
+
+- If you're an owner or admin there, tick it to delete it too. This uninstalls the GitHub App from the organization. Leave it unticked to keep it for the organization.
+- Otherwise, ask an organization owner to uninstall the App (step 4), or have someone else from the organization sign in first. Until then you can't delete your account.
+
+To get a copy of your data, email [privacy@relayrunner.app](mailto:privacy@relayrunner.app). See [Data and privacy](/docs/reference/privacy).

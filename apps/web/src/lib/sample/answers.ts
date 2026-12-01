@@ -80,6 +80,15 @@ const ACME_ENTERPRISE = {
 };
 
 const ANSWERS: [RegExp, Answer][] = [
+  [
+    /^\/me\/deletion$/,
+    () => ({
+      deleted: [{ id: "sample-personal", name: "ada" }],
+      lastMember: [{ id: "sample-labs", name: "ada-labs", canDelete: true }],
+      kept: [{ id: "sample-acme", name: "Acme" }],
+      machines: 2,
+    }),
+  ],
   [/^\/usage$/, (_, q) => sampleUsageReport(daysOf(q))],
   [/^\/usage\/checks$/, (_, q) => sampleCheckSavings(daysOf(q))],
   [/^\/usage\/flow$/, (_, q) => sampleRouterFlow(windowOf(q))],

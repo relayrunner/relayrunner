@@ -1,6 +1,7 @@
 /**
  * Operator deletes of workspaces and users, for repeating new-user signup and onboarding tests
- * (routes/admin.ts). Not a user-facing feature: nothing outside /api/admin calls these.
+ * (routes/admin.ts). Not a user-facing feature: only /api/admin calls these, apart from the shared
+ * pieces self-serve account deletion reuses (src/account-deletion.ts).
  *
  * D1's foreign keys do most of the work (a workspace goes with its installation, and members,
  * invites, machines, activity, route decisions, sessions, sign-in accounts and device codes with
@@ -8,7 +9,7 @@
  * pointers, RelayRunner's label on adopted GitHub runners, and, when asked, the GitHub App
  * installation itself.
  */
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "../db/index.ts";
 import { schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
@@ -190,14 +191,48 @@ export async function deleteUser(
   }
 
   const workspaces = await deleteWorkspaces(env, db, workspaceIds, options);
-  // Their connected machines are theirs, not a workspace's (#318): close their sockets, then the
-  // rows go with the user.
+  await removeUser(env, db, userId);
+  return { ok: true, workspaces };
+}
+
+/**
+ * Deletes the user row. Their connected machines are theirs, not a workspace's (#318): close their
+ * sockets first, then the rows go with the user. Sessions, sign-in accounts, device codes,
+ * memberships, machines, agent grants and invites they sent cascade; rows that only name them as
+ * who did something keep the row and clear the name, and member events drop the copied name. Also used by self-serve deletion
+ * (src/account-deletion.ts).
+ */
+export async function removeUser(env: Env, db: Db, userId: string) {
   const machines = await db
     .select({ id: schema.machine.id })
     .from(schema.machine)
     .where(eq(schema.machine.userId, userId));
   await Promise.all(machines.map((machine) => env.MACHINE_LINK.getByName(machine.id).purge()));
-  // Sessions, sign-in accounts, device codes, memberships, machines and invites they sent cascade.
-  await db.delete(schema.user).where(eq(schema.user.id, userId));
-  return { ok: true, workspaces };
+  // member.joined copies the member's name and email into the event, and member.removed (when
+  // they left) their name. The events stay in the workspaces' Activity without who it was.
+  const mine = eq(schema.activityEvent.actorUserId, userId);
+  await db.batch([
+    db
+      .update(schema.activityEvent)
+      .set({
+        data: sql`json_set(${schema.activityEvent.data}, '$.name', ${DELETED_ACCOUNT_NAME}, '$.email', '')`,
+      })
+      .where(and(mine, eq(schema.activityEvent.type, "member.joined"))),
+    db
+      .update(schema.activityEvent)
+      .set({
+        data: sql`json_set(${schema.activityEvent.data}, '$.memberName', ${DELETED_ACCOUNT_NAME})`,
+      })
+      .where(
+        and(
+          mine,
+          eq(schema.activityEvent.type, "member.removed"),
+          sql`json_extract(${schema.activityEvent.data}, '$.left') = 1`,
+        ),
+      ),
+    db.delete(schema.user).where(eq(schema.user.id, userId)),
+  ]);
 }
+
+/** The name member events show for someone whose account was deleted. */
+export const DELETED_ACCOUNT_NAME = "Deleted account";
