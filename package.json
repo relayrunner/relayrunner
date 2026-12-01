@@ -40,6 +40,7 @@
     "screenshots": "node scripts/screenshots.mjs",
     "changeset": "changeset",
     "changeset:lint": "node scripts/changeset-lint.mjs",
+    "plugin:sync": "node scripts/sync-plugin.mjs",
     "changeset:version": "changeset version && oxfmt apps/cli/package.json apps/cli/CHANGELOG.md apps/mac/package.json apps/mac/CHANGELOG.md --no-error-on-unmatched-pattern"
   },
   "type": "module",

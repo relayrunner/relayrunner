@@ -1,0 +1,21 @@
+{
+  "name": "relayrunner",
+  "description": "Route GitHub Actions jobs across your own machines and other runner providers, and read your CI from your agent. Bundles the RelayRunner MCP server and skills.",
+  "author": {
+    "name": "RelayRunner",
+    "url": "https://relayrunner.dev"
+  },
+  "homepage": "https://relayrunner.dev/docs/get-started/agents",
+  "repository": "https://github.com/relayrunner/relayrunner",
+  "license": "Apache-2.0",
+  "keywords": ["github-actions", "ci", "self-hosted-runners", "mcp"],
+  "icon": "./assets/icon.png",
+  "privacyPolicyUrl": "https://relayrunner.dev/privacy",
+  "termsOfServiceUrl": "https://relayrunner.dev/terms",
+  "mcpServers": {
+    "relayrunner": {
+      "type": "http",
+      "url": "https://agents.relayrunner.app/mcp"
+    }
+  }
+}

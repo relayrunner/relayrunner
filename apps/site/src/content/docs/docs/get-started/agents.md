@@ -21,6 +21,22 @@ It works with Claude Code, Codex, Cursor and most other coding agents, and asks 
 
 Run `npx skills update` now and then to get the latest.
 
+### Claude Code and Codex plugin
+
+In Claude Code or Codex, install the RelayRunner plugin instead. It adds the same skills and connects the [MCP server](/docs/reference/mcp).
+
+In Claude Code, run this inside a session, then run `/mcp` to sign in:
+
+```text
+/plugin install relayrunner --marketplace relayrunner/relayrunner
+```
+
+In Codex, add the marketplace, then open `/plugins` in Codex and install RelayRunner:
+
+```sh
+codex plugin marketplace add relayrunner/relayrunner
+```
+
 If your agent is connected to the [MCP server](/docs/reference/mcp#skills) and supports skills over MCP, it already has them. That page also shows how to install them by hand.
 
 ## Set up with one prompt

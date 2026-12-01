@@ -123,7 +123,19 @@ Give your coding agent the RelayRunner skills, so it can set up machines, route 
 npx skills add relayrunner/relayrunner
 ```
 
-They work with Claude Code, Codex, Cursor and most other agents. See [`skills/`](skills) for what each one does. Without them, the [setup guide](https://relayrunner.dev/setup.md) ([source](docs/agent-install.md)) walks an agent through the whole setup in one prompt.
+They work with Claude Code, Codex, Cursor and most other agents. See [`skills/`](skills) for what each one does.
+
+In Claude Code or Codex, you can install the plugin instead, which adds the skills and the MCP server together:
+
+```sh
+# Claude Code: run inside a session
+/plugin install relayrunner --marketplace relayrunner/relayrunner
+
+# Codex: add the marketplace, then install RelayRunner from /plugins
+codex plugin marketplace add relayrunner/relayrunner
+```
+
+Without them, the [setup guide](https://relayrunner.dev/setup.md) ([source](docs/agent-install.md)) walks an agent through the whole setup in one prompt.
 
 Agents can also read your workspace through the [MCP server](https://relayrunner.dev/docs/reference/mcp) at `https://agents.relayrunner.app/mcp`.
 

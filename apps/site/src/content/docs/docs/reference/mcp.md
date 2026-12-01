@@ -19,6 +19,8 @@ Add the server, then run `/mcp` in Claude Code to sign in.
 claude mcp add --transport http relayrunner https://agents.relayrunner.app/mcp
 ```
 
+Or install the [plugin](/docs/get-started/agents#claude-code-and-codex-plugin), which adds the server and the skills together. It works in Codex too.
+
 ### Claude
 
 In Claude, open **Settings → Connectors** and choose **Add custom connector**. Name it RelayRunner, paste the URL above, then choose **Connect**.
