@@ -13,6 +13,7 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableFullCell,
   TableHead,
   TableHeader,
   TableRow,
@@ -302,7 +303,7 @@ function SignalCard({ signal, manyRepos }: { signal: Signal; manyRepos: boolean 
           <TableBody key={repository}>
             {manyRepos && (
               <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={5} className={SECTION_HEADING}>
+                <TableFullCell span={SPAN} className={SECTION_HEADING}>
                   <button
                     type="button"
                     onClick={() => setSearch({ repo: repository })}
@@ -311,7 +312,7 @@ function SignalCard({ signal, manyRepos }: { signal: Signal; manyRepos: boolean 
                     {repository}
                   </button>
                   <PublicRepoMark repository={repository} />
-                </TableCell>
+                </TableFullCell>
               </TableRow>
             )}
             {rows.map((row) => (
@@ -350,8 +351,11 @@ function SignalCard({ signal, manyRepos }: { signal: Signal; manyRepos: boolean 
   );
 }
 
+/** A signal table's columns: subject, count, minutes, spend (not on phones) and the chevron. */
+const SPAN = { columns: 5, phoneHidden: 1 };
+
 /** A figure column's header: narrow on phones, where a long label wraps. */
-export const FIGURE_HEAD = "w-24 text-right whitespace-normal sm:whitespace-nowrap";
+export const FIGURE_HEAD = "w-20 text-right";
 
 export const workflowUrl = (repository: string, path: string) =>
   `https://github.com/${repository}/blob/HEAD/${path}`;

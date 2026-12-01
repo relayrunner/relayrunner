@@ -307,7 +307,7 @@ const environmentColumns = environmentColumn.columns([
           className={cn("flex w-fit items-center gap-2.5", depth > 0 && "ml-7.5")}
         >
           <span>
-            <span className="block whitespace-nowrap">{env.label}</span>
+            <span className="block sm:whitespace-nowrap">{env.label}</span>
             {detail.length > 0 && (
               // On a phone the size can wrap under the machine, but neither breaks inside.
               <span className="block text-xs text-muted-foreground">

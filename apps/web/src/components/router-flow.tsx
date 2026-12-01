@@ -394,28 +394,32 @@ function NodeLabel({
 /** The same numbers as a table, for screen readers. */
 function FlowTable({ links, measure }: { links: RouterFlow["links"]; measure: FlowMeasure }) {
   return (
-    <table className="sr-only">
-      <caption>Where jobs went</caption>
-      <thead>
-        <tr>
-          <th>Repo</th>
-          <th>Router</th>
-          <th>Ran on</th>
-          <th>{MEASURES[measure].label}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {links
-          .filter((link) => link[measure] > 0)
-          .map((link) => (
-            <tr key={`${link.repository}${link.route}${link.provider}`}>
-              <td>{link.repository}</td>
-              <td>{ROUTE_LABELS[link.route]}</td>
-              <td>{providerStyle(link.provider).name}</td>
-              <td>{format(link[measure], measure)}</td>
-            </tr>
-          ))}
-      </tbody>
-    </table>
+    // sr-only on the table itself doesn't shrink it: a table is as wide as its contents, which
+    // widened the page on phones.
+    <div className="sr-only">
+      <table>
+        <caption>Where jobs went</caption>
+        <thead>
+          <tr>
+            <th>Repo</th>
+            <th>Router</th>
+            <th>Ran on</th>
+            <th>{MEASURES[measure].label}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {links
+            .filter((link) => link[measure] > 0)
+            .map((link) => (
+              <tr key={`${link.repository}${link.route}${link.provider}`}>
+                <td>{link.repository}</td>
+                <td>{ROUTE_LABELS[link.route]}</td>
+                <td>{providerStyle(link.provider).name}</td>
+                <td>{format(link[measure], measure)}</td>
+              </tr>
+            ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
