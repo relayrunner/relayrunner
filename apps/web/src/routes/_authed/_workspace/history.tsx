@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { ChevronRightIcon, RouteIcon } from "lucide-react";
-import { Fragment, memo, useMemo, useRef } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Fragment, memo, useCallback, useMemo, useRef } from "react";
 import { CommitBy } from "@/components/commit";
 import { DurationChart, runPoints } from "@/components/duration-chart";
 import { SectionBoundary } from "@/components/error-boundary";
@@ -33,7 +34,6 @@ import { useNow } from "@/lib/use-now";
 import {
   HISTORY_DEFAULT_RANGE,
   HISTORY_RANGES,
-  isFailure,
   type JobsReport,
   parseRunParam,
   type Run,
@@ -41,6 +41,8 @@ import {
   runParam,
   triggerText,
   jobsQuery,
+  priorRunsQuery,
+  resultOf,
   runsQuery,
 } from "@/lib/runs";
 import {
@@ -51,7 +53,7 @@ import {
   useSetSearch,
 } from "@/lib/search-params";
 import { parseRunFilters, type RunFilters } from "@relayrunner/api-types";
-import { rangePhrase, type TimeRange } from "@/lib/time-range";
+import { rangePhrase, type TimeRange, trendPhrase } from "@/lib/time-range";
 import { cn, elapsed } from "@/lib/utils";
 
 const ranges = rangeSearch(HISTORY_RANGES, HISTORY_DEFAULT_RANGE);
@@ -61,7 +63,7 @@ const LIST_REFRESH_MS = 15_000;
 const HOVER_INTENT_MS = 120;
 
 type View = (typeof TABS)[number]["value"];
-const RESULTS = ["all", "failed", "running"] as const;
+const RESULTS = ["all", "success", "failed", "cancelled", "running"] as const;
 const ROUTED = ["all", "routed"] as const;
 const RUN_SORTS = ["newest", "longest", "slowest"] as const;
 
@@ -194,18 +196,34 @@ function WorkflowRuns({ loaded }: { loaded: RunsReport }) {
 
   const repositories = useMemo(() => repositoriesOf(report.runs), [report]);
   // The report holds the whole range, so the filters are applied here.
+  const matches = useCallback(
+    (run: Run) =>
+      (repository === "all" || run.repository === repository) && (routed === "all" || run.routed),
+    [repository, routed],
+  );
   const runs = useMemo(() => {
     const shown = report.runs.filter(
       (run) =>
-        (repository === "all" || run.repository === repository) &&
-        (routed === "all" || run.routed) &&
+        matches(run) &&
         (result === "all" ||
-          (result === "running" ? run.status !== "completed" : isFailure(run.conclusion))),
+          (result === "running"
+            ? run.status !== "completed"
+            : run.status === "completed" && resultOf(run.conclusion) === result)),
     );
     const by = SORTS[sort];
     return by ? shown.sort((a, b) => by(b) - by(a)) : shown;
-  }, [report, repository, result, routed, sort]);
-  const chartPoints = useMemo(() => runPoints(runs), [runs]);
+  }, [report, matches, result, sort]);
+  // The chart counts every result in its legend and shows the one picked.
+  const chartPoints = useMemo(
+    () => (result === "running" ? [] : runPoints(report.runs.filter(matches))),
+    [report, matches, result],
+  );
+  // The prior stretch's runs, for the chart's change. A capped list isn't the whole stretch.
+  const prior = useQuery({ ...priorRunsQuery(range, filters), enabled: !report.truncated }).data;
+  const priorPoints = useMemo(
+    () => prior?.runs && runPoints(prior.runs.filter(matches)),
+    [prior, matches],
+  );
   // Newest first, a heading starts each day: when each run last changed, as the list is ordered.
   const runDays = useMemo(
     () => (sort === "newest" ? runs.map((run) => dayHeading(run.updatedAt)) : null),
@@ -231,7 +249,9 @@ function WorkflowRuns({ loaded }: { loaded: RunsReport }) {
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">Any result</SelectItem>
+            <SelectItem value="success">Succeeded</SelectItem>
             <SelectItem value="failed">Failed</SelectItem>
+            <SelectItem value="cancelled">Cancelled</SelectItem>
             <SelectItem value="running">In progress</SelectItem>
           </SelectContent>
         </Select>
@@ -271,6 +291,14 @@ function WorkflowRuns({ loaded }: { loaded: RunsReport }) {
               group={search.chart}
               onGroup={(chart) => setSearch({ chart })}
               groupLabel="Workflow"
+              result={result === "all" || result === "running" ? undefined : result}
+              onResult={(next) => setResult(next ?? "all")}
+              prior={
+                prior !== null && !prior?.truncated
+                  ? { points: priorPoints, phrase: trendPhrase(range) }
+                  : null
+              }
+              capped={report.truncated ? report.runs.length : undefined}
             />
           </SectionBoundary>
           <SectionBoundary>

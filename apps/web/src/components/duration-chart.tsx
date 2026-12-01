@@ -40,17 +40,19 @@ import {
   bucketMsFor,
   chartStart,
   groupsByCount,
+  MIN_TYPICAL,
   rollingSpreads,
+  typicalChange,
+  typicalOf,
 } from "@/lib/chart-trend";
-import { DAY_MS, HOUR_MS, niceStep, plural } from "@/lib/job-times";
-import { type HistoryJob, isFailure, type JobUsage, type Run } from "@/lib/runs";
+import { DAY_MS, HOUR_MS, niceStep, plural, spanText } from "@/lib/job-times";
+import { type HistoryJob, type JobUsage, type Result, resultOf, type Run } from "@/lib/runs";
 import { readFlag, saveFlag } from "@/lib/stored-flag";
 import { formatMemory } from "@/lib/device";
 import { formatTime, startOfHours } from "@/lib/time-zone";
 import { resolveRange, type TimeRange } from "@/lib/time-range";
 import { cn, count, elapsed, percent } from "@/lib/utils";
 
-type Result = "success" | "failed" | "cancelled";
 /** How many runs or jobs ended each way from `at`, in one bar or less. */
 export type Tally = { at: number } & Record<Result, number>;
 
@@ -68,15 +70,13 @@ export type ChartPoint = {
 };
 
 // `z` is the drawing order: failures last, so they sit on top where dots crowd.
-const RESULT: Record<Result, { label: string; color: string; z: number }> = {
-  success: { label: "Succeeded", color: "var(--rr-go)", z: 1 },
-  failed: { label: "Failed", color: "var(--rr-del)", z: 2 },
-  cancelled: { label: "Cancelled", color: "var(--rr-mute)", z: 0 },
+const RESULT: Record<Result, { label: string; adjective: string; color: string; z: number }> = {
+  success: { label: "Succeeded", adjective: "successful", color: "var(--rr-go)", z: 1 },
+  failed: { label: "Failed", adjective: "failed", color: "var(--rr-del)", z: 2 },
+  cancelled: { label: "Cancelled", adjective: "cancelled", color: "var(--rr-mute)", z: 0 },
 };
 /** Legend order, and bottom to top in a stacked bar. */
 const RESULTS: Result[] = ["success", "failed", "cancelled"];
-const resultOf = (conclusion: string | null): Result =>
-  conclusion === "success" ? "success" : isFailure(conclusion) ? "failed" : "cancelled";
 
 type Metric = "duration" | "cpu" | "memory";
 /** What the dots can show: how long each took, or the CPU or memory it used (p95). */
@@ -95,7 +95,7 @@ const METRIC: Record<
     value: (point) => point.ms,
     scale: (max) => yScale(Math.max(max, 1000), niceStep(Math.max(max, 1000) / 3)),
     tickText: axisTime,
-    tipText: (point) => elapsed(point.ms),
+    tipText: (point) => spanText(point.ms),
   },
   cpu: {
     label: "P95 CPU",
@@ -125,8 +125,9 @@ const DAILY_FLAG = "rr:history-chart-daily";
 /**
  * How long one workflow's (or job's) runs took over the page's range, one dot per run in the order
  * they finished: the median of nearby runs as a line, the middle 80% shaded around it, and each
- * failure marked on top. Quiet hours take no room. Cancelled runs are hidden until their legend
- * entry is pressed. Or how many finished per bucket, by result, on a clock-time axis.
+ * failure marked on top. Quiet hours take no room, and cancelled runs show only when picked. Above it,
+ * the typical (median) time of the successes, or of the result picked. Or how many finished per
+ * bucket, by result, on a clock-time axis. Pressing a result in the legend shows only that result.
  */
 export const DurationChart = memo(function DurationChart({
   points: all,
@@ -135,7 +136,12 @@ export const DurationChart = memo(function DurationChart({
   group,
   onGroup,
   groupLabel,
+  result: filter,
+  onResult,
+  prior,
+  capped,
 }: {
+  /** Every result's, so the legend can count them all; `result` picks which show. */
   points: ChartPoint[];
   range: TimeRange;
   /** "run" or "job". */
@@ -146,15 +152,32 @@ export const DurationChart = memo(function DurationChart({
   onGroup: (group: string | undefined) => void;
   /** What a group is, such as "Workflow". */
   groupLabel: string;
+  /** The one result shown, from the page's Result filter. Left out, all but cancelled. */
+  result?: Result;
+  /** Gets undefined when the shown result is pressed again. Left out, the chart keeps its own. */
+  onResult?: (result: Result | undefined) => void;
+  /**
+   * The stretch before the range, for the typical time's change: its points (undefined while they
+   * load) and what it is, such as "the 7 days before". Left out or null, no change is shown.
+   */
+  prior?: { points: ChartPoint[] | undefined; phrase: string } | null;
+  /** How many the list stops at, when it stopped short of the whole range. */
+  capped?: number;
 }) {
   const [bars, setBars] = useState(() => readFlag(BARS_FLAG));
   // The count view's bars a day each, whatever the range, rather than as many as fit.
   const [daily, setDaily] = useState(() => readFlag(DAILY_FLAG));
   const [picked, setMetric] = useState<Metric>("duration");
-  const [showCancelled, setShowCancelled] = useState(false);
+  const [own, setOwn] = useState<Result>();
+  const result = onResult ? filter : own;
+  const pick = onResult ?? setOwn;
   const groups = useMemo(() => groupsByCount(all.map((point) => point.group)), [all]);
   const shown = group !== undefined && groups.includes(group) ? group : groups[0];
-  const points = useMemo(() => all.filter((point) => point.group === shown), [all, shown]);
+  const inGroup = useMemo(() => all.filter((point) => point.group === shown), [all, shown]);
+  const points = useMemo(
+    () => (result ? inGroup.filter((point) => point.result === result) : inGroup),
+    [inGroup, result],
+  );
   const sampled = useMemo(() => points.filter((point) => point.usage), [points]);
   // CPU and memory only when some of what's shown reported them.
   const metric = sampled.length > 0 ? picked : "duration";
@@ -175,9 +198,20 @@ export const DurationChart = memo(function DurationChart({
   });
   const counts = useMemo(() => {
     const totals: Record<Result, number> = { success: 0, failed: 0, cancelled: 0 };
-    for (const point of points) totals[point.result]++;
+    for (const point of inGroup) totals[point.result]++;
     return totals;
-  }, [points]);
+  }, [inGroup]);
+  // The typical time is of the successes, since a failure can end early, or of the result picked.
+  const typicalResult = result ?? "success";
+  const typical = useMemo(() => typicalOf(timesOf(points, typicalResult)), [points, typicalResult]);
+  const priorPoints = prior?.points;
+  const change = useMemo(
+    () =>
+      capped || !priorPoints
+        ? null
+        : typicalChange(typical, typicalOf(timesOf(priorPoints, typicalResult, shown))),
+    [capped, priorPoints, typical, shown, typicalResult],
+  );
   // Only the bar view needs them.
   const tallies = useMemo(
     () =>
@@ -202,26 +236,37 @@ export const DurationChart = memo(function DurationChart({
 
   return (
     <div className="grid gap-3 rounded-xl border bg-card px-4 pt-3 pb-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        {!bars && sampled.length > 0 ? (
-          <div role="group" aria-label="Measure" className="flex gap-1">
-            {METRICS.map((value) => (
-              <Button
-                key={value}
-                size="xs"
-                variant={metric === value ? "secondary" : "ghost"}
-                aria-pressed={metric === value}
-                onClick={() => setMetric(value)}
-              >
-                {METRIC[value].label}
-              </Button>
-            ))}
-          </div>
-        ) : (
-          <h2 className="text-sm font-medium first-letter:uppercase">
-            {bars ? `${noun}s per ${per}` : `How long ${noun}s took`}
-          </h2>
-        )}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="grid min-w-0 gap-2">
+          {!bars && sampled.length > 0 ? (
+            <div role="group" aria-label="Measure" className="flex gap-1">
+              {METRICS.map((value) => (
+                <Button
+                  key={value}
+                  size="xs"
+                  variant={metric === value ? "secondary" : "ghost"}
+                  aria-pressed={metric === value}
+                  onClick={() => setMetric(value)}
+                >
+                  {METRIC[value].label}
+                </Button>
+              ))}
+            </div>
+          ) : (
+            <h2 className="text-sm font-medium first-letter:uppercase">
+              {bars ? `${noun}s per ${per}` : `How long ${noun}s took`}
+            </h2>
+          )}
+          {!bars && metric === "duration" && (
+            <Headline
+              typical={typical}
+              noun={`${RESULT[typicalResult].adjective} ${noun}`}
+              change={change}
+              phrase={prior?.phrase}
+              capped={capped ? `newest ${count(capped)} ${noun}s` : undefined}
+            />
+          )}
+        </div>
         <div className="flex min-w-0 items-center gap-2">
           {groups.length > 1 && (
             <Select
@@ -279,7 +324,7 @@ export const DurationChart = memo(function DurationChart({
           <Trend
             points={metric === "duration" ? points : sampled}
             metric={metric}
-            showCancelled={showCancelled}
+            showCancelled={result === "cancelled"}
             width={frame.width}
             label={`${METRIC[metric].label} of each of the ${name}, in order: the median of nearby ${noun}s, the middle 80%, and each failure`}
           />
@@ -289,8 +334,8 @@ export const DurationChart = memo(function DurationChart({
         <ResultLegend
           counts={counts}
           trend={!bars}
-          showCancelled={showCancelled}
-          onCancelled={() => setShowCancelled(!showCancelled)}
+          active={result}
+          onPick={(next) => pick(next === result ? undefined : next)}
         />
         {!bars &&
           (metric === "duration" ? (
@@ -357,43 +402,49 @@ export const CountChart = memo(function CountChart({
 
 /**
  * Each result's mark, name and count. Under a trend, succeeded shows as the line and its band, and
- * cancelled is a switch that shows or hides those runs.
+ * cancelled, which the trend leaves out, looks off unless it's picked. With `onPick`, pressing one
+ * shows only that result.
  */
 function ResultLegend({
   counts,
   trend,
-  showCancelled,
-  onCancelled,
+  active,
+  onPick,
 }: {
   counts: Record<Result, number>;
   trend?: boolean;
-  showCancelled?: boolean;
-  onCancelled?: () => void;
+  active?: Result;
+  onPick?: (result: Result) => void;
 }) {
   return (
     <ul className="flex flex-wrap gap-x-5 gap-y-1">
       {RESULTS.map((result) => {
+        const off = active ? active !== result : trend && result === "cancelled";
+        const label = RESULT[result].label;
         const entry = (
           <>
             {trend && result === "success" ? <TrendMark /> : <ResultMark result={result} />}
-            {RESULT[result].label}
+            {label}
             <span className="font-medium text-foreground tabular-nums">
               <Count value={counts[result]} />
             </span>
           </>
         );
         return (
-          <li key={result} className="inline-flex items-center gap-1.5">
-            {trend && result === "cancelled" ? (
+          <li
+            key={result}
+            className={cn(
+              "inline-flex items-center gap-1.5",
+              off && "opacity-60 [&_span]:text-muted-foreground",
+            )}
+          >
+            {onPick ? (
               <button
                 type="button"
-                aria-pressed={showCancelled}
-                title={showCancelled ? "Hide cancelled" : "Show cancelled"}
-                onClick={onCancelled}
-                className={cn(
-                  "-mx-1 inline-flex items-center gap-1.5 rounded px-1 hover:text-foreground",
-                  !showCancelled && "opacity-60 [&_span]:text-muted-foreground",
-                )}
+                aria-pressed={active === result}
+                title={active === result ? "Show every result" : `Show only ${label.toLowerCase()}`}
+                onClick={() => onPick(result)}
+                className="-mx-1 inline-flex items-center gap-1.5 rounded px-1 hover:text-foreground"
               >
                 {entry}
               </button>
@@ -404,6 +455,62 @@ function ResultLegend({
         );
       })}
     </ul>
+  );
+}
+
+/** The times of the runs or jobs that ended with `result`, in `group` when given. */
+const timesOf = (points: ChartPoint[], result: Result, group?: string) =>
+  points.flatMap((point) =>
+    point.result === result && (group === undefined || point.group === group) ? [point.ms] : [],
+  );
+
+/**
+ * The typical (median) time as the chart's headline, with its p90 and how it moved since the
+ * stretch before. A handful of runs is too few to call typical, so the number is dimmed then.
+ */
+function Headline({
+  typical,
+  noun,
+  change,
+  phrase,
+  capped,
+}: {
+  typical: ReturnType<typeof typicalOf>;
+  /** What one is, such as "successful job". */
+  noun: string;
+  change: number | null;
+  phrase: string | undefined;
+  /** Why there's no change, when the list stopped short: "newest 500 jobs". */
+  capped: string | undefined;
+}) {
+  if (!typical) return <p className="text-sm text-muted-foreground">No {noun}s in this range</p>;
+  const few = typical.count < MIN_TYPICAL;
+  const notes = [
+    few ? `From ${plural(typical.count, noun)}` : `Median of ${plural(typical.count, noun)}`,
+  ];
+  if (!few) notes.push(`p90 ${spanText(typical.p90)}`);
+  if (capped) notes.push(capped);
+  else if (change !== null && phrase)
+    notes.push(
+      change === 0
+        ? `About the same as ${phrase}`
+        : `${spanText(Math.abs(change))} ${change < 0 ? "faster" : "slower"} than ${phrase}`,
+    );
+  return (
+    <div className="grid gap-0.5">
+      <p className="flex items-baseline gap-1.5">
+        <span
+          className={cn(
+            "text-2xl leading-none font-semibold tabular-nums",
+            few && "text-muted-foreground",
+          )}
+        >
+          {spanText(typical.median)}
+        </span>
+        <span className="text-sm text-muted-foreground">typical</span>
+      </p>
+      <p className="text-xs text-muted-foreground">{notes.join(" · ")}</p>
+    </div>
   );
 }
 

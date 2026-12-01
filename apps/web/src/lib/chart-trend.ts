@@ -91,3 +91,25 @@ export { interpolate };
 
 /** interpolate, rounded to a whole number, for milliseconds. */
 export const quantile = (sorted: number[], q: number) => Math.round(interpolate(sorted, q));
+
+/** Fewer values than this and a typical value is only a hint, with no change worked out. */
+export const MIN_TYPICAL = 5;
+
+/** The median and 90th percentile of some values, and how many there were. */
+export type Typical = { median: number; p90: number; count: number };
+
+export function typicalOf(values: number[]): Typical | null {
+  if (values.length === 0) return null;
+  const sorted = values.toSorted((a, b) => a - b);
+  return { median: quantile(sorted, 0.5), p90: quantile(sorted, 0.9), count: sorted.length };
+}
+
+/**
+ * How far the median moved from `prior` to `now`: 0 when the move is under 3% (or a second), and
+ * null when either has fewer than MIN_TYPICAL values to go on.
+ */
+export function typicalChange(now: Typical | null, prior: Typical | null) {
+  if (!now || !prior || now.count < MIN_TYPICAL || prior.count < MIN_TYPICAL) return null;
+  const change = now.median - prior.median;
+  return Math.abs(change) < Math.max(1000, prior.median * 0.03) ? 0 : change;
+}

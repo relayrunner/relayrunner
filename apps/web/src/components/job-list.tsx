@@ -1,5 +1,6 @@
 import { getRouteApi } from "@tanstack/react-router";
 import { GitPullRequestIcon } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
 import { memo, useMemo, useState } from "react";
 import { BranchHeading, toggleKey } from "@/components/branch-heading";
 import { DurationChart, jobPoints } from "@/components/duration-chart";
@@ -40,10 +41,13 @@ import {
   isLongWait,
   jobsQuery,
   jobUrl,
+  priorJobsQuery,
+  type Result,
+  resultOf,
 } from "@/lib/runs";
 import { type ExportColumn, isoTime, seconds } from "@/lib/table-export";
 import { rangeSearch, unlessDefault, useSetSearch } from "@/lib/search-params";
-import { rangePhrase } from "@/lib/time-range";
+import { rangePhrase, trendPhrase } from "@/lib/time-range";
 import { cn, elapsed, percent } from "@/lib/utils";
 import type { HistorySearch } from "@/routes/_authed/_workspace/history";
 import { PublicRepoMark } from "@/components/public-repo";
@@ -52,7 +56,7 @@ const ranges = rangeSearch(HISTORY_RANGES, HISTORY_DEFAULT_RANGE);
 // The range and filters live in the History page's URL.
 const history = getRouteApi("/_authed/_workspace/history");
 
-type ResultFilter = "all" | "failed";
+type ResultFilter = "all" | Result;
 
 /**
  * A job with what its row shows worked out once. With `group`, a pull request or branch's heading
@@ -289,7 +293,8 @@ export const JobList = memo(function JobList({ report: first }: { report: JobsRe
   const range = history.useSearch({ select: ranges.rangeOf });
   const repository = history.useSearch({ select: (search) => search.repo ?? "all" });
   const result = history.useSearch({
-    select: (search): ResultFilter => (search.result === "failed" ? "failed" : "all"),
+    select: (search): ResultFilter =>
+      search.result === undefined || search.result === "running" ? "all" : search.result,
   });
   const query = history.useSearch({ select: (search) => search.q ?? "" });
   const chart = history.useSearch({ select: (search) => search.chart });
@@ -320,14 +325,23 @@ export const JobList = memo(function JobList({ report: first }: { report: JobsRe
       };
     });
   }, [report]);
+  const inRepo = useMemo(
+    () => rows.filter((job) => repository === "all" || job.repository === repository),
+    [rows, repository],
+  );
   const shown = useMemo(
+    () => (result === "all" ? inRepo : inRepo.filter((job) => resultOf(job.conclusion) === result)),
+    [inRepo, result],
+  );
+  const setResult = (next: ResultFilter) => setSearch({ result: unlessDefault(next, "all") });
+  // The prior stretch's jobs, for the chart's change, in the same repo. A capped list isn't the
+  // whole stretch, so it has none.
+  const prior = useQuery({ ...priorJobsQuery(range, filters), enabled: !report.truncated }).data;
+  const priorPoints = useMemo(
     () =>
-      rows.filter(
-        (job) =>
-          (repository === "all" || job.repository === repository) &&
-          (result === "all" || isFailure(job.conclusion)),
-      ),
-    [rows, repository, result],
+      prior?.jobs &&
+      jobPoints(prior.jobs.filter((job) => repository === "all" || job.repository === repository)),
+    [prior, repository],
   );
   // A search looks for jobs, so it lists them on their own.
   const grouped = !flat && !query.trim();
@@ -341,7 +355,7 @@ export const JobList = memo(function JobList({ report: first }: { report: JobsRe
       ),
     [tableRows, folded],
   );
-  const chartPoints = useMemo(() => jobPoints(shown), [shown]);
+  const chartPoints = useMemo(() => jobPoints(inRepo), [inRepo]);
   const hasUsage = useMemo(() => shown.some((job) => job.usage), [shown]);
   const showRepository = repository === "all" && repositories.length > 1;
   const context = useMemo(() => ({ showRepository }), [showRepository]);
@@ -373,18 +387,15 @@ export const JobList = memo(function JobList({ report: first }: { report: JobsRe
           </Select>
         )}
         <RunFilterBar range={range} value={filters} onChange={setSearch} />
-        <Select
-          value={result}
-          onValueChange={(next) =>
-            setSearch({ result: unlessDefault(next as ResultFilter, "all") })
-          }
-        >
+        <Select value={result} onValueChange={(next) => setResult(next as ResultFilter)}>
           <SelectTrigger size="sm" aria-label="Result">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">Any result</SelectItem>
+            <SelectItem value="success">Succeeded</SelectItem>
             <SelectItem value="failed">Failed</SelectItem>
+            <SelectItem value="cancelled">Cancelled</SelectItem>
           </SelectContent>
         </Select>
         <Input
@@ -424,6 +435,14 @@ export const JobList = memo(function JobList({ report: first }: { report: JobsRe
               group={chart}
               onGroup={(next) => setSearch({ chart: next })}
               groupLabel="Job"
+              result={result === "all" ? undefined : result}
+              onResult={(next) => setResult(next ?? "all")}
+              prior={
+                prior !== null && !prior?.truncated
+                  ? { points: priorPoints, phrase: trendPhrase(range) }
+                  : null
+              }
+              capped={report.truncated ? report.jobs.length : undefined}
             />
           </SectionBoundary>
           <SectionBoundary>
