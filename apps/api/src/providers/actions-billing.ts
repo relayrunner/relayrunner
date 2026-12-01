@@ -84,11 +84,13 @@ export const BURN_WINDOW_MS = 2 * HOUR_MS;
 const MIN_BURN_SPAN_MS = 10 * 60_000;
 export const READING_RETENTION_MS = 48 * HOUR_MS;
 // An account whose billing GitHub refused is read again after this long, or sooner once something
-// that could fix it happens: the installation changes (permissions accepted, a member signs in) or
-// the org installs the Spend App.
+// that could fix it happens: the installation changes (permissions accepted), the owner of a
+// personal account signs in again, or the org installs the Spend App.
 export const REFUSED_RETRY_MS = 6 * HOUR_MS;
-// Failures that mean GitHub refused the read, as opposed to an error.
-const REFUSALS = ["missing_permission", "enterprise_permission"];
+// Failures that mean the read can't work until someone acts, as opposed to an error. A personal
+// account's owner whose token stopped refreshing is one: asking again only gets GitHub to refuse
+// the same refresh token.
+const REFUSALS = ["missing_permission", "enterprise_permission", "sign_in_needed"];
 
 export type AccountUsageReason =
   // An enterprise org, and the App isn't installed on its enterprise.
@@ -182,6 +184,15 @@ export async function pollActionsUsage(env: Env, now = new Date()) {
       schema.spendInstallation,
       eq(schema.spendInstallation.accountId, schema.githubInstallation.accountId),
     )
+    // A personal account's owner: signing in again updates their GitHub sign-in.
+    .leftJoin(
+      schema.account,
+      and(
+        eq(schema.githubInstallation.accountType, "User"),
+        eq(schema.account.providerId, "github"),
+        eq(schema.account.accountId, sql`cast(${schema.githubInstallation.accountId} as text)`),
+      ),
+    )
     .where(
       and(
         // Workspace installs, and enterprise installs (which have none).
@@ -193,6 +204,7 @@ export async function pollActionsUsage(env: Env, now = new Date()) {
           lt(schema.actionsBilling.checkedAt, new Date(now.getTime() - REFUSED_RETRY_MS)),
           gt(schema.githubInstallation.githubStateAt, schema.actionsBilling.checkedAt),
           gt(schema.spendInstallation.createdAt, schema.actionsBilling.checkedAt),
+          gt(schema.account.updatedAt, schema.actionsBilling.checkedAt),
         ),
       ),
     );

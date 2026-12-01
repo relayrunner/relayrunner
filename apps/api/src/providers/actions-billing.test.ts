@@ -626,6 +626,49 @@ describe("pollActionsUsage", () => {
     expect((await accountUsage(db, installationId, NOW))?.reason).toBe("sign_in_needed");
   });
 
+  test("an owner who has to sign in again isn't asked for on every poll, and is read once they do", async () => {
+    const { db, installationId, org } = await connectedOrg("User");
+    const github = eq(schema.account.providerId, "github");
+    // Expired, with no refresh token, last touched before the first poll.
+    await db
+      .update(schema.account)
+      .set({
+        accessTokenExpiresAt: new Date(Date.now() - 60_000),
+        refreshToken: null,
+        updatedAt: new Date(NOW.getTime() - 60_000),
+      })
+      .where(github);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const read = (calls: string[]) => calls.some((call) => call.startsWith(`/users/${org}/`));
+    const checkedAt = async () => {
+      const [row] = await db
+        .select({ checkedAt: schema.actionsBilling.checkedAt })
+        .from(schema.actionsBilling)
+        .where(eq(schema.actionsBilling.installationId, installationId));
+      return row?.checkedAt;
+    };
+
+    fakeGitHub({});
+    await runActionsUsagePoll(env, NOW);
+    expect((await accountUsage(db, installationId, NOW))?.reason).toBe("sign_in_needed");
+
+    // The next poll leaves it alone, so its dead refresh token isn't sent to GitHub again...
+    const next = new Date(NOW.getTime() + 15 * 60_000);
+    let calls = fakeGitHub({ usage: [] });
+    await runActionsUsagePoll(env, next);
+    expect(await checkedAt()).toEqual(NOW);
+    expect(read(calls)).toBe(false);
+
+    // ...until the owner signs in again.
+    await db
+      .update(schema.account)
+      .set({ accessTokenExpiresAt: null, updatedAt: new Date(next.getTime() + 60_000) })
+      .where(github);
+    calls = fakeGitHub({ usage: [] });
+    await runActionsUsagePoll(env, new Date(next.getTime() + 15 * 60_000));
+    expect(read(calls)).toBe(true);
+  });
+
   test("a personal token without Plan: read is a missing permission", async () => {
     const { db, installationId } = await connectedOrg("User");
     fakeGitHub({ usageStatus: 404 });
