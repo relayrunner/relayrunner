@@ -37,7 +37,9 @@ if command -v dockerd >/dev/null 2>&1; then
   if [ -f "$disk" ]; then
     [ "$(od -An -tx1 -j1080 -N2 "$disk" | tr -d ' \n')" = 53ef ] || mkfs.ext4 -q -F "$disk" || true
     mkdir -p /var/lib/docker
-    mount -o loop "$disk" /var/lib/docker 2>/dev/null && docker_disk=/var/lib/docker
+    # Only a job that saves keeps what it does to the disk; others have a copy that's deleted.
+    mount -o loop "$disk" /var/lib/docker 2>/dev/null \
+      && [ "${RELAYRUNNER_CACHE:-}" = save ] && docker_disk=/var/lib/docker
   fi
   mount -o remount,rw /proc/sys 2>/dev/null || true
   dockerd >/var/log/dockerd.log 2>&1 &
@@ -97,15 +99,13 @@ fi
 cd /home/runner
 # With arguments, runs them in place of the runner, to check the VM by hand.
 [ $# -gt 0 ] || set -- ./run.sh --jitconfig "$RUNNER_JIT_CONFIG"
-run() {
-  setpriv --reuid runner --regid runner --init-groups $drop \
-    env HOME=/home/runner USER=runner LOGNAME=runner ${cache:+RUNNER_TOOL_CACHE=$cache/tool} "$@"
-}
-[ -n "$docker_disk" ] || { run "$@"; exit; }
+set -- setpriv --reuid runner --regid runner --init-groups $drop \
+  env HOME=/home/runner USER=runner LOGNAME=runner ${cache:+RUNNER_TOOL_CACHE=$cache/tool} "$@"
+[ -n "$docker_disk" ] || exec "$@"
+status=0
+"$@" || status=$?
 # With Docker on the Mac's disk, Docker stops cleanly before the VM goes, so the disk is whole and
 # gives back the space of what was deleted. (A VM that's killed instead relies on ext4's journal.)
-status=0
-run "$@" || status=$?
 kill "$dockerd" 2>/dev/null || true
 tries=0
 while kill -0 "$dockerd" 2>/dev/null && [ "$tries" -lt 75 ]; do

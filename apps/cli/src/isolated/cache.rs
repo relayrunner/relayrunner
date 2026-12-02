@@ -165,10 +165,16 @@ impl Cache {
         };
         drop(in_use);
         let _ = std::fs::write(used_file(&dir), b"");
-        let docker = self
-            .limits
-            .docker_gb
-            .and_then(|gb| self.docker_disk(&dir, access, gb));
+        let docker = match self.limits.docker_gb {
+            Some(gb) => self.docker_disk(&dir, access, gb),
+            None => {
+                // Docker caching was turned off: the disk goes the next time the repo saves.
+                if access == Access::Save {
+                    let _ = std::fs::remove_file(docker_file(&dir));
+                }
+                None
+            }
+        };
         Some(Lease {
             cache: self.clone(),
             repo: repo.to_string(),
@@ -184,6 +190,10 @@ impl Cache {
         let disk = docker_file(dir);
         match access {
             Access::Save => {
+                // A disk of another size is from before the size was changed: start a new one.
+                if std::fs::metadata(&disk).is_ok_and(|m| m.len() != gb * GB) {
+                    let _ = std::fs::remove_file(&disk);
+                }
                 if !disk.exists() {
                     if free_bytes(&self.root)? < gb * GB + FREE_MARGIN {
                         return None;
@@ -200,6 +210,7 @@ impl Cache {
                 let copies = self.root.join(COPIES);
                 std::fs::create_dir_all(&copies).ok()?;
                 let copy = copies.join(format!("{}.img", fastrand::u64(..)));
+                // `cp -c` fails where it can't clone, where std::fs::copy would copy the whole disk.
                 let cloned = std::process::Command::new("cp")
                     .arg("-c")
                     .arg(&disk)
@@ -292,9 +303,7 @@ fn repo_dir(root: &Path, repo: &str) -> Option<PathBuf> {
 
 /// A repo's Docker disk, beside its folder: Docker's storage can't be on a shared folder.
 fn docker_file(dir: &Path) -> PathBuf {
-    let mut name = dir.file_name().unwrap_or_default().to_os_string();
-    name.push(".docker");
-    dir.with_file_name(name)
+    beside(dir, ".docker")
 }
 
 /// Bytes free on the disk that holds `path`.
@@ -309,8 +318,13 @@ fn free_bytes(path: &Path) -> Option<u64> {
 
 /// The file whose time says when a cache was last mounted, beside its folder so jobs never see it.
 fn used_file(dir: &Path) -> PathBuf {
+    beside(dir, ".used")
+}
+
+/// A file next to a repo's folder, named after it.
+fn beside(dir: &Path, suffix: &str) -> PathBuf {
     let mut name = dir.file_name().unwrap_or_default().to_os_string();
-    name.push(".used");
+    name.push(suffix);
     dir.with_file_name(name)
 }
 
@@ -600,6 +614,16 @@ mod tests {
         }
         drop(saving);
         assert!(disk.exists());
+        // A new size starts a new disk.
+        let bigger = Cache::new(
+            root.clone(),
+            Limits {
+                docker_gb: Some(2),
+                ..Limits::default()
+            },
+        );
+        drop(bigger.lease("acme/app", true).unwrap());
+        assert_eq!(std::fs::metadata(&disk).unwrap().len(), 2 * GB);
         // The repo's names stay owner/name, and clearing takes its disk too.
         assert_eq!(list(&root)[0].repo, "acme/app");
         assert!(clear(&root, "acme/app"));

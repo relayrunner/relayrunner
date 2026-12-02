@@ -123,14 +123,11 @@ fn cache_limits(args: &Args) -> Result<Option<isolated::cache::Limits>, Error> {
         repo_gb: limit("--cache-gb", &args.cache_gb, defaults.repo_gb)?,
         total_gb: limit("--cache-total-gb", &args.cache_total_gb, defaults.total_gb)?,
         days: limit("--cache-days", &args.cache_days, defaults.days)?,
-        docker_gb: if args.no_docker_cache {
-            None
-        } else {
-            Some(limit(
-                "--docker-cache-gb",
-                &args.docker_cache_gb,
-                defaults.docker_gb.unwrap_or(10),
-            )?)
+        docker_gb: match defaults.docker_gb {
+            Some(gb) if !args.no_docker_cache => {
+                Some(limit("--docker-cache-gb", &args.docker_cache_gb, gb)?)
+            }
+            _ => None,
         },
     }))
 }
