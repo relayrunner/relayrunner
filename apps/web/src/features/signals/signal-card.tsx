@@ -253,8 +253,9 @@ function Finding({
   onToggle: () => void;
 }) {
   const copy = SIGNAL_COPY[signal.id];
-  // Runner signals name the labels most of their jobs asked for.
-  const labels = signal.rows[0]?.labels;
+  // Runner signals name the runner or labels most of their jobs asked for.
+  const top = signal.rows[0];
+  const where = top?.runnerName ?? (top?.labels && <RunnerLabels labels={top.labels} />);
   return (
     <div className="grid gap-4 py-4 first:pt-1">
       <button
@@ -268,10 +269,10 @@ function Finding({
           <h3 className="text-[15px] font-medium group-hover:underline">{copy.title}</h3>
           <span className="text-sm text-muted-foreground">
             {copy.found(signal.count)}
-            {labels && (
+            {where && (
               <>
                 {" "}
-                {signal.rows.length > 1 ? "Most on" : "All on"} <RunnerLabels labels={labels} />.
+                {signal.rows.length > 1 ? "Most on" : "All on"} {where}.
               </>
             )}
           </span>
@@ -470,7 +471,16 @@ function unlessLink(event: MouseEvent, action: () => void) {
 // A runner row's name opens the runner's panel; the row opens its runs. The repo heads the rows.
 // Runner rows name the labels the jobs asked for, as tags.
 function SubjectName({ row }: { row: SignalRow }) {
-  const name = row.labels ? (
+  // A runner added from GitHub goes by its name, with any labels the jobs asked for beside it.
+  const name = row.runnerName ? (
+    <span className="inline-flex min-w-0 items-center gap-2">
+      <span className="sm:truncate">
+        {row.runnerName}
+        <span className="text-muted-foreground">, routed by RelayRunner</span>
+      </span>
+      {row.labels && <RunnerLabels labels={row.labels} />}
+    </span>
+  ) : row.labels ? (
     <RunnerLabels labels={row.labels} />
   ) : (
     <span className="min-w-0 sm:truncate">{row.subject}</span>

@@ -52,7 +52,7 @@ async function connectedWorkspace({ isPrivate = true } = {}) {
     githubStateAt: new Date(),
   });
   await testing.useInstallation(env, workspace.id, installationId);
-  return { cookie, installationId, repositoryId };
+  return { cookie, installationId, repositoryId, workspaceId: workspace.id };
 }
 
 type Ctx = Awaited<ReturnType<typeof connectedWorkspace>>;
@@ -382,6 +382,30 @@ describe("rollUpSignals", () => {
     expect((await dayRows(two.installationId, "queue-waits"))[0]?.runnerKey).toBe(
       "self-hosted:default",
     );
+  });
+
+  test("names the added runner that routed jobs waited for, not RelayRunner's label on it", async () => {
+    const ctx = await connectedWorkspace();
+    await createDb(env.DB).insert(schema.machine).values({
+      id: "added-runner",
+      workspaceId: ctx.workspaceId,
+      name: "studio-mini",
+      source: "github",
+      routingLabel: "rr-runner-8a163c63",
+    });
+    // Past the 30-minute floor, so the signal is listed.
+    await job(ctx, { start: 90, minutes: 2, waited: 20, labels: ["rr-runner-8a163c63"] });
+    await job(ctx, { start: 60, minutes: 2, waited: 20 });
+    await rollUpSignals(createDb(env.DB), ctx.installationId);
+    const rows = (await report(ctx.cookie)).signals.find((s) => s.id === "queue-waits")!.rows;
+    expect(rows.find((row) => row.subject === "rr-runner-8a163c63")).toMatchObject({
+      runnerName: "studio-mini",
+      labels: null,
+    });
+    expect(rows.find((row) => row.subject === "ubuntu-latest")).toMatchObject({
+      runnerName: null,
+      labels: ["ubuntu-latest"],
+    });
   });
 
   test("counts the time a run kept going on one job after the jobs beside it finished", async () => {

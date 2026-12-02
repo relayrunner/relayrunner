@@ -39,6 +39,7 @@ import { loadPriceBook } from "../providers/prices.ts";
 import type { ReportWindow } from "./report-window.ts";
 import { LIVE_DAYS, DAY_MS, utcDay } from "../time.ts";
 import { routeIdFromLabels } from "../routing/routing.ts";
+import { routingLabelFromLabels } from "../github/github-runners.ts";
 
 export type SignalArea = "speed" | "cost" | "complexity";
 
@@ -726,6 +727,38 @@ function subjectLabels(subject: string) {
   return subject === ROUTED_SUBJECT ? null : subject.split(", ");
 }
 
+/**
+ * Names the runner behind rows of jobs RelayRunner routed to a runner added from GitHub, which
+ * asked for the label it added (`rr-runner-<hex>`), and drops that label from the row's own.
+ */
+async function nameAddedRunners(db: Db, workspaceId: string, report: SignalsReport) {
+  const routed = report.signals.flatMap((signal) =>
+    signal.rows.flatMap((row) => {
+      const label = row.labels && routingLabelFromLabels(row.labels);
+      return label ? [{ row, label }] : [];
+    }),
+  );
+  if (routed.length === 0) return report;
+  const machines = await db
+    .select({ name: schema.machine.name, routingLabel: schema.machine.routingLabel })
+    .from(schema.machine)
+    .where(
+      and(
+        eq(schema.machine.workspaceId, workspaceId),
+        inArray(schema.machine.routingLabel, [...new Set(routed.map(({ label }) => label))]),
+      ),
+    );
+  const names = new Map(machines.map((machine) => [machine.routingLabel, machine.name]));
+  for (const { row, label } of routed) {
+    const name = names.get(label);
+    if (!name) continue;
+    row.runnerName = name;
+    const own = row.labels!.filter((each) => each.toLowerCase() !== label);
+    row.labels = own.length ? own : null;
+  }
+  return report;
+}
+
 // A job signal's subject: "workflow › job".
 function jobSubject(workflow: string | null, job: string) {
   return `${workflow ?? "Workflow"} › ${job}`;
@@ -901,6 +934,12 @@ export interface SignalRow {
   runnerKey: string | null;
   /** On runner rows (queue-waits, runner-failures), the runs-on labels the subject names. */
   labels: string[] | null;
+  /**
+   * On runner rows for jobs RelayRunner routed to a runner added from GitHub, that runner's name.
+   * Those jobs asked for the label RelayRunner added to it (`rr-runner-<hex>`), which isn't the
+   * person's, so `labels` leaves it out.
+   */
+  runnerName: string | null;
   count: number;
   minutes: number;
   /** Estimated USD. */
@@ -985,7 +1024,7 @@ export async function signalsReport(
     return { ...summarize([], days, breakdown), ...(filtered && { trend: null }) };
   if (!filtered) {
     const found = await dayRows(db, installationId, range, breakdown);
-    return summarize(found, days, breakdown);
+    return nameAddedRunners(db, workspace.id, summarize(found, days, breakdown));
   }
   const rows = new Rows({ wholeRange: true, until: range.end });
   const since = range.start;
@@ -1001,7 +1040,10 @@ export async function signalsReport(
     workflowPath: row.workflowPath ?? null,
     runnerKey: row.runnerKey ?? null,
   }));
-  return { ...summarize(found, days, breakdown), trend };
+  return {
+    ...(await nameAddedRunners(db, workspace.id, summarize(found, days, breakdown))),
+    trend,
+  };
 }
 
 type ReportOptions = { breakdown?: boolean; filter?: SignalFilter; now?: number };
@@ -1087,6 +1129,7 @@ function summarize(found: FoundRow[], days: number, breakdown: boolean): Signals
       workflowPath: row.workflowPath,
       runnerKey: row.runnerKey,
       labels: RUNNER_SIGNALS.has(id) ? subjectLabels(row.subject) : null,
+      runnerName: null,
       count: Number(row.count),
       minutes,
       cost,
