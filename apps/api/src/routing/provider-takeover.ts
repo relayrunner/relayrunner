@@ -33,6 +33,8 @@ export const TAKEOVER_WAIT_MS = 2 * 60_000;
 // long. GitHub refuses a re-run while any job of the run is still going.
 export const RERUN_POLL_MS = 30_000;
 export const RERUN_GIVE_UP_MS = 6 * 60 * 60_000;
+// How many times a takeover's runner may be offered another job before the takeover stops.
+export const MAX_TAKEOVER_TRIES = 3;
 // A run is re-run this many times at most for missed jobs, so a provider that never picks up
 // can't loop it.
 export const MAX_TAKEOVER_ATTEMPT = 3;
@@ -51,11 +53,24 @@ export function takeoverMessage(key: HostedProviderId, slow = false): string {
   return `${name} didn't pick up this job within a minute, so RelayRunner ended it and is re-running the relay to pick another runner. ${name}'s GitHub App may not have access to this repository: check the repositories it can access in your GitHub settings.`;
 }
 
+/**
+ * The error on a job a takeover's runner was offered in place of the one it came for. That job's
+ * own takeover re-runs its relay once the run finishes.
+ */
+export function takenByMistakeMessage(key: HostedProviderId): string {
+  return `RelayRunner took this job by mistake while moving a stuck job off ${RUNNER_LABELS[key]}, and re-runs it once the run finishes.`;
+}
+
 /** The ProviderTakeover for a job. One per job, so a redelivered webhook can't take it twice. */
 export const takeoverName = (jobId: number) => `takeover:${jobId}`;
 
+const TAKEOVER_RUNNER_PREFIX = "relayrunner-move-";
+
 /** The name of the runner that takes a job over. */
-export const takeoverRunnerName = (jobId: number) => `relayrunner-move-${jobId}`;
+export const takeoverRunnerName = (jobId: number) => `${TAKEOVER_RUNNER_PREFIX}${jobId}`;
+
+/** Whether a runner is one a takeover registered (for this job or another). */
+export const isTakeoverRunner = (name: string) => name.startsWith(TAKEOVER_RUNNER_PREFIX);
 
 /** The Router's storage id for a provider's misses in one repo. */
 export const missId = (key: string, repositoryId: number) => `${key}:${repositoryId}`;

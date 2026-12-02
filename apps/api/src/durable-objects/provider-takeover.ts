@@ -15,19 +15,24 @@ import { appInstallationToken } from "../github/github-app.ts";
 import { deleteRunner } from "../github/runners-api.ts";
 import { installationRunnerScope } from "../github/installations.ts";
 import {
+  isTakeoverRunner,
   MAX_TAKEOVER_ATTEMPT,
+  MAX_TAKEOVER_TRIES,
   RERUN_GIVE_UP_MS,
   RERUN_POLL_MS,
   SLOW_CHECK_MS,
   SLOW_START_MS,
   TAKEOVER_AFTER_MS,
   TAKEOVER_WAIT_MS,
+  takenByMistakeMessage,
   takeoverMessage,
   takeoverRunnerName,
 } from "../routing/provider-takeover.ts";
 import { mintRepoFirst } from "../routing/repo-runner.ts";
 import { routedRun } from "../routing/retries.ts";
+import { jobContext } from "../routing/routing.ts";
 import {
+  type ClaimedJob,
   decodeJitConfig,
   latestRunnerVersion,
   RunnerClient,
@@ -125,10 +130,12 @@ export class ProviderTakeover extends DurableObject<Env> {
     const router = this.env.ROUTER.getByName(work.workspaceId);
     const job = await workflowJobRunner(token, work.repo, work.jobId);
     if (job?.status !== "queued") {
+      // Another job's takeover runner was offered this one and ended it: re-run the relay, but
+      // the provider didn't miss it.
+      if (job?.runnerName && isTakeoverRunner(job.runnerName)) return this.toRerun(work);
       // A runner took it, so the provider can see the repo. One cancelled while queued says
       // nothing either way.
-      if (job?.runnerName && job.runnerName !== takeoverRunnerName(work.jobId))
-        await router.providerPicked(work.key, work.repositoryId);
+      if (job?.runnerName) await router.providerPicked(work.key, work.repositoryId);
       return job ? "picked_up" : "gone";
     }
     // A provider that ran a job of this repo lately can see it: give it longer to start.
@@ -141,8 +148,22 @@ export class ProviderTakeover extends DurableObject<Env> {
       return "slow_start";
     }
     const ended = await endJob(this.env, token, work, slow);
+    if (ended === "took_other") {
+      // GitHub offered the runner a job that queued since, not this one, and that job's own
+      // takeover re-runs it. A provider that can see the repo is likely busy with a burst on this
+      // label, so stop rather than end more of it; otherwise try again, a few times at most.
+      const tries = ((await this.ctx.storage.get<number>("tries")) ?? 0) + 1;
+      await this.ctx.storage.put("tries", tries);
+      if (slow || tries >= MAX_TAKEOVER_TRIES) return "took_other_stopped";
+      await this.ctx.storage.setAlarm(Date.now() + SLOW_CHECK_MS);
+      return "took_other";
+    }
     if (ended !== "ended") return ended;
     await router.providerMissed(work.key, work.repositoryId);
+    return this.toRerun(work);
+  }
+
+  private async toRerun(work: TakeoverWork) {
     if (work.runAttempt >= MAX_TAKEOVER_ATTEMPT) return "ended_no_rerun";
     await this.ctx.storage.put("phase", "rerun" satisfies Phase);
     await this.ctx.storage.setAlarm(Date.now() + RERUN_POLL_MS);
@@ -222,8 +243,9 @@ export class ProviderTakeover extends DurableObject<Env> {
 }
 
 // Registers a one-job runner on the job's label for the repo, and fails the job GitHub offers it.
-// Another job of the repo queued on the same label may come instead: it hasn't been picked up
-// either, so it's ended the same way.
+// GitHub may offer another job on the same label instead, often one that queued a moment ago
+// while the stuck one waits on a provider runner GitHub already gave it. The runner can't hand a
+// claimed job back, so that one is failed too, saying so, and its own takeover re-runs it.
 async function endJob(env: Env, token: string, work: TakeoverWork, slow: boolean) {
   const db = createDb(env.DB);
   const [{ jit, scope }, version] = await Promise.all([
@@ -247,6 +269,10 @@ async function endJob(env: Env, token: string, work: TakeoverWork, slow: boolean
     if (!request) return "no_job";
     const job = await client.claim(request);
     registered = false;
+    if (!isJob(job, work)) {
+      await client.complete(job, "failed", { error: takenByMistakeMessage(work.key) });
+      return "took_other";
+    }
     await client.complete(job, "failed", { error: takeoverMessage(work.key, slow) });
     return "ended";
   } finally {
@@ -259,6 +285,20 @@ async function endJob(env: Env, token: string, work: TakeoverWork, slow: boolean
         .catch((error) => logCleanup("delete runner", work, error));
     }
   }
+}
+
+// Whether the claimed job is the one the takeover came for, by its run and name (a job of a
+// called workflow may be named with or without its caller's "caller / " prefix). A job message
+// without its github context counts as it.
+function isJob(job: ClaimedJob, work: TakeoverWork) {
+  const context = jobContext(job.message.contextData);
+  if (!context) return true;
+  const offered = job.message.jobDisplayName;
+  const sameName =
+    offered === work.jobName ||
+    offered.endsWith(` / ${work.jobName}`) ||
+    work.jobName.endsWith(` / ${offered}`);
+  return context.runId === work.runId && sameName;
 }
 
 function logCleanup(step: string, work: TakeoverWork, error: unknown) {

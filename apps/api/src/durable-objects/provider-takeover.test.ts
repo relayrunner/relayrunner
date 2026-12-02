@@ -23,7 +23,11 @@ vi.mock("../github/runners-api.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../github/runners-api.ts")>()),
   deleteRunner: github.deleteRunner,
 }));
-const runner = vi.hoisted(() => ({ request: {} as unknown, complete: vi.fn() }));
+const runner = vi.hoisted(() => ({
+  request: {} as unknown,
+  complete: vi.fn(),
+  message: {} as Record<string, unknown>,
+}));
 vi.mock("../routing/repo-runner.ts", () => ({
   mintRepoFirst: vi.fn(async () => ({
     jit: { encodedJitConfig: "jit", runnerId: 5 },
@@ -37,7 +41,7 @@ vi.mock("../routing/runner-protocol.ts", () => ({
   RunnerClient: class {
     openSession = async () => {};
     closeSession = async () => {};
-    claim = async () => ({ message: {} });
+    claim = async () => ({ message: runner.message });
     complete = runner.complete;
   },
 }));
@@ -94,6 +98,7 @@ describe("ProviderTakeover", () => {
     ])
       fn.mockReset();
     runner.request = {};
+    runner.message = {};
     providerSeen.mockResolvedValue(false);
     const testEnv = await createTestEnv();
     const now = Date.now();
@@ -186,6 +191,77 @@ describe("ProviderTakeover", () => {
     await takeover.alarm();
     expect(runner.complete).toHaveBeenCalledOnce();
     expect(state.data.get("phase")).toBe("takeover");
+  });
+
+  const offered = (runId: number, jobDisplayName: string) => ({
+    jobDisplayName,
+    contextData: {
+      github: {
+        t: 2,
+        d: [
+          { k: "repository", v: "acme/app" },
+          { k: "run_id", v: String(runId) },
+        ],
+      },
+    },
+  });
+
+  test("a job of a called workflow offered under its caller's name is still the one", async () => {
+    runner.message = offered(9, "build / test");
+    await takeover.start(work);
+    github.workflowJobRunner.mockResolvedValue({ status: "queued", runnerName: null });
+    await takeover.alarm();
+    expect(runner.complete).toHaveBeenCalledWith(expect.anything(), "failed", {
+      error: expect.stringContaining("didn't pick up this job"),
+    });
+    expect(providerMissed).toHaveBeenCalled();
+  });
+
+  test("another job offered instead is ended as a mistake, and this one is tried again", async () => {
+    runner.message = offered(10, "lint");
+    await takeover.start(work);
+    github.workflowJobRunner.mockResolvedValue({ status: "queued", runnerName: null });
+    const before = Date.now();
+    await takeover.alarm();
+    expect(runner.complete).toHaveBeenCalledWith(expect.anything(), "failed", {
+      error: expect.stringContaining("took this job by mistake"),
+    });
+    expect(providerMissed).not.toHaveBeenCalled();
+    expect(state.data.get("phase")).toBe("takeover");
+    expect(state.alarm()).toBeGreaterThanOrEqual(before + 60_000);
+
+    // Tried a few times at most.
+    await takeover.alarm();
+    const last = state.alarm();
+    await takeover.alarm();
+    expect(runner.complete).toHaveBeenCalledTimes(3);
+    expect(state.alarm()).toBe(last);
+    expect(state.data.get("phase")).toBe("takeover");
+  });
+
+  test("a slow start that gets another job offered stops there", async () => {
+    providerSeen.mockResolvedValue(true);
+    runner.message = offered(9, "lint");
+    await takeover.start({ ...work, queuedAt: Date.now() - 10 * 60_000 });
+    github.workflowJobRunner.mockResolvedValue({ status: "queued", runnerName: null });
+    await takeover.alarm();
+    const after = state.alarm();
+    expect(runner.complete).toHaveBeenCalledOnce();
+    expect(providerMissed).not.toHaveBeenCalled();
+    await takeover.alarm();
+    expect(state.alarm()).toBe(after);
+  });
+
+  test("a job another takeover's runner ended has its relay re-run, without a miss", async () => {
+    await takeover.start(work);
+    github.workflowJobRunner.mockResolvedValue({
+      status: "completed",
+      runnerName: "relayrunner-move-77",
+    });
+    await takeover.alarm();
+    expect(providerPicked).not.toHaveBeenCalled();
+    expect(providerMissed).not.toHaveBeenCalled();
+    expect(state.data.get("phase")).toBe("rerun");
   });
 
   test("a failed check is tried again, then given up", async () => {
