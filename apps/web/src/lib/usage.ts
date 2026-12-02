@@ -1,11 +1,13 @@
 import { api } from "@/lib/api";
 import { rangeQuery, type TimeRange } from "@/lib/time-range";
-import type { RunFilters } from "@relayrunner/api-types";
+import type { Environment, RunFilters } from "@relayrunner/api-types";
 
-/** One GitHub rate's jobs in the usage report (GET /api/usage). Money is USD. */
+/** One runner's jobs in the usage report (GET /api/usage). Money is USD. */
 export type UsageRow = {
-  runnerClass: string;
+  /** The runner environment's key, as on Performance › Runners. */
+  key: string;
   label: string;
+  size?: Environment["size"];
   /** USD per minute in a private repo. */
   perMinute: number;
   jobs: number;
@@ -40,7 +42,7 @@ export type FreeCheckSavings = {
 export type UsageReport = {
   days: number;
   shortJobSeconds: number;
-  totals: Omit<UsageRow, "runnerClass" | "label" | "perMinute">;
+  totals: Omit<UsageRow, "key" | "label" | "size" | "perMinute">;
   byRunner: UsageRow[];
   byRepository: {
     repository: string;

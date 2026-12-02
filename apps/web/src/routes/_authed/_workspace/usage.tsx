@@ -50,6 +50,7 @@ import {
 import { ExportMenu } from "@/components/export-menu";
 import { JobLengths } from "@/components/job-lengths";
 import { RouterFlowChart } from "@/components/router-flow";
+import { RunnerLink } from "@/components/runner-link";
 import { FLOW_MEASURES, FLOW_RAN_ON, type FlowMeasure, type FlowRanOn } from "@/lib/router-flow";
 import type { ExportColumn } from "@/lib/table-export";
 
@@ -272,10 +273,19 @@ function Overview({ loaded }: { loaded: UsageData }) {
               head={["Runner", "Jobs", "Under a minute", "Billed min", "Short-job cost", "Total"]}
               hideOnPhone={[1, 3, 5]}
               rows={report.byRunner.map((row) => [
-                <span key="runner">
-                  {row.label}
-                  <span className="ml-1.5 text-muted-foreground">
-                    {row.perMinute ? `${money(row.perMinute)}/min` : "free"}
+                <span key="runner" className="inline-flex items-center gap-1.5">
+                  <RunnerLink
+                    runner={row}
+                    className="inline-flex items-center gap-1.5"
+                    markClassName="size-4 rounded-[4px]"
+                  />
+                  <span className="text-muted-foreground">
+                    {[
+                      row.size && `${row.size.vcpus} vCPU`,
+                      row.perMinute ? `${money(row.perMinute)}/min` : "free",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
                   </span>
                 </span>,
                 <Count key="jobs" value={row.jobs} />,
@@ -307,11 +317,11 @@ function Overview({ loaded }: { loaded: UsageData }) {
           </SectionBoundary>
 
           <p className="max-w-[62ch] text-sm text-muted-foreground">
-            Estimates use GitHub's per-minute prices for private repos: ubuntu-slim $0.002,
-            ubuntu-latest $0.006, windows-latest $0.010, macOS $0.062. Standard runners in public
-            repos and self-hosted runners are free. Larger runners are priced as ubuntu-latest, so
-            their cost is a floor. Skipped jobs and jobs cancelled before a runner took them aren't
-            counted.
+            Estimates use GitHub's per-minute prices for private repos (ubuntu-slim $0.002,
+            ubuntu-latest $0.006, windows-latest $0.010, macOS $0.062) and other providers' list
+            prices. Standard runners in public repos and self-hosted runners are free. Larger GitHub
+            runners are priced as ubuntu-latest, so their cost is a floor. Skipped jobs, jobs
+            cancelled before a runner took them, and relayrunner pick jobs aren't counted.
           </p>
         </>
       )}
@@ -389,6 +399,7 @@ function RepoName({ repository, isPrivate }: { repository: string; isPrivate: bo
 // The usage tables' exports, with money in USD.
 const RUNNER_EXPORT_COLUMNS: ExportColumn<UsageRow>[] = [
   { header: "Runner", value: (row) => row.label },
+  { header: "vCPUs", value: (row) => row.size?.vcpus ?? null },
   { header: "Rate (USD/min)", value: (row) => row.perMinute },
   { header: "Jobs", value: (row) => row.jobs },
   { header: "Under a minute", value: (row) => row.shortJobs },

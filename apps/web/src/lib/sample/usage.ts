@@ -16,7 +16,7 @@ const TOTAL_KEYS = [
 export function sampleUsageReport(days: number): UsageReport {
   const scale = days / 30;
   const row = (
-    runnerClass: string,
+    key: string,
     label: string,
     perMinute: number,
     jobs: number,
@@ -27,7 +27,7 @@ export function sampleUsageReport(days: number): UsageReport {
     const s = Math.round(shortJobs * scale);
     const b = Math.round(billedMinutes * scale);
     return {
-      runnerClass,
+      key,
       label,
       perMinute,
       jobs: j,
@@ -41,9 +41,20 @@ export function sampleUsageReport(days: number): UsageReport {
     };
   };
   const byRunner = [
-    row("macos", "macOS", 0.062, 120, 40, 900),
-    row("linux-2-core", "ubuntu-latest", 0.006, 2400, 1500, 6200),
-    row("self-hosted", "Self-hosted", 0, 300, 90, 1400),
+    row("github:macos", "macOS", 0.062, 120, 40, 900),
+    { ...row("github:linux-2-core", "ubuntu-latest", 0.006, 2400, 1500, 6200), size: { vcpus: 2 } },
+    {
+      ...row(
+        "blacksmith:blacksmith-4vcpu-ubuntu-2404",
+        "blacksmith-4vcpu-ubuntu-2404",
+        0.008,
+        600,
+        200,
+        1800,
+      ),
+      size: { vcpus: 4 },
+    },
+    row("self-hosted:default", "Self-hosted", 0, 300, 90, 1400),
   ];
   return {
     days,

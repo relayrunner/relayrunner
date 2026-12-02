@@ -177,7 +177,7 @@ describe("usage report", () => {
       // 2 short Linux minutes + 1 short macOS minute.
       shortCost: 0.074,
     });
-    const linux = report.byRunner.find((row) => row.runnerClass === "linux-2-core");
+    const linux = report.byRunner.find((row) => row.key === "github:linux-2-core");
     expect(linux).toMatchObject({ jobs: 4, shortJobs: 3, billedMinutes: 5, cost: 0.024 });
     // (4 billed - 147s run) * $0.006, plus the public job's free minute.
     expect(linux?.roundingCost).toBeCloseTo((4 - 147 / 60) * 0.006, 3);
@@ -189,6 +189,41 @@ describe("usage report", () => {
     // 12, 20 and 20s; 30 and 45s; 90s.
     expect(report.lengths.map((bucket) => bucket.jobs)).toEqual([0, 3, 2, 1, 0, 0, 0, 0]);
     expect(report.lengths.at(-1)?.under).toBeNull();
+  });
+
+  test("lists each provider's runners on their own, at their own prices, picks left out", async () => {
+    const { cookie, installationId } = await connectedWorkspace();
+    const blacksmith = {
+      labels: ["blacksmith-2vcpu-ubuntu-2404"],
+      runnerName: "blacksmith-1",
+      runnerGroupName: "blacksmith scale sets - blacksmith-2vcpu-ubuntu-2404",
+    };
+    await processWebhook(env, finished(installationId, 90, blacksmith));
+    await processWebhook(env, finished(installationId, 20, blacksmith));
+    await processWebhook(
+      env,
+      finished(installationId, 20, { labels: ["self-hosted"], runnerGroupName: "Default" }),
+    );
+    // The pick that routed a run: not a job of its own here, as on the rest of the page.
+    await processWebhook(
+      env,
+      finished(installationId, 5, {
+        labels: ["relayrunner"],
+        runnerName: "pick",
+        runnerGroupName: "Default",
+      }),
+    );
+
+    const report = await usage(cookie);
+    expect(report.totals.jobs).toBe(3);
+    expect(report.byRunner.map((row) => row.key).sort()).toEqual([
+      "blacksmith:blacksmith-2vcpu-ubuntu-2404",
+      "self-hosted:default",
+    ]);
+    const row = report.byRunner.find((each) => each.key.startsWith("blacksmith:"))!;
+    expect(row).toMatchObject({ jobs: 2, billedMinutes: 3, size: { vcpus: 2 } });
+    expect(row.perMinute).toBeGreaterThan(0);
+    expect(row.cost).toBeCloseTo(3 * row.perMinute, 3);
   });
 
   test("counts a job on the retry when its rollups fail to write", async () => {

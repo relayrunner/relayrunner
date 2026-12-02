@@ -1,10 +1,15 @@
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
-import { and, asc, eq, gte, isNotNull, isNull, lt, ne, sql } from "drizzle-orm";
+import { and, asc, eq, gte, isNotNull, isNull, lt, ne, not, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
-import type { PriceBook } from "@relayrunner/providers";
+import type { Environment } from "@relayrunner/api-types";
+import { type PriceBook, providerOfEnvironment } from "@relayrunner/providers";
 import { type Db, schema } from "../db/index.ts";
 import { purgeBefore } from "./purge.ts";
-import { BILLED_MINUTES, DURATION_MS } from "../reports/job-sql.ts";
+import { BILLED_MINUTES, DURATION_MS, PICK } from "../reports/job-sql.ts";
+import { environmentFor, nameMachines } from "../reports/environments.ts";
+import { jobPerMinute } from "../reports/provider-report.ts";
+import { isCatalogProvider } from "../providers/provider-catalog.ts";
+import { RELAYRUNNER_LABEL } from "../routing/labels.ts";
 import { jobFilterSql } from "../reports/run-filters.ts";
 import { hasRunFilters, type RunFilters } from "@relayrunner/api-types";
 import {
@@ -13,7 +18,6 @@ import {
   GITHUB_HOSTED_GROUP,
   pricePeriods,
   rateFor,
-  RUNNER_LABELS,
   type RunnerClass,
   runnerClass,
   SHORT_JOB_SECONDS,
@@ -376,8 +380,11 @@ const COUNTERS = [
 type Counters = Record<(typeof COUNTERS)[number], number>;
 
 export interface UsageRow extends Counters {
-  runnerClass: RunnerClass;
+  /** The runner environment's key, as on Performance › Runners. */
+  key: string;
   label: string;
+  /** The runner's size, when its label or machine says. */
+  size?: Environment["size"];
   /** USD per minute in a private repo. */
   perMinute: number;
 }
@@ -445,11 +452,24 @@ export async function usageReport(
   const rows = [...recent, ...older];
 
   const totals = zero();
-  const byRunner = new Map<RunnerClass, UsageRow>();
+  const byRunner = new Map<string, UsageRow>();
+  const envs = new Map<string, Environment>();
   const byRepository = new Map<string, UsageReport["byRepository"][number]>();
+  // Label sets repeat across repos and price periods: read each once.
+  const runners = new Map<string, Runner>();
   for (const row of rows) {
-    const cls = runnerClass(row.labels, row.runnerGroupName);
-    const perMinute = rateFor(book, cls, row.private, row.pricedAt);
+    const runner = runnerFor(runners, book, row, now);
+    const isPublic = row.private === false;
+    const perMinute =
+      jobPerMinute(
+        book,
+        runner.provider,
+        runner.env,
+        row.labels,
+        row.runnerGroupName,
+        row.pricedAt,
+        isPublic,
+      ) ?? rateFor(book, runner.cls, row.private, row.pricedAt);
     const runSeconds = Number(row.runMs) / 1000;
     const billedMinutes = Number(row.billedMinutes);
     const shortBilledMinutes = Number(row.shortBilledMinutes);
@@ -464,14 +484,16 @@ export async function usageReport(
       roundingCost: (billedMinutes - runSeconds / 60) * perMinute,
     };
     add(totals, sums);
-    const runner = byRunner.get(cls) ?? {
-      runnerClass: cls,
-      label: RUNNER_LABELS[cls],
-      perMinute: classRate(book, cls, now),
+    const { env } = runner;
+    envs.set(env.key, envs.get(env.key) ?? env);
+    const byEnv = byRunner.get(env.key) ?? {
+      key: env.key,
+      label: env.label,
+      perMinute: runner.perMinute,
       ...zero(),
     };
-    add(runner, sums);
-    byRunner.set(cls, runner);
+    add(byEnv, sums);
+    byRunner.set(env.key, byEnv);
 
     const repo = byRepository.get(row.repository) ?? {
       repository: row.repository,
@@ -484,6 +506,14 @@ export async function usageReport(
     repo.shortJobs += sums.shortJobs;
     repo.shortCost += sums.shortCost;
     byRepository.set(row.repository, repo);
+  }
+
+  // Machines by their names and sizes.
+  await nameMachines(db, workspaceId, envs);
+  for (const row of byRunner.values()) {
+    const env = envs.get(row.key)!;
+    row.label = env.label;
+    if (env.size) row.size = env.size;
   }
 
   return {
@@ -519,6 +549,7 @@ async function recentUsage(
       period: prices.period,
       labels: table.labels,
       runnerGroupName: table.runnerGroupName,
+      machineId: table.machineId,
       repository: table.repositoryFullName,
       private: schema.githubRepository.private,
       jobs: sql<number>`count(*)`,
@@ -545,6 +576,7 @@ async function recentUsage(
         isNotNull(table.startedAt),
         isNotNull(table.runnerName),
         ne(sql`coalesce(${table.conclusion}, '')`, "skipped"),
+        not(PICK),
         jobFilterSql(filters),
       ),
     )
@@ -552,6 +584,7 @@ async function recentUsage(
       ...prices.groupBy,
       table.labels,
       table.runnerGroupName,
+      table.machineId,
       table.repositoryFullName,
       schema.githubRepository.private,
     );
@@ -588,6 +621,7 @@ async function dailyUsage(db: Db, book: PriceBook, workspaceId: string, { from, 
         eq(schema.workspace.id, workspaceId),
         gte(daily.day, new Date(from)),
         lt(daily.day, new Date(to)),
+        sql`lower(${daily.labels}) not like ${`%"${RELAYRUNNER_LABEL}"%`}`,
       ),
     )
     .groupBy(
@@ -600,8 +634,39 @@ async function dailyUsage(db: Db, book: PriceBook, workspaceId: string, { from, 
   return rows.map(({ period, ...row }) => ({
     ...row,
     runnerGroupName: row.runnerGroupName || null,
+    // The daily sums don't keep the machine: older machine jobs count under their group.
+    machineId: null,
     pricedAt: prices.at(Number(period)),
   }));
+}
+
+interface Runner {
+  env: Environment;
+  provider: string;
+  cls: RunnerClass;
+  /** What a minute costs there now, in a private repo, as the table shows it. */
+  perMinute: number;
+}
+
+function runnerFor(
+  runners: Map<string, Runner>,
+  book: PriceBook,
+  row: { labels: string[]; runnerGroupName: string | null; machineId: string | null },
+  now: number,
+): Runner {
+  const id = `${JSON.stringify(row.labels)}\0${row.runnerGroupName ?? ""}\0${row.machineId ?? ""}`;
+  let runner = runners.get(id);
+  if (!runner) {
+    const env = environmentFor(row.labels, row.runnerGroupName, row.machineId);
+    const provider = providerOfEnvironment(env.key, isCatalogProvider);
+    const cls = runnerClass(row.labels, row.runnerGroupName);
+    const perMinute =
+      jobPerMinute(book, provider, env, row.labels, row.runnerGroupName, now, false) ??
+      classRate(book, cls, now);
+    runner = { env, provider, cls, perMinute };
+    runners.set(id, runner);
+  }
+  return runner;
 }
 
 const total = <T>(rows: T[], value: (row: T) => number) =>
