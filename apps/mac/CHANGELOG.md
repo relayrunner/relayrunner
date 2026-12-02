@@ -1,5 +1,11 @@
 # @relayrunner/mac
 
+## 0.9.0
+
+### Minor Changes
+
+- bdc54ec: Settings › Linux VMs can keep each repo's Docker images between jobs, with a size per repo.
+
 ## 0.8.0
 
 ### Minor Changes
