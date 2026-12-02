@@ -2,7 +2,8 @@
 /*
  * The integrations index: cards for the featured runner clouds, then every hosted runner's plan and
  * list price in one table (src/lib/provider-table.ts), then the runners you host yourself. Each table
- * row links to the provider's page, which has the Evaluate button.
+ * row links to the provider's page, which has the Evaluate button. The Speed column compares each
+ * runner's build time with GitHub's own runner, from RunnersBench (src/lib/runnersbench.ts).
  */
 import Chevron from "../../components/Chevron.astro";
 import CloseBox from "../../components/CloseBox.astro";
@@ -19,6 +20,14 @@ import {
   UNPRICED_ROWS,
 } from "../../lib/provider-table";
 import { PRICES_AS_OF, PROVIDERS } from "../../lib/providers";
+import {
+  BENCH_AS_OF,
+  BENCH_BASELINE,
+  BENCH_URL,
+  benchLeaderboard,
+  speedCells,
+} from "../../lib/runnersbench";
+import { speedCellHtml } from "../../lib/speed-cell";
 
 const own = [
   {
@@ -98,6 +107,7 @@ const first = cellKey("linux", 2);
         <div class="int-seg" role="group" aria-labelledby="sort-label">
           <button type="button" data-sort="name" aria-pressed="true">Name</button>
           <button type="button" data-sort="price" aria-pressed="false">Price</button>
+          <button type="button" data-sort="speed" aria-pressed="false">Speed</button>
         </div>
       </div>
     </div>
@@ -106,6 +116,7 @@ const first = cellKey("linux", 2);
       <table data-runner-table>
         <colgroup>
           <col class="int-col-provider" />
+          <col class="int-col-speed" />
           <col class="int-col-price" />
           <col class="int-col-price" />
           <col class="int-col-plan" />
@@ -115,6 +126,9 @@ const first = cellKey("linux", 2);
         <thead>
           <tr>
             <th scope="col">Provider</th>
+            <th scope="col" class="int-speed">
+              <a href={benchLeaderboard("linux")} data-speed-head>Speed<span class="int-wide"> vs GitHub</span></a>
+            </th>
             <th scope="col" class="num">Per minute</th>
             <th scope="col" class="num int-wide">Per hour</th>
             <th scope="col" class="int-after-price int-wide">Plan</th>
@@ -142,6 +156,7 @@ const first = cellKey("linux", 2);
                 <tr
                   data-row
                   data-cells={JSON.stringify(cells)}
+                  data-speed={JSON.stringify(speedCells(row.id))}
                   hidden={!cell}
                 >
                   <th scope="row">
@@ -155,14 +170,15 @@ const first = cellKey("linux", 2);
                       </span>
                     </a>
                   </th>
+                  <td class="int-speed" data-speed-cell set:html={speedCellHtml(speedCells(row.id).linux, "linux")} />
                   <td class="num" data-min>
                     {cell && minuteText(cell.usd)}
                   </td>
                   <td class="num int-mute int-wide" data-hour>
                     {cell && hourText(cell.usd)}
                   </td>
-                  <td class="int-after-price int-wide">{row.plan}</td>
-                  <td class="int-mute int-wide">{row.included}</td>
+                  <td class="int-after-price int-wide int-wrap">{row.plan}</td>
+                  <td class="int-mute int-wide int-wrap">{row.included}</td>
                   <td class="int-go"><Chevron /></td>
                 </tr>
               );
@@ -170,7 +186,7 @@ const first = cellKey("linux", 2);
           }
           {
             UNPRICED_ROWS.map((row) => (
-              <tr class="int-unpriced">
+              <tr class="int-unpriced" data-speed={JSON.stringify(speedCells(row.id))}>
                 <th scope="row">
                   <a href={integrationPath(row.id)}>
                     <img src={`/providers/${row.id}.svg`} alt="" width="28" height="28" />
@@ -179,6 +195,7 @@ const first = cellKey("linux", 2);
                     </span>
                   </a>
                 </th>
+                <td class="int-speed" data-speed-cell set:html={speedCellHtml(speedCells(row.id).linux, "linux")} />
                 <td colspan="4" class="num int-mute int-why">
                   {row.why}
                 </td>
@@ -193,6 +210,12 @@ const first = cellKey("linux", 2);
       {PRICES_AS_OF}, list prices and plans from each provider's own pricing page. Plan is
       the cheapest one you can run real CI on, leaving out trials and one-machine free tiers, and each
       provider's page lists them all. Per minute is past any included minutes.
+    </p>
+    <p class="int-note">
+      Speed is how fast each provider's 4 vCPU runner built Redis compared with GitHub's own runner on
+      the same platform (the 4-core runner on Linux, {BENCH_BASELINE.linux} s on x64, and the 3-core
+      macos-26 on Mac), median of 3 runs, from <a href={BENCH_URL}>RunnersBench</a> as of {BENCH_AS_OF}.
+      It doesn't change with the size you pick. We aren't affiliated with RunnersBench.
     </p>
 
     <h2 class="kicker">Runners you host</h2>
@@ -226,8 +249,11 @@ const first = cellKey("linux", 2);
 </LandingPage>
 
 <script>
-  // Shows the providers with a runner for the picked platform and size, sorted by name or price. Without
-  // this the table shows 2 vCPU Linux x64 runners, sorted by name.
+  // Shows the providers with a runner for the picked platform and size, sorted by name, price or speed,
+  // and each one's speed on that platform. Without this the table shows 2 vCPU Linux x64 runners, sorted
+  // by name.
+  import { type SpeedCell, speedCellHtml } from "../../lib/speed-cell";
+
   interface Cell {
     label: string;
     vcpus: number;
@@ -238,6 +264,9 @@ const first = cellKey("linux", 2);
 
   const controls = document.querySelector<HTMLElement>("[data-runner-table-controls]");
   const tbody = document.querySelector<HTMLTableElement>("[data-runner-table]")?.tBodies[0];
+  const speedHead = document.querySelector<HTMLAnchorElement>("[data-speed-head]");
+  // RunnersBench's leaderboard tab for each platform it measures.
+  const BENCH_TABS: Record<string, string> = { linux: "x64", arm: "arm64", macos: "macos" };
   if (controls && tbody) {
     controls.hidden = false;
     const rows = [...tbody.querySelectorAll<HTMLTableRowElement>("tr[data-row]")];
@@ -250,6 +279,16 @@ const first = cellKey("linux", 2);
       }
     };
 
+    // Repaints a row's speed for the picked platform and returns it, or 0 when there's none.
+    const paintSpeed = (row: HTMLTableRowElement): number => {
+      const speed = (JSON.parse(row.dataset.speed!) as Record<string, SpeedCell>)[state.platform];
+      row.querySelector<HTMLElement>("[data-speed-cell]")!.innerHTML = speedCellHtml(
+        speed,
+        state.platform,
+      );
+      return speed?.speed ?? 0;
+    };
+
     const render = () => {
       const mac = state.platform === "macos";
       const key = mac ? "macos" : `${state.platform}-${state.size}`;
@@ -259,6 +298,8 @@ const first = cellKey("linux", 2);
       for (const button of controls.querySelectorAll<HTMLButtonElement>("[data-size]")) {
         button.disabled = mac;
       }
+      const tab = BENCH_TABS[state.platform];
+      if (speedHead && tab) speedHead.href = `https://runnersbench.com/?pick=redis_build#${tab}`;
       const shown = rows.flatMap((row) => {
         const cell = (JSON.parse(row.dataset.cells!) as Record<string, Cell>)[key];
         // A provider with no runner for this platform and size leaves the table.
@@ -270,9 +311,12 @@ const first = cellKey("linux", 2);
           : cell.label;
         row.querySelector<HTMLElement>("[data-min]")!.textContent = cell.min;
         row.querySelector<HTMLElement>("[data-hour]")!.textContent = cell.hour;
-        return [{ row, usd: cell.usd }];
+        return [{ row, usd: cell.usd, speed: paintSpeed(row) }];
       });
+      for (const row of unpriced) paintSpeed(row);
       if (state.sort === "price") shown.sort((a, b) => a.usd - b.usd);
+      // Fastest first; runners without a speed keep their name order at the end.
+      if (state.sort === "speed") shown.sort((a, b) => b.speed - a.speed);
       const order = shown.map((each) => each.row);
       tbody.append(...order, ...unpriced);
     };
