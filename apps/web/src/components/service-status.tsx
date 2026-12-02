@@ -106,7 +106,10 @@ export function StatusBanner() {
         <StatusDot state="degraded" />
         <span className="min-w-0 flex-1 truncate">
           <span className="font-medium">{upstreamLabel(upstream)}</span>
-          <span className="text-muted-foreground"> · Jobs that run there may be slow or fail</span>
+          <span className="text-muted-foreground">
+            {" "}
+            · Workflow runs may start late or fail, whichever runner they use
+          </span>
         </span>
         <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
           Status page
