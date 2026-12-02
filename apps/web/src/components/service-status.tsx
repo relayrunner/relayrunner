@@ -7,7 +7,10 @@ export const STATUS_URL = "https://status.relayrunner.dev";
 
 export type ServiceState = "operational" | "degraded" | "downtime" | "maintenance";
 
-export type ServiceStatus = { state: ServiceState; incident?: string };
+/** An upstream service the status page follows, such as GitHub Actions, while it has trouble. */
+export type UpstreamStatus = { name: string; state: "degraded" | "downtime" };
+
+export type ServiceStatus = { state: ServiceState; incident?: string; upstream?: UpstreamStatus };
 
 const LABELS: Record<ServiceState, string> = {
   operational: "All systems operational",
@@ -26,21 +29,30 @@ const DOT: Record<ServiceState, string> = {
 /** How often an open dashboard asks again. The API caches Better Stack's answer for a minute. */
 const REFRESH_MS = 120_000;
 
+/** What an upstream service's trouble reads as, such as "GitHub Actions is down". */
+function upstreamLabel({ name, state }: UpstreamStatus) {
+  return state === "downtime" ? `${name} is down` : `${name} is degraded`;
+}
+
 /**
- * RelayRunner's own status from GET /api/status (status.relayrunner.dev, read by the API). Until
- * the first answer, and when the status page can't be read, it reads as operational: a missing
- * status never puts a banner up.
+ * RelayRunner's own status from GET /api/status (status.relayrunner.dev, read by the API), and the
+ * worst upstream service with trouble. Until the first answer, and when the status page can't be
+ * read, it reads as operational: a missing status never puts a banner up.
  */
 export function useServiceStatus(): ServiceStatus {
   const { data } = useQuery({
     queryKey: ["service-status"],
-    queryFn: () => api<{ state: ServiceState | null; incident: string | null }>("/status"),
+    queryFn: () =>
+      api<{ state: ServiceState | null; incident: string | null; upstream?: UpstreamStatus[] }>(
+        "/status",
+      ),
     refetchInterval: REFRESH_MS,
     staleTime: REFRESH_MS / 2,
   });
+  const upstream = data?.upstream?.[0];
   // A state this build doesn't know reads as operational too, rather than a blank label.
-  if (!data?.state || !(data.state in LABELS)) return { state: "operational" };
-  return { state: data.state, incident: data.incident ?? undefined };
+  if (!data?.state || !(data.state in LABELS)) return { state: "operational", upstream };
+  return { state: data.state, incident: data.incident ?? undefined, upstream };
 }
 
 export function StatusDot({ state, className }: { state: ServiceState; className?: string }) {
@@ -54,28 +66,55 @@ export function StatusDot({ state, className }: { state: ServiceState; className
   );
 }
 
-/** The sidebar's status row: a dot and the short state, linking to the status page. */
+/**
+ * The sidebar's status row: a dot and the short state, linking to the status page. RelayRunner's
+ * own trouble comes first; while it's operational, an upstream outage shows as degraded.
+ */
 export function StatusLink({ className }: { className?: string }) {
-  const { state } = useServiceStatus();
-  const label = state === "operational" ? "Status" : LABELS[state];
+  const { state, upstream } = useServiceStatus();
+  const showUpstream = state === "operational" && upstream;
+  const dot = showUpstream ? "degraded" : state;
+  const title = showUpstream ? upstreamLabel(upstream) : LABELS[state];
+  const label = showUpstream ? upstream.name : state === "operational" ? "Status" : LABELS[state];
   return (
     <a
       href={STATUS_URL}
-      title={LABELS[state]}
-      className={cn(className, state !== "operational" && "text-sidebar-accent-foreground")}
+      title={title}
+      className={cn(className, dot !== "operational" && "text-sidebar-accent-foreground")}
     >
       <span className="flex size-4 shrink-0 items-center justify-center">
-        <StatusDot state={state} />
+        <StatusDot state={dot} />
       </span>
       <span className="group-data-[collapsed]/sidebar:sr-only">{label}</span>
     </a>
   );
 }
 
-/** A thin bar over every page while something is wrong, with the incident's title. */
+/**
+ * A thin bar over every page while something is wrong, with the incident's title. While
+ * RelayRunner is operational and an upstream service isn't, the bar names that service instead.
+ */
 export function StatusBanner() {
-  const { state, incident } = useServiceStatus();
-  if (state === "operational") return null;
+  const { state, incident, upstream } = useServiceStatus();
+  if (state === "operational") {
+    if (!upstream) return null;
+    return (
+      <a
+        href={STATUS_URL}
+        className="flex items-center gap-2.5 border-b border-run/30 bg-run/10 px-4 py-2 text-[13px] transition-colors hover:bg-run/15 sm:px-8"
+      >
+        <StatusDot state="degraded" />
+        <span className="min-w-0 flex-1 truncate">
+          <span className="font-medium">{upstreamLabel(upstream)}</span>
+          <span className="text-muted-foreground"> · Jobs that run there may be slow or fail</span>
+        </span>
+        <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
+          Status page
+          <ArrowUpRightIcon aria-hidden className="size-3.5" />
+        </span>
+      </a>
+    );
+  }
   return (
     <a
       href={STATUS_URL}

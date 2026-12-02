@@ -266,7 +266,8 @@ const ANSWERS: [RegExp, Answer][] = [
   [/^\/workspaces\/[^/]+\/provider-health$/, () => sampleHealth()],
   // Every flag on, to show what's behind them.
   [/^\/flags$/, () => allFlags(true)],
-  // `localStorage["rr-status-preview"] = "degraded"` (or downtime, maintenance) previews the banner.
+  // `localStorage["rr-status-preview"] = "degraded"` (or downtime, maintenance) previews the banner,
+  // and "github" previews an upstream GitHub Actions outage.
   [/^\/status$/, () => sampleServiceStatus()],
 ];
 
@@ -363,8 +364,17 @@ const SAMPLE_INCIDENTS: Record<string, string> = {
 
 function sampleServiceStatus() {
   const state = localStorage.getItem("rr-status-preview");
-  if (!state || !(state in SAMPLE_INCIDENTS)) return { state: "operational", incident: null };
-  return { state, incident: SAMPLE_INCIDENTS[state] };
+  if (state === "github") {
+    return {
+      state: "operational",
+      incident: null,
+      upstream: [{ name: "GitHub Actions", state: "downtime" }],
+    };
+  }
+  if (!state || !(state in SAMPLE_INCIDENTS)) {
+    return { state: "operational", incident: null, upstream: [] };
+  }
+  return { state, incident: SAMPLE_INCIDENTS[state], upstream: [] };
 }
 
 function sampleBoatReadiness(sample: string | null) {
