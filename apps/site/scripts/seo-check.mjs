@@ -1,6 +1,7 @@
-// Checks every page in the sitemap against the rules Bing Webmaster Tools and Google flag, after
-// `astro build`. A broken rule fails the build, so a new page can't ship with, say, a title that
-// search results cut off. Warnings print but don't fail.
+// Checks every page in the sitemap against the rules Bing Webmaster Tools and Google flag, reading
+// the built pages in dist/. CI runs it after building the site (`pnpm build:site && pnpm
+// seo-check`), so a pull request can't add a page with, say, a title search results cut off. It
+// doesn't run in Workers Builds, so it never blocks a deploy. Warnings print but don't fail.
 //
 // Errors: a <title> over 60 characters (Google cuts titles off there; Bing flags them a little
 // later) or shared with another page; a meta description missing or outside 25 to 160 characters;

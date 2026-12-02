@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "astro dev",
-    "build": "astro build && node scripts/postbuild.mjs && node scripts/seo-check.mjs",
+    "build": "astro build && node scripts/postbuild.mjs",
+    "seo-check": "node scripts/seo-check.mjs",
     "preview": "wrangler dev",
     "typecheck": "astro sync && tsc --noEmit",
     "images": "node scripts/images.mjs",
