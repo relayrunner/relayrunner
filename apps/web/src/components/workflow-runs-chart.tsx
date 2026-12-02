@@ -3,7 +3,7 @@
 // evaluation runs as rings. A run can use more than one runner, so runs take no runner's color.
 // Under them, like volume under a stock chart, a bar per run (or per few runs, where they crowd)
 // of the job time it took, stacked by the runner each job ran on.
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import {
   Bar,
   type BarShapeProps,
@@ -85,15 +85,13 @@ export function WorkflowRunsChart({
 }) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const cost = metric === "cost";
-  const format = cost ? costText : clock;
-  const left = cost ? 52 : 44;
-  const plotWidth = Math.max(width - left - RIGHT, 1);
-  const slot = plotWidth / Math.max(runs.length, 1);
-  const size = Math.max(1, Math.ceil(MIN_BAR / slot));
+  const plotWidth = Math.max(width - leftOf(metric) - RIGHT, 1);
+  const size = Math.max(1, Math.ceil(MIN_BAR / (plotWidth / Math.max(runs.length, 1))));
 
-  // The p50, p90 and max over the chart follow the hovered run.
+  // The p50, p90 and max over the chart follow the hovered run. Only they re-render on hover: the
+  // plot is memoized, as redrawing hundreds of dots and bars per mouse move drops frames.
   const [hovered, setHovered] = useState<Hovered>();
-  const { rows, groups, routed, evaluation, typical } = useMemo(() => {
+  const { rows, groups, routed, typical } = useMemo(() => {
     const groups = groupRuns(
       runs.map((run, index) => ({ run, index })),
       size,
@@ -123,11 +121,67 @@ export function WorkflowRunsChart({
       rows,
       groups,
       routed,
-      evaluation: valued.filter((row) => row.run.evaluation),
       typical: typicalOf(routed.map((row) => row.value!)),
     };
   }, [runs, metric, size]);
 
+  return (
+    <div ref={ref} className="grid w-full gap-3">
+      {typical && (
+        <ChartStats
+          stats={hovered ?? typical}
+          format={cost ? costText : spanText}
+          mark={<MedianMark />}
+          dim={!hovered && typical.count < MIN_TYPICAL}
+          note={hovered ? aroundText(hovered.at) : plural(typical.count, "run")}
+        />
+      )}
+      {width > 0 && (
+        <RunsPlot
+          rows={rows}
+          groups={groups}
+          routed={routed}
+          runners={runners}
+          metric={metric}
+          width={width}
+          size={size}
+          onHover={setHovered}
+        />
+      )}
+    </div>
+  );
+}
+
+type Group = { first: number; runs: WorkflowRunPoint[]; byRunner: Map<string, number> };
+
+const leftOf = (metric: ChartMetric) => (metric === "cost" ? 52 : 44);
+
+/** The plot itself, memoized so hovering (which moves the stats above it) doesn't redraw it. */
+const RunsPlot = memo(function RunsPlot({
+  rows,
+  groups,
+  routed,
+  runners,
+  metric,
+  width,
+  size,
+  onHover,
+}: {
+  rows: Row[];
+  groups: Group[];
+  routed: Row[];
+  runners: ChartRunner[];
+  metric: ChartMetric;
+  width: number;
+  /** Runs per volume bar. */
+  size: number;
+  onHover: (hovered: Hovered | undefined) => void;
+}) {
+  const cost = metric === "cost";
+  const format = cost ? costText : clock;
+  const left = leftOf(metric);
+  const plotWidth = Math.max(width - left - RIGHT, 1);
+  const slot = plotWidth / Math.max(rows.length, 1);
   const max =
     Math.max(
       ...rows.map((row) => row.value ?? 0),
@@ -144,141 +198,155 @@ export function WorkflowRunsChart({
   const axis = useMemo(
     () =>
       orderAxis(
-        runs.map((run) => run.at),
+        rows.map((row) => row.run.at),
         plotWidth,
       ),
-    [runs, plotWidth],
+    [rows, plotWidth],
+  );
+
+  // Stable across renders, so Recharts keeps its bars and dots instead of remounting them.
+  const volumeBars = useMemo(
+    () =>
+      runners.map((runner) => ({
+        runner,
+        dataKey: (row: Row) => row.volume?.get(runner.key),
+        // A bar spans every run in its group, from the group's first.
+        shape: ({ x = 0, y, width = 0, height, payload }: BarShapeProps) => (
+          <rect
+            x={x + width / 2 - (payload as Row).volumeOffset! * slot}
+            y={y}
+            width={barWidth}
+            height={height}
+            fill={runner.color}
+          />
+        ),
+      })),
+    [runners, slot, barWidth],
   );
 
   return (
-    <div ref={ref} className="grid w-full gap-3">
-      {typical && (
-        <ChartStats
-          stats={hovered ?? typical}
-          format={cost ? costText : spanText}
-          mark={<MedianMark />}
-          dim={!hovered && typical.count < MIN_TYPICAL}
-          note={hovered ? aroundText(hovered.at) : plural(typical.count, "run")}
+    <ChartContainer config={{}} className="aspect-auto w-full" style={{ height: HEIGHT }}>
+      <ComposedChart
+        data={rows}
+        aria-label={`${cost ? "Cost" : metric === "wait" ? "Wait" : "Time"} of each successful run in order, with the job time each run used by runner`}
+        margin={{ top: TOP, right: RIGHT, bottom: 0, left: 0 }}
+      >
+        <CartesianGrid vertical={false} yAxisId="value" stroke="var(--border)" />
+        {axis.dayLines.map((index) => (
+          <ReferenceLine key={index} x={index} yAxisId="value" {...axis.dayLine} />
+        ))}
+        <XAxis {...axis.props} height={AXIS} axisLine={{ stroke: "var(--border)" }} />
+        {/* Both axes span the plot: values in its top PLOT px, the volume bars in its bottom VOLUME px. */}
+        <YAxis
+          yAxisId="value"
+          domain={[(-yMax * (GAP + VOLUME)) / PLOT, yMax]}
+          ticks={ticks}
+          tickFormatter={format}
+          width={left}
+          tickLine={false}
+          axisLine={false}
+          fontSize={11}
+          allowDataOverflow
         />
-      )}
-      {width > 0 && (
-        <ChartContainer config={{}} className="aspect-auto w-full" style={{ height: HEIGHT }}>
-          <ComposedChart
-            data={rows}
-            aria-label={`${cost ? "Cost" : metric === "wait" ? "Wait" : "Time"} of each successful run in order, with the job time each run used by runner`}
-            margin={{ top: TOP, right: RIGHT, bottom: 0, left: 0 }}
-          >
-            <CartesianGrid vertical={false} yAxisId="value" stroke="var(--border)" />
-            {axis.dayLines.map((index) => (
-              <ReferenceLine key={index} x={index} yAxisId="value" {...axis.dayLine} />
-            ))}
-            <XAxis {...axis.props} height={AXIS} axisLine={{ stroke: "var(--border)" }} />
-            {/* Both axes span the plot: values in its top PLOT px, the volume bars in its bottom VOLUME px. */}
-            <YAxis
-              yAxisId="value"
-              domain={[(-yMax * (GAP + VOLUME)) / PLOT, yMax]}
-              ticks={ticks}
-              tickFormatter={format}
-              width={left}
-              tickLine={false}
-              axisLine={false}
-              fontSize={11}
-              allowDataOverflow
-            />
-            <YAxis
-              yAxisId="volume"
-              hide
-              domain={[0, (volumeMax * (PLOT + GAP + VOLUME)) / VOLUME]}
-              allowDataOverflow
-            />
-            <ChartTooltip
-              cursor={DASHED_CURSOR}
-              isAnimationActive={false}
-              content={({ active, label }) => {
-                const row = active ? rowAt(rows, label) : undefined;
-                const group = row && groups[row.group];
-                if (!group) return null;
-                return (
-                  <div className={TIP_CARD}>
-                    <RunsTip
-                      runs={group.runs}
-                      byRunner={group.byRunner}
-                      runners={runners}
-                      metric={metric}
-                    />
-                  </div>
-                );
-              }}
-            />
-            {runners.map((runner) => (
-              <Bar
-                key={runner.key}
-                yAxisId="volume"
-                stackId="volume"
-                dataKey={(row: Row) => row.volume?.get(runner.key)}
-                fill={runner.color}
-                // A bar spans every run in its group, from the group's first.
-                shape={({ x = 0, y, width = 0, height, payload }: BarShapeProps) => (
-                  <rect
-                    x={x + width / 2 - (payload as Row).volumeOffset! * slot}
-                    y={y}
-                    width={barWidth}
-                    height={height}
-                    fill={runner.color}
-                  />
-                )}
-                tooltipType="none"
-                isAnimationActive={false}
-              />
-            ))}
-            <Scatter
-              yAxisId="value"
-              data={routed}
-              dataKey="value"
-              shape={({ cx, cy }: { cx?: number; cy?: number }) => (
-                <circle cx={cx} cy={cy} r={2.5} fill="var(--muted-foreground)" fillOpacity={0.4} />
-              )}
-              tooltipType="none"
-              isAnimationActive={false}
-            />
-            {routed.length > 1 && (
-              <Line
-                yAxisId="value"
-                dataKey={(row: Row) => row.spread?.median}
-                connectNulls
-                stroke="var(--foreground)"
-                strokeWidth={2}
-                strokeLinejoin="round"
-                dot={false}
-                activeDot={false}
-                tooltipType="none"
-                isAnimationActive={false}
-              />
-            )}
-            <Scatter
-              yAxisId="value"
-              data={evaluation}
-              dataKey="value"
-              shape={({ cx, cy }: { cx?: number; cy?: number }) => (
-                <circle
-                  cx={cx}
-                  cy={cy}
-                  r={4.5}
-                  fill="var(--card)"
-                  stroke="var(--foreground)"
-                  strokeWidth={1.5}
+        <YAxis
+          yAxisId="volume"
+          hide
+          domain={[0, (volumeMax * (PLOT + GAP + VOLUME)) / VOLUME]}
+          allowDataOverflow
+        />
+        <ChartTooltip
+          cursor={DASHED_CURSOR}
+          isAnimationActive={false}
+          content={({ active, label }) => {
+            const row = active ? rowAt(rows, label) : undefined;
+            const group = row && groups[row.group];
+            if (!group) return null;
+            return (
+              <div className={TIP_CARD}>
+                <RunsTip
+                  runs={group.runs}
+                  byRunner={group.byRunner}
+                  runners={runners}
+                  metric={metric}
                 />
-              )}
-              tooltipType="none"
-              isAnimationActive={false}
-            />
-            <HoverReport rows={rows} pick={hoverSpread} onHover={setHovered} />
-          </ComposedChart>
-        </ChartContainer>
-      )}
-    </div>
+              </div>
+            );
+          }}
+        />
+        {volumeBars.map(({ runner, dataKey, shape }) => (
+          <Bar
+            key={runner.key}
+            yAxisId="volume"
+            stackId="volume"
+            dataKey={dataKey}
+            fill={runner.color}
+            shape={shape}
+            tooltipType="none"
+            isAnimationActive={false}
+          />
+        ))}
+        <Scatter
+          yAxisId="value"
+          dataKey={routedValue}
+          shape={RunDot}
+          tooltipType="none"
+          isAnimationActive={false}
+        />
+        {routed.length > 1 && (
+          <Line
+            yAxisId="value"
+            dataKey={medianOf}
+            connectNulls
+            stroke="var(--foreground)"
+            strokeWidth={2}
+            strokeLinejoin="round"
+            dot={false}
+            activeDot={false}
+            tooltipType="none"
+            isAnimationActive={false}
+          />
+        )}
+        <Scatter
+          yAxisId="value"
+          dataKey={evaluationValue}
+          shape={EvaluationDot}
+          tooltipType="none"
+          isAnimationActive={false}
+        />
+        <HoverReport rows={rows} pick={hoverSpread} onHover={onHover} />
+      </ComposedChart>
+    </ChartContainer>
   );
-}
+});
+
+const medianOf = (row: Row) => row.spread?.median;
+
+// The dots read the chart's own rows, with no value where a run isn't theirs. A Scatter given its
+// own `data` adds those rows' x values to the axis again, and Recharts' hover then lands on the
+// wrong run (often the last) instead of the one under the cursor.
+const routedValue = (row: Row) => (row.run.evaluation ? null : row.value);
+const evaluationValue = (row: Row) => (row.run.evaluation ? row.value : null);
+
+type DotProps = { cx?: number; cy?: number };
+
+/** A routed run. */
+const RunDot = ({ cx, cy }: DotProps) =>
+  cy == null || Number.isNaN(cy) ? null : (
+    <circle cx={cx} cy={cy} r={2.5} fill="var(--muted-foreground)" fillOpacity={0.4} />
+  );
+
+/** An evaluation run, as a ring. */
+const EvaluationDot = ({ cx, cy }: DotProps) =>
+  cy == null || Number.isNaN(cy) ? null : (
+    <circle
+      cx={cx}
+      cy={cy}
+      r={4.5}
+      fill="var(--card)"
+      stroke="var(--foreground)"
+      strokeWidth={1.5}
+    />
+  );
 
 const hoverSpread = (row: Row): Hovered | undefined =>
   row.spread && { ...row.spread, at: row.run.at };
