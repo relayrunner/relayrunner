@@ -131,6 +131,8 @@ export interface Run {
   /** The commit the run is for. Null when only job data is known. */
   sha: string | null;
   branch: string | null;
+  /** The repository's default branch when the run was stored, so lists can pin it. */
+  defaultBranch: string | null;
   pullRequest: number | null;
   url: string;
   status: RunStatus;
@@ -292,6 +294,7 @@ const detailColumns = {
   repositoryId: table.repositoryId,
   displayTitle: table.displayTitle,
   headSha: table.headSha,
+  defaultBranch: table.defaultBranch,
   pullRequestNumber: table.pullRequestNumber,
   htmlUrl: table.htmlUrl,
 };
@@ -303,6 +306,7 @@ type DetailRow = Pick<
   | "actorLogin"
   | "agent"
   | "headBranch"
+  | "defaultBranch"
   | "headSha"
   | "pullRequestNumber"
   | "htmlUrl"
@@ -321,6 +325,7 @@ function runFields(
     agent: row ? runAgent(row.agent, row.headBranch) : null,
     sha: row?.headSha ?? null,
     branch: row?.headBranch ?? null,
+    defaultBranch: row?.defaultBranch ?? null,
     pullRequest: row?.pullRequestNumber ?? null,
     url:
       row?.htmlUrl ??

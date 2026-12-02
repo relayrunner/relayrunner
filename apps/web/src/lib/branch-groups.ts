@@ -4,6 +4,8 @@ export type BranchGroup<Item> = {
   repository: string;
   branch: string | null;
   pullRequest: { number: number; title: string | null } | null;
+  /** The repository's default branch, as GitHub named it on the group's runs. */
+  isDefault: boolean;
   items: Item[];
 };
 
@@ -15,6 +17,8 @@ type Groupable = {
   /** A PR run's title is the PR's; a push's is its commit message. */
   title: string | null;
   sha: string | null;
+  /** The repository's default branch when the run was stored. Null when unknown. */
+  defaultBranch?: string | null;
 };
 
 /**
@@ -34,6 +38,7 @@ export function groupByBranch<Item extends Groupable>(items: Item[]): BranchGrou
         repository: item.repository,
         branch: item.branch,
         pullRequest: null,
+        isDefault: false,
         items: [],
       };
       groups.set(key, group);
@@ -42,6 +47,7 @@ export function groupByBranch<Item extends Groupable>(items: Item[]): BranchGrou
     if (!group.pullRequest && item.pullRequest !== null) {
       group.pullRequest = { number: item.pullRequest, title: item.title };
     }
+    if (item.branch !== null && item.branch === item.defaultBranch) group.isDefault = true;
     group.items.push(item);
   });
   // A group's commits newest first, each commit's items together, so back-to-back pushes read apart.
@@ -53,13 +59,11 @@ export function groupByBranch<Item extends Groupable>(items: Item[]): BranchGrou
   return [...groups.values()];
 }
 
-const DEFAULT_BRANCHES = new Set(["main", "master"]);
-
-/** A repository's main line: main or master, not a pull request's branch. */
+/** A repository's default branch, unless a pull request came from it. */
 export const isDefaultBranch = (group: BranchGroup<unknown>) =>
-  group.pullRequest === null && group.branch !== null && DEFAULT_BRANCHES.has(group.branch);
+  group.isDefault && group.pullRequest === null;
 
-/** The groups with the main line first, since a busy main would otherwise push PRs around. */
+/** The groups with the default branch first, since a busy one would otherwise push PRs around. */
 export function pinDefaultBranch<Group extends BranchGroup<unknown>>(groups: Group[]): Group[] {
   const pinned: Group[] = [];
   const rest: Group[] = [];

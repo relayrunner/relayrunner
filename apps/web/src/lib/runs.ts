@@ -30,6 +30,8 @@ export type Run = {
   /** The commit the run is for. Null when only job data is known. */
   sha: string | null;
   branch: string | null;
+  /** The repository's default branch when the run was stored, so lists can pin it. */
+  defaultBranch: string | null;
   pullRequest: number | null;
   url: string;
   status: RunStatus;
@@ -131,7 +133,7 @@ export type JobUsage = {
 /** A job a runner finished (GET /api/runs/jobs). */
 export type HistoryJob = JobRun &
   // Its run's, null for runs from before they were stored.
-  Pick<Run, "sha" | "actor" | "agent" | "branch" | "pullRequest" | "title"> & {
+  Pick<Run, "sha" | "actor" | "agent" | "branch" | "defaultBranch" | "pullRequest" | "title"> & {
     repositoryId: number;
     repository: string;
     workflow: string | null;

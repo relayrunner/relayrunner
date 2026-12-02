@@ -89,6 +89,7 @@ export const sampleRunInfo = (n: number) => ({
   sha: sampleSha(n),
   actor: sampleActor(n),
   agent: runAgent(null, sampleBranch(n).branch),
+  defaultBranch: "main",
   ...sampleBranch(n),
 });
 
@@ -103,6 +104,7 @@ function sampleRun(run: Partial<Run> & Pick<Run, "runId">): Run {
     actor: sampleActor(run.runId),
     sha: sampleSha(run.runId),
     branch: "main",
+    defaultBranch: "main",
     pullRequest: null,
     url: "https://github.com",
     status: "completed",
