@@ -1,3 +1,4 @@
+import { RunnerLabels } from "@/components/runner-labels";
 import { sizeText } from "@relayrunner/providers";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -200,7 +201,7 @@ function Labels({ machine }: { machine: Machine }) {
   if (labels.length === 0) return null;
   return (
     <p className="flex items-center gap-1 pl-[38px] text-xs text-muted-foreground">
-      <span className="min-w-0 font-mono break-words">{labels.join(", ")}</span>
+      <RunnerLabels labels={labels} className="min-w-0" />
       <CopyButton text={labels.join(", ")} label="Copy labels" className="-my-1.5 shrink-0" />
     </p>
   );

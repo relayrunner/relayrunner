@@ -711,9 +711,19 @@ function addRunJobs(scope: Scope, signal: SignalId, found: RunJobRow[], billed: 
 }
 
 // A job's runs-on labels as people wrote them: a routed job's rr-<route> label is left out.
+const ROUTED_SUBJECT = "Routed jobs";
+
 function runnerSubject(labels: string[]) {
   const written = labels.filter((label) => routeIdFromLabels([label]) === null);
-  return written.length ? written.join(", ") : "Routed jobs";
+  return written.length ? written.join(", ") : ROUTED_SUBJECT;
+}
+
+/** Signals whose subject is a job's runs-on labels (runnerSubject). */
+const RUNNER_SIGNALS = new Set<SignalId>(["queue-waits", "runner-failures"]);
+
+/** A runner subject's labels again, or null for jobs that carried only RelayRunner's own. */
+function subjectLabels(subject: string) {
+  return subject === ROUTED_SUBJECT ? null : subject.split(", ");
 }
 
 // A job signal's subject: "workflow › job".
@@ -889,6 +899,8 @@ export interface SignalRow {
   workflowPath: string | null;
   /** On queue-waits rows, the runner's Job times environment key, for its panel. */
   runnerKey: string | null;
+  /** On runner rows (queue-waits, runner-failures), the runs-on labels the subject names. */
+  labels: string[] | null;
   count: number;
   minutes: number;
   /** Estimated USD. */
@@ -1074,6 +1086,7 @@ function summarize(found: FoundRow[], days: number, breakdown: boolean): Signals
       subject: row.subject,
       workflowPath: row.workflowPath,
       runnerKey: row.runnerKey,
+      labels: RUNNER_SIGNALS.has(id) ? subjectLabels(row.subject) : null,
       count: Number(row.count),
       minutes,
       cost,

@@ -40,6 +40,7 @@ export function sampleSignals(days: number, filter: SignalFilter = {}): SignalsR
     // Workflow rows link to their file; job rows don't, and runner rows open its panel.
     workflowPath: WORKFLOWS.has(subject) ? ".github/workflows/ci.yml" : null,
     runnerKey: SAMPLE_RUNNERS.has(subject) ? `github:${subject}` : null,
+    labels: SAMPLE_RUNNERS.has(subject) ? subject.split(", ") : null,
     count: Math.round(count * scale),
     minutes: Math.round(minutes * scale),
     cost: cost * scale,
