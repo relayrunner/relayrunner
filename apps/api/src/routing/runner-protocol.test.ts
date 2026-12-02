@@ -327,6 +327,31 @@ describe("latestRunnerVersion", () => {
     await expect(latestRunnerVersion({ now: 3 * RUNNER_VERSION_TTL_MS })).resolves.toBe("2.338.2");
   });
 
+  test("gives up when the lookup passes its timeout and uses the last known version", async () => {
+    vi.stubGlobal("fetch", redirect("2.338.2"));
+    await latestRunnerVersion({ now: 0 });
+    // The real timeout, shortened so the test doesn't wait the whole five seconds.
+    const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => realTimeout(5));
+    try {
+      vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => {
+        const signal = init?.signal;
+        if (!signal) throw new Error("the lookup must bound itself with a signal");
+        return new Promise<Response>((_resolve, reject) => {
+          signal.addEventListener("abort", () =>
+            reject(new DOMException("The operation timed out.", "TimeoutError")),
+          );
+        });
+      });
+      await expect(latestRunnerVersion({ now: 2 * RUNNER_VERSION_TTL_MS })).resolves.toBe(
+        "2.338.2",
+      );
+      expect(timeout).toHaveBeenCalledWith(5_000);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
   test("falls back to the newest saved release when GitHub fails and none is known", async () => {
     const db = createDb((await createTestEnv()).DB);
     await db.insert(schema.runnerRelease).values([
