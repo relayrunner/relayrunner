@@ -1,6 +1,6 @@
 ---
-title: Share your team's machines
-description: Pool the team's spare computers so anyone's jobs can use them.
+title: Share self-hosted GitHub Actions runners across your team
+description: Turn the team's spare computers into shared GitHub Actions runners, so anyone's jobs run on whichever one is free.
 sidebar:
   label: Team machines
 ---

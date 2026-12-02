@@ -1,6 +1,6 @@
 ---
-title: macOS and iOS builds on your Mac
-description: Run macOS jobs on a Mac you own, and fall back to hosted Macs when it's busy or asleep.
+title: Run macOS and iOS builds for GitHub Actions on your own Mac
+description: macOS minutes on GitHub Actions cost about ten times Linux minutes. Run Xcode and iOS builds on a Mac you own, and on a hosted Mac when yours is busy or asleep.
 sidebar:
   label: macOS builds
 ---
