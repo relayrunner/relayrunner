@@ -3,6 +3,9 @@ title: Fall back to GitHub-hosted runners when self-hosted runners are busy or o
 description: GitHub Actions has no built-in fallback for self-hosted runners. Route each job to your own runner when one is free, and to a GitHub-hosted runner when none is.
 sidebar:
   label: Self-hosted fallback
+head:
+  - tag: title
+    content: "Fall back to GitHub-hosted runners | RelayRunner"
 ---
 
 GitHub Actions has no fallback for self-hosted runners. A job with `runs-on: self-hosted` waits until one of your runners is free. If the runner is offline, the job waits until GitHub cancels it after 24 hours.

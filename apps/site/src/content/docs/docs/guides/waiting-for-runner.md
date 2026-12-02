@@ -1,8 +1,11 @@
 ---
 title: Fix "Waiting for a runner to pick up this job" in GitHub Actions
-description: Why a GitHub Actions job stays on "Waiting for a runner to pick up this job", how to fix each cause, and how to send the job to another runner when yours can't take it.
+description: Why a GitHub Actions job stays on "Waiting for a runner to pick up this job", how to fix each cause, and how to send it to another runner.
 sidebar:
   label: Waiting for a runner
+head:
+  - tag: title
+    content: 'Fix "Waiting for a runner to pick up this job" | RelayRunner'
 ---
 
 "Waiting for a runner to pick up this job" means GitHub has queued the job and no runner has taken it. GitHub doesn't say why, and cancels the job after 24 hours.

@@ -21,6 +21,8 @@ import type { Loader } from "astro/loaders";
 
 export const CHANGELOG_ID = "docs/changelog";
 export const FEED_PATH = "/changelog.xml";
+/** How many entries the combined changelog shows. */
+const ALL_LIMIT = 40;
 /** Versioned apps whose CHANGELOG.md (changesets) feeds the changelog, with their entry title prefix. */
 const RELEASES = [
   { kind: "CLI", prefix: "CLI", file: new URL("../../../cli/CHANGELOG.md", import.meta.url) },
@@ -75,7 +77,7 @@ const PAGES: { id: string; kind?: Kind; label: string; title: string; descriptio
     kind: "CLI",
     label: "CLI",
     title: "CLI changelog",
-    description: "What's new in each release of the relayrunner CLI.",
+    description: "What's new in each release of the RelayRunner CLI.",
   },
   {
     id: `${CHANGELOG_ID}/mac`,
@@ -209,10 +211,18 @@ function pageBody(page: (typeof PAGES)[number], entries: Entry[]) {
     other === page ? `**${other.label}**` : `[${other.label}](/${other.id})`,
   ).join(" · ");
   const intro = `Show: ${filter}\n\nFollow along with the [RSS feed](${FEED_PATH}).`;
-  const sections = entries
-    .filter((entry) => !page.kind || entry.kind === page.kind)
+  const shown = entries.filter((entry) => !page.kind || entry.kind === page.kind);
+  // The combined list stops at the newest entries, so the page stays under the size search engines
+  // read in full (Bing stops at 125 KB). Each list of one kind keeps everything.
+  const capped = !page.kind && shown.length > ALL_LIMIT;
+  const sections = shown
+    .slice(0, capped ? ALL_LIMIT : undefined)
     .map((entry) => `## ${entry.title}\n\n${metaLine(entry)}\n\n${entry.body}`);
-  return [intro, ...sections].join("\n\n");
+  const older = new Intl.ListFormat("en", { type: "conjunction" }).format(
+    PAGES.filter((other) => other.kind).map((other) => `[${other.label}](/${other.id})`),
+  );
+  const footer = capped ? [`Older entries are in the ${older} changelogs.`] : [];
+  return [intro, ...sections, ...footer].join("\n\n");
 }
 
 type LoaderContext = Parameters<Loader["load"]>[0];

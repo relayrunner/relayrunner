@@ -55,8 +55,8 @@ const lede = github
   ? "Jobs use GitHub minutes only when your own machines are busy. You change the order from the dashboard, not your workflows."
   : `Jobs go to your machines first and to ${name} when they're busy. You change the order from the dashboard, not your workflows.`;
 const description = github
-  ? "Route GitHub Actions jobs to GitHub-hosted runners as one step in a runner order with your own machines and hosted providers. Jobs use GitHub minutes only when your machines are busy, and you change the order from the dashboard."
-  : `Route GitHub Actions jobs to ${name} as one step in a runner order with your own machines and GitHub-hosted runners. Jobs go to your machines first and to ${name} when they're busy, and you change the order from the dashboard.`;
+  ? "Route GitHub Actions jobs to your own machines first and to GitHub-hosted runners when they're busy, so you use GitHub minutes only when you need them."
+  : `Route GitHub Actions jobs to your machines first and to ${name} when they're busy. Change the order from the dashboard, without editing workflows.`;
 
 // The same provider used directly, and as a step in a runner order.
 const alone = github
@@ -138,11 +138,11 @@ const faqData = {
 ---
 
 <LandingPage
-  title={`Route GitHub Actions jobs to ${who}`}
+  title={`Route GitHub Actions to ${who}`}
   {description}
   path={integrationPath(id)}
   image={`/og${integrationPath(id)}.png`}
-  imageAlt={`relayrunner: your machines first, ${name} when they're busy. A runner order sends a queued job past busy machines to ${who}.`}
+  imageAlt={`RelayRunner: your machines first, ${name} when they're busy. A runner order sends a queued job past busy machines to ${who}.`}
 >
   <script type="application/ld+json" slot="head" set:html={JSON.stringify(faqData)} />
 
