@@ -1,5 +1,5 @@
 // Usage › Overview's "Where jobs went": each repo's jobs, through how the router placed them, to the
-// provider that ran them, sized by jobs, billed minutes or estimated spend.
+// provider or runner size that ran them, sized by jobs, billed minutes or estimated spend.
 import { useEffect, useMemo, useState } from "react";
 import { RAW_RETENTION_DAYS, type RunFilters } from "@relayrunner/api-types";
 import {
@@ -24,11 +24,15 @@ import {
   type FlowRibbon,
   type FlowRoute,
   FLOW_MEASURES,
+  FLOW_RAN_ON,
+  type FlowRanOn,
   getRouterFlow,
   ROUTE_LABELS,
   type RouterFlow,
+  sizeKey,
   spreadLabels,
   sumOf,
+  UNKNOWN_SIZE,
 } from "@/lib/router-flow";
 import { rangeDays, type TimeRange } from "@/lib/time-range";
 import { money } from "@/lib/usage";
@@ -41,6 +45,8 @@ const MEASURES: Record<FlowMeasure, { label: string; noun: string }> = {
   cost: { label: "Spend", noun: "spend" },
 };
 const MEASURE_OPTIONS = FLOW_MEASURES.map((value) => ({ value, label: MEASURES[value].label }));
+const RAN_ON: Record<FlowRanOn, string> = { provider: "Provider", size: "Size" };
+const RAN_ON_OPTIONS = FLOW_RAN_ON.map((value) => ({ value, label: RAN_ON[value] }));
 
 const HEIGHT = 340;
 // Room above the nodes for the column heads.
@@ -49,7 +55,7 @@ const NODE = 8;
 // A label's two lines, with a little air.
 const LABEL = 30;
 const GAP = 14;
-// Room for the repo names on the left and the providers on the right.
+// Room for the repo names on the left and the providers or sizes on the right.
 const LEFT = 132;
 const RIGHT = 168;
 // Below this width the repo column goes and the chart starts at the router.
@@ -60,7 +66,11 @@ const HEADS: Record<FlowColumn, string> = {
   repository: "Repo",
   route: "Router",
   provider: "Ran on",
+  size: "Ran on",
 };
+
+/** A size key as people read it: "4 vCPU", or "Size unknown". */
+const sizeName = (key: string) => (key === UNKNOWN_SIZE ? "Size unknown" : `${key} vCPU`);
 
 /** A value with its unit: "1.2K jobs", "380 min", "$4.10". */
 function format(value: number, measure: FlowMeasure) {
@@ -76,7 +86,9 @@ const nodeName = (column: FlowColumn, key: string) =>
     ? ROUTE_LABELS[key as FlowRoute]
     : column === "provider"
       ? providerStyle(key).name
-      : key.slice(key.indexOf("/") + 1);
+      : column === "size"
+        ? sizeName(key)
+        : key.slice(key.indexOf("/") + 1);
 
 /** What the pointer is over: a ribbon, or a node and every ribbon through it. */
 type Hover = { ribbon?: FlowRibbon; node?: FlowNode; x: number; y: number };
@@ -86,11 +98,15 @@ export function RouterFlowChart({
   filters,
   measure,
   onMeasure,
+  ranOn,
+  onRanOn,
 }: {
   range: TimeRange;
   filters: RunFilters;
   measure: FlowMeasure;
   onMeasure: (measure: FlowMeasure) => void;
+  ranOn: FlowRanOn;
+  onRanOn: (ranOn: FlowRanOn) => void;
 }) {
   const [flow, setFlow] = useState<RouterFlow | null>(null);
   // By value, so a new filters object with the same filters (the page's search changing for
@@ -115,6 +131,8 @@ export function RouterFlowChart({
       flow={flow}
       measure={measure}
       onMeasure={onMeasure}
+      ranOn={ranOn}
+      onRanOn={onRanOn}
       longRange={rangeDays(range) > RAW_RETENTION_DAYS}
     />
   );
@@ -124,11 +142,15 @@ function FlowCard({
   flow,
   measure,
   onMeasure,
+  ranOn,
+  onRanOn,
   longRange,
 }: {
   flow: RouterFlow;
   measure: FlowMeasure;
   onMeasure: (measure: FlowMeasure) => void;
+  ranOn: FlowRanOn;
+  onRanOn: (ranOn: FlowRanOn) => void;
   /** The range reaches past the days the API keeps each job. */
   longRange: boolean;
 }) {
@@ -148,15 +170,19 @@ function FlowCard({
       }
       name="where-jobs-went"
       actions={
-        <OptionPicker
-          label="Size by"
-          options={MEASURE_OPTIONS}
-          value={measure}
-          onChange={onMeasure}
-        />
+        <>
+          <OptionPicker label="Ran on" options={RAN_ON_OPTIONS} value={ranOn} onChange={onRanOn} />
+          <span aria-hidden className="h-5 w-px bg-border" />
+          <OptionPicker
+            label="Size by"
+            options={MEASURE_OPTIONS}
+            value={measure}
+            onChange={onMeasure}
+          />
+        </>
       }
     >
-      {all > 0 && <FlowPlot links={links} measure={measure} />}
+      {all > 0 && <FlowPlot links={links} measure={measure} ranOn={ranOn} />}
       <p className="text-xs text-muted-foreground">
         {measure === "cost"
           ? `Estimated at list price. Self-hosted runners and GitHub's runners in public repos cost nothing, so they drop out.${flow.unpricedJobs ? ` ${count(flow.unpricedJobs)} jobs on runners without a known price aren't counted.` : ""}`
@@ -167,23 +193,29 @@ function FlowCard({
   );
 }
 
-function FlowPlot({ links, measure }: { links: RouterFlow["links"]; measure: FlowMeasure }) {
+function FlowPlot({
+  links,
+  measure,
+  ranOn,
+}: {
+  links: RouterFlow["links"];
+  measure: FlowMeasure;
+  ranOn: FlowRanOn;
+}) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<Hover | null>(null);
   const narrow = width < NARROW;
   const { columns, xs, layout } = useMemo(() => {
-    const columns: FlowColumn[] = narrow
-      ? ["route", "provider"]
-      : ["repository", "route", "provider"];
+    const columns: FlowColumn[] = narrow ? ["route", ranOn] : ["repository", "route", ranOn];
     const left = narrow ? 0 : LEFT;
     const xs = columns.map(
       (_, i) => left + ((width - left - RIGHT - NODE) * i) / (columns.length - 1),
     );
     const layout: FlowLayout = width
       ? flowLayout({ links, measure, columns, xs, height: HEIGHT - TOP, nodeWidth: NODE, gap: GAP })
-      : { total: 0, providers: [], nodes: [], ribbons: [] };
+      : { total: 0, providers: [], sizes: [], nodes: [], ribbons: [] };
     return { columns, xs, layout };
-  }, [links, measure, width, narrow]);
+  }, [links, measure, width, narrow, ranOn]);
   // Each node's label beside its middle, moved apart where small nodes crowd together.
   const labelY = useMemo(() => {
     const at = new Map<FlowNode, number>();
@@ -199,8 +231,11 @@ function FlowPlot({ links, measure }: { links: RouterFlow["links"]; measure: Flo
     }
     return at;
   }, [columns, layout]);
-  const colorOf = (provider: string) =>
-    provider === "other" ? "var(--job-none)" : seriesColor(layout.providers.indexOf(provider));
+  // Ribbons take the colour of where they end: a provider, or a size from smallest up.
+  const colorOf = (key: string) =>
+    key === "other" || key === UNKNOWN_SIZE
+      ? "var(--job-none)"
+      : seriesColor((ranOn === "size" ? layout.sizes : layout.providers).indexOf(key));
   const through = (node: FlowNode) => layout.ribbons.filter((r) => r[node.column] === node.key);
   const lit = hover && new Set(hover.ribbon ? [hover.ribbon] : through(hover.node!));
 
@@ -218,7 +253,10 @@ function FlowPlot({ links, measure }: { links: RouterFlow["links"]; measure: Flo
           mark={<ProviderMark provider={ribbon.provider} className={SMALL_MARK} />}
           title={`${nodeName("repository", ribbon.repository)} on ${nodeName("provider", ribbon.provider)}`}
         />
-        <TipNote>{ROUTE_LABELS[ribbon.route]}</TipNote>
+        <TipNote>
+          {ROUTE_LABELS[ribbon.route]}
+          {ribbon.size !== UNKNOWN_SIZE && ` · ${sizeName(ribbon.size)}`}
+        </TipNote>
         <TipStats
           stats={[
             countStat(jobs!, "job"),
@@ -230,8 +268,9 @@ function FlowPlot({ links, measure }: { links: RouterFlow["links"]; measure: Flo
     );
   };
   const nodeTip = (node: FlowNode) => {
-    // A provider splits by route; a repo or a route by provider.
-    const by: FlowColumn = node.column === "route" ? "provider" : "route";
+    // A route splits by the last column, a size by provider, and a repo or a provider by route.
+    const by: FlowColumn =
+      node.column === "route" ? ranOn : node.column === "size" ? "provider" : "route";
     const parts = new Map<string, number>();
     for (const ribbon of through(node))
       parts.set(ribbon[by], (parts.get(ribbon[by]) ?? 0) + ribbon.value);
@@ -264,7 +303,7 @@ function FlowPlot({ links, measure }: { links: RouterFlow["links"]; measure: Flo
             width={width}
             height={HEIGHT}
             role="img"
-            aria-label={`${MEASURES[measure].label} by repo, how the router placed them and the provider that ran them`}
+            aria-label={`${MEASURES[measure].label} by repo, how the router placed them and the ${ranOn === "size" ? "runner size" : "provider"} that ran them`}
             className="absolute inset-0 overflow-visible"
           >
             <defs>
@@ -281,7 +320,7 @@ function FlowPlot({ links, measure }: { links: RouterFlow["links"]; measure: Flo
                   >
                     {ribbon.paths.map((d, j) => (
                       <g key={j}>
-                        <path d={d} fill={colorOf(ribbon.provider)} fillOpacity={0.5} />
+                        <path d={d} fill={colorOf(ribbon[ranOn])} fillOpacity={0.5} />
                         {ribbon.route === "direct" && <path d={d} fill={`url(#${HATCH})`} />}
                       </g>
                     ))}
@@ -294,9 +333,7 @@ function FlowPlot({ links, measure }: { links: RouterFlow["links"]; measure: Flo
                   <g key={`${node.column}${node.key}`} onPointerMove={show({ node })}>
                     <rect
                       {...bar}
-                      fill={
-                        node.column === "provider" ? colorOf(node.key) : "var(--muted-foreground)"
-                      }
+                      fill={node.column === ranOn ? colorOf(node.key) : "var(--muted-foreground)"}
                     />
                     {node.column === "route" && node.key === "direct" && (
                       <rect {...bar} fill={`url(#${HATCH})`} />
@@ -332,7 +369,7 @@ function FlowPlot({ links, measure }: { links: RouterFlow["links"]; measure: Flo
               text={nodeName(node.column, node.key)}
               value={
                 format(node.value, measure) +
-                (node.column === "provider" ? ` · ${percent(node.value / layout.total)}` : "")
+                (node.column === ranOn ? ` · ${percent(node.value / layout.total)}` : "")
               }
               provider={node.column === "provider" ? node.key : null}
               side={node.column === columns[0] && !narrow ? "left" : "right"}
@@ -404,7 +441,8 @@ function FlowTable({ links, measure }: { links: RouterFlow["links"]; measure: Fl
           <tr>
             <th>Repo</th>
             <th>Router</th>
-            <th>Ran on</th>
+            <th>Provider</th>
+            <th>Size</th>
             <th>{MEASURES[measure].label}</th>
           </tr>
         </thead>
@@ -412,10 +450,11 @@ function FlowTable({ links, measure }: { links: RouterFlow["links"]; measure: Fl
           {links
             .filter((link) => link[measure] > 0)
             .map((link) => (
-              <tr key={`${link.repository}${link.route}${link.provider}`}>
+              <tr key={`${link.repository}${link.route}${link.provider}${link.vcpus}`}>
                 <td>{link.repository}</td>
                 <td>{ROUTE_LABELS[link.route]}</td>
                 <td>{providerStyle(link.provider).name}</td>
+                <td>{sizeName(sizeKey(link))}</td>
                 <td>{format(link[measure], measure)}</td>
               </tr>
             ))}

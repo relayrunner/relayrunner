@@ -64,7 +64,7 @@ describe("router flow", () => {
     expect(flowRoute('[{"key":"github","reason":"minutes_limit"}]', false)).toBe("limit");
   });
 
-  test("follows each job from its repo through its pick to its provider", async () => {
+  test("follows each job from its repo through its pick to its provider and size", async () => {
     const { cookie: signedIn } = await testing.signIn(env);
     const { workspace, cookie } = await testing.createWorkspace(env, signedIn, "Flow", "flow");
     const installationId = 8300;
@@ -128,7 +128,10 @@ describe("router flow", () => {
       "acme/app waited machine",
       "acme/oss direct github",
     ]);
-    expect(links["acme/app first machine"]).toEqual({ jobs: 2, minutes: 4, cost: 0 });
+    // Sizes from the labels; a machine without a row (or a VM size) has none.
+    expect(links["acme/app first machine"]).toEqual({ vcpus: null, jobs: 2, minutes: 4, cost: 0 });
+    expect(links["acme/app machines blacksmith"]!.vcpus).toBe(4);
+    expect(links["acme/app limit github"]!.vcpus).toBe(2);
     expect(links["acme/oss direct github"]).toMatchObject({ jobs: 1, minutes: 2, cost: 0 });
     expect(links["acme/app limit github"]!.cost).toBeGreaterThan(0);
     expect(links["acme/app machines blacksmith"]!.cost).toBeGreaterThan(0);

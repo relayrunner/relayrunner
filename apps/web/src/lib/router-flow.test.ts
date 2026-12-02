@@ -1,5 +1,13 @@
 import { describe, expect, test } from "vitest";
-import { type FlowLink, flowLayout, OTHER_REPOS, providerOrder, spreadLabels } from "./router-flow";
+import {
+  type FlowLink,
+  flowLayout,
+  OTHER_REPOS,
+  providerOrder,
+  sizeOrder,
+  spreadLabels,
+  UNKNOWN_SIZE,
+} from "./router-flow";
 
 const link = (
   repository: string,
@@ -7,7 +15,8 @@ const link = (
   provider: string,
   jobs: number,
   cost = 0,
-): FlowLink => ({ repository, route, provider, jobs, minutes: jobs * 2, cost });
+  vcpus: number | null = null,
+): FlowLink => ({ repository, route, provider, vcpus, jobs, minutes: jobs * 2, cost });
 
 const layout = (links: FlowLink[], measure: "jobs" | "minutes" | "cost" = "jobs") =>
   flowLayout({
@@ -46,6 +55,30 @@ describe("router flow layout", () => {
     expect(ribbons.map((r) => r.paths.length)).toEqual([2, 2, 2]);
     // Nodes fit the height.
     for (const node of nodes) expect(node.y + node.height).toBeLessThanOrEqual(300.001);
+  });
+
+  test("groups the last column by size, smallest first and unknown last", () => {
+    const links = [
+      link("a", "first", "machine", 30, 0, null),
+      link("a", "first", "github", 20, 0, 4),
+      link("a", "direct", "github", 10, 0, 2),
+      link("b", "first", "blacksmith", 5, 0, 4),
+    ];
+    expect(sizeOrder(links)).toEqual(["2", "4", UNKNOWN_SIZE]);
+    const sizes = flowLayout({
+      links,
+      measure: "jobs",
+      columns: ["repository", "route", "size"],
+      xs: [0, 100, 200],
+      height: 300,
+      nodeWidth: 8,
+      gap: 10,
+    }).nodes.filter((n) => n.column === "size");
+    expect(sizes.map((n) => [n.key, n.value])).toEqual([
+      ["2", 10],
+      ["4", 25],
+      [UNKNOWN_SIZE, 30],
+    ]);
   });
 
   test("folds the quietest repos into one node", () => {

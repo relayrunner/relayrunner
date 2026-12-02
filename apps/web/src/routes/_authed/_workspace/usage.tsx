@@ -50,7 +50,7 @@ import {
 import { ExportMenu } from "@/components/export-menu";
 import { JobLengths } from "@/components/job-lengths";
 import { RouterFlowChart } from "@/components/router-flow";
-import { FLOW_MEASURES, type FlowMeasure } from "@/lib/router-flow";
+import { FLOW_MEASURES, FLOW_RAN_ON, type FlowMeasure, type FlowRanOn } from "@/lib/router-flow";
 import type { ExportColumn } from "@/lib/table-export";
 
 // As far back as the API keeps jobs, starting on this month since GitHub's included minutes reset
@@ -76,7 +76,7 @@ const ranges = rangeSearch(RANGES, DEFAULT_RANGE);
 
 type View = (typeof TABS)[number]["value"];
 type UsageSearch = RangeSearch &
-  RunFilters & { view?: View; repo?: string; sort?: string; flow?: FlowMeasure };
+  RunFilters & { view?: View; repo?: string; sort?: string; flow?: FlowMeasure; ran?: FlowRanOn };
 type Loaded =
   | { view: "overview"; usage: UsageData }
   | { view: "pull-requests"; pullRequests: InfiniteData<PullRequestReport, number> };
@@ -114,6 +114,7 @@ export const Route = createFileRoute("/_authed/_workspace/usage")({
     sort: sortSearchParam(parsePullRequestSort(search.sort)),
     // What Where jobs went sizes by, when not jobs.
     flow: optionParam(search.flow, FLOW_MEASURES),
+    ran: optionParam(search.ran, FLOW_RAN_ON),
     ...parseRunFilters(search),
   }),
   loaderDeps: ({ search }) => ({ view: search.view ?? "overview" }),
@@ -255,6 +256,8 @@ function Overview({ loaded }: { loaded: UsageData }) {
               filters={filters}
               measure={search.flow ?? "jobs"}
               onMeasure={(measure) => setSearch({ flow: unlessDefault(measure, "jobs") })}
+              ranOn={search.ran ?? "provider"}
+              onRanOn={(ranOn) => setSearch({ ran: unlessDefault(ranOn, "provider") })}
             />
           </SectionBoundary>
 

@@ -1,5 +1,5 @@
-// The Usage page's flow chart: each repo's jobs, by how the router placed them and the provider that
-// ran them, in jobs, billed minutes and estimated cost.
+// The Usage page's flow chart: each repo's jobs, by how the router placed them and the provider and
+// runner size that ran them, in jobs, billed minutes and estimated cost.
 //
 // A job went through the router when its run attempt has a pick whose answer is one of the job's
 // `runs-on` labels; that pick says whether it took the first step that fit, moved down the order
@@ -12,7 +12,8 @@
 //
 // Database cost: one statement over a range of job_timing_installation_idx, each job looking up its
 // run attempt's picks by route_decision_pick_idx, grouped by what prices a job, the repo and the
-// pick's outcome. Reads job_timing's own rows, so the window keeps to RAW_RETENTION_DAYS.
+// pick's outcome, then one read of the machines that ran them for their VM sizes. Reads
+// job_timing's own rows, so the window keeps to RAW_RETENTION_DAYS.
 import {
   type FlowLink,
   type FlowRoute,
@@ -25,7 +26,7 @@ import { type Db, schema } from "../db/index.ts";
 import { loadPriceBook } from "../providers/prices.ts";
 import { isCatalogProvider } from "../providers/provider-catalog.ts";
 import { DAY_MS, RAW_RETENTION_DAYS } from "../time.ts";
-import { environmentFor } from "./environments.ts";
+import { environmentFor, MACHINE, nameMachines } from "./environments.ts";
 import { BILLED_MINUTES, windowWhere } from "./job-sql.ts";
 import { jobPerMinute, PUBLIC } from "./provider-report.ts";
 import type { Environment } from "./job-times.ts";
@@ -106,10 +107,18 @@ export async function routerFlow(
     return runner;
   };
 
+  for (const row of rows) runnerOf(row);
+  // A machine's size is its VM's, from its row.
+  const machines = new Map<string, Environment>();
+  for (const { env } of runners.values())
+    if (env.key.startsWith(MACHINE)) machines.set(env.key, env);
+  await nameMachines(db, workspaceId, machines);
+
   const links = new Map<string, FlowLink>();
   let unpricedJobs = 0;
   for (const row of rows) {
     const { labels, env, provider } = runnerOf(row);
+    const vcpus = env.size?.vcpus ?? null;
     const route = flowRoute(row.skipped, Boolean(Number(row.waited)));
     const jobs = Number(row.jobs);
     const minutes = Number(row.billed);
@@ -123,11 +132,12 @@ export async function routerFlow(
       Boolean(Number(row.public)),
     );
     if (perMinute === null) unpricedJobs += jobs;
-    const key = `${row.repository}\0${route}\0${provider}`;
+    const key = `${row.repository}\0${route}\0${provider}\0${vcpus}`;
     const link = links.get(key) ?? {
       repository: row.repository,
       route,
       provider,
+      vcpus,
       jobs: 0,
       minutes: 0,
       cost: 0,
