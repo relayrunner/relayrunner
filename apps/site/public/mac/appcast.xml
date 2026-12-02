@@ -4,21 +4,21 @@
   <channel>
     <title>RelayRunner for Mac</title>
     <item>
-      <title>0.8.0</title>
-      <pubDate>Tue, 01 Dec 2026 19:44:58 +0000</pubDate>
-      <sparkle:version>0.8.0</sparkle:version>
-      <sparkle:shortVersionString>0.8.0</sparkle:shortVersionString>
+      <title>0.9.0</title>
+      <pubDate>Wed, 02 Dec 2026 02:25:44 +0000</pubDate>
+      <sparkle:version>0.9.0</sparkle:version>
+      <sparkle:shortVersionString>0.9.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
       <description sparkle:format="markdown"><![CDATA[
 
 ### New
 
-- Settings › Linux VMs can turn off the tool caches jobs keep between runs, change how much they keep, and clear them.
+- Settings › Linux VMs can keep each repo's Docker images between jobs, with a size per repo.
 
-Includes the relayrunner CLI 0.26.0.
+Includes the relayrunner CLI 0.27.0.
 ]]></description>
       <sparkle:fullReleaseNotesLink>https://github.com/relayrunner/relayrunner/blob/main/apps/mac/CHANGELOG.md</sparkle:fullReleaseNotesLink>
-      <enclosure url="https://github.com/relayrunner/relayrunner/releases/download/mac-v0.8.0/RelayRunner-0.8.0.zip" sparkle:edSignature="KOZ3/qFG43AUnkt7CepBl0xTrlpkFaH8cJHShG9PFUhNMsG3Km02ntX2aNawR0mEb6K9enkymWjviTaCEhwoCw==" length="3303383" type="application/octet-stream"/>
+      <enclosure url="https://github.com/relayrunner/relayrunner/releases/download/mac-v0.9.0/RelayRunner-0.9.0.zip" sparkle:edSignature="ATur+9nM9O0o4jg7oZgfhkEYGmeM/7ERSVUj904oTj5Pb+HF/v2sGeakCerEQ2MkAN9WaM7cdnl18UF21t4+DQ==" length="3307899" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>
