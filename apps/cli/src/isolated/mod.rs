@@ -16,6 +16,8 @@ pub const START_SCRIPT: &str = include_str!("start.sh");
 const START_PATH: &str = "/usr/local/bin/relayrunner-start";
 /// Where a job's repo cache is mounted in its VM. The start script points the tools at it.
 const CACHE_MOUNT: &str = "/relayrunner/shared";
+/// Where a job's Docker disk shows up in its VM.
+const DOCKER_DISK: &str = "/relayrunner/docker.img";
 const GH_KEYRING: &str = "/usr/share/keyrings/githubcli-archive-keyring.gpg";
 const TOOLS: &str = "build-essential pkg-config cmake python3-pip python3-venv python-is-python3 zip xz-utils zstd bzip2 wget rsync file gettext-base bc time git-lfs sqlite3 docker-compose-v2 netcat-openbsd iputils-ping dnsutils iproute2 libssl-dev gh";
 const NO_DNS: i32 = 3;
@@ -161,7 +163,7 @@ RUN node=$(ls -d /home/runner/externals/node[0-9]* 2>/dev/null | sort -V | tail 
 "#
     );
     format!(
-        "FROM {base}\nUSER root\nRUN apt-get update && apt-get install -y --no-install-recommends iptables nftables && apt-get clean\n{}COPY --chmod=755 start.sh {START_PATH}\n",
+        "FROM {base}\nUSER root\nRUN apt-get update && apt-get install -y --no-install-recommends iptables nftables e2fsprogs && apt-get clean\n{}COPY --chmod=755 start.sh {START_PATH}\n",
         if tools { install.as_str() } else { "" }
     )
 }
@@ -579,6 +581,12 @@ pub fn run_args(
             "-e".into(),
             format!("RELAYRUNNER_CACHE={access}"),
         ]);
+        // The start script loop-mounts it at /var/lib/docker. A colon would split the volume.
+        if let Some(disk) = lease.docker.as_ref().map(|d| d.display().to_string())
+            && !disk.contains(':')
+        {
+            args.extend(["-v".into(), format!("{disk}:{DOCKER_DISK}")]);
+        }
     }
     args.extend(
         [
@@ -650,8 +658,8 @@ mod tests {
     fn tags_job_images_by_what_builds_them() {
         // A change to the Dockerfile or start script changes the tag, so the image is built again.
         let base = "ghcr.io/actions/actions-runner:2.330.0";
-        assert_eq!(job_image(base, true), "relayrunner-runner:d475108cc5b5");
-        assert_eq!(job_image(base, false), "relayrunner-runner:138ad945f5ce");
+        assert_eq!(job_image(base, true), "relayrunner-runner:8e41635d34f0");
+        assert_eq!(job_image(base, false), "relayrunner-runner:067e62e5fdef");
     }
 
     #[test]
@@ -730,7 +738,13 @@ mod tests {
         assert!(!run_args("rt_1", 2, &isolation, None).contains(&"--network".to_string()));
         // A job that saves mounts its repo's cache read-write; any other, read-only.
         let home = std::env::temp_dir().join(format!("rr-args-{}", fastrand::u64(..)));
-        let caches = cache::Cache::new(home.clone(), cache::Limits::default());
+        let caches = cache::Cache::new(
+            home.clone(),
+            cache::Limits {
+                docker_gb: Some(1),
+                ..cache::Limits::default()
+            },
+        );
         let saving = caches.lease("acme/app", true).unwrap();
         let reading = caches.lease("acme/app", true).unwrap();
         let mount = |lease| {
@@ -748,6 +762,13 @@ mod tests {
             format!(
                 "type=bind,source={dir},target=/relayrunner/shared,readonly RELAYRUNNER_CACHE=read"
             )
+        );
+        let args = run_args("rt_1", 2, &isolation, Some(&saving));
+        let at = args.iter().position(|a| a.ends_with(DOCKER_DISK)).unwrap();
+        assert_eq!(args[at - 1], "-v");
+        assert_eq!(
+            args[at],
+            format!("{}.docker:{DOCKER_DISK}", home.join("acme/app").display())
         );
         assert_eq!(network_subnet(1), "192.168.65.0/24");
         assert_eq!(network_subnet(MOST_NETWORKS), "192.168.127.0/24");

@@ -5,6 +5,11 @@
 //! folder read-only, under a layer inside the VM that's thrown away with it, so a pull request
 //! can't plant something a later release build picks up. The Mac enforces read-only: root in the
 //! VM can't write through it.
+//!
+//! Docker's images and build cache live on a disk image beside the folder (`owner/name.docker`),
+//! because Docker's storage can't sit on a shared folder. The VM loop-mounts it at
+//! /var/lib/docker. A job that saves mounts the disk itself; any other job gets an instant APFS
+//! copy (`cp -c`) that's deleted when the job ends.
 
 use serde::Serialize;
 use std::collections::HashMap;
@@ -17,22 +22,30 @@ pub(super) const GB: u64 = 1 << 30;
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 /// Where a clear moves a cache before deleting it, so no job ever mounts a half-deleted one.
 const CLEARING: &str = ".clearing-";
+/// Where read-only jobs' copies of Docker disks go, until the job ends.
+const COPIES: &str = ".copies";
+/// Free space a new Docker disk leaves on the Mac beyond its own size.
+const FREE_MARGIN: u64 = 5 * GB;
 
 /// When caches are cleared. The defaults match GitHub's for actions/cache (10 GB a repo, cleared
-/// after 7 days unused), with a cap on all of them so they can't fill the disk.
+/// after 7 days unused), with a cap on all of them, Docker disks included, so they can't fill the
+/// disk.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Limits {
     pub repo_gb: u64,
     pub total_gb: u64,
     pub days: u64,
+    /// The size of each repo's Docker disk, or None to start Docker empty in every job.
+    pub docker_gb: Option<u64>,
 }
 
 impl Default for Limits {
     fn default() -> Self {
         Limits {
             repo_gb: 10,
-            total_gb: 20,
+            total_gb: 30,
             days: 7,
+            docker_gb: Some(10),
         }
     }
 }
@@ -64,6 +77,8 @@ pub struct Lease {
     repo: String,
     pub dir: PathBuf,
     pub access: Access,
+    /// The Docker disk the VM mounts: the repo's own when saving, otherwise a copy of it.
+    pub docker: Option<PathBuf>,
 }
 
 impl Lease {
@@ -80,6 +95,11 @@ impl Lease {
 
 impl Drop for Lease {
     fn drop(&mut self) {
+        if self.access == Access::ReadOnly
+            && let Some(copy) = &self.docker
+        {
+            let _ = std::fs::remove_file(copy);
+        }
         let mut in_use = self.cache.in_use.lock().unwrap();
         if let Some(entry) = in_use.get_mut(&self.repo) {
             match self.access {
@@ -122,7 +142,8 @@ impl Cache {
                 .status();
         }
         for entry in read_dir(&self.root) {
-            if entry.file_name().to_string_lossy().starts_with(CLEARING) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with(CLEARING) || name == COPIES {
                 let _ = std::fs::remove_dir_all(entry.path());
             }
         }
@@ -144,12 +165,55 @@ impl Cache {
         };
         drop(in_use);
         let _ = std::fs::write(used_file(&dir), b"");
+        let docker = self
+            .limits
+            .docker_gb
+            .and_then(|gb| self.docker_disk(&dir, access, gb));
         Some(Lease {
             cache: self.clone(),
             repo: repo.to_string(),
             dir,
             access,
+            docker,
         })
+    }
+
+    /// The Docker disk for a job: the repo's own, made empty the first time, when it saves, or a
+    /// copy otherwise. None when the Mac is short of space, or a read-only job's repo has none.
+    fn docker_disk(&self, dir: &Path, access: Access, gb: u64) -> Option<PathBuf> {
+        let disk = docker_file(dir);
+        match access {
+            Access::Save => {
+                if !disk.exists() {
+                    if free_bytes(&self.root)? < gb * GB + FREE_MARGIN {
+                        return None;
+                    }
+                    // Sparse: it takes space only as Docker fills it. The VM formats it.
+                    std::fs::File::create(&disk).ok()?.set_len(gb * GB).ok()?;
+                }
+                Some(disk)
+            }
+            Access::ReadOnly => {
+                if !disk.exists() {
+                    return None;
+                }
+                let copies = self.root.join(COPIES);
+                std::fs::create_dir_all(&copies).ok()?;
+                let copy = copies.join(format!("{}.img", fastrand::u64(..)));
+                let cloned = std::process::Command::new("cp")
+                    .arg("-c")
+                    .arg(&disk)
+                    .arg(&copy)
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status()
+                    .is_ok_and(|s| s.success());
+                if !cloned {
+                    let _ = std::fs::remove_file(&copy);
+                }
+                cloned.then_some(copy)
+            }
+        }
     }
 
     /// Trims on a blocking thread, unless a trim is already running.
@@ -175,7 +239,7 @@ impl Cache {
         let mut cleared = Vec::new();
         for cache in &caches {
             let stale = now.saturating_sub(cache.used_at) > max_age;
-            let too_big = cache.bytes > self.limits.repo_gb * GB;
+            let too_big = cache.bytes - cache.docker_bytes > self.limits.repo_gb * GB;
             let over_total = total > self.limits.total_gb * GB;
             if (stale || too_big || over_total) && self.clear_unless_in_use(&cache.repo) {
                 total -= cache.bytes;
@@ -205,7 +269,9 @@ impl Cache {
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
     pub repo: String,
+    /// Space it takes on the Mac, its Docker disk included.
     pub bytes: u64,
+    pub docker_bytes: u64,
     /// When a job last mounted it, in ms since the epoch.
     pub used_at: u64,
 }
@@ -222,6 +288,23 @@ fn repo_dir(root: &Path, repo: &str) -> Option<PathBuf> {
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
     };
     (fine(owner) && fine(name)).then(|| root.join(owner).join(name))
+}
+
+/// A repo's Docker disk, beside its folder: Docker's storage can't be on a shared folder.
+fn docker_file(dir: &Path) -> PathBuf {
+    let mut name = dir.file_name().unwrap_or_default().to_os_string();
+    name.push(".docker");
+    dir.with_file_name(name)
+}
+
+/// Bytes free on the disk that holds `path`.
+fn free_bytes(path: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: a valid C string and a statvfs to fill.
+    (unsafe { libc::statvfs(path.as_ptr(), &mut stat) } == 0)
+        .then(|| stat.f_bavail as u64 * stat.f_frsize as u64)
 }
 
 /// The file whose time says when a cache was last mounted, beside its folder so jobs never see it.
@@ -247,6 +330,7 @@ fn set_aside(root: &Path, repo: &str) -> Option<PathBuf> {
     let aside = root.join(format!("{CLEARING}{}", fastrand::u64(..)));
     std::fs::rename(&dir, &aside).ok()?;
     let _ = std::fs::remove_file(used_file(&dir));
+    let _ = std::fs::remove_file(docker_file(&dir));
     if let Some(owner) = dir.parent() {
         // Only goes when empty.
         let _ = std::fs::remove_dir(owner);
@@ -264,7 +348,8 @@ fn repos(root: &Path) -> Vec<(String, PathBuf)> {
     let mut out = Vec::new();
     for owner in read_dir(root).filter(is_dir) {
         let owner_name = owner.file_name().to_string_lossy().into_owned();
-        if owner_name.starts_with(CLEARING) {
+        // GitHub owners never start with a dot, and the folders for clears and copies do.
+        if owner_name.starts_with('.') {
             continue;
         }
         for repo in read_dir(&owner.path()).filter(is_dir) {
@@ -280,14 +365,18 @@ fn repos(root: &Path) -> Vec<(String, PathBuf)> {
 pub fn list(root: &Path) -> Vec<Entry> {
     repos(root)
         .into_iter()
-        .map(|(repo, dir)| Entry {
-            repo,
-            bytes: size(&dir),
-            used_at: std::fs::metadata(used_file(&dir))
-                .or_else(|_| std::fs::metadata(&dir))
-                .and_then(|m| m.modified())
-                .map(ms)
-                .unwrap_or(0),
+        .map(|(repo, dir)| {
+            let docker_bytes = std::fs::metadata(docker_file(&dir)).map_or(0, |m| allocated(&m));
+            Entry {
+                repo,
+                bytes: size(&dir) + docker_bytes,
+                docker_bytes,
+                used_at: std::fs::metadata(used_file(&dir))
+                    .or_else(|_| std::fs::metadata(&dir))
+                    .and_then(|m| m.modified())
+                    .map(ms)
+                    .unwrap_or(0),
+            }
         })
         .collect()
 }
@@ -300,7 +389,13 @@ fn is_dir(entry: &std::fs::DirEntry) -> bool {
     entry.file_type().is_ok_and(|t| t.is_dir())
 }
 
-/// Bytes in a folder, without following links.
+/// Space a file takes on disk, which for a sparse Docker disk is what Docker has filled.
+fn allocated(meta: &std::fs::Metadata) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    meta.blocks() * 512
+}
+
+/// Space the files in a folder take, without following links.
 fn size(dir: &Path) -> u64 {
     let mut total = 0;
     let mut stack = vec![dir.to_path_buf()];
@@ -308,7 +403,7 @@ fn size(dir: &Path) -> u64 {
         for entry in read_dir(&dir) {
             match entry.file_type() {
                 Ok(t) if t.is_dir() => stack.push(entry.path()),
-                Ok(t) if t.is_file() => total += entry.metadata().map(|m| m.len()).unwrap_or(0),
+                Ok(t) if t.is_file() => total += entry.metadata().map_or(0, |m| allocated(&m)),
                 _ => {}
             }
         }
@@ -339,7 +434,12 @@ pub fn command(home: &Path, args: &[String]) -> Result<(), crate::error::Error> 
             } else {
                 let total: u64 = caches.iter().map(|c| c.bytes).sum();
                 for c in &caches {
-                    println!("{:<40} {}", c.repo, human(c.bytes));
+                    let docker = if c.docker_bytes > 0 {
+                        format!(" (Docker {})", human(c.docker_bytes))
+                    } else {
+                        String::new()
+                    };
+                    println!("{:<40} {}{docker}", c.repo, human(c.bytes));
                 }
                 println!("{:<40} {}", "Total", human(total));
             }
@@ -445,6 +545,7 @@ mod tests {
                 repo_gb: 0,
                 total_gb: 0,
                 days: 7,
+                docker_gb: None,
             },
         );
         let busy = cache.lease("acme/busy", true).unwrap();
@@ -470,7 +571,39 @@ mod tests {
         assert!(cache.trim().is_empty());
         let caches = list(&root);
         assert_eq!(caches.len(), 1);
-        assert_eq!(caches[0].bytes, 5);
+        assert!(caches[0].bytes > 0);
+        assert_eq!(caches[0].docker_bytes, 0);
+    }
+
+    #[test]
+    fn gives_saving_jobs_the_docker_disk_and_others_a_copy() {
+        let root = temp();
+        let cache = Cache::new(
+            root.clone(),
+            Limits {
+                docker_gb: Some(1),
+                ..Limits::default()
+            },
+        );
+        // No disk yet: a read-only job starts Docker empty.
+        assert_eq!(cache.lease("acme/app", false).unwrap().docker, None);
+        let saving = cache.lease("acme/app", true).unwrap();
+        let disk = saving.docker.clone().unwrap();
+        assert_eq!(disk, root.join("acme/app.docker"));
+        assert_eq!(std::fs::metadata(&disk).unwrap().len(), GB);
+        let reading = cache.lease("acme/app", false).unwrap();
+        if let Some(copy) = reading.docker.clone() {
+            // APFS copies; elsewhere `cp -c` fails and the job starts Docker empty.
+            assert!(copy.starts_with(root.join(COPIES)));
+            drop(reading);
+            assert!(!copy.exists());
+        }
+        drop(saving);
+        assert!(disk.exists());
+        // The repo's names stay owner/name, and clearing takes its disk too.
+        assert_eq!(list(&root)[0].repo, "acme/app");
+        assert!(clear(&root, "acme/app"));
+        assert!(!disk.exists());
     }
 
     #[test]

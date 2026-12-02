@@ -14,6 +14,8 @@ enum AppSettings {
     static let cacheGB = "cacheGB"
     static let cacheTotalGB = "cacheTotalGB"
     static let cacheDays = "cacheDays"
+    static let dockerCacheOff = "dockerCacheOff"
+    static let dockerCacheGB = "dockerCacheGB"
     static let wantsOnline = "wantsOnline"
     static let notifiesOnFailure = "notifiesOnFailure"
     static let welcomed = "welcomed"
@@ -35,7 +37,9 @@ enum AppSettings {
       cacheOff: defaults.bool(forKey: Key.cacheOff),
       cacheGB: defaults.integer(forKey: Key.cacheGB),
       cacheTotalGB: defaults.integer(forKey: Key.cacheTotalGB),
-      cacheDays: defaults.integer(forKey: Key.cacheDays)
+      cacheDays: defaults.integer(forKey: Key.cacheDays),
+      dockerCacheOff: defaults.bool(forKey: Key.dockerCacheOff),
+      dockerCacheGB: defaults.integer(forKey: Key.dockerCacheGB)
     )
   }
 

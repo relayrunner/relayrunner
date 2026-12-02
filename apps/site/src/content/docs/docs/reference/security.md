@@ -12,7 +12,7 @@ A routed job runs in `actions/runner`, GitHub's official runner. The runner talk
 On a Mac with Apple silicon, each job runs in its own Linux VM. In the VM, a job:
 
 - Sees none of your files, and not the machine's token.
-- Starts clean, apart from its repo's tool caches. Nothing else an earlier job left behind is there, and the VM is deleted when the job ends. Only jobs from the repo's default branch can save to its caches. Other jobs, such as pull requests, read them, and anything they change goes away with the VM. See [Tool caches](/docs/runners/self-hosted#tool-caches).
+- Starts clean, apart from its repo's tool caches and Docker images. Nothing else an earlier job left behind is there, and the VM is deleted when the job ends. Only jobs from the repo's default branch can save to its caches. Other jobs, such as pull requests, read them, or a copy of them, and anything they change goes away with the VM. See [Tool caches](/docs/runners/self-hosted#tool-caches).
 - Can't reach other jobs running on the Mac at the same time. Each job slot has its own network, and Apple's container tool keeps networks apart.
 - Reaches the internet, but not your Mac or your local network. `--local-network` turns this off. A job that sets out to remove this block can, through Docker. Run `relayrunner firewall on` once to add a firewall on the Mac that no job can remove.
 

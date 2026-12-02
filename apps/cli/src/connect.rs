@@ -41,6 +41,8 @@ pub struct Args {
     pub cache_gb: Option<String>,
     pub cache_total_gb: Option<String>,
     pub cache_days: Option<String>,
+    pub no_docker_cache: bool,
+    pub docker_cache_gb: Option<String>,
     pub events: bool,
 }
 
@@ -75,6 +77,8 @@ impl Args {
                 "--cache-gb" => out.cache_gb = Some(value()?),
                 "--cache-total-gb" => out.cache_total_gb = Some(value()?),
                 "--cache-days" => out.cache_days = Some(value()?),
+                "--no-docker-cache" => out.no_docker_cache = true,
+                "--docker-cache-gb" => out.docker_cache_gb = Some(value()?),
                 "--events" => out.events = true,
                 other => {
                     return Err(Error::new(
@@ -119,6 +123,15 @@ fn cache_limits(args: &Args) -> Result<Option<isolated::cache::Limits>, Error> {
         repo_gb: limit("--cache-gb", &args.cache_gb, defaults.repo_gb)?,
         total_gb: limit("--cache-total-gb", &args.cache_total_gb, defaults.total_gb)?,
         days: limit("--cache-days", &args.cache_days, defaults.days)?,
+        docker_gb: if args.no_docker_cache {
+            None
+        } else {
+            Some(limit(
+                "--docker-cache-gb",
+                &args.docker_cache_gb,
+                defaults.docker_gb.unwrap_or(10),
+            )?)
+        },
     }))
 }
 
@@ -356,7 +369,7 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
         }
         if isolation.cache.is_some() {
             log(&format!(
-                "Jobs keep tool caches between runs in {}. Only default-branch jobs save to them. Turn them off with --no-cache.",
+                "Jobs keep tool caches and Docker images between runs in {}. Only default-branch jobs save to them. Turn them off with --no-cache.",
                 isolated::cache::root(&home).display()
             ));
         }
@@ -720,6 +733,8 @@ pub async fn login_command(args: &[String]) -> i32 {
             || args.cache_gb.is_some()
             || args.cache_total_gb.is_some()
             || args.cache_days.is_some()
+            || args.no_docker_cache
+            || args.docker_cache_gb.is_some()
             || args.events
         {
             return Err(Error::new(

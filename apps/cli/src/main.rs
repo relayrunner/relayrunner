@@ -103,11 +103,19 @@ const COMMANDS: &[Command] = &[
             ),
             (
                 "--cache-total-gb GB",
-                "Clear the least recently used caches when all of them pass this size (default: 20)",
+                "Clear the least recently used caches when all of them, Docker images included, pass this size (default: 30)",
             ),
             (
                 "--cache-days N",
                 "Clear a repo's cache when no job has used it in this many days (default: 7)",
+            ),
+            (
+                "--no-docker-cache",
+                "Start Docker in each job's VM with no images from earlier jobs, while keeping the other caches",
+            ),
+            (
+                "--docker-cache-gb GB",
+                "How much each repo's Docker images and build cache can take (default: 10)",
             ),
             (
                 "--events",

@@ -118,9 +118,11 @@ This block runs inside the VM, where a job that uses Docker could remove it. For
 
 Each repo keeps its own tool caches on the Mac, in `~/.relayrunner/cache`, so a job doesn't download the same packages every time. They hold the caches of npm, pnpm, Yarn, pip, Go, Cargo, Gradle and Maven, and the versions `setup-node`, `setup-python` and the other `setup-*` actions download. With warm caches, an `npm install` can take a second instead of several.
 
-Only jobs from the repo's default branch save to its caches, when a push, a schedule or a manual run starts them. Every other job, such as one from a pull request, reads them but can't change them: anything it changes goes away with its VM. This keeps a pull request from planting a package that a later release build picks up.
+Each repo also keeps its Docker images and build cache, on a disk of their own beside its caches, so `docker build` reuses the layers it built before and `docker pull` skips images it has. The disk fills only as Docker does, up to 10 GB. When it's 80% full, a job starts with an empty Docker instead.
 
-A repo's cache is cleared when it grows past 10 GB or goes 7 days without a job, and the least recently used caches are cleared when all of them pass 20 GB. Change these with `--cache-gb`, `--cache-total-gb` and `--cache-days`, or start every job with no caches with `--no-cache`. `relayrunner cache` shows what each repo uses, and `relayrunner cache clear` clears them.
+Only jobs from the repo's default branch save to its caches, when a push, a schedule or a manual run starts them. Every other job, such as one from a pull request, reads them but can't change them: anything it changes goes away with its VM. It gets its own copy of the Docker disk, which the Mac makes instantly and deletes when the job ends. This keeps a pull request from planting a package that a later release build picks up.
+
+A repo's cache is cleared when it grows past 10 GB or goes 7 days without a job, and the least recently used caches are cleared when all of them, Docker disks included, pass 30 GB. Change these with `--cache-gb`, `--cache-total-gb` and `--cache-days`, and the Docker disk's size with `--docker-cache-gb`. Start every job with an empty Docker with `--no-docker-cache`, or with no caches at all with `--no-cache`. `relayrunner cache` shows what each repo uses, and `relayrunner cache clear` clears them.
 
 ### Run jobs on the Mac itself
 
