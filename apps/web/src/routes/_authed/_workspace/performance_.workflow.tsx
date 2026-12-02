@@ -32,7 +32,7 @@ import { providerInfo } from "@/lib/provider-catalog";
 import { rangeSearch, textParam, useSetSearch } from "@/lib/search-params";
 import { rangePhrase, type TimeRange } from "@/lib/time-range";
 import { cn } from "@/lib/utils";
-import { CopyChart } from "@/components/chart-card";
+import { ShareChart } from "@/components/chart-card";
 import { CHART_CARD } from "@/lib/chart-share";
 
 const DEFAULT_RANGE: TimeRange = "7d";
@@ -194,7 +194,7 @@ function Overview({ report }: { report: WorkflowReport }) {
                 </button>
               ))}
             </div>
-            <CopyChart name="workflow-runs" repo={report.repository} />
+            <ShareChart name="workflow-runs" repo={report.repository} />
           </div>
         </div>
         <WorkflowRunsChart runs={report.runs} runners={runners} metric={metric} />

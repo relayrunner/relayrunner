@@ -78,6 +78,9 @@ const STYLES = [
   "opacity",
   "visibility",
   "transform",
+  "translate",
+  "scale",
+  "rotate",
   "transform-origin",
   "color",
   "font-family",
@@ -110,6 +113,11 @@ const STYLES = [
   "mask-image",
 ];
 
+// The capture leaves out styles that match the browser's defaults. Firefox reads those defaults
+// with no heading or paragraph margins, so the image got them back and text slid down. The app
+// resets these margins anyway.
+const RESET = "h1,h2,h3,h4,h5,h6,p{margin:0}";
+
 let logo: Promise<HTMLImageElement> | undefined;
 
 function loadImage(src: string) {
@@ -141,6 +149,11 @@ export async function chartImage(card: HTMLElement, scope: string): Promise<Blob
       scale: SCALE,
       includeStyleProperties: STYLES,
       filter: (node) => !(node instanceof Element && node.matches(SHARE_HIDDEN)),
+      onCloneNode: (clone) => {
+        const style = document.createElement("style");
+        style.textContent = RESET;
+        (clone as Element).prepend(style);
+      },
     }),
     (logo ??= loadImage("/runner-head.svg")),
   ]);

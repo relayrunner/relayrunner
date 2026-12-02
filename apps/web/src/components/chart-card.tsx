@@ -1,4 +1,4 @@
-import { CheckIcon, ImageIcon, LoaderCircleIcon } from "lucide-react";
+import { CheckIcon, CopyIcon, DownloadIcon, LoaderCircleIcon } from "lucide-react";
 import { useRouteContext, useSearch } from "@tanstack/react-router";
 import { type ReactNode, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -6,7 +6,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { CHART_CARD, CHART_CARDS, SHARE_HIDE } from "@/lib/chart-share";
 import { downloadBlob } from "@/lib/table-export";
 
-// The capture code loads on the first copy, not with the app.
+// The capture code loads on the first copy or download, not with the app.
 const draw = (card: HTMLElement, scope: string) =>
   import("@/lib/chart-image").then((m) => m.chartImage(card, scope));
 
@@ -25,76 +25,99 @@ function useScope(repo?: string) {
 }
 
 const LABELS = {
-  idle: "Copy as image",
-  drawing: "Copying image…",
-  copied: "Copied",
-  saved: "Saved image",
+  copy: { idle: "Copy as image", drawing: "Copying image…", done: "Copied" },
+  download: { idle: "Download image", drawing: "Saving image…", done: "Saved" },
 };
 
 /**
- * Copies the chart card it sits in (marked with CHART_CARD) as a PNG with a small relayrunner.dev
- * mark, ready to paste into a chat or doc. Where the browser can't put images on the clipboard it
- * saves the file instead, named `<name>-<today>.png`. Under the card the image names the
- * workspace, and the repo when there is one (see useScope).
+ * Copy and download buttons for the chart card they sit in (marked with CHART_CARD). Both give the
+ * same PNG: the card with a small relayrunner.dev mark, and the workspace (and repo, see useScope)
+ * under it. Download saves `<name>-<today>.png`; copy falls back to it where the browser can't put
+ * images on the clipboard.
  */
-export function CopyChart({ name, repo }: { name: string; repo?: string }) {
-  const ref = useRef<HTMLButtonElement>(null);
+export function ShareChart({ name, repo }: { name: string; repo?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
   const scope = useScope(repo);
-  const [state, setState] = useState<keyof typeof LABELS>("idle");
-
-  async function copy() {
+  const image = () => {
     const card = ref.current?.closest<HTMLElement>(CHART_CARDS);
-    if (!card || state === "drawing") return;
+    return card ? draw(card, scope) : Promise.reject(new Error("No chart card"));
+  };
+  return (
+    <div ref={ref} {...SHARE_HIDE} className="flex shrink-0 items-center">
+      <TooltipProvider>
+        <ImageButton
+          kind="copy"
+          icon={<CopyIcon aria-hidden />}
+          run={async () => {
+            const png = image();
+            try {
+              // Safari only allows the write inside the click, so it gets the image as a promise.
+              await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+            } catch {
+              downloadBlob(await png, name, "png");
+            }
+          }}
+        />
+        <ImageButton
+          kind="download"
+          icon={<DownloadIcon aria-hidden />}
+          run={async () => downloadBlob(await image(), name, "png")}
+        />
+      </TooltipProvider>
+    </div>
+  );
+}
+
+function ImageButton({
+  kind,
+  icon,
+  run,
+}: {
+  kind: keyof typeof LABELS;
+  icon: ReactNode;
+  run: () => Promise<void>;
+}) {
+  const [state, setState] = useState<"idle" | "drawing" | "done">("idle");
+  async function click() {
+    if (state === "drawing") return;
     setState("drawing");
-    const image = draw(card, scope);
     try {
-      // Safari only allows the write inside the click, so it gets the image as a promise.
-      await navigator.clipboard.write([new ClipboardItem({ "image/png": image })]);
-      setState("copied");
+      await run();
     } catch {
-      try {
-        downloadBlob(await image, name, "png");
-        setState("saved");
-      } catch {
-        setState("idle");
-        return;
-      }
+      setState("idle");
+      return;
     }
+    setState("done");
     setTimeout(() => setState("idle"), 1500);
   }
-
-  const label = LABELS[state];
+  const label = LABELS[kind][state];
   return (
-    <TooltipProvider>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            ref={ref}
-            {...SHARE_HIDE}
-            size="icon-sm"
-            variant="ghost"
-            aria-label={label}
-            className="size-7 shrink-0 text-muted-foreground"
-            onClick={copy}
-          >
-            {state === "drawing" ? (
-              <LoaderCircleIcon aria-hidden className="animate-spin" />
-            ) : state === "idle" ? (
-              <ImageIcon aria-hidden />
-            ) : (
-              <CheckIcon aria-hidden />
-            )}
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent side="bottom">{label}</TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label={label}
+          className="size-7 text-muted-foreground"
+          onClick={click}
+        >
+          {state === "drawing" ? (
+            <LoaderCircleIcon aria-hidden className="animate-spin" />
+          ) : state === "done" ? (
+            <CheckIcon aria-hidden />
+          ) : (
+            icon
+          )}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{label}</TooltipContent>
+    </Tooltip>
   );
 }
 
 /**
- * A chart's card: title and note over the chart, with `actions` (pickers) and a copy-as-image
- * button on the right. The image leaves the actions out. `name` starts the saved file's name.
+ * A chart's card: title and note over the chart, with `actions` (pickers) and copy and download
+ * image buttons on the right. The image leaves the actions out. `name` starts the saved file's name.
  */
 export function ChartCard({
   title,
@@ -127,7 +150,7 @@ export function ChartCard({
               {actions}
             </div>
           )}
-          <CopyChart name={name} repo={repo} />
+          <ShareChart name={name} repo={repo} />
         </div>
       </div>
       {children}

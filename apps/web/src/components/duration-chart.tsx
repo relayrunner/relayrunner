@@ -60,7 +60,7 @@ import { formatMemory } from "@/lib/device";
 import { formatTime, startOfHours } from "@/lib/time-zone";
 import { resolveRange, type TimeRange } from "@/lib/time-range";
 import { cn, count, elapsed, percent } from "@/lib/utils";
-import { CopyChart } from "@/components/chart-card";
+import { ShareChart } from "@/components/chart-card";
 import { CHART_CARD, SHARE_HIDE } from "@/lib/chart-share";
 
 /** How many runs or jobs ended each way from `at`, in one bar or less. */
@@ -314,7 +314,7 @@ export const DurationChart = memo(function DurationChart({
               <ChartColumnStackedIcon />
             </ChartToggle>
           </div>
-          <CopyChart name={bars ? `${noun}s-per-${per}` : `${noun}-times`} />
+          <ShareChart name={bars ? `${noun}s-per-${per}` : `${noun}-times`} />
         </div>
       </div>
       {!bars && metric === "duration" && points.length > 0 && (
@@ -400,7 +400,7 @@ export const CountChart = memo(function CountChart({
     <div {...CHART_CARD} className="grid gap-3 rounded-xl border bg-card px-4 pt-3 pb-4">
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-sm font-medium first-letter:uppercase">{`${noun}s per ${per}`}</h2>
-        <CopyChart name={`${noun}s-per-${per}`} />
+        <ShareChart name={`${noun}s-per-${per}`} />
       </div>
       <div ref={ref} className="relative" style={{ height: HEIGHT }}>
         {total === 0 ? (
