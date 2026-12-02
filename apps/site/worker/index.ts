@@ -6,6 +6,9 @@
 // - The landing page swaps its share image for a campaign's when `?utm_content=` names one in
 //   SHARE_IMAGES. Link previewers don't run JavaScript, so this has to happen here.
 // - /ingest/* goes to PostHog (packages/posthog-proxy), so analytics stay first-party.
+// - The agent copies of docs pages (/docs/<slug>.md and .txt) tell search engines not to index
+//   them and point at the HTML page as canonical, so they don't show up next to it in results.
+//   They stay open to crawlers (robots.txt allows them), or the noindex would never be seen.
 
 import { isPostHogPath, proxyPostHog } from "@relayrunner/posthog-proxy";
 
@@ -74,6 +77,22 @@ function withVary(response: Response, status = response.status, type?: string) {
 
 const MARKDOWN = "text/markdown; charset=utf-8";
 
+/**
+ * Search headers for an agent copy of a docs page: noindex, plus the HTML page as canonical.
+ * /docs/llms.txt has no HTML page, so it only gets noindex. Null for anything else.
+ */
+export function agentCopyHeaders(url: URL): Record<string, string> | null {
+  const match = url.pathname.match(/^(\/docs\/.+)\.(md|txt)$/);
+  if (!match) return null;
+  const page = match[1]!;
+  if (page === "/docs/llms") return { "X-Robots-Tag": "noindex" };
+  // Always the https URL, even when the copy was fetched over http.
+  return {
+    "X-Robots-Tag": "noindex",
+    Link: `<https://${url.host}${page}>; rel="canonical"`,
+  };
+}
+
 /** The 404 answer agents get: what happened and where to look instead. */
 function notFoundMarkdown(url: URL): string {
   const abs = (path: string) => new URL(path, url).href;
@@ -131,6 +150,12 @@ export default {
 
     const response = await env.ASSETS.fetch(request);
     if (response.status === 404) return notFound(request, url, env);
+    const copy = response.ok && agentCopyHeaders(url);
+    if (copy) {
+      const out = withVary(response);
+      for (const [name, value] of Object.entries(copy)) out.headers.set(name, value);
+      return out;
+    }
     const image =
       url.pathname === "/" && SHARE_IMAGES.get(url.searchParams.get("utm_content") ?? "");
     const isHtml = response.headers.get("Content-Type")?.includes("text/html");

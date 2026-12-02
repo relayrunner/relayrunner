@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import worker, { wantsMarkdown } from "./index.ts";
+import worker, { agentCopyHeaders, wantsMarkdown } from "./index.ts";
 
 // The asset server as the Worker sees it with not_found_handling "none": known paths answer, the
 // rest are empty 404s. Records each path asked.
@@ -26,6 +26,7 @@ const FILES = {
   "/404": { body: "<h1>Not found</h1>", type: "text/html" },
   "/docs/concepts/routing": { body: "<h1>Routing</h1>", type: "text/html" },
   "/docs/concepts/routing.md": { body: "# Routing", type: "text/markdown" },
+  "/docs/concepts/routing.txt": { body: "Routing", type: "text/plain" },
 };
 
 const get = (path: string, accept?: string, method = "GET") =>
@@ -82,6 +83,40 @@ describe("site worker", () => {
     const md = await worker.fetch(get("/?utm_content=minutes", "text/markdown"), env);
     expect(await md.text()).toBe("# RelayRunner");
     expect(asked).toEqual(["/index.md"]);
+  });
+});
+
+describe("agent copies of docs pages", () => {
+  test("are noindex with the HTML page as canonical, and still readable", async () => {
+    const { env } = fakeEnv(FILES);
+    for (const path of ["/docs/concepts/routing.md", "/docs/concepts/routing.txt"]) {
+      const res = await worker.fetch(get(path), env);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("X-Robots-Tag")).toBe("noindex");
+      expect(res.headers.get("Link")).toBe(
+        '<https://relayrunner.dev/docs/concepts/routing>; rel="canonical"',
+      );
+    }
+  });
+
+  test("leave HTML pages alone", async () => {
+    const { env } = fakeEnv(FILES);
+    const html = await worker.fetch(get("/docs/concepts/routing"), env);
+    expect(html.headers.get("X-Robots-Tag")).toBeNull();
+    expect(html.headers.get("Link")).toBeNull();
+  });
+
+  test.each([
+    ["http://relayrunner.dev/docs/reference/api.txt", "https://relayrunner.dev/docs/reference/api"],
+    ["https://relayrunner.dev/docs/changelog.md", "https://relayrunner.dev/docs/changelog"],
+    ["https://relayrunner.dev/docs/llms.txt", null],
+    ["https://relayrunner.dev/docs/concepts/routing", undefined],
+    ["https://relayrunner.dev/llms.txt", undefined],
+  ])("%s", (url, canonical) => {
+    const headers = agentCopyHeaders(new URL(url));
+    if (canonical === undefined) return expect(headers).toBeNull();
+    expect(headers?.["X-Robots-Tag"]).toBe("noindex");
+    expect(headers?.Link).toBe(canonical ? `<${canonical}>; rel="canonical"` : undefined);
   });
 });
 
