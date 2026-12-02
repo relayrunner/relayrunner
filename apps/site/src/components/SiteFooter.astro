@@ -24,6 +24,16 @@ const columns = [
   {
     title: "Solutions",
     links: SOLUTIONS.map((s) => ({ href: solutionPath(s), label: s.name })),
+    // A few problem guides from the docs, under their own heading in the same column.
+    more: {
+      title: "Guides",
+      links: [
+        { href: "/docs/guides/self-hosted-fallback", label: "Self-hosted fallback" },
+        { href: "/docs/guides/waiting-for-runner", label: "Waiting for a runner" },
+        { href: "/docs/guides/spend-controls", label: "Minutes running out" },
+        { href: "/docs/guides", label: "All guides" },
+      ],
+    },
   },
   {
     title: "Integrations",
@@ -89,24 +99,28 @@ const columns = [
     {
       columns.map((column) => (
         <nav aria-label={column.title}>
-          <p class="footer-title">{column.title}</p>
-          <ul>
-            {column.links.map((link) => (
-              <li>
-                <a
-                  href={link.href}
-                  title={"title" in link ? link.title : undefined}
-                  aria-current={
-                    path === link.href
-                      ? "page"
-                      : undefined
-                  }
-                >
-                  {link.label}
-                </a>
-              </li>
-            ))}
-          </ul>
+          {[column, ...("more" in column ? [column.more] : [])].map((group) => (
+            <>
+              <p class="footer-title">{group.title}</p>
+              <ul>
+                {group.links.map((link) => (
+                  <li>
+                    <a
+                      href={link.href}
+                      title={"title" in link ? link.title : undefined}
+                      aria-current={
+                        path === link.href
+                          ? "page"
+                          : undefined
+                      }
+                    >
+                      {link.label}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ))}
         </nav>
       ))
     }

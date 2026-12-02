@@ -906,6 +906,10 @@ button {
   font-size: 13px;
   font-weight: 700;
 }
+/* A second heading in the same column, such as Guides under Solutions. */
+ul + .footer-title {
+  margin-top: 28px;
+}
 .footer-grid ul {
   display: grid;
   gap: 10px;
