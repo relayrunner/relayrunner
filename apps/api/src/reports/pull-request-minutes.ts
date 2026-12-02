@@ -31,7 +31,8 @@ import { loadPriceBook } from "../providers/prices.ts";
 import { BILLED_MINUTES, DURATION_MS, RAN_ON_RUNNER } from "./job-sql.ts";
 import type { Window } from "./report-window.ts";
 import { cached, LIVE_MS, roundDown } from "../report-cache.ts";
-import { cents, pricePeriods, rateFor, runnerClass, tenths } from "./runner-rates.ts";
+import { cents, pricePeriods, tenths } from "./runner-rates.ts";
+import { minuteRate } from "./provider-report.ts";
 
 const job = schema.jobTiming;
 const run = schema.workflowRun;
@@ -222,12 +223,12 @@ async function pullRequestRows(
       closedAt: dates?.closedAt?.getTime() ?? null,
       firstRunAt: Number(row.firstAt),
     };
-    const cls = runnerClass(row.labels, row.runnerGroupName);
     pr.firstRunAt = Math.min(pr.firstRunAt, Number(row.firstAt));
     pr.minutes += minutes;
     pr.rerunMinutes += Number(row.rerunMs) / 60_000;
     pr.cost +=
-      Number(row.billedMinutes) * rateFor(book, cls, row.private, prices.at(Number(row.period)));
+      Number(row.billedMinutes) *
+      minuteRate(book, row.labels, row.runnerGroupName, row.private, prices.at(Number(row.period)));
     pullRequests.set(key, pr);
   }
   for (const meta of metas) {

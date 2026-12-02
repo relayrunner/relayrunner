@@ -38,14 +38,8 @@ import {
   windowWhere,
 } from "./job-sql.ts";
 import type { Window } from "./report-window.ts";
-import {
-  cents,
-  pricePeriods,
-  rateFor,
-  type RunnerClass,
-  runnerClass,
-  tenths,
-} from "./runner-rates.ts";
+import { cents, pricePeriods, tenths } from "./runner-rates.ts";
+import { minuteRate } from "./provider-report.ts";
 import { jobFilterSql, PERSON } from "./run-filters.ts";
 
 const job = schema.jobTiming;
@@ -313,14 +307,14 @@ export async function breakdown(
   const dayOf = (group: Group, value: number) => group.days?.[Number(value) - firstDay];
 
   // Label sets repeat across many groups: read each once.
-  const runners = new Map<string, { cls: RunnerClass; env?: Environment }>();
+  const runners = new Map<string, { labels: string[]; env?: Environment }>();
   const runnerOf = (row: Row) => {
     const id = `${row.labels}\0${row.runner_group_name ?? ""}\0${row.machine_id ?? ""}`;
     let found = runners.get(id);
     if (!found) {
       const labels = JSON.parse(row.labels) as string[];
       found = {
-        cls: runnerClass(labels, row.runner_group_name),
+        labels,
         env: byRunner ? environmentFor(labels, row.runner_group_name, row.machine_id) : undefined,
       };
       runners.set(id, found);
@@ -329,7 +323,7 @@ export async function breakdown(
   };
 
   for (const row of rows) {
-    const { cls, env } = runnerOf(row);
+    const { labels, env } = runnerOf(row);
     const sums: Sums = {
       ...emptySums(),
       jobs: Number(row.jobs),
@@ -337,9 +331,10 @@ export async function breakdown(
       billedMinutes: Number(row.billed),
       cost:
         Number(row.billed) *
-        rateFor(
+        minuteRate(
           book,
-          cls,
+          labels,
+          row.runner_group_name,
           row.private === null ? null : Boolean(row.private),
           prices.at(Number(row.period)),
         ),

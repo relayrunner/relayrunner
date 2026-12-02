@@ -20,7 +20,8 @@
  * The runs behind one signal row come from the same queries too (signalRuns).
  */
 import { environmentFor } from "./environments.ts";
-import { cents, rateFor, runnerClass, SHORT_JOB_SECONDS } from "./runner-rates.ts";
+import { cents, SHORT_JOB_SECONDS } from "./runner-rates.ts";
+import { minuteRate } from "./provider-report.ts";
 import {
   PICK,
   RAN_ON_RUNNER,
@@ -295,7 +296,7 @@ function rate(
   repositoryId: number,
   at: number,
 ) {
-  return rateFor(book, runnerClass(labels, group), privacy.get(repositoryId) ?? null, at);
+  return minuteRate(book, labels, group, privacy.get(repositoryId) ?? null, at);
 }
 
 // Every counted job (the usage report's filter) into the totals and the Breakdown; the short ones

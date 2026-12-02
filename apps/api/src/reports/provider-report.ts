@@ -7,7 +7,7 @@
 // workspace's installations, completed in the window), grouped by the columns environmentFor reads.
 // The provider is worked out from each group's labels afterwards, since it's derived and not stored.
 import { environmentFor } from "./environments.ts";
-import { cents, classRate, pricePeriods, runnerClass } from "./runner-rates.ts";
+import { cents, classRate, pricePeriods, rateFor, runnerClass } from "./runner-rates.ts";
 import {
   FAILED,
   OK,
@@ -219,6 +219,26 @@ export function jobPerMinute(
   if (provider === "machine" || (provider === "github" && isPublic)) return 0;
   if (provider === "other") return null;
   return perMinuteOf(book, provider, env, labels, runnerGroupName, at);
+}
+
+/**
+ * What a minute of a job on these labels cost in a repo: a provider's runners at their list
+ * price, GitHub's at its rates (free in public repos), self-hosted runners free. A runner nothing
+ * prices (a larger GitHub runner, an unknown label) falls back to rateFor's ubuntu-latest floor.
+ */
+export function minuteRate(
+  book: PriceBook,
+  labels: string[],
+  runnerGroupName: string | null,
+  isPrivate: boolean | null | undefined,
+  at: number,
+) {
+  const env = environmentFor(labels, runnerGroupName, null);
+  const provider = providerOfEnvironment(env.key, isCatalogProvider);
+  return (
+    jobPerMinute(book, provider, env, labels, runnerGroupName, at, isPrivate === false) ??
+    rateFor(book, runnerClass(labels, runnerGroupName), isPrivate, at)
+  );
 }
 
 // Every provider runner type the workspace's jobs used, by environment key. Several label sets
