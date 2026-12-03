@@ -36,8 +36,9 @@ import {
   unlessDefault,
   useSetSearch,
 } from "@/lib/search-params";
-import { type RangeOptions, rangePhrase, type TimeRange } from "@/lib/time-range";
-import { cn, count } from "@/lib/utils";
+import { type RangeOptions, rangePhrase, type TimeRange, trendPhrase } from "@/lib/time-range";
+import { utcShortDate } from "@/lib/time-zone";
+import { cn, count, percent } from "@/lib/utils";
 import {
   type FreeCheckSavings,
   getCheckSavings,
@@ -148,7 +149,8 @@ function UsagePage() {
         Every job in your connected repos, whichever runner took it. GitHub bills each job by the
         minute, rounded up, so a job that finishes in seconds still pays for a whole minute.
       </PageHeader>
-      <div className="max-w-4xl">
+      {/* The pull requests table takes the full width; the overview's charts read better narrower. */}
+      <div className={loaded.view === "pull-requests" ? undefined : "max-w-4xl"}>
         <PageTabs tabs={TABS} value={loaded.view} />
         {loaded.view === "pull-requests" ? (
           <PullRequests loaded={loaded.pullRequests} />
@@ -215,6 +217,8 @@ function Overview({ loaded }: { loaded: UsageData }) {
           With filters on, these count the last {RAW_RETENTION_DAYS} days.
         </p>
       )}
+
+      <Routed report={report} range={range} />
 
       {checks && checks.checks > 0 && (
         <SectionBoundary>
@@ -324,6 +328,46 @@ function Overview({ loaded }: { loaded: UsageData }) {
             cancelled before a runner took them, and relayrunner pick jobs aren't counted.
           </p>
         </>
+      )}
+    </div>
+  );
+}
+
+// What the router placed: jobs and billed minutes, their share of all the range's jobs, and the
+// change from the range before. Hidden until the workspace has routed something.
+function Routed({ report, range }: { report: UsageReport; range: TimeRange }) {
+  const { routed, totals } = report;
+  if (routed.jobs === 0 && !routed.kept) return null;
+  const share = (part: number, whole: number) => percent(whole ? part / whole : 0);
+  const trend = (now: number, before: number | undefined) => {
+    if (!before) return undefined;
+    const change = Math.round(((now - before) / before) * 100);
+    if (change === 0) return "No change";
+    return `${change > 0 ? "Up" : "Down"} ${Math.abs(change)}%`;
+  };
+  return (
+    <div className="grid gap-2">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <StatTile
+          label="Jobs routed"
+          value={<Count value={routed.jobs} />}
+          detail={`${share(routed.jobs, totals.jobs)} of ${count(totals.jobs)} jobs`}
+          note={trend(routed.jobs, routed.prior?.jobs)}
+          noteTitle={`Compared with ${trendPhrase(range)}`}
+        />
+        <StatTile
+          label="Minutes routed"
+          value={<Count value={routed.minutes} />}
+          detail={`${share(routed.minutes, totals.billedMinutes)} of ${count(totals.billedMinutes)} billed min`}
+          note={trend(routed.minutes, routed.prior?.minutes)}
+          noteTitle={`Compared with ${trendPhrase(range)}`}
+        />
+      </div>
+      {routed.kept && (
+        <p className="text-sm text-muted-foreground">
+          Since {utcShortDate(routed.kept.since)}: <Count value={routed.kept.jobs} /> jobs and{" "}
+          <Count value={routed.kept.minutes} /> minutes routed.
+        </p>
       )}
     </div>
   );

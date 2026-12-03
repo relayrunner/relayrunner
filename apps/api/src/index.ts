@@ -42,6 +42,7 @@ export { PickRunner } from "./durable-objects/pick-runner.ts";
 export { Router } from "./durable-objects/router.ts";
 export { StrandedJob } from "./durable-objects/stranded-job.ts";
 export { ProviderTakeover } from "./durable-objects/provider-takeover.ts";
+export { EvaluationWorkflow } from "./workflows/evaluation.ts";
 
 // Match the second, third and fourth entries of triggers.crons in wrangler.jsonc.
 const USAGE_CRON = "*/15 * * * *";

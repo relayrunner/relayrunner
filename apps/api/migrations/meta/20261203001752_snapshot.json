@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "5d6f7759-3e03-42cf-980b-a16bbdce57be",
+  "id": "ee5fbea9-e915-40d0-a6b3-3314ff962fb7",
   "prevId": "919b3ea9-49b8-4d1a-b6aa-fe356f0db29c",
   "tables": {
     "account": {
@@ -3122,20 +3122,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "vm_cache_gb": {
-          "name": "vm_cache_gb",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "vm_docker_cache_gb": {
-          "name": "vm_docker_cache_gb",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "token_hash": {
           "name": "token_hash",
           "type": "text",
@@ -5986,6 +5972,68 @@
         }
       },
       "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "routed_job_day": {
+      "name": "routed_job_day",
+      "columns": {
+        "installation_id": {
+          "name": "installation_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "day": {
+          "name": "day",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "jobs": {
+          "name": "jobs",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "billed_minutes": {
+          "name": "billed_minutes",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "routed_job_day_installation_id_github_installation_id_fk": {
+          "name": "routed_job_day_installation_id_github_installation_id_fk",
+          "tableFrom": "routed_job_day",
+          "tableTo": "github_installation",
+          "columnsFrom": [
+            "installation_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "routed_job_day_installation_id_day_pk": {
+          "columns": [
+            "installation_id",
+            "day"
+          ],
+          "name": "routed_job_day_installation_id_day_pk"
+        }
+      },
       "uniqueConstraints": {},
       "checkConstraints": {}
     },

@@ -34,3 +34,17 @@ export interface RouterFlow {
   /** Jobs on runner types without a known price, left out of `cost`. */
   unpricedJobs: number;
 }
+
+/** Jobs a pick routed and their billed minutes, for the Usage page (in GET /api/usage). */
+export interface RoutedSums {
+  jobs: number;
+  /** Minutes after rounding each job up, as the services bill. */
+  minutes: number;
+}
+
+export interface RoutedTotals extends RoutedSums {
+  /** The window before, as long, for the trend; null when that reaches past what's kept. */
+  prior: RoutedSums | null;
+  /** Everything kept, since `since` (a UTC midnight, epoch ms); null with run filters or none yet. */
+  kept: (RoutedSums & { since: number }) | null;
+}

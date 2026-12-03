@@ -5,19 +5,19 @@ import { PageHeader } from "@/components/page-header";
 import { WorkspaceMark } from "@/components/workspace-menu";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { getAiOffAt } from "@/lib/ai";
+import { getWorkspaceAi } from "@/lib/ai";
 import { canManage } from "@/lib/roles";
 import { formatDate } from "@/lib/time-zone";
 
 export const Route = createFileRoute("/_authed/_workspace/settings/general")({
-  loader: ({ context }) => getAiOffAt(context.current.workspace.id),
+  loader: ({ context }) => getWorkspaceAi(context.current.workspace.id),
   component: GeneralSettingsPage,
 });
 
 function GeneralSettingsPage() {
   const { current } = Route.useRouteContext();
   const { workspace, role } = current;
-  const aiOffAt = Route.useLoaderData();
+  const ai = Route.useLoaderData();
 
   return (
     <section>
@@ -49,7 +49,7 @@ function GeneralSettingsPage() {
             <Row label="Created">{formatDate(workspace.createdAt)}</Row>
           </CardContent>
         </Card>
-        <AiSwitchCard workspaceId={workspace.id} offAt={aiOffAt} manager={canManage(role)} />
+        <AiSwitchCard {...ai} workspaceId={workspace.id} manager={canManage(role)} />
       </div>
     </section>
   );

@@ -1,3 +1,4 @@
+import type { EvaluationParams } from "./workflows/evaluation.ts";
 import type { AccessEnv } from "@relayrunner/access";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import type { BlacksmithSyncer } from "./durable-objects/blacksmith-syncer.ts";
@@ -41,6 +42,9 @@ export interface Env extends AccessEnv {
   // PostHog project token for the server-side product events (src/operator/product-events.ts). Public, so
   // it's a wrangler.jsonc var; unset, no events are sent.
   POSTHOG_TOKEN?: string;
+  // Sees each provider evaluation through (src/workflows/evaluation.ts). Optional so tests and
+  // evaluations started before it existed take the webhook path instead.
+  EVALUATIONS?: Workflow<EvaluationParams>;
   PICK_RUNNER: DurableObjectNamespace<PickRunner>;
   ROUTER: DurableObjectNamespace<Router>;
   MACHINE_LINK: DurableObjectNamespace<MachineLink>;

@@ -3,7 +3,8 @@ import { and, asc, eq, gte, isNotNull, isNull, lt, ne, not, sql } from "drizzle-
 import type { BatchItem } from "drizzle-orm/batch";
 import type { Environment } from "@relayrunner/api-types";
 import { type PriceBook, providerOfEnvironment } from "@relayrunner/providers";
-import { type Db, schema } from "../db/index.ts";
+import { type Db, prepare, schema } from "../db/index.ts";
+import { routedDayRollup } from "../reports/routed-jobs.ts";
 import { purgeBefore } from "./purge.ts";
 import { BILLED_MINUTES, DURATION_MS, PICK } from "../reports/job-sql.ts";
 import { environmentFor, nameMachines } from "../reports/environments.ts";
@@ -305,7 +306,7 @@ export async function purgeOldJobTimings(db: Db, now = Date.now()): Promise<numb
 
 /**
  * Moves each UTC day of finished jobs older than RAW_RETENTION_DAYS out of job_timing and into
- * job_timing_daily, oldest first, up to ROLLUP_DAYS_PER_RUN days. Each day's sums and its delete
+ * job_timing_daily (and its routed jobs into routed_job_day), oldest first, up to ROLLUP_DAYS_PER_RUN days. Each day's sums and its delete
  * run as one batch, which D1 runs as a transaction, so no job is ever counted twice or lost. A
  * day already partly rolled up (a job that finished late) adds to its rows. Jobs the report
  * doesn't count (skipped, or never run) are dropped without a trace. Returns how many rows went.
@@ -325,8 +326,9 @@ export async function rollUpJobTimings(db: Db, now = Date.now()): Promise<number
     if (!oldest?.completedAt) break;
     const start = utcDay(oldest.completedAt.getTime());
     const end = start + DAY_MS;
-    const [, deleted] = await d1.batch([
+    const [, , deleted] = await d1.batch([
       d1.prepare(ROLLUP_SQL).bind(start, end),
+      prepare(db, routedDayRollup(db, start, end)),
       d1
         .prepare("delete from job_timing where completed_at >= ?1 and completed_at < ?2")
         .bind(start, end),

@@ -149,14 +149,14 @@ function ProviderView({ first, unused }: { first: ProviderReport; unused: boolea
             <p className="text-muted-foreground">{info.summary}</p>
             {info.cache && (
               <p className="text-sm text-muted-foreground">
-                {info.cache.text}{" "}
+                Cache:{" "}
                 <a
                   href={info.cache.url}
                   target="_blank"
                   rel="noreferrer"
                   className="underline underline-offset-2 hover:text-foreground"
                 >
-                  How caching works there
+                  {info.cache.text}
                 </a>
               </p>
             )}

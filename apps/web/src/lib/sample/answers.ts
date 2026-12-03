@@ -262,7 +262,7 @@ const ANSWERS: [RegExp, Answer][] = [
   [/^\/workspaces\/[^/]+\/runner-group-check$/, () => ({ check: sampleRunnerGroupCheck() })],
   [/^\/workspaces\/[^/]+\/auto-jobs$/, () => sampleAutoJobs()],
   [/^\/workspaces\/[^/]+\/retry-settings$/, () => DEFAULT_RETRY_SETTINGS],
-  [/^\/workspaces\/[^/]+\/ai$/, () => ({ offAt: null })],
+  [/^\/workspaces\/[^/]+\/ai$/, () => ({ offAt: null, saved: true })],
   [/^\/workspaces\/[^/]+\/provider-health$/, () => sampleHealth()],
   // Every flag on, to show what's behind them.
   [/^\/flags$/, () => allFlags(true)],

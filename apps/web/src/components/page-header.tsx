@@ -11,7 +11,8 @@ export function PageHeader({
   title: string;
   /** Rendered at the end of the title row, e.g. the page's primary button. */
   action?: ReactNode;
-  /** The page content's max width (`max-w-5xl`), so the action lines up with the content's edge. */
+  /** The page content's max width (`max-w-5xl`), so the action lines up with the content's edge. The subtitle
+   * stays at a readable width either way. */
   className?: string;
   children?: ReactNode;
 }) {
@@ -24,7 +25,7 @@ export function PageHeader({
             page's title and subtitle at the same height. */}
         {action && <div className="-my-1.5">{action}</div>}
       </div>
-      {children && <p className="mt-2 text-muted-foreground">{children}</p>}
+      {children && <p className="mt-2 max-w-3xl text-muted-foreground">{children}</p>}
     </header>
   );
 }

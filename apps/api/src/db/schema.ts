@@ -623,6 +623,25 @@ export const jobTimingDaily = sqliteTable(
   ],
 );
 
+// Jobs a pick routed and their billed minutes, per installation and UTC day, for the Usage page's
+// "Jobs routed" and "Minutes routed" past job_timing's raw retention. The hourly rollup adds each
+// day as it leaves job_timing (src/reports/routed-jobs.ts), so a job is counted in one table or the
+// other. Unlike the other rollups it is never purged: it is the lasting count of what the router
+// did. Goes away with its installation.
+export const routedJobDay = sqliteTable(
+  "routed_job_day",
+  {
+    installationId: integer("installation_id")
+      .notNull()
+      .references(() => githubInstallation.id, { onDelete: "cascade" }),
+    // The UTC midnight starting the day the jobs finished on.
+    day: integer("day", { mode: "timestamp_ms" }).notNull(),
+    jobs: integer("jobs").notNull().default(0),
+    billedMinutes: integer("billed_minutes").notNull().default(0),
+  },
+  (table) => [primaryKey({ columns: [table.installationId, table.day] })],
+);
+
 // How many jobs finished, by result, for Admin › Jobs (src/ingest/job-counts.ts). Each job is counted
 // once, when job_timing first sees it finish, into three rollups so no read grows with jobs, and
 // the chart's doesn't grow with installations either: every installation per hour, each
@@ -1865,7 +1884,7 @@ export const aiCache = sqliteTable(
   },
   (table) => [
     index("ai_cache_expires_idx").on(table.expiresAt),
-    // Turning off AI deletes a workspace's answers (setWorkspaceAi).
+    // Deleting a workspace's saved answers (deleteAiAnswers).
     index("ai_cache_workspace_idx").on(table.workspaceId),
   ],
 );
@@ -1905,7 +1924,7 @@ export const healthIssue = sqliteTable(
     // What failed, e.g. "cron:syncRunnerReleases", "task:signals:<installation id>" or
     // "integration:app-suspended:<workspace id>".
     key: text("key").primaryKey(),
-    // A HEALTH_ISSUE_KINDS id: "cron", "task" or "integration".
+    // A HEALTH_ISSUE_KINDS id, such as "cron", "task" or "integration".
     kind: text("kind").notNull(),
     // The latest error, cut short, or what's wrong with an integration.
     error: text("error").notNull(),

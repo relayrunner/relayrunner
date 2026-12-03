@@ -54,10 +54,7 @@ export interface ProviderInfo {
   hidden?: boolean;
   /** Listed first on the Providers page, with the names people know, until an operator changes it. */
   featured?: boolean;
-  /**
-   * Where its jobs' caches live, as its own docs say, with the page that says it. Missing when we
-   * haven't read its docs for it, so the dashboard says nothing rather than guess.
-   */
+  /** Where actions/cache goes on its runners, in a few words, and its docs page that says so. */
   cache?: { text: string; url: string };
 }
 
@@ -72,7 +69,7 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     docsUrl: "https://docs.blacksmith.sh",
     featured: true,
     cache: {
-      text: "actions/cache goes to a cache next to its runners, with no workflow changes. Sticky disks can keep files between jobs.",
+      text: "Next to its runners",
       url: "https://docs.blacksmith.sh/blacksmith-caching/dependencies-actions",
     },
   },
@@ -86,7 +83,7 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     docsUrl: "https://depot.dev/docs/github-actions/overview",
     featured: true,
     cache: {
-      text: "actions/cache goes to Depot Cache on its runners, with no workflow changes.",
+      text: "Next to its runners",
       url: "https://depot.dev/docs/cache/integrations/github-actions",
     },
   },
@@ -100,7 +97,7 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     docsUrl: "https://namespace.so/docs",
     featured: true,
     cache: {
-      text: "Cache volumes keep files on a disk attached to the runner between jobs. Turn them on in the runner profile.",
+      text: "Disk kept between jobs",
       url: "https://namespace.so/docs/solutions/github-actions/caching",
     },
   },
@@ -114,7 +111,7 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     docsUrl: "https://docs.warpbuild.com",
     featured: true,
     cache: {
-      text: "actions/cache goes to GitHub's cache. Its own cache action and setup actions use WarpBuild's cache instead.",
+      text: "GitHub's or WarpBuild's",
       url: "https://www.warpbuild.com/docs/ci/features/caching",
     },
   },
@@ -127,7 +124,7 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     dashboardUrl: "https://console.ubicloud.com",
     featured: true,
     cache: {
-      text: "actions/cache goes to Ubicloud's cache, stored closer to its runners, with no workflow changes.",
+      text: "Near its runners",
       url: "https://www.ubicloud.com/docs/github-actions-integration/ubicloud-cache",
     },
   },
@@ -149,7 +146,7 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     setup: "Deploy RunsOn into your AWS account and install the GitHub App it creates.",
     docsUrl: "https://runs-on.com/docs/",
     cache: {
-      text: "actions/cache can go to S3 in your own AWS account with its Magic Cache option.",
+      text: "S3 in your AWS account",
       url: "https://runs-on.com/docs/performance/caching/actions/",
     },
   },
@@ -317,7 +314,7 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     setup: "Nothing to set up. GitHub's runners work in every repository.",
     docsUrl: "https://docs.github.com/en/actions/reference/runners/github-hosted-runners",
     cache: {
-      text: "Each job starts clean, and actions/cache downloads from GitHub's cache service.",
+      text: "GitHub's servers",
       url: "https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching",
     },
   },

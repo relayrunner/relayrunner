@@ -207,7 +207,7 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
     "set_ai",
     {
       title: "Turn AI on or off",
-      description: `Turns the workspace's AI features on or off (job types, failure causes, smart retries). Turning them off also deletes the AI answers saved so far. ${ALLOW_CHANGES}`,
+      description: `Turns the workspace's AI labels on or off (job types, failure causes, smart retries). Turning them off hides saved labels but keeps them. ${ALLOW_CHANGES}`,
       inputSchema: z.object({ workspace: workspaceArg, enabled: z.boolean() }),
       annotations: CHANGES,
     },
@@ -217,7 +217,7 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
           ctx,
           enabled
             ? `Turn AI on in ${workspaceName(workspace)}?`
-            : `Turn AI off in ${workspaceName(workspace)}? This also deletes the AI answers saved so far.`,
+            : `Turn AI off in ${workspaceName(workspace)}?`,
         );
         if (asked) return asked;
         return put(workspace, "ai", { enabled });

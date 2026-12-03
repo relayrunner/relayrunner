@@ -103,10 +103,10 @@ export function describeJobPlace(machine: JobPlaceMachine) {
  */
 export function describeCaches(machine: JobPlaceMachine) {
   const kind = jobPlaceKind(machine);
-  if (kind === "native") return "Stay on the machine";
+  if (kind === "native") return "On the machine";
   const cacheGb = machine.vm?.cacheGb;
   if (kind === null || cacheGb == null) return null;
-  if (kind === "both") return cacheGb ? "In VMs and on the Mac" : "Only on the Mac";
-  if (!cacheGb) return "Starts clean";
-  return machine.vm?.dockerCacheGb ? "Kept per repo" : "Tools only, per repo";
+  if (kind === "both") return cacheGb ? "Per repo · on the Mac" : "On the Mac";
+  if (!cacheGb) return "None";
+  return machine.vm?.dockerCacheGb ? "Per repo" : "Per repo, no Docker";
 }

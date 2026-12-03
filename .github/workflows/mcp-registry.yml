@@ -1,0 +1,97 @@
+# Lists the MCP server (apps/agents) in the official MCP Registry,
+# https://registry.modelcontextprotocol.io, whenever apps/agents/server.json changes on main.
+#
+# The name dev.relayrunner/mcp belongs to relayrunner.dev. The registry checks that with the
+# public key the site serves at https://relayrunner.dev/.well-known/mcp-registry-auth
+# (apps/site/public/.well-known/mcp-registry-auth) against the private key in the
+# MCP_REGISTRY_PRIVATE_KEY_PEM secret. See docs/mcp-registry.md.
+
+name: MCP Registry
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - apps/agents/server.json
+      - apps/site/public/.well-known/mcp-registry-auth
+      - .github/workflows/mcp-registry.yml
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  # Bump on purpose, with the checksum from the release's registry_<version>_checksums.txt.
+  MCP_PUBLISHER_VERSION: v1.8.21
+  MCP_PUBLISHER_SHA256: ca2e5b24e8fc2718be4bb58ab086b39b7d60c79840c24b2057bc3f36d6ab2a59
+
+jobs:
+  publish:
+    name: Publish server.json
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Install mcp-publisher
+        run: |
+          set -euo pipefail
+          archive=mcp-publisher_linux_amd64.tar.gz
+          curl -fsSL -o "$archive" \
+            "https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}/${archive}"
+          echo "${MCP_PUBLISHER_SHA256}  ${archive}" | sha256sum --check
+          tar xzf "$archive" mcp-publisher
+
+      - name: Validate server.json
+        run: ./mcp-publisher validate apps/agents/server.json
+
+      # The site deploys from the same merge through Workers Builds, so a new key file may not be
+      # live yet. The registry reads it at login.
+      - name: Wait for the site to serve the key
+        run: |
+          set -euo pipefail
+          want="$(cat apps/site/public/.well-known/mcp-registry-auth)"
+          for attempt in $(seq 1 30); do
+            got="$(curl -fsS https://relayrunner.dev/.well-known/mcp-registry-auth || true)"
+            if [ "$got" = "$want" ]; then exit 0; fi
+            echo "Key not live yet (attempt ${attempt}/30)"
+            sleep 20
+          done
+          echo "https://relayrunner.dev/.well-known/mcp-registry-auth doesn't match the committed file" >&2
+          exit 1
+
+      - name: Log in and publish
+        working-directory: apps/agents
+        env:
+          PRIVATE_KEY_PEM: ${{ secrets.MCP_REGISTRY_PRIVATE_KEY_PEM }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PRIVATE_KEY_PEM}" ]; then
+            echo "Set the MCP_REGISTRY_PRIVATE_KEY_PEM secret (docs/mcp-registry.md)" >&2
+            exit 1
+          fi
+          key_file="$(mktemp)"
+          trap 'rm -f "$key_file"' EXIT
+          printf '%s\n' "$PRIVATE_KEY_PEM" > "$key_file"
+          # mcp-publisher takes the raw Ed25519 private key as hex.
+          MCP_PRIVATE_KEY="$(openssl pkey -in "$key_file" -noout -text | sed -n '/priv:/,/pub:/p' | sed '1d;$d' | tr -d ' :\n')"
+          echo "::add-mask::${MCP_PRIVATE_KEY}"
+          export MCP_PRIVATE_KEY
+          ../../mcp-publisher login http --domain relayrunner.dev
+
+          # The registry refuses a version it already has, so a re-run is a no-op.
+          if ../../mcp-publisher publish > "$RUNNER_TEMP/publish.log" 2>&1; then
+            cat "$RUNNER_TEMP/publish.log"
+          elif grep -qE 'already exists|duplicate version' "$RUNNER_TEMP/publish.log"; then
+            cat "$RUNNER_TEMP/publish.log"
+            echo "Version already published"
+          else
+            cat "$RUNNER_TEMP/publish.log"
+            exit 1
+          fi

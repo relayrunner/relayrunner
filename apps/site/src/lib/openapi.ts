@@ -294,14 +294,17 @@ export const openApi = {
       ...read(
         "getAi",
         "Get AI",
-        "When the workspace turned off AI features, or null while they're on.",
-        object("Whether AI is off.", { offAt: { type: ["string", "null"] } }),
+        "When the workspace turned off AI features, or null while they're on, and whether AI has answers saved.",
+        object("Whether AI is off.", {
+          offAt: { type: ["string", "null"] },
+          saved: { type: "boolean" },
+        }),
         [workspacePath],
       ),
       ...change(
         "setAi",
         "Turn AI on or off",
-        "Turning AI off also deletes the AI answers saved so far.",
+        "Turning AI off stops new answers and hides saved ones. Saved answers stay until deleted in Settings.",
         { enabled: { type: "boolean" } },
         object("Whether AI is on now, and before.", {
           enabled: { type: "boolean" },

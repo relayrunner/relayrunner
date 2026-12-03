@@ -365,6 +365,11 @@ export const ActivityEvent = z.discriminatedUnion("type", [
     type: z.literal("settings.ai"),
     data: z.object({ ...changeData, enabled: z.boolean() }),
   }),
+  // An owner or admin deleted the answers AI saved (Settings → General).
+  z.object({
+    type: z.literal("settings.ai_answers_deleted"),
+    data: z.object(changeData),
+  }),
   // Which finished jobs' logs go to the workspace's telemetry endpoint (Settings → Telemetry).
   z.object({
     type: z.literal("settings.job_logs"),

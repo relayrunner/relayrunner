@@ -118,17 +118,18 @@ export async function sendWeeklyDigest(env: Env, workspaceId: string, from: numb
     () => readGroundboxAccount(env, db, workspaceId),
   );
   if (!digest) return;
+  // Everything that can throw happens before the first email goes out, so a retried task never
+  // emails anyone twice: sendEmail logs its own failures rather than throwing.
+  const unsubscribeUrls = await Promise.all(
+    recipients.map(({ userId }) => unsubscribeUrl(env, userId, workspaceId, "weekly-digest")),
+  );
   // The recipients already left out anyone who turned it off, so sendEmail needn't check again.
   await Promise.all(
-    recipients.map(async ({ userId, email }) =>
+    recipients.map(({ email }, i) =>
       sendEmail(env, {
         to: email,
         template: "weekly-digest",
-        context: {
-          ...digest,
-          slug: workspace.slug,
-          unsubscribeUrl: await unsubscribeUrl(env, userId, workspaceId, "weekly-digest"),
-        },
+        context: { ...digest, slug: workspace.slug, unsubscribeUrl: unsubscribeUrls[i] },
       }),
     ),
   );
