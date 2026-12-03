@@ -39,16 +39,18 @@ const UPDATE_ICONS: Record<UpdateType, string> = {
     '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
 };
 // Providers bento: your machines, the two runners whose minutes come with a plan, a few runner
-// clouds with one number each (HOME_HIGHLIGHTS; main.ts rotates them through five slots), then
-// every other logo.
+// clouds filled in their brand color with what each is good for (HOME_HIGHLIGHTS; main.ts rotates
+// them through five slots), then every other logo.
 const PLAN_CARDS = [
   {
     id: "github",
+    color: undefined,
     name: "GitHub-hosted",
     line: "Your included minutes, capped so you never pay overage.",
   },
   {
     id: "blacksmith",
+    color: "#eef046",
     name: "Blacksmith",
     line: "Your Blacksmith plan minutes, used alongside the rest.",
   },
@@ -295,22 +297,11 @@ const structuredData = {
             </p>
             <ul class="bento-facts">
               <li>
-                <svg viewBox="0 0 24 24" aria-hidden="true" set:html={UPDATE_ICONS.Reliability} />
                 On a Mac with Apple silicon, each job runs in its own Linux VM by default, away from
                 your files.
               </li>
-              <li>
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" />
-                </svg>
-                Jobs here use no runner minutes.
-              </li>
-              <li>
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M12 2v10" /><path d="M18.4 6.6a9 9 0 1 1-12.77.04" />
-                </svg>
-                When the machine goes offline, jobs go to the next runner in your order.
-              </li>
+              <li>Jobs here use no runner minutes.</li>
+              <li>When the machine goes offline, jobs go to the next runner in your order.</li>
             </ul>
             <div class="bento-cta">
               <div>
@@ -320,7 +311,7 @@ const structuredData = {
                   </svg>
                   Download for Mac
                 </a>
-                <small>Menu bar app</small>
+                <small>For Apple silicon</small>
               </div>
               <div>
                 <button class="cmd" type="button" data-copy-inline="npx relayrunner connect">
@@ -334,7 +325,11 @@ const structuredData = {
           {
             PLAN_CARDS.map((plan) => (
               <li class="bento-plan">
-                <a href={integrationPath(plan.id)}>
+                <a
+                  href={integrationPath(plan.id)}
+                  style={plan.color ? `--brand: ${plan.color}` : undefined}
+                  data-dark={!plan.color || undefined}
+                >
                   <img src={`/providers/${plan.id}.svg`} alt="" width="32" height="32" />
                   <b>{plan.name}</b>
                   <span>{plan.line}</span>
@@ -345,13 +340,17 @@ const structuredData = {
           {
             HOME_HIGHLIGHTS.slice(0, 5).map((face) => (
               <li class="bento-highlight" data-highlight>
-                <a href={face.href} style={face.color ? `--brand: ${face.color}` : undefined}>
+                <a
+                  href={face.href}
+                  style={face.color ? `--brand: ${face.color}` : undefined}
+                  data-dark={!face.color || undefined}
+                >
                   <span class="bento-highlight-head">
                     <img src={face.logo} alt="" width="22" height="22" data-logo />
                     <b data-name>{face.name}</b>
                   </span>
                   <span class="bento-highlight-text">
-                    <strong data-stat>{face.stat}</strong> <span data-line>{face.line}</span>
+                    <strong data-tag>{face.tag}</strong> <span data-proof>{face.proof}</span>
                   </span>
                 </a>
               </li>

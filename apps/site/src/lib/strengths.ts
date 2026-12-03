@@ -46,8 +46,8 @@ interface Strength {
   line: string;
   /** Higher is better. Only ranked situations have one. */
   score?: number;
-  /** The homepage's shorter line, where the situation's own short line doesn't fit. */
-  short?: string;
+  /** The homepage card's proof line, where "<stat> <situation's proof>" doesn't fit. */
+  proof?: string;
 }
 
 // Lines say "GitHub‑hosted" with a non-breaking hyphen so a card never splits it across lines.
@@ -158,7 +158,7 @@ const LIST: Provider[] = [
       arm: {
         stat: "17×",
         line: "the disk syncs on Arm, 1 of 4 top scores",
-        short: "faster Arm disk syncs",
+        proof: "17× faster Arm disk syncs",
       },
       mac: mac("3.1", 3.09),
       disk: disk("14", 13.6),
@@ -182,7 +182,7 @@ const LIST: Provider[] = [
       label: "Mac apps",
       stat: "5.7×",
       line: "less per Mac build, and 3.8× faster",
-      short: "cheaper Mac builds",
+      proof: "5.7× less per Mac build",
     },
     strengths: {
       docker: docker("2.1", 2.095),
@@ -218,10 +218,10 @@ const LIST: Provider[] = [
     main: "cost",
     strengths: {
       cost: cost("4", 4.0),
-      arm: { stat: "32", line: "vCPU Arm runners", short: "vCPU Arm runners" },
+      arm: { stat: "32", line: "vCPU Arm runners" },
       free: FREE_MINUTES,
       windows: windows(0.007),
-      parallel: { stat: "200", line: "jobs at once", short: "jobs at once" },
+      parallel: { stat: "200", line: "jobs at once" },
     },
   },
   {
@@ -231,7 +231,7 @@ const LIST: Provider[] = [
       label: "Heavy compiles",
       stat: "4.0×",
       line: "the all-core CPU, top on the bench",
-      short: "all-core CPU speed",
+      proof: "Fastest CPU on the bench",
     },
     strengths: { compile: compile("2.5", 2.51), parallel: NO_LIMIT },
   },
@@ -243,7 +243,7 @@ const LIST: Provider[] = [
       label: "Big file writes",
       stat: "12×",
       line: "GitHub‑hosted’s sequential write speed",
-      short: "faster sequential writes",
+      proof: "12× faster sequential writes",
     },
     strengths: { cache: CACHE },
   },
@@ -339,39 +339,46 @@ export const CARD_FACES: Record<"all" | NeedId, CardFace[]> = {
   >),
 };
 
-// The homepage's highlight cards: one number each with a short line, the first five shown and the
-// rest rotated through. "hero" picks the provider's own headline.
-const SHORT_LINES: Partial<Record<NeedId, string>> = {
-  cost: "builds per dollar",
-  mac: "faster Mac builds",
-  install: "faster apt installs",
+// The homepage's highlight cards: what a provider is good for, with one number against GitHub-hosted
+// as proof. The first five show and main.ts rotates the rest in. "hero" picks the provider's own
+// headline, which brings its own tag and proof.
+const HOME_TAGS: Partial<Record<NeedId, string>> = {
+  cost: "Cheapest builds",
+  mac: "Mac builds",
+  install: "Big installs",
+  disk: "Disk-heavy tests",
+  compile: "Heavy compiles",
+  arm: "Arm builds",
+};
+const HOME_PROOFS: Partial<Record<NeedId, string>> = {
+  cost: "the builds per dollar",
+  mac: "faster than GitHub‑hosted",
+  install: "faster apt-get",
   disk: "faster disk syncs",
   compile: "faster compiles",
 };
-const HOME_PICKS: [IntegrationId, NeedId | "hero"][] = [
+const HOME_PICKS: [IntegrationId, NeedId | "hero", string?][] = [
   ["groundbox", "mac"],
   ["instabox", "cost"],
   ["luxor", "install"],
   ["checklane", "disk"],
-  ["starsling", "hero"],
-  ["boat", "cost"],
-  ["celesto", "install"],
-  ["groundbox", "hero"],
   ["namespace", "compile"],
-  ["ubicloud", "hero"],
-  ["runloft", "parallel"],
-  ["depot", "arm"],
+  ["celesto", "install"],
+  ["starsling", "hero", "Heavy compiles"],
+  ["ubicloud", "hero", "Big file writes"],
   ["warpbuild", "mac"],
-  ["starsling", "compile"],
-  ["runloft", "arm"],
-  ["depot", "mac"],
+  ["boat", "cost"],
+  ["depot", "arm"],
+  ["groundbox", "hero", "Cheap Mac builds"],
 ];
 
-export const HOME_HIGHLIGHTS = HOME_PICKS.map(([id, pick]) => {
+export const HOME_HIGHLIGHTS = HOME_PICKS.map(([id, pick, heroTag]) => {
   const provider = LIST.find((each) => each.id === id)!;
   const strength = pick === "hero" ? provider.hero! : provider.strengths[pick]!;
   const { name, href, logo, color } = STRENGTH_CARDS.find((card) => card.id === id)!;
-  const line = strength.short ?? (pick === "hero" ? undefined : SHORT_LINES[pick]);
-  if (!line) throw new Error(`No short line for ${id} ${pick}`);
-  return { id, stat: strength.stat, line, name, href, logo, color };
+  const tag = heroTag ?? (pick === "hero" ? undefined : HOME_TAGS[pick]);
+  const suffix = pick === "hero" ? undefined : HOME_PROOFS[pick];
+  const proof = strength.proof ?? (suffix && `${strength.stat} ${suffix}`);
+  if (!tag || !proof) throw new Error(`No homepage tag or proof for ${id} ${pick}`);
+  return { id, tag, proof, name, href, logo, color };
 });
