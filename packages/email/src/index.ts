@@ -15,6 +15,7 @@ export {
   isUnreadReason,
   renderIntegrationProblemEmail,
   UNREAD_REASONS,
+  type UnhealthyMachineProblem,
   type UnreadGitHubMinutes,
   type WorkspaceProblem,
 } from "./integration-problem.ts";

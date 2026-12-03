@@ -125,6 +125,28 @@ describe("attentionItems", () => {
     ]);
   });
 
+  test("a machine jobs skip for failing in setup, retried by whoever can", () => {
+    const unhealthy = { cause: "disk_full" as const, failures: 1, retryAt: 0 };
+    const full = machine({ id: "f", name: "build-box", unhealthy, canRevoke: true });
+    const theirs = machine({
+      id: "s",
+      name: "mini",
+      unhealthy: { cause: "setup_failed", failures: 3, retryAt: 0 },
+    });
+    expect(attentionItems([full, theirs], NO_LIVE_JOBS)).toEqual([
+      {
+        key: "unhealthy:f",
+        text: "build-box is skipped because its disk is full",
+        fix: { kind: "unhealthy", machine: full },
+      },
+      {
+        key: "unhealthy:s",
+        text: "mini is skipped because its last 3 jobs failed in setup",
+        fix: { kind: "runner", machine: theirs },
+      },
+    ]);
+  });
+
   test("a runner near or past GitHub's update cutoff, restarted by its owner", () => {
     const runner = (days: number) => ({
       version: "2.329.0",

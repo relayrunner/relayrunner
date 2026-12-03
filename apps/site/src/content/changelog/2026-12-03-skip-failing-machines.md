@@ -7,4 +7,5 @@ description: The Router skips a self-hosted machine whose jobs keep failing in s
 
 - **Full disks are caught on the first job.** When a job fails because its machine ran out of disk, the Router stops sending jobs there. Other setup failures count after 3 in a row.
 - **Covers runners you added from GitHub.** RelayRunner can't see their disks, so it reads the failed job instead.
-- **Back on its own.** One job goes back to try the machine after 10 minutes, and a job that gets past setup puts it back in use. The machine's card on the Runners page shows why it's skipped, with **Try again now**. See [When a machine keeps failing jobs in setup](/docs/concepts/routing#when-a-machine-keeps-failing-jobs-in-setup).
+- **You hear about it.** A skipped machine shows under Needs attention on the Runners page, and owners and admins get an email.
+- **Back on its own.** One job goes back to try the machine after 10 minutes, and a job that gets past setup puts it back in use. The machine's card on the Runners page shows why it's skipped, with **Try again now** to send it the next job once it's fixed. See [When a machine keeps failing jobs in setup](/docs/concepts/routing#when-a-machine-keeps-failing-jobs-in-setup).

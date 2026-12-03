@@ -46,6 +46,8 @@ import {
   type MachineOutcome,
   type MachineUnhealthy,
 } from "../routing/machine-health.ts";
+import { recordOutcomes } from "../operator/health-issues.ts";
+import { machineIssue } from "../operator/machine-issues.ts";
 
 /** A machine the Router skips, as the Runners page shows it beside the machine's own name. */
 export type UnhealthyMachine = Omit<MachineUnhealthy, "machine">;
@@ -59,7 +61,7 @@ import {
 import { log as baseLog, logDispatch, withLogContext } from "../log.ts";
 import { traced } from "../tracing.ts";
 import { providersOfAppSlugs, type HostedProviderId } from "@relayrunner/providers";
-import type { ProviderAccess } from "@relayrunner/activity";
+import { type ProviderAccess, unhealthyCauseText } from "@relayrunner/activity";
 import {
   APP_CHECKED,
   APPS_TTL_MS,
@@ -896,12 +898,20 @@ export class Router extends DurableObject<Env> {
     const next = afterJob(state, outcome, Date.now());
     if (next) await this.ctx.storage.put(id, next);
     else await this.ctx.storage.delete(id);
-    if ((next?.trippedAt == null) !== (state?.trippedAt == null))
-      this.log.info(
-        "machine.health_changed",
-        next?.trippedAt == null ? "machine recovered" : "machine skipped for failing jobs in setup",
-        { machineId, healthy: next?.trippedAt == null, cause: next?.cause },
-      );
+    if ((next?.trippedAt == null) === (state?.trippedAt == null)) return;
+    const healthy = next?.trippedAt == null;
+    this.log.info(
+      "machine.health_changed",
+      healthy ? "machine recovered" : "machine skipped for failing jobs in setup",
+      { machineId, healthy, cause: next?.cause },
+    );
+    // Opens (or clears) the issue that emails the workspace's owners and admins
+    // (src/operator/machine-issues.ts).
+    const workspaceId = this.ctx.id?.name;
+    if (workspaceId)
+      await recordOutcomes(createDb(this.env.DB), [
+        machineIssue(workspaceId, machineId, next ? unhealthyCauseText(next) : undefined),
+      ]);
   }
 
   /** The machines the Router skips now, by machine id, for the Runners page. */
@@ -912,9 +922,15 @@ export class Router extends DurableObject<Env> {
     return skipped;
   }
 
-  /** "Try again now": jobs go to the machine again. Its next failure in setup trips it again. */
+  /**
+   * "Try again now": the machine's next job goes as its trial, without waiting for the timer. It
+   * stays listed until a job gets past setup there.
+   */
   async clearMachineHealth(machineId: string): Promise<void> {
-    await this.ctx.storage.delete(MACHINE_HEALTH_KEY + machineId);
+    const id = MACHINE_HEALTH_KEY + machineId;
+    const state = await this.ctx.storage.get<MachineHealth>(id);
+    if (state?.trippedAt != null)
+      await this.ctx.storage.put(id, { ...state, retryAt: Date.now(), trialAt: null });
   }
 
   // A route to a free machine with the job's labels whose sharing takes the job, else why none

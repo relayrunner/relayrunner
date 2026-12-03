@@ -32,6 +32,7 @@ import { deviceIcon, SelfHostedIcon } from "@/components/device-icon";
 import { medianText, p90Text, plural, type Stat } from "@/lib/job-times";
 import { TONE_LABELS } from "@/lib/runner-filters";
 import {
+  canRetryNow,
   clearMachineHealth,
   machineAccess,
   pauseMachine,
@@ -668,7 +669,7 @@ export function MachineHealthNote({
       >
         {unhealthy.cause === "disk_full" ? "Disk full" : "Jobs failing in setup"}, jobs skip it
       </span>
-      {machine.canRevoke && (
+      {machine.canRevoke && canRetryNow(machine) && (
         <Button
           variant="link"
           size="sm"

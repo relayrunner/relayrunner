@@ -19,6 +19,7 @@ import { purgeOldWorkflowRuns } from "./reports/runs.ts";
 import { releasesToken, syncRunnerReleases } from "./machines/runner-releases.ts";
 import { runCronTasks, sendHealthAlerts } from "./operator/health-issues.ts";
 import { checkIntegrations, emailWorkspaceAdmins } from "./operator/integration-issues.ts";
+import { emailMachineProblems } from "./operator/machine-issues.ts";
 import { sweepPicks } from "./routing/pick-sweep.ts";
 import { enqueueSignalRollups } from "./reports/signals.ts";
 import { sweepProviderHealth } from "./routing/provider-health.ts";
@@ -94,7 +95,10 @@ export default {
           sendProductEvents: sendProductEvents(env, at),
           sweepProviderHealth: sweepProviderHealth(env, at.getTime()),
           sendHealthAlerts: sendHealthAlerts(env, at).then((alerts) =>
-            emailWorkspaceAdmins(env, db, alerts),
+            Promise.all([
+              emailWorkspaceAdmins(env, db, alerts),
+              emailMachineProblems(env, db, alerts),
+            ]),
           ),
         }
       : controller.cron === PRICE_CRON

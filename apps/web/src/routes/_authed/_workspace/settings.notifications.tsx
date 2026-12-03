@@ -22,9 +22,9 @@ const EMAILS: Record<string, { label: string; description: string }> = {
     description: "When you connect a new machine with the CLI.",
   },
   "integration-problem": {
-    label: "Integration problems",
+    label: "Integration and runner problems",
     description:
-      "When something in a workspace you own or admin stops working, like the GitHub App being paused.",
+      "When something in a workspace you own or admin stops working, like the GitHub App being paused or a runner's disk filling up.",
   },
   "weekly-digest": {
     label: "Weekly CI digest",

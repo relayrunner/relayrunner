@@ -300,6 +300,10 @@ export function pauseMachine(id: string) {
   });
 }
 
+/** Whether "Try again now" would send a skipped machine a job sooner than its timer. */
+export const canRetryNow = (machine: Machine) =>
+  machine.unhealthy != null && machine.unhealthy.retryAt > Date.now();
+
 /** "Try again now": jobs go to a machine the Router skips for failing jobs in setup. */
 export function clearMachineHealth(id: string) {
   return api<{ cleared: true }>(`/machines/${encodeURIComponent(id)}/health`, {

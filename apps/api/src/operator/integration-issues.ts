@@ -181,19 +181,30 @@ export async function emailWorkspaceAdmins(env: Env, db: Db, alerts: HealthAlert
   );
 }
 
-async function emailProblem(env: Env, db: Db, problem: IntegrationProblem, reminder: boolean) {
+function emailProblem(env: Env, db: Db, problem: IntegrationProblem, reminder: boolean) {
+  const { key: _key, workspaceId, summary: _summary, ...context } = problem;
+  return emailWorkspaceProblem(env, db, workspaceId, context, reminder);
+}
+
+/** Emails a workspace's owners and admins (who haven't turned it off) about one problem. */
+export async function emailWorkspaceProblem(
+  env: Env,
+  db: Db,
+  workspaceId: string,
+  problem: WorkspaceProblem,
+  reminder: boolean,
+) {
   const [admins, [named]] = await Promise.all([
-    workspaceRecipients(db, problem.workspaceId, "integration-problem"),
-    db.select({ name: w.name }).from(w).where(eq(w.id, problem.workspaceId)),
+    workspaceRecipients(db, workspaceId, "integration-problem"),
+    db.select({ name: w.name }).from(w).where(eq(w.id, workspaceId)),
   ]);
   if (!named) return;
-  const { key: _key, workspaceId: _workspaceId, summary: _summary, ...context } = problem;
   await Promise.all(
     admins.map(({ email }) =>
       sendEmail(env, {
         to: email,
         template: "integration-problem",
-        context: { ...context, workspace: named.name, reminder },
+        context: { ...problem, workspace: named.name, reminder },
       }),
     ),
   );

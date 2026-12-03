@@ -65,7 +65,9 @@ The Router page shows each runner type it's skipping, with a **Try again now** b
 
 A self-hosted machine can stay online and idle while every job it takes fails in GitHub's **Set up job** step, for example when its disk is full. The Router watches for that on your connected machines and on runners you added from GitHub.
 
-If a job fails because the machine ran out of disk, the Router skips the machine right away. Any other setup failure counts after 3 in a row. Jobs then go to the next step in your runner order. The same timer applies: one job goes back to try it after 10 minutes, and the wait doubles up to an hour. A job that gets past setup puts the machine back in use, and so does **Try again now** on its card on the Runners page.
+If a job fails because the machine ran out of disk, the Router skips the machine right away. Any other setup failure counts after 3 in a row. Jobs then go to the next step in your runner order. The same timer applies: one job goes back to try it after 10 minutes, and the wait doubles up to an hour. A job that gets past setup puts the machine back in use. Once you've fixed the machine, **Try again now** on the Runners page sends it the next job without waiting for the timer.
+
+While a machine is skipped, it shows under **Needs attention** on the Runners page, and the workspace's owners and admins get an email. They get up to two reminders over the next week while it stays skipped. Turn these emails off under **Integration and runner problems** in Account settings › Email.
 
 When no other step can take a job, the Router still sends it to the machine rather than failing the relay. Jobs whose `runs-on` names the machine directly don't go through the Router, so free up the machine's disk to get those running again.
 

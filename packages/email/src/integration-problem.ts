@@ -1,12 +1,28 @@
 import { escapeHtml, renderEmailCard, type RenderedEmail } from "./card.ts";
 
-/** A workspace integration that stopped working (apps/api/src/operator/integration-issues.ts). */
+/**
+ * A workspace integration that stopped working (apps/api/src/operator/integration-issues.ts), or a
+ * self-hosted machine whose jobs keep failing in setup (apps/api/src/operator/machine-issues.ts).
+ */
 export type WorkspaceProblem =
   | { kind: "app-suspended"; account: string; settingsUrl: string }
   | { kind: "provider-token"; providerName: string }
   | { kind: "telemetry-paused" }
   | { kind: "log-bucket-paused" }
-  | ({ kind: "github-minutes-unread" } & UnreadGitHubMinutes);
+  | ({ kind: "github-minutes-unread" } & UnreadGitHubMinutes)
+  | ({ kind: "machine-unhealthy" } & UnhealthyMachineProblem);
+
+/**
+ * A machine the Router stopped sending jobs to because they kept failing before they got going.
+ * `skipping` is false when the workspace turned off skipping runners that aren't working.
+ */
+export type UnhealthyMachineProblem = {
+  machine: string;
+  machineId: string;
+  cause: "disk_full" | "setup_failed";
+  failures: number;
+  skipping: boolean;
+};
 
 /**
  * A GitHub account whose minutes can't be read for a reason someone has to fix, while a GitHub
@@ -94,6 +110,29 @@ function copy(ctx: Parameters<typeof renderIntegrationProblemEmail>[0]) {
         url: `${dashboard}/settings/github`,
         label: "Open GitHub settings",
       };
+    case "machine-unhealthy": {
+      const { title, failing, fix } =
+        ctx.cause === "disk_full"
+          ? {
+              title: `${ctx.machine}'s disk is full`,
+              failing: `Jobs on ${ctx.machine} are failing because its disk is full.`,
+              fix: "Free up space on it",
+            }
+          : {
+              title: `Jobs keep failing in setup on ${ctx.machine}`,
+              failing: `${ctx.machine}'s last ${ctx.failures} jobs failed before they got going, in GitHub's "Set up job" step.`,
+              fix: "Check the runner on that machine",
+            };
+      const next = ctx.skipping
+        ? "RelayRunner is sending its jobs to the next runner in your order until one gets past setup there."
+        : "Skipping runners that aren't working is turned off, so jobs keep going to it.";
+      return {
+        title,
+        body: `${failing} ${next} ${fix}, then press Try again now on the Runners page.`,
+        url: `${dashboard}/runners?runner=${encodeURIComponent(`machine:${ctx.machineId}`)}`,
+        label: "Open the runner",
+      };
+    }
     case "log-bucket-paused":
       return {
         title: "Your log archive paused",
