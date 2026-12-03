@@ -437,7 +437,6 @@ button {
   background: var(--bg-deep);
 }
 .bento-compare > .bento-after {
-  border-color: var(--go);
   background: var(--raised);
 }
 .bento-compare ul {
