@@ -5,8 +5,8 @@
 import { INTEGRATION_IDS } from "../lib/integrations";
 
 // Clouds shown as connected, then a few greyed logos from the rest of the catalog.
-const CONNECTED = ["depot", "ubicloud", "namespace"];
-const CATALOG = ["boat", "warpbuild", "runs-on", "blacksmith", "starsling"];
+const CONNECTED = ["boat", "instabox", "checklane"];
+const CATALOG = ["depot", "ubicloud", "namespace", "blacksmith", "warpbuild"];
 const moreClouds = INTEGRATION_IDS.filter(
   (id) => id !== "github" && !CONNECTED.includes(id) && !CATALOG.includes(id),
 ).length;
@@ -36,14 +36,14 @@ const moreClouds = INTEGRATION_IDS.filter(
   const GH_END = 9000;
   const GH_MINUTES = 360;
   const DEPARTS = [0, 1000, 1700, 4300, 5300, 6300, 9300, 9900, 10500];
-  const JOBS = ["test", "lint", "build", "unit", "types", "e2e", "docker", "arm64", "bench"];
+  const JOBS = ["test", "lint", "build", "unit", "types", "e2e", "docker", "bench", "release"];
   const CLOUDS: Record<string, { id: string; name: string; why: string }> = {
-    docker: { id: "depot", name: "Depot", why: "fast Docker builds" },
-    arm64: { id: "namespace", name: "Namespace", why: "big Arm machines" },
-    bench: { id: "ubicloud", name: "Ubicloud", why: "lowest price" },
+    docker: { id: "instabox", name: "InstaBox", why: "fast starts" },
+    bench: { id: "checklane", name: "Checklane", why: "16 vCPU Linux" },
+    release: { id: "boat", name: "Boat", why: "lowest price" },
   };
-  const CONNECTED = ["depot", "ubicloud", "namespace"];
-  const CATALOG = ["boat", "warpbuild", "runs-on", "blacksmith", "starsling"];
+  const CONNECTED = ["boat", "instabox", "checklane"];
+  const CATALOG = ["depot", "ubicloud", "namespace", "blacksmith", "warpbuild"];
   const logo = (id: string) => `/providers/${id}.svg`;
 
   type Key = "mac" | "gh" | "pay";
@@ -283,7 +283,7 @@ const moreClouds = INTEGRATION_IDS.filter(
 
     // Runner clouds: the ones you connected light up as jobs pick them.
     const shown = lastPick && active.pay ? lastPick : null;
-    set(S.payIcon, { href: logo(shown ? shown.id : "depot"), class: shown ? "" : "grey" });
+    set(S.payIcon, { href: logo(shown ? shown.id : "boat"), class: shown ? "" : "grey" });
     S.pay.sub.textContent = shown ? `${shown.name} · ${shown.why}` : "bring your own runner";
     set(S.pay.sub, { class: shown ? "t-sub t-go" : "t-sub" });
     S.picks.forEach((p) => {
