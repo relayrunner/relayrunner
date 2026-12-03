@@ -14,6 +14,7 @@ Your workflows stay the same. Checks keep their names and logs stay in GitHub. Y
 - **Your minutes ran out.** Coding agents push all day and use up a plan's included minutes early in the month. Send jobs to a machine you already own first, and keep GitHub as the fallback.
 - **Your bill spiked.** Use your included minutes, then switch to your own machines before you pay overage.
 - **macOS builds cost 10x.** Run them on the Mac on your desk, and fall back to hosted Macs when it's asleep.
+- **You want to try another provider.** Add it to your runner order and compare its wait and run times with your other runners on the Performance page. Your workflows stay as they are.
 - **A job needs a bigger runner.** Move it from 2 vCPU to 4 on the Router page, on any provider, without editing the workflow.
 - **One spare machine isn't enough.** A home server or old laptop is free, but jobs queue behind each other. It only gets a job when it's idle, and the rest go to hosted runners.
 

@@ -4,7 +4,9 @@ RelayRunner is a hosted gateway for GitHub Actions. It sends each job to the fir
 
 ## The problem
 
-Coding agents push often, and every push burns GitHub Actions minutes. Private projects don't want to pay for them, and many teams assume self-hosted runners mean dedicated machines that are always on. RelayRunner lets a team have both: their laptops and other machines take jobs while they're online, and GitHub-hosted runners (or another provider) take the rest, with no switch to flip.
+Most workflows hard-code one runner label per job, so changing a runner's size, adding capacity or trying another provider means a commit to every workflow that uses it. Teams stay on whatever they set up first: jobs queue when that service is busy, run on runners bigger than they need, or skip the machines the team already owns. Coding agents make it worse, since they push often and every push spends minutes.
+
+A router in front of the runners makes them interchangeable. A workflow says once what a job needs, and the runner order decides where it runs right now: the team's own machines while they're online, existing self-hosted runners, hosted providers or GitHub-hosted runners. Teams and individuals tune capacity and try new runner sizes and providers from the dashboard. Since no job depends on one service, jobs start sooner and each one can go to the runner that does it for less.
 
 ## How it works
 
