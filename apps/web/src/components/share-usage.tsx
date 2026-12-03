@@ -25,10 +25,12 @@ import {
 } from "@/components/ui/select";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { CARD_RANGES, cardRange, getCardData, getCardRepos } from "@/lib/share-card";
+import { track } from "@/lib/analytics";
 import { downloadBlob } from "@/lib/table-export";
 import type { TimeRange } from "@/lib/time-range";
 
 type Format = "wide" | "tall";
+type ShareAction = "copy" | "download" | "download all";
 const FORMATS = [
   { value: "wide", label: "Single image" },
   { value: "tall", label: "Tall carousel" },
@@ -100,7 +102,15 @@ function Preview({
 }
 
 /** A tall card's preview with its own copy and download buttons. */
-function TallPreview({ name, card }: { name: string; card: ReactNode }) {
+function TallPreview({
+  name,
+  card,
+  onShare,
+}: {
+  name: string;
+  card: ReactNode;
+  onShare: (action: ShareAction) => void;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const image = () => draw(ref.current!, TALL);
   return (
@@ -112,12 +122,18 @@ function TallPreview({ name, card }: { name: string; card: ReactNode }) {
         <ImageButton
           kind="copy"
           icon={<CopyIcon aria-hidden />}
-          run={() => copyImage(image(), name)}
+          run={() => {
+            onShare("copy");
+            return copyImage(image(), name);
+          }}
         />
         <ImageButton
           kind="download"
           icon={<DownloadIcon aria-hidden />}
-          run={async () => downloadBlob(await image(), name, "png")}
+          run={async () => {
+            onShare("download");
+            downloadBlob(await image(), name, "png");
+          }}
         />
       </div>
     </div>
@@ -156,6 +172,15 @@ function ShareDialog({ range: pageRange }: { range: TimeRange }) {
   };
   const name = `ci-usage-${repo?.split("/")[1] ?? current.workspace.slug}`;
   const cards = data.data ? tallCards(data.data, context) : [];
+  // What was shared and how, never which repo.
+  const shared = (action: ShareAction, card?: string) =>
+    track("usage image shared", {
+      format,
+      range,
+      scope: repo ? "repo" : scope,
+      action,
+      ...(card && { card }),
+    });
 
   return (
     <>
@@ -213,7 +238,12 @@ function ShareDialog({ range: pageRange }: { range: TimeRange }) {
           ) : (
             <div ref={tall} className="flex gap-3">
               {cards.map(({ key, card }, i) => (
-                <TallPreview key={key} name={`${name}-${i + 1}-${key}`} card={card} />
+                <TallPreview
+                  key={key}
+                  name={`${name}-${i + 1}-${key}`}
+                  card={card}
+                  onShare={(action) => shared(action, key)}
+                />
               ))}
             </div>
           )}
@@ -225,13 +255,19 @@ function ShareDialog({ range: pageRange }: { range: TimeRange }) {
             <>
               <ActionButton
                 icon={<CopyIcon aria-hidden />}
-                run={() => copyImage(draw(wide.current!, WIDE), name)}
+                run={() => {
+                  shared("copy");
+                  return copyImage(draw(wide.current!, WIDE), name);
+                }}
               >
                 Copy image
               </ActionButton>
               <ActionButton
                 icon={<DownloadIcon aria-hidden />}
-                run={async () => downloadBlob(await draw(wide.current!, WIDE), name, "png")}
+                run={async () => {
+                  shared("download");
+                  downloadBlob(await draw(wide.current!, WIDE), name, "png");
+                }}
               >
                 Download
               </ActionButton>
@@ -240,6 +276,7 @@ function ShareDialog({ range: pageRange }: { range: TimeRange }) {
             <ActionButton
               icon={<DownloadIcon aria-hidden />}
               run={async () => {
+                shared("download all");
                 // One file per card, in carousel order.
                 const nodes = tall.current!.querySelectorAll<HTMLElement>("[data-card]");
                 for (const [i, node] of [...nodes].entries())
@@ -289,7 +326,7 @@ function ActionButton({
 /** Opens the share dialog, starting on the Usage page's range when a card can cover it. */
 export function ShareUsage({ range }: { range: TimeRange }) {
   return (
-    <Dialog>
+    <Dialog onOpenChange={(open) => open && track("usage share opened", { range })}>
       <DialogTrigger asChild>
         <Button variant="outline" size="sm">
           <ImageIcon aria-hidden />
