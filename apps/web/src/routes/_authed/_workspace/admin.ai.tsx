@@ -98,7 +98,7 @@ function AiPage() {
   const turnedOff = workspaces.filter((w) => w.offAt).length;
 
   return (
-    <section className="grid max-w-5xl gap-6">
+    <section className="grid gap-6">
       <PageHeader title="AI">
         Model calls that classify jobs and failures. Every workspace gets them once AI is on here,
         unless an owner or admin turns it off under Settings › General. Every call goes through the{" "}
@@ -111,7 +111,7 @@ function AiPage() {
         </p>
       )}
 
-      <Card>
+      <Card className="max-w-5xl">
         <CardContent>
           <form onSubmit={save} className="grid gap-5 text-sm">
             <label className="flex cursor-pointer items-center gap-2 font-medium">
@@ -230,7 +230,7 @@ function TestCall({ workspaces }: { workspaces: Row[] }) {
   }
 
   return (
-    <Card>
+    <Card className="max-w-5xl">
       <CardContent>
         <form onSubmit={run} className="grid gap-4 text-sm">
           <div>

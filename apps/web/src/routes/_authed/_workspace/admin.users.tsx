@@ -83,7 +83,7 @@ function UsersPage() {
   }
 
   return (
-    <section className="grid max-w-5xl gap-6">
+    <section className="grid gap-6">
       <PageHeader title="Users">
         Everyone who has signed in. Operators see this Admin section. A role change shows up for
         them within five minutes. Delete is for repeating sign-up and onboarding tests.

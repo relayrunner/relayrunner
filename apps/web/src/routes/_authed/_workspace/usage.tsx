@@ -148,7 +148,8 @@ function UsagePage() {
         Every job in your connected repos, whichever runner took it. GitHub bills each job by the
         minute, rounded up, so a job that finishes in seconds still pays for a whole minute.
       </PageHeader>
-      <div className="max-w-4xl">
+      {/* The pull requests table takes the full width; the overview's charts read better narrower. */}
+      <div className={loaded.view === "pull-requests" ? undefined : "max-w-4xl"}>
         <PageTabs tabs={TABS} value={loaded.view} />
         {loaded.view === "pull-requests" ? (
           <PullRequests loaded={loaded.pullRequests} />

@@ -131,7 +131,7 @@ function ProvidersAdminPage() {
   }
 
   return (
-    <section className="grid max-w-5xl gap-6">
+    <section className="grid gap-6">
       <PageHeader title="Providers">
         Every provider we know, and which ones users are offered. Live ones are listed on the
         Providers page, and Featured ones come first there. Hidden ones aren't offered, but jobs on
