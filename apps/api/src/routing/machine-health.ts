@@ -11,14 +11,19 @@
 // Each finished job on a machine reaches the Router of the job's workspace (machineJobEnded).
 
 import type { MachineUnhealthy } from "@relayrunner/activity";
-import { FIRST_BACKOFF_MS, MAX_BACKOFF_MS, TRIAL_TIMEOUT_MS } from "./provider-health.ts";
+import {
+  FIRST_BACKOFF_MS,
+  MAX_BACKOFF_MS,
+  TRIP_AFTER,
+  trialDue,
+  WINDOW_MS,
+} from "./provider-health.ts";
 
 export type { MachineUnhealthy };
 
-// This many jobs in a row failed in setup trip a machine; one with a full disk is enough.
-export const TRIP_AFTER = 3;
-// Setup failures further apart than this don't add up: an old one says little about now.
-export const STREAK_WINDOW_MS = 30 * 60_000;
+// TRIP_AFTER jobs in a row failed in setup trip a machine; one with a full disk is enough. Setup
+// failures further apart than WINDOW_MS don't add up: an old one says little about now.
+export { TRIP_AFTER, WINDOW_MS };
 
 // What GitHub, the runner or a tool writes when a disk fills up (macOS and Linux, then Windows).
 const DISK_FULL = [
@@ -35,11 +40,8 @@ export const diskFull = (messages: string[]) =>
 /** How a finished job on a machine went, as far as the machine's health goes. */
 export type MachineOutcome = { passed: true } | { passed: false; diskFull: boolean };
 
-/** A machine's state in one workspace's Router. Kept only while it's failing or tripped. */
+/** A machine's state in one workspace's Router, by machine id. Kept only while it's failing. */
 export interface MachineHealth {
-  machineId: string;
-  // The machine's name when it last failed, for Activity and the Runners page.
-  name: string;
   // Why it tripped (or is about to): a full disk, or jobs that kept failing in setup.
   cause: MachineUnhealthy["cause"];
   // Setup failures in a row.
@@ -60,7 +62,6 @@ export interface MachineHealth {
  */
 export function afterJob(
   state: MachineHealth | undefined,
-  machine: { id: string; name: string },
   outcome: MachineOutcome,
   now: number,
 ): MachineHealth | null {
@@ -72,7 +73,6 @@ export function afterJob(
       state.trialAt === null ? state.backoffMs : Math.min(state.backoffMs * 2, MAX_BACKOFF_MS);
     return {
       ...state,
-      name: machine.name,
       cause,
       failures: state.failures + 1,
       lastFailedAt: now,
@@ -81,12 +81,10 @@ export function afterJob(
       trialAt: null,
     };
   }
-  const recent = state && now - state.lastFailedAt < STREAK_WINDOW_MS;
+  const recent = state && now - state.lastFailedAt < WINDOW_MS;
   const failures = recent ? state.failures + 1 : 1;
   const trips = outcome.diskFull || failures >= TRIP_AFTER;
   return {
-    machineId: machine.id,
-    name: machine.name,
     cause,
     failures,
     lastFailedAt: now,
@@ -98,19 +96,15 @@ export function afterJob(
 }
 
 /** What a pick does with a machine: take it, take it as the trial job, or skip it. */
-export type MachineGate = "ok" | "trial" | MachineUnhealthy;
+export type MachineGate = "ok" | "trial" | "skip";
 
 export function machineGate(state: MachineHealth | undefined, now: number): MachineGate {
   if (state?.trippedAt == null) return "ok";
-  if (now >= state.retryAt && (state.trialAt === null || now - state.trialAt >= TRIAL_TIMEOUT_MS))
-    return "trial";
-  return unhealthyOf(state);
+  return trialDue(state, now) ? "trial" : "skip";
 }
 
 /** A tripped machine as Activity and the Runners page show it. */
-export const unhealthyOf = (state: MachineHealth): MachineUnhealthy => ({
-  machine: state.name,
-  cause: state.cause,
-  failures: state.failures,
-  retryAt: state.retryAt,
-});
+export const unhealthyOf = (
+  { cause, failures, retryAt }: MachineHealth,
+  machine: string,
+): MachineUnhealthy => ({ machine, cause, failures, retryAt });

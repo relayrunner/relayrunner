@@ -46,6 +46,9 @@ import {
   type MachineOutcome,
   type MachineUnhealthy,
 } from "../routing/machine-health.ts";
+
+/** A machine the Router skips, as the Runners page shows it beside the machine's own name. */
+export type UnhealthyMachine = Omit<MachineUnhealthy, "machine">;
 import type { RetryPick } from "../routing/retries.ts";
 import {
   MAX_REQUEUES,
@@ -217,6 +220,7 @@ export class Router extends DurableObject<Env> {
   private groupAccess = new Recent<number, Map<number, GroupAccess>>();
   private runnerLists = new Recent<string, RunnerList>();
   private ownerAccess = new Recent<string, boolean>();
+  private skipSetting = new Recent<string, boolean>();
   private spend = new Recent<string, { account: string; spentUsd: number }>();
   private freeMinutes = new Recent<string, BlacksmithMinutes>();
   private checklaneMinutes = new Recent<number, ChecklaneMinutes>();
@@ -399,14 +403,9 @@ export class Router extends DurableObject<Env> {
       { ...job, personal: workspace?.accountType === "User" },
       // Off: machines that keep failing jobs in setup still take them.
       async (ignoreHealth) =>
-        (pick = await this.pickMachine(
-          job,
-          undefined,
-          undefined,
-          ignoreHealth || workspace?.skipUnhealthy === false
-            ? undefined
-            : await this.machineHealth(),
-        )),
+        (pick = await this.pickMachine(job, {
+          ignoreHealth: ignoreHealth || workspace?.skipUnhealthy === false,
+        })),
       // The job's own account: each GitHub account has its own quota, never pooled (#117).
       () => accountUsage(db, job.installationId),
       // Off: every hosted step takes its jobs, however they've been going.
@@ -521,7 +520,10 @@ export class Router extends DurableObject<Env> {
       const wants = wantsKey(entry.job);
       let none = stuck.get(wants);
       if (none === undefined) {
-        const pick = await this.pickMachine(entry.job, undefined, entry);
+        const pick = await this.pickMachine(entry.job, {
+          waiting: entry,
+          ignoreHealth: !(await this.skipsUnhealthy(entry.job.workspaceId)),
+        });
         if (typeof pick === "string") {
           if (!(await this.handOff(entry))) left++;
           continue;
@@ -862,49 +864,52 @@ export class Router extends DurableObject<Env> {
     if (state?.trippedAt != null) await this.ctx.storage.put(id, cleared(state, Date.now()));
   }
 
+  // Whether the workspace skips runners that aren't working (on unless turned off), read again
+  // after a minute. A new pick reads it with the workspace (decide).
+  private skipsUnhealthy(workspaceId: string) {
+    return this.skipSetting.get(workspaceId, SPEND_TTL_MS, async () => {
+      const [row] = await createDb(this.env.DB)
+        .select({ skip: schema.workspace.skipUnhealthyRunners })
+        .from(schema.workspace)
+        .where(eq(schema.workspace.id, workspaceId))
+        .limit(1);
+      return row?.skip !== false;
+    });
+  }
+
   // Every machine failing jobs in setup or skipped for it, by machine id.
   private async machineHealth() {
     const stored = await this.ctx.storage.list<MachineHealth>({ prefix: MACHINE_HEALTH_KEY });
-    return new Map([...stored.values()].map((state) => [state.machineId, state]));
-  }
-
-  private async markMachineTrial(machineId: string, now: number) {
-    const id = MACHINE_HEALTH_KEY + machineId;
-    const state = await this.ctx.storage.get<MachineHealth>(id);
-    if (!state) return;
-    await this.ctx.storage.put(id, { ...state, trialAt: now });
-    this.log.info("machine.health_trial", "trial job for a machine failing jobs in setup", {
-      machineId,
-    });
+    return new Map(
+      [...stored].map(([key, state]) => [key.slice(MACHINE_HEALTH_KEY.length), state]),
+    );
   }
 
   /**
    * A job of this workspace finished on a machine: one that got past setup clears the machine, one
    * that failed in setup (or with a full disk) counts toward skipping it.
    */
-  async machineJobEnded(
-    machine: { id: string; name: string },
-    outcome: MachineOutcome,
-  ): Promise<void> {
-    const id = MACHINE_HEALTH_KEY + machine.id;
+  async machineJobEnded(machineId: string, outcome: MachineOutcome): Promise<void> {
+    const id = MACHINE_HEALTH_KEY + machineId;
     const state = await this.ctx.storage.get<MachineHealth>(id);
     if (!state && outcome.passed) return;
-    const next = afterJob(state, machine, outcome, Date.now());
+    const next = afterJob(state, outcome, Date.now());
     if (next) await this.ctx.storage.put(id, next);
     else await this.ctx.storage.delete(id);
     if ((next?.trippedAt == null) !== (state?.trippedAt == null))
       this.log.info(
         "machine.health_changed",
         next?.trippedAt == null ? "machine recovered" : "machine skipped for failing jobs in setup",
-        { machineId: machine.id, healthy: next?.trippedAt == null, cause: next?.cause },
+        { machineId, healthy: next?.trippedAt == null, cause: next?.cause },
       );
   }
 
-  /** The machines the Router skips now, for the Runners page. */
-  async unhealthyMachines(): Promise<(MachineUnhealthy & { machineId: string })[]> {
-    return [...(await this.machineHealth()).values()]
-      .filter((state) => state.trippedAt !== null)
-      .map((state) => ({ machineId: state.machineId, ...unhealthyOf(state) }));
+  /** The machines the Router skips now, by machine id, for the Runners page. */
+  async unhealthyMachines(): Promise<Record<string, UnhealthyMachine>> {
+    const skipped: Record<string, UnhealthyMachine> = {};
+    for (const [machineId, { trippedAt, cause, failures, retryAt }] of await this.machineHealth())
+      if (trippedAt !== null) skipped[machineId] = { cause, failures, retryAt };
+    return skipped;
   }
 
   /** "Try again now": jobs go to the machine again. Its next failure in setup trips it again. */
@@ -919,14 +924,19 @@ export class Router extends DurableObject<Env> {
   // one workspace's picks run side by side and a slow GitHub call holds up only its own pick. Only
   // the choice and the route that reserves the machine run one at a time (reserve), against the
   // routes as they stand then, so two picks can't both take the same machine.
+  //
+  // A machine whose jobs keep failing in setup sits the pick out unless it's due its trial job
+  // (src/routing/machine-health.ts), or `ignoreHealth`.
   private async pickMachine(
     job: PickedJob,
-    rerun?: Rerun,
-    waiting?: Waiting,
-    // Machines failing jobs in setup, which the pick skips unless one is due its trial job.
-    health?: Map<string, MachineHealth>,
+    {
+      rerun,
+      waiting,
+      ignoreHealth = false,
+    }: { rerun?: Rerun; waiting?: Waiting; ignoreHealth?: boolean } = {},
   ): Promise<MachinePick> {
     const db = createDb(this.env.DB);
+    const health = ignoreHealth ? new Map<string, MachineHealth>() : await this.machineHealth();
     const machines = await db
       .select({
         id: schema.machine.id,
@@ -1024,17 +1034,21 @@ export class Router extends DurableObject<Env> {
         return this.ownerCanRead(machine.id, entry.ownerGithubId ?? null, job);
       }),
     );
-    const readableNow = admitted.filter((_, index) => readable[index] === true);
-    // A machine whose jobs keep failing in setup sits the pick out, unless it's due a trial job.
     const now = Date.now();
-    const unhealthy = new Map<string, MachineUnhealthy>();
-    const trials = new Set<string>();
-    for (const machine of readableNow) {
-      const gate = machineGate(health?.get(machine.id), now);
-      if (gate === "trial") trials.add(machine.id);
-      else if (gate !== "ok") unhealthy.set(machine.id, gate);
-    }
-    const live = readableNow.filter((machine) => !unhealthy.has(machine.id));
+    // The ones with the job's labels that are skipped for failing jobs in setup, and those due
+    // their trial job.
+    const unhealthy: MachineUnhealthy[] = [];
+    const trials = new Map<string, MachineHealth>();
+    const live = admitted.filter((machine, index) => {
+      if (readable[index] !== true) return false;
+      const state = health.get(machine.id);
+      const gate = machineGate(state, now);
+      if (gate === "trial") trials.set(machine.id, state!);
+      if (gate !== "skip") return true;
+      const entry = pool.find((e) => e.id === machine.id)!;
+      if (fitsLabels(entry, machineWant(job))) unhealthy.push(unhealthyOf(state!, entry.name));
+      return false;
+    });
     const added = live.filter((machine) => machine.source === "github");
     const [orgRunners, repoRunners] = await Promise.all([
       added.some((machine) => machine.githubRepositoryId === null) ? this.orgRunners(job) : null,
@@ -1080,16 +1094,6 @@ export class Router extends DurableObject<Env> {
     );
     if (reserved) return reserved;
     if (rateLimited) return { rateLimited: true };
-    const skippedUnhealthy = readableNow.filter(
-      (machine) =>
-        unhealthy.has(machine.id) &&
-        fitsLabels(
-          pool.find((entry) => entry.id === machine.id)!,
-          machineWant(job),
-        ),
-    );
-    if (skippedUnhealthy.length > 0)
-      return { unhealthy: skippedUnhealthy.map((machine) => unhealthy.get(machine.id)!) };
     // A re-run whose machines are offline or paused could still be taken once one is back, so it
     // waits in line (Router.reroute) instead of being refused like a re-run nothing fits.
     if (
@@ -1097,6 +1101,7 @@ export class Router extends DurableObject<Env> {
       pool.some((machine) => fitsLabels(machine, machineWant(job)) && admits(machine, job))
     )
       return { offline: true };
+    if (unhealthy.length > 0) return { unhealthy };
     return unavailableMachines(pool, machineWant(job), job);
   }
 
@@ -1111,7 +1116,7 @@ export class Router extends DurableObject<Env> {
     rerun?: Rerun,
     waiting?: Waiting,
     // Machines due a trial job: the one chosen is marked as having its trial out.
-    trials?: Set<string>,
+    trials?: Map<string, MachineHealth>,
   ): Promise<MachinePick | null> {
     return this.ctx.blockConcurrencyWhile(async () => {
       const now = Date.now();
@@ -1196,7 +1201,13 @@ export class Router extends DurableObject<Env> {
       };
       await this.ctx.storage.put(ROUTE_KEY + route.id, route);
       if (waiting) await this.ctx.storage.delete(WAIT_KEY + waiting.id);
-      if (trials?.has(machine.id)) await this.markMachineTrial(machine.id, now);
+      const trial = trials?.get(machine.id);
+      if (trial) {
+        await this.ctx.storage.put(MACHINE_HEALTH_KEY + machine.id, { ...trial, trialAt: now });
+        this.log.info("machine.health_trial", "trial job for a machine failing jobs in setup", {
+          machineId: machine.id,
+        });
+      }
       return routingLabel ?? routeLabel(route.id);
     });
   }
@@ -1385,7 +1396,10 @@ export class Router extends DurableObject<Env> {
       runAttempt,
     };
     const startedAt = Date.now();
-    const answered = await this.pickMachine(job, rerun);
+    const answered = await this.pickMachine(job, {
+      rerun,
+      ignoreHealth: !(await this.skipsUnhealthy(job.workspaceId)),
+    });
     const logRerun = (result: "routed" | "waiting" | "no_runner") =>
       baseLog[result === "no_runner" ? "warn" : "info"]("routing.decision", `re-run ${result}`, {
         workspaceId: job.workspaceId,

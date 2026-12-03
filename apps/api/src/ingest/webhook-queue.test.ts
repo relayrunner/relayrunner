@@ -357,10 +357,7 @@ describe("webhook queue consumer", () => {
       };
       // It named the runner's labels itself, with no relay: found by GitHub's runner id.
       await consumer.processWebhook(routeEnv(), finished(11));
-      expect(machineJobEnded).toHaveBeenCalledWith(
-        { id: "gh1", name: "atticus-mac-mini" },
-        { passed: true },
-      );
+      expect(machineJobEnded).toHaveBeenCalledWith("gh1", { passed: true });
       // Another org's runner, or one never added, isn't ours.
       machineJobEnded.mockClear();
       await consumer.processWebhook(routeEnv(), finished(99));

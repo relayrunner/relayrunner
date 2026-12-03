@@ -46,6 +46,7 @@ import {
 import { capacity } from "@/lib/capacity";
 import { runnerUpdate } from "@/lib/runner-update";
 import { formatTime, shortDate } from "@/lib/time-zone";
+import { unhealthyCauseText } from "@relayrunner/activity";
 import { RunnerPanelLink } from "@/components/runner-panel-link";
 import { cn, elapsed } from "@/lib/utils";
 
@@ -636,34 +637,36 @@ export function MachineHealthNote({
 }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
   const { unhealthy } = machine;
   if (!unhealthy) return null;
-  const text = unhealthy.cause === "disk_full" ? "Disk full" : "Jobs failing in setup";
   const retry = async () => {
     setPending(true);
+    setFailed(false);
     try {
       await clearMachineHealth(machine.id);
       await router.invalidate();
+    } catch {
+      setFailed(true);
     } finally {
       setPending(false);
     }
   };
+  const cause = unhealthyCauseText(unhealthy);
   return (
     <span className={cn("flex min-w-0 items-center gap-1.5 text-run", className)}>
       <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
       <span
         className="truncate"
         title={[
-          unhealthy.cause === "disk_full"
-            ? "Its last job failed because its disk was full."
-            : `Its last ${unhealthy.failures} jobs failed in "Set up job".`,
+          `Skipped because ${cause}.`,
           "Jobs go to the next runner in your order until one gets past setup here.",
           unhealthy.retryAt > Date.now()
             ? `The Router tries it again at ${formatTime(unhealthy.retryAt, { hour: "numeric", minute: "2-digit" })}.`
             : "The Router sends it the next job to see if it's back.",
         ].join(" ")}
       >
-        {text}, jobs skip it
+        {unhealthy.cause === "disk_full" ? "Disk full" : "Jobs failing in setup"}, jobs skip it
       </span>
       {machine.canRevoke && (
         <Button
@@ -673,7 +676,7 @@ export function MachineHealthNote({
           disabled={pending}
           onClick={retry}
         >
-          Try again now
+          {failed ? "Couldn't. Try again" : "Try again now"}
         </Button>
       )}
     </span>

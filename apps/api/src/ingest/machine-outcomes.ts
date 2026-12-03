@@ -53,56 +53,49 @@ export async function noteMachineJob(
   routedMachineId: string | undefined,
 ): Promise<void> {
   if (message.action !== "completed" || !workspaceId || !message.installationId) return;
-  if (!message.job.runnerName) return;
+  const { installationId, job } = message;
+  if (!job.runnerName) return;
   try {
-    const machine = await jobMachine(
-      db,
-      message.installationId,
-      message.job.runnerId,
-      routedMachineId,
-    );
-    if (!machine) return;
-    const installationId = message.installationId;
+    const machineId =
+      routedMachineId ?? (await addedRunnerId(db, installationId, job.runnerId, job.labels));
+    if (!machineId) return;
     const outcome = await machineOutcome(message, async () =>
       jobAnnotations(
         await appInstallationToken(env, installationId),
         message.repository.fullName,
-        message.job.id,
+        job.id,
       ),
     );
-    if (outcome) await env.ROUTER.getByName(workspaceId).machineJobEnded(machine, outcome);
+    if (outcome) await env.ROUTER.getByName(workspaceId).machineJobEnded(machineId, outcome);
   } catch (error) {
     log.warn("machine.health_not_recorded", "machine job outcome not recorded", {
-      jobId: message.job.id,
+      jobId: job.id,
       error,
     });
   }
 }
 
-// The machine the job ran on: the one its route chose, else a runner added from GitHub with the
-// job's runner id (a job that names the runner's labels itself, with no relay).
-async function jobMachine(
+// A runner added from GitHub that took a job naming its labels itself, with no relay, by the job's
+// runner id. Only a self-hosted job can have run on one, so other jobs skip the read.
+async function addedRunnerId(
   db: Db,
   installationId: number,
   runnerId: number | null | undefined,
-  routedMachineId: string | undefined,
+  labels: string[],
 ) {
+  if (!runnerId || !labels.some((label) => label.toLowerCase() === "self-hosted")) return null;
   const table = schema.machine;
-  const where = routedMachineId
-    ? eq(table.id, routedMachineId)
-    : runnerId
-      ? and(
-          eq(table.installationId, installationId),
-          eq(table.githubRunnerId, runnerId),
-          eq(table.source, "github"),
-          isNull(table.revokedAt),
-        )
-      : null;
-  if (!where) return null;
   const [machine] = await db
-    .select({ id: table.id, name: table.name })
+    .select({ id: table.id })
     .from(table)
-    .where(where)
+    .where(
+      and(
+        eq(table.installationId, installationId),
+        eq(table.githubRunnerId, runnerId),
+        eq(table.source, "github"),
+        isNull(table.revokedAt),
+      ),
+    )
     .limit(1);
-  return machine ?? null;
+  return machine?.id ?? null;
 }

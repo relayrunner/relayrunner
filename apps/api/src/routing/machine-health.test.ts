@@ -3,22 +3,19 @@ import {
   afterJob,
   diskFull,
   machineGate,
-  STREAK_WINDOW_MS,
   TRIP_AFTER,
+  WINDOW_MS,
   type MachineHealth,
 } from "./machine-health.ts";
 import { FIRST_BACKOFF_MS, MAX_BACKOFF_MS, TRIAL_TIMEOUT_MS } from "./provider-health.ts";
 
 const MIN = 60_000;
 const now = 1_000 * MIN;
-const machine = { id: "m1", name: "mac-mini" };
 const failed = { passed: false, diskFull: false } as const;
 const full = { passed: false, diskFull: true } as const;
 const passed = { passed: true } as const;
 
 const tripped: MachineHealth = {
-  machineId: "m1",
-  name: "mac-mini",
   cause: "disk_full",
   failures: 1,
   lastFailedAt: now - 20 * MIN,
@@ -44,9 +41,7 @@ describe("diskFull", () => {
 
 describe("afterJob", () => {
   test("a full disk trips the machine at once", () => {
-    expect(afterJob(undefined, machine, full, now)).toEqual({
-      machineId: "m1",
-      name: "mac-mini",
+    expect(afterJob(undefined, full, now)).toEqual({
       cause: "disk_full",
       failures: 1,
       lastFailedAt: now,
@@ -58,29 +53,29 @@ describe("afterJob", () => {
   });
 
   test(`other setup failures trip it after ${TRIP_AFTER} in a row`, () => {
-    let state = afterJob(undefined, machine, failed, now) ?? undefined;
+    let state = afterJob(undefined, failed, now) ?? undefined;
     for (let i = 1; i < TRIP_AFTER; i++) {
       expect(state?.trippedAt).toBeNull();
-      state = afterJob(state, machine, failed, now + i * MIN) ?? undefined;
+      state = afterJob(state, failed, now + i * MIN) ?? undefined;
     }
     expect(state).toMatchObject({ cause: "setup_failed", failures: TRIP_AFTER });
     expect(state?.trippedAt).toBe(now + (TRIP_AFTER - 1) * MIN);
   });
 
   test("failures far apart start the streak over", () => {
-    const first = afterJob(undefined, machine, failed, now)!;
-    const second = afterJob(first, machine, failed, now + STREAK_WINDOW_MS + 1)!;
+    const first = afterJob(undefined, failed, now)!;
+    const second = afterJob(first, failed, now + WINDOW_MS + 1)!;
     expect(second.failures).toBe(1);
   });
 
   test("a job past setup clears it", () => {
-    expect(afterJob(tripped, machine, passed, now)).toBeNull();
-    expect(afterJob(undefined, machine, passed, now)).toBeNull();
+    expect(afterJob(tripped, passed, now)).toBeNull();
+    expect(afterJob(undefined, passed, now)).toBeNull();
   });
 
   test("a failed trial backs off, doubling up to the cap", () => {
     const trial = { ...tripped, trialAt: now - MIN };
-    const next = afterJob(trial, machine, failed, now)!;
+    const next = afterJob(trial, failed, now)!;
     expect(next).toMatchObject({
       trialAt: null,
       backoffMs: 2 * FIRST_BACKOFF_MS,
@@ -89,12 +84,12 @@ describe("afterJob", () => {
       cause: "disk_full",
       failures: 2,
     });
-    const capped = afterJob({ ...trial, backoffMs: MAX_BACKOFF_MS }, machine, failed, now)!;
+    const capped = afterJob({ ...trial, backoffMs: MAX_BACKOFF_MS }, failed, now)!;
     expect(capped.backoffMs).toBe(MAX_BACKOFF_MS);
   });
 
   test("a failure that wasn't the trial keeps the timer", () => {
-    const next = afterJob(tripped, machine, full, now)!;
+    const next = afterJob(tripped, full, now)!;
     expect(next.retryAt).toBe(tripped.retryAt);
     expect(next.backoffMs).toBe(FIRST_BACKOFF_MS);
   });
@@ -107,12 +102,7 @@ describe("machineGate", () => {
   });
 
   test("skips a tripped machine until its trial is due", () => {
-    expect(machineGate({ ...tripped, retryAt: now + MIN }, now)).toEqual({
-      machine: "mac-mini",
-      cause: "disk_full",
-      failures: 1,
-      retryAt: now + MIN,
-    });
+    expect(machineGate({ ...tripped, retryAt: now + MIN }, now)).toBe("skip");
     expect(machineGate(tripped, now)).toBe("trial");
   });
 

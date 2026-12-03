@@ -96,14 +96,8 @@ function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
       return notSharedText(notShared, true);
     case "machine_full":
       return fullText(full, true);
-    case "machine_unhealthy": {
-      const [only] = step.unhealthyMachines ?? [];
-      if (step.unhealthyMachines?.length === 1 && only)
-        return only.cause === "disk_full"
-          ? `${only.machine}'s disk is full`
-          : `${only.machine} keeps failing jobs in setup`;
-      return "machines keep failing jobs in setup";
-    }
+    case "machine_unhealthy":
+      return unhealthyMachinesText(step.unhealthyMachines ?? [], true);
     case "github_rate_limited":
       return "GitHub API limit reached";
     case "no_machine": {
