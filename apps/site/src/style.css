@@ -468,6 +468,8 @@ button {
   stroke-linejoin: round;
 }
 .bento-machines .cmd {
+  align-self: stretch;
+  justify-content: center;
   padding: 10px 14px;
   font-size: 14px;
 }
