@@ -379,79 +379,160 @@ button {
 
 /* ---------- Providers ---------- */
 
-.provider-grid {
+/* A bento of runners: your machines as the big tile, then plan cards, the /integrations strength
+   cards (src/styles/strength-cards.css) and a tile of every other logo. */
+.bento {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px;
+  gap: 14px;
   margin-top: 40px;
 }
-.provider-card {
-  padding: 24px;
+.bento-kicker {
+  color: var(--mute);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.bento-machines {
+  display: flex;
+  grid-column: span 2;
+  grid-row: span 2;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 28px;
   border: 1px solid var(--line);
-  border-radius: 16px;
-  background: var(--raised);
-}
-.provider-card h3 {
-  margin-top: 20px;
-  font-size: 20px;
-  line-height: 1.2;
-}
-.provider-card p {
-  margin-top: 8px;
-  color: var(--ink-2);
-  font-size: 15px;
-  line-height: 1.5;
-}
-.provider-cmd {
-  display: block;
-  margin-top: 14px;
-  color: var(--go-text);
-  font-size: 13px;
-}
-/* An even grid of provider tiles with hairlines between them. Each tile's right and bottom border
-   is pulled under the container's edge, so only inner lines show however the last row fills. */
-.provider-tiles {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  overflow: hidden;
-  margin-top: 16px;
-  border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: 18px;
   background: var(--bg-soft);
 }
-.provider-tiles li {
-  margin: 0 -1px -1px 0;
-  border-right: 1px solid var(--line-soft);
-  border-bottom: 1px solid var(--line-soft);
-}
-.provider-tiles a {
+.bento-machines-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: center;
-  gap: 10px;
-  height: 100%;
-  min-height: 64px;
-  padding: 12px;
-  color: var(--ink-2);
-  font-size: 15px;
-  font-weight: 600;
-  text-decoration: none;
-  white-space: nowrap;
+  gap: 8px 12px;
+  font-size: 20px;
 }
-.provider-tiles a:hover {
-  background: var(--raised);
-  color: var(--ink);
-}
-.provider-tiles img {
-  flex: none;
-}
-.provider-tiles .provider-tiles-all {
+.bento-machines-head .bento-kicker,
+.bento-after .bento-kicker {
   color: var(--go-text);
 }
-@media (min-width: 1200px) {
-  .provider-tiles {
-    grid-template-columns: repeat(8, minmax(0, 1fr));
-  }
+.bento-machines h3 {
+  font-size: 30px;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+.bento-compare {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-self: stretch;
+  margin-bottom: auto;
+}
+.bento-compare > div {
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg-deep);
+}
+.bento-compare > .bento-after {
+  border-color: var(--go);
+  background: var(--raised);
+}
+.bento-compare ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 15px;
+  line-height: 1.4;
+}
+.bento-before {
+  color: var(--mute);
+  text-decoration: line-through;
+}
+.bento-after li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
+.bento-after svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: var(--go);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.bento-machines .cmd {
+  padding: 10px 14px;
+  font-size: 14px;
+}
+.bento-plan,
+.bento-more {
+  display: flex;
+}
+.bento-plan a,
+.bento-more a {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 196px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--raised);
+  color: var(--ink);
+  text-decoration: none;
+}
+.bento-plan a:hover,
+.bento-more a:hover {
+  border-color: var(--go-edge);
+}
+.bento-plan img {
+  margin-bottom: 10px;
+  border-radius: 7px;
+}
+.bento-plan b {
+  font-size: 18px;
+  line-height: 1.2;
+}
+.bento-plan span:last-child {
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 1.45;
+}
+.bento-more a {
+  gap: 4px;
+  padding: 16px;
+  background: var(--bg-soft);
+}
+.bento-wall {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: auto;
+  padding-bottom: 12px;
+}
+.bento-wall img {
+  width: 100%;
+  max-width: 34px;
+  height: auto;
+  border-radius: 8px;
+}
+.bento-more b {
+  font-size: 16px;
+  line-height: 1.25;
+}
+.bento-more-link {
+  color: var(--go-text);
+  font-size: 14px;
+  font-weight: 600;
 }
 
 /* ---------- Features ---------- */
@@ -1048,9 +1129,14 @@ ul + .footer-title {
 /* ---------- Responsive ---------- */
 
 @media (max-width: 1080px) {
-  .provider-grid,
   .safety-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .bento {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .bento-machines {
+    grid-row: auto;
   }
   .stage {
     grid-template-columns: 1fr;
@@ -1119,32 +1205,20 @@ ul + .footer-title {
   .lane-state {
     font-size: 12px;
   }
-  .provider-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .bento {
     gap: 10px;
   }
-  .provider-card {
-    padding: 16px;
+  .bento-machines {
+    padding: 20px;
   }
-  .provider-card img {
-    width: 36px;
-    height: 36px;
+  .bento-machines h3 {
+    font-size: 24px;
   }
-  .provider-card h3 {
-    margin-top: 12px;
-    font-size: 16px;
+  .bento-compare {
+    grid-template-columns: 1fr;
   }
-  .provider-card p,
-  .provider-cmd {
-    display: none;
-  }
-  .provider-tiles {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .provider-tiles a {
-    justify-content: flex-start;
-    min-height: 56px;
-    padding-inline: 16px;
+  .bento-wall {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
   }
   .safety-grid {
     grid-template-columns: 1fr;

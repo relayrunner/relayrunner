@@ -8,12 +8,13 @@ import SiteFooter from "../components/SiteFooter.astro";
 import MacAppPreview from "../components/MacAppPreview.astro";
 import Screenshot from "../components/Screenshot.astro";
 import SiteHeader from "../components/SiteHeader.astro";
-import ProviderLogo from "../components/docs/ProviderLogo.astro";
+import StrengthCard from "../components/StrengthCard.astro";
 import { setupPrompt } from "../lib/agent-setup";
 import { CHANGELOG_ID, latestUpdates, type UpdateType } from "../lib/changelog";
 import { INTEGRATION_IDS, integrationPath } from "../lib/integrations";
-import { PROVIDERS } from "../lib/providers";
+import { CARD_FACES, STRENGTH_CARDS } from "../lib/strengths";
 import "../style.css";
+import "../styles/strength-cards.css";
 
 const site = Astro.site!.origin;
 // The telemetry mock: one run's trace, each span placed on the run's timeline in percent.
@@ -39,8 +40,35 @@ const UPDATE_ICONS: Record<UpdateType, string> = {
   Reliability:
     '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
 };
-// Provider tiles: every integration without a card above.
-const MORE_PROVIDERS = INTEGRATION_IDS.filter((id) => id !== "blacksmith" && id !== "github");
+// Providers bento: your machines, the two runners whose minutes come with a plan, a few runner
+// clouds with what each is good at (the /integrations cards), then every other logo.
+const MACHINE_POINTS = [
+  "The MacBook you have",
+  "One command",
+  "Takes jobs while it's online",
+  "No workflow changes",
+  "Uses no minutes",
+];
+const PLAN_CARDS = [
+  {
+    id: "github",
+    name: "GitHub-hosted",
+    line: "Your included minutes, capped so you never pay overage.",
+  },
+  {
+    id: "blacksmith",
+    name: "Blacksmith",
+    line: "Your Blacksmith plan minutes, used alongside the rest.",
+  },
+] as const;
+const HIGHLIGHT_IDS = ["groundbox", "instabox", "luxor", "checklane", "starsling"];
+const HIGHLIGHTS = HIGHLIGHT_IDS.map((id) => STRENGTH_CARDS.find((card) => card.id === id)!);
+const MORE_LOGOS = [
+  "/providers/self-hosted.svg",
+  ...INTEGRATION_IDS.filter((id) => !PLAN_CARDS.some((plan) => plan.id === id)).map(
+    (id) => `/providers/${id}.svg`,
+  ),
+];
 // Structured data for search engines and agents: the project and what it is. Keywords use terms
 // that appear on the page.
 const structuredData = {
@@ -264,46 +292,71 @@ const structuredData = {
             <a class="feature-link" href="/integrations">Providers →</a>
           </div>
         </div>
-        <ul class="provider-grid">
-          <li class="provider-card">
-            <img src="/providers/machines.svg" alt="" width="48" height="48" />
-            <h3>Personal runners</h3>
-            <p>
-              Mac and Linux computers you connect with one command.
+        <ul class="bento">
+          <li class="bento-machines">
+            <p class="bento-machines-head">
+              <img src="/providers/machines.svg" alt="" width="40" height="40" />
+              <b>Your machines</b>
+              <span class="bento-kicker">Uses no minutes</span>
             </p>
-            <code class="provider-cmd">npx relayrunner connect</code>
+            <h3>Self-hosted, without the setup.</h3>
+            <div class="bento-compare">
+              <div>
+                <span class="bento-kicker">What it usually takes</span>
+                <ul class="bento-before">
+                  <li>Buy a Mac mini</li>
+                  <li>Register runners in GitHub</li>
+                  <li>Keep it on all day</li>
+                  <li>Edit every workflow</li>
+                  <li>Pay for runner minutes</li>
+                </ul>
+              </div>
+              <div class="bento-after">
+                <span class="bento-kicker">With RelayRunner</span>
+                <ul>
+                  {
+                    MACHINE_POINTS.map((point) => (
+                      <li>
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                          <path d="m5 12 5 5 9-10" />
+                        </svg>
+                        {point}
+                      </li>
+                    ))
+                  }
+                </ul>
+              </div>
+            </div>
+            <button class="cmd" type="button" data-copy-inline="npx relayrunner connect">
+              <span aria-hidden="true">$</span> <code>npx relayrunner connect</code>
+              <span class="visually-hidden">Copy command</span>
+            </button>
           </li>
-          <li class="provider-card">
-            <img src="/providers/self-hosted.svg" alt="" width="48" height="48" />
-            <h3>Self-hosted runners</h3>
-            <p>The runners already registered in your GitHub org. Nothing to change.</p>
-          </li>
-          <li class="provider-card">
-            <img src="/providers/blacksmith.svg" alt="" width="48" height="48" />
-            <h3>Blacksmith</h3>
-            <p>Connect your Blacksmith account and place it anywhere in your order.</p>
-          </li>
-          <li class="provider-card">
-            <img src="/providers/github.svg" alt="" width="48" height="48" />
-            <h3>GitHub-hosted</h3>
-            <p>
-              The minutes included in your plan, with a cap so you don't pay overage.
-            </p>
-          </li>
-        </ul>
-        <ul class="provider-tiles" aria-label="More providers">
           {
-            MORE_PROVIDERS.map((id) => (
-              <li>
-                <a href={integrationPath(id)}>
-                  <ProviderLogo id={id} size={24} />
-                  {PROVIDERS[id].name}
+            PLAN_CARDS.map((plan) => (
+              <li class="bento-plan">
+                <a href={integrationPath(plan.id)}>
+                  <img src={`/providers/${plan.id}.svg`} alt="" width="32" height="32" />
+                  <span class="bento-kicker">In your plan</span>
+                  <b>{plan.name}</b>
+                  <span>{plan.line}</span>
                 </a>
               </li>
             ))
           }
-          <li>
-            <a class="provider-tiles-all" href="/integrations">All providers →</a>
+          {
+            HIGHLIGHTS.map((card) => (
+              <StrengthCard card={card} face={CARD_FACES.all.find((face) => face.id === card.id)!} />
+            ))
+          }
+          <li class="bento-more">
+            <a href="/integrations">
+              <span class="bento-wall" aria-hidden="true">
+                {MORE_LOGOS.map((logo) => <img src={logo} alt="" width="34" height="34" />)}
+              </span>
+              <b>Many more runner clouds</b>
+              <span class="bento-more-link">See what each is good at →</span>
+            </a>
           </li>
         </ul>
       </section>

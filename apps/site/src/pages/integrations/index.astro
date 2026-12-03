@@ -7,6 +7,7 @@
  */
 import Chevron from "../../components/Chevron.astro";
 import CloseBox from "../../components/CloseBox.astro";
+import StrengthCard from "../../components/StrengthCard.astro";
 import LandingPage from "../../layouts/LandingPage.astro";
 import { integrationPath, SUGGEST_EMAIL, SUGGEST_ISSUE_URL } from "../../lib/integrations";
 import {
@@ -78,27 +79,9 @@ const first = cellKey("linux", 2);
     <div class="int-strength-main">
       <ul class="int-strength-cards" data-strength-cards>
         {
-          STRENGTH_CARDS.map((card) => {
-            const face = CARD_FACES.all.find((each) => each.id === card.id)!;
-            return (
-              <li data-card={card.id} style={card.color ? `--brand: ${card.color}` : undefined}>
-                <a href={card.href}>
-                  <span class="int-strength-head">
-                    <img src={card.logo} alt="" width="22" height="22" />
-                    <b>{card.name}</b>
-                    <span class="int-star" role="img" aria-label="Best of these" title="Best of these" data-star hidden>★</span>
-                  </span>
-                  <span class="int-strength-label" data-label>{face.label}</span>
-                  <span class="int-strength-stat" data-stat>{face.stat}</span>
-                  <span class="int-strength-line" data-line>{face.line}</span>
-                  <span class="int-strength-foot">
-                    <span>{card.plan}</span>
-                    <span>{card.price}</span>
-                  </span>
-                </a>
-              </li>
-            );
-          })
+          STRENGTH_CARDS.map((card) => (
+            <StrengthCard card={card} face={CARD_FACES.all.find((each) => each.id === card.id)!} />
+          ))
         }
       </ul>
     </div>

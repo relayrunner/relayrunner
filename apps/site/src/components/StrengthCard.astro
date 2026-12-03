@@ -1,0 +1,41 @@
+---
+/*
+ * One runner cloud's strength card (src/styles/strength-cards.css), as a list item. /integrations
+ * swaps the label, number, line and star by their data attributes when a situation is picked.
+ */
+import type { CardFace, STRENGTH_CARDS } from "../lib/strengths";
+
+interface Props {
+  card: (typeof STRENGTH_CARDS)[number];
+  face: CardFace;
+}
+const { card, face } = Astro.props;
+---
+
+<li
+  class="int-strength-card"
+  data-card={card.id}
+  style={card.color ? `--brand: ${card.color}` : undefined}
+>
+  <a href={card.href}>
+    <span class="int-strength-head">
+      <img src={card.logo} alt="" width="22" height="22" />
+      <b>{card.name}</b>
+      <span
+        class="int-star"
+        role="img"
+        aria-label="Best of these"
+        title="Best of these"
+        data-star
+        hidden={!face.star}>★</span
+      >
+    </span>
+    <span class="int-strength-label" data-label>{face.label}</span>
+    <span class="int-strength-stat" data-stat>{face.stat}</span>
+    <span class="int-strength-line" data-line>{face.line}</span>
+    <span class="int-strength-foot">
+      <span>{card.plan}</span>
+      <span>{card.price}</span>
+    </span>
+  </a>
+</li>
