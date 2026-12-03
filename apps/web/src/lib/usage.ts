@@ -1,6 +1,6 @@
 import { api } from "@/lib/api";
-import { rangeQuery, type TimeRange } from "@/lib/time-range";
-import type { Environment, RunFilters } from "@relayrunner/api-types";
+import { rangeQuery, reportQuery, type TimeRange } from "@/lib/time-range";
+import type { Environment, RoutedTotals, RunFilters } from "@relayrunner/api-types";
 
 /** One runner's jobs in the usage report (GET /api/usage). Money is USD. */
 export type UsageRow = {
@@ -56,11 +56,13 @@ export type UsageReport = {
    * Only covers the jobs the API keeps one by one, the last 62 days.
    */
   lengths: { under: number | null; jobs: number }[];
+  /** The jobs and minutes RelayRunner routed, with the range before for the trend. */
+  routed: RoutedTotals;
 };
 
-/** The workspace's finished jobs in a range. */
+/** The workspace's finished jobs in a range, with the range before it for trends. */
 export function getUsage(range: TimeRange, filters: RunFilters = {}) {
-  return api<UsageReport>(`/usage?${rangeQuery(range, { ...filters })}`);
+  return api<UsageReport>(`/usage?${reportQuery(range, { ...filters })}`);
 }
 
 /** The free checks' savings in a range. */

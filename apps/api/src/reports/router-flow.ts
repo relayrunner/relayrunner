@@ -1,8 +1,7 @@
 // The Usage page's flow chart: each repo's jobs, by how the router placed them and the provider and
 // runner size that ran them, in jobs, billed minutes and estimated cost.
 //
-// A job went through the router when its run attempt has a pick whose answer is one of the job's
-// `runs-on` labels; that pick says whether it took the first step that fit, moved down the order
+// A job went through the router when a pick routed it (src/reports/routed-jobs.ts); that pick says whether it took the first step that fit, moved down the order
 // (and why, as on the Router page's outcomes), or queued for a machine. Every other job that ran
 // skipped the router: its labels named a runner directly. Picks are left out, as on the rest of the
 // page.
@@ -33,6 +32,7 @@ import type { Environment } from "./job-times.ts";
 import type { Window } from "./report-window.ts";
 import { moveReason } from "./route-outcomes.ts";
 import { cents, pricePeriods } from "./runner-rates.ts";
+import { jobRoutingPick } from "./routed-jobs.ts";
 import { jobFilterSql } from "./run-filters.ts";
 
 const job = schema.jobTiming;
@@ -71,19 +71,12 @@ export async function routerFlow(
   const from = Math.max(window.from, to - RAW_RETENTION_DAYS * DAY_MS);
   const book = await loadPriceBook(db, now);
   const prices = pricePeriods(book, job.completedAt, from, to);
-  // The first of the attempt's picks that answered one of the job's labels.
-  const pick = sql`(select ${decision.id} from ${decision}
-    where ${decision.repositoryId} = ${job.repositoryId} and ${decision.runId} = ${job.runId}
-      and ${decision.runAttempt} = ${job.runAttempt} and ${decision.runner} is not null
-      and exists (select 1 from json_each(${job.labels}) as label
-        where lower(label.value) = lower(${decision.runner}))
-    order by ${decision.id} limit 1)`;
   const rows = await db.all<Row>(sql`
     with jobs as (
       select ${prices.period} as period, ${job.labels} as labels,
         ${job.runnerGroupName} as runner_group_name, ${job.machineId} as machine_id,
         ${job.repositoryFullName} as repository, ${PUBLIC} as public,
-        ${BILLED_MINUTES} as billed, ${pick} as pick
+        ${BILLED_MINUTES} as billed, ${jobRoutingPick} as pick
       from ${job} left join ${repo} on ${repo.id} = ${job.repositoryId}
       where ${windowWhere(workspaceId, new Date(from), to)} and ${jobFilterSql(filters)}
     )

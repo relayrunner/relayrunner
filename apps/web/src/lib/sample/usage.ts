@@ -56,12 +56,18 @@ export function sampleUsageReport(days: number): UsageReport {
     },
     row("self-hosted:default", "Self-hosted", 0, 300, 90, 1400),
   ];
+  const totals = Object.fromEntries(
+    TOTAL_KEYS.map((key) => [key, byRunner.reduce((total, r) => total + r[key], 0)]),
+  ) as UsageReport["totals"];
+  // Everything but macOS went through the router.
+  const routed = {
+    jobs: totals.jobs - byRunner[0]!.jobs,
+    minutes: totals.billedMinutes - byRunner[0]!.billedMinutes,
+  };
   return {
     days,
     shortJobSeconds: 60,
-    totals: Object.fromEntries(
-      TOTAL_KEYS.map((key) => [key, byRunner.reduce((total, r) => total + r[key], 0)]),
-    ) as UsageReport["totals"],
+    totals,
     byRunner,
     byRepository: [
       { repository: "acme/app", private: true, jobs: 1800, shortJobs: 1100, shortCost: 8.9 },
@@ -79,6 +85,15 @@ export function sampleUsageReport(days: number): UsageReport {
         [null, 30],
       ] as const
     ).map(([under, jobs]) => ({ under, jobs: Math.round(jobs * scale) })),
+    routed: {
+      ...routed,
+      prior: { jobs: Math.round(routed.jobs * 0.88), minutes: Math.round(routed.minutes * 0.91) },
+      kept: {
+        since: Date.UTC(2026, 9, 3),
+        jobs: Math.round(routed.jobs * 2.4),
+        minutes: Math.round(routed.minutes * 2.3),
+      },
+    },
   };
 }
 
