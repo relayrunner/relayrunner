@@ -49,6 +49,7 @@ import type {
 import type { AccountUsage } from "../providers/actions-billing.ts";
 import { minutesCheck, type MinutesSkip, type MinutesUsage } from "./minutes-rule.ts";
 import { context, scalar } from "./pipeline-context.ts";
+import { walked } from "./pick-trace.ts";
 
 export const ROUTE_LABEL_PREFIX = "rr-";
 // 12 lowercase hex characters.
@@ -880,6 +881,11 @@ export async function decideRoute(
   };
   const inOrder = new Set(order.steps.map((step) => step.key));
   const notInOrder = RUNNER_KEYS.filter((key) => !inOrder.has(key) && job[key].length > 0);
+  // Every answer goes through here, so a test can see the whole walk (pick-trace.ts).
+  const answer = (decision: RouteDecision) => {
+    walked({ request: job, walked: [...skipped], decision });
+    return decision;
+  };
   for (const step of order.steps) {
     const { key } = step;
     if (step.skipped) skipped.push({ key, reason: "turned_off" });
@@ -888,7 +894,8 @@ export async function decideRoute(
       else if (!job.private) skipped.push({ key, reason: "public_repo" });
       else {
         const pick = await pickMachine();
-        if (typeof pick === "string") return { runner: pick, step: key, skipped, notInOrder };
+        if (typeof pick === "string")
+          return answer({ runner: pick, step: key, skipped, notInOrder });
         if (pick && "notShared" in pick && pick.notShared.length > 0)
           skipped.push({ key, reason: "machine_not_shared", notShared: pick.notShared });
         else if (pick && "paused" in pick && pick.paused.length > 0)
@@ -923,7 +930,7 @@ export async function decideRoute(
             continue;
           }
         }
-        return { runner: job.github[0], step: key, skipped, notInOrder };
+        return answer({ runner: job.github[0], step: key, skipped, notInOrder });
       }
     } else {
       // A hosted provider has no API to ask whether it can take a job, so its step takes any job
@@ -980,7 +987,7 @@ export async function decideRoute(
           continue;
         }
         const unhealthy = await health(key, labels[0]);
-        if (!unhealthy) return { runner: labels[0], step: key, skipped, notInOrder };
+        if (!unhealthy) return answer({ runner: labels[0], step: key, skipped, notInOrder });
         skipped.push({ key, reason: "provider_unhealthy", unhealthy });
       }
     }
@@ -994,9 +1001,14 @@ export async function decideRoute(
     );
   if (fallback >= 0) {
     const { key } = skipped[fallback];
-    return { runner: job[key][0], step: key, skipped: skipped.slice(0, fallback), notInOrder };
+    return answer({
+      runner: job[key][0],
+      step: key,
+      skipped: skipped.slice(0, fallback),
+      notInOrder,
+    });
   }
-  return { runner: null, reason: noRunnerReason(job, skipped), skipped, notInOrder };
+  return answer({ runner: null, reason: noRunnerReason(job, skipped), skipped, notInOrder });
 }
 
 // An `auto` input that no label of the job's size replaced (resolveAutoInputs).
