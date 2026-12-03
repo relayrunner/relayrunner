@@ -36,14 +36,14 @@ const CHECK_EVERY_MS = 5 * 60_000;
 export class EvaluationWorkflow extends WorkflowEntrypoint<Env, EvaluationParams> {
   async run(event: Readonly<WorkflowEvent<EvaluationParams>>, step: WorkflowStep) {
     const id = event.payload.evaluationId;
-    const db = () => createDb(this.env.DB);
+    const db = createDb(this.env.DB);
 
     for (;;) {
-      const waiting = await step.do("check for its run", () => waitingState(db(), id));
+      const waiting = await step.do("check for its run", () => waitingState(db, id));
       if (waiting.state === "ended") return;
       if (waiting.state === "running") break;
       if (waiting.msLeft <= 0) {
-        await step.do("give up waiting for its run", () => giveUpWaiting(db(), id));
+        await step.do("give up waiting for its run", () => giveUpWaiting(db, id, waiting.reason));
         return;
       }
       await step.sleep("wait for its run", Math.min(waiting.msLeft, CHECK_EVERY_MS));
@@ -57,21 +57,21 @@ export class EvaluationWorkflow extends WorkflowEntrypoint<Env, EvaluationParams
           timeout: "1 day",
         }));
       } catch {
-        await step.do("give up on the attempt", () => giveUpAttempt(db(), id));
+        await step.do("give up on the attempt", () => giveUpAttempt(db, id));
         return;
       }
-      const next = await step.do("settle the attempt", () => settleAttempt(db(), id, finished));
+      const next = await step.do("settle the attempt", () => settleAttempt(db, id, finished));
       if (next === "ended") return;
       if (next === "stale") continue;
       try {
         await step.do(
           "re-run for the next attempt",
           { retries: { limit: 5, delay: "30 seconds", backoff: "exponential" } },
-          () => rerunAttempt(this.env, db(), id),
+          () => rerunAttempt(this.env, db, id),
         );
       } catch (error) {
         await step.do("fail the evaluation", () =>
-          failRerun(db(), id, finished.runAttempt + 1, errorMessage(error)),
+          failRerun(db, id, finished.runAttempt + 1, errorMessage(error)),
         );
         return;
       }

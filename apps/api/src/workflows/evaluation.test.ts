@@ -57,12 +57,10 @@ const state = () => db.select().from(schema.evaluation).where(eq(schema.evaluati
 async function run(events: FinishedAttempt[], onSleep: () => Promise<void> = async () => {}) {
   const sleeps: number[] = [];
   const step = {
-    do: async (_name: string, configOrFn: unknown, maybeFn?: () => Promise<unknown>) => {
-      const fn = (maybeFn ?? configOrFn) as () => Promise<unknown>;
+    do: async (_name: string, ...args: unknown[]) => {
+      const fn = args.at(-1) as () => Promise<unknown>;
       const limit =
-        maybeFn && typeof configOrFn === "object"
-          ? ((configOrFn as { retries?: { limit: number } }).retries?.limit ?? 0)
-          : 0;
+        (args[1] ? (args[0] as { retries: { limit: number } }) : null)?.retries.limit ?? 0;
       for (let attempt = 0; ; attempt += 1) {
         try {
           return await fn();

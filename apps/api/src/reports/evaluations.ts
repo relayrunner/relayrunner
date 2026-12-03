@@ -248,13 +248,20 @@ export async function startEvaluation(env: Env, db: Db, request: StartRequest) {
     state: request.push ? "waiting" : "dispatching",
     startedById: request.userId,
   });
-  await enqueueOperatorPing({ kind: "evaluation", evaluationId: id });
-  await startEvaluationWorkflow(env, id);
+  await Promise.all([
+    enqueueOperatorPing({ kind: "evaluation", evaluationId: id }),
+    startEvaluationWorkflow(env, id),
+  ]);
 
   if (request.push) await lookForPushRun(env, db, id);
   else await dispatch(env, db, id);
   return id;
 }
+
+// Why an evaluation that never got its run ended: a branch evaluation's push never ran the
+// workflow, or the workflow never got its workflow_dispatch trigger.
+const PUSH_NEVER_RAN = "The push never started the workflow.";
+const NO_DISPATCH = "workflow_dispatch was never added.";
 
 /** How long a branch evaluation waits for its push's run before it gives up. */
 const PUSH_WAIT_MS = 15 * 60 * 1000;
@@ -313,7 +320,7 @@ async function expirePushWaits(
     .update(table)
     .set({
       state: "failed",
-      error: "The push never started the workflow.",
+      error: PUSH_NEVER_RAN,
       finishedAt: new Date(now),
     })
     .where(
@@ -406,7 +413,7 @@ export async function resumeWaitingEvaluations(env: Env, db: Db, message: Workfl
     );
   for (const row of waiting) {
     if (Date.now() - row.createdAt.getTime() > WAITING_MS) {
-      await finish(db, row.id, "failed", "workflow_dispatch was never added.");
+      await finish(db, row.id, "failed", NO_DISPATCH);
       continue;
     }
     if (row.ref === run.headBranch) await dispatch(env, db, row.id).catch(() => undefined);
@@ -426,22 +433,29 @@ export async function cancelEvaluation(env: Env, db: Db, workspaceId: string, id
   if (!row) throw new AppError("NOT_FOUND");
   if (!ACTIVE.includes(row.state)) return;
   await finish(db, id, "cancelled", null);
-  await stopEvaluationWorkflow(env, id);
-  if (row.runId) {
-    const token = await appInstallationToken(env, row.installationId);
-    const error = await cancelRun(token, row.repositoryFullName, row.runId);
-    if (error) log.warn("evaluation.cancel_failed", "evaluation cancel failed", { id, error });
-  }
+  await Promise.all([stopEvaluationWorkflow(env, id), cancelEvaluationRun(env, row)]);
+}
+
+async function cancelEvaluationRun(env: Env, row: typeof table.$inferSelect) {
+  if (!row.runId) return;
+  const token = await appInstallationToken(env, row.installationId);
+  const error = await cancelRun(token, row.repositoryFullName, row.runId);
+  if (error)
+    log.warn("evaluation.cancel_failed", "evaluation cancel failed", { id: row.id, error });
 }
 
 /** Stops a cancelled evaluation's Workflow; one already stopped, or never started, is fine. */
 async function stopEvaluationWorkflow(env: Env, id: string) {
-  const workflow = await evaluationWorkflow(env, id).catch(() => null);
-  await workflow
-    ?.terminate()
-    .catch((error: unknown) =>
-      log.warn("evaluation.workflow_not_stopped", "evaluation workflow not stopped", { id, error }),
-    );
+  if (!env.EVALUATIONS) return;
+  await env.EVALUATIONS.get(id)
+    .then((instance) => instance.terminate())
+    .catch((error: unknown) => {
+      if (!/not[ _]found/i.test(errorMessage(error)))
+        log.warn("evaluation.workflow_not_stopped", "evaluation workflow not stopped", {
+          id,
+          error,
+        });
+    });
 }
 
 function finish(db: Db, id: string, state: State, error: string | null) {
@@ -554,12 +568,14 @@ export async function advanceEvaluation(env: Env, db: Db, message: WorkflowRunMe
     await workflow.sendEvent({ type: ATTEMPT_FINISHED, payload: finished });
     return;
   }
+  // TODO: remove this path once evaluations started before the Workflow have all ended (they
+  // give up within a day of their last event, so by mid-December 2026).
   if ((await settleAttempt(db, row.id, finished)) !== "rerun") return;
-  const error = await rerunAttempt(env, db, row.id).then(
-    () => null,
-    (error: unknown) => errorMessage(error),
-  );
-  if (error) await failRerun(db, row.id, run.runAttempt + 1, error);
+  try {
+    await rerunAttempt(env, db, row.id);
+  } catch (error) {
+    await failRerun(db, row.id, run.runAttempt + 1, errorMessage(error));
+  }
 }
 
 /** The event an evaluation's Workflow waits for when one of its attempts finishes. */
@@ -658,7 +674,9 @@ export async function waitingState(
   db: Db,
   id: string,
   now = Date.now(),
-): Promise<{ state: "waiting"; msLeft: number } | { state: "running" } | { state: "ended" }> {
+): Promise<
+  { state: "waiting"; msLeft: number; reason: string } | { state: "running" } | { state: "ended" }
+> {
   const row = await db
     .select({ state: table.state, headSha: table.headSha, createdAt: table.createdAt })
     .from(table)
@@ -666,19 +684,13 @@ export async function waitingState(
     .get();
   if (!row || !ACTIVE.includes(row.state)) return { state: "ended" };
   if (row.state === "running") return { state: "running" };
-  const waitMs = row.headSha ? PUSH_WAIT_MS : WAITING_MS;
-  return { state: "waiting", msLeft: row.createdAt.getTime() + waitMs - now };
+  const [waitMs, reason] = row.headSha ? [PUSH_WAIT_MS, PUSH_NEVER_RAN] : [WAITING_MS, NO_DISPATCH];
+  return { state: "waiting", msLeft: row.createdAt.getTime() + waitMs - now, reason };
 }
 
-/** Ends an evaluation that never got its run. */
-export async function giveUpWaiting(db: Db, id: string) {
-  const row = await db.select({ headSha: table.headSha }).from(table).where(eq(table.id, id)).get();
-  await finish(
-    db,
-    id,
-    "failed",
-    row?.headSha ? "The push never started the workflow." : "workflow_dispatch was never added.",
-  );
+/** Ends an evaluation that never got its run, saying why (waitingState's `reason`). */
+export async function giveUpWaiting(db: Db, id: string, reason: string) {
+  await finish(db, id, "failed", reason);
 }
 
 /** Ends a running evaluation whose attempt never finished. */

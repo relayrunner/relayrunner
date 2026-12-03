@@ -70,16 +70,16 @@ export async function handleInstallationTaskBatch(
   const outcomes: Outcome[] = [];
   await Promise.all(
     batch.messages.map(async (msg) => {
-      const key = healthKey(msg.body);
-      const oneOff = isOneOff(msg.body);
+      const issue = healthIssue(msg.body);
+      // A task nothing repeats has a `lost` issue: it gets more tries, and only its last failure counts.
+      const oneOff = issue?.kind === "lost";
       try {
         await runInstallationTask(env, msg.body);
         msg.ack();
-        if (key) outcomes.push({ ...key });
+        if (issue) outcomes.push(issue);
       } catch (error) {
         const lastTry = msg.attempts >= (oneOff ? ONE_OFF_ATTEMPTS : REPEATED_ATTEMPTS);
-        // A one-off task's tries before its last aren't news: only running out of them is.
-        if (key && (lastTry || !oneOff)) outcomes.push({ ...key, error });
+        if (issue && (lastTry || !oneOff)) outcomes.push({ ...issue, error });
         if (lastTry) {
           log.error("installation_task.dropped", "installation task dropped after its last try", {
             kind: msg.body.kind,
@@ -108,14 +108,10 @@ const REPEATED_ATTEMPTS = 2;
 // The queue's max_retries in wrangler.jsonc allows this many deliveries.
 export const ONE_OFF_ATTEMPTS = 6;
 
-function isOneOff(task: InstallationTask) {
-  return task.kind === "weekly-digest" || task.kind === "run-history";
-}
-
 // The health issue a task's failures count toward: one per kind and installation, or for a one-off
 // task, a `lost` issue its next success clears. Usage polls are per billing account and already
 // record their failure for the dashboard, so they're left out.
-function healthKey(task: InstallationTask): Omit<Outcome, "error"> | null {
+function healthIssue(task: InstallationTask): Omit<Outcome, "error"> | null {
   if (task.kind === "weekly-digest")
     return { key: `lost:weekly-digest:${task.workspaceId}`, kind: "lost" };
   if (task.kind === "run-history")
