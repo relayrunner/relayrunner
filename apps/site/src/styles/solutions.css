@@ -461,8 +461,8 @@ ol.sol-steps h3 {
   font-size: 15px;
 }
 
-/* What each runner cloud is good at, on /integrations: a list of situations beside the cards, each
-   card a brand-colored label, one big number and a line under it, then plan and price. 4 across
+/* What each runner cloud is good at, on /integrations: a list of situations beside the cards
+   (src/styles/strength-cards.css). 4 across
    beside the list on desktop; on a phone the list is a row that scrolls sideways above 2 across. */
 .int-strengths {
   display: flex;

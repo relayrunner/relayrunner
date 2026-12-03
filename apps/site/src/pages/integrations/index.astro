@@ -312,14 +312,13 @@ const first = cellKey("linux", 2);
 </script>
 
 <script>
-  // Picks a situation from the list beside the cards: shows the runner clouds good at it, each with its
-  // number for it, best first with the best starred where they share one measure. Without this the
+  // Picks a situation from the list beside the cards: shows the runner clouds good at it, each led by
+  // its number for it, best first with the best starred where they share one measure. Without this the
   // cards show "Everything" by name, and the list stays hidden.
   interface Face {
     id: string;
-    label: string;
-    stat: string;
-    line: string;
+    title: string;
+    proof: string;
     star: boolean;
   }
 
@@ -344,9 +343,8 @@ const first = cellKey("linux", 2);
         const card = cards.get(face.id);
         if (!card) return [];
         card.hidden = false;
-        card.querySelector<HTMLElement>("[data-label]")!.textContent = face.label;
-        card.querySelector<HTMLElement>("[data-stat]")!.textContent = face.stat;
-        card.querySelector<HTMLElement>("[data-line]")!.textContent = face.line;
+        card.querySelector<HTMLElement>("[data-title]")!.textContent = face.title;
+        card.querySelector<HTMLElement>("[data-proof]")!.textContent = face.proof;
         card.querySelector<HTMLElement>("[data-star]")!.hidden = !face.star;
         return [card];
       });
