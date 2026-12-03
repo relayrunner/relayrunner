@@ -139,6 +139,9 @@ export const RETRY_KINDS = [
   "machine_lost",
   // GitHub reported that it lost the runner, or that the runner was shut down mid-job.
   "runner_lost",
+  // The job's machine ran out of disk. Always retried on a different runner first, whatever the
+  // retry settings say about where.
+  "disk_full",
   // The AI model was sure a re-run would pass (the retry_decision feature).
   "flaky",
   // A hosted provider didn't pick the job up within a minute, so RelayRunner ended it and re-ran

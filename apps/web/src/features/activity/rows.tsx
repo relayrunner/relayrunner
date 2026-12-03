@@ -701,6 +701,7 @@ const RETRY_REASONS = {
   runner_start: () => "its runner never started it",
   machine_lost: (on: string | null) => `${on ?? "its machine"} went offline`,
   runner_lost: () => "GitHub lost touch with its runner",
+  disk_full: (on: string | null) => `${on ?? "its machine"} ran out of disk`,
   flaky: () => "it looked flaky",
   provider_missed: (on: string | null) => `${on ?? "its runner"} didn't pick it up`,
 } as const;

@@ -27,6 +27,7 @@ import { failureDetails } from "../reports/job-failures.ts";
 import { loadRepoConfig } from "../checks/repo-config.ts";
 import { actor } from "./route-decisions.ts";
 import { routeIdFromLabels } from "./routing.ts";
+import { diskFull } from "./machine-health.ts";
 import { strandedJob } from "./stranded-jobs.ts";
 import { failedStep } from "../ingest/job-timings.ts";
 import { errorMessage } from "../errors.ts";
@@ -142,6 +143,8 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
     ids,
   );
   if (!found) return;
+  // A full disk fails the retry too if it goes back to the same machine.
+  const runner = found.kind === "disk_full" ? "other" : settings.runner;
   if (!(await underCaps(db, workspace.id, repository.id, run.id, settings.max))) {
     log.info("retry.cap_reached", "retry skipped: cap reached", ids);
     return;
@@ -160,7 +163,7 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
       jobId: found.job.id,
       relayJobId: routed.relay.id,
       kind: found.kind,
-      runner: settings.runner,
+      runner,
       failedStep: routed.step,
       failedMachineId: found.job.machineId,
       triggeredById: triggeredBy?.id ?? null,
@@ -187,7 +190,7 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
     workspaceId: workspace.id,
     jobId: found.job.id,
     kind: found.kind,
-    runner: settings.runner,
+    runner,
     result: error ? "refused" : "requested",
     error: error ?? undefined,
   });
@@ -202,7 +205,7 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
       workflow: run.workflowName,
       job: found.job.name,
       kind: found.kind,
-      runner: settings.runner,
+      runner,
       failedOn: await failedOn(db, found.job.machineId, routed.label),
     },
   });
@@ -288,7 +291,8 @@ async function failedRoutedJobs(
   }));
 }
 
-// The first job whose runner failed it: what RelayRunner knows first, then GitHub's annotations.
+// The first job whose runner failed it. A full disk comes first, since its retry must leave the
+// machine (it fails jobs in any step), then what RelayRunner knows, then GitHub's other annotations.
 async function findRunnerFailure(
   db: Db,
   token: string,
@@ -299,9 +303,9 @@ async function findRunnerFailure(
   // The disconnects of every machine the failed jobs ran on, from the first one's start.
   const machineIds = [...new Set(jobs.flatMap((job) => (job.machineId ? [job.machineId] : [])))];
   const starts = jobs.flatMap((job) => (job.machineId && job.startedAt ? [job.startedAt] : []));
-  const disconnects =
+  const [disconnects, annotations] = await Promise.all([
     starts.length > 0
-      ? await db
+      ? db
           .select({
             machineId: schema.activityEvent.machineId,
             at: schema.activityEvent.occurredAt,
@@ -315,30 +319,34 @@ async function findRunnerFailure(
               inArray(schema.activityEvent.machineId, machineIds),
             ),
           )
-      : [];
+      : [],
+    // GitHub's word, asked for every job at once.
+    Promise.all(
+      jobs.map((job) =>
+        jobAnnotations(token, repo, job.id).catch((error: unknown) => {
+          log.warn("retry.annotations_unavailable", "job annotations unavailable", {
+            jobId: job.id,
+            error,
+          });
+          return null;
+        }),
+      ),
+    ),
+  ]);
+  const full = annotations.findIndex((messages) => messages && diskFull(messages));
+  if (full !== -1) return { job: jobs[full]!, kind: "disk_full" as const };
   for (const job of jobs) {
     const at = disconnects.flatMap((row) => (row.machineId === job.machineId ? [row.at] : []));
     const kind = classifyFailure(job, at);
     if (kind) return { job, kind };
   }
-  // GitHub's word, asked for every job at once; the first in order wins. A job ended because no
-  // machine could take it (src/routing/stranded-jobs.ts) never started, like a runner that failed setup.
-  const kinds = await Promise.all(
-    jobs.map(async (job): Promise<RetryKind | null> => {
-      if (job.ranSteps === false) return null;
-      try {
-        const messages = await jobAnnotations(token, repo, job.id);
-        if (strandedJob(messages)) return "runner_start";
-        return lostRunner(messages) ? "runner_lost" : null;
-      } catch (error) {
-        log.warn("retry.annotations_unavailable", "job annotations unavailable", {
-          jobId: job.id,
-          error,
-        });
-        return null;
-      }
-    }),
-  );
+  // The first in order wins. A job ended because no machine could take it
+  // (src/routing/stranded-jobs.ts) never started, like a runner that failed setup.
+  const kinds = annotations.map((messages): RetryKind | null => {
+    if (!messages) return null;
+    if (strandedJob(messages)) return "runner_start";
+    return lostRunner(messages) ? "runner_lost" : null;
+  });
   const index = kinds.findIndex(Boolean);
   return index === -1 ? null : { job: jobs[index]!, kind: kinds[index]! };
 }

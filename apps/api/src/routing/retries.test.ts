@@ -363,6 +363,18 @@ describe("retryFailedRun", () => {
     expect((await retries(runId))[0]).toMatchObject({ kind: "runner_lost", status: "requested" });
   });
 
+  test("retries a job whose machine ran out of disk on a different runner, in any step", async () => {
+    const ws = await setup({ enabled: true, runner: "same", max: 1 });
+    const runId = await failedRun(ws, { ranSteps: true });
+    stubGithub({ annotations: ["No space left on device"] });
+    await retryFailedRun(env, completed(ws, runId));
+    expect((await retries(runId))[0]).toMatchObject({
+      kind: "disk_full",
+      runner: "other",
+      status: "requested",
+    });
+  });
+
   test("retries a job that ended because no machine could take it", async () => {
     const ws = await setup();
     const runId = await failedRun(ws, { ranSteps: true });
