@@ -46,6 +46,8 @@ interface Strength {
   line: string;
   /** Higher is better. Only ranked situations have one. */
   score?: number;
+  /** The homepage's shorter line, where the situation's own short line doesn't fit. */
+  short?: string;
 }
 
 // Lines say "GitHub‑hosted" with a non-breaking hyphen so a card never splits it across lines.
@@ -153,7 +155,11 @@ const LIST: Provider[] = [
     main: "arm",
     strengths: {
       docker: docker("1.9", 1.92),
-      arm: { stat: "17×", line: "the disk syncs on Arm, 1 of 4 top scores" },
+      arm: {
+        stat: "17×",
+        line: "the disk syncs on Arm, 1 of 4 top scores",
+        short: "faster Arm disk syncs",
+      },
       mac: mac("3.1", 3.09),
       disk: disk("14", 13.6),
       windows: windows(0.008),
@@ -176,6 +182,7 @@ const LIST: Provider[] = [
       label: "Mac apps",
       stat: "5.7×",
       line: "less per Mac build, and 3.8× faster",
+      short: "cheaper Mac builds",
     },
     strengths: {
       docker: docker("2.1", 2.095),
@@ -211,10 +218,10 @@ const LIST: Provider[] = [
     main: "cost",
     strengths: {
       cost: cost("4", 4.0),
-      arm: { stat: "32", line: "vCPU Arm runners" },
+      arm: { stat: "32", line: "vCPU Arm runners", short: "vCPU Arm runners" },
       free: FREE_MINUTES,
       windows: windows(0.007),
-      parallel: { stat: "200", line: "jobs at once" },
+      parallel: { stat: "200", line: "jobs at once", short: "jobs at once" },
     },
   },
   {
@@ -224,6 +231,7 @@ const LIST: Provider[] = [
       label: "Heavy compiles",
       stat: "4.0×",
       line: "the all-core CPU, top on the bench",
+      short: "all-core CPU speed",
     },
     strengths: { compile: compile("2.5", 2.51), parallel: NO_LIMIT },
   },
@@ -235,6 +243,7 @@ const LIST: Provider[] = [
       label: "Big file writes",
       stat: "12×",
       line: "GitHub‑hosted’s sequential write speed",
+      short: "faster sequential writes",
     },
     strengths: { cache: CACHE },
   },
@@ -329,3 +338,40 @@ export const CARD_FACES: Record<"all" | NeedId, CardFace[]> = {
     CardFace[]
   >),
 };
+
+// The homepage's highlight cards: one number each with a short line, the first five shown and the
+// rest rotated through. "hero" picks the provider's own headline.
+const SHORT_LINES: Partial<Record<NeedId, string>> = {
+  cost: "builds per dollar",
+  mac: "faster Mac builds",
+  install: "faster apt installs",
+  disk: "faster disk syncs",
+  compile: "faster compiles",
+};
+const HOME_PICKS: [IntegrationId, NeedId | "hero"][] = [
+  ["groundbox", "mac"],
+  ["instabox", "cost"],
+  ["luxor", "install"],
+  ["checklane", "disk"],
+  ["starsling", "hero"],
+  ["boat", "cost"],
+  ["celesto", "install"],
+  ["groundbox", "hero"],
+  ["namespace", "compile"],
+  ["ubicloud", "hero"],
+  ["runloft", "parallel"],
+  ["depot", "arm"],
+  ["warpbuild", "mac"],
+  ["starsling", "compile"],
+  ["runloft", "arm"],
+  ["depot", "mac"],
+];
+
+export const HOME_HIGHLIGHTS = HOME_PICKS.map(([id, pick]) => {
+  const provider = LIST.find((each) => each.id === id)!;
+  const strength = pick === "hero" ? provider.hero! : provider.strengths[pick]!;
+  const { name, href, logo, color } = STRENGTH_CARDS.find((card) => card.id === id)!;
+  const line = strength.short ?? (pick === "hero" ? undefined : SHORT_LINES[pick]);
+  if (!line) throw new Error(`No short line for ${id} ${pick}`);
+  return { id, stat: strength.stat, line, name, href, logo, color };
+});

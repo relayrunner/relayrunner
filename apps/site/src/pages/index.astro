@@ -8,13 +8,11 @@ import SiteFooter from "../components/SiteFooter.astro";
 import MacAppPreview from "../components/MacAppPreview.astro";
 import Screenshot from "../components/Screenshot.astro";
 import SiteHeader from "../components/SiteHeader.astro";
-import StrengthCard from "../components/StrengthCard.astro";
 import { setupPrompt } from "../lib/agent-setup";
 import { CHANGELOG_ID, latestUpdates, type UpdateType } from "../lib/changelog";
 import { INTEGRATION_IDS, integrationPath } from "../lib/integrations";
-import { CARD_FACES, STRENGTH_CARDS } from "../lib/strengths";
+import { HOME_HIGHLIGHTS, STRENGTHS_AS_OF } from "../lib/strengths";
 import "../style.css";
-import "../styles/strength-cards.css";
 
 const site = Astro.site!.origin;
 // The telemetry mock: one run's trace, each span placed on the run's timeline in percent.
@@ -41,14 +39,8 @@ const UPDATE_ICONS: Record<UpdateType, string> = {
     '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
 };
 // Providers bento: your machines, the two runners whose minutes come with a plan, a few runner
-// clouds with what each is good at (the /integrations cards), then every other logo.
-const MACHINE_POINTS = [
-  "The MacBook you have",
-  "One command",
-  "Takes jobs while it's online",
-  "No workflow changes",
-  "Uses no minutes",
-];
+// clouds with one number each (HOME_HIGHLIGHTS; main.ts rotates them through five slots), then
+// every other logo.
 const PLAN_CARDS = [
   {
     id: "github",
@@ -61,8 +53,6 @@ const PLAN_CARDS = [
     line: "Your Blacksmith plan minutes, used alongside the rest.",
   },
 ] as const;
-const HIGHLIGHT_IDS = ["groundbox", "instabox", "luxor", "checklane", "starsling"];
-const HIGHLIGHTS = HIGHLIGHT_IDS.map((id) => STRENGTH_CARDS.find((card) => card.id === id)!);
 const MORE_LOGOS = [
   "/providers/self-hosted.svg",
   ...INTEGRATION_IDS.filter((id) => !PLAN_CARDS.some((plan) => plan.id === id)).map(
@@ -289,7 +279,7 @@ const structuredData = {
               Each provider is a step in your runner order. Add, reorder or remove them in the
               dashboard.
             </p>
-            <a class="feature-link" href="/integrations">Providers →</a>
+            <a class="feature-link" href="/integrations">Supported providers →</a>
           </div>
         </div>
         <ul class="bento">
@@ -297,47 +287,55 @@ const structuredData = {
             <p class="bento-machines-head">
               <img src="/providers/machines.svg" alt="" width="40" height="40" />
               <b>Your machines</b>
-              <span class="bento-kicker">Uses no minutes</span>
             </p>
-            <h3>Self-hosted, without the setup.</h3>
-            <div class="bento-compare">
+            <h3>Run CI on the computers you own.</h3>
+            <p class="bento-machines-body">
+              A connected Mac or Linux machine takes your jobs while it's online. Workflows stay as
+              they are.
+            </p>
+            <ul class="bento-facts">
+              <li>
+                <svg viewBox="0 0 24 24" aria-hidden="true" set:html={UPDATE_ICONS.Reliability} />
+                On a Mac with Apple silicon, each job runs in its own Linux VM by default, away from
+                your files.
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" />
+                </svg>
+                Jobs here use no runner minutes.
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 2v10" /><path d="M18.4 6.6a9 9 0 1 1-12.77.04" />
+                </svg>
+                When the machine goes offline, jobs go to the next runner in your order.
+              </li>
+            </ul>
+            <div class="bento-cta">
               <div>
-                <span class="bento-kicker">What it usually takes</span>
-                <ul class="bento-before">
-                  <li>Buy a Mac mini</li>
-                  <li>Register runners in GitHub</li>
-                  <li>Keep it on all day</li>
-                  <li>Edit every workflow</li>
-                  <li>Pay for runner minutes</li>
-                </ul>
+                <a class="btn-go btn-lg" href="/download">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14" />
+                  </svg>
+                  Download for Mac
+                </a>
+                <small>Menu bar app</small>
               </div>
-              <div class="bento-after">
-                <span class="bento-kicker">With RelayRunner</span>
-                <ul>
-                  {
-                    MACHINE_POINTS.map((point) => (
-                      <li>
-                        <svg viewBox="0 0 24 24" aria-hidden="true">
-                          <path d="m5 12 5 5 9-10" />
-                        </svg>
-                        {point}
-                      </li>
-                    ))
-                  }
-                </ul>
+              <div>
+                <button class="cmd" type="button" data-copy-inline="npx relayrunner connect">
+                  <span aria-hidden="true">$</span> <code>npx relayrunner connect</code>
+                  <span class="visually-hidden">Copy command</span>
+                </button>
+                <small>Any Mac or Linux machine</small>
               </div>
             </div>
-            <button class="cmd" type="button" data-copy-inline="npx relayrunner connect">
-              <span aria-hidden="true">$</span> <code>npx relayrunner connect</code>
-              <span class="visually-hidden">Copy command</span>
-            </button>
           </li>
           {
             PLAN_CARDS.map((plan) => (
               <li class="bento-plan">
                 <a href={integrationPath(plan.id)}>
                   <img src={`/providers/${plan.id}.svg`} alt="" width="32" height="32" />
-                  <span class="bento-kicker">In your plan</span>
                   <b>{plan.name}</b>
                   <span>{plan.line}</span>
                 </a>
@@ -345,8 +343,18 @@ const structuredData = {
             ))
           }
           {
-            HIGHLIGHTS.map((card) => (
-              <StrengthCard card={card} face={CARD_FACES.all.find((face) => face.id === card.id)!} />
+            HOME_HIGHLIGHTS.slice(0, 5).map((face) => (
+              <li class="bento-highlight" data-highlight>
+                <a href={face.href} style={face.color ? `--brand: ${face.color}` : undefined}>
+                  <span class="bento-highlight-head">
+                    <img src={face.logo} alt="" width="22" height="22" data-logo />
+                    <b data-name>{face.name}</b>
+                  </span>
+                  <span class="bento-highlight-text">
+                    <strong data-stat>{face.stat}</strong> <span data-line>{face.line}</span>
+                  </span>
+                </a>
+              </li>
             ))
           }
           <li class="bento-more">
@@ -359,6 +367,14 @@ const structuredData = {
             </a>
           </li>
         </ul>
+        <p class="bento-note">
+          Measured against GitHub-hosted runners by RunnersBench, {STRENGTHS_AS_OF}.
+        </p>
+        <script
+          type="application/json"
+          data-highlight-faces
+          set:html={JSON.stringify(HOME_HIGHLIGHTS)}
+        />
       </section>
 
       <!-- Switch -->

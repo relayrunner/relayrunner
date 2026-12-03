@@ -379,29 +379,20 @@ button {
 
 /* ---------- Providers ---------- */
 
-/* A bento of runners: your machines as the big tile, then plan cards, the /integrations strength
-   cards (src/styles/strength-cards.css) and a tile of every other logo. */
+/* A bento of runners: your machines as the big tile, then plan cards, highlight cards with one
+   number each (rotated by main.ts) and a tile of every other logo. */
 .bento {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 14px;
   margin-top: 40px;
 }
-.bento-kicker {
-  color: var(--mute);
-  font-family: var(--mono);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
 .bento-machines {
   display: flex;
   grid-column: span 2;
   grid-row: span 2;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 14px;
+  gap: 16px;
   padding: 28px;
   border: 1px solid var(--line);
   border-radius: 18px;
@@ -409,69 +400,68 @@ button {
 }
 .bento-machines-head {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
+  gap: 12px;
   font-size: 20px;
-}
-.bento-machines-head .bento-kicker,
-.bento-after .bento-kicker {
-  color: var(--go-text);
 }
 .bento-machines h3 {
   font-size: 30px;
   line-height: 1.1;
   letter-spacing: -0.02em;
 }
-.bento-compare {
+.bento-machines-body {
+  color: var(--ink-2);
+  font-size: 16px;
+  line-height: 1.5;
+}
+.bento-facts {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
-  align-self: stretch;
-  margin-bottom: auto;
-}
-.bento-compare > div {
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--bg-deep);
-}
-.bento-compare > .bento-after {
-  background: var(--raised);
-}
-.bento-compare ul {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 10px;
+  color: var(--ink-2);
   font-size: 15px;
-  line-height: 1.4;
+  line-height: 1.45;
 }
-.bento-before {
-  color: var(--mute);
-  text-decoration: line-through;
+.bento-facts li {
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  gap: 12px;
 }
-.bento-after li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: 500;
-}
-.bento-after svg {
-  flex: none;
-  width: 16px;
-  height: 16px;
+.bento-facts svg,
+.bento-cta svg {
+  width: 18px;
+  height: 18px;
   fill: none;
-  stroke: var(--go);
-  stroke-width: 3;
+  stroke: currentColor;
+  stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.bento-machines .cmd {
-  align-self: stretch;
+.bento-facts svg {
+  margin-top: 2px;
+}
+.bento-cta {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  margin-top: auto;
+  padding-top: 8px;
+}
+.bento-cta > div {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.bento-cta .btn-go {
+  gap: 8px;
+}
+.bento-cta .cmd {
   justify-content: center;
-  padding: 10px 14px;
-  font-size: 14px;
+  padding: 13px 16px;
+}
+.bento-cta small {
+  color: var(--mute);
+  font-size: 12px;
+  text-align: center;
 }
 .bento-plan,
 .bento-more {
@@ -483,7 +473,7 @@ button {
   flex: 1;
   flex-direction: column;
   gap: 6px;
-  min-height: 196px;
+  min-height: 140px;
   padding: 18px;
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -507,6 +497,62 @@ button {
   color: var(--ink-2);
   font-size: 14px;
   line-height: 1.45;
+}
+.bento-highlight {
+  display: flex;
+}
+.bento-highlight a {
+  --tint: var(--brand, var(--ink));
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 140px;
+  padding: 16px 18px 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--raised);
+  color: var(--ink);
+  text-decoration: none;
+}
+:root:not([data-theme="dark"]) .bento-highlight a {
+  /* Bright brand colors on white need darkening to read. */
+  --tint: color-mix(in oklab, var(--brand, var(--ink)) 55%, var(--ink));
+}
+.bento-highlight a:hover {
+  border-color: var(--go-edge);
+}
+.bento-highlight-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+}
+.bento-highlight-head img {
+  border-radius: 6px;
+}
+.bento-highlight-head b {
+  font-weight: 600;
+}
+.bento-highlight-text {
+  color: var(--ink-2);
+  font-size: 15px;
+  line-height: 1.3;
+}
+.bento-highlight-text strong {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--tint);
+  font-size: 34px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.03em;
+}
+.bento-note {
+  margin-top: 14px;
+  color: var(--mute);
+  font-size: 13px;
 }
 .bento-more a {
   gap: 4px;
@@ -1215,8 +1261,15 @@ ul + .footer-title {
   .bento-machines h3 {
     font-size: 24px;
   }
-  .bento-compare {
+  .bento-cta {
     grid-template-columns: 1fr;
+  }
+  .bento-highlight a {
+    min-height: 124px;
+    padding: 14px;
+  }
+  .bento-highlight-text strong {
+    font-size: 28px;
   }
   .bento-wall {
     grid-template-columns: repeat(5, minmax(0, 1fr));

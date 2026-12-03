@@ -144,7 +144,103 @@ function setupMeter() {
   observer.observe(fill);
 }
 
+/* ---------- Provider highlights ---------- */
+
+interface HighlightFace {
+  id: string;
+  stat: string;
+  line: string;
+  name: string;
+  href: string;
+  logo: string;
+  color?: string;
+}
+
+const SWAP_EVERY_MS = 4000;
+
+/**
+ * Swaps one highlight card at a time for the next face in the pool, in slot order, while the grid
+ * is on screen. Skips a face whose provider or line is already showing. Pauses on hover or focus.
+ */
+function setupHighlights() {
+  const slots = [...document.querySelectorAll<HTMLLIElement>("[data-highlight]")];
+  const data = document.querySelector("[data-highlight-faces]")?.textContent;
+  if (!slots.length || !data || reducedMotion.matches || !("IntersectionObserver" in window)) {
+    return;
+  }
+  const faces: HighlightFace[] = JSON.parse(data);
+  const showing = faces.slice(0, slots.length);
+  const grid = slots[0].closest("ul")!;
+  let next = slots.length;
+  let slot = 0;
+  let visible = false;
+  let held = false;
+  let timer = 0;
+
+  const pick = () => {
+    for (let tries = 0; tries < faces.length; tries++) {
+      const face = faces[next];
+      next = (next + 1) % faces.length;
+      const clash = showing.some((each) => each.id === face.id || each.line === face.line);
+      if (!clash) return face;
+    }
+  };
+
+  const swap = async () => {
+    const face = pick();
+    const at = slot;
+    slot = (at + 1) % slots.length;
+    if (!face) return;
+    const link = slots[at].querySelector("a")!;
+    showing[at] = face;
+    await link.animate([{}, { opacity: 0, transform: "translateY(-6px)" }], {
+      duration: 180,
+      easing: "ease-in",
+      fill: "forwards",
+    }).finished;
+    link.href = face.href;
+    if (face.color) link.style.setProperty("--brand", face.color);
+    else link.style.removeProperty("--brand");
+    link.querySelector<HTMLImageElement>("[data-logo]")!.src = face.logo;
+    link.querySelector("[data-name]")!.textContent = face.name;
+    link.querySelector("[data-stat]")!.textContent = face.stat;
+    link.querySelector("[data-line]")!.textContent = face.line;
+    link.getAnimations().forEach((animation) => animation.cancel());
+    link.animate([{ opacity: 0, transform: "translateY(6px)" }, {}], {
+      duration: 280,
+      easing: "cubic-bezier(.2,.7,.2,1)",
+    });
+  };
+
+  const sync = () => {
+    const run = visible && !held && !document.hidden;
+    if (run && !timer) timer = window.setInterval(swap, SWAP_EVERY_MS);
+    if (!run && timer) {
+      window.clearInterval(timer);
+      timer = 0;
+    }
+  };
+
+  new IntersectionObserver(
+    (entries) => {
+      visible = entries.some((entry) => entry.isIntersecting);
+      sync();
+    },
+    { threshold: 0.15 },
+  ).observe(grid);
+  const hold = (on: boolean) => () => {
+    held = on;
+    sync();
+  };
+  grid.addEventListener("pointerenter", hold(true));
+  grid.addEventListener("pointerleave", hold(false));
+  grid.addEventListener("focusin", hold(true));
+  grid.addEventListener("focusout", hold(false));
+  document.addEventListener("visibilitychange", sync);
+}
+
 setupCopy();
 setupHeader();
 setupOrder();
 setupMeter();
+setupHighlights();
