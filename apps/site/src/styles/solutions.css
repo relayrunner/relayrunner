@@ -361,7 +361,7 @@ ol.sol-steps h3 {
   gap: 16px;
   margin-top: 16px;
 }
-.sol-more a {
+.sol-more li a {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -371,13 +371,13 @@ ol.sol-steps h3 {
   border-radius: 14px;
   text-decoration: none;
 }
-.sol-more a:hover {
+.sol-more li a:hover {
   border-color: var(--go-edge);
 }
-.sol-more b {
+.sol-more li b {
   font-size: 17px;
 }
-.sol-more span {
+.sol-more li span {
   color: var(--mute);
   font-size: 15px;
 }
