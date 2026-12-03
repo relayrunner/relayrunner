@@ -171,7 +171,7 @@ if (throughputFirst) groups.reverse();
 >
   <script type="application/ld+json" slot="head" set:html={JSON.stringify(faqData)} />
 
-  <div class="pp" style={brand ? `--brand: ${brand}` : undefined}>
+  <div class:list={["pp", { "pp-branded": brand }]} style={brand ? `--brand: ${brand}` : undefined}>
     <section class="wrap pp-hero">
       <div>
         <a class="int-back" href="/integrations">← All integrations</a>
@@ -183,39 +183,17 @@ if (throughputFirst) groups.reverse();
         <p class="lede">{p.intro}</p>
       </div>
       <aside class="pp-card" aria-label={`${name} price`}>
-        {
-          card.price ? (
-            <p class="pp-price">
-              <small>From</small> {card.price}
-              <small>/min</small>
-            </p>
-          ) : (
-            <p class="pp-price pp-price-free">Free</p>
-          )
-        }
-        {card.machine && <p class="pp-machine">{card.machine}</p>}
-        {card.plan && <p class="pp-plan">{card.plan}</p>}
-        {
-          canTry ? (
-            <a class="btn-go btn-lg pp-try" href={evaluateHref(id)}>
-              Try it
-            </a>
-          ) : (
-            <a class="btn-go btn-lg pp-try" href="https://app.relayrunner.dev">
-              Get started
-            </a>
-          )
-        }
-        {
-          canTry && (
-            <p class="pp-help">
-              Runs one workflow 5 times on {name}.<br />
-              You see its time and cost next to today's.{" "}
-              <span class="nowrap">No workflow edits.</span>
-            </p>
-          )
-        }
-        {NEEDS_FIRST[id] && <p class="pp-needs">Needs: {NEEDS_FIRST[id]}</p>}
+        <p class="pp-kicker">{card.price ? "Starts at" : "Price"}</p>
+        <p class="pp-price">
+          {card.price ?? "Free"}
+          {card.price && <small>/min</small>}
+        </p>
+        {card.line && <p class="pp-line">{card.line}</p>}
+        <a class="btn-go btn-lg pp-try" href={canTry ? evaluateHref(id) : "https://app.relayrunner.dev"}>
+          {canTry ? "Try it" : "Get started"}
+        </a>
+        {canTry && <p class="pp-help">Compares 5 runs of your workflow with today. No workflow edits.</p>}
+        {NEEDS_FIRST[id] && <p class="pp-needs">{NEEDS_FIRST[id]}</p>}
       </aside>
     </section>
 

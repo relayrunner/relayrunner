@@ -346,7 +346,8 @@ export function strengthChips(id: IntegrationId): { stat: string; label: string 
     const strength = provider.strengths[need]!;
     return {
       stat: strength === CACHE ? "" : strength.stat,
-      label: LABELS[need],
+      // "3,000 free minutes a month" reads better than "3,000 Free to start".
+      label: need === "free" ? strength.line : LABELS[need],
     };
   });
   // A headline that isn't one of the situations (Ubicloud's file writes) leads; one that is stays

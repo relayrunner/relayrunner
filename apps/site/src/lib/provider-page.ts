@@ -226,12 +226,17 @@ export function priceCard(id: IntegrationId) {
   const perMinute = providerPlans(id)?.perMinute;
   return {
     price: cheapest ? minuteText(cheapest.cell.usd) : perMinute ? minuteText(perMinute) : null,
-    machine: cheapest
-      ? `${cheapest.cell.label}, ${cheapest.cell.vcpus} vCPU ${PLATFORM_WORDS[cheapest.platform]}`
-      : perMinute
-        ? "2 vCPU Linux x64"
-        : null,
-    plan: entry ? `${entry.plan} · ${entry.included}` : null,
+    // "2 vCPU Linux x64 · Pay as you go": the label and allowance are in the sections below.
+    line: [
+      cheapest
+        ? `${cheapest.cell.vcpus} vCPU ${PLATFORM_WORDS[cheapest.platform]}`
+        : perMinute
+          ? "2 vCPU Linux x64"
+          : null,
+      entry?.plan,
+    ]
+      .filter(Boolean)
+      .join(" · "),
   };
 }
 
@@ -335,15 +340,15 @@ export const LIMITS: Partial<Record<IntegrationId, { alone: string; routed?: str
   },
 };
 
-/** A line under "Try it" for what the provider needs before it runs a job. */
+/** What the provider needs before it runs a job, at the foot of the price card. */
 export const NEEDS_FIRST: Partial<Record<IntegrationId, string>> = {
-  boat: "A Boat account on the $20 plan or higher.",
-  ubicloud: "A Ubicloud account with a card on file.",
-  flamewill: "A GitHub organization and $10 of prepaid credit.",
-  starsling: "A GitHub organization.",
-  monkci: "A GitHub organization.",
-  latchkey: "A GitHub organization.",
-  lizard: "A GitHub organization.",
-  homemade: "A GitHub organization.",
-  berrybox: "A GitHub organization, for private repos.",
+  boat: "Needs Boat's $20 plan or higher",
+  ubicloud: "Needs a card on file with Ubicloud",
+  flamewill: "Needs a GitHub organization and $10 of credit",
+  starsling: "Needs a GitHub organization",
+  monkci: "Needs a GitHub organization",
+  latchkey: "Needs a GitHub organization",
+  lizard: "Needs a GitHub organization",
+  homemade: "Needs a GitHub organization",
+  berrybox: "Needs a GitHub organization and a private repo",
 };

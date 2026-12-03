@@ -14,9 +14,6 @@
 .pp code {
   font-family: var(--mono);
 }
-.pp .nowrap {
-  white-space: nowrap;
-}
 .pp-sub {
   margin-top: 12px;
   max-width: 760px;
@@ -46,38 +43,51 @@
   letter-spacing: -0.04em;
 }
 .pp-card {
-  padding: 26px;
+  padding: 28px;
   border: 1px solid var(--line);
   border-radius: 16px;
   background: var(--raised);
   box-shadow: var(--shadow-card);
 }
+.pp-kicker {
+  color: var(--mute);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
 .pp-price {
-  font-size: 40px;
+  margin-top: 6px;
+  font-size: 44px;
   font-weight: 800;
   letter-spacing: -0.03em;
-  line-height: 1.1;
+  line-height: 1;
 }
 .pp-price small {
+  margin-left: 4px;
   color: var(--mute);
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 500;
   letter-spacing: 0;
 }
-.pp-machine {
-  margin-top: 6px;
+.pp-line {
+  margin-top: 10px;
   color: var(--ink-2);
-  font-size: 14px;
-}
-.pp-plan {
-  margin-top: 2px;
-  color: var(--mute);
-  font-size: 14px;
+  font-size: 15px;
 }
 .pp-try {
   display: flex;
   justify-content: center;
-  margin-top: 20px;
+  margin-top: 24px;
+  box-shadow: none;
+}
+/* The button takes the provider's own color, flat. Every brand color is light, so dark text reads on it. */
+.pp-branded .pp-try {
+  background: var(--brand);
+  color: #0b0f14;
+}
+.pp-branded .pp-try:hover {
+  background: color-mix(in oklab, var(--brand) 88%, white);
 }
 .pp-help {
   margin-top: 12px;
@@ -85,13 +95,15 @@
   font-size: 13px;
   line-height: 1.5;
   text-align: center;
+  text-wrap: balance;
 }
 .pp-needs {
-  margin-top: 14px;
-  padding-top: 12px;
+  margin-top: 18px;
+  padding-top: 14px;
   border-top: 1px solid var(--line-soft);
-  color: var(--ink-2);
+  color: var(--mute);
   font-size: 13px;
+  text-align: center;
 }
 
 /* ---------- Good at ribbon ---------- */
