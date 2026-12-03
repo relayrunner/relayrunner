@@ -1,4 +1,10 @@
-import type { ProviderAccess, ProviderHeld, SpendUsage, StartLimit } from "./events.ts";
+import type {
+  MachineUnhealthy,
+  ProviderAccess,
+  ProviderHeld,
+  SpendUsage,
+  StartLimit,
+} from "./events.ts";
 
 /** "$1,250": whole dollars, as spend limits are set. */
 export const dollars = (usd: number) => `$${Math.round(usd).toLocaleString("en-US")}`;
@@ -46,3 +52,20 @@ export function accessText(provider: string, access: ProviderAccess | undefined)
 
 /** "Depot is turned off in the runner order", for a turned_off skip. */
 export const turnedOffText = (provider: string) => `${provider} is turned off in the runner order`;
+
+/** "its disk is full" or "its last 3 jobs failed in setup", for one machine_unhealthy machine. */
+export const unhealthyCauseText = ({ cause, failures }: MachineUnhealthy) =>
+  cause === "disk_full" ? "its disk is full" : `its last ${failures} jobs failed in setup`;
+
+/**
+ * "mac-mini is skipped because its disk is full", or "every machine that fits keeps failing jobs
+ * in setup (a, b)", for a machine_unhealthy skip.
+ */
+export function unhealthyMachinesText(machines: MachineUnhealthy[]): string {
+  const [only] = machines;
+  if (machines.length === 1 && only)
+    return `${only.machine} is skipped because ${unhealthyCauseText(only)}`;
+  if (machines.length === 0) return "the machines that fit keep failing jobs in setup";
+  const names = machines.map((m) => m.machine).join(", ");
+  return `every machine that fits keeps failing jobs in setup (${names})`;
+}

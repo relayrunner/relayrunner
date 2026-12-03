@@ -61,6 +61,14 @@ After 10 minutes, the Router sends one job back to try it. If a runner picks it 
 
 The Router page shows each runner type it's skipping, with a **Try again now** button for owners and admins. When no other step can take a job, the Router still sends it to the skipped runner type rather than failing the relay.
 
+### When a machine keeps failing jobs in setup
+
+A self-hosted machine can stay online and idle while every job it takes fails in GitHub's **Set up job** step, for example when its disk is full. The Router watches for that on your connected machines and on runners you added from GitHub.
+
+If a job fails because the machine ran out of disk, the Router skips the machine right away. Any other setup failure counts after 3 in a row. Jobs then go to the next step in your runner order. The same timer applies: one job goes back to try it after 10 minutes, and the wait doubles up to an hour. A job that gets past setup puts the machine back in use, and so does **Try again now** on its card on the Runners page.
+
+When no other step can take a job, the Router still sends it to the machine rather than failing the relay. Jobs whose `runs-on` names the machine directly don't go through the Router, so free up the machine's disk to get those running again.
+
 ### When a provider can't see the repo
 
 A hosted provider only runs jobs from repos its GitHub App can access. If its app is installed on **Selected repositories** without this repo, a job sent there would wait with nothing to pick it up.
@@ -73,7 +81,7 @@ The Router also skips Blacksmith and Groundbox for an organization that hasn't i
 
 To fix it, give the provider's GitHub App access to the repo in your GitHub settings.
 
-Skipping is on by default. To keep sending jobs to a provider however long they wait, turn off **Skip runners that stop picking up jobs** under **Settings** on the Router page.
+Skipping is on by default. To keep sending jobs to providers and machines however they've been doing, turn off **Skip runners that stop picking up jobs** under **Settings** on the Router page.
 
 ## When every machine is busy
 

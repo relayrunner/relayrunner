@@ -1,3 +1,4 @@
+import type { MachineUnhealthy } from "@relayrunner/activity";
 import { recordEvent } from "../../ingest/activity-log.ts";
 import { and, asc, eq, gt, inArray, isNotNull, isNull, max } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
@@ -93,6 +94,29 @@ export const machineRoutes = new Hono<AppEnv>()
       c.req.param("action") === "pause",
       await changeActor(c),
     );
+  })
+  // "Try again now" on a machine the Router skips for failing jobs in setup: jobs go to it again
+  // in this workspace. Whoever may pause it.
+  .delete("/:id/health", requireUser, requireWorkspace, async (c) => {
+    const [machine] = await c.var.db
+      .select({
+        id: schema.machine.id,
+        source: schema.machine.source,
+        userId: schema.machine.userId,
+      })
+      .from(schema.machine)
+      .where(
+        and(
+          eq(schema.machine.id, c.req.param("id")),
+          inWorkspace(c.var.db, c.var.workspace.id),
+          isNull(schema.machine.revokedAt),
+        ),
+      )
+      .limit(1);
+    if (!machine) throw new AppError("NOT_FOUND");
+    if (!canControlMachine(c.var.role, c.var.user!.id, machine)) throw new AppError("FORBIDDEN");
+    await c.env.ROUTER.getByName(c.var.workspace.id).clearMachineHealth(machine.id);
+    return c.json({ cleared: true });
   })
   // Whose jobs the machine takes (#242), in every workspace it's in. Only its owner, the person who
   // enrolled it, may change it: it's their computer.
@@ -203,6 +227,16 @@ export const machineRoutes = new Hono<AppEnv>()
       return key;
     });
     const router = reads.size > 0 ? c.env.ROUTER.getByName(c.var.workspace.id) : null;
+    // Machines the Router skips for failing jobs in setup (src/routing/machine-health.ts). Agents
+    // stay off the Router, as above. The page still loads without them.
+    const loadingHealth = (async (): Promise<(MachineUnhealthy & { machineId: string })[]> => {
+      if (c.var.agent || rows.length === 0) return [];
+      try {
+        return await c.env.ROUTER.getByName(c.var.workspace.id).unhealthyMachines();
+      } catch {
+        return [];
+      }
+    })();
     const github = new Map(
       await Promise.all(
         [...reads].map(async ([key, { installationId, scope }]) => {
@@ -256,7 +290,8 @@ export const machineRoutes = new Hono<AppEnv>()
     const otherStatuses = await Promise.all(
       others.map(({ machine }) => c.env.MACHINE_LINK.getByName(machine.id).status()),
     );
-    const releases = await loadingReleases;
+    const [releases, unhealthy] = await Promise.all([loadingReleases, loadingHealth]);
+    const health = new Map(unhealthy.map(({ machineId, ...rest }) => [machineId, rest]));
     return c.json({
       others: others.map(({ machine, workspaces }, i) => ({
         id: machine.id,
@@ -286,6 +321,8 @@ export const machineRoutes = new Hono<AppEnv>()
           // Every job it's running, newest first (#179), and the newest alone as before.
           jobs: jobs.get(row.machine.id) ?? [],
           job: jobs.get(row.machine.id)?.[0] ?? null,
+          // Set while the Router skips it because its jobs keep failing in setup.
+          unhealthy: health.get(row.machine.id) ?? null,
         };
         if (row.machine.source !== "github")
           return {

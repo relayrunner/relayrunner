@@ -506,6 +506,57 @@ describe("Router: runners added from a repo", () => {
     expect(decision.skipped).toContainEqual({ key: "machine", reason: "no_machine" });
     expect(github.listRunners).not.toHaveBeenCalled();
   });
+
+  describe("when its disk fills up", () => {
+    const withGithub = (runId: number) => ({
+      ...job(runId),
+      ...relayInputs({ machine: ["self-hosted"], github: ["macos-latest"] }),
+    });
+    const runner = { id: "gh1", name: "mighty-m1" };
+
+    test("jobs skip it for the next step, then try it again once its trial is due", async () => {
+      await router.machineJobEnded(runner, { passed: false, diskFull: true });
+      const skipped = await router.route(withGithub(3));
+      expect(skipped.runner).toBe("macos-latest");
+      expect(skipped.skipped).toEqual([
+        {
+          key: "machine",
+          reason: "machine_unhealthy",
+          unhealthyMachines: [
+            {
+              machine: "mighty-m1",
+              cause: "disk_full",
+              failures: 1,
+              retryAt: expect.any(Number),
+            },
+          ],
+        },
+      ]);
+      expect(await router.unhealthyMachines()).toMatchObject([
+        { machineId: "gh1", cause: "disk_full" },
+      ]);
+      vi.useFakeTimers({ now: Date.now() + 11 * 60_000, toFake: ["Date"] });
+      try {
+        expect((await router.route(withGithub(4))).runner).toBe("rr-runner-0a1b2c3d");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    test("still takes a job nothing else can", async () => {
+      await router.machineJobEnded(runner, { passed: false, diskFull: true });
+      expect((await router.route(job(6))).runner).toBe("rr-runner-0a1b2c3d");
+    });
+
+    test("a job past setup, or Try again now, puts it back", async () => {
+      await router.machineJobEnded(runner, { passed: false, diskFull: true });
+      await router.machineJobEnded(runner, { passed: true });
+      expect((await router.route(withGithub(7))).runner).toBe("rr-runner-0a1b2c3d");
+      await router.machineJobEnded(runner, { passed: false, diskFull: true });
+      await router.clearMachineHealth("gh1");
+      expect(await router.unhealthyMachines()).toEqual([]);
+    });
+  });
 });
 
 describe("Router: a machine that goes offline after the pick", () => {

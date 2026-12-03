@@ -17,6 +17,9 @@ export interface WorkflowJob {
   headBranch: string | null;
   headSha: string;
   runnerName: string | null;
+  // GitHub's id for the runner that took the job, or null before one did. Absent on messages from
+  // an ingress that predates it.
+  runnerId?: number | null;
   createdAt: string;
   // Absent on messages from an ingress that predates them.
   startedAt?: string | null;
@@ -228,6 +231,7 @@ export function toWebhookMessage(
           // GitHub sends "" for both when a job ended before any runner took it (cancelled while
           // queued): no runner, not one named "".
           runnerName: stringOrNull(job.runner_name) || null,
+          runnerId: typeof job.runner_id === "number" && job.runner_id > 0 ? job.runner_id : null,
           runnerGroupName: stringOrNull(job.runner_group_name) || null,
           createdAt: String(job.created_at ?? ""),
           // GitHub sets started_at before any runner takes the job, so a job still waiting for a

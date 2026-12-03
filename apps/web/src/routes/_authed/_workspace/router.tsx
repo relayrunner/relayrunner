@@ -347,9 +347,9 @@ function SkipUnhealthyToggle({
       <span className="grid gap-1">
         <span className="font-medium">Skip runners that stop picking up jobs</span>
         <span className="text-muted-foreground">
-          When 3 jobs in a row on a hosted provider's runner wait 10 minutes and none starts, the
-          Router sends jobs to the next step until that runner works again. Turn this off to keep
-          sending jobs there.
+          When 3 jobs in a row on a hosted provider's runner wait 10 minutes and none starts, or a
+          machine's jobs keep failing in setup (such as with a full disk), the Router sends jobs to
+          the next step until that runner works again. Turn this off to keep sending jobs there.
         </span>
         {failed && <span className="text-destructive">Couldn't save. Try again.</span>}
       </span>

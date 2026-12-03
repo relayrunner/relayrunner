@@ -1090,6 +1090,41 @@ describe("decideRoute", () => {
         ).toEqual({ runner: "depot-ubuntu-24.04", step: "depot", skipped: [], notInOrder: [] });
       });
     });
+
+    describe("a machine whose jobs keep failing in setup", () => {
+      const unhealthy = [
+        { machine: "mac-mini", cause: "disk_full" as const, failures: 1, retryAt: 1_000 },
+      ];
+      // Skipped while health counts; the machine's label once it doesn't.
+      const sick = async (ignoreHealth?: boolean) =>
+        ignoreHealth ? "rr-runner-0123abcd" : { unhealthy };
+
+      test("is skipped for the next step", async () => {
+        expect(await decideRoute(machineFirst, both, sick)).toEqual({
+          runner: "ubuntu-latest",
+          step: "github",
+          skipped: [{ key: "machine", reason: "machine_unhealthy", unhealthyMachines: unhealthy }],
+          notInOrder: [],
+        });
+      });
+
+      test("still takes the job when nothing else can", async () => {
+        expect(await decideRoute(machineFirst, { ...both, github: [] }, sick)).toEqual({
+          runner: "rr-runner-0123abcd",
+          step: "machine",
+          skipped: [],
+          notInOrder: [],
+        });
+      });
+
+      test("says why when it can't take it either", async () => {
+        const gone = async (ignoreHealth?: boolean) => (ignoreHealth ? null : { unhealthy });
+        const decision = await decideRoute(machineFirst, { ...both, github: [] }, gone);
+        expect(decision.runner === null && decision.reason).toBe(
+          "No runner available: mac-mini is skipped because its disk is full; `github` isn't set on this relay.",
+        );
+      });
+    });
   });
 });
 

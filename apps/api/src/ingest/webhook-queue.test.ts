@@ -225,6 +225,7 @@ describe("webhook queue consumer", () => {
     const run = vi.fn(async () => "sent");
     const claimRunner = vi.fn();
     const releaseRunnerJob = vi.fn();
+    const machineJobEnded = vi.fn();
     const reroute = vi.fn();
     const dropWaiting = vi.fn();
     const requeue = vi.fn();
@@ -241,6 +242,7 @@ describe("webhook queue consumer", () => {
             machineFor,
             claimRunner,
             releaseRunnerJob,
+            machineJobEnded,
             reroute,
             dropWaiting,
             requeue,
@@ -339,6 +341,30 @@ describe("webhook queue consumer", () => {
         machineId: "gh1",
       });
       log.mockRestore();
+    });
+
+    test("a finished job on an added runner tells the Router how its machine did", async () => {
+      machineJobEnded.mockClear();
+      const finished = (runnerId: number) => {
+        const done = workflowJob(["self-hosted", "macOS"], "completed") as Extract<
+          WebhookMessage,
+          { event: "workflow_job" }
+        >;
+        return {
+          ...done,
+          job: { ...done.job, conclusion: "success", runnerName: "runner", runnerId },
+        };
+      };
+      // It named the runner's labels itself, with no relay: found by GitHub's runner id.
+      await consumer.processWebhook(routeEnv(), finished(11));
+      expect(machineJobEnded).toHaveBeenCalledWith(
+        { id: "gh1", name: "atticus-mac-mini" },
+        { passed: true },
+      );
+      // Another org's runner, or one never added, isn't ours.
+      machineJobEnded.mockClear();
+      await consumer.processWebhook(routeEnv(), finished(99));
+      expect(machineJobEnded).not.toHaveBeenCalled();
     });
 
     test("an unknown runner label is left alone", async () => {
