@@ -46,8 +46,8 @@ It's built for small teams and individuals who don't want to pay for every push,
      relay-test:
        uses: relayrunner/actions/.github/workflows/relay.yml@v1
        with:
-         machine: self-hosted # any connected machine
-         github: ubuntu-latest # used when no machine is free
+         os: linux
+         cpus: 2
 
      test:
        needs: relay-test
