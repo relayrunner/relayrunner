@@ -252,21 +252,20 @@ const moreClouds = INTEGRATION_IDS.filter(
     const on = macOn(e);
     const left = ghLeft(t);
     const out: Record<Key, boolean> = { mac: !on, gh: left < 0.01, pay: false };
-    const going = new Set(flying.filter((f) => f.a > TO_HUB).map((f) => f.to));
+    // The runner jobs are routed to right now stays lit for its whole turn, not per job.
+    const current: Key = on ? "mac" : left > 0.01 ? "gh" : "pay";
     (["mac", "gh", "pay"] as Key[]).forEach((k) => {
-      const lit = going.has(k) || active[k] > 0;
+      const lit = current === k;
       set(S.rowEdge[k], { class: lit ? "on" : out[k] ? "out" : "" });
       // Lit edges go on top, so a shared trunk on phones shows green.
       if (lit) S.rowEdge[k].parentNode!.appendChild(S.rowEdge[k]);
       const r = k === "mac" ? S.mac : k === "gh" ? S.gh : S.pay;
-      set(r.halo, { style: `opacity:${active[k] ? 1 : 0}` });
-      // GitHub's ring is its minutes meter, so it never turns fully green while jobs run there.
-      // GitHub's ring only turns into its minutes meter while it runs a job.
-      const busy = active[k] > 0;
-      const ring = k === "gh" && busy ? " track" : busy ? " lit" : out[k] ? " out" : "";
+      set(r.halo, { style: `opacity:${lit ? 1 : 0}` });
+      // On GitHub's turn its ring is the minutes meter.
+      const ring = k === "gh" && lit ? " track" : lit ? " lit" : out[k] ? " out" : "";
       set(r.ring, { class: `ring${ring}` });
       // Offline or used-up runners fade back.
-      set(r.g, { class: out[k] && !active[k] ? "row dim" : "row" });
+      set(r.g, { class: out[k] && !lit ? "row dim" : "row" });
     });
 
     // MacBook: the lid closes when it goes offline.
@@ -284,7 +283,7 @@ const moreClouds = INTEGRATION_IDS.filter(
     set(S.meter, {
       "stroke-dasharray": `${S.C * left} ${S.C}`,
       class: left > 0.3 ? "meter" : "meter low",
-      style: `opacity:${active.gh ? 1 : 0}`,
+      style: `opacity:${current === "gh" ? 1 : 0}`,
     });
     S.gh.sub.textContent = minutes > 0 ? `${minutes} plan min left` : "plan minutes used up";
     set(S.gh.sub, { class: minutes > 0 ? "t-sub" : "t-sub t-run" });
