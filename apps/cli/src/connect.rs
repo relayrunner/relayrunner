@@ -335,7 +335,8 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
             let r = runners.clone();
             blocking(move || install::latest_version(&r, &events::log)).await?
         };
-        let cache = cache_limits(args)?.map(|limits| {
+        let limits = cache_limits(args)?;
+        let cache = limits.map(|limits| {
             let cache = isolated::cache::Cache::new(isolated::cache::root(&home), limits);
             let start = cache.clone();
             tokio::task::spawn_blocking(move || {
@@ -382,6 +383,8 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
         vm_size = Some(VmSize {
             cpus: isolation.cpus,
             memory_gb: isolation.memory_gb,
+            cache_gb: limits.map_or(0, |l| l.repo_gb),
+            docker_cache_gb: limits.and_then(|l| l.docker_gb).unwrap_or(0),
         });
         let mut now = current.lock().unwrap();
         if !args.macos {

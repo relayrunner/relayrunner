@@ -503,6 +503,8 @@ describe("machines in the dashboard", () => {
       isolatedArch: null,
       vmCpus: null,
       vmMemoryGb: null,
+      vmCacheGb: null,
+      vmDockerCacheGb: null,
       cliVersion: null,
       macAppVersion: null,
       runnerVersion: null,
@@ -511,6 +513,17 @@ describe("machines in the dashboard", () => {
     expect(
       helloColumns({ os: "linux", arch: "arm64", vm: { cpus: 4, memoryGb: 8 } }, new Date()),
     ).toMatchObject({ vmCpus: 4, vmMemoryGb: 8 });
+    // And how much each repo's caches may hold between its jobs, 0 when turned off.
+    expect(
+      helloColumns(
+        {
+          os: "linux",
+          arch: "arm64",
+          vm: { cpus: 4, memoryGb: 8, cacheGb: 10, dockerCacheGb: 0 },
+        },
+        new Date(),
+      ),
+    ).toMatchObject({ vmCacheGb: 10, vmDockerCacheGb: 0 });
   });
 
   test("a hello saves the machine's VM as a second place for jobs, and clears it when it's gone", async () => {

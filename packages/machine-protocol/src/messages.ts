@@ -76,11 +76,15 @@ export const HelloMessage = z.object({
   isolated: z.object({ os, arch }).optional(),
   // The size of each job's VM when jobs run in VMs (`--cpus`, `--memory`, or the CLI's own split).
   // Missing when jobs run on the machine itself, and from CLIs older than this field. One the
-  // gateway can't read is dropped rather than failing the hello.
+  // gateway can't read is dropped rather than failing the hello. `cacheGb` and `dockerCacheGb` say
+  // how much each repo's tool cache and Docker disk may hold between jobs, 0 when turned off; both
+  // are missing from CLIs older than reporting them.
   vm: z
     .object({
       cpus: z.number().int().positive().max(10_000),
       memoryGb: z.number().int().positive().max(100_000),
+      cacheGb: z.number().int().nonnegative().max(100_000).optional().catch(undefined),
+      dockerCacheGb: z.number().int().nonnegative().max(100_000).optional().catch(undefined),
     })
     .optional()
     .catch(undefined),

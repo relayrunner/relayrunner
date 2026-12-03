@@ -23,7 +23,7 @@ const SAMPLE_MACHINE: Machine = {
     osVersion: "macOS 26.1",
     reportedAt: null,
   },
-  vm: { cpus: 4, memoryGb: 8 },
+  vm: { cpus: 4, memoryGb: 8, cacheGb: 10, dockerCacheGb: 10 },
   cli: { version: "0.9.0", update: null },
   macApp: { version: "0.2.0" },
   // A newer runner came out last week.

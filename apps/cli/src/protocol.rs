@@ -36,6 +36,10 @@ pub struct Place {
 pub struct VmSize {
     pub cpus: u32,
     pub memory_gb: u32,
+    /// How much each repo's tool cache may hold, kept between jobs; 0 with `--no-cache`.
+    pub cache_gb: u64,
+    /// The size of each repo's Docker disk, kept between jobs; 0 when Docker starts empty.
+    pub docker_cache_gb: u64,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -269,6 +273,8 @@ mod tests {
                 vm: Some(VmSize {
                     cpus: 4,
                     memory_gb: 8,
+                    cache_gb: 10,
+                    docker_cache_gb: 10,
                 }),
             }),
         );

@@ -23,7 +23,7 @@
       "hearsWaiting": true,
       "slots": 2,
       "isolated": { "os": "linux", "arch": "arm64" },
-      "vm": { "cpus": 4, "memoryGb": 8 }
+      "vm": { "cpus": 4, "memoryGb": 8, "cacheGb": 10, "dockerCacheGb": 10 }
     },
     "statusIdle": { "v": 1, "type": "status", "state": "idle", "running": 0 },
     "statusBusy": {

@@ -1,7 +1,7 @@
 import { AppError } from "@relayrunner/errors";
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import type { MachineDevice } from "./device.ts";
+import type { MachineDevice, MachineVm } from "./device.ts";
 /**
  * A machine jobs can route to (GET /api/machines): enrolled with `relayrunner connect`, or a
  * self-hosted runner added from GitHub.
@@ -51,8 +51,11 @@ export type Machine = {
    * predates it.
    */
   device?: MachineDevice | null;
-  /** The size of each job's VM, from its last hello. Null when it doesn't run jobs in VMs. */
-  vm?: { cpus: number; memoryGb: number } | null;
+  /**
+   * The size of each job's VM and the caches it keeps, from its last hello. Null when it doesn't
+   * run jobs in VMs.
+   */
+  vm?: MachineVm | null;
   /**
    * The relayrunner CLI version from its last hello, and the newer release to update to, or null
    * when up to date. Null for a runner added from GitHub or a CLI older than 0.7.0. Missing from an

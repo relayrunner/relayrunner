@@ -27,7 +27,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { describeJobPlace, deviceName, formatMemory } from "@/lib/device";
+import { describeCaches, describeJobPlace, deviceName, formatMemory } from "@/lib/device";
 import { deviceIcon, SelfHostedIcon } from "@/components/device-icon";
 import { medianText, p90Text, plural, type Stat } from "@/lib/job-times";
 import { TONE_LABELS } from "@/lib/runner-filters";
@@ -371,6 +371,8 @@ export function machineView(machine: Machine) {
 
   // A runner added from GitHub runs jobs wherever its own setup does.
   const jobPlace = isGithub ? "On the runner itself" : describeJobPlace(machine);
+  // What it keeps between jobs. A runner added from GitHub doesn't say.
+  const caches = isGithub ? null : describeCaches(machine);
 
   const hardware = [
     device?.cpuCores != null ? `${device.cpuCores} cores` : null,
@@ -441,6 +443,7 @@ export function machineView(machine: Machine) {
     platform,
     hardware,
     jobPlace,
+    caches,
     runners,
     slotSquares,
     sharing,
@@ -842,7 +845,8 @@ export function MachineCard({
   onRemovedFromWorkspace?: () => void;
 }) {
   const actions = useMachineActions(machine, onRemovedFromWorkspace);
-  const { tone, label, detail, isGithub, missing, platform, hardware, jobPlace, runners } = view;
+  const { tone, label, detail, isGithub, missing, platform, hardware, jobPlace, caches, runners } =
+    view;
   const { pending, error } = actions;
   const owner = <MachineOwner machine={machine} view={view} />;
   const runs = <MachineRuns view={view} onChange={() => actions.setSharingOpen(true)} />;
@@ -900,6 +904,7 @@ export function MachineCard({
               <Field label="Jobs run">
                 {jobPlace ? <Value>{jobPlace}</Value> : <NotReported />}
               </Field>
+              <Field label="Caches">{caches ? <Value>{caches}</Value> : <NotReported />}</Field>
             </dl>
             {/* Whose it is and whose jobs it takes (#243), apart from the hardware. */}
             <dl className="grid min-w-0 grid-cols-2 gap-x-4 border-t pt-3.5 text-xs">

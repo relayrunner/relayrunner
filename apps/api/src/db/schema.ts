@@ -339,6 +339,10 @@ export const machine = sqliteTable(
     // The size of each job's VM (the hello's `vm`). Null when jobs run on the machine itself.
     vmCpus: integer("vm_cpus"),
     vmMemoryGb: integer("vm_memory_gb"),
+    // How much each repo's tool cache and Docker disk may hold between that VM's jobs (the hello's
+    // `vm.cacheGb`, `vm.dockerCacheGb`), 0 when turned off. Null from CLIs that don't say.
+    vmCacheGb: integer("vm_cache_gb"),
+    vmDockerCacheGb: integer("vm_docker_cache_gb"),
     // SHA-256 (hex) of the machine token. The token itself is only ever shown to the CLI.
     tokenHash: text("token_hash").unique(),
     // SHA-256 (hex) of the token the gateway sent to replace it on the machine's last connect,

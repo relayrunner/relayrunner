@@ -673,6 +673,13 @@
       "when": 1796043376429,
       "tag": "20261130125616_notification_workspace_setting",
       "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "6",
+      "when": 1796318579061,
+      "tag": "20261203172259_machine_vm_cache",
+      "breakpoints": true
     }
   ]
 }

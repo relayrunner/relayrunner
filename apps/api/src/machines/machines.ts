@@ -444,7 +444,14 @@ export function presentMachine(machine: Machine, pausedBy: string | null = null)
       : null,
     // The size of each job's VM, from its last hello. Null when its jobs run on the machine itself
     // or its CLI doesn't say.
-    vm: machine.vmCpus ? { cpus: machine.vmCpus, memoryGb: machine.vmMemoryGb } : null,
+    vm: machine.vmCpus
+      ? {
+          cpus: machine.vmCpus,
+          memoryGb: machine.vmMemoryGb,
+          cacheGb: machine.vmCacheGb,
+          dockerCacheGb: machine.vmDockerCacheGb,
+        }
+      : null,
     // The CLI version from its last hello, and the newer release to update to, if any. Null for a
     // runner added from GitHub, or a CLI older than 0.7.0, which doesn't say.
     cli: machine.cliVersion
@@ -499,7 +506,7 @@ export function helloColumns(
     os: string;
     arch: string;
     isolated?: { os: string; arch: string };
-    vm?: { cpus: number; memoryGb: number };
+    vm?: { cpus: number; memoryGb: number; cacheGb?: number; dockerCacheGb?: number };
     cliVersion?: string;
     macAppVersion?: string;
     runnerVersion?: string;
@@ -514,6 +521,8 @@ export function helloColumns(
     isolatedArch: hello.isolated?.arch ?? null,
     vmCpus: hello.vm?.cpus ?? null,
     vmMemoryGb: hello.vm?.memoryGb ?? null,
+    vmCacheGb: hello.vm?.cacheGb ?? null,
+    vmDockerCacheGb: hello.vm?.dockerCacheGb ?? null,
     cliVersion: hello.cliVersion ?? null,
     macAppVersion: hello.macAppVersion ?? null,
     runnerVersion: hello.runnerVersion ?? null,
