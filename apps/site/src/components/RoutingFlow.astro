@@ -258,7 +258,11 @@ const moreClouds = INTEGRATION_IDS.filter(
       if (lit) S.rowEdge[k].parentNode!.appendChild(S.rowEdge[k]);
       const r = k === "mac" ? S.mac : k === "gh" ? S.gh : S.pay;
       set(r.halo, { style: `opacity:${active[k] ? 1 : 0}` });
-      set(r.ring, { class: `ring${active[k] ? " lit" : ""}${out[k] && !active[k] ? " out" : ""}${k === "gh" ? " track" : ""}` });
+      // GitHub's ring is its minutes meter, so it never turns fully green while jobs run there.
+      const ringLit = active[k] > 0 && k !== "gh";
+      set(r.ring, { class: `ring${ringLit ? " lit" : ""}${out[k] && !active[k] ? " out" : ""}${k === "gh" ? " track" : ""}` });
+      // Offline or used-up runners fade back.
+      set(r.g, { class: out[k] && !active[k] ? "row dim" : "row" });
     });
 
     // MacBook: the lid closes when it goes offline.
@@ -406,6 +410,13 @@ const moreClouds = INTEGRATION_IDS.filter(
   .flow-svg :global(.ring.track.out) {
     stroke: var(--meter-track);
     stroke-dasharray: none;
+  }
+  .flow-svg :global(.row) {
+    transition: opacity 0.4s, filter 0.4s;
+  }
+  .flow-svg :global(.row.dim) {
+    opacity: 0.45;
+    filter: grayscale(1);
   }
   .flow-svg :global(.meter) {
     fill: none;
