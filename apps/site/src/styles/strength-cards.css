@@ -1,7 +1,6 @@
 /*
- * A runner cloud's card on /integrations, in the homepage highlight cards' style: filled with the
- * provider's brand color (black without one), logo and name, a big title with a proof line under it,
- * then plan and price. Every brand color is light, so text on it is dark.
+ * A runner cloud's card on /integrations: a .brand-card (src/style.css) with a star beside the name
+ * and the plan and price at the bottom.
  */
 .int-strength-card {
   display: flex;
@@ -16,37 +15,9 @@
   gap: 14px;
   min-height: 184px;
   padding: 14px 16px 12px;
-  border: 1px solid transparent;
   border-radius: 12px;
-  background: var(--brand, #000);
-  color: #0b0f14;
-  text-decoration: none;
-  transition: filter 0.15s;
 }
-.int-strength-card > a[data-dark] {
-  color: #fff;
-}
-:root[data-theme="dark"] .int-strength-card > a[data-dark] {
-  border-color: rgba(255, 255, 255, 0.14);
-}
-.int-strength-card > a:hover {
-  filter: brightness(1.06);
-}
-.int-strength-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 14px;
-  font-weight: 600;
-}
-.int-strength-head img {
-  box-sizing: border-box;
-  padding: 3px;
-  border-radius: 7px;
-  /* A dark chip, so logos in their own brand color still show on the fill. */
-  background: #0b0f14;
-}
-.int-strength-head b {
+.int-strength-card .brand-card-head b {
   flex: 1;
   font-weight: inherit;
 }
@@ -56,23 +27,12 @@
 .int-star[hidden] {
   display: none;
 }
-.int-strength-text {
+.int-strength-card .brand-card-text {
   flex: 1;
 }
-.int-strength-text strong {
-  display: block;
+.int-strength-card .brand-card-text strong {
+  /* Four across beside the list, "Heavy compiles" still fits on one line. */
   font-size: 28px;
-  font-weight: 800;
-  line-height: 1.05;
-  letter-spacing: -0.03em;
-}
-.int-strength-text span {
-  display: block;
-  margin-top: 8px;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.35;
-  opacity: 0.72;
 }
 .int-strength-foot {
   display: flex;
@@ -88,10 +48,10 @@
     min-height: 168px;
     padding: 12px 12px 10px;
   }
-  .int-strength-text strong {
+  .int-strength-card .brand-card-text strong {
     font-size: 22px;
   }
-  .int-strength-text span {
+  .int-strength-card .brand-card-text span {
     font-size: 13px;
   }
   .int-strength-foot {

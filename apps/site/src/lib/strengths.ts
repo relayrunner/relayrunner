@@ -92,7 +92,6 @@ const NO_LIMIT: Strength = { stat: "No limit", line: "on jobs at once" };
 const CACHE: Strength = {
   stat: "Drop-in",
   line: "faster actions/cache, no workflow changes",
-  proof: "Faster actions/cache, no workflow changes",
 };
 const ANY_REPO: Strength = {
   stat: "Any repo",
@@ -101,12 +100,12 @@ const ANY_REPO: Strength = {
 
 interface Provider {
   id: IntegrationId;
-  /** Brand color for the label and number. Unset uses the page's ink. */
+  /** Brand color that fills its cards. Unset fills them black. */
   color?: string;
   /** The situation its "Everything" card shows. */
   main: NeedId;
-  /** A headline for "Everything" that isn't one of its situations' measures, with its card tag. */
-  hero?: Strength & { label: string; tag: string; proof: string };
+  /** A headline for "Everything" that isn't one of its situations' measures. `tag` overrides `label` on cards. */
+  hero?: Strength & { label: string; tag?: string; proof: string };
   strengths: Partial<Record<NeedId, Strength>>;
 }
 
@@ -236,7 +235,6 @@ const LIST: Provider[] = [
     main: "compile",
     hero: {
       label: "Heavy compiles",
-      tag: "Heavy compiles",
       stat: "4.0×",
       line: "the all-core CPU, top on the bench",
       proof: "Fastest CPU on the bench",
@@ -249,7 +247,6 @@ const LIST: Provider[] = [
     main: "cache",
     hero: {
       label: "Big file writes",
-      tag: "Big file writes",
       stat: "12×",
       line: "GitHub‑hosted’s sequential write speed",
       proof: "12× faster sequential writes",
@@ -301,17 +298,14 @@ export const STRENGTH_CARDS = LIST.map((provider) => {
   };
 }).sort((a, b) => a.name.localeCompare(b.name));
 
-// What a provider is good for, as a card's big line, and the short proof that follows its number.
-// A provider's headline brings its own, as does any strength with a `proof`.
+// What a provider is good for, as a card's big line where the situation's label doesn't read as one,
+// and the short proof that follows its number. A provider's headline brings its own tag and proof,
+// as does any strength with a `proof`; otherwise the proof is the strength's own line.
 const TAGS: Partial<Record<NeedId, string>> = {
   cost: "Cheap builds",
   free: "Public repos",
   mac: "Mac builds",
-  docker: "Docker builds",
-  cache: "Cache-heavy builds",
   install: "Big installs",
-  disk: "Disk-heavy tests",
-  compile: "Heavy compiles",
   arm: "Arm builds",
 };
 const PROOFS: Partial<Record<NeedId, string>> = {
@@ -324,21 +318,26 @@ const PROOFS: Partial<Record<NeedId, string>> = {
 };
 
 /** A provider's strength as a tag and proof, e.g. "Mac builds" and "3.8× faster than GitHub‑hosted". */
-function tagged(provider: Provider, pick: NeedId | "hero", tag?: string) {
-  const strength = pick === "hero" ? provider.hero! : provider.strengths[pick]!;
-  tag ??= pick === "hero" ? provider.hero!.tag : TAGS[pick];
-  const suffix = pick === "hero" ? undefined : PROOFS[pick];
-  const proof = strength.proof ?? (suffix && `${strength.stat} ${suffix}`);
-  if (!tag || !proof) throw new Error(`No tag or proof for ${provider.id} ${pick}`);
-  return { tag, proof };
+function tagged(provider: Provider, pick: NeedId | "hero") {
+  if (pick === "hero") {
+    const hero = provider.hero!;
+    return { tag: hero.tag ?? hero.label, proof: hero.proof };
+  }
+  const strength = provider.strengths[pick]!;
+  const suffix = PROOFS[pick];
+  const line = strength.line[0].toUpperCase() + strength.line.slice(1);
+  return {
+    tag: TAGS[pick] ?? LABELS[pick],
+    proof: strength.proof ?? (suffix ? `${strength.stat} ${suffix}` : line),
+  };
 }
 
-const byId = (id: IntegrationId) => LIST.find((each) => each.id === id)!;
+const byId = (id: IntegrationId) => LIST.find((each) => each.id === id);
 
 /** "Everything": what each provider is good for, by name, no stars. */
 function everything(): CardFace[] {
   return STRENGTH_CARDS.map(({ id }) => {
-    const provider = byId(id);
+    const provider = byId(id)!;
     const { tag, proof } = tagged(provider, provider.hero ? "hero" : provider.main);
     return { id, title: tag, proof, star: false };
   });
@@ -348,7 +347,7 @@ function everything(): CardFace[] {
 function ranking(need: NeedId) {
   const ranked = RANKED.has(need);
   const rows = STRENGTH_CARDS.flatMap(({ id }) => {
-    const strength = byId(id).strengths[need];
+    const strength = byId(id)!.strengths[need];
     return strength ? [{ id, strength }] : [];
   });
   if (ranked) rows.sort((a, b) => b.strength.score! - a.strength.score!);
@@ -357,38 +356,45 @@ function ranking(need: NeedId) {
   return rows.map((row) => ({ ...row, star: row.strength.stat === top }));
 }
 
+/** One situation's cards, led by each provider's number for it. */
+const forNeed = (need: NeedId): CardFace[] =>
+  ranking(need).map(({ id, strength, star }) => ({
+    id,
+    title: strength.stat,
+    proof: strength.line,
+    star,
+  }));
+
 /** Every situation's cards, keyed by situation ("all" is Everything). */
 export const CARD_FACES: Record<"all" | NeedId, CardFace[]> = {
   all: everything(),
-  ...(Object.fromEntries(
-    NEEDS.map((need) => [
-      need.id,
-      ranking(need.id).map(({ id, strength, star }) => ({
-        id,
-        title: strength.stat,
-        proof: strength.line,
-        star,
-      })),
-    ]),
-  ) as Record<NeedId, CardFace[]>),
+  ...(Object.fromEntries(NEEDS.map((need) => [need.id, forNeed(need.id)])) as Record<
+    NeedId,
+    CardFace[]
+  >),
 };
 
 /** A provider's brand color, or undefined to use the page's ink. */
-export const brandColor = (id: IntegrationId) => LIST.find((each) => each.id === id)?.color;
+export const brandColor = (id: IntegrationId) => byId(id)?.color;
+
+/** The attributes that fill a card with a brand color, or black without one (see .brand-card). */
+export const brandFill = (color?: string) => ({
+  style: color ? `--brand: ${color}` : undefined,
+  "data-dark": !color || undefined,
+});
 
 /**
- * What a provider is good at, as short chips for its own page: its headline first. A strength whose
- * number only makes sense with its line (CACHE's "0" workflow changes) shows its label alone.
+ * What a provider is good at, as short chips for its own page: its headline first.
  */
 export function strengthChips(id: IntegrationId): { stat: string; label: string }[] {
-  const provider = LIST.find((each) => each.id === id);
+  const provider = byId(id);
   if (!provider) return [];
   const needs = Object.keys(provider.strengths) as NeedId[];
   needs.sort((a, b) => Number(b === provider.main) - Number(a === provider.main));
   const chips = needs.map((need) => {
     const strength = provider.strengths[need]!;
     return {
-      stat: strength === CACHE ? "" : strength.stat,
+      stat: strength.stat,
       // "3,000 free minutes a month" reads better than "3,000 Free to start".
       label: need === "free" ? strength.line : LABELS[need],
     };
@@ -406,7 +412,7 @@ export function strengthChips(id: IntegrationId): { stat: string; label: string 
  * at" on its page. Null when the provider has no ranked strength.
  */
 export function alsoGoodAt(id: IntegrationId) {
-  const provider = LIST.find((each) => each.id === id);
+  const provider = byId(id);
   if (!provider) return null;
   const needs = Object.keys(provider.strengths) as NeedId[];
   const need = RANKED.has(provider.main) ? provider.main : needs.find((each) => RANKED.has(each));
@@ -418,23 +424,23 @@ export function alsoGoodAt(id: IntegrationId) {
   return {
     label: LABELS[need],
     own,
-    items: others.map((face) => ({
-      id: face.id,
-      name: PROVIDERS[face.id].name,
-      href: integrationPath(face.id),
-      logo: `/providers/${face.id}.svg`,
-      stat: face.strength.stat,
-      line: face.strength.line,
+    items: others.map(({ id, strength }) => ({
+      id,
+      name: PROVIDERS[id].name,
+      href: integrationPath(id),
+      logo: `/providers/${id}.svg`,
+      stat: strength.stat,
+      line: strength.line,
     })),
   };
 }
 
 // The homepage's highlight cards: what a provider is good for, with one number against GitHub-hosted
 // as proof. The first five show and main.ts rotates the rest in. "hero" picks the provider's own
-// headline; a third item overrides the tag.
-const HOME_PICKS: [IntegrationId, NeedId | "hero", string?][] = [
+// headline.
+const HOME_PICKS: [IntegrationId, NeedId | "hero"][] = [
   ["groundbox", "mac"],
-  ["instabox", "cost", "Cheapest builds"],
+  ["instabox", "cost"],
   ["luxor", "install"],
   ["checklane", "disk"],
   ["namespace", "compile"],
@@ -442,12 +448,12 @@ const HOME_PICKS: [IntegrationId, NeedId | "hero", string?][] = [
   ["starsling", "hero"],
   ["ubicloud", "hero"],
   ["warpbuild", "mac"],
-  ["boat", "cost", "Cheapest builds"],
+  ["boat", "cost"],
   ["depot", "arm"],
   ["groundbox", "hero"],
 ];
 
-export const HOME_HIGHLIGHTS = HOME_PICKS.map(([id, pick, tag]) => {
+export const HOME_HIGHLIGHTS = HOME_PICKS.map(([id, pick]) => {
   const { name, href, logo, color } = STRENGTH_CARDS.find((card) => card.id === id)!;
-  return { id, ...tagged(byId(id), pick, tag), name, href, logo, color };
+  return { id, ...tagged(byId(id)!, pick), name, href, logo, color };
 });

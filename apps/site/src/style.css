@@ -473,42 +473,66 @@ button {
   gap: 6px;
   min-height: 140px;
   padding: 18px;
-  border: 1px solid var(--line);
   border-radius: 12px;
+}
+.bento-more a {
+  border: 1px solid var(--line);
   color: var(--ink);
   text-decoration: none;
 }
-/* Plan and highlight cards fill with the provider's brand color, or black without one. Every brand
-   color is light, so text on it is dark. */
-.bento-plan a,
-.bento-highlight a {
-  border-color: transparent;
+/* A provider card filled with its brand color, or black without one (brandFill() in
+   lib/strengths.ts sets both): on the homepage bento and /integrations. Every brand color is light, so
+   text on it is dark. A head of logo and name, then a big title with a proof line under it. */
+.brand-card {
+  border: 1px solid transparent;
   background: var(--brand, #000);
   color: #0b0f14;
+  text-decoration: none;
   transition: filter 0.15s;
 }
-.bento-plan a:hover,
-.bento-highlight a:hover {
+.brand-card:hover {
   filter: brightness(1.06);
 }
-.bento a[data-dark] {
+.brand-card[data-dark] {
   color: #fff;
 }
-:root[data-theme="dark"] .bento a[data-dark] {
+:root[data-theme="dark"] .brand-card[data-dark] {
   border-color: rgba(255, 255, 255, 0.14);
+}
+.brand-card img {
+  box-sizing: border-box;
+  padding: 3px;
+  border-radius: 7px;
+  /* A dark chip, so logos in their own brand color still show on the fill. */
+  background: #0b0f14;
+}
+.brand-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.brand-card-text strong {
+  display: block;
+  font-size: 30px;
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+}
+.brand-card-text span {
+  display: block;
+  margin-top: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  opacity: 0.72;
 }
 .bento-more a:hover {
   border-color: var(--go-edge);
 }
-.bento-plan img,
-.bento-highlight-head img {
-  box-sizing: border-box;
-  /* A dark chip, so logos in their own brand color still show on the fill. */
-  background: #0b0f14;
-}
 .bento-plan img {
   margin-bottom: 10px;
-  padding: 3px;
   border-radius: 8px;
 }
 .bento-plan b {
@@ -525,32 +549,9 @@ button {
   gap: 16px;
   padding: 16px 18px 18px;
 }
-.bento-highlight-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 14px;
-  font-weight: 600;
-}
-.bento-highlight-head img {
+.bento-highlight img {
   width: 28px;
   height: 28px;
-  padding: 3px;
-  border-radius: 7px;
-}
-.bento-highlight-text strong {
-  display: block;
-  font-size: 30px;
-  font-weight: 800;
-  line-height: 1.05;
-  letter-spacing: -0.03em;
-}
-.bento-highlight-text span {
-  display: block;
-  margin-top: 8px;
-  font-size: 14px;
-  font-weight: 600;
-  opacity: 0.72;
 }
 .bento-note {
   margin-top: 14px;
@@ -1271,7 +1272,7 @@ ul + .footer-title {
     min-height: 124px;
     padding: 14px;
   }
-  .bento-highlight-text strong {
+  .brand-card-text strong {
     font-size: 24px;
   }
   .bento-wall {
