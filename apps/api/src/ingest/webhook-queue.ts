@@ -14,6 +14,7 @@
  * `workflow_job` `queued` can arrive after `in_progress`, so processing must be idempotent and
  * keyed on the job's state, not on arrival order.
  */
+import { sendUninstallEvent } from "../operator/product-events.ts";
 import { usesRelayRunner } from "../routing/labels.ts";
 import { retryDelaySeconds } from "../queue-retry.ts";
 import { WEBHOOK_DLQ, type WebhookMessage } from "@relayrunner/github-webhooks";
@@ -22,7 +23,7 @@ import { archiveDeadLetter, recordLastError } from "./dead-letters.ts";
 import { createDb, type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { forgetInstallation } from "../operator/admin-delete.ts";
-import { pingUninstall } from "../operator/operator-pings.ts";
+import { pingUninstall, readUninstall } from "../operator/operator-pings.ts";
 import { queueRunHistory } from "./run-history.ts";
 import {
   ensureWorkspace,
@@ -504,7 +505,15 @@ async function recordInstallation(
   // still removes the org.
   if (message.event === "installation" && message.action === "deleted") {
     if (message.installationId) {
-      await pingUninstall(env, db, message.installationId);
+      // Read once, before the delete, for the Slack ping and the PostHog event. Never throws.
+      const uninstall = await readUninstall(env, db, message.installationId).catch((error) => {
+        log.error("operator.uninstall_ping_failed", "uninstall not read", { error });
+        return null;
+      });
+      if (uninstall) {
+        await pingUninstall(env, uninstall);
+        await sendUninstallEvent(env, uninstall);
+      }
       await forgetInstallation(env, db, message.installationId);
     }
     return;

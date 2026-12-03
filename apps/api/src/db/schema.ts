@@ -50,6 +50,10 @@ export const user = sqliteTable("user", {
   // The IANA time zone the dashboard shows their times and days in (routes/me.ts). Null follows
   // the browser's zone.
   timeZone: text("time_zone"),
+  // When they turned off product analytics (Settings › Profile, routes/me.ts). Null shares usage
+  // analytics: the dashboard loads PostHog and the API's product events (operator/product-events.ts)
+  // carry their id. Set, the dashboard sends nothing and the API sends nothing under their id.
+  analyticsOffAt: integer("analytics_off_at", { mode: "timestamp_ms" }),
   ...timestamps,
 });
 

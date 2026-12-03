@@ -1,3 +1,4 @@
+import { recordChange } from "../auth/changes.ts";
 import { and, count, desc, eq, inArray, isNull } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -84,8 +85,9 @@ export const agentRoutes = new Hono<AppEnv>()
     if (!parsed.success) throw new AppError("INVALID_REQUEST");
     const { enabled } = parsed.data;
     const [consent] = await c.var.db
-      .select({ grantId: schema.oauthConsent.referenceId })
+      .select({ grantId: schema.oauthConsent.referenceId, client: schema.oauthClient.name })
       .from(schema.oauthConsent)
+      .leftJoin(schema.oauthClient, eq(schema.oauthClient.clientId, schema.oauthConsent.clientId))
       .where(
         and(
           eq(schema.oauthConsent.id, c.req.param("id")),
@@ -105,6 +107,10 @@ export const agentRoutes = new Hono<AppEnv>()
       )
       .returning({ canWrite: schema.agentGrantWorkspace.canWrite });
     if (updated.length === 0) throw new AppError("NOT_FOUND");
+    await recordChange(c, c.var.workspace.id, {
+      type: "settings.agent_writes",
+      data: { client: consent.client || "An agent", enabled },
+    });
     return c.json({ canWrite: enabled });
   })
   .delete("/:id", requireUser, requireWorkspace, async (c) => {

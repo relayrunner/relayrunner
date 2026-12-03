@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { RUNNER_LABELS, stepText } from "@relayrunner/runner-order";
 import {
   Archive,
+  Bot,
   Ban,
   ChevronRight,
   Cpu,
@@ -141,6 +142,10 @@ function settingsSentence(item: ActivityItem) {
       return item.data.enabled ? "turned on AI labels" : "turned off AI labels";
     case "settings.ai_answers_deleted":
       return "deleted saved AI labels";
+    case "settings.agent_writes":
+      return item.data.enabled
+        ? `let ${item.data.client} change settings`
+        : `stopped ${item.data.client} changing settings`;
     case "settings.job_logs":
       return item.data.logs === "off"
         ? "stopped sending job logs"
@@ -198,6 +203,7 @@ const EVENT_ICONS = {
   "settings.retries": RotateCw,
   "settings.ai": Sparkles,
   "settings.ai_answers_deleted": Trash2,
+  "settings.agent_writes": Bot,
   "settings.job_logs": ScrollText,
   "settings.log_bucket": Archive,
   "settings.log_destination": Archive,

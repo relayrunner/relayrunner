@@ -706,7 +706,13 @@ describe("agent changes", () => {
     // Saving what's already set logs nothing.
     await asAgent(`/workspaces/${workspace.id}/auto-size`, access_token, json({ size: 8 }));
 
-    const items = await settingsActivity(jar);
+    const [allowed, ...items] = (await settingsActivity(jar)).reverse();
+    // Allowing the agent is logged first, from the dashboard, with the agent's name.
+    expect(allowed).toMatchObject({
+      type: "settings.agent_writes",
+      data: { via: "dashboard", client: "Test agent", enabled: true },
+    });
+    items.reverse();
     expect(items.map((item) => item.type)).toEqual([
       "settings.ai",
       "settings.retries",

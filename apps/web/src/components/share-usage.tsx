@@ -174,7 +174,7 @@ function ShareDialog({ range: pageRange }: { range: TimeRange }) {
   const cards = data.data ? tallCards(data.data, context) : [];
   // What was shared and how, never which repo.
   const shared = (action: ShareAction, card?: string) =>
-    track("usage image shared", {
+    track("usage_image_shared", {
       format,
       range,
       scope: repo ? "repo" : scope,
@@ -326,7 +326,7 @@ function ActionButton({
 /** Opens the share dialog, starting on the Usage page's range when a card can cover it. */
 export function ShareUsage({ range }: { range: TimeRange }) {
   return (
-    <Dialog onOpenChange={(open) => open && track("usage share opened", { range })}>
+    <Dialog onOpenChange={(open) => open && track("usage_share_opened", { range })}>
       <DialogTrigger asChild>
         <Button variant="outline" size="sm">
           <ImageIcon aria-hidden />

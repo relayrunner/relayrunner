@@ -365,6 +365,12 @@ export const ActivityEvent = z.discriminatedUnion("type", [
     type: z.literal("settings.ai"),
     data: z.object({ ...changeData, enabled: z.boolean() }),
   }),
+  // Someone let their own agent change settings in this workspace, or stopped it (Settings →
+  // Agents). `client` is the agent's app as it registered itself, such as "Claude Code".
+  z.object({
+    type: z.literal("settings.agent_writes"),
+    data: z.object({ ...changeData, client: z.string(), enabled: z.boolean() }),
+  }),
   // An owner or admin deleted the answers AI saved (Settings → General).
   z.object({
     type: z.literal("settings.ai_answers_deleted"),

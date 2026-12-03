@@ -1,6 +1,6 @@
 import { SectionBoundary } from "@/components/error-boundary";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
-import { LogOutIcon, MonitorIcon, MoonIcon, SunIcon } from "lucide-react";
+import { ArrowUpRightIcon, LogOutIcon, MonitorIcon, MoonIcon, SunIcon } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 import { PageHeader } from "@/components/page-header";
 import { DeleteAccountCard } from "@/features/account/delete-account";
@@ -23,7 +23,8 @@ import {
 } from "@/components/ui/select";
 import { errorText } from "@/lib/api";
 import { authDisabled } from "@/lib/auth-client";
-import { saveTimeZone, signOut } from "@/lib/session";
+import { saveAnalytics, saveTimeZone, signOut } from "@/lib/session";
+import { LEGAL_LINKS } from "@/lib/legal";
 import { setTheme, useTheme, type Theme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import {
@@ -83,6 +84,12 @@ function AccountSettingsPage() {
         <SectionBoundary>
           <ThemeCard />
         </SectionBoundary>
+
+        {user && (
+          <SectionBoundary>
+            <AnalyticsCard offAt={user.analyticsOffAt ?? null} />
+          </SectionBoundary>
+        )}
 
         {user && (
           <Card className="py-4">
@@ -165,6 +172,69 @@ function TimeZoneCard() {
             ))}
           </SelectContent>
         </Select>
+        {error && <p className="text-sm text-destructive">{error}</p>}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Whether this person shares usage analytics. On unless they turned it off. */
+function AnalyticsCard({ offAt: loaded }: { offAt: Date | null }) {
+  const router = useRouter();
+  const [on, setOn] = useState(loaded === null);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function toggle(next: boolean) {
+    setOn(next);
+    setPending(true);
+    setError(null);
+    try {
+      await saveAnalytics(next);
+      await router.invalidate();
+    } catch (caught) {
+      setOn(!next);
+      setError(errorText(caught));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <Card className="py-4">
+      <CardHeader className="px-4">
+        <CardTitle className="text-sm">Usage analytics</CardTitle>
+      </CardHeader>
+      <CardContent className="grid gap-2 px-4 text-sm">
+        <label className="flex cursor-pointer gap-3">
+          <input
+            type="checkbox"
+            className="mt-0.5 size-4 accent-[var(--color-go)]"
+            checked={on}
+            disabled={pending}
+            onChange={(e) => toggle(e.target.checked)}
+          />
+          <span className="grid gap-0.5">
+            <span className="font-medium">
+              Share how you use RelayRunner
+              {!on && loaded && (
+                <span className="font-normal text-muted-foreground">
+                  {` · Off since ${formatDate(loaded)}`}
+                </span>
+              )}
+            </span>
+            <span className="text-muted-foreground">
+              Page views and product events, by account ID. Never repo, runner or people names.{" "}
+              <a
+                href={LEGAL_LINKS.privacy.href}
+                className="inline-flex items-center gap-0.5 text-go hover:text-go-hover"
+              >
+                Privacy Policy
+                <ArrowUpRightIcon aria-hidden className="size-3" />
+              </a>
+            </span>
+          </span>
+        </label>
         {error && <p className="text-sm text-destructive">{error}</p>}
       </CardContent>
     </Card>
