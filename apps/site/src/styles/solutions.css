@@ -544,9 +544,13 @@ ol.sol-steps h3 {
 @media (max-width: 760px) {
   .int-strengths {
     flex-direction: column;
+    /* Stretch, so the situations row keeps the page's width and scrolls inside it instead of
+       growing to fit every chip and widening the whole page. */
+    align-items: stretch;
     gap: 16px;
   }
   .int-needs {
+    min-width: 0;
     /* Sticks just under the site header while the cards scroll. */
     top: 65px;
     z-index: 2;
