@@ -10,7 +10,6 @@
     "preview": "wrangler dev",
     "typecheck": "astro sync && tsc --noEmit",
     "images": "node scripts/images.mjs",
-    "runnersbench": "node scripts/runnersbench.mjs",
     "build:site": "SITE_URL=https://relayrunner.dev pnpm build",
     "deploy": "pnpm build:site && wrangler deploy",
     "deploy:preview": "pnpm build && wrangler preview"
