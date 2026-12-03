@@ -1920,7 +1920,7 @@ export const healthIssue = sqliteTable(
     // What failed, e.g. "cron:syncRunnerReleases", "task:signals:<installation id>" or
     // "integration:app-suspended:<workspace id>".
     key: text("key").primaryKey(),
-    // A HEALTH_ISSUE_KINDS id: "cron", "task" or "integration".
+    // A HEALTH_ISSUE_KINDS id, such as "cron", "task" or "integration".
     kind: text("kind").notNull(),
     // The latest error, cut short, or what's wrong with an integration.
     error: text("error").notNull(),

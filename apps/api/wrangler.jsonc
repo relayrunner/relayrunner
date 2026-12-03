@@ -264,12 +264,14 @@
         "max_retries": 6,
         "dead_letter_queue": "relayrunner-github-webhooks-dlq",
       },
-      // Each task records its own failure and the next cron run repeats it, so one retry and no DLQ.
+      // Most tasks record their own failure and the next cron run repeats them, so the handler drops
+      // them after two tries. A weekly digest or run history import runs once, so it gets six
+      // (ONE_OFF_ATTEMPTS in src/github/installation-tasks.ts) and opens a health issue if all fail.
       {
         "queue": "relayrunner-installation-tasks",
         "max_batch_size": 10,
         "max_batch_timeout": 5,
-        "max_retries": 1,
+        "max_retries": 5,
       },
       // Up to 100 spans' messages per batch, sent as one request per workspace. 429s, 5xx and
       // network errors retry with backoff for about an hour (src/telemetry/export.ts), then drop.
