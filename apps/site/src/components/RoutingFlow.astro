@@ -30,12 +30,12 @@ const moreClouds = INTEGRATION_IDS.filter(
   const TO_HUB = 350;
   const FLY = 750;
   const RUN = 1600;
-  const MAC_OFF = 4800;
+  const MAC_OFF = 4500;
   const MAC_ON = 12950;
-  const GH_START = 6000;
+  const GH_START = 5400;
   const GH_END = 9000;
   const GH_MINUTES = 360;
-  const DEPARTS = [0, 1000, 2000, 4900, 5900, 6900, 8800, 9500, 10200];
+  const DEPARTS = [0, 1000, 1700, 4300, 5300, 6300, 9300, 9900, 10500];
   const JOBS = ["test", "lint", "build", "unit", "types", "e2e", "docker", "arm64", "bench"];
   const CLOUDS: Record<string, { id: string; name: string; why: string }> = {
     docker: { id: "depot", name: "Depot", why: "fast Docker builds" },
