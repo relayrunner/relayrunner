@@ -33,6 +33,7 @@ const BreakdownQuery = z.object({
     .default("0")
     .transform((value) => value === "1"),
   utcOffset: UtcOffset,
+  repo: z.string().trim().min(1).max(200).optional(),
 });
 
 const PullRequestQuery = z.object({
@@ -48,7 +49,7 @@ const PullRequestQuery = z.object({
 // saved over the same range, for the Usage and Activity pages. /actions is each connected GitHub
 // account's Actions minutes this billing cycle, read from GitHub billing (#116). /pull-requests is
 // CI minutes per pull request (one ?repo=, in ?sort= order, a page at ?offset=&limit=). /flow is
-// where jobs went through the router, for the flow chart. /breakdown is every job's minutes cut one way, for agents
+// where jobs went through the router, for the flow chart. /breakdown is every job's minutes cut one way (one ?repo= at most), for agents and share cards
 // (src/reports/breakdown.ts).
 // As far back as job_timing_daily and activity_event keep.
 const USAGE_RANGE = { maxDays: JOB_TIMING_RETENTION_DAYS, defaultDays: 30 };

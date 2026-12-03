@@ -52,6 +52,7 @@ import {
   sampleRunnerOrder,
 } from "./router";
 import { sampleAutoJobs, sampleRouterSetup, sampleRunnerGroupCheck } from "./router-setup";
+import { sampleBreakdown } from "./breakdown";
 import { sampleParam } from "./param";
 import { sampleRepoChecks } from "./repo-checks";
 import { sampleWorkflowReport } from "./workflow";
@@ -91,6 +92,7 @@ const ANSWERS: [RegExp, Answer][] = [
   ],
   [/^\/usage$/, (_, q) => sampleUsageReport(daysOf(q))],
   [/^\/usage\/checks$/, (_, q) => sampleCheckSavings(daysOf(q))],
+  [/^\/usage\/breakdown$/, (_, q) => sampleBreakdown(q, windowOf(q))],
   [/^\/usage\/flow$/, (_, q) => sampleRouterFlow(windowOf(q))],
   [/^\/usage\/pull-requests$/, (_, q) => samplePullRequests(windowOf(q), q)],
   [

@@ -118,6 +118,12 @@ const STYLES = [
 // resets these margins anyway.
 const RESET = "h1,h2,h3,h4,h5,h6,p{margin:0}";
 
+function addReset(clone: Node) {
+  const style = document.createElement("style");
+  style.textContent = RESET;
+  (clone as Element).prepend(style);
+}
+
 let logo: Promise<HTMLImageElement> | undefined;
 
 function loadImage(src: string) {
@@ -137,6 +143,26 @@ function fit(ctx: CanvasRenderingContext2D, text: string, width: number) {
   return end ? `${text.slice(0, end)}…` : "";
 }
 
+const toPng = (canvas: HTMLCanvasElement) =>
+  new Promise<Blob>((resolve, reject) =>
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("No image"))), "image/png"),
+  );
+
+/**
+ * Draws a share card (components/share-card.tsx) as a PNG at twice its size. The card is shown
+ * scaled down in its preview, so the capture undoes that.
+ */
+export async function cardImage(card: HTMLElement, size: { width: number; height: number }) {
+  const canvas = await domToCanvas(card, {
+    ...size,
+    scale: SCALE,
+    includeStyleProperties: STYLES,
+    style: { transform: "none" },
+    onCloneNode: addReset,
+  });
+  return toPng(canvas);
+}
+
 /**
  * Draws a chart card as a PNG: the card as it shows, less its controls, on the page background.
  * Under it, `scope` (the workspace, and the repo when the chart covers one) sits on the left and
@@ -149,11 +175,7 @@ export async function chartImage(card: HTMLElement, scope: string): Promise<Blob
       scale: SCALE,
       includeStyleProperties: STYLES,
       filter: (node) => !(node instanceof Element && node.matches(SHARE_HIDDEN)),
-      onCloneNode: (clone) => {
-        const style = document.createElement("style");
-        style.textContent = RESET;
-        (clone as Element).prepend(style);
-      },
+      onCloneNode: addReset,
     }),
     (logo ??= loadImage("/runner-head.svg")),
   ]);
@@ -184,7 +206,5 @@ export async function chartImage(card: HTMLElement, scope: string): Promise<Blob
   ctx.fillStyle = page.color;
   ctx.fillText(fit(ctx, scope, markLeft - MARGIN * 2), MARGIN, middle);
 
-  return new Promise((resolve, reject) =>
-    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("No image"))), "image/png"),
-  );
+  return toPng(canvas);
 }
