@@ -26,16 +26,18 @@ const moreClouds = INTEGRATION_IDS.filter(
   const NS = "http://www.w3.org/2000/svg";
 
   // Loop timing in ms. Nine jobs, about one a second; several run at the same time.
-  const LOOP = 13400;
+  const LOOP = 12000;
   const TO_HUB = 350;
   const FLY = 750;
-  const RUN = 1600;
-  const MAC_OFF = 4500;
-  const MAC_ON = 12950;
-  const GH_START = 5400;
-  const GH_END = 9000;
+  // How long a job runs on each kind of runner. MacBook and GitHub jobs are short so each
+  // handoff lands about half a second after that runner's last job.
+  const RUN: Record<"mac" | "gh" | "pay", number> = { mac: 600, gh: 1000, pay: 1600 };
+  const MAC_OFF = 3450;
+  const MAC_ON = 11500;
+  const GH_START = 4200;
+  const GH_END = 7200;
   const GH_MINUTES = 360;
-  const DEPARTS = [0, 1000, 1700, 4300, 5300, 6300, 9300, 9900, 10500];
+  const DEPARTS = [0, 1000, 1700, 3100, 4100, 5100, 7000, 7700, 8400];
   const JOBS = ["test", "lint", "build", "unit", "types", "e2e", "docker", "bench", "release"];
   const CLOUDS: Record<string, { id: string; name: string; why: string }> = {
     docker: { id: "instabox", name: "InstaBox", why: "fast starts" },
@@ -109,7 +111,7 @@ const moreClouds = INTEGRATION_IDS.filter(
     const e = DEPARTS[k];
     const arrive = e + TO_HUB + FLY;
     const to: Key =
-      macOn(arrive) && macOn(arrive + RUN) ? "mac" : ghLeft(arrive) > 0.01 ? "gh" : "pay";
+      macOn(arrive) && macOn(arrive + RUN.mac) ? "mac" : ghLeft(arrive) > 0.01 ? "gh" : "pay";
     return { t0: loop * LOOP + e, name: `ci / ${JOBS[k]}`, to, cloud: CLOUDS[JOBS[k]] };
   };
 
@@ -219,16 +221,16 @@ const moreClouds = INTEGRATION_IDS.filter(
     const active: Record<Key, number> = { mac: 0, gh: 0, pay: 0 };
     const flying: { to: Key; a: number }[] = [];
     const picked = new Set<string>();
-    let last: { name: string; a: number; t0: number } | null = null;
+    let last: { name: string; a: number; t0: number; run: number } | null = null;
     let lastPick: (typeof CLOUDS)[string] | null = null;
     for (const lp of [loop - 1, loop]) {
       for (let k = 0; k < DEPARTS.length; k++) {
         const j = job(lp, k);
         const a = t - j.t0;
         if (a < 0) continue;
-        if (!last || j.t0 > last.t0) last = { name: j.name, a, t0: j.t0 };
+        if (!last || j.t0 > last.t0) last = { name: j.name, a, t0: j.t0, run: RUN[j.to] };
         if (a < TO_HUB + FLY) flying.push({ to: j.to, a });
-        else if (a < TO_HUB + FLY + RUN) {
+        else if (a < TO_HUB + FLY + RUN[j.to]) {
           active[j.to]++;
           if (j.to === "pay" && j.cloud) {
             picked.add(j.cloud.id);
@@ -239,7 +241,7 @@ const moreClouds = INTEGRATION_IDS.filter(
     }
 
     // Source
-    const running = !!last && last.a < TO_HUB + FLY + RUN;
+    const running = !!last && last.a < TO_HUB + FLY + last.run;
     S.jobName.textContent = last ? last.name : "ci / test";
     const iy = L.src.y + 4;
     set(S.spin, { cx: S.iconX, cy: iy, style: `display:${running ? "inline" : "none"}`, transform: `rotate(${(t * 0.6) % 360} ${S.iconX} ${iy})` });
@@ -250,7 +252,7 @@ const moreClouds = INTEGRATION_IDS.filter(
     const on = macOn(e);
     const left = ghLeft(t);
     const out: Record<Key, boolean> = { mac: !on, gh: left < 0.01, pay: false };
-    const going = new Set(flying.filter((f) => f.a > TO_HUB * 0.6).map((f) => f.to));
+    const going = new Set(flying.filter((f) => f.a > TO_HUB).map((f) => f.to));
     (["mac", "gh", "pay"] as Key[]).forEach((k) => {
       const lit = going.has(k) || active[k] > 0;
       set(S.rowEdge[k], { class: lit ? "on" : out[k] ? "out" : "" });
@@ -320,7 +322,7 @@ const moreClouds = INTEGRATION_IDS.filter(
     const play = () => {
       cancelAnimationFrame(frame);
       // With reduced motion, hold the moment when your runner clouds pick their jobs.
-      if (still.matches || !visible || document.hidden) return draw(scene, 11400);
+      if (still.matches || !visible || document.hidden) return draw(scene, 9600);
       frame = requestAnimationFrame(tick);
     };
     phone.addEventListener("change", () => {
