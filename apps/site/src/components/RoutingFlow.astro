@@ -368,14 +368,17 @@ const moreClouds = INTEGRATION_IDS.filter(
     clip: auto;
     text-align: center;
   }
+  .flow-svg {
+    --flow-stroke: 1.5;
+  }
   .flow-svg :global(.e path) {
     fill: none;
     stroke: var(--line);
-    stroke-width: 1.5;
+    stroke-width: var(--flow-stroke);
   }
   .flow-svg :global(.e path.on) {
     stroke: var(--go);
-    stroke-width: 2;
+    stroke-width: var(--flow-stroke);
   }
   .flow-svg :global(.e path.out) {
     stroke: var(--idle);
@@ -384,7 +387,7 @@ const moreClouds = INTEGRATION_IDS.filter(
   .flow-svg :global(.hub) {
     fill: var(--raised);
     stroke: var(--go-edge);
-    stroke-width: 1.5;
+    stroke-width: var(--flow-stroke);
     filter: drop-shadow(0 14px 22px rgba(47, 179, 68, 0.28));
   }
   .flow-svg :global(.halo) {
@@ -394,11 +397,11 @@ const moreClouds = INTEGRATION_IDS.filter(
   .flow-svg :global(.ring) {
     fill: var(--raised);
     stroke: var(--line);
-    stroke-width: 1.5;
+    stroke-width: var(--flow-stroke);
   }
   .flow-svg :global(.ring.track) {
     stroke: var(--meter-track);
-    stroke-width: 3;
+    stroke-width: var(--flow-stroke);
   }
   .flow-svg :global(.ring.lit) {
     stroke: var(--go);
@@ -421,7 +424,7 @@ const moreClouds = INTEGRATION_IDS.filter(
   .flow-svg :global(.meter) {
     fill: none;
     stroke: var(--go);
-    stroke-width: 3;
+    stroke-width: var(--flow-stroke);
   }
   .flow-svg :global(.meter.low) {
     stroke: var(--run);
@@ -429,7 +432,7 @@ const moreClouds = INTEGRATION_IDS.filter(
   .flow-svg :global(.lid) {
     fill: #16241a;
     stroke: var(--go);
-    stroke-width: 1.5;
+    stroke-width: var(--flow-stroke);
   }
   .flow-svg :global(.lid.off) {
     fill: var(--meter-track);
@@ -447,7 +450,7 @@ const moreClouds = INTEGRATION_IDS.filter(
   .flow-svg :global(.pick) {
     fill: none;
     stroke: var(--go);
-    stroke-width: 1.5;
+    stroke-width: var(--flow-stroke);
     transition: opacity 0.2s;
   }
   .flow-svg :global(.divider) {
@@ -466,7 +469,7 @@ const moreClouds = INTEGRATION_IDS.filter(
   .flow-svg :global(.spin) {
     fill: none;
     stroke: var(--go);
-    stroke-width: 1.75;
+    stroke-width: var(--flow-stroke);
     stroke-dasharray: 9.4 31.4;
   }
   .flow-svg :global(.done) {
@@ -475,7 +478,7 @@ const moreClouds = INTEGRATION_IDS.filter(
   .flow-svg :global(.tick) {
     fill: none;
     stroke: #fff;
-    stroke-width: 1.6;
+    stroke-width: var(--flow-stroke);
     stroke-linecap: round;
     stroke-linejoin: round;
   }
