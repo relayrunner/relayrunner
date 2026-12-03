@@ -169,7 +169,7 @@ const moreClouds = INTEGRATION_IDS.filter(
       const g = el("g", {}, svg);
       const halo = el("circle", { cx, cy: y, r: R + 6, class: "halo" }, g);
       const ring = el("circle", { cx, cy: y, r: R, class: "ring" }, g);
-      const top = k === "pay" ? y - 17 : k === "gh" ? y - 12 : y - 4;
+      const top = k === "pay" ? y - 17 : y - 4;
       const name = el("text", { x: L.label, y: top, class: "t-name" }, g);
       const sub = el("text", { x: L.label, y: top + 17, class: "t-sub" }, g);
       return { y, g, halo, ring, name, sub };
@@ -182,10 +182,15 @@ const moreClouds = INTEGRATION_IDS.filter(
 
     const gh = row("gh");
     gh.name.textContent = "GitHub-hosted";
-    // Plan minutes left as a small bar under the label, so the ring means "busy" on every runner.
-    const C = 64;
-    el("rect", { x: L.label, y: gh.y + 13, width: C, height: 2, rx: 1, class: "bar-track" }, gh.g);
-    const meter = el("rect", { x: L.label, y: gh.y + 13, width: C, height: 2, rx: 1, class: "meter" }, gh.g);
+    const C = 2 * Math.PI * R;
+    const meter = el("circle", {
+      cx,
+      cy: gh.y,
+      r: R,
+      class: "meter",
+      "stroke-dasharray": `0 ${C}`,
+      transform: `rotate(-90 ${cx} ${gh.y})`,
+    }, gh.g);
     el("image", { href: logo("github"), x: cx - 10, y: gh.y - 10, width: 20, height: 20 }, gh.g);
 
     const pay = row("pay");
@@ -255,7 +260,11 @@ const moreClouds = INTEGRATION_IDS.filter(
       if (lit) S.rowEdge[k].parentNode!.appendChild(S.rowEdge[k]);
       const r = k === "mac" ? S.mac : k === "gh" ? S.gh : S.pay;
       set(r.halo, { style: `opacity:${active[k] ? 1 : 0}` });
-      set(r.ring, { class: `ring${active[k] ? " lit" : ""}${out[k] && !active[k] ? " out" : ""}` });
+      // GitHub's ring is its minutes meter, so it never turns fully green while jobs run there.
+      // GitHub's ring only turns into its minutes meter while it runs a job.
+      const busy = active[k] > 0;
+      const ring = k === "gh" && busy ? " track" : busy ? " lit" : out[k] ? " out" : "";
+      set(r.ring, { class: `ring${ring}` });
       // Offline or used-up runners fade back.
       set(r.g, { class: out[k] && !active[k] ? "row dim" : "row" });
     });
@@ -272,7 +281,11 @@ const moreClouds = INTEGRATION_IDS.filter(
 
     // GitHub: plan minutes left as a ring.
     const minutes = Math.round(GH_MINUTES * left);
-    set(S.meter, { width: S.C * left, class: left > 0.3 ? "meter" : "meter low" });
+    set(S.meter, {
+      "stroke-dasharray": `${S.C * left} ${S.C}`,
+      class: left > 0.3 ? "meter" : "meter low",
+      style: `opacity:${active.gh ? 1 : 0}`,
+    });
     S.gh.sub.textContent = minutes > 0 ? `${minutes} plan min left` : "plan minutes used up";
     set(S.gh.sub, { class: minutes > 0 ? "t-sub" : "t-sub t-run" });
 
@@ -394,6 +407,10 @@ const moreClouds = INTEGRATION_IDS.filter(
     stroke: var(--line);
     stroke-width: var(--flow-stroke);
   }
+  .flow-svg :global(.ring.track) {
+    stroke: var(--meter-track);
+    stroke-width: var(--flow-stroke);
+  }
   .flow-svg :global(.ring.lit) {
     stroke: var(--go);
   }
@@ -408,16 +425,14 @@ const moreClouds = INTEGRATION_IDS.filter(
     opacity: 0.45;
     filter: grayscale(1);
   }
-  .flow-svg :global(.bar-track) {
-    fill: var(--meter-track);
-  }
   .flow-svg :global(.meter) {
-    fill: var(--ink-2);
-    opacity: 0.6;
+    fill: none;
+    stroke: var(--go);
+    stroke-width: var(--flow-stroke);
+    transition: opacity 0.25s, stroke 0.3s;
   }
   .flow-svg :global(.meter.low) {
-    fill: var(--run);
-    opacity: 1;
+    stroke: var(--run);
   }
   .flow-svg :global(.lid) {
     fill: #16241a;
@@ -483,6 +498,7 @@ const moreClouds = INTEGRATION_IDS.filter(
   }
   .flow-svg :global(.t-sub) {
     fill: var(--mute);
+    font-variant-numeric: tabular-nums;
     font-size: 11.5px;
   }
   .flow-svg :global(.t-go) {
