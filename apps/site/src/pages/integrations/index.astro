@@ -101,12 +101,6 @@ const first = cellKey("linux", 2);
           })
         }
       </ul>
-      <p class="int-note">
-        Speeds and cost per build are each runner cloud's 4 vCPU runner against GitHub's own (the
-        4-core Linux runner, and the 3-core macos-26 on Mac), median of 3 runs, from
-        <a href="https://runnersbench.com">RunnersBench</a> as of {STRENGTHS_AS_OF}. We aren't
-        affiliated with RunnersBench. Prices, free minutes and limits are from each provider's pricing page.
-      </p>
     </div>
   </section>
 
@@ -231,6 +225,12 @@ const first = cellKey("linux", 2);
       {PRICES_AS_OF}, list prices and plans from each provider's own pricing page. Plan is
       the cheapest one you can run real CI on, leaving out trials and one-machine free tiers, and each
       provider's page lists them all. Per minute is past any included minutes.
+    </p>
+    <p class="int-note">
+      The cards' speeds and cost per build compare each runner cloud's 4 vCPU runner with GitHub's
+      own (the 4-core Linux runner, and the 3-core macos-26 on Mac), median of 3 runs, from
+      <a href="https://runnersbench.com">RunnersBench</a> as of {STRENGTHS_AS_OF}. We aren't affiliated
+      with RunnersBench. Their prices, free minutes and limits are from each provider's pricing page.
     </p>
 
     <h2 class="kicker">Runners you host</h2>
@@ -370,7 +370,7 @@ const first = cellKey("linux", 2);
       grid.append(...order);
     };
 
-    // Beside the list, the grid keeps the height of "Everything", so the note under it stays put as
+    // Beside the list, the grid keeps the height of "Everything", so the table under it stays put as
     // the situation changes. On a phone the list is a row above the cards, and the grid fits them.
     const wide = window.matchMedia("(min-width: 761px)");
     const holdHeight = () => {
