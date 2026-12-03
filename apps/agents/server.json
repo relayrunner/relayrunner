@@ -1,0 +1,26 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "dev.relayrunner/mcp",
+  "title": "RelayRunner",
+  "description": "Read and change your RelayRunner workspace: runners, workflow runs, routing and CI usage.",
+  "websiteUrl": "https://relayrunner.dev/docs/reference/mcp",
+  "repository": {
+    "url": "https://github.com/relayrunner/relayrunner",
+    "source": "github",
+    "subfolder": "apps/agents"
+  },
+  "version": "0.1.0",
+  "icons": [
+    {
+      "src": "https://relayrunner.dev/favicon.png",
+      "mimeType": "image/png",
+      "sizes": ["64x64"]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://agents.relayrunner.app/mcp"
+    }
+  ]
+}

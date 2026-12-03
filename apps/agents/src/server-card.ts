@@ -8,14 +8,23 @@
  */
 import { SUPPORTED_PROTOCOL_VERSIONS } from "@modelcontextprotocol/server";
 
-/** Also the version the server reports when a client connects (index.ts). */
+/**
+ * Also the version the server reports when a client connects (index.ts) and the version in
+ * server.json. Bump both together: merging a server.json change publishes it to the MCP Registry.
+ */
 export const SERVER_VERSION = "0.1.0";
 
 export const SERVER_CARD_TYPE = "application/mcp-server-card+json";
 
+/**
+ * The name in the MCP Registry. Its reverse-DNS prefix is relayrunner.dev, which proves ownership
+ * with /.well-known/mcp-registry-auth on the site (apps/agents/server.json).
+ */
+export const SERVER_NAME = "dev.relayrunner/mcp";
+
 export const serverCard = (mcpUrl: string) => ({
   $schema: "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
-  name: "app.relayrunner/mcp",
+  name: SERVER_NAME,
   version: SERVER_VERSION,
   title: "RelayRunner",
   description:

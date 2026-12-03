@@ -2,6 +2,7 @@ import { AppError } from "@relayrunner/errors";
 import { SKILLS_EXTENSION_ID } from "@modelcontextprotocol/server/ext/skills";
 import { describe, expect, test } from "vitest";
 import worker from "./index.ts";
+import registryEntry from "../server.json" with { type: "json" };
 import { serverCard } from "./server-card.ts";
 import type { Env } from "./env.ts";
 
@@ -113,6 +114,13 @@ describe("mcp server", () => {
     });
   });
 
+  test("lists the same server in the MCP Registry as the server card", () => {
+    const { $schema: _card, remotes, ...card } = serverCard(MCP_URL);
+    const { $schema: _registry, remotes: registryRemotes, ...registry } = registryEntry;
+    expect(registry).toEqual(card);
+    expect(registryRemotes).toEqual(remotes.map(({ type, url }) => ({ type, url })));
+  });
+
   test("publishes a server card anyone can read, without signing in", async () => {
     const { env, asked } = fakeEnv();
     const response = await worker.fetch(new Request(`${MCP_URL}/server-card`), env);
@@ -122,7 +130,7 @@ describe("mcp server", () => {
     const card = (await response.json()) as ReturnType<typeof serverCard>;
     expect(card).toMatchObject({
       $schema: "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
-      name: "app.relayrunner/mcp",
+      name: "dev.relayrunner/mcp",
       remotes: [{ type: "streamable-http", url: MCP_URL }],
     });
     expect(card.description.length).toBeLessThanOrEqual(100);
