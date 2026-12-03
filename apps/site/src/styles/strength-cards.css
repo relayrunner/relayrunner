@@ -1,6 +1,6 @@
 /*
  * A runner cloud's strength card: logo and name, a brand-colored situation label, one big number,
- * a line under it and the plan and price. Used on /integrations and on the homepage. Set --brand on
+ * a line under it and the plan and price. Used on /integrations. Set --brand on
  * the card for its color.
  */
 .int-strength-card {
