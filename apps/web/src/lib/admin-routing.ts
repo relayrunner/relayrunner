@@ -75,6 +75,7 @@ const ROUTING_REASONS: Record<string, string> = {
   machine_full: "every machine full",
   machine_paused: "machine paused",
   machine_not_shared: "machine only runs its owner's jobs",
+  machine_unhealthy: "machine failing jobs in setup",
   github_rate_limited: "GitHub API limit reached",
   public_repo: "public repo",
   personal_account: "personal account",

@@ -11,7 +11,7 @@ import SiteHeader from "../components/SiteHeader.astro";
 import { setupPrompt } from "../lib/agent-setup";
 import { CHANGELOG_ID, latestUpdates, type UpdateType } from "../lib/changelog";
 import { INTEGRATION_IDS, integrationPath } from "../lib/integrations";
-import { HOME_HIGHLIGHTS, STRENGTHS_AS_OF } from "../lib/strengths";
+import { brandFill, HOME_HIGHLIGHTS, STRENGTHS_AS_OF } from "../lib/strengths";
 import "../style.css";
 
 const site = Astro.site!.origin;
@@ -325,11 +325,7 @@ const structuredData = {
           {
             PLAN_CARDS.map((plan) => (
               <li class="bento-plan">
-                <a
-                  href={integrationPath(plan.id)}
-                  style={plan.color ? `--brand: ${plan.color}` : undefined}
-                  data-dark={!plan.color || undefined}
-                >
+                <a href={integrationPath(plan.id)} class="brand-card" {...brandFill(plan.color)}>
                   <img src={`/providers/${plan.id}.svg`} alt="" width="32" height="32" />
                   <b>{plan.name}</b>
                   <span>{plan.line}</span>
@@ -340,16 +336,12 @@ const structuredData = {
           {
             HOME_HIGHLIGHTS.slice(0, 5).map((face) => (
               <li class="bento-highlight" data-highlight>
-                <a
-                  href={face.href}
-                  style={face.color ? `--brand: ${face.color}` : undefined}
-                  data-dark={!face.color || undefined}
-                >
-                  <span class="bento-highlight-head">
+                <a href={face.href} class="brand-card" {...brandFill(face.color)}>
+                  <span class="brand-card-head">
                     <img src={face.logo} alt="" width="22" height="22" data-logo />
                     <b data-name>{face.name}</b>
                   </span>
-                  <span class="bento-highlight-text">
+                  <span class="brand-card-text">
                     <strong data-tag>{face.tag}</strong> <span data-proof>{face.proof}</span>
                   </span>
                 </a>

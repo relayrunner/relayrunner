@@ -395,7 +395,7 @@ export function registerTools(server: McpServer, context: ToolContext) {
     {
       title: "Breakdown",
       description:
-        "The workspace's CI jobs added up one way (`by`): repository, workflow, job, person (who started the run), branch, trigger, agent (the coding agent that made the run, or none), provider (machine, github, self-hosted or a hosted provider's id), runner (each runner type or machine), or job_type (lint, test, e2e, build, deploy, other or unknown; needs AI on). Each row has runs (a re-run counts once; only for repository, workflow, person, branch, trigger and agent), jobs, minutes, billedMinutes (each job rounded up to a minute), cost (estimated USD at GitHub's rates: self-hosted runners and machines cost nothing), failures, runnerFailures and the average waitSeconds for a runner. perDay adds each row's minutes, jobs and runs on each of `days`. Answers questions like how often a workflow runs per day, who or which agent uses the most minutes, or which jobs fail most. Covers up to the last 62 days; the run filters narrow it to those runs. `total` is every job; `rest` adds up the rows past `limit`.",
+        "The workspace's CI jobs added up one way (`by`): repository, workflow, job, person (who started the run), branch, trigger, agent (the coding agent that made the run, or none), provider (machine for your own machines and self-hosted runners, github, cloudflare, other or a hosted provider's id), runner (each runner type or machine), job_type (lint, test, e2e, build, deploy, other or unknown; needs AI on), or os (linux, macos or windows, from the runs-on labels). Each row has runs (a re-run counts once; only for repository, workflow, person, branch, trigger and agent), jobs, minutes, billedMinutes (each job rounded up to a minute), cost (estimated USD at GitHub's rates: self-hosted runners and machines cost nothing), failures, runnerFailures and the average waitSeconds for a runner. perDay adds each row's minutes, jobs and runs on each of `days`. Answers questions like how often a workflow runs per day, who or which agent uses the most minutes, or which jobs fail most. Covers up to the last 62 days; the run filters narrow it to those runs, and `repository` to one repo. `total` is every job; `rest` adds up the rows past `limit`.",
       inputSchema: z.object({
         workspace: workspaceArg,
         by: z.enum(BREAKDOWN_BY),
@@ -410,13 +410,18 @@ export function registerTools(server: McpServer, context: ToolContext) {
           .max(MAX_UTC_OFFSET_MINUTES)
           .default(0)
           .describe("Minutes east of UTC, so perDay's days end at the person's midnight."),
+        repository: z.string().optional().describe("Only this repo's jobs, as owner/name."),
         ...runFilterArgs,
       }),
       annotations: READ_ONLY,
     },
-    ({ workspace, perDay, ...query }) =>
+    ({ workspace, perDay, repository, ...query }) =>
       answer(() =>
-        scoped(workspace)("/usage/breakdown", { ...query, perDay: perDay ? "1" : undefined }),
+        scoped(workspace)("/usage/breakdown", {
+          ...query,
+          repo: repository,
+          perDay: perDay ? "1" : undefined,
+        }),
       ),
   );
 

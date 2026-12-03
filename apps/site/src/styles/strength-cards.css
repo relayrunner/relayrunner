@@ -1,85 +1,60 @@
 /*
- * A runner cloud's strength card: logo and name, a brand-colored situation label, one big number,
- * a line under it and the plan and price. Used on /integrations. Set --brand on
- * the card for its color.
+ * A runner cloud's card on /integrations: a .brand-card (src/style.css) with a star beside the name
+ * and the plan and price at the bottom.
  */
 .int-strength-card {
-  --tint: var(--brand, var(--ink));
   display: flex;
 }
 .int-strength-card[hidden] {
   display: none;
 }
-:root:not([data-theme="dark"]) .int-strength-card {
-  /* Bright brand colors on white need darkening to read. */
-  --tint: color-mix(in oklab, var(--brand, var(--ink)) 55%, var(--ink));
-}
 .int-strength-card > a {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 6px;
-  min-height: 196px;
-  padding: 14px 14px 12px;
-  border: 1px solid var(--line);
+  gap: 14px;
+  min-height: 184px;
+  padding: 14px 16px 12px;
   border-radius: 12px;
-  background: var(--raised);
-  color: var(--ink);
-  text-decoration: none;
 }
-.int-strength-card > a:hover {
-  border-color: var(--go-edge);
-}
-.int-strength-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.int-strength-head img {
-  border-radius: 6px;
-}
-.int-strength-head b {
+.int-strength-card .brand-card-head b {
   flex: 1;
-  font-size: 14px;
-  font-weight: 600;
+  font-weight: inherit;
 }
 .int-star {
-  color: var(--tint);
-  font-size: 13px;
+  font-size: 15px;
 }
 .int-star[hidden] {
   display: none;
 }
-.int-strength-label {
-  margin-top: 6px;
-  color: var(--tint);
-  font-family: var(--mono);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-.int-strength-stat {
-  color: var(--tint);
-  font-size: 32px;
-  font-weight: 800;
-  line-height: 1;
-  letter-spacing: -0.03em;
-}
-.int-strength-line {
+.int-strength-card .brand-card-text {
   flex: 1;
-  color: var(--ink-2);
-  font-size: 13px;
-  line-height: 1.4;
+}
+.int-strength-card .brand-card-text strong {
+  /* Four across beside the list, "Heavy compiles" still fits on one line. */
+  font-size: 28px;
 }
 .int-strength-foot {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 2px 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--line-soft);
-  color: var(--mute);
-  font-family: var(--mono);
-  font-size: 11px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.6;
+}
+@media (max-width: 760px) {
+  .int-strength-card > a {
+    min-height: 168px;
+    padding: 12px 12px 10px;
+  }
+  .int-strength-card .brand-card-text strong {
+    font-size: 22px;
+  }
+  .int-strength-card .brand-card-text span {
+    font-size: 13px;
+  }
+  .int-strength-foot {
+    flex-direction: column;
+  }
 }

@@ -2,7 +2,7 @@
 // project and shares the ID cookie on the root domain, so a visitor's site pageviews and their
 // signup join up once identify() runs here.
 //
-// Autocapture is off: the dashboard sends pageviews only. The funnel steps
+// Autocapture is off: the dashboard sends pageviews and a few named events (track()). The funnel steps
 // (signup, App install, machine connected, first routed job) come from the API, which knows they
 // happened even when the tab is closed.
 //
@@ -94,4 +94,9 @@ export function resetAnalytics() {
   identified = undefined;
   grouped = undefined;
   withPostHog((posthog) => posthog.reset());
+}
+
+/** A named product event. Properties never carry repo, runner or people names. */
+export function track(event: string, properties?: Record<string, string | number>) {
+  withPostHog((posthog) => posthog.capture(event, properties));
 }

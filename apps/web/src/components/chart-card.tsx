@@ -68,7 +68,7 @@ export function ShareChart({ name, repo }: { name: string; repo?: string }) {
   );
 }
 
-function ImageButton({
+export function ImageButton({
   kind,
   icon,
   run,

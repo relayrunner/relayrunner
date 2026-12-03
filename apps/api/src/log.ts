@@ -37,6 +37,9 @@ const API_EVENTS = [
   "provider.repo_trial",
   "provider.repo_missed",
   "provider.repo_recovered",
+  "machine.health_trial",
+  "machine.health_changed",
+  "machine.health_not_recorded",
   // Everything else, by area.
   "account.deleted",
   "account.github_grant_revoke_failed",
