@@ -10,7 +10,6 @@ import { integrationPath, type IntegrationId } from "./integrations";
 export {
   cellKey,
   hourText,
-  includedText,
   minuteText,
   TABLE_PLATFORMS,
   TABLE_SIZES,
