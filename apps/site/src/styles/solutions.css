@@ -859,89 +859,11 @@ ol.sol-steps h3 {
   margin-top: 56px;
 }
 
-.int-details {
-  display: grid;
-  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
-  gap: 20px;
-  align-items: start;
-  margin-top: 40px;
-}
-.int-facts,
-.int-prices,
-.int-billing {
-  padding: 28px;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  background: var(--raised);
-}
-.int-facts {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: 14px 24px;
-  margin: 0;
-}
-.int-facts dt {
-  color: var(--mute);
-  font-size: 14px;
-  font-weight: 600;
-}
-.int-facts dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.int-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 20px;
-}
-.int-links a {
-  color: var(--go-text);
-  font-weight: 600;
-}
-.int-prices h3,
-.int-billing h3 {
-  font-size: 18px;
-}
-.int-prices table {
-  width: 100%;
-  margin-top: 14px;
-  border-collapse: collapse;
-}
-.int-prices th,
-.int-prices td {
-  padding: 9px 0;
-  border-bottom: 1px solid var(--line-soft);
-  font-size: 15px;
-  text-align: left;
-}
-.int-prices th {
-  font-weight: 500;
-}
-.int-prices td {
-  font-family: var(--mono);
-  font-size: 14px;
-  text-align: right;
-}
-.int-prices p,
-.int-billing p {
-  margin-top: 12px;
-  color: var(--ink-2);
-  font-size: 14px;
-}
-.int-billing {
-  margin-top: 20px;
-}
-
 .int-more img {
   margin-bottom: 6px;
   border-radius: 8px;
 }
 
-@media (max-width: 960px) {
-  .int-details {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
 @media (max-width: 640px) {
   /* Each control on its own full-width row, its buttons sharing the row instead of wrapping. */
   .int-seg {
@@ -959,13 +881,6 @@ ol.sol-steps h3 {
     width: 100%;
     margin-left: 0;
   }
-  .int-facts {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 4px;
-  }
-  .int-facts dd + dt {
-    margin-top: 12px;
-  }
 }
 /* The index's group labels are headings that look like kickers. */
 .int-index h2.kicker {
@@ -982,63 +897,4 @@ ol.sol-steps h3 {
 .int-suggest a {
   color: var(--go-text);
   font-weight: 600;
-}
-
-/* Every plan on an integration page, as the dashboard's provider page lists them. */
-.int-plans {
-  margin-top: 20px;
-  padding: 28px;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  background: var(--raised);
-}
-.int-plans h3 {
-  font-size: 18px;
-}
-.int-plans p {
-  margin-top: 12px;
-  color: var(--ink-2);
-  font-size: 14px;
-}
-.int-plans-table {
-  overflow-x: auto;
-  margin-top: 14px;
-}
-.int-plans table {
-  width: 100%;
-  border-collapse: collapse;
-}
-.int-plans th,
-.int-plans td {
-  padding: 9px 16px 9px 0;
-  border-bottom: 1px solid var(--line-soft);
-  font-size: 15px;
-  text-align: left;
-  white-space: nowrap;
-}
-.int-plans thead th {
-  color: var(--mute);
-  font-size: 13px;
-  font-weight: 600;
-}
-.int-plans tbody th {
-  font-weight: 600;
-}
-.int-plans td {
-  color: var(--ink-2);
-}
-.int-plans .num {
-  font-family: var(--mono);
-  font-size: 14px;
-  text-align: right;
-}
-.int-plans tr:last-child > * {
-  border-bottom: 0;
-}
-.int-plans thead .num {
-  font-family: var(--sans);
-  font-size: 13px;
-}
-.int-plans .num {
-  padding-right: 28px;
 }

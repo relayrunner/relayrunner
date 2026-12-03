@@ -1,10 +1,10 @@
 ---
 /*
- * One integration page per place a relay can send a job (src/lib/integrations.ts): what it is, how
- * to set it up, the labels and prices from @relayrunner/providers, and common questions, which also
- * go out as FAQPage structured data.
+ * One page per place a relay can send a job (src/lib/integrations.ts), showing the provider itself:
+ * its price and what it's good at up top, benchmarks against GitHub-hosted, how it works on its
+ * own versus with your machines, plans, machines and prices, setup, and questions, which also go
+ * out as FAQPage structured data. The numbers come from src/lib/provider-page.ts.
  */
-import CloseBox from "../../components/CloseBox.astro";
 import LandingPage from "../../layouts/LandingPage.astro";
 import {
   INTEGRATIONS,
@@ -13,10 +13,24 @@ import {
   SUGGEST_ISSUE_URL,
   type Integration,
 } from "../../lib/integrations";
-import { providerPlans } from "@relayrunner/providers";
 import { evaluable, evaluateHref } from "../../lib/evaluate";
-import { includedText } from "../../lib/provider-table";
+import {
+  BENCH_AS_OF,
+  BENCH_URL,
+  benchRows,
+  LIMITS,
+  machineRows,
+  NEEDS_FIRST,
+  planCards,
+  priceCard,
+  shapeExample,
+  statCards,
+  type BenchRow,
+} from "../../lib/provider-page";
+import { minuteText, TABLE_SIZES } from "../../lib/provider-table";
 import { logoOf, PRICES_AS_OF } from "../../lib/providers";
+import { alsoGoodAt, brandColor, strengthChips } from "../../lib/strengths";
+import "../../styles/provider-page.css";
 
 export const getStaticPaths = () =>
   INTEGRATIONS.map((integration) => ({ params: { id: integration.id }, props: { integration } }));
@@ -30,79 +44,76 @@ const { id, name } = p;
 const github = id === "github";
 const logo = logoOf(id)!;
 const others = INTEGRATIONS.filter((other) => other.id !== id);
-
-// Every plan the provider sells for CI, as the dashboard's provider page lists them.
-const plans = providerPlans(id);
-const fees = plans?.plans.some((plan) => plan.feeUsd !== undefined) ?? false;
-const feeText = (fee: number | null | undefined) =>
-  fee === null ? "Contact sales" : fee ? `$${fee.toLocaleString("en-US")}` : "No fee";
-const checkedText = plans
-  ? new Date(`${plans.checked}T00:00:00Z`).toLocaleDateString("en-US", {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-      timeZone: "UTC",
-    })
-  : "";
-
-// What the page is about: the provider as one step in a runner order, not the provider alone.
 const who = github ? "GitHub-hosted runners" : name;
-const onItsOwn = github ? "GitHub-hosted runners on their own" : `${name} on its own`;
-const heading = github
-  ? "Use GitHub-hosted runners after your own machines."
-  : `Route jobs between ${name}, your machines and GitHub.`;
-const lede = github
-  ? "Jobs use GitHub minutes only when your own machines are busy. You change the order from the dashboard, not your workflows."
-  : `Jobs go to your machines first and to ${name} when they're busy. You change the order from the dashboard, not your workflows.`;
-const description = github
-  ? "Route GitHub Actions jobs to your own machines first and to GitHub-hosted runners when they're busy, so you use GitHub minutes only when you need them."
-  : `Route GitHub Actions jobs to your machines first and to ${name} when they're busy. Change the order from the dashboard, without editing workflows.`;
+const brand = brandColor(id);
 
-// The same provider used directly, and as a step in a runner order.
+const card = priceCard(id);
+const canTry = evaluable(id);
+const chips = github ? [] : strengthChips(id).slice(0, 4);
+const bench = benchRows(id);
+const stats = statCards(id);
+const plans = planCards(id);
+const machines = machineRows(id);
+const shape = shapeExample(id);
+const also = alsoGoodAt(id);
+const limit = LIMITS[id];
+// A long plans note keeps its first two sentences; the rest is in the questions or on the provider's site.
+const planNote = plans.note?.match(/[^.]+\.(\s|$)/g)?.slice(0, 2).join("").trim();
+// "Mac apps" keeps its capital; "Cost per build" becomes "cost per build".
+const alsoLabel =
+  also && /^(Mac|Windows|Docker|Arm)\b/.test(also.label)
+    ? also.label
+    : also?.label.charAt(0).toLowerCase() + (also?.label.slice(1) ?? "");
+// The YAML diff, one line each: a job before and after it gets a relay.
+const diff: ["ctx" | "add" | "del", string][] = [
+  ["ctx", "jobs:"],
+  ["add", "+  relay:"],
+  ["add", "+    uses: relayrunner/actions/.github/workflows/relay.yml@v1"],
+  ["add", "+    with:"],
+  ...shape.inputs.map((input): ["add", string] => ["add", `+      ${input}`]),
+  ["ctx", "   test:"],
+  ["add", "+    needs: relay"],
+  ["del", "-    runs-on: ubuntu-latest"],
+  ["add", "+    runs-on: ${{ needs.relay.outputs.runner }}"],
+];
+
+const heading = github
+  ? "Route GitHub Actions jobs to GitHub-hosted runners."
+  : `Route GitHub Actions jobs to ${name}.`;
+const description = github
+  ? "Use GitHub-hosted runners after your own machines, so you use GitHub minutes only when you need them."
+  : `${name} for GitHub Actions: prices, plans, benchmarks against GitHub-hosted runners, and how to send jobs to it from your workflows.`;
+
+// The same provider used directly, and with your machines ahead of it.
 const alone = github
-  ? [
-      "Each workflow names ubuntu-latest, so every job uses GitHub minutes.",
-      "Your own machines sit idle.",
-      "When your included minutes run out, you pay for the rest.",
-      "Moving jobs to another host means editing every workflow.",
-    ]
+  ? ["Every job uses GitHub minutes.", "Your own machines sit idle.", "Past your included minutes, you pay for the rest."]
   : [
-      `Each workflow names a ${name} label, so every job runs on ${name}.`,
-      `Your own machines sit idle while ${name} bills you.`,
-      "Trying another host means editing every workflow again.",
-      "Each host shows its own job times in its own dashboard.",
+      `Every job runs on ${name}.`,
+      "Your own machines sit idle.",
+      limit?.alone ?? "Switching hosts means editing every workflow.",
     ];
 const routed = github
   ? [
-      "Jobs run on your machines first, and on GitHub-hosted runners when your machines are busy.",
-      "A minutes limit sends jobs to the next runner once you've used a share of your included minutes.",
-      "Add a hosted provider ahead of GitHub from the dashboard. No workflow edits.",
-      "Compare GitHub-hosted job times with your other runners.",
+      "GitHub-hosted takes jobs when your machines are busy.",
+      "A minutes limit passes jobs on once you've used a share of your included minutes.",
+      "Change the order in the dashboard, not your workflows.",
     ]
   : [
-      `Jobs run on your machines first, and on ${name} when your machines are busy.`,
-      `GitHub-hosted runners stay as the fallback after ${name}.`,
-      `Move ${name} up, down or out from the dashboard. No workflow edits.`,
-      `Compare ${name}'s job times with your machines and GitHub-hosted runners.`,
+      `${name} takes jobs when your machines are busy.`,
+      limit?.routed ?? "GitHub‑hosted is the fallback.",
+      "Change the order in the dashboard, not your workflows.",
     ];
-const order = github
-  ? "your machines, then GitHub-hosted"
-  : `your machines, then ${name}, then GitHub-hosted`;
 
 const faqs = [
   {
-    q: `How is this different from using ${who} directly?`,
-    a: github
-      ? "Used directly, every job that names a GitHub label uses GitHub minutes. In a runner order, jobs go to your own machines first and to GitHub only when they're busy, and you can put a hosted provider ahead of GitHub from the dashboard without editing workflows."
-      : `Used directly, every job that names a ${name} label runs on ${name}. In a runner order, jobs go to your own machines first and to ${name} only when they're busy, and you can move ${name} up, down or out from the dashboard without editing workflows.`,
-  },
-  {
     q: `Do I have to change my workflows to use ${name}?`,
-    a: `Once, to add a relay to each job you pick. After that, you move ${name} up or down in the dashboard.`,
+    a: `Once, to add a relay to each job you pick. After that, you add, move or remove ${name} in the dashboard.`,
   },
   {
     q: `Which jobs go to ${name}?`,
-    a: `Jobs whose relay names a ${name} label, when nothing above ${name} in your runner order is free.`,
+    a: github
+      ? "Jobs whose relay allows GitHub-hosted runners, when nothing above GitHub in your runner order is free."
+      : `Jobs whose relay asks for a shape ${name} sells, or names a ${name} label, when nothing above ${name} in your runner order is free.`,
   },
   github
     ? {
@@ -135,6 +146,20 @@ const faqData = {
     acceptedAnswer: { "@type": "Answer", text: a },
   })),
 };
+
+// Bars share one scale per group, so their lengths compare.
+const scale = (rows: BenchRow[]) => Math.max(...rows.map((row) => Math.max(row.provider, row.github)));
+const timeMax = scale(bench.time);
+const throughputMax = scale(bench.throughput);
+const fmt = (row: BenchRow, v: number) =>
+  row.unit === "s" ? `${v.toFixed(1)}s` : `${Math.round(v).toLocaleString("en-US")} MB/s`;
+// Ubicloud's write speed is its headline, so its throughput row comes first.
+const throughputFirst = bench.throughput.length > 0;
+const groups = [
+  { rows: bench.time, max: timeMax, unit: "Seconds, shorter is better" },
+  { rows: bench.throughput, max: throughputMax, unit: "MB/s, longer is better" },
+].filter((group) => group.rows.length > 0);
+if (throughputFirst) groups.reverse();
 ---
 
 <LandingPage
@@ -142,278 +167,351 @@ const faqData = {
   {description}
   path={integrationPath(id)}
   image={`/og${integrationPath(id)}.png`}
-  imageAlt={`RelayRunner: your machines first, ${name} when they're busy. A runner order sends a queued job past busy machines to ${who}.`}
+  imageAlt={`RelayRunner: your machines first, ${name} when they're busy.`}
 >
   <script type="application/ld+json" slot="head" set:html={JSON.stringify(faqData)} />
 
-  <section class="wrap sol-hero">
-    <div class="sol-hero-copy">
-      <a class="int-back" href="/integrations">← All integrations</a>
-      <p class="eyebrow sol-eyebrow int-eyebrow">
-        <img src={logo} alt="" width="28" height="28" />
-        {name} integration
-      </p>
-      <h1>{heading}</h1>
-      <p class="lede">{p.intro} {lede}</p>
-      <div class="hero-actions">
+  <div class="pp" style={brand ? `--brand: ${brand}` : undefined}>
+    <section class="wrap pp-hero">
+      <div>
+        <a class="int-back" href="/integrations">← All integrations</a>
+        <p class="eyebrow sol-eyebrow int-eyebrow">
+          <img src={logo} alt="" width="28" height="28" />
+          {name}
+        </p>
+        <h1>{heading}</h1>
+        <p class="lede">{p.intro}</p>
+      </div>
+      <aside class="pp-card" aria-label={`${name} price`}>
         {
-          evaluable(id) ? (
-            <a class="btn-go btn-lg" href={evaluateHref(id)}>
-              Try {name} with GitHub
+          card.price ? (
+            <p class="pp-price">
+              <small>From</small> {card.price}
+              <small>/min</small>
+            </p>
+          ) : (
+            <p class="pp-price pp-price-free">Free</p>
+          )
+        }
+        {card.machine && <p class="pp-machine">{card.machine}</p>}
+        {card.plan && <p class="pp-plan">{card.plan}</p>}
+        {
+          canTry ? (
+            <a class="btn-go btn-lg pp-try" href={evaluateHref(id)}>
+              Try it
             </a>
           ) : (
-            <a class="btn-go btn-lg" href="https://app.relayrunner.dev">
-              Get started with GitHub
+            <a class="btn-go btn-lg pp-try" href="https://app.relayrunner.dev">
+              Get started
             </a>
           )
         }
-        <button class="cmd" type="button" data-copy-inline="npx relayrunner init">
-          <span aria-hidden="true">$</span> <code>npx relayrunner init</code>
-          <span class="visually-hidden">Copy command</span>
-        </button>
-      </div>
-      {
-        evaluable(id) && (
-          <p class="int-note">
-            Run one of your workflows on {name} five times and see how its time and cost compare
-            with today.
+        {
+          canTry && (
+            <p class="pp-help">
+              Runs one workflow 5 times on {name}.<br />
+              You see its time and cost next to today's.{" "}
+              <span class="nowrap">No workflow edits.</span>
+            </p>
+          )
+        }
+        {NEEDS_FIRST[id] && <p class="pp-needs">Needs: {NEEDS_FIRST[id]}</p>}
+      </aside>
+    </section>
+
+    {
+      chips.length > 0 && (
+        <section class="wrap pp-ribbon" aria-label={`What ${name} is good at`}>
+          <span class="pp-ribbon-label">Good at</span>
+          <ul>
+            {chips.map((chip) => (
+              <li>
+                {chip.stat && <b>{chip.stat}</b>} {chip.label}
+              </li>
+            ))}
+          </ul>
+          {bench.time.length > 0 && <a href="#bench">See the benchmarks →</a>}
+        </section>
+      )
+    }
+
+    {
+      groups.length > 0 && (
+        <section id="bench" class="section wrap" aria-labelledby="bench-h">
+          <h2 id="bench-h">Benchmarks against GitHub‑hosted</h2>
+          <p class="pp-sub">
+            RunnersBench, {BENCH_AS_OF}. Median of 3 runs, at the same size on both unless noted.
           </p>
-        )
-      }
-    </div>
-    <div class="sol-hero-visual" aria-hidden="true">
-      <div class="sol-card">
-        <div class="sol-card-head"><b>Runner order</b><span>acme workspace</span></div>
-        <div class="sol-card-body">
-          <div class="sol-lane on">
-            <img src="/providers/machines.svg" alt="" width="30" height="30" />
-            <span><b>Personal runners</b><small>3 online · 2 idle</small></span>
-            <em>Next job</em>
+          <div class="pp-legend">
+            <span>
+              <i class="pp-swatch pp-swatch-us" />
+              {name}
+            </span>
+            <span>
+              <i class="pp-swatch" />
+              GitHub‑hosted
+            </span>
+            <span class="pp-legend-unit">{groups[0]!.unit}</span>
           </div>
-          <div class="sol-lane">
-            <img src={logo} alt="" width="30" height="30" />
-            <span><b>{github ? "GitHub-hosted" : name}</b><small>{p.example}</small></span>
-            <em>{github ? "Fallback" : "When busy"}</em>
-          </div>
-          {
-            !github && (
-              <div class="sol-lane">
-                <img src="/providers/github.svg" alt="" width="30" height="30" />
-                <span>
-                  <b>GitHub-hosted</b>
-                  <small>ubuntu-latest</small>
-                </span>
-                <em>Fallback</em>
+          {groups.map((group, g) => (
+            <>
+              {g > 0 && <p class="pp-legend-unit pp-legend-later">{group.unit}</p>}
+              <div class="pp-bars">
+                {group.rows.map((row) => (
+                  <div class="pp-bar-row">
+                    <span>
+                      <b>{row.label}</b>
+                      <code>{row.tag}</code>
+                    </span>
+                    <span class="pp-bar-pair">
+                      <span>
+                        <i class="pp-bar pp-bar-us" style={`width: ${((row.provider / group.max) * 85).toFixed(1)}%`} />
+                        <code>{fmt(row, row.provider)}</code>
+                      </span>
+                      <span>
+                        <i class="pp-bar" style={`width: ${((row.github / group.max) * 85).toFixed(1)}%`} />
+                        <code>{fmt(row, row.github)}</code>
+                      </span>
+                    </span>
+                    {row.better ? (
+                      <span class="pp-ratio">
+                        <b>{row.ratio.toFixed(1)}×</b>
+                        <small>{row.caption}</small>
+                      </span>
+                    ) : (
+                      <span class="pp-ratio pp-ratio-worse">
+                        <b>▼ {row.ratio.toFixed(1)}×</b>
+                        <small>slower</small>
+                      </span>
+                    )}
+                  </div>
+                ))}
               </div>
-            )
-          }
+            </>
+          ))}
+          {stats.length > 0 && (
+            <div class="pp-stats">
+              {stats.map((stat) => (
+                <div>
+                  <b>{stat.stat}</b>
+                  <span>{stat.title}</span>
+                  <small>{stat.line}</small>
+                </div>
+              ))}
+            </div>
+          )}
+          <a class="sol-link" href={BENCH_URL}>
+            All results on RunnersBench →
+          </a>
+        </section>
+      )
+    }
+
+    <section class="section wrap" aria-labelledby="compare-h">
+      <h2 id="compare-h">{github ? "GitHub-hosted runners" : name} on {github ? "their" : "its"} own, or in your runner order</h2>
+      <div class="pp-compare">
+        <div>
+          <h3><img src={logo} alt="" width="28" height="28" />{github ? "GitHub-hosted" : name} on {github ? "their" : "its"} own</h3>
+          <p class="pp-path">
+            <span class="on"><img src={logo} alt="" width="18" height="18" />{github ? "GitHub‑hosted" : name}</span>
+          </p>
+          <ul>{alone.map((line) => <li>{line}</li>)}</ul>
+        </div>
+        <div class="ours">
+          <h3><img src="/providers/machines.svg" alt="" width="28" height="28" />In your runner order</h3>
+          <p class="pp-path">
+            <span class="on"><img src="/providers/machines.svg" alt="" width="18" height="18" />Your machines</span>
+            <span class="pp-arrow" aria-hidden="true">→</span>
+            <span class="on"><img src={logo} alt="" width="18" height="18" />{github ? "GitHub‑hosted" : name}</span>
+            {
+              !github && (
+                <>
+                  <span class="pp-arrow" aria-hidden="true">→</span>
+                  <span class="on"><img src="/providers/github.svg" alt="" width="18" height="18" />GitHub‑hosted</span>
+                </>
+              )
+            }
+          </p>
+          <ul>{routed.map((line) => <li>{line}</li>)}</ul>
         </div>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <section class="section wrap" aria-labelledby="compare-h">
-    <h2 id="compare-h">{onItsOwn}, or in your runner order</h2>
-    <div class="sol-compare">
-      <div>
-        <h3><img src={logo} alt="" width="28" height="28" />{onItsOwn}</h3>
-        <ol>{alone.map((line) => <li>{line}</li>)}</ol>
-      </div>
-      <div class="ours">
-        <h3><img src="/providers/machines.svg" alt="" width="28" height="28" />In your runner order</h3>
-        <ol>{routed.map((line) => <li>{line}</li>)}</ol>
-      </div>
-    </div>
-  </section>
-
-  <section class="sol-band" aria-labelledby="setup-h">
-    <div class="wrap">
-      <h2 id="setup-h">How to set up {name}</h2>
-      <ol class="sol-steps">
-        <li>
-          <h3>{github ? "Nothing to set up" : `Set up your ${name} account`}</h3>
-          <p>{p.setup}</p>
-        </li>
-        <li>
-          <h3>Add {name} to your runner order</h3>
-          <p>
-            Put {name} where you want it in your runner order. A common order is {order}.
-          </p>
-        </li>
-        <li>
-          <h3>Add relays to your jobs</h3>
-          <p>
-            Run one command in your repo to add a relay to each job you pick.
-          </p>
-        </li>
-      </ol>
-    </div>
-  </section>
-
-  <section id="relay" class="section wrap feature feature-flip">
-    <div class="sol-code" aria-label={`A relay that can send a job to ${name}`}>
-      <div class="sol-code-bar">.github/workflows/ci.yml</div>
-      <pre>jobs:
-  relay-test:
-    uses: relayrunner/actions/.github/workflows/relay.yml@v1
-    with:
-      machine: self-hosted
-      <mark>{id}: {p.example}</mark>{!github && "\n      github: ubuntu-latest"}
-  test:
-    needs: relay-test
-    runs-on: {"${{ needs.relay-test.outputs.runner }}"}</pre>
-    </div>
-    <div class="feature-copy">
-      <h2>Name a {name} label in the relay.</h2>
-      <p class="body">
-        The relay answers in about a second and uses no minutes. It returns the label of the first
-        runner in your order that can take the job, and the job runs there.
-      </p>
-      <a class="sol-link" href="/docs/concepts/routing">Read how routing works →</a>
-    </div>
-  </section>
-
-  <section id="details" class="section wrap" aria-labelledby="details-h">
-    <h2 id="details-h">{name} at a glance</h2>
-    <div class="int-details">
-      <div class="int-main">
-        <dl class="int-facts">
-          <dt>What it is</dt>
-          <dd>{p.summary}</dd>
-          <dt>Labels</dt>
-          <dd><code>{p.labels}</code></dd>
-          <dt>Example</dt>
-          <dd><code>runs-on: {p.example}</code></dd>
-          <dt>Relay input</dt>
-          <dd><code>{id}</code></dd>
-          {
-            (p.docsUrl || p.dashboardUrl) && (
-              <>
-                <dt>Links</dt>
-                <dd class="int-links">
-                  {p.docsUrl && <a href={p.docsUrl}>{name} docs</a>}
-                  {p.dashboardUrl && <a href={p.dashboardUrl}>{name} dashboard</a>}
-                </dd>
-              </>
-            )
-          }
-        </dl>
-      {
-        plans && (
-          <div class="int-plans">
-            <h3>Plans</h3>
-            {plans.note && <p>{plans.note}</p>}
-            <div class="int-plans-table">
-              <table>
-                <thead>
-                  <tr>
-                    <th scope="col">Plan</th>
-                    {fees && (
-                      <th scope="col" class="num">
-                        Monthly
-                      </th>
-                    )}
-                    <th scope="col">Included</th>
-                    {plans.limitsLabel && <th scope="col">{plans.limitsLabel}</th>}
-                  </tr>
-                </thead>
-                <tbody>
-                  {plans.plans.map((plan) => (
-                    <tr>
-                      <th scope="row">{plan.name}</th>
-                      {fees && <td class="num">{feeText(plan.feeUsd)}</td>}
-                      <td>{includedText(plan.included)}</td>
-                      {plans.limitsLabel && <td>{plan.limits ?? "—"}</td>}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <p>
-              From <a href={plans.source}>{name}'s pricing page</a>, checked {checkedText}.
-            </p>
+    {
+      plans.cards.length > 0 && (
+        <section class="section wrap" aria-labelledby="plans-h">
+          <h2 id="plans-h">Plans</h2>
+          <div class="pp-plans" style={`--cols: ${Math.min(plans.cards.length, 4)}`}>
+            {plans.cards.map((plan) => (
+              <div>
+                {plan.tag && <span class="pp-tag">{plan.tag}</span>}
+                {plan.name && <h3>{plan.name}</h3>}
+                <p class="pp-fee">
+                  <b>{plan.fee}</b> {plan.per && <span>{plan.per}</span>}
+                </p>
+                <p class="pp-included">{plan.included}</p>
+                {plan.bullets.length > 0 && (
+                  <ul>
+                    {plan.bullets.map((bullet) => (
+                      <li>{bullet}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ))}
           </div>
-        )
-      }
-      </div>
-      {
-        p.prices.length > 0 && (
-          <div class="int-prices">
-            <h3>List prices</h3>
+          {planNote && <p class="pp-note">{planNote}</p>}
+        </section>
+      )
+    }
+
+    {
+      machines.length > 0 && (
+        <section class="section wrap" aria-labelledby="machines-h">
+          <h2 id="machines-h">Machines and prices</h2>
+          <p class="pp-sub">
+            List prices a minute. {PRICES_AS_OF}. {name} bills you directly, so your
+            plan and credits apply.
+          </p>
+          <div class="pp-table">
             <table>
+              <thead>
+                <tr>
+                  <th scope="col">Per minute, by vCPU</th>
+                  {TABLE_SIZES.map((size) => (
+                    <th scope="col">{size} vCPU</th>
+                  ))}
+                </tr>
+              </thead>
               <tbody>
-                {p.prices.map((row) => (
+                {machines.map((row) => (
                   <tr>
-                    <th scope="row">{row.name}</th>
-                    <td>{row.price}</td>
+                    <th scope="row">{row.platform}</th>
+                    {Array.isArray(row.cells) ? (
+                      row.cells.map((cell) =>
+                        cell ? (
+                          <td>
+                            {minuteText(cell.usd)}
+                            <small>{cell.label}</small>
+                          </td>
+                        ) : (
+                          <td class="pp-none">—</td>
+                        ),
+                      )
+                    ) : (
+                      <td colspan={TABLE_SIZES.length} class="pp-mac">
+                        {minuteText(row.cells.usd)}
+                        <small>
+                          {row.cells.label}, {row.cells.vcpus} vCPU
+                        </small>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
             </table>
-            <p>
-              {PRICES_AS_OF}, from {name}'s price page. {name} bills you directly, so your plan and
-              credits apply.
-            </p>
-            {p.quirks.priceNote && <p>{p.quirks.priceNote}</p>}
           </div>
-        )
-      }
-    </div>
-    {
-      p.billing && (
-        <div class="int-billing">
-          <h3>{p.billing.limitsOnly ? `Pass jobs on at ${name}'s limits` : `See what ${name} billed`}</h3>
-          <p>
-            Connect a read-only {p.billing.token.toLowerCase()}.{" "}
-            {p.billing.limitsOnly ? "The Router then checks" : "The dashboard then shows"}{" "}
-            {p.billing.reads.charAt(0).toLowerCase() + p.billing.reads.slice(1)}
-          </p>
-        </div>
+          {p.quirks.priceNote && <p class="pp-note">{p.quirks.priceNote}</p>}
+        </section>
       )
     }
-  </section>
 
-  <section class="section wrap sol-faq" aria-labelledby="faq-h">
-    <h2 id="faq-h">Common questions</h2>
-    <div>
-      {
-        faqs.map(({ q, a }, i) => (
-          <details open={i === 0}>
-            <summary>{q}</summary>
-            <p>{a}</p>
-          </details>
-        ))
-      }
-    </div>
-  </section>
-
-  <CloseBox
-    heading={`Add ${who} to your runner order.`}
-    body="Add relays once. After that, change the order in the dashboard."
-    steps={[
-      { label: "In your repo, add relays to the jobs you want to route", command: "npx relayrunner init" },
-      { label: "Optionally, turn this computer into a runner", command: "npx relayrunner connect" },
-    ]}
-  />
-
-  <nav class="wrap sol-more int-more" aria-labelledby="more-h">
-    <p class="kicker" id="more-h">More integrations</p>
-    <ul>
-      {
-        others.map((other) => (
+    <section class="sol-band" aria-labelledby="setup-h">
+      <div class="wrap">
+        <h2 id="setup-h">How to set up {name}</h2>
+        <ol class="sol-steps">
           <li>
-            <a href={integrationPath(other.id)}>
-              <img src={logoOf(other.id)} alt="" width="32" height="32" loading="lazy" />
-              <b>{other.name} →</b>
-              <span>{other.summary}</span>
-            </a>
+            <h3>{github ? "Nothing to set up" : `Set up your ${name} account`}</h3>
+            <p>{p.setup}</p>
           </li>
-        ))
-      }
-    </ul>
-    <p class="int-suggest">
-      Missing a provider you use? <a href={SUGGEST_ISSUE_URL}>Open an issue on GitHub</a> or
-      <a href={SUGGEST_EMAIL}>email us</a>.
-    </p>
-  </nav>
+          <li>
+            <h3>Turn on {name} in the Router</h3>
+            <p>Put it where you want it, after your own machines.</p>
+          </li>
+          <li>
+            <h3>Add relays to your jobs</h3>
+            <p>
+              Run <code>npx relayrunner init</code> in your repo to add a relay to each job you pick.
+            </p>
+          </li>
+        </ol>
+        <div class="pp-diff" aria-label="A job before and after it gets a relay">
+          <div class="pp-diff-bar">
+            <code>.github/workflows/ci.yml</code>
+            {shape.label && <span><code>{shape.inputs.at(-1)}</code> gets <code>{shape.label}</code></span>}
+          </div>
+          <pre><code>{diff.map(([kind, text]) => <span class={kind}>{text}</span>)}</code></pre>
+        </div>
+      </div>
+    </section>
+
+    {
+      also && also.items.length > 0 && (
+        <section class="section wrap" aria-labelledby="also-h">
+          <div class="pp-also-head">
+            <h2 id="also-h">Also good at {alsoLabel}</h2>
+            <a class="sol-link" href="/integrations">Compare every runner cloud →</a>
+          </div>
+          <p class="pp-sub">
+            {name}: {also.own.stat} {also.own.line}. These lead there too. Turn on more than one, and
+            the Router uses whichever has room.
+          </p>
+          <div class="pp-also">
+            {also.items.map((item) => (
+              <a href={item.href}>
+                <img src={item.logo} alt="" width="28" height="28" loading="lazy" />
+                <b>{item.name}</b>
+                <span>
+                  <strong>{item.stat}</strong>
+                  <small>{item.line}</small>
+                </span>
+              </a>
+            ))}
+          </div>
+        </section>
+      )
+    }
+
+    <section class="section wrap sol-faq" aria-labelledby="faq-h">
+      <h2 id="faq-h">Common questions</h2>
+      <div>
+        {
+          faqs.map(({ q, a }, i) => (
+            <details open={i === 0}>
+              <summary>{q}</summary>
+              <p>{a}</p>
+            </details>
+          ))
+        }
+        {
+          p.docsUrl && (
+            <a class="sol-link pp-docs" href={p.docsUrl}>
+              Not covered here? See the {name} docs →
+            </a>
+          )
+        }
+      </div>
+    </section>
+
+    <nav class="wrap sol-more int-more" aria-labelledby="more-h">
+      <p class="kicker" id="more-h">More integrations</p>
+      <ul>
+        {
+          others.map((other) => (
+            <li>
+              <a href={integrationPath(other.id)}>
+                <img src={logoOf(other.id)} alt="" width="32" height="32" loading="lazy" />
+                <b>{other.name} →</b>
+                <span>{other.summary}</span>
+              </a>
+            </li>
+          ))
+        }
+      </ul>
+      <p class="int-suggest">
+        Missing a provider you use? <a href={SUGGEST_ISSUE_URL}>Open an issue on GitHub</a> or
+        <a href={SUGGEST_EMAIL}>email us</a>.
+      </p>
+    </nav>
+  </div>
 </LandingPage>

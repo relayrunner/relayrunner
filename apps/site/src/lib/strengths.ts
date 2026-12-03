@@ -329,3 +329,56 @@ export const CARD_FACES: Record<"all" | NeedId, CardFace[]> = {
     CardFace[]
   >),
 };
+
+/** A provider's brand color, or undefined to use the page's ink. */
+export const brandColor = (id: IntegrationId) => LIST.find((each) => each.id === id)?.color;
+
+/**
+ * What a provider is good at, as short chips for its own page: its headline first. A strength whose
+ * number only makes sense with its line (CACHE's "0" workflow changes) shows its label alone.
+ */
+export function strengthChips(id: IntegrationId): { stat: string; label: string }[] {
+  const provider = LIST.find((each) => each.id === id);
+  if (!provider) return [];
+  const needs = Object.keys(provider.strengths) as NeedId[];
+  needs.sort((a, b) => Number(b === provider.main) - Number(a === provider.main));
+  const chips = needs.map((need) => {
+    const strength = provider.strengths[need]!;
+    return {
+      stat: strength === CACHE ? "" : strength.stat,
+      label: LABELS[need],
+    };
+  });
+  // A headline that isn't one of the situations (Ubicloud's file writes) leads; one that is stays
+  // with that situation's own measure, so the chip matches the benchmarks below it.
+  const hero = provider.hero;
+  return hero && !Object.values(LABELS).includes(hero.label)
+    ? [{ stat: hero.stat, label: hero.label }, ...chips]
+    : chips;
+}
+
+/**
+ * The other runner clouds that lead on the provider's ranked headline, best first, for "Also good
+ * at" on its page. Null when the provider has no ranked strength.
+ */
+export function alsoGoodAt(id: IntegrationId) {
+  const provider = LIST.find((each) => each.id === id);
+  if (!provider) return null;
+  const needs = Object.keys(provider.strengths) as NeedId[];
+  const need = RANKED.has(provider.main) ? provider.main : needs.find((each) => RANKED.has(each));
+  if (!need) return null;
+  const own = provider.strengths[need]!;
+  const others = CARD_FACES[need].filter((face) => face.id !== id).slice(0, 3);
+  return {
+    label: LABELS[need],
+    own,
+    items: others.map((face) => ({
+      id: face.id,
+      name: PROVIDERS[face.id].name,
+      href: integrationPath(face.id),
+      logo: `/providers/${face.id}.svg`,
+      stat: face.stat,
+      line: face.line,
+    })),
+  };
+}
