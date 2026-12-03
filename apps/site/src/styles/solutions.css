@@ -534,6 +534,7 @@ ol.sol-steps h3 {
 .int-strength-cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+  align-content: start;
   gap: 12px;
   margin: 0;
   padding: 0;

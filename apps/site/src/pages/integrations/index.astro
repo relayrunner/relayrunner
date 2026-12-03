@@ -350,7 +350,9 @@ const first = cellKey("linux", 2);
     );
     nav.hidden = false;
 
+    let current = "all";
     const show = (need: string) => {
+      current = need;
       for (const button of nav.querySelectorAll<HTMLButtonElement>("[data-need]")) {
         button.setAttribute("aria-pressed", String(button.dataset.need === need));
       }
@@ -368,9 +370,23 @@ const first = cellKey("linux", 2);
       grid.append(...order);
     };
 
+    // Beside the list, the grid keeps the height of "Everything", so the note under it stays put as
+    // the situation changes. On a phone the list is a row above the cards, and the grid fits them.
+    const wide = window.matchMedia("(min-width: 761px)");
+    const holdHeight = () => {
+      const need = current;
+      grid.style.minHeight = "";
+      if (!wide.matches) return;
+      show("all");
+      grid.style.minHeight = `${grid.offsetHeight}px`;
+      show(need);
+    };
+
     nav.addEventListener("click", (event) => {
       const button = (event.target as Element).closest<HTMLButtonElement>("[data-need]");
       if (button) show(button.dataset.need!);
     });
+    holdHeight();
+    window.addEventListener("resize", holdHeight);
   }
 </script>
