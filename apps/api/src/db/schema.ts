@@ -1861,7 +1861,7 @@ export const aiCache = sqliteTable(
   },
   (table) => [
     index("ai_cache_expires_idx").on(table.expiresAt),
-    // Turning off AI deletes a workspace's answers (setWorkspaceAi).
+    // Deleting a workspace's saved answers (deleteAiAnswers).
     index("ai_cache_workspace_idx").on(table.workspaceId),
   ],
 );

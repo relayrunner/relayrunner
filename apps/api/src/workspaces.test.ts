@@ -509,7 +509,7 @@ describe("skipping runners that stop picking up jobs", () => {
     const { cookie } = await signIn();
     const { workspace, cookie: jar } = await createWorkspace(cookie, "Ai", "ai-on");
     const read = await request(`${workspace.id}/ai`, jar);
-    expect(await read.json()).toEqual({ offAt: null });
+    expect(await read.json()).toEqual({ offAt: null, saved: false });
 
     const off = await request(`${workspace.id}/ai`, jar, "PUT", { enabled: false });
     expect(await off.json()).toEqual({ enabled: false, previous: true });
@@ -517,13 +517,53 @@ describe("skipping runners that stop picking up jobs", () => {
       offAt: expect.any(String),
     });
     await request(`${workspace.id}/ai`, jar, "PUT", { enabled: true });
-    expect(await (await request(`${workspace.id}/ai`, jar)).json()).toEqual({ offAt: null });
+    expect(await (await request(`${workspace.id}/ai`, jar)).json()).toEqual({
+      offAt: null,
+      saved: false,
+    });
 
     const member = await testing.joinWorkspace(env, workspace.id, "member");
     const denied = await request(`${workspace.id}/ai`, member.cookie, "PUT", { enabled: false });
     expect(denied.status).toBe(403);
     const bad = await request(`${workspace.id}/ai`, jar, "PUT", { enabled: "yes" });
     expect(bad.status).toBe(400);
+  });
+
+  test("turning AI off keeps its saved answers; deleting them is a separate owner action", async () => {
+    const { cookie } = await signIn();
+    const { workspace, cookie: jar } = await createWorkspace(cookie, "Ai", "ai-answers");
+    const db = createDb(env.DB);
+    await db.insert(schema.jobType).values({
+      workspaceId: workspace.id,
+      repositoryId: 1,
+      workflow: "CI",
+      job: "suite",
+      kind: "test",
+      confidence: 0.9,
+      classifiedAt: new Date(),
+    });
+    await db.insert(schema.aiCache).values({
+      key: `ai-answers-${workspace.id}`,
+      workspaceId: workspace.id,
+      feature: "failure_cause",
+      answers: "{}",
+      expiresAt: new Date(Date.now() + 86_400_000),
+    });
+
+    await request(`${workspace.id}/ai`, jar, "PUT", { enabled: false });
+    expect(await (await request(`${workspace.id}/ai`, jar)).json()).toMatchObject({ saved: true });
+
+    const member = await testing.joinWorkspace(env, workspace.id, "member");
+    const denied = await request(`${workspace.id}/ai/answers`, member.cookie, "DELETE");
+    expect(denied.status).toBe(403);
+
+    const deleted = await request(`${workspace.id}/ai/answers`, jar, "DELETE");
+    expect(await deleted.json()).toEqual({ saved: false });
+    expect(await (await request(`${workspace.id}/ai`, jar)).json()).toMatchObject({ saved: false });
+    // Still off: deleting doesn't change the switch.
+    expect(await (await request(`${workspace.id}/ai`, jar)).json()).toMatchObject({
+      offAt: expect.any(String),
+    });
   });
 
   test("retries are off by default, and an owner turns them on", async () => {

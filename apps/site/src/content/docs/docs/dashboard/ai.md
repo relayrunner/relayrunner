@@ -28,6 +28,10 @@ Cloudflare's Clef decision models answer: Clef sorts job types and the faster Cl
 ## Turn it on or off
 
 1. Open **Settings → General**. Owners and admins can change it.
-2. Check or clear **Use AI in this workspace**.
+2. Check or clear **Label jobs and failures with AI**.
 
-Turning it off stops AI right away, deletes the answers it saved, and History and Performance go back to how they looked without it.
+Turning it off stops AI right away and hides its labels, so History and Performance look as they would without it. The labels stay saved and come back if you turn AI on again.
+
+## Delete saved labels
+
+In **Settings → General**, **Delete saved labels** deletes every job type and failure cause AI saved, after you confirm. You can't undo it. If AI is still on, it labels jobs again as they run.

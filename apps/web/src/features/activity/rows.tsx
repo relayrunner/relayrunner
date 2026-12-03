@@ -18,6 +18,7 @@ import {
   RotateCw,
   ScrollText,
   Sparkles,
+  Trash2,
   Unplug,
   UserCheck,
   UserMinus,
@@ -137,7 +138,9 @@ function settingsSentence(item: ActivityItem) {
         ? `turned on automatic retries, up to ${item.data.max} per run`
         : "turned off automatic retries";
     case "settings.ai":
-      return item.data.enabled ? "turned on AI features" : "turned off AI features";
+      return item.data.enabled ? "turned on AI labels" : "turned off AI labels";
+    case "settings.ai_answers_deleted":
+      return "deleted saved AI labels";
     case "settings.job_logs":
       return item.data.logs === "off"
         ? "stopped sending job logs"
@@ -194,6 +197,7 @@ const EVENT_ICONS = {
   "settings.job_size": Cpu,
   "settings.retries": RotateCw,
   "settings.ai": Sparkles,
+  "settings.ai_answers_deleted": Trash2,
   "settings.job_logs": ScrollText,
   "settings.log_bucket": Archive,
   "settings.log_destination": Archive,

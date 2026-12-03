@@ -116,7 +116,7 @@ describe("classifyJobTypes", () => {
     expect(suite.legs?.every((leg) => leg.type === "test")).toBe(true);
     expect(report.workflows.find((w) => w.workflow === "Release")?.jobs[0]?.type).toBe("deploy");
 
-    // Turning AI off deletes the model's answers; names still say theirs.
+    // Turning AI off hides the model's answers; names still say theirs.
     await setWorkspaceAi(createDb(env.DB), workspaceId, false, null);
     const after = await jobTimesReport(createDb(env.DB), workspaceId);
     expect(after.workflows.flatMap((w) => w.jobs).flatMap((j) => j.type ?? [])).toEqual(["lint"]);

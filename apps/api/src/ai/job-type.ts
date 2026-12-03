@@ -11,7 +11,7 @@ import type { Env } from "../env.ts";
 import { partOf, type Part, type StepTime } from "../reports/step-phases.ts";
 import { classify, defineClassifier } from "./classify.ts";
 import { nameType } from "./job-type-rules.ts";
-import { aiAccess } from "./settings.ts";
+import { aiAccess, aiTurnedOff } from "./settings.ts";
 
 export const JOB_TYPES = {
   lint: "Static checks that don't run the code: lint, format, type checks, or security, secret and dependency scans",
@@ -98,11 +98,16 @@ const SURE = 0.7;
 
 /**
  * The workspace's job types as a lookup: the name's own type first (job-type-rules.ts), else the
- * model's, else null. Reports call it once per row, so each job's answer is worked out once.
+ * model's, else null. The model's answers stay hidden while the workspace has AI turned off. Reports
+ * call it once per row, so each job's answer is worked out once.
  */
 export async function readJobTypes(db: Db, workspaceId: string) {
+  const [off, rows] = await Promise.all([
+    aiTurnedOff(db, workspaceId),
+    readAnswers(db, workspaceId),
+  ]);
   const answers = new Map(
-    (await readAnswers(db, workspaceId)).map((row) => [
+    (off ? [] : rows).map((row) => [
       jobTypeKey(row.repositoryId, row.workflow, row.job),
       row.confidence >= SHOWN ? (row.kind as JobType) : null,
     ]),
