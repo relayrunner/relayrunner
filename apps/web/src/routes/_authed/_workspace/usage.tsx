@@ -341,8 +341,8 @@ function Routed({ report, range }: { report: UsageReport; range: TimeRange }) {
   const trend = (now: number, before: number | undefined) => {
     if (!before) return undefined;
     const change = Math.round(((now - before) / before) * 100);
-    if (change === 0) return `Same as ${trendPhrase(range)}`;
-    return `${change > 0 ? "Up" : "Down"} ${Math.abs(change)}% on ${trendPhrase(range)}`;
+    if (change === 0) return "No change";
+    return `${change > 0 ? "Up" : "Down"} ${Math.abs(change)}%`;
   };
   return (
     <div className="grid gap-2">
@@ -352,12 +352,14 @@ function Routed({ report, range }: { report: UsageReport; range: TimeRange }) {
           value={<Count value={routed.jobs} />}
           detail={`${share(routed.jobs, totals.jobs)} of ${count(totals.jobs)} jobs`}
           note={trend(routed.jobs, routed.prior?.jobs)}
+          noteTitle={`Compared with ${trendPhrase(range)}`}
         />
         <StatTile
           label="Minutes routed"
           value={<Count value={routed.minutes} />}
           detail={`${share(routed.minutes, totals.billedMinutes)} of ${count(totals.billedMinutes)} billed min`}
           note={trend(routed.minutes, routed.prior?.minutes)}
+          noteTitle={`Compared with ${trendPhrase(range)}`}
         />
       </div>
       {routed.kept && (
