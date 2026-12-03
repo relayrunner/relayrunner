@@ -3,7 +3,7 @@ import { isAutoRelay, relayInputs } from "@relayrunner/runner-order";
 import { autoPick, relayJobOf } from "../routing/auto-jobs.ts";
 import type { Env } from "../env.ts";
 import { runAttemptTriggeringActor, workflowJobStatus } from "../github/actions-api.ts";
-import { appInstallationToken } from "../github/github-app.ts";
+import { workspaceInstallationToken } from "../github/workspace-token.ts";
 import { createCheckRun } from "../github/repos-api.ts";
 import { DEFAULT_RUNNER_GROUP_ID, deleteRunner, type RunnerScope } from "../github/runners-api.ts";
 import { fetchOneGroupAccess, groupBlocksRepo } from "../github/github-runners.ts";
@@ -75,6 +75,9 @@ export interface PickWork {
   // When GitHub queued the job (epoch ms), so each pick can say how long the relay has waited.
   // Missing on work stored before this field existed.
   queuedAt?: number;
+  // The job's workspace, whose Router holds the installation token every pick reuses. Missing on
+  // work stored before this field existed.
+  workspaceId?: string;
 }
 
 /**
@@ -183,7 +186,7 @@ export class PickRunner extends DurableObject<Env> {
     let stage: PickStage = "token";
     try {
       [token, scope] = await Promise.all([
-        appInstallationToken(this.env, work.installationId),
+        workspaceInstallationToken(this.env, work.workspaceId, work.installationId),
         installationRunnerScope(createDb(this.env.DB), work.installationId, work.repo),
       ]);
       stage = "status";

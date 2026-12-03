@@ -169,10 +169,10 @@ export class GitHubAccessError extends GitHubError {
  * GITHUB_RATE_LIMITED with a `Retry-After` from GitHub's own headers. GitHub's answer is the cause.
  */
 export class GitHubRateLimitError extends AppError {
-  constructor(detail: string, response?: Response) {
+  constructor(detail: string, response?: Response, retryAfter?: number) {
     super("GITHUB_RATE_LIMITED", {
       cause: new Error(detail),
-      retryAfter: response && retryAfterSeconds(response),
+      retryAfter: response ? retryAfterSeconds(response) : retryAfter,
     });
   }
 }

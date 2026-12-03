@@ -11,7 +11,7 @@ import {
   runAttemptTriggeringActor,
   workflowJobRunner,
 } from "../github/actions-api.ts";
-import { appInstallationToken } from "../github/github-app.ts";
+import { workspaceInstallationToken } from "../github/workspace-token.ts";
 import { deleteRunner } from "../github/runners-api.ts";
 import { installationRunnerScope } from "../github/installations.ts";
 import {
@@ -126,7 +126,7 @@ export class ProviderTakeover extends DurableObject<Env> {
       .where(eq(schema.workspace.id, work.workspaceId))
       .limit(1);
     if (workspace?.skip === false) return "off";
-    const token = await appInstallationToken(this.env, work.installationId);
+    const token = await workspaceInstallationToken(this.env, work.workspaceId, work.installationId);
     const router = this.env.ROUTER.getByName(work.workspaceId);
     const job = await workflowJobRunner(token, work.repo, work.jobId);
     if (job?.status !== "queued") {
@@ -174,7 +174,7 @@ export class ProviderTakeover extends DurableObject<Env> {
   // it). Written to job_retry first, like an automatic retry, so a retry of the same attempt can't
   // also re-run it, and the retry's pick moves the provider that missed to the end of the order.
   private async rerun(work: TakeoverWork) {
-    const token = await appInstallationToken(this.env, work.installationId);
+    const token = await workspaceInstallationToken(this.env, work.workspaceId, work.installationId);
     const status = await runAttemptStatus(token, work.repo, work.runId, work.runAttempt);
     if (status !== "completed") {
       if (Date.now() - work.queuedAt > RERUN_GIVE_UP_MS) return "gave_up";

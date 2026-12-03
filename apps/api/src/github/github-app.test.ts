@@ -4,8 +4,11 @@ import { clearListedPages, GitHubAccessError, GitHubRateLimitError } from "./git
 import {
   appInstallationToken,
   appJwt,
+  cachedInstallationToken,
   clearInstallationTokens,
   importAppPrivateKey,
+  installationTokenWithExpiry,
+  keepInstallationToken,
 } from "./github-app.ts";
 import { userCanReadRepo, userCanWriteRepo } from "./repos-api.ts";
 import {
@@ -84,6 +87,41 @@ describe("installation tokens", () => {
     expect(await appInstallationToken(env, 1, now)).toBe("ghs_1");
     expect(await appInstallationToken(env, 2, now)).toBe("ghs_2");
     expect(await appInstallationToken(env, 1, now)).toBe("ghs_1");
+  });
+
+  test("backs off every mint after GitHub refuses one, using the held token meanwhile", async () => {
+    expect(await appInstallationToken(env, 1, now)).toBe("ghs_1");
+    vi.stubGlobal("fetch", async () => {
+      mints += 1;
+      return new Response("rate limited", { status: 429, headers: { "retry-after": "120" } });
+    });
+    // Inside the reuse margin a fresh mint is tried; refused, the old token still has 4 minutes.
+    const late = now + 56 * 60_000;
+    expect(await appInstallationToken(env, 1, late)).toBe("ghs_1");
+    expect(mints).toBe(2);
+    // Blocked: no installation asks GitHub until `retry-after` passes.
+    expect(await appInstallationToken(env, 1, late + 1_000)).toBe("ghs_1");
+    await expect(appInstallationToken(env, 2, late + 1_000)).rejects.toMatchObject({
+      code: "GITHUB_RATE_LIMITED",
+      retryAfter: 119,
+    });
+    expect(mints).toBe(2);
+    // Once it passes, GitHub is asked again.
+    await expect(appInstallationToken(env, 2, late + 121_000)).rejects.toBeInstanceOf(
+      GitHubRateLimitError,
+    );
+    expect(mints).toBe(3);
+  });
+
+  test("hands out the token's expiry and keeps tokens minted elsewhere", async () => {
+    expect(await installationTokenWithExpiry(env, 1, now)).toEqual({
+      token: "ghs_1",
+      expiresAt: now + 60 * 60_000,
+    });
+    keepInstallationToken(2, { token: "ghs_router", expiresAt: now + 60 * 60_000 });
+    expect(cachedInstallationToken(2, now)?.token).toBe("ghs_router");
+    expect(await appInstallationToken(env, 2, now)).toBe("ghs_router");
+    expect(mints).toBe(1);
   });
 });
 

@@ -275,6 +275,7 @@ export async function processWebhook(
           installationId: message.installationId,
           repo: message.repository.fullName,
           ...queuedAtOf(message.job.createdAt),
+          ...(lookup.workspaceId ? { workspaceId: lookup.workspaceId } : {}),
         });
       }
       return { ...job, handler: "pick", labels: message.job.labels };

@@ -20,7 +20,12 @@ import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import type { QueueEntry } from "@relayrunner/machine-protocol";
 import { GitHubRateLimitError } from "../github/github-api.ts";
-import { appInstallationToken, orgAppSlugs } from "../github/github-app.ts";
+import {
+  appInstallationToken,
+  installationTokenWithExpiry,
+  orgAppSlugs,
+} from "../github/github-app.ts";
+import type { SharedTokenAnswer } from "../github/workspace-token.ts";
 import { userCanReadRepo } from "../github/repos-api.ts";
 import { listRunners, type GitHubRunner, type RunnerScope } from "../github/runners-api.ts";
 import { installationRunnerScope } from "../github/installations.ts";
@@ -217,6 +222,26 @@ export class Router extends DurableObject<Env> {
   // The hosted providers whose GitHub App is installed on an org, by installation id; null when
   // GitHub couldn't say.
   private providerApps = new Recent<number, HostedProviderId[] | null>(1_000);
+
+  /**
+   * The installation's GitHub token, shared by every pick, takeover and machine job of the
+   * workspace (src/github/workspace-token.ts). Held in this object's memory, never in storage,
+   * and reused until 5 minutes before it expires. A refusal for the App's token limit comes back as
+   * an answer, since an error's class doesn't survive the call.
+   */
+  async installationToken(installationId: number): Promise<SharedTokenAnswer> {
+    try {
+      const { token, expiresAt } = await installationTokenWithExpiry(this.env, installationId);
+      return { token, expiresAt };
+    } catch (error) {
+      if (!(error instanceof GitHubRateLimitError)) throw error;
+      return {
+        rateLimited: true,
+        retryAfter: error.retryAfter,
+        message: error.message,
+      };
+    }
+  }
 
   /**
    * An org's (or repo's) self-hosted runners for the dashboard's Runners and Router pages, reused
