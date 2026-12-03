@@ -56,6 +56,8 @@ const API_EVENTS = [
   "email.send_failed",
   "email.sent",
   "evaluation.cancel_failed",
+  "evaluation.workflow_not_started",
+  "evaluation.workflow_not_stopped",
   "github.enterprise_read_failed",
   "github.membership_sync_skipped",
   "github.rate_limit_read_failed",

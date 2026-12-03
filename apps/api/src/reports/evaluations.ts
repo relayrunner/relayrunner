@@ -57,6 +57,7 @@ import { hostedRunner } from "../ingest/runner-waits.ts";
 const DAY_MS = 24 * 60 * 60 * 1000;
 import type { JobContext } from "../routing/routing.ts";
 import { log } from "../log.ts";
+import { errorMessage } from "../errors.ts";
 import { enqueueOperatorPing } from "../operator/ping-queue.ts";
 
 const table = schema.evaluation;
@@ -248,6 +249,7 @@ export async function startEvaluation(env: Env, db: Db, request: StartRequest) {
     startedById: request.userId,
   });
   await enqueueOperatorPing({ kind: "evaluation", evaluationId: id });
+  await startEvaluationWorkflow(env, id);
 
   if (request.push) await lookForPushRun(env, db, id);
   else await dispatch(env, db, id);
@@ -424,11 +426,22 @@ export async function cancelEvaluation(env: Env, db: Db, workspaceId: string, id
   if (!row) throw new AppError("NOT_FOUND");
   if (!ACTIVE.includes(row.state)) return;
   await finish(db, id, "cancelled", null);
+  await stopEvaluationWorkflow(env, id);
   if (row.runId) {
     const token = await appInstallationToken(env, row.installationId);
     const error = await cancelRun(token, row.repositoryFullName, row.runId);
     if (error) log.warn("evaluation.cancel_failed", "evaluation cancel failed", { id, error });
   }
+}
+
+/** Stops a cancelled evaluation's Workflow; one already stopped, or never started, is fine. */
+async function stopEvaluationWorkflow(env: Env, id: string) {
+  const workflow = await evaluationWorkflow(env, id).catch(() => null);
+  await workflow
+    ?.terminate()
+    .catch((error: unknown) =>
+      log.warn("evaluation.workflow_not_stopped", "evaluation workflow not stopped", { id, error }),
+    );
 }
 
 function finish(db: Db, id: string, state: State, error: string | null) {
@@ -523,41 +536,160 @@ const defaultSleep = (ms: number) => new Promise((resolve) => setTimeout(resolve
 
 /**
  * On an evaluation run's `completed`: re-run it as the next attempt, or finish. Only the attempt
- * running now counts, and raising `attempt` claims the re-run, so a redelivered event can't start
- * a second one. A failed or cancelled attempt ends the evaluation.
+ * running now counts. An evaluation with a Workflow (src/workflows/evaluation.ts) gets the event
+ * and moves on there; one started before it existed moves on here.
  */
 export async function advanceEvaluation(env: Env, db: Db, message: WorkflowRunMessage) {
   const { run, repository } = message;
   if (message.action !== "completed") return;
   const row = await db
-    .select()
+    .select({ id: table.id, state: table.state, attempt: table.attempt })
     .from(table)
     .where(and(eq(table.repositoryId, repository.id), eq(table.runId, run.id)))
     .get();
   if (!row || row.state !== "running" || row.attempt !== run.runAttempt) return;
-  if (run.conclusion !== "success") {
-    await finish(
-      db,
-      row.id,
-      "failed",
-      await failedRunText(db, run.id, run.runAttempt, run.conclusion),
-    );
+  const finished: FinishedAttempt = { runAttempt: run.runAttempt, conclusion: run.conclusion };
+  const workflow = await evaluationWorkflow(env, row.id);
+  if (workflow) {
+    await workflow.sendEvent({ type: ATTEMPT_FINISHED, payload: finished });
     return;
   }
-  if (run.runAttempt >= row.runs) {
-    await finish(db, row.id, "done", null);
-    return;
+  if ((await settleAttempt(db, row.id, finished)) !== "rerun") return;
+  const error = await rerunAttempt(env, db, row.id).then(
+    () => null,
+    (error: unknown) => errorMessage(error),
+  );
+  if (error) await failRerun(db, row.id, run.runAttempt + 1, error);
+}
+
+/** The event an evaluation's Workflow waits for when one of its attempts finishes. */
+export const ATTEMPT_FINISHED = "attempt_finished";
+
+/** How an evaluation's attempt ended, from its run's `completed` event. */
+export interface FinishedAttempt {
+  runAttempt: number;
+  conclusion: string | null;
+}
+
+/**
+ * The running Workflow instance for an evaluation, or null for one started before evaluations had
+ * a Workflow, or whose instance stopped. Any other error throws, so the webhook is retried.
+ */
+async function evaluationWorkflow(env: Env, id: string) {
+  if (!env.EVALUATIONS) return null;
+  try {
+    const instance = await env.EVALUATIONS.get(id);
+    const { status } = await instance.status();
+    return status === "errored" || status === "terminated" || status === "complete"
+      ? null
+      : instance;
+  } catch (error) {
+    if (/not[ _]found/i.test(errorMessage(error))) return null;
+    throw error;
+  }
+}
+
+/**
+ * Starts the Workflow that sees a new evaluation through. Without one, the webhooks move it on as
+ * before, so a failure here only logs.
+ */
+async function startEvaluationWorkflow(env: Env, id: string) {
+  if (!env.EVALUATIONS) return;
+  await env.EVALUATIONS.create({ id, params: { evaluationId: id } }).catch((error: unknown) =>
+    log.error("evaluation.workflow_not_started", "evaluation workflow not started", {
+      id,
+      error,
+    }),
+  );
+}
+
+/**
+ * After an attempt finished: ends the evaluation on a failed attempt or its last one, or claims the
+ * next attempt by raising `attempt` ("rerun": call rerunAttempt next). "stale" means the event
+ * was for an attempt that isn't running now, such as a redelivered one.
+ */
+export async function settleAttempt(
+  db: Db,
+  id: string,
+  { runAttempt, conclusion }: FinishedAttempt,
+): Promise<"rerun" | "ended" | "stale"> {
+  const row = await db
+    .select({ state: table.state, attempt: table.attempt, runs: table.runs, runId: table.runId })
+    .from(table)
+    .where(eq(table.id, id))
+    .get();
+  if (!row?.runId || row.state !== "running" || row.attempt !== runAttempt) return "stale";
+  if (conclusion !== "success") {
+    await finish(db, id, "failed", await failedRunText(db, row.runId, runAttempt, conclusion));
+    return "ended";
+  }
+  if (runAttempt >= row.runs) {
+    await finish(db, id, "done", null);
+    return "ended";
   }
   const claimed = await db
     .update(table)
-    .set({ attempt: run.runAttempt + 1 })
-    .where(and(eq(table.id, row.id), eq(table.attempt, run.runAttempt), eq(table.state, "running")))
+    .set({ attempt: runAttempt + 1 })
+    .where(and(eq(table.id, id), eq(table.attempt, runAttempt), eq(table.state, "running")))
     .returning({ id: table.id });
-  if (claimed.length === 0) return;
+  return claimed.length ? "rerun" : "stale";
+}
+
+/** Asks GitHub to re-run an evaluation's run as its next attempt. Throws when GitHub refuses. */
+export async function rerunAttempt(env: Env, db: Db, id: string) {
+  const row = await db.select().from(table).where(eq(table.id, id)).get();
+  if (!row?.runId || row.state !== "running") return;
   const token = await appInstallationToken(env, row.installationId);
-  const error = await rerunRun(token, row.repositoryFullName, run.id);
-  if (error)
-    await finish(db, row.id, "failed", `GitHub didn't start run ${run.runAttempt + 1}: ${error}`);
+  const error = await rerunRun(token, row.repositoryFullName, row.runId);
+  if (error) throw new Error(error);
+}
+
+/** Ends an evaluation whose next attempt GitHub wouldn't start. */
+export async function failRerun(db: Db, id: string, attempt: number, error: string) {
+  await finish(db, id, "failed", `GitHub didn't start run ${attempt}: ${error}`);
+}
+
+/**
+ * Where an evaluation without its run yet stands, for its Workflow: still waiting with `msLeft`
+ * before it gives up, running, or ended. A branch evaluation waits PUSH_WAIT_MS for its push's
+ * run; one waiting for workflow_dispatch waits WAITING_MS.
+ */
+export async function waitingState(
+  db: Db,
+  id: string,
+  now = Date.now(),
+): Promise<{ state: "waiting"; msLeft: number } | { state: "running" } | { state: "ended" }> {
+  const row = await db
+    .select({ state: table.state, headSha: table.headSha, createdAt: table.createdAt })
+    .from(table)
+    .where(eq(table.id, id))
+    .get();
+  if (!row || !ACTIVE.includes(row.state)) return { state: "ended" };
+  if (row.state === "running") return { state: "running" };
+  const waitMs = row.headSha ? PUSH_WAIT_MS : WAITING_MS;
+  return { state: "waiting", msLeft: row.createdAt.getTime() + waitMs - now };
+}
+
+/** Ends an evaluation that never got its run. */
+export async function giveUpWaiting(db: Db, id: string) {
+  const row = await db.select({ headSha: table.headSha }).from(table).where(eq(table.id, id)).get();
+  await finish(
+    db,
+    id,
+    "failed",
+    row?.headSha ? "The push never started the workflow." : "workflow_dispatch was never added.",
+  );
+}
+
+/** Ends a running evaluation whose attempt never finished. */
+export async function giveUpAttempt(db: Db, id: string) {
+  const row = await db
+    .select({ state: table.state, attempt: table.attempt })
+    .from(table)
+    .where(eq(table.id, id))
+    .get();
+  if (row?.state !== "running") return;
+  await finish(db, id, "failed", `Run ${row.attempt} didn't finish within a day.`);
 }
 
 /**

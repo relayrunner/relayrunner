@@ -208,6 +208,14 @@
   // deploys with the pushed digest, so a deploy needs Docker only when an image changed (Workers
   // Builds has it). Plain `wrangler deploy` would rebuild both images every time. `wrangler dev`
   // builds them from these Dockerfiles.
+  // One instance per provider evaluation (src/workflows/evaluation.ts). Deploying creates it.
+  "workflows": [
+    {
+      "name": "relayrunner-evaluations",
+      "binding": "EVALUATIONS",
+      "class_name": "EvaluationWorkflow",
+    },
+  ],
   "containers": [
     {
       "class_name": "ContainerRunner",
