@@ -51,6 +51,7 @@ import {
 import { ExportMenu } from "@/components/export-menu";
 import { JobLengths } from "@/components/job-lengths";
 import { RouterFlowChart } from "@/components/router-flow";
+import { ShareUsage } from "@/components/share-usage";
 import { RunnerLink } from "@/components/runner-link";
 import { FLOW_MEASURES, FLOW_RAN_ON, type FlowMeasure, type FlowRanOn } from "@/lib/router-flow";
 import type { ExportColumn } from "@/lib/table-export";
@@ -211,6 +212,9 @@ function Overview({ loaded }: { loaded: UsageData }) {
           onChange={(next) => setSearch(ranges.toSearch(next))}
         />
         <RunFilterBar range={range} value={filters} onChange={setSearch} />
+        <div className="ml-auto">
+          <ShareUsage range={range} />
+        </div>
       </div>
       {hasRunFilters(filters) && report.days > RAW_RETENTION_DAYS && (
         <p className="text-sm text-muted-foreground">

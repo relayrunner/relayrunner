@@ -44,6 +44,7 @@ import type {
   FullMachine,
   GithubActor,
   MachineSharing,
+  MachineUnhealthy,
   NotSharedMachine,
 } from "@relayrunner/activity";
 import type { AccountUsage } from "../providers/actions-billing.ts";
@@ -673,6 +674,7 @@ import {
   spendText,
   startLimitText,
   turnedOffText,
+  unhealthyMachinesText,
   type SkipReason,
   type SpendUsage,
   type StartLimit,
@@ -701,6 +703,8 @@ export interface SkippedStep {
   // provider_no_access: why the provider can't run the job's repo.
   access?: ProviderAccess;
   unhealthy?: Unhealthy;
+  // machine_unhealthy: the machines that fit but keep failing jobs in setup.
+  unhealthyMachines?: MachineUnhealthy[];
   // no_size: the job's size, in vCPUs.
   vcpus?: number;
 }
@@ -740,6 +744,8 @@ export type MachinePick =
   // `machineIds`: the full machines' ids, for counting the jobs waiting on each (Router.drain).
   | { full: FullMachine[]; machineIds?: string[] }
   | { rateLimited: true }
+  // Every machine that fits and was free keeps failing jobs in setup (src/routing/machine-health.ts).
+  | { unhealthy: MachineUnhealthy[] }
   // Only for a re-run (Router.reroute): no machine took it, but one that fits it and admits it is
   // offline or paused, so it may yet.
   | { offline: true }
@@ -861,7 +867,9 @@ export function retryOrder(
 export async function decideRoute(
   order: RunnerOrder,
   job: RouteRequest,
-  pickMachine: () => Promise<MachinePick>,
+  // `ignoreHealth`: when nothing else can take the job, a machine skipped for failing jobs in setup
+  // may still take it.
+  pickMachine: (ignoreHealth?: boolean) => Promise<MachinePick>,
   githubUsage: () => Promise<AccountUsage | null> = async () => null,
   health: HealthCheck = async () => null,
   spend: SpendCheck = async () => ({ account: "", spentUsd: 0 }),
@@ -897,6 +905,8 @@ export async function decideRoute(
           skipped.push({ key, reason: "machine_full", full: pick.full });
         else if (pick && "rateLimited" in pick)
           skipped.push({ key, reason: "github_rate_limited" });
+        else if (pick && "unhealthy" in pick)
+          skipped.push({ key, reason: "machine_unhealthy", unhealthyMachines: pick.unhealthy });
         else skipped.push({ key, reason: "no_machine" });
       }
     } else if (key === "github") {
@@ -985,9 +995,18 @@ export async function decideRoute(
       }
     }
   }
-  // Nothing fits: a provider skipped only for how it's been going (slow pickups, a recent miss in
-  // this repo) still beats failing the relay. Its takeover moves the job on if it misses again.
-  let fallback = skipped.findIndex((step) => step.reason === "provider_unhealthy");
+  // Nothing fits: a step skipped only for how it's been going (slow pickups, jobs failing in setup
+  // on a machine, a recent miss in this repo) still beats failing the relay. A provider's takeover
+  // moves the job on if it misses again; a machine's job is its trial.
+  let fallback = skipped.findIndex(
+    (step) => step.reason === "provider_unhealthy" || step.reason === "machine_unhealthy",
+  );
+  if (fallback >= 0 && skipped[fallback].key === "machine") {
+    const pick = await pickMachine(true);
+    if (typeof pick === "string")
+      return { runner: pick, step: "machine", skipped: skipped.slice(0, fallback), notInOrder };
+    fallback = skipped.findIndex((step) => step.reason === "provider_unhealthy");
+  }
   if (fallback < 0)
     fallback = skipped.findIndex(
       (step) => step.reason === "provider_no_access" && step.access?.cause === "missed",
@@ -1032,6 +1051,7 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
       paused = [],
       notShared = [],
       full = [],
+      unhealthyMachines = [],
       minutes,
       spend,
       starts,
@@ -1062,6 +1082,8 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
           return notSharedText(notShared);
         case "machine_full":
           return fullText(full);
+        case "machine_unhealthy":
+          return unhealthyMachinesText(unhealthyMachines);
         case "github_rate_limited":
           return "GitHub's API limit for this org was reached, so no machine could be checked";
         case "too_many_labels":

@@ -1,3 +1,4 @@
+import { track, usePage } from "@/lib/analytics";
 import { CheckIcon, CopyIcon, DownloadIcon, LoaderCircleIcon } from "lucide-react";
 import { useRouteContext, useSearch } from "@tanstack/react-router";
 import { type ReactNode, useRef, useState } from "react";
@@ -38,6 +39,9 @@ const LABELS = {
 export function ShareChart({ name, repo }: { name: string; repo?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const scope = useScope(repo);
+  const page = usePage();
+  const shared = (action: "copy" | "download") =>
+    track("chart_image_copied", { action, page: page() });
   const image = () => {
     const card = ref.current?.closest<HTMLElement>(CHART_CARDS);
     return card ? draw(card, scope) : Promise.reject(new Error("No chart card"));
@@ -49,6 +53,7 @@ export function ShareChart({ name, repo }: { name: string; repo?: string }) {
           kind="copy"
           icon={<CopyIcon aria-hidden />}
           run={async () => {
+            shared("copy");
             const png = image();
             try {
               // Safari only allows the write inside the click, so it gets the image as a promise.
@@ -61,14 +66,17 @@ export function ShareChart({ name, repo }: { name: string; repo?: string }) {
         <ImageButton
           kind="download"
           icon={<DownloadIcon aria-hidden />}
-          run={async () => downloadBlob(await image(), name, "png")}
+          run={async () => {
+            shared("download");
+            downloadBlob(await image(), name, "png");
+          }}
         />
       </TooltipProvider>
     </div>
   );
 }
 
-function ImageButton({
+export function ImageButton({
   kind,
   icon,
   run,

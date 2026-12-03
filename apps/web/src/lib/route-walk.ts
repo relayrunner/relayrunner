@@ -6,6 +6,7 @@ import {
   startLimitText,
   startsPerWindow,
   turnedOffText,
+  unhealthyMachinesText,
   type FullMachine,
   type MinutesUsage,
   type NotSharedMachine,
@@ -95,6 +96,8 @@ function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
       return notSharedText(notShared, true);
     case "machine_full":
       return fullText(full, true);
+    case "machine_unhealthy":
+      return unhealthyMachinesText(step.unhealthyMachines ?? [], true);
     case "github_rate_limited":
       return "GitHub API limit reached";
     case "no_machine": {
@@ -158,6 +161,8 @@ function longSkip(walk: RouteWalk, step: SkippedStep): string {
       return notSharedText(notShared);
     case "machine_full":
       return fullText(full);
+    case "machine_unhealthy":
+      return `${unhealthyMachinesText(step.unhealthyMachines ?? [])}, until a job gets past setup there`;
     case "github_rate_limited":
       return "GitHub's API limit for this org was reached, so no machine could be checked";
     case "no_machine": {

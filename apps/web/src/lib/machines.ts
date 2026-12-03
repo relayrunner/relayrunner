@@ -1,6 +1,7 @@
 import { AppError } from "@relayrunner/errors";
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import type { MachineUnhealthy } from "@relayrunner/activity";
 import type { MachineDevice, MachineVm } from "./device.ts";
 /**
  * A machine jobs can route to (GET /api/machines): enrolled with `relayrunner connect`, or a
@@ -26,6 +27,11 @@ export type Machine = {
    * null when its own CLI did. Missing from an API that predates pausing.
    */
   paused?: { at: string; by: string | null } | null;
+  /**
+   * Set while the Router skips it because its jobs keep failing before they get going: its disk is
+   * full, or its last few jobs failed in "Set up job". Missing from an API that predates it.
+   */
+  unhealthy?: Omit<MachineUnhealthy, "machine"> | null;
   /** Whether the signed-in user may revoke it. Missing from an API that predates roles. */
   canRevoke?: boolean;
   /** "github" for a runner added from GitHub. Missing from an API that predates them. */
@@ -291,6 +297,13 @@ export function timeAgo(date: string | number, now = Date.now()) {
 export function pauseMachine(id: string) {
   return api<{ machine: Machine }>(`/machines/${encodeURIComponent(id)}/pause`, {
     method: "POST",
+  });
+}
+
+/** "Try again now": jobs go to a machine the Router skips for failing jobs in setup. */
+export function clearMachineHealth(id: string) {
+  return api<{ cleared: true }>(`/machines/${encodeURIComponent(id)}/health`, {
+    method: "DELETE",
   });
 }
 

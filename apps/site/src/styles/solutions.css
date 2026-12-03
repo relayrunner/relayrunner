@@ -461,8 +461,8 @@ ol.sol-steps h3 {
   font-size: 15px;
 }
 
-/* What each runner cloud is good at, on /integrations: a list of situations beside the cards, each
-   card a brand-colored label, one big number and a line under it, then plan and price. 4 across
+/* What each runner cloud is good at, on /integrations: a list of situations beside the cards
+   (src/styles/strength-cards.css). 4 across
    beside the list on desktop; on a phone the list is a row that scrolls sideways above 2 across. */
 .int-strengths {
   display: flex;
@@ -544,9 +544,13 @@ ol.sol-steps h3 {
 @media (max-width: 760px) {
   .int-strengths {
     flex-direction: column;
+    /* Stretch, so the situations row keeps the page's width and scrolls inside it instead of
+       growing to fit every chip and widening the whole page. */
+    align-items: stretch;
     gap: 16px;
   }
   .int-needs {
+    min-width: 0;
     /* Sticks just under the site header while the cards scroll. */
     top: 65px;
     z-index: 2;

@@ -1,26 +1,23 @@
 /**
  * PostHog on the landing pages and docs. The dashboard (apps/web/src/lib/analytics.ts) sends to the
- * same project, so a visitor who goes on to sign up is one person from first page to first job.
+ * same project.
  *
- * Nothing here names a domain, so moving between relayrunner.app and relayrunner.dev needs no
- * change: events go to `/ingest` on whatever host serves the page (worker/index.ts forwards them to
- * PostHog), and the ID cookie is set on that host's root domain (`cross_subdomain_cookie`), which
- * the dashboard's subdomain shares.
+ * It's cookieless: PostHog stores nothing in the browser and counts visitors with a hash its
+ * servers make from the IP address and browser, with a salt that changes daily. So there's no
+ * cookie banner, and a visitor counts once a day rather than once ever. Nothing is sent when the
+ * browser asks with Global Privacy Control.
  *
- * It only runs on the real site: not in `astro dev`, not on localhost, and not on preview URLs.
+ * Events go to `/ingest` on whatever host serves the page (worker/index.ts forwards them to
+ * PostHog), so nothing here names a domain.
+ *
+ * It only runs on the real site, on our own domains (@relayrunner/posthog-proxy/hosts): not in
+ * `astro dev`, not on localhost or preview URLs, and not on a copy of this repo deployed elsewhere.
  */
+import { analyticsEnabled } from "@relayrunner/posthog-proxy/hosts";
 import posthog from "posthog-js";
 
 /** The project's public token. It only lets a client send events, so it's fine in the bundle. */
 export const POSTHOG_TOKEN = "phc_rKhrH8DbYLh3TKrdXtZjP5agS5a8xmj8tsEn6EJhQpCE";
-
-/** Whether this page should send analytics: a production build, on the live domain. */
-export function analyticsEnabled(host: string, prod: boolean): boolean {
-  if (!prod) return false;
-  if (host === "localhost" || host === "127.0.0.1" || host === "[::1]") return false;
-  // Preview builds are served from workers.dev.
-  return !host.endsWith(".workers.dev");
-}
 
 /** The dashboard's link text for a click on a sign-up link, or null for any other link. */
 function dashboardLink(target: EventTarget | null): HTMLAnchorElement | null {
@@ -34,16 +31,14 @@ function dashboardLink(target: EventTarget | null): HTMLAnchorElement | null {
 
 export function startAnalytics() {
   if (!analyticsEnabled(location.hostname, import.meta.env.PROD)) return;
+  if ((navigator as { globalPrivacyControl?: boolean }).globalPrivacyControl === true) return;
   posthog.init(POSTHOG_TOKEN, {
     api_host: "/ingest",
     ui_host: "https://us.posthog.com",
     defaults: "2026-08-30",
-    // One ID across the site and app.<root>, and an operator's opt-out (set by the dashboard)
-    // applies here too.
-    cross_subdomain_cookie: true,
-    opt_out_capturing_persistence_type: "cookie",
-    // Anonymous visitors are counted without a person profile until they sign in.
-    person_profiles: "identified_only",
+    // Needs "Cookieless server hash mode" on in the PostHog project's settings, or events drop.
+    cookieless_mode: "always",
+    person_profiles: "never",
     disable_session_recording: true,
     disable_surveys: true,
   });

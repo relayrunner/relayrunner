@@ -127,10 +127,16 @@ export function updateHealth(
 /** What a pick does with a runner type: take it, take it as the trial job, or skip it. */
 export type HealthGate = "ok" | "trial" | Unhealthy;
 
+/** Whether a tripped runner may take its trial job: its timer ran out, and no trial is out. */
+export const trialDue = (
+  state: { retryAt: number; trialAt: number | null },
+  now: number,
+): boolean =>
+  now >= state.retryAt && (state.trialAt === null || now - state.trialAt >= TRIAL_TIMEOUT_MS);
+
 export function healthGate(state: LabelHealth | undefined, now: number): HealthGate {
   if (state?.trippedAt == null) return "ok";
-  if (now >= state.retryAt && (state.trialAt === null || now - state.trialAt >= TRIAL_TIMEOUT_MS))
-    return "trial";
+  if (trialDue(state, now)) return "trial";
   return { misses: state.misses, retryAt: state.retryAt };
 }
 

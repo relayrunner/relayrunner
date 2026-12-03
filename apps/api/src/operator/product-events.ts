@@ -1,6 +1,6 @@
 /**
- * Sends the product funnel to PostHog from the server: signups, App installs, machines connected
- * and jobs routed. The browser can miss these (a tab closed mid-install, a machine connected from
+ * Sends the product funnel to PostHog from the server: signups, App installs, machines connected,
+ * jobs routed or not, settings changes, members joining and agents connecting. The browser can miss these (a tab closed mid-install, a machine connected from
  * the CLI, a job routed while nobody was looking), so they come from D1 instead. The dashboard
  * (apps/web/src/lib/analytics.ts) identifies people by the same user id, so these join the
  * site and dashboard events in one funnel.
@@ -10,12 +10,21 @@
  * stored, so a skipped cron run skips its window. Our own workspaces and operators, and the test
  * accounts in OPERATOR_PINGS_IGNORE_GITHUB_IDS, are left out the same way. Does nothing without
  * POSTHOG_TOKEN.
+ *
+ * Events carry ids, enums and counts, never names: no person, workspace, repo, workflow or machine
+ * names. Someone who turned analytics off (user.analytics_off_at) never appears under their own id:
+ * their part in a workspace's event goes to the workspace instead, and their signup isn't sent.
  */
-import { and, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import type { ActivityEvent } from "@relayrunner/activity";
+import { and, eq, gte, inArray, isNotNull, like, lt, or, sql } from "drizzle-orm";
 import { type Db, createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import { internalWorkspaceIds } from "./internal-workspaces.ts";
-import { PING_WINDOW_MS, parseGithubIds, testAccounts } from "./operator-pings.ts";
+import {
+  loadExclusions,
+  PING_WINDOW_MS,
+  parseGithubIds,
+  type Uninstall,
+} from "./operator-pings.ts";
 import { log } from "../log.ts";
 
 const POSTHOG_BATCH_URL = "https://us.i.posthog.com/batch/";
@@ -54,26 +63,26 @@ export async function collectProductEvents(
   until: Date,
   ignoredGithubIds: number[] = [],
 ): Promise<ProductEvent[]> {
-  const tests = await testAccounts(db, ignoredGithubIds);
-  const ours = new Set([...(await internalWorkspaceIds(db)), ...tests.workspaces]);
+  const [{ ours, testUsers }, off] = await Promise.all([
+    loadExclusions(db, ignoredGithubIds),
+    optedOut(db),
+  ]);
+  // A person's own id, or null for someone who turned analytics off (or a test account).
+  const person = (id: string | null | undefined) =>
+    id && !off.has(id) && !testUsers.has(id) ? id : null;
   const events: ProductEvent[] = [];
 
   const signups = await db
-    .select({
-      id: schema.user.id,
-      name: schema.user.name,
-      createdAt: schema.user.createdAt,
-      role: schema.user.role,
-    })
+    .select({ id: schema.user.id, createdAt: schema.user.createdAt })
     .from(schema.user)
     .where(and(gte(schema.user.createdAt, since), lt(schema.user.createdAt, until)));
   for (const user of signups) {
-    if (user.role === "operator" || tests.users.has(user.id)) continue;
+    if (!person(user.id)) continue;
     events.push({
       event: "signed_up",
       distinct_id: user.id,
       timestamp: user.createdAt.toISOString(),
-      properties: { ...base(null), $set: { name: user.name } },
+      properties: base(null),
     });
   }
 
@@ -84,8 +93,6 @@ export async function collectProductEvents(
   const installs = await db
     .select({
       id: schema.workspace.id,
-      name: schema.workspace.name,
-      slug: schema.workspace.slug,
       createdAt: schema.workspace.createdAt,
       accountType: schema.githubInstallation.accountType,
       selection: schema.githubInstallation.repositorySelection,
@@ -109,12 +116,12 @@ export async function collectProductEvents(
         ...base(null),
         $group_type: "workspace",
         $group_key: install.id,
-        $group_set: { name: install.name, slug: install.slug, account_type: accountType },
+        $group_set: { account_type: accountType },
       },
     });
     events.push({
       event: "github_app_installed",
-      distinct_id: install.installer ?? workspaceActor(install.id),
+      distinct_id: person(install.installer) ?? workspaceActor(install.id),
       timestamp,
       properties: {
         ...base(install.id),
@@ -170,7 +177,7 @@ export async function collectProductEvents(
     if (before) continue;
     events.push({
       event: "machine_connected",
-      distinct_id: arrival.owner ?? workspaceActor(arrival.workspaceId),
+      distinct_id: person(arrival.owner) ?? workspaceActor(arrival.workspaceId),
       timestamp: arrival.occurredAt.toISOString(),
       properties: {
         ...base(arrival.workspaceId),
@@ -207,16 +214,194 @@ export async function collectProductEvents(
     .orderBy(decisions.id);
   for (const decision of routed) {
     if (ours.has(decision.workspaceId)) continue;
-    const person = decision.step === "machine" ? (decision.machineOwner ?? decision.starter) : null;
+    const who =
+      decision.step === "machine" ? person(decision.machineOwner ?? decision.starter) : null;
     events.push({
       event: "job_routed",
-      distinct_id: person ?? workspaceActor(decision.workspaceId),
+      distinct_id: who ?? workspaceActor(decision.workspaceId),
       timestamp: decision.createdAt.toISOString(),
       properties: { ...base(decision.workspaceId), step: decision.step ?? "none" },
     });
   }
 
+  // Settings changes, members joining, jobs that couldn't route and retries: from the Activity log.
+  const logged = await db
+    .select({
+      workspaceId: activity.workspaceId,
+      type: activity.type,
+      actor: activity.actorUserId,
+      data: activity.data,
+      occurredAt: activity.occurredAt,
+    })
+    .from(activity)
+    .where(
+      and(
+        or(like(activity.type, "settings.%"), inArray(activity.type, ACTIVITY_EVENTS)),
+        gte(activity.occurredAt, since),
+        lt(activity.occurredAt, until),
+      ),
+    )
+    .orderBy(activity.id);
+  for (const row of logged) {
+    if (ours.has(row.workspaceId)) continue;
+    const event = activityProductEvent({ type: row.type, data: row.data } as ActivityEvent);
+    if (!event) continue;
+    events.push({
+      event: event.name,
+      distinct_id: person(row.actor) ?? workspaceActor(row.workspaceId),
+      timestamp: row.occurredAt.toISOString(),
+      properties: { ...base(row.workspaceId), ...event.properties },
+    });
+  }
+
+  // Agents connecting through the MCP server: one event per consent, with the agent's app name as
+  // it registered itself (such as "Claude Code"), in the first workspace it was granted.
+  const consents = await db
+    .select({
+      userId: schema.oauthConsent.userId,
+      createdAt: schema.oauthConsent.createdAt,
+      client: schema.oauthClient.name,
+      workspaceId: sql<
+        string | null
+      >`(select w.workspace_id from agent_grant_workspace w where w.grant_id = ${schema.oauthConsent.referenceId} limit 1)`,
+    })
+    .from(schema.oauthConsent)
+    .leftJoin(schema.oauthClient, eq(schema.oauthClient.clientId, schema.oauthConsent.clientId))
+    .where(
+      and(
+        isNotNull(schema.oauthConsent.createdAt),
+        gte(schema.oauthConsent.createdAt, since),
+        lt(schema.oauthConsent.createdAt, until),
+      ),
+    );
+  for (const consent of consents) {
+    const who = person(consent.userId);
+    if (!who || (consent.workspaceId && ours.has(consent.workspaceId))) continue;
+    events.push({
+      event: "agent_connected",
+      distinct_id: who,
+      timestamp: consent.createdAt!.toISOString(),
+      properties: { ...base(consent.workspaceId), client: clientName(consent.client) },
+    });
+  }
+
   return events.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+}
+
+// The Activity types, besides settings.*, that become product events (activityProductEvent).
+const ACTIVITY_EVENTS = ["member.joined", "job.unroutable", "job.retried"];
+
+/** An agent's registered app name, trimmed: it's free text the agent chose. */
+const clientName = (name: string | null) => name?.trim().slice(0, 40) || "unknown";
+
+/**
+ * The product event for an Activity log row, or null for a type that isn't one. Only ids, enums
+ * and counts make it across: never the repo, workflow, job or member names the row holds.
+ */
+export function activityProductEvent(
+  row: ActivityEvent,
+): { name: string; properties: Record<string, unknown> } | null {
+  switch (row.type) {
+    case "settings.runner_order":
+      return {
+        name: "runner_order_changed",
+        properties: {
+          ...via(row.data),
+          scope: row.data.repository ? "repo" : "workspace",
+          action: "set",
+          steps: row.data.steps.length,
+          providers: row.data.steps.map((step) => step.key),
+        },
+      };
+    case "settings.runner_order_removed":
+      return {
+        name: "runner_order_changed",
+        properties: { ...via(row.data), scope: "repo", action: "reset" },
+      };
+    case "settings.agent_writes":
+      return {
+        name: "agent_writes_allowed",
+        properties: { on: row.data.enabled, client: clientName(row.data.client) },
+      };
+    case "member.joined":
+      return { name: "member_joined", properties: { role: row.data.role } };
+    case "job.unroutable":
+      return {
+        name: "job_unroutable",
+        properties: {
+          // The pick stopped before the runner order, e.g. RelayRunner can't see the repo.
+          before_order: row.data.walk === null,
+          skip_reasons: [...new Set(row.data.walk?.skipped.map((skip) => skip.reason) ?? [])],
+        },
+      };
+    case "job.retried":
+      return { name: "job_retried", properties: { kind: row.data.kind, runner: row.data.runner } };
+    default:
+      if (!row.type.startsWith("settings.")) return null;
+      return {
+        name: "setting_changed",
+        properties: {
+          ...via(row.data as { via?: string; agent?: string }),
+          setting: row.type.slice("settings.".length),
+        },
+      };
+  }
+}
+
+/** Whether a change came from the dashboard or an agent, and which agent app. */
+function via(data: { via?: string; agent?: string }) {
+  return { via: data.via ?? "dashboard", ...(data.agent && { agent: clientName(data.agent) }) };
+}
+
+/** Everyone who turned analytics off, or is an operator, by user id. */
+async function optedOut(db: Db): Promise<Set<string>> {
+  const rows = await db
+    .select({ id: schema.user.id })
+    .from(schema.user)
+    .where(or(isNotNull(schema.user.analyticsOffAt), eq(schema.user.role, "operator")));
+  return new Set(rows.map((row) => row.id));
+}
+
+/**
+ * `github_app_uninstalled`, sent as the uninstall webhook lands, since the workspace is deleted
+ * with it and leaves nothing for the cron: how long it was installed, and on what kind of account.
+ * readUninstall already left out our own and test workspaces. Never throws.
+ */
+export async function sendUninstallEvent(
+  env: Env,
+  uninstall: Uninstall,
+  fetcher: typeof fetch = fetch,
+): Promise<boolean> {
+  if (!env.POSTHOG_TOKEN) return false;
+  const batch: ProductEvent[] = [
+    {
+      event: "github_app_uninstalled",
+      distinct_id: workspaceActor(uninstall.workspaceId),
+      timestamp: new Date().toISOString(),
+      properties: {
+        ...base(uninstall.workspaceId),
+        account_type: uninstall.accountType,
+        days_installed: uninstall.days,
+      },
+    },
+  ];
+  try {
+    return (await postBatch(env.POSTHOG_TOKEN, batch, fetcher)) > 0;
+  } catch (error) {
+    log.error("operator.product_events_not_sent", "product events not sent", { events: 1, error });
+    return false;
+  }
+}
+
+/** Posts a batch to PostHog. Throws when PostHog refuses it. */
+async function postBatch(token: string, batch: ProductEvent[], fetcher: typeof fetch) {
+  const response = await fetcher(POSTHOG_BATCH_URL, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ api_key: token, batch }),
+  });
+  if (!response.ok) throw new Error(`PostHog answered ${response.status}`);
+  return batch.length;
 }
 
 /**
@@ -240,13 +425,7 @@ export async function sendProductEvents(
   );
   if (batch.length === 0) return 0;
   try {
-    const response = await fetcher(POSTHOG_BATCH_URL, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ api_key: token, batch }),
-    });
-    if (!response.ok) throw new Error(`PostHog answered ${response.status}`);
-    return batch.length;
+    return await postBatch(token, batch, fetcher);
   } catch (error) {
     log.error("operator.product_events_not_sent", "product events not sent", {
       events: batch.length,

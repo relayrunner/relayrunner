@@ -32,6 +32,7 @@ import { deviceIcon, SelfHostedIcon } from "@/components/device-icon";
 import { medianText, p90Text, plural, type Stat } from "@/lib/job-times";
 import { TONE_LABELS } from "@/lib/runner-filters";
 import {
+  clearMachineHealth,
   machineAccess,
   pauseMachine,
   removeMachineFromWorkspace,
@@ -44,7 +45,8 @@ import {
 } from "@/lib/machines";
 import { capacity } from "@/lib/capacity";
 import { runnerUpdate } from "@/lib/runner-update";
-import { shortDate } from "@/lib/time-zone";
+import { formatTime, shortDate } from "@/lib/time-zone";
+import { unhealthyCauseText } from "@relayrunner/activity";
 import { RunnerPanelLink } from "@/components/runner-panel-link";
 import { cn, elapsed } from "@/lib/utils";
 
@@ -622,6 +624,65 @@ export function RunnerUpdateNote({ machine, className }: { machine: Machine; cla
   );
 }
 
+/**
+ * A warning while the Router skips the machine because its jobs keep failing before they get going,
+ * with "Try again now" for whoever may pause it.
+ */
+export function MachineHealthNote({
+  machine,
+  className,
+}: {
+  machine: Machine;
+  className?: string;
+}) {
+  const router = useRouter();
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const { unhealthy } = machine;
+  if (!unhealthy) return null;
+  const retry = async () => {
+    setPending(true);
+    setFailed(false);
+    try {
+      await clearMachineHealth(machine.id);
+      await router.invalidate();
+    } catch {
+      setFailed(true);
+    } finally {
+      setPending(false);
+    }
+  };
+  const cause = unhealthyCauseText(unhealthy);
+  return (
+    <span className={cn("flex min-w-0 items-center gap-1.5 text-run", className)}>
+      <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
+      <span
+        className="truncate"
+        title={[
+          `Skipped because ${cause}.`,
+          "Jobs go to the next runner in your order until one gets past setup here.",
+          unhealthy.retryAt > Date.now()
+            ? `The Router tries it again at ${formatTime(unhealthy.retryAt, { hour: "numeric", minute: "2-digit" })}.`
+            : "The Router sends it the next job to see if it's back.",
+        ].join(" ")}
+      >
+        {unhealthy.cause === "disk_full" ? "Disk full" : "Jobs failing in setup"}, jobs skip it
+      </span>
+      {machine.canRevoke && (
+        <Button
+          variant="link"
+          size="sm"
+          className="h-auto p-0 text-xs"
+          disabled={pending}
+          onClick={retry}
+        >
+          {failed ? "Couldn't. Try again" : "Try again now"}
+        </Button>
+      )}
+    </span>
+  );
+}
+
 /** The machine's typical job over 14 days, linked to Performance. */
 export function TypicalJob({ jobTime }: { jobTime?: Stat }) {
   return jobTime && jobTime.samples > 0 ? (
@@ -920,6 +981,7 @@ export function MachineCard({
           </div>
         )}
         <RunnerUpdateNote machine={machine} className="text-xs" />
+        <MachineHealthNote machine={machine} className="text-xs" />
         {error && <p className="text-xs text-destructive">{error}</p>}
       </div>
       <MachineSharingDialog machine={machine} view={view} actions={actions} />

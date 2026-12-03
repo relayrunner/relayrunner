@@ -53,7 +53,7 @@ const site = Astro.site!.origin;
     <main id="main" class="wrap legal">
       <h1>Privacy Policy</h1>
       {/* For a change people should agree to again, also bump LEGAL_VERSIONS.privacy (packages/activity/src/legal.ts). */}
-      <p class="updated">Last updated December 1, 2026</p>
+      <p class="updated">Last updated December 3, 2026</p>
 
       <p class="intro">
         RelayRunner is an open source project. This policy covers the hosted service its maintainers
@@ -199,10 +199,15 @@ const site = Astro.site!.origin;
       <p>
         The dashboard uses one cookie to keep you signed in. The website and dashboard also use
         PostHog, a product analytics service, to record page views and some actions, such as
-        clicking through to sign up. PostHog sets a first-party cookie with a random ID so visits
-        to the website and the dashboard count as one visitor. Once you sign in, we link that ID to
-        your RelayRunner account so we can see which features are used. We don't record your
-        screen or what you type, and we don't use these cookies for advertising.
+        clicking through to sign up. PostHog doesn't set cookies or store anything in your
+        browser. On the website, PostHog counts visitors with a hash of the IP address and browser
+        that changes daily. Once you sign in to the dashboard, we link its page views to your
+        RelayRunner account ID so we can see which features are used. Our servers also send
+        product events, such as a machine connecting, a job being routed or a setting changing.
+        Events carry IDs and counts, never repository, runner or people names. To stop this for
+        your account, turn off Usage analytics in Settings › Profile. We send nothing when your
+        browser sends Global Privacy Control. We don't record your screen or what you type, and we
+        don't use any of this for advertising.
       </p>
 
       <h2>How we use it</h2>
@@ -217,6 +222,7 @@ const site = Astro.site!.origin;
           of these in Settings › Email; security notices always send. We don't send marketing
           email.
         </li>
+        <li>To see which features are used and where setup gets stuck, unless you turn it off.</li>
         <li>To keep the service secure, fix problems and prevent abuse.</li>
         <li>To meet legal obligations.</li>
       </ul>

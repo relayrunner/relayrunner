@@ -569,17 +569,26 @@ export async function collectOperatorPings(
   return pings.sort((a, b) => a.at - b.at).map((ping) => ping.text);
 }
 
+/** An installation about to be forgotten (the `installation.deleted` webhook), read once for every consumer. */
+export type Uninstall = {
+  workspaceId: string;
+  login: string;
+  accountType: "organization" | "personal";
+  /** Whole days it was installed. */
+  days: number;
+};
+
 /**
- * The "App uninstalled" text for an installation about to be forgotten (the `installation.deleted`
- * webhook), or null when it stays quiet: our own and test workspaces, and a workspace that's
- * already gone (an operator delete).
+ * The installation an `installation.deleted` webhook is about to forget, or null when it stays
+ * quiet: our own and test workspaces, and a workspace that's already gone (an operator delete).
+ * The Slack ping (pingUninstall) and the PostHog event (product-events.ts) both use it.
  */
-export async function uninstallPingText(
+export async function readUninstall(
   env: Env,
   db: Db,
   installationId: number,
   now = Date.now(),
-): Promise<string | null> {
+): Promise<Uninstall | null> {
   const [install] = await db
     .select({
       id: schema.workspace.id,
@@ -597,11 +606,30 @@ export async function uninstallPingText(
   if (!install) return null;
   const { ours } = await loadExclusions(db, parseGithubIds(env.OPERATOR_PINGS_IGNORE_GITHUB_IDS));
   if (ours.has(install.id)) return null;
-  const kind = install.type === "Organization" ? "org" : "personal account";
-  const days = Math.floor((now - install.createdAt.getTime()) / DAY_MS);
+  return {
+    workspaceId: install.id,
+    login: install.login,
+    accountType: install.type === "Organization" ? "organization" : "personal",
+    days: Math.floor((now - install.createdAt.getTime()) / DAY_MS),
+  };
+}
+
+/** The "App uninstalled" text for an installation about to be forgotten, or null (readUninstall). */
+export async function uninstallPingText(
+  env: Env,
+  db: Db,
+  installationId: number,
+  now = Date.now(),
+): Promise<string | null> {
+  const uninstall = await readUninstall(env, db, installationId, now);
+  return uninstall && uninstallText(uninstall);
+}
+
+function uninstallText({ login, accountType, days }: Uninstall) {
+  const kind = accountType === "organization" ? "org" : "personal account";
   const when =
     days === 0 ? "on the day it was installed" : `after ${days === 1 ? "1 day" : `${days} days`}`;
-  return `:wastebasket: App uninstalled from the ${kind} *${githubLink(install.login, install.login)}* ${when}`;
+  return `:wastebasket: App uninstalled from the ${kind} *${githubLink(login, login)}* ${when}`;
 }
 
 /**
@@ -609,12 +637,10 @@ export async function uninstallPingText(
  * is left for the consumer to read afterwards. A failure is logged, never thrown, so the uninstall
  * still goes through.
  */
-export async function pingUninstall(env: Env, db: Db, installationId: number, now = Date.now()) {
+export async function pingUninstall(env: Env, uninstall: Uninstall) {
   if (!env.OPERATOR_SLACK_WEBHOOK_URL) return false;
   try {
-    const text = await uninstallPingText(env, db, installationId, now);
-    if (!text) return false;
-    await enqueueOperatorPing({ kind: "text", text });
+    await enqueueOperatorPing({ kind: "text", text: uninstallText(uninstall) });
     return true;
   } catch (error) {
     log.error("operator.uninstall_ping_failed", "uninstall ping not sent", { error });

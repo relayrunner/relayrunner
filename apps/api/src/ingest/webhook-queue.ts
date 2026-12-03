@@ -14,6 +14,7 @@
  * `workflow_job` `queued` can arrive after `in_progress`, so processing must be idempotent and
  * keyed on the job's state, not on arrival order.
  */
+import { sendUninstallEvent } from "../operator/product-events.ts";
 import { usesRelayRunner } from "../routing/labels.ts";
 import { retryDelaySeconds } from "../queue-retry.ts";
 import { WEBHOOK_DLQ, type WebhookMessage } from "@relayrunner/github-webhooks";
@@ -22,7 +23,7 @@ import { archiveDeadLetter, recordLastError } from "./dead-letters.ts";
 import { createDb, type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { forgetInstallation } from "../operator/admin-delete.ts";
-import { pingUninstall } from "../operator/operator-pings.ts";
+import { pingUninstall, readUninstall } from "../operator/operator-pings.ts";
 import { queueRunHistory } from "./run-history.ts";
 import {
   ensureWorkspace,
@@ -32,6 +33,7 @@ import {
 import { recordJobTiming, withTimeout } from "./job-timings.ts";
 import { lintTarget, startLintChecks } from "../checks/lint-check.ts";
 import { recordWorkflowJob, setJobMachine } from "./jobs.ts";
+import { noteMachineJob } from "./machine-outcomes.ts";
 import { containerRunnerAllowed, usesContainerRunner } from "../routing/container-runner.ts";
 import { recordPullRequest } from "./pull-requests.ts";
 import { checkPullRequest } from "../checks/pull-request-checks.ts";
@@ -254,30 +256,16 @@ export async function processWebhook(
         runnerName: message.job.runnerName ?? undefined,
         conclusion: message.job.conclusion ?? undefined,
       };
-      // A job on a route's `rr-<id>` label: the run's pick chose a machine for it.
-      const routeId = routeIdFromLabels(message.job.labels);
-      if (routeId)
-        return {
-          ...job,
-          ...(await dispatchRoute(env, message, routeId, lookup.workspaceId, retry)),
-        };
-      // A job on an added runner's label: the pick may have chosen that runner for it.
-      const routingLabel = routingLabelFromLabels(message.job.labels);
-      if (routingLabel) return { ...job, ...(await trackRunnerJob(env, message, routingLabel)) };
-      // A job that runs in a container: boot one for it on `queued`.
-      if (usesContainerRunner(message.job.labels))
-        return { ...job, ...(await startContainerRunner(env, message)) };
-      if (!isPick) return { ...job, ...(await watchProviderJob(env, message, lookup.workspaceId)) };
-      // On `queued`, wake a PickRunner for the job, which answers it with the Router's route.
-      if (message.action === "queued" && message.installationId) {
-        await env.PICK_RUNNER.getByName(String(message.job.id)).start({
-          jobId: message.job.id,
-          installationId: message.installationId,
-          repo: message.repository.fullName,
-          ...queuedAtOf(message.job.createdAt),
-        });
-      }
-      return { ...job, handler: "pick", labels: message.job.labels };
+      const fields = await routeJob(env, message, lookup.workspaceId, isPick, retry);
+      // A finished job on one of the workspace's machines says whether the machine is healthy.
+      await noteMachineJob(
+        env,
+        db,
+        message,
+        lookup.workspaceId,
+        fields.machineId as string | undefined,
+      );
+      return { ...job, ...fields };
     }
     case "workflow_run":
       // The run's title, trigger and status, for the Runs page.
@@ -327,6 +315,36 @@ export async function processWebhook(
       return { handler: "pull_request" };
   }
   return { handler: "ignored" };
+}
+
+// Hands a job to whatever follows it: the route its pick made, an added runner it was sent to, a
+// container, a hosted provider's takeover, or a PickRunner for a pick. Returns what handled it.
+async function routeJob(
+  env: Env,
+  message: Extract<WebhookMessage, { event: "workflow_job" }>,
+  workspaceId: string | null,
+  isPick: boolean,
+  retry: boolean,
+): Promise<Fields> {
+  // A job on a route's `rr-<id>` label: the run's pick chose a machine for it.
+  const routeId = routeIdFromLabels(message.job.labels);
+  if (routeId) return dispatchRoute(env, message, routeId, workspaceId, retry);
+  // A job on an added runner's label: the pick may have chosen that runner for it.
+  const routingLabel = routingLabelFromLabels(message.job.labels);
+  if (routingLabel) return trackRunnerJob(env, message, routingLabel);
+  // A job that runs in a container: boot one for it on `queued`.
+  if (usesContainerRunner(message.job.labels)) return startContainerRunner(env, message);
+  if (!isPick) return watchProviderJob(env, message, workspaceId);
+  // On `queued`, wake a PickRunner for the job, which answers it with the Router's route.
+  if (message.action === "queued" && message.installationId) {
+    await env.PICK_RUNNER.getByName(String(message.job.id)).start({
+      jobId: message.job.id,
+      installationId: message.installationId,
+      repo: message.repository.fullName,
+      ...queuedAtOf(message.job.createdAt),
+    });
+  }
+  return { handler: "pick", labels: message.job.labels };
 }
 
 // A job the run's pick sent to a hosted provider's label: on `queued`, a ProviderTakeover checks a
@@ -504,7 +522,15 @@ async function recordInstallation(
   // still removes the org.
   if (message.event === "installation" && message.action === "deleted") {
     if (message.installationId) {
-      await pingUninstall(env, db, message.installationId);
+      // Read once, before the delete, for the Slack ping and the PostHog event. Never throws.
+      const uninstall = await readUninstall(env, db, message.installationId).catch((error) => {
+        log.error("operator.uninstall_ping_failed", "uninstall not read", { error });
+        return null;
+      });
+      if (uninstall) {
+        await pingUninstall(env, uninstall);
+        await sendUninstallEvent(env, uninstall);
+      }
       await forgetInstallation(env, db, message.installationId);
     }
     return;
