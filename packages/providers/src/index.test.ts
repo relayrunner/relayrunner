@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  APP_CHECKED,
   priceAt,
   HOSTED_PROVIDER_IDS,
   hostedProviderOf,
@@ -71,6 +72,14 @@ describe("provider GitHub Apps", () => {
     expect(
       providersOfAppSlugs(["starslingdev", "latchkey-app", "celesto-ci", "instabox", "berrybox"]),
     ).toEqual(["starsling", "latchkey", "berrybox", "celesto", "instabox"]);
+  });
+
+  test("every app-checked provider matches its app's real slug", () => {
+    const slugs: Record<string, string> = {
+      blacksmith: "blacksmith-sh",
+      groundbox: "groundbox-dev",
+    };
+    for (const id of APP_CHECKED) expect(providersOfAppSlugs([slugs[id]!])).toEqual([id]);
   });
 
   test("no provider apps, no providers", () => {

@@ -920,6 +920,27 @@ describe("Router: hosted providers that can't see the repo", () => {
     });
   });
 
+  test("a provider not yet app-checked still takes the job, and the org's app slugs are logged", async () => {
+    await env.DB.prepare(
+      `update workspace set runner_order = '{"steps":[{"key":"checklane"},{"key":"github"}]}' where id = 'w1'`,
+    ).run();
+    github.orgAppSlugs.mockResolvedValue(["blacksmith-sh", "some-checklane-app"]);
+    const log = vi.spyOn(console, "info").mockImplementation(() => {});
+    const checklaneJob = {
+      ...job(1),
+      ...relayInputs({ checklane: ["checklane-2vcpu"], github: ["ubuntu-latest"] }),
+    };
+    // Its app is detected: no log.
+    expect((await router.route(checklaneJob)).runner).toBe("checklane-2vcpu");
+    expect(log.mock.calls.flat().join("\n")).not.toContain("provider.app_not_detected");
+    router = new Router(memoryState().ctx as never, env as unknown as Env);
+    github.orgAppSlugs.mockResolvedValue(["blacksmith-sh"]);
+    expect((await router.route(checklaneJob)).runner).toBe("checklane-2vcpu");
+    const logged = log.mock.calls.flat().join("\n");
+    expect(logged).toContain("provider.app_not_detected");
+    expect(logged).toContain("blacksmith-sh");
+  });
+
   test("GitHub not saying which Apps are installed never skips one", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     github.orgAppSlugs.mockRejectedValue(new Error("GET /orgs/acme/installations failed with 403"));
