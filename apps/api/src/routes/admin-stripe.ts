@@ -7,7 +7,7 @@ import { Hono } from "hono";
 import Stripe from "stripe";
 import type { AppEnv } from "../app.ts";
 import { createDb, schema } from "../db/index.ts";
-import { stripeClient, stripeMode } from "../stripe/client.ts";
+import { readStripeSecret, stripeClient, stripeMode } from "../stripe/client.ts";
 
 export interface AdminStripeStatus {
   // From the key's prefix; null when STRIPE_SECRET_KEY is unset or isn't a Stripe key.
@@ -29,21 +29,20 @@ export interface AdminStripeStatus {
 }
 
 export const adminStripeRoutes = new Hono<AppEnv>().get("/", async (c) => {
-  const mode = stripeMode(c.env.STRIPE_SECRET_KEY);
+  const key = await readStripeSecret(c.env.STRIPE_SECRET_KEY);
+  const mode = stripeMode(key);
   let keyWorks = false;
   let keyError: string | null = null;
   if (mode) {
     try {
       // The cheapest call a restricted key with Customers access can make.
-      await stripeClient(c.env).customers.list({ limit: 1 });
+      await (await stripeClient(c.env)).customers.list({ limit: 1 });
       keyWorks = true;
     } catch (error) {
       keyError = error instanceof Error ? error.message : String(error);
     }
   } else {
-    keyError = c.env.STRIPE_SECRET_KEY
-      ? "Not a Stripe secret key."
-      : "STRIPE_SECRET_KEY isn't set.";
+    keyError = key ? "Not a Stripe secret key." : "STRIPE_SECRET_KEY isn't set.";
   }
   const events = await createDb(c.env.DB)
     .select()
@@ -55,7 +54,7 @@ export const adminStripeRoutes = new Hono<AppEnv>().get("/", async (c) => {
     apiVersion: Stripe.API_VERSION,
     keyWorks,
     keyError,
-    webhookSecretSet: Boolean(c.env.STRIPE_WEBHOOK_SECRET),
+    webhookSecretSet: Boolean(await readStripeSecret(c.env.STRIPE_WEBHOOK_SECRET)),
     recentEvents: events.map((event) => ({
       id: event.id,
       type: event.type,

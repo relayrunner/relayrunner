@@ -179,6 +179,20 @@
       "store_id": "eac3493b9fef4234a832f5f3fdcc8a41",
       "secret_name": "BOAT_OAUTH_CLIENT_SECRET",
     },
+    // Stripe (docs/stripe.md): a restricted API key and the webhook endpoint's signing secret.
+    // Create each once with (and the same for STRIPE_WEBHOOK_SECRET, whsec_...)
+    //   cf secrets-store secrets create eac3493b9fef4234a832f5f3fdcc8a41 \
+    //     --body "$(jq -n --arg v "rk_test_..." '[{name: "STRIPE_SECRET_KEY", value: $v, scopes: ["workers"]}]')"
+    {
+      "binding": "STRIPE_SECRET_KEY",
+      "store_id": "eac3493b9fef4234a832f5f3fdcc8a41",
+      "secret_name": "STRIPE_SECRET_KEY",
+    },
+    {
+      "binding": "STRIPE_WEBHOOK_SECRET",
+      "store_id": "eac3493b9fef4234a832f5f3fdcc8a41",
+      "secret_name": "STRIPE_WEBHOOK_SECRET",
+    },
   ],
   "d1_databases": [
     {

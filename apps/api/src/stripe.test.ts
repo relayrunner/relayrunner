@@ -11,6 +11,14 @@ import { accessEnv, accessJwt } from "./testing-access.ts";
 
 const KEY = "rk_test_123";
 const SECRET = "whsec_test";
+// A Secrets Store binding holding `value`, or one whose secret was never created.
+const secret = (value?: string) =>
+  ({
+    get: async () => {
+      if (value === undefined) throw new Error("Secret not found");
+      return value;
+    },
+  }) as SecretsStoreSecret;
 
 let env: Env;
 
@@ -18,8 +26,8 @@ beforeAll(async () => {
   env = {
     ...(await testing.createTestEnv()),
     ...accessEnv,
-    STRIPE_SECRET_KEY: KEY,
-    STRIPE_WEBHOOK_SECRET: SECRET,
+    STRIPE_SECRET_KEY: secret(KEY),
+    STRIPE_WEBHOOK_SECRET: secret(SECRET),
   };
 });
 
@@ -41,7 +49,9 @@ function event(type = "customer.created", object: object = { id: "cus_1", object
 
 async function deliver(body: object, opts: { secret?: string; env?: Env } = {}) {
   const payload = JSON.stringify(body);
-  const signature = await stripeClient(env).webhooks.generateTestHeaderStringAsync({
+  const signature = await (
+    await stripeClient(env)
+  ).webhooks.generateTestHeaderStringAsync({
     payload,
     secret: opts.secret ?? SECRET,
     cryptoProvider: webhookCrypto,
@@ -70,10 +80,11 @@ describe("stripeMode", () => {
     expect(stripeMode(undefined)).toBeNull();
   });
 
-  test("no client without a key", () => {
-    expect(() => stripeClient({})).toThrow(
-      expect.objectContaining({ code: "STRIPE_NOT_CONFIGURED" }),
-    );
+  test("no client without a key", async () => {
+    await expect(stripeClient({})).rejects.toMatchObject({ code: "STRIPE_NOT_CONFIGURED" });
+    await expect(stripeClient({ STRIPE_SECRET_KEY: secret() })).rejects.toMatchObject({
+      code: "STRIPE_NOT_CONFIGURED",
+    });
   });
 });
 
@@ -116,7 +127,7 @@ describe("POST /api/stripe/webhook", () => {
 
   test("answers 503 until the signing secret is set, so Stripe keeps retrying", async () => {
     const response = await deliver(event(), {
-      env: { ...env, STRIPE_WEBHOOK_SECRET: undefined },
+      env: { ...env, STRIPE_WEBHOOK_SECRET: secret() },
     });
     expect(response.status).toBe(503);
     expect(await response.json()).toMatchObject({ error: { code: "STRIPE_NOT_CONFIGURED" } });
@@ -187,7 +198,7 @@ describe("GET /api/admin/stripe", () => {
   });
 
   test("says when the key isn't set", async () => {
-    expect(await status({ ...env, STRIPE_SECRET_KEY: undefined })).toMatchObject({
+    expect(await status({ ...env, STRIPE_SECRET_KEY: secret() })).toMatchObject({
       mode: null,
       keyWorks: false,
       keyError: "STRIPE_SECRET_KEY isn't set.",

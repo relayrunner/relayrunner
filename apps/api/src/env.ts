@@ -138,12 +138,12 @@ export interface Env extends AccessEnv {
   // Groundbox in one click. Groundbox's apps are public clients, so there's no secret. Without the
   // id, Groundbox connects only with a pasted API key, as before.
   GROUNDBOX_OAUTH_CLIENT_ID?: string;
-  // Stripe (src/stripe/client.ts, docs/stripe.md), both Worker secrets. The API key (a restricted
-  // key, rk_test_... in the sandbox, rk_live_... in live mode) and the signing secret (whsec_...) of
-  // the webhook endpoint at /api/stripe/webhook. Optional: unset, Stripe calls and the webhook
-  // answer STRIPE_NOT_CONFIGURED.
-  STRIPE_SECRET_KEY?: string;
-  STRIPE_WEBHOOK_SECRET?: string;
+  // Stripe (src/stripe/client.ts, docs/stripe.md), both from the Secrets Store. The API key (a
+  // restricted key, rk_test_... in the sandbox, rk_live_... in live mode) and the signing secret
+  // (whsec_...) of the webhook endpoint at /api/stripe/webhook. Until they're created, Stripe calls
+  // and the webhook answer STRIPE_NOT_CONFIGURED.
+  STRIPE_SECRET_KEY?: SecretsStoreSecret;
+  STRIPE_WEBHOOK_SECRET?: SecretsStoreSecret;
   // Logging (src/log.ts). The version every line carries, and optional overrides: LOG_LEVEL
   // (debug, info, warn or error; info by default), LOG_FORMAT (json, or pretty for a terminal) and
   // LOG_ENV (production by default).

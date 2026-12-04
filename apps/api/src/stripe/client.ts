@@ -15,14 +15,32 @@ export type StripeMode = "test" | "live";
  * Which Stripe mode a key belongs to, from its prefix: sandbox and test keys are `sk_test_` or
  * `rk_test_`, live keys `sk_live_` or `rk_live_`. Null for anything else.
  */
-export function stripeMode(key: string | undefined): StripeMode | null {
+export function stripeMode(key: string | null | undefined): StripeMode | null {
   const match = key?.match(/^(?:sk|rk)_(test|live)_/);
   return match ? (match[1] as StripeMode) : null;
 }
 
+/**
+ * Reads a Stripe secret from the Secrets Store. Null when the binding is missing or the secret
+ * hasn't been created yet, which the store reports by throwing.
+ */
+export async function readStripeSecret(
+  secret: SecretsStoreSecret | undefined,
+): Promise<string | null> {
+  if (!secret) return null;
+  try {
+    return (await secret.get()) || null;
+  } catch {
+    return null;
+  }
+}
+
 /** A Stripe client, or STRIPE_NOT_CONFIGURED when STRIPE_SECRET_KEY isn't set or isn't a key. */
-export function stripeClient(env: Pick<Env, "STRIPE_SECRET_KEY">, fetchFn?: typeof fetch): Stripe {
-  const key = env.STRIPE_SECRET_KEY;
+export async function stripeClient(
+  env: Pick<Env, "STRIPE_SECRET_KEY">,
+  fetchFn?: typeof fetch,
+): Promise<Stripe> {
+  const key = await readStripeSecret(env.STRIPE_SECRET_KEY);
   if (!key || !stripeMode(key)) throw new AppError("STRIPE_NOT_CONFIGURED");
   return new Stripe(key, {
     httpClient: Stripe.createFetchHttpClient(fetchFn),

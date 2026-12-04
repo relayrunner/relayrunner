@@ -13,7 +13,7 @@ import { AppError } from "@relayrunner/errors";
 import { type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { log } from "../log.ts";
-import { stripeClient, webhookCrypto } from "./client.ts";
+import { readStripeSecret, stripeClient, webhookCrypto } from "./client.ts";
 
 export type StripeHandler = (event: Stripe.Event, db: Db, env: Env) => Promise<void>;
 
@@ -26,9 +26,9 @@ export async function verifyStripeEvent(
   payload: string,
   signature: string | undefined,
 ): Promise<Stripe.Event> {
-  const secret = env.STRIPE_WEBHOOK_SECRET;
+  const secret = await readStripeSecret(env.STRIPE_WEBHOOK_SECRET);
   if (!secret) throw new AppError("STRIPE_NOT_CONFIGURED");
-  const stripe = stripeClient(env);
+  const stripe = await stripeClient(env);
   if (!signature) throw new AppError("STRIPE_SIGNATURE_INVALID");
   try {
     return await stripe.webhooks.constructEventAsync(
