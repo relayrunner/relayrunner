@@ -167,12 +167,19 @@ function JobRow({
         </>
       ) : (
         <>
-          <SizeMenu
-            name={name}
-            job={job}
-            file={file}
-            onChange={(size) => onChange({ size, first: job.first })}
-          />
+          {job.cpus !== null ? (
+            // The relay's `cpus` input sets the size in the workflow file.
+            <Trigger label={`${name} size, set in ${file}`} disabled>
+              <SizeText size={job.cpus} />
+            </Trigger>
+          ) : (
+            <SizeMenu
+              name={name}
+              size={job.size}
+              disabled={!job.canEdit}
+              onChange={(size) => onChange({ size, first: job.first })}
+            />
+          )}
           <RunnerMenu
             name={name}
             first={job.first}
@@ -187,38 +194,32 @@ function JobRow({
   );
 }
 
-function SizeMenu({
+/** A job's size: Any (the workspace's default) or a vCPU count. */
+export function SizeMenu({
   name,
-  job,
-  file,
+  size,
+  disabled,
   onChange,
 }: {
   name: string;
-  job: AutoJob;
-  file: string;
+  size: number | null;
+  disabled: boolean;
   onChange: (size: number | null) => void;
 }) {
-  // The relay's `cpus` input sets the size in the workflow file.
-  if (job.cpus !== null)
-    return (
-      <Trigger label={`${name} size, set in ${file}`} disabled>
-        <SizeText size={job.cpus} />
-      </Trigger>
-    );
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild disabled={!job.canEdit}>
+      <DropdownMenuTrigger asChild disabled={disabled}>
         <Trigger label={`${name} size`}>
-          <SizeText size={job.size} />
+          <SizeText size={size} />
         </Trigger>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-40">
-        <Choice checked={job.size === null} onSelect={() => onChange(null)}>
+        <Choice checked={size === null} onSelect={() => onChange(null)}>
           Any
         </Choice>
-        {AUTO_SIZES.map((size) => (
-          <Choice key={size} checked={job.size === size} onSelect={() => onChange(size)}>
-            {size} vCPU
+        {AUTO_SIZES.map((each) => (
+          <Choice key={each} checked={size === each} onSelect={() => onChange(each)}>
+            {each} vCPU
           </Choice>
         ))}
       </DropdownMenuContent>
@@ -226,7 +227,8 @@ function SizeMenu({
   );
 }
 
-function RunnerMenu({
+/** The runner a job tries first: the runner order, or one of the runners in it. */
+export function RunnerMenu({
   name,
   first,
   steps,

@@ -1,3 +1,4 @@
+import type { RunnerKey } from "@relayrunner/runner-order";
 import type { HostedProviderId } from "@relayrunner/providers";
 import { api } from "@/lib/api";
 
@@ -61,11 +62,14 @@ export async function getRunnerGroupCheck(workspaceId: string) {
   return check;
 }
 
-/** Saves sizes for jobs that don't route yet, for their first run. Answers the jobs it saved. */
+/**
+ * Saves sizes and runners to try first for jobs that don't route yet, for their first run. Answers
+ * the jobs it saved.
+ */
 export async function planSizes(
   workspaceId: string,
   repositoryId: number,
-  jobs: { workflow: string; job: string; size: number }[],
+  jobs: { workflow: string; job: string; size: number | null; first: RunnerKey | null }[],
 ) {
   const { planned } = await api<{ planned: typeof jobs }>(
     `/workspaces/${encodeURIComponent(workspaceId)}/planned-sizes`,

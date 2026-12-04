@@ -344,7 +344,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
       return c.json({ check: null });
     }
   })
-  // Sizes picked in the Router page's "Route a repo" sheet for jobs that don't route yet, saved for
+  // Sizes and runners to try first picked in the Router page's "Route a repo" sheet for jobs that don't route yet, saved for
   // their first pick (src/routing/auto-jobs.ts). Same people as one job's size: owners, admins, and anyone
   // who can push to the repo. Answers the jobs it saved.
   .put("/:id/planned-sizes", requireUser, requireMember, async (c) => {
@@ -381,14 +381,14 @@ export const workspaceRoutes = new Hono<AppEnv>()
             workflow: job.workflow,
             job: job.relayJob,
             size: job.size,
-            first: null,
+            first: job.first,
             ...via,
           },
         }),
       ),
     );
     return c.json({
-      planned: planned.map(({ workflow, job, size }) => ({ workflow, job, size })),
+      planned: planned.map(({ workflow, job, size, first }) => ({ workflow, job, size, first })),
     });
   })
   // The workspace's public repos, so the dashboard can mark them wherever it names a repo. Machines

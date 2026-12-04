@@ -285,6 +285,7 @@ describe("sizes planned before a repo routes", () => {
       repositoryId: 201,
       jobs: [
         { workflow: "CI", job: "test", size: 8 },
+        { workflow: "CI", job: "lint", size: null, first: "blacksmith" },
         // A `name:` of its own, and a workflow with no recorded file: nothing to key them on.
         { workflow: "CI", job: "Unit tests", size: 4 },
         { workflow: "Nightly", job: "build", size: 4 },
@@ -292,7 +293,10 @@ describe("sizes planned before a repo routes", () => {
     });
     expect(saved.status).toBe(200);
     expect(await saved.json()).toEqual({
-      planned: [{ workflow: "CI", job: "test", size: 8 }],
+      planned: [
+        { workflow: "CI", job: "test", size: 8, first: null },
+        { workflow: "CI", job: "lint", size: null, first: "blacksmith" },
+      ],
     });
 
     // Not listed until it runs.
@@ -313,6 +317,14 @@ describe("sizes planned before a repo routes", () => {
     });
     expect(picked.size).toBe(8);
     expect(await listed()).toMatchObject([{ relayJob: "relay-test", size: 8 }]);
+    const lint = await autoPick(db, {
+      workspaceId: workspace.id,
+      repositoryId: 201,
+      relayJob: "relay-lint",
+      private: true,
+      context: { ...context(), repo: "acme/planned" },
+    });
+    expect(lint).toMatchObject({ size: 2, first: "blacksmith" });
 
     expect(
       (

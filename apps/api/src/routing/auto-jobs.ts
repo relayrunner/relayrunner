@@ -250,7 +250,10 @@ export async function setAutoJob(
     .where(and(eq(table.id, id), eq(table.workspaceId, workspaceId)));
 }
 
-/** A size picked for a job before its repo is routed, by the names GitHub shows. */
+/**
+ * A size and runner to try first picked for a job before its repo is routed, by the names GitHub
+ * shows. Either can be null: the default size, or the runner order as it is.
+ */
 export const plannedSizesSchema = z.object({
   repositoryId: z.number().int().positive(),
   jobs: z
@@ -258,7 +261,8 @@ export const plannedSizesSchema = z.object({
       z.object({
         workflow: z.string().min(1),
         job: z.string().min(1),
-        size: autoSizeSchema,
+        size: autoSizeSchema.nullable(),
+        first: z.enum(RUNNER_KEYS).nullable().default(null),
       }),
     )
     .min(1)
@@ -276,7 +280,7 @@ export async function planAutoJobs(
   db: Db,
   workspaceId: string,
   repo: { id: number; fullName: string },
-  jobs: { workflow: string; job: string; size: number }[],
+  jobs: { workflow: string; job: string; size: number | null; first: RunnerKey | null }[],
   userId: string,
 ) {
   const run = schema.workflowRun;
@@ -313,13 +317,14 @@ export async function planAutoJobs(
         workflow: job.workflow,
         relayJob: job.relayJob,
         size: job.size,
+        first: job.first,
         updatedBy: userId,
         updatedAt: now,
         lastSeenAt: new Date(0),
       })
       .onConflictDoUpdate({
         target: [table.workspaceId, table.repositoryId, table.workflowPath, table.relayJob],
-        set: { size: job.size, updatedBy: userId, updatedAt: now },
+        set: { size: job.size, first: job.first, updatedBy: userId, updatedAt: now },
       }),
   );
   if (first) await db.batch([first, ...rest]);

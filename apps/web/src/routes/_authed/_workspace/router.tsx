@@ -17,6 +17,7 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { getActionsUsage, type AccountUsage } from "@/lib/actions-usage";
 import { type AutoJob, type AutoJobs, getAutoJobs, setAutoJob, setAutoSize } from "@/lib/auto-jobs";
 import { AUTO_SIZES } from "@relayrunner/providers";
+import type { RunnerKey } from "@relayrunner/runner-order";
 import {
   Select,
   SelectContent,
@@ -117,6 +118,11 @@ function RouterPage() {
   const auto = useAutoJobs(current.workspace.id);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const progress = useMemo(() => repoProgress(setup), [setup]);
+  // The runners a job can try first (the saved order's), and the rest shown as unavailable.
+  const steps = [
+    ...new Set(loaded.order.steps.filter((step) => !step.skipped).map((step) => step.key)),
+  ];
+  const installed: RunnerKey[] = ["machine", "github", ...(installedApps ?? [])];
 
   return (
     <section>
@@ -159,12 +165,8 @@ function RouterPage() {
                 <RouterJobs
                   setup={setup}
                   jobs={auto.jobs?.jobs ?? []}
-                  steps={[
-                    ...new Set(
-                      loaded.order.steps.filter((step) => !step.skipped).map((step) => step.key),
-                    ),
-                  ]}
-                  installed={["machine", "github", ...(installedApps ?? [])]}
+                  steps={steps}
+                  installed={installed}
                   onChange={auto.setJob}
                   toRoute={new Set(progress.left.map((repo) => repo.id))}
                   onSetUp={(repoId) => setRouteStart({ repoId })}
@@ -198,8 +200,9 @@ function RouterPage() {
         progress={progress}
         context={{
           accessUrl: setup?.accessUrl ?? null,
-          defaultSize: auto.jobs?.size ?? AUTO_SIZES[0],
           groupCheck,
+          steps,
+          installed,
           onPlanSizes: (repoId, jobs) => planSizes(current.workspace.id, repoId, jobs),
           onCopied: () => setWatching(true),
         }}
