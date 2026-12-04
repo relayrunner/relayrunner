@@ -29,8 +29,8 @@ cd apps/api
 # Bucket and catalog, with compaction and snapshot expiry handled by Cloudflare.
 npx wrangler r2 bucket create relayrunner-ci-archive
 npx wrangler basin catalog enable relayrunner-ci-archive
-npx wrangler basin catalog compaction enable relayrunner-ci-archive --target-size 256
-npx wrangler basin catalog snapshot-expiration enable relayrunner-ci-archive --older-than-days 7 --retain-last 10
+npx wrangler basin catalog compaction enable relayrunner-ci-archive --target-size 256 --token "$CLOUDFLARE_API_TOKEN"
+npx wrangler basin catalog snapshot-expiration enable relayrunner-ci-archive --older-than-days 7 --retain-last 10 --token "$CLOUDFLARE_API_TOKEN"
 
 # Streams, from the schemas here. Only the Worker sends to them, so no HTTP endpoint.
 npx wrangler basin pipelines streams create ci_jobs --schema-file archive/ci_jobs.schema.json --http-enabled=false
@@ -48,7 +48,7 @@ npx wrangler basin pipelines create ci_jobs_pipeline --sql "INSERT INTO ci_jobs_
 npx wrangler basin pipelines create ci_runs_pipeline --sql "INSERT INTO ci_runs_sink SELECT * FROM ci_runs"
 ```
 
-Then add the stream ids (`npx wrangler basin pipelines streams list`) to `wrangler.jsonc` and deploy:
+Then add the stream ids (`npx wrangler basin pipelines streams list`) to `wrangler.jsonc` and deploy. Production's are already there:
 
 ```jsonc
 "pipelines": [

@@ -126,6 +126,12 @@
   //   cf r2 buckets create --name relayrunner-webhook-dead-letters
   //   cf r2 buckets lifecycle update relayrunner-webhook-dead-letters --rules '[{"id":"expire-30d","enabled":true,"conditions":{"prefix":""},"deleteObjectsTransition":{"condition":{"type":"Age","maxAge":2592000}}}]'
   "r2_buckets": [{ "binding": "DEAD_LETTERS", "bucket_name": "relayrunner-webhook-dead-letters" }],
+  // The CI history archive (archive/README.md): Basin streams that jobs and runs go to before the
+  // hourly cleanup deletes them from D1.
+  "pipelines": [
+    { "stream": "70afd7a0aee64563a4bed1be9766d0f6", "binding": "CI_JOBS_ARCHIVE" },
+    { "stream": "d58e74a7d6f24aaa9256afb55c475eab", "binding": "CI_RUNS_ARCHIVE" },
+  ],
   // Hourly dead-letter growth check (src/ingest/dead-letter-alert.ts), and the 15-minute Actions usage
   // poll (src/providers/actions-billing.ts) plus the relay sweep (src/routing/pick-sweep.ts), the daily price
   // check, and the operator digests at 13:00 UTC, 8 AM US Eastern in winter and 9 AM in summer
