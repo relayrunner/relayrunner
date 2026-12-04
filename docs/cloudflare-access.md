@@ -10,7 +10,7 @@ Cloudflare Access keeps dashboard preview URLs and the operator admin views priv
 | `<alias>-relayrunner-site.relayrun.workers.dev` (site previews)     | Yes, whole host | Previews run unreviewed code and receive the session cookie shared across `relayrun.workers.dev`. |
 | `relayrunner-app.relayrun.workers.dev` (dashboard)                  | No              | The old dashboard host, which older CLIs still open. `app.relayrunner.dev` is the live one.       |
 | `app.relayrunner.dev`, `app.relayrunner.app` (dashboard)            | Only `/admin`   | Same Worker as above. `/admin` and `/api/admin` sit behind the `relayrunner-app admin views` app. |
-| `webhooks.relayrunner.app`                                          | No              | GitHub posts webhooks here and can't log in. The signature check protects it.                     |
+| `webhooks.relayrunner.dev`, `webhooks.relayrunner.app`              | No              | GitHub posts webhooks here and can't log in. The signature check protects it.                     |
 | `api.relayrunner.dev`, `api.relayrunner.app`                        | No              | The dashboard reaches it over a service binding. `/api/admin/*` checks the Access JWT itself.     |
 
 The API, webhooks and agents Workers set `"workers_dev": false` and `"preview_urls": false`, so they have no hostnames under `relayrun.workers.dev`. Keep it that way: the session cookie is shared across `relayrun.workers.dev` (`SESSION_COOKIE_DOMAIN`), so every host there either runs reviewed production code or sits behind Access.
