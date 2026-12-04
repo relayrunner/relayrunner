@@ -10,6 +10,11 @@
 //
 // GitHub refuses any re-run while a job of the run is still going, which is why this waits for
 // the `workflow_run` `completed` event rather than the job's own.
+//
+// "Re-run failed jobs" reuses the relay's earlier pick, so a job sent to a runner added from GitHub
+// goes straight back to it. When that runner failed it in setup and the Router skips it (its disk
+// is full, or its jobs keep failing setup), the relay is re-run so the job picks again, with
+// retries on or off (rerunOffSkippedRunner).
 
 import { recordEvent } from "../ingest/activity-log.ts";
 import { DAY_MS } from "../time.ts";
@@ -27,6 +32,7 @@ import { failureDetails } from "../reports/job-failures.ts";
 import { loadRepoConfig } from "../checks/repo-config.ts";
 import { actor } from "./route-decisions.ts";
 import { routeIdFromLabels } from "./routing.ts";
+import { routingLabelFromLabels } from "../github/github-runners.ts";
 import { diskFull } from "./machine-health.ts";
 import { strandedJob } from "./stranded-jobs.ts";
 import { failedStep } from "../ingest/job-timings.ts";
@@ -47,6 +53,9 @@ const DISCONNECT_SLACK_MS = 2 * 60_000;
 // Failed jobs the model is asked about per run: each costs GitHub a log and an annotations read.
 const AI_JOBS = 3;
 
+// A run is re-run off a skipped runner this many times at most when retries are off.
+const SKIPPED_RUNNER_MAX = 2;
+
 // What GitHub writes on a job whose runner went away mid-job.
 const LOST_RUNNER = [/lost communication with the server/i, /received a shutdown signal/i];
 
@@ -58,6 +67,8 @@ export interface FailedJob {
   // "3. Run tests", or null when no step failed.
   failedStep: string | null;
   machineId: string | null;
+  // The job ran on a runner added from GitHub, by its `rr-runner-` label.
+  added?: boolean;
   startedAt: Date | null;
   completedAt: Date | null;
 }
@@ -106,7 +117,11 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
   const db = createDb(env.DB);
   const [[workspace], routed] = await Promise.all([
     db
-      .select({ id: schema.workspace.id, retrySettings: schema.workspace.retrySettings })
+      .select({
+        id: schema.workspace.id,
+        retrySettings: schema.workspace.retrySettings,
+        skipUnhealthy: schema.workspace.skipUnhealthyRunners,
+      })
       .from(schema.workspace)
       .where(eq(schema.workspace.installationId, installationId))
       .limit(1),
@@ -122,7 +137,9 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
     readRetrySettings(workspace.retrySettings),
     config.kind === "config" ? config.retry : null,
   );
-  if (!settings.enabled) return;
+  // A re-run that reused an earlier attempt's relay: its jobs skipped the pick.
+  const bypassed = routed.relay.runAttempt < run.runAttempt && workspace.skipUnhealthy !== false;
+  if (!settings.enabled && !bypassed) return;
 
   const jobs = await failedRoutedJobs(
     db,
@@ -132,20 +149,30 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
     run.runAttempt,
     routed.label,
   );
-  const found = await decideWithAi(
-    env,
-    db,
-    token,
-    workspace.id,
-    repository.fullName,
-    jobs,
-    await findRunnerFailure(db, token, workspace.id, repository.fullName, jobs),
-    ids,
-  );
+  const annotations = annotationsOf(token, repository.fullName, jobs);
+  const skipped = bypassed
+    ? await rerunOffSkippedRunner(env, workspace.id, jobs, await annotations)
+    : null;
+  const found =
+    skipped ??
+    (settings.enabled
+      ? await decideWithAi(
+          env,
+          db,
+          token,
+          workspace.id,
+          repository.fullName,
+          jobs,
+          await findRunnerFailure(db, workspace.id, jobs, annotations),
+          ids,
+        )
+      : null);
   if (!found) return;
-  // A full disk fails the retry too if it goes back to the same machine.
-  const runner = found.kind === "disk_full" ? "other" : settings.runner;
-  if (!(await underCaps(db, workspace.id, repository.id, run.id, settings.max))) {
+  // A full disk fails the retry too if it goes back to the same machine, and so does a runner
+  // the Router skips.
+  const runner = skipped || found.kind === "disk_full" ? "other" : settings.runner;
+  const max = settings.enabled ? settings.max : SKIPPED_RUNNER_MAX;
+  if (!(await underCaps(db, workspace.id, repository.id, run.id, max))) {
     log.info("retry.cap_reached", "retry skipped: cap reached", ids);
     return;
   }
@@ -270,35 +297,87 @@ async function failedRoutedJobs(
       (job.labels.includes(label) || routeIdFromLabels(job.labels) !== null),
   );
   if (failed.length === 0) return [];
-  const machines = await db
-    .select({ id: schema.workflowJob.id, machineId: schema.workflowJob.machineId })
-    .from(schema.workflowJob)
-    .where(
-      inArray(
-        schema.workflowJob.id,
-        failed.map((job) => job.id),
+  const labels = new Map(failed.map((job) => [job.id, routingLabelFromLabels(job.labels)]));
+  const addedLabels = [...new Set([...labels.values()].filter((label) => label !== null))];
+  const [machines, added] = await Promise.all([
+    db
+      .select({ id: schema.workflowJob.id, machineId: schema.workflowJob.machineId })
+      .from(schema.workflowJob)
+      .where(
+        inArray(
+          schema.workflowJob.id,
+          failed.map((job) => job.id),
+        ),
       ),
-    );
+    // A job a re-run sent straight to an added runner never claimed a route, so the jobs table
+    // has no machine for it: the runner's label names it.
+    addedLabels.length > 0
+      ? db
+          .select({ id: schema.machine.id, label: schema.machine.routingLabel })
+          .from(schema.machine)
+          .where(inArray(schema.machine.routingLabel, addedLabels))
+      : [],
+  ]);
   const date = (at: string | null) => (at ? new Date(at) : null);
-  return failed.map((job) => ({
-    id: job.id,
-    name: job.name,
-    ranSteps: ranSteps(job.steps),
-    failedStep: failedStep(job.steps),
-    machineId: machines.find((row) => row.id === job.id)?.machineId ?? null,
-    startedAt: date(job.started_at),
-    completedAt: date(job.completed_at),
-  }));
+  return failed.map((job) => {
+    const label = labels.get(job.id);
+    return {
+      id: job.id,
+      name: job.name,
+      ranSteps: ranSteps(job.steps),
+      failedStep: failedStep(job.steps),
+      machineId:
+        machines.find((row) => row.id === job.id)?.machineId ??
+        added.find((row) => row.label === label)?.id ??
+        null,
+      ...(label ? { added: true } : {}),
+      startedAt: date(job.started_at),
+      completedAt: date(job.completed_at),
+    };
+  });
+}
+
+// GitHub's annotations on each job, asked for all at once; null where GitHub didn't answer.
+function annotationsOf(token: string, repo: string, jobs: FailedJob[]) {
+  return Promise.all(
+    jobs.map((job) =>
+      jobAnnotations(token, repo, job.id).catch((error: unknown) => {
+        log.warn("retry.annotations_unavailable", "job annotations unavailable", {
+          jobId: job.id,
+          error,
+        });
+        return null;
+      }),
+    ),
+  );
+}
+
+// The first job a re-run sent straight back to an added runner that failed it in setup and that
+// the Router now skips. A full disk trips the runner on that one job, so it counts even if the
+// Router hasn't heard of the job yet (the job's own webhook can come after the run's).
+async function rerunOffSkippedRunner(
+  env: Env,
+  workspaceId: string,
+  jobs: FailedJob[],
+  annotations: (string[] | null)[],
+): Promise<Found> {
+  const added = jobs.filter((job) => job.added && job.machineId);
+  const full = added.find((job) => diskFull(annotations[jobs.indexOf(job)] ?? []));
+  if (full) return { job: full, kind: "disk_full" };
+  const setup = added.filter((job) => job.ranSteps === false);
+  if (setup.length === 0) return null;
+  const unhealthy = await env.ROUTER.getByName(workspaceId).unhealthyMachines();
+  const skipped = setup.find((job) => unhealthy[job.machineId!]);
+  return skipped ? { job: skipped, kind: "runner_start" } : null;
 }
 
 // The first job whose runner failed it. A full disk comes first, since its retry must leave the
 // machine (it fails jobs in any step), then what RelayRunner knows, then GitHub's other annotations.
 async function findRunnerFailure(
   db: Db,
-  token: string,
   workspaceId: string,
-  repo: string,
   jobs: FailedJob[],
+  annotationsRead: Promise<(string[] | null)[]>,
 ) {
   // The disconnects of every machine the failed jobs ran on, from the first one's start.
   const machineIds = [...new Set(jobs.flatMap((job) => (job.machineId ? [job.machineId] : [])))];
@@ -320,18 +399,7 @@ async function findRunnerFailure(
             ),
           )
       : [],
-    // GitHub's word, asked for every job at once.
-    Promise.all(
-      jobs.map((job) =>
-        jobAnnotations(token, repo, job.id).catch((error: unknown) => {
-          log.warn("retry.annotations_unavailable", "job annotations unavailable", {
-            jobId: job.id,
-            error,
-          });
-          return null;
-        }),
-      ),
-    ),
+    annotationsRead,
   ]);
   const full = annotations.findIndex((messages) => messages && diskFull(messages));
   if (full !== -1) return { job: jobs[full]!, kind: "disk_full" as const };

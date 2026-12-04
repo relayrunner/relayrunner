@@ -132,7 +132,7 @@ describe("retryFailedRun", () => {
   // A run whose relay routed `test` to `ubuntu-latest`, and `test` failed.
   async function failedRun(
     { workspaceId, installationId, repositoryId }: Setup,
-    test: { ranSteps: boolean; labels?: string[] } = { ranSteps: false },
+    test: { ranSteps: boolean; labels?: string[]; routedTo?: string } = { ranSteps: false },
   ) {
     ids += 10;
     const runId = ids;
@@ -202,7 +202,7 @@ describe("retryFailedRun", () => {
       runId,
       runAttempt: 1,
       step: "github",
-      runner: "ubuntu-latest",
+      runner: test.routedTo ?? "ubuntu-latest",
       skipped: [],
       notInOrder: [],
       machine: [],
@@ -500,5 +500,93 @@ describe("retryFailedRun", () => {
     const passed = await failedRun(ws);
     await retryFailedRun(env, completed(ws, passed, { conclusion: "success" }));
     expect(calls.filter((call) => call.startsWith("POST"))).toEqual([]);
+  });
+
+  describe("a re-run that went straight back to a runner added from GitHub", () => {
+    // A runner added from GitHub, a run whose relay sent `test` to it, and "Re-run failed jobs"
+    // (attempt 2, which reuses attempt 1's relay) failing `test` there again.
+    async function rerunOnAddedRunner(ws: Setup) {
+      const machineId = `added-${ws.workspaceId}`;
+      const label = `rr-runner-${ws.installationId.toString(16).padStart(8, "0")}`;
+      await createDb(env.DB).insert(schema.machine).values({
+        id: machineId,
+        workspaceId: ws.workspaceId,
+        name: "mini",
+        source: "github",
+        sharing: "anyone",
+        installationId: ws.installationId,
+        githubRunnerId: ws.installationId,
+        routingLabel: label,
+      });
+      const runId = await failedRun(ws, {
+        ranSteps: false,
+        labels: ["self-hosted", label],
+        routedTo: label,
+      });
+      githubJobs.set(
+        runId,
+        githubJobs.get(runId)!.map((job) => ({ ...job, run_attempt: 2 })),
+      );
+      return { runId, machineId };
+    }
+
+    test("re-runs the relay on another runner when the runner's disk is full, retries off", async () => {
+      const ws = await setup(null);
+      const { runId, machineId } = await rerunOnAddedRunner(ws);
+      const calls = stubGithub({ annotations: ["Write failed: No space left on device"] });
+      await retryFailedRun(env, completed(ws, runId, { runAttempt: 2 }));
+      expect(calls).toContain(`POST /repos/acme/app/actions/jobs/${runId + 1}/rerun`);
+      expect((await retries(runId))[0]).toMatchObject({
+        runAttempt: 2,
+        kind: "disk_full",
+        runner: "other",
+        failedMachineId: machineId,
+        status: "requested",
+      });
+      const [event] = await createDb(env.DB)
+        .select()
+        .from(schema.activityEvent)
+        .where(
+          and(
+            eq(schema.activityEvent.workspaceId, ws.workspaceId),
+            eq(schema.activityEvent.type, "job.retried"),
+          ),
+        );
+      expect(event?.data).toMatchObject({ kind: "disk_full", failedOn: "mini" });
+    });
+
+    test("re-runs the relay when the Router skips the runner for failing setup", async () => {
+      const ws = await setup(null);
+      const { runId, machineId } = await rerunOnAddedRunner(ws);
+      const unhealthyMachines = async () => ({
+        [machineId]: { cause: "setup_failed", failures: 3, retryAt: Date.now() + 10 * MINUTE },
+      });
+      const skipping = { ...env, ROUTER: { getByName: () => ({ unhealthyMachines }) } };
+      stubGithub();
+      await retryFailedRun(skipping as unknown as Env, completed(ws, runId, { runAttempt: 2 }));
+      expect((await retries(runId))[0]).toMatchObject({ kind: "runner_start", runner: "other" });
+    });
+
+    test("leaves it while the runner is healthy, or the workspace doesn't skip unhealthy runners", async () => {
+      const ws = await setup(null);
+      const healthy = await rerunOnAddedRunner(ws);
+      const calls = stubGithub();
+      const noneSkipped = {
+        ...env,
+        ROUTER: { getByName: () => ({ unhealthyMachines: async () => ({}) }) },
+      } as unknown as Env;
+      await retryFailedRun(noneSkipped, completed(ws, healthy.runId, { runAttempt: 2 }));
+      expect(calls.filter((call) => call.startsWith("POST"))).toEqual([]);
+
+      const off = await setup(null);
+      await createDb(env.DB)
+        .update(schema.workspace)
+        .set({ skipUnhealthyRunners: false })
+        .where(eq(schema.workspace.id, off.workspaceId));
+      const full = await rerunOnAddedRunner(off);
+      const offCalls = stubGithub({ annotations: ["No space left on device"] });
+      await retryFailedRun(env, completed(off, full.runId, { runAttempt: 2 }));
+      expect(offCalls.filter((call) => call.startsWith("POST"))).toEqual([]);
+    });
   });
 });
