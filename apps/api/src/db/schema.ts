@@ -2055,3 +2055,27 @@ export const evaluation = sqliteTable(
     index("evaluation_workspace_idx").on(table.workspaceId, table.createdAt),
   ],
 );
+
+// Stripe events the webhook (src/stripe/webhook.ts) has received, one row per event id. Stripe
+// delivers at least once and retries for days, so this is what makes handling an event happen once:
+// a redelivery of a processed event is acknowledged and skipped. Only what identifies the event is
+// kept; the payload stays in Stripe (Workbench › Events).
+export const stripeEvent = sqliteTable(
+  "stripe_event",
+  {
+    // evt_...
+    id: text("id").primaryKey(),
+    type: text("type").notNull(),
+    livemode: integer("livemode", { mode: "boolean" }).notNull(),
+    // The id of the object the event is about (cus_..., cs_..., pi_...), when it has one.
+    objectId: text("object_id"),
+    // When Stripe created the event, and when it first reached us.
+    stripeCreatedAt: integer("stripe_created_at", { mode: "timestamp_ms" }).notNull(),
+    receivedAt: integer("received_at", { mode: "timestamp_ms" }).notNull(),
+    // Set once a handler finished without throwing (or there was no handler for the type). Null
+    // with an `error` means the last delivery failed and Stripe will retry it.
+    processedAt: integer("processed_at", { mode: "timestamp_ms" }),
+    error: text("error"),
+  },
+  (table) => [index("stripe_event_received_idx").on(table.receivedAt)],
+);

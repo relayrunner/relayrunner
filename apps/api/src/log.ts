@@ -160,6 +160,9 @@ const API_EVENTS = [
   "provider.blacksmith_cli_run",
   "lint.step",
   "container.step",
+  "stripe.event_received",
+  "stripe.event_failed",
+  "stripe.signature_invalid",
 ] as const;
 
 export type ApiEvent = (typeof API_EVENTS)[number];

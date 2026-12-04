@@ -23,6 +23,10 @@ LOG_ENV=development
 # DEAD_LETTER_ALERT_WEBHOOK_URL=
 # Post operator pings (signups, installs, first machines, unroutable runs) to a Slack incoming webhook.
 # OPERATOR_SLACK_WEBHOOK_URL=
+# Stripe (docs/stripe.md): a sandbox key, and the signing secret `stripe listen` prints when it
+# forwards events to http://localhost:8787/api/stripe/webhook.
+# STRIPE_SECRET_KEY=rk_test_...
+# STRIPE_WEBHOOK_SECRET=whsec_...
 # Orgs whose `runs-on: relayrunner-container` jobs and lint checks get a container, comma-separated.
 # Containers need Docker locally.
 # CONTAINER_RUNNER_ORGS=your-org

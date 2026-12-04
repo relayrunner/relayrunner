@@ -192,6 +192,13 @@ export const ERRORS = {
     message: "GitHub's API limit was reached. Try again shortly.",
   },
   GITHUB_APP_NOT_CONFIGURED: { status: 500, message: "The GitHub App isn't set up." },
+
+  // Stripe
+  STRIPE_NOT_CONFIGURED: { status: 503, message: "Payments aren't set up yet." },
+  STRIPE_SIGNATURE_INVALID: {
+    status: 400,
+    message: "The Stripe-Signature header doesn't match this endpoint's signing secret.",
+  },
 } as const satisfies Record<string, ErrorSpec>;
 
 export type ErrorCode = keyof typeof ERRORS;
