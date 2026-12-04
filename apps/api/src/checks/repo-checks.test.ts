@@ -19,7 +19,13 @@ describe("repoChecksOf", () => {
       prTitle: { types: [] },
       prDescription: { minLength: 50 },
       lint: null,
+      failingTestsComment: true,
     });
+  });
+
+  test("says when the file turns off the failing tests comment", () => {
+    const config = parseRepoConfig("relayrunner.yml", "comments:\n  failing-tests: false\n");
+    expect(repoChecksOf("acme/app", config)).toMatchObject({ failingTestsComment: false });
   });
 
   test("keeps an invalid file with its reason and every check off", () => {

@@ -223,7 +223,8 @@ function PullRequestChecks({ workspaceId }: { workspaceId: string }) {
         <CardTitle className="text-sm">Pull request checks</CardTitle>
         <CardDescription>
           Each repo turns on its checks in <code>relayrunner.yml</code> on its default branch. To
-          change them, edit that file.{" "}
+          change them, edit that file. The comment listing a pull request's failing tests is on for
+          every repo until its file sets <code>comments: {"{ failing-tests: false }"}</code>.{" "}
           <a
             className="text-foreground underline underline-offset-2"
             href={`${DOCS_URL}/concepts/optimized-checks`}
