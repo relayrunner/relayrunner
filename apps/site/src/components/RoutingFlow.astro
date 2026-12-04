@@ -87,7 +87,7 @@ const moreClouds = INTEGRATION_IDS.filter(
     icon: 66,
     label: 100,
     srcPath: "M66 46 L66 74",
-    rowPath: (y) => `M39 139 Q 24 154, 24 174 L 24 ${y - 16} Q 24 ${y}, 40 ${y} L 44 ${y}`,
+    rowPath: (y) => `M28 112 Q 12 112, 12 128 L 12 ${y - 16} Q 12 ${y}, 28 ${y} L 44 ${y}`,
   };
 
   const ease = (u: number) => (u < 0 ? 0 : u > 1 ? 1 : u < 0.5 ? 2 * u * u : 1 - (-2 * u + 2) ** 2 / 2);
