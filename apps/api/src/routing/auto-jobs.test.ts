@@ -1,7 +1,7 @@
 import { relayInputs } from "@relayrunner/runner-order";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { eq } from "drizzle-orm";
-import { autoPick, relayJobOf } from "./auto-jobs.ts";
+import { autoPick, relayJobOf, touchPinnedJob } from "./auto-jobs.ts";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import type { JobContext } from "./routing.ts";
@@ -39,6 +39,44 @@ const context = (inputs: Partial<JobContext> = {}): JobContext => ({
 test("relayJobOf reads the caller's job from the relay's display name", () => {
   expect(relayJobOf("relay-test / RelayRunner")).toBe("relay-test");
   expect(relayJobOf(null)).toBe("relay");
+  // A matrix's legs are one job in the workflow file.
+  expect(relayJobOf("relay-test (node 18, ubuntu) / RelayRunner")).toBe("relay-test");
+  expect(relayJobOf("relay (beta) build / RelayRunner")).toBe("relay (beta) build");
+});
+
+test("a pinned relay is listed with the providers it names, and an auto pick unpins it", async () => {
+  const { cookie } = await testing.signIn(env);
+  const { workspace, cookie: jar } = await testing.createWorkspace(env, cookie, "Pinned", "pinned");
+  const db = createDb(env.DB);
+  const job = {
+    workspaceId: workspace.id,
+    repositoryId: 1,
+    relayJob: "relay-docker",
+  };
+  await touchPinnedJob(db, {
+    ...job,
+    context: context(),
+    inputs: relayInputs({
+      machine: ["self-hosted"],
+      blacksmith: ["blacksmith-4vcpu-ubuntu-2404"],
+    }),
+  });
+  const list = async () =>
+    (
+      (await (await testing.call(env, `/workspaces/${workspace.id}/auto-jobs`, jar)).json()) as {
+        jobs: { relayJob: string; pinned: string[] | null }[];
+      }
+    ).jobs;
+  expect(await list()).toMatchObject([
+    { relayJob: "relay-docker", pinned: ["machine", "blacksmith"] },
+  ]);
+
+  await autoPick(db, {
+    ...job,
+    context: context({ blacksmith: ["auto"] }),
+    private: true,
+  });
+  expect(await list()).toMatchObject([{ relayJob: "relay-docker", pinned: null }]);
 });
 
 describe("auto jobs", () => {
@@ -87,7 +125,10 @@ describe("auto jobs", () => {
       "PUT",
     );
     expect(saved.status).toBe(200);
-    const sized = await autoPick(db, { ...job, context: context({ blacksmith: ["auto"] }) });
+    const sized = await autoPick(db, {
+      ...job,
+      context: context({ blacksmith: ["auto"] }),
+    });
     expect(sized).toEqual({
       size: 8,
       first: "blacksmith",
@@ -159,7 +200,9 @@ describe("auto job settings for members", () => {
     }
     pushers.set("acme/repo-101", new Set([member.githubId]));
 
-    type Listed = { jobs: { id: number; repository: string; canEdit: boolean }[] };
+    type Listed = {
+      jobs: { id: number; repository: string; canEdit: boolean }[];
+    };
     const list = async (cookie: string) =>
       (await (
         await testing.call(env, `/workspaces/${workspace.id}/auto-jobs`, cookie)
@@ -171,7 +214,10 @@ describe("auto job settings for members", () => {
       "acme/repo-102": false,
     });
     // Owners and admins can change every job, without asking GitHub.
-    expect(byRepo(await list(jar))).toEqual({ "acme/repo-101": true, "acme/repo-102": true });
+    expect(byRepo(await list(jar))).toEqual({
+      "acme/repo-101": true,
+      "acme/repo-102": true,
+    });
 
     const { jobs } = await list(member.cookie);
     const set = (repository: string) =>
@@ -185,7 +231,9 @@ describe("auto job settings for members", () => {
     expect((await set("acme/repo-101")).status).toBe(200);
     const refused = await set("acme/repo-102");
     expect(refused.status).toBe(403);
-    expect(await refused.json()).toMatchObject({ error: { code: "FORBIDDEN" } });
+    expect(await refused.json()).toMatchObject({
+      error: { code: "FORBIDDEN" },
+    });
 
     // The workspace's default size stays with owners and admins.
     const size = await testing.call(
@@ -243,7 +291,9 @@ describe("sizes planned before a repo routes", () => {
       ],
     });
     expect(saved.status).toBe(200);
-    expect(await saved.json()).toEqual({ planned: [{ workflow: "CI", job: "test", size: 8 }] });
+    expect(await saved.json()).toEqual({
+      planned: [{ workflow: "CI", job: "test", size: 8 }],
+    });
 
     // Not listed until it runs.
     const listed = async () =>
@@ -265,10 +315,20 @@ describe("sizes planned before a repo routes", () => {
     expect(await listed()).toMatchObject([{ relayJob: "relay-test", size: 8 }]);
 
     expect(
-      (await plan({ repositoryId: 999, jobs: [{ workflow: "CI", job: "test", size: 8 }] })).status,
+      (
+        await plan({
+          repositoryId: 999,
+          jobs: [{ workflow: "CI", job: "test", size: 8 }],
+        })
+      ).status,
     ).toBe(404);
     expect(
-      (await plan({ repositoryId: 201, jobs: [{ workflow: "CI", job: "test", size: 3 }] })).status,
+      (
+        await plan({
+          repositoryId: 201,
+          jobs: [{ workflow: "CI", job: "test", size: 3 }],
+        })
+      ).status,
     ).toBe(400);
   });
 });
@@ -278,11 +338,19 @@ describe("shaped relays", () => {
     const { cookie } = await testing.signIn(env);
     const { workspace } = await testing.createWorkspace(env, cookie, "Shape", "shape");
     const db = createDb(env.DB);
-    const job = { workspaceId: workspace.id, repositoryId: 1, relayJob: "relay", private: true };
+    const job = {
+      workspaceId: workspace.id,
+      repositoryId: 1,
+      relayJob: "relay",
+      private: true,
+    };
 
     const linux = await autoPick(db, {
       ...job,
-      context: { ...context({ github: ["my-org-linux-16core"] }), shape: { cpus: 8 } },
+      context: {
+        ...context({ github: ["my-org-linux-16core"] }),
+        shape: { cpus: 8 },
+      },
     });
     expect(linux.size).toBe(8);
     expect(linux.platform).toBe("linux");
@@ -306,7 +374,10 @@ describe("shaped relays", () => {
       .from(schema.autoJob)
       .where(eq(schema.autoJob.relayJob, "relay"));
     expect(row?.cpus).toBeNull();
-    await autoPick(db, { ...job, context: { ...context(), shape: { cpus: 4 } } });
+    await autoPick(db, {
+      ...job,
+      context: { ...context(), shape: { cpus: 4 } },
+    });
     const [after] = await db
       .select()
       .from(schema.autoJob)

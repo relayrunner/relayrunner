@@ -1031,6 +1031,9 @@ export const autoJob = sqliteTable(
     cpus: integer("cpus"),
     // A runner order key to try before the rest of the order, or null for the order as it is.
     first: text("first"),
+    // The providers a relay that names labels instead of `auto` pins the job to, as of its last pick,
+    // or null for an auto relay. A pinned job runs on its labels, so size and first don't apply.
+    pinned: text("pinned", { mode: "json" }).$type<string[]>(),
     updatedBy: text("updated_by").references(() => user.id, { onDelete: "set null" }),
     updatedAt: integer("updated_at", { mode: "timestamp_ms" }),
     // The job's last pick. 0 for a size saved before the job's repo routed (planAutoJobs), which

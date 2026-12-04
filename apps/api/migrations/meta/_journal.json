@@ -694,6 +694,13 @@
       "when": 1796337208354,
       "tag": "20261203223328_user_analytics_off",
       "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "6",
+      "when": 1796375032634,
+      "tag": "20261204090352_auto_job_pinned",
+      "breakpoints": true
     }
   ]
 }

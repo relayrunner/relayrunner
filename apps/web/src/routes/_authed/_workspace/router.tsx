@@ -9,7 +9,7 @@ import { RetrySettingsCard } from "@/components/retry-settings";
 import { RunnerOrderEditor } from "@/components/runner-order-editor";
 import { RouteOutcomesCard } from "@/components/route-outcomes";
 import { UnroutableCard } from "@/components/unroutable-reasons";
-import { RouterWorkflows } from "@/components/router-workflows";
+import { RouterJobs } from "@/components/router-jobs";
 import { RouteRepoSheet, type RouteStart, SetupCard } from "@/components/route-repo";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -108,7 +108,7 @@ function RouterPage() {
 
   const health = useProviderHealth(current.workspace.id);
   const installedApps = useProviderApps(current.workspace.id);
-  // The "Route a repo" sheet, open from the setup card or a repo's Set up in Workflows. Once it
+  // The "Route a repo" sheet, open from the setup card or a repo's Add to router under Jobs. Once it
   // copies a prompt, setup reloads every 20 seconds while it stays open, to catch the first run.
   const [routeStart, setRouteStart] = useState<RouteStart | null>(null);
   const [watching, setWatching] = useState(false);
@@ -154,6 +154,23 @@ function RouterPage() {
             installedApps={installedApps}
             spend={loaded.spend}
             boatConnected={loaded.boatConnected ?? false}
+            below={
+              <SectionBoundary>
+                <RouterJobs
+                  setup={setup}
+                  jobs={auto.jobs?.jobs ?? []}
+                  steps={[
+                    ...new Set(
+                      loaded.order.steps.filter((step) => !step.skipped).map((step) => step.key),
+                    ),
+                  ]}
+                  installed={["machine", "github", ...(installedApps ?? [])]}
+                  onChange={auto.setJob}
+                  toRoute={new Set(progress.left.map((repo) => repo.id))}
+                  onSetUp={(repoId) => setRouteStart({ repoId })}
+                />
+              </SectionBoundary>
+            }
             aside={
               <div className="grid min-w-0 flex-[1_1_300px] content-start gap-3">
                 <SectionBoundary>
@@ -169,22 +186,6 @@ function RouterPage() {
                 />
               </div>
             }
-          />
-        </SectionBoundary>
-        <SectionBoundary>
-          <RouterWorkflows
-            workspaceId={current.workspace.id}
-            setup={setup}
-            jobs={auto.jobs?.jobs ?? []}
-            defaultSize={auto.jobs?.size ?? AUTO_SIZES[0]}
-            steps={[
-              ...new Set(
-                loaded.order.steps.filter((step) => !step.skipped).map((step) => step.key),
-              ),
-            ]}
-            onChange={auto.setJob}
-            toRoute={new Set(progress.left.map((repo) => repo.id))}
-            onSetUp={(repoId) => setRouteStart({ repoId })}
           />
         </SectionBoundary>
       </div>
@@ -286,7 +287,13 @@ function UnhealthyRunners({ health: state, editable }: { health: HealthState; ed
           <p className="min-w-0 flex-1">
             <span className="font-medium">
               Skipping{" "}
-              <RunnerLink runner={{ key: `${runner.key}:${runner.label}`, label: runner.label }} />.
+              <RunnerLink
+                runner={{
+                  key: `${runner.key}:${runner.label}`,
+                  label: runner.label,
+                }}
+              />
+              .
             </span>{" "}
             <span className="text-muted-foreground">
               The last {runner.misses} jobs on it weren't picked up.{" "}
@@ -466,8 +473,8 @@ function AutoSizeSetting({
       </div>
       <span className="text-muted-foreground">
         The size jobs get when their relay says <code className="font-mono">auto</code> and you
-        haven't picked one for the job under Workflows. A provider without that size gets the next
-        size up, or is skipped.
+        haven't picked one for the job under Jobs. A provider without that size gets the next size
+        up, or is skipped.
       </span>
       {failed && <span className="text-destructive">Couldn't save. Try again.</span>}
     </div>

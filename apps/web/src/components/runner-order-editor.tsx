@@ -96,6 +96,7 @@ export function RunnerOrderEditor({
   installedApps = null,
   spend = null,
   boatConnected = false,
+  below = null,
   aside = null,
 }: {
   workspaceId: string;
@@ -121,6 +122,8 @@ export function RunnerOrderEditor({
   spend?: Partial<Record<HostedProviderId, number>> | null;
   /** Whether the workspace connected Boat, so its step passes jobs on at its start limits. */
   boatConnected?: boolean;
+  /** Under the order, in its column: the page's jobs. */
+  below?: ReactNode;
   /** Beside the order: the page's setup card. */
   aside?: ReactNode;
 }) {
@@ -131,7 +134,10 @@ export function RunnerOrderEditor({
   const steps = items.map((item) => item.step);
   const [status, setStatus] = useState<SaveStatus>({ kind: "idle" });
   const dirty = JSON.stringify(steps) !== JSON.stringify(saved.steps);
-  const preview = previewRoute(steps, machines, accounts, freeMinutes, { spend, installedApps });
+  const preview = previewRoute(steps, machines, accounts, freeMinutes, {
+    spend,
+    installedApps,
+  });
   const limits = limitAvailability(accounts);
 
   function change(next: StepItem[]) {
@@ -141,7 +147,9 @@ export function RunnerOrderEditor({
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    }),
   );
   function onDragEnd({ active, over }: DragEndEvent) {
     if (!over || active.id === over.id) return;
@@ -268,6 +276,7 @@ export function RunnerOrderEditor({
               </DropdownMenuContent>
             </DropdownMenu>
           )}
+          {below && <div className="mt-4 grid">{below}</div>}
         </div>
 
         {aside}
@@ -535,7 +544,7 @@ function StepCard({
               <p className="text-xs text-muted-foreground">{INCLUDED_MINUTES_NOTE}</p>
             )}
             {step.key !== "machine" && step.key !== "github" && step.key !== "blacksmith" && (
-              <p className="text-xs text-muted-foreground">Sized per job under Workflows</p>
+              <p className="text-xs text-muted-foreground">Sized per job under Jobs</p>
             )}
             {isFreeMinutesProvider(step.key) && !limit && free?.reason === "not_connected" && (
               <p className="text-xs text-muted-foreground">
@@ -1043,7 +1052,10 @@ function UsageBars({ bars, percent }: { bars: UsageBar[]; percent: number }) {
                 {directShare > 0 && (
                   <span
                     className="ml-auto h-full"
-                    style={{ width: `${directShare * 100}%`, background: DIRECT_HATCH }}
+                    style={{
+                      width: `${directShare * 100}%`,
+                      background: DIRECT_HATCH,
+                    }}
                   />
                 )}
               </div>
@@ -1121,7 +1133,11 @@ function DirectLine({ direct }: { direct: DirectMinutes }) {
 const CAP_TICK_PERCENT = 80;
 
 const usd = (n: number) =>
-  n.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 });
+  n.toLocaleString("en-US", {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: 2,
+  });
 
 /**
  * A usage-billed provider's spend this month. With a cap, a bar shows how close the step is to
@@ -1255,7 +1271,10 @@ function freeMinutesWarning(
         setUp: `Connect ${label}`,
       };
     case "not_synced":
-      return { text: `The first ${label} sync runs within the hour, ${takesAll}`, setUp: null };
+      return {
+        text: `The first ${label} sync runs within the hour, ${takesAll}`,
+        setUp: null,
+      };
     case "token_rejected":
       return {
         text: `${label} stopped accepting the token, so its free minutes aren't counted and ${label} takes every job.`,

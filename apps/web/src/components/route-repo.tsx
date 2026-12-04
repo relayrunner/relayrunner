@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { useCopy } from "@/lib/use-copy";
-import { AUTO_DOCS, SizeSelect } from "@/components/router-workflows";
+import { AUTO_DOCS, SizeSelect } from "@/components/size-select";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { plural } from "@/lib/job-times";
@@ -33,7 +33,7 @@ import { PublicRepoMark } from "@/components/public-repo";
 
 const INIT_COMMAND = "npx relayrunner init";
 
-/** Where the sheet opens: a repo picked from the Workflows list starts at its jobs. */
+/** Where the sheet opens: a repo picked from the Jobs list starts at its jobs. */
 export type RouteStart = { repoId: number | null };
 
 /** A size picked for a job before its repo routes. */
@@ -201,8 +201,8 @@ function RouteRepoSteps({
       (kept) =>
         kept.length === planned.length
           ? `Saved ${plural(kept.length, "size")} for the first run.`
-          : `Saved ${kept.length} of ${plural(planned.length, "size")}. Set the rest under Workflows once the repo routes.`,
-      () => "Couldn't save the sizes. Set them under Workflows once the repo routes.",
+          : `Saved ${kept.length} of ${plural(planned.length, "size")}. Set the rest under Jobs once the repo routes.`,
+      () => "Couldn't save the sizes. Set them under Jobs once the repo routes.",
     );
     setSaved((map) => new Map(map).set(id, message));
   };
