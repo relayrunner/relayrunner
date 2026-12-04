@@ -3,23 +3,18 @@
 // so it's tested without GitHub.
 
 import type { Annotation } from "../github/actions-api.ts";
-import { ANSI } from "../reports/job-failures.ts";
+import type { schema } from "../db/index.ts";
+import { ANSI, TIMESTAMP } from "../reports/job-failures.ts";
 
-/** A failed test: its name as the runner printed it, and the job that ran it. */
-export interface FailingTest {
-  name: string;
-  job: string;
-  // The job's page on GitHub, where its log is.
-  url: string;
-}
+/** A failed test: its name as the runner printed it, the job that ran it and the job's page. */
+export type FailingTest = (typeof schema.pullRequestTestFailures.$inferSelect)["failing"][number];
 
 // Tests one job lists at most: past this a run is broken in a way the log says better.
-export const MAX_TESTS_PER_JOB = 20;
+const MAX_TESTS_PER_JOB = 20;
 const MAX_NAME_CHARS = 200;
 
 const TEST_FILE =
   /(^|\/)(tests?|__tests__|specs?)\/|[._-](test|spec)\.[cm]?[jt]sx?$|_test\.(go|py|rb|exs?)$|(^|\/)test_[^/]+\.py$|_spec\.rb$/;
-const TIMESTAMP = /^\d{4}-\d\d-\d\dT[\d:.]+Z ?/;
 
 const clean = (name: string) => {
   const trimmed = name.replace(/\s+/g, " ").trim();
@@ -93,11 +88,17 @@ export function testsFromLog(log: string): string[] {
 
 /**
  * A failed job's tests: from its annotations when they name any, since a reporter wrote them on
- * purpose, else from its log. Each once, and at most MAX_TESTS_PER_JOB.
+ * purpose, else from its log, which is only read then. Each once, and at most MAX_TESTS_PER_JOB.
  */
-export function failedTests(annotations: Annotation[], log: string | null): string[] {
-  const fromAnnotations = annotations.flatMap((a) => testFromAnnotation(a) ?? []);
-  const names = fromAnnotations.length ? fromAnnotations : log ? testsFromLog(log) : [];
+export async function failedTests(
+  annotations: Annotation[],
+  readLog: () => Promise<string | null>,
+) {
+  let names = annotations.flatMap((a) => testFromAnnotation(a) ?? []);
+  if (!names.length) {
+    const log = await readLog();
+    names = log ? testsFromLog(log) : [];
+  }
   return [...new Set(names)].slice(0, MAX_TESTS_PER_JOB);
 }
 
@@ -113,19 +114,19 @@ export interface WorkflowFailures {
 }
 
 /**
- * A workflow's state after a newer run: its failing tests, and the ones fixed since the comment
- * started (an earlier failure that's gone, unless it failed again).
+ * The tests fixed since the comment started, after a newer run that fails `failing`: every earlier
+ * failure that passes now.
  */
-export function nextWorkflowState(
+export function fixedTests(
   previous: Pick<WorkflowFailures, "failing" | "fixed"> | null,
   failing: FailingTest[],
-): Pick<WorkflowFailures, "failing" | "fixed"> {
+): string[] {
   const now = new Set(failing.map((test) => test.name));
-  const gone = previous?.failing.map((test) => test.name).filter((name) => !now.has(name)) ?? [];
-  const fixed = [...new Set([...(previous?.fixed ?? []), ...gone])].filter(
-    (name) => !now.has(name),
-  );
-  return { failing, fixed };
+  const earlier = [
+    ...(previous?.fixed ?? []),
+    ...(previous?.failing.map((test) => test.name) ?? []),
+  ];
+  return [...new Set(earlier)].filter((name) => !now.has(name));
 }
 
 /** Whether `run` came after `than`: a later run, or a later attempt of the same run. */
@@ -136,10 +137,10 @@ export function isNewerRun(
   return run.runId > than.runId || (run.runId === than.runId && run.runAttempt > than.runAttempt);
 }
 
-// Marks the comment as ours, so it's found and edited instead of posted again.
+// Marks the comment as the App's failing tests comment for anyone reading the raw Markdown.
 export const COMMENT_MARKER = "<!-- relayrunner:failing-tests -->";
 // Rows the comment lists at most, past which it says how many more.
-export const MAX_ROWS = 25;
+const MAX_ROWS = 25;
 
 const short = (sha: string) => sha.slice(0, 7);
 const code = (text: string) => `\`${text.replace(/`/g, "'").replace(/\|/g, "\\|")}\``;

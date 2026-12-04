@@ -3,7 +3,7 @@ import {
   COMMENT_MARKER,
   failedTests,
   failingTestsComment,
-  nextWorkflowState,
+  fixedTests,
   testFromAnnotation,
   testsFromLog,
   type WorkflowFailures,
@@ -74,19 +74,25 @@ describe("testsFromLog", () => {
 });
 
 describe("failedTests", () => {
-  test("prefers annotations, falls back to the log, and lists each once", () => {
+  test("prefers annotations, reads the log only without them, and lists each once", async () => {
     const annotation = {
       annotation_level: "failure",
       path: "test/a.spec.ts",
       title: "test/a.spec.ts > x",
     };
-    expect(failedTests([annotation, annotation], "--- FAIL: TestOther (0s)")).toEqual([
-      "test/a.spec.ts > x",
-    ]);
-    expect(failedTests([], "--- FAIL: TestOther (0s)\n--- FAIL: TestOther (0s)")).toEqual([
-      "TestOther",
-    ]);
-    expect(failedTests([], null)).toEqual([]);
+    let logReads = 0;
+    const readLog = (text: string | null) => async () => {
+      logReads += 1;
+      return text;
+    };
+    expect(
+      await failedTests([annotation, annotation], readLog("--- FAIL: TestOther (0s)")),
+    ).toEqual(["test/a.spec.ts > x"]);
+    expect(logReads).toBe(0);
+    expect(
+      await failedTests([], readLog("--- FAIL: TestOther (0s)\n--- FAIL: TestOther (0s)")),
+    ).toEqual(["TestOther"]);
+    expect(await failedTests([], readLog(null))).toEqual([]);
   });
 });
 
@@ -101,14 +107,15 @@ const test2 = {
   url: "https://github.com/acme/app/actions/runs/1/job/10",
 };
 
-describe("nextWorkflowState", () => {
-  test("moves tests that stopped failing to fixed, and back if they fail again", () => {
-    const first = nextWorkflowState(null, [test1, test2]);
-    expect(first).toEqual({ failing: [test1, test2], fixed: [] });
-    const second = nextWorkflowState(first, [test2]);
+describe("fixedTests", () => {
+  test("counts tests that stopped failing as fixed, until they fail again", () => {
+    expect(fixedTests(null, [test1, test2])).toEqual([]);
+    const second = {
+      failing: [test2],
+      fixed: fixedTests({ failing: [test1, test2], fixed: [] }, [test2]),
+    };
     expect(second.fixed).toEqual(["a > one"]);
-    const third = nextWorkflowState(second, [test1]);
-    expect(third.fixed).toEqual(["a > two"]);
+    expect(fixedTests(second, [test1])).toEqual(["a > two"]);
   });
 });
 

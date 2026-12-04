@@ -185,27 +185,30 @@ export async function userCanWriteRepo(token: string, repo: string, userId: numb
   return permission === "write" || permission === "admin";
 }
 
-/** What a comment call came back with: the comment's id, or why GitHub refused. */
-export type CommentResult = { ok: true; id: number } | { ok: false; status: 403 | 404 };
-
 /**
  * Post a comment on a pull request, or edit the App's earlier one when `commentId` is given
- * (Pull requests write). A 403 means the installation hasn't granted that permission; a 404 on an
- * edit means someone deleted the comment.
+ * (Pull requests write). Returns the comment's id. Throws GitHubAccessError with 403 when the
+ * installation hasn't granted that permission, and 404 on an edit when someone deleted the comment.
  */
 export async function writeIssueComment(
   token: string,
   repo: string,
   target: { issue: number } | { commentId: number },
   body: string,
-): Promise<CommentResult> {
-  const [method, path] =
+): Promise<number> {
+  const { id } =
     "issue" in target
-      ? ["POST", `/repos/${repo}/issues/${target.issue}/comments`]
-      : ["PATCH", `/repos/${repo}/issues/comments/${target.commentId}`];
-  const response = await githubFetch(token, path, { method, body: { body }, allow: [403, 404] });
-  if (response.status === 403 || response.status === 404)
-    return { ok: false, status: response.status };
-  const { id } = (await response.json()) as { id: number };
-  return { ok: true, id };
+      ? await sendJson<{ id: number }>(
+          token,
+          "POST",
+          `/repos/${repo}/issues/${target.issue}/comments`,
+          { body },
+        )
+      : await sendJson<{ id: number }>(
+          token,
+          "PATCH",
+          `/repos/${repo}/issues/comments/${target.commentId}`,
+          { body },
+        );
+  return id;
 }
