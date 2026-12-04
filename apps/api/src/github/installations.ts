@@ -22,6 +22,7 @@ export async function upsertInstallation(
     repositorySelection: installation.repository_selection ?? "all",
     suspendedAt: installation.suspended_at ? new Date(installation.suspended_at) : null,
     githubStateAt: observedAt,
+    ...(installation.permissions && { permissions: installation.permissions }),
   };
   await db
     .insert(schema.githubInstallation)

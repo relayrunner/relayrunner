@@ -105,6 +105,9 @@ export interface InstallationSummary {
   account: { id: number; login: string; type: string } | null;
   repositorySelection: "all" | "selected";
   suspendedAt: string | null;
+  // What the account granted, by GitHub's permission name ("pull_requests": "write"). Null when
+  // the event didn't say, and absent from messages queued before it was added.
+  permissions?: Record<string, string> | null;
 }
 
 // Which GitHub App the delivery came from. Absent means the main RelayRunner App; "checks" is the
@@ -411,6 +414,13 @@ function installationSummary(value: unknown, selection?: unknown): InstallationS
     account,
     repositorySelection: picked === "selected" ? "selected" : "all",
     suspendedAt: stringOrNull(value.suspended_at),
+    permissions: isRecord(value.permissions)
+      ? Object.fromEntries(
+          Object.entries(value.permissions).filter(
+            (entry): entry is [string, string] => typeof entry[1] === "string",
+          ),
+        )
+      : null,
   };
 }
 

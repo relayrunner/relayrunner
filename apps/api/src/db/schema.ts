@@ -219,6 +219,10 @@ export const githubInstallation = sqliteTable("github_installation", {
   // 'all' or 'selected': whether the App sees every repo in the account or a chosen list.
   repositorySelection: text("repository_selection").notNull().default("all"),
   suspendedAt: integer("suspended_at", { mode: "timestamp_ms" }),
+  // The permissions the account granted, by GitHub's name ("pull_requests": "write"), from
+  // installation webhooks and the hourly GET /app/installations. Null until one says. Compared
+  // with what the App asks for (src/github/app-permissions.ts) to tell owners to accept new ones.
+  permissions: text("permissions", { mode: "json" }).$type<Record<string, string>>(),
   // When GitHub's view in this row was observed (a webhook's receivedAt, or a GET
   // /user/installations read). The queue is unordered and retries, so an older observation
   // never overwrites a newer one.

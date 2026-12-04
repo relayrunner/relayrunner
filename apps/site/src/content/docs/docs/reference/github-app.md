@@ -16,6 +16,8 @@ RelayRunner reaches GitHub through one GitHub App, [RelayRunner](https://github.
 | Pull requests  | Read                                 | Pull request events for the PR title and description checks.                                                                                                 |
 | Metadata       | Read                                 | Required by GitHub for every App.                                                                                                                            |
 
+When the App asks for a new permission, GitHub emails your account's owners and keeps the App on its old permissions until one of them accepts. Until then, **Settings › GitHub** in the dashboard names the features that are off and links to the page on GitHub where you accept.
+
 ## Organization permissions
 
 | Permission          | Access       | Why                                                                                                                                                                             |

@@ -38,14 +38,25 @@ export function enterpriseInstallation(installation: AppInstallation): GitHubIns
 /**
  * Records every enterprise install of the App. Enterprise installs send no webhooks, so the
  * hourly cron calls this to find ones the Setup URL didn't hand over. An uninstalled enterprise's row stays until its next
- * billing read fails; nothing else uses it.
+ * billing read fails; nothing else uses it. The same list says what each org and personal install
+ * granted, so their rows' permissions stay current for installs whose webhooks predate them.
  */
 export async function syncEnterpriseInstallations(env: Env, db: Db, now = new Date()) {
   const installations = await listAppInstallations(await mainAppJwt(env));
+  const table = schema.githubInstallation;
+  const granted = [];
   for (const installation of installations) {
     const enterprise = enterpriseInstallation(installation);
     if (enterprise) await upsertInstallation(db, enterprise, now);
+    else if (installation.permissions)
+      granted.push(
+        db
+          .update(table)
+          .set({ permissions: installation.permissions })
+          .where(eq(table.id, installation.id)),
+      );
   }
+  if (granted.length) await db.batch(granted as [(typeof granted)[number], ...typeof granted]);
 }
 
 /**

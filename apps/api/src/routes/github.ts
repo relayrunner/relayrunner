@@ -5,6 +5,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { pollAccount } from "../providers/actions-billing.ts";
 import type { AppEnv } from "../app.ts";
 import { createDb, schema } from "../db/index.ts";
+import { missingPermissions } from "../github/app-permissions.ts";
 import { recordEnterpriseInstallation } from "../github/enterprise.ts";
 import { appInstallationToken, rateLimits } from "../github/github-app.ts";
 import { GitHubError } from "../github/github-api.ts";
@@ -333,5 +334,6 @@ export function present(row: typeof schema.githubInstallation.$inferSelect) {
     repositorySelection: row.repositorySelection,
     suspendedAt: row.suspendedAt,
     settingsUrl: installationSettingsUrl(row),
+    missingPermissions: missingPermissions(row),
   };
 }

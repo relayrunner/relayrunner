@@ -224,6 +224,7 @@ export interface AppInstallation {
   // "Organization", "User" or "Enterprise".
   target_type?: string;
   suspended_at: string | null;
+  permissions?: Record<string, string>;
 }
 
 /** Every installation of the App, from its JWT. */

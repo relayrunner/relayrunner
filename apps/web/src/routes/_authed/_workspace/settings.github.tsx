@@ -137,6 +137,7 @@ function ConnectedOrg({
   refreshing: boolean;
 }) {
   const { accountLogin, repositorySelection, suspendedAt, settingsUrl } = installation;
+  const missing = installation.missingPermissions ?? [];
   return (
     <li className="grid gap-2 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
@@ -156,14 +157,19 @@ function ConnectedOrg({
               href={settingsUrl}
               target="_blank"
               rel="noreferrer"
-              aria-label={`${suspendedAt ? "Fix" : "Manage"} ${accountLogin} on GitHub`}
+              aria-label={`${suspendedAt ? "Fix" : missing.length ? "Review" : "Manage"} ${accountLogin} on GitHub`}
             >
-              {suspendedAt ? "Fix on GitHub" : "Manage on GitHub"}
+              {suspendedAt
+                ? "Fix on GitHub"
+                : missing.length
+                  ? "Review on GitHub"
+                  : "Manage on GitHub"}
               <ExternalLink aria-hidden />
             </a>
           </Button>
         </div>
       </div>
+      {!suspendedAt && missing.length > 0 && <PendingPermissions missing={missing} />}
       {/* A suspended installation can't get a token, so there's nothing to read. */}
       {minutes && (
         <ActionsMinutes
@@ -176,6 +182,20 @@ function ConnectedOrg({
         {!suspendedAt && <ApiUsage installationId={installation.id} />}
       </SectionBoundary>
     </li>
+  );
+}
+
+/**
+ * New permissions the App asked for that an owner hasn't accepted on GitHub yet, and the features
+ * that stay off until they do. Accepting happens on the installation's GitHub page.
+ */
+function PendingPermissions({ missing }: { missing: { permission: string; feature: string }[] }) {
+  const features = missing.map((m) => m.feature);
+  return (
+    <p className="text-muted-foreground">
+      GitHub is waiting for an owner of this account to accept new permissions. Until then,{" "}
+      {features.length === 1 ? "this is off" : "these are off"}: {features.join(", ")}.
+    </p>
   );
 }
 
