@@ -9,7 +9,7 @@ import {
 import type { RunnerKey } from "@relayrunner/runner-order";
 import { type ReactNode, useState } from "react";
 import { useCopy } from "@/lib/use-copy";
-import { RunnerMenu, SizeMenu } from "@/components/router-jobs";
+import { ColumnHeading, RunnerMenu, SizeMenu } from "@/components/router-jobs";
 import { DOCS_URL } from "@/components/site-footer";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
@@ -303,7 +303,17 @@ function RouteRepoSteps({
           <div className="grid gap-3">
             {repo.workflows.map((w) => (
               <div key={w.workflow} className="grid">
-                <h4 className="pb-1 text-xs font-medium text-muted-foreground">{w.workflow}</h4>
+                <div className="flex items-baseline justify-between gap-3 pb-1">
+                  <h4 className="min-w-0 truncate text-xs font-medium text-muted-foreground">
+                    {w.workflow}
+                  </h4>
+                  {auto && w.jobs.some(sizable) && (
+                    <div className="grid shrink-0 grid-cols-[5.5rem_8.5rem] gap-2">
+                      <ColumnHeading>vCPU</ColumnHeading>
+                      <ColumnHeading>Runs on</ColumnHeading>
+                    </div>
+                  )}
+                </div>
                 {w.jobs.map((job) => {
                   const key = jobKey(w.workflow, job.name);
                   return (

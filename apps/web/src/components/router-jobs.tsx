@@ -62,7 +62,15 @@ export function RouterJobs({
       aria-label="Jobs"
       className="grid overflow-hidden rounded-xl border bg-card px-4 pt-3.5"
     >
-      <h2 className="pb-3 text-sm font-semibold">Jobs</h2>
+      <div className="grid grid-cols-[minmax(0,1fr)_5.5rem_8.5rem] items-baseline gap-2 pb-3">
+        <h2 className="text-sm font-semibold">Jobs</h2>
+        {routed.length > 0 && (
+          <>
+            <ColumnHeading>vCPU</ColumnHeading>
+            <ColumnHeading>Runs on</ColumnHeading>
+          </>
+        )}
+      </div>
       {routed.map((repo) => (
         <div key={repo.id} className="grid">
           <RepoBand repository={repo.repository}>
@@ -114,6 +122,11 @@ export function RouterJobs({
       </p>
     </section>
   );
+}
+
+/** A quiet label over the vCPU or Runs on menus. */
+export function ColumnHeading({ children }: { children: React.ReactNode }) {
+  return <span className="pl-2.5 text-xs font-normal text-muted-foreground">{children}</span>;
 }
 
 function RepoBand({ repository, children }: { repository: string; children: React.ReactNode }) {
