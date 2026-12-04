@@ -1,5 +1,15 @@
 # @relayrunner/mac
 
+## 0.10.0
+
+### Minor Changes
+
+- 023ad23: The menu shows how many jobs your Mac ran today, and how many it has run in all and for how long. It counts every job the Mac has kept a record of, and hovering over the line shows when counting started.
+
+### Patch Changes
+
+- 9f1644a: Settings › About shows Check for Updates, and Settings › General shows the automatic update toggle, the first time you open Settings after launch. Before, they could stay hidden until you restarted the app.
+
 ## 0.9.1
 
 ### Patch Changes
