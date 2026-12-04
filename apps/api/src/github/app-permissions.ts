@@ -5,13 +5,13 @@
 
 // Permissions a feature needs, by GitHub's name, with the level it needs and the feature. Only
 // ones added after the App's first release are listed: older installs all have the rest.
-const NEEDED = [
+const NEEDED: readonly MissingPermission[] = [
   {
     permission: "pull_requests",
     level: "write",
     feature: "Failing tests comments on pull requests",
   },
-] as const;
+];
 
 const RANK: Record<string, number> = { read: 1, write: 2, admin: 3 };
 
@@ -24,15 +24,14 @@ export interface MissingPermission {
 
 /**
  * The permissions an installation hasn't accepted, from what it granted. Empty while what it
- * granted isn't known yet, and for enterprise installs, which only get enterprise permissions.
+ * granted isn't known yet, as for enterprise installs, whose permissions aren't recorded.
  */
-export function missingPermissions(installation: {
-  accountType: string;
+export function missingPermissions({
+  permissions,
+}: {
   permissions: Record<string, string> | null;
 }): MissingPermission[] {
-  const { permissions } = installation;
-  if (!permissions || installation.accountType === "Enterprise") return [];
-  return NEEDED.filter(
-    ({ permission, level }) => (RANK[permissions[permission] ?? ""] ?? 0) < RANK[level]!,
-  ).map((needed) => ({ ...needed }));
+  if (!permissions) return [];
+  const rank = (level: string | undefined) => (level && RANK[level]) || 0;
+  return NEEDED.filter(({ permission, level }) => rank(permissions[permission]) < rank(level));
 }

@@ -19,7 +19,7 @@ import {
   listAppInstallations,
   mainAppJwt,
 } from "./github-app.ts";
-import { enterpriseAvatarUrl, upsertInstallation } from "./installations.ts";
+import { enterpriseAvatarUrl, recordPermissions, upsertInstallation } from "./installations.ts";
 import { log } from "../log.ts";
 
 /** An App installation on an enterprise, in the shape upsertInstallation takes. Null otherwise. */
@@ -35,28 +35,28 @@ export function enterpriseInstallation(installation: AppInstallation): GitHubIns
   };
 }
 
+// Permission writes per D1 batch.
+const BATCH = 50;
+
 /**
- * Records every enterprise install of the App. Enterprise installs send no webhooks, so the
- * hourly cron calls this to find ones the Setup URL didn't hand over. An uninstalled enterprise's row stays until its next
- * billing read fails; nothing else uses it. The same list says what each org and personal install
- * granted, so their rows' permissions stay current for installs whose webhooks predate them.
+ * Reads every installation of the App, hourly. Enterprise installs send no webhooks, so this
+ * finds ones the Setup URL didn't hand over (an uninstalled enterprise's row stays until its next
+ * billing read fails; nothing else uses it). For org and personal installs it keeps what each
+ * granted current, for installs whose last webhook predates it.
  */
-export async function syncEnterpriseInstallations(env: Env, db: Db, now = new Date()) {
+export async function syncAppInstallations(env: Env, db: Db, now = new Date()) {
   const installations = await listAppInstallations(await mainAppJwt(env));
-  const table = schema.githubInstallation;
-  const granted = [];
+  const writes = [];
   for (const installation of installations) {
     const enterprise = enterpriseInstallation(installation);
     if (enterprise) await upsertInstallation(db, enterprise, now);
     else if (installation.permissions)
-      granted.push(
-        db
-          .update(table)
-          .set({ permissions: installation.permissions })
-          .where(eq(table.id, installation.id)),
-      );
+      writes.push(recordPermissions(db, installation.id, installation.permissions, now));
   }
-  if (granted.length) await db.batch(granted as [(typeof granted)[number], ...typeof granted]);
+  for (let i = 0; i < writes.length; i += BATCH) {
+    const [first, ...rest] = writes.slice(i, i + BATCH);
+    if (first) await db.batch([first, ...rest]);
+  }
 }
 
 /**

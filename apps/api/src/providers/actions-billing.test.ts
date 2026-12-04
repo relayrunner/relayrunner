@@ -11,7 +11,7 @@ import {
   REFUSED_RETRY_MS,
 } from "./actions-billing.ts";
 import { createDb, schema } from "../db/index.ts";
-import { syncEnterpriseInstallations } from "../github/enterprise.ts";
+import { syncAppInstallations } from "../github/enterprise.ts";
 import type { Env } from "../env.ts";
 import type { InstallationTask } from "../github/installation-queue.ts";
 import { runInstallationTask } from "../github/installation-tasks.ts";
@@ -473,7 +473,7 @@ describe("enterprise", () => {
         },
       ],
     });
-    await syncEnterpriseInstallations(keyedEnv(), org.db, NOW);
+    await syncAppInstallations(keyedEnv(), org.db, NOW);
     await runActionsUsagePoll(keyedEnv(), NOW);
     // The same list keeps what each org install granted.
     const [orgRow] = await org.db

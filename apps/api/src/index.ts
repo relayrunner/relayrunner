@@ -1,5 +1,5 @@
 import { pollActionsUsage } from "./providers/actions-billing.ts";
-import { syncEnterpriseInstallations } from "./github/enterprise.ts";
+import { syncAppInstallations } from "./github/enterprise.ts";
 import { syncSpendInstallations } from "./github/spend-app.ts";
 import { app } from "./app.ts";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
@@ -115,7 +115,7 @@ export default {
               purgeOldWorkflowRuns: purgeOldWorkflowRuns(db, at.getTime(), archive),
               purgeOldActivity: purgeOldActivity(db),
               syncSpendInstallations: syncSpendInstallations(env, at),
-              syncEnterpriseInstallations: syncEnterpriseInstallations(env, db, at),
+              syncAppInstallations: syncAppInstallations(env, db, at),
               syncProviderConnections: syncProviderConnections(env),
               purgeOldProviderUsage: purgeOldProviderUsage(db, at),
               purgeExpiredAiAnswers: purgeExpiredAiAnswers(db, at.getTime()),

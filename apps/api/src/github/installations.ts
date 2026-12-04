@@ -1,4 +1,4 @@
-import { and, eq, isNull, lte, or } from "drizzle-orm";
+import { and, eq, isNull, lte, or, sql } from "drizzle-orm";
 import type { Auth } from "../auth/auth.ts";
 import { type Db, schema } from "../db/index.ts";
 import type { GitHubInstallation } from "./github.ts";
@@ -35,6 +35,30 @@ export async function upsertInstallation(
         lte(schema.githubInstallation.githubStateAt, observedAt),
       ),
     });
+}
+
+/**
+ * The statement that records what an installation granted, as GET /app/installations lists it at
+ * `observedAt`. It writes only when that changed, and never over a newer webhook's view.
+ */
+export function recordPermissions(
+  db: Db,
+  installationId: number,
+  permissions: Record<string, string>,
+  observedAt: Date,
+) {
+  const table = schema.githubInstallation;
+  const json = JSON.stringify(permissions);
+  return db
+    .update(table)
+    .set({ permissions })
+    .where(
+      and(
+        eq(table.id, installationId),
+        or(isNull(table.githubStateAt), lte(table.githubStateAt, observedAt)),
+        sql`${table.permissions} is not ${json}`,
+      ),
+    );
 }
 
 /** The avatar GitHub serves for an account, by its numeric id (stable across renames). */
