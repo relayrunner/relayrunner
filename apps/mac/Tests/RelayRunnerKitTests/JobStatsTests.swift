@@ -27,7 +27,7 @@ final class JobStatsTests: XCTestCase {
     XCTAssertEqual(stats?.today, 2)
     XCTAssertEqual(stats?.jobs, 1204)
     XCTAssertEqual(stats?.since, Date(timeIntervalSince1970: 1_764_547_200))
-    XCTAssertEqual(stats?.summary(locale: Locale(identifier: "en_US")), "2 jobs today · 1,204 jobs and 86 hours in all")
+    XCTAssertEqual(stats?.summary(locale: Locale(identifier: "en_US")), "2 jobs today · 1.2K jobs and 5.2K minutes in all")
   }
 
   func testCountsTheHistoryBeforeAnyJobIsTrimmed() {

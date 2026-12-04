@@ -33,14 +33,14 @@ public struct JobStats: Equatable {
       since: sinceMs.map { Date(timeIntervalSince1970: $0 / 1000) })
   }
 
-  /// "3 jobs today · 1,204 jobs and 86 hours in all"
+  /// "3 jobs today · 1.2K jobs and 5.2K minutes in all". CI time is in minutes, and big numbers
+  /// are short.
   public func summary(locale: Locale = .current) -> String {
     func count(_ n: Int, _ noun: String) -> String {
-      "\(n.formatted(.number.locale(locale))) \(noun)\(n == 1 ? "" : "s")"
+      "\(n.formatted(.number.notation(.compactName).locale(locale))) \(noun)\(n == 1 ? "" : "s")"
     }
-    let hours = durationMs / 3_600_000
-    let time = hours < 1 ? count(Int((hours * 60).rounded()), "minute") : count(Int(hours.rounded()), "hour")
-    return "\(count(today, "job")) today · \(count(jobs, "job")) and \(time) in all"
+    let minutes = Int((durationMs / 60_000).rounded())
+    return "\(count(today, "job")) today · \(count(jobs, "job")) and \(count(minutes, "minute")) in all"
   }
 
   private struct Entry: Decodable {
