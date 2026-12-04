@@ -143,7 +143,7 @@ relayrunner history --limit 50
 relayrunner history --json
 ```
 
-Lists the jobs `connect` ran on this machine, newest first, with each one's result and how long it took. They're kept in `~/.relayrunner/history.jsonl`, the newest 500 at least. `~/.relayrunner/totals.json` counts every job and how long they took, and the Mac app reads both.
+Lists the jobs `connect` ran on this machine, newest first, with each one's result and how long it took. They're kept in `~/.relayrunner/history.jsonl`, the newest 500 at least. `~/.relayrunner/totals.json` counts the older jobs trimmed off it, and the Mac app reads both for its lifetime totals.
 
 ## `benchmark`
 

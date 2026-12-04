@@ -1,5 +1,5 @@
 import Foundation
-import RelayRunnerKit
+@testable import RelayRunnerKit
 import XCTest
 
 final class JobStatsTests: XCTestCase {
@@ -15,14 +15,14 @@ final class JobStatsTests: XCTestCase {
     #"{"v":1,"routeId":"r","state":"finished","slot":1,"startedAt":"","startedAtMs":\#(Int(startedAt.timeIntervalSince1970 * 1000)),"durationMs":\#(durationMs)}"#
   }
 
-  func testCountsTodayFromHistoryAndTheRestFromTotals() {
+  func testAddsTheTrimmedJobsToTheHistorysOwn() {
     let history = [
       line(now.addingTimeInterval(-86_400), 60_000),  // yesterday
       line(now.addingTimeInterval(-3_600), 60_000),
       "not json",
       line(now.addingTimeInterval(-60), 60_000),
     ].joined(separator: "\n")
-    let totals = #"{"v":1,"jobs":1204,"durationMs":309600000,"sinceMs":1764547200000}"#
+    let totals = #"{"jobs":1201,"durationMs":309420000,"sinceMs":1764547200000}"#
     let stats = JobStats.parse(history: Data(history.utf8), totals: Data(totals.utf8), now: now, calendar: calendar)
     XCTAssertEqual(stats?.today, 2)
     XCTAssertEqual(stats?.jobs, 1204)
@@ -30,7 +30,7 @@ final class JobStatsTests: XCTestCase {
     XCTAssertEqual(stats?.summary(locale: Locale(identifier: "en_US")), "2 jobs today · 1,204 jobs and 86 hours in all")
   }
 
-  func testFallsBackToHistoryWithoutTotals() {
+  func testCountsTheHistoryBeforeAnyJobIsTrimmed() {
     let history = line(now.addingTimeInterval(-60), 45 * 60_000)
     let stats = JobStats.parse(history: Data(history.utf8), totals: nil, now: now, calendar: calendar)
     XCTAssertEqual(stats?.summary(locale: Locale(identifier: "en_US")), "1 job today · 1 job and 45 minutes in all")
