@@ -36,6 +36,7 @@ import { recordWorkflowJob, setJobMachine } from "./jobs.ts";
 import { noteMachineJob } from "./machine-outcomes.ts";
 import { containerRunnerAllowed, usesContainerRunner } from "../routing/container-runner.ts";
 import { recordPullRequest } from "./pull-requests.ts";
+import { updateFailingTestsComment } from "../checks/failing-tests-comment.ts";
 import { checkPullRequest } from "../checks/pull-request-checks.ts";
 import {
   recordRepositoryEvent,
@@ -273,7 +274,8 @@ export async function processWebhook(
       // And a finished run's root span, for workspaces that export traces.
       await Promise.all([recordWorkflowRun(db, message), exportRun(env, db, message)]);
       // A failed run whose runner failed one of its routed jobs gets one more go.
-      await retryFailedRun(env, message);
+      // And its failing tests go in the pull request's comment, which never throws.
+      await Promise.all([retryFailedRun(env, message), updateFailingTestsComment(env, message)]);
       // An evaluation's attempt finished: start the next one, or finish it. A push that ran a
       // waiting evaluation's workflow may have added workflow_dispatch: try it again.
       await Promise.all([
