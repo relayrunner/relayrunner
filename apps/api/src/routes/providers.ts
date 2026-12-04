@@ -28,6 +28,7 @@ import { dashboardPath } from "../github/github.ts";
 import { log } from "../log.ts";
 import { authorizeUrl, boatOAuthConfigured, exchangeCode, pkce } from "../providers/boat-oauth.ts";
 import { boatReadiness, saveBoatGrant } from "../providers/boat-connect.ts";
+import { boatMinutesView, readBoatAccount } from "../providers/boat-limits.ts";
 import {
   GROUNDBOX_SIGN_IN_HINT,
   authorizeUrl as groundboxAuthorizeUrl,
@@ -128,6 +129,11 @@ export const providerRoutes = new Hono<AppEnv>()
   // live from the workspace's Groundbox connection, or why they can't be.
   .get("/groundbox/minutes", requireUser, requireWorkspace, async (c) =>
     c.json(groundboxMinutesView(await readGroundboxAccount(c.env, c.var.db, c.var.workspace.id))),
+  )
+  // The Router's Boat step: the VM time Boat's plan includes this period, its wallet and whether
+  // Boat would start a job, read live from the workspace's Boat connection, or why they can't be.
+  .get("/boat/minutes", requireUser, requireWorkspace, async (c) =>
+    c.json(boatMinutesView(await readBoatAccount(c.env, c.var.db, c.var.workspace.id))),
   )
   // The Router's spend bars: what the workspace's GitHub account has spent on each priced
   // provider this month, at list prices, in dollars. GitHub-hosted's comes from its own billing

@@ -70,9 +70,18 @@ describe("handoffText", () => {
 
   test("says Boat passes jobs on at its start limits once it's connected", () => {
     expect(handoffText({ key: "boat" }, [account], blacksmith, true)).toEqual({
-      text: "When Boat reaches its plan's limit on job starts",
+      text: "When Boat reaches its plan's limit on job starts, or can't start jobs",
       warn: false,
     });
+  });
+
+  test("says Boat's included VM time limit in dollars", () => {
+    const boat = { boat: sampleFreeMinutes("boat", true) };
+    const step: RunnerStep = { key: "boat", limit: { percent: 80 } };
+    expect(capText(step, [], boat)).toBe("Up to $16 of VM time");
+    expect(handoffText(step, [], boat).text).toBe("Once $16 of VM time is used");
+    // The $20 plan until Boat says otherwise.
+    expect(capText(step, [], {})).toBe("Up to $16 of VM time");
   });
 });
 

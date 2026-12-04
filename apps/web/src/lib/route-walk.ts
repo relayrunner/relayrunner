@@ -13,6 +13,7 @@ import {
   type RouteWalk,
 } from "@relayrunner/activity";
 import {
+  BOAT_INCLUDED_MINUTE_USD,
   noSizeText,
   notProviderLabelText,
   personalAccountText,
@@ -73,19 +74,27 @@ type SkippedStep = RouteWalk["skipped"][number];
 const runnerOf = (walk: RouteWalk, key: RunnerKey) => walk[key][0] ?? RUNNER_LABELS[key];
 
 const count = (n: number) => Math.round(n).toLocaleString("en-US");
+
+/** What a minutes limit counts: GitHub's minutes, a provider's free minutes, or Boat's included VM time. */
+const minutesKind = (key: RunnerKey, github: string) =>
+  key === "github"
+    ? github
+    : key === "boat"
+      ? "included Boat VM time"
+      : `free ${RUNNER_LABELS[key]} minutes`;
 const usedPercent = (m: MinutesUsage) => Math.floor((m.usedMinutes / m.quotaMinutes) * 100);
 
 function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
   const { key, reason, paused, minutes, notShared, full } = step;
   switch (reason) {
     case "minutes_limit": {
-      const kind = key === "github" ? "GitHub minutes" : `free ${RUNNER_LABELS[key]} minutes`;
+      const kind = minutesKind(key, "GitHub minutes");
       return minutes
         ? `${minutes.account || "this workspace"} at ${usedPercent(minutes)}% of ${kind}`
         : `past the ${kind} limit`;
     }
     case "minutes_runway": {
-      const kind = key === "github" ? "GitHub minutes" : `free ${RUNNER_LABELS[key]} minutes`;
+      const kind = minutesKind(key, "GitHub minutes");
       return minutes
         ? `${minutes.account || "this workspace"} near its ${kind} limit`
         : `near the ${kind} limit`;
@@ -144,8 +153,10 @@ function longSkip(walk: RouteWalk, step: SkippedStep): string {
     case "minutes_limit":
     case "minutes_runway": {
       if (!minutes) return "past its minutes limit";
-      const kind = key === "github" ? "included minutes" : `free ${RUNNER_LABELS[key]} minutes`;
-      const used = `${minutes.account || "This workspace"} has used ${count(minutes.usedMinutes)} of ${count(minutes.quotaMinutes)} ${kind} (${usedPercent(minutes)}%)`;
+      const kind = minutesKind(key, "included minutes");
+      // Boat's included VM time reads in dollars.
+      const amount = key === "boat" ? (n: number) => dollars(n * BOAT_INCLUDED_MINUTE_USD) : count;
+      const used = `${minutes.account || "This workspace"} has used ${amount(minutes.usedMinutes)} of ${amount(minutes.quotaMinutes)} ${kind} (${usedPercent(minutes)}%)`;
       return reason === "minutes_limit"
         ? `${used}, past the ${minutes.percent}% limit`
         : `${used}; at ${count(minutes.burnRatePerHour ?? 0)} min/hour it could run out before billing catches up`;

@@ -5,7 +5,7 @@ import {
   type RunnerStep,
 } from "@relayrunner/runner-order";
 import { hasQuota, type AccountUsage } from "./actions-usage";
-import { counted, type FreeMinutesByProvider, noFreeMinutes } from "./free-minutes";
+import { counted, type FreeMinutesByProvider, includedUsd, noFreeMinutes } from "./free-minutes";
 
 // What the Router's steps say about their spend caps: each cap button, the connector text that
 // says what hands a job on to the next step, and where a usage bar's cap tick sits.
@@ -43,6 +43,11 @@ function minutesCap(
   accounts: AccountUsage[],
   free: FreeMinutesByProvider,
 ) {
+  // Boat's included VM time reads in dollars: "$16 of VM time".
+  if (step.key === "boat") {
+    const quota = quotaOf(step, accounts, free)!;
+    return `${includedUsd((quota * percent) / 100, free.boat)} of VM time`;
+  }
   const quotas =
     step.key === "github"
       ? accounts.filter(hasQuota).map((account) => account.quotaMinutes!)
@@ -89,14 +94,17 @@ export function handoffText(
   // A limit on free minutes the plan doesn't have never stops a job: the step reads as uncapped.
   if ("limit" in prev && prev.limit && !limitHasNoMinutes(prev, free))
     return {
-      text: `Once ${minutesCap(prev, prev.limit.percent, accounts, free)} are used`,
+      text: `Once ${minutesCap(prev, prev.limit.percent, accounts, free)} ${prev.key === "boat" ? "is" : "are"} used`,
       warn: false,
     };
   if ("spendLimit" in prev && prev.spendLimit)
     return { text: `Once ${spendCap(prev.spendLimit.usd)} is spent`, warn: false };
   if (prev.key === "boat") {
     if (boatConnected)
-      return { text: "When Boat reaches its plan's limit on job starts", warn: false };
+      return {
+        text: "When Boat reaches its plan's limit on job starts, or can't start jobs",
+        warn: false,
+      };
     return {
       text: "Boat takes every job it can start, so the steps below rarely run",
       warn: true,

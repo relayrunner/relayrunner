@@ -16,7 +16,7 @@ import {
 
 /**
  * "While under a limit": the GitHub step passes a job on once the job's GitHub account has used
- * `percent` of its included minutes this month (#117), and the Blacksmith and Groundbox steps once
+ * `percent` of its included minutes this month (#117), and the Blacksmith, Groundbox and Boat steps once
  * the workspace has used `percent` of that provider's free minutes (counted only with the provider
  * connected in Settings › Providers). A step without one always takes the job.
  */
@@ -64,7 +64,7 @@ export const runnerStepSchema = z.discriminatedUnion("key", [
     spendLimit: spendLimitSchema.optional(),
     skipped,
   }),
-  // Blacksmith and Groundbox: hosted providers whose free minutes RelayRunner can count, once
+  // Blacksmith, Groundbox and Boat: hosted providers whose free (Boat: included) minutes RelayRunner can count, once
   // connected.
   z.object({
     key: z.enum(FREE_MINUTES_PROVIDERS),

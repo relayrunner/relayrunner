@@ -52,6 +52,68 @@ export async function boatLimits(ctx: AdapterContext): Promise<StartsLeft> {
   return parseLimits(await requestJson<RawLimits>(ctx, `${BASE}/limits`));
 }
 
+// ---- The plan's included VM time and the wallet, for the Router's Boat step (src/providers/boat-limits.ts)
+
+/** What the plan includes this period, in hours of a `default` (4 vCPU) machine. */
+export interface BoatIncluded {
+  hours: number;
+  hoursLeft: number;
+  /** When the included time resets (ISO), when Boat says. */
+  periodEnd: string | null;
+}
+
+/** Everything /limits says that the Router's Boat step uses. */
+export interface BoatAccount {
+  starts: StartsLeft;
+  /** Null on an unlimited account, or when Boat didn't say. */
+  included: BoatIncluded | null;
+  /** Dollars in the wallet, which pays past the plan. Below zero while owing. */
+  walletUsd: number | null;
+  /** What an hour of a `default` machine costs past the plan, when Boat says. */
+  vmHourUsd: number | null;
+  /** Whether Boat would start a job now, and its reason when it wouldn't. */
+  canStart: boolean;
+  blockedReason: string | null;
+  billingStatus: string | null;
+  plan: BoatPlan;
+  /** The Boat organization whose wallet was read, or null for the personal one. */
+  teamId: string | null;
+}
+
+interface RawAccount extends RawLimits, RawPlan {
+  planIncluded?: { vmHours?: unknown; vmHoursRemaining?: unknown; periodEnd?: unknown } | null;
+  wallet?: { balanceDollars?: unknown } | null;
+  overagePrices?: { vmHourDollars?: unknown } | null;
+  billingStatus?: unknown;
+  teamId?: unknown;
+}
+
+export function parseAccount(body: RawAccount): BoatAccount {
+  const hours = num(body.planIncluded?.vmHours);
+  const hoursLeft = num(body.planIncluded?.vmHoursRemaining);
+  const plan = parsePlan(body);
+  return {
+    starts: parseLimits(body),
+    included:
+      hours !== null && hours > 0 && hoursLeft !== null
+        ? { hours, hoursLeft, periodEnd: text(body.planIncluded?.periodEnd) }
+        : null,
+    walletUsd: num(body.wallet?.balanceDollars),
+    vmHourUsd: num(body.overagePrices?.vmHourDollars),
+    canStart: body.canStart !== false,
+    blockedReason: plan.blockedReason,
+    billingStatus: text(body.billingStatus),
+    plan,
+    teamId: text(body.teamId),
+  };
+}
+
+/** /limits for `org`'s wallet (a Boat organization id, or `personal`), else the active one. */
+export async function boatAccount(ctx: AdapterContext, org?: string | null): Promise<BoatAccount> {
+  const query = org ? `?${new URLSearchParams({ org })}` : "";
+  return parseAccount(await requestJson<RawAccount>(ctx, `${BASE}/limits${query}`));
+}
+
 export const boat: BillingAdapter = {
   async verify(ctx) {
     const body = await requestJson<RawLimits & { ok?: unknown }>(ctx, `${BASE}/limits`);
