@@ -1,13 +1,14 @@
 ---
 // Homepage hero animation: one workflow sends jobs through the relay. The first jobs run on the
 // MacBook until its lid closes, the next ones use GitHub's plan minutes until they run out, and the
-// rest go to the runner clouds you connected, each picked for what that job needs.
+// rest go to the runner subscriptions you connected, each picked for what that job needs.
 import { INTEGRATION_IDS } from "../lib/integrations";
 import { CARD_FACES, STRENGTH_CARDS, type NeedId } from "../lib/strengths";
 
 // Each cloud job names what it needs, and goes to the provider the site ranks first for that need
 // (the same RunnersBench ranking as /integrations). The line under the cloud says why.
 const CLOUD_JOBS: { job: string; need: NeedId; why: string }[] = [
+  { job: "docker", need: "docker", why: "fastest Docker" },
   { job: "ios", need: "mac", why: "fastest Mac runner" },
   { job: "db-test", need: "disk", why: "fastest disk I/O" },
   { job: "deploy", need: "cost", why: "lowest cost" },
@@ -24,7 +25,7 @@ const CLOUDS = Object.fromEntries(
 const CONNECTED = [...new Set(Object.values(CLOUDS).map((cloud) => cloud.id))];
 const CATALOG = ["depot", "ubicloud", "namespace", "blacksmith", "warpbuild", "runs-on", "cloudflare"]
   .filter((id) => !CONNECTED.includes(id))
-  .slice(0, 5);
+  .slice(0, 4);
 const moreClouds = INTEGRATION_IDS.filter(
   (id) => id !== "github" && !CONNECTED.includes(id) && !CATALOG.includes(id),
 ).length;
@@ -37,7 +38,7 @@ const moreClouds = INTEGRATION_IDS.filter(
   data-clouds={JSON.stringify(CLOUDS)}
   data-connected={JSON.stringify(CONNECTED)}
   data-catalog={JSON.stringify(CATALOG)}
-  aria-label="A GitHub Actions workflow sends jobs through RelayRunner. Jobs run on your MacBook while it's online, then on GitHub-hosted runners until your plan minutes run out, then on the runner clouds you bring, each job going to the cloud that suits it."
+  aria-label="A GitHub Actions workflow sends jobs through RelayRunner. Jobs run on your MacBook while it's online, then on GitHub-hosted runners until your plan minutes run out, then on the runner subscriptions you bring, each job going to the provider that suits it."
 >
   <svg class="flow-svg" aria-hidden="true"></svg>
   <a class="flow-catalog" href="/integrations">See every runner cloud</a>
@@ -46,23 +47,23 @@ const moreClouds = INTEGRATION_IDS.filter(
 <script>
   const NS = "http://www.w3.org/2000/svg";
 
-  // Loop timing in ms. Nine jobs, about one a second; several run at the same time.
-  const LOOP = 15450;
+  // Loop timing in ms. Ten jobs; several run at the same time.
+  const LOOP = 16850;
   const TO_HUB = 350;
   const FLY = 750;
   // How long a job runs on each kind of runner. MacBook and GitHub jobs are short so each
   // handoff lands about half a second after that runner's last job.
   const RUN: Record<"mac" | "gh" | "pay", number> = { mac: 600, gh: 1000, pay: 1400 };
   const MAC_OFF = 3450;
-  const MAC_ON = 14950;
+  const MAC_ON = 16350;
   // The first job for GitHub leaves the queue 0.85s after the MacBook goes offline, so the lid
   // closes and the MacBook sits offline for a moment before GitHub lights up.
   // GitHub's last job finishes at GH_END, which is also when its plan minutes hit zero. The first
-  // job for your runner clouds leaves the queue 1.35s after that, so GitHub shows "plan minutes
+  // job for your runner subscriptions leaves the queue 1.35s after that, so GitHub shows "plan minutes
   // used up" for about 1.7s before the clouds light up.
   const GH_END = 7900;
   // The cloud jobs leave 1.4s apart, so each cloud's name and reason stay up long enough to read.
-  const DEPARTS = [0, 1000, 1700, 4300, 5050, 5800, GH_END + 1350, GH_END + 2750, GH_END + 4150];
+  const DEPARTS = [0, 1000, 1700, 4300, 5050, 5800, GH_END + 1350, GH_END + 2750, GH_END + 4150, GH_END + 5550];
   const GH_LIT = DEPARTS[3] + TO_HUB;
   const PAY_LIT = DEPARTS[6] + TO_HUB;
   const GH_START = GH_LIT + FLY;
@@ -70,8 +71,8 @@ const moreClouds = INTEGRATION_IDS.filter(
   // When a job dispatches, the waiting job slides up into its place and the next one fades in below.
   const SLIDE = 380;
   const QUEUE_GAP = 28;
-  // The last three go to the runner clouds, each to the provider that best fits the job.
-  const JOBS = ["lint", "types", "unit", "build", "docs", "e2e", "ios", "db-test", "deploy"];
+  // The last four go to the runner subscriptions, each to the provider that best fits the job.
+  const JOBS = ["lint", "types", "unit", "build", "docs", "e2e", "docker", "ios", "db-test", "deploy"];
   const flow = document.querySelector<HTMLElement>("[data-routing-flow]")!;
   const CLOUDS: Record<string, { id: string; name: string; why: string }> = JSON.parse(
     flow.dataset.clouds!,
@@ -115,19 +116,20 @@ const moreClouds = INTEGRATION_IDS.filter(
     rowPath: (y) => `M448 160 C 528 160, 492 ${y}, 572 ${y}`,
   };
   const narrow: Layout = {
-    // Phones: one left-aligned column. Job, hub and runner icons share x=66, text starts at x=100,
-    // and a rail on the left feeds each runner.
-    x0: -43,
+    // Phones: one straight rail down x=66. The job queue sits at its top, then the hub with its name
+    // under it, and the rail leaves the name and runs past the runners, with a short branch to each.
+    x0: -5.5,
     w: 360,
-    h: 486,
+    h: 516,
     hub: [66, 180],
-    hubLabel: [116, 185],
-    src: { x: 58, y: 62, box: 166, tx: 100 },
-    rows: { mac: 276, gh: 356, pay: 436 },
-    icon: 66,
-    label: 100,
+    hubLabel: [66, 242],
+    // The queue box's left edge (x - 12) lines up with the hub's left edge (66 - 38).
+    src: { x: 40, y: 62, box: 166, tx: 82 },
+    rows: { mac: 306, gh: 386, pay: 466 },
+    icon: 122,
+    label: 158,
     srcPath: "M66 112 L66 142",
-    rowPath: (y) => `M28 180 Q 12 180, 12 196 L 12 ${y - 16} Q 12 ${y}, 28 ${y} L 44 ${y}`,
+    rowPath: (y) => `M66 256 L 66 ${y - 16} Q 66 ${y}, 82 ${y} L 100 ${y}`,
   };
 
   const ease = (u: number) => (u < 0 ? 0 : u > 1 ? 1 : u < 0.5 ? 2 * u * u : 1 - (-2 * u + 2) ** 2 / 2);
@@ -211,7 +213,7 @@ const moreClouds = INTEGRATION_IDS.filter(
     el("text", {
       x: L.hubLabel[0],
       y: L.hubLabel[1],
-      "text-anchor": L === narrow ? "start" : "middle",
+      "text-anchor": "middle",
       class: "t-name t-hub",
     }, svg).textContent = "relayrunner";
 
@@ -248,7 +250,7 @@ const moreClouds = INTEGRATION_IDS.filter(
     el("image", { href: logo("github"), x: cx - 12, y: gh.y - 12, width: 24, height: 24 }, gh.g);
 
     const pay = row("pay");
-    pay.name.textContent = "Your runner clouds";
+    pay.name.textContent = "Runner subscriptions";
     const payIcon = el("image", { x: cx - 12, y: pay.y - 12, width: 24, height: 24 }, pay.g);
     const ly = pay.y + 9;
     const picks = CONNECTED.map((id, i) => {
@@ -404,7 +406,7 @@ const moreClouds = INTEGRATION_IDS.filter(
     };
     const play = () => {
       cancelAnimationFrame(frame);
-      // With reduced motion, hold the moment when your runner clouds pick their jobs.
+      // With reduced motion, hold the moment when your runner subscriptions pick their jobs.
       if (still.matches || !visible || document.hidden) return draw(scene, 13250);
       frame = requestAnimationFrame(tick);
     };
