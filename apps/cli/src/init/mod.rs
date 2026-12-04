@@ -32,6 +32,9 @@ pub struct Plan {
     errors: Vec<FileError>,
     /// Write each job's old label instead of its shape (`--exact`).
     exact: bool,
+    /// Whether this computer has a saved RelayRunner sign-in. Without one, the relays init writes
+    /// wait for a runner that never comes, since nobody has installed the GitHub App for them.
+    signed_in: bool,
 }
 
 const PUBLIC_REPO: &str = "This repo is public, and machines never take jobs from public repos. There's nothing for init to set up here.";
@@ -81,10 +84,27 @@ fn local_plan(cwd: &Path, vm: bool, allow_deploy: &[String]) -> Result<Plan, Str
         jobs,
         errors,
         exact: false,
+        signed_in: signed_in(),
     })
 }
 
+/// A saved sign-in from `relayrunner connect` or `login`. Only checks the file, so it works offline.
+fn signed_in() -> bool {
+    matches!(crate::credentials::read(), Ok(Some(_)))
+}
+
+const COMMIT_AND_PUSH: &str = "Commit and push to start routing.";
+
+/// Printed after init routes jobs (or finds them routed) for someone who has never signed in.
+const NOT_SIGNED_IN: &str = "You haven't signed in to RelayRunner on this computer. Run `npx relayrunner login` to sign in and install the GitHub App before you push, or each relay job waits for a runner and the job after it never starts.";
+
 impl Plan {
+    /// Whether to tell the user to sign in: some job is routed (or about to be) and nobody has
+    /// signed in here.
+    fn needs_sign_in(&self, routing: bool) -> bool {
+        !self.signed_in && (routing || workflows::is_set_up(&self.jobs))
+    }
+
     fn check_visibility(&mut self) {
         if let Some(repo) = &self.repo {
             self.visibility = repo::visibility(repo);
@@ -239,6 +259,7 @@ fn print_plan(plan: &Plan, json: bool) {
             visibility: &'static str,
             relay: &'static str,
             set_up: bool,
+            signed_in: bool,
             #[serde(skip_serializing_if = "Option::is_none")]
             refused: Option<&'static str>,
             jobs: &'a [WorkflowJob],
@@ -249,6 +270,7 @@ fn print_plan(plan: &Plan, json: bool) {
             visibility: plan.visibility.as_str(),
             relay: workflows::relay_ref(),
             set_up: workflows::is_set_up(&plan.jobs),
+            signed_in: plan.signed_in,
             refused: (plan.visibility == Visibility::Public).then_some("public_repo"),
             jobs: &plan.jobs,
             errors: &plan.errors,
@@ -282,6 +304,9 @@ fn print_plan(plan: &Plan, json: bool) {
     for error in &plan.errors {
         println!("\nCouldn't read {}: {}", error.file, error.message);
     }
+    if plan.needs_sign_in(false) {
+        println!("\n{NOT_SIGNED_IN}");
+    }
 }
 
 fn apply(plan: &Plan, list: &str, json: bool) -> Result<(), String> {
@@ -308,8 +333,10 @@ fn apply(plan: &Plan, list: &str, json: bool) -> Result<(), String> {
             warnings: &'a [String],
         }
         #[derive(serde::Serialize)]
+        #[serde(rename_all = "camelCase")]
         struct Out<'a> {
             relay: &'static str,
+            signed_in: bool,
             routed: Vec<Routed<'a>>,
         }
         let routed = chosen
@@ -327,6 +354,7 @@ fn apply(plan: &Plan, list: &str, json: bool) -> Result<(), String> {
             .collect();
         let out = Out {
             relay: workflows::relay_ref(),
+            signed_in: plan.signed_in,
             routed,
         };
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
@@ -336,7 +364,11 @@ fn apply(plan: &Plan, list: &str, json: bool) -> Result<(), String> {
         let ids: Vec<&str> = change.jobs.iter().map(|j| j.job.as_str()).collect();
         println!("Updated {} ({})", change.file, ids.join(", "));
     }
-    println!("Commit and push to start routing.");
+    if plan.needs_sign_in(true) {
+        println!("{NOT_SIGNED_IN}");
+    } else {
+        println!("Commit and push to start routing.");
+    }
     println!("{SKILLS_TIP}");
     Ok(())
 }
@@ -345,12 +377,21 @@ fn apply(plan: &Plan, list: &str, json: bool) -> Result<(), String> {
 const SKILLS_TIP: &str =
     "Using a coding agent? Give it the RelayRunner skills: npx skills add relayrunner/relayrunner";
 
-fn interactive(plan: &Plan) -> Result<(), String> {
+/// How an interactive `init` ends: its last line, and whether to offer to sign in first.
+struct Ending {
+    message: String,
+    offer_sign_in: bool,
+}
+
+fn interactive(plan: &Plan) -> Result<Ending, String> {
     ui::intro("RelayRunner init");
     ui::info(&describe_repo(plan));
+    let end = |message: &str| Ending {
+        message: message.to_string(),
+        offer_sign_in: false,
+    };
     if plan.visibility == Visibility::Public {
-        ui::outro(PUBLIC_REPO);
-        return Ok(());
+        return Ok(end(PUBLIC_REPO));
     }
     if plan.visibility == Visibility::Unknown {
         ui::warn(
@@ -361,14 +402,50 @@ fn interactive(plan: &Plan) -> Result<(), String> {
         ui::warn(&format!("Couldn't read {}: {}", error.file, error.message));
     }
     if plan.files.is_empty() {
-        ui::outro("No workflows in .github/workflows.");
-        return Ok(());
+        return Ok(end("No workflows in .github/workflows."));
     }
-    choose_and_write(plan, ui::outro)
+    let (message, wrote) = choose_and_write(plan)?;
+    Ok(Ending {
+        message,
+        offer_sign_in: plan.needs_sign_in(wrote),
+    })
 }
 
-/// Lists the jobs, lets the user pick, shows the diff and writes it. `finish` shows the last line.
-fn choose_and_write(plan: &Plan, finish: fn(&str)) -> Result<(), String> {
+/// Asks someone who has never signed in to do it now, since the relays they just added only run
+/// once the GitHub App is installed. Runs the same browser sign-in as `relayrunner login`.
+async fn offer_sign_in(plan: &Plan) -> bool {
+    let account = plan
+        .repo
+        .as_deref()
+        .and_then(|r| r.split_once('/'))
+        .map_or_else(
+            || "this repo's GitHub account".to_string(),
+            |(owner, _)| owner.to_string(),
+        );
+    ui::warn(&format!(
+        "You haven't signed in to RelayRunner on this computer. The relays only run once you sign in and install the RelayRunner GitHub App on {account}. Until then, each relay job waits for a runner and the job after it never starts."
+    ));
+    let yes = tokio::task::spawn_blocking(|| {
+        ui::confirm("Sign in and install the GitHub App now?", true)
+    })
+    .await
+    .ok()
+    .flatten();
+    if yes != Some(true) {
+        return false;
+    }
+    match crate::connect::sign_in_for_init().await {
+        Ok(()) => true,
+        Err(e) => {
+            ui::warn(&e.message);
+            false
+        }
+    }
+}
+
+/// Lists the jobs, lets the user pick, shows the diff and writes it. Returns the last line to show
+/// and whether it wrote anything.
+fn choose_and_write(plan: &Plan) -> Result<(String, bool), String> {
     let with = |verdict| -> Vec<&WorkflowJob> {
         plan.jobs.iter().filter(|j| j.verdict == verdict).collect()
     };
@@ -390,8 +467,7 @@ fn choose_and_write(plan: &Plan, finish: fn(&str)) -> Result<(), String> {
         ui::note(&lines(&skipped), "Skipped");
     }
     if ready.is_empty() {
-        finish("No other jobs to route.");
-        return Ok(());
+        return Ok(("No other jobs to route.".into(), false));
     }
 
     let choices: Vec<ui::Choice> = ready
@@ -410,10 +486,7 @@ fn choose_and_write(plan: &Plan, finish: fn(&str)) -> Result<(), String> {
             Some(picks) if !picks.is_empty() => {
                 picks.into_iter().map(|i| ready[i].clone()).collect()
             }
-            _ => {
-                finish("Nothing changed.");
-                return Ok(());
-            }
+            _ => return Ok(("Nothing changed.".into(), false)),
         };
 
     let changes = changes_for(plan, &picked)?;
@@ -429,8 +502,7 @@ fn choose_and_write(plan: &Plan, finish: fn(&str)) -> Result<(), String> {
         format!("Write these {} changes?", changes.len())
     };
     if ui::confirm(&question, true) != Some(true) {
-        finish("Nothing changed.");
-        return Ok(());
+        return Ok(("Nothing changed.".into(), false));
     }
 
     write_changes(&plan.root, &changes)?;
@@ -444,11 +516,10 @@ fn choose_and_write(plan: &Plan, finish: fn(&str)) -> Result<(), String> {
     }
     ui::info(SKILLS_TIP);
     let files: Vec<&str> = changes.iter().map(|c| c.file.as_str()).collect();
-    finish(&format!(
-        "Updated {}. Commit and push to start routing.",
-        files.join(", ")
-    ));
-    Ok(())
+    Ok((
+        format!("Updated {}. {COMMIT_AND_PUSH}", files.join(", ")),
+        true,
+    ))
 }
 
 pub async fn command(args: &[String]) -> i32 {
@@ -485,28 +556,45 @@ pub async fn command(args: &[String]) -> i32 {
         .and_then(|cwd| repo::find_root(&cwd))
         .is_some();
     let vm = in_checkout && crate::isolated::state().await == crate::isolated::State::Ready;
-    let run = move || -> Result<(), String> {
+    let run = move || -> Result<Option<(Plan, Ending)>, String> {
         let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
         let plan = Plan {
             exact,
             ..plan(&cwd, vm, &allow_deploy)?
         };
         if let Some(list) = apply_list {
-            return apply(&plan, &list, json);
+            return apply(&plan, &list, json).map(|()| None);
         }
         if plan_only || json {
             print_plan(&plan, json);
-            return Ok(());
+            return Ok(None);
         }
         if !ui::can_ask() {
             print_plan(&plan, false);
             println!("\nRun `relayrunner init --apply <jobs>` to route jobs without prompts.");
-            return Ok(());
+            return Ok(None);
         }
-        interactive(&plan)
+        let ending = interactive(&plan)?;
+        Ok(Some((plan, ending)))
     };
     match tokio::task::spawn_blocking(run).await {
-        Ok(Ok(())) => 0,
+        Ok(Ok(None)) => 0,
+        Ok(Ok(Some((plan, ending)))) => {
+            let mut message = ending.message;
+            if ending.offer_sign_in {
+                let push = if offer_sign_in(&plan).await {
+                    "Commit and push to start routing, and run `npx relayrunner connect` to take jobs on this computer."
+                } else {
+                    "Run `npx relayrunner login` before you push."
+                };
+                message = match message.strip_suffix(COMMIT_AND_PUSH) {
+                    Some(start) => format!("{start}{push}"),
+                    None => format!("{message} {push}"),
+                };
+            }
+            ui::outro(&message);
+            0
+        }
         Ok(Err(message)) => {
             if json {
                 println!(
@@ -623,11 +711,10 @@ pub fn offer_setup(vm: bool) {
             remember_declined(&path, &key);
             ui::info("Not now. Run `relayrunner init` in this repo any time to set it up.");
         }
-        Some(true) => {
-            if let Err(message) = choose_and_write(&plan, ui::success) {
-                ui::warn(&message);
-            }
-        }
+        Some(true) => match choose_and_write(&plan) {
+            Ok((message, _)) => ui::success(&message),
+            Err(message) => ui::warn(&message),
+        },
     }
 }
 
@@ -741,6 +828,23 @@ mod tests {
         );
         std::fs::remove_dir_all(&root).unwrap();
         std::fs::remove_dir_all(&deploy).unwrap();
+    }
+
+    #[test]
+    fn asks_to_sign_in_only_when_a_relay_would_wait() {
+        let root = checkout(&[("ci.yml", CI)]);
+        let mut fresh = plan(&root, false, &[]).unwrap();
+        fresh.signed_in = false;
+        assert!(!fresh.needs_sign_in(false));
+        assert!(fresh.needs_sign_in(true));
+        fresh.signed_in = true;
+        assert!(!fresh.needs_sign_in(true));
+        let changes = changes_for(&fresh, &select_jobs(&fresh.jobs, &["lint"]).unwrap()).unwrap();
+        write_changes(&root, &changes).unwrap();
+        let mut routed = plan(&root, false, &[]).unwrap();
+        routed.signed_in = false;
+        assert!(routed.needs_sign_in(false));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

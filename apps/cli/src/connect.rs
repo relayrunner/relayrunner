@@ -797,6 +797,17 @@ pub async fn login_command(args: &[String]) -> i32 {
     }
 }
 
+/// The sign-in `init` offers someone who has never signed in: the same browser steps as
+/// `relayrunner login` (sign up with GitHub, install the App, approve this computer), without going
+/// online.
+pub async fn sign_in_for_init() -> Result<(), Error> {
+    let server = server_for(None, None)?;
+    let (os, arch) = install::platform()?;
+    let os = if os == "osx" { "macos" } else { "linux" };
+    enroll(&server, None, (os, arch), None).await?;
+    Ok(())
+}
+
 /// Pauses or resumes the machine for `p` or a command on stdin. Success shows up as the gateway's
 /// `paused` message. One at a time: a press while one is on its way does nothing.
 async fn set_paused(credentials: Credentials, paused: bool) {

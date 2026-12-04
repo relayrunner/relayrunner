@@ -31,6 +31,7 @@ This changes nothing. It returns the repo, its `visibility`, the `relay` version
 - `visibility` `"unknown"`: ask the user, or run `gh repo view --json visibility`. Only private repos route to machines.
 - `{ "error": ... }`: tell the user. Usually the folder isn't a git checkout.
 - Anything in `errors` is a workflow file the CLI couldn't parse. Mention it.
+- `signedIn` `false`: nobody has signed in to RelayRunner on this computer. The relays only run once the user has an account and the RelayRunner GitHub App is installed on the repo's owner; before that, each relay job waits for a runner and the job after it never starts. Unless the user already uses RelayRunner elsewhere, have them run `relayrunner login` in their own terminal (it opens the browser to sign up and install the App) before the changes are pushed.
 
 ## 2. Go over the jobs
 
