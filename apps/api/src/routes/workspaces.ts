@@ -14,7 +14,7 @@ import type { AppEnv } from "../app.ts";
 import { createDb, schema, type Db } from "../db/index.ts";
 import { isWorkspaceMember } from "../github/installations.ts";
 import { inWorkspace } from "../machines/machines.ts";
-import { requireUser } from "../middleware/session.ts";
+import { requireUser, waitUntil } from "../middleware/session.ts";
 import { requireCurrentMemberships, requireWorkspace } from "../middleware/workspace.ts";
 import { canManage, requireManager } from "../auth/roles.ts";
 import { assertCanEditRepo, editableRepos } from "../github/repo-access.ts";
@@ -32,6 +32,7 @@ import { present } from "./github.ts";
 import { AppError } from "@relayrunner/errors";
 import { annotate } from "../tracing.ts";
 import { routerSetup } from "../reports/router-setup.ts";
+import { reposStale, trySyncRepositories } from "../github/repo-sync.ts";
 import { routeOutcomes } from "../reports/route-outcomes.ts";
 import { unroutableReport } from "../reports/unroutable.ts";
 import { chartBuckets, requireWindow } from "../reports/report-window.ts";
@@ -236,9 +237,21 @@ export const workspaceRoutes = new Hono<AppEnv>()
   })
   // The Router page's setup panel: recent workflows, routed or not, and the hosted labels jobs
   // ran on (src/reports/router-setup.ts).
-  .get("/:id/router-setup", requireUser, requireMember, async (c) =>
-    c.json(await routerSetup(c.var.db, c.req.param("id"))),
-  )
+  // An account's repos are read from GitHub again in the background once the last read is over an
+  // hour old (src/github/repo-sync.ts), so new pushes reorder the next load's lists.
+  .get("/:id/router-setup", requireUser, requireMember, async (c) => {
+    const id = c.req.param("id");
+    const workspace = await c.var.db
+      .select({ installationId: schema.workspace.installationId })
+      .from(schema.workspace)
+      .where(eq(schema.workspace.id, id))
+      .get();
+    const installationId = workspace?.installationId ?? null;
+    const defer = waitUntil(c);
+    if (defer && installationId !== null && (await reposStale(c.var.db, installationId)))
+      defer(trySyncRepositories(c.env, c.var.db, installationId));
+    return c.json(await routerSetup(c.var.db, id));
+  })
   // Jobs whose relay hands their runner to the Router (`auto`), with the size and first provider
   // set for each, and the workspace's default size (src/routing/auto-jobs.ts).
   // `canEdit` says whether the signed-in user may change the job: owners and admins may change

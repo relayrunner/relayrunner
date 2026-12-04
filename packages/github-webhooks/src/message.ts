@@ -99,6 +99,11 @@ export interface InstallationRepo {
   id: number;
   fullName: string;
   private: boolean;
+  // Only where GitHub sends the whole repo (`repository` events, GET /installation/repositories):
+  // installation events list repos without them, and leaving them out keeps what's stored.
+  pushedAt?: string | null;
+  archived?: boolean;
+  fork?: boolean;
 }
 
 // The installation as GitHub describes it on installation events, so the consumer can keep each
@@ -329,7 +334,14 @@ export function toWebhookMessage(
       return {
         ...base,
         event,
-        repository: { id: repo.id, fullName: repo.full_name, private: repo.private === true },
+        repository: {
+          id: repo.id,
+          fullName: repo.full_name,
+          private: repo.private === true,
+          pushedAt: stringOrNull(repo.pushed_at),
+          archived: repo.archived === true,
+          fork: repo.fork === true,
+        },
       };
     }
     case "pull_request": {

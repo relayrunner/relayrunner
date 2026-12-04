@@ -230,6 +230,9 @@ export const githubInstallation = sqliteTable("github_installation", {
   // The GitHub user id of whoever installed the App (the `installation.created` webhook's sender).
   // They're the workspace's owner (src/github/memberships.ts). Null for installs from before #317.
   installerGithubId: integer("installer_github_id"),
+  // When its repos were last read from GET /installation/repositories (src/github/repo-sync.ts),
+  // or null when they never were.
+  reposSyncedAt: integer("repos_synced_at", { mode: "timestamp_ms" }),
   ...timestamps,
 });
 
@@ -283,6 +286,12 @@ export const githubRepository = sqliteTable(
     removedAt: integer("removed_at", { mode: "timestamp_ms" }),
     // When the event behind this row's state was received. Older events never overwrite newer ones.
     githubStateAt: integer("github_state_at", { mode: "timestamp_ms" }).notNull(),
+    // GitHub's last push, and whether the repo is archived or a fork. Installation events don't
+    // carry them, so they're null until GET /installation/repositories (src/github/repo-sync.ts)
+    // or a `repository` event fills them in. Lists of an account's repos sort by the last push.
+    pushedAt: integer("pushed_at", { mode: "timestamp_ms" }),
+    archived: integer("archived", { mode: "boolean" }),
+    fork: integer("fork", { mode: "boolean" }),
     ...timestamps,
   },
   (table) => [index("github_repository_installation_idx").on(table.installationId)],

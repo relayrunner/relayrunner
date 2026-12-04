@@ -23,7 +23,16 @@ export type SetupJob = {
 };
 
 /** A repo the GitHub App can see. */
-export type SetupRepo = { id: number; fullName: string; private: boolean };
+export type SetupRepo = {
+  id: number;
+  fullName: string;
+  private: boolean;
+  /** GitHub's last push; null until the API has read the account's repos from GitHub. */
+  pushedAt?: string | null;
+  /** Null, like pushedAt, until read. */
+  archived?: boolean | null;
+  fork?: boolean | null;
+};
 
 /** A hosted provider label the workspace's jobs ran on. */
 export type LabelUse = { key: HostedProviderId; label: string; jobs: number };
