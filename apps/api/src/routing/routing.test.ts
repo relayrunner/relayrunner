@@ -525,6 +525,37 @@ describe("jobContext", () => {
     expect(context?.workflowPath).toBe(".github/workflows/ci.yml");
   });
 
+  test("tells a run on the default branch from a branch or pull request run", () => {
+    const on = (ref: string, defaultBranch?: string) =>
+      jobContext(
+        github([
+          ["repository", "a/b"],
+          ["run_id", "5"],
+          ["ref", ref],
+          ...(defaultBranch
+            ? [
+                [
+                  "event",
+                  {
+                    t: 2,
+                    d: [
+                      {
+                        k: "repository",
+                        v: { t: 2, d: [{ k: "default_branch", v: defaultBranch }] },
+                      },
+                    ],
+                  },
+                ] as [string, unknown],
+              ]
+            : []),
+        ]),
+      )?.onDefaultBranch ?? false;
+    expect(on("refs/heads/main", "main")).toBe(true);
+    expect(on("refs/heads/feature", "main")).toBe(false);
+    expect(on("refs/pull/12/merge", "main")).toBe(false);
+    expect(on("refs/heads/main")).toBe(false);
+  });
+
   test("reads who started the run and this attempt", () => {
     const run = (extra: [string, unknown][]) =>
       jobContext(github([["repository", "a/b"], ["run_id", "5"], ...extra]));

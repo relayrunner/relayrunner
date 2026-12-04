@@ -49,7 +49,7 @@ import type {
 } from "@relayrunner/activity";
 import type { AccountUsage } from "../providers/actions-billing.ts";
 import { minutesCheck, type MinutesSkip, type MinutesUsage } from "./minutes-rule.ts";
-import { context, scalar } from "./pipeline-context.ts";
+import { context, dictionary, scalar } from "./pipeline-context.ts";
 
 export const ROUTE_LABEL_PREFIX = "rr-";
 // 12 lowercase hex characters.
@@ -575,6 +575,10 @@ export interface JobContext extends RelayInputs {
   sha?: string;
   // The relay's `os`, `arch` and `cpus` inputs (relayShape), left out when it sets none.
   shape?: RelayShape;
+  // Whether the run is on the repo's default branch (`github.ref` against the event's
+  // `repository.default_branch`). Only such runs change what the Router page shows a job's relay
+  // asks for, so a branch that edits it can't. Left out when it isn't, or can't be told.
+  onDefaultBranch?: true;
 }
 
 /**
@@ -631,7 +635,21 @@ export function jobContext(contextData: unknown): JobContext | null {
     triggeredBy,
     ...(typeof sha === "string" && /^[0-9a-f]{40}$/i.test(sha) && { sha: sha.toLowerCase() }),
     ...(hasShape(shape) && { shape }),
+    ...(onDefaultBranch(github) && { onDefaultBranch: true as const }),
   };
+}
+
+function onDefaultBranch(github: Map<string, unknown>): boolean {
+  const ref = scalar(github.get("ref"));
+  const branch = scalar(
+    dictionary(dictionary(github.get("event"))?.get("repository"))?.get("default_branch"),
+  );
+  return (
+    typeof ref === "string" &&
+    typeof branch === "string" &&
+    !!branch &&
+    ref === `refs/heads/${branch}`
+  );
 }
 
 // `acme/app/.github/workflows/ci.yml@refs/heads/main` is `.github/workflows/ci.yml`.

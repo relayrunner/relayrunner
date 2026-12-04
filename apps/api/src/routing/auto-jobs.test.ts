@@ -33,6 +33,7 @@ const context = (inputs: Partial<JobContext> = {}): JobContext => ({
   workflowPath: ".github/workflows/ci.yml",
   startedBy: null,
   triggeredBy: null,
+  onDefaultBranch: true,
   ...relayInputs(inputs),
 });
 
@@ -71,10 +72,25 @@ test("a pinned relay is listed with the providers it names, and an auto pick unp
     { relayJob: "relay-docker", pinned: ["machine", "blacksmith"] },
   ]);
 
+  // A branch that switches the relay to `auto` doesn't unpin it: only the default branch does.
+  const { onDefaultBranch: _, ...onBranch } = context({ blacksmith: ["auto"] });
+  await autoPick(db, { ...job, context: onBranch, private: true });
+  expect(await list()).toMatchObject([
+    { relayJob: "relay-docker", pinned: ["machine", "blacksmith"] },
+  ]);
+
   await autoPick(db, {
     ...job,
     context: context({ blacksmith: ["auto"] }),
     private: true,
+  });
+  expect(await list()).toMatchObject([{ relayJob: "relay-docker", pinned: null }]);
+
+  // Nor does a branch pin it again.
+  await touchPinnedJob(db, {
+    ...job,
+    context: onBranch,
+    inputs: relayInputs({ blacksmith: ["x"] }),
   });
   expect(await list()).toMatchObject([{ relayJob: "relay-docker", pinned: null }]);
 });

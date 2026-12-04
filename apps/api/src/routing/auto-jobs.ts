@@ -2,7 +2,9 @@
 // one with a shape (`os`, `arch`, `cpus`). Each pick of one looks up what the Router page set for
 // the job (its size, a provider to try first) and the workspace's default size, turns each `auto`
 // into that provider's label for the job's platform and size (the relay's `cpus` wins over the
-// Router page's size), and keeps the job's row fresh so the Router page lists it.
+// Router page's size), and keeps the job's row fresh so the Router page lists it. What the row
+// records of the relay itself (its `cpus`, or the providers it pins) changes only on a
+// default-branch run, or when the row is new: a branch that edits the relay doesn't flip it.
 //
 // Database cost per auto pick: one upsert on auto_job's identity index (returning the job's
 // setting) and one workspace read by primary key, run together.
@@ -88,8 +90,7 @@ export async function autoPick(
         set: {
           repository: context.repo,
           workflow: context.workflow,
-          cpus,
-          pinned: null,
+          ...(context.onDefaultBranch && { cpus, pinned: null }),
           lastSeenAt: new Date(now),
         },
       })
@@ -153,8 +154,7 @@ export async function touchPinnedJob(
       set: {
         repository: context.repo,
         workflow: context.workflow,
-        cpus,
-        pinned,
+        ...(context.onDefaultBranch && { cpus, pinned }),
         lastSeenAt: new Date(now),
       },
     });
@@ -178,7 +178,7 @@ export interface AutoJob {
   workflow: string | null;
   relayJob: string;
   size: number | null;
-  // The relay's `cpus` input on its last pick. When set, it's the job's size and the Router page
+  // The relay's `cpus` input on its last default-branch pick. When set, it's the job's size and the Router page
   // can't change it.
   cpus: number | null;
   first: RunnerKey | null;
