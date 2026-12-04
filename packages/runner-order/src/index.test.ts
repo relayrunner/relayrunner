@@ -9,6 +9,7 @@ import {
   resolveAutoInputs,
   type RunnerOrder,
   runnerOrderSchema,
+  withProviderAfterGitHub,
 } from "./index.ts";
 
 describe("runnerOrderSchema", () => {
@@ -228,5 +229,63 @@ describe("auto relays", () => {
       { key: "github" },
       { key: "blacksmith" },
     ]);
+  });
+});
+
+describe("withProviderAfterGitHub", () => {
+  test("puts the provider after GitHub's free minutes, with GitHub as the catch-all", () => {
+    expect(withProviderAfterGitHub(DEFAULT_RUNNER_ORDER, "boat")).toEqual({
+      steps: [
+        { key: "machine" },
+        { key: "github", limit: { percent: 80 } },
+        { key: "boat" },
+        { key: "github" },
+      ],
+    });
+  });
+
+  test("keeps GitHub's own cap and an existing catch-all", () => {
+    const order: RunnerOrder = {
+      steps: [
+        { key: "github", limit: { percent: 50 } },
+        { key: "blacksmith", limit: { percent: 90 } },
+        { key: "github" },
+      ],
+    };
+    expect(withProviderAfterGitHub(order, "depot")?.steps).toEqual([
+      { key: "github", limit: { percent: 50 } },
+      { key: "depot" },
+      { key: "blacksmith", limit: { percent: 90 } },
+      { key: "github" },
+    ]);
+  });
+
+  test("adds a catch-all when the only later GitHub step is capped", () => {
+    const order: RunnerOrder = {
+      steps: [{ key: "github", spendLimit: { usd: 50 } }],
+    };
+    expect(withProviderAfterGitHub(order, "boat")?.steps).toEqual([
+      { key: "github", spendLimit: { usd: 50 } },
+      { key: "boat" },
+      { key: "github" },
+    ]);
+  });
+
+  test("puts the provider last in an order without GitHub", () => {
+    expect(withProviderAfterGitHub({ steps: [{ key: "machine" }] }, "boat")?.steps).toEqual([
+      { key: "machine" },
+      { key: "boat" },
+    ]);
+  });
+
+  test("leaves an order that has the provider, or a provider that isn't hosted", () => {
+    const order: RunnerOrder = { steps: [{ key: "boat" }, { key: "github" }] };
+    expect(withProviderAfterGitHub(order, "boat")).toBeNull();
+    expect(withProviderAfterGitHub(DEFAULT_RUNNER_ORDER, "machine")).toBeNull();
+  });
+
+  test("answers an order the schema takes", () => {
+    const next = withProviderAfterGitHub(DEFAULT_RUNNER_ORDER, "groundbox");
+    expect(runnerOrderSchema.safeParse(next).success).toBe(true);
   });
 });

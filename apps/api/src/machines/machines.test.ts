@@ -1171,6 +1171,88 @@ describe("choosing a machine's workspaces (#363)", () => {
     );
     expect((await send("GET", "/machines/me/evaluations", {})).status).toBe(401);
   });
+
+  test("`relayrunner benchmark` adds the provider after GitHub's free minutes, once", async () => {
+    const { team, own, user } = await ownAndJoined("eval-router");
+    const { token } = await enrollAs(own.cookie, own.workspace.id, "studio");
+    const db = createDb(env.DB);
+    await db.insert(schema.evaluation).values({
+      id: "eval-router-1",
+      workspaceId: own.workspace.id,
+      installationId: 8,
+      repositoryId: 6,
+      repositoryFullName: "eval-router-own/web",
+      workflowPath: ".github/workflows/ci.yml",
+      workflowName: "CI",
+      provider: "boat",
+      vcpus: 4,
+      label: "boat",
+      ref: "main",
+      runs: 5,
+      runId: 100,
+      state: "done",
+      startedById: user.user.id,
+    });
+    const path = `/machines/me/evaluations/eval-router-1/router?workspace=${own.workspace.slug}`;
+    const call = (method: string, body?: unknown) =>
+      app.request(
+        `/api${path}`,
+        {
+          method,
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          ...(body !== undefined && { body: JSON.stringify(body) }),
+        },
+        env,
+      );
+
+    const before = (await (await call("GET")).json()) as {
+      provider: string;
+      scope: string;
+      version: string;
+      steps: string[];
+      next: string[] | null;
+      canChange: boolean;
+    };
+    expect(before).toEqual({
+      provider: "boat",
+      scope: "workspace",
+      version: "default",
+      steps: ["Self-hosted", "GitHub-hosted"],
+      next: ["Self-hosted", "GitHub-hosted (while under 80%)", "Boat", "GitHub-hosted"],
+      canChange: true,
+    });
+
+    // A stale version is refused, and saves nothing.
+    expect((await call("POST", { version: "stale" })).status).toBe(409);
+
+    const saved = await call("POST", { version: before.version });
+    expect(await saved.json()).toMatchObject({ saved: true, scope: "workspace" });
+    const [row] = await db
+      .select({ order: schema.workspace.runnerOrder })
+      .from(schema.workspace)
+      .where(eq(schema.workspace.id, own.workspace.id));
+    expect(JSON.parse(row!.order!)).toEqual({
+      steps: [
+        { key: "machine" },
+        { key: "github", limit: { percent: 80 } },
+        { key: "boat" },
+        { key: "github" },
+      ],
+    });
+
+    // In the order now: nothing more to offer, and saving again changes nothing.
+    expect(((await (await call("GET")).json()) as { next: unknown }).next).toBeNull();
+    expect(await (await call("POST", {})).json()).toMatchObject({ saved: false });
+
+    // A member who isn't an owner or admin can't save it.
+    const inTeam = `/api/machines/me/evaluations/eval-router-1/router?workspace=${team.workspace.slug}`;
+    const refused = await app.request(
+      inTeam,
+      { method: "POST", headers: { authorization: `Bearer ${token}` } },
+      env,
+    );
+    expect(refused.status).toBe(403);
+  });
 });
 
 describe("the machine WebSocket", () => {

@@ -35,10 +35,12 @@ pub struct Prepared {
     pub notes: Vec<String>,
 }
 
-/// The pushed branch, to delete once the evaluation is over.
+/// The pushed branch: a benchmark's, to delete once the evaluation is over, or one to merge.
 pub struct Pushed {
     root: PathBuf,
     pub branch: String,
+    /// The default branch it was made from.
+    pub base: String,
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
@@ -84,6 +86,47 @@ pub fn prepare(
     provider: &str,
     provider_name: &str,
 ) -> Result<Prepared, String> {
+    prepare_with(
+        cwd,
+        repo_name,
+        workflow_path,
+        Purpose::Benchmark,
+        &format!("relayrunner/benchmark-{provider}"),
+        &format!("ci: try {provider_name} with relayrunner benchmark"),
+    )
+}
+
+/// Routes `workflow_path` on `relayrunner/route-<file>` to merge, as `init` routes it and with its
+/// triggers as they are: after a benchmark on a workflow that didn't go through a relay, so the
+/// Router's order reaches its jobs once the pull request merges.
+pub fn prepare_route(cwd: &Path, repo_name: &str, workflow_path: &str) -> Result<Prepared, String> {
+    let file = workflows::short_file(workflow_path);
+    let stem = file.trim_end_matches(".yml").trim_end_matches(".yaml");
+    prepare_with(
+        cwd,
+        repo_name,
+        workflow_path,
+        Purpose::Route,
+        &format!("relayrunner/route-{stem}"),
+        &format!("ci: route {file} through RelayRunner"),
+    )
+}
+
+/// What a branch is for: a benchmark's runs, which a push trigger starts, or merging.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Purpose {
+    Benchmark,
+    Route,
+}
+
+fn prepare_with(
+    cwd: &Path,
+    repo_name: &str,
+    workflow_path: &str,
+    purpose: Purpose,
+    branch: &str,
+    message: &str,
+) -> Result<Prepared, String> {
     let root = repo::find_root(cwd).ok_or_else(|| not_here(repo_name))?;
     // The URL as configured, before any `insteadOf` rewrite.
     let origin = git(&root, &["config", "--get", "remote.origin.url"]).unwrap_or_default();
@@ -97,8 +140,7 @@ pub fn prepare(
     )
     .map_err(|e| format!("Couldn't fetch {base}: {e}"))?;
     let head = git(&root, &["rev-parse", "FETCH_HEAD"])?;
-    let worktree =
-        std::env::temp_dir().join(format!("relayrunner-benchmark-{}", std::process::id()));
+    let worktree = std::env::temp_dir().join(format!("relayrunner-branch-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&worktree);
     git(
         &root,
@@ -115,7 +157,7 @@ pub fn prepare(
     let mut prepared = Prepared {
         root,
         worktree,
-        branch: format!("relayrunner/benchmark-{provider}"),
+        branch: branch.to_string(),
         sha: String::new(),
         base,
         summary: String::new(),
@@ -133,24 +175,28 @@ pub fn prepare(
         source: after,
         jobs,
         trigger_added,
-    } = route(&source, workflow_path)?;
-    prepared.summary = summary(workflow_path, &jobs, trigger_added);
+    } = route(&source, workflow_path, purpose == Purpose::Benchmark)?;
+    if purpose == Purpose::Route && jobs.is_empty() {
+        return Err(format!(
+            "{} already goes through a relay on {}.",
+            workflows::short_file(workflow_path),
+            prepared.base
+        ));
+    }
+    prepared.summary = match purpose {
+        Purpose::Benchmark => summary(workflow_path, &jobs, trigger_added),
+        Purpose::Route => relays_text(workflow_path, &jobs),
+    };
     prepared.notes = notes(&files, workflow_path, &after);
     prepared.diff = diff::unified(&source, &after, workflow_path);
     std::fs::write(prepared.worktree.join(workflow_path), &after)
         .map_err(|e| format!("Couldn't write {workflow_path}: {e}"))?;
     git(&prepared.worktree, &["add", workflow_path])?;
     // The worktree has none of the repo's installed tools, so its commit hooks are skipped. The
-    // commit only ever lands on the benchmark branch.
+    // commit lands on its own branch, which the repo's checks see on the pull request.
     git(
         &prepared.worktree,
-        &[
-            "commit",
-            "--quiet",
-            "--no-verify",
-            "-m",
-            &format!("ci: try {provider_name} with relayrunner benchmark"),
-        ],
+        &["commit", "--quiet", "--no-verify", "-m", message],
     )
     .map_err(|e| format!("Couldn't commit the change: {e}"))?;
     prepared.sha = git(&prepared.worktree, &["rev-parse", "HEAD"])?;
@@ -173,7 +219,7 @@ struct Routed {
     trigger_added: bool,
 }
 
-fn route(source: &str, workflow_path: &str) -> Result<Routed, String> {
+fn route(source: &str, workflow_path: &str, trigger: bool) -> Result<Routed, String> {
     let file = WorkflowFile {
         file: workflow_path.to_string(),
         source: source.to_string(),
@@ -209,8 +255,13 @@ fn route(source: &str, workflow_path: &str) -> Result<Routed, String> {
     }
     let routed = workflows::route_jobs(source, &ready, false)
         .map_err(|reason| format!("Couldn't route {workflow_path}: {reason}."))?;
-    let after = workflows::add_push_branch(&routed, BRANCH_PATTERN)
-        .map_err(|reason| format!("Couldn't add a push trigger to {workflow_path}: {reason}."))?;
+    let after = if trigger {
+        workflows::add_push_branch(&routed, BRANCH_PATTERN).map_err(|reason| {
+            format!("Couldn't add a push trigger to {workflow_path}: {reason}.")
+        })?
+    } else {
+        routed.clone()
+    };
     Ok(Routed {
         trigger_added: after != routed,
         source: after,
@@ -221,22 +272,28 @@ fn route(source: &str, workflow_path: &str) -> Result<Routed, String> {
 /// What the commit changes, in words: which jobs get a relay and what starts the workflow.
 fn summary(workflow_path: &str, jobs: &[String], trigger_added: bool) -> String {
     let file = workflows::short_file(workflow_path);
-    let names = match jobs {
-        [] => String::new(),
-        [_, _, _, _, _, ..] => format!("{} and {} more", jobs[..3].join(", "), jobs.len() - 3),
-        _ => jobs.join(", "),
-    };
-    let relays = match jobs.len() {
-        0 => format!("{file}'s jobs already go through a relay on this branch."),
-        1 => format!("The change sends {names} through a relay."),
-        n => format!("The change sends {n} jobs through a relay: {names}."),
-    };
+    let relays = relays_text(workflow_path, jobs);
     let trigger = if trigger_added {
         format!(" It also adds a push trigger, so pushing the branch runs {file}.")
     } else {
         format!(" {file} already runs on every push, so its triggers stay as they are.")
     };
     format!("{relays}{trigger}")
+}
+
+/// Which jobs the change gives a relay, in a sentence.
+fn relays_text(workflow_path: &str, jobs: &[String]) -> String {
+    let file = workflows::short_file(workflow_path);
+    let names = match jobs {
+        [] => String::new(),
+        [_, _, _, _, _, ..] => format!("{} and {} more", jobs[..3].join(", "), jobs.len() - 3),
+        _ => jobs.join(", "),
+    };
+    match jobs.len() {
+        0 => format!("{file}'s jobs already go through a relay on this branch."),
+        1 => format!("The change sends {names} through a relay."),
+        n => format!("The change sends {n} jobs through a relay: {names}."),
+    }
 }
 
 /// What the person should know before the push: jobs left where they run, jobs that only run on
@@ -344,6 +401,7 @@ impl Prepared {
         Ok(Pushed {
             root: self.root.clone(),
             branch: self.branch.clone(),
+            base: self.base.clone(),
         })
     }
 }
@@ -363,7 +421,58 @@ impl Drop for Prepared {
     }
 }
 
+/// A pull request for a pushed branch: opened, or a page that opens it.
+#[derive(Debug, PartialEq)]
+pub enum PullRequest {
+    Opened(String),
+    /// GitHub's compare page with the title and description filled in, when `gh` couldn't open it.
+    ToOpen(String),
+}
+
 impl Pushed {
+    /// Opens a pull request for the branch into the default branch with `gh`, signed in as the
+    /// person. Without `gh`, or when it can't, answers the page that opens one.
+    pub fn open_pull_request(&self, repo: &str, title: &str, body: &str) -> PullRequest {
+        use std::io::Write;
+        use std::process::Stdio;
+        let opened = Command::new("gh")
+            .current_dir(&self.root)
+            .args([
+                "pr",
+                "create",
+                "--repo",
+                repo,
+                "--base",
+                &self.base,
+                "--head",
+                &self.branch,
+                "--title",
+                title,
+                "--body-file",
+                "-",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()
+            .and_then(|mut child| {
+                child.stdin.take()?.write_all(body.as_bytes()).ok()?;
+                let output = child.wait_with_output().ok()?;
+                let out = String::from_utf8_lossy(&output.stdout);
+                let url = out
+                    .lines()
+                    .rev()
+                    .find(|l| l.starts_with("https://"))?
+                    .trim();
+                output.status.success().then(|| url.to_string())
+            });
+        match opened {
+            Some(url) => PullRequest::Opened(url),
+            None => PullRequest::ToOpen(compare_url(repo, &self.base, &self.branch, title, body)),
+        }
+    }
+
     pub fn delete(&self) -> Result<(), String> {
         git(
             &self.root,
@@ -371,6 +480,17 @@ impl Pushed {
         )
         .map(|_| ())
     }
+}
+
+/// GitHub's page that opens a pull request from `branch` into `base`, filled in.
+pub fn compare_url(repo: &str, base: &str, branch: &str, title: &str, body: &str) -> String {
+    let encode = |v: &str| url::form_urlencoded::byte_serialize(v.as_bytes()).collect::<String>();
+    format!(
+        "https://github.com/{repo}/compare/{base}...{}?expand=1&title={}&body={}",
+        branch,
+        encode(title),
+        encode(body)
+    )
 }
 
 #[cfg(test)]
@@ -381,7 +501,7 @@ mod tests {
 
     #[test]
     fn routes_the_jobs_and_adds_the_branch_push() {
-        let after = route(CI, ".github/workflows/ci.yml").unwrap().source;
+        let after = route(CI, ".github/workflows/ci.yml", true).unwrap().source;
         assert!(
             after.contains("branches: [\"relayrunner/benchmark-*\"]"),
             "{after}"
@@ -398,7 +518,7 @@ mod tests {
 
     #[test]
     fn sums_up_the_change_before_the_diff() {
-        let routed = route(CI, ".github/workflows/ci.yml").unwrap();
+        let routed = route(CI, ".github/workflows/ci.yml", true).unwrap();
         assert_eq!(routed.jobs, ["test", "comment"]);
         assert!(routed.trigger_added);
         assert_eq!(
@@ -422,7 +542,7 @@ mod tests {
 
     #[test]
     fn notes_what_the_push_skips_and_starts() {
-        let after = route(CI, ".github/workflows/ci.yml").unwrap().source;
+        let after = route(CI, ".github/workflows/ci.yml", true).unwrap().source;
         let files = [
             WorkflowFile {
                 file: ".github/workflows/ci.yml".into(),
@@ -451,9 +571,23 @@ mod tests {
     }
 
     #[test]
+    fn fills_in_the_pull_request_page() {
+        assert_eq!(
+            compare_url(
+                "acme/web",
+                "main",
+                "relayrunner/route-ci",
+                "ci: route",
+                "a b\n"
+            ),
+            "https://github.com/acme/web/compare/main...relayrunner/route-ci?expand=1&title=ci%3A+route&body=a+b%0A"
+        );
+    }
+
+    #[test]
     fn a_workflow_with_no_job_to_route_says_why() {
         let source = "on: pull_request\njobs:\n  test:\n    runs-on: self-hosted\n    steps:\n      - run: make\n";
-        let error = route(source, ".github/workflows/ci.yml").unwrap_err();
+        let error = route(source, ".github/workflows/ci.yml", true).unwrap_err();
         assert!(
             error.starts_with("None of ci.yml's jobs can go through a relay."),
             "{error}"
@@ -572,6 +706,23 @@ mod tests {
             )
             .is_err()
         );
+
+        // A branch to merge: the jobs routed, the triggers as they were.
+        let route = prepare_route(&checkout, "acme/web", ".github/workflows/ci.yml").unwrap();
+        assert_eq!(route.branch, "relayrunner/route-ci");
+        assert!(
+            !route.diff.contains("relayrunner/benchmark-*"),
+            "{}",
+            route.diff
+        );
+        assert!(route.diff.contains("relay.yml@"), "{}", route.diff);
+        assert_eq!(
+            route.summary,
+            "The change sends 2 jobs through a relay: test, comment."
+        );
+        let pushed = route.push().unwrap();
+        assert_eq!(pushed.base, "main");
+        drop(route);
 
         // Elsewhere, it says where to run it.
         let error = prepare(&dir, "acme/web", ".github/workflows/ci.yml", "boat", "Boat")
