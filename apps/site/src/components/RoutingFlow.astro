@@ -55,7 +55,7 @@ const moreClouds = INTEGRATION_IDS.filter(
     h: number;
     hub: Pt;
     hubLabel: Pt;
-    src: { x: number; y: number; center: boolean; out: Pt };
+    src: { x: number; y: number; center: boolean; out: Pt; tx?: number };
     rows: Record<Key, number>;
     icon: number;
     label: number;
@@ -76,16 +76,18 @@ const moreClouds = INTEGRATION_IDS.filter(
     rowPath: (y) => `M338 160 C 434 160, 396 ${y}, 492 ${y}`,
   };
   const narrow: Layout = {
+    // Phones: one left-aligned column. Job, hub and runner icons share x=66, text starts at x=100,
+    // and a rail on the left feeds each runner.
     w: 360,
-    h: 452,
-    hub: [180, 124],
-    hubLabel: [232, 129],
-    src: { x: 180, y: 34, center: true, out: [180, 68] },
-    rows: { mac: 236, gh: 316, pay: 396 },
+    h: 418,
+    hub: [66, 112],
+    hubLabel: [116, 117],
+    src: { x: 58, y: 30, center: false, out: [66, 48], tx: 100 },
+    rows: { mac: 208, gh: 288, pay: 368 },
     icon: 66,
     label: 100,
-    srcPath: "M180 68 L180 86",
-    rowPath: (y) => `M180 162 C 180 192, 24 182, 24 210 L 24 ${y - 16} Q 24 ${y}, 40 ${y} L 44 ${y}`,
+    srcPath: "M66 46 L66 74",
+    rowPath: (y) => `M39 139 Q 24 154, 24 174 L 24 ${y - 16} Q 24 ${y}, 40 ${y} L 44 ${y}`,
   };
 
   const ease = (u: number) => (u < 0 ? 0 : u > 1 ? 1 : u < 0.5 ? 2 * u * u : 1 - (-2 * u + 2) ** 2 / 2);
@@ -140,7 +142,7 @@ const moreClouds = INTEGRATION_IDS.filter(
     // Workflow source
     const s = L.src;
     const anchor = s.center ? "middle" : "start";
-    const tx = s.center ? s.x + 10 : s.x + 24;
+    const tx = s.tx ?? (s.center ? s.x + 10 : s.x + 24);
     el("image", { href: logo("github"), x: s.center ? s.x - 56 : s.x, y: s.y - 30, width: 16, height: 16 }, svg);
     el("text", { x: tx, y: s.y - 18, "text-anchor": anchor, class: "t-sub" }, svg).textContent = "ci.yml · push";
     const spin = el("circle", { r: 5, class: "spin" }, svg);
@@ -191,11 +193,11 @@ const moreClouds = INTEGRATION_IDS.filter(
       "stroke-dasharray": `0 ${C}`,
       transform: `rotate(-90 ${cx} ${gh.y})`,
     }, gh.g);
-    el("image", { href: logo("github"), x: cx - 10, y: gh.y - 10, width: 20, height: 20 }, gh.g);
+    el("image", { href: logo("github"), x: cx - 12, y: gh.y - 12, width: 24, height: 24 }, gh.g);
 
     const pay = row("pay");
     pay.name.textContent = "Your runner clouds";
-    const payIcon = el("image", { x: cx - 11, y: pay.y - 11, width: 22, height: 22 }, pay.g);
+    const payIcon = el("image", { x: cx - 12, y: pay.y - 12, width: 24, height: 24 }, pay.g);
     const ly = pay.y + 9;
     const picks = CONNECTED.map((id, i) => {
       const x = L.label + i * 19;
