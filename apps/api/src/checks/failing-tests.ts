@@ -35,9 +35,27 @@ export function testFromAnnotation(annotation: Annotation): string | null {
   return annotation.start_line ? `${path}:${annotation.start_line}` : path;
 }
 
+// Where a Go test failed, from its own messages ("    math_test.go:7: want 2"): right after its
+// "--- FAIL" line, or before it under `go test -v`, back to its "=== RUN" line.
+const GO_LOCATION = /^\s+(\S+_test\.go):\d+:/;
+function goTestFile(lines: string[], index: number, test: string) {
+  const after = lines[index + 1]?.match(GO_LOCATION);
+  if (after) return after[1];
+  // Under -v, only between this test's own "=== RUN" line and its result, so a test with no
+  // messages doesn't borrow the file of the test before it.
+  let location: string | null = null;
+  for (let i = index - 1; i >= Math.max(0, index - 50); i--) {
+    if (lines[i]!.trimEnd() === `=== RUN   ${test}`) return location;
+    location ??= lines[i]!.match(GO_LOCATION)?.[1] ?? null;
+  }
+  return null;
+}
+
 // One pattern per test runner's way of naming a failed test in its output. Each returns the name,
-// given the file the runner last named (Jest names it on a line of its own).
-const LOG_PATTERNS: { pattern: RegExp; name: (match: RegExpMatchArray, file: string) => string }[] =
+// given the file the runner last named (Jest names it on a line of its own) and the log's lines.
+// Names leave out line numbers, so a test is still the same test after an edit moves it.
+type Context = { file: string; lines: string[]; index: number };
+const LOG_PATTERNS: { pattern: RegExp; name: (match: RegExpMatchArray, at: Context) => string }[] =
   [
     // Vitest: " FAIL  test/a.spec.ts > suite > case", with an optional "|project| " first.
     {
@@ -47,12 +65,18 @@ const LOG_PATTERNS: { pattern: RegExp; name: (match: RegExpMatchArray, file: str
     // Jest: "  ● suite › case" under " FAIL  src/a.test.ts".
     {
       pattern: /^\s*● (.+ › .+)$/,
-      name: (m, file) => (file ? `${file} › ${m[1]}` : m[1]!),
+      name: (m, { file }) => (file ? `${file} › ${m[1]}` : m[1]!),
     },
     // pytest's short summary: "FAILED tests/test_a.py::test_case - AssertionError".
     { pattern: /^FAILED (\S+::\S+)/, name: (m) => m[1]! },
-    // go test: "--- FAIL: TestCase (0.01s)".
-    { pattern: /^\s*--- FAIL: (\S+)/, name: (m) => m[1]! },
+    // go test: "--- FAIL: TestCase (0.01s)", named with its file when its messages say it.
+    {
+      pattern: /^\s*--- FAIL: (\S+)/,
+      name: (m, { lines, index }) => {
+        const file = goTestFile(lines, index, m[1]!);
+        return file ? `${file} > ${m[1]}` : m[1]!;
+      },
+    },
     // cargo test: "test module::case ... FAILED".
     { pattern: /^test (\S+) \.\.\. FAILED$/, name: (m) => m[1]! },
     // RSpec's summary: "rspec ./spec/a_spec.rb:12 # Thing does it".
@@ -64,25 +88,27 @@ const JEST_FILE = /^\s*FAIL\s+(\S+\.[cm]?[jt]sx?)(?:\s+\(.*\))?$/;
 /** The failed tests a job's log names, in the order it names them. */
 export function testsFromLog(log: string): string[] {
   const names: string[] = [];
-  let file = "";
-  for (const raw of log.split(/\r?\n/)) {
-    const line = raw
+  const lines = log.split(/\r?\n/).map((raw) =>
+    raw
       .replace(TIMESTAMP, "")
       .replace(ANSI, "")
-      .replace(/^##\[error\]/, "");
+      .replace(/^##\[error\]/, ""),
+  );
+  let file = "";
+  lines.forEach((line, index) => {
     const fileMatch = line.match(JEST_FILE);
     if (fileMatch) {
       file = fileMatch[1]!;
-      continue;
+      return;
     }
     for (const { pattern, name } of LOG_PATTERNS) {
       const match = line.match(pattern);
       if (match) {
-        names.push(clean(name(match, file)));
+        names.push(clean(name(match, { file, lines, index })));
         break;
       }
     }
-  }
+  });
   return names;
 }
 
@@ -177,8 +203,10 @@ export function failingTestsComment(workflows: WorkflowFailures[]): string | nul
       "",
       `<details><summary>Fixed since the first failure (${fixed.length})</summary>`,
       "",
-      ...fixed.slice(0, MAX_ROWS).map((name) => `- ~~${code(name)}~~`),
-      ...(fixed.length > MAX_ROWS ? [`- And ${fixed.length - MAX_ROWS} more.`] : []),
+      "| Fixed test |",
+      "| --- |",
+      ...fixed.slice(0, MAX_ROWS).map((name) => `| ~~${code(name)}~~ |`),
+      ...(fixed.length > MAX_ROWS ? ["", `And ${fixed.length - MAX_ROWS} more.`] : []),
       "",
       "</details>",
     );

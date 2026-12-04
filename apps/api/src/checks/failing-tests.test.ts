@@ -73,6 +73,30 @@ describe("testsFromLog", () => {
   });
 });
 
+describe("testsFromLog for go test", () => {
+  test("names a test with the file its messages point at, after or before its FAIL line", () => {
+    const plain = [
+      "--- FAIL: TestAdds (0.00s)",
+      "    math_test.go:7: want 2",
+      "--- FAIL: TestQuiet (0.00s)",
+      "FAIL",
+    ];
+    const verbose = [
+      "=== RUN   TestSubtracts",
+      "    math_test.go:13: want 1",
+      "--- FAIL: TestSubtracts (0.00s)",
+      "=== RUN   TestSilent",
+      "--- FAIL: TestSilent (0.00s)",
+    ];
+    expect(testsFromLog([...plain, ...verbose].join("\n"))).toEqual([
+      "math_test.go > TestAdds",
+      "TestQuiet",
+      "math_test.go > TestSubtracts",
+      "TestSilent",
+    ]);
+  });
+});
+
 describe("failedTests", () => {
   test("prefers annotations, reads the log only without them, and lists each once", async () => {
     const annotation = {
@@ -146,7 +170,7 @@ describe("failingTestsComment", () => {
   test("says when everything passes and strikes through what was fixed", () => {
     const body = failingTestsComment([workflow({ fixed: ["a > one"] })])!;
     expect(body).toContain("**All tests pass** as of aaaaaaa.");
-    expect(body).toContain("- ~~`a > one`~~");
+    expect(body).toContain("| Fixed test |\n| --- |\n| ~~`a > one`~~ |");
   });
 
   test("has nothing to say before anything failed", () => {

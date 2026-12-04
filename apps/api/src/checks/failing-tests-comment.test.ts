@@ -128,7 +128,7 @@ describe("updateFailingTestsComment", () => {
     );
     const [edit] = commentCalls(calls);
     expect(edit).toMatchObject({ method: "PATCH", path: "/repos/acme/app/issues/comments/555" });
-    expect(JSON.parse(edit!.body).body).toContain("~~`test/a.spec.ts > one`~~");
+    expect(JSON.parse(edit!.body).body).toContain("| ~~`test/a.spec.ts > one`~~ |");
 
     calls = stubGitHub();
     await updateFailingTestsComment(
