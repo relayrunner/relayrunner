@@ -47,14 +47,14 @@ const moreClouds = INTEGRATION_IDS.filter(
   const NS = "http://www.w3.org/2000/svg";
 
   // Loop timing in ms. Nine jobs, about one a second; several run at the same time.
-  const LOOP = 15650;
+  const LOOP = 15450;
   const TO_HUB = 350;
   const FLY = 750;
   // How long a job runs on each kind of runner. MacBook and GitHub jobs are short so each
   // handoff lands about half a second after that runner's last job.
-  const RUN: Record<"mac" | "gh" | "pay", number> = { mac: 600, gh: 1000, pay: 1600 };
+  const RUN: Record<"mac" | "gh" | "pay", number> = { mac: 600, gh: 1000, pay: 1400 };
   const MAC_OFF = 3450;
-  const MAC_ON = 15150;
+  const MAC_ON = 14950;
   // The first job for GitHub leaves the queue 0.85s after the MacBook goes offline, so the lid
   // closes and the MacBook sits offline for a moment before GitHub lights up.
   // GitHub's last job finishes at GH_END, which is also when its plan minutes hit zero. The first
