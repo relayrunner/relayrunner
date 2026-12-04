@@ -4,8 +4,8 @@
 use crate::credentials::{self, Credentials};
 use crate::events::{self, Event, State};
 use crate::protocol::{
-    GatewayMessage, Hello, JobState, JobUpdate, MachineMessage, QueueEntry, RunJob as JobInfo,
-    parse_gateway,
+    Disk, GatewayMessage, Hello, JobState, JobUpdate, MachineMessage, QueueEntry,
+    RunJob as JobInfo, parse_gateway,
 };
 use futures_util::{SinkExt, StreamExt};
 use std::collections::BTreeSet;
@@ -65,6 +65,8 @@ pub struct Options {
     pub run_job: RunJob,
     /// The runner version new jobs run on now, which changes when the runner updates.
     pub runner_version: Arc<dyn Fn() -> String + Send + Sync>,
+    /// Where the runner keeps its work: each status says how much room that disk has left.
+    pub work_dir: std::path::PathBuf,
     pub user_agent: String,
     pub stop: watch::Receiver<bool>,
 }
@@ -158,6 +160,8 @@ impl Conn {
             state: if self.busy.is_empty() { "idle" } else { "busy" },
             running: self.busy.len() as u32,
             runner_version: changed.then_some(version),
+            disk: crate::sys::disk_space(&self.options.work_dir)
+                .map(|(free_mb, total_mb)| Disk { free_mb, total_mb }),
         }
     }
 

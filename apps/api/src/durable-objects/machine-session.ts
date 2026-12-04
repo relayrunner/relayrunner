@@ -8,6 +8,7 @@ import {
   PROTOCOL_VERSION,
   type HelloMessage,
   type JobMessage,
+  type StatusMessage,
 } from "@relayrunner/machine-protocol";
 import type { RequestOrigin } from "../machines/device-origin.ts";
 
@@ -55,6 +56,8 @@ export interface SessionState {
   state?: "idle" | "busy";
   // Jobs running, from the last `status`. Unset from a CLI older than concurrency (runningOf).
   running?: number;
+  // Free and total MB on the disk the runner works on, from the last `status` that said.
+  disk?: StatusMessage["disk"];
   // Where the connection came from, when the edge said.
   from?: RequestOrigin;
   // SHA-256 of the token sent in a `token` message, until the machine says it saved it.
@@ -154,7 +157,9 @@ export function handleFrame(
       runnerVersion && runnerVersion !== session.hello.runnerVersion
         ? { ...session.hello, runnerVersion }
         : session.hello;
-    return { state: { ...heard, hello, state: message.state, running } };
+    return {
+      state: { ...heard, hello, state: message.state, running, disk: message.disk ?? session.disk },
+    };
   }
   // A repeat, or one for a rotation already finished, only counts as a heartbeat.
   if (message.type === "token_saved")
@@ -176,6 +181,8 @@ export interface MachineStatus {
   // many it reported running (0 while offline).
   slots: number;
   running: number;
+  // Free and total MB on the disk the runner works on, from a CLI that reports it while online.
+  disk?: NonNullable<StatusMessage["disk"]>;
 }
 
 export const OFFLINE: MachineStatus = {
@@ -196,6 +203,7 @@ export function statusOf(session: SessionState | null | undefined, now: number):
     connectedAt: session.connectedAt,
     slots: session.hello.slots ?? 1,
     running: session.running ?? (state === "busy" ? 1 : 0),
+    ...(session.disk ? { disk: session.disk } : {}),
   };
 }
 

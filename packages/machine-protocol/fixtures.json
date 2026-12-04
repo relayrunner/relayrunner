@@ -31,7 +31,8 @@
       "type": "status",
       "state": "busy",
       "running": 1,
-      "runnerVersion": "2.331.0"
+      "runnerVersion": "2.331.0",
+      "disk": { "freeMb": 51200, "totalMb": 494384 }
     },
     "jobStarted": { "v": 1, "type": "job", "routeId": "rt_1", "state": "started" },
     "jobFinished": {

@@ -69,6 +69,8 @@ If a job fails because the machine ran out of disk, the Router skips the machine
 
 While a machine is skipped, it shows under **Needs attention** on the Runners page, and the workspace's owners and admins get an email. They get up to two reminders over the next week while it stays skipped. Turn these emails off under **Integration and runner problems** in Account settings › Email.
 
+Machines you connect with the CLI or the Mac app also report their free disk. When one has less than 5 GB left, it shows under **Needs attention** before jobs start failing.
+
 When no other step can take a job, the Router still sends it to the machine rather than failing the relay. Jobs whose `runs-on` names the machine directly don't go through the Router, so free up the machine's disk to get those running again.
 
 ### When a provider can't see the repo

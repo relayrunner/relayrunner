@@ -44,6 +44,7 @@ import {
   type Machine,
   type MachineJob,
 } from "@/lib/machines";
+import { lowDisk } from "@/lib/machine-disk";
 import { capacity } from "@/lib/capacity";
 import { runnerUpdate } from "@/lib/runner-update";
 import { formatTime, shortDate } from "@/lib/time-zone";
@@ -640,7 +641,17 @@ export function MachineHealthNote({
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   const { unhealthy } = machine;
-  if (!unhealthy) return null;
+  const low = lowDisk(machine);
+  if (!unhealthy)
+    return low === null ? null : (
+      <span
+        className={cn("flex min-w-0 items-center gap-1.5 text-run", className)}
+        title="Jobs fail once it fills up. Free up space on it."
+      >
+        <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
+        <span className="truncate">Disk almost full, {low} GB free</span>
+      </span>
+    );
   const retry = async () => {
     setPending(true);
     setFailed(false);

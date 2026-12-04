@@ -520,6 +520,7 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
         hello,
         run_job,
         runner_version,
+        work_dir: runners,
         user_agent: crate::USER_AGENT.clone(),
         stop: stop_rx,
     })

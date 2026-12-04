@@ -72,6 +72,14 @@ pub enum JobState {
     Failed,
 }
 
+/// Free and total space on the disk the runner works on, in MB.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Disk {
+    pub free_mb: u64,
+    pub total_mb: u64,
+}
+
 /// A `job` message without its envelope.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -108,6 +116,8 @@ pub enum MachineMessage {
         running: u32,
         #[serde(rename = "runnerVersion", skip_serializing_if = "Option::is_none")]
         runner_version: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        disk: Option<Disk>,
     },
     Job(JobUpdate),
     TokenSaved,
@@ -284,6 +294,7 @@ mod tests {
                 state: "idle",
                 running: 0,
                 runner_version: None,
+                disk: None,
             },
         );
         same(
@@ -292,6 +303,10 @@ mod tests {
                 state: "busy",
                 running: 1,
                 runner_version: Some("2.331.0".into()),
+                disk: Some(Disk {
+                    free_mb: 51_200,
+                    total_mb: 494_384,
+                }),
             },
         );
         let job = |state, message: Option<&str>, usage| {

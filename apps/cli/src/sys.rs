@@ -1,4 +1,4 @@
-//! Small reads of this machine: a command's output, a file, CPU count and memory.
+//! Small reads of this machine: a command's output, a file, CPU count, memory and disk.
 
 use std::time::Duration;
 
@@ -59,4 +59,29 @@ pub async fn blocking<T: Send + 'static>(
     tokio::task::spawn_blocking(f)
         .await
         .map_err(|e| crate::error::Error::new("INTERNAL", e.to_string()))?
+}
+
+/// Free and total space, in MB, on the disk that holds `path`, or None when it can't be read.
+pub fn disk_space(path: &std::path::Path) -> Option<(u64, u64)> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: statvfs only writes into the zeroed struct we pass, and `path` is NUL-terminated.
+    let stat = unsafe {
+        let mut stat: libc::statvfs = std::mem::zeroed();
+        (libc::statvfs(path.as_ptr(), &mut stat) == 0).then_some(stat)
+    }?;
+    let block = stat.f_frsize as u64;
+    let mb = |blocks: u64| blocks.saturating_mul(block) / (1024 * 1024);
+    // f_bavail, not f_bfree: what a job (not root) can still write.
+    Some((mb(stat.f_bavail as u64), mb(stat.f_blocks as u64)))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn reads_the_disk_a_path_is_on() {
+        let (free, total) = super::disk_space(std::path::Path::new("/")).unwrap();
+        assert!(total > 0 && free <= total);
+        assert!(super::disk_space(std::path::Path::new("/no/such/path")).is_none());
+    }
 }
