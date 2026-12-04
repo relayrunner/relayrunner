@@ -6,6 +6,7 @@ import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { purgeOldJobTimings, type UsageReport } from "./job-timings.ts";
+import type { ArchivedJob } from "./archive.ts";
 import * as testing from "../testing.ts";
 import { processWebhook } from "./webhook-queue.ts";
 
@@ -502,5 +503,43 @@ describe("usage report", () => {
     await processWebhook(env, finished(installationId, 10));
     const { cookie } = await connectedWorkspace();
     expect((await usage(cookie)).totals.jobs).toBe(0);
+  });
+});
+
+describe("archive", () => {
+  // Noon UTC, 75 days ago: past raw retention, so the hourly cleanup rolls the day up.
+  const day = Math.floor((Date.now() - 75 * 86_400_000) / 86_400_000) * 86_400_000;
+  const aged = (message: WebhookMessage, minutes: number) => {
+    if (message.event !== "workflow_job") throw new Error("expected a job");
+    const completed = day + 12 * 3_600_000 + minutes * 60_000;
+    message.job.startedAt = new Date(completed - 10_000).toISOString();
+    message.job.completedAt = new Date(completed).toISOString();
+    return message;
+  };
+  const kept = async (installationId: number) =>
+    createDb(env.DB)
+      .select({ id: schema.jobTiming.id })
+      .from(schema.jobTiming)
+      .where(eq(schema.jobTiming.installationId, installationId));
+
+  test("sends every job of a day before rolling it up, and keeps the day when a send fails", async () => {
+    const { installationId } = await connectedWorkspace();
+    await processWebhook(env, aged(finished(installationId, 10), 0));
+    await processWebhook(env, aged(finished(installationId, 0, { conclusion: "skipped" }), 1));
+    const db = createDb(env.DB);
+
+    const down = { send: vi.fn(async () => Promise.reject(new Error("down"))) };
+    await purgeOldJobTimings(db, Date.now(), { jobs: down });
+    expect(down.send).toHaveBeenCalled();
+    expect(await kept(installationId)).toHaveLength(2);
+
+    const jobs = { send: vi.fn<(rows: ArchivedJob[]) => Promise<void>>(async () => {}) };
+    await purgeOldJobTimings(db, Date.now(), { jobs });
+    expect(await kept(installationId)).toHaveLength(0);
+    const sent = jobs.send.mock.calls.flatMap(([rows]) => rows);
+    const ours = sent.filter((row) => row.installation_id === installationId);
+    // Skipped jobs aren't counted in the rollup, but the archive keeps them.
+    expect(ours.map((row) => row.conclusion).sort()).toEqual(["skipped", "success"]);
+    expect(Object.keys(ours[0]!)).toEqual(testing.archiveFields("ci_jobs"));
   });
 });

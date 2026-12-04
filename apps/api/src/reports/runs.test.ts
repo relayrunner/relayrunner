@@ -18,6 +18,7 @@ import {
 } from "./runs.ts";
 import type { HistoryJob } from "./job-times.ts";
 import * as testing from "../testing.ts";
+import type { ArchivedRun } from "../ingest/archive.ts";
 
 vi.mock("../github/github-app.ts", async (original) => ({
   ...(await original<typeof import("../github/github-app.ts")>()),
@@ -177,6 +178,32 @@ describe("recordWorkflowRun", () => {
     expect(await purgeOldWorkflowRuns(db)).toBeGreaterThanOrEqual(1);
     const rows = await db.select().from(schema.workflowRun);
     expect(rows.some((row) => row.id === old)).toBe(false);
+  });
+
+  test("archives runs before purging them, and keeps them when a send fails", async () => {
+    const { installationId } = await connectedWorkspace();
+    const db = createDb(env.DB);
+    const old = (ids += 1);
+    await recordWorkflowRun(
+      db,
+      runMessage(installationId, {
+        id: old,
+        updatedAt: new Date(Date.now() - 100 * 24 * HOUR).toISOString(),
+      }),
+    );
+    const stored = async () =>
+      (await db.select().from(schema.workflowRun)).some((row) => row.id === old);
+
+    const down = { send: vi.fn(async () => Promise.reject(new Error("down"))) };
+    expect(await purgeOldWorkflowRuns(db, Date.now(), { runs: down })).toBe(0);
+    expect(await stored()).toBe(true);
+
+    const runs = { send: vi.fn<(rows: ArchivedRun[]) => Promise<void>>(async () => {}) };
+    expect(await purgeOldWorkflowRuns(db, Date.now(), { runs })).toBeGreaterThanOrEqual(1);
+    expect(await stored()).toBe(false);
+    const row = runs.send.mock.calls.flatMap(([rows]) => rows).find((r) => r.run_id === old);
+    expect(row).toMatchObject({ installation_id: installationId, status: "completed" });
+    expect(Object.keys(row!)).toEqual(testing.archiveFields("ci_runs"));
   });
 });
 

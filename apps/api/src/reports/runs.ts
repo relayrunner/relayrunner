@@ -38,6 +38,7 @@ import {
 import { DAY_MS, RAW_RETENTION_DAYS } from "../time.ts";
 import { hasTrend, lastDays, type ReportWindow, type Window, windowDays } from "./report-window.ts";
 import { parseDate } from "../ingest/jobs.ts";
+import { archiveOldRuns, type ArchiveStreams } from "../ingest/archive.ts";
 import { jobKey, picksForJobs } from "../routing/route-decisions.ts";
 import { workflowCosts } from "./workflow-compare.ts";
 import { rowMatches } from "./run-filters.ts";
@@ -107,10 +108,18 @@ export function workflowRunValues(message: WorkflowRunMessage) {
 
 /**
  * Deletes runs last updated before job_timing keeps its jobs' own rows (RAW_RETENTION_DAYS), the
- * furthest back the Runs page could show their jobs. Returns how many rows went.
+ * furthest back the Runs page could show their jobs, archiving them first when the archive is
+ * bound (src/ingest/archive.ts). Returns how many rows went.
  */
-export function purgeOldWorkflowRuns(db: Db, now = Date.now()): Promise<number> {
-  return purgeBefore(db, table, table.githubUpdatedAt, new Date(now - RAW_RETENTION_DAYS * DAY_MS));
+export function purgeOldWorkflowRuns(
+  db: Db,
+  now = Date.now(),
+  archive: ArchiveStreams = {},
+): Promise<number> {
+  const cutoff = new Date(now - RAW_RETENTION_DAYS * DAY_MS);
+  return archive.runs
+    ? archiveOldRuns(db, archive.runs, cutoff)
+    : purgeBefore(db, table, table.githubUpdatedAt, cutoff);
 }
 
 type RunStatus = "queued" | "in_progress" | "completed";

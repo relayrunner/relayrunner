@@ -1,0 +1,124 @@
+{
+  "fields": [
+    {
+      "name": "run_id",
+      "type": "int64",
+      "required": true
+    },
+    {
+      "name": "run_attempt",
+      "type": "int32",
+      "required": true
+    },
+    {
+      "name": "installation_id",
+      "type": "int64",
+      "required": true
+    },
+    {
+      "name": "repository_id",
+      "type": "int64",
+      "required": true
+    },
+    {
+      "name": "repository",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "workflow",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "workflow_id",
+      "type": "int64",
+      "required": false
+    },
+    {
+      "name": "workflow_path",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "default_branch",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "title",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "event",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "actor",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "started_by_id",
+      "type": "int64",
+      "required": false
+    },
+    {
+      "name": "started_by",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "triggered_by_id",
+      "type": "int64",
+      "required": false
+    },
+    {
+      "name": "triggered_by",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "head_branch",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "head_sha",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "pull_request_number",
+      "type": "int64",
+      "required": false
+    },
+    {
+      "name": "agent",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "status",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "conclusion",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "run_started_at_ms",
+      "type": "int64",
+      "required": false
+    },
+    {
+      "name": "updated_at_ms",
+      "type": "int64",
+      "required": true
+    }
+  ]
+}

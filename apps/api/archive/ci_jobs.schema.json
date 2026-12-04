@@ -1,0 +1,107 @@
+{
+  "fields": [
+    {
+      "name": "job_id",
+      "type": "int64",
+      "required": true
+    },
+    {
+      "name": "run_id",
+      "type": "int64",
+      "required": true
+    },
+    {
+      "name": "run_attempt",
+      "type": "int32",
+      "required": true
+    },
+    {
+      "name": "installation_id",
+      "type": "int64",
+      "required": true
+    },
+    {
+      "name": "repository_id",
+      "type": "int64",
+      "required": true
+    },
+    {
+      "name": "repository",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "workflow",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "name",
+      "type": "string",
+      "required": true
+    },
+    {
+      "name": "labels",
+      "type": "list",
+      "required": true,
+      "items": {
+        "type": "string"
+      }
+    },
+    {
+      "name": "conclusion",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "runner_name",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "runner_group",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "machine_id",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "queued_at_ms",
+      "type": "int64",
+      "required": false
+    },
+    {
+      "name": "started_at_ms",
+      "type": "int64",
+      "required": false
+    },
+    {
+      "name": "completed_at_ms",
+      "type": "int64",
+      "required": true
+    },
+    {
+      "name": "ran_steps",
+      "type": "bool",
+      "required": false
+    },
+    {
+      "name": "failed_step",
+      "type": "string",
+      "required": false
+    },
+    {
+      "name": "steps",
+      "type": "json",
+      "required": false
+    },
+    {
+      "name": "usage",
+      "type": "json",
+      "required": false
+    }
+  ]
+}

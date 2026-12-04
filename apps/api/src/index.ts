@@ -86,6 +86,7 @@ export default {
   async scheduled(controller, env) {
     const at = new Date(controller.scheduledTime);
     const db = createDb(env.DB);
+    const archive = { jobs: env.CI_JOBS_ARCHIVE, runs: env.CI_RUNS_ARCHIVE };
     await loadCatalog(db);
     const tasks: Record<string, Promise<unknown>> = controller.cron === USAGE_CRON
       ? {
@@ -110,8 +111,8 @@ export default {
             }
           : {
               checkDeadLetterGrowth: checkDeadLetterGrowth(env),
-              purgeOldJobTimings: purgeOldJobTimings(db),
-              purgeOldWorkflowRuns: purgeOldWorkflowRuns(db),
+              purgeOldJobTimings: purgeOldJobTimings(db, at.getTime(), archive),
+              purgeOldWorkflowRuns: purgeOldWorkflowRuns(db, at.getTime(), archive),
               purgeOldActivity: purgeOldActivity(db),
               syncSpendInstallations: syncSpendInstallations(env, at),
               syncEnterpriseInstallations: syncEnterpriseInstallations(env, db, at),

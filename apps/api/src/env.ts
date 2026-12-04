@@ -1,4 +1,6 @@
 import type { EvaluationParams } from "./workflows/evaluation.ts";
+import type { Pipeline } from "cloudflare:pipelines";
+import type { ArchivedJob, ArchivedRun } from "./ingest/archive.ts";
 import type { AccessEnv } from "@relayrunner/access";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import type { BlacksmithSyncer } from "./durable-objects/blacksmith-syncer.ts";
@@ -45,6 +47,10 @@ export interface Env extends AccessEnv {
   // Sees each provider evaluation through (src/workflows/evaluation.ts). Optional so tests and
   // evaluations started before it existed take the webhook path instead.
   EVALUATIONS?: Workflow<EvaluationParams>;
+  // Basin streams for the CI history archive (archive/README.md): jobs and runs the hourly cleanup
+  // deletes from D1 go here first. Optional: unbound, nothing is archived.
+  CI_JOBS_ARCHIVE?: Pipeline<ArchivedJob>;
+  CI_RUNS_ARCHIVE?: Pipeline<ArchivedRun>;
   PICK_RUNNER: DurableObjectNamespace<PickRunner>;
   ROUTER: DurableObjectNamespace<Router>;
   MACHINE_LINK: DurableObjectNamespace<MachineLink>;
