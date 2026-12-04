@@ -569,6 +569,13 @@ export const openApi = {
       object("Routing outcomes.", { runs: { type: "integer" }, reasons: list }),
       [workspacePath, daysQuery(RAW_RETENTION_DAYS, 7)],
     ),
+    "/workspaces/{workspaceId}/unroutable": read(
+      "getUnroutableReasons",
+      "Get why jobs couldn't route",
+      "Jobs nothing in the runner order could take, counted once each under the reason most worth fixing, with the latest job that hit each reason.",
+      object("Why jobs couldn't route.", { failed: { type: "integer" }, reasons: list }),
+      [workspacePath, daysQuery(RAW_RETENTION_DAYS, 7)],
+    ),
     "/signals": read(
       "getSignals",
       "Get signals",

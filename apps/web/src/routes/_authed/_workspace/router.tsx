@@ -8,6 +8,7 @@ import { PageHeader } from "@/components/page-header";
 import { RetrySettingsCard } from "@/components/retry-settings";
 import { RunnerOrderEditor } from "@/components/runner-order-editor";
 import { RouteOutcomesCard } from "@/components/route-outcomes";
+import { UnroutableCard } from "@/components/unroutable-reasons";
 import { RouterWorkflows } from "@/components/router-workflows";
 import { RouteRepoSheet, type RouteStart, SetupCard } from "@/components/route-repo";
 import { Badge } from "@/components/ui/badge";
@@ -157,6 +158,9 @@ function RouterPage() {
               <div className="grid min-w-0 flex-[1_1_300px] content-start gap-3">
                 <SectionBoundary>
                   <RouteOutcomesCard workspaceId={current.workspace.id} />
+                </SectionBoundary>
+                <SectionBoundary>
+                  <UnroutableCard workspaceId={current.workspace.id} />
                 </SectionBoundary>
                 <SetupCard
                   progress={progress}

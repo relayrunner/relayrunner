@@ -108,7 +108,7 @@ import {
   newRouteId,
   routeIdFromLabels,
   routeLabel,
-  topSkipReason,
+  topSkip,
   unavailableMachines,
   waitingDecision,
   waitingLine,
@@ -1631,7 +1631,7 @@ function logDecision(job: PickedJob, decision: RouteDecision, decideMs: number) 
       result === "waiting"
         ? "machine_full"
         : result === "no_runner"
-          ? (topSkipReason(decision.skipped) ?? "not_configured")
+          ? (topSkip(decision.skipped)?.reason ?? "not_configured")
           : undefined,
     skipped: decision.skipped.map(({ key, reason }) => `${key}:${reason}`),
     ownOrder: Boolean(decision.ownOrder),

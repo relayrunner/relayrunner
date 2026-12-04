@@ -742,6 +742,17 @@ describe("decideRoute", () => {
     );
   });
 
+  test("a provider the relay doesn't set comes after every other reason", () => {
+    expect(
+      noRunnerReason({ ...both, machine: [], github: ["auto"] }, [
+        { key: "machine", reason: "not_configured" },
+        { key: "github", reason: "no_size", vcpus: 4 },
+      ]),
+    ).toBe(
+      "No runner available: GitHub-hosted has no runner with 4 vCPU or more; `machine` isn't set on this relay.",
+    );
+  });
+
   test("noRunnerPage points at the page that fixes the leading reason", () => {
     expect(
       noRunnerPage([

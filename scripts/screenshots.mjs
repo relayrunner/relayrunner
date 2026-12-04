@@ -39,8 +39,11 @@ const hideAround = (page, text, selector) =>
 const STEPS = {
   // One Needs attention row (the offline machine) tells the story; a second for the same machine is noise.
   runners: (page) => hideAround(page, "studio-mini needs a runner update", "div"),
-  // The setup nudge is for new workspaces, not the runner order.
-  router: (page) => hideAround(page, "Set up a repo", "section"),
+  // The setup nudge is for new workspaces, and failures aren't the runner order's story.
+  router: async (page) => {
+    await hideAround(page, "Set up a repo", "section");
+    await hideAround(page, "Couldn't route", "section");
+  },
   history: async (page) => {
     await page.getByText("fix(api): start a new pick runner").first().click();
     await page.getByRole("dialog").getByText("Test", { exact: true }).first().click();

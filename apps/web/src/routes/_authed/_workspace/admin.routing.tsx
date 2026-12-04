@@ -9,13 +9,12 @@ import { Card } from "@/components/ui/card";
 import {
   getRoutingHealth,
   LONG_WAIT_MS,
-  reasonCode,
-  reasonText,
   ROUTING_RANGES,
   type RoutingBucket,
   type RoutingHealth,
   type RoutingRange,
 } from "@/lib/admin-routing";
+import { reasonCode, reasonText } from "@/lib/unroutable";
 import { cn, elapsed, exact } from "@/lib/utils";
 import { formatTime } from "@/lib/time-zone";
 

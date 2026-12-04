@@ -33,6 +33,7 @@ import { AppError } from "@relayrunner/errors";
 import { annotate } from "../tracing.ts";
 import { routerSetup } from "../reports/router-setup.ts";
 import { routeOutcomes } from "../reports/route-outcomes.ts";
+import { unroutableReport } from "../reports/unroutable.ts";
 import { chartBuckets, requireWindow } from "../reports/report-window.ts";
 import { RAW_RETENTION_DAYS } from "../time.ts";
 import { runnerGroupCheck } from "../github/runner-group-check.ts";
@@ -416,6 +417,11 @@ export const workspaceRoutes = new Hono<AppEnv>()
     const window = requireWindow(query, { maxDays: RAW_RETENTION_DAYS, defaultDays: 7 });
     const buckets = chartBuckets(window, query.origin);
     return c.json(await routeOutcomes(c.var.db, c.req.param("id"), window, buckets));
+  })
+  // Why the workspace's jobs couldn't route over ?from=&to= (src/reports/unroutable.ts).
+  .get("/:id/unroutable", requireUser, requireMember, async (c) => {
+    const window = requireWindow(c.req.query(), { maxDays: RAW_RETENTION_DAYS, defaultDays: 7 });
+    return c.json(await unroutableReport(c.var.db, c.req.param("id"), window));
   })
   // Turns skipping on or off. Owners and admins, like the order.
   .put("/:id/provider-health", requireUser, requireMember, requireManager, async (c) => {
