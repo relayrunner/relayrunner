@@ -3,10 +3,28 @@
 // MacBook until its lid closes, the next ones use GitHub's plan minutes until they run out, and the
 // rest go to the runner clouds you connected, each picked for what that job needs.
 import { INTEGRATION_IDS } from "../lib/integrations";
+import { CARD_FACES, STRENGTH_CARDS, type NeedId } from "../lib/strengths";
+
+// Each cloud job names what it needs, and goes to the provider the site ranks first for that need
+// (the same RunnersBench ranking as /integrations). The line under the cloud says why.
+const CLOUD_JOBS: { job: string; need: NeedId; why: string }[] = [
+  { job: "ios", need: "mac", why: "fastest Mac runner" },
+  { job: "db-test", need: "disk", why: "fastest disk I/O" },
+  { job: "deploy", need: "cost", why: "lowest cost" },
+];
+const CLOUDS = Object.fromEntries(
+  CLOUD_JOBS.map(({ job, need, why }) => {
+    const top = CARD_FACES[need].find((face) => face.id !== "github")!;
+    const name = STRENGTH_CARDS.find((card) => card.id === top.id)!.name;
+    return [job, { id: top.id, name, why }];
+  }),
+);
 
 // Clouds shown as connected, then a few greyed logos from the rest of the catalog.
-const CONNECTED = ["boat", "instabox", "checklane"];
-const CATALOG = ["depot", "ubicloud", "namespace", "blacksmith", "warpbuild"];
+const CONNECTED = [...new Set(Object.values(CLOUDS).map((cloud) => cloud.id))];
+const CATALOG = ["depot", "ubicloud", "namespace", "blacksmith", "warpbuild", "runs-on", "cloudflare"]
+  .filter((id) => !CONNECTED.includes(id))
+  .slice(0, 5);
 const moreClouds = INTEGRATION_IDS.filter(
   (id) => id !== "github" && !CONNECTED.includes(id) && !CATALOG.includes(id),
 ).length;
@@ -16,6 +34,9 @@ const moreClouds = INTEGRATION_IDS.filter(
   class="flow wrap"
   data-routing-flow
   data-more={moreClouds}
+  data-clouds={JSON.stringify(CLOUDS)}
+  data-connected={JSON.stringify(CONNECTED)}
+  data-catalog={JSON.stringify(CATALOG)}
   aria-label="A GitHub Actions workflow sends jobs through RelayRunner. Jobs run on your MacBook while it's online, then on GitHub-hosted runners until your plan minutes run out, then on the runner clouds you bring, each job going to the cloud that suits it."
 >
   <svg class="flow-svg" aria-hidden="true"></svg>
@@ -26,36 +47,51 @@ const moreClouds = INTEGRATION_IDS.filter(
   const NS = "http://www.w3.org/2000/svg";
 
   // Loop timing in ms. Nine jobs, about one a second; several run at the same time.
-  const LOOP = 12000;
+  const LOOP = 15650;
   const TO_HUB = 350;
   const FLY = 750;
   // How long a job runs on each kind of runner. MacBook and GitHub jobs are short so each
   // handoff lands about half a second after that runner's last job.
   const RUN: Record<"mac" | "gh" | "pay", number> = { mac: 600, gh: 1000, pay: 1600 };
   const MAC_OFF = 3450;
-  const MAC_ON = 11500;
-  const GH_START = 4200;
-  const GH_END = 7200;
+  const MAC_ON = 15150;
+  // The first job for GitHub leaves the queue 0.85s after the MacBook goes offline, so the lid
+  // closes and the MacBook sits offline for a moment before GitHub lights up.
+  // GitHub's last job finishes at GH_END, which is also when its plan minutes hit zero. The first
+  // job for your runner clouds leaves the queue 1.35s after that, so GitHub shows "plan minutes
+  // used up" for about 1.7s before the clouds light up.
+  const GH_END = 7900;
+  // The cloud jobs leave 1.4s apart, so each cloud's name and reason stay up long enough to read.
+  const DEPARTS = [0, 1000, 1700, 4300, 5050, 5800, GH_END + 1350, GH_END + 2750, GH_END + 4150];
+  const GH_LIT = DEPARTS[3] + TO_HUB;
+  const PAY_LIT = DEPARTS[6] + TO_HUB;
+  const GH_START = GH_LIT + FLY;
   const GH_MINUTES = 360;
-  const DEPARTS = [0, 1000, 1700, 3100, 4100, 5100, 7000, 7700, 8400];
-  const JOBS = ["test", "lint", "build", "unit", "types", "e2e", "docker", "bench", "release"];
-  const CLOUDS: Record<string, { id: string; name: string; why: string }> = {
-    docker: { id: "instabox", name: "InstaBox", why: "fast starts" },
-    bench: { id: "checklane", name: "Checklane", why: "16 vCPU Linux" },
-    release: { id: "boat", name: "Boat", why: "lowest price" },
-  };
-  const CONNECTED = ["boat", "instabox", "checklane"];
-  const CATALOG = ["depot", "ubicloud", "namespace", "blacksmith", "warpbuild"];
+  // When a job dispatches, the waiting job slides up into its place and the next one fades in below.
+  const SLIDE = 380;
+  const QUEUE_GAP = 28;
+  // The last three go to the runner clouds, each to the provider that best fits the job.
+  const JOBS = ["lint", "types", "unit", "build", "docs", "e2e", "ios", "db-test", "deploy"];
+  const flow = document.querySelector<HTMLElement>("[data-routing-flow]")!;
+  const CLOUDS: Record<string, { id: string; name: string; why: string }> = JSON.parse(
+    flow.dataset.clouds!,
+  );
+  const CONNECTED: string[] = JSON.parse(flow.dataset.connected!);
+  const CATALOG: string[] = JSON.parse(flow.dataset.catalog!);
   const logo = (id: string) => `/providers/${id}.svg`;
 
   type Key = "mac" | "gh" | "pay";
   type Pt = [number, number];
   type Layout = {
+    // Left edge of the viewBox. The phone column ends well short of its right edge, so its viewBox
+    // starts left of 0 to center what's drawn.
+    x0?: number;
     w: number;
     h: number;
     hub: Pt;
     hubLabel: Pt;
-    src: { x: number; y: number; center: boolean; out: Pt; tx?: number };
+    // The job queue: x and y place the current job's icon row, box is the queue's width.
+    src: { x: number; y: number; box: number; tx?: number };
     rows: Record<Key, number>;
     icon: number;
     label: number;
@@ -64,30 +100,34 @@ const moreClouds = INTEGRATION_IDS.filter(
   };
 
   const wide: Layout = {
+    // The hub sits at the center of the viewBox so it lines up with the page's center. The job's
+    // line to the hub is as long as each hub-to-runner line (130), so the job sits as close to the
+    // hub as the runners do.
     w: 820,
     h: 320,
-    hub: [300, 160],
-    hubLabel: [300, 218],
-    src: { x: 24, y: 160, center: false, out: [178, 160] },
+    hub: [410, 160],
+    hubLabel: [410, 218],
+    src: { x: 106, y: 160, box: 148 },
     rows: { mac: 64, gh: 160, pay: 256 },
-    icon: 520,
-    label: 556,
-    srcPath: "M178 160 L262 160",
-    rowPath: (y) => `M338 160 C 434 160, 396 ${y}, 492 ${y}`,
+    icon: 600,
+    label: 636,
+    srcPath: "M242 160 L372 160",
+    rowPath: (y) => `M448 160 C 528 160, 492 ${y}, 572 ${y}`,
   };
   const narrow: Layout = {
     // Phones: one left-aligned column. Job, hub and runner icons share x=66, text starts at x=100,
     // and a rail on the left feeds each runner.
+    x0: -43,
     w: 360,
-    h: 418,
-    hub: [66, 112],
-    hubLabel: [116, 117],
-    src: { x: 58, y: 30, center: false, out: [66, 48], tx: 100 },
-    rows: { mac: 208, gh: 288, pay: 368 },
+    h: 486,
+    hub: [66, 180],
+    hubLabel: [116, 185],
+    src: { x: 58, y: 62, box: 166, tx: 100 },
+    rows: { mac: 276, gh: 356, pay: 436 },
     icon: 66,
     label: 100,
-    srcPath: "M66 46 L66 74",
-    rowPath: (y) => `M28 112 Q 12 112, 12 128 L 12 ${y - 16} Q 12 ${y}, 28 ${y} L 44 ${y}`,
+    srcPath: "M66 112 L66 142",
+    rowPath: (y) => `M28 180 Q 12 180, 12 196 L 12 ${y - 16} Q 12 ${y}, 28 ${y} L 44 ${y}`,
   };
 
   const ease = (u: number) => (u < 0 ? 0 : u > 1 ? 1 : u < 0.5 ? 2 * u * u : 1 - (-2 * u + 2) ** 2 / 2);
@@ -97,7 +137,7 @@ const moreClouds = INTEGRATION_IDS.filter(
   const lidOpen = (t: number) => {
     const e = wrap(t);
     if (e < MAC_OFF) return 1;
-    if (e < MAC_OFF + 500) return 1 - ease((e - MAC_OFF) / 500);
+    if (e < MAC_OFF + 300) return 1 - ease((e - MAC_OFF) / 300);
     if (e < MAC_ON) return 0;
     return ease((e - MAC_ON) / 400);
   };
@@ -114,7 +154,7 @@ const moreClouds = INTEGRATION_IDS.filter(
     const arrive = e + TO_HUB + FLY;
     const to: Key =
       macOn(arrive) && macOn(arrive + RUN.mac) ? "mac" : ghLeft(arrive) > 0.01 ? "gh" : "pay";
-    return { t0: loop * LOOP + e, name: `ci / ${JOBS[k]}`, to, cloud: CLOUDS[JOBS[k]] };
+    return { t0: loop * LOOP + e, seq: loop * DEPARTS.length + k, name: `ci / ${JOBS[k]}`, to, cloud: CLOUDS[JOBS[k]] };
   };
 
   function el<K extends keyof SVGElementTagNameMap>(
@@ -131,26 +171,38 @@ const moreClouds = INTEGRATION_IDS.filter(
     for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
   };
 
+  let clips = 0;
   function build(svg: SVGSVGElement, L: Layout, more: number) {
     svg.replaceChildren();
-    svg.setAttribute("viewBox", `0 0 ${L.w} ${L.h}`);
+    svg.setAttribute("viewBox", `${L.x0 ?? 0} 0 ${L.w} ${L.h}`);
     const edges = el("g", { class: "e" }, svg);
     const srcEdge = el("path", { d: L.srcPath }, edges);
     const rowEdge = {} as Record<Key, SVGPathElement>;
     (["mac", "gh", "pay"] as Key[]).forEach((k) => (rowEdge[k] = el("path", { d: L.rowPath(L.rows[k]) }, edges)));
 
-    // Workflow source
+    // Job queue: the workflow, the job dispatching now, and one job waiting under it.
     const s = L.src;
-    const anchor = s.center ? "middle" : "start";
-    const tx = s.tx ?? (s.center ? s.x + 10 : s.x + 24);
-    el("image", { href: logo("github"), x: s.center ? s.x - 56 : s.x, y: s.y - 30, width: 16, height: 16 }, svg);
-    el("text", { x: tx, y: s.y - 18, "text-anchor": anchor, class: "t-sub" }, svg).textContent = "ci.yml · push";
-    const spin = el("circle", { r: 5, class: "spin" }, svg);
-    const done = el("g", {}, svg);
-    el("circle", { r: 5.5, class: "done" }, done);
-    el("path", { d: "M-2.4 0.2 L-0.6 2 L2.6 -1.6", class: "tick" }, done);
-    const jobName = el("text", { x: tx, y: s.y + 8, "text-anchor": anchor, class: "t-job" }, svg);
-    const iconX = s.center ? s.x - 48 : s.x + 8;
+    const tx = s.tx ?? s.x + 24;
+    const iconX = s.x + 8;
+    el("rect", { x: s.x - 12, y: s.y - 50, width: s.box, height: 50 + QUEUE_GAP + 22, rx: 10, class: "queue" }, svg);
+    el("image", { href: logo("github"), x: s.x + 1, y: s.y - 39, width: 14, height: 14 }, svg);
+    el("text", { x: tx, y: s.y - 28, class: "t-sub" }, svg).textContent = "ci.yml · push";
+    // Three slots, reused in turn: the job leaving, the current job and the waiting one. They're
+    // clipped below the workflow name, so the job leaving slides out under it.
+    const clipId = `queue-clip-${++clips}`;
+    const clip = el("clipPath", { id: clipId }, svg);
+    el("rect", { x: s.x - 12, y: s.y - 17, width: s.box, height: 17 + QUEUE_GAP + 22 }, clip);
+    const rows = el("g", { "clip-path": `url(#${clipId})` }, svg);
+    const slots = Array.from({ length: 3 }, () => {
+      const g = el("g", {}, rows);
+      const spin = el("circle", { cx: iconX, cy: s.y, r: 5, class: "spin" }, g);
+      const done = el("g", { transform: `translate(${iconX} ${s.y})` }, g);
+      el("circle", { r: 5.5, class: "done" }, done);
+      el("path", { d: "M-2.4 0.2 L-0.6 2 L2.6 -1.6", class: "tick" }, done);
+      const wait = el("circle", { cx: iconX, cy: s.y, r: 4.5, class: "wait" }, g);
+      const name = el("text", { x: tx, y: s.y + 4.5, class: "t-job" }, g);
+      return { g, spin, done, wait, name };
+    });
 
     // Hub
     const [hx, hy] = L.hub;
@@ -205,13 +257,13 @@ const moreClouds = INTEGRATION_IDS.filter(
       const img = el("image", { href: logo(id), x, y: ly, width: 14, height: 14 }, pay.g);
       return { id, box, img };
     });
-    const cxl = L.label + 3 * 19 + 8;
+    const cxl = L.label + CONNECTED.length * 19 + 8;
     el("rect", { x: cxl - 5, y: ly + 1, width: 1, height: 12, class: "divider" }, pay.g);
     CATALOG.forEach((id, i) => el("image", { href: logo(id), x: cxl + i * 16, y: ly + 1, width: 12, height: 12, class: "grey" }, pay.g));
     el("text", { x: cxl + CATALOG.length * 16 + 2, y: ly + 11, class: "t-more" }, pay.g).textContent = `+${more}`;
 
     const packets = Array.from({ length: 6 }, () => el("circle", { r: 4.5, class: "packet" }, svg));
-    return { L, srcEdge, rowEdge, spin, done, jobName, iconX, mac, screen, eyes, base, gh, meter, C, pay, payIcon, picks, packets };
+    return { L, srcEdge, rowEdge, slots, iconX, mac, screen, eyes, base, gh, meter, C, pay, payIcon, picks, packets };
   }
 
   type Scene = ReturnType<typeof build>;
@@ -223,14 +275,14 @@ const moreClouds = INTEGRATION_IDS.filter(
     const active: Record<Key, number> = { mac: 0, gh: 0, pay: 0 };
     const flying: { to: Key; a: number }[] = [];
     const picked = new Set<string>();
-    let last: { name: string; a: number; t0: number; run: number } | null = null;
+    let last: { seq: number; a: number; t0: number; run: number } | null = null;
     let lastPick: (typeof CLOUDS)[string] | null = null;
     for (const lp of [loop - 1, loop]) {
       for (let k = 0; k < DEPARTS.length; k++) {
         const j = job(lp, k);
         const a = t - j.t0;
         if (a < 0) continue;
-        if (!last || j.t0 > last.t0) last = { name: j.name, a, t0: j.t0, run: RUN[j.to] };
+        if (!last || j.t0 > last.t0) last = { seq: j.seq, a, t0: j.t0, run: RUN[j.to] };
         if (a < TO_HUB + FLY) flying.push({ to: j.to, a });
         else if (a < TO_HUB + FLY + RUN[j.to]) {
           active[j.to]++;
@@ -242,12 +294,27 @@ const moreClouds = INTEGRATION_IDS.filter(
       }
     }
 
-    // Source
-    const running = !!last && last.a < TO_HUB + FLY + last.run;
-    S.jobName.textContent = last ? last.name : "ci / test";
-    const iy = L.src.y + 4;
-    set(S.spin, { cx: S.iconX, cy: iy, style: `display:${running ? "inline" : "none"}`, transform: `rotate(${(t * 0.6) % 360} ${S.iconX} ${iy})` });
-    set(S.done, { transform: `translate(${S.iconX} ${iy})`, style: `display:${running ? "none" : "inline"}` });
+    // Queue: the job that just dispatched slides up from the waiting row, the one before it leaves
+    // upward, and the next job fades in below once the slide is mostly done.
+    if (last) {
+      const running = last.a < TO_HUB + FLY + last.run;
+      const u = ease(last.a / SLIDE);
+      const pop = ease((last.a - SLIDE * 0.6) / SLIDE);
+      const at = [
+        { dy: -QUEUE_GAP * u, op: 1 - u, state: "done" },
+        { dy: QUEUE_GAP * (1 - u), op: 0.45 + 0.55 * u, state: u < 0.5 ? "wait" : running ? "spin" : "done" },
+        { dy: QUEUE_GAP + 8 * (1 - pop), op: 0.45 * pop, state: "wait" },
+      ];
+      at.forEach((p, i) => {
+        const seq = last!.seq - 1 + i;
+        const slot = S.slots[((seq % 3) + 3) % 3];
+        slot.name.textContent = `ci / ${JOBS[((seq % JOBS.length) + JOBS.length) % JOBS.length]}`;
+        set(slot.g, { transform: `translate(0 ${p.dy})`, style: `opacity:${p.op}` });
+        set(slot.spin, { style: `display:${p.state === "spin" ? "inline" : "none"}`, transform: `rotate(${(t * 0.6) % 360} ${S.iconX} ${L.src.y})` });
+        set(slot.done, { style: `display:${p.state === "done" ? "inline" : "none"}` });
+        set(slot.wait, { style: `display:${p.state === "wait" ? "inline" : "none"}` });
+      });
+    }
     const srcOn = flying.some((f) => f.a < TO_HUB + 60);
     set(S.srcEdge, { class: srcOn ? "on" : "" });
 
@@ -255,7 +322,16 @@ const moreClouds = INTEGRATION_IDS.filter(
     const left = ghLeft(t);
     const out: Record<Key, boolean> = { mac: !on, gh: left < 0.01, pay: false };
     // The runner jobs are routed to right now stays lit for its whole turn, not per job.
-    const current: Key = on ? "mac" : left > 0.01 ? "gh" : "pay";
+    // Between one runner running out and the first job reaching the hub for the next, none is lit.
+    const current: Key | null = on
+      ? "mac"
+      : left < 0.01
+        ? e >= PAY_LIT
+          ? "pay"
+          : null
+        : e >= GH_LIT
+          ? "gh"
+          : null;
     (["mac", "gh", "pay"] as Key[]).forEach((k) => {
       const lit = current === k;
       set(S.rowEdge[k], { class: lit ? "on" : out[k] ? "out" : "" });
@@ -292,7 +368,7 @@ const moreClouds = INTEGRATION_IDS.filter(
 
     // Runner clouds: the ones you connected light up as jobs pick them.
     const shown = lastPick && active.pay ? lastPick : null;
-    set(S.payIcon, { href: logo(shown ? shown.id : "boat"), class: shown ? "" : "grey" });
+    set(S.payIcon, { href: logo(shown ? shown.id : CONNECTED[0]), class: shown ? "" : "grey" });
     S.pay.sub.textContent = shown ? `${shown.name} · ${shown.why}` : "bring your own runner";
     set(S.pay.sub, { class: shown ? "t-sub t-go" : "t-sub" });
     S.picks.forEach((p) => {
@@ -329,7 +405,7 @@ const moreClouds = INTEGRATION_IDS.filter(
     const play = () => {
       cancelAnimationFrame(frame);
       // With reduced motion, hold the moment when your runner clouds pick their jobs.
-      if (still.matches || !visible || document.hidden) return draw(scene, 9600);
+      if (still.matches || !visible || document.hidden) return draw(scene, 13250);
       frame = requestAnimationFrame(tick);
     };
     phone.addEventListener("change", () => {
@@ -420,7 +496,7 @@ const moreClouds = INTEGRATION_IDS.filter(
     stroke-dasharray: 3 4;
   }
   .flow-svg :global(.row) {
-    transition: opacity 0.4s, filter 0.4s;
+    transition: opacity 0.25s, filter 0.25s;
   }
   .flow-svg :global(.row.dim) {
     opacity: 0.45;
@@ -477,6 +553,16 @@ const moreClouds = INTEGRATION_IDS.filter(
     stroke: var(--go);
     stroke-width: var(--flow-stroke);
     stroke-dasharray: 9.4 31.4;
+  }
+  .flow-svg :global(.queue) {
+    fill: var(--raised);
+    stroke: var(--line);
+    stroke-width: 1;
+  }
+  .flow-svg :global(.wait) {
+    fill: none;
+    stroke: var(--idle);
+    stroke-width: var(--flow-stroke);
   }
   .flow-svg :global(.done) {
     fill: var(--go);
