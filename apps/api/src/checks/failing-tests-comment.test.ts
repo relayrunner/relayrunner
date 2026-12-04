@@ -27,7 +27,10 @@ afterEach(() => {
   forgetRefusedComments();
 });
 
-function runMessage(run: { id: number; sha: string; conclusion: string }): RunMessage {
+function runMessage(
+  run: { id: number; sha: string; conclusion: string },
+  fork?: { owner: string; pullRequest: null },
+): RunMessage {
   return {
     event: "workflow_run",
     deliveryId: `d${run.id}`,
@@ -48,8 +51,9 @@ function runMessage(run: { id: number; sha: string; conclusion: string }): RunMe
       startedBy: null,
       triggeredBy: null,
       headBranch: "feat",
+      headOwner: fork?.owner ?? "acme",
       headSha: run.sha,
-      pullRequestNumber: 5,
+      pullRequestNumber: fork ? fork.pullRequest : 5,
       headCommitMessage: null,
       status: "completed",
       conclusion: run.conclusion,
@@ -61,13 +65,21 @@ function runMessage(run: { id: number; sha: string; conclusion: string }): RunMe
 }
 
 // GitHub, answering for one failed job whose annotations name `tests`.
-function stubGitHub({ tests = [] as string[], commentStatus = 201 } = {}) {
+function stubGitHub({
+  tests = [] as string[],
+  commentStatus = 201,
+  openPulls = {} as Record<string, number>,
+} = {}) {
   const calls: { method: string; path: string; body: string }[] = [];
   vi.stubGlobal("fetch", async (input: URL | string, init: RequestInit = {}) => {
     const url = new URL(String(input));
     const method = init.method ?? "GET";
     calls.push({ method, path: url.pathname, body: String(init.body ?? "") });
     const path = url.pathname;
+    if (path.endsWith("/pulls")) {
+      const number = openPulls[url.searchParams.get("head") ?? ""];
+      return Response.json(number ? [{ number }] : []);
+    }
     if (path === "/rate_limit")
       return Response.json({
         resources: { core: { limit: 5000, used: 0, remaining: 5000, reset: 0 } },
@@ -105,6 +117,47 @@ const commentCalls = (calls: ReturnType<typeof stubGitHub>) =>
   calls.filter((call) => call.path.includes("/comments"));
 
 describe("updateFailingTestsComment", () => {
+  test("finds a fork's pull request by its head branch and comments on it", async () => {
+    const calls = stubGitHub({
+      tests: ["test/a.spec.ts > one"],
+      openPulls: { "contributor:feat": 8 },
+    });
+    await updateFailingTestsComment(
+      env,
+      runMessage(
+        { id: 1, sha: "aaa1111", conclusion: "failure" },
+        { owner: "contributor", pullRequest: null },
+      ),
+    );
+    expect(calls[0]).toMatchObject({ method: "GET", path: "/repos/acme/app/pulls" });
+    const [post] = commentCalls(calls);
+    expect(post).toMatchObject({ method: "POST", path: "/repos/acme/app/issues/8/comments" });
+  });
+
+  test("stops when a fork's branch has no open pull request", async () => {
+    const calls = stubGitHub({ tests: ["test/a.spec.ts > one"] });
+    await updateFailingTestsComment(
+      env,
+      runMessage(
+        { id: 1, sha: "aaa1111", conclusion: "failure" },
+        { owner: "contributor", pullRequest: null },
+      ),
+    );
+    expect(calls.map((call) => call.path)).toEqual(["/repos/acme/app/pulls"]);
+  });
+
+  test("ignores a run on the repo's own branch with no pull request", async () => {
+    const calls = stubGitHub({ tests: ["test/a.spec.ts > one"] });
+    await updateFailingTestsComment(
+      env,
+      runMessage(
+        { id: 1, sha: "aaa1111", conclusion: "failure" },
+        { owner: "acme", pullRequest: null },
+      ),
+    );
+    expect(calls).toEqual([]);
+  });
+
   test("leaves a green pull request alone", async () => {
     const calls = stubGitHub();
     await updateFailingTestsComment(env, runMessage({ id: 1, sha: "aaa", conclusion: "success" }));

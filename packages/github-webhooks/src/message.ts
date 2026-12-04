@@ -63,8 +63,11 @@ export interface WorkflowRun {
   startedBy: { id: number | null; login: string } | null;
   triggeredBy: { id: number | null; login: string } | null;
   headBranch: string | null;
+  // Who owns the repo the head branch is on: a fork's owner for a pull request from a fork,
+  // whose run lists no pull request. Absent from messages queued before it was added.
+  headOwner?: string | null;
   headSha: string;
-  // The first open pull request for the head commit, if any.
+  // The first open pull request for the head commit, if any (never one from a fork).
   pullRequestNumber: number | null;
   // The head commit's message, to spot a coding agent's trailer. Read, never stored.
   headCommitMessage: string | null;
@@ -277,6 +280,10 @@ export function toWebhookMessage(
           startedBy: githubActor(run.actor),
           triggeredBy: githubActor(run.triggering_actor) ?? githubActor(run.actor),
           headBranch: stringOrNull(run.head_branch),
+          headOwner:
+            isRecord(run.head_repository) && isRecord(run.head_repository.owner)
+              ? stringOrNull(run.head_repository.owner.login)
+              : null,
           headSha: String(run.head_sha ?? ""),
           pullRequestNumber:
             typeof pullRequests[0]?.number === "number" ? pullRequests[0].number : null,

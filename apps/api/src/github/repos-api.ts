@@ -123,6 +123,24 @@ export async function pullRequestFiles(
 }
 
 /**
+ * The open pull request whose head is `owner:branch`, such as a fork's branch, or null. A run on a
+ * pull request from a fork doesn't list it, so this finds it by the run's head branch.
+ */
+export async function openPullRequestFrom(
+  token: string,
+  repo: string,
+  owner: string,
+  branch: string,
+): Promise<number | null> {
+  const head = encodeURIComponent(`${owner}:${branch}`);
+  const pulls = await getJson<{ number: number }[]>(
+    token,
+    `/repos/${repo}/pulls?state=open&head=${head}&per_page=1`,
+  );
+  return pulls[0]?.number ?? null;
+}
+
+/**
  * The repo's files at a commit, as a gzipped tarball with one top-level directory. GitHub
  * redirects to a short-lived codeload URL, which fetch follows.
  */

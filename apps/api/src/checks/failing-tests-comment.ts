@@ -11,7 +11,7 @@ import type { Env } from "../env.ts";
 import { attemptJobs, jobAnnotationList, jobLogTail } from "../github/actions-api.ts";
 import { GitHubAccessError } from "../github/github-api.ts";
 import { appInstallationToken, rateLimits } from "../github/github-app.ts";
-import { writeIssueComment } from "../github/repos-api.ts";
+import { openPullRequestFrom, writeIssueComment } from "../github/repos-api.ts";
 import { FAILED_CONCLUSIONS } from "../ingest/job-counts.ts";
 import { log } from "../log.ts";
 import { jobUrl } from "../reports/run-job.ts";
@@ -60,10 +60,22 @@ async function readFailingTests(token: string, repo: string, run: RunMessage["ru
 /** Keep the comment on a pull request current after one of its runs finished. Never throws. */
 export async function updateFailingTestsComment(env: Env, message: RunMessage) {
   const { run, installationId } = message;
-  const pullRequest = run.pullRequestNumber;
-  if (message.action !== "completed" || !installationId || !pullRequest || !run.headSha) return;
+  if (message.action !== "completed" || !installationId || !run.headSha) return;
+  const fork = run.pullRequestNumber ? null : forkHead(message);
+  if (!run.pullRequestNumber && !fork) return;
   if ((refusedUntil.get(installationId) ?? 0) > Date.now()) return;
+  let pullRequest = run.pullRequestNumber;
   try {
+    if (fork) {
+      const token = await appInstallationToken(env, installationId);
+      pullRequest = await openPullRequestFrom(
+        token,
+        message.repository.fullName,
+        fork.owner,
+        fork.branch,
+      );
+    }
+    if (!pullRequest) return;
     await update(env, createDb(env.DB), message, installationId, pullRequest);
   } catch (error) {
     // Before the migration runs there's nowhere to keep state: wait for it quietly.
@@ -74,6 +86,18 @@ export async function updateFailingTestsComment(env: Env, message: RunMessage) {
       error: String(error),
     });
   }
+}
+
+/**
+ * Where a run on a pull request from a fork came from, or null for any other run. GitHub sends
+ * those runs without the pull request's number.
+ */
+function forkHead({ run, repository }: RunMessage) {
+  const { event, headOwner, headBranch } = run;
+  if (event !== "pull_request" || !headOwner || !headBranch) return null;
+  return headOwner === repository.fullName.split("/")[0]
+    ? null
+    : { owner: headOwner, branch: headBranch };
 }
 
 async function update(
