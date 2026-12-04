@@ -1,5 +1,11 @@
 # relayrunner
 
+## 0.27.2
+
+### Patch Changes
+
+- 35f47ff: `connect` reports how much free disk the machine has left, so the Runners page can warn before a full disk fails jobs.
+
 ## 0.27.1
 
 ### Patch Changes
