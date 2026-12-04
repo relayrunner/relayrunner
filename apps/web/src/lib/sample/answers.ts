@@ -55,7 +55,7 @@ import {
 import { sampleAutoJobs, sampleRouterSetup, sampleRunnerGroupCheck } from "./router-setup";
 import { sampleBreakdown } from "./breakdown";
 import { sampleParam } from "./param";
-import { sampleRepoChecks } from "./repo-checks";
+import { sampleRepoChecks, sampleRepoLookup } from "./repo-checks";
 import { sampleWorkflowReport } from "./workflow";
 
 type Answer = (match: RegExpMatchArray, query: URLSearchParams) => unknown;
@@ -262,7 +262,10 @@ const ANSWERS: [RegExp, Answer][] = [
   [/^\/workspaces\/[^/]+\/unroutable$/, () => sampleUnroutable()],
   [/^\/workspaces\/[^/]+\/router-setup$/, () => sampleRouterSetup()],
   [/^\/workspaces\/[^/]+\/public-repos$/, () => ({ repositories: ["acme/docs"] })],
-  [/^\/workspaces\/[^/]+\/repo-checks$/, () => sampleRepoChecks()],
+  [
+    /^\/workspaces\/[^/]+\/repo-checks$/,
+    (_, query) => (query.get("repo") ? sampleRepoLookup(query.get("repo")!) : sampleRepoChecks()),
+  ],
   [/^\/workspaces\/[^/]+\/runner-group-check$/, () => ({ check: sampleRunnerGroupCheck() })],
   [/^\/workspaces\/[^/]+\/auto-jobs$/, () => sampleAutoJobs()],
   [/^\/workspaces\/[^/]+\/retry-settings$/, () => DEFAULT_RETRY_SETTINGS],

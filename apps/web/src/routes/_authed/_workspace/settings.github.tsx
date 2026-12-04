@@ -1,7 +1,7 @@
 import { SectionBoundary } from "@/components/error-boundary";
 import { createFileRoute } from "@tanstack/react-router";
 import { CircleCheck, ExternalLink, TriangleAlert } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { ActionsMinutes, OverageBanner, useActionsUsage } from "@/components/actions-minutes";
 import { PageHeader } from "@/components/page-header";
 import { PublicRepoMark } from "@/components/public-repo";
@@ -9,6 +9,7 @@ import { DOCS_URL } from "@/components/site-footer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { type AccountUsage, type ActionsUsage } from "@/lib/actions-usage";
 import { authDisabled, signIn } from "@/lib/auth-client";
 import { cn } from "@/lib/utils";
@@ -16,6 +17,7 @@ import { githubOutcomes as outcomes, isGitHubOutcome, type GitHubOutcome } from 
 import {
   checkLabels,
   getRepoChecks,
+  lookupRepoChecks,
   type RepoChecks,
   type RepoChecksView,
 } from "@/lib/repo-checks";
@@ -242,20 +244,22 @@ function PullRequestChecks({ workspaceId }: { workspaceId: string }) {
         {state.kind === "error" && (
           <p className="text-muted-foreground">Couldn't read the repos' checks from GitHub.</p>
         )}
-        {state.kind === "ready" && <RepoChecksList view={state.view} />}
+        {state.kind === "ready" && <RepoChecksList workspaceId={workspaceId} view={state.view} />}
       </CardContent>
     </Card>
   );
 }
 
-function RepoChecksList({ view }: { view: RepoChecksView }) {
+function RepoChecksList({ workspaceId, view }: { workspaceId: string; view: RepoChecksView }) {
   const { repositories, checked, total, lintAvailable } = view;
   return (
     <div className="grid gap-3">
       {repositories.length === 0 ? (
         <p className="text-muted-foreground">
-          No repo has a relayrunner.yml yet. Add one with <code>checks: pr-title: true</code> to
-          start.
+          {checked < total
+            ? "None of your recently active repos has a relayrunner.yml yet."
+            : "No repo has a relayrunner.yml yet."}{" "}
+          Add one with <code>checks: pr-title: true</code> to start.
         </p>
       ) : (
         <ul className="divide-y rounded-lg border">
@@ -265,11 +269,78 @@ function RepoChecksList({ view }: { view: RepoChecksView }) {
         </ul>
       )}
       {checked < total && (
-        <p className="text-xs text-muted-foreground">
-          Showing the first {count(checked)} of {count(total)} repos by name.
-        </p>
+        <RepoChecksLookup
+          workspaceId={workspaceId}
+          lintAvailable={lintAvailable}
+          note={`Showing the ${count(checked)} most recently active of ${count(total)} repos. Check another one by name:`}
+        />
       )}
     </div>
+  );
+}
+
+type LookupState =
+  | { kind: "idle" }
+  | { kind: "looking" }
+  | { kind: "note"; text: string }
+  | { kind: "found"; repo: RepoChecks };
+
+/** Reads one repo's relayrunner.yml by name, for a repo outside the recently active ones. */
+function RepoChecksLookup({
+  workspaceId,
+  lintAvailable,
+  note,
+}: {
+  workspaceId: string;
+  lintAvailable: boolean;
+  note: string;
+}) {
+  const [name, setName] = useState("");
+  const [state, setState] = useState<LookupState>({ kind: "idle" });
+
+  async function look(event: FormEvent) {
+    event.preventDefault();
+    const repo = name.trim();
+    if (!repo) return;
+    setState({ kind: "looking" });
+    try {
+      const found = await lookupRepoChecks(workspaceId, repo);
+      setState(
+        !found.repository
+          ? { kind: "note", text: `The GitHub App can't see a repo named ${repo}.` }
+          : found.checks
+            ? { kind: "found", repo: found.checks }
+            : { kind: "note", text: `${found.repository} has no relayrunner.yml.` },
+      );
+    } catch {
+      setState({ kind: "note", text: "Couldn't read that repo from GitHub. Try again." });
+    }
+  }
+
+  return (
+    <form className="grid gap-2" onSubmit={(event) => void look(event)}>
+      <label htmlFor="checks-repo" className="text-xs text-muted-foreground">
+        {note}
+      </label>
+      <div className="flex gap-2">
+        <Input
+          id="checks-repo"
+          className="font-mono"
+          placeholder="repo-name"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
+        <Button type="submit" variant="outline" disabled={state.kind === "looking" || !name.trim()}>
+          {state.kind === "looking" ? "Checking…" : "Check"}
+        </Button>
+      </div>
+      {state.kind === "note" && <p className="text-xs text-muted-foreground">{state.text}</p>}
+      {state.kind === "found" && (
+        <ul className="rounded-lg border">
+          <RepoChecksRow repo={state.repo} lintAvailable={lintAvailable} />
+        </ul>
+      )}
+    </form>
   );
 }
 
