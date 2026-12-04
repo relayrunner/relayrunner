@@ -967,3 +967,90 @@ describe("Router: hosted providers that can't see the repo", () => {
     expect(await router.providerSeen("groundbox", 1)).toBe(false);
   });
 });
+
+describe("Router: a machine's evaluation", () => {
+  let env: Env;
+  let state: ReturnType<typeof memoryState>;
+  let router: InstanceType<typeof Router>;
+  // Jobs each machine reports running; both have one slot.
+  const running: Record<string, number> = {};
+  const bot = { id: 1, login: "relayrunner[bot]" };
+  // Run by the App, so the owner's only_me machine would turn it away in normal routing.
+  const evaluationJob = (runId: number, rest: Record<string, unknown> = {}) => ({
+    ...job(runId),
+    ...relayInputs({ github: ["ubuntu-latest"] }),
+    machine: ["self-hosted", "Linux"],
+    startedBy: bot,
+    triggeredBy: bot,
+    evaluationMachineId: "m1",
+    ...rest,
+  });
+
+  beforeEach(async () => {
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    running.m1 = 0;
+    running.m2 = 0;
+    const testEnv = await createTestEnv();
+    const now = Date.now();
+    for (const sql of [
+      "insert into github_installation (id, account_id, account_login, account_type, created_at, updated_at) values (7, 10, 'leonel', 'User', ?1, ?1)",
+      "insert into workspace (id, installation_id, name, slug, created_at) values ('w1', 7, 'W', 'w', ?1)",
+      "insert into user (id, name, email, email_verified, created_at, updated_at) values ('u1', 'Leonel', 'l@example.com', 1, ?1, ?1)",
+      "insert into account (id, account_id, provider_id, user_id, created_at, updated_at) values ('a1', '500', 'github', 'u1', ?1, ?1)",
+      "insert into machine (id, workspace_id, user_id, name, os, arch, token_hash, source, sharing, created_at, updated_at) values ('m1', 'w1', 'u1', 'laptop', 'linux', 'x64', 'hash', 'connect', 'only_me', ?1, ?1)",
+      "insert into machine (id, workspace_id, user_id, name, os, arch, token_hash, source, sharing, created_at, updated_at) values ('m2', 'w1', 'u1', 'desktop', 'linux', 'x64', 'hash2', 'connect', 'anyone', ?1, ?1)",
+    ])
+      await testEnv.DB.prepare(sql).bind(now).run();
+    env = {
+      ...testEnv,
+      MACHINE_LINK: {
+        getByName: (id: string) => ({
+          status: async () => ({
+            online: true,
+            state: running[id] ? "busy" : "idle",
+            connectedAt: now,
+            slots: 1,
+            running: running[id],
+          }),
+          reserve: async () => (running[id] ?? 0) < 1,
+          run: async () => "sent",
+          setWaiting: async () => {},
+          spilled: async () => {},
+          dropHold: async () => {},
+        }),
+      },
+    } as unknown as Env;
+    state = memoryState();
+    router = new Router(state.ctx as never, env);
+  });
+
+  const routes = () =>
+    [...state.data.entries()]
+      .filter(([key]) => key.startsWith("route:"))
+      .map(([, route]) => (route as { machineId: string }).machineId);
+
+  test("goes to its machine, even an only_me one, and not to the owner's other machine", async () => {
+    const decision = await router.route(evaluationJob(1));
+    expect(decision).toMatchObject({ step: "machine", skipped: [], notInOrder: [] });
+    expect(decision.runner).toMatch(/^rr-[0-9a-f]{12}$/);
+    expect(routes()).toEqual(["m1"]);
+    expect(github.userCanReadRepo).not.toHaveBeenCalled();
+  });
+
+  test("waits for its machine when it's busy, rather than using another", async () => {
+    running.m1 = 1;
+    const decision = await router.route(evaluationJob(1));
+    expect(decision).toMatchObject({ step: "machine", waited: true });
+    expect(routes()).toEqual([]);
+    running.m1 = 0;
+    await router.alarm();
+    expect(routes()).toEqual(["m1"]);
+  });
+
+  test("a public repo's job never goes to a machine", async () => {
+    expect(await router.route(evaluationJob(1, { private: false }))).toMatchObject({
+      runner: null,
+      skipped: [{ key: "machine", reason: "public_repo" }],
+    });
+  });
+});

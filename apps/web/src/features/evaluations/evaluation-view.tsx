@@ -16,8 +16,10 @@ import {
   ACTIVE_STATES,
   cancelEvaluation,
   editUrl,
+  evaluatedName,
   type EvaluationReport,
   EVALUATION_RUNS,
+  MACHINE,
   getEvaluation,
   retryEvaluation,
 } from "@/lib/evaluations";
@@ -35,21 +37,34 @@ export function EvaluateHeader({
   provider,
   report,
   actions,
+  machineName,
 }: {
   provider: string;
   report?: EvaluationReport;
   actions?: ReactNode;
+  /** A machine benchmark's machine, before its report has loaded. */
+  machineName?: string;
 }) {
-  const { name } = providerInfo(provider);
+  const onMachine = provider === MACHINE;
+  const name = onMachine
+    ? (report?.machine?.name ?? machineName ?? "your machine")
+    : providerInfo(provider).name;
   const { icon, tile } = providerStyle(provider);
   return (
     <header className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between md:gap-6">
       <div className="flex min-w-0 flex-1 items-center gap-3.5">
         <span className={cn(TILE, "size-12 rounded-[10px] [&_svg]:scale-150", tile)}>{icon}</span>
         <div className="grid min-w-0 gap-1">
-          <h1 className="text-2xl leading-tight font-bold tracking-[-0.01em]">Evaluate {name}</h1>
+          <h1 className="text-2xl leading-tight font-bold tracking-[-0.01em]">
+            {onMachine ? "Benchmark" : "Evaluate"} {name}
+          </h1>
           {report ? (
             <RunMeta report={report} />
+          ) : onMachine ? (
+            <p className="text-muted-foreground">
+              Run one of your workflows on {name} {EVALUATION_RUNS} times and compare it with how it
+              runs today. Your Router isn't used or changed, and the runs cost nothing.
+            </p>
           ) : (
             <p className="text-muted-foreground">
               Run one of your workflows on {name} {EVALUATION_RUNS} times and compare it with how it
@@ -120,23 +135,34 @@ export function EvaluationView({
 /** What to do once an evaluation has finished or stopped: nothing while it runs. */
 function NextSteps({ report }: { report: EvaluationReport }) {
   if (ACTIVE_STATES.includes(report.state)) return null;
-  const { name } = providerInfo(report.provider);
+  const name = evaluatedName(report);
   // Stopped before any run finished: nothing to add to the Router on.
   const empty =
     (report.state === "failed" || report.state === "cancelled") &&
     !report.attempts.some((a) => a.status === "done" && a.conclusion === "success");
   return (
     <div className="flex flex-wrap gap-2">
-      <Button variant="outline" asChild>
-        <Link to="/providers/$provider/evaluate" params={{ provider: report.provider }}>
-          <RotateCcwIcon />
-          Evaluate another workflow
-        </Link>
-      </Button>
+      {report.provider === MACHINE ? (
+        report.machine && (
+          <Button variant="outline" asChild>
+            <Link to="/machines/$machineId/evaluate" params={{ machineId: report.machine.id }}>
+              <RotateCcwIcon />
+              Benchmark another workflow
+            </Link>
+          </Button>
+        )
+      ) : (
+        <Button variant="outline" asChild>
+          <Link to="/providers/$provider/evaluate" params={{ provider: report.provider }}>
+            <RotateCcwIcon />
+            Evaluate another workflow
+          </Link>
+        </Button>
+      )}
       {!empty && (
         <Button asChild>
           <Link to="/router">
-            Add {name} to Router
+            {report.provider === MACHINE ? "Open Router" : `Add ${name} to Router`}
             <ArrowRightIcon />
           </Link>
         </Button>

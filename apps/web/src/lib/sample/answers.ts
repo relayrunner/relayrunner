@@ -141,6 +141,7 @@ const ANSWERS: [RegExp, Answer][] = [
         sampleParam() === "none" ? [] : sampleEvaluations(q.get("provider") ?? "blacksmith"),
     }),
   ],
+  [/^\/evaluations\/machines$/, () => ({ machines: SAMPLE_EVALUABLE_MACHINES })],
   [/^\/evaluations\/([^/]+)$/, ([, id]) => sampleEvaluationById(decodeURIComponent(id!))],
   [/^\/providers\/catalog$/, () => ({ providers: BASE_CATALOG })],
   [/^\/providers\/connections$/, () => sampleRouterConnections()],
@@ -275,6 +276,22 @@ const ANSWERS: [RegExp, Answer][] = [
   [/^\/status$/, () => sampleServiceStatus()],
 ];
 
+// The dev preview's own connected machines, as GET /evaluations/machines lists them.
+const SAMPLE_EVALUABLE_MACHINES = [
+  {
+    id: "sample",
+    name: "ada-mbp",
+    os: "macos",
+    arch: "arm64",
+    isolatedOs: "linux",
+    cpuCores: 16,
+    paused: false,
+    online: true,
+    slots: 2,
+    running: 0,
+  },
+];
+
 // What a change answers, from the body it sent. Changes not listed go nowhere: the page keeps what
 // it shows.
 const CHANGES: [RegExp, (body: Record<string, unknown>) => unknown][] = [
@@ -288,6 +305,33 @@ const CHANGES: [RegExp, (body: Record<string, unknown>) => unknown][] = [
 // `:first` (run 1 going), `:done` and `:stopped-<n>` (stopped after n runs) show the other states.
 function sampleEvaluationById(id: string) {
   const [, provider = "blacksmith", state] = id.split(":");
+  // A machine benchmark: free runs, and run 4 shared the machine with another job.
+  if (provider === "machine") {
+    const report = sampleEvaluation(provider, state === "done" ? EVALUATION_RUNS : 2);
+    return {
+      ...report,
+      label: "",
+      vcpus: 16,
+      machine: { id: "sample", name: "ada-mbp", cpuCores: 16 },
+      runsPerMonth: 186,
+      attempts: report.attempts.map((a) => ({
+        ...a,
+        usd: a.usd === null ? null : 0,
+        busy: a.attempt === 4 && a.status === "done",
+        jobs: a.jobs.map((job) => ({ ...job, usd: job.usd === null ? null : 0 })),
+      })),
+      cold: { ...report.cold, usd: report.cold.usd === null ? null : 0 },
+      warm: { ...report.warm, usd: report.warm.usd === null ? null : 0 },
+      jobs: report.jobs.map((job) => ({
+        ...job,
+        usd: {
+          baseline: job.usd.baseline,
+          cold: job.usd.cold === null ? null : 0,
+          warm: job.usd.warm === null ? null : 0,
+        },
+      })),
+    };
+  }
   if (state === "waiting") return sampleEvaluation(provider, 0, "waiting");
   if (state === "done") return sampleEvaluation(provider, EVALUATION_RUNS);
   if (state === "old")

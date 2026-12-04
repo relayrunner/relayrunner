@@ -92,6 +92,28 @@ export const ERRORS = {
     message:
       "The workflow can't be started on demand. Add `workflow_dispatch` to its `on:` triggers on the default branch, then try again.",
   },
+  EVALUATION_MACHINE_NOT_YOURS: {
+    status: 403,
+    message: "You can only benchmark a machine you connected yourself.",
+  },
+  EVALUATION_MACHINE_PUBLIC_REPO: {
+    status: 409,
+    message:
+      "Machines only run jobs from private repos, so this workflow can't be benchmarked on one.",
+  },
+  EVALUATION_MACHINE_OFFLINE: {
+    status: 409,
+    message:
+      "That machine isn't connected right now. Start `relayrunner connect` or open the Mac app, then try again.",
+  },
+  EVALUATION_MACHINE_PAUSED: {
+    status: 409,
+    message: "That machine is paused. Unpause it on the Runners page, then try again.",
+  },
+  EVALUATION_MACHINE_NO_ACCESS: {
+    status: 403,
+    message: "Your GitHub account can't read this repo, so its jobs can't run on your machine.",
+  },
   EVALUATION_NOT_STARTED: {
     status: 502,
     message: "GitHub didn't start the workflow. Try again in a minute.",

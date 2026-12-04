@@ -5,6 +5,7 @@ import {
   CopyIcon,
   EllipsisIcon,
   ExternalLinkIcon,
+  GaugeIcon,
   LogOutIcon,
   PauseIcon,
   PlayIcon,
@@ -46,6 +47,7 @@ import {
 } from "@/lib/machines";
 import { lowDisk } from "@/lib/machine-disk";
 import { capacity } from "@/lib/capacity";
+import { useFlag } from "@/lib/flags";
 import { runnerUpdate } from "@/lib/runner-update";
 import { formatTime, shortDate } from "@/lib/time-zone";
 import { unhealthyCauseText } from "@relayrunner/activity";
@@ -724,6 +726,7 @@ export function MachineMenu({
   className?: string;
 }) {
   const { isGithub, github, paused, canShare, sharing } = view;
+  const benchmarks = useFlag("machine-benchmarks");
   const SharingIcon = SHARING_ICONS[sharing];
   // The runner's group access, read from GitHub the first time its menu opens (several calls).
   // undefined: not asked yet.
@@ -784,6 +787,20 @@ export function MachineMenu({
               <span>Pause</span>
               <span className="text-xs text-muted-foreground">Stay connected, skip new jobs</span>
             </span>
+          </DropdownMenuItem>
+        )}
+        {/* Only its owner benchmarks a machine, and only a connected one. */}
+        {canShare && benchmarks && (
+          <DropdownMenuItem asChild>
+            <Link to="/machines/$machineId/evaluate" params={{ machineId: machine.id }}>
+              <GaugeIcon aria-hidden />
+              <span className="grid">
+                <span>Benchmark…</span>
+                <span className="text-xs text-muted-foreground">
+                  Compare a workflow here with today
+                </span>
+              </span>
+            </Link>
           </DropdownMenuItem>
         )}
         {canShare && (

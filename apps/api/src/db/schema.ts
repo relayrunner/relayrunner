@@ -2023,9 +2023,12 @@ export const evaluation = sqliteTable(
     workflowPath: text("workflow_path").notNull(),
     workflowName: text("workflow_name"),
     // The hosted provider being evaluated, the size asked for in vCPUs, and the label that gets it.
+    // A machine's evaluation has provider `machine`, the machine's cores, and an empty label: its
+    // jobs get a route label from the Router instead (src/reports/evaluations.ts).
     provider: text("provider").notNull(),
     vcpus: integer("vcpus").notNull(),
     label: text("label").notNull(),
+    machineId: text("machine_id").references(() => machine.id, { onDelete: "set null" }),
     // The branch it runs on: the default branch, dispatched there, or a branch the CLI pushed.
     ref: text("ref").notNull(),
     // On a pushed branch: the commit the CLI pushed, whose push run becomes attempt 1 instead of a

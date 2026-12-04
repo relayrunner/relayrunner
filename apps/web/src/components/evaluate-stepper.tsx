@@ -12,13 +12,18 @@ export const EVALUATE_STEP = {
   run: 3,
 } as const;
 
-export function EvaluateStepper({ at, provider }: { at: number; provider: string }) {
-  const steps = [
-    "Connect GitHub",
-    `Connect ${providerInfo(provider).name}`,
-    "Choose a workflow",
-    "Run and compare",
-  ];
+export function EvaluateStepper({ at: step, provider }: { at: number; provider: string }) {
+  // A machine benchmark has nothing to connect: the machine is already yours.
+  const onMachine = provider === "machine";
+  const steps = onMachine
+    ? ["Choose a workflow", "Run and compare"]
+    : [
+        "Connect GitHub",
+        `Connect ${providerInfo(provider).name}`,
+        "Choose a workflow",
+        "Run and compare",
+      ];
+  const at = onMachine ? Math.max(0, step - EVALUATE_STEP.choose) : step;
   return (
     <ol className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
       {steps.map((label, i) => (

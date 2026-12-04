@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { CodeBlock } from "@/components/code-block";
+import { StatusDot } from "@/components/runner-card";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -26,6 +27,7 @@ import {
 import { errorText } from "@/lib/api";
 import {
   ACTIVE_STATES,
+  type EvaluableMachine,
   type EvaluationWorkflow,
   evaluationSizes,
   EVALUATION_RUNS,
@@ -201,20 +203,24 @@ const workflowKey = (w: Pick<EvaluationWorkflow, "repositoryId" | "path">) =>
 
 /**
  * Pick the workflow and machine, and start. `repoNote` says, for the picked repository, why the
- * provider can't run it yet (Boat's app doesn't see it, say); a note holds back Start.
+ * provider can't run it yet (Boat's app doesn't see it, say); a note holds back Start. With
+ * `machine`, it benchmarks that machine of yours instead of a provider: no size to pick, and only
+ * private repos, since machines never run a public repo's jobs.
  */
-function Choose({
+export function Choose({
   provider,
   editable,
   repoNote,
+  machine,
 }: {
   provider: string;
   editable: boolean;
   repoNote?: (repository: string) => ReactNode;
+  machine?: EvaluableMachine;
 }) {
-  const { name } = providerInfo(provider);
+  const name = machine ? machine.name : providerInfo(provider).name;
   const navigate = useNavigate();
-  const sizes = evaluationSizes(provider);
+  const sizes = machine ? [{ vcpus: machine.cpuCores ?? 1, label: "" }] : evaluationSizes(provider);
   // A new workspace's runs are still coming in from GitHub (apps/api run-history). Its workflows
   // come from GitHub's own list meanwhile, so nothing here waits: rows fill in their stats as the
   // runs land, and the comparison reads them when it's shown.
@@ -228,7 +234,9 @@ function Choose({
   const active = usePolled(() => listEvaluations(provider), false, [provider]).value?.filter((e) =>
     ACTIVE_STATES.includes(e.state),
   );
-  const list = workflows.value ?? [];
+  const all = workflows.value ?? [];
+  const list = machine ? all.filter((w) => w.private) : all;
+  const publicOnly = machine && all.length > 0 && list.length === 0;
   const repos = [...new Map(list.map((w) => [w.repositoryId, w.repository])).entries()];
   const [repoId, setRepoId] = useState<number | null>(null);
   const repositoryId = repoId ?? repos[0]?.[0] ?? null;
@@ -254,12 +262,19 @@ function Choose({
         workflowName: workflow.workflow ?? undefined,
         provider,
         vcpus,
+        machineId: machine?.id,
       });
-      await navigate({
-        to: "/providers/$provider/evaluate",
-        params: { provider },
-        search: { id },
-      });
+      await (machine
+        ? navigate({
+            to: "/machines/$machineId/evaluate",
+            params: { machineId: machine.id },
+            search: { id },
+          })
+        : navigate({
+            to: "/providers/$provider/evaluate",
+            params: { provider },
+            search: { id },
+          }));
     } catch (caught) {
       setError(errorText(caught));
       setStarting(false);
@@ -271,6 +286,13 @@ function Choose({
       <p className="text-sm text-destructive">{workflows.error}</p>
     ) : (
       <p className="text-sm text-muted-foreground">Loading your workflows…</p>
+    );
+  if (publicOnly && !importing)
+    return (
+      <p className="max-w-3xl rounded-xl border border-dashed bg-card px-4 py-6 text-sm text-muted-foreground">
+        Every workflow that ran lately is in a public repo. Machines only run jobs from private
+        repos, because anyone who can open a pull request could otherwise run code on them.
+      </p>
     );
   if (list.length === 0 && !importing)
     return (
@@ -296,13 +318,23 @@ function Choose({
             is being evaluated on {name}.
           </span>
           <Button variant="outline" size="sm" asChild>
-            <Link
-              to="/providers/$provider/evaluate"
-              params={{ provider }}
-              search={{ id: active[0]!.id }}
-            >
-              View
-            </Link>
+            {machine ? (
+              <Link
+                to="/machines/$machineId/evaluate"
+                params={{ machineId: machine.id }}
+                search={{ id: active[0]!.id }}
+              >
+                View
+              </Link>
+            ) : (
+              <Link
+                to="/providers/$provider/evaluate"
+                params={{ provider }}
+                search={{ id: active[0]!.id }}
+              >
+                View
+              </Link>
+            )}
           </Button>
         </div>
       )}
@@ -328,21 +360,27 @@ function Choose({
             </SelectContent>
           </Select>
         </Field>
-        <Field label="Machine">
-          <Select value={String(vcpus)} onValueChange={(value) => setVcpus(Number(value))}>
-            <SelectTrigger className="w-72">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {sizes.map((size) => (
-                <SelectItem key={size.vcpus} value={String(size.vcpus)}>
-                  {size.vcpus} vCPU Linux ·{" "}
-                  <span className="font-mono text-xs text-muted-foreground">{size.label}</span>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </Field>
+        {machine ? (
+          <Field label="Machine">
+            <MachineSummary machine={machine} />
+          </Field>
+        ) : (
+          <Field label="Machine">
+            <Select value={String(vcpus)} onValueChange={(value) => setVcpus(Number(value))}>
+              <SelectTrigger className="w-72">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {sizes.map((size) => (
+                  <SelectItem key={size.vcpus} value={String(size.vcpus)}>
+                    {size.vcpus} vCPU Linux ·{" "}
+                    <span className="font-mono text-xs text-muted-foreground">{size.label}</span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+        )}
       </div>
 
       <Field label="Workflow" hint="Every job in it runs, with its steps unchanged.">
@@ -402,7 +440,7 @@ function Choose({
 
       {workflow &&
         (workflow.relayed !== false ? (
-          <Plan provider={provider} workflow={workflow} />
+          <Plan provider={provider} workflow={workflow} machine={machine} />
         ) : (
           <RouteFirst provider={provider} workflow={workflow} />
         ))}
@@ -410,16 +448,29 @@ function Choose({
       {error && <p className="text-sm text-destructive">{error}</p>}
       <div className="flex flex-wrap items-center gap-3">
         <Button
-          disabled={!workflow || workflow.relayed === false || !!note || !editable || starting}
+          disabled={
+            !workflow ||
+            workflow.relayed === false ||
+            !!note ||
+            !editable ||
+            starting ||
+            (machine && (!machine.online || machine.paused))
+          }
           onClick={() => void start()}
         >
           {starting ? <LoaderCircleIcon className="animate-spin" /> : <PlayIcon />}
           Start {EVALUATION_RUNS} runs
         </Button>
         <span className="text-sm text-muted-foreground">
-          {editable
-            ? `The runs bill to your ${name} account.`
-            : "Only owners and admins can start an evaluation."}
+          {!editable
+            ? "Only owners and admins can start an evaluation."
+            : machine
+              ? machine.paused
+                ? `${name} is paused. Unpause it on Runners to start.`
+                : !machine.online
+                  ? `${name} isn't connected. Start relayrunner connect or open the Mac app.`
+                  : "Your machine runs them for free."
+              : `The runs bill to your ${name} account.`}
         </span>
       </div>
     </div>
@@ -436,8 +487,16 @@ function Field({ label, children, hint }: { label: string; children: ReactNode; 
   );
 }
 
-function Plan({ provider, workflow }: { provider: string; workflow: EvaluationWorkflow }) {
-  const { name } = providerInfo(provider);
+function Plan({
+  provider,
+  workflow,
+  machine,
+}: {
+  provider: string;
+  workflow: EvaluationWorkflow;
+  machine?: EvaluableMachine;
+}) {
+  const name = machine ? machine.name : providerInfo(provider).name;
   return (
     <div className="grid gap-3 rounded-xl border bg-card p-4 text-sm">
       {workflow.medianMs !== null && (
@@ -471,11 +530,36 @@ function Plan({ provider, workflow }: { provider: string; workflow: EvaluationWo
           </span>
         </li>
       </ul>
+      {machine && (
+        <p className="border-t pt-3 text-muted-foreground">
+          {name} runs {plural(machine.slots, "job")} at a time, so jobs past that wait for a slot.
+          The wait is counted apart from the run time. Your other jobs keep going to it too, and a
+          run that shared the machine is marked.
+        </p>
+      )}
       {!workflow.dispatched && (
         <p className="border-t pt-3 text-muted-foreground">
           If it can't be started on demand yet, the next step shows the line to add.
         </p>
       )}
+    </div>
+  );
+}
+
+/** The machine being benchmarked, where a provider's size picker would be. */
+function MachineSummary({ machine }: { machine: EvaluableMachine }) {
+  const connection = machine.paused ? "paused" : machine.online ? "online" : "offline";
+  const state = { paused: "Paused", online: "Online", offline: "Offline" }[connection];
+  return (
+    <div className="flex h-9 w-72 items-center gap-2 rounded-md border bg-card px-3 text-sm">
+      <StatusDot connection={connection} />
+      <span className="min-w-0 flex-1 truncate">
+        {machine.name}
+        {machine.cpuCores !== null && (
+          <span className="text-muted-foreground"> · {machine.cpuCores} cores</span>
+        )}
+      </span>
+      <span className="text-xs text-muted-foreground">{state}</span>
     </div>
   );
 }
