@@ -184,3 +184,31 @@ export async function userCanWriteRepo(token: string, repo: string, userId: numb
   const permission = await userRepoPermission(token, repo, userId);
   return permission === "write" || permission === "admin";
 }
+
+/**
+ * Post a comment on a pull request, or edit the App's earlier one when `commentId` is given
+ * (Pull requests write). Returns the comment's id. Throws GitHubAccessError with 403 when the
+ * installation hasn't granted that permission, and 404 on an edit when someone deleted the comment.
+ */
+export async function writeIssueComment(
+  token: string,
+  repo: string,
+  target: { issue: number } | { commentId: number },
+  body: string,
+): Promise<number> {
+  const { id } =
+    "issue" in target
+      ? await sendJson<{ id: number }>(
+          token,
+          "POST",
+          `/repos/${repo}/issues/${target.issue}/comments`,
+          { body },
+        )
+      : await sendJson<{ id: number }>(
+          token,
+          "PATCH",
+          `/repos/${repo}/issues/comments/${target.commentId}`,
+          { body },
+        );
+  return id;
+}

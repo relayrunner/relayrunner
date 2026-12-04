@@ -196,13 +196,24 @@ export async function jobLogTail(
   return new TextDecoder().decode(tail.subarray(Math.max(0, size - maxBytes)));
 }
 
+/** An annotation on a job's check run, as GitHub lists it. */
+export interface Annotation {
+  path?: string | null;
+  start_line?: number | null;
+  annotation_level?: string | null;
+  title?: string | null;
+  message?: string | null;
+}
+
+/** A job's annotations as GitHub lists them, the first page (Checks read). */
+export function jobAnnotationList(token: string, repo: string, jobId: number) {
+  // A job's check run shares its id.
+  return getJson<Annotation[]>(token, `/repos/${repo}/check-runs/${jobId}/annotations`);
+}
+
 /** The messages of a job's annotations, where GitHub says a runner was lost (Checks read). */
 export async function jobAnnotations(token: string, repo: string, jobId: number) {
-  // A job's check run shares its id.
-  const annotations = await getJson<{ message?: unknown }[]>(
-    token,
-    `/repos/${repo}/check-runs/${jobId}/annotations`,
-  );
+  const annotations = await jobAnnotationList(token, repo, jobId);
   return annotations.flatMap((a) => (typeof a.message === "string" ? [a.message] : []));
 }
 

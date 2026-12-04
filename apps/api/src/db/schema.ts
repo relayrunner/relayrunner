@@ -928,6 +928,59 @@ export const pullRequestPaths = sqliteTable(
   ],
 );
 
+// The failing tests each workflow's latest finished run on a pull request reported, for the comment
+// that lists them (src/checks/failing-tests-comment.ts). Written once a run fails a test, and from
+// then on by every later run of a workflow on that pull request, so fixed tests can be shown. Gone
+// with the installation.
+export const pullRequestTestFailures = sqliteTable(
+  "pull_request_test_failures",
+  {
+    installationId: integer("installation_id")
+      .notNull()
+      .references(() => githubInstallation.id, { onDelete: "cascade" }),
+    repositoryId: integer("repository_id").notNull(),
+    pullRequestNumber: integer("pull_request_number").notNull(),
+    // The workflow's id, or its name when GitHub sent no id.
+    workflow: text("workflow").notNull(),
+    headSha: text("head_sha").notNull(),
+    // The run these came from. Deliveries are unordered, so a row only takes a newer run.
+    runId: integer("run_id").notNull(),
+    runAttempt: integer("run_attempt").notNull(),
+    failing: text("failing", { mode: "json" })
+      .$type<{ name: string; job: string; url: string }[]>()
+      .notNull(),
+    // Tests an earlier run failed that pass now.
+    fixed: text("fixed", { mode: "json" }).$type<string[]>().notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    primaryKey({ columns: [table.repositoryId, table.pullRequestNumber, table.workflow] }),
+    index("pull_request_test_failures_installation_idx").on(table.installationId),
+  ],
+);
+
+// The comment listing a pull request's failing tests: its id on GitHub, so later runs edit it, and
+// the body last written, so an edit that changes nothing isn't sent. `dismissedAt` is set when
+// someone deleted it, and then it isn't posted again on that pull request.
+export const pullRequestTestComment = sqliteTable(
+  "pull_request_test_comment",
+  {
+    installationId: integer("installation_id")
+      .notNull()
+      .references(() => githubInstallation.id, { onDelete: "cascade" }),
+    repositoryId: integer("repository_id").notNull(),
+    pullRequestNumber: integer("pull_request_number").notNull(),
+    commentId: integer("comment_id"),
+    body: text("body"),
+    dismissedAt: integer("dismissed_at", { mode: "timestamp_ms" }),
+    ...timestamps,
+  },
+  (table) => [
+    primaryKey({ columns: [table.repositoryId, table.pullRequestNumber] }),
+    index("pull_request_test_comment_installation_idx").on(table.installationId),
+  ],
+);
+
 // An automatic retry (src/routing/retries.ts): RelayRunner re-ran the relay of a run attempt whose routed
 // job its runner failed, so the next attempt picks again. One row per retried attempt, written
 // before the re-run is asked for, so a redelivered webhook can never retry twice. The next

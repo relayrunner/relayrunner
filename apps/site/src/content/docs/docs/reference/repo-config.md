@@ -1,6 +1,6 @@
 ---
 title: Repo config
-description: The relayrunner.yml file, which sets a repo's checks and retries.
+description: The relayrunner.yml file, which sets a repo's checks, retries and pull request comments.
 ---
 
 `relayrunner.yml` turns on [optimized checks](/docs/concepts/optimized-checks) for every pull request in a repo, with no workflow. Put it at `.github/relayrunner.yml` or the repo root.
@@ -59,6 +59,17 @@ Turns [automatic retries](/docs/concepts/routing#automatic-retries) on or off fo
 retry:
   runner: other # any, same or other
   max: 2 # retries per run, 1 or 2
+```
+
+## `comments.failing-tests`
+
+When a run on a pull request fails a test, the RelayRunner GitHub App posts one comment that lists each failing test with a link to its job's log. Later runs edit the same comment: new failures are added, fixed tests are struck through, and it says when every test passes. Pull requests whose tests pass never get one, and if you delete the comment, it isn't posted again on that pull request.
+
+Test names come from your test reporter's annotations, or from the log for Vitest, Jest, pytest, Go, Cargo and RSpec. The comment is on by default. To turn it off:
+
+```yaml
+comments:
+  failing-tests: false
 ```
 
 ## Mistakes
