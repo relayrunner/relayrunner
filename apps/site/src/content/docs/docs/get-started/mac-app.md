@@ -31,6 +31,8 @@ The menu has a switch to turn the Mac on and off, with a line beside it that say
 
 Each running job shows its name, workflow and repo, how long it has run and a bar against how long it usually takes on this Mac, with about how long it has left. The bar turns orange once the job is clearly slower than usual.
 
+Under the jobs, a line counts how many jobs the Mac ran today, and how many it has run in all and for how long. Hover over it to see when it started counting.
+
 Below that are **Pause New Jobs**, **Jobs…**, **Open Dashboard**, **Settings…** and **Quit RelayRunner**.
 
 ### Jobs window
