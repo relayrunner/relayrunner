@@ -164,24 +164,31 @@ export async function recordJobTiming(
     repository,
     message.job,
   );
+  const started = {
+    runnerName: sql`coalesce(excluded.runner_name, ${table.runnerName})`,
+    runnerGroupName: sql`coalesce(excluded.runner_group_name, ${table.runnerGroupName})`,
+    machineId: sql`coalesce(${table.machineId}, excluded.machine_id)`,
+    queuedAt: sql`coalesce(${table.queuedAt}, excluded.queued_at)`,
+    startedAt: sql`coalesce(excluded.started_at, ${table.startedAt})`,
+    updatedAt: sql`excluded.updated_at`,
+  };
   const [written] = await db
     .insert(table)
     .values(values)
     .onConflictDoUpdate({
       target: table.id,
-      set: {
-        conclusion: sql`excluded.conclusion`,
-        runnerName: sql`coalesce(excluded.runner_name, ${table.runnerName})`,
-        runnerGroupName: sql`coalesce(excluded.runner_group_name, ${table.runnerGroupName})`,
-        machineId: sql`coalesce(${table.machineId}, excluded.machine_id)`,
-        queuedAt: sql`coalesce(${table.queuedAt}, excluded.queued_at)`,
-        startedAt: sql`coalesce(excluded.started_at, ${table.startedAt})`,
-        completedAt: sql`excluded.completed_at`,
-        ranSteps: sql`excluded.ran_steps`,
-        failedStep: sql`excluded.failed_step`,
-        steps: sql`excluded.steps`,
-        updatedAt: sql`excluded.updated_at`,
-      },
+      // Before it finishes, a delivery leaves completed_at and the finish out of the update: four
+      // indexes hold completed_at, and D1 bills a write to each index an update names.
+      set: completedAt
+        ? {
+            ...started,
+            conclusion: sql`excluded.conclusion`,
+            completedAt: sql`excluded.completed_at`,
+            ranSteps: sql`excluded.ran_steps`,
+            failedStep: sql`excluded.failed_step`,
+            steps: sql`excluded.steps`,
+          }
+        : started,
       setWhere: sql`${table.completedAt} is null`,
     })
     // A row comes back only when this delivery wrote it, so a redelivered `completed` returns

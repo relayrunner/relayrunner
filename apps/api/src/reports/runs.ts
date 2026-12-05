@@ -62,12 +62,22 @@ export async function recordWorkflowRun(db: Db, message: WorkflowRunMessage): Pr
   const { installationId, run } = message;
   if (!installationId || !(await findInstallation(db, installationId))) return false;
   const values = workflowRunValues(message);
+  // What an attempt never changes stays out of the update: those columns are indexed, and D1 bills
+  // a write to each index an update names.
+  const {
+    installationId: _installation,
+    repositoryId: _repository,
+    headBranch: _branch,
+    headSha: _sha,
+    runStartedAt: _started,
+    ...changing
+  } = values;
   await db
     .insert(table)
     .values({ id: run.id, runAttempt: run.runAttempt, ...values })
     .onConflictDoUpdate({
       target: [table.id, table.runAttempt],
-      set: { ...values, updatedAt: new Date() },
+      set: { ...changing, updatedAt: new Date() },
       setWhere: sql`excluded.github_updated_at >= ${table.githubUpdatedAt}`,
     });
   return true;
