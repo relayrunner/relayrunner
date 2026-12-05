@@ -18,12 +18,20 @@
  * Reads job_timing's own rows, so the route keeps the window within RAW_RETENTION_DAYS.
  */
 import {
+  type AgentFilter,
+  agentColumn,
+  agentMatches,
+  AGENTS,
+  type AgentId,
+  branchAgent,
   DEFAULT_PULL_REQUEST_SORT,
   PULL_REQUEST_PAGE,
   type PullRequestMinutes,
   type PullRequestReport,
   pullRequestPage,
   type PullRequestSort,
+  runAgent,
+  storedAgents,
 } from "@relayrunner/api-types";
 import { and, eq, gte, lt, sql } from "drizzle-orm";
 import { type Db, isMissingTable, schema } from "../db/index.ts";
@@ -33,13 +41,32 @@ import type { Window } from "./report-window.ts";
 import { cached, LIVE_MS, roundDown } from "../report-cache.ts";
 import { cents, pricePeriods, tenths } from "./runner-rates.ts";
 import { minuteRate } from "./provider-report.ts";
+import { PERSON } from "./run-filters.ts";
 
 const job = schema.jobTiming;
 const run = schema.workflowRun;
 
-/** Which pull requests to list: one repo's (all when not given), in an order, a page at a time. */
+// Logins an agent pushes as, which aren't a pull request's author.
+const AGENT_LOGINS = AGENTS.flatMap((agent) => agent.logins);
+
+/**
+ * Of a group's runs, who started the first one a person started, as "<start ms, padded>|<login>"
+ * so the earliest sorts first across groups too. Null when only bots and agents did.
+ */
+const FIRST_PERSON = sql<string | null>`min(case
+  when ${PERSON} not like '%[bot]' and lower(${PERSON}) not in (${sql.join(
+    AGENT_LOGINS.map((login) => sql`${login}`),
+    sql`, `,
+  )})
+  then printf('%015d|', coalesce(${run.runStartedAt}, 0)) || ${PERSON} end)`;
+
+/**
+ * Which pull requests to list: one repo's (all when not given), from the coding agents `agent`
+ * names, in an order, a page at a time.
+ */
 export interface PullRequestQuery {
   repository?: string;
+  agent?: AgentFilter;
   sort?: PullRequestSort;
   offset?: number;
   limit?: number;
@@ -57,6 +84,7 @@ export async function pullRequestReport(
   { from, to }: Window,
   {
     repository,
+    agent,
     sort = DEFAULT_PULL_REQUEST_SORT,
     offset = 0,
     limit = PULL_REQUEST_PAGE,
@@ -75,7 +103,17 @@ export async function pullRequestReport(
   const { all, outsideRows, repositories } = await cached(key, LIVE_MS, () =>
     pullRequestRows(db, installationId, { from, to }, repository, now),
   );
-  return { ...pullRequestPage(all, outsideRows, { sort, offset, limit }), repositories };
+  if (!agent)
+    return { ...pullRequestPage(all, outsideRows, { sort, offset, limit }), repositories };
+  // The rest still count toward every job's minutes, as minutes outside the ones shown.
+  const shown = all.filter((pr) => agentMatches(agent, pr.agent));
+  const hidden = all.filter((pr) => !agentMatches(agent, pr.agent));
+  const page = pullRequestPage(
+    shown,
+    [...outsideRows, ...hidden.map(({ repository, minutes }) => ({ repository, minutes }))],
+    { sort, offset, limit },
+  );
+  return { ...page, outside: outsideRows, repositories };
 }
 
 /** Every pull request's minutes in the window, and the repos that ran jobs in it. */
@@ -141,6 +179,8 @@ async function pullRequestRows(
       commits: sql<number>`count(distinct ${run.headSha})`,
       lastAt: sql<number>`max(${job.completedAt})`,
       title: run.displayTitle,
+      firstPerson: FIRST_PERSON,
+      agents: sql<string | null>`group_concat(distinct ${run.agent})`,
     })
     .from(job)
     .innerJoin(run, and(eq(run.id, job.runId), eq(run.runAttempt, job.runAttempt)))
@@ -222,6 +262,8 @@ async function pullRequestRows(
       mergedAt: dates?.mergedAt?.getTime() ?? null,
       closedAt: dates?.closedAt?.getTime() ?? null,
       firstRunAt: Number(row.firstAt),
+      author: null,
+      agent: null,
     };
     pr.firstRunAt = Math.min(pr.firstRunAt, Number(row.firstAt));
     pr.minutes += minutes;
@@ -231,18 +273,36 @@ async function pullRequestRows(
       minuteRate(book, row.labels, row.runnerGroupName, row.private, prices.at(Number(row.period)));
     pullRequests.set(key, pr);
   }
+  // Each pull request's first person and agents, across its branches' groups.
+  const people = new Map<string, string>();
+  // The agents its runs stored, and a branch of its whose name suggests one.
+  const agents = new Map<string, { ids: Set<AgentId>; branch: string | null }>();
   for (const meta of metas) {
     const number = numberOf(meta);
-    const pr = number === undefined ? undefined : pullRequests.get(prKey(meta.repository, number));
-    if (pr) pr.commits += Number(meta.commits);
+    if (number === undefined) continue;
+    const key = prKey(meta.repository, number);
+    const pr = pullRequests.get(key);
+    if (!pr) continue;
+    pr.commits += Number(meta.commits);
+    const first = people.get(key);
+    if (meta.firstPerson && (!first || meta.firstPerson < first)) people.set(key, meta.firstPerson);
+    const found = agents.get(key) ?? { ids: new Set(), branch: null };
+    for (const id of storedAgents(meta.agents)) found.ids.add(id);
+    if (!found.branch && branchAgent(meta.branch)) found.branch = meta.branch;
+    agents.set(key, found);
   }
 
-  const all = [...pullRequests.values()].map((pr) => ({
-    ...pr,
-    minutes: tenths(pr.minutes),
-    rerunMinutes: tenths(pr.rerunMinutes),
-    cost: cents(pr.cost),
-  }));
+  const all = [...pullRequests].map(([key, pr]) => {
+    const found = agents.get(key);
+    return {
+      ...pr,
+      author: people.get(key)?.split("|")[1] ?? null,
+      agent: found ? runAgent(agentColumn([...found.ids]), found.branch) : null,
+      minutes: tenths(pr.minutes),
+      rerunMinutes: tenths(pr.rerunMinutes),
+      cost: cents(pr.cost),
+    };
+  });
   const outsideRows = [...outside].map(([repository, minutes]) => ({
     repository,
     minutes: tenths(minutes),
