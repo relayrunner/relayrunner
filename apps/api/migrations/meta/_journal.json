@@ -740,8 +740,15 @@
     {
       "idx": 105,
       "version": "6",
-      "when": 1796507529668,
-      "tag": "20261205215209_repo_activity",
+      "when": 1796507905921,
+      "tag": "20261205215825_activity_feed_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "6",
+      "when": 1796508684064,
+      "tag": "20261205221124_repo_activity",
       "breakpoints": true
     }
   ]
