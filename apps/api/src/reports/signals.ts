@@ -32,7 +32,8 @@ import {
 } from "./job-sql.ts";
 import { and, eq, exists, gte, inArray, isNull, lt, notLike, sql } from "drizzle-orm";
 import type { PriceBook } from "@relayrunner/providers";
-import { type Db, createDb, prepare, schema } from "../db/index.ts";
+import { changedRows } from "../db/changed-rows.ts";
+import { type Db, createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { enqueueInstallationTasks } from "../github/installation-queue.ts";
 import { loadPriceBook } from "../providers/prices.ts";
@@ -186,7 +187,9 @@ export async function enqueueSignalRollups(env: Env, now = Date.now()) {
 
 /**
  * Works out one installation's signals for today (and yesterday, just after midnight), or the last
- * 30 days on its first run, and replaces those days' signal_day rows in one batch.
+ * 30 days on its first run, and writes only the signal_day rows that changed: new and different
+ * rows are upserted, and rows whose key no longer comes up are deleted. Most runs, every 15
+ * minutes, find most rows as they were, and D1 bills each row written.
  */
 export async function rollUpSignals(db: Db, installationId: number, now = Date.now()) {
   const [seen, { book, privacy }] = await Promise.all([
@@ -202,31 +205,64 @@ export async function rollUpSignals(db: Db, installationId: number, now = Date.n
   const since = seen ? utcDay(now - LATE_MS) : utcDay(now) - (LIVE_DAYS - 1) * DAY_MS;
   const rows = new Rows();
   await addAll({ db, book, rows, privacy, installationId, since, filter: {} });
+  const values = rows.values();
+  const stored = seen
+    ? await db
+        .select({
+          day: sql<number>`${day.day}`,
+          signal: day.signal,
+          repositoryId: day.repositoryId,
+          repositoryFullName: day.repositoryFullName,
+          subject: day.subject,
+          workflowPath: day.workflowPath,
+          runnerKey: day.runnerKey,
+          count: day.count,
+          runMs: day.runMs,
+          cost: day.cost,
+        })
+        .from(day)
+        .where(and(eq(day.installationId, installationId), gte(day.day, new Date(since))))
+    : [];
+  const { changed, gone } = changedRows<InsertRow>(
+    stored,
+    values,
+    (row) => `${row.day}:${row.signal}:${row.repositoryId}:${row.subject}`,
+    ["repositoryFullName", "workflowPath", "runnerKey", "count", "runMs", "cost"],
+  );
 
   // The rows go in as JSON parameters, a few thousand per statement, so even a first run's 30 days
   // take a handful of D1 queries. Sent straight to D1: Drizzle's batch can't carry a raw statement.
-  const values = rows.values();
   const d1 = db.$client;
-  const cleared = db
-    .delete(day)
-    .where(and(eq(day.installationId, installationId), gte(day.day, new Date(since))));
-  await d1.batch([
-    prepare(db, cleared),
-    ...chunk(values, ROWS_PER_INSERT).map((part) =>
-      d1.prepare(INSERT_SQL).bind(installationId, JSON.stringify(part)),
+  const statements = [
+    ...chunk(gone, ROWS_PER_INSERT).map((part) =>
+      d1.prepare(DELETE_SQL).bind(installationId, JSON.stringify(part)),
     ),
-  ]);
-  return values.length;
+    ...chunk(changed, ROWS_PER_INSERT).map((part) =>
+      d1.prepare(UPSERT_SQL).bind(installationId, JSON.stringify(part)),
+    ),
+  ];
+  if (statements.length) await d1.batch(statements);
+  return changed.length;
 }
 
-const INSERT_SQL = `
+// `where true` lets SQLite tell the upsert's `on conflict` from a join on json_each.
+const UPSERT_SQL = `
   insert into signal_day (installation_id, day, signal, repository_id, repository_full_name,
     subject, workflow_path, runner_key, count, run_ms, cost)
   select ?1, value ->> 'day', value ->> 'signal', value ->> 'repositoryId',
     value ->> 'repositoryFullName', value ->> 'subject', value ->> 'workflowPath',
     value ->> 'runnerKey',
     value ->> 'count', value ->> 'runMs', value ->> 'cost'
-  from json_each(?2)`;
+  from json_each(?2) where true
+  on conflict (installation_id, day, signal, repository_id, subject) do update set
+    repository_full_name = excluded.repository_full_name, workflow_path = excluded.workflow_path,
+    runner_key = excluded.runner_key, count = excluded.count, run_ms = excluded.run_ms,
+    cost = excluded.cost`;
+
+const DELETE_SQL = `
+  delete from signal_day where installation_id = ?1
+    and (day, signal, repository_id, subject) in (select value ->> 'day', value ->> 'signal',
+      value ->> 'repositoryId', value ->> 'subject' from json_each(?2))`;
 
 // Rows per insert statement: well under D1's limit on one parameter's size.
 const ROWS_PER_INSERT = 2000;

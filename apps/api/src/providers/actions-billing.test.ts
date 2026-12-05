@@ -275,6 +275,36 @@ describe("pollInstallation", () => {
     expect(usage?.burnRatePerHour).toBe(60);
   });
 
+  test("writes only the rows and days that changed, and drops the ones GitHub stops reporting", async () => {
+    const { db, installationId, org } = await connectedOrg();
+    const installation = { id: installationId, accountLogin: org };
+    const earlier = new Date(NOW.getTime() - 3_600_000);
+    fakeGitHub({ usage: [item("2026-11-03", "app", 100), item("2026-11-04", "unmirrored", 10)] });
+    await pollInstallation(db, "tok", installation, earlier);
+    fakeGitHub({ usage: [item("2026-11-03", "app", 100), item("2026-11-05", "api", 30)] });
+    await pollInstallation(db, "tok", installation, NOW);
+
+    const rows = await db
+      .select({
+        repositoryName: schema.actionsUsage.repositoryName,
+        updatedAt: schema.actionsUsage.updatedAt,
+      })
+      .from(schema.actionsUsage)
+      .where(eq(schema.actionsUsage.installationId, installationId))
+      .orderBy(schema.actionsUsage.repositoryName);
+    // The unchanged row keeps its first write; "unmirrored" is gone, and so is its day.
+    expect(rows).toEqual([
+      { repositoryName: "api", updatedAt: NOW },
+      { repositoryName: "app", updatedAt: earlier },
+    ]);
+    const days = await db
+      .select({ day: schema.actionsUsageDay.day })
+      .from(schema.actionsUsageDay)
+      .where(eq(schema.actionsUsageDay.installationId, installationId))
+      .orderBy(schema.actionsUsageDay.day);
+    expect(days.map((row) => row.day)).toEqual(["2026-11-03", "2026-11-05"]);
+  });
+
   test("billed overage logs one Activity event per cycle", async () => {
     const { db, installationId, org, workspaceId } = await connectedOrg();
     const installation = { id: installationId, accountLogin: org, workspaceId };
