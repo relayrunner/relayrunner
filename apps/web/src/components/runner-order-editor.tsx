@@ -601,7 +601,14 @@ function StepCard({
             )}
           </div>
           <div className="ml-auto flex items-center gap-2.5">
-            {step.key === "github" && editable ? (
+            {step.key === "machine" ? (
+              <MachineRunnersRule
+                step={step}
+                taken={takenRunners}
+                editable={editable}
+                onChange={onChange}
+              />
+            ) : step.key === "github" && editable ? (
               <GitHubRule
                 step={step}
                 limits={limits}
@@ -615,10 +622,7 @@ function StepCard({
                 step.key === "checklane") &&
               editable ? (
               <FreeMinutesRule step={step} free={free} canLimit canOther onChange={onChange} />
-            ) : step.key !== "machine" &&
-              step.key !== "github" &&
-              hasSpendLimit(step.key) &&
-              editable ? (
+            ) : step.key !== "github" && hasSpendLimit(step.key) && editable ? (
               <SpendRule step={step} onChange={onChange} />
             ) : (
               <span className="px-2.5 text-[13px] text-muted-foreground">
@@ -632,10 +636,7 @@ function StepCard({
                     <MoreHorizontalIcon aria-hidden />
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  align="end"
-                  className={step.key === "machine" ? "w-52" : "w-44"}
-                >
+                <DropdownMenuContent align="end" className="w-44">
                   <DropdownMenuItem disabled={index === 0} onSelect={() => onMove(-1)}>
                     Move up
                   </DropdownMenuItem>
@@ -643,9 +644,6 @@ function StepCard({
                     Move down
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
-                  {step.key === "machine" && (
-                    <MachineRunnersChoice step={step} taken={takenRunners} onChange={onChange} />
-                  )}
                   {step.skipped ? (
                     <DropdownMenuItem onSelect={() => onChange(withoutSkipped(step))}>
                       Use again
@@ -701,42 +699,64 @@ function StepCard({
 
 const BOTH_RUNNERS = "both";
 
+/** What a Self-hosted step takes, as its rule button reads: "Personal and shared". */
+const MACHINE_RULE_TEXT: Record<MachineRunners | typeof BOTH_RUNNERS, string> = {
+  both: "Personal and shared",
+  personal: "Personal only",
+  shared: "Shared only",
+};
+
 /**
- * Which machines a Self-hosted step takes: personal and shared runners, or one kind, so the other
- * can be left out or get a step of its own. A kind another step takes can't be picked.
+ * Which machines a Self-hosted step takes, in the step's own rule button: personal and shared
+ * runners (the default, as the step always worked), or one kind, so the other can be left out or
+ * get a step of its own. A kind another step takes can't be picked.
  */
-function MachineRunnersChoice({
+function MachineRunnersRule({
   step,
   taken,
+  editable,
   onChange,
 }: {
   step: Extract<RunnerStep, { key: "machine" }>;
   taken: MachineRunners[];
+  editable: boolean;
   onChange: (step: RunnerStep) => void;
 }) {
+  const value = step.runners ?? BOTH_RUNNERS;
+  if (!editable)
+    return (
+      <span className="px-2.5 text-[13px] text-muted-foreground">{MACHINE_RULE_TEXT[value]}</span>
+    );
   const { runners: _, ...rest } = step;
   return (
-    <>
-      <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
-        Takes jobs on
-      </DropdownMenuLabel>
-      <DropdownMenuRadioGroup
-        value={step.runners ?? BOTH_RUNNERS}
-        onValueChange={(value) =>
-          onChange(value === BOTH_RUNNERS ? rest : { ...rest, runners: value as MachineRunners })
-        }
-      >
-        <DropdownMenuRadioItem value={BOTH_RUNNERS} disabled={taken.length > 0}>
-          Personal and shared
-        </DropdownMenuRadioItem>
-        {MACHINE_RUNNERS.map((kind) => (
-          <DropdownMenuRadioItem key={kind} value={kind} disabled={taken.includes(kind)}>
-            {MACHINE_RUNNER_LABELS[kind]} only
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" size="sm" className="h-8 gap-1.5 px-2.5 text-[13px] font-normal">
+          {MACHINE_RULE_TEXT[value]}
+          <ChevronDownIcon aria-hidden className="size-3.5 text-muted-foreground" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-64">
+        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+          Takes jobs on
+        </DropdownMenuLabel>
+        <DropdownMenuRadioGroup
+          value={value}
+          onValueChange={(next) =>
+            onChange(next === BOTH_RUNNERS ? rest : { ...rest, runners: next as MachineRunners })
+          }
+        >
+          <DropdownMenuRadioItem value={BOTH_RUNNERS} disabled={taken.length > 0}>
+            Personal and shared runners
           </DropdownMenuRadioItem>
-        ))}
-      </DropdownMenuRadioGroup>
-      <DropdownMenuSeparator />
-    </>
+          {MACHINE_RUNNERS.map((kind) => (
+            <DropdownMenuRadioItem key={kind} value={kind} disabled={taken.includes(kind)}>
+              {MACHINE_RUNNER_LABELS[kind]} only
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
