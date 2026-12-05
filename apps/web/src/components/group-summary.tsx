@@ -1,4 +1,4 @@
-import { isAgentLogin, mergeAgents, type RunAgent } from "@relayrunner/api-types";
+import { isPersonLogin, mergeAgents, type RunAgent } from "@relayrunner/api-types";
 import { ChevronRightIcon, GitBranchIcon, GitPullRequestIcon } from "lucide-react";
 import { type ReactNode, useCallback, useState } from "react";
 import { StatusIcon } from "@/components/status-icon";
@@ -22,7 +22,7 @@ import { Byline } from "@/components/commit";
  * coding agent behind any of them.
  */
 function groupByline(items: Resulted[]) {
-  const person = items.findLast((item) => item.actor && !isAgentLogin(item.actor))?.actor ?? null;
+  const person = items.findLast((item) => isPersonLogin(item.actor))?.actor ?? null;
   return { login: person, agent: mergeAgents(items.map((item) => item.agent ?? null)) };
 }
 

@@ -2,7 +2,7 @@
 // what it can be set to over the range, busiest first, and each filter that's set as a button that
 // clears it.
 import {
-  agentById,
+  agentName,
   BOTS,
   isBotLogin,
   RUN_FILTER_KEYS,
@@ -45,7 +45,7 @@ function valueLabel(key: RunFilterKey, value: string) {
   if (key === "person" && value === BOTS) return "Bots";
   if (key === "agent" && value === "any") return "Any agent";
   if (key === "agent" && value === "none") return "No agent";
-  if (key === "agent") return agentById(value)?.name ?? value;
+  if (key === "agent") return agentName(value);
   return value;
 }
 

@@ -112,7 +112,7 @@ export function PullRequestUsage({
             />
           </div>
 
-          {!agent && <AgentSplit summary={summary} />}
+          {!agent && <WithAgents summary={summary} />}
 
           <Spread summary={summary} />
 
@@ -158,7 +158,7 @@ const AGENT_KEY = ["agent"] as const;
 const FEW = 3;
 
 /** The typical pull request with coding agents and without, in one quiet line. */
-function AgentSplit({ summary }: { summary: PullRequestReport["summary"] }) {
+function WithAgents({ summary }: { summary: PullRequestReport["summary"] }) {
   const { with: withAgent, without } = summary.agents;
   if (withAgent.count < FEW || without.count < FEW) return null;
   return (

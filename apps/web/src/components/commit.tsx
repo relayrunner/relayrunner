@@ -1,11 +1,12 @@
 import {
   type AgentId,
-  agentById,
   agentIds,
+  agentName,
   isAgentLogin,
   type RunAgent,
 } from "@relayrunner/api-types";
 import { GitCommitHorizontalIcon } from "lucide-react";
+import type { ReactNode } from "react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { UserAvatar } from "@/components/workspace-menu";
 import { cn } from "@/lib/utils";
@@ -91,7 +92,22 @@ function AgentAvatar({ id, likely, z }: { id: AgentId; likely: boolean; z?: numb
   );
 }
 
-const agentName = (id: AgentId) => agentById(id)?.name ?? id;
+/** A person's small avatar from GitHub. */
+const PersonAvatar = ({ login, className }: { login: string; className?: string }) => (
+  <UserAvatar
+    user={{ name: login, image: githubAvatar(login) }}
+    className={cn(AVATAR, "border-0", className)}
+  />
+);
+
+/** One line of a byline's hover: an avatar, a name and what they did. */
+const TipLine = ({ avatar, name, role }: { avatar: ReactNode; name: string; role: string }) => (
+  <span className="flex items-center gap-2">
+    {avatar}
+    {name}
+    <span className="ml-auto pl-4 opacity-70">{role}</span>
+  </span>
+);
 
 /**
  * Who made a run or pull request: the person's avatar with any coding agents tucked behind it, and
@@ -120,12 +136,7 @@ export function Byline({
         <TooltipTrigger asChild>
           <span className="inline-flex min-w-0 items-center gap-1.5">
             <span className="flex shrink-0 items-center [&>*]:ring-[1.5px] [&>*]:ring-card [&>*+*]:-ml-1">
-              {person && (
-                <UserAvatar
-                  user={{ name: person, image: githubAvatar(person) }}
-                  className={cn(AVATAR, "relative z-10 border-0")}
-                />
-              )}
+              {person && <PersonAvatar login={person} className="relative z-10" />}
               {/* Each one over the next, the person over them all. */}
               {agents.map((id, i) => (
                 <AgentAvatar key={id} id={id} likely={likely} z={agents.length - i} />
@@ -136,21 +147,15 @@ export function Byline({
         </TooltipTrigger>
         <TooltipContent className="grid min-w-44 gap-1 py-2">
           {person && (
-            <span className="flex items-center gap-2">
-              <UserAvatar
-                user={{ name: person, image: githubAvatar(person) }}
-                className={cn(AVATAR, "border-0")}
-              />
-              {person}
-              <span className="ml-auto pl-4 opacity-70">Author</span>
-            </span>
+            <TipLine avatar={<PersonAvatar login={person} />} name={person} role="Author" />
           )}
           {agents.map((id) => (
-            <span key={id} className="flex items-center gap-2">
-              <AgentAvatar id={id} likely={likely} />
-              {agentName(id)}
-              <span className="ml-auto pl-4 opacity-70">{role}</span>
-            </span>
+            <TipLine
+              key={id}
+              avatar={<AgentAvatar id={id} likely={likely} />}
+              name={agentName(id)}
+              role={role}
+            />
           ))}
         </TooltipContent>
       </Tooltip>

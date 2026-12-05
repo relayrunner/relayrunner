@@ -73,6 +73,9 @@ const BY_ID = new Map(AGENTS.map((agent) => [agent.id, agent]));
 
 export const agentById = (id: string): Agent | undefined => BY_ID.get(id as AgentId);
 
+/** An agent's name, or its id when it's none we know. */
+export const agentName = (id: string) => agentById(id)?.name ?? id;
+
 /**
  * The agents a run came from by what it says outright: the account that started it, then its head
  * commit's message, which can name more than one (a co-author trailer each). Empty when neither
@@ -148,3 +151,7 @@ export function mergeAgents(agents: Iterable<RunAgent | null>): RunAgent | null 
 /** Whether a GitHub login is one an agent pushes or opens pull requests as. */
 export const isAgentLogin = (login: string) =>
   AGENTS.some((agent) => agent.logins.includes(login.toLowerCase()));
+
+/** Whether a login is a person's: not a bot's or an agent's account. */
+export const isPersonLogin = (login: string | null | undefined): login is string =>
+  !!login && !login.endsWith("[bot]") && !isAgentLogin(login);
