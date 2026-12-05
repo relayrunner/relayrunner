@@ -43,7 +43,8 @@ export interface JobStep {
 }
 
 // A workflow run (one attempt), for the Runs page: what started it and how it ended. Every action
-// (requested, in_progress, completed) carries the whole run, so the newest `updatedAt` wins.
+// (requested, completed) carries the whole run, so the newest `updatedAt` wins. The ingress drops
+// `in_progress`.
 export interface WorkflowRun {
   id: number;
   runAttempt: number;
@@ -254,6 +255,9 @@ export function toWebhookMessage(
     case "workflow_run": {
       const run = payload.workflow_run;
       const repo = payload.repository;
+      // `in_progress` only says the run started, which its jobs say too (the Runs page reads it from
+      // them), and GitHub sends it more than once per run.
+      if (base.action === "in_progress") return null;
       if (
         !isRecord(run) ||
         !isRecord(repo) ||

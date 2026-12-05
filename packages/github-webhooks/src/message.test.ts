@@ -450,4 +450,15 @@ describe("events nothing reads", () => {
     ran.workflow_job.conclusion = "success";
     expect(toWebhookMessage("workflow_job", "d", ran)).not.toBeNull();
   });
+
+  test("a run's in_progress is dropped; its other actions stay", () => {
+    const run = (action: string) => ({
+      action,
+      repository: { id: 1, full_name: "a/b" },
+      workflow_run: { id: 42, status: action === "requested" ? "queued" : action },
+    });
+    expect(toWebhookMessage("workflow_run", "d", run("in_progress"))).toBeNull();
+    expect(toWebhookMessage("workflow_run", "d", run("requested"))).not.toBeNull();
+    expect(toWebhookMessage("workflow_run", "d", run("completed"))).not.toBeNull();
+  });
 });
