@@ -23,6 +23,10 @@ import {
 // What each email is called on the page, for the types an unsubscribe link can turn off.
 const NAMES: Partial<Record<NotificationType, string>> = {
   "weekly-digest": "the weekly CI digest",
+  "integration-problem": "integration problem emails",
+  "runner-offline": "offline runner emails",
+  "runner-problem": "runner problem emails",
+  "routing-problem": "routing problem emails",
 };
 
 const encoder = new TextEncoder();

@@ -1,6 +1,7 @@
 import {
   FREE_MINUTES,
   isFreeMinutesProvider,
+  MACHINE_RUNNER_NOUNS,
   RUNNER_LABELS,
   type RunnerStep,
 } from "@relayrunner/runner-order";
@@ -84,7 +85,10 @@ export function handoffText(
   boatConnected = false,
 ): Handoff {
   if (prev.skipped) return { text: "While it's turned off, every job goes on", warn: false };
-  if (prev.key === "machine") return { text: "When every machine is busy or offline", warn: false };
+  if (prev.key === "machine") {
+    const which = prev.runners ? MACHINE_RUNNER_NOUNS[prev.runners] : "machine";
+    return { text: `When every ${which} is busy or offline`, warn: false };
+  }
   const label = RUNNER_LABELS[prev.key];
   // A limit on free minutes the plan doesn't have never stops a job: the step reads as uncapped.
   if ("limit" in prev && prev.limit && !limitHasNoMinutes(prev, free))

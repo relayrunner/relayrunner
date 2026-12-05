@@ -2,7 +2,14 @@ import { relayInputs } from "@relayrunner/runner-order";
 import { eq } from "drizzle-orm";
 import { beforeAll, expect, test } from "vitest";
 import { createDb, type Db, schema } from "../db/index.ts";
-import { earlierPick, pickedLabel, pickKey, picksForJobs, recordPick } from "./route-decisions.ts";
+import {
+  earlierPick,
+  pickedLabel,
+  pickKey,
+  picksForJobs,
+  recordPick,
+  routedStep,
+} from "./route-decisions.ts";
 import * as testing from "../testing.ts";
 
 let db: Db;
@@ -127,4 +134,21 @@ test("a label is ours when a pick of the same run answered it, in any attempt", 
   // Another run's label, or one nobody answered.
   expect(await pickedLabel(db, { ...run, runId: 10, label: "rr-0123456789ab" })).toBe(false);
   expect(await pickedLabel(db, { ...run, label: "rr-aaaaaaaaaaaa" })).toBe(false);
+});
+
+test("a finished job's routed step comes from the pick that answered its label", async () => {
+  const run = { repositoryId: 1, runId: 9 };
+  // Attempt 1's pick, with the label in another case.
+  expect(await routedStep(db, { ...run, runAttempt: 1, labels: ["RR-0123456789AB"] })).toBe(
+    "machine",
+  );
+  // A re-run of failed jobs in attempt 2 has no pick of its own: attempt 1's still routed it.
+  expect(await routedStep(db, { ...run, runAttempt: 2, labels: ["rr-0123456789ab"] })).toBe(
+    "machine",
+  );
+  // Attempt 3 has its own picks, so attempt 1's label no longer counts, as on the Usage page.
+  expect(await routedStep(db, { ...run, runAttempt: 3, labels: ["rr-0123456789ab"] })).toBeNull();
+  // A job no pick answered, and one with no labels.
+  expect(await routedStep(db, { ...run, runAttempt: 1, labels: ["ubuntu-latest"] })).toBeNull();
+  expect(await routedStep(db, { ...run, runAttempt: 1, labels: [] })).toBeNull();
 });

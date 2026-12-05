@@ -13,12 +13,13 @@ export { renderHealthAlertEmail } from "./health-alert.ts";
 export {
   githubMinutesFix,
   isUnreadReason,
-  renderIntegrationProblemEmail,
+  renderWorkspaceProblemEmail,
   UNREAD_REASONS,
   type UnhealthyMachineProblem,
   type UnreadGitHubMinutes,
   type WorkspaceProblem,
-} from "./integration-problem.ts";
+  type WorkspaceProblemEmailInput,
+} from "./workspace-problem.ts";
 export { renderMachineConnectedEmail } from "./machine-connected.ts";
 export { renderMachineTakenOverEmail, type ConnectionPlace } from "./machine-taken-over.ts";
 export { renderPriceCheckEmail } from "./price-check.ts";

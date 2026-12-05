@@ -160,6 +160,10 @@ export const RATES = {
     "groundbox-windows-4vcpu": "runner",
     "groundbox-windows-8vcpu": "runner",
     "groundbox-windows-16vcpu": "runner",
+    "groundbox-2vcpu-arm": "runner",
+    "groundbox-4vcpu-arm": "runner",
+    "groundbox-8vcpu-arm": "runner",
+    "groundbox-16vcpu-arm": "runner",
   },
   checklane: { linux: "vcpu" },
   // Avrea's half-memory sizes (-4-vcpu-8gb, -8-vcpu-16gb) cost less per vCPU than the 4 GB-a-vCPU
@@ -367,6 +371,12 @@ export const BASE_PRICES: PriceRow[] = [
   { provider: "groundbox", rate: "groundbox-windows-4vcpu", usd: 0.014, from: "2026-12-01" },
   { provider: "groundbox", rate: "groundbox-windows-8vcpu", usd: 0.026, from: "2026-12-01" },
   { provider: "groundbox", rate: "groundbox-windows-16vcpu", usd: 0.049, from: "2026-12-01" },
+  // Groundbox Linux arm64, Ubuntu 24.04 on Google Axion: per minute 2vcpu (2/8) $0.003, 4vcpu
+  // (4/16) $0.006, 8vcpu (8/32) $0.012, 16vcpu (16/64) $0.024. https://groundbox.dev/docs/ci/arm64
+  { provider: "groundbox", rate: "groundbox-2vcpu-arm", usd: 0.003, from: "2026-11-30" },
+  { provider: "groundbox", rate: "groundbox-4vcpu-arm", usd: 0.006, from: "2026-11-30" },
+  { provider: "groundbox", rate: "groundbox-8vcpu-arm", usd: 0.012, from: "2026-11-30" },
+  { provider: "groundbox", rate: "groundbox-16vcpu-arm", usd: 0.024, from: "2026-11-30" },
   // Checklane: $0.001 per vCPU-minute at every size (2, 4, 8, 16 vCPU), billed per second.
   // https://checklane.sh/docs/billing
   { provider: "checklane", rate: "linux", usd: 0.001, from: "2026-11-29" },
@@ -631,8 +641,8 @@ function flamewillSize(label: string): RunnerSize | null {
   return [2, 4, 8, 16].includes(vcpus) ? { vcpus, memoryGb } : null;
 }
 
-// Groundbox's sizes, 4 GB a vCPU, on Linux and Windows. https://groundbox.dev/pricing and
-// https://groundbox.dev/windows-ci
+// Groundbox's sizes, 4 GB a vCPU, on Linux x64, Linux arm64 and Windows.
+// https://groundbox.dev/pricing, https://groundbox.dev/docs/ci/arm64 and https://groundbox.dev/windows-ci
 const GROUNDBOX_VCPUS = [2, 4, 8, 16];
 
 // Groundbox's one macOS size, a 12 vCPU M6 with 12 GB. https://groundbox.dev/macos-ci
@@ -640,12 +650,19 @@ const GROUNDBOX_MACOS: RunnerSize = { vcpus: 12, memoryGb: 12 };
 
 // The Groundbox rate a label asks for: `groundbox-4vcpu-ubuntu-2404` is groundbox-4vcpu, a bare
 // `groundbox-flex` is groundbox-flex-4vcpu, a bare `groundbox-windows` is groundbox-windows-4vcpu,
+// `groundbox-arm` is groundbox-4vcpu-arm, `groundbox-8vcpu-ubuntu-2404-arm` groundbox-8vcpu-arm,
 // and `groundbox-macos` is macos. Null for the auto size (`groundbox`, `groundbox-auto-<name>`),
 // which picks a size per job, so the label doesn't say.
 function groundboxRate(label: string): { rate: string; vcpus: number } | null {
   if (label === "groundbox-macos") return { rate: "macos", vcpus: GROUNDBOX_MACOS.vcpus };
   if (label === "groundbox-flex") return { rate: "groundbox-flex-4vcpu", vcpus: 4 };
   if (label === "groundbox-windows") return { rate: "groundbox-windows-4vcpu", vcpus: 4 };
+  if (label === "groundbox-arm") return { rate: "groundbox-4vcpu-arm", vcpus: 4 };
+  const arm = /^groundbox-(\d+)vcpu(?:-ubuntu-2404)?-arm$/.exec(label);
+  if (arm) {
+    const vcpus = Number(arm[1]);
+    return GROUNDBOX_VCPUS.includes(vcpus) ? { rate: `groundbox-${vcpus}vcpu-arm`, vcpus } : null;
+  }
   const windows = /^groundbox-windows-(\d+)vcpu$/.exec(label);
   if (windows) {
     const vcpus = Number(windows[1]);
@@ -667,8 +684,14 @@ const namedRunner = (label: string) => {
   return `${provider}-${size}`;
 };
 
-// A label's rate and vCPU count, or null when RelayRunner can't tell.
-function rateOf(provider: ProviderId, label: string): { rate: string; vcpus: number } | null {
+/**
+ * The rate a label is priced at and its vCPU count, or null when RelayRunner can't tell. Tests
+ * check labels against this rather than against prices, which change.
+ */
+export function labelRate(
+  provider: ProviderId,
+  label: string,
+): { rate: string; vcpus: number } | null {
   switch (provider) {
     // blacksmith-4vcpu-ubuntu-2404, blacksmith-2vcpu-ubuntu-2404-arm, blacksmith-6vcpu-macos-15
     case "blacksmith":
@@ -701,7 +724,8 @@ function rateOf(provider: ProviderId, label: string): { rate: string; vcpus: num
       return { rate: "linux", vcpus: vcpusIn(label, /-\d+\.\d+-(\d+)$/, 32) };
     // runloft-ubuntu-24.04[-arm][-8cpu], runloft-windows-2025-4cpu, runloft-macos-15, runloft-2cpu
     case "runloft":
-      if (label.includes("macos")) return { rate: "macos", vcpus: 1 };
+      // macOS is one size, 6 vCPU, priced per runner.
+      if (label.includes("macos")) return { rate: "macos", vcpus: 6 };
       return { rate: platformOf(label), vcpus: vcpusIn(label, /-(\d+)cpu$/, 2) };
     // berrybox-4vcpu-ubuntu-2404, berrybox-memory-2vcpu-ubuntu-2404, berrybox-ubuntu-latest (2)
     case "berrybox":
@@ -768,7 +792,7 @@ export function listRate(
   label: string,
   at = Date.now(),
 ): number | null {
-  const sized = rateOf(provider, label);
+  const sized = labelRate(provider, label);
   if (!sized) return null;
   const usd = book.usd(provider, sized.rate, at);
   if (usd === null) return null;
@@ -847,7 +871,7 @@ export function runnerSize(provider: string, label: string): RunnerSize | null {
     }
     // checklane-8vcpu is 8 vCPU · 32 GB: 4 GB a vCPU. https://checklane.sh/docs/runners
     case "checklane": {
-      const vcpus = rateOf("checklane", label)!.vcpus;
+      const vcpus = labelRate("checklane", label)!.vcpus;
       return { vcpus, memoryGb: vcpus * 4 };
     }
     // The runner= part of its labels, such as 2cpu-linux-x64.
@@ -857,7 +881,7 @@ export function runnerSize(provider: string, label: string): RunnerSize | null {
     }
     default: {
       // The sized services, else a size in the label (other runners, providers added in the admin).
-      const sized = rateOf(provider as ProviderId, label);
+      const sized = labelRate(provider as ProviderId, label);
       return sized ? { vcpus: sized.vcpus } : named(label);
     }
   }

@@ -10,7 +10,7 @@ mkdirSync(readme, { recursive: true });
 
 const files = [
   ["public/og-image.png", homeCard(), 1],
-  ["public/og/integrations.png", integrationsCard({ url: "relayrunner.dev/integrations" }), 1],
+  ["public/og/integrations.png", integrationsCard(), 1],
   [`${readme}/hero-light.png`, readmeHero("light"), 2],
   [`${readme}/hero-dark.png`, readmeHero("dark"), 2],
 ];
