@@ -95,6 +95,7 @@ const devWorkspace: CurrentWorkspace = {
   },
   role: "owner",
   installations: [],
+  provider: null,
 };
 
 // Pathless layout for pages that act on a workspace. Sends users without one to /welcome (installing
@@ -379,7 +380,7 @@ function PageNav({
 }: {
   showAdmin: boolean;
   /** The runner provider this workspace speaks for, whose listing it manages on /provider. */
-  provider?: string | null;
+  provider: string | null;
   collapsed?: boolean;
 }) {
   return (

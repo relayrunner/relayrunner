@@ -38,12 +38,23 @@ const ListingBody = z.object({
   priceUrl: url,
 });
 
+// The fields that make up the listing, apart from the price file.
+const LISTING_KEYS = ListingBody.omit({ priceUrl: true }).keyof().options;
+
 /** The provider the request's workspace speaks for, read fresh. */
 async function ownProvider(c: Context<AppEnv>): Promise<CatalogProvider> {
-  const id = await linkedProvider(c.var.db, c.var.workspace.id);
-  const provider = id && (await readCatalog(c.var.db)).find((p) => p.id === id);
+  const [id, catalog] = await Promise.all([
+    linkedProvider(c.var.db, c.var.workspace.id),
+    readCatalog(c.var.db),
+  ]);
+  const provider = id && catalog.find((p) => p.id === id);
   if (!provider) throw new AppError("PROVIDER_NOT_LINKED");
   return provider;
+}
+
+/** The provider as just saved. */
+async function reread(c: Context<AppEnv>, id: string) {
+  return (await readCatalog(c.var.db)).find((p) => p.id === id)!;
 }
 
 /** What the page shows: the listing, the price file's last check, and prices waiting for review. */
@@ -75,16 +86,17 @@ export const providerAccountRoutes = new Hono<AppEnv>()
     const before = fieldsOf(provider);
     const after = { ...before, ...parsed.data };
     const priceFile = before.priceUrl !== after.priceUrl;
-    const listing = (["summary", "setup", "dashboardUrl", "docsUrl", "logoUrl"] as const).some(
-      (key) => before[key] !== after[key],
-    );
+    const listing = LISTING_KEYS.some((key) => before[key] !== after[key]);
     if (!listing && !priceFile) return c.json(await view(c, provider));
     await saveProvider(c.var.db, provider.id, after, c.var.user!.email);
     await Promise.all([
+      // The last check read another file, or the page we read for this provider.
+      priceFile &&
+        c.var.db.delete(schema.priceCheck).where(eq(schema.priceCheck.provider, provider.id)),
       listing && changed(c, provider.id, "listing"),
       priceFile && changed(c, provider.id, after.priceUrl ? "price_file" : "price_file_removed"),
     ]);
-    return c.json(await view(c, await ownProvider(c)));
+    return c.json(await view(c, await reread(c, provider.id)));
   })
   // Takes the listing off the Providers page. Putting it back is an operator's call.
   .post("/hide", async (c) => {
@@ -98,17 +110,15 @@ export const providerAccountRoutes = new Hono<AppEnv>()
       );
       await changed(c, provider.id, "hidden");
     }
-    return c.json(await view(c, await ownProvider(c)));
+    return c.json(await view(c, await reread(c, provider.id)));
   })
-  // Runs the price check for this provider now, at most once a minute.
+  // Reads the provider's price file now, at most once a minute.
   .post("/check", async (c) => {
     const provider = await ownProvider(c);
-    const [last] = await c.var.db
-      .select({ checkedAt: schema.priceCheck.checkedAt })
-      .from(schema.priceCheck)
-      .where(eq(schema.priceCheck.provider, provider.id));
-    if (last && Date.now() - last.checkedAt.getTime() < CHECK_AGAIN_MS) {
-      throw new AppError("RATE_LIMITED", { retryAfter: 60 });
+    if (!provider.priceUrl) throw new AppError("PROVIDER_INVALID");
+    const { check } = await view(c, provider);
+    if (check && Date.now() - check.checkedAt.getTime() < CHECK_AGAIN_MS) {
+      throw new AppError("RATE_LIMITED", { retryAfter: CHECK_AGAIN_MS / 1000 });
     }
     await checkPrices(c.env, new Date(), fetch, provider.id);
     return c.json(await view(c, provider));

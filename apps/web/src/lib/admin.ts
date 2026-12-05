@@ -186,6 +186,22 @@ export type ProviderFields = {
   featured: boolean;
 };
 
+/** A provider's fields as an operator edits them, blank where it has none. */
+export const providerFields = (provider: CatalogProvider): ProviderFields => ({
+  name: provider.name,
+  summary: provider.summary,
+  labels: provider.labels,
+  prefixes: provider.prefixes,
+  example: provider.example ?? "",
+  setup: provider.setup ?? "",
+  dashboardUrl: provider.dashboardUrl ?? "",
+  docsUrl: provider.docsUrl ?? "",
+  logoUrl: provider.logoUrl ?? "",
+  priceUrl: provider.priceUrl ?? "",
+  status: provider.status,
+  featured: provider.featured,
+});
+
 /** The workspace that manages a provider's listing, by provider id. */
 export type ProviderWorkspace = { id: string; slug: string; name: string };
 

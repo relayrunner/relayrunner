@@ -126,7 +126,8 @@ async function unreadPriceFiles(db: Db) {
       .innerJoin(check, eq(check.provider, link.provider))
       .innerJoin(schema.provider, eq(schema.provider.id, link.provider))
       .where(and(isNotNull(check.error), isNotNull(schema.provider.priceUrl)));
-    return rows.flatMap(({ error, ...row }) => (error ? [{ ...row, error }] : []));
+    // The query keeps only rows with an error.
+    return rows.map((row) => ({ ...row, error: row.error! }));
   } catch (error) {
     // Before provider_workspace's migration, no workspace speaks for a provider.
     if (isMissingTable(error)) return [];

@@ -1,24 +1,21 @@
 import type { CatalogProvider } from "@relayrunner/providers/catalog";
+import type { PriceCheckStatus, ProviderFields } from "@/lib/admin";
 import { api } from "@/lib/api";
 
 /** GET /api/provider-account: the listing of the provider this workspace speaks for. */
 export type ProviderAccount = {
   provider: CatalogProvider;
   /** The price check's last run for it, or null before the first. */
-  check: { checkedAt: string; error: string | null } | null;
+  check: Omit<PriceCheckStatus, "provider"> | null;
   /** Prices the check found that wait for an operator, such as a change of more than 2x. */
   waiting: { rate: string; usd: number; from: string }[];
 };
 
 /** What an owner or admin edits about the listing. Blank links are removed. */
-export type ListingFields = {
-  summary: string;
-  setup: string;
-  dashboardUrl: string;
-  docsUrl: string;
-  logoUrl: string;
-  priceUrl: string;
-};
+export type ListingFields = Pick<
+  ProviderFields,
+  "summary" | "setup" | "dashboardUrl" | "docsUrl" | "logoUrl" | "priceUrl"
+>;
 
 export function getProviderAccount() {
   return api<ProviderAccount>("/provider-account");

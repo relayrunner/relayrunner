@@ -141,8 +141,14 @@ export async function checkPrices(
   const db = createDb(env.DB);
   const [book, earlier, lastChecks, catalog] = await Promise.all([
     readPriceBook(db),
-    db.select().from(schema.priceFinding),
-    db.select().from(schema.priceCheck),
+    db
+      .select()
+      .from(schema.priceFinding)
+      .where(only ? eq(schema.priceFinding.provider, only) : undefined),
+    db
+      .select()
+      .from(schema.priceCheck)
+      .where(only ? eq(schema.priceCheck.provider, only) : undefined),
     loadCatalog(db),
   ]);
   const today = dayOf(now);

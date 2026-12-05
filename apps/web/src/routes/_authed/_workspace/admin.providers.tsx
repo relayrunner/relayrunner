@@ -36,6 +36,7 @@ import {
   addProvider,
   linkProviderWorkspace,
   listProviders,
+  providerFields,
   type ProviderFields,
   type ProviderWorkspace,
   removeProvider,
@@ -353,21 +354,6 @@ const EMPTY: ProviderFields = {
   featured: false,
 };
 
-const fieldsOf = (provider: CatalogProvider): ProviderFields => ({
-  name: provider.name,
-  summary: provider.summary,
-  labels: provider.labels,
-  prefixes: provider.prefixes,
-  example: provider.example ?? "",
-  setup: provider.setup ?? "",
-  dashboardUrl: provider.dashboardUrl ?? "",
-  docsUrl: provider.docsUrl ?? "",
-  logoUrl: provider.logoUrl ?? "",
-  priceUrl: provider.priceUrl ?? "",
-  status: provider.status,
-  featured: provider.featured,
-});
-
 const slug = (name: string) =>
   name
     .toLowerCase()
@@ -413,7 +399,7 @@ function ProviderForm({
 }) {
   const [workspace, setWorkspace] = useState(linked);
   const isNew = editing === "new";
-  const [fields, setFields] = useState<ProviderFields>(isNew ? EMPTY : fieldsOf(editing));
+  const [fields, setFields] = useState<ProviderFields>(isNew ? EMPTY : providerFields(editing));
   const [id, setId] = useState<string | null>(null);
   const [prefixes, setPrefixes] = useState(fields.prefixes.join(", "));
   const [error, setError] = useState<string | null>(null);
@@ -438,10 +424,16 @@ function ProviderForm({
         .filter(Boolean),
     };
     try {
-      if (isNew) await addProvider({ ...body, id: newId });
-      else await saveProvider(editing.id, body);
-      if (workspace.trim() !== linked)
-        await linkProviderWorkspace(isNew ? newId : editing.id, workspace.trim() || null);
+      // Linked first where it can be, so a mistyped slug stops the save.
+      const relink = workspace.trim() !== linked;
+      const link = (id: string) => linkProviderWorkspace(id, workspace.trim() || null);
+      if (isNew) {
+        await addProvider({ ...body, id: newId });
+        if (relink) await link(newId);
+      } else {
+        if (relink) await link(editing.id);
+        await saveProvider(editing.id, body);
+      }
       await onSaved(isNew ? `Added ${fields.name}.` : `Saved ${fields.name}.`);
     } catch (caught) {
       setError(errorText(caught));
