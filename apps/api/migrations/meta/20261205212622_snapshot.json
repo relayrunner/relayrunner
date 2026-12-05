@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "73c7d69c-9b31-42b0-bf00-45da099d9f1d",
+  "id": "142a04b6-d1e1-49cf-942c-a7dbf62b6b99",
   "prevId": "2f6f839d-e149-417b-8851-6315db176a94",
   "tables": {
     "account": {
@@ -5509,66 +5509,6 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "provider_workspace": {
-      "name": "provider_workspace",
-      "columns": {
-        "provider": {
-          "name": "provider",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "linked_by": {
-          "name": "linked_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "linked_at": {
-          "name": "linked_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "provider_workspace_workspace_id_unique": {
-          "name": "provider_workspace_workspace_id_unique",
-          "columns": [
-            "workspace_id"
-          ],
-          "isUnique": true
-        }
-      },
-      "foreignKeys": {
-        "provider_workspace_workspace_id_workspace_id_fk": {
-          "name": "provider_workspace_workspace_id_workspace_id_fk",
-          "tableFrom": "provider_workspace",
-          "tableTo": "workspace",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
     "pull_request": {
       "name": "pull_request",
       "columns": {
@@ -5616,6 +5556,55 @@
         },
         "closed_at": {
           "name": "closed_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "author_login": {
+          "name": "author_login",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "assignee_login": {
+          "name": "assignee_login",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "head_ref": {
+          "name": "head_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "base_ref": {
+          "name": "base_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "additions": {
+          "name": "additions",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "deletions": {
+          "name": "deletions",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "changed_files": {
+          "name": "changed_files",
           "type": "integer",
           "primaryKey": false,
           "notNull": false,
