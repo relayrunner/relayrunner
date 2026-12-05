@@ -22,6 +22,7 @@ import {
   timeAgo,
   type DeviceCodeStatus,
 } from "@/lib/machines";
+import { approveAgentDevice } from "@/lib/agents";
 import { describePlace } from "@/lib/device";
 import { agreedSession } from "@/lib/legal";
 import { onboardingStep, shouldOpenInstall } from "@/lib/onboarding";
@@ -48,6 +49,10 @@ import { usePageTitle } from "@/lib/page-title";
 //    start unticked (#364), so an org that adds them never gets their machine unless they pick it.
 //    The CLI picks up its machine token on its next poll.
 //
+// An agent signing in with a device code (the CLI's agent sign-in, apps/api/src/auth/agent-auth.ts)
+// lands here too: the same steps, but approving picks the workspaces the agent may read, as
+// /agents/workspace does, and there's no machine name.
+//
 // The device code lives 15 minutes (apps/api/src/auth/auth.ts): enough for all of that, short enough
 // that an approval link someone else started goes stale quickly.
 type DeviceSearch = {
@@ -73,6 +78,8 @@ type Loaded =
       origin: Pick<DeviceCodeStatus, "requested_at" | "requested_from"> | null;
       // Every workspace the user is in, to pick where the machine takes jobs.
       workspaces: Workspace[];
+      // An agent's sign-in rather than a machine's.
+      agent: { name: string } | null;
     };
 
 // Outside the _authed guard so a signed-out visitor stays here: the GitHub step signs them in.
@@ -105,6 +112,7 @@ export const Route = createFileRoute("/device")({
           { id: "personal", name: "atticoos", joined: false },
           { id: "acme", name: "acme-labs", joined: true },
         ],
+        agent: null,
       };
     if (!context.session) return { kind: "signin" };
     let status: DeviceCodeStatus;
@@ -133,14 +141,15 @@ export const Route = createFileRoute("/device")({
       userCode: deps.userCode,
       origin: { requested_at: status.requested_at, requested_from: status.requested_from },
       workspaces,
+      agent: status.agent ?? null,
     };
   },
   component: DevicePage,
 });
 
 function DevicePage() {
-  usePageTitle("Connect a machine");
   const loaded = Route.useLoaderData();
+  usePageTitle(loaded.kind === "review" && loaded.agent ? "Connect an agent" : "Connect a machine");
   return (
     <main className="grid min-h-screen place-items-center p-4">
       <div className="flex w-full max-w-sm flex-col items-center gap-6">
@@ -222,7 +231,12 @@ function Onboarding({ loaded }: { loaded: Extract<Loaded, { kind: "review" }> })
   const step = onboardingStep({ hasWorkspace: loaded.workspaces.length > 0, outcome: github });
 
   if (result?.action === "approved")
-    return (
+    return loaded.agent ? (
+      <Message
+        title="Agent connected"
+        body={`${loaded.agent.name} is signed in. Head back to your terminal; it finishes on its own. You can close this tab.`}
+      />
+    ) : (
       <Message
         title="Machine connected"
         body={`${result.name} is enrolled. Head back to your terminal; it finishes on its own. You can close this tab.`}
@@ -235,7 +249,16 @@ function Onboarding({ loaded }: { loaded: Extract<Loaded, { kind: "review" }> })
     <div className="flex w-full flex-col gap-4">
       <Steps current={step} />
       {step === "github" && <ConnectGitHubStep outcome={github} />}
-      {step === "approve" && (
+      {step === "approve" && loaded.agent && (
+        <ApproveAgentStep
+          userCode={loaded.userCode}
+          origin={loaded.origin}
+          agent={loaded.agent}
+          workspaces={loaded.workspaces}
+          onDone={setResult}
+        />
+      )}
+      {step === "approve" && !loaded.agent && (
         <ApproveStep
           userCode={loaded.userCode}
           origin={loaded.origin}
@@ -550,21 +573,123 @@ function ApproveStep({
   );
 }
 
+/**
+ * An agent's code: which workspaces it may read (all to start, as on /agents/workspace), then
+ * approve. Changes stay off until the person allows them in Settings → Agents.
+ */
+function ApproveAgentStep({
+  userCode,
+  origin,
+  agent,
+  workspaces,
+  onDone,
+}: {
+  userCode: string;
+  origin: Extract<Loaded, { kind: "review" }>["origin"];
+  agent: { name: string };
+  workspaces: Workspace[];
+  onDone: (result: { action: "approved" | "denied"; name: string }) => void;
+}) {
+  const [pending, setPending] = useState<"approve" | "deny" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [picked, setPicked] = useState(() => new Set(workspaces.map((w) => w.id)));
+  function toggle(id: string) {
+    setPicked((current) => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }
+
+  async function act(action: "approve" | "deny") {
+    setError(null);
+    setPending(action);
+    try {
+      if (action === "approve") await approveAgentDevice({ userCode, workspaceIds: [...picked] });
+      else await denyDevice(userCode);
+      onDone({ action: action === "approve" ? "approved" : "denied", name: agent.name });
+    } catch (caught) {
+      setError(describeDeviceError(caught));
+    } finally {
+      setPending(null);
+    }
+  }
+
+  return (
+    <Card className="w-full">
+      <CardHeader>
+        <CardTitle>Connect {agent.name}</CardTitle>
+        <CardDescription>
+          Check that this code matches your terminal. It can read the workspaces you pick, and
+          change settings only once you allow it in Settings.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void act("approve");
+          }}
+        >
+          <p className="rounded-md border bg-muted py-3 text-center font-mono text-2xl tracking-widest">
+            {formatUserCode(userCode)}
+          </p>
+          <RequestOrigin origin={origin} agent />
+          <WorkspacePicker
+            legend="Workspaces"
+            workspaces={workspaces}
+            picked={picked}
+            onToggle={toggle}
+          />
+          <div className="flex flex-col gap-2">
+            <Button
+              type="submit"
+              size="lg"
+              className="w-full font-bold"
+              disabled={pending !== null || picked.size === 0}
+            >
+              {pending === "approve" ? "Approving…" : "Approve"}
+            </Button>
+            {picked.size === 0 && (
+              <p className="text-center text-sm text-muted-foreground">
+                Pick at least one workspace.
+              </p>
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              className="w-full"
+              disabled={pending !== null}
+              onClick={() => void act("deny")}
+            >
+              {pending === "deny" ? "Denying…" : "Deny"}
+            </Button>
+          </div>
+          {error && <p className="text-sm text-destructive">{error}</p>}
+        </form>
+      </CardContent>
+    </Card>
+  );
+}
+
 // Which workspaces the machine takes jobs in. Ones the user installed start ticked; ones they
 // only joined through GitHub start unticked, so an org that invites them never gets their machine
 // without them choosing it.
 function WorkspacePicker({
+  legend = "Run jobs in",
   workspaces,
   picked,
   onToggle,
 }: {
+  legend?: string;
   workspaces: Workspace[];
   picked: Set<string>;
   onToggle: (id: string) => void;
 }) {
   return (
     <fieldset className="grid gap-1.5">
-      <legend className="mb-1.5 text-sm font-medium">Run jobs in</legend>
+      <legend className="mb-1.5 text-sm font-medium">{legend}</legend>
       <div className="divide-y rounded-md border">
         {workspaces.map((workspace) => (
           <label
@@ -602,7 +727,13 @@ function Message({ title, body, action }: { title: string; body: string; action?
  * Where and when `relayrunner connect` asked for this code. Anyone can start a sign-in and send
  * the link to someone else, so a request from another country gets a warning to stop and check.
  */
-function RequestOrigin({ origin }: { origin: Extract<Loaded, { kind: "review" }>["origin"] }) {
+function RequestOrigin({
+  origin,
+  agent = false,
+}: {
+  origin: Extract<Loaded, { kind: "review" }>["origin"];
+  agent?: boolean;
+}) {
   if (!origin?.requested_at && !origin?.requested_from) return null;
   const from = origin.requested_from;
   const place = from ? describePlace(from.country, from.city) : null;
@@ -616,9 +747,19 @@ function RequestOrigin({ origin }: { origin: Extract<Loaded, { kind: "review" }>
       <p className="text-center text-sm text-muted-foreground">{parts.join(" · ")}</p>
       {from?.differentCountry && (
         <p role="alert" className="rounded-md border border-destructive/50 px-3 py-2 text-sm">
-          This request came from a different country than you. Only approve it if you just ran{" "}
-          <code>relayrunner connect</code> yourself. Someone else's machine would get your jobs and
-          their secrets.
+          {agent ? (
+            <>
+              This request came from a different country than you. Only approve it if you just
+              signed in from a terminal yourself. Someone else would be able to read your
+              workspaces.
+            </>
+          ) : (
+            <>
+              This request came from a different country than you. Only approve it if you just ran{" "}
+              <code>relayrunner connect</code> yourself. Someone else's machine would get your jobs
+              and their secrets.
+            </>
+          )}
         </p>
       )}
     </>

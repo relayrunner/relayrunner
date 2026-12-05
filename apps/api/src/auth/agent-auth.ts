@@ -16,6 +16,8 @@
 
 import { bearerToken } from "./bearer.ts";
 import { mcp } from "@better-auth/mcp";
+import { extendOAuthProvider } from "@better-auth/oauth-provider";
+import type { BetterAuthPlugin } from "better-auth";
 import { AppError } from "@relayrunner/errors";
 import { APIError } from "better-auth/api";
 import { verifyJwsAccessToken } from "better-auth/oauth2";
@@ -76,6 +78,47 @@ export function agentOAuth(env: Env) {
       return { [GRANT_CLAIM]: referenceId };
     },
   });
+}
+
+/**
+ * Agent tokens for the OAuth device grant (`oauthDeviceAuthorization` in auth.ts), which a CLI uses
+ * where a browser redirect can't reach it. Approving its code at /device writes the grant and a
+ * consent naming it (routes/agents.ts POST /device/approve). The device grant issues tokens without
+ * a reference id, on the first exchange and on every refresh, so this finds the grant from the
+ * client's consent instead and names it in the access token, as consentReferenceId does for the
+ * redirect flow. No consent (disconnected in Settings) or no workspace left: no token.
+ */
+export function agentDeviceGrant(env: Env) {
+  const db = () => createDb(env.DB);
+  return {
+    id: "agent-device-grant",
+    init(ctx) {
+      extendOAuthProvider(ctx, {
+        claims: {
+          accessToken: async ({ user, client, referenceId }) => {
+            if (referenceId || !user) return {};
+            const grantId = await consentGrant(db(), client.clientId, user.id);
+            if (!grantId) throw new APIError("FORBIDDEN", { error: "no_agent_grant" });
+            if ((await grantedWorkspaces(db(), grantId, user.id)).length === 0) {
+              throw new APIError("FORBIDDEN", { error: "not_a_member" });
+            }
+            return { [GRANT_CLAIM]: grantId };
+          },
+        },
+      });
+    },
+  } satisfies BetterAuthPlugin;
+}
+
+/** The grant a client's consent names for this user: how a device-grant token finds its grant. */
+async function consentGrant(db: Db, clientId: string, userId: string) {
+  const [consent] = await db
+    .select({ grantId: schema.oauthConsent.referenceId })
+    .from(schema.oauthConsent)
+    .where(and(eq(schema.oauthConsent.clientId, clientId), eq(schema.oauthConsent.userId, userId)))
+    .orderBy(desc(schema.oauthConsent.createdAt))
+    .limit(1);
+  return consent?.grantId ?? null;
 }
 
 /** An agent's app name as it registered itself, such as "Claude", or null when it gave none. */
