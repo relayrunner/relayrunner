@@ -27,6 +27,7 @@ export const PROVIDER_IDS = [
   "luxor",
   "flamewill",
   "homemade",
+  "heaven",
   "github",
   "cloudflare",
   "other",
@@ -306,6 +307,18 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     docsUrl: "https://docs.homemade.dev/ci-runners",
     hidden: true,
   },
+  heaven: {
+    name: "Heaven",
+    summary:
+      "Linux x64 runners for GitHub Actions on Heaven Computers in a pool of your own, a fresh one per job. You pay for the pool, not the minutes.",
+    labels: "heaven-4vcpu-ubuntu-2404",
+    example: "heaven-4vcpu-ubuntu-2404",
+    setup:
+      "Sign up for Heaven and add funds, install its Heaven Runners GitHub App on your organization, then run heaven runner connect with the organization's name and approve the code it shows. Its runners don't take personal accounts' repos.",
+    dashboardUrl: "https://heaven.dev",
+    docsUrl: "https://heaven.dev/docs/github-actions-runners",
+    hidden: true,
+  },
   github: {
     name: "GitHub",
     summary: "GitHub's own hosted runners, billed per minute in private repos.",
@@ -364,6 +377,7 @@ export const HOSTED_PROVIDER_IDS = [
   "luxor",
   "flamewill",
   "homemade",
+  "heaven",
 ] as const satisfies readonly ProviderId[];
 
 export type HostedProviderId = (typeof HOSTED_PROVIDER_IDS)[number];
@@ -420,6 +434,7 @@ export const APP_SLUG_PATTERNS: Record<HostedProviderId, RegExp> = {
   luxor: /luxor|tenki/,
   flamewill: /flamewill/,
   homemade: /homemade/,
+  heaven: /heaven-runners/,
 };
 
 /**
@@ -436,7 +451,8 @@ export const SKIPS_PUBLIC_REPOS: readonly HostedProviderId[] = ["boat", "berrybo
  * https://docs.starsling.dev, https://monkci.com/docs/quickstart,
  * https://latchkey.dev/documentation/install-the-github-app,
  * https://docs.berrybox.io/docs/getting-started/availability, https://lizard.build/ci,
- * https://flamewill.com/docs/, https://docs.homemade.dev/ci-runners
+ * https://flamewill.com/docs/, https://docs.homemade.dev/ci-runners,
+ * https://heaven.dev/docs/github-actions-runners
  */
 export const SKIPS_PERSONAL_ACCOUNTS: readonly HostedProviderId[] = [
   "starsling",
@@ -446,6 +462,7 @@ export const SKIPS_PERSONAL_ACCOUNTS: readonly HostedProviderId[] = [
   "lizard",
   "flamewill",
   "homemade",
+  "heaven",
 ];
 
 /** The hosted providers whose GitHub App is among these installed app slugs. */

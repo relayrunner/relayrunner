@@ -152,6 +152,7 @@ const RUNNERS: Partial<Record<ProviderId, RunnerOf>> = {
     (n) =>
       ({ 2: "homemade-tiny", 4: "homemade-small", 8: "homemade-medium", 16: "homemade-large" })[n],
   ),
+  heaven: linuxOnly((n) => (n === 4 ? "heaven-4vcpu-ubuntu-2404" : null)),
 };
 
 // GitHub's runners are priced by rate, not by label.

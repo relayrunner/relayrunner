@@ -56,6 +56,7 @@ describe("runnerSize", () => {
     ["flamewill", "flamewill-4vcpu-16gb-ubuntu-2404", "4 vCPU · 16 GB"],
     ["flamewill", "flamewill-2vcpu-16gb-ubuntu-2404", "4 vCPU · 16 GB"],
     ["homemade", "homemade-small", "4 vCPU · 8 GB"],
+    ["heaven", "heaven-4vcpu-ubuntu-2404", "4 vCPU · 16 GB"],
     ["groundbox", "groundbox-windows-2vcpu", "2 vCPU · 8 GB"],
     ["groundbox", "groundbox-windows-16vcpu", "16 vCPU · 64 GB"],
   ])("%s %s is %s", (provider, label, text) => {

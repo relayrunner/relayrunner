@@ -37,6 +37,7 @@ describe("hosted provider labels", () => {
     ["tenki-standard-medium-4c-8g", "luxor"],
     ["flamewill-4vcpu-16gb-ubuntu-2404", "flamewill"],
     ["homemade-small", "homemade"],
+    ["heaven-4vcpu-ubuntu-2404", "heaven"],
     ["groundbox-macos", "groundbox"],
     ["groundbox-windows", "groundbox"],
     ["groundbox-windows-8vcpu", "groundbox"],
