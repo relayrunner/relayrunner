@@ -50,6 +50,19 @@ function asAgent(path: string, token: string, init: RequestInit = {}, workspace?
   );
 }
 
+// An OAuth endpoint's form-encoded POST, as clients send it.
+function postForm(path: string, params: Record<string, string>) {
+  return app.request(
+    path,
+    {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams(params),
+    },
+    env,
+  );
+}
+
 // The session's active workspace, which the picker checks by default.
 async function activeWorkspace(cookie: string) {
   const current = await testing.call(env, "/workspaces/current", cookie);
@@ -137,42 +150,26 @@ async function signInAgent(
   expect(callback.origin + callback.pathname).toBe(REDIRECT_URI);
   const code = callback.searchParams.get("code")!;
 
-  const tokens = await app.request(
-    "/api/auth/oauth2/token",
-    {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        grant_type: "authorization_code",
-        code,
-        redirect_uri: REDIRECT_URI,
-        client_id,
-        code_verifier: verifier,
-        resource: env.AGENTS_MCP_URL,
-      }),
-    },
-    env,
-  );
+  const tokens = await postForm("/api/auth/oauth2/token", {
+    grant_type: "authorization_code",
+    code,
+    redirect_uri: REDIRECT_URI,
+    client_id,
+    code_verifier: verifier,
+    resource: env.AGENTS_MCP_URL,
+  });
   expect(tokens.status, await tokens.clone().text()).toBe(200);
   const body = (await tokens.json()) as { access_token: string; refresh_token: string };
   return { ...body, client_id };
 }
 
 function refresh(client_id: string, refresh_token: string) {
-  return app.request(
-    "/api/auth/oauth2/token",
-    {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        grant_type: "refresh_token",
-        refresh_token,
-        client_id,
-        resource: env.AGENTS_MCP_URL,
-      }),
-    },
-    env,
-  );
+  return postForm("/api/auth/oauth2/token", {
+    grant_type: "refresh_token",
+    refresh_token,
+    client_id,
+    resource: env.AGENTS_MCP_URL,
+  });
 }
 
 describe("agent sign-in", () => {
@@ -848,33 +845,17 @@ describe("agent device sign-in", () => {
   }
 
   async function requestCode(client_id: string) {
-    const response = await app.request(
-      "/api/auth/device/code",
-      {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({
-          client_id,
-          scope: "workspace:read offline_access",
-          resource: env.AGENTS_MCP_URL,
-        }),
-      },
-      env,
-    );
+    const response = await postForm("/api/auth/device/code", {
+      client_id,
+      scope: "workspace:read offline_access",
+      resource: env.AGENTS_MCP_URL,
+    });
     expect(response.status, await response.clone().text()).toBe(200);
     return (await response.json()) as { device_code: string; user_code: string };
   }
 
   function poll(client_id: string, device_code: string) {
-    return app.request(
-      "/api/auth/oauth2/token",
-      {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ grant_type: DEVICE_GRANT, device_code, client_id }),
-      },
-      env,
-    );
+    return postForm("/api/auth/oauth2/token", { grant_type: DEVICE_GRANT, device_code, client_id });
   }
 
   async function signInCli(cookie: string, workspaceIds: string[], client_id?: string) {

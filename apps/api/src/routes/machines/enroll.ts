@@ -80,17 +80,19 @@ export const enrollRoutes = new Hono<AppEnv>()
       .limit(1);
     if (!code) throw new AppError("DEVICE_CODE_INVALID");
     if (code.expiresAt < new Date()) throw new AppError("DEVICE_CODE_EXPIRED");
+    const [agentName, workspaces] = await Promise.all([
+      code.oauthClientId ? agentClientName(db, code.oauthClientId) : null,
+      userWorkspaces(db, c.var.user!.id),
+    ]);
     return c.json({
       user_code: userCode,
       status: code.status,
       // An agent's sign-in (routes/agents.ts POST /device/approve) rather than a machine's, with
       // the name its app registered under.
-      agent: code.oauthClientId
-        ? { name: (await agentClientName(db, code.oauthClientId)) ?? "An agent" }
-        : null,
+      agent: code.oauthClientId ? { name: agentName ?? "An agent" } : null,
       // Where the machine could take jobs (#364). `joined`: a workspace the user only joined
       // through GitHub, which /device starts unticked.
-      workspaces: await userWorkspaces(db, c.var.user!.id),
+      workspaces,
       // When and where `relayrunner connect` asked for this code, so the approver can tell
       // whether it was them.
       requested_at: code.createdAt,

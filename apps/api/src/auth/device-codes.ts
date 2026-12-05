@@ -8,19 +8,17 @@ import { AppError, type ErrorCode } from "@relayrunner/errors";
 // Device codes have two kinds of client (auth.ts): `relayrunner connect` enrolling a machine
 // (routes/machines/enroll.ts), and an agent signing in with the OAuth device grant
 // (routes/agents.ts), whose code names its OAuth client.
-export type DeviceCode = typeof schema.deviceCode.$inferSelect;
-export type DeviceCodeKind = "machine" | "agent";
-
-export function deviceCodeKind(code: Pick<DeviceCode, "oauthClientId">): DeviceCodeKind {
-  return code.oauthClientId ? "agent" : "machine";
-}
 
 /**
  * Ties a pending code to the signed-in user (Better Auth only lets that user approve or deny it)
  * and loads it, for an approval of `kind`. The dashboard only looks at codes through GET
  * /api/machines/device, which doesn't claim them, so this is where it happens.
  */
-export async function claimDeviceCode(c: Context<AppEnv>, userCode: string, kind: DeviceCodeKind) {
+export async function claimDeviceCode(
+  c: Context<AppEnv>,
+  userCode: string,
+  kind: "machine" | "agent",
+) {
   try {
     await c.var.auth.api.deviceVerify({
       query: { user_code: userCode },
@@ -35,7 +33,8 @@ export async function claimDeviceCode(c: Context<AppEnv>, userCode: string, kind
     .where(eq(schema.deviceCode.userCode, userCode))
     .limit(1);
   if (!code || code.expiresAt < new Date()) throw new AppError("DEVICE_CODE_EXPIRED");
-  if (deviceCodeKind(code) !== kind) throw new AppError("DEVICE_CODE_INVALID");
+  if ((code.oauthClientId ? "agent" : "machine") !== kind)
+    throw new AppError("DEVICE_CODE_INVALID");
   if (code.status !== "pending") throw new AppError("DEVICE_CODE_USED");
   if (code.userId !== c.var.user!.id) throw new AppError("DEVICE_CODE_CLAIMED");
   return code;

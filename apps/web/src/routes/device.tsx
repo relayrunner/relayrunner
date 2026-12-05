@@ -231,15 +231,10 @@ function Onboarding({ loaded }: { loaded: Extract<Loaded, { kind: "review" }> })
   const step = onboardingStep({ hasWorkspace: loaded.workspaces.length > 0, outcome: github });
 
   if (result?.action === "approved")
-    return loaded.agent ? (
+    return (
       <Message
-        title="Agent connected"
-        body={`${loaded.agent.name} is signed in. Head back to your terminal; it finishes on its own. You can close this tab.`}
-      />
-    ) : (
-      <Message
-        title="Machine connected"
-        body={`${result.name} is enrolled. Head back to your terminal; it finishes on its own. You can close this tab.`}
+        title={loaded.agent ? "Agent connected" : "Machine connected"}
+        body={`${result.name} is ${loaded.agent ? "signed in" : "enrolled"}. Head back to your terminal; it finishes on its own. You can close this tab.`}
       />
     );
   if (result?.action === "denied")
@@ -249,19 +244,11 @@ function Onboarding({ loaded }: { loaded: Extract<Loaded, { kind: "review" }> })
     <div className="flex w-full flex-col gap-4">
       <Steps current={step} />
       {step === "github" && <ConnectGitHubStep outcome={github} />}
-      {step === "approve" && loaded.agent && (
-        <ApproveAgentStep
-          userCode={loaded.userCode}
-          origin={loaded.origin}
-          agent={loaded.agent}
-          workspaces={loaded.workspaces}
-          onDone={setResult}
-        />
-      )}
-      {step === "approve" && !loaded.agent && (
+      {step === "approve" && (
         <ApproveStep
           userCode={loaded.userCode}
           origin={loaded.origin}
+          agent={loaded.agent}
           workspaces={loaded.workspaces}
           outcome={github}
           onDone={setResult}
@@ -434,15 +421,20 @@ function ConnectGitHubStep({ outcome }: { outcome?: GitHubOutcome }) {
   );
 }
 
+// An agent's code skips the machine name, starts with every workspace ticked (as on
+// /agents/workspace) and picks the workspaces it may read; changes stay off until the person
+// allows them in Settings → Agents.
 function ApproveStep({
   userCode,
   origin,
+  agent,
   workspaces,
   outcome,
   onDone,
 }: {
   userCode: string;
   origin: Extract<Loaded, { kind: "review" }>["origin"];
+  agent: { name: string } | null;
   workspaces: Workspace[];
   outcome?: GitHubOutcome;
   onDone: (result: { action: "approved" | "denied"; name: string }) => void;
@@ -452,11 +444,11 @@ function ApproveStep({
   const [pending, setPending] = useState<"approve" | "deny" | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Only reachable with no workspace after a request to an org's owners (onboardingStep).
-  const awaitingOwner = workspaces.length === 0;
+  const awaitingOwner = !agent && workspaces.length === 0;
   const [picked, setPicked] = useState(
-    () => new Set(workspaces.filter((workspace) => !workspace.joined).map((w) => w.id)),
+    () => new Set(workspaces.filter((workspace) => agent || !workspace.joined).map((w) => w.id)),
   );
-  // The API needs at least one workspace whenever the user has any.
+  // The API needs at least one workspace whenever the user has any (always, for an agent).
   const nonePicked = !awaitingOwner && picked.size === 0;
   function toggle(id: string) {
     setPicked((current) => {
@@ -471,7 +463,9 @@ function ApproveStep({
     setError(null);
     setPending(action);
     try {
-      if (action === "approve")
+      if (action === "approve" && agent)
+        await approveAgentDevice({ userCode, workspaceIds: [...picked] });
+      else if (action === "approve")
         await approveDevice({
           userCode,
           name: name.trim(),
@@ -481,7 +475,7 @@ function ApproveStep({
       else await denyDevice(userCode);
       onDone({
         action: action === "approve" ? "approved" : "denied",
-        name: name.trim(),
+        name: agent?.name ?? name.trim(),
       });
     } catch (caught) {
       setError(describeDeviceError(caught));
@@ -493,10 +487,12 @@ function ApproveStep({
   return (
     <Card className="w-full">
       <CardHeader>
-        <CardTitle>Connect a machine</CardTitle>
+        <CardTitle>{agent ? `Connect ${agent.name}` : "Connect a machine"}</CardTitle>
         <CardDescription>
-          Check that this code matches your terminal. Approving lets the machine run your jobs,
-          private repos included, in the workspaces you pick.
+          Check that this code matches your terminal.{" "}
+          {agent
+            ? "It can read the workspaces you pick, and change settings only once you allow it in Settings."
+            : "Approving lets the machine run your jobs, private repos included, in the workspaces you pick."}
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -527,27 +523,34 @@ function ApproveStep({
           <p className="rounded-md border bg-muted py-3 text-center font-mono text-2xl tracking-widest">
             {formatUserCode(userCode)}
           </p>
-          <RequestOrigin origin={origin} />
+          <RequestOrigin origin={origin} agent={agent !== null} />
           {workspaces.length > 0 && (
-            <WorkspacePicker workspaces={workspaces} picked={picked} onToggle={toggle} />
-          )}
-          <label className="grid gap-1.5 text-sm font-medium">
-            Machine name
-            <Input
-              required
-              maxLength={64}
-              className="font-mono"
-              placeholder="my-laptop"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
+            <WorkspacePicker
+              legend={agent ? "Workspaces" : "Run jobs in"}
+              workspaces={workspaces}
+              picked={picked}
+              onToggle={toggle}
             />
-          </label>
+          )}
+          {!agent && (
+            <label className="grid gap-1.5 text-sm font-medium">
+              Machine name
+              <Input
+                required
+                maxLength={64}
+                className="font-mono"
+                placeholder="my-laptop"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+              />
+            </label>
+          )}
           <div className="flex flex-col gap-2">
             <Button
               type="submit"
               size="lg"
               className="w-full font-bold"
-              disabled={pending !== null || !name.trim() || nonePicked}
+              disabled={pending !== null || (!agent && !name.trim()) || nonePicked}
             >
               {pending === "approve" ? "Approving…" : "Approve"}
             </Button>
@@ -573,116 +576,16 @@ function ApproveStep({
   );
 }
 
-/**
- * An agent's code: which workspaces it may read (all to start, as on /agents/workspace), then
- * approve. Changes stay off until the person allows them in Settings → Agents.
- */
-function ApproveAgentStep({
-  userCode,
-  origin,
-  agent,
-  workspaces,
-  onDone,
-}: {
-  userCode: string;
-  origin: Extract<Loaded, { kind: "review" }>["origin"];
-  agent: { name: string };
-  workspaces: Workspace[];
-  onDone: (result: { action: "approved" | "denied"; name: string }) => void;
-}) {
-  const [pending, setPending] = useState<"approve" | "deny" | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [picked, setPicked] = useState(() => new Set(workspaces.map((w) => w.id)));
-  function toggle(id: string) {
-    setPicked((current) => {
-      const next = new Set(current);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
-  }
-
-  async function act(action: "approve" | "deny") {
-    setError(null);
-    setPending(action);
-    try {
-      if (action === "approve") await approveAgentDevice({ userCode, workspaceIds: [...picked] });
-      else await denyDevice(userCode);
-      onDone({ action: action === "approve" ? "approved" : "denied", name: agent.name });
-    } catch (caught) {
-      setError(describeDeviceError(caught));
-    } finally {
-      setPending(null);
-    }
-  }
-
-  return (
-    <Card className="w-full">
-      <CardHeader>
-        <CardTitle>Connect {agent.name}</CardTitle>
-        <CardDescription>
-          Check that this code matches your terminal. It can read the workspaces you pick, and
-          change settings only once you allow it in Settings.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form
-          className="flex flex-col gap-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void act("approve");
-          }}
-        >
-          <p className="rounded-md border bg-muted py-3 text-center font-mono text-2xl tracking-widest">
-            {formatUserCode(userCode)}
-          </p>
-          <RequestOrigin origin={origin} agent />
-          <WorkspacePicker
-            legend="Workspaces"
-            workspaces={workspaces}
-            picked={picked}
-            onToggle={toggle}
-          />
-          <div className="flex flex-col gap-2">
-            <Button
-              type="submit"
-              size="lg"
-              className="w-full font-bold"
-              disabled={pending !== null || picked.size === 0}
-            >
-              {pending === "approve" ? "Approving…" : "Approve"}
-            </Button>
-            {picked.size === 0 && (
-              <p className="text-center text-sm text-muted-foreground">
-                Pick at least one workspace.
-              </p>
-            )}
-            <Button
-              type="button"
-              variant="ghost"
-              className="w-full"
-              disabled={pending !== null}
-              onClick={() => void act("deny")}
-            >
-              {pending === "deny" ? "Denying…" : "Deny"}
-            </Button>
-          </div>
-          {error && <p className="text-sm text-destructive">{error}</p>}
-        </form>
-      </CardContent>
-    </Card>
-  );
-}
-
 // Which workspaces the machine takes jobs in. Ones the user installed start ticked; ones they
 // only joined through GitHub start unticked, so an org that invites them never gets their machine
 // without them choosing it.
 function WorkspacePicker({
-  legend = "Run jobs in",
+  legend,
   workspaces,
   picked,
   onToggle,
 }: {
-  legend?: string;
+  legend: string;
   workspaces: Workspace[];
   picked: Set<string>;
   onToggle: (id: string) => void;
@@ -747,17 +650,13 @@ function RequestOrigin({
       <p className="text-center text-sm text-muted-foreground">{parts.join(" · ")}</p>
       {from?.differentCountry && (
         <p role="alert" className="rounded-md border border-destructive/50 px-3 py-2 text-sm">
+          This request came from a different country than you.{" "}
           {agent ? (
-            <>
-              This request came from a different country than you. Only approve it if you just
-              signed in from a terminal yourself. Someone else would be able to read your
-              workspaces.
-            </>
+            "Only approve it if you just signed in from a terminal yourself. Someone else would be able to read your workspaces."
           ) : (
             <>
-              This request came from a different country than you. Only approve it if you just ran{" "}
-              <code>relayrunner connect</code> yourself. Someone else's machine would get your jobs
-              and their secrets.
+              Only approve it if you just ran <code>relayrunner connect</code> yourself. Someone
+              else's machine would get your jobs and their secrets.
             </>
           )}
         </p>

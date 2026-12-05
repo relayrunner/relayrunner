@@ -40,7 +40,7 @@ export const agentRoutes = new Hono<AppEnv>()
   })
   // An agent signing in with the OAuth device grant (a CLI, auth.ts): /device shows its code and
   // the workspace picker, and approving writes the grant with a consent that names it, which its
-  // tokens find (agent-auth.ts agentDeviceGrant). It then shows in Settings → Agents like any other.
+  // tokens find (agent-auth.ts agentGrantClaim). It then shows in Settings → Agents like any other.
   // Signing in again with the same client replaces its grant. Deny is POST /api/machines/deny.
   .post("/device/approve", requireUser, async (c) => {
     const parsed = DeviceApproveBody.safeParse(await c.req.json().catch(() => null));
@@ -48,28 +48,35 @@ export const agentRoutes = new Hono<AppEnv>()
     const userId = c.var.user!.id;
     const userCode = normalizeUserCode(parsed.data.userCode);
     const db = createDb(c.env.DB);
-    const code = await claimDeviceCode(c, userCode, "agent");
+    const [code, workspaceIds] = await Promise.all([
+      claimDeviceCode(c, userCode, "agent"),
+      memberOfAll(db, userId, parsed.data.workspaceIds),
+    ]);
     const clientId = code.oauthClientId!;
-    const workspaceIds = await memberOfAll(db, userId, parsed.data.workspaceIds);
 
     const mine = and(
       eq(schema.oauthConsent.clientId, clientId),
       eq(schema.oauthConsent.userId, userId),
     );
-    const previous = await db
-      .select({ grantId: schema.oauthConsent.referenceId })
-      .from(schema.oauthConsent)
-      .where(mine);
-    const previousGrants = previous.flatMap(({ grantId }) => (grantId ? [grantId] : []));
     const grantId = crypto.randomUUID();
     const now = new Date();
     await db.batch([
-      db.delete(schema.oauthConsent).where(mine),
+      // The client's previous grant goes, consent and tokens included.
       db
         .delete(schema.agentGrant)
         .where(
-          and(eq(schema.agentGrant.userId, userId), inArray(schema.agentGrant.id, previousGrants)),
+          and(
+            eq(schema.agentGrant.userId, userId),
+            inArray(
+              schema.agentGrant.id,
+              db
+                .select({ id: schema.oauthConsent.referenceId })
+                .from(schema.oauthConsent)
+                .where(mine),
+            ),
+          ),
         ),
+      db.delete(schema.oauthConsent).where(mine),
       revokeRefreshTokens(db, userId, clientId),
       db.insert(schema.agentGrant).values({ id: grantId, userId }),
       grantWorkspaces(db, grantId, workspaceIds),
@@ -232,11 +239,11 @@ function grantWorkspaces(db: Db, grantId: string, workspaceIds: string[]) {
 }
 
 /**
- * Revokes a client's refresh tokens for this user: those of `grantId`, and those the device grant
- * issued, which carry no grant (agent-auth.ts agentDeviceGrant).
+ * Revokes a client's refresh tokens for this user: all of them, or with `grantId`, that grant's
+ * and the device grant's, which carry no grant (agent-auth.ts agentGrantClaim).
  */
 function revokeRefreshTokens(db: Db, userId: string, clientId: string, grantId?: string) {
-  const grant = isNull(schema.oauthRefreshToken.referenceId);
+  const { referenceId } = schema.oauthRefreshToken;
   return db
     .update(schema.oauthRefreshToken)
     .set({ revoked: new Date() })
@@ -244,7 +251,7 @@ function revokeRefreshTokens(db: Db, userId: string, clientId: string, grantId?:
       and(
         eq(schema.oauthRefreshToken.userId, userId),
         eq(schema.oauthRefreshToken.clientId, clientId),
-        grantId ? or(eq(schema.oauthRefreshToken.referenceId, grantId), grant) : grant,
+        grantId ? or(eq(referenceId, grantId), isNull(referenceId)) : undefined,
         isNull(schema.oauthRefreshToken.revoked),
       ),
     );

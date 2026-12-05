@@ -3,7 +3,7 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { bearer, jwt, oAuthProxy, organization } from "better-auth/plugins";
 import { oauthDeviceAuthorization } from "@better-auth/oauth-provider";
-import { agentDeviceGrant, agentOAuth } from "./agent-auth.ts";
+import { agentGrantClaim, agentOAuth } from "./agent-auth.ts";
 import { eq } from "drizzle-orm";
 import { createDb, schema } from "../db/index.ts";
 import { isOverloaded } from "../db/retry.ts";
@@ -219,7 +219,7 @@ export function createAuth(
       // only JWTs it hands out are agent access tokens.
       jwt({ disableSettingJwtHeader: true }),
       agentOAuth(env),
-      agentDeviceGrant(env),
+      agentGrantClaim(env),
       // Signing in with the code GitHub sends after an install (routes/github.ts /setup).
       installSignIn({ setupURL: new URL("/api/github/setup", env.BETTER_AUTH_URL).toString() }),
     ],
