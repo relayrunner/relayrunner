@@ -147,6 +147,29 @@ describe("attentionItems", () => {
     ]);
   });
 
+  test("an online machine running out of disk, unless it's already skipped for it", () => {
+    const disk = (freeMb: number) => ({
+      online: true,
+      state: "idle" as const,
+      connectedAt: 0,
+      slots: 1,
+      running: 0,
+      disk: { freeMb, totalMb: 500_000 },
+    });
+    const low = machine({ id: "l", name: "build-box", status: disk(3_000) });
+    const roomy = machine({ id: "r", name: "studio", status: disk(50_000) });
+    const skipped = machine({
+      id: "s",
+      name: "mini",
+      status: disk(10),
+      unhealthy: { cause: "disk_full", failures: 1, retryAt: 0 },
+    });
+    expect(attentionItems([low, roomy, skipped], NO_LIVE_JOBS).map((item) => item.text)).toEqual([
+      "build-box has 2.9 GB of disk left",
+      "mini is skipped because its disk is full",
+    ]);
+  });
+
   test("a runner near or past GitHub's update cutoff, restarted by its owner", () => {
     const runner = (days: number) => ({
       version: "2.329.0",

@@ -219,6 +219,10 @@ export const githubInstallation = sqliteTable("github_installation", {
   // 'all' or 'selected': whether the App sees every repo in the account or a chosen list.
   repositorySelection: text("repository_selection").notNull().default("all"),
   suspendedAt: integer("suspended_at", { mode: "timestamp_ms" }),
+  // The permissions the account granted, by GitHub's name ("pull_requests": "write"), from
+  // installation webhooks and the hourly GET /app/installations. Null until one says. Compared
+  // with what the App asks for (src/github/app-permissions.ts) to tell owners to accept new ones.
+  permissions: text("permissions", { mode: "json" }).$type<Record<string, string>>(),
   // When GitHub's view in this row was observed (a webhook's receivedAt, or a GET
   // /user/installations read). The queue is unordered and retries, so an older observation
   // never overwrites a newer one.
@@ -924,6 +928,59 @@ export const pullRequestPaths = sqliteTable(
   ],
 );
 
+// The failing tests each workflow's latest finished run on a pull request reported, for the comment
+// that lists them (src/checks/failing-tests-comment.ts). Written once a run fails a test, and from
+// then on by every later run of a workflow on that pull request, so fixed tests can be shown. Gone
+// with the installation.
+export const pullRequestTestFailures = sqliteTable(
+  "pull_request_test_failures",
+  {
+    installationId: integer("installation_id")
+      .notNull()
+      .references(() => githubInstallation.id, { onDelete: "cascade" }),
+    repositoryId: integer("repository_id").notNull(),
+    pullRequestNumber: integer("pull_request_number").notNull(),
+    // The workflow's id, or its name when GitHub sent no id.
+    workflow: text("workflow").notNull(),
+    headSha: text("head_sha").notNull(),
+    // The run these came from. Deliveries are unordered, so a row only takes a newer run.
+    runId: integer("run_id").notNull(),
+    runAttempt: integer("run_attempt").notNull(),
+    failing: text("failing", { mode: "json" })
+      .$type<{ name: string; job: string; url: string }[]>()
+      .notNull(),
+    // Tests an earlier run failed that pass now.
+    fixed: text("fixed", { mode: "json" }).$type<string[]>().notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    primaryKey({ columns: [table.repositoryId, table.pullRequestNumber, table.workflow] }),
+    index("pull_request_test_failures_installation_idx").on(table.installationId),
+  ],
+);
+
+// The comment listing a pull request's failing tests: its id on GitHub, so later runs edit it, and
+// the body last written, so an edit that changes nothing isn't sent. `dismissedAt` is set when
+// someone deleted it, and then it isn't posted again on that pull request.
+export const pullRequestTestComment = sqliteTable(
+  "pull_request_test_comment",
+  {
+    installationId: integer("installation_id")
+      .notNull()
+      .references(() => githubInstallation.id, { onDelete: "cascade" }),
+    repositoryId: integer("repository_id").notNull(),
+    pullRequestNumber: integer("pull_request_number").notNull(),
+    commentId: integer("comment_id"),
+    body: text("body"),
+    dismissedAt: integer("dismissed_at", { mode: "timestamp_ms" }),
+    ...timestamps,
+  },
+  (table) => [
+    primaryKey({ columns: [table.repositoryId, table.pullRequestNumber] }),
+    index("pull_request_test_comment_installation_idx").on(table.installationId),
+  ],
+);
+
 // An automatic retry (src/routing/retries.ts): RelayRunner re-ran the relay of a run attempt whose routed
 // job its runner failed, so the next attempt picks again. One row per retried attempt, written
 // before the re-run is asked for, so a redelivered webhook can never retry twice. The next
@@ -1031,6 +1088,9 @@ export const autoJob = sqliteTable(
     cpus: integer("cpus"),
     // A runner order key to try before the rest of the order, or null for the order as it is.
     first: text("first"),
+    // The providers a relay that names labels instead of `auto` pins the job to, as of its last pick,
+    // or null for an auto relay. A pinned job runs on its labels, so size and first don't apply.
+    pinned: text("pinned", { mode: "json" }).$type<string[]>(),
     updatedBy: text("updated_by").references(() => user.id, { onDelete: "set null" }),
     updatedAt: integer("updated_at", { mode: "timestamp_ms" }),
     // The job's last pick. 0 for a size saved before the job's repo routed (planAutoJobs), which
@@ -1994,4 +2054,28 @@ export const evaluation = sqliteTable(
     uniqueIndex("evaluation_run_idx").on(table.repositoryId, table.runId),
     index("evaluation_workspace_idx").on(table.workspaceId, table.createdAt),
   ],
+);
+
+// Stripe events the webhook (src/stripe/webhook.ts) has received, one row per event id. Stripe
+// delivers at least once and retries for days, so this is what makes handling an event happen once:
+// a redelivery of a processed event is acknowledged and skipped. Only what identifies the event is
+// kept; the payload stays in Stripe (Workbench › Events).
+export const stripeEvent = sqliteTable(
+  "stripe_event",
+  {
+    // evt_...
+    id: text("id").primaryKey(),
+    type: text("type").notNull(),
+    livemode: integer("livemode", { mode: "boolean" }).notNull(),
+    // The id of the object the event is about (cus_..., cs_..., pi_...), when it has one.
+    objectId: text("object_id"),
+    // When Stripe created the event, and when it first reached us.
+    stripeCreatedAt: integer("stripe_created_at", { mode: "timestamp_ms" }).notNull(),
+    receivedAt: integer("received_at", { mode: "timestamp_ms" }).notNull(),
+    // Set once a handler finished without throwing (or there was no handler for the type). Null
+    // with an `error` means the last delivery failed and Stripe will retry it.
+    processedAt: integer("processed_at", { mode: "timestamp_ms" }),
+    error: text("error"),
+  },
+  (table) => [index("stripe_event_received_idx").on(table.receivedAt)],
 );

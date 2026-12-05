@@ -126,6 +126,12 @@
   //   cf r2 buckets create --name relayrunner-webhook-dead-letters
   //   cf r2 buckets lifecycle update relayrunner-webhook-dead-letters --rules '[{"id":"expire-30d","enabled":true,"conditions":{"prefix":""},"deleteObjectsTransition":{"condition":{"type":"Age","maxAge":2592000}}}]'
   "r2_buckets": [{ "binding": "DEAD_LETTERS", "bucket_name": "relayrunner-webhook-dead-letters" }],
+  // The CI history archive (archive/README.md): Basin streams that jobs and runs go to before the
+  // hourly cleanup deletes them from D1.
+  "pipelines": [
+    { "stream": "70afd7a0aee64563a4bed1be9766d0f6", "binding": "CI_JOBS_ARCHIVE" },
+    { "stream": "d58e74a7d6f24aaa9256afb55c475eab", "binding": "CI_RUNS_ARCHIVE" },
+  ],
   // Hourly dead-letter growth check (src/ingest/dead-letter-alert.ts), and the 15-minute Actions usage
   // poll (src/providers/actions-billing.ts) plus the relay sweep (src/routing/pick-sweep.ts), the daily price
   // check, and the operator digests at 13:00 UTC, 8 AM US Eastern in winter and 9 AM in summer
@@ -172,6 +178,20 @@
       "binding": "BOAT_OAUTH_CLIENT_SECRET",
       "store_id": "eac3493b9fef4234a832f5f3fdcc8a41",
       "secret_name": "BOAT_OAUTH_CLIENT_SECRET",
+    },
+    // Stripe (docs/stripe.md): a restricted API key and the webhook endpoint's signing secret.
+    // Create each once with (and the same for STRIPE_WEBHOOK_SECRET, whsec_...)
+    //   cf secrets-store secrets create eac3493b9fef4234a832f5f3fdcc8a41 \
+    //     --body "$(jq -n --arg v "rk_test_..." '[{name: "STRIPE_SECRET_KEY", value: $v, scopes: ["workers"]}]')"
+    {
+      "binding": "STRIPE_SECRET_KEY",
+      "store_id": "eac3493b9fef4234a832f5f3fdcc8a41",
+      "secret_name": "STRIPE_SECRET_KEY",
+    },
+    {
+      "binding": "STRIPE_WEBHOOK_SECRET",
+      "store_id": "eac3493b9fef4234a832f5f3fdcc8a41",
+      "secret_name": "STRIPE_WEBHOOK_SECRET",
     },
   ],
   "d1_databases": [

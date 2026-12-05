@@ -51,7 +51,13 @@ To stop sending jobs to a step for a while without losing its place or caps, ope
 3. Blacksmith, capped at 90% of its free minutes
 4. GitHub-hosted, no cap
 
-Self-hosted can appear once. A repeated provider needs a higher cap than its earlier step, or the Router page marks it "Never reached".
+**Your own machines before anyone else's.** Personal runners take only their owner's jobs, so each person's machine goes first for their own work, then the team's shared runners, then GitHub.
+
+1. Personal runners
+2. Shared runners
+3. GitHub-hosted
+
+Self-hosted takes personal and shared runners together, as it always has. To leave one kind out, or give each its own place, open the step's **Personal and shared** button and pick **Personal runners only** or **Shared runners only**, then add the other from **Add runner** if you want it. Each kind of machine can appear once. A repeated provider needs a higher cap than its earlier step, or the Router page marks it "Never reached".
 
 ## Caps
 

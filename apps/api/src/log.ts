@@ -23,6 +23,8 @@ const API_EVENTS = [
   "http.request_failed",
   // GitHub webhooks (src/ingest/webhook-queue.ts).
   "webhook.dead_lettered",
+  // The CI history archive (src/ingest/archive.ts).
+  "archive.send_failed",
   "webhook.dead_letter_not_archived",
   // The Router (src/durable-objects/router.ts).
   "router.requeued",
@@ -52,6 +54,8 @@ const API_EVENTS = [
   "admin.user_role_changed",
   "admin.workspace_deleted",
   "ai.call",
+  "checks.failing_tests_comment",
+  "checks.failing_tests_failed",
   "checks.pr_files_stopped",
   "checks.pull_request_checked",
   "email.no_binding",
@@ -96,6 +100,7 @@ const API_EVENTS = [
   "pick.evaluation",
   "pick.gave_up",
   "pick.not_recorded",
+  "pick.pinned_job",
   "provider.actions_usage_failed",
   "provider.boat_connect_failed",
   "provider.boat_limits_unreadable",
@@ -156,6 +161,9 @@ const API_EVENTS = [
   "provider.blacksmith_cli_run",
   "lint.step",
   "container.step",
+  "stripe.event_received",
+  "stripe.event_failed",
+  "stripe.signature_invalid",
 ] as const;
 
 export type ApiEvent = (typeof API_EVENTS)[number];

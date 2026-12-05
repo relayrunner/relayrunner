@@ -29,6 +29,7 @@ import { unsubscribeRoutes } from "./unsubscribe.ts";
 import { jobTimesRoutes } from "./routes/job-times.ts";
 import { signalRoutes } from "./routes/signals.ts";
 import { statusRoutes } from "./routes/status.ts";
+import { stripeRoutes } from "./routes/stripe.ts";
 import { providerRoutes } from "./routes/providers.ts";
 import { evaluationRoutes } from "./routes/evaluations.ts";
 import { runRoutes } from "./routes/runs.ts";
@@ -78,6 +79,8 @@ app.route("/unsubscribe", unsubscribeRoutes);
 // Webhook dead letters need no session or D1, so they work while D1 is down.
 app.use("/admin/*", requireAccess);
 app.route("/admin/webhooks", adminWebhookRoutes);
+// Stripe's webhook: signed by Stripe, so no session; it opens D1 itself.
+app.route("/stripe", stripeRoutes);
 
 // Everything below sees c.var.auth, c.var.user and c.var.session, and the provider list
 // (withCatalog).

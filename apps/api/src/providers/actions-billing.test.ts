@@ -11,7 +11,7 @@ import {
   REFUSED_RETRY_MS,
 } from "./actions-billing.ts";
 import { createDb, schema } from "../db/index.ts";
-import { syncEnterpriseInstallations } from "../github/enterprise.ts";
+import { syncAppInstallations } from "../github/enterprise.ts";
 import type { Env } from "../env.ts";
 import type { InstallationTask } from "../github/installation-queue.ts";
 import { runInstallationTask } from "../github/installation-tasks.ts";
@@ -465,10 +465,22 @@ describe("enterprise", () => {
           target_type: "Enterprise",
           suspended_at: null,
         },
+        {
+          id: org.installationId,
+          account: { id: 556, login: org.org, type: "Organization" },
+          suspended_at: null,
+          permissions: { pull_requests: "write" },
+        },
       ],
     });
-    await syncEnterpriseInstallations(keyedEnv(), org.db, NOW);
+    await syncAppInstallations(keyedEnv(), org.db, NOW);
     await runActionsUsagePoll(keyedEnv(), NOW);
+    // The same list keeps what each org install granted.
+    const [orgRow] = await org.db
+      .select({ permissions: schema.githubInstallation.permissions })
+      .from(schema.githubInstallation)
+      .where(eq(schema.githubInstallation.id, org.installationId));
+    expect(orgRow!.permissions).toEqual({ pull_requests: "write" });
 
     expect(calls).toContain("/enterprises/found-ent/settings/billing/usage?year=2026&month=11");
     expect(calls.tokens["/enterprises/found-ent/settings/billing/usage"]).toBe(

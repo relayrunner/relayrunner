@@ -102,6 +102,8 @@ checks:
 
 When you set up a repo (routing its jobs, or any CI change), offer `pr-title` and `pr-description` if it has no `relayrunner.yml` yet; suggest `pr-title` only if its commits already follow Conventional Commits. Suggest only linters the repo already uses or would pass. Docs: https://relayrunner.dev/docs/reference/repo-config.md
 
+When a run on a pull request fails a test, the GitHub App posts one comment listing the failing tests with log links and edits it as runs finish. It's on by default; `comments: { failing-tests: false }` in the same file turns it off. Docs: https://relayrunner.dev/docs/reference/repo-config.md#commentsfailing-tests
+
 The same file's `retry: true` (or `false`) turns automatic retries on or off for the repo: the Router re-runs a job whose runner failed it, never one whose own steps failed. Docs: https://relayrunner.dev/docs/concepts/routing.md#automatic-retries
 
 ## When something's wrong

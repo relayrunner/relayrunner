@@ -1,5 +1,6 @@
 import { unhealthyMachinesText } from "@relayrunner/activity";
 import { type LiveJob, type LiveJobs, matches, waitReason } from "./live-jobs.ts";
+import { lowDisk } from "./machine-disk.ts";
 import type { Machine } from "./machines.ts";
 import { isPersonal } from "./personal-runner.ts";
 import { runnerUpdate } from "./runner-update.ts";
@@ -29,7 +30,7 @@ const jobs = (count: number) => (count === 1 ? "1 job" : `${count} jobs`);
  * The Runners page's "Needs attention" list, empty when all is well: machines that jobs are stuck
  * waiting on (offline or paused), queued jobs no runner has the labels for, and runners added from
  * GitHub that GitHub no longer has, machines the Router skips because their jobs keep failing in
- * setup, and machines whose runner GitHub will soon stop sending jobs to. A machine that's offline with nothing waiting on it isn't
+ * setup or that are running out of disk, and machines whose runner GitHub will soon stop sending jobs to. A machine that's offline with nothing waiting on it isn't
  * listed, since laptops come and go, and neither is a teammate's personal runner, which only
  * ever waits on their own jobs.
  */
@@ -57,6 +58,13 @@ export function attentionItems(machines: Machine[], live: LiveJobs): AttentionIt
       });
       continue;
     }
+    const low = lowDisk(machine);
+    if (low !== null && !machine.unhealthy)
+      unhealthy.push({
+        key: `low-disk:${machine.id}`,
+        text: `${machine.name} has ${low} GB of disk left`,
+        fix: { kind: "runner", machine },
+      });
     if (machine.unhealthy)
       unhealthy.push({
         key: `unhealthy:${machine.id}`,

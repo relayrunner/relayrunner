@@ -52,7 +52,10 @@ final class MenuBar: NSObject, NSMenuDelegate {
   private func watch() {
     withObservationTracking {
       item.button?.image = connection.menuBarImage
-      _ = (connection.status, connection.signIn, connection.jobs, connection.repos, connection.running, connection.problem)
+      _ = (
+        connection.status, connection.signIn, connection.jobs, connection.repos, connection.running, connection.problem,
+        connection.stats
+      )
     } onChange: { [weak self] in
       Task { @MainActor in self?.watch() }
     }
@@ -70,6 +73,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
 
   func menuWillOpen(_ menu: NSMenu) {
     isOpen = true
+    connection.refreshStats()
     fitHeader()
   }
 
@@ -146,6 +150,14 @@ struct MenuHeader: View {
         SignInBox(signIn: signIn)
       } else if connection.isOn {
         details
+      }
+      if let stats = connection.stats {
+        Text(stats.summary())
+          .font(.caption)
+          .foregroundStyle(.secondary)
+          .help(stats.since.map { "Since \($0.formatted(date: .abbreviated, time: .omitted))" } ?? "")
+          .padding(.horizontal, 8)
+          .padding(.bottom, 6)
       }
     }
     .padding(.horizontal, 6)

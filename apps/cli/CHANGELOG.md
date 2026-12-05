@@ -1,5 +1,17 @@
 # relayrunner
 
+## 0.28.0
+
+### Minor Changes
+
+- 190b124: `relayrunner init` now checks whether you've signed in on this computer. If you haven't, it explains that the relays only run once the RelayRunner GitHub App is installed and offers to sign in and install it right after writing the changes. `--plan --json` and `--apply --json` report `signedIn`.
+
+## 0.27.2
+
+### Patch Changes
+
+- 35f47ff: `connect` reports how much free disk the machine has left, so the Runners page can warn before a full disk fails jobs.
+
 ## 0.27.1
 
 ### Patch Changes

@@ -34,6 +34,7 @@ import { hostedRunner, runnerWaitUpsert } from "./runner-waits.ts";
 import type { InstallationLookup } from "../github/installations.ts";
 import { parseDate } from "./jobs.ts";
 import { loadPriceBook } from "../providers/prices.ts";
+import { archiveJobDay, type ArchiveStreams } from "./archive.ts";
 import {
   DAY_MS,
   JOB_TIMING_RETENTION_DAYS,
@@ -271,9 +272,13 @@ const UNFINISHED_RETENTION_DAYS = 7;
  * daily rows, job counts, signal days, runner waits and provider spend months past the report's
  * range, drops pull request files past the raw range, and drops unfinished jobs GitHub has given up on. Returns how many job_timing rows went.
  */
-export async function purgeOldJobTimings(db: Db, now = Date.now()): Promise<number> {
+export async function purgeOldJobTimings(
+  db: Db,
+  now = Date.now(),
+  archive: ArchiveStreams = {},
+): Promise<number> {
   // Rolled up first, so a day that has just aged out of the report's range goes in this run.
-  const finished = await rollUpJobTimings(db, now);
+  const finished = await rollUpJobTimings(db, now, archive);
   const retained = new Date(now - JOB_TIMING_RETENTION_DAYS * DAY_MS);
   const [unfinished] = await Promise.all([
     purgeBefore(
@@ -309,9 +314,15 @@ export async function purgeOldJobTimings(db: Db, now = Date.now()): Promise<numb
  * job_timing_daily (and its routed jobs into routed_job_day), oldest first, up to ROLLUP_DAYS_PER_RUN days. Each day's sums and its delete
  * run as one batch, which D1 runs as a transaction, so no job is ever counted twice or lost. A
  * day already partly rolled up (a job that finished late) adds to its rows. Jobs the report
- * doesn't count (skipped, or never run) are dropped without a trace. Returns how many rows went.
+ * doesn't count (skipped, or never run) are dropped from D1. With the archive bound, every job of
+ * the day goes to it first (src/ingest/archive.ts), and a day that doesn't send stays for the next
+ * run. Returns how many rows went.
  */
-export async function rollUpJobTimings(db: Db, now = Date.now()): Promise<number> {
+export async function rollUpJobTimings(
+  db: Db,
+  now = Date.now(),
+  archive: ArchiveStreams = {},
+): Promise<number> {
   const cutoff = new Date(utcDay(now - RAW_RETENTION_DAYS * DAY_MS));
   const d1 = db.$client;
   let moved = 0;
@@ -326,6 +337,7 @@ export async function rollUpJobTimings(db: Db, now = Date.now()): Promise<number
     if (!oldest?.completedAt) break;
     const start = utcDay(oldest.completedAt.getTime());
     const end = start + DAY_MS;
+    if (archive.jobs && !(await archiveJobDay(db, archive.jobs, start, end))) break;
     const [, , deleted] = await d1.batch([
       d1.prepare(ROLLUP_SQL).bind(start, end),
       prepare(db, routedDayRollup(db, start, end)),

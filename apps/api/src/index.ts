@@ -1,5 +1,5 @@
 import { pollActionsUsage } from "./providers/actions-billing.ts";
-import { syncEnterpriseInstallations } from "./github/enterprise.ts";
+import { syncAppInstallations } from "./github/enterprise.ts";
 import { syncSpendInstallations } from "./github/spend-app.ts";
 import { app } from "./app.ts";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
@@ -86,6 +86,7 @@ export default {
   async scheduled(controller, env) {
     const at = new Date(controller.scheduledTime);
     const db = createDb(env.DB);
+    const archive = { jobs: env.CI_JOBS_ARCHIVE, runs: env.CI_RUNS_ARCHIVE };
     await loadCatalog(db);
     const tasks: Record<string, Promise<unknown>> = controller.cron === USAGE_CRON
       ? {
@@ -110,11 +111,11 @@ export default {
             }
           : {
               checkDeadLetterGrowth: checkDeadLetterGrowth(env),
-              purgeOldJobTimings: purgeOldJobTimings(db),
-              purgeOldWorkflowRuns: purgeOldWorkflowRuns(db),
+              purgeOldJobTimings: purgeOldJobTimings(db, at.getTime(), archive),
+              purgeOldWorkflowRuns: purgeOldWorkflowRuns(db, at.getTime(), archive),
               purgeOldActivity: purgeOldActivity(db),
               syncSpendInstallations: syncSpendInstallations(env, at),
-              syncEnterpriseInstallations: syncEnterpriseInstallations(env, db, at),
+              syncAppInstallations: syncAppInstallations(env, db, at),
               syncProviderConnections: syncProviderConnections(env),
               purgeOldProviderUsage: purgeOldProviderUsage(db, at),
               purgeExpiredAiAnswers: purgeExpiredAiAnswers(db, at.getTime()),

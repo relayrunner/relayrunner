@@ -11,6 +11,8 @@ export interface GitHubInstallation {
   account: { id: number; login: string; type: string } | null;
   repository_selection: "all" | "selected";
   suspended_at: string | null;
+  // What the account granted, by GitHub's permission name. Left out when not known.
+  permissions?: Record<string, string> | null;
 }
 
 // Installations of this GitHub App that the user's token can see: accounts the user owns or

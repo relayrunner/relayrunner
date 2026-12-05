@@ -12,6 +12,7 @@ import { type Db, schema } from "../db/index.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
 import { testAccounts } from "./operator-pings.ts";
 import { ROUTE_LABEL_PREFIX, ROUTE_TTL_MS } from "../routing/routing.ts";
+import { leadReason, type SetupReason } from "../reports/unroutable.ts";
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -30,13 +31,6 @@ export type RoutingRange = keyof typeof ROUTING_RANGES;
 export type UnroutableReason =
   | { kind: "routing"; provider: string; reason: string; count: number }
   | { kind: "setup"; provider: null; reason: SetupReason; count: number };
-
-export type SetupReason =
-  | "install_suspended"
-  | "no_repo_access"
-  | "runner_group"
-  | "unreadable_job"
-  | "other";
 
 export interface RoutingBucket {
   start: string;
@@ -93,15 +87,6 @@ export function p95(values: number[]): number | null {
   return sorted[Math.ceil(sorted.length * 0.95) - 1]!;
 }
 
-/** Which setup problem a relay that failed before the runner order hit, from its message. */
-export function setupReason(message: string): SetupReason {
-  if (/installation is suspended/i.test(message)) return "install_suspended";
-  if (/doesn't have access to/i.test(message)) return "no_repo_access";
-  if (/runner group/i.test(message)) return "runner_group";
-  if (/couldn't read this job/i.test(message)) return "unreadable_job";
-  return "other";
-}
-
 type Walk = { skipped?: { key: string; reason: string }[]; notInOrder?: string[] } | null;
 
 /** The distinct reasons one failed relay gives, from its `job.unroutable` event data. */
@@ -109,10 +94,7 @@ export function unroutableReasons(
   data: Record<string, unknown>,
 ): Omit<UnroutableReason, "count">[] {
   const walk = (data.walk ?? null) as Walk;
-  if (!walk) {
-    const message = typeof data.reason === "string" ? data.reason : "";
-    return [{ kind: "setup", provider: null, reason: setupReason(message) }];
-  }
+  if (!walk) return [leadReason(data) as Omit<UnroutableReason, "count">];
   const reasons = [
     ...(walk.skipped ?? []).map((step) => ({ provider: step.key, reason: step.reason })),
     ...(walk.notInOrder ?? []).map((key) => ({ provider: key, reason: "not_in_order" })),

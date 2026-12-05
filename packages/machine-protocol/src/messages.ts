@@ -101,6 +101,15 @@ export const StatusMessage = z.object({
   // The actions/runner version new jobs run on now. It changes from the one in `hello` when the
   // CLI updates the runner while connected. Missing from CLIs older than that.
   runnerVersion: z.string().min(1).optional(),
+  // Free and total space on the disk the runner works on, in MB. Missing from CLIs older than that,
+  // and dropped when it doesn't parse rather than refusing the status.
+  disk: z
+    .object({
+      freeMb: z.number().int().nonnegative(),
+      totalMb: z.number().int().positive(),
+    })
+    .optional()
+    .catch(undefined),
 });
 
 // How much CPU and memory a job used, sampled every few seconds while its runner ran. CPU is a

@@ -95,10 +95,11 @@ jobs:
 | `machine: auto`                            | Any of your machines, at its own size                  |
 | No inputs at all                           | Every provider in your runner order, at the job's size |
 
-- **The size** is the one you picked for the job on the Router page, or the workspace's **Default size** under **Settings** there. It starts at 2 vCPU. To pick one, find the workflow under **Workflows** and click its auto jobs. For a repo that isn't routed yet, pick sizes in **Route a repo** on the same page; they apply from the first run.
+- **The size** is the one you picked for the job on the Router page, or the workspace's **Default size** under **Settings** there. It starts at 2 vCPU. To pick one, find the job under **Jobs** and open its vCPU menu. For a repo that isn't routed yet, pick sizes in **Route a repo** on the same page; they apply from the first run.
 - **A provider without that size** uses its next size up. If it has nothing that big, the job skips it, and the Activity page says why. GitHub-hosted has standard runners up to 2 vCPU.
-- **Try first**, next to the size, sends one job to a provider before the rest of your runner order. If the provider is in the order more than once, only its first step moves up.
-- A workflow whose relays all name their labels shows as **Pinned** under Workflows. Its sizes stay in the file.
+- **Runs on**, next to the size, sends one job to a provider before the rest of your runner order. Only providers in the order can be picked. If the provider is in the order more than once, only its first step moves up.
+- A job whose relay names its labels shows under **Jobs** as set in its workflow file. Its size and runner stay in the file.
+- A job shows under **Jobs** once it has run with the RelayRunner GitHub App installed.
 - Auto sizes are Linux x64 unless the relay sets `os` or `arch`.
 
 ## Output

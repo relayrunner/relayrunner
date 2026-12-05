@@ -4,21 +4,25 @@
   <channel>
     <title>RelayRunner for Mac</title>
     <item>
-      <title>0.9.0</title>
-      <pubDate>Wed, 02 Dec 2026 02:25:44 +0000</pubDate>
-      <sparkle:version>0.9.0</sparkle:version>
-      <sparkle:shortVersionString>0.9.0</sparkle:shortVersionString>
+      <title>0.10.0</title>
+      <pubDate>Fri, 04 Dec 2026 21:29:28 +0000</pubDate>
+      <sparkle:version>0.10.0</sparkle:version>
+      <sparkle:shortVersionString>0.10.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
       <description sparkle:format="markdown"><![CDATA[
 
 ### New
 
-- Settings › Linux VMs can keep each repo's Docker images between jobs, with a size per repo.
+- The menu shows how many jobs your Mac ran today, and how many it has run in all and for how long. It counts every job the Mac has kept a record of, and hovering over the line shows when counting started.
 
-Includes the relayrunner CLI 0.27.0.
+### Fixes and improvements
+
+- Settings › About shows Check for Updates, and Settings › General shows the automatic update toggle, the first time you open Settings after launch. Before, they could stay hidden until you restarted the app.
+
+Includes the relayrunner CLI 0.28.0.
 ]]></description>
       <sparkle:fullReleaseNotesLink>https://github.com/relayrunner/relayrunner/blob/main/apps/mac/CHANGELOG.md</sparkle:fullReleaseNotesLink>
-      <enclosure url="https://github.com/relayrunner/relayrunner/releases/download/mac-v0.9.0/RelayRunner-0.9.0.zip" sparkle:edSignature="ATur+9nM9O0o4jg7oZgfhkEYGmeM/7ERSVUj904oTj5Pb+HF/v2sGeakCerEQ2MkAN9WaM7cdnl18UF21t4+DQ==" length="3307899" type="application/octet-stream"/>
+      <enclosure url="https://github.com/relayrunner/relayrunner/releases/download/mac-v0.10.0/RelayRunner-0.10.0.zip" sparkle:edSignature="esLO1Bs6UKUpW3OHlCmiAIg529WKWXqEOfw+0CSKwnl2SGdg0U1RRQHeZEDjgK1y7R5ysykdw7MKEaH2NsTSAg==" length="3328972" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>

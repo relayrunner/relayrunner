@@ -27,6 +27,7 @@ LOG_ENV=development
 # Containers need Docker locally.
 # CONTAINER_RUNNER_ORGS=your-org
 
+# STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET come from the Secrets Store too (docs/stripe.md).
 # GITHUB_APP_PRIVATE_KEY and GITHUB_CHECKS_APP_PRIVATE_KEY come from the Secrets Store, not this
 # file. Seed the local store once; see README.md (Deploy) for the PKCS#8 conversion:
 #   npx wrangler secrets-store secret create eac3493b9fef4234a832f5f3fdcc8a41 --name GITHUB_APP_PRIVATE_KEY --scopes workers -c apps/api/wrangler.jsonc

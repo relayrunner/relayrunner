@@ -21,6 +21,7 @@ import { requireUser } from "../middleware/session.ts";
 import { adminAiRoutes } from "./admin-ai.ts";
 import { adminPriceRoutes } from "./admin-prices.ts";
 import { adminProviderRoutes } from "./admin-providers.ts";
+import { adminStripeRoutes } from "./admin-stripe.ts";
 import { USER_ROLES } from "../auth/roles.ts";
 import { AppError } from "@relayrunner/errors";
 import { log } from "../log.ts";
@@ -48,6 +49,7 @@ export const adminRoutes = new Hono<AppEnv>()
   .route("/ai", adminAiRoutes)
   .route("/prices", adminPriceRoutes)
   .route("/providers", adminProviderRoutes)
+  .route("/stripe", adminStripeRoutes)
   // Routing health across workspaces (src/operator/admin-routing.ts), over the last 24 hours or 7 days.
   .get("/routing", async (c) => {
     const range = (c.req.query("range") ?? "24h") as RoutingRange;

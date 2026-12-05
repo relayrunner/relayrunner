@@ -110,6 +110,8 @@ export type Machine = {
      */
     slots?: number;
     running?: number;
+    /** Free and total MB on the disk its runner works on, from a CLI that reports it. */
+    disk?: { freeMb: number; totalMb: number };
   };
 };
 

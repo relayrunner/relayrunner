@@ -10,6 +10,8 @@
 //     pr-description: true      # or { min-length: 50 } to ask for more than a line
 //     lint: [oxlint, oxfmt]     # or { tools: [oxlint], paths: ["apps/**"] } to scope it
 //   retry: true                 # or { runner: other, max: 2 }, or false to turn it off here
+//   comments:
+//     failing-tests: false      # no pull request comment listing failing tests (on by default)
 
 import { parse } from "yaml";
 import { z } from "zod";
@@ -55,6 +57,7 @@ const schema = z
     retry: z
       .union([z.boolean(), retrySettingsSchema.omit({ enabled: true }).partial().strict()])
       .optional(),
+    comments: z.object({ "failing-tests": z.boolean().optional() }).strict().optional(),
   })
   .strict()
   .nullable();
@@ -77,6 +80,8 @@ export type ConfigResult =
       prDescription: { minLength: number } | null;
       lint: LintConfig | null;
       retry: Partial<RetrySettings> | false | null;
+      // The pull request comment listing failing tests. On unless the file turns it off.
+      failingTestsComment: boolean;
     }
   | { kind: "invalid"; path: string; error: string };
 
@@ -114,6 +119,7 @@ export function parseRepoConfig(path: string, text: string): ConfigResult {
         ? { tools: dedupe(lint), paths: [] }
         : { tools: dedupe(lint.tools), paths: lint.paths ?? [] },
     retry: retry === true ? {} : (retry ?? null),
+    failingTestsComment: result.data?.comments?.["failing-tests"] !== false,
   };
 }
 

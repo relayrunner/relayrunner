@@ -1,5 +1,6 @@
 import {
   byRunnerKey,
+  MACHINE_RUNNERS,
   RETRY_RUNNERS,
   RUNNER_KEYS,
   retrySettingsSchema,
@@ -248,6 +249,8 @@ export const RouteWalk = z.object({
   skipped: z.array(
     z.object({
       key: z.enum(RUNNER_KEYS),
+      // A Self-hosted step narrowed to personal or shared runners.
+      runners: z.enum(MACHINE_RUNNERS).optional(),
       // Walks kept before other hosted providers say not_blacksmith_label.
       reason: z.preprocess(
         (reason) => (reason === "not_blacksmith_label" ? "not_provider_label" : reason),

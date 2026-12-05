@@ -131,6 +131,7 @@ describe("parseRepoConfig", () => {
       prDescription: null,
       lint: null,
       retry: null,
+      failingTestsComment: true,
     });
     expect(parseRepoConfig("p", "")).toEqual({
       kind: "config",
@@ -139,6 +140,7 @@ describe("parseRepoConfig", () => {
       prDescription: null,
       lint: null,
       retry: null,
+      failingTestsComment: true,
     });
     expect(parseRepoConfig("p", "checks:\n  pr-title:\n    types: feat, fix\n")).toEqual({
       kind: "config",
@@ -147,6 +149,7 @@ describe("parseRepoConfig", () => {
       prDescription: null,
       lint: null,
       retry: null,
+      failingTestsComment: true,
     });
   });
 
@@ -164,6 +167,14 @@ describe("parseRepoConfig", () => {
       "invalid",
     );
     expect(parseRepoConfig("p", "checks:\n  pr-description:\n    min: 5\n").kind).toBe("invalid");
+  });
+
+  test("keeps the failing tests comment on unless it's turned off", () => {
+    expect(parseRepoConfig("p", "comments:\n  failing-tests: false\n")).toMatchObject({
+      failingTestsComment: false,
+    });
+    expect(parseRepoConfig("p", "comments: {}\n")).toMatchObject({ failingTestsComment: true });
+    expect(parseRepoConfig("p", "comments:\n  failing: false\n").kind).toBe("invalid");
   });
 
   test("reads retry as on, off, or with settings", () => {
