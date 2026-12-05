@@ -1,8 +1,8 @@
-import { CircleDollarSignIcon, GaugeIcon, LayersIcon, type LucideIcon } from "lucide-react";
 import { DOCS_URL } from "@/components/site-footer";
 import { api } from "@/lib/api";
 import { triggerText } from "@/lib/runs";
 import { reportQuery, type TimeRange } from "@/lib/time-range";
+import { plural } from "@/lib/job-times";
 export type SignalArea = "speed" | "cost" | "complexity";
 export type SignalId =
   | "no-concurrency"
@@ -22,6 +22,10 @@ export type SignalRow = {
   workflowPath: string | null;
   /** On Waiting for a runner rows, the runner the jobs went to, for its panel. */
   runnerKey: string | null;
+  /** On runner rows, the runs-on labels the subject names. */
+  labels: string[] | null;
+  /** On runner rows for jobs RelayRunner routed to a runner added from GitHub, its name. */
+  runnerName: string | null;
   count: number;
   minutes: number;
   cost: number;
@@ -152,14 +156,10 @@ export function getSignalRuns(row: SignalRowRef, range: TimeRange, filter: Signa
   return api<SignalRunsReport>(`/signals/runs?${query(range, filter, extra)}`);
 }
 
-export const AREAS: Record<SignalArea, { title: string; question: string; icon: LucideIcon }> = {
-  speed: { title: "Speed", question: "Why is CI slow?", icon: GaugeIcon },
-  cost: { title: "Cost", question: "Why does CI cost this much?", icon: CircleDollarSignIcon },
-  complexity: {
-    title: "Complexity",
-    question: "Is CI doing more than it needs to?",
-    icon: LayersIcon,
-  },
+export const AREAS: Record<SignalArea, { title: string }> = {
+  speed: { title: "Speed" },
+  cost: { title: "Cost" },
+  complexity: { title: "Complexity" },
 };
 
 type Link = { label: string; href: string };
@@ -174,6 +174,10 @@ export const SIGNAL_COPY: Record<
     area: SignalArea;
     title: string;
     about: string;
+    /** One line on what turned up, from the signal's count. */
+    found: (count: number) => string;
+    /** One line on what the signal looked for and didn't find. */
+    passed: string;
     subject: string;
     count: string;
     minutes: string;
@@ -188,6 +192,8 @@ export const SIGNAL_COPY: Record<
     title: "No concurrency limit",
     about:
       "These runs kept going after someone pushed again to the same branch. A concurrency group with cancel-in-progress stops the older run when a newer one starts. Minutes count from when the newer run started. Your default branch is left out.",
+    found: (n: number) => `${plural(n, "run")} kept going after a newer push to the same branch.`,
+    passed: "No run kept going after a newer push to its branch.",
     subject: "Workflow",
     count: "Runs superseded",
     minutes: "Minutes",
@@ -198,6 +204,8 @@ export const SIGNAL_COPY: Record<
     title: "Same commit runs twice",
     about:
       "These workflows ran for the same commit from both push and pull_request. Limiting push to your default branch keeps the pull request run. Minutes and spend are the push runs.",
+    found: (n: number) => `${plural(n, "commit")} ran a workflow from both push and pull_request.`,
+    passed: "No commit ran a workflow from both push and pull_request.",
     subject: "Workflow",
     count: "Commits",
     minutes: "Minutes",
@@ -208,6 +216,9 @@ export const SIGNAL_COPY: Record<
     title: "Short jobs rounded up",
     about:
       "GitHub bills each job by the whole minute. These jobs finished in under a minute on a billed runner, so you paid for time they didn't use. Minutes and spend are the unused part.",
+    found: (n: number) =>
+      `${plural(n, "job")} finished in under a minute and were billed for a whole one.`,
+    passed: "No job on a billed runner finished in under a minute.",
     subject: "Job",
     count: "Jobs under 1m",
     minutes: "Unused minutes",
@@ -218,6 +229,8 @@ export const SIGNAL_COPY: Record<
     title: "Waiting for a runner",
     about:
       "These jobs waited more than a minute after GitHub queued them before a runner took them. That happens when every runner with these labels is busy, or when the account hits its limit on jobs running at once. Adding a step to your runner order sends them somewhere free instead.",
+    found: (n: number) => `${plural(n, "job")} waited over a minute for a runner.`,
+    passed: "No job waited over a minute for a runner.",
     subject: "Runner",
     count: "Jobs waited",
     minutes: "Minutes waited",
@@ -230,6 +243,8 @@ export const SIGNAL_COPY: Record<
     title: "One job sets the pace",
     about:
       "This job ran alongside the others in its run and was still going after they all finished, so the run waited on it alone. Minutes are that wait. Splitting the job or giving it a faster runner shortens every run.",
+    found: (n: number) => `${plural(n, "run")} waited on one job after the rest had finished.`,
+    passed: "No run waited on one job after the rest had finished.",
     subject: "Job",
     count: "Finished last",
     minutes: "Minutes alone",
@@ -241,6 +256,8 @@ export const SIGNAL_COPY: Record<
     title: "Flaky jobs",
     about:
       "These jobs failed in one of their steps and then passed when the run was tried again, so the failure likely wasn't the change. Minutes and spend are the failed attempts.",
+    found: (n: number) => `${plural(n, "job")} failed, then passed when the run was tried again.`,
+    passed: "No job failed and then passed when the run was tried again.",
     subject: "Job",
     count: "Passed on re-run",
     minutes: "Failed minutes",
@@ -250,6 +267,8 @@ export const SIGNAL_COPY: Record<
     title: "Runner failures",
     about:
       "These jobs failed before any of their steps started, so the runner was the problem, not your code. Automatic retries can send them to another runner.",
+    found: (n: number) => `${plural(n, "job")} failed before any of their steps started.`,
+    passed: "Every job that failed got as far as its first step.",
     subject: "Runner",
     count: "Jobs failed",
     minutes: "Failed minutes",
@@ -260,6 +279,8 @@ export const SIGNAL_COPY: Record<
     title: "Docs changes run CI",
     about:
       "These workflows ran for pull requests that only changed docs, or for commits titled as docs changes, such as docs: fix a typo. Path filters let a workflow skip changes that only touch docs.",
+    found: (n: number) => `${plural(n, "run")} were for changes that only touched docs.`,
+    passed: "No workflow ran for a change that only touched docs.",
     subject: "Workflow",
     count: "Docs runs",
     minutes: "Minutes",
@@ -270,6 +291,9 @@ export const SIGNAL_COPY: Record<
     title: "Full matrix on every branch",
     about:
       "These workflows started 10 or more jobs for a push or pull request on a branch other than your default. A smaller matrix before merge, with the full one on your default branch, still catches most problems.",
+    found: (n: number) =>
+      `${plural(n, "run")} started 10 or more jobs on a branch other than your default.`,
+    passed: "No run started 10 or more jobs outside your default branch.",
     subject: "Workflow",
     count: "Runs with 10+ jobs",
     minutes: "Minutes",

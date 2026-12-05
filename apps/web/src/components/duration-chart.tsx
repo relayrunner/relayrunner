@@ -1,20 +1,39 @@
 import { ChartColumnStackedIcon, ChartLineIcon } from "lucide-react";
+import {
+  aroundText,
+  ChartStats,
+  FINISHED_FORMAT,
+  type Hovered,
+  HoverReport,
+} from "@/components/chart-stats";
 import { Count } from "@/components/count";
 import { memo, type ReactNode, useMemo, useState } from "react";
 import {
-  ChartTip,
-  DAY_FORMAT,
-  HOUR_FORMAT,
-  OrderAxis,
-  roundStep,
-  thinLabels,
+  Area,
+  CartesianGrid,
+  ComposedChart,
+  Line,
+  ReferenceLine,
+  Scatter,
+  XAxis,
+  YAxis,
+  ZIndexLayer,
+  useActiveTooltipLabel,
+  usePlotArea,
+  useXAxisScale,
+  useYAxisScale,
+} from "recharts";
+import {
+  orderAxis,
+  rowAt,
+  TIP_CARD,
   TipHead,
   TipNote,
-  TipRow,
   TipStats,
-  topRounded,
   useWidth,
 } from "@/components/chart-parts";
+import { type StackedBucket, StackedBars } from "@/components/stacked-bars";
+import { ChartContainer, ChartTooltip } from "@/components/ui/chart";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -28,17 +47,22 @@ import {
   bucketMsFor,
   chartStart,
   groupsByCount,
+  MIN_TYPICAL,
   rollingSpreads,
+  type Spread,
+  typicalChange,
+  typicalOf,
 } from "@/lib/chart-trend";
-import { DAY_MS, HOUR_MS, niceStep, plural } from "@/lib/job-times";
-import { type HistoryJob, isFailure, type JobUsage, type Run } from "@/lib/runs";
+import { DAY_MS, HOUR_MS, niceStep, plural, spanText } from "@/lib/job-times";
+import { type HistoryJob, type JobUsage, type Result, resultOf, type Run } from "@/lib/runs";
 import { readFlag, saveFlag } from "@/lib/stored-flag";
 import { formatMemory } from "@/lib/device";
-import { formatTime, startOfDay, startOfHours, zoneFormat } from "@/lib/time-zone";
+import { formatTime, startOfHours } from "@/lib/time-zone";
 import { resolveRange, type TimeRange } from "@/lib/time-range";
 import { cn, count, elapsed, percent } from "@/lib/utils";
+import { ShareChart } from "@/components/chart-card";
+import { CHART_CARD, SHARE_HIDE } from "@/lib/chart-share";
 
-type Result = "success" | "failed" | "cancelled";
 /** How many runs or jobs ended each way from `at`, in one bar or less. */
 export type Tally = { at: number } & Record<Result, number>;
 
@@ -56,15 +80,13 @@ export type ChartPoint = {
 };
 
 // `z` is the drawing order: failures last, so they sit on top where dots crowd.
-const RESULT: Record<Result, { label: string; color: string; z: number }> = {
-  success: { label: "Succeeded", color: "var(--rr-go)", z: 1 },
-  failed: { label: "Failed", color: "var(--rr-del)", z: 2 },
-  cancelled: { label: "Cancelled", color: "var(--rr-mute)", z: 0 },
+const RESULT: Record<Result, { label: string; adjective: string; color: string; z: number }> = {
+  success: { label: "Succeeded", adjective: "successful", color: "var(--rr-go)", z: 1 },
+  failed: { label: "Failed", adjective: "failed", color: "var(--rr-del)", z: 2 },
+  cancelled: { label: "Cancelled", adjective: "cancelled", color: "var(--rr-mute)", z: 0 },
 };
 /** Legend order, and bottom to top in a stacked bar. */
 const RESULTS: Result[] = ["success", "failed", "cancelled"];
-const resultOf = (conclusion: string | null): Result =>
-  conclusion === "success" ? "success" : isFailure(conclusion) ? "failed" : "cancelled";
 
 type Metric = "duration" | "cpu" | "memory";
 /** What the dots can show: how long each took, or the CPU or memory it used (p95). */
@@ -83,7 +105,7 @@ const METRIC: Record<
     value: (point) => point.ms,
     scale: (max) => yScale(Math.max(max, 1000), niceStep(Math.max(max, 1000) / 3)),
     tickText: axisTime,
-    tipText: (point) => elapsed(point.ms),
+    tipText: (point) => spanText(point.ms),
   },
   cpu: {
     label: "P95 CPU",
@@ -105,16 +127,18 @@ const METRIC: Record<
 const METRICS: Metric[] = ["duration", "cpu", "memory"];
 
 const HEIGHT = 168;
-const PAD = { top: 8, right: 8, bottom: 22, left: 40 };
-const PLOT_HEIGHT = HEIGHT - PAD.top - PAD.bottom;
+const MARGIN = { top: 8, right: 8, bottom: 0, left: 0 };
+const Y_WIDTH = 40;
 const BARS_FLAG = "rr:history-chart-bars";
 const DAILY_FLAG = "rr:history-chart-daily";
 
 /**
  * How long one workflow's (or job's) runs took over the page's range, one dot per run in the order
  * they finished: the median of nearby runs as a line, the middle 80% shaded around it, and each
- * failure marked on top. Quiet hours take no room. Cancelled runs are hidden until their legend
- * entry is pressed. Or how many finished per bucket, by result, on a clock-time axis.
+ * failure marked on top. Quiet hours take no room, and cancelled runs show only when picked. Above it,
+ * the p50, p90 and max of the successes (or of the result picked), or of those around the hovered
+ * dot. Or how many finished per
+ * bucket, by result, on a clock-time axis. Pressing a result in the legend shows only that result.
  */
 export const DurationChart = memo(function DurationChart({
   points: all,
@@ -123,7 +147,12 @@ export const DurationChart = memo(function DurationChart({
   group,
   onGroup,
   groupLabel,
+  result: filter,
+  onResult,
+  prior,
+  capped,
 }: {
+  /** Every result's, so the legend can count them all; `result` picks which show. */
   points: ChartPoint[];
   range: TimeRange;
   /** "run" or "job". */
@@ -134,15 +163,34 @@ export const DurationChart = memo(function DurationChart({
   onGroup: (group: string | undefined) => void;
   /** What a group is, such as "Workflow". */
   groupLabel: string;
+  /** The one result shown, from the page's Result filter. Left out, all but cancelled. */
+  result?: Result;
+  /** Gets undefined when the shown result is pressed again. Left out, the chart keeps its own. */
+  onResult?: (result: Result | undefined) => void;
+  /**
+   * The stretch before the range, for the typical time's change: its points (undefined while they
+   * load) and what it is, such as "the 7 days before". Left out or null, no change is shown.
+   */
+  prior?: { points: ChartPoint[] | undefined; phrase: string } | null;
+  /** How many the list stops at, when it stopped short of the whole range. */
+  capped?: number;
 }) {
   const [bars, setBars] = useState(() => readFlag(BARS_FLAG));
   // The count view's bars a day each, whatever the range, rather than as many as fit.
   const [daily, setDaily] = useState(() => readFlag(DAILY_FLAG));
   const [picked, setMetric] = useState<Metric>("duration");
-  const [showCancelled, setShowCancelled] = useState(false);
+  const [own, setOwn] = useState<Result>();
+  // The median, p90 and most of the successes around the hovered dot, in place of the range's.
+  const [hovered, setHovered] = useState<Hovered>();
+  const result = onResult ? filter : own;
+  const pick = onResult ?? setOwn;
   const groups = useMemo(() => groupsByCount(all.map((point) => point.group)), [all]);
   const shown = group !== undefined && groups.includes(group) ? group : groups[0];
-  const points = useMemo(() => all.filter((point) => point.group === shown), [all, shown]);
+  const inGroup = useMemo(() => all.filter((point) => point.group === shown), [all, shown]);
+  const points = useMemo(
+    () => (result ? inGroup.filter((point) => point.result === result) : inGroup),
+    [inGroup, result],
+  );
   const sampled = useMemo(() => points.filter((point) => point.usage), [points]);
   // CPU and memory only when some of what's shown reported them.
   const metric = sampled.length > 0 ? picked : "duration";
@@ -163,9 +211,20 @@ export const DurationChart = memo(function DurationChart({
   });
   const counts = useMemo(() => {
     const totals: Record<Result, number> = { success: 0, failed: 0, cancelled: 0 };
-    for (const point of points) totals[point.result]++;
+    for (const point of inGroup) totals[point.result]++;
     return totals;
-  }, [points]);
+  }, [inGroup]);
+  // The typical time is of the successes, since a failure can end early, or of the result picked.
+  const typicalResult = result ?? "success";
+  const typical = useMemo(() => typicalOf(timesOf(points, typicalResult)), [points, typicalResult]);
+  const priorPoints = prior?.points;
+  const change = useMemo(
+    () =>
+      capped || !priorPoints
+        ? null
+        : typicalChange(typical, typicalOf(timesOf(priorPoints, typicalResult, shown))),
+    [capped, priorPoints, typical, shown, typicalResult],
+  );
   // Only the bar view needs them.
   const tallies = useMemo(
     () =>
@@ -189,7 +248,7 @@ export const DurationChart = memo(function DurationChart({
   const name = groups.length > 1 ? `${shown} ${noun}s` : `${noun}s`;
 
   return (
-    <div className="grid gap-3 rounded-xl border bg-card px-4 pt-3 pb-4">
+    <div {...CHART_CARD} className="grid gap-3 rounded-xl border bg-card px-4 pt-3 pb-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         {!bars && sampled.length > 0 ? (
           <div role="group" aria-label="Measure" className="flex gap-1">
@@ -216,7 +275,12 @@ export const DurationChart = memo(function DurationChart({
               value={shown}
               onValueChange={(next) => onGroup(next === groups[0] ? undefined : next)}
             >
-              <SelectTrigger size="sm" aria-label={groupLabel} className="h-7 min-w-0 max-w-64">
+              <SelectTrigger
+                {...SHARE_HIDE}
+                size="sm"
+                aria-label={groupLabel}
+                className="h-7 min-w-0 max-w-64"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent align="end">
@@ -230,6 +294,7 @@ export const DurationChart = memo(function DurationChart({
           )}
           {bars && spansDays && (
             <Button
+              {...SHARE_HIDE}
               size="xs"
               variant={daily ? "secondary" : "ghost"}
               aria-pressed={daily}
@@ -241,7 +306,7 @@ export const DurationChart = memo(function DurationChart({
               Per day
             </Button>
           )}
-          <div role="group" aria-label="Chart" className="flex gap-1">
+          <div role="group" aria-label="Chart" {...SHARE_HIDE} className="flex gap-1">
             <ChartToggle label="Duration" pressed={!bars} onClick={() => choose(false)}>
               <ChartLineIcon />
             </ChartToggle>
@@ -249,15 +314,26 @@ export const DurationChart = memo(function DurationChart({
               <ChartColumnStackedIcon />
             </ChartToggle>
           </div>
+          <ShareChart name={bars ? `${noun}s-per-${per}` : `${noun}-times`} />
         </div>
       </div>
+      {!bars && metric === "duration" && points.length > 0 && (
+        <TimeStats
+          typical={typical}
+          hovered={hovered}
+          noun={`${RESULT[typicalResult].adjective} ${noun}`}
+          change={change}
+          phrase={prior?.phrase}
+          capped={capped ? `newest ${count(capped)} ${noun}s` : undefined}
+        />
+      )}
       <div ref={ref} className="relative" style={{ height: HEIGHT }}>
         {points.length === 0 ? (
           <p className="grid h-full place-items-center text-sm text-muted-foreground">
             No finished {noun}s in this range.
           </p>
         ) : frame.width === 0 ? null : bars ? (
-          <Bars
+          <ResultBars
             tallies={tallies}
             frame={frame}
             bucketMs={bucketMs}
@@ -267,7 +343,8 @@ export const DurationChart = memo(function DurationChart({
           <Trend
             points={metric === "duration" ? points : sampled}
             metric={metric}
-            showCancelled={showCancelled}
+            showCancelled={result === "cancelled"}
+            onHover={setHovered}
             width={frame.width}
             label={`${METRIC[metric].label} of each of the ${name}, in order: the median of nearby ${noun}s, the middle 80%, and each failure`}
           />
@@ -277,8 +354,8 @@ export const DurationChart = memo(function DurationChart({
         <ResultLegend
           counts={counts}
           trend={!bars}
-          showCancelled={showCancelled}
-          onCancelled={() => setShowCancelled(!showCancelled)}
+          active={result}
+          onPick={(next) => pick(next === result ? undefined : next)}
         />
         {!bars &&
           (metric === "duration" ? (
@@ -320,15 +397,18 @@ export const CountChart = memo(function CountChart({
   const per = perBar(bucketMs);
 
   return (
-    <div className="grid gap-3 rounded-xl border bg-card px-4 pt-3 pb-4">
-      <h2 className="text-sm font-medium first-letter:uppercase">{`${noun}s per ${per}`}</h2>
+    <div {...CHART_CARD} className="grid gap-3 rounded-xl border bg-card px-4 pt-3 pb-4">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-sm font-medium first-letter:uppercase">{`${noun}s per ${per}`}</h2>
+        <ShareChart name={`${noun}s-per-${per}`} />
+      </div>
       <div ref={ref} className="relative" style={{ height: HEIGHT }}>
         {total === 0 ? (
           <p className="grid h-full place-items-center text-sm text-muted-foreground">
             No finished {noun}s in this range.
           </p>
         ) : frame.width === 0 ? null : (
-          <Bars
+          <ResultBars
             tallies={tallies}
             frame={frame}
             bucketMs={bucketMs}
@@ -345,43 +425,49 @@ export const CountChart = memo(function CountChart({
 
 /**
  * Each result's mark, name and count. Under a trend, succeeded shows as the line and its band, and
- * cancelled is a switch that shows or hides those runs.
+ * cancelled, which the trend leaves out, looks off unless it's picked. With `onPick`, pressing one
+ * shows only that result.
  */
 function ResultLegend({
   counts,
   trend,
-  showCancelled,
-  onCancelled,
+  active,
+  onPick,
 }: {
   counts: Record<Result, number>;
   trend?: boolean;
-  showCancelled?: boolean;
-  onCancelled?: () => void;
+  active?: Result;
+  onPick?: (result: Result) => void;
 }) {
   return (
     <ul className="flex flex-wrap gap-x-5 gap-y-1">
       {RESULTS.map((result) => {
+        const off = active ? active !== result : trend && result === "cancelled";
+        const label = RESULT[result].label;
         const entry = (
           <>
             {trend && result === "success" ? <TrendMark /> : <ResultMark result={result} />}
-            {RESULT[result].label}
+            {label}
             <span className="font-medium text-foreground tabular-nums">
               <Count value={counts[result]} />
             </span>
           </>
         );
         return (
-          <li key={result} className="inline-flex items-center gap-1.5">
-            {trend && result === "cancelled" ? (
+          <li
+            key={result}
+            className={cn(
+              "inline-flex items-center gap-1.5",
+              off && "opacity-60 [&_span]:text-muted-foreground",
+            )}
+          >
+            {onPick ? (
               <button
                 type="button"
-                aria-pressed={showCancelled}
-                title={showCancelled ? "Hide cancelled" : "Show cancelled"}
-                onClick={onCancelled}
-                className={cn(
-                  "-mx-1 inline-flex items-center gap-1.5 rounded px-1 hover:text-foreground",
-                  !showCancelled && "opacity-60 [&_span]:text-muted-foreground",
-                )}
+                aria-pressed={active === result}
+                title={active === result ? "Show every result" : `Show only ${label.toLowerCase()}`}
+                onClick={() => onPick(result)}
+                className="-mx-1 inline-flex items-center gap-1.5 rounded px-1 hover:text-foreground"
               >
                 {entry}
               </button>
@@ -392,6 +478,56 @@ function ResultLegend({
         );
       })}
     </ul>
+  );
+}
+
+/** The times of the runs or jobs that ended with `result`, in `group` when given. */
+const timesOf = (points: ChartPoint[], result: Result, group?: string) =>
+  points.flatMap((point) =>
+    point.result === result && (group === undefined || point.group === group) ? [point.ms] : [],
+  );
+
+/**
+ * The range's p50, p90 and slowest, or the ones around the hovered dot, over the chart, with how
+ * the p50 moved since the stretch before. A handful of runs is too few to go on, so they're dimmed.
+ */
+function TimeStats({
+  typical,
+  hovered,
+  noun,
+  change,
+  phrase,
+  capped,
+}: {
+  typical: ReturnType<typeof typicalOf>;
+  hovered: Hovered | undefined;
+  /** What one is, such as "successful job". */
+  noun: string;
+  change: number | null;
+  phrase: string | undefined;
+  /** Why there's no change, when the list stopped short: "newest 500 jobs". */
+  capped: string | undefined;
+}) {
+  if (!typical) return <p className="text-xs text-muted-foreground">No {noun}s in this range</p>;
+  const few = !hovered && typical.count < MIN_TYPICAL;
+  let note: string;
+  if (hovered) note = aroundText(hovered.at);
+  else if (few) note = `From ${plural(typical.count, noun)}`;
+  else if (capped) note = `${plural(typical.count, noun)}, ${capped}`;
+  else if (change !== null && phrase)
+    note =
+      change === 0
+        ? `About the same as ${phrase}`
+        : `${spanText(Math.abs(change))} ${change < 0 ? "faster" : "slower"} than ${phrase}`;
+  else note = plural(typical.count, noun);
+  return (
+    <ChartStats
+      stats={hovered ?? typical}
+      format={spanText}
+      mark={<TrendMark />}
+      dim={few}
+      note={note}
+    />
   );
 }
 
@@ -466,66 +602,13 @@ function Mark({ result, x, y, big }: { result: Result; x: number; y: number; big
 }
 
 type Frame = { start: number; end: number; width: number };
-const plotX = ({ start, end, width }: Frame, t: number) =>
-  PAD.left + ((t - start) / (end - start)) * (width - PAD.left - PAD.right);
 
-/** A y scale from 0 to a round number at or over `max`, with a tick every `step`. */
+/** A y axis from 0 to a round number at or over `max`, with a tick every `step`. */
 // The axis ends at the next whole step above the tallest mark with some headroom, so the tallest
-// bar or dot doesn't touch the top. A fixed scale such as CPU (0 to 100%) passes `exact`.
+// dot doesn't touch the top. A fixed scale such as CPU (0 to 100%) passes `exact`.
 function yScale(max: number, step: number, exact = false) {
   const top = Math.max(step, Math.ceil((exact ? max : max * 1.1) / step) * step);
-  return {
-    y: (value: number) => PAD.top + (1 - value / top) * PLOT_HEIGHT,
-    ticks: Array.from({ length: Math.round(top / step) + 1 }, (_, i) => i * step),
-  };
-}
-
-/** The plot's axes and hover tooltip around its marks. */
-function Plot({
-  width,
-  label,
-  xAxis,
-  ticks,
-  y,
-  tickText,
-  onPointerMove,
-  onLeave,
-  tip,
-  children,
-}: {
-  width: number;
-  label: string;
-  /** The labels along the bottom. */
-  xAxis: ReactNode;
-  ticks: number[];
-  y: (value: number) => number;
-  tickText: (value: number) => string;
-  onPointerMove?: (event: React.PointerEvent<SVGSVGElement>) => void;
-  onLeave: () => void;
-  tip: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <>
-      <svg
-        className="block max-w-full"
-        width={width}
-        height={HEIGHT}
-        role="img"
-        aria-label={label}
-        onPointerMove={onPointerMove}
-        // A tap picks the nearest dot too, since a touch doesn't move before it lands.
-        onPointerDown={onPointerMove}
-        // A touch leaves as soon as the finger lifts: keep its tip until the next tap.
-        onPointerLeave={(event) => event.pointerType !== "touch" && onLeave()}
-      >
-        <YAxis ticks={ticks} y={y} width={width} tickText={tickText} />
-        {xAxis}
-        {children}
-      </svg>
-      {tip}
-    </>
-  );
+  return { top, ticks: Array.from({ length: Math.round(top / step) + 1 }, (_, i) => i * step) };
 }
 
 const BAND = { fill: "var(--rr-go)", fillOpacity: 0.2 };
@@ -536,27 +619,39 @@ const LINE = {
   strokeLinejoin: "round",
 } as const;
 
+/** One run on the trend, at `x` in run order, with the spread of the successes around it. */
+type TrendRow = {
+  x: number;
+  point: ChartPoint;
+  value: number;
+  /** A success's median and spread of the successes around it. */
+  spread?: ReturnType<typeof rollingSpreads>[number];
+  /** The spread of the successes nearest it, for a failure's hover. */
+  near?: Spread;
+};
+
 /**
  * Each run as a dot, oldest first and evenly spaced, so hours with nothing in them take no room.
  * The median of the successes around each one is a line, with their 10th to 90th percentile shaded
  * around it. Failures (and cancelled runs, when shown) are marked on top.
  */
-function Trend({
+const Trend = memo(function Trend({
   points,
   metric,
   showCancelled,
   width,
   label,
+  onHover,
 }: {
   points: ChartPoint[];
   metric: Metric;
   showCancelled: boolean;
   width: number;
   label: string;
+  /** Gets the spread around the hovered dot, and undefined when nothing is hovered. */
+  onHover: (hovered: Hovered | undefined) => void;
 }) {
   const { value, scale, tickText, tipText } = METRIC[metric];
-  // The hovered run's place in `shown`. Held as is, so moving within its column doesn't re-render.
-  const [hover, setHover] = useState<number | null>(null);
   const shown = useMemo(
     () =>
       points
@@ -564,120 +659,189 @@ function Trend({
         .sort((a, b) => a.at - b.at),
     [points, showCancelled],
   );
-  // Each success's place in `shown`, with the spread of the successes around it.
-  const successes = useMemo(() => {
+  const { rows, successes } = useMemo(() => {
     const list = shown.flatMap((point, index) => (point.result === "success" ? [index] : []));
     const stats = rollingSpreads(list.map((index) => value(shown[index]!)));
-    return list.map((index, at) => ({ index, ...stats[at]! }));
-  }, [shown, value]);
-  // For each run, the median of the successes around it, for a failure's hover.
-  const medians = useMemo(() => {
-    const list: number[] = [];
+    const spread = new Map(list.map((index, at) => [index, stats[at]!]));
     let next = 0;
-    shown.forEach((_, index) => {
-      while (next < successes.length - 1 && successes[next]!.index < index) next++;
-      list.push(successes[next]?.median ?? 0);
+    const rows = shown.map((point, index): TrendRow => {
+      while (next < list.length - 1 && list[next]! < index) next++;
+      return {
+        x: index + 0.5,
+        point,
+        value: value(point),
+        spread: spread.get(index),
+        near: list.length > 0 ? stats[next] : undefined,
+      };
     });
-    return list;
-  }, [shown, successes]);
-  const slot = (width - PAD.left - PAD.right) / Math.max(shown.length, 1);
-  const x = useMemo(() => (index: number) => PAD.left + (index + 0.5) * slot, [slot]);
+    return { rows, successes: list.length };
+  }, [shown, value]);
   // The top fits the band and the marks; a lone slow success doesn't squash the rest.
-  const { y, ticks } = useMemo(() => {
+  const { top, ticks } = useMemo(() => {
     let max = 0;
-    for (const spread of successes) max = Math.max(max, spread.p90);
-    for (const point of shown) if (point.result !== "success") max = Math.max(max, value(point));
+    for (const row of rows) max = Math.max(max, row.spread ? row.spread.p90 : row.value);
     return scale(max);
-  }, [successes, shown, scale, value]);
-
-  // Drawn once per data or size change, not on every hover.
-  const drawn = useMemo(() => {
-    const marked = shown
-      .map((point, index) => ({ point, index }))
-      .filter(({ point }) => point.result !== "success")
-      .sort((a, b) => RESULT[a.point.result].z - RESULT[b.point.result].z);
-    const r = slot < 4 ? 1.5 : slot < 12 ? 2.25 : 3;
-    const upper = successes.map((spread) => `${x(spread.index)} ${y(spread.p90)}`);
-    const lower = successes.map((spread) => `${x(spread.index)} ${y(spread.p10)}`).reverse();
-    return (
-      <>
-        {successes.length > 1 && (
-          <>
-            {/* With only a few, the middle 80% of a handful of neighbours is just their range. */}
-            {successes.length >= MIN_BAND && (
-              <path d={`M${[...upper, ...lower].join("L")}Z`} {...BAND} />
-            )}
-            <path
-              d={`M${successes.map((spread) => `${x(spread.index)} ${y(spread.median)}`).join("L")}`}
-              {...LINE}
-            />
-          </>
-        )}
-        {successes.map(({ index }) => (
-          <circle
-            key={index}
-            cx={x(index)}
-            cy={y(value(shown[index]!))}
-            r={successes.length === 1 ? 3.5 : r}
-            fill={RESULT.success.color}
-            fillOpacity={successes.length === 1 ? 0.8 : 0.45}
-          />
-        ))}
-        {marked.map(({ point, index }) => (
-          <Mark key={point.key} result={point.result} x={x(index)} y={y(value(point))} />
-        ))}
-      </>
-    );
-  }, [shown, successes, slot, x, y, value]);
-
+  }, [rows, scale]);
+  const plotWidth = Math.max(width - Y_WIDTH - MARGIN.right, 1);
+  const slot = plotWidth / Math.max(shown.length, 1);
   const axis = useMemo(
-    () => (
-      <OrderAxis
-        times={shown.map((each) => each.at)}
-        left={PAD.left}
-        slot={slot}
-        maxX={width - PAD.right - 32}
-        top={PAD.top}
-        bottom={HEIGHT - PAD.bottom}
-      />
-    ),
-    [shown, slot, width],
+    () =>
+      orderAxis(
+        shown.map((each) => each.at),
+        plotWidth,
+      ),
+    [shown, plotWidth],
   );
+  const marks = useMemo(() => {
+    const dot = successes === 1 ? 3.5 : slot < 4 ? 1.5 : slot < 12 ? 2.25 : 3;
+    const opacity = successes === 1 ? 0.8 : 0.45;
+    return {
+      successes: rows.filter((row) => row.point.result === "success"),
+      // Failures last, so they sit on top where dots crowd.
+      marked: rows
+        .filter((row) => row.point.result !== "success")
+        .sort((a, b) => RESULT[a.point.result].z - RESULT[b.point.result].z),
+      dot: ({ cx, cy }: { cx?: number; cy?: number }) => (
+        <circle cx={cx} cy={cy} r={dot} fill={RESULT.success.color} fillOpacity={opacity} />
+      ),
+    };
+  }, [rows, successes, slot]);
 
-  // The run in the column under the pointer.
-  function onPointerMove(event: React.PointerEvent<SVGSVGElement>) {
-    const px = event.clientX - event.currentTarget.getBoundingClientRect().left;
-    const index = Math.floor((px - PAD.left) / slot);
-    setHover(Math.min(Math.max(index, 0), shown.length - 1));
-  }
+  return (
+    <ChartContainer config={{}} className="aspect-auto h-full w-full">
+      <ComposedChart data={rows} aria-label={label} margin={MARGIN}>
+        <CartesianGrid vertical={false} stroke="var(--border)" />
+        {axis.dayLines.map((index) => (
+          <ReferenceLine key={index} x={index} {...axis.dayLine} />
+        ))}
+        <XAxis {...axis.props} height={22} />
+        <YAxis
+          domain={[0, top]}
+          ticks={ticks}
+          tickFormatter={tickText}
+          width={Y_WIDTH}
+          tickLine={false}
+          axisLine={false}
+          fontSize={10}
+          allowDataOverflow
+        />
+        <ChartTooltip
+          cursor={false}
+          isAnimationActive={false}
+          content={({ active, label: at }) => {
+            const row = active ? rowAt(rows, at) : undefined;
+            if (!row) return null;
+            return (
+              <div className={TIP_CARD}>
+                <TipHead mark={<ResultMark result={row.point.result} />} title={row.point.name} />
+                <TipNote>Finished {formatTime(row.point.at, FINISHED_FORMAT)}</TipNote>
+                <TipStats
+                  stats={[
+                    { value: tipText(row.point) },
+                    { value: RESULT[row.point.result].label.toLowerCase() },
+                  ]}
+                />
+              </div>
+            );
+          }}
+        />
+        <TrendColumn rows={rows} slot={slot} />
+        {/* With only a few, the middle 80% of a handful of neighbours is just their range. */}
+        {successes >= MIN_BAND && (
+          <Area
+            dataKey={(row: TrendRow) => row.spread && [row.spread.p10, row.spread.p90]}
+            {...BAND}
+            stroke="none"
+            connectNulls
+            activeDot={false}
+            tooltipType="none"
+            isAnimationActive={false}
+          />
+        )}
+        {successes > 1 && (
+          <Line
+            dataKey={(row: TrendRow) => row.spread?.median}
+            {...LINE}
+            connectNulls
+            dot={false}
+            activeDot={false}
+            tooltipType="none"
+            isAnimationActive={false}
+          />
+        )}
+        <Scatter
+          data={marks.successes}
+          dataKey="value"
+          shape={marks.dot}
+          tooltipType="none"
+          isAnimationActive={false}
+        />
+        <Scatter
+          data={marks.marked}
+          dataKey="value"
+          shape={({
+            cx = 0,
+            cy = 0,
+            payload,
+          }: {
+            cx?: number;
+            cy?: number;
+            payload?: TrendRow;
+          }) => <Mark result={payload!.point.result} x={cx} y={cy} />}
+          tooltipType="none"
+          isAnimationActive={false}
+        />
+        <TrendHover rows={rows} />
+        <HoverReport rows={rows} pick={hoverSpread} onHover={onHover} />
+      </ComposedChart>
+    </ChartContainer>
+  );
+});
 
-  let tip: ReactNode = null;
-  let highlight: ReactNode = null;
-  const point = hover === null ? undefined : shown[hover];
-  if (hover !== null && point) {
-    const hx = x(hover);
-    const hy = y(value(point));
-    tip = (
-      <ChartTip x={hx} y={hy} width={width}>
-        <TipHead mark={<ResultMark result={point.result} />} title={point.name} />
-        <TipNote>Finished {formatTime(point.at, FINISHED_FORMAT)}</TipNote>
-        <TipStats
-          stats={[{ value: tipText(point) }, { value: RESULT[point.result].label.toLowerCase() }]}
-        />
-      </ChartTip>
-    );
-    highlight = (
-      <>
-        <rect
-          x={hx - Math.max(slot, 8) / 2}
-          y={PAD.top}
-          width={Math.max(slot, 8)}
-          height={PLOT_HEIGHT}
-          fill="var(--foreground)"
-          fillOpacity={0.05}
-        />
-        {point.result !== "success" && successes.length > 0 && (
-          <circle cx={hx} cy={y(medians[hover]!)} r={3} fill="var(--rr-go)" />
+/** The spread of the successes around a run, or nearest it when it didn't succeed. */
+function hoverSpread(row: TrendRow): Hovered | undefined {
+  const spread = row.spread ?? row.near;
+  return spread && { ...spread, at: row.point.at };
+}
+
+/**
+ * The hovered run's column, faintly, behind the marks. Drawn here rather than as the tooltip's
+ * cursor, which doesn't land on the hovered run on this number axis.
+ */
+function TrendColumn({ rows, slot }: { rows: TrendRow[]; slot: number }) {
+  const row = rowAt(rows, useActiveTooltipLabel());
+  const plot = usePlotArea();
+  const x = useXAxisScale();
+  if (!row || !plot || !x) return null;
+  const width = Math.max(slot, 8);
+  return (
+    <ZIndexLayer zIndex={50}>
+      <rect
+        x={Number(x(row.x)) - width / 2}
+        y={plot.y}
+        width={width}
+        height={plot.height}
+        fill="var(--foreground)"
+        fillOpacity={0.05}
+        pointerEvents="none"
+      />
+    </ZIndexLayer>
+  );
+}
+
+/** The hovered run's mark, ringed, with the median it's measured against when it didn't succeed. */
+function TrendHover({ rows }: { rows: TrendRow[] }) {
+  const row = rowAt(rows, useActiveTooltipLabel());
+  const x = useXAxisScale();
+  const y = useYAxisScale();
+  if (!row || !x || !y) return null;
+  const hx = Number(x(row.x));
+  const hy = Number(y(row.value));
+  return (
+    <ZIndexLayer zIndex={1200}>
+      <g pointerEvents="none">
+        {row.point.result !== "success" && row.near !== undefined && (
+          <circle cx={hx} cy={Number(y(row.near.median))} r={3} fill="var(--rr-go)" />
         )}
         <circle
           cx={hx}
@@ -687,37 +851,14 @@ function Trend({
           stroke="var(--foreground)"
           strokeOpacity={0.4}
         />
-        <Mark result={point.result} x={hx} y={hy} big />
-      </>
-    );
-  }
-
-  return (
-    <Plot
-      width={width}
-      label={label}
-      xAxis={axis}
-      ticks={ticks}
-      y={y}
-      tickText={tickText}
-      onPointerMove={onPointerMove}
-      onLeave={() => setHover(null)}
-      tip={tip}
-    >
-      {highlight}
-      {drawn}
-    </Plot>
+        <Mark result={row.point.result} x={hx} y={hy} big />
+      </g>
+    </ZIndexLayer>
   );
 }
 
 /** How many successes it takes before the middle 80% is shaded. */
 const MIN_BAND = 12;
-
-/** A bucket's day, or its span of hours. */
-const bucketText = (at: number, bucketMs: number) =>
-  bucketMs >= DAY_MS
-    ? zoneFormat(DAY_FORMAT).format(at)
-    : zoneFormat(BUCKET_FORMAT).formatRange(at, at + bucketMs);
 
 /** The legend's mark for a trend: a line through its band. */
 function TrendMark() {
@@ -729,9 +870,14 @@ function TrendMark() {
   );
 }
 
-type Bucket = Tally & { total: number };
+const RESULT_SERIES = RESULTS.map((result) => ({
+  key: result,
+  label: RESULT[result].label,
+  color: RESULT[result].color,
+}));
 
-function Bars({
+/** How many finished per bucket over the frame, each bar stacked by result. */
+function ResultBars({
   tallies,
   bucketMs,
   frame,
@@ -742,167 +888,27 @@ function Bars({
   frame: Frame;
   label: string;
 }) {
-  const [hover, setHover] = useState<Bucket | null>(null);
   const buckets = useMemo(() => {
-    const list: Bucket[] = [];
+    const list: StackedBucket[] = [];
     for (let at = frame.start; at < frame.end; at += bucketMs)
-      list.push({ at, total: 0, success: 0, failed: 0, cancelled: 0 });
+      list.push({ start: at, values: Object.fromEntries(RESULTS.map((result) => [result, 0])) });
     for (const tally of tallies) {
-      const bucket = list[bucketIndex(tally.at, frame.start, frame.end, bucketMs)]!;
-      for (const result of RESULTS) {
-        bucket[result] += tally[result];
-        bucket.total += tally[result];
-      }
+      const { values } = list[bucketIndex(tally.at, frame.start, frame.end, bucketMs)]!;
+      for (const result of RESULTS) values[result]! += tally[result];
     }
     return list;
   }, [tallies, bucketMs, frame.start, frame.end]);
-  const maxCount = Math.max(...buckets.map((bucket) => bucket.total), 1);
-  const { y, ticks } = yScale(maxCount, roundStep(maxCount));
-  const slot = plotX(frame, frame.start + bucketMs) - plotX(frame, frame.start);
-  // A 4px gap, or a quarter of the slot when bars are narrow (hours over a week).
-  const barWidth = Math.max(Math.min(slot - Math.min(4, slot / 4), 24), 1);
-
   return (
-    <Plot
-      width={frame.width}
+    <StackedBars
+      buckets={buckets}
+      bucketMs={bucketMs}
+      series={RESULT_SERIES}
+      format={String}
+      totalText={count}
       label={label}
-      xAxis={<XAxis frame={frame} />}
-      ticks={ticks}
-      y={y}
-      tickText={String}
-      onLeave={() => setHover(null)}
-      tip={
-        hover && (
-          <ChartTip x={plotX(frame, hover.at) + slot / 2} y={PAD.top} width={frame.width}>
-            <TipHead title={bucketText(hover.at, bucketMs)} aside={count(hover.total)} />
-            {RESULTS.map((result) => (
-              <TipRow
-                key={result}
-                mark={<ResultMark result={result} />}
-                label={RESULT[result].label}
-                value={String(hover[result])}
-              />
-            ))}
-          </ChartTip>
-        )
-      }
-    >
-      {buckets.map((bucket) => {
-        const x = plotX(frame, bucket.at);
-        let below = 0;
-        return (
-          <g key={bucket.at} onPointerEnter={() => setHover(bucket)}>
-            {/* The whole column is the hover target, not just the bar. */}
-            <rect
-              x={x}
-              y={PAD.top}
-              width={slot}
-              height={PLOT_HEIGHT}
-              fill={hover === bucket ? "var(--foreground)" : "transparent"}
-              fillOpacity={0.05}
-            />
-            {RESULTS.map((result) => {
-              if (!bucket[result]) return null;
-              // A 2px gap between stacked segments; the top one gets rounded corners.
-              const gap = below ? 2 : 0;
-              const base = y(below) - gap;
-              below += bucket[result];
-              const d = topRounded(
-                x + (slot - barWidth) / 2,
-                base,
-                barWidth,
-                Math.max(base - y(below), 1),
-                below === bucket.total ? 2 : 0,
-              );
-              return <path key={result} d={d} fill={RESULT[result].color} />;
-            })}
-          </g>
-        );
-      })}
-    </Plot>
+      height={HEIGHT}
+    />
   );
-}
-
-function YAxis({
-  ticks,
-  y,
-  width,
-  tickText,
-}: {
-  ticks: number[];
-  y: (value: number) => number;
-  width: number;
-  tickText: (value: number) => string;
-}) {
-  return ticks.map((value) => (
-    <g key={value}>
-      <line
-        x1={PAD.left}
-        x2={width - PAD.right}
-        y1={y(value)}
-        y2={y(value)}
-        stroke={value === 0 ? "var(--rr-line)" : "var(--rr-line-soft)"}
-      />
-      <text
-        x={PAD.left - 8}
-        y={y(value) + 3.5}
-        textAnchor="end"
-        className="fill-muted-foreground text-[10px] tabular-nums"
-      >
-        {tickText(value)}
-      </text>
-    </g>
-  ));
-}
-
-const BUCKET_FORMAT: Intl.DateTimeFormatOptions = {
-  month: "short",
-  day: "numeric",
-  hour: "numeric",
-};
-const FINISHED_FORMAT: Intl.DateTimeFormatOptions = { ...BUCKET_FORMAT, minute: "2-digit" };
-
-/** Up to each span, the gap between time labels; past the last, two days. */
-const TICK_STEPS = [
-  [12 * HOUR_MS, 3 * HOUR_MS],
-  [2.5 * DAY_MS, 6 * HOUR_MS],
-  [9 * DAY_MS, DAY_MS],
-] as const;
-
-/**
- * Time labels along the bottom, spaced for the span shown: every 3 or 6 hours, with the date at
- * each midnight, or every day or two.
- */
-function XAxis({ frame }: { frame: Frame }) {
-  const span = frame.end - frame.start;
-  const stepMs = TICK_STEPS.find(([upTo]) => span <= upTo)?.[1] ?? 2 * DAY_MS;
-  const hour = zoneFormat(HOUR_FORMAT);
-  const day = zoneFormat(DAY_FORMAT);
-  const ticks: number[] = [];
-  for (let at = floorTo(frame.start, stepMs) + stepMs; at < frame.end; at += stepMs) {
-    // Daylight saving can shift a step off the hour; snap back to it.
-    ticks.push(floorTo(at, Math.min(stepMs, DAY_MS)));
-  }
-  const isDay = (at: number) => stepMs >= DAY_MS || startOfDay(at) === at;
-  const label = (at: number) => ({
-    x: plotX(frame, at),
-    text: (isDay(at) ? day : hour).format(at),
-  });
-  const kept = thinLabels(
-    [...ticks.filter(isDay).map(label), ...ticks.filter((at) => !isDay(at)).map(label)],
-    frame.width - PAD.right - 16,
-  );
-  return kept.map(({ x, text }) => (
-    <text
-      key={x}
-      x={x}
-      y={HEIGHT - 6}
-      textAnchor="middle"
-      className="fill-muted-foreground text-[10px] tabular-nums"
-    >
-      {text}
-    </text>
-  ));
 }
 
 /** The hour or midnight at or before `at`, on a `stepMs` boundary (1, 6 or 12 hours, or a day). */

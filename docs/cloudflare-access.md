@@ -7,12 +7,13 @@ Cloudflare Access keeps dashboard preview URLs and the operator admin views priv
 | Hostname                                                            | Access          | Why                                                                                               |
 | ------------------------------------------------------------------- | --------------- | ------------------------------------------------------------------------------------------------- |
 | `<alias>-relayrunner-app.relayrun.workers.dev` (dashboard previews) | Yes, whole host | Previews run unreviewed code against production data.                                             |
+| `<alias>-relayrunner-site.relayrun.workers.dev` (site previews)     | Yes, whole host | Previews run unreviewed code and receive the session cookie shared across `relayrun.workers.dev`. |
 | `relayrunner-app.relayrun.workers.dev` (dashboard)                  | No              | The old dashboard host, which older CLIs still open. `app.relayrunner.dev` is the live one.       |
 | `app.relayrunner.dev`, `app.relayrunner.app` (dashboard)            | Only `/admin`   | Same Worker as above. `/admin` and `/api/admin` sit behind the `relayrunner-app admin views` app. |
 | `webhooks.relayrunner.app`                                          | No              | GitHub posts webhooks here and can't log in. The signature check protects it.                     |
 | `api.relayrunner.dev`, `api.relayrunner.app`                        | No              | The dashboard reaches it over a service binding. `/api/admin/*` checks the Access JWT itself.     |
 
-The API and webhooks Workers set `"preview_urls": false`, so they have no preview hostnames to protect.
+The API, webhooks and agents Workers set `"workers_dev": false` and `"preview_urls": false`, so they have no hostnames under `relayrun.workers.dev`. Keep it that way: the session cookie is shared across `relayrun.workers.dev` (`SESSION_COOKIE_DOMAIN`), so every host there either runs reviewed production code or sits behind Access.
 
 ## Admin views
 
@@ -67,7 +68,7 @@ Once a day (06:30 UTC, its own cron in `wrangler.jsonc`) the API reads each prov
 
 `/admin/webhooks` is the first admin view. It lists GitHub webhook deliveries that failed every retry and reached `relayrunner-github-webhooks-dlq`, with Replay and Discard buttons and a bulk replay by event or repository. The API's DLQ consumer archives each one to the R2 bucket `relayrunner-webhook-dead-letters` as `YYYY/MM/DD/<delivery-id>.json`, and acks only after that write succeeds. A lifecycle rule deletes objects after 30 days. The archive is in R2, not D1, because D1 failing is the likeliest reason a delivery dead-letters.
 
-Agents can call the API directly through a preview host with the service token:
+Agents can call these routes on `app.relayrunner.dev` with the service token. The API accepts only the admin views app's JWT, so `/api/admin/*` answers 403 through a preview host, where unreviewed code runs:
 
 | Route                                              | What it does                                                                                                     |
 | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
@@ -76,7 +77,7 @@ Agents can call the API directly through a preview host with the service token:
 | `POST /api/admin/webhooks/dead-letters/replay`     | Bulk replay of up to 100 dead letters matching a JSON body of `{ "event", "repository" }`. A filter is required. |
 | `DELETE /api/admin/webhooks/dead-letters/:id`      | Discards one.                                                                                                    |
 
-Previews share the production API, so replaying from a preview acts on production. Fix the cause first, then replay what failed. An hourly cron logs `webhook dead letters rising` when `DEAD_LETTER_ALERT_THRESHOLD` (10) or more land in an hour, and posts to `DEAD_LETTER_ALERT_WEBHOOK_URL` if that secret is set.
+Replaying acts on production. Fix the cause first, then replay what failed. An hourly cron logs `webhook dead letters rising` when `DEAD_LETTER_ALERT_THRESHOLD` (10) or more land in an hour, and posts to `DEAD_LETTER_ALERT_WEBHOOK_URL` if that secret is set.
 
 Every 15 minutes the API also posts operator pings to `OPERATOR_SLACK_WEBHOOK_URL` (a Slack incoming webhook, a Worker secret set with `cf workers secrets update`): new signups, App installs, a workspace's first machine, its first run routed to a machine, someone's first use of the Mac app (once per person, from `mac_app_first_use`), and runs that couldn't be routed (one ping per workspace per window). Workspaces an operator is a member of or installed, and operators' own signups, are left out (`apps/api/src/operator/operator-pings.ts`). Test accounts that aren't operators (like `ajwhitetest`) are left out by GitHub user id in `OPERATOR_PINGS_IGNORE_GITHUB_IDS` (wrangler.jsonc vars).
 
@@ -84,13 +85,13 @@ Every 15 minutes the API also posts operator pings to `OPERATOR_SLACK_WEBHOOK_UR
 
 All of this is already set up in the RelayRunner Zero Trust organization (team domain `relayrunner.cloudflareaccess.com`). Look in Zero Trust > Access to find each item.
 
-- **Application** `relayrunner-app previews`: self-hosted, with the domain `*-relayrunner-app.relayrun.workers.dev` and 24-hour sessions. Its AUD tag is in `previews.vars.ACCESS_AUD` in `apps/web/wrangler.jsonc`.
-- **Application** `relayrunner-app admin views`: self-hosted, with the destinations `app.relayrunner.dev/admin`, `app.relayrunner.dev/api/admin`, `app.relayrunner.app/admin` and `app.relayrunner.app/api/admin`, 24-hour sessions, and the same login methods and policies. Its AUD is the second entry of `vars.ACCESS_AUD` in `apps/web/wrangler.jsonc` and `apps/api/wrangler.jsonc`.
+- **Application** `relayrunner-app previews`: self-hosted, with the destinations `*-relayrunner-app.relayrun.workers.dev` and `*-relayrunner-site.relayrun.workers.dev` and 24-hour sessions. Its AUD tag is in `previews.vars.ACCESS_AUD` in `apps/web/wrangler.jsonc`.
+- **Application** `relayrunner-app admin views`: self-hosted, with the destinations `app.relayrunner.dev/admin`, `app.relayrunner.dev/api/admin`, `app.relayrunner.app/admin` and `app.relayrunner.app/api/admin`, 24-hour sessions, and the same login methods and policies. Its AUD is the second entry of `vars.ACCESS_AUD` in `apps/web/wrangler.jsonc`, and the only entry in `apps/api/wrangler.jsonc`.
 - **Login methods**: GitHub (the `RelayRunner Cloudflare` OAuth app in the relayrunner org), Cloudflare login (limited to members of the RelayRunner account), and One-time PIN.
 - **Policy** `RelayRunner team` (Allow): members of the `relayrunner` GitHub org, plus the team's email addresses as a fallback. Adding someone to the GitHub org gives them access.
 - **Policy** `RelayRunner agents` (Service Auth): the `relayrunner-agents` service token. The token expires after one year.
 
-To rebuild the setup, create the application with the same domain and attach both policies, then copy the new AUD into `wrangler.jsonc`. Also copy it into `vars.ACCESS_AUD` in `apps/api/wrangler.jsonc`, which checks the same JWT on `/api/admin/*`. Deploy `api`, `webhooks` and `web` so that the `preview_urls` settings apply.
+To rebuild the setup, create the application with the same domain and attach both policies, then copy the new AUD into `wrangler.jsonc`. Copy the admin views AUD (never the previews one) into `vars.ACCESS_AUD` in `apps/api/wrangler.jsonc`, which checks the JWT on `/api/admin/*`. Deploy `api`, `webhooks` and `web` so that the `preview_urls` settings apply.
 
 ## Agent access
 
@@ -106,7 +107,7 @@ Send both headers with every request:
 ```sh
 curl -H "CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID" \
      -H "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET" \
-     https://<alias>-relayrunner-app.relayrun.workers.dev/admin/access
+     https://app.relayrunner.dev/admin/access
 ```
 
 For a browser, such as Playwright, set the headers as `extraHTTPHeaders` on the context. Access then sets a `CF_Authorization` cookie for the host.

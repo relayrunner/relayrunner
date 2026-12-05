@@ -123,7 +123,8 @@ const CATALOG: Partial<Record<ProviderId, Row[]>> = {
     { platform: "macos", runners: sizes([6, 12], (n) => `warp-macos-latest-arm64-${n}x`) },
   ],
   // https://www.ubicloud.com/docs/github-actions-integration/runner-types (premium runners take
-  // jobs on their own when free, so they're not a separate choice)
+  // jobs on their own when free, so they're not a separate choice; x64 is priced at premium, the
+  // default for new accounts)
   ubicloud: [
     { platform: "linux", runners: sizes([2, 4, 8, 16, 30], (n) => `ubicloud-standard-${n}`) },
     { platform: "arm", runners: sizes([2, 4, 8, 16, 30], (n) => `ubicloud-standard-${n}-arm`) },
@@ -145,7 +146,7 @@ const CATALOG: Partial<Record<ProviderId, Row[]>> = {
   runloft: [
     { platform: "linux", runners: sizes(UP_TO_32, (n) => runloftLabel("ubuntu-24.04", n)) },
     { platform: "arm", runners: sizes(UP_TO_32, (n) => runloftLabel("ubuntu-24.04-arm", n)) },
-    { platform: "windows", runners: sizes(UP_TO_32, (n) => `runloft-windows-2025-${n}cpu`) },
+    { platform: "windows", runners: sizes(UP_TO_32, (n) => runloftLabel("windows-2025", n)) },
     {
       platform: "macos",
       runners: [{ label: "runloft-macos-15", size: { vcpus: 6, memoryGb: 24 } }],
@@ -196,7 +197,8 @@ const CATALOG: Partial<Record<ProviderId, Row[]>> = {
     },
   ],
   // https://groundbox.dev/pricing (flex runners wait for spare room, at half price),
-  // https://groundbox.dev/windows-ci and https://groundbox.dev/macos-ci
+  // https://groundbox.dev/docs/ci/arm64, https://groundbox.dev/windows-ci and
+  // https://groundbox.dev/macos-ci
   groundbox: [
     { platform: "linux", runners: sizes([2, 4, 8, 16], (n) => `groundbox-${n}vcpu`) },
     {
@@ -204,8 +206,75 @@ const CATALOG: Partial<Record<ProviderId, Row[]>> = {
       variant: "Flex",
       runners: sizes([2, 4, 8, 16], (n) => `groundbox-flex-${n}vcpu`),
     },
+    { platform: "arm", runners: sizes([2, 4, 8, 16], (n) => `groundbox-${n}vcpu-arm`) },
     { platform: "windows", runners: sizes([2, 4, 8, 16], (n) => `groundbox-windows-${n}vcpu`) },
     { platform: "macos", runners: [{ label: "groundbox-macos", note: "M6" }] },
+  ],
+  // https://checklane.sh/docs/runners
+  checklane: [{ platform: "linux", runners: sizes([2, 4, 8, 16], (n) => `checklane-${n}vcpu`) }],
+  // https://docs.avrea.com/runners/ and https://avrea.com/pricing
+  avrea: [
+    {
+      platform: "linux",
+      runners: sizes([1, 2, 4, 8, 16, 32], (n) => `avrea-ubuntu-24.04-${n}-vcpu`),
+    },
+    {
+      platform: "linux",
+      variant: "Half memory",
+      runners: [
+        { label: "avrea-ubuntu-24.04-4-vcpu-8gb" },
+        { label: "avrea-ubuntu-24.04-8-vcpu-16gb" },
+      ],
+    },
+    {
+      platform: "arm",
+      runners: sizes([1, 2, 4, 8, 16], (n) => `avrea-ubuntu-24.04-arm-${n}-vcpu`),
+    },
+    {
+      platform: "arm",
+      variant: "Half memory",
+      runners: [
+        { label: "avrea-ubuntu-24.04-arm-4-vcpu-8gb" },
+        { label: "avrea-ubuntu-24.04-arm-8-vcpu-16gb" },
+      ],
+    },
+    { platform: "windows", runners: sizes([2, 4, 8, 16], (n) => `avrea-windows-2025-${n}-vcpu`) },
+    {
+      platform: "macos",
+      runners: [8, 16].map((n) => ({ label: `avrea-macos-26-${n}-vcpu`, note: "M5 Max" })),
+    },
+  ],
+  // https://luxor.ai/docs/runners/sizes
+  luxor: [
+    {
+      platform: "linux",
+      runners: ["small-2c-4g", "medium-4c-8g", "large-8c-16g", "large-plus-16c-32g"].map(
+        (size) => ({ label: `luxor-ubuntu-${size}` }),
+      ),
+    },
+    {
+      platform: "macos",
+      runners: ["mini", "small", "medium", "large", "xlarge"].map((size) => ({
+        label: `luxor-macos-26-${size}`,
+        note: "M4 Pro",
+      })),
+    },
+  ],
+  // https://flamewill.com/pricing/
+  flamewill: [
+    {
+      platform: "arm",
+      runners: sizes([2, 4, 8, 16], (n) => `flamewill-${n}vcpu-${n * 4}gb-ubuntu-2404`),
+    },
+  ],
+  // https://docs.homemade.dev/ci-runners
+  homemade: [
+    {
+      platform: "linux",
+      runners: ["nano", "tiny", "small", "medium", "large"].map((size) => ({
+        label: `homemade-${size}`,
+      })),
+    },
   ],
 };
 
@@ -231,16 +300,22 @@ export interface CatalogRunner {
 
 export interface CatalogRow {
   platform: CatalogPlatform;
+  /** A provider's second line on one system, such as "Memory-heavy", or null for its main one. */
+  variant: string | null;
   /** "Linux x64", or "Linux x64 · Memory-heavy" for a provider's second line on one system. */
   name: string;
   runners: CatalogRunner[];
 }
+
+/** Every provider with runners listed. */
+export const CATALOG_PROVIDERS = Object.keys(CATALOG) as ProviderId[];
 
 /** A provider's runners by system, priced at `at` (now by default). Empty when it has none listed. */
 export function runnerCatalog(book: PriceBook, provider: string, at = Date.now()): CatalogRow[] {
   const rows = CATALOG[provider as ProviderId] ?? [];
   return rows.map(({ platform, variant, runners }) => ({
     platform,
+    variant: variant ?? null,
     name: variant ? `${PLATFORM_NAMES[platform]} · ${variant}` : PLATFORM_NAMES[platform],
     runners: runners.map((entry) => ({
       label: entry.label,

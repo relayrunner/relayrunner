@@ -41,6 +41,8 @@ import {
   TableBody,
   TableCaption,
   TableCell,
+  TableFullCell,
+  type TableSpan,
   TableHead,
   TableHeader,
   TableRow,
@@ -192,6 +194,10 @@ export function DataTable<TData extends RowData>({
   });
   const rows = table.getRowModel().rows;
   const headers = table.getHeaderGroups()[0]?.headers ?? [];
+  const span: TableSpan = {
+    columns: headers.length,
+    phoneHidden: headers.filter((header) => header.column.columnDef.meta?.hideOnPhone).length,
+  };
   const items = useMemo(
     () => withSections(rows, sorting.length ? undefined : sectionOf),
     [rows, sorting, sectionOf],
@@ -243,15 +249,15 @@ export function DataTable<TData extends RowData>({
       {rows.length === 0 ? (
         <TableBody>
           <TableRow>
-            <TableCell colSpan={headers.length} className="py-6 text-muted-foreground">
+            <TableFullCell span={span} className="py-6 text-muted-foreground">
               {empty}
-            </TableCell>
+            </TableFullCell>
           </TableRow>
         </TableBody>
       ) : items.length > VIRTUALIZE_ABOVE ? (
         <VirtualRows
           items={items}
-          columns={headers.length}
+          span={span}
           rowHeight={rowHeight}
           rowClassName={rowClassName}
           fullRow={fullRow}
@@ -260,7 +266,7 @@ export function DataTable<TData extends RowData>({
         <TableBody>
           {items.map((item) =>
             "section" in item ? (
-              <SectionRow key={item.key} label={item.section} columns={headers.length} />
+              <SectionRow key={item.key} label={item.section} span={span} />
             ) : (
               <DataRow
                 key={item.row.id}
@@ -327,20 +333,20 @@ function withSections<TData extends RowData>(
 
 function SectionRow({
   label,
-  columns,
+  span,
   index,
   measure,
 }: {
   label: string;
-  columns: number;
+  span: TableSpan;
   index?: number;
   measure?: (element: HTMLTableRowElement | null) => void;
 }) {
   return (
     <TableRow data-index={index} ref={measure} className="hover:bg-transparent">
-      <TableCell colSpan={columns} className={SECTION_HEADING}>
+      <TableFullCell span={span} className={SECTION_HEADING}>
         {label}
-      </TableCell>
+      </TableFullCell>
     </TableRow>
   );
 }
@@ -391,13 +397,13 @@ const DataRow = memo(function DataRow<TData extends RowData>({
 // and columns keep their natural widths.
 function VirtualRows<TData extends RowData>({
   items: list,
-  columns,
+  span,
   rowHeight,
   rowClassName,
   fullRow,
 }: {
   items: Item<TData>[];
-  columns: number;
+  span: TableSpan;
   rowHeight: number;
   rowClassName?: RowClassName<TData>;
   fullRow?: (row: TData) => ReactNode;
@@ -429,7 +435,7 @@ function VirtualRows<TData extends RowData>({
 
   return (
     <TableBody ref={bodyRef}>
-      {before > 0 && <Spacer height={before} columns={columns} />}
+      {before > 0 && <Spacer height={before} span={span} />}
       {items.map((virtual) => {
         const item = list[virtual.index]!;
         if ("section" in item) {
@@ -437,7 +443,7 @@ function VirtualRows<TData extends RowData>({
             <SectionRow
               key={virtual.key}
               label={item.section}
-              columns={columns}
+              span={span}
               index={virtual.index}
               measure={virtualizer.measureElement}
             />
@@ -456,15 +462,15 @@ function VirtualRows<TData extends RowData>({
           />
         );
       })}
-      {after > 0 && <Spacer height={after} columns={columns} />}
+      {after > 0 && <Spacer height={after} span={span} />}
     </TableBody>
   );
 }
 
-function Spacer({ height, columns }: { height: number; columns: number }) {
+function Spacer({ height, span }: { height: number; span: TableSpan }) {
   return (
     <tr aria-hidden className="border-0">
-      <td colSpan={columns} style={{ height, padding: 0 }} />
+      <TableFullCell span={span} className="p-0" style={{ height }} />
     </tr>
   );
 }

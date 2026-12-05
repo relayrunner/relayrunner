@@ -1,9 +1,11 @@
 ---
-title: Spend controls
-description: Use your included GitHub minutes first, then switch to your own machines before you pay overage.
+title: What to do when GitHub Actions minutes run out
+description: GitHub Actions minutes exceeded, or overage adding up? Use your included minutes first, then run jobs on your own machines to cut the cost.
+sidebar:
+  label: Spend controls
 ---
 
-A busy month, or a few agents pushing all day, can use up a plan's included minutes well before the month ends. After that, GitHub either bills overage or stops starting jobs. This guide keeps CI running without either.
+When an account uses up its plan's included GitHub Actions minutes, GitHub either bills overage or stops starting jobs. This guide uses the included minutes first, then moves jobs to your own machines before overage starts.
 
 ## 1. Order the runners
 
@@ -23,7 +25,7 @@ Open the cap on the GitHub-hosted card and choose **Included minutes**. The cap 
 
 If you'd rather cap what GitHub bills you past the included minutes, choose **Monthly spend** instead. It reads what GitHub has billed the account for Actions this month.
 
-Each GitHub account is checked on its own. One org going over its cap doesn't move another org's jobs.
+Each GitHub account is checked on its own.
 
 ## 3. Have somewhere to go
 
@@ -42,4 +44,4 @@ Hosted provider steps, apart from Namespace and RunsOn, can have a monthly spend
 ## Cut minutes you don't need
 
 - **Short jobs** bill a whole minute each. An optimized check bills nothing. Move PR title checks and lint to [optimized checks](/docs/concepts/optimized-checks).
-- **macOS minutes** cost about ten times Linux. Run macOS jobs on a Mac first. See [macOS and iOS builds on your Mac](/docs/guides/mac-builds).
+- **macOS minutes** cost about ten times Linux. Run macOS jobs on a Mac first. See [macOS builds on your own Mac](/docs/guides/mac-builds).

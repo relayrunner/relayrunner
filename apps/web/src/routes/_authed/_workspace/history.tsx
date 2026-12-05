@@ -1,24 +1,25 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { ChevronRightIcon, RouteIcon } from "lucide-react";
-import { Fragment, memo, useMemo, useRef } from "react";
-import { CommitBy } from "@/components/commit";
+import { useQuery } from "@tanstack/react-query";
+import { Fragment, memo, useCallback, useMemo, useRef, useState } from "react";
+import { CommitBy, shortSha } from "@/components/commit";
 import { DurationChart, runPoints } from "@/components/duration-chart";
 import { SectionBoundary } from "@/components/error-boundary";
 import { JobList } from "@/components/job-list";
+import {
+  GroupingSelect,
+  GroupSummary,
+  useGrouped,
+  useOpenGroups,
+} from "@/components/group-summary";
 import { PageHeader } from "@/components/page-header";
 import { PublicRepoMark } from "@/components/public-repo";
 import { RepoSelect, repositoriesOf } from "@/components/repo-select";
-import { AgentMark, RunFilterBar } from "@/components/run-filters";
+import { RunFilterBar } from "@/components/run-filters";
 import { HISTORY_TABS as TABS, PageTabs, viewOf } from "@/components/page-tabs";
-import {
-  providerStyle,
-  type Provider,
-  ProviderMark,
-  providerOf,
-  runnerName,
-} from "@/components/providers";
 import { TimeRangePicker } from "@/components/range-picker";
 import { type Environments, RunLink, RunSheet, runJobsQuery } from "@/components/run-sheet";
+import { RunnerMarks } from "@/components/runner-marks";
 import { StatusIcon } from "@/components/status-icon";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { SECTION_HEADING } from "@/components/ui/data-table";
@@ -31,14 +32,15 @@ import {
 } from "@/components/ui/select";
 import { timeAgo } from "@/lib/activity";
 import { authDisabled } from "@/lib/auth-client";
-import { type Environment, JOB_RANGES, plural } from "@/lib/job-times";
+import { type BranchGroup, groupByBranch, pinDefaultBranch } from "@/lib/branch-groups";
+import { type Environment, plural } from "@/lib/job-times";
 import { useLiveRefresh } from "@/lib/live-refresh";
 import { loadPage, queryClient, usePageReport } from "@/lib/query";
 import { dayHeading } from "@/lib/time-zone";
 import { useNow } from "@/lib/use-now";
 import {
   HISTORY_DEFAULT_RANGE,
-  isFailure,
+  HISTORY_RANGES,
   type JobsReport,
   parseRunParam,
   type Run,
@@ -46,6 +48,8 @@ import {
   runParam,
   triggerText,
   jobsQuery,
+  priorRunsQuery,
+  resultOf,
   runsQuery,
 } from "@/lib/runs";
 import {
@@ -56,17 +60,17 @@ import {
   useSetSearch,
 } from "@/lib/search-params";
 import { parseRunFilters, type RunFilters } from "@relayrunner/api-types";
-import { rangePhrase, type TimeRange } from "@/lib/time-range";
+import { rangePhrase, type TimeRange, trendPhrase } from "@/lib/time-range";
 import { cn, elapsed } from "@/lib/utils";
 
-const ranges = rangeSearch(JOB_RANGES, HISTORY_DEFAULT_RANGE);
+const ranges = rangeSearch(HISTORY_RANGES, HISTORY_DEFAULT_RANGE);
 // While a run is going, how often the list is refetched. Paused while the tab is hidden or idle
 // (lib/live-refresh.ts).
 const LIST_REFRESH_MS = 15_000;
 const HOVER_INTENT_MS = 120;
 
 type View = (typeof TABS)[number]["value"];
-const RESULTS = ["all", "failed", "running"] as const;
+const RESULTS = ["all", "success", "failed", "cancelled", "running"] as const;
 const ROUTED = ["all", "routed"] as const;
 const RUN_SORTS = ["newest", "longest", "slowest"] as const;
 
@@ -197,21 +201,44 @@ function WorkflowRuns({ loaded }: { loaded: RunsReport }) {
   const setRouted = (next: RoutedFilter) => setSearch({ routed: unlessDefault(next, "all") });
   const setSort = (next: RunSort) => setSearch({ sort: unlessDefault(next, "newest") });
 
+  const [grouped, setGrouped] = useGrouped();
+  const [opened, toggleGroup] = useOpenGroups();
   const repositories = useMemo(() => repositoriesOf(report.runs), [report]);
   // The report holds the whole range, so the filters are applied here.
+  const matches = useCallback(
+    (run: Run) =>
+      (repository === "all" || run.repository === repository) && (routed === "all" || run.routed),
+    [repository, routed],
+  );
   const runs = useMemo(() => {
     const shown = report.runs.filter(
       (run) =>
-        (repository === "all" || run.repository === repository) &&
-        (routed === "all" || run.routed) &&
+        matches(run) &&
         (result === "all" ||
-          (result === "running" ? run.status !== "completed" : isFailure(run.conclusion))),
+          (result === "running"
+            ? run.status !== "completed"
+            : run.status === "completed" && resultOf(run.conclusion) === result)),
     );
     const by = SORTS[sort];
     return by ? shown.sort((a, b) => by(b) - by(a)) : shown;
-  }, [report, repository, result, routed, sort]);
-  const chartPoints = useMemo(() => runPoints(runs), [runs]);
-  // Newest first, a heading starts each day: when each run last changed, as the list is ordered.
+  }, [report, matches, result, sort]);
+  // The chart counts every result in its legend and shows the one picked.
+  const chartPoints = useMemo(
+    () => (result === "running" ? [] : runPoints(report.runs.filter(matches))),
+    [report, matches, result],
+  );
+  // The prior stretch's runs, for the chart's change. A capped list isn't the whole stretch.
+  const prior = useQuery({ ...priorRunsQuery(range, filters), enabled: !report.truncated }).data;
+  const priorPoints = useMemo(
+    () => prior?.runs && runPoints(prior.runs.filter(matches)),
+    [prior, matches],
+  );
+  // Newest first, runs group by pull request or branch, main first. Another order lists them.
+  const groups = useMemo(
+    () => (grouped && sort === "newest" ? pinDefaultBranch(groupByBranch(runs)) : null),
+    [grouped, sort, runs],
+  );
+  // Listed newest first, a heading starts each day: when each run last changed.
   const runDays = useMemo(
     () => (sort === "newest" ? runs.map((run) => dayHeading(run.updatedAt)) : null),
     [runs, sort],
@@ -223,11 +250,20 @@ function WorkflowRuns({ loaded }: { loaded: RunsReport }) {
     enabled: !authDisabled && runs.some((run) => run.status !== "completed"),
   });
   const environments = useMemo(() => byKey(report), [report]);
+  const showRepository = repositories.length > 1;
+  const runRow = (run: Run) => (
+    <RunRow
+      run={run}
+      environments={environments}
+      showRepository={showRepository}
+      open={open === runParam(run)}
+    />
+  );
 
   return (
     <div className="grid gap-6">
       <div className="flex flex-wrap items-center gap-3">
-        <TimeRangePicker {...JOB_RANGES} value={range} onChange={setRange} />
+        <TimeRangePicker {...HISTORY_RANGES} value={range} onChange={setRange} />
         <RepoSelect value={repository} repositories={repositories} onChange={setRepository} />
         <RunFilterBar range={range} value={filters} onChange={setSearch} />
         <Select value={result} onValueChange={(value) => setResult(value as ResultFilter)}>
@@ -236,7 +272,9 @@ function WorkflowRuns({ loaded }: { loaded: RunsReport }) {
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">Any result</SelectItem>
+            <SelectItem value="success">Succeeded</SelectItem>
             <SelectItem value="failed">Failed</SelectItem>
+            <SelectItem value="cancelled">Cancelled</SelectItem>
             <SelectItem value="running">In progress</SelectItem>
           </SelectContent>
         </Select>
@@ -259,6 +297,14 @@ function WorkflowRuns({ loaded }: { loaded: RunsReport }) {
             <SelectItem value="slowest">Slowest vs. usual</SelectItem>
           </SelectContent>
         </Select>
+        {sort === "newest" && (
+          <GroupingSelect
+            grouped={grouped}
+            onChange={setGrouped}
+            noun="run"
+            className="sm:ml-auto"
+          />
+        )}
       </div>
 
       {report.runs.length === 0 ? (
@@ -276,6 +322,14 @@ function WorkflowRuns({ loaded }: { loaded: RunsReport }) {
               group={search.chart}
               onGroup={(chart) => setSearch({ chart })}
               groupLabel="Workflow"
+              result={result === "all" || result === "running" ? undefined : result}
+              onResult={(next) => setResult(next ?? "all")}
+              prior={
+                prior !== null && !prior?.truncated
+                  ? { points: priorPoints, phrase: trendPhrase(range) }
+                  : null
+              }
+              capped={report.truncated ? report.runs.length : undefined}
             />
           </SectionBoundary>
           <SectionBoundary>
@@ -286,23 +340,33 @@ function WorkflowRuns({ loaded }: { loaded: RunsReport }) {
                     No runs match these filters.
                   </li>
                 )}
-                {runs.map((run, index) => {
-                  const key = runParam(run);
-                  const day = runDays?.[index];
-                  return (
-                    <Fragment key={key}>
-                      {day && day !== runDays[index - 1] && (
-                        <li className={SECTION_HEADING}>{day}</li>
-                      )}
-                      <RunRow
-                        run={run}
-                        environments={environments}
-                        showRepository={repositories.length > 1}
-                        open={open === key}
-                      />
-                    </Fragment>
-                  );
-                })}
+                {groups
+                  ? groups.map((group) =>
+                      group.items.length === 1 ? (
+                        <Fragment key={group.key}>{runRow(group.items[0]!)}</Fragment>
+                      ) : (
+                        <RunGroup
+                          key={group.key}
+                          group={group}
+                          environments={environments}
+                          showRepository={showRepository}
+                          openRun={open}
+                          open={opened.has(group.key)}
+                          onToggle={toggleGroup}
+                        />
+                      ),
+                    )
+                  : runs.map((run, index) => {
+                      const day = runDays?.[index];
+                      return (
+                        <Fragment key={runParam(run)}>
+                          {day && day !== runDays[index - 1] && (
+                            <li className={SECTION_HEADING}>{day}</li>
+                          )}
+                          {runRow(run)}
+                        </Fragment>
+                      );
+                    })}
               </ul>
             </TooltipProvider>
           </SectionBoundary>
@@ -341,20 +405,14 @@ const RunRow = memo(function RunRow({
     superseded?.toLowerCase(),
     run.startedAt ? timeAgo(run.startedAt) : null,
   ].filter(Boolean);
-  // Opening a run usually follows a hover or focus by a moment, so its jobs start loading then and
-  // the panel opens with them in place. A hover only counts once it rests, so sweeping the pointer
-  // down the list doesn't fetch every run.
-  const hover = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const prefetch = () => void queryClient.prefetchQuery(runJobsQuery(run, run.status));
+  const prefetch = usePrefetchRun(run);
 
   return (
     <li>
       <RunLink
         run={run}
         aria-current={open ? "true" : undefined}
-        onPointerEnter={() => (hover.current = setTimeout(prefetch, HOVER_INTENT_MS))}
-        onPointerLeave={() => clearTimeout(hover.current)}
-        onFocus={prefetch}
+        {...prefetch}
         className={cn(
           "grid w-full grid-cols-[auto_1fr_auto] items-center gap-x-3 px-4 py-3 text-left outline-none hover:bg-secondary/30 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:grid-cols-[auto_1fr_auto_auto] sm:gap-x-5",
           open && "bg-secondary/40",
@@ -383,8 +441,7 @@ const RunRow = memo(function RunRow({
             )}
           </span>
           <span className="flex min-w-0 items-center gap-2.5 text-xs text-muted-foreground">
-            <CommitBy actor={run.actor} sha={run.sha} className="shrink-0" />
-            <AgentMark agent={run.agent} />
+            <CommitBy actor={run.actor} agent={run.agent} sha={run.sha} className="shrink-0" />
             <span className="truncate">
               {meta.map((part, i) => (
                 <Fragment key={i}>
@@ -405,38 +462,171 @@ const RunRow = memo(function RunRow({
   );
 });
 
-/** Where a run's jobs ran, one mark per provider, each naming its runners on hover. */
-function RanOn({ keys, environments }: { keys: string[]; environments: Environments }) {
-  const byProvider = new Map<Provider, string[]>();
-  for (const key of keys) {
-    const provider = providerOf({ key });
-    const names = byProvider.get(provider) ?? [];
-    names.push(runnerName(provider, environments.get(key)?.label ?? key));
-    byProvider.set(provider, names);
-  }
-  const marks = [...byProvider].map(([provider, names]) => {
-    const { name } = providerStyle(provider);
-    return { provider, title: names.join(", ") === name ? name : `${name}: ${names.join(", ")}` };
-  });
+// A group shows its newest runs until someone asks for the rest.
+const GROUP_RUNS = 5;
+
+/** A pull request or branch's runs: one summary row that opens to them, a line each. */
+const RunGroup = memo(function RunGroup({
+  group,
+  environments,
+  showRepository,
+  openRun,
+  open,
+  onToggle,
+}: {
+  group: BranchGroup<Run>;
+  environments: Environments;
+  showRepository: boolean;
+  openRun: string | undefined;
+  open: boolean;
+  onToggle: (key: string) => void;
+}) {
+  const [all, setAll] = useState(false);
+  const runs = group.items;
+  const workflows = new Set(runs.map((run) => run.workflow));
+  const shown = all ? runs : runs.slice(0, GROUP_RUNS);
   return (
-    <span
-      className="hidden items-center gap-1 sm:flex"
-      aria-label={`Ran on ${marks.map((mark) => mark.title).join("; ")}`}
-    >
-      {marks.map(({ provider, title }) => (
-        <span key={provider} title={title}>
-          <ProviderMark provider={provider} />
-        </span>
-      ))}
+    <li>
+      <GroupSummary
+        group={group}
+        noun="run"
+        showRepository={showRepository}
+        workflow={workflows.size === 1 ? [...workflows][0] : null}
+        updatedAt={runs.reduce((latest, run) => Math.max(latest, run.updatedAt), 0)}
+        ciMs={runs.reduce((sum, run) => sum + run.jobMs, 0)}
+        open={open}
+        onToggle={onToggle}
+        className="px-4 py-3 hover:bg-secondary/30"
+      />
+      {open && (
+        <ul className="border-t bg-secondary/20 py-1">
+          {shown.map((run, index) => (
+            <GroupRunRow
+              key={runParam(run)}
+              run={run}
+              environments={environments}
+              // Each commit's hash shows once, on its first run.
+              newCommit={index === 0 || run.sha !== shown[index - 1]!.sha}
+              first={index === 0}
+              // One workflow says itself in the summary, so its runs go by commit.
+              showWorkflow={workflows.size > 1}
+              showMessage={group.pullRequest === null}
+              open={openRun === runParam(run)}
+            />
+          ))}
+          {runs.length > shown.length && (
+            <li>
+              <button
+                type="button"
+                onClick={() => setAll(true)}
+                className="py-1.5 pr-4 pl-12 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:underline"
+              >
+                Show {plural(runs.length - shown.length, "more run")}
+              </button>
+            </li>
+          )}
+        </ul>
+      )}
+    </li>
+  );
+});
+
+/** A run inside its group: its workflow or commit, where it ran, and how long it took. */
+function GroupRunRow({
+  run,
+  environments,
+  newCommit,
+  first,
+  showWorkflow,
+  showMessage,
+  open,
+}: {
+  run: Run;
+  environments: Environments;
+  newCommit: boolean;
+  first: boolean;
+  showWorkflow: boolean;
+  /** A push's title is its commit message; a PR run's is the PR's, already above. */
+  showMessage: boolean;
+  open: boolean;
+}) {
+  const superseded = run.supersededBy ? "Superseded by a newer run" : undefined;
+  // A new commit after the first starts below a short divider.
+  const divided = newCommit && !first;
+  const prefetch = usePrefetchRun(run);
+  const commit = newCommit && (
+    <span className="min-w-0 truncate text-muted-foreground">
+      {run.sha && <span className="font-mono text-xs">{shortSha(run.sha)}</span>}
+      {showMessage && run.title && ` · ${run.title}`}
+      {run.startedAt && ` · ${timeAgo(run.startedAt)}`}
     </span>
   );
+  const notes = [
+    run.runAttempt > 1 && `attempt ${run.runAttempt}`,
+    superseded?.toLowerCase(),
+  ].filter(Boolean);
+  return (
+    <li className={cn(divided && "mt-1 border-t pt-1 [margin-left:3rem]")}>
+      <RunLink
+        run={run}
+        aria-current={open ? "true" : undefined}
+        {...prefetch}
+        className={cn(
+          "grid w-full grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-x-3 py-1.5 pr-4 pl-12 text-left text-sm outline-none hover:bg-secondary/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:gap-x-5",
+          divided && "pl-0",
+          open && "bg-secondary/50",
+        )}
+      >
+        <StatusIcon
+          status={run.status}
+          conclusion={run.conclusion}
+          label={superseded}
+          className="size-4"
+        />
+        <span className="flex min-w-0 items-center gap-2">
+          {showWorkflow && (
+            <span className="shrink-0 font-medium">{run.workflow ?? "Unnamed workflow"}</span>
+          )}
+          {commit}
+          {notes.length > 0 && (
+            <span className="shrink-0 text-xs text-muted-foreground">{notes.join(" · ")}</span>
+          )}
+        </span>
+        <RanOn keys={run.environments} environments={environments} />
+        <span className="flex items-center gap-2">
+          <WallTime run={run} bar={false} />
+          <ChevronRightIcon aria-hidden className="size-4 text-muted-foreground" />
+        </span>
+      </RunLink>
+    </li>
+  );
+}
+
+/**
+ * Starts loading a run's jobs when its row is focused or the pointer rests on it, so the panel
+ * opens with them in place. A sweep down the list doesn't count as resting.
+ */
+function usePrefetchRun(run: Run) {
+  const hover = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const prefetch = () => void queryClient.prefetchQuery(runJobsQuery(run, run.status));
+  return {
+    onPointerEnter: () => (hover.current = setTimeout(prefetch, HOVER_INTENT_MS)),
+    onPointerLeave: () => clearTimeout(hover.current),
+    onFocus: prefetch,
+  };
+}
+
+/** Where a run's jobs ran, one mark per provider, each listing its runners on hover. */
+function RanOn({ keys, environments }: { keys: string[]; environments: Environments }) {
+  const runners = keys.map((key) => environments.get(key) ?? { key, label: key });
+  return <RunnerMarks runners={runners} className="hidden sm:flex" />;
 }
 
 /**
  * The run's wall time, over a bar against the workflow's usual time: the tick is the usual time
  * and the bar fills to twice it, so a run slower than usual runs past the tick in amber.
  */
-function WallTime({ run }: { run: Run }) {
+function WallTime({ run, bar = true }: { run: Run; bar?: boolean }) {
   const running = run.status !== "completed";
   const now = useNow(running);
   const ms = running ? (run.startedAt ? now - run.startedAt : null) : run.wallMs;
@@ -445,7 +635,7 @@ function WallTime({ run }: { run: Run }) {
       <span className={cn("text-sm font-semibold", running && "font-normal text-muted-foreground")}>
         {elapsed(ms)}
       </span>
-      {run.usualMs !== null && ms !== null && (
+      {bar && run.usualMs !== null && ms !== null && (
         <span
           className="relative h-1 w-full overflow-hidden rounded-full bg-secondary"
           title={`Usual time ${elapsed(run.usualMs)}`}

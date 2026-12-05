@@ -14,6 +14,7 @@ import { syncMembershipsFromGitHub } from "../github/memberships.ts";
 import { refreshGitHubToken } from "../github/user-tokens.ts";
 import type { Env } from "../env.ts";
 import { log } from "../log.ts";
+import { addLoopsContact } from "../loops.ts";
 import { enqueueOperatorPing } from "../operator/ping-queue.ts";
 
 // Preview dashboards (Workers Builds `wrangler preview`) reach this Worker through their own API
@@ -29,7 +30,8 @@ export function previewOrigins(env: Pick<Env, "PREVIEW_ORIGINS">) {
 // SESSION_COOKIE_DOMAIN (e.g. relayrun.workers.dev) when the request host is under it, so one
 // sign-in covers production workers.dev and every preview URL there. Other hosts, like the custom
 // domain or localhost, keep host-only cookies. workers.dev is a public suffix, so browsers accept
-// relayrun.workers.dev as a cookie domain but never send it to another account's Workers.
+// relayrun.workers.dev as a cookie domain but never send it to another account's Workers. Every
+// host of ours there runs reviewed production code or sits behind Access (docs/cloudflare-access.md).
 export function sharedCookieDomain(env: Pick<Env, "SESSION_COOKIE_DOMAIN">, host?: string) {
   const domain = env.SESSION_COOKIE_DOMAIN?.trim();
   return domain && host?.endsWith(`.${domain}`) ? domain : undefined;
@@ -87,13 +89,15 @@ export function createAuth(
     // it rides the session cookie cache. Granted by SQL only, never by the user.
     // termsVersion and privacyVersion (routes/me.ts) ride it too, so the dashboard knows without
     // asking whether someone still has to agree to the Terms of Service and Privacy Policy.
-    // timeZone too, so every page shows times in their zone from the first render.
+    // timeZone too, so every page shows times in their zone from the first render, and
+    // analyticsOffAt, so the dashboard never loads PostHog for someone who turned it off.
     user: {
       additionalFields: {
         role: { type: "string", required: false, input: false },
         termsVersion: { type: "string", required: false, input: false },
         privacyVersion: { type: "string", required: false, input: false },
         timeZone: { type: "string", required: false, input: false },
+        analyticsOffAt: { type: "date", required: false, input: false },
       },
     },
     socialProviders: {
@@ -105,18 +109,21 @@ export function createAuth(
         refreshAccessToken: refreshGitHubToken({
           clientId: env.GITHUB_APP_CLIENT_ID,
           clientSecret: env.GITHUB_APP_CLIENT_SECRET,
+          db: createDb(env.DB),
         }),
       },
     },
     databaseHooks: {
       user: {
         create: {
-          // First GitHub sign-in creates the user: send the welcome email and tell operators.
+          // First GitHub sign-in creates the user: send the welcome email, tell operators and add
+          // them to Loops for campaign email.
           after: async (user) => {
             await enqueueOperatorPing({ kind: "signup", userId: user.id });
             await background(
               sendEmail(env, { to: user.email, template: "welcome", context: { name: user.name } }),
             );
+            await background(addLoopsContact(env, user));
           },
         },
       },

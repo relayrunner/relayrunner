@@ -60,7 +60,7 @@ function PricesPage() {
   }
 
   return (
-    <section className="grid max-w-5xl gap-6">
+    <section className="grid gap-6">
       <PageHeader title="Prices">
         List prices for each provider's runners, by the day they took effect. Jobs are priced at the
         rate on the day they ran, and a price added here applies right away.
@@ -194,7 +194,7 @@ function PriceCheck({
   const name = (price: PendingPrice) => `${providerName(price.provider)} ${price.rate}`;
 
   return (
-    <section className="grid gap-3 rounded-xl border bg-card p-4">
+    <section className="grid max-w-5xl gap-3 rounded-xl border bg-card p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-medium">Price check</h2>
         <Button
@@ -313,7 +313,7 @@ function AddPrice({
   }
 
   return (
-    <form onSubmit={submit} className="grid gap-3 rounded-xl border bg-card p-4">
+    <form onSubmit={submit} className="grid max-w-5xl gap-3 rounded-xl border bg-card p-4">
       <h2 className="font-medium">Add a price</h2>
       <div className="grid gap-3 sm:grid-cols-[minmax(0,14rem)_8rem_6rem_10rem]">
         <Field label="Rate">

@@ -1,4 +1,6 @@
 import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
+import { MACHINE_SHARING } from "@relayrunner/activity";
+import { AppError } from "@relayrunner/errors";
 import { AUTO_SIZE_MESSAGE, isAutoSize } from "@relayrunner/providers";
 import {
   RETRY_RUNNERS,
@@ -21,9 +23,9 @@ import {
 // uses, so the API checks the person's role and logs the change in Activity with the agent's name.
 // They work only where the person turned on Allow changes for this agent in Settings →
 // Agents (apps/api/src/auth/agent-auth.ts); elsewhere the API answers AGENT_CHANGES_OFF. Each answers
-// the new value and the one it replaced (`previous`), so a change can be undone. Changes that stop
-// or drop something (a new runner order, pausing a runner, turning AI off) ask the person first
-// where the client can (confirmFirst).
+// the new value and the one it replaced (`previous`), so a change can be undone. Every change asks
+// the person first where the client can (confirmFirst): the model also reads text anyone can write,
+// such as CI logs, which must never be enough on its own to change a setting.
 
 // Clients ask before running a tool that isn't read-only or is destructive.
 const CHANGES = {
@@ -46,24 +48,43 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
     body: unknown,
     query?: Record<string, string | undefined>,
   ) => request<T>(route(workspace, path), { method: "PUT", body, query });
+  // The person's own emails, with no workspace header: they belong to the person.
+  const notifications = async () => {
+    const body = await request<{ notifications: Notification[] }>("/me/notifications");
+    return {
+      notifications: body.notifications.map(({ workspaces, ...setting }) => ({
+        ...setting,
+        ...(workspaces && {
+          workspaces: workspaces.map(({ id, name, enabled }) => ({ id, name, enabled })),
+        }),
+      })),
+    };
+  };
 
   server.registerTool(
     "get_router_settings",
     {
       title: "Router settings",
       description:
-        "The workspace's settings beside the runner order: the default size (vCPUs) for auto jobs, each auto job (a relay that lets RelayRunner pick its runner) with its own size, the provider it tries first (null is the default) and whether you may change it (canEdit), automatic retries of jobs a runner failed, and whether AI features are on.",
+        "The workspace's settings beside the runner order: the default size (vCPUs) for auto jobs, each auto job (a relay that lets RelayRunner pick its runner) with its own size, the provider it tries first (null is the default) and whether you may change it (canEdit), automatic retries of jobs a runner failed, whether AI features are on, and whether the Router skips hosted runner types that stop picking up jobs (skipStalled).",
       inputSchema: z.object({ workspace: workspaceArg }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
     ({ workspace }) =>
       answer(async () => {
-        const [auto, retries, ai] = await Promise.all([
+        const [auto, retries, ai, health] = await Promise.all([
           request<{ size: number; jobs: unknown[] }>(route(workspace, "auto-jobs")),
           request<RetrySettings>(route(workspace, "retry-settings")),
           request<{ offAt: string | null }>(route(workspace, "ai")),
+          request<{ enabled: boolean }>(route(workspace, "provider-health")),
         ]);
-        return { defaultSize: auto.size, jobs: auto.jobs, retries, ai: { enabled: !ai.offAt } };
+        return {
+          defaultSize: auto.size,
+          jobs: auto.jobs,
+          retries,
+          ai: { enabled: !ai.offAt },
+          skipStalled: health.enabled,
+        };
       }),
   );
 
@@ -80,7 +101,7 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
           .array(runnerStepSchema)
           .min(1)
           .describe(
-            "Each provider once, except 'github', which may come twice: once with a limit (percent of included minutes) and once without. spendLimit (whole dollars a month) only for hosted providers with list prices.",
+            "A provider may come back with different caps, such as 'blacksmith' with a limit (percent of free minutes), then 'github', then 'blacksmith' without one. 'machine' (self-hosted) takes personal and shared runners together, or runners: 'personal' (machines connected with the Mac app or CLI that take only their owner's jobs) or 'shared' (every other machine, including runners added from GitHub) narrows it to one kind; each kind comes once, so personal and shared can be separate steps or one is left out. spendLimit (whole dollars a month) only for hosted providers with list prices. skipped: true turns a step off for now: it keeps its place and limits, and gets no jobs until it's left out again. At least one step must be on.",
           ),
       }),
       annotations: CHANGES,
@@ -132,7 +153,15 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
       inputSchema: z.object({ workspace: workspaceArg, size: sizeArg.describe("vCPUs.") }),
       annotations: CHANGES,
     },
-    ({ workspace, size }) => answer(() => put(workspace, "auto-size", { size })),
+    ({ workspace, size }, ctx) =>
+      answer(async () => {
+        const asked = confirmFirst(
+          ctx,
+          `Run auto jobs in ${workspaceName(workspace)} at ${size} vCPUs unless they have their own size?`,
+        );
+        if (asked) return asked;
+        return put(workspace, "auto-size", { size });
+      }),
   );
 
   server.registerTool(
@@ -153,8 +182,19 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
       annotations: CHANGES,
     },
     // The API keeps what's left out.
-    ({ workspace, job, size, first }) =>
-      answer(() => put(workspace, `auto-jobs/${job}`, { size, first })),
+    ({ workspace, job, size, first }, ctx) =>
+      answer(async () => {
+        const changes = [
+          size === undefined ? null : size === null ? "the default size" : `${size} vCPUs`,
+          first === undefined ? null : first === null ? "the runner order first" : `${first} first`,
+        ].filter(Boolean);
+        const asked = confirmFirst(
+          ctx,
+          `Change auto job ${job} in ${workspaceName(workspace)} to ${changes.join(" and ") || "what it has now"}?`,
+        );
+        if (asked) return asked;
+        return put(workspace, `auto-jobs/${job}`, { size, first });
+      }),
   );
 
   server.registerTool(
@@ -173,27 +213,56 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
       }),
       annotations: CHANGES,
     },
-    ({ workspace, ...settings }) => answer(() => put(workspace, "retry-settings", settings)),
+    ({ workspace, ...settings }, ctx) =>
+      answer(async () => {
+        const asked = confirmFirst(
+          ctx,
+          `Turn automatic retries ${settings.enabled ? "on" : "off"} in ${workspaceName(workspace)}?`,
+        );
+        if (asked) return asked;
+        return put(workspace, "retry-settings", settings);
+      }),
   );
 
   server.registerTool(
     "set_ai",
     {
       title: "Turn AI on or off",
-      description: `Turns the workspace's AI features on or off (job types, failure causes, smart retries). Turning them off also deletes the AI answers saved so far. ${ALLOW_CHANGES}`,
+      description: `Turns the workspace's AI labels on or off (job types, failure causes, smart retries). Turning them off hides saved labels but keeps them. ${ALLOW_CHANGES}`,
       inputSchema: z.object({ workspace: workspaceArg, enabled: z.boolean() }),
       annotations: CHANGES,
     },
     ({ workspace, enabled }, ctx) =>
       answer(async () => {
-        const asked =
-          !enabled &&
-          confirmFirst(
-            ctx,
-            `Turn AI off in ${workspaceName(workspace)}? This also deletes the AI answers saved so far.`,
-          );
+        const asked = confirmFirst(
+          ctx,
+          enabled
+            ? `Turn AI on in ${workspaceName(workspace)}?`
+            : `Turn AI off in ${workspaceName(workspace)}?`,
+        );
         if (asked) return asked;
         return put(workspace, "ai", { enabled });
+      }),
+  );
+
+  server.registerTool(
+    "set_skip_stalled",
+    {
+      title: "Skip stalled runners",
+      description: `Turns on or off whether the Router skips a hosted runner type (a provider's size and OS) that stops picking up jobs, moving its jobs down the runner order until one job gets through again. On by default. ${ALLOW_CHANGES}`,
+      inputSchema: z.object({ workspace: workspaceArg, enabled: z.boolean() }),
+      annotations: CHANGES,
+    },
+    ({ workspace, enabled }, ctx) =>
+      answer(async () => {
+        const asked = confirmFirst(
+          ctx,
+          enabled
+            ? `Skip hosted runner types that stop picking up jobs in ${workspaceName(workspace)}?`
+            : `Stop skipping hosted runner types that stop picking up jobs in ${workspaceName(workspace)}? Their jobs wait for them instead.`,
+        );
+        if (asked) return asked;
+        return put(workspace, "provider-health", { enabled });
       }),
   );
 
@@ -203,22 +272,25 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
     workspace: workspaceArg,
     runner: z.string().describe("The runner's id or name, from list_runners."),
   });
+  // The runner a call names, from the workspace's runners.
+  const findRunner = async (id: string, runner: string) => {
+    const { machines } = await request<{ machines: { id: string; name: string }[] }>("/machines", {
+      workspaceId: id,
+    });
+    return findNamed(machines, runner, { noun: "runner", listTool: "list_runners" });
+  };
   const setPaused =
     (action: "pause" | "resume") =>
     ({ workspace, runner }: z.infer<typeof runnerArg>, ctx: ServerContext) =>
       answer(async () => {
         const id = workspaceId(workspace);
-        const { machines } = await request<{ machines: { id: string; name: string }[] }>(
-          "/machines",
-          { workspaceId: id },
+        const named = await findRunner(id, runner);
+        const asked = confirmFirst(
+          ctx,
+          action === "pause"
+            ? `Pause ${named.name}? No jobs route to it, in any workspace, until it's resumed.`
+            : `Resume ${named.name}? Jobs route to it again, in every workspace.`,
         );
-        const named = findNamed(machines, runner, { noun: "runner", listTool: "list_runners" });
-        const asked =
-          action === "pause" &&
-          confirmFirst(
-            ctx,
-            `Pause ${named.name}? No jobs route to it, in any workspace, until it's resumed.`,
-          );
         if (asked) return asked;
         const { machine } = await request<{ machine: Record<string, unknown> }>(
           `/machines/${encodeURIComponent(named.id)}/${action}`,
@@ -248,4 +320,95 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
     },
     setPaused("resume"),
   );
+
+  server.registerTool(
+    "set_runner_sharing",
+    {
+      title: "Set whose jobs a runner takes",
+      description: `Sets whose jobs a machine connected with the Mac app or CLI takes, in every workspace it's in: only_me (a personal runner: only jobs of runs its owner started) or anyone (shared: any job from the workspace's private repos). Only the machine's owner. Answers the runner with its new sharing; list_runners has the current one. ${ALLOW_CHANGES}`,
+      inputSchema: runnerArg.extend({ sharing: z.enum(MACHINE_SHARING) }),
+      annotations: CHANGES,
+    },
+    ({ workspace, runner, sharing }, ctx) =>
+      answer(async () => {
+        const id = workspaceId(workspace);
+        const named = await findRunner(id, runner);
+        const asked = confirmFirst(
+          ctx,
+          sharing === "only_me"
+            ? `Make ${named.name} a personal runner? It takes only your jobs, in every workspace.`
+            : `Share ${named.name}? It takes anyone's jobs from private repos, in every workspace it's in.`,
+        );
+        if (asked) return asked;
+        const { machine } = await request<{ machine: Record<string, unknown> }>(
+          `/machines/${encodeURIComponent(named.id)}/sharing`,
+          { workspaceId: id, method: "PUT", body: { sharing } },
+        );
+        return { runner: { id: machine.id, name: machine.name, sharing: machine.sharing } };
+      }),
+  );
+
+  server.registerTool(
+    "get_notifications",
+    {
+      title: "Your emails",
+      description:
+        "The emails RelayRunner sends you, the person this connection acts for, and whether each is on: machine-connected (you connected a machine), integration-problem, runner-offline (a shared runner that isn't a laptop stayed offline 15 minutes), runner-problem (low disk, removed on GitHub, failing jobs in setup), routing-problem (3+ jobs an hour found no runner) and weekly-digest (Mondays). Emails about a workspace list each of this connection's workspaces you own or admin, with whether it's on there. Operators also see their alert types.",
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+    },
+    () => answer(() => notifications()),
+  );
+
+  server.registerTool(
+    "set_notification",
+    {
+      title: "Turn an email on or off",
+      description: `Turns one of your own emails on or off, by its type from get_notifications. An email about a workspace changes for one workspace at a time (\`workspace\`, one you own or admin); others are yours alone and take no workspace. Answers the new choice and the previous one. Changes only your own emails, never anyone else's. Needs Allow changes for this agent in that workspace, or in any of its workspaces for an email about none (see list_workspaces' canWrite).`,
+      inputSchema: z.object({
+        workspace: workspaceArg,
+        type: z.string().describe("The email's type, such as weekly-digest."),
+        enabled: z.boolean(),
+      }),
+      annotations: CHANGES,
+    },
+    ({ workspace, type, enabled }, ctx) =>
+      answer(async () => {
+        const setting = (await notifications()).notifications.find((n) => n.type === type);
+        if (!setting) {
+          throw new AppError("NOT_FOUND", {
+            message: `No email "${type}". See get_notifications.`,
+          });
+        }
+        // An email about a workspace changes for the one the call names; any other is the person's.
+        const id = setting.workspaces && workspaceId(workspace);
+        const here = id ? setting.workspaces?.find((w) => w.id === id) : undefined;
+        if (id && !here) {
+          throw new AppError("NOT_FOUND", {
+            message: `You get ${type} emails only for workspaces you own or admin.`,
+          });
+        }
+        const asked = confirmFirst(
+          ctx,
+          `Turn ${type} emails ${enabled ? "on" : "off"}${here ? ` for ${here.name}` : ""}?`,
+        );
+        if (asked) return asked;
+        await request(`/me/notifications/${encodeURIComponent(type)}`, {
+          method: "PUT",
+          body: { enabled, workspaceId: id },
+        });
+        return {
+          type,
+          ...(here && { workspace: here.name }),
+          enabled,
+          previous: (here ?? setting).enabled,
+        };
+      }),
+  );
+}
+
+/** One email the person can choose (GET /api/me/notifications), minus the dashboard's slug. */
+interface Notification {
+  type: string;
+  enabled: boolean;
+  workspaces?: { id: string; name: string; enabled: boolean }[];
 }

@@ -95,10 +95,9 @@ const LABELS: Partial<Record<ProviderId, Sized>> = {
     sizes: [2, 4, 8, 16, 32],
     label: (n) => `monkci-ubuntu-24.04-${n}`,
   },
-  // Bigger sizes run once Runloft turns them on for the account.
   runloft: {
-    sizes: [2],
-    label: () => "runloft-ubuntu-24.04",
+    sizes: [2, 4, 8, 16, 32],
+    label: (n) => (n === 2 ? "runloft-ubuntu-24.04" : `runloft-ubuntu-24.04-${n}cpu`),
   },
   latchkey: {
     sizes: [2, 4, 8, 16],
@@ -129,6 +128,26 @@ const LABELS: Partial<Record<ProviderId, Sized>> = {
     sizes: [2, 4, 8, 16],
     label: (n) => `groundbox-${n}vcpu`,
   },
+  // Always a sized label: a bare `checklane` is whatever default the org picked.
+  checklane: {
+    sizes: [2, 4, 8, 16],
+    label: (n) => `checklane-${n}vcpu`,
+  },
+  // Pinned to Ubuntu 24.04: avrea-ubuntu-latest is moving to 26.04 org by org.
+  avrea: {
+    sizes: [2, 4, 8, 16, 32],
+    label: (n) => `avrea-ubuntu-24.04-${n}-vcpu`,
+  },
+  // Luxor's Starter plan runs up to 4 cores and 8 GB.
+  luxor: {
+    sizes: [2, 4],
+    label: (n) => (n === 2 ? "luxor-ubuntu-small-2c-4g" : "luxor-ubuntu-medium-4c-8g"),
+  },
+  // Homemade's free Hobby plan runs nano and tiny only, so auto stops at tiny (2 vCPU).
+  homemade: {
+    sizes: [2],
+    label: () => "homemade-tiny",
+  },
   // GitHub's standard runners. Bigger ones are larger runners each org names itself.
   github: {
     sizes: [1, 2],
@@ -140,7 +159,7 @@ const UP_TO_16 = [2, 4, 8, 16];
 const one = (vcpus: number, label: string): Sized => ({ sizes: [vcpus], label: () => label });
 
 // The other platforms' sizes, for the providers that sell them to every account. macOS runners
-// come in one size each. Runloft turns on Arm and Windows per account, so it isn't here.
+// come in one size each. Runloft turns on Windows per account, so it's under Arm only.
 const OTHER_LABELS: Partial<Record<ShapePlatform, Partial<Record<ProviderId, Sized>>>> = {
   arm: {
     blacksmith: { sizes: UP_TO_16, label: (n) => `blacksmith-${n}vcpu-ubuntu-2404-arm` },
@@ -150,10 +169,16 @@ const OTHER_LABELS: Partial<Record<ShapePlatform, Partial<Record<ProviderId, Siz
     },
     warpbuild: { sizes: UP_TO_16, label: (n) => `warp-ubuntu-latest-arm64-${n}x` },
     ubicloud: { sizes: UP_TO_16, label: (n) => `ubicloud-standard-${n}-arm` },
+    runloft: {
+      sizes: UP_TO_16,
+      label: (n) => (n === 2 ? "runloft-ubuntu-24.04-arm" : `runloft-ubuntu-24.04-arm-${n}cpu`),
+    },
     "runs-on": {
       sizes: [2, 4, 8, 16, 32, 64],
       label: (n, runId) => `runs-on=${runId}/runner=${n}cpu-linux-arm64`,
     },
+    avrea: { sizes: UP_TO_16, label: (n) => `avrea-ubuntu-24.04-arm-${n}-vcpu` },
+    flamewill: { sizes: UP_TO_16, label: (n) => `flamewill-${n}vcpu-${n * 4}gb-ubuntu-2404` },
     github: one(2, "ubuntu-24.04-arm"),
   },
   windows: {
@@ -164,6 +189,7 @@ const OTHER_LABELS: Partial<Record<ShapePlatform, Partial<Record<ProviderId, Siz
     },
     // WarpBuild's Windows runners start at 4 vCPU.
     warpbuild: { sizes: [4, 8, 16], label: (n) => `warp-windows-latest-x64-${n}x` },
+    avrea: { sizes: UP_TO_16, label: (n) => `avrea-windows-2025-${n}-vcpu` },
     github: one(2, "windows-latest"),
   },
   macos: {
@@ -171,6 +197,12 @@ const OTHER_LABELS: Partial<Record<ShapePlatform, Partial<Record<ProviderId, Siz
     depot: one(8, "depot-macos-15"),
     warpbuild: one(6, "warp-macos-latest-arm64-6x"),
     groundbox: one(12, "groundbox-macos"),
+    avrea: one(8, "avrea-macos-26-8-vcpu"),
+    // Luxor's Starter plan runs up to 4 cores.
+    luxor: {
+      sizes: [2, 4],
+      label: (n) => (n === 2 ? "luxor-macos-26-mini" : "luxor-macos-26-small"),
+    },
     github: one(3, "macos-latest"),
   },
 };

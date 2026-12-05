@@ -6,14 +6,14 @@ import * as z from "zod";
 
 // Signs a user in with the code GitHub hands over when the App asks for user authorization
 // during installation (docs/github-app.md). GitHub sends that code to the App's first callback
-// URL, /api/github/setup, without a `state` we issued, so Better Auth's own callback would refuse
-// it. Starting a fresh sign-in instead costs a second trip to GitHub that shows its authorize
-// page again, so /api/github/setup exchanges this code here, the way Better Auth's callback
-// would: same provider, same user and account records, same session cookie.
+// URL, /api/github/setup, without a `state` Better Auth issued, so Better Auth's own callback
+// would refuse it. Starting a fresh sign-in instead costs a second trip to GitHub that shows its
+// authorize page again, so /api/github/setup exchanges this code here, the way Better Auth's
+// callback would: same provider, same user and account records, same session cookie.
 //
 // Server-only: called through auth.api from /api/github/setup, never routed over HTTP. That route
-// only calls it for a browser that started a signup (its cookie), so a code from someone else's
-// link can't sign this browser in to their account.
+// only calls it when the signup's signed state came back matching this browser's cookie, so a
+// code from someone else's link can't sign this browser in to their account.
 export function installSignIn(options: { setupURL: string }) {
   return {
     id: "install-sign-in",

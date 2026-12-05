@@ -10,7 +10,7 @@ import {
   type JobMessage,
   type QueueEntry,
 } from "@relayrunner/machine-protocol";
-import { appInstallationToken } from "../github/github-app.ts";
+import { workspaceInstallationToken } from "../github/workspace-token.ts";
 import { deleteRunner, runnerOnline, type RunnerScope } from "../github/runners-api.ts";
 import { installationRunnerScope } from "../github/installations.ts";
 import { setJobUsage } from "../ingest/jobs.ts";
@@ -300,7 +300,11 @@ export class MachineLink extends DurableObject<Env> {
     const { runner, jobId } = sent;
     let token: string | undefined;
     const getToken = async () =>
-      (token ??= await appInstallationToken(this.env, runner!.installationId));
+      (token ??= await workspaceInstallationToken(
+        this.env,
+        sent.workspaceId,
+        runner!.installationId,
+      ));
     const stays =
       !runner ||
       jobId === undefined ||
@@ -413,7 +417,7 @@ export class MachineLink extends DurableObject<Env> {
           });
     let jit, scope;
     try {
-      const token = await appInstallationToken(this.env, route.installationId);
+      const token = await workspaceInstallationToken(this.env, workspaceId, route.installationId);
       ({ jit, scope } = await mintMachineRunner(token, route, () =>
         installationRunnerScope(createDb(this.env.DB), route.installationId, route.repo),
       ));

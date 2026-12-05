@@ -20,7 +20,9 @@
     "not_found_handling": "none",
   },
   "workers_dev": false,
-  // PR preview builds (`wrangler preview` in Workers Builds) get public preview URLs.
+  // PR preview builds (`wrangler preview` in Workers Builds) get preview URLs under
+  // relayrun.workers.dev, where the dashboard's session cookie is shared, so they sit behind the
+  // "relayrunner-app previews" Access app (docs/cloudflare-access.md).
   "preview_urls": true,
   // `wrangler preview` (branch preview builds) refuses to run without a previews block; it can be
   // empty because assets and compatibility settings stay at the top level.

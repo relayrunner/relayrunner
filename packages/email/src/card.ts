@@ -10,6 +10,8 @@ export type RenderedEmail = {
   subject: string;
   text: string;
   html: string;
+  /** Extra headers, such as List-Unsubscribe. Each must be on Email Sending's allowlist. */
+  headers?: Record<string, string>;
 };
 
 export type EmailCardInput = {
@@ -17,7 +19,9 @@ export type EmailCardInput = {
   /** Inbox preview line, hidden in the body. */
   preheader: string;
   /** Short mono uppercase label above the title, such as "Security". */
-  eyebrow: string;
+  eyebrow?: string;
+  /** Plain muted line above the title instead of an eyebrow, such as a workspace and its dates. */
+  overline?: string;
   title: string;
   /** May include pre-escaped markup (from `strong()` or `code()`). Escape user values first. */
   bodyHtml: string;
@@ -38,6 +42,24 @@ const BODY = "#b4bcc6"; // --rr-ink-2
 const MUTED = "#8b949e"; // --rr-mute
 const GO = "#3fb950"; // --rr-go
 const GO_INK = "#03140a"; // --rr-go-ink
+
+/** The shell's fonts and colors, for templates that draw their own rows. */
+export const EMAIL_STYLE = { SANS, MONO, PANEL, LINE, INK, BODY, MUTED, GO } as const;
+
+/**
+ * Adds Gmail and Yahoo's one-click unsubscribe (RFC 8058). Email Sending turns down a send whose
+ * List-Unsubscribe isn't https, so a local http URL leaves the headers off.
+ */
+export function withUnsubscribe(email: RenderedEmail, url: string | undefined): RenderedEmail {
+  if (!url?.startsWith("https://")) return email;
+  return {
+    ...email,
+    headers: {
+      "List-Unsubscribe": `<${url}>`,
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    },
+  };
+}
 
 export function escapeHtml(value: string): string {
   return value.replace(
@@ -95,7 +117,8 @@ export function renderEmailCard(input: EmailCardInput): RenderedEmail {
     </td></tr>
     <tr><td style="background-color:${PANEL};border:1px solid ${LINE};border-radius:10px;padding:32px;">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-        <tr><td style="font-family:${MONO};font-size:11px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:${GO};padding-bottom:14px;">${escapeHtml(input.eyebrow)}</td></tr>
+        ${input.eyebrow ? `<tr><td style="font-family:${MONO};font-size:11px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:${GO};padding-bottom:14px;">${escapeHtml(input.eyebrow)}</td></tr>` : ""}
+        ${input.overline ? `<tr><td style="font-family:${SANS};font-size:14px;color:${MUTED};padding-bottom:8px;">${escapeHtml(input.overline)}</td></tr>` : ""}
         <tr><td style="font-family:${SANS};font-size:22px;line-height:1.35;font-weight:600;letter-spacing:-.01em;color:${INK};padding-bottom:12px;">${escapeHtml(input.title)}</td></tr>
         <tr><td style="font-family:${SANS};font-size:15px;line-height:1.65;color:${BODY};padding-bottom:${input.cta ? 24 : 2}px;">${input.bodyHtml}</td></tr>
         ${cta}

@@ -30,7 +30,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { EVALUABLE_PROVIDERS, jobRate, median } from "./evaluations.ts";
 import { type Environment, FEW_RUNS } from "./job-times.ts";
-import { loadPriceBook } from "../providers/prices.ts";
+import { loadPriceBook } from "../providers/prices/prices.ts";
 import { type Window, windowDays } from "./report-window.ts";
 
 const timing = schema.jobTiming;
@@ -334,6 +334,9 @@ export async function workflowReport(
           ? Math.max(...legs.map((job) => job.waitMs ?? 0))
           : null,
         usd: sumUsd(legs),
+        // When its first leg started and its last finished, from the run's start.
+        startMs: Math.max(0, Math.min(...legs.map((job) => job.startedAt!.getTime())) - first),
+        endMs: Math.max(0, Math.max(...legs.map((job) => job.completedAt!.getTime())) - first),
       })),
     });
   }

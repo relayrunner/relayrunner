@@ -3,6 +3,7 @@
  * landing styles in src/style.css: .section, .kicker, .feature, .panel, .term, .close and the
  * buttons.
  */
+@import "./strength-cards.css";
 
 /* ---------- Hero ---------- */
 
@@ -360,7 +361,7 @@ ol.sol-steps h3 {
   gap: 16px;
   margin-top: 16px;
 }
-.sol-more a {
+.sol-more li a {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -370,13 +371,13 @@ ol.sol-steps h3 {
   border-radius: 14px;
   text-decoration: none;
 }
-.sol-more a:hover {
+.sol-more li a:hover {
   border-color: var(--go-edge);
 }
-.sol-more b {
+.sol-more li b {
   font-size: 17px;
 }
-.sol-more span {
+.sol-more li span {
   color: var(--mute);
   font-size: 15px;
 }
@@ -460,67 +461,127 @@ ol.sol-steps h3 {
   font-size: 15px;
 }
 
-/* Featured runner clouds above the table on /integrations, as cards: logo, name, entry plan and
-   per-minute price. 6 across on desktop, 3 on tablets, 2 on phones. */
-.int-featured {
-  margin-top: 56px;
+/* What each runner cloud is good at, on /integrations: a list of situations beside the cards
+   (src/styles/strength-cards.css). 4 across
+   beside the list on desktop; on a phone the list is a row that scrolls sideways above 2 across. */
+.int-strengths {
+  display: flex;
+  gap: 32px;
+  align-items: flex-start;
+  margin-top: 48px;
 }
-.int-featured h2.kicker {
-  margin-top: 0;
+.int-needs {
+  position: sticky;
+  top: 88px;
+  flex: none;
+  width: 220px;
+}
+.int-needs[hidden] {
+  display: none;
+}
+.int-needs h2 {
+  margin: 0 0 10px 12px;
+  color: var(--mute);
   font-size: 13px;
+  font-weight: 500;
   line-height: inherit;
-  letter-spacing: 0.08em;
+  letter-spacing: 0;
 }
-.int-cards {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 12px;
-  margin-top: 16px;
-}
-.int-cards a {
+.int-needs ul {
   display: flex;
   flex-direction: column;
-  height: 100%;
-  padding: 20px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--raised);
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.int-needs button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.int-needs button span:first-child {
+  flex: 1;
+}
+.int-needs button:hover {
   color: var(--ink);
-  text-decoration: none;
-  line-height: 1.4;
 }
-.int-cards a:hover {
-  border-color: var(--go-edge);
+.int-needs button[aria-pressed="true"] {
+  background: var(--line-soft);
+  color: var(--ink);
+  font-weight: 600;
 }
-.int-cards img {
-  margin-bottom: 18px;
-  border-radius: 9px;
-}
-.int-cards b {
-  font-size: 17px;
-}
-.int-cards span {
-  margin-top: 2px;
+.int-count {
   color: var(--mute);
-  font-size: 14px;
+  font-size: 13px;
+  font-weight: 500;
 }
-.int-cards code {
-  margin-top: 2px;
-  color: var(--mute);
-  font-family: var(--mono);
-  font-size: 14px;
+.int-strength-main {
+  flex: 1;
+  min-width: 0;
 }
-@media (max-width: 1100px) {
-  .int-cards {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+.int-strength-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+  align-content: start;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+@media (max-width: 760px) {
+  .int-strengths {
+    flex-direction: column;
+    /* Stretch, so the situations row keeps the page's width and scrolls inside it instead of
+       growing to fit every chip and widening the whole page. */
+    align-items: stretch;
+    gap: 16px;
   }
-}
-@media (max-width: 640px) {
-  .int-cards {
+  .int-needs {
+    min-width: 0;
+    /* Sticks just under the site header while the cards scroll. */
+    top: 65px;
+    z-index: 2;
+    width: auto;
+    margin-inline: calc(-1 * var(--gutter, 16px));
+    padding-block: 8px 10px;
+    border-bottom: 1px solid var(--line-soft);
+    background: var(--bg);
+  }
+  .int-needs h2 {
+    margin: 0 0 4px var(--gutter, 16px);
+  }
+  .int-needs ul {
+    flex-direction: row;
+    gap: 6px;
+    padding-inline: var(--gutter, 16px);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .int-needs li {
+    flex: none;
+  }
+  .int-needs button {
+    min-height: 44px;
+    white-space: nowrap;
+  }
+  .int-strength-main {
+    width: 100%;
+  }
+  .int-strength-cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .int-cards a {
-    padding: 16px;
   }
 }
 
@@ -682,7 +743,13 @@ ol.sol-steps h3 {
 .int-table tbody th span {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   line-height: 1.3;
+}
+/* A long runner label stops short of the price; the provider's page has it in full. */
+.int-table tbody th code {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .int-table code {
   color: var(--mute);
@@ -707,6 +774,11 @@ ol.sol-steps h3 {
 }
 .int-table [hidden] {
   display: none;
+}
+/* Longer plan and included notes wrap instead of running into the chevron. */
+.int-table td.int-wrap {
+  white-space: normal;
+  line-height: 1.35;
 }
 .int-unpriced img {
   opacity: 0.75;
@@ -791,89 +863,11 @@ ol.sol-steps h3 {
   margin-top: 56px;
 }
 
-.int-details {
-  display: grid;
-  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
-  gap: 20px;
-  align-items: start;
-  margin-top: 40px;
-}
-.int-facts,
-.int-prices,
-.int-billing {
-  padding: 28px;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  background: var(--raised);
-}
-.int-facts {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: 14px 24px;
-  margin: 0;
-}
-.int-facts dt {
-  color: var(--mute);
-  font-size: 14px;
-  font-weight: 600;
-}
-.int-facts dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.int-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 20px;
-}
-.int-links a {
-  color: var(--go-text);
-  font-weight: 600;
-}
-.int-prices h3,
-.int-billing h3 {
-  font-size: 18px;
-}
-.int-prices table {
-  width: 100%;
-  margin-top: 14px;
-  border-collapse: collapse;
-}
-.int-prices th,
-.int-prices td {
-  padding: 9px 0;
-  border-bottom: 1px solid var(--line-soft);
-  font-size: 15px;
-  text-align: left;
-}
-.int-prices th {
-  font-weight: 500;
-}
-.int-prices td {
-  font-family: var(--mono);
-  font-size: 14px;
-  text-align: right;
-}
-.int-prices p,
-.int-billing p {
-  margin-top: 12px;
-  color: var(--ink-2);
-  font-size: 14px;
-}
-.int-billing {
-  margin-top: 20px;
-}
-
 .int-more img {
   margin-bottom: 6px;
   border-radius: 8px;
 }
 
-@media (max-width: 960px) {
-  .int-details {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
 @media (max-width: 640px) {
   /* Each control on its own full-width row, its buttons sharing the row instead of wrapping. */
   .int-seg {
@@ -891,13 +885,6 @@ ol.sol-steps h3 {
     width: 100%;
     margin-left: 0;
   }
-  .int-facts {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 4px;
-  }
-  .int-facts dd + dt {
-    margin-top: 12px;
-  }
 }
 /* The index's group labels are headings that look like kickers. */
 .int-index h2.kicker {
@@ -914,63 +901,4 @@ ol.sol-steps h3 {
 .int-suggest a {
   color: var(--go-text);
   font-weight: 600;
-}
-
-/* Every plan on an integration page, as the dashboard's provider page lists them. */
-.int-plans {
-  margin-top: 20px;
-  padding: 28px;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  background: var(--raised);
-}
-.int-plans h3 {
-  font-size: 18px;
-}
-.int-plans p {
-  margin-top: 12px;
-  color: var(--ink-2);
-  font-size: 14px;
-}
-.int-plans-table {
-  overflow-x: auto;
-  margin-top: 14px;
-}
-.int-plans table {
-  width: 100%;
-  border-collapse: collapse;
-}
-.int-plans th,
-.int-plans td {
-  padding: 9px 16px 9px 0;
-  border-bottom: 1px solid var(--line-soft);
-  font-size: 15px;
-  text-align: left;
-  white-space: nowrap;
-}
-.int-plans thead th {
-  color: var(--mute);
-  font-size: 13px;
-  font-weight: 600;
-}
-.int-plans tbody th {
-  font-weight: 600;
-}
-.int-plans td {
-  color: var(--ink-2);
-}
-.int-plans .num {
-  font-family: var(--mono);
-  font-size: 14px;
-  text-align: right;
-}
-.int-plans tr:last-child > * {
-  border-bottom: 0;
-}
-.int-plans thead .num {
-  font-family: var(--sans);
-  font-size: 13px;
-}
-.int-plans .num {
-  padding-right: 28px;
 }

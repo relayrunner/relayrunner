@@ -144,7 +144,118 @@ function setupMeter() {
   observer.observe(fill);
 }
 
+/* ---------- Provider highlights ---------- */
+
+interface HighlightFace {
+  id: string;
+  tag: string;
+  proof: string;
+  name: string;
+  href: string;
+  logo: string;
+  color?: string;
+}
+
+const SWAP_EVERY_MS = 4000;
+
+/** Whether two brand colors ("#rrggbb") look alike; two without one are both black. */
+function alike(a?: string, b?: string) {
+  if (!a || !b) return !a && !b;
+  const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const [x, y] = [rgb(a), rgb(b)];
+  return Math.hypot(...x.map((v, i) => v - y[i])) < 50;
+}
+
+/**
+ * Swaps one highlight card at a time for the next face in the pool, in slot order, while the grid
+ * is on screen. Skips a face whose provider, tag or look-alike color is already showing. Pauses on
+ * hover or focus.
+ */
+function setupHighlights() {
+  const slots = [...document.querySelectorAll<HTMLLIElement>("[data-highlight]")];
+  const data = document.querySelector("[data-highlight-faces]")?.textContent;
+  if (!slots.length || !data || reducedMotion.matches || !("IntersectionObserver" in window)) {
+    return;
+  }
+  const faces: HighlightFace[] = JSON.parse(data);
+  const showing = faces.slice(0, slots.length);
+  const grid = slots[0].closest("ul")!;
+  let next = slots.length;
+  let slot = 0;
+  let visible = false;
+  let held = false;
+  let timer = 0;
+
+  const pick = (at: number) => {
+    const others = showing.filter((_, i) => i !== at);
+    for (let tries = 0; tries < faces.length; tries++) {
+      const face = faces[next];
+      next = (next + 1) % faces.length;
+      const clash = others.some(
+        (each) => each.id === face.id || each.tag === face.tag || alike(each.color, face.color),
+      );
+      if (!clash) return face;
+    }
+  };
+
+  // Each swap flips the card over on its horizontal axis: the old face turns away, the new one
+  // turns in.
+  const swap = async () => {
+    const at = slot;
+    slot = (at + 1) % slots.length;
+    const face = pick(at);
+    if (!face) return;
+    const link = slots[at].querySelector("a")!;
+    showing[at] = face;
+    await link.animate([{}, { transform: "perspective(700px) rotateX(90deg)" }], {
+      duration: 200,
+      easing: "cubic-bezier(.5,0,.75,0)",
+      fill: "forwards",
+    }).finished;
+    link.href = face.href;
+    if (face.color) link.style.setProperty("--brand", face.color);
+    else link.style.removeProperty("--brand");
+    link.toggleAttribute("data-dark", !face.color);
+    link.querySelector<HTMLImageElement>("[data-logo]")!.src = face.logo;
+    link.querySelector("[data-name]")!.textContent = face.name;
+    link.querySelector("[data-tag]")!.textContent = face.tag;
+    link.querySelector("[data-proof]")!.textContent = face.proof;
+    link.getAnimations().forEach((animation) => animation.cancel());
+    link.animate([{ transform: "perspective(700px) rotateX(-90deg)" }, {}], {
+      duration: 320,
+      easing: "cubic-bezier(.2,.8,.3,1)",
+    });
+  };
+
+  const sync = () => {
+    const run = visible && !held && !document.hidden;
+    if (run && !timer) timer = window.setInterval(swap, SWAP_EVERY_MS);
+    if (!run && timer) {
+      window.clearInterval(timer);
+      timer = 0;
+    }
+  };
+
+  new IntersectionObserver(
+    (entries) => {
+      visible = entries.some((entry) => entry.isIntersecting);
+      sync();
+    },
+    { threshold: 0.15 },
+  ).observe(grid);
+  const hold = (on: boolean) => () => {
+    held = on;
+    sync();
+  };
+  grid.addEventListener("pointerenter", hold(true));
+  grid.addEventListener("pointerleave", hold(false));
+  grid.addEventListener("focusin", hold(true));
+  grid.addEventListener("focusout", hold(false));
+  document.addEventListener("visibilitychange", sync);
+}
+
 setupCopy();
 setupHeader();
 setupOrder();
 setupMeter();
+setupHighlights();

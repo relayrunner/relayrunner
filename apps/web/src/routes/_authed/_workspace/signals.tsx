@@ -1,6 +1,5 @@
 import { SectionBoundary } from "@/components/error-boundary";
 import { createFileRoute } from "@tanstack/react-router";
-import { ChartBarBigIcon } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { OptionPicker, TimeRangePicker } from "@/components/range-picker";
 import { ExternalLink } from "@/components/run-sheet";
@@ -14,13 +13,11 @@ import {
 } from "@/components/ui/table";
 import { loadPage, pageQuery, usePageReport } from "@/lib/query";
 import {
-  AREAS,
   BREAKDOWN_VIEWS,
   type BreakdownBy,
   getSignals,
   isFiltered,
   rowFilter,
-  type SignalArea,
   type SignalFilter,
   type SignalsReport,
 } from "@/lib/signals";
@@ -39,7 +36,14 @@ import {
   RANGES,
   BREAKDOWNS,
 } from "@/features/signals/search";
-import { spansRepos, AreaSection, Section, FIGURE_HEAD } from "@/features/signals/signal-card";
+import {
+  spansRepos,
+  FindingsSection,
+  PassedSection,
+  Section,
+  SignalSummary,
+  FIGURE_HEAD,
+} from "@/features/signals/signal-card";
 import { FilterBar } from "@/features/signals/filter-bar";
 import { RunsPanel } from "@/features/signals/runs-panel";
 import { BreakdownLine, BreakdownName } from "@/features/signals/breakdown";
@@ -97,13 +101,18 @@ function SignalsPage() {
           </p>
         ) : (
           <>
-            {/* Every area shows, with the signals that didn't show up named under it, so the page
-                says what it looks for and not only what it found. */}
-            {(Object.keys(AREAS) as SignalArea[]).map((area) => (
-              <SectionBoundary key={area}>
-                <AreaSection area={area} report={report} manyRepos={manyRepos} />
-              </SectionBoundary>
-            ))}
+            {/* Every signal is a check: the ones that turned something up first, then the ones that
+                passed, so the page says what it looks for and not only what it found. A new
+                range or filter starts the findings closed again but the first. */}
+            <SectionBoundary>
+              <SignalSummary report={report} />
+            </SectionBoundary>
+            <SectionBoundary>
+              <FindingsSection key={key} report={report} manyRepos={manyRepos} />
+            </SectionBoundary>
+            <SectionBoundary>
+              <PassedSection report={report} />
+            </SectionBoundary>
             <SectionBoundary>
               <BreakdownSection report={report} manyRepos={manyRepos} />
             </SectionBoundary>
@@ -136,9 +145,8 @@ function BreakdownSection({ report, manyRepos }: { report: SignalsReport; manyRe
   const total = report.totals.minutes;
   return (
     <Section
-      icon={ChartBarBigIcon}
       title="Breakdown"
-      question="Who and what uses your CI"
+      note="Who and what uses your CI"
       aside={
         <OptionPicker label="Break down by" options={BREAKDOWN_VIEWS} value={by} onChange={setBy} />
       }

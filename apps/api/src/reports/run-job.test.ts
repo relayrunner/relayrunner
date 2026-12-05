@@ -13,21 +13,21 @@ beforeAll(async () => {
 const HOUR = 3_600_000;
 let jobIds = 950_000;
 
-async function workspaceWithMachine() {
+async function workspaceWithMachine(n = 0) {
   const { cookie: signedIn } = await testing.signIn(env);
-  const { workspace } = await testing.createWorkspace(env, signedIn, "Run job", "run-job");
-  const installationId = 7900;
+  const { workspace } = await testing.createWorkspace(env, signedIn, "Run job", `run-job-${n}`);
+  const installationId = 7900 + n;
   const db = createDb(env.DB);
   await db.insert(schema.githubInstallation).values({
     id: installationId,
     accountId: installationId,
-    accountLogin: "run-job-org",
+    accountLogin: `run-job-org-${n}`,
     accountType: "Organization",
   });
   await testing.useInstallation(env, workspace.id, installationId);
   const [machine] = await db
     .insert(schema.machine)
-    .values({ id: "run-job-mac", workspaceId: workspace.id, name: "mini" })
+    .values({ id: `run-job-mac-${n}`, workspaceId: workspace.id, name: "mini" })
     .returning();
   return { db, installationId, workspaceId: workspace.id, machineId: machine.id };
 }
@@ -83,6 +83,7 @@ describe("runJob", () => {
       url: jobUrl("acme/app", queued.runId, queued.id),
       runAttempt: 2,
       typicalMs: 305_000,
+      savesCache: false,
     });
     // Another machine has no runs of it.
     expect(
@@ -90,6 +91,38 @@ describe("runJob", () => {
     ).toMatchObject({ name: "test", typicalMs: null });
     // A job whose row isn't stored yet.
     expect(await runJob(db, workspaceId, { jobId: 1, machineId })).toBeUndefined();
+  });
+
+  test("saves to the cache only for default-branch pushes, schedules and manual runs", async () => {
+    const { db, installationId, workspaceId, machineId } = await workspaceWithMachine(1);
+    const saves = async (run: { event: string; headBranch: string | null } | null) => {
+      const job = row(installationId, { conclusion: null, completedAt: null });
+      await db.insert(schema.jobTiming).values(job);
+      if (run) {
+        await db.insert(schema.workflowRun).values({
+          id: job.runId,
+          runAttempt: 1,
+          installationId,
+          repositoryId: job.repositoryId,
+          repositoryFullName: job.repositoryFullName,
+          defaultBranch: "main",
+          headSha: "abc",
+          status: "queued",
+          githubUpdatedAt: new Date(),
+          ...run,
+        });
+      }
+      return (await runJob(db, workspaceId, { jobId: job.id, machineId }))?.savesCache;
+    };
+    expect(await saves({ event: "push", headBranch: "main" })).toBe(true);
+    expect(await saves({ event: "schedule", headBranch: "main" })).toBe(true);
+    expect(await saves({ event: "workflow_dispatch", headBranch: "main" })).toBe(true);
+    expect(await saves({ event: "push", headBranch: "feature" })).toBe(false);
+    expect(await saves({ event: "pull_request", headBranch: "main" })).toBe(false);
+    expect(await saves({ event: "pull_request_target", headBranch: "main" })).toBe(false);
+    expect(await saves({ event: "push", headBranch: null })).toBe(false);
+    // No run stored yet.
+    expect(await saves(null)).toBe(false);
   });
 });
 

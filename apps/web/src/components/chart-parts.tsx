@@ -1,8 +1,9 @@
-// Pieces the dashboard's SVG charts share: hover tooltips, stacked bar segments and the width
+// Pieces the dashboard's charts share: hover tooltips, stacked bar segments and the width
 // a chart draws at.
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { periodStarts } from "@/lib/chart-trend";
-import { startOfDay, startOfHours, zoneFormat } from "@/lib/time-zone";
+import { DAY_MS } from "@/lib/job-times";
+import { shortDate, startOfDay, startOfHours, zoneFormat } from "@/lib/time-zone";
 import { cn, count } from "@/lib/utils";
 
 /** A tooltip line: a label, with its value on the right. */
@@ -67,6 +68,31 @@ export function TipStats({ stats }: { stats: { value: string; unit?: string }[] 
   );
 }
 
+/** Diagonal stripes for an SVG fill (`url(#id)`), drawn in `fill` with gaps between. */
+export function HatchPattern({
+  id,
+  fill,
+  className,
+  opacity,
+}: {
+  id: string;
+  fill?: string;
+  className?: string;
+  opacity?: number;
+}) {
+  return (
+    <pattern
+      id={id}
+      width={5}
+      height={5}
+      patternUnits="userSpaceOnUse"
+      patternTransform="rotate(45)"
+    >
+      <rect width={2} height={5} fill={fill} className={className} opacity={opacity} />
+    </pattern>
+  );
+}
+
 /** A bar segment standing on `bottom`, with its top corners rounded. */
 export function topRounded(x: number, bottom: number, width: number, height: number, r: number) {
   const radius = Math.min(r, width / 2, height);
@@ -126,15 +152,15 @@ export function useWidth<T extends HTMLElement>() {
   return [ref, width] as const;
 }
 
-export const HOUR_FORMAT: Intl.DateTimeFormatOptions = { hour: "numeric" };
-export const DAY_FORMAT: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" };
+const HOUR_FORMAT: Intl.DateTimeFormatOptions = { hour: "numeric" };
+const DAY_FORMAT: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" };
 
 /**
  * The axis labels that fit, taken in the order given so the first win (dates before hours): each
  * at least 56px from the others, and none past `maxX`.
  */
-export function thinLabels(candidates: { x: number; text: string }[], maxX: number) {
-  const kept: { x: number; text: string }[] = [];
+function thinLabels<L extends { x: number; text: string }>(candidates: L[], maxX: number) {
+  const kept: L[] = [];
   for (const label of candidates)
     if (label.x <= maxX && kept.every((other) => Math.abs(other.x - label.x) >= 56))
       kept.push(label);
@@ -142,68 +168,54 @@ export function thinLabels(candidates: { x: number; text: string }[], maxX: numb
 }
 
 /**
- * Labels under runs spaced by order rather than time, each run `slot` wide from `left`: the date
- * where each day starts, with a faint line from `top` to `bottom` between days. Over three days or
- * less, every few hours too where there's room.
+ * A Recharts x axis under runs spaced by order rather than time, run `i` spanning `i` to `i + 1`
+ * (rows carry `x: i + 0.5`): the date where each day starts and, over three days or less, every few
+ * hours too where there's room, in `plotWidth` px. `dayLines` are the runs that start a new day,
+ * for a faint line between days.
  */
-export function OrderAxis({
-  times,
-  left,
-  slot,
-  maxX,
-  top,
-  bottom,
-}: {
-  /** When each run finished, oldest first. */
-  times: number[];
-  left: number;
-  slot: number;
-  maxX: number;
-  top: number;
-  bottom: number;
-}) {
+export function orderAxis(times: number[], plotWidth: number) {
   const days = periodStarts(times, (at) => startOfDay(at));
   const hours = days.length > 3 ? [] : periodStarts(times, (at) => startOfHours(at, 3));
   const day = zoneFormat(DAY_FORMAT);
   const hour = zoneFormat(HOUR_FORMAT);
+  const slot = plotWidth / Math.max(times.length, 1);
   // A label sits at the left edge of its first run's column.
-  const edge = (index: number) => left + index * slot;
+  const label = (index: number, format: Intl.DateTimeFormat) => ({
+    index,
+    x: index * slot,
+    text: format.format(times[index]!),
+  });
   const kept = thinLabels(
-    [
-      ...days.map((index) => ({ x: edge(index), text: day.format(times[index]!) })),
-      ...hours.map((index) => ({ x: edge(index), text: hour.format(times[index]!) })),
-    ],
-    maxX,
+    [...days.map((index) => label(index, day)), ...hours.map((index) => label(index, hour))],
+    plotWidth - 32,
   );
-  return (
-    <>
-      {days.slice(1).map((index) => (
-        <line
-          key={index}
-          x1={edge(index)}
-          x2={edge(index)}
-          y1={top}
-          y2={bottom}
-          stroke="var(--rr-line)"
-          strokeDasharray="2 3"
-        />
-      ))}
-      {kept.map(({ x, text }) => (
-        <text
-          key={x}
-          x={x}
-          y={bottom + 16}
-          className="fill-muted-foreground text-[10px] tabular-nums"
-        >
-          {text}
-        </text>
-      ))}
-    </>
-  );
+  const text = new Map(kept.map((each) => [each.index, each.text]));
+  return {
+    dayLines: days.slice(1),
+    /** A day line's look, behind the marks. */
+    dayLine: { stroke: "var(--border)", strokeDasharray: "2 3", zIndex: -50 },
+    props: {
+      type: "number" as const,
+      dataKey: "x",
+      domain: [0, Math.max(times.length, 1)],
+      allowDataOverflow: true,
+      ticks: [...text.keys()],
+      interval: 0 as const,
+      tickFormatter: (index: number) => text.get(index) ?? "",
+      tick: { textAnchor: "start" as const },
+      tickLine: false,
+      axisLine: false,
+      fontSize: 10,
+    },
+  };
 }
 
+/** The row under an `orderAxis` chart's tooltip, from its x label (row `i` sits at `i + 0.5`). */
+export const rowAt = <R,>(rows: R[], label: unknown) =>
+  typeof label === "number" ? rows[Math.floor(label)] : undefined;
+
 // 1, 2, 5, 10, 20, 50, ... so the axis lands on round numbers with about three steps.
-export function roundStep(max: number) {
+function roundStep(max: number) {
   for (let scale = 1; ; scale *= 10)
     for (const step of [1, 2, 5]) if (step * scale * 3 >= max) return step * scale;
 }
@@ -217,29 +229,61 @@ export function countScale(max: number, top: number, bottom: number) {
   return { y, ticks };
 }
 
-/** Gridlines at each tick, with its count on the left, ending at `left`. */
-export function CountGrid({
-  ticks,
-  y,
-  left,
-  right,
-}: {
-  ticks: number[];
-  y: (value: number) => number;
-  left: number;
-  right: number;
-}) {
-  return ticks.map((tick) => (
-    <g key={tick}>
-      <line x1={left} x2={right} y1={y(tick)} y2={y(tick)} stroke="var(--border)" strokeWidth={1} />
-      <text
-        x={left - 8}
-        y={y(tick) + 3.5}
-        textAnchor="end"
-        className="fill-muted-foreground text-[10px] tabular-nums"
-      >
-        {count(tick)}
-      </text>
-    </g>
-  ));
+/** A Recharts count axis from 0 past `max`, on the same round steps as `countScale`. */
+export function countAxis(max: number) {
+  const { ticks } = countScale(max, 0, 1);
+  return {
+    domain: [0, ticks.at(-1)!],
+    ticks,
+    tickFormatter: count,
+    width: 40,
+    tickLine: false,
+    axisLine: false,
+    fontSize: 10,
+    allowDataOverflow: true,
+  };
 }
+
+/** Recharts' hover band behind a bar: the whole column, faintly. Inline, so the chart's own
+ * cursor style doesn't win. */
+export const BAR_CURSOR = {
+  stroke: "none",
+  style: { fill: "var(--foreground)", fillOpacity: 0.05 },
+};
+
+/** Recharts' dashed hover line, for a chart that mixes dots and bars. Inline, like BAR_CURSOR. */
+export const DASHED_CURSOR = {
+  style: { stroke: "var(--foreground)", strokeDasharray: "3 3" },
+};
+
+/** Recharts' hover line down a line chart. Inline, like BAR_CURSOR. */
+export const LINE_CURSOR = { style: { stroke: "var(--foreground)", strokeOpacity: 0.15 } };
+
+/** A Recharts x axis over bar indexes `i`: Recharts drops labels that would touch, keeping the last. */
+export const INDEX_AXIS = {
+  dataKey: "i",
+  interval: "preserveEnd" as const,
+  minTickGap: 12,
+  tickLine: false,
+  axisLine: false,
+  fontSize: 10,
+};
+
+/** Which of `n` bars get labels: about 14, counted back from the last. */
+export function labelledIndexes(n: number) {
+  const every = Math.max(1, Math.ceil(n / 14));
+  return Array.from({ length: n }, (_, i) => i).filter((i) => (n - 1 - i) % every === 0);
+}
+
+export const DAY_LABEL: Intl.DateTimeFormatOptions = {
+  weekday: "short",
+  month: "short",
+  day: "numeric",
+};
+// Day and week bars read midday, so a daylight saving change doesn't move the date.
+const noon = (start: number) => start + DAY_MS / 2;
+/** A day or week bar's axis label. */
+export const dayTick = (start: number) => shortDate(noon(start));
+/** A day or week bar's hover card title. */
+export const dayHeading = (start: number, bucketMs: number) =>
+  `${bucketMs > DAY_MS ? "Week of " : ""}${zoneFormat(DAY_LABEL).format(noon(start))}`;

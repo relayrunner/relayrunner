@@ -2,7 +2,9 @@
 // one with a shape (`os`, `arch`, `cpus`). Each pick of one looks up what the Router page set for
 // the job (its size, a provider to try first) and the workspace's default size, turns each `auto`
 // into that provider's label for the job's platform and size (the relay's `cpus` wins over the
-// Router page's size), and keeps the job's row fresh so the Router page lists it.
+// Router page's size), and keeps the job's row fresh so the Router page lists it. What the row
+// records of the relay itself (its `cpus`, or the providers it pins) changes only on a
+// default-branch run, or when the row is new: a branch that edits the relay doesn't flip it.
 //
 // Database cost per auto pick: one upsert on auto_job's identity index (returning the job's
 // setting) and one workspace read by primary key, run together.
@@ -29,10 +31,16 @@ import type { JobContext } from "./routing.ts";
 
 const table = schema.autoJob;
 
-/** The relay's job in its caller workflow: `relay-test` from "relay-test / RelayRunner". */
+/**
+ * The relay's job in its caller workflow: `relay-test` from "relay-test / RelayRunner". A matrix
+ * leg's name drops its values, so "relay-test (node 18) / RelayRunner" is `relay-test` too: the
+ * workflow file has one job, and the Router page one row for it.
+ */
 export function relayJobOf(jobDisplayName: string | null | undefined): string {
   const name = jobDisplayName?.split(" / ")[0]?.trim();
-  return name || "relay";
+  if (!name) return "relay";
+  const at = name.indexOf(" (");
+  return at > 0 && name.endsWith(")") ? name.slice(0, at) : name;
 }
 
 export interface AutoPick {
@@ -74,6 +82,7 @@ export async function autoPick(
         workflow: context.workflow,
         relayJob: job.relayJob,
         cpus,
+        pinned: null,
         lastSeenAt: new Date(now),
       })
       .onConflictDoUpdate({
@@ -81,7 +90,7 @@ export async function autoPick(
         set: {
           repository: context.repo,
           workflow: context.workflow,
-          cpus,
+          ...(context.onDefaultBranch && { cpus, pinned: null }),
           lastSeenAt: new Date(now),
         },
       })
@@ -96,13 +105,59 @@ export async function autoPick(
   const first = RUNNER_KEYS.find((key) => key === setting?.first) ?? null;
   const platform = shapePlatform(shape?.os, shape?.arch);
   const label = (key: string) =>
-    labelForShape(key, platform, size, { runId: context.runId, publicRepo: !job.private });
+    labelForShape(key, platform, size, {
+      runId: context.runId,
+      publicRepo: !job.private,
+    });
   return {
     inputs: resolveAutoInputs(context, label, shape),
     size,
     first,
     ...(shape && { platform }),
   };
+}
+
+/**
+ * Keeps the row of a job whose relay names labels instead of `auto` fresh, so the Router page lists
+ * it with the providers it's pinned to. Its size and first don't apply: the labels decide. One upsert
+ * on auto_job's identity index.
+ */
+export async function touchPinnedJob(
+  db: Db,
+  job: {
+    workspaceId: string;
+    repositoryId: number;
+    context: JobContext;
+    relayJob: string;
+    inputs: RelayInputs;
+  },
+  now = Date.now(),
+) {
+  const { context } = job;
+  const pinned = RUNNER_KEYS.filter((key) => job.inputs[key].length > 0);
+  const cpus = hasShape(context.shape) ? (context.shape.cpus ?? null) : null;
+  await db
+    .insert(table)
+    .values({
+      workspaceId: job.workspaceId,
+      repositoryId: job.repositoryId,
+      repository: context.repo,
+      workflowPath: context.workflowPath ?? context.workflow ?? "",
+      workflow: context.workflow,
+      relayJob: job.relayJob,
+      cpus,
+      pinned,
+      lastSeenAt: new Date(now),
+    })
+    .onConflictDoUpdate({
+      target: [table.workspaceId, table.repositoryId, table.workflowPath, table.relayJob],
+      set: {
+        repository: context.repo,
+        workflow: context.workflow,
+        ...(context.onDefaultBranch && { cpus, pinned }),
+        lastSeenAt: new Date(now),
+      },
+    });
 }
 
 export const autoSizeSchema = z.number().int().refine(isAutoSize, { message: AUTO_SIZE_MESSAGE });
@@ -123,10 +178,12 @@ export interface AutoJob {
   workflow: string | null;
   relayJob: string;
   size: number | null;
-  // The relay's `cpus` input on its last pick. When set, it's the job's size and the Router page
+  // The relay's `cpus` input on its last default-branch pick. When set, it's the job's size and the Router page
   // can't change it.
   cpus: number | null;
   first: RunnerKey | null;
+  // The providers the relay names labels for, when it pins the job instead of using `auto`.
+  pinned: RunnerKey[] | null;
   updatedAt: number | null;
   lastSeenAt: number;
 }
@@ -156,6 +213,7 @@ export async function listAutoJobs(db: Db, workspaceId: string, now = Date.now()
     size: row.size,
     cpus: row.cpus,
     first: RUNNER_KEYS.find((key) => key === row.first) ?? null,
+    pinned: row.pinned ? RUNNER_KEYS.filter((key) => row.pinned!.includes(key)) : null,
     updatedAt: row.updatedAt?.getTime() ?? null,
     lastSeenAt: row.lastSeenAt.getTime(),
   }));
@@ -192,11 +250,21 @@ export async function setAutoJob(
     .where(and(eq(table.id, id), eq(table.workspaceId, workspaceId)));
 }
 
-/** A size picked for a job before its repo is routed, by the names GitHub shows. */
+/**
+ * A size and runner to try first picked for a job before its repo is routed, by the names GitHub
+ * shows. Either can be null: the default size, or the runner order as it is.
+ */
 export const plannedSizesSchema = z.object({
   repositoryId: z.number().int().positive(),
   jobs: z
-    .array(z.object({ workflow: z.string().min(1), job: z.string().min(1), size: autoSizeSchema }))
+    .array(
+      z.object({
+        workflow: z.string().min(1),
+        job: z.string().min(1),
+        size: autoSizeSchema.nullable(),
+        first: z.enum(RUNNER_KEYS).nullable().default(null),
+      }),
+    )
     .min(1)
     .max(50),
 });
@@ -212,12 +280,15 @@ export async function planAutoJobs(
   db: Db,
   workspaceId: string,
   repo: { id: number; fullName: string },
-  jobs: { workflow: string; job: string; size: number }[],
+  jobs: { workflow: string; job: string; size: number | null; first: RunnerKey | null }[],
   userId: string,
 ) {
   const run = schema.workflowRun;
   const paths = await db
-    .select({ workflow: run.workflowName, path: sql<string>`max(${run.workflowPath})` })
+    .select({
+      workflow: run.workflowName,
+      path: sql<string>`max(${run.workflowPath})`,
+    })
     .from(run)
     .where(
       and(
@@ -246,13 +317,14 @@ export async function planAutoJobs(
         workflow: job.workflow,
         relayJob: job.relayJob,
         size: job.size,
+        first: job.first,
         updatedBy: userId,
         updatedAt: now,
         lastSeenAt: new Date(0),
       })
       .onConflictDoUpdate({
         target: [table.workspaceId, table.repositoryId, table.workflowPath, table.relayJob],
-        set: { size: job.size, updatedBy: userId, updatedAt: now },
+        set: { size: job.size, first: job.first, updatedBy: userId, updatedAt: now },
       }),
   );
   if (first) await db.batch([first, ...rest]);

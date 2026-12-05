@@ -77,12 +77,13 @@
     // <BETTER_AUTH_URL>/api/providers/groundbox/callback. Empty: Groundbox connects by pasted key only.
     "GROUNDBOX_OAUTH_CLIENT_ID": "gbc_oF6Kj06yHehfCxVC3fN7aXyM",
     // Zero Trust team domain and the Access app AUD whose JWTs /api/admin/* accepts
-    // (packages/access). Dashboard previews forward /api/* here with the Access JWT, so this is
-    // the AUDs of "relayrunner-app previews" and "relayrunner-app admin views"
-    // (app.relayrunner.{app,dev}/admin and /api/admin), the same as in apps/web/wrangler.jsonc. Requests to
-    // this Worker's own URLs, or from the dashboard's workers.dev host, carry no JWT and get 403.
+    // (packages/access): only "relayrunner-app admin views" (app.relayrunner.{app,dev}/admin and
+    // /api/admin). Not "relayrunner-app previews": previews run unreviewed code, which must not be
+    // able to pass a visitor's previews JWT on to the production admin API, so admin views work on
+    // the production hosts only. Requests to this Worker's own URLs, from the dashboard's
+    // workers.dev host, or from a preview carry no accepted JWT and get 403.
     "ACCESS_TEAM_DOMAIN": "relayrunner.cloudflareaccess.com",
-    "ACCESS_AUD": "bc8e87c4c78375b0b1e61b4a2a73354543030492e218d02a28c56bc0f95702f7, 45a666d9534b30a03ef5e04e9ce04da805afa430d00b6bffddeb245aef130460",
+    "ACCESS_AUD": "45a666d9534b30a03ef5e04e9ce04da805afa430d00b6bffddeb245aef130460",
     // Alert when at least this many webhook deliveries are dead-lettered in an hour
     // (src/ingest/dead-letter-alert.ts). Set DEAD_LETTER_ALERT_WEBHOOK_URL with `cf workers secrets update` to
     // also post the alert to a Slack or Discord incoming webhook.
@@ -125,8 +126,14 @@
   //   cf r2 buckets create --name relayrunner-webhook-dead-letters
   //   cf r2 buckets lifecycle update relayrunner-webhook-dead-letters --rules '[{"id":"expire-30d","enabled":true,"conditions":{"prefix":""},"deleteObjectsTransition":{"condition":{"type":"Age","maxAge":2592000}}}]'
   "r2_buckets": [{ "binding": "DEAD_LETTERS", "bucket_name": "relayrunner-webhook-dead-letters" }],
+  // The CI history archive (archive/README.md): Basin streams that jobs and runs go to before the
+  // hourly cleanup deletes them from D1.
+  "pipelines": [
+    { "stream": "70afd7a0aee64563a4bed1be9766d0f6", "binding": "CI_JOBS_ARCHIVE" },
+    { "stream": "d58e74a7d6f24aaa9256afb55c475eab", "binding": "CI_RUNS_ARCHIVE" },
+  ],
   // Hourly dead-letter growth check (src/ingest/dead-letter-alert.ts), and the 15-minute Actions usage
-  // poll (src/providers/actions-billing.ts) plus the relay sweep (src/routing/pick-sweep.ts), the daily price
+  // poll (src/providers/minutes/actions-billing.ts) plus the relay sweep (src/routing/pick-sweep.ts), the daily price
   // check, and the operator digests at 13:00 UTC, 8 AM US Eastern in winter and 9 AM in summer
   // (src/operator/operator-digest.ts). src/index.ts tells them apart by the cron string.
   "triggers": { "crons": ["0 * * * *", "*/15 * * * *", "30 6 * * *", "0 13 * * *"] },
@@ -154,7 +161,7 @@
       "store_id": "eac3493b9fef4234a832f5f3fdcc8a41",
       "secret_name": "GITHUB_SPEND_APP_PRIVATE_KEY",
     },
-    // Encrypts the read-only provider tokens workspaces paste (src/providers/provider-tokens.ts): 32 random
+    // Encrypts the read-only provider tokens workspaces paste (src/providers/connections/provider-tokens.ts): 32 random
     // bytes, base64. Create it once with
     //   cf secrets-store secrets create eac3493b9fef4234a832f5f3fdcc8a41 \
     //     --body "$(jq -n --arg v "$(openssl rand -base64 32)" '[{name: "PROVIDER_TOKEN_KEY", value: $v, scopes: ["workers"]}]')"
@@ -163,7 +170,7 @@
       "store_id": "eac3493b9fef4234a832f5f3fdcc8a41",
       "secret_name": "PROVIDER_TOKEN_KEY",
     },
-    // The Boat OAuth app's client secret (src/providers/boat-oauth.ts). Its client id is
+    // The Boat OAuth app's client secret (src/providers/connections/boat-oauth.ts). Its client id is
     // BOAT_OAUTH_CLIENT_ID in vars. Create it once with
     //   cf secrets-store secrets create eac3493b9fef4234a832f5f3fdcc8a41 \
     //     --body "$(jq -n --arg v "<secret>" '[{name: "BOAT_OAUTH_CLIENT_SECRET", value: $v, scopes: ["workers"]}]')"
@@ -171,6 +178,20 @@
       "binding": "BOAT_OAUTH_CLIENT_SECRET",
       "store_id": "eac3493b9fef4234a832f5f3fdcc8a41",
       "secret_name": "BOAT_OAUTH_CLIENT_SECRET",
+    },
+    // Stripe (docs/stripe.md): a restricted API key and the webhook endpoint's signing secret.
+    // Create each once with (and the same for STRIPE_WEBHOOK_SECRET, whsec_...)
+    //   cf secrets-store secrets create eac3493b9fef4234a832f5f3fdcc8a41 \
+    //     --body "$(jq -n --arg v "rk_test_..." '[{name: "STRIPE_SECRET_KEY", value: $v, scopes: ["workers"]}]')"
+    {
+      "binding": "STRIPE_SECRET_KEY",
+      "store_id": "eac3493b9fef4234a832f5f3fdcc8a41",
+      "secret_name": "STRIPE_SECRET_KEY",
+    },
+    {
+      "binding": "STRIPE_WEBHOOK_SECRET",
+      "store_id": "eac3493b9fef4234a832f5f3fdcc8a41",
+      "secret_name": "STRIPE_WEBHOOK_SECRET",
     },
   ],
   "d1_databases": [
@@ -207,6 +228,14 @@
   // deploys with the pushed digest, so a deploy needs Docker only when an image changed (Workers
   // Builds has it). Plain `wrangler deploy` would rebuild both images every time. `wrangler dev`
   // builds them from these Dockerfiles.
+  // One instance per provider evaluation (src/workflows/evaluation.ts). Deploying creates it.
+  "workflows": [
+    {
+      "name": "relayrunner-evaluations",
+      "binding": "EVALUATIONS",
+      "class_name": "EvaluationWorkflow",
+    },
+  ],
   "containers": [
     {
       "class_name": "ContainerRunner",
@@ -263,12 +292,14 @@
         "max_retries": 6,
         "dead_letter_queue": "relayrunner-github-webhooks-dlq",
       },
-      // Each task records its own failure and the next cron run repeats it, so one retry and no DLQ.
+      // Most tasks record their own failure and the next cron run repeats them, so the handler drops
+      // them after two tries. A weekly digest or run history import runs once, so it gets six
+      // (ONE_OFF_ATTEMPTS in src/github/installation-tasks.ts) and opens a health issue if all fail.
       {
         "queue": "relayrunner-installation-tasks",
         "max_batch_size": 10,
         "max_batch_timeout": 5,
-        "max_retries": 1,
+        "max_retries": 5,
       },
       // Up to 100 spans' messages per batch, sent as one request per workspace. 429s, 5xx and
       // network errors retry with backoff for about an hour (src/telemetry/export.ts), then drop.

@@ -8,7 +8,8 @@
 // are older than REVALIDATE_MS, when the tab comes back, and when the API answers 401 or
 // `no_active_workspace`). If the answer changed, the router re-runs the guards, which redirect as
 // before: to /login when signed out, to /agree for new terms, to /welcome without a workspace.
-import { resetAnalytics } from "@/lib/analytics";
+import type { AccountDeletionPlan } from "@relayrunner/api-types";
+import { resetAnalytics, stopAnalytics } from "@/lib/analytics";
 import { AppError } from "@relayrunner/errors";
 import { api, onApiError } from "@/lib/api";
 import { forgetFlags } from "@/lib/flags";
@@ -71,15 +72,45 @@ export async function saveTimeZone(timeZone: string | null) {
   forgetSession();
 }
 
+/**
+ * Turns usage analytics on or off for the signed-in person. Off stops PostHog in this browser now;
+ * the choice rides the session, so the copy is dropped and read again with it.
+ */
+export async function saveAnalytics(enabled: boolean) {
+  if (!authDisabled) {
+    await api("/me/analytics", { method: "PUT", body: JSON.stringify({ enabled }) });
+  }
+  if (!enabled) stopAnalytics();
+  forgetSession();
+}
+
 /** Signs out, and drops the copies so no page can render from them after. */
 export async function signOut() {
   forgetSession();
   const result = await authClient.signOut();
+  forgetLocalState();
+  return result;
+}
+
+// Nothing read as this user stays around for whoever signs in next.
+function forgetLocalState() {
   forgetSession();
-  // Nothing read as this user stays around for whoever signs in next.
   clearWorkspaceCaches();
   resetAnalytics();
-  return result;
+}
+
+/** What deleting the account deletes and leaves (apps/api/src/account-deletion.ts). */
+export function accountDeletionPlan() {
+  return api<AccountDeletionPlan>("/me/deletion");
+}
+
+/**
+ * Deletes the signed-in account, and the last-member workspaces in `deleteWorkspaces` with it.
+ * Also signs this browser out.
+ */
+export async function deleteAccount(deleteWorkspaces: string[]) {
+  await api("/me", { method: "DELETE", body: JSON.stringify({ confirm: true, deleteWorkspaces }) });
+  forgetLocalState();
 }
 
 const stale = (cached: Cached<unknown>) => Date.now() - cached.at >= REVALIDATE_MS;

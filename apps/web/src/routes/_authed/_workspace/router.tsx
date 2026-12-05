@@ -8,7 +8,8 @@ import { PageHeader } from "@/components/page-header";
 import { RetrySettingsCard } from "@/components/retry-settings";
 import { RunnerOrderEditor } from "@/components/runner-order-editor";
 import { RouteOutcomesCard } from "@/components/route-outcomes";
-import { RouterWorkflows } from "@/components/router-workflows";
+import { UnroutableCard } from "@/components/unroutable-reasons";
+import { RouterJobs } from "@/components/router-jobs";
 import { RouteRepoSheet, type RouteStart, SetupCard } from "@/components/route-repo";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -16,6 +17,7 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { getActionsUsage, type AccountUsage } from "@/lib/actions-usage";
 import { type AutoJob, type AutoJobs, getAutoJobs, setAutoJob, setAutoSize } from "@/lib/auto-jobs";
 import { AUTO_SIZES } from "@relayrunner/providers";
+import type { RunnerKey } from "@relayrunner/runner-order";
 import {
   Select,
   SelectContent,
@@ -107,7 +109,7 @@ function RouterPage() {
 
   const health = useProviderHealth(current.workspace.id);
   const installedApps = useProviderApps(current.workspace.id);
-  // The "Route a repo" sheet, open from the setup card or a repo's Set up in Workflows. Once it
+  // The "Route a repo" sheet, open from the setup card or a repo's Add to router under Jobs. Once it
   // copies a prompt, setup reloads every 20 seconds while it stays open, to catch the first run.
   const [routeStart, setRouteStart] = useState<RouteStart | null>(null);
   const [watching, setWatching] = useState(false);
@@ -116,6 +118,11 @@ function RouterPage() {
   const auto = useAutoJobs(current.workspace.id);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const progress = useMemo(() => repoProgress(setup), [setup]);
+  // The runners a job can try first (the saved order's), and the rest shown as unavailable.
+  const steps = [
+    ...new Set(loaded.order.steps.filter((step) => !step.skipped).map((step) => step.key)),
+  ];
+  const installed: RunnerKey[] = ["machine", "github", ...(installedApps ?? [])];
 
   return (
     <section>
@@ -153,10 +160,26 @@ function RouterPage() {
             installedApps={installedApps}
             spend={loaded.spend}
             boatConnected={loaded.boatConnected ?? false}
+            below={
+              <SectionBoundary>
+                <RouterJobs
+                  setup={setup}
+                  jobs={auto.jobs?.jobs ?? []}
+                  steps={steps}
+                  installed={installed}
+                  onChange={auto.setJob}
+                  toRoute={new Set(progress.left.map((repo) => repo.id))}
+                  onSetUp={(repoId) => setRouteStart({ repoId })}
+                />
+              </SectionBoundary>
+            }
             aside={
               <div className="grid min-w-0 flex-[1_1_300px] content-start gap-3">
                 <SectionBoundary>
                   <RouteOutcomesCard workspaceId={current.workspace.id} />
+                </SectionBoundary>
+                <SectionBoundary>
+                  <UnroutableCard workspaceId={current.workspace.id} />
                 </SectionBoundary>
                 <SetupCard
                   progress={progress}
@@ -165,18 +188,6 @@ function RouterPage() {
                 />
               </div>
             }
-          />
-        </SectionBoundary>
-        <SectionBoundary>
-          <RouterWorkflows
-            workspaceId={current.workspace.id}
-            setup={setup}
-            jobs={auto.jobs?.jobs ?? []}
-            defaultSize={auto.jobs?.size ?? AUTO_SIZES[0]}
-            steps={[...new Set(loaded.order.steps.map((step) => step.key))]}
-            onChange={auto.setJob}
-            toRoute={new Set(progress.left.map((repo) => repo.id))}
-            onSetUp={(repoId) => setRouteStart({ repoId })}
           />
         </SectionBoundary>
       </div>
@@ -189,8 +200,9 @@ function RouterPage() {
         progress={progress}
         context={{
           accessUrl: setup?.accessUrl ?? null,
-          defaultSize: auto.jobs?.size ?? AUTO_SIZES[0],
           groupCheck,
+          steps,
+          installed,
           onPlanSizes: (repoId, jobs) => planSizes(current.workspace.id, repoId, jobs),
           onCopied: () => setWatching(true),
         }}
@@ -278,7 +290,13 @@ function UnhealthyRunners({ health: state, editable }: { health: HealthState; ed
           <p className="min-w-0 flex-1">
             <span className="font-medium">
               Skipping{" "}
-              <RunnerLink runner={{ key: `${runner.key}:${runner.label}`, label: runner.label }} />.
+              <RunnerLink
+                runner={{
+                  key: `${runner.key}:${runner.label}`,
+                  label: runner.label,
+                }}
+              />
+              .
             </span>{" "}
             <span className="text-muted-foreground">
               The last {runner.misses} jobs on it weren't picked up.{" "}
@@ -343,9 +361,9 @@ function SkipUnhealthyToggle({
       <span className="grid gap-1">
         <span className="font-medium">Skip runners that stop picking up jobs</span>
         <span className="text-muted-foreground">
-          When 3 jobs in a row on a hosted provider's runner wait 10 minutes and none starts, the
-          Router sends jobs to the next step until that runner works again. Turn this off to keep
-          sending jobs there.
+          When 3 jobs in a row on a hosted provider's runner wait 10 minutes and none starts, or a
+          machine's jobs keep failing in setup (such as with a full disk), the Router sends jobs to
+          the next step until that runner works again. Turn this off to keep sending jobs there.
         </span>
         {failed && <span className="text-destructive">Couldn't save. Try again.</span>}
       </span>
@@ -458,8 +476,8 @@ function AutoSizeSetting({
       </div>
       <span className="text-muted-foreground">
         The size jobs get when their relay says <code className="font-mono">auto</code> and you
-        haven't picked one for the job under Workflows. A provider without that size gets the next
-        size up, or is skipped.
+        haven't picked one for the job under Jobs. A provider without that size gets the next size
+        up, or is skipped.
       </span>
       {failed && <span className="text-destructive">Couldn't save. Try again.</span>}
     </div>

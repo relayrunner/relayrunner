@@ -13,11 +13,27 @@ const { home = false } = Astro.props;
 const path = Astro.url.pathname;
 const GITHUB = "https://github.com/relayrunner/relayrunner";
 const X = "https://x.com/relayrunnerCI";
+// Launch badges under the footer columns, from Product Hunt's and Twelve Tools' own embeds.
+const PRODUCT_HUNT =
+  "https://www.producthunt.com/products/relayrunner?embed=true&utm_source=badge-featured&utm_medium=badge&utm_campaign=badge-relayrunner";
+const PRODUCT_HUNT_BADGE =
+  "https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1323229&theme=";
+const TWELVE_TOOLS = "https://twelve.tools";
 
 const columns = [
   {
     title: "Solutions",
     links: SOLUTIONS.map((s) => ({ href: solutionPath(s), label: s.name })),
+    // A few problem guides from the docs, under their own heading in the same column.
+    more: {
+      title: "Guides",
+      links: [
+        { href: "/docs/guides/self-hosted-fallback", label: "Self-hosted fallback" },
+        { href: "/docs/guides/waiting-for-runner", label: "Waiting for a runner" },
+        { href: "/docs/guides/spend-controls", label: "Minutes running out" },
+        { href: "/docs/guides", label: "All guides" },
+      ],
+    },
   },
   {
     title: "Integrations",
@@ -34,6 +50,7 @@ const columns = [
       { href: "/docs", label: "Docs" },
       { href: "/docs/get-started/quickstart", label: "Quickstart" },
       { href: "/docs/get-started/agents", label: "Agent setup" },
+      { href: "/docs/reference/faq", label: "FAQ" },
       { href: "/docs/changelog", label: "Changelog" },
       { href: "https://www.npmjs.com/package/relayrunner", label: "CLI on npm" },
       { href: "/download", label: "Download" },
@@ -82,27 +99,41 @@ const columns = [
     {
       columns.map((column) => (
         <nav aria-label={column.title}>
-          <p class="footer-title">{column.title}</p>
-          <ul>
-            {column.links.map((link) => (
-              <li>
-                <a
-                  href={link.href}
-                  title={"title" in link ? link.title : undefined}
-                  aria-current={
-                    path === link.href
-                      ? "page"
-                      : undefined
-                  }
-                >
-                  {link.label}
-                </a>
-              </li>
-            ))}
-          </ul>
+          {[column, ...("more" in column ? [column.more] : [])].map((group) => (
+            <>
+              <p class="footer-title">{group.title}</p>
+              <ul>
+                {group.links.map((link) => (
+                  <li>
+                    <a
+                      href={link.href}
+                      title={"title" in link ? link.title : undefined}
+                      aria-current={
+                        path === link.href
+                          ? "page"
+                          : undefined
+                      }
+                    >
+                      {link.label}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ))}
         </nav>
       ))
     }
+  </div>
+  <div class="wrap footer-badges">
+    <a href={PRODUCT_HUNT} target="_blank" rel="noopener">
+      <img class="badge-light" src={`${PRODUCT_HUNT_BADGE}light`} alt="RelayRunner on Product Hunt" width="185" height="40" />
+      <img class="badge-dark" src={`${PRODUCT_HUNT_BADGE}dark`} alt="RelayRunner on Product Hunt" width="185" height="40" />
+    </a>
+    <a href={TWELVE_TOOLS} target="_blank" rel="noopener">
+      <img class="badge-light" src="https://twelve.tools/badge1-light.svg" alt="Featured on Twelve Tools" width="148" height="40" />
+      <img class="badge-dark" src="https://twelve.tools/badge1-dark.svg" alt="Featured on Twelve Tools" width="148" height="40" />
+    </a>
   </div>
 </footer>
 
@@ -116,18 +147,25 @@ const columns = [
     downtime: "Outage",
     maintenance: "Maintenance",
   };
+  type Upstream = { name: string; state: string };
   const link = document.querySelector<HTMLElement>(".footer-status");
-  const show = (state: string) => {
+  // RelayRunner's own trouble comes first. While it's operational, an upstream service with trouble
+  // (a third-party row on the status page, such as GitHub Actions) shows as degraded, by name.
+  const show = (state: string, upstream?: Upstream) => {
     if (!link || !LABELS[state]) return;
-    link.dataset.state = state;
-    link.querySelector(".status-label")!.textContent = LABELS[state];
+    const outside = state === "operational" ? upstream : undefined;
+    link.dataset.state = outside ? "degraded" : state;
+    link.querySelector(".status-label")!.textContent = outside
+      ? `${outside.name} is ${outside.state === "downtime" ? "down" : "degraded"}`
+      : LABELS[state];
   };
-  // `?status=degraded` (or downtime, maintenance) previews a state in `astro dev`.
+  // `?status=degraded` (or downtime, maintenance, github) previews a state in `astro dev`.
   const preview = import.meta.env.DEV && new URLSearchParams(location.search).get("status");
-  if (preview) show(preview);
+  if (preview === "github") show("operational", { name: "GitHub Actions", state: "downtime" });
+  else if (preview) show(preview);
   else
     fetch("https://app.relayrunner.dev/api/status")
       .then((res) => (res.ok ? res.json() : null))
-      .then((status) => status?.state && show(status.state))
+      .then((status) => status?.state && show(status.state, status.upstream?.[0]))
       .catch(() => {});
 </script>

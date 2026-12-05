@@ -200,6 +200,68 @@ describe("membership from GitHub (#317)", () => {
     }
   });
 
+  describe("workspace requests re-check GitHub once memberships are an hour old", () => {
+    const setUp = async () => {
+      const signedIn = await testing.signIn(env);
+      const github = installation();
+      await installed(github);
+      visibleTo.set(signedIn.githubToken, [github]);
+      await sync(signedIn.user.id);
+      await env.DB.prepare("update workspace_member set role = 'admin' where user_id = ?")
+        .bind(signedIn.user.id)
+        .run();
+      const workspaceId = await workspaceOf(github.id);
+      const read = () =>
+        testing.call(env, `/workspaces/${workspaceId}/runner-order`, signedIn.cookie);
+      const age = (ms: number) =>
+        env.DB.prepare("update user set installations_synced_at = ? where id = ?")
+          .bind(Date.now() - ms, signedIn.user.id)
+          .run();
+      return { ...signedIn, github, read, age };
+    };
+
+    test("recent memberships are trusted without asking GitHub", async () => {
+      const { githubToken, read } = await setUp();
+      visibleTo.set(githubToken, []);
+      reads = 0;
+      expect((await read()).status).toBe(200);
+      expect(reads).toBe(0);
+    });
+
+    test("access lost on GitHub ends at the next request, without listing workspaces", async () => {
+      const { user, githubToken, read, age } = await setUp();
+      visibleTo.set(githubToken, []);
+      await age(2 * 60 * 60 * 1000);
+      expect((await read()).status).toBe(404);
+      expect(await roles(user.id)).toEqual([]);
+    });
+
+    test("a token GitHub refuses ends the session instead of keeping old access", async () => {
+      const { user, githubToken, read, age } = await setUp();
+      failing.set(githubToken, 401);
+      await age(2 * 60 * 60 * 1000);
+      const response = await read();
+      expect(response.status).toBe(401);
+      expect(await response.json()).toMatchObject({ error: { code: "GITHUB_ACCESS_UNVERIFIED" } });
+      // The session is gone, so the dashboard signs in again (which syncs).
+      const sessions = await env.DB.prepare("select count(*) as n from session where user_id = ?")
+        .bind(user.id)
+        .first<{ n: number }>();
+      expect(sessions?.n).toBe(0);
+      expect(response.headers.getSetCookie().some((c) => c.includes("session_token=;"))).toBe(true);
+    });
+
+    test("GitHub being down keeps access, and isn't asked again on every request", async () => {
+      const { githubToken, read, age } = await setUp();
+      failing.set(githubToken, 502);
+      await age(2 * 60 * 60 * 1000);
+      reads = 0;
+      expect((await read()).status).toBe(200);
+      expect((await read()).status).toBe(200);
+      expect(reads).toBe(1);
+    });
+  });
+
   test("listing workspaces syncs, but only every few minutes", async () => {
     const { user, githubToken, cookie } = await testing.signIn(env);
     const github = installation();

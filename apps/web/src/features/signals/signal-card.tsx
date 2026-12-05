@@ -1,18 +1,21 @@
-// A Signals area and its signal cards, each a table of where the signal showed up.
+// The Signals page as checks: a summary per area, the signals that turned something up (each
+// opening into a table of where), and the ones that passed.
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ArrowUpRightIcon, ChevronRightIcon, type LucideIcon } from "lucide-react";
-import { type MouseEvent, type ReactNode } from "react";
+import { ArrowUpRightIcon, CheckIcon, ChevronRightIcon } from "lucide-react";
+import { type MouseEvent, type ReactNode, useState } from "react";
 import { Count } from "@/components/count";
 import { ExternalLink, LINK } from "@/components/run-sheet";
+import { toggleKey } from "@/components/group-summary";
+import { RunnerLabels } from "@/components/runner-labels";
 import { RunnerLink } from "@/components/runner-link";
 import { PublicRepoMark } from "@/components/public-repo";
 import { SECTION_HEADING } from "@/components/ui/data-table";
-import { InfoTip } from "@/components/ui/info-tip";
 import {
   PHONE_HIDDEN,
   Table,
   TableBody,
   TableCell,
+  TableFullCell,
   TableHead,
   TableHeader,
   TableRow,
@@ -132,87 +135,198 @@ export function Trend({ trend, range }: { trend: SignalTrend; range: TimeRange }
   );
 }
 
-// A section's heading, with the signals or table under it indented past the icon.
+// A section's heading, with a quiet note beside it and an aside on the right.
 export function Section({
-  icon: Icon,
   title,
-  question,
+  note,
   aside,
   children,
 }: {
-  icon: LucideIcon;
   title: string;
-  question: string;
+  note?: ReactNode;
   aside?: ReactNode;
   children: ReactNode;
 }) {
   return (
-    <div className="grid gap-5 border-t pt-6">
+    <div className="grid gap-4 border-t pt-6">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="flex items-baseline gap-2.5">
-          <Icon aria-hidden className="size-5 self-center" />
           <h2 className="text-lg font-semibold">{title}</h2>
-          <span className="text-muted-foreground">{question}</span>
+          {note && <span className="text-muted-foreground tabular-nums">{note}</span>}
         </div>
         {aside}
       </div>
-      <div className="grid gap-6 sm:pl-7.5">{children}</div>
+      {children}
     </div>
   );
 }
 
-export function AreaSection({
-  area,
+const ALL_SIGNALS = Object.keys(SIGNAL_COPY) as SignalId[];
+const AREA_IDS = Object.keys(AREAS) as SignalArea[];
+
+/** Each area's signals, the ones that turned something up first, and the ones that didn't. */
+function checks(report: SignalsReport, area: SignalArea) {
+  const found = report.signals.filter((signal) => signal.area === area);
+  const shown = new Set(found.map((signal) => signal.id));
+  const passed = ALL_SIGNALS.filter((id) => SIGNAL_COPY[id].area === area && !shown.has(id));
+  return { found, passed };
+}
+
+// One tile per area: how many of its checks passed, with a bar segment per check.
+export function SignalSummary({ report }: { report: SignalsReport }) {
+  return (
+    <div className="grid rounded-xl border bg-card max-sm:divide-y sm:grid-cols-3 sm:divide-x">
+      {AREA_IDS.map((area) => {
+        const { found, passed } = checks(report, area);
+        const total = found.length + passed.length;
+        return (
+          <div key={area} className="grid gap-1 px-4 py-3.5">
+            <div className="flex items-baseline justify-between gap-3">
+              <h2 className="font-medium">{AREAS[area].title}</h2>
+              {area === "cost" && (
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {money(report.totals.cost)} across {count(report.totals.minutes)} minutes
+                </span>
+              )}
+            </div>
+            <p className="text-sm text-muted-foreground">
+              {passed.length} of {total} passed
+              {found.length > 0 && ` · ${found.length} to look at`}
+            </p>
+            <div aria-hidden className="mt-2 flex gap-1">
+              {Array.from({ length: total }, (_, index) => (
+                <span
+                  key={index}
+                  className={cn(
+                    "h-1 flex-1 rounded-full",
+                    index < found.length ? "bg-run" : "bg-primary",
+                  )}
+                />
+              ))}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// The signals that turned something up, the most time first, each opening into its table. The
+// first starts open.
+export function FindingsSection({
   report,
   manyRepos,
 }: {
-  area: SignalArea;
   report: SignalsReport;
   manyRepos: boolean;
 }) {
-  const signals = report.signals.filter((signal) => signal.area === area);
-  const shown = new Set(signals.map((signal) => signal.id));
-  const quiet = (Object.keys(SIGNAL_COPY) as SignalId[]).filter(
-    (id) => SIGNAL_COPY[id].area === area && !shown.has(id),
+  const [open, setOpen] = useState<ReadonlySet<string>>(
+    () => new Set(report.signals.slice(0, 1).map((s) => s.id)),
   );
+  if (report.signals.length === 0) return null;
   return (
-    <Section
-      {...AREAS[area]}
-      aside={
-        area === "cost" && (
-          <span className="text-sm text-muted-foreground">
-            {money(report.totals.cost)} across {count(report.totals.minutes)} minutes
-          </span>
-        )
-      }
-    >
-      {signals.map((signal) => (
-        <SignalCard key={signal.id} signal={signal} manyRepos={manyRepos} />
-      ))}
-      {quiet.length > 0 && (
-        <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm text-muted-foreground">
-          No sign of
-          {quiet.map((id, index) => (
-            <span key={id} className="inline-flex items-center gap-1">
-              <span className="text-foreground">{SIGNAL_COPY[id].title}</span>
-              <SignalInfo id={id} />
-              {index < quiet.length - 1 && ","}
-            </span>
-          ))}
-        </p>
-      )}
+    <Section title="To look at" note={report.signals.length}>
+      <div className="divide-y">
+        {report.signals.map((signal) => (
+          <Finding
+            key={signal.id}
+            signal={signal}
+            manyRepos={manyRepos}
+            open={open.has(signal.id)}
+            onToggle={() => setOpen((keys) => toggleKey(keys, signal.id))}
+          />
+        ))}
+      </div>
     </Section>
   );
 }
 
-// The ⓘ beside a signal's title: what it means, and where the docs explain how it's worked out.
-function SignalInfo({ id }: { id: SignalId }) {
-  const { title, about } = SIGNAL_COPY[id];
+function Finding({
+  signal,
+  manyRepos,
+  open,
+  onToggle,
+}: {
+  signal: Signal;
+  manyRepos: boolean;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const copy = SIGNAL_COPY[signal.id];
+  // Runner signals name the runner or labels most of their jobs asked for.
+  const top = signal.rows[0];
+  const where = top?.runnerName ?? (top?.labels && <RunnerLabels labels={top.labels} />);
   return (
-    <InfoTip label={title}>
-      {about}
-      <ExternalLink href={docsAnchor(title)}>How it's worked out</ExternalLink>
-    </InfoTip>
+    <div className="grid gap-4 py-4 first:pt-1">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={onToggle}
+        className="group grid grid-cols-[auto_1fr] gap-x-3 text-left sm:grid-cols-[auto_1fr_auto]"
+      >
+        <span aria-hidden className="mt-2 size-2 rounded-full bg-run" />
+        <span className="grid gap-0.5">
+          <h3 className="text-[15px] font-medium group-hover:underline">{copy.title}</h3>
+          <span className="text-sm text-muted-foreground">
+            {copy.found(signal.count)}
+            {where && (
+              <>
+                {" "}
+                {signal.rows.length > 1 ? "Most on" : "All on"} {where}.
+              </>
+            )}
+          </span>
+        </span>
+        <span className="col-start-2 mt-1 text-sm tabular-nums sm:col-start-3 sm:mt-0 sm:text-right">
+          {count(signal.minutes)}{" "}
+          <span className="text-muted-foreground">{copy.minutes.toLowerCase()}</span>
+          {copy.spend !== false && signal.cost > 0 && ` · ${money(signal.cost)}`}
+        </span>
+      </button>
+      {open && (
+        <div className="grid gap-3 sm:pl-5">
+          <p className="max-w-2xl text-sm text-muted-foreground">
+            {copy.about}{" "}
+            <ExternalLink href={docsAnchor(copy.title)}>How it's worked out</ExternalLink>
+          </p>
+          <SignalTable signal={signal} manyRepos={manyRepos} />
+          <SignalLinks id={signal.id} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+// The checks that turned nothing up, by area, each with what it looked for.
+export function PassedSection({ report }: { report: SignalsReport }) {
+  const byArea = AREA_IDS.map((area) => [area, checks(report, area).passed] as const);
+  const passed = byArea.reduce((total, [, ids]) => total + ids.length, 0);
+  if (passed === 0) return null;
+  return (
+    <Section title="Passed" note={`${passed} of ${ALL_SIGNALS.length}`}>
+      <div className="grid gap-x-7 gap-y-5 sm:grid-cols-3">
+        {byArea.map(([area, ids]) => (
+          <div key={area}>
+            <h3 className="border-b pb-1.5 text-sm text-muted-foreground">{AREAS[area].title}</h3>
+            {ids.length === 0 ? (
+              <p className="py-2 text-sm text-muted-foreground">Every check turned something up.</p>
+            ) : (
+              <ul className="divide-y">
+                {ids.map((id) => (
+                  <li key={id} className="flex gap-2.5 py-2.5">
+                    <CheckIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-primary" />
+                    <div>
+                      <p className="text-sm">{SIGNAL_COPY[id].title}</p>
+                      <p className="text-xs text-muted-foreground">{SIGNAL_COPY[id].passed}</p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ))}
+      </div>
+    </Section>
   );
 }
 
@@ -254,7 +368,8 @@ function byRepo(rows: SignalRow[]) {
   return [...groups];
 }
 
-function SignalCard({ signal, manyRepos }: { signal: Signal; manyRepos: boolean }) {
+// A signal's rows, each opening the runs behind it.
+function SignalTable({ signal, manyRepos }: { signal: Signal; manyRepos: boolean }) {
   const copy = SIGNAL_COPY[signal.id];
   const navigate = useNavigate();
   const setSearch = useSetSearch<Search>();
@@ -272,86 +387,78 @@ function SignalCard({ signal, manyRepos }: { signal: Signal; manyRepos: boolean 
     });
   // Signals that cost time but no money keep the column, empty, so columns line up down the page.
   const spend = copy.spend !== false;
+  // Fixed columns, so every signal's numbers line up down the page. Phones leave out spend.
   return (
-    <div className="grid gap-2">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-        <h3 className="flex items-center gap-1.5 text-[15px] font-medium">
-          {copy.title}
-          <SignalInfo id={signal.id} />
-        </h3>
-        <div className="ml-auto">
-          <SignalLinks id={signal.id} />
-        </div>
-      </div>
-      {/* Fixed columns, so every signal's numbers line up down the page. Phones leave out spend. */}
-      <Table className="table-fixed">
-        <TableHeader>
-          <TableRow>
-            <TableHead>{copy.subject}</TableHead>
-            <TableHead className={cn(FIGURE_HEAD, "sm:w-36")}>{copy.count}</TableHead>
-            <TableHead className={cn(FIGURE_HEAD, "sm:w-36")}>{copy.minutes}</TableHead>
-            <TableHead className={cn(FIGURE_HEAD, PHONE_HIDDEN)}>{spend && "Spend"}</TableHead>
-            <TableHead className="w-9">
-              <span className="sr-only">Runs</span>
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        {/* With more than one repo on the page, each repo heads its own rows; its name narrows
+    <Table className="table-fixed">
+      <TableHeader>
+        <TableRow>
+          <TableHead>{copy.subject}</TableHead>
+          <TableHead className={cn(FIGURE_HEAD, "sm:w-36")}>{copy.count}</TableHead>
+          <TableHead className={cn(FIGURE_HEAD, "sm:w-36")}>{copy.minutes}</TableHead>
+          <TableHead className={cn(FIGURE_HEAD, PHONE_HIDDEN)}>{spend && "Spend"}</TableHead>
+          <TableHead className="w-9">
+            <span className="sr-only">Runs</span>
+          </TableHead>
+        </TableRow>
+      </TableHeader>
+      {/* With more than one repo on the page, each repo heads its own rows; its name narrows
             the page to it. */}
-        {byRepo(signal.rows).map(([repository, rows]) => (
-          <TableBody key={repository}>
-            {manyRepos && (
-              <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={5} className={SECTION_HEADING}>
-                  <button
-                    type="button"
-                    onClick={() => setSearch({ repo: repository })}
-                    className="max-w-full truncate text-left hover:text-foreground hover:underline"
-                  >
-                    {repository}
-                  </button>
-                  <PublicRepoMark repository={repository} />
-                </TableCell>
-              </TableRow>
-            )}
-            {rows.map((row) => (
-              <TableRow
-                key={row.subject}
-                onClick={(event) => unlessLink(event, () => openRuns(row))}
-                className="cursor-pointer"
-              >
-                <TableCell className="break-words sm:truncate">
-                  <SubjectName row={row} />
-                </TableCell>
-                <TableCell className="text-right tabular-nums">
-                  <Count value={row.count} />
-                </TableCell>
-                <TableCell className="text-right font-medium tabular-nums">
-                  <Count value={row.minutes} />
-                </TableCell>
-                <TableCell className={cn("text-right tabular-nums", PHONE_HIDDEN)}>
-                  {spend && money(row.cost)}
-                </TableCell>
-                <TableCell className="text-right">
-                  <button
-                    type="button"
-                    aria-label={`Show the runs behind ${row.repository} / ${row.subject}`}
-                    className="text-muted-foreground hover:text-foreground"
-                  >
-                    <ChevronRightIcon aria-hidden className="size-4" />
-                  </button>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        ))}
-      </Table>
-    </div>
+      {byRepo(signal.rows).map(([repository, rows]) => (
+        <TableBody key={repository}>
+          {manyRepos && (
+            <TableRow className="hover:bg-transparent">
+              <TableFullCell span={SPAN} className={SECTION_HEADING}>
+                <button
+                  type="button"
+                  onClick={() => setSearch({ repo: repository })}
+                  className="max-w-full truncate text-left hover:text-foreground hover:underline"
+                >
+                  {repository}
+                </button>
+                <PublicRepoMark repository={repository} />
+              </TableFullCell>
+            </TableRow>
+          )}
+          {rows.map((row) => (
+            <TableRow
+              key={row.subject}
+              onClick={(event) => unlessLink(event, () => openRuns(row))}
+              className="cursor-pointer"
+            >
+              <TableCell className="break-words sm:truncate">
+                <SubjectName row={row} />
+              </TableCell>
+              <TableCell className="text-right tabular-nums">
+                <Count value={row.count} />
+              </TableCell>
+              <TableCell className="text-right font-medium tabular-nums">
+                <Count value={row.minutes} />
+              </TableCell>
+              <TableCell className={cn("text-right tabular-nums", PHONE_HIDDEN)}>
+                {spend && money(row.cost)}
+              </TableCell>
+              <TableCell className="text-right">
+                <button
+                  type="button"
+                  aria-label={`Show the runs behind ${row.repository} / ${row.subject}`}
+                  className="text-muted-foreground hover:text-foreground"
+                >
+                  <ChevronRightIcon aria-hidden className="size-4" />
+                </button>
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      ))}
+    </Table>
   );
 }
 
+/** A signal table's columns: subject, count, minutes, spend (not on phones) and the chevron. */
+const SPAN = { columns: 5, phoneHidden: 1 };
+
 /** A figure column's header: narrow on phones, where a long label wraps. */
-export const FIGURE_HEAD = "w-24 text-right whitespace-normal sm:whitespace-nowrap";
+export const FIGURE_HEAD = "w-20 text-right";
 
 export const workflowUrl = (repository: string, path: string) =>
   `https://github.com/${repository}/blob/HEAD/${path}`;
@@ -362,15 +469,30 @@ function unlessLink(event: MouseEvent, action: () => void) {
 }
 
 // A runner row's name opens the runner's panel; the row opens its runs. The repo heads the rows.
+// Runner rows name the labels the jobs asked for, as tags.
 function SubjectName({ row }: { row: SignalRow }) {
-  if (!row.runnerKey) return row.subject;
+  // A runner added from GitHub goes by its name, with any labels the jobs asked for beside it.
+  const name = row.runnerName ? (
+    <span className="inline-flex min-w-0 items-center gap-2">
+      <span className="sm:truncate">
+        {row.runnerName}
+        <span className="text-muted-foreground">, routed by RelayRunner</span>
+      </span>
+      {row.labels && <RunnerLabels labels={row.labels} />}
+    </span>
+  ) : row.labels ? (
+    <RunnerLabels labels={row.labels} />
+  ) : (
+    <span className="min-w-0 sm:truncate">{row.subject}</span>
+  );
+  if (!row.runnerKey) return name;
   return (
     <RunnerLink
       runner={{ key: row.runnerKey, label: row.subject }}
       className="inline-flex max-w-full items-center gap-2"
       markClassName="size-4"
     >
-      <span className="min-w-0 sm:truncate">{row.subject}</span>
+      {name}
     </RunnerLink>
   );
 }

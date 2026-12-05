@@ -5,6 +5,7 @@ import {
   CliVersion,
   RunnerUpdateNote,
   MachineChip,
+  MachineHealthNote,
   MachineMenu,
   MachineOwner,
   MachineRuns,
@@ -96,6 +97,7 @@ const columns = column.columns([
             </span>
           )}
           <RunnerUpdateNote machine={row.original.machine} />
+          <MachineHealthNote machine={row.original.machine} />
         </span>
       );
     },

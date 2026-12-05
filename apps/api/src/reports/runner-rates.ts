@@ -95,6 +95,22 @@ export function runnerClass(labels: string[], runnerGroupName?: string | null): 
   return "other";
 }
 
+/** The operating systems a job's labels can name, for a breakdown by OS. */
+export type JobOs = "linux" | "macos" | "windows";
+
+/**
+ * The operating system a job asked for, from its runs-on labels: a label naming macOS (or Xcode) or
+ * Windows, such as `macos-15`, `blacksmith-6vcpu-macos-15` or a self-hosted runner's `macOS`, else
+ * Linux, which is what nearly every other runner runs.
+ */
+export function jobOs(labels: string[]): JobOs {
+  const words = labels.flatMap((label) => label.toLowerCase().split(/[^a-z0-9]+/));
+  if (words.some((word) => word === "osx" || word === "xcode" || word.startsWith("macos")))
+    return "macos";
+  if (words.some((word) => word.startsWith("windows"))) return "windows";
+  return "linux";
+}
+
 /** The minutes GitHub bills a job that ran `ms`: rounded up, at least one (BILLED_MINUTES in SQL). */
 export const billedMinutes = (ms: number) => Math.max(1, Math.ceil(ms / 60_000));
 

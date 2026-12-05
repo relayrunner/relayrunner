@@ -19,9 +19,12 @@ interface GitHubRequest {
   allow?: number[] | "any";
 }
 
-/** Calls GitHub with `token`. Throws githubError unless the answer is ok or `allow`ed. */
+/**
+ * Calls GitHub with `token`, or with the App's client id and secret (`basic`) for the OAuth app
+ * endpoints. Throws githubError unless the answer is ok or `allow`ed.
+ */
 export async function githubFetch(
-  token: string,
+  token: string | { basic: [clientId: string, clientSecret: string] },
   path: string,
   { method = "GET", body, accept, etag, allow = [] }: GitHubRequest = {},
 ) {
@@ -29,7 +32,8 @@ export async function githubFetch(
     method,
     headers: {
       accept: accept ?? "application/vnd.github+json",
-      authorization: `Bearer ${token}`,
+      authorization:
+        typeof token === "string" ? `Bearer ${token}` : `Basic ${btoa(token.basic.join(":"))}`,
       "user-agent": "relayrunner-gateway",
       "x-github-api-version": "2022-11-28",
       ...(body !== undefined && { "content-type": "application/json" }),
@@ -165,10 +169,10 @@ export class GitHubAccessError extends GitHubError {
  * GITHUB_RATE_LIMITED with a `Retry-After` from GitHub's own headers. GitHub's answer is the cause.
  */
 export class GitHubRateLimitError extends AppError {
-  constructor(detail: string, response?: Response) {
+  constructor(detail: string, response?: Response, retryAfter?: number) {
     super("GITHUB_RATE_LIMITED", {
       cause: new Error(detail),
-      retryAfter: response && retryAfterSeconds(response),
+      retryAfter: response ? retryAfterSeconds(response) : retryAfter,
     });
   }
 }

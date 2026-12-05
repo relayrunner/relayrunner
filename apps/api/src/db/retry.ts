@@ -5,7 +5,8 @@ import { log } from "../log.ts";
 const RETRY_DELAYS_MS = [300, 1000];
 
 /**
- * `d1` with its reads retried when D1 says it's overloaded. Only SELECTs retry: D1 may have run a
+ * `d1` with its reads retried when D1 says it's overloaded or answers one of its transient errors
+ * (isRetryable). Only SELECTs retry: D1 may have run a
  * write it reports as failed, and running it twice isn't safe. Statements stay D1's own objects,
  * with `bind` and the read methods replaced on each one, so `batch` still accepts them.
  */
@@ -34,11 +35,12 @@ async function retry<T>(read: () => Promise<T>, sql: string): Promise<T> {
       return await read();
     } catch (error) {
       const delay = RETRY_DELAYS_MS[attempt];
-      if (delay === undefined || !isOverloaded(error)) throw error;
+      if (delay === undefined || !isRetryable(error)) throw error;
       // No error object here: a line with a stack would raise a Workers Issue for a read that
       // may still succeed.
-      log.warn("d1.read_retried", "D1 overloaded; retrying read", {
+      log.warn("d1.read_retried", "D1 read failed; retrying", {
         attempt: attempt + 1,
+        reason: isOverloaded(error) ? "overloaded" : "transient",
         table: /\bfrom\s+"?(\w+)/i.exec(sql)?.[1],
       });
       await new Promise((resolve) => setTimeout(resolve, delay * (0.75 + Math.random() / 2)));
@@ -50,7 +52,20 @@ async function retry<T>(read: () => Promise<T>, sql: string): Promise<T> {
  * D1's "D1 DB is overloaded" ("Requests queued for too long", "Too many requests queued"), also
  * when Drizzle wraps it as the cause of its "Failed query" error.
  */
-export function isOverloaded(error: unknown, depth = 0): boolean {
+export const isOverloaded = (error: unknown) => causedBy(error, /D1 DB is overloaded/i);
+
+/**
+ * An overload, or one of the errors Cloudflare's D1 docs list as safe to retry: "internal error"
+ * (seen with a reference id while D1 stalls for a few seconds), a lost connection, or the database
+ * object resetting under it.
+ */
+export const isRetryable = (error: unknown) =>
+  causedBy(
+    error,
+    /D1 DB is overloaded|internal error; reference|network connection lost|transient issue|object to be reset|reset because its code was updated/i,
+  );
+
+function causedBy(error: unknown, pattern: RegExp, depth = 0): boolean {
   if (!(error instanceof Error) || depth > 3) return false;
-  return /D1 DB is overloaded/i.test(error.message) || isOverloaded(error.cause, depth + 1);
+  return pattern.test(error.message) || causedBy(error.cause, pattern, depth + 1);
 }

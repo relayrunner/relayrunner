@@ -17,7 +17,7 @@ const site = Astro.site!.origin;
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <ThemeProvider />
     <Analytics />
-    <title>Privacy Policy · relayrunner</title>
+    <title>Privacy Policy · RelayRunner</title>
     <meta
       name="description"
       content="What the hosted RelayRunner service collects, why, who it's shared with and how to have it deleted."
@@ -33,7 +33,7 @@ const site = Astro.site!.origin;
 
     <header class="site-header">
       <div class="wrap header-row">
-        <a class="brand" href="/" aria-label="relayrunner home">
+        <a class="brand" href="/" aria-label="RelayRunner home">
           <BrandSymbol />
           relayrunner
         </a>
@@ -53,7 +53,7 @@ const site = Astro.site!.origin;
     <main id="main" class="wrap legal">
       <h1>Privacy Policy</h1>
       {/* For a change people should agree to again, also bump LEGAL_VERSIONS.privacy (packages/activity/src/legal.ts). */}
-      <p class="updated">Last updated November 19, 2026</p>
+      <p class="updated">Last updated December 5, 2026</p>
 
       <p class="intro">
         RelayRunner is an open source project. This policy covers the hosted service its maintainers
@@ -83,8 +83,9 @@ const site = Astro.site!.origin;
             runs on Cloudflare, which doesn't keep what it reads or train on it.
           </li>
           <li>
-            Email <a href="mailto:privacy@relayrunner.app">privacy@relayrunner.app</a> to get a copy
-            of your data or have it deleted.
+            Delete your account from Settings in the dashboard, or email
+            <a href="mailto:privacy@relayrunner.app">privacy@relayrunner.app</a> to get a copy of
+            your data or have it deleted.
           </li>
         </ul>
       </section>
@@ -198,10 +199,15 @@ const site = Astro.site!.origin;
       <p>
         The dashboard uses one cookie to keep you signed in. The website and dashboard also use
         PostHog, a product analytics service, to record page views and some actions, such as
-        clicking through to sign up. PostHog sets a first-party cookie with a random ID so visits
-        to the website and the dashboard count as one visitor. Once you sign in, we link that ID to
-        your RelayRunner account so we can see which features are used. We don't record your
-        screen or what you type, and we don't use these cookies for advertising.
+        clicking through to sign up. PostHog doesn't set cookies or store anything in your
+        browser. On the website, PostHog counts visitors with a hash of the IP address and browser
+        that changes daily. Once you sign in to the dashboard, we link its page views to your
+        RelayRunner account ID so we can see which features are used. Our servers also send
+        product events, such as a machine connecting, a job being routed or a setting changing.
+        Events carry IDs and counts, never repository, runner or people names. To stop this for
+        your account, turn off Usage analytics in Settings › Profile. We send nothing when your
+        browser sends Global Privacy Control. We don't record your screen or what you type, and we
+        don't use any of this for advertising.
       </p>
 
       <h2>How we use it</h2>
@@ -213,9 +219,13 @@ const site = Astro.site!.origin;
         <li>
           To send service email: a welcome message, security notices when a machine connects or
           signs in from somewhere new, and alerts about your runners and machines. You choose most
-          of these in Settings › Email; security notices always send. We don't send marketing
-          email.
+          of these in Settings › Email; security notices always send.
         </li>
+        <li>
+          To send occasional product emails, such as new features and runner providers. Every one
+          has an unsubscribe link.
+        </li>
+        <li>To see which features are used and where setup gets stuck, unless you turn it off.</li>
         <li>To keep the service secure, fix problems and prevent abuse.</li>
         <li>To meet legal obligations.</li>
       </ul>
@@ -231,6 +241,10 @@ const site = Astro.site!.origin;
           <strong>PostHog</strong> (United States) receives the page views and product events
           described above, with your account ID and the visitor's IP address, which it uses to
           estimate a rough location.
+        </li>
+        <li>
+          <strong>Loops</strong> (United States) receives your name, email address and account ID
+          when you sign up, to send product emails.
         </li>
         <li>
           <strong>GitHub.</strong> RelayRunner is built on GitHub. We call GitHub's API for your
@@ -266,9 +280,10 @@ const site = Astro.site!.origin;
       <h2>How long we keep it</h2>
       <p>
         We keep your data while your account or workspace uses the service. Failed webhook
-        deliveries are deleted after 30 days, and request logs after a few days. When you ask us to
-        delete your account, we delete your data except where we must keep it to meet a legal
-        obligation.
+        deliveries are deleted after 30 days, and request logs after a few days. When you delete your
+        account, or ask us to, we delete your data except where we must keep it to meet a legal
+        obligation. A workspace for a GitHub organization belongs to the organization and stays
+        for its other members until the GitHub App is uninstalled from it.
       </p>
 
       <h2>Your choices and rights</h2>

@@ -465,6 +465,7 @@ describe("Router: GitHub's API limit", () => {
 
 describe("Router: runners added from a repo", () => {
   let router: InstanceType<typeof Router>;
+  let db: Env["DB"];
 
   beforeEach(async () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
@@ -488,7 +489,8 @@ describe("Router: runners added from a repo", () => {
         labels: ["self-hosted", "macOS", "ARM64", "rr-runner-0a1b2c3d"],
       },
     ]);
-    router = new Router(memoryState().ctx as never, env);
+    db = env.DB;
+    router = new Router({ ...memoryState().ctx, id: { name: "w1" } } as never, env);
   });
 
   test("its own repo's job goes to it, by its routing label", async () => {
@@ -505,6 +507,76 @@ describe("Router: runners added from a repo", () => {
     expect(decision.runner).toBeNull();
     expect(decision.skipped).toContainEqual({ key: "machine", reason: "no_machine" });
     expect(github.listRunners).not.toHaveBeenCalled();
+  });
+
+  describe("when its disk fills up", () => {
+    const withGithub = (runId: number) => ({
+      ...job(runId),
+      ...relayInputs({ machine: ["self-hosted"], github: ["macos-latest"] }),
+    });
+
+    test("jobs skip it for the next step, then try it again once its trial is due", async () => {
+      await router.machineJobEnded("gh1", { passed: false, diskFull: true });
+      const skipped = await router.route(withGithub(3));
+      expect(skipped.runner).toBe("macos-latest");
+      expect(skipped.skipped).toEqual([
+        {
+          key: "machine",
+          reason: "machine_unhealthy",
+          unhealthyMachines: [
+            {
+              machine: "mighty-m1",
+              cause: "disk_full",
+              failures: 1,
+              retryAt: expect.any(Number),
+            },
+          ],
+        },
+      ]);
+      expect(await router.unhealthyMachines()).toMatchObject({ gh1: { cause: "disk_full" } });
+      vi.useFakeTimers({ now: Date.now() + 11 * 60_000, toFake: ["Date"] });
+      try {
+        expect((await router.route(withGithub(4))).runner).toBe("rr-runner-0a1b2c3d");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    test("still takes a job nothing else can", async () => {
+      await router.machineJobEnded("gh1", { passed: false, diskFull: true });
+      expect((await router.route(job(6))).runner).toBe("rr-runner-0a1b2c3d");
+    });
+
+    test("a job past setup puts it back", async () => {
+      await router.machineJobEnded("gh1", { passed: false, diskFull: true });
+      await router.machineJobEnded("gh1", { passed: true });
+      expect((await router.route(withGithub(7))).runner).toBe("rr-runner-0a1b2c3d");
+      expect(await router.unhealthyMachines()).toEqual({});
+    });
+
+    test("Try again now sends it the next job as its trial", async () => {
+      await router.machineJobEnded("gh1", { passed: false, diskFull: true });
+      await router.clearMachineHealth("gh1");
+      expect((await router.route(withGithub(8))).runner).toBe("rr-runner-0a1b2c3d");
+      // Still listed until that job gets past setup.
+      expect(await router.unhealthyMachines()).toMatchObject({ gh1: { cause: "disk_full" } });
+    });
+
+    test("opens a health issue when it trips and clears it once a job gets past setup", async () => {
+      const issue = () =>
+        db
+          .prepare("select kind, error, cleared_at from health_issue where key = ?1")
+          .bind("machine:w1:gh1")
+          .first();
+      await router.machineJobEnded("gh1", { passed: false, diskFull: true });
+      expect(await issue()).toEqual({
+        kind: "machine",
+        error: "its disk is full",
+        cleared_at: null,
+      });
+      await router.machineJobEnded("gh1", { passed: true });
+      expect(await issue()).toMatchObject({ cleared_at: expect.any(Number) });
+    });
   });
 });
 

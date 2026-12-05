@@ -3,6 +3,7 @@ import {
   DEFAULT_RUNNER_ORDER,
   isAutoRelay,
   noSizeText,
+  orderMachineRunners,
   preferFirst,
   readRunnerOrder,
   relayInputs,
@@ -33,6 +34,13 @@ describe("runnerOrderSchema", () => {
     expect(result.error?.issues[0]?.message).toBe("Add at least one provider.");
   });
 
+  test("a step can be turned off, as long as one stays on", () => {
+    const off = { steps: [{ key: "machine", skipped: true }, { key: "github" }] };
+    expect(runnerOrderSchema.parse(off)).toEqual(off);
+    const allOff = runnerOrderSchema.safeParse({ steps: [{ key: "github", skipped: true }] });
+    expect(allOff.error?.issues[0]?.message).toBe("Keep at least one step turned on.");
+  });
+
   test("rejects Self-hosted listed twice", () => {
     const result = runnerOrderSchema.safeParse({
       steps: [{ key: "machine" }, { key: "github" }, { key: "machine" }],
@@ -42,6 +50,42 @@ describe("runnerOrderSchema", () => {
       path: ["steps", 2, "key"],
       message: "Self-hosted is already in the order.",
     });
+  });
+
+  test("personal and shared runners may be separate steps, each once", () => {
+    const split = {
+      steps: [
+        { key: "machine", runners: "personal" },
+        { key: "github" },
+        { key: "machine", runners: "shared" },
+      ],
+    };
+    expect(runnerOrderSchema.parse(split)).toEqual(split);
+    const overlap = runnerOrderSchema.safeParse({
+      steps: [{ key: "machine" }, { key: "machine", runners: "shared" }],
+    });
+    expect(overlap.error?.issues[0]?.message).toBe("Shared runners are already in the order.");
+  });
+
+  test("orderMachineRunners says which one kind of machine the order takes", () => {
+    expect(orderMachineRunners({ steps: [{ key: "machine" }] })).toBeUndefined();
+    expect(orderMachineRunners({ steps: [{ key: "machine", runners: "shared" }] })).toBe("shared");
+    expect(
+      orderMachineRunners({
+        steps: [
+          { key: "machine", runners: "shared", skipped: true },
+          { key: "machine", runners: "personal" },
+        ],
+      }),
+    ).toBe("personal");
+    expect(
+      orderMachineRunners({
+        steps: [
+          { key: "machine", runners: "shared" },
+          { key: "machine", runners: "personal" },
+        ],
+      }),
+    ).toBeUndefined();
   });
 
   test("a hosted provider may come back any number of times, with any cap", () => {
@@ -190,6 +234,21 @@ describe("auto relays", () => {
     expect(preferFirst(order, null)).toBe(order);
     expect(preferFirst(order, "machine")).toBe(order);
     expect(preferFirst(order, "namespace")).toBe(order);
+  });
+
+  test("preferFirst moves the first step that's on, not one turned off", () => {
+    const order: RunnerOrder = {
+      steps: [
+        { key: "blacksmith", limit: { percent: 80 }, skipped: true },
+        { key: "github" },
+        { key: "blacksmith" },
+      ],
+    };
+    expect(preferFirst(order, "blacksmith").steps).toEqual([
+      { key: "blacksmith" },
+      { key: "blacksmith", limit: { percent: 80 }, skipped: true },
+      { key: "github" },
+    ]);
   });
 
   test("preferFirst moves only a repeated provider's first step", () => {

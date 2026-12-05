@@ -71,10 +71,10 @@ beforeEach(async () => {
 describe("jobTypeTimes", () => {
   test("adds run time per job and day, matrix legs together, with each job's type", async () => {
     await type("test", "test");
-    await type("misc", "other", 0.5);
+    await type("misc", "other", 0.3);
     await job("test (node 22)", NOW - 60_000, 120_000);
     await job("test (node 24)", NOW - DAY_MS, 60_000);
-    await job("lint", NOW - 2 * DAY_MS, 30_000);
+    await job("verify", NOW - 2 * DAY_MS, 30_000);
     await job("misc", NOW - 60_000, 10_000);
     // A pick only routes its run: left out.
     await job("relay / RelayRunner", NOW - 60_000, 5_000, ["relayrunner"]);
@@ -86,7 +86,8 @@ describe("jobTypeTimes", () => {
     expect(report.start).toBe(Date.UTC(2026, 10, 14));
     expect(report.jobs.map((j) => [j.job, j.type, j.runs, j.ms, j.priorMs])).toEqual([
       ["test", "test", 2, 180_000, 90_000],
-      ["lint", null, 1, 30_000, 0],
+      // Not sorted yet, and its name doesn't say.
+      ["verify", null, 1, 30_000, 0],
       // Too unsure to show.
       ["misc", null, 1, 10_000, 0],
     ]);

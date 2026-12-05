@@ -11,13 +11,15 @@ export const authClient = createAuthClient({
     organizationClient(),
     // user.role (apps/api/src/auth/auth.ts): "operator" sees the Admin section. termsVersion and
     // privacyVersion: what they last agreed to (lib/legal.ts). timeZone: the zone they picked for
-    // the dashboard's times, or null for the browser's (lib/time-zone.ts).
+    // the dashboard's times, or null for the browser's (lib/time-zone.ts). analyticsOffAt: when they
+    // turned off usage analytics (lib/analytics.ts), or null.
     inferAdditionalFields({
       user: {
         role: { type: "string", required: false, input: false },
         termsVersion: { type: "string", required: false, input: false },
         privacyVersion: { type: "string", required: false, input: false },
         timeZone: { type: "string", required: false, input: false },
+        analyticsOffAt: { type: "date", required: false, input: false },
       },
     }),
     // Agent sign-in (apps/api/src/auth/agent-auth.ts): on the pages Better Auth sends an MCP client's

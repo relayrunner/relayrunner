@@ -4,7 +4,9 @@ RelayRunner is a hosted gateway for GitHub Actions. It sends each job to the fir
 
 ## The problem
 
-Coding agents push often, and every push burns GitHub Actions minutes. Private projects don't want to pay for them, and many teams assume self-hosted runners mean dedicated machines that are always on. RelayRunner lets a team have both: their laptops and other machines take jobs while they're online, and GitHub-hosted runners (or another provider) take the rest, with no switch to flip.
+Most workflows hard-code one runner label per job, so changing a runner's size, adding capacity or trying another provider means a commit to every workflow that uses it. Teams stay on whatever they set up first: jobs queue when that service is busy, run on runners bigger than they need, or skip the machines the team already owns. Coding agents make it worse, since they push often and every push spends minutes.
+
+A router in front of the runners makes them interchangeable. A workflow says once what a job needs, and the runner order decides where it runs right now: the team's own machines while they're online, existing self-hosted runners, hosted providers or GitHub-hosted runners. Teams and individuals tune capacity and try new runner sizes and providers from the dashboard. Since no job depends on one service, jobs start sooner and each one can go to the runner that does it for less.
 
 ## How it works
 
@@ -17,7 +19,7 @@ Coding agents push often, and every push burns GitHub Actions minutes. Private p
 
 - **Self-hosted: connected machines.** `relayrunner connect` signs a machine in to a workspace and keeps it online while it runs. Each job gets a fresh one-job (JIT) runner, so the machine needs no permanent runner setup. A machine must have every label in the relay's `machine` input (`self-hosted` matches any machine). On an Apple silicon Mac, `connect --isolated` (experimental) runs each job in its own Linux VM that sees none of the user's files; the Mac then counts as a Linux machine.
 - **Self-hosted: existing runners.** Owners and admins can add self-hosted runners an organization already has on GitHub, with no change on the runner's machine. They share the Self-hosted step of the runner order with connected machines.
-- **Hosted providers.** Blacksmith, Depot, Namespace, WarpBuild, Ubicloud, Boat, RunsOn, StarSling, Monk CI, Runloft, Latchkey, BerryBox, Celesto, InstaBox, Lizard and Groundbox. RelayRunner hands the job the label from the provider's own relay input, such as `depot`. The provider's own GitHub App runs it.
+- **Hosted providers.** Blacksmith, Depot, Namespace, WarpBuild, Ubicloud, Boat, RunsOn, StarSling, Monk CI, Runloft, Latchkey, BerryBox, Celesto, InstaBox, Lizard, Groundbox, Checklane, Avrea, Luxor, FlameWill and Homemade. RelayRunner hands the job the label from the provider's own relay input, such as `depot`. The provider's own GitHub App runs it.
 - **GitHub-hosted.** The label from the relay's `github` input, usually the job's old `runs-on`.
 
 ## User experience

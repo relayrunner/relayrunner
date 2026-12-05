@@ -135,11 +135,12 @@ describe("provider report", () => {
       accountType: "Organization",
     });
     await testing.useInstallation(env, workspace.id, installationId);
-    // Ubicloud's standard 2 vCPU minute went from $0.001 to $0.00125 on 2026-09-01.
+    // Ubicloud's standard 2 vCPU minute went from $0.001 to $0.00125 on 2026-09-01. Arm, since
+    // x64 is priced at premium.
     const at = (day: string, minutes: number) => {
       const completed = Date.parse(`${day}T12:00:00Z`);
       return timing(installationId, minutes * 60, {
-        labels: ["ubicloud-standard-2"],
+        labels: ["ubicloud-standard-2-arm"],
         queuedAt: new Date(completed - minutes * 60_000),
         startedAt: new Date(completed - minutes * 60_000),
         completedAt: new Date(completed),

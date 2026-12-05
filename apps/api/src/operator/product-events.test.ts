@@ -3,8 +3,14 @@ import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, test } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import { PING_WINDOW_MS } from "./operator-pings.ts";
-import { collectProductEvents, sendProductEvents, type ProductEvent } from "./product-events.ts";
+import { PING_WINDOW_MS, readUninstall } from "./operator-pings.ts";
+import {
+  activityProductEvent,
+  collectProductEvents,
+  sendProductEvents,
+  sendUninstallEvent,
+  type ProductEvent,
+} from "./product-events.ts";
 import * as testing from "../testing.ts";
 
 let env: Env;
@@ -106,13 +112,16 @@ describe("product events", () => {
     const { since, until } = window();
     const events = await collectProductEvents(db, since, until);
     const signup = events.find((e) => e.event === "signed_up" && e.distinct_id === user.id);
-    expect(signup?.properties).toMatchObject({ app: "api", $set: { name: user.name } });
+    expect(signup?.properties).toEqual({ app: "api" });
     const install = forWorkspace(events, ws.id);
     expect(install.map((e) => e.event)).toEqual(["$groupidentify", "github_app_installed"]);
     expect(install[0]?.properties).toMatchObject({
       $group_type: "workspace",
-      $group_set: { name: "Kiln Events" },
     });
+    // Ids only: no workspace name or slug.
+    expect(install[0]?.properties.$group_set).toEqual({ account_type: "organization" });
+    // PostHog discards a personless $groupidentify.
+    expect(install[0]?.properties.$process_person_profile).toBeUndefined();
     expect(install[1]).toMatchObject({
       distinct_id: user.id,
       properties: { $groups: { workspace: ws.id }, account_type: "organization" },
@@ -211,6 +220,141 @@ describe("product events", () => {
     expect(jobs.map((e) => e.distinct_id)).toEqual([owner.id]);
   });
 
+  test("someone who turned analytics off: no signup, and their part goes to the workspace", async () => {
+    const { workspace: ws, user, githubId } = await workspace("Quiet Events");
+    const db = createDb(env.DB);
+    await db
+      .update(schema.user)
+      .set({ analyticsOffAt: new Date() })
+      .where(eq(schema.user.id, user.id));
+    await machineArrives(ws.id, `ev-q-${ws.id}`, "machine.enrolled", new Date(), user.id);
+    await routed(ws.id, "machine", new Date(), githubId);
+    const { since, until } = window();
+    const events = await collectProductEvents(db, since, until);
+    expect(events.filter((e) => e.distinct_id === user.id)).toEqual([]);
+    const theirs = forWorkspace(events, ws.id).filter((e) => e.event !== "$groupidentify");
+    expect(theirs.map((e) => e.event).sort()).toEqual([
+      "github_app_installed",
+      "job_routed",
+      "machine_connected",
+    ]);
+    expect(new Set(theirs.map((e) => e.distinct_id))).toEqual(new Set([`workspace:${ws.id}`]));
+  });
+
+  test("settings changes and members joining from the Activity log, without names", async () => {
+    const { workspace: ws, user } = await workspace("Settings Events");
+    const db = createDb(env.DB);
+    await recordEvent(db, {
+      workspaceId: ws.id,
+      actorUserId: user.id,
+      type: "settings.runner_order",
+      data: {
+        via: "agent",
+        agent: "Claude",
+        steps: [{ key: "machine" }, { key: "github" }],
+        repository: "acme/secret-app",
+      },
+    });
+    await recordEvent(db, {
+      workspaceId: ws.id,
+      actorUserId: user.id,
+      type: "settings.ai",
+      data: { via: "dashboard", enabled: false },
+    });
+    await recordEvent(db, {
+      workspaceId: ws.id,
+      actorUserId: user.id,
+      type: "member.joined",
+      data: { name: "Ada", email: "ada@example.com", role: "member" },
+    });
+    const { since, until } = window();
+    const events = forWorkspace(await collectProductEvents(db, since, until), ws.id);
+    const order = events.find((e) => e.event === "runner_order_changed");
+    expect(order).toMatchObject({
+      distinct_id: user.id,
+      properties: {
+        via: "agent",
+        agent: "Claude",
+        scope: "repo",
+        action: "set",
+        steps: 2,
+        providers: ["machine", "github"],
+      },
+    });
+    expect(events.find((e) => e.event === "setting_changed")?.properties).toMatchObject({
+      setting: "ai",
+      via: "dashboard",
+    });
+    expect(events.find((e) => e.event === "member_joined")?.properties).toMatchObject({
+      role: "member",
+    });
+    const sent = JSON.stringify(events);
+    expect(sent).not.toContain("secret-app");
+    expect(sent).not.toContain("ada@example.com");
+    expect(sent).not.toContain("Settings Events");
+  });
+
+  test("an agent connecting, with its app name", async () => {
+    const { workspace: ws, user } = await workspace("Agent Events");
+    const db = createDb(env.DB);
+    ids += 1;
+    await db.insert(schema.oauthClient).values({
+      id: `client-${ids}`,
+      clientId: `client-${ids}`,
+      name: "Claude Code",
+      redirectUris: ["http://localhost/cb"],
+    });
+    await db.insert(schema.agentGrant).values({ id: `grant-${ids}`, userId: user.id });
+    await db
+      .insert(schema.agentGrantWorkspace)
+      .values({ grantId: `grant-${ids}`, workspaceId: ws.id });
+    await db.insert(schema.oauthConsent).values({
+      id: `consent-${ids}`,
+      clientId: `client-${ids}`,
+      userId: user.id,
+      referenceId: `grant-${ids}`,
+      scopes: ["openid"],
+      createdAt: new Date(),
+    });
+    const { since, until } = window();
+    const agents = forWorkspace(await collectProductEvents(db, since, until), ws.id).filter(
+      (e) => e.event === "agent_connected",
+    );
+    expect(agents).toHaveLength(1);
+    expect(agents[0]).toMatchObject({
+      distinct_id: user.id,
+      properties: { client: "Claude Code" },
+    });
+  });
+
+  test("an App uninstall goes out right away, before its workspace is deleted", async () => {
+    const { workspace: ws } = await workspace("Uninstall Events");
+    const db = createDb(env.DB);
+    const [row] = await db
+      .select({ installationId: schema.workspace.installationId })
+      .from(schema.workspace)
+      .where(eq(schema.workspace.id, ws.id));
+    const uninstall = await readUninstall(env, db, row!.installationId!);
+    expect(uninstall).toMatchObject({ workspaceId: ws.id, accountType: "organization", days: 0 });
+    const sent: { batch: ProductEvent[] }[] = [];
+    const fetcher = (async (_url: string, init: RequestInit) => {
+      sent.push(JSON.parse(String(init.body)));
+      return new Response("{}");
+    }) as unknown as typeof fetch;
+    expect(
+      await sendUninstallEvent({ ...env, POSTHOG_TOKEN: "phc_test" }, uninstall!, fetcher),
+    ).toBe(true);
+    expect(sent[0]?.batch[0]).toMatchObject({
+      event: "github_app_uninstalled",
+      distinct_id: `workspace:${ws.id}`,
+      properties: {
+        $groups: { workspace: ws.id },
+        account_type: "organization",
+        days_installed: 0,
+      },
+    });
+  });
+
   test("leaves out operators, their workspaces and test accounts", async () => {
     const { workspace: ws, user } = await workspace("Ours");
     await createDb(env.DB)
@@ -244,5 +388,45 @@ describe("product events", () => {
     expect(sent[0]?.url).toBe("https://us.i.posthog.com/batch/");
     expect(sent[0]?.body.api_key).toBe("phc_test");
     expect(sent[0]?.body.batch).toHaveLength(count);
+  });
+});
+
+describe("activityProductEvent", () => {
+  test("a job that couldn't route keeps its skip reasons, not its repo or message", () => {
+    const event = activityProductEvent({
+      type: "job.unroutable",
+      data: {
+        repository: "acme/app",
+        runId: 1,
+        runAttempt: 1,
+        workflow: "ci.yml",
+        job: "relay",
+        reason: "No runner in acme/app could take it",
+        walk: {
+          step: null,
+          skipped: [
+            { key: "machine", reason: "machine_full" },
+            { key: "github", reason: "minutes_limit" },
+          ],
+        },
+      },
+    } as never);
+    expect(event).toEqual({
+      name: "job_unroutable",
+      properties: { before_order: false, skip_reasons: ["machine_full", "minutes_limit"] },
+    });
+  });
+
+  test("letting an agent change settings", () => {
+    expect(
+      activityProductEvent({
+        type: "settings.agent_writes",
+        data: { via: "dashboard", client: "Claude Code", enabled: true },
+      }),
+    ).toEqual({ name: "agent_writes_allowed", properties: { on: true, client: "Claude Code" } });
+  });
+
+  test("other Activity types aren't product events", () => {
+    expect(activityProductEvent({ type: "job.routed", data: {} })).toBeNull();
   });
 });

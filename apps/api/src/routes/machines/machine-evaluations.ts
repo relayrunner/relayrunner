@@ -11,7 +11,7 @@ import {
 import { canManage, requireManager } from "../../auth/roles.ts";
 import { schema } from "../../db/index.ts";
 import type { MachineEnv } from "../../middleware/machine.ts";
-import { chooseWorkspace } from "../../providers/provider-connections.ts";
+import { chooseWorkspace } from "../../providers/connections/provider-connections.ts";
 import { recordEvent } from "../../ingest/activity-log.ts";
 import {
   presentRunnerOrder,

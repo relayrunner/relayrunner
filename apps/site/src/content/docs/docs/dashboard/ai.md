@@ -20,7 +20,7 @@ AI never reads your code.
 
 ## Where it goes
 
-A decision model called Clef-flash answers. Cloudflare hosts it on Workers AI, the same platform the rest of RelayRunner runs on. Your data doesn't go to any other AI company.
+Cloudflare's Clef decision models answer: Clef sorts job types and the faster Clef-flash reads failures. Cloudflare hosts them on Workers AI, the same platform the rest of RelayRunner runs on. Your data doesn't go to any other AI company.
 
 - **Nothing is kept.** Cloudflare doesn't keep what we send once it answers, and we don't keep it either. We only save the answer, such as "flaky test".
 - **Nothing trains models.** Cloudflare doesn't train on it, and neither do we.
@@ -28,6 +28,10 @@ A decision model called Clef-flash answers. Cloudflare hosts it on Workers AI, t
 ## Turn it on or off
 
 1. Open **Settings → General**. Owners and admins can change it.
-2. Check or clear **Use AI in this workspace**.
+2. Check or clear **Label jobs and failures with AI**.
 
-Turning it off stops AI right away, deletes the answers it saved, and History and Performance go back to how they looked without it.
+Turning it off stops AI right away and hides its labels, so History and Performance look as they would without it. The labels stay saved and come back if you turn AI on again.
+
+## Delete saved labels
+
+In **Settings → General**, **Delete saved labels** deletes every job type and failure cause AI saved, after you confirm. You can't undo it. If AI is still on, it labels jobs again as they run.

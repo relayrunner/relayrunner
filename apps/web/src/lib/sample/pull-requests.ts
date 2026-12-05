@@ -5,6 +5,9 @@ import {
   type PullRequestMinutes,
   pullRequestPage,
   type PullRequestReport,
+  runAgent,
+  parseRunFilters,
+  agentMatches,
 } from "@relayrunner/api-types";
 import { DAY_MS } from "@/lib/job-times";
 import { seededRandom } from "./shared";
@@ -53,13 +56,31 @@ export function samplePullRequests(
       mergedAt,
       closedAt: mergedAt,
       firstRunAt: Math.max(from, openedAt),
+      author: i % 4 === 3 ? "hubot" : "octocat",
+      // Some from coding agents, a few with two, and one only by its branch name.
+      agent: runAgent(
+        i % 5 === 0 ? "claude,codex" : i % 3 === 0 ? "claude" : null,
+        i % 7 === 2 ? "copilot/x" : null,
+      ),
+      // Older ones from before sizes were kept have none; one merges into a release branch.
+      size:
+        i % 9 === 8
+          ? null
+          : {
+              additions: Math.round(commits * (20 + random() * 120)),
+              deletions: Math.round(commits * random() * 60),
+              files: 1 + Math.floor(commits * random() * 4),
+            },
+      base: i % 11 === 4 ? "release/2.4" : null,
     };
   });
   const repo = query.get("repo");
+  const { agent } = parseRunFilters(Object.fromEntries(query));
   const keep = (row: { repository: string }) => !repo || row.repository === repo;
   const outside = REPOS.map((repository, i) => ({ repository, minutes: days * (40 - i * 12) }));
+  const shown = pullRequests.filter((pr) => keep(pr) && (!agent || agentMatches(agent, pr.agent)));
   return {
-    ...pullRequestPage(pullRequests.filter(keep), outside.filter(keep), {
+    ...pullRequestPage(shown, outside.filter(keep), {
       sort: parsePullRequestSort(query.get("sort")),
       offset: Number(query.get("offset")) || 0,
       limit: Number(query.get("limit")) || PULL_REQUEST_PAGE,

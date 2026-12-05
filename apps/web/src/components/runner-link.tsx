@@ -153,6 +153,7 @@ function MachineCardBody({ id, specsShown }: { id: string; specsShown: boolean }
           ["Hardware", view.hardware],
           ["Platform", view.platform],
           ["Jobs run", view.jobPlace],
+          ["Caches", view.caches],
           ["Runners", view.runners != null && `${view.runners} at once`],
           [clientLabel(machine), machine.cli && <CliVersion machine={machine} />],
           [

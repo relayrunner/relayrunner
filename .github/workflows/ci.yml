@@ -60,6 +60,10 @@ jobs:
       # Keeps page code out of the dashboard's first load (scripts/web-entry-size.mjs).
       - name: Check the dashboard's first load
         run: pnpm --filter @relayrunner/web build && node scripts/web-entry-size.mjs
+      # Builds the public site and checks every page in its sitemap for what search engines flag:
+      # long titles, descriptions out of range, missing alt text (apps/site/scripts/seo-check.mjs).
+      - name: Check the site's pages for search engines
+        run: pnpm --filter @relayrunner/site build:site && pnpm --filter @relayrunner/site seo-check
       # A changeset naming anything but the CLI or the Mac app would stop the
       # Release workflow after merge, so catch it here.
       - run: pnpm changeset:lint

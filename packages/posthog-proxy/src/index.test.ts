@@ -21,6 +21,19 @@ describe("posthog proxy", () => {
     );
   });
 
+  test("never lets the path pick the upstream host", () => {
+    for (const path of [
+      "/ingest//example.com/x.html",
+      "/ingest//example.com:8443/p?q=1",
+      "/ingest/\\example.com/x",
+      "/ingest/%2F%2Fexample.com/x",
+    ]) {
+      expect(postHogUrl(new URL(`https://app.relayrunner.dev${path}`)).host).toBe(
+        "us.i.posthog.com",
+      );
+    }
+  });
+
   test("drops our cookies and passes on the visitor's IP and the body", async () => {
     let sent: { url: string; init: RequestInit } | undefined;
     const fetcher = (async (url: URL, init: RequestInit) => {

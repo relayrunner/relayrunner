@@ -5,9 +5,9 @@ import { and, inArray } from "drizzle-orm";
 import { runnerSize } from "@relayrunner/providers";
 import { INSTANCE, usesContainerRunner } from "../routing/container-runner.ts";
 import { type Db, schema } from "../db/index.ts";
-import { cloudProviderFor, isGitHubHostedLabel } from "../providers/cloud-providers.ts";
+import { cloudProviderFor, isGitHubHostedLabel } from "../providers/catalog/cloud-providers.ts";
 import { inWorkspace as machineInWorkspace } from "../machines/machines.ts";
-import { currentProviders } from "../providers/provider-catalog.ts";
+import { currentProviders } from "../providers/catalog/provider-catalog.ts";
 import { asksForSelfHosted } from "../routing/routing.ts";
 import { GITHUB_HOSTED_GROUP, RUNNER_LABELS, runnerClass } from "./runner-rates.ts";
 
@@ -108,6 +108,8 @@ export async function nameMachines(db: Db, workspaceId: string, envs: Map<string
       os: schema.machine.os,
       vmCpus: schema.machine.vmCpus,
       vmMemoryGb: schema.machine.vmMemoryGb,
+      cpuCores: schema.machine.cpuCores,
+      memoryMb: schema.machine.memoryMb,
       isolatedOs: schema.machine.isolatedOs,
     })
     .from(schema.machine)
@@ -123,12 +125,15 @@ export async function nameMachines(db: Db, workspaceId: string, envs: Map<string
       model: machine.model,
     };
     env.detail = [machine.model, machine.chip].filter(Boolean).join(" · ") || (machine.os ?? "");
-    // Every job runs in a VM of this size, as of its last connect. With --macos some run on the
-    // Mac itself, so the size wouldn't say which.
-    if (machine.vmCpus && !machine.isolatedOs)
-      env.size = {
-        vcpus: machine.vmCpus,
-        ...(machine.vmMemoryGb && { memoryGb: machine.vmMemoryGb }),
-      };
+    // Every job runs in a VM of this size, or on the machine itself with all its cores, as of its
+    // last connect. With a second place (--macos) some run on the Mac and some in the VM, so neither
+    // size would say which. Runners added from GitHub report no size.
+    if (machine.isolatedOs) continue;
+    const vcpus = machine.vmCpus ?? machine.cpuCores;
+    const memoryGb =
+      machine.vmCpus !== null
+        ? machine.vmMemoryGb
+        : machine.memoryMb && Math.round(machine.memoryMb / 1024);
+    if (vcpus) env.size = { vcpus, ...(memoryGb && { memoryGb }) };
   }
 }

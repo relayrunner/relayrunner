@@ -13,6 +13,7 @@
 import { and, eq } from "drizzle-orm";
 import { getOAuth2Tokens, refreshAccessTokenRequest, type OAuth2Tokens } from "better-auth/oauth2";
 import { type Db, schema } from "../db/index.ts";
+import { isRetryable } from "../db/retry.ts";
 import { log } from "../log.ts";
 
 const TOKEN_ENDPOINT = "https://github.com/login/oauth/access_token";
@@ -25,9 +26,12 @@ export class GitHubRefreshError extends Error {
   }
 }
 
-/** The GitHub provider's `refreshAccessToken` for Better Auth (src/auth/auth.ts). */
+/**
+ * The GitHub provider's `refreshAccessToken` for Better Auth (src/auth/auth.ts). With `db`, it
+ * saves the new tokens itself before handing them back (saveRenewedTokens).
+ */
 export function refreshGitHubToken(
-  options: { clientId: string; clientSecret: string },
+  options: { clientId: string; clientSecret: string; db?: Db },
   fetcher: typeof fetch = fetch,
 ) {
   return async (refreshToken: string): Promise<OAuth2Tokens> => {
@@ -52,8 +56,56 @@ export function refreshGitHubToken(
       });
       throw new GitHubRefreshError(reason);
     }
-    return getOAuth2Tokens(data);
+    const tokens = getOAuth2Tokens(data);
+    if (options.db) await saveRenewedTokens(options.db, refreshToken, tokens);
+    return tokens;
   };
+}
+
+const SAVE_RETRY_MS = [300, 1000, 3000];
+
+/**
+ * GitHub retires a refresh token the moment it hands out the next one, so renewed tokens that
+ * never reach D1 leave the person signed out until they sign in again. Better Auth saves them
+ * once, with no retry, after this returns; this saves them first and retries a transient D1
+ * failure. It's safe to repeat: it only matches the row still holding the old refresh token, so a
+ * write D1 ran but reported as failed matches nothing the second time. Tokens are stored as
+ * GitHub sends them (Better Auth's encryptOAuthTokens is off). A save that still fails is logged
+ * and left to Better Auth's own write.
+ */
+async function saveRenewedTokens(db: Db, oldRefreshToken: string, tokens: OAuth2Tokens) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await db
+        .update(schema.account)
+        .set({
+          accessToken: tokens.accessToken,
+          accessTokenExpiresAt: tokens.accessTokenExpiresAt,
+          ...(tokens.refreshToken && {
+            refreshToken: tokens.refreshToken,
+            refreshTokenExpiresAt: tokens.refreshTokenExpiresAt,
+          }),
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(schema.account.providerId, "github"),
+            eq(schema.account.refreshToken, oldRefreshToken),
+          ),
+        );
+      return;
+    } catch (error) {
+      const delay = SAVE_RETRY_MS[attempt];
+      if (delay === undefined || !isRetryable(error)) {
+        log.error("github.token_save_failed", "couldn't save renewed GitHub user tokens", {
+          attempts: attempt + 1,
+          error,
+        });
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
 }
 
 /**

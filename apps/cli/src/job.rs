@@ -70,6 +70,7 @@ pub async fn run(
     }
 
     let mut command;
+    let mut lease = None;
     match &launcher {
         Launcher::Host(dir) => {
             if !take_lock(&dir.join("job.lock")) {
@@ -84,7 +85,13 @@ pub async fn run(
                 .current_dir(dir);
         }
         Launcher::Vm(isolation) => {
-            let args = isolated::run_args(&route_id, isolation);
+            let saves = run.job.as_ref().is_some_and(|j| j.saves_cache);
+            lease = isolation
+                .cache
+                .as_ref()
+                .zip(repo.as_deref())
+                .and_then(|(cache, repo)| cache.lease(repo, saves));
+            let args = isolated::run_args(&route_id, slot, isolation, lease.as_ref());
             isolation
                 .debug
                 .write(&format!("$ container {}", args.join(" ")));
@@ -186,6 +193,9 @@ pub async fn run(
         // `--rm` deletes the VM after a clean exit. Anything else may have left it behind.
         Launcher::Vm(i) if !clean_exit => isolated::cleanup(&route_id, i).await,
         Launcher::Vm(_) => {}
+    }
+    if let Some(lease) = lease {
+        lease.finish();
     }
     if let Some((started_at, started_at_ms, clock)) = started {
         let entry = history::Entry::from(history::Finished {

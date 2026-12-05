@@ -44,6 +44,8 @@ final class Connection {
   private(set) var quitsWhenIdle = false
   /// Set by "Allow N Jobs at Once": paused until no job is running, then back on taking that many.
   private(set) var allowingSlots: Int?
+  /// How much this Mac has run, as of the last `refreshStats`. Nil before its first job.
+  private(set) var stats: JobStats?
 
   @ObservationIgnored private var process: CLIProcess?
   @ObservationIgnored private var resumeTimer: Timer?
@@ -57,6 +59,12 @@ final class Connection {
   @ObservationIgnored private var raise: Raise?
 
   var isOn: Bool { phase != .off }
+
+  /// Reads the jobs `connect` has written down, for the menu.
+  func refreshStats() {
+    let latest = JobStats.load(home: CLI.home)
+    if latest != stats { stats = latest }
+  }
 
   /// Signed in already, so connecting needs no questions answered.
   var isEnrolled: Bool {

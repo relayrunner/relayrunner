@@ -34,6 +34,42 @@ describe("refreshGitHubToken", () => {
     expect(body.get("client_id")).toBe("Iv1.client");
   });
 
+  test("saves the new tokens itself, retrying a D1 failure, before Better Auth sees them", async () => {
+    const { user } = await testing.signIn(env);
+    const db = createDb(env.DB);
+    const mine = eq(schema.account.userId, user.id);
+    await db.update(schema.account).set({ refreshToken: "ghr_mine" }).where(mine);
+    const fetcher = async () =>
+      Response.json({
+        access_token: "ghu_renewed",
+        refresh_token: "ghr_renewed",
+        expires_in: 28800,
+        refresh_token_expires_in: 15897600,
+        token_type: "bearer",
+      });
+    // D1 turns the first write away.
+    const update = db.update.bind(db);
+    const spy = vi.spyOn(db, "update").mockImplementationOnce(
+      () =>
+        ({
+          set: () => ({
+            where: () => Promise.reject(new Error("D1_ERROR: internal error; reference = abc")),
+          }),
+        }) as unknown as ReturnType<typeof update>,
+    );
+
+    await refreshGitHubToken({ ...options, db }, fetcher as typeof fetch)("ghr_mine");
+    expect(spy).toHaveBeenCalledTimes(2);
+    const [account] = await db
+      .select({
+        accessToken: schema.account.accessToken,
+        refreshToken: schema.account.refreshToken,
+      })
+      .from(schema.account)
+      .where(mine);
+    expect(account).toEqual({ accessToken: "ghu_renewed", refreshToken: "ghr_renewed" });
+  });
+
   test("throws GitHub's reason when it refuses the refresh with a 200", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const fetcher = async () =>

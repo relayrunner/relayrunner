@@ -10,6 +10,12 @@ enum AppSettings {
     static let memoryGB = "memoryGB"
     static let macOSJobs = "macOSJobs"
     static let localNetwork = "localNetwork"
+    static let cacheOff = "cacheOff"
+    static let cacheGB = "cacheGB"
+    static let cacheTotalGB = "cacheTotalGB"
+    static let cacheDays = "cacheDays"
+    static let dockerCacheOff = "dockerCacheOff"
+    static let dockerCacheGB = "dockerCacheGB"
     static let wantsOnline = "wantsOnline"
     static let notifiesOnFailure = "notifiesOnFailure"
     static let welcomed = "welcomed"
@@ -27,7 +33,13 @@ enum AppSettings {
       cpus: defaults.integer(forKey: Key.cpus),
       memoryGB: defaults.integer(forKey: Key.memoryGB),
       macOSJobs: defaults.bool(forKey: Key.macOSJobs),
-      localNetwork: defaults.bool(forKey: Key.localNetwork)
+      localNetwork: defaults.bool(forKey: Key.localNetwork),
+      cacheOff: defaults.bool(forKey: Key.cacheOff),
+      cacheGB: defaults.integer(forKey: Key.cacheGB),
+      cacheTotalGB: defaults.integer(forKey: Key.cacheTotalGB),
+      cacheDays: defaults.integer(forKey: Key.cacheDays),
+      dockerCacheOff: defaults.bool(forKey: Key.dockerCacheOff),
+      dockerCacheGB: defaults.integer(forKey: Key.dockerCacheGB)
     )
   }
 

@@ -123,6 +123,24 @@ export async function pullRequestFiles(
 }
 
 /**
+ * The open pull request whose head is `owner:branch`, such as a fork's branch, or null. A run on a
+ * pull request from a fork doesn't list it, so this finds it by the run's head branch.
+ */
+export async function openPullRequestFrom(
+  token: string,
+  repo: string,
+  owner: string,
+  branch: string,
+): Promise<number | null> {
+  const head = encodeURIComponent(`${owner}:${branch}`);
+  const pulls = await getJson<{ number: number }[]>(
+    token,
+    `/repos/${repo}/pulls?state=open&head=${head}&per_page=1`,
+  );
+  return pulls[0]?.number ?? null;
+}
+
+/**
  * The repo's files at a commit, as a gzipped tarball with one top-level directory. GitHub
  * redirects to a short-lived codeload URL, which fetch follows.
  */
@@ -183,4 +201,32 @@ export async function userCanReadRepo(token: string, repo: string, userId: numbe
 export async function userCanWriteRepo(token: string, repo: string, userId: number) {
   const permission = await userRepoPermission(token, repo, userId);
   return permission === "write" || permission === "admin";
+}
+
+/**
+ * Post a comment on a pull request, or edit the App's earlier one when `commentId` is given
+ * (Pull requests write). Returns the comment's id. Throws GitHubAccessError with 403 when the
+ * installation hasn't granted that permission, and 404 on an edit when someone deleted the comment.
+ */
+export async function writeIssueComment(
+  token: string,
+  repo: string,
+  target: { issue: number } | { commentId: number },
+  body: string,
+): Promise<number> {
+  const { id } =
+    "issue" in target
+      ? await sendJson<{ id: number }>(
+          token,
+          "POST",
+          `/repos/${repo}/issues/${target.issue}/comments`,
+          { body },
+        )
+      : await sendJson<{ id: number }>(
+          token,
+          "PATCH",
+          `/repos/${repo}/issues/comments/${target.commentId}`,
+          { body },
+        );
+  return id;
 }

@@ -7,7 +7,8 @@ import { HostedRunnersTable } from "@/components/hosted-runners-table";
 import { ProviderMark } from "@/components/providers";
 import { Change } from "@/components/change";
 import { OptionPicker, TimeRangePicker } from "@/components/range-picker";
-import { Legend, seriesColor, StackedBars } from "@/components/stacked-bars";
+import { Legend, seriesColor, StackedBars, useSeriesPick } from "@/components/stacked-bars";
+import { useHistoryDrill } from "@/lib/history-link";
 import { DataTable, dataTableColumns, NUM } from "@/components/ui/data-table";
 import { type ExportColumn, seconds } from "@/lib/table-export";
 import { loadPage, pageQuery, usePageReport } from "@/lib/query";
@@ -32,6 +33,7 @@ import {
 } from "@/lib/providers";
 import { rangeDays, rangePhrase, resolveRange, type TimeRange } from "@/lib/time-range";
 import { startOfDay } from "@/lib/time-zone";
+import { ChartCard } from "@/components/chart-card";
 
 /** The overview, with where its range started, so its bars never meet another range's start. */
 type LoadedOverview = ProvidersOverview & { from: number };
@@ -206,31 +208,35 @@ function MinutesChart({
         })),
     [overview],
   );
+  const { shown, legend } = useSeriesPick(series);
+  const select = useHistoryDrill(overview.bucketMs);
   // One bar says nothing a table row doesn't.
   if (overview.buckets.length < 2 || series.length === 0) return null;
   const title = `Billed minutes ${perText(overview.bucketMs)}`;
   return (
-    <section className="grid gap-3 rounded-xl border bg-card p-4 sm:p-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h3 className="text-sm font-semibold">{title}</h3>
-          <p className="text-sm text-muted-foreground">Stacked by provider.</p>
-        </div>
-        {per && <OptionPicker label="Bars" options={PER_OPTIONS} value={per} onChange={onPer} />}
-      </div>
+    <ChartCard
+      heading="h3"
+      title={title}
+      note="Stacked by provider."
+      name="billed-minutes-by-provider"
+      actions={
+        per && <OptionPicker label="Bars" options={PER_OPTIONS} value={per} onChange={onPer} />
+      }
+    >
       <StackedBars
         buckets={overview.buckets.map((b) => ({
           start: Math.max(b.start, startOfDay(overview.from)),
           values: b.minutes,
         }))}
         bucketMs={overview.bucketMs}
-        series={series}
+        series={shown}
         format={(minutes) => `${minutes.toLocaleString()} min`}
         label={`${title} by provider`}
         totalText={(total) => `${total.toLocaleString()} min`}
+        select={select}
       />
-      <Legend series={series} />
-    </section>
+      <Legend series={series} {...legend} />
+    </ChartCard>
   );
 }
 

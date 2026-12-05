@@ -2,15 +2,15 @@ import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { pollAccount } from "../providers/actions-billing.ts";
+import { pollAccount } from "../providers/minutes/actions-billing.ts";
 import type { AppEnv } from "../app.ts";
 import { createDb, schema } from "../db/index.ts";
+import { missingPermissions } from "../github/app-permissions.ts";
 import { recordEnterpriseInstallation } from "../github/enterprise.ts";
 import { appInstallationToken, rateLimits } from "../github/github-app.ts";
 import { GitHubError } from "../github/github-api.ts";
 import {
   dashboardPath,
-  appInstallUrl,
   installUrl,
   installationSettingsUrl,
   listUserInstallations,
@@ -40,10 +40,11 @@ import { log } from "../log.ts";
 //    the installation webhook got there first), syncs the user's memberships from that same list
 //    (src/github/memberships.ts), and makes the workspace active.
 // 3. A brand-new user from `relayrunner connect` has no account yet. /device sends them to
-//    GET /signup, which goes straight to the install and leaves the page to come back to in a
-//    cookie. /setup then finds them signed out and signs them in with the code GitHub sent
-//    (install-sign-in.ts), or, without one, by starting a normal GitHub sign-in, and comes back
-//    to /setup to finish step 2 as them.
+//    GET /signup, which goes straight to the install with a signed `state` holding a random
+//    value, and leaves that value and the page to come back to in cookies. /setup then finds them
+//    signed out and signs them in with the code GitHub sent (install-sign-in.ts), but only when
+//    the state came back and matches this browser's cookie. Otherwise it starts a normal GitHub
+//    sign-in. Either way it comes back to /setup to finish step 2 as them.
 // 4. Installs made straight on GitHub arrive by webhook, which makes the workspace and records
 //    the installer as its owner. Everyone who can see the install joins on their next sign-in or
 //    workspace list (src/github/memberships.ts).
@@ -62,6 +63,7 @@ type SetupOutcome =
 // to these routes, and only good for as long as the install might take.
 const INSTALL_STATE_COOKIE = "rr_install_state";
 const SIGNUP_NEXT_COOKIE = "rr_signup_next";
+const SIGNUP_COOKIE = "rr_signup";
 const cookieOptions = (c: Context<AppEnv>) => ({
   path: "/api/github",
   httpOnly: true,
@@ -93,13 +95,19 @@ export const githubRoutes = new Hono<AppEnv>()
     const next = dashboardPath(c.req.query("next"));
     if (next) setCookie(c, SIGNUP_NEXT_COOKIE, next, cookieOptions(c));
     else deleteCookie(c, SIGNUP_NEXT_COOKIE, { path: "/api/github" });
-    return c.redirect(appInstallUrl(c.env.GITHUB_APP_SLUG));
+    // A value only this browser holds, which has to come back in GitHub's state before /setup
+    // will sign anyone in with the code that comes with it.
+    const signup = crypto.randomUUID();
+    setCookie(c, SIGNUP_COOKIE, signup, cookieOptions(c));
+    const state = await signInstallState(c.env.BETTER_AUTH_SECRET, null, { next, signup });
+    return c.redirect(installUrl(c.env.GITHUB_APP_SLUG, state));
   })
 
   .get("/setup", async (c) => {
     // The state only says where to land; who may join the workspace is checked against GitHub.
     const stateParam = c.req.query("state") ?? getCookie(c, INSTALL_STATE_COOKIE);
     const signupNext = dashboardPath(getCookie(c, SIGNUP_NEXT_COOKIE));
+    const signupCookie = getCookie(c, SIGNUP_COOKIE);
     const state = stateParam
       ? await verifyInstallState(c.env.BETTER_AUTH_SECRET, stateParam)
       : null;
@@ -113,6 +121,7 @@ export const githubRoutes = new Hono<AppEnv>()
     // Used up either way.
     deleteCookie(c, INSTALL_STATE_COOKIE, { path: "/api/github" });
     deleteCookie(c, SIGNUP_NEXT_COOKIE, { path: "/api/github" });
+    deleteCookie(c, SIGNUP_COOKIE, { path: "/api/github" });
     // `next` in the query is how /setup comes back to itself after signing someone in (below).
     const next = state?.next ?? signupNext ?? dashboardPath(c.req.query("next"));
     const done = (outcome: SetupOutcome) => c.redirect(setupLanding(next, outcome));
@@ -133,10 +142,12 @@ export const githubRoutes = new Hono<AppEnv>()
         installationId: validId ? installationId : null,
       });
       // GitHub signed them in during the install and sent a code: use it, so there's no second
-      // trip to GitHub. Only for the browser that started the signup (its cookie), so a code in
-      // someone else's link can't sign this browser in to their account.
+      // trip to GitHub. Only when the signup's state came back with it and matches this
+      // browser's cookie: a cookie alone can be set by any page that links to /signup, and then a
+      // code in someone else's link would sign this browser in to their account.
       const code = c.req.query("code");
-      if (code && signupNext && (await signInFromInstall(c, code))) return c.redirect(after);
+      const ownSignup = !!state?.signup && state.signup === signupCookie;
+      if (code && ownSignup && (await signInFromInstall(c, code))) return c.redirect(after);
       return signInWithGitHub(c, after);
     }
 
@@ -323,5 +334,6 @@ export function present(row: typeof schema.githubInstallation.$inferSelect) {
     repositorySelection: row.repositorySelection,
     suspendedAt: row.suspendedAt,
     settingsUrl: installationSettingsUrl(row),
+    missingPermissions: missingPermissions(row),
   };
 }

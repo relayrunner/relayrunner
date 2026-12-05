@@ -23,7 +23,12 @@ import {
   hasMinutesLimit,
   hasSpendLimit,
   isFreeMinutesProvider,
+  MACHINE_RUNNER_LABELS,
+  MACHINE_RUNNERS,
+  type MachineRunners,
+  machineStepLabel,
   RUNNER_LABELS,
+  stepMachineRunners,
   type RunnerKey,
   type RunnerStep,
 } from "@relayrunner/runner-order";
@@ -32,6 +37,7 @@ import { Link, useRouter } from "@tanstack/react-router";
 import {
   CheckIcon,
   ChevronDownIcon,
+  CircleSlashIcon,
   GripVerticalIcon,
   MoreHorizontalIcon,
   PlusIcon,
@@ -44,12 +50,17 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { TipHead, TipNote, TipRow } from "@/components/chart-parts";
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { utcShortDate } from "@/lib/time-zone";
-import { hasQuota, type AccountUsage } from "@/lib/actions-usage";
+import { monthReset } from "@/lib/time-zone";
+import { hasQuota, unavailableText, type AccountUsage } from "@/lib/actions-usage";
 import {
   barMarks,
   capText,
@@ -60,6 +71,7 @@ import {
 } from "@/lib/spend-caps";
 import {
   counted,
+  type DirectMinutes,
   type FreeMinutes,
   type FreeMinutesByProvider,
   noFreeMinutes,
@@ -92,6 +104,7 @@ export function RunnerOrderEditor({
   installedApps = null,
   spend = null,
   boatConnected = false,
+  below = null,
   aside = null,
 }: {
   workspaceId: string;
@@ -117,6 +130,8 @@ export function RunnerOrderEditor({
   spend?: Partial<Record<HostedProviderId, number>> | null;
   /** Whether the workspace connected Boat, so its step passes jobs on at its start limits. */
   boatConnected?: boolean;
+  /** Under the order, in its column: the page's jobs. */
+  below?: ReactNode;
   /** Beside the order: the page's setup card. */
   aside?: ReactNode;
 }) {
@@ -127,7 +142,10 @@ export function RunnerOrderEditor({
   const steps = items.map((item) => item.step);
   const [status, setStatus] = useState<SaveStatus>({ kind: "idle" });
   const dirty = JSON.stringify(steps) !== JSON.stringify(saved.steps);
-  const preview = previewRoute(steps, machines, accounts, freeMinutes);
+  const preview = previewRoute(steps, machines, accounts, freeMinutes, {
+    spend,
+    installedApps,
+  });
   const limits = limitAvailability(accounts);
 
   function change(next: StepItem[]) {
@@ -137,7 +155,9 @@ export function RunnerOrderEditor({
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    }),
   );
   function onDragEnd({ active, over }: DragEndEvent) {
     if (!over || active.id === over.id) return;
@@ -163,14 +183,20 @@ export function RunnerOrderEditor({
     }
   }
 
-  const hasMachine = steps.some((step) => step.key === "machine");
+  const missingRunners = MACHINE_RUNNERS.filter(
+    (kind) => !steps.some((step) => stepMachineRunners(step).includes(kind)),
+  );
+  // The one kind of machine the order doesn't take yet, which "Add runner" adds as its own step.
+  const only = missingRunners.length === 1 ? missingRunners[0] : undefined;
+  const onCount = steps.filter((step) => !step.skipped).length;
   function addStep(key: RunnerKey) {
     // A provider already in the order comes back capped, ready to be the next tier.
     const again = steps.some((step) => step.key === key);
     const step: RunnerStep =
       again && hasMinutesLimit(key) ? { key, limit: { percent: DEFAULT_LIMIT_PERCENT } } : { key };
-    change([...items, ...withIds([step])]);
+    add(step);
   }
+  const add = (step: RunnerStep) => change([...items, ...withIds([step])]);
 
   return (
     <div className="grid gap-5">
@@ -195,6 +221,10 @@ export function RunnerOrderEditor({
                     }
                     index={index}
                     count={steps.length}
+                    lastOn={!step.skipped && onCount === 1}
+                    takenRunners={steps.flatMap((other, i) =>
+                      i === index ? [] : stepMachineRunners(other),
+                    )}
                     verdict={preview.steps[index]}
                     editable={editable}
                     accounts={accounts}
@@ -228,11 +258,22 @@ export function RunnerOrderEditor({
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="w-64">
+                {/* Self-hosted machines come once each: one step for both kinds, or one for the
+                    kind the order doesn't have yet. */}
                 <AddItem
                   runner="machine"
-                  note={hasMachine ? "Already in the order" : SELF_HOSTED_NOTE}
-                  disabled={hasMachine}
-                  onSelect={() => addStep("machine")}
+                  label={only ? MACHINE_RUNNER_LABELS[only] : undefined}
+                  note={
+                    only
+                      ? MACHINE_NOTES[only]
+                      : missingRunners.length === 0
+                        ? "Already in the order"
+                        : SELF_HOSTED_NOTE
+                  }
+                  disabled={missingRunners.length === 0}
+                  onSelect={() =>
+                    add(only ? { key: "machine", runners: only } : { key: "machine" })
+                  }
                 />
                 <AddItem
                   runner="github"
@@ -262,6 +303,7 @@ export function RunnerOrderEditor({
               </DropdownMenuContent>
             </DropdownMenu>
           )}
+          {below && <div className="mt-4 grid">{below}</div>}
         </div>
 
         {aside}
@@ -307,16 +349,23 @@ const withIds = (steps: RunnerStep[]): StepItem[] =>
 
 /** What the Self-hosted step covers: runners added from GitHub and machines connected with the CLI. */
 const SELF_HOSTED_NOTE = "Your personal runners and shared runners";
+/** What a Self-hosted step narrowed to one kind covers. */
+const MACHINE_NOTES: Record<MachineRunners, string> = {
+  personal: "Mac app and CLI machines, for their owner's jobs",
+  shared: "Shared machines and runners from GitHub",
+};
 /** GitHub's and Blacksmith's byline: free supply first, then pay as you go. */
 const INCLUDED_MINUTES_NOTE = "Your plan's minutes, then billed per minute";
 
 function AddItem({
   runner,
+  label = RUNNER_LABELS[runner],
   note,
   disabled,
   onSelect,
 }: {
   runner: RunnerKey;
+  label?: string;
   note: string;
   disabled: boolean;
   onSelect: () => void;
@@ -328,7 +377,7 @@ function AddItem({
       className="grid grid-cols-[auto_1fr] items-start gap-x-2.5 gap-y-0.5"
     >
       <ProviderMark provider={runner} className="row-span-2 mt-0.5" />
-      <span>{RUNNER_LABELS[runner]}</span>
+      <span>{label}</span>
       <span className="text-xs text-muted-foreground">{note}</span>
     </DropdownMenuItem>
   );
@@ -361,6 +410,32 @@ function limitAvailability(accounts: AccountUsage[]): LimitAvailability {
   return blocked("Your GitHub plan's minutes aren't known.");
 }
 
+/**
+ * Every account the Router can't judge, so it lets their jobs through this step's minutes limit
+ * (apps/api/src/routing/minutes-rule.ts). Broader on purpose than the emails, which only go out
+ * for reasons someone has to fix: here, a retried read error or an unknown plan is worth seeing
+ * too. A first reading on its way isn't one.
+ */
+function UnappliedLimits({ accounts }: { accounts: AccountUsage[] }) {
+  const unread = accounts.filter(
+    (account) => account.status !== "ok" && account.reason !== "not_read_yet",
+  );
+  if (!unread.length) return null;
+  return (
+    <ul className="grid gap-1.5 pr-4 pb-3 pl-11">
+      {unread.map((account) => (
+        <li key={account.installationId} className="flex gap-1.5 text-xs text-[var(--rr-run)]">
+          <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+          <span>
+            The limit isn't applied to {account.accountLogin}'s jobs right now.{" "}
+            {unavailableText(account)}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function StepCard({
   id,
   step,
@@ -368,6 +443,8 @@ function StepCard({
   unreachable,
   index,
   count,
+  lastOn,
+  takenRunners,
   verdict,
   editable,
   accounts,
@@ -387,6 +464,10 @@ function StepCard({
   unreachable: string | null;
   index: number;
   count: number;
+  /** The only step turned on: turning it off too would leave nothing to take a job. */
+  lastOn: boolean;
+  /** The kinds of machine other Self-hosted steps already take, so this one can't take them too. */
+  takenRunners: MachineRunners[];
   verdict: StepVerdict | undefined;
   editable: boolean;
   accounts: AccountUsage[];
@@ -408,11 +489,13 @@ function StepCard({
     transition,
     isDragging,
   } = useSortable({ id, disabled: !editable });
-  const label = RUNNER_LABELS[step.key];
+  const label = machineStepLabel(step);
   const limit = "limit" in step ? step.limit : undefined;
   const withQuota = accounts.filter(hasQuota);
   // The free minutes this step's provider counts, if it's one that does.
   const free = isFreeMinutesProvider(step.key) ? (freeMinutes[step.key] ?? null) : null;
+  // Why jobs go past this step, if they do.
+  const skip = verdict?.skip ?? null;
 
   return (
     <li
@@ -447,7 +530,13 @@ function StepCard({
         </div>
       )}
       <div
-        className={cn("rounded-lg border bg-card", isDragging && "shadow-lg ring-1 ring-ring/40")}
+        className={cn(
+          "rounded-lg border",
+          // A skipped step drops its fill for a dashed edge, so it stands apart from the steps that
+          // take jobs.
+          skip !== null ? "border-dashed" : "bg-card",
+          isDragging && "shadow-lg ring-1 ring-ring/40",
+        )}
       >
         <div className="flex flex-wrap items-center gap-2.5 py-2.5 pr-2.5 pl-2">
           {editable ? (
@@ -475,23 +564,26 @@ function StepCard({
                   Next job
                 </span>
               )}
-              {verdict?.state === "skipped" && (
+              {skip !== null && (
                 <span
-                  title={verdict.reason}
-                  className="rounded-full border px-2 text-[11.5px] text-muted-foreground"
+                  title={verdict?.reason || undefined}
+                  className="flex items-center gap-1 text-xs text-[var(--rr-run)]"
                 >
-                  Skipped
+                  <CircleSlashIcon aria-hidden className="size-3.5" />
+                  {skip}
                 </span>
               )}
             </div>
             {step.key === "machine" && (
-              <p className="text-xs text-muted-foreground">{SELF_HOSTED_NOTE}</p>
+              <p className="text-xs text-muted-foreground">
+                {step.runners ? MACHINE_NOTES[step.runners] : SELF_HOSTED_NOTE}
+              </p>
             )}
             {(step.key === "github" || step.key === "blacksmith") && (
               <p className="text-xs text-muted-foreground">{INCLUDED_MINUTES_NOTE}</p>
             )}
             {step.key !== "machine" && step.key !== "github" && step.key !== "blacksmith" && (
-              <p className="text-xs text-muted-foreground">Sized per job under Workflows</p>
+              <p className="text-xs text-muted-foreground">Sized per job under Jobs</p>
             )}
             {isFreeMinutesProvider(step.key) && !limit && free?.reason === "not_connected" && (
               <p className="text-xs text-muted-foreground">
@@ -503,14 +595,20 @@ function StepCard({
             )}
             {unreachable && <p className="text-xs text-muted-foreground">{unreachable}</p>}
             {appMissing && (
-              <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0 text-destructive" />
-                GitHub app not installed, so jobs here won't start.
+              <p className="text-xs text-muted-foreground">
+                Install its GitHub app so the Router can send jobs here.
               </p>
             )}
           </div>
           <div className="ml-auto flex items-center gap-2.5">
-            {step.key === "github" && editable ? (
+            {step.key === "machine" ? (
+              <MachineRunnersRule
+                step={step}
+                taken={takenRunners}
+                editable={editable}
+                onChange={onChange}
+              />
+            ) : step.key === "github" && editable ? (
               <GitHubRule
                 step={step}
                 limits={limits}
@@ -519,12 +617,12 @@ function StepCard({
                 canAlways
                 onChange={onChange}
               />
-            ) : (step.key === "blacksmith" || step.key === "groundbox") && editable ? (
-              <FreeMinutesRule step={step} free={free} canLimit canOther onChange={onChange} />
-            ) : step.key !== "machine" &&
-              step.key !== "github" &&
-              hasSpendLimit(step.key) &&
+            ) : (step.key === "blacksmith" ||
+                step.key === "groundbox" ||
+                step.key === "checklane") &&
               editable ? (
+              <FreeMinutesRule step={step} free={free} canLimit canOther onChange={onChange} />
+            ) : step.key !== "github" && hasSpendLimit(step.key) && editable ? (
               <SpendRule step={step} onChange={onChange} />
             ) : (
               <span className="px-2.5 text-[13px] text-muted-foreground">
@@ -546,6 +644,18 @@ function StepCard({
                     Move down
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
+                  {step.skipped ? (
+                    <DropdownMenuItem onSelect={() => onChange(withoutSkipped(step))}>
+                      Use again
+                    </DropdownMenuItem>
+                  ) : (
+                    <DropdownMenuItem
+                      disabled={lastOn}
+                      onSelect={() => onChange({ ...step, skipped: true })}
+                    >
+                      Skip for now
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuItem
                     variant="destructive"
                     disabled={count === 1}
@@ -564,6 +674,7 @@ function StepCard({
             percent={limit.percent}
           />
         )}
+        {limit && step.key === "github" && <UnappliedLimits accounts={accounts} />}
         {limit && isFreeMinutesProvider(step.key) && (
           <FreeMinutesUsage provider={step.key} free={free} percent={limit.percent} />
         )}
@@ -584,6 +695,75 @@ function StepCard({
       </div>
     </li>
   );
+}
+
+const BOTH_RUNNERS = "both";
+
+/** What a Self-hosted step takes, as its rule button reads: "Personal and shared". */
+const MACHINE_RULE_TEXT: Record<MachineRunners | typeof BOTH_RUNNERS, string> = {
+  both: "Personal and shared",
+  personal: "Personal only",
+  shared: "Shared only",
+};
+
+/**
+ * Which machines a Self-hosted step takes, in the step's own rule button: personal and shared
+ * runners (the default, as the step always worked), or one kind, so the other can be left out or
+ * get a step of its own. A kind another step takes can't be picked.
+ */
+function MachineRunnersRule({
+  step,
+  taken,
+  editable,
+  onChange,
+}: {
+  step: Extract<RunnerStep, { key: "machine" }>;
+  taken: MachineRunners[];
+  editable: boolean;
+  onChange: (step: RunnerStep) => void;
+}) {
+  const value = step.runners ?? BOTH_RUNNERS;
+  if (!editable)
+    return (
+      <span className="px-2.5 text-[13px] text-muted-foreground">{MACHINE_RULE_TEXT[value]}</span>
+    );
+  const { runners: _, ...rest } = step;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" size="sm" className="h-8 gap-1.5 px-2.5 text-[13px] font-normal">
+          {MACHINE_RULE_TEXT[value]}
+          <ChevronDownIcon aria-hidden className="size-3.5 text-muted-foreground" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-64">
+        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+          Takes jobs on
+        </DropdownMenuLabel>
+        <DropdownMenuRadioGroup
+          value={value}
+          onValueChange={(next) =>
+            onChange(next === BOTH_RUNNERS ? rest : { ...rest, runners: next as MachineRunners })
+          }
+        >
+          <DropdownMenuRadioItem value={BOTH_RUNNERS} disabled={taken.length > 0}>
+            Personal and shared runners
+          </DropdownMenuRadioItem>
+          {MACHINE_RUNNERS.map((kind) => (
+            <DropdownMenuRadioItem key={kind} value={kind} disabled={taken.includes(kind)}>
+              {MACHINE_RUNNER_LABELS[kind]} only
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** The step turned back on, with no `skipped` key left in the saved order. */
+function withoutSkipped(step: RunnerStep): RunnerStep {
+  const { skipped: _, ...rest } = step;
+  return rest;
 }
 
 /** Whether a step is a hosted provider the org hasn't installed. False when we can't tell. */
@@ -929,6 +1109,8 @@ type UsageBar = {
   /** What the minutes are, for screen readers, and how the caption counts them. */
   kind: string;
   unit: string;
+  /** The minutes from jobs that skipped the router, which the cap can't hold back. */
+  direct?: DirectMinutes;
 };
 
 const accountBar = (account: AccountUsage, many: boolean): UsageBar => ({
@@ -953,6 +1135,11 @@ function UsageBars({ bars, percent }: { bars: UsageBar[]; percent: number }) {
           (bar.quotaMinutes * percent) / 100,
           bar.quotaMinutes,
         );
+        // Under a minute from skipped jobs isn't worth a line.
+        const directShare =
+          bar.direct && bar.direct.minutes >= 0.5 && bar.usedMinutes > 0
+            ? bar.direct.minutes / bar.usedMinutes
+            : 0;
         return (
           <div key={bar.id} className="grid max-w-sm gap-1.5">
             <div
@@ -962,11 +1149,22 @@ function UsageBars({ bars, percent }: { bars: UsageBar[]; percent: number }) {
             >
               <div
                 className={cn(
-                  "absolute inset-y-0 left-0 rounded-full",
+                  "absolute inset-y-0 left-0 flex overflow-hidden rounded-full",
                   used >= percent ? "bg-[var(--rr-run)]" : "bg-[var(--rr-idle)]",
                 )}
                 style={{ width: `${marks.fill}%` }}
-              />
+              >
+                {/* Routed minutes solid, then the ones that skipped the router hatched. */}
+                {directShare > 0 && (
+                  <span
+                    className="ml-auto h-full"
+                    style={{
+                      width: `${directShare * 100}%`,
+                      background: DIRECT_HATCH,
+                    }}
+                  />
+                )}
+              </div>
               <div
                 className="absolute -inset-y-1 w-0.5 rounded-full bg-foreground"
                 style={{ left: `calc(${marks.tick}% - 1px)` }}
@@ -976,8 +1174,10 @@ function UsageBars({ bars, percent }: { bars: UsageBar[]; percent: number }) {
               {bar.who && `${bar.who} · `}
               {Math.round(bar.usedMinutes).toLocaleString("en-US")} of{" "}
               {bar.quotaMinutes.toLocaleString("en-US")} {bar.unit} · cap{" "}
-              {minutes((bar.quotaMinutes * percent) / 100)} · resets {nextCycle(bar.cycleStart)}
+              {minutes((bar.quotaMinutes * percent) / 100)} · resets {monthReset(bar.cycleStart)}
             </p>
+            {used >= percent && <CapReached resets={monthReset(bar.cycleStart)} />}
+            {directShare > 0 && <DirectLine direct={bar.direct!} />}
           </div>
         );
       })}
@@ -985,11 +1185,65 @@ function UsageBars({ bars, percent }: { bars: UsageBar[]; percent: number }) {
   );
 }
 
+/** A step whose cap is used up: the Router passes every job on until the month resets. */
+function CapReached({ resets }: { resets: string }) {
+  return (
+    <p className="text-xs text-foreground">
+      Cap reached. Raise or remove it to use this step before {resets}.
+    </p>
+  );
+}
+
+// Stripes over a bar's fill for the minutes the router never saw.
+const DIRECT_HATCH =
+  "repeating-linear-gradient(-45deg, transparent 0 2px, color-mix(in oklab, var(--background) 65%, transparent) 2px 4px)";
+
+/**
+ * The minutes from jobs that ask for a provider by name, so no relay sends them and no cap holds them
+ * back. Hovering names the busiest of those jobs.
+ */
+function DirectLine({ direct }: { direct: DirectMinutes }) {
+  return (
+    <p className="text-xs text-muted-foreground">
+      <HoverCard openDelay={150}>
+        <HoverCardTrigger asChild>
+          <button
+            type="button"
+            className="cursor-default underline decoration-dotted underline-offset-2 focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            {minutes(direct.minutes)} min skipped the router
+          </button>
+        </HoverCardTrigger>
+        <HoverCardContent className="w-80 text-xs">
+          <TipHead title="Jobs that skip the router" />
+          <TipNote>
+            They ask for this provider by name in runs-on. Route them to keep them under the cap.
+          </TipNote>
+          <div className="mt-2 grid gap-1">
+            {direct.jobs.map((job) => (
+              <TipRow
+                key={`${job.repository}:${job.workflow}:${job.job}`}
+                label={[job.repository, job.workflow, job.job].filter(Boolean).join(" › ")}
+                value={`${minutes(job.minutes)} min`}
+              />
+            ))}
+          </div>
+        </HoverCardContent>
+      </HoverCard>
+      . Caps only hold routed jobs.
+    </p>
+  );
+}
+
 /** Where a dollar cap's tick sits along its bar. */
 const CAP_TICK_PERCENT = 80;
 
 const usd = (n: number) =>
-  n.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 });
+  n.toLocaleString("en-US", {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: 2,
+  });
 
 /**
  * A usage-billed provider's spend this month. With a cap, a bar shows how close the step is to
@@ -1006,7 +1260,7 @@ function SpendBar({
   spent?: string;
 }) {
   if (spentUsd === null) return null;
-  const resets = nextCycle(new Date().toISOString());
+  const resets = monthReset(new Date());
   if (capUsd === null)
     return (
       <p className="pr-4 pb-3 pl-11 text-xs text-muted-foreground">
@@ -1047,6 +1301,7 @@ function SpendBar({
           {spentUsd > capUsd ? `${usd(spentUsd - capUsd)} over` : `${usd(capUsd - spentUsd)} left`}{" "}
           · resets {resets}
         </p>
+        {spentUsd >= capUsd && <CapReached resets={resets} />}
       </div>
     </div>
   );
@@ -1079,6 +1334,7 @@ function FreeMinutesUsage({
               cycleStart: free.cycleStart,
               kind: "free minutes",
               unit: "free min",
+              direct: free.direct,
             },
           ]}
           percent={percent}
@@ -1121,7 +1377,10 @@ function freeMinutesWarning(
         setUp: `Connect ${label}`,
       };
     case "not_synced":
-      return { text: `The first ${label} sync runs within the hour, ${takesAll}`, setUp: null };
+      return {
+        text: `The first ${label} sync runs within the hour, ${takesAll}`,
+        setUp: null,
+      };
     case "token_rejected":
       return {
         text: `${label} stopped accepting the token, so its free minutes aren't counted and ${label} takes every job.`,
@@ -1154,10 +1413,4 @@ function freeMinutesWarning(
 function planName(provider: FreeMinutesProvider, free: FreeMinutes | null) {
   const plan = free?.plan?.trim();
   return `${RUNNER_LABELS[provider]}'s ${plan ? `${plan} ` : ""}plan`;
-}
-
-function nextCycle(cycleStart: string) {
-  const start = new Date(cycleStart);
-  const next = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1));
-  return utcShortDate(next);
 }

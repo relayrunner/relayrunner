@@ -1,14 +1,16 @@
+import { RunnerLabels } from "@/components/runner-labels";
 import { sizeText } from "@relayrunner/providers";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ChevronRightIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { BranchHeading, toggleKey } from "@/components/branch-heading";
+import { BranchHeading } from "@/components/branch-heading";
+import { toggleKey } from "@/components/group-summary";
 import { CommitBy } from "@/components/commit";
 import { CopyButton } from "@/components/add-runner";
 import { providerOf, providerStyle, RunnerMark } from "@/components/providers";
 import { TimeRangePicker } from "@/components/range-picker";
-import { RunnerUpdateNote } from "@/components/runner-card";
+import { MachineHealthNote, RunnerUpdateNote } from "@/components/runner-card";
 import { withRunner } from "@/components/runner-panel-link";
 import { Facts, LINK, Links, RunLink } from "@/components/run-sheet";
 import { StatusIcon } from "@/components/status-icon";
@@ -126,6 +128,7 @@ function RunnerView({
         {detail && <SheetDescription className="pl-[38px]">{detail}</SheetDescription>}
         {machine && <Labels machine={machine} />}
         {machine && <RunnerUpdateNote machine={machine} className="pl-[38px] text-xs" />}
+        {machine && <MachineHealthNote machine={machine} className="pl-[38px] text-xs" />}
       </header>
 
       <div className={cn("grid gap-6 transition-opacity", loading && "opacity-60")}>
@@ -199,7 +202,7 @@ function Labels({ machine }: { machine: Machine }) {
   if (labels.length === 0) return null;
   return (
     <p className="flex items-center gap-1 pl-[38px] text-xs text-muted-foreground">
-      <span className="min-w-0 font-mono break-words">{labels.join(", ")}</span>
+      <RunnerLabels labels={labels} className="min-w-0" />
       <CopyButton text={labels.join(", ")} label="Copy labels" className="-my-1.5 shrink-0" />
     </p>
   );
@@ -388,7 +391,7 @@ function RecentJobs({ report }: { report: RunnerReport }) {
           {groupByBranch(report.recent).map((group) => (
             <tbody key={group.key}>
               {group.branch === null ? (
-                <RecentJobRow job={group.jobs[0]!} />
+                <RecentJobRow job={group.items[0]!} />
               ) : (
                 <>
                   <tr className="border-b bg-secondary/20">
@@ -405,12 +408,12 @@ function RecentJobs({ report }: { report: RunnerReport }) {
                     </th>
                   </tr>
                   {!folded.has(group.key) &&
-                    group.jobs.map((job, index) => (
+                    group.items.map((job, index) => (
                       <RecentJobRow
                         key={job.id}
                         job={job}
                         grouped
-                        newCommit={index > 0 && job.sha !== group.jobs[index - 1]!.sha}
+                        newCommit={index > 0 && job.sha !== group.items[index - 1]!.sha}
                       />
                     ))}
                 </>
@@ -470,7 +473,7 @@ function RecentJobRow({
                 {job.repository}
                 <PublicRepoMark repository={job.repository} />
               </span>
-              <CommitBy actor={job.actor} sha={job.sha} />
+              <CommitBy actor={job.actor} agent={job.agent} sha={job.sha} />
             </span>
             {/* Phones have no room for the time columns, so the times go under the job. */}
             <span className="mt-0.5 flex flex-wrap gap-x-2.5 text-xs text-muted-foreground tabular-nums sm:hidden">

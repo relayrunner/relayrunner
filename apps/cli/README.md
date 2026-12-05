@@ -84,6 +84,8 @@ approved the machine also gets an email, since someone else may have its token.
   plus the everyday tools, with nothing mounted, and is deleted when the job
   ends. Jobs run on Linux arm64, and Docker works in them. `connect` builds
   the job image once per runner version.
+  - Each job slot has its own network, so jobs running at the same time
+    can't reach each other.
   - A firewall in the VM lets the job reach the internet but not your Mac or
     your local network. It guards against accidents: a job that sets out to
     remove it can, through Docker. `--local-network` turns the firewall off,

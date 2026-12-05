@@ -99,9 +99,12 @@ export function resolveRange(range: TimeRange, now = Date.now()): { from: number
 
 /** The range as a report's query, `from=…&to=…` in epoch ms, so the API reads the same days. */
 export function rangeQuery(range: TimeRange, extra: QueryExtra = {}, now = Date.now()) {
-  const { from, to } = resolveRange(range, now);
-  return withExtra(new URLSearchParams({ from: String(from), to: String(to) }), extra);
+  return windowQuery(resolveRange(range, now), extra);
 }
+
+/** A window in epoch ms as a report's query, `from=…&to=…`, plus `extra` params. */
+export const windowQuery = ({ from, to }: { from: number; to: number }, extra: QueryExtra = {}) =>
+  withExtra(new URLSearchParams({ from: String(from), to: String(to) }), extra);
 
 /** More params for a report's query, such as its run filters; unset ones are left out. */
 type QueryExtra = Record<string, string | undefined>;
@@ -150,6 +153,18 @@ export function reportQuery(range: TimeRange, extra: QueryExtra = {}, now = Date
     if (prior !== undefined) params.set("priorFrom", String(prior));
   }
   return withExtra(params, extra);
+}
+
+/**
+ * The stretch a range's trend compares it with, as long as the range: the same stretch one period
+ * back for a calendar range, or the one just before for any other. Undefined when it starts more
+ * than `keptDays` back, where the rows it needs are gone.
+ */
+export function priorWindow(range: TimeRange, keptDays: number, now = Date.now()) {
+  const { from, to } = resolveRange(range, now);
+  const start = priorStart(range, now) ?? 2 * from - to;
+  if (start < now - keptDays * DAY_MS) return undefined;
+  return { from: start, to: Math.min(from, start + to - from) };
 }
 
 /** What a range's trend compares it with: "the 7 days before", "the same days last month". */

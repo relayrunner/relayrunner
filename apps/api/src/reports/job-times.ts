@@ -45,7 +45,7 @@ import {
   withPrior,
 } from "./report-window.ts";
 import { inWorkspace as machineInWorkspace } from "../machines/machines.ts";
-import { jobTypeKey, readJobTypes } from "../ai/job-type.ts";
+import { readJobTypes } from "../ai/job-type.ts";
 
 // The report's shapes live in @relayrunner/api-types, shared with the dashboard.
 export type {
@@ -356,7 +356,7 @@ export async function jobTimesReport(
     const leaves = new Map<string, JobRow>();
     const matrices = new Map<string, { buckets: Buckets; legs: JobRow[] }>();
     for (const [name, buckets] of workflow.jobs) {
-      const type = types.get(jobTypeKey(workflow.repositoryId, workflow.workflow, name));
+      const type = types(workflow.repositoryId, workflow.workflow, name);
       const row: JobRow = {
         name,
         byEnvironment: stats(buckets, priorJobs?.get(name)),
@@ -489,6 +489,8 @@ export interface HistoryJob extends JobRun {
   agent: RunAgent | null;
   /** The run's branch and pull request, and the PR or commit title GitHub shows for it. */
   branch: string | null;
+  /** The repository's default branch when the run was stored, so lists can pin it. */
+  defaultBranch: string | null;
   pullRequest: number | null;
   title: string | null;
   /** The CPU and memory it used, when its machine reported them. */
@@ -523,6 +525,7 @@ export function jobListQuery(db: Db, where: SQL, limit: number) {
       sha: workflowRun.headSha,
       actor: workflowRun.actorLogin,
       branch: workflowRun.headBranch,
+      defaultBranch: workflowRun.defaultBranch,
       pullRequest: workflowRun.pullRequestNumber,
       title: workflowRun.displayTitle,
       agent: workflowRun.agent,
@@ -651,7 +654,7 @@ async function averageSteps(
     order by at`),
     readJobTypes(db, workspaceId),
   ]);
-  const type = types.get(jobTypeKey(job.repositoryId, job.workflow, job.name)) ?? null;
+  const type = types(job.repositoryId, job.workflow, job.name);
   const { parts, cached } = sortSteps(
     rows.map((row) => row.name),
     type,

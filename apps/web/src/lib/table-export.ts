@@ -85,10 +85,15 @@ export function downloadRows<TData>(
   columns: ExportColumn<TData>[],
 ) {
   const file = FILES[format];
-  const url = URL.createObjectURL(new Blob([file.write(rows, columns)], { type: file.type }));
+  downloadBlob(new Blob([file.write(rows, columns)], { type: file.type }), name, format);
+}
+
+/** Saves `blob` as `<name>-<today>.<extension>` through the browser's download. */
+export function downloadBlob(blob: Blob, name: string, extension: string) {
+  const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `${name.replace(/[^\w.-]+/g, "-")}-${dateText(Date.now())}.${format}`;
+  link.download = `${name.replace(/[^\w.-]+/g, "-")}-${dateText(Date.now())}.${extension}`;
   link.click();
   // After the click has started the download.
   setTimeout(() => URL.revokeObjectURL(url), 0);

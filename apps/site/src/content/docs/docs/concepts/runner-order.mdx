@@ -23,6 +23,8 @@ The runner order is your workspace's list of providers, top to bottom. Each job 
 
 A step that can't take the job is skipped with a reason, and the next one is tried. The Router page says what sends a job from one step to the next, such as "Once 2,400 min are used". It also warns under a step with no cap, since the steps below it rarely run.
 
+To stop sending jobs to a step for a while without losing its place or caps, open its **⋯** menu and pick **Skip for now**. Jobs pass over it until you pick **Use again**. At least one step has to stay on.
+
 ## Common orders
 
 **Machines first** (the default for a new workspace). Use your own hardware when it's free, and GitHub otherwise.
@@ -49,7 +51,13 @@ A step that can't take the job is skipped with a reason, and the next one is tri
 3. Blacksmith, capped at 90% of its free minutes
 4. GitHub-hosted, no cap
 
-Self-hosted can appear once. A repeated provider needs a higher cap than its earlier step, or the Router page marks it "Never reached".
+**Your own machines before anyone else's.** Personal runners take only their owner's jobs, so each person's machine goes first for their own work, then the team's shared runners, then GitHub.
+
+1. Personal runners
+2. Shared runners
+3. GitHub-hosted
+
+Self-hosted takes personal and shared runners together, as it always has. To leave one kind out, or give each its own place, open the step's **Personal and shared** button and pick **Personal runners only** or **Shared runners only**, then add the other from **Add runner** if you want it. Each kind of machine can appear once. A repeated provider needs a higher cap than its earlier step, or the Router page marks it "Never reached".
 
 ## Caps
 
@@ -68,6 +76,12 @@ An org that shares its enterprise's minutes is judged against the enterprise's, 
 A Blacksmith step can be capped at a share of Blacksmith's 3,000 free minutes a month, such as 90%. Connect Blacksmith first, under **Settings › Providers** or with `npx relayrunner blacksmith connect`, so its usage is counted. Usage syncs hourly, in the 2-vCPU minutes Blacksmith counts its free minutes in, so a 4-vCPU minute uses two.
 
 Until the first sync, or if Blacksmith stops accepting the token, the cap never blocks and the Router page says so. Put a step after it, such as your machines, GitHub-hosted or Blacksmith again with no cap, for the jobs past it.
+
+## Checklane's free minutes
+
+A Checklane step can be capped at a share of Checklane's 3,000 free minutes a month, such as 90%. There's nothing to connect: RelayRunner counts them from the Checklane jobs it sees finish on the job's GitHub account, at Checklane's list price, in the 2-vCPU minutes Checklane counts its free minutes in, so a 4-vCPU minute uses two. That includes jobs that didn't go through a relay, in every repo the RelayRunner App is installed on. Jobs in other repos aren't seen, so the count can run a little behind Checklane's.
+
+Once Checklane's free minutes and credit are both used, Checklane leaves new jobs queued, so put a step after a capped Checklane step for the jobs past it.
 
 ## Spend limits
 

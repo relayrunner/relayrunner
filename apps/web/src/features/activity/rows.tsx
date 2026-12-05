@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { RUNNER_LABELS, stepText } from "@relayrunner/runner-order";
 import {
   Archive,
+  Bot,
   Ban,
   ChevronRight,
   Cpu,
@@ -17,12 +18,15 @@ import {
   Plus,
   RotateCw,
   ScrollText,
+  SkipForward,
   Sparkles,
+  Trash2,
   Unplug,
   UserCheck,
   UserMinus,
   Zap,
   TriangleAlert,
+  Store,
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { GithubUser, shortSha } from "@/components/commit";
@@ -30,6 +34,7 @@ import { PublicRepoMark } from "@/components/public-repo";
 import { GithubIcon } from "@/components/provider-logos";
 import { RunLink } from "@/components/run-sheet";
 import { RunnerLink } from "@/components/runner-link";
+import { providerInfo } from "@/lib/provider-catalog";
 import { WorkflowLink } from "@/components/workflow-link";
 import { StatusIcon } from "@/components/status-icon";
 import { WalkLines } from "@/components/walk-lines";
@@ -137,7 +142,17 @@ function settingsSentence(item: ActivityItem) {
         ? `turned on automatic retries, up to ${item.data.max} per run`
         : "turned off automatic retries";
     case "settings.ai":
-      return item.data.enabled ? "turned on AI features" : "turned off AI features";
+      return item.data.enabled ? "turned on AI labels" : "turned off AI labels";
+    case "settings.ai_answers_deleted":
+      return "deleted saved AI labels";
+    case "settings.skip_unhealthy":
+      return item.data.enabled
+        ? "turned on skipping hosted runners that stop picking up jobs"
+        : "turned off skipping hosted runners that stop picking up jobs";
+    case "settings.agent_writes":
+      return item.data.enabled
+        ? `let ${item.data.client} change settings`
+        : `stopped ${item.data.client} changing settings`;
     case "settings.job_logs":
       return item.data.logs === "off"
         ? "stopped sending job logs"
@@ -146,6 +161,20 @@ function settingsSentence(item: ActivityItem) {
       return item.data.logs === "off"
         ? "stopped archiving job logs to a bucket"
         : `started archiving ${item.data.logs === "all" ? "every job's log" : "failed jobs' logs"} to a bucket`;
+    case "settings.provider_listing": {
+      const name = providerInfo(item.data.provider).name;
+      switch (item.data.change) {
+        case "listing":
+          return `edited ${name}'s listing`;
+        case "price_file":
+          return `set ${name}'s price file`;
+        case "price_file_removed":
+          return `removed ${name}'s price file`;
+        case "hidden":
+          return `hid ${name} from the Providers page`;
+      }
+      return "";
+    }
     case "settings.log_destination": {
       const { target, change, name } = item.data;
       if (target === "bucket")
@@ -194,9 +223,13 @@ const EVENT_ICONS = {
   "settings.job_size": Cpu,
   "settings.retries": RotateCw,
   "settings.ai": Sparkles,
+  "settings.ai_answers_deleted": Trash2,
+  "settings.skip_unhealthy": SkipForward,
+  "settings.agent_writes": Bot,
   "settings.job_logs": ScrollText,
   "settings.log_bucket": Archive,
   "settings.log_destination": Archive,
+  "settings.provider_listing": Store,
 } as const;
 
 const ICON = "size-3.5 shrink-0";
@@ -691,6 +724,7 @@ const RETRY_REASONS = {
   runner_start: () => "its runner never started it",
   machine_lost: (on: string | null) => `${on ?? "its machine"} went offline`,
   runner_lost: () => "GitHub lost touch with its runner",
+  disk_full: (on: string | null) => `${on ?? "its machine"} ran out of disk`,
   flaky: () => "it looked flaky",
   provider_missed: (on: string | null) => `${on ?? "its runner"} didn't pick it up`,
 } as const;

@@ -10,7 +10,7 @@ import type { Flags } from "@relayrunner/api-types";
 import { respondError } from "./errors.ts";
 import { requireAccess } from "./middleware/admin.ts";
 import { d1Session } from "./middleware/d1-session.ts";
-import { withCatalog } from "./providers/provider-catalog.ts";
+import { withCatalog } from "./providers/catalog/provider-catalog.ts";
 import { attachSession } from "./middleware/session.ts";
 import { activityRoutes } from "./routes/activity.ts";
 import { agentRoutes } from "./routes/agents.ts";
@@ -25,10 +25,13 @@ import { githubRoutes } from "./routes/github.ts";
 import { healthRoutes } from "./routes/health.ts";
 import { machineRoutes } from "./routes/machines/index.ts";
 import { meRoutes } from "./routes/me.ts";
+import { unsubscribeRoutes } from "./unsubscribe.ts";
 import { jobTimesRoutes } from "./routes/job-times.ts";
 import { signalRoutes } from "./routes/signals.ts";
 import { statusRoutes } from "./routes/status.ts";
-import { providerRoutes } from "./routes/providers.ts";
+import { stripeRoutes } from "./routes/stripe.ts";
+import { providerRoutes } from "./providers/routes/providers.ts";
+import { providerAccountRoutes } from "./providers/routes/provider-account.ts";
 import { evaluationRoutes } from "./routes/evaluations.ts";
 import { runRoutes } from "./routes/runs.ts";
 import { usageRoutes } from "./routes/usage.ts";
@@ -68,13 +71,17 @@ app.use("*", (c, next) =>
   }),
 );
 
-// Public routes. These never touch auth or D1.
+// Public routes. These never touch auth, and only the unsubscribe link touches D1.
 app.route("/health", healthRoutes);
 app.route("/status", statusRoutes);
+// Signed unsubscribe links from emails: no session, only D1 when one is used.
+app.route("/unsubscribe", unsubscribeRoutes);
 // Operator admin: everything under /api/admin checks the Access JWT (docs/cloudflare-access.md).
 // Webhook dead letters need no session or D1, so they work while D1 is down.
 app.use("/admin/*", requireAccess);
 app.route("/admin/webhooks", adminWebhookRoutes);
+// Stripe's webhook: signed by Stripe, so no session; it opens D1 itself.
+app.route("/stripe", stripeRoutes);
 
 // Everything below sees c.var.auth, c.var.user and c.var.session, and the provider list
 // (withCatalog).
@@ -89,6 +96,7 @@ app.route("/signals", signalRoutes);
 app.route("/job-times", jobTimesRoutes);
 app.route("/runs", runRoutes);
 app.route("/providers", providerRoutes);
+app.route("/provider-account", providerAccountRoutes);
 app.route("/evaluations", evaluationRoutes);
 app.route("/github", githubRoutes);
 app.route("/machines", machineRoutes);

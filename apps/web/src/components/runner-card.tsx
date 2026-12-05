@@ -27,11 +27,13 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { describeJobPlace, deviceName, formatMemory } from "@/lib/device";
+import { describeCaches, describeJobPlace, deviceName, formatMemory } from "@/lib/device";
 import { deviceIcon, SelfHostedIcon } from "@/components/device-icon";
 import { medianText, p90Text, plural, type Stat } from "@/lib/job-times";
 import { TONE_LABELS } from "@/lib/runner-filters";
 import {
+  canRetryNow,
+  clearMachineHealth,
   machineAccess,
   pauseMachine,
   removeMachineFromWorkspace,
@@ -42,9 +44,11 @@ import {
   type Machine,
   type MachineJob,
 } from "@/lib/machines";
+import { lowDisk } from "@/lib/machine-disk";
 import { capacity } from "@/lib/capacity";
 import { runnerUpdate } from "@/lib/runner-update";
-import { shortDate } from "@/lib/time-zone";
+import { formatTime, shortDate } from "@/lib/time-zone";
+import { unhealthyCauseText } from "@relayrunner/activity";
 import { RunnerPanelLink } from "@/components/runner-panel-link";
 import { cn, elapsed } from "@/lib/utils";
 
@@ -371,6 +375,8 @@ export function machineView(machine: Machine) {
 
   // A runner added from GitHub runs jobs wherever its own setup does.
   const jobPlace = isGithub ? "On the runner itself" : describeJobPlace(machine);
+  // What it keeps between jobs. A runner added from GitHub doesn't say.
+  const caches = isGithub ? null : describeCaches(machine);
 
   const hardware = [
     device?.cpuCores != null ? `${device.cpuCores} cores` : null,
@@ -441,6 +447,7 @@ export function machineView(machine: Machine) {
     platform,
     hardware,
     jobPlace,
+    caches,
     runners,
     slotSquares,
     sharing,
@@ -615,6 +622,75 @@ export function RunnerUpdateNote({ machine, className }: { machine: Machine; cla
     >
       <Icon aria-hidden className="size-3.5 shrink-0" />
       <span className="truncate">{text}</span>
+    </span>
+  );
+}
+
+/**
+ * A warning while the Router skips the machine because its jobs keep failing before they get going,
+ * with "Try again now" for whoever may pause it.
+ */
+export function MachineHealthNote({
+  machine,
+  className,
+}: {
+  machine: Machine;
+  className?: string;
+}) {
+  const router = useRouter();
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const { unhealthy } = machine;
+  const low = lowDisk(machine);
+  if (!unhealthy)
+    return low === null ? null : (
+      <span
+        className={cn("flex min-w-0 items-center gap-1.5 text-run", className)}
+        title="Jobs fail once it fills up. Free up space on it."
+      >
+        <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
+        <span className="truncate">Disk almost full, {low} GB free</span>
+      </span>
+    );
+  const retry = async () => {
+    setPending(true);
+    setFailed(false);
+    try {
+      await clearMachineHealth(machine.id);
+      await router.invalidate();
+    } catch {
+      setFailed(true);
+    } finally {
+      setPending(false);
+    }
+  };
+  const cause = unhealthyCauseText(unhealthy);
+  return (
+    <span className={cn("flex min-w-0 items-center gap-1.5 text-run", className)}>
+      <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
+      <span
+        className="truncate"
+        title={[
+          `Skipped because ${cause}.`,
+          "Jobs go to the next runner in your order until one gets past setup here.",
+          unhealthy.retryAt > Date.now()
+            ? `The Router tries it again at ${formatTime(unhealthy.retryAt, { hour: "numeric", minute: "2-digit" })}.`
+            : "The Router sends it the next job to see if it's back.",
+        ].join(" ")}
+      >
+        {unhealthy.cause === "disk_full" ? "Disk full" : "Jobs failing in setup"}, jobs skip it
+      </span>
+      {machine.canRevoke && canRetryNow(machine) && (
+        <Button
+          variant="link"
+          size="sm"
+          className="h-auto p-0 text-xs"
+          disabled={pending}
+          onClick={retry}
+        >
+          {failed ? "Couldn't. Try again" : "Try again now"}
+        </Button>
+      )}
     </span>
   );
 }
@@ -842,7 +918,8 @@ export function MachineCard({
   onRemovedFromWorkspace?: () => void;
 }) {
   const actions = useMachineActions(machine, onRemovedFromWorkspace);
-  const { tone, label, detail, isGithub, missing, platform, hardware, jobPlace, runners } = view;
+  const { tone, label, detail, isGithub, missing, platform, hardware, jobPlace, caches, runners } =
+    view;
   const { pending, error } = actions;
   const owner = <MachineOwner machine={machine} view={view} />;
   const runs = <MachineRuns view={view} onChange={() => actions.setSharingOpen(true)} />;
@@ -900,6 +977,7 @@ export function MachineCard({
               <Field label="Jobs run">
                 {jobPlace ? <Value>{jobPlace}</Value> : <NotReported />}
               </Field>
+              <Field label="Caches">{caches ? <Value>{caches}</Value> : <NotReported />}</Field>
             </dl>
             {/* Whose it is and whose jobs it takes (#243), apart from the hardware. */}
             <dl className="grid min-w-0 grid-cols-2 gap-x-4 border-t pt-3.5 text-xs">
@@ -915,6 +993,7 @@ export function MachineCard({
           </div>
         )}
         <RunnerUpdateNote machine={machine} className="text-xs" />
+        <MachineHealthNote machine={machine} className="text-xs" />
         {error && <p className="text-xs text-destructive">{error}</p>}
       </div>
       <MachineSharingDialog machine={machine} view={view} actions={actions} />

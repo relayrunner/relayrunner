@@ -5,6 +5,14 @@ import SwiftUI
 @main
 struct RelayRunnerApp: App {
   @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
+  // SwiftUI builds the Settings view before launch finishes and doesn't rebuild it when the updater
+  // appears, so the updater starts here, as in Sparkle's SwiftUI setup. Otherwise About's Check for
+  // Updates button and General's automatic-check toggle can be missing until the next launch.
+  init() {
+    MainActor.assumeIsolated { Updates.shared.start() }
+  }
+
   // The menu bar icon and its menu are AppKit's (MenuBar), so the menu is a real menu.
   var body: some Scene {
     Settings {
@@ -23,7 +31,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // A command written after `connect` exits would otherwise end the app.
     signal(SIGPIPE, SIG_IGN)
     MainActor.assumeIsolated {
-      Updates.shared.start()
       MenuBar.shared.start()
       // For development: RELAYRUNNER_MENU opens the menu at launch. It and RELAYRUNNER_WELCOME leave
       // this Mac's connection alone.

@@ -192,6 +192,8 @@ function GitHubStep({
             {/* A full page load: one trip to GitHub installs the App (and signs up), then lands on
                 the dashboard's Evaluate page for this provider. */}
             <a
+              // Crawlers following it land on GitHub's install page, not a page of ours.
+              rel="nofollow"
               href={
                 signedIn
                   ? githubInstallHref(next)

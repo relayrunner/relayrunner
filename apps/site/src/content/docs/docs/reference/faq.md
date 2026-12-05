@@ -19,6 +19,20 @@ No. A relay job finishes in about a second, without a runner. Optimized checks d
 
 Yes. Each routed job gets a relay job in front of it and a `runs-on` that reads its answer. Steps, check names and logs stay the same. See [GitHub Actions](/docs/get-started/github-actions).
 
+## Do caches carry over when a job switches providers?
+
+No. Each runner keeps its own caches, and they work as they do today. The relay only picks where a job runs. It doesn't share caches between runners or weigh them when it picks.
+
+- **`actions/cache`** saves to GitHub, so GitHub-hosted runners and your own machines can all restore it. Some hosted providers keep it on their own storage instead, and those caches stay with that provider.
+- **A Mac with Apple silicon** runs each job in a fresh VM, but each repo keeps its tool caches, such as npm's or Cargo's, and its Docker images on the Mac between jobs. Only jobs from the default branch save to them. See [Tool caches](/docs/runners/self-hosted#tool-caches).
+- **Linux machines and Intel Macs** start each job in a clean work folder, but caches in your home folder, such as npm's or Cargo's, stay between jobs.
+
+A job that moves to a different runner may start with a cold cache. To keep it warm, keep the job on one provider with [Try first](/docs/reference/relay-inputs#auto-sizes).
+
+## What happens when every runner is busy?
+
+The job goes to the next step in your runner order. If no later step can take it, it waits for a free slot on your machines instead of failing. See [When every machine is busy](/docs/concepts/routing#when-every-machine-is-busy).
+
 ## Can I change a job's runner size without a commit?
 
 Yes. Pick the job's size on the Router page, such as 4 vCPU instead of 2, and the next run uses it on whichever provider takes the job. See [Auto sizes](/docs/reference/relay-inputs#auto-sizes).

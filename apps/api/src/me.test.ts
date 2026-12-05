@@ -57,6 +57,41 @@ describe("POST /api/me/legal", () => {
   });
 });
 
+describe("PUT /api/me/analytics", () => {
+  const put = (cookie: string, body: unknown) =>
+    testing.call(env, "/me/analytics", cookie, body, "PUT");
+  const offAt = async (cookie: string) =>
+    (
+      (await (await testing.call(env, "/auth/get-session", cookie)).json()) as {
+        user: { analyticsOffAt?: string | null };
+      }
+    ).user.analyticsOffAt ?? null;
+
+  test("turns analytics off and on again, and puts it on the session", async () => {
+    const { cookie } = await testing.signIn(env);
+    const before = await testing.call(env, "/auth/get-session", cookie);
+    const cached = testing.withSetCookies(cookie, before);
+    expect(await offAt(cached)).toBeNull();
+
+    const off = await put(cached, { enabled: false });
+    expect(await off.json()).toEqual({ enabled: false });
+    const withOff = testing.withSetCookies(cached, off);
+    expect(await offAt(withOff)).not.toBeNull();
+
+    const on = await put(withOff, { enabled: true });
+    expect(await offAt(testing.withSetCookies(withOff, on))).toBeNull();
+  });
+
+  test("refuses a body without enabled", async () => {
+    const { cookie } = await testing.signIn(env);
+    expect((await put(cookie, {})).status).toBe(400);
+  });
+
+  test("needs a signed-in user", async () => {
+    expect((await put("", { enabled: false })).status).toBe(401);
+  });
+});
+
 describe("PUT /api/me/time-zone", () => {
   const put = (cookie: string, body: unknown) =>
     testing.call(env, "/me/time-zone", cookie, body, "PUT");

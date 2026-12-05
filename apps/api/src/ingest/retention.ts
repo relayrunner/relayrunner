@@ -4,7 +4,7 @@
 // run routed to a machine stay, because Admin › Workspaces shows when those first happened.
 import { purgeBefore } from "./purge.ts";
 import { DAY_MS, JOB_TIMING_RETENTION_DAYS } from "../time.ts";
-import { eq, inArray, sql } from "drizzle-orm";
+import { inArray, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 
 const { activityEvent, routeDecision, workflowJob } = schema;
@@ -52,16 +52,6 @@ export async function purgeOldActivity(db: Db, now = Date.now()): Promise<number
 }
 
 /** Drops cached AI answers past their expiry (src/ai/classify.ts). */
-/**
- * Deletes everything AI saved for a workspace: job types and cached answers. Statements for a batch,
- * so callers run them with their own writes.
- */
-export const purgeAiAnswers = (db: Db, workspaceId: string) =>
-  [
-    db.delete(schema.jobType).where(eq(schema.jobType.workspaceId, workspaceId)),
-    db.delete(schema.aiCache).where(eq(schema.aiCache.workspaceId, workspaceId)),
-  ] as const;
-
 export async function purgeExpiredAiAnswers(db: Db, now = Date.now()): Promise<number> {
   return purgeBefore(db, schema.aiCache, schema.aiCache.expiresAt, new Date(now));
 }

@@ -143,6 +143,41 @@ test("a finished attempt re-runs the run once, even when the event comes twice",
   expect((await state())?.attempt).toBe(2);
 });
 
+test("an evaluation with a running Workflow hands it the finished attempt", async () => {
+  await evaluation();
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  const sendEvent = vi.fn(async () => {});
+  const withWorkflow = {
+    ...env,
+    EVALUATIONS: {
+      get: async () => ({ status: async () => ({ status: "waiting" }), sendEvent }),
+    },
+  } as unknown as Env;
+  await advanceEvaluation(withWorkflow, db, completed(1));
+  expect(sendEvent).toHaveBeenCalledWith({
+    type: "attempt_finished",
+    payload: { runAttempt: 1, conclusion: "success" },
+  });
+  expect(fetch).not.toHaveBeenCalled();
+  expect((await state())?.attempt).toBe(1);
+});
+
+test("an evaluation started before its Workflow existed moves on from the webhook", async () => {
+  await evaluation();
+  const fetch = vi.fn(async () => new Response(null, { status: 201 }));
+  vi.stubGlobal("fetch", fetch);
+  const withoutInstance = {
+    ...env,
+    EVALUATIONS: {
+      get: async () => Promise.reject(new Error("instance.not_found")),
+    },
+  } as unknown as Env;
+  await advanceEvaluation(withoutInstance, db, completed(1));
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect((await state())?.attempt).toBe(2);
+});
+
 test("the last attempt finishes it, and a failed one ends it", async () => {
   await evaluation({ attempt: 5 });
   vi.stubGlobal("fetch", vi.fn());

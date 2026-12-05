@@ -1,0 +1,38 @@
+---
+/*
+ * One runner cloud's card (src/styles/strength-cards.css), as a list item. /integrations swaps the
+ * title, proof and star by their data attributes when a situation is picked.
+ */
+import { brandFill, type CardFace, type STRENGTH_CARDS } from "../lib/strengths";
+
+interface Props {
+  card: (typeof STRENGTH_CARDS)[number];
+  face: CardFace;
+}
+const { card, face } = Astro.props;
+---
+
+<li class="int-strength-card" data-card={card.id}>
+  <a href={card.href} class="brand-card" {...brandFill(card.color)}>
+    <span class="brand-card-head">
+      <img src={card.logo} alt="" width="26" height="26" />
+      <b>{card.name}</b>
+      <span
+        class="int-star"
+        role="img"
+        aria-label="Best of these"
+        title="Best of these"
+        data-star
+        hidden={!face.star}>★</span
+      >
+    </span>
+    <span class="brand-card-text">
+      <strong data-title>{face.title}</strong>
+      <span data-proof>{face.proof}</span>
+    </span>
+    <span class="int-strength-foot">
+      <span>{card.plan}</span>
+      <span>{card.price}</span>
+    </span>
+  </a>
+</li>

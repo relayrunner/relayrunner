@@ -6,9 +6,10 @@ import { ChevronRightIcon } from "lucide-react";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { Change } from "@/components/change";
 import { Count } from "@/components/count";
-import { countStat, TipHead, TipStats } from "@/components/chart-parts";
+import { countStat, HatchPattern, TipHead, TipStats } from "@/components/chart-parts";
 import { ShareBar } from "@/components/share-bar";
-import { Legend, StackedBars, Swatch } from "@/components/stacked-bars";
+import { Legend, StackedBars, Swatch, useSeriesPick } from "@/components/stacked-bars";
+import { useHistoryDrill } from "@/lib/history-link";
 import { TypeInside } from "@/components/job-phases";
 import { WorkflowLink } from "@/components/workflow-link";
 import { DAY_MS, minutesText, plural } from "@/lib/job-times";
@@ -27,6 +28,7 @@ import {
 import { rangePhrase, type TimeRange, trendPhrase } from "@/lib/time-range";
 import { cn, percent } from "@/lib/utils";
 import { PublicRepoMark } from "@/components/public-repo";
+import { ChartCard } from "@/components/chart-card";
 
 const share = (ms: number, total: number) => percent(total ? ms / total : 0);
 
@@ -85,11 +87,13 @@ export function JobTypes({ range, repository }: { range: TimeRange; repository: 
       ) : (
         <>
           <Shares summary={summary} range={range} compare={report.compare} />
-          {report.days > 1 && <Daily summary={summary} />}
+          {report.days > 1 && <Daily summary={summary} repository={repository} />}
           <TypeInside summary={summary} />
           <p className="max-w-[62ch] text-sm text-muted-foreground">
-            The AI model sorts each job by its name, its workflow and its runner labels, and reads
-            new jobs every hour. Jobs it hasn't read yet, or wasn't sure about, count as Not sorted.
+            A job named for its work, like lint or deploy, is sorted by its name.{" "}
+            {report.ai
+              ? "The AI model sorts the rest by their steps, name and workflow, and reads new jobs every hour. Jobs it hasn't read yet, or wasn't sure about, count as Not sorted."
+              : "The AI model, which sorts the rest, is off for this workspace."}
           </p>
         </>
       )}
@@ -284,7 +288,7 @@ function JobName({ job }: { job: JobTypeTime }) {
 }
 
 /** Minutes on each day of the window, stacked by type. */
-function Daily({ summary }: { summary: TypeSummary }) {
+function Daily({ summary, repository }: { summary: TypeSummary; repository: string }) {
   const series = useMemo(
     () =>
       summary.types.map((type) => ({
@@ -305,32 +309,26 @@ function Daily({ summary }: { summary: TypeSummary }) {
       })),
     [summary],
   );
+  const { shown, legend } = useSeriesPick(series);
+  const select = useHistoryDrill(DAY_MS, repository);
   return (
-    <section className="grid gap-3 rounded-xl border bg-card p-4 sm:p-5">
-      <div>
-        <h2 className="text-sm font-semibold">Minutes per day</h2>
-        <p className="text-sm text-muted-foreground">Stacked by type.</p>
-      </div>
+    <ChartCard
+      title="Minutes per day"
+      note="Stacked by type."
+      name="minutes-by-job-type"
+      repo={repository === "all" ? undefined : repository}
+    >
       <StackedBars
         buckets={buckets}
         bucketMs={DAY_MS}
-        series={series}
+        series={shown}
         format={(minutes) => `${minutesText(minutes * 60_000)} min`}
         label="Run minutes on each day, stacked by job type"
         totalText={(total) => `${minutesText(total * 60_000)} min`}
-        defs={
-          <pattern
-            id={HATCH}
-            width={5}
-            height={5}
-            patternUnits="userSpaceOnUse"
-            patternTransform="rotate(45)"
-          >
-            <rect width={2} height={5} fill={typeColor("none")} />
-          </pattern>
-        }
+        defs={<HatchPattern id={HATCH} fill={typeColor("none")} />}
+        select={select}
       />
-      <Legend series={series} />
-    </section>
+      <Legend series={series} {...legend} />
+    </ChartCard>
   );
 }

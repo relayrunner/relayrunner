@@ -5,6 +5,8 @@ import {
   spendText,
   startLimitText,
   startsPerWindow,
+  turnedOffText,
+  unhealthyMachinesText,
   type FullMachine,
   type MinutesUsage,
   type NotSharedMachine,
@@ -94,6 +96,8 @@ function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
       return notSharedText(notShared, true);
     case "machine_full":
       return fullText(full, true);
+    case "machine_unhealthy":
+      return unhealthyMachinesText(step.unhealthyMachines ?? [], true);
     case "github_rate_limited":
       return "GitHub API limit reached";
     case "no_machine": {
@@ -126,6 +130,8 @@ function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
         : `${RUNNER_LABELS[key]} can't see this repo`;
     case "no_size":
       return noSizeText(key, step.vcpus, step.platform);
+    case "turned_off":
+      return `${RUNNER_LABELS[key]} turned off`;
     case "not_configured":
       // Leaving a provider out of the relay is a choice, not news.
       return null;
@@ -155,6 +161,8 @@ function longSkip(walk: RouteWalk, step: SkippedStep): string {
       return notSharedText(notShared);
     case "machine_full":
       return fullText(full);
+    case "machine_unhealthy":
+      return `${unhealthyMachinesText(step.unhealthyMachines ?? [])}, until a job gets past setup there`;
     case "github_rate_limited":
       return "GitHub's API limit for this org was reached, so no machine could be checked";
     case "no_machine": {
@@ -185,6 +193,8 @@ function longSkip(walk: RouteWalk, step: SkippedStep): string {
       return accessText(RUNNER_LABELS[key], step.access);
     case "no_size":
       return noSizeText(key, step.vcpus, step.platform);
+    case "turned_off":
+      return turnedOffText(RUNNER_LABELS[key]);
     case "not_configured":
       return `the relay doesn't set ${key}`;
   }
@@ -203,7 +213,7 @@ export function walkSummary(walk: RouteWalk): { text: string; tone: WalkTone } |
   for (const step of walk.skipped) {
     const text = shortSkip(walk, step);
     if (text) parts.push(text);
-    if (!["not_configured", "public_repo", "personal_account"].includes(step.reason))
+    if (!["not_configured", "public_repo", "personal_account", "turned_off"].includes(step.reason))
       tone = "fallback";
   }
   for (const key of walk.notInOrder) parts.push(`${key} is set but not in ${orderName(walk)}`);
@@ -214,6 +224,8 @@ export interface WalkLine {
   // The step's place in the runner order, or null for a provider outside it.
   position: number | null;
   key: RunnerKey;
+  // A Self-hosted step narrowed to personal or shared runners.
+  runners?: SkippedStep["runners"];
   state: "skipped" | "ran" | "not_tried";
   text: string;
 }
@@ -226,6 +238,7 @@ export function walkLines(walk: RouteWalk, runner: string | null): WalkLine[] {
   const lines: WalkLine[] = walk.skipped.map((step, index) => ({
     position: index + 1,
     key: step.key,
+    runners: step.runners,
     state: "skipped",
     text: longSkip(walk, step),
   }));
@@ -236,13 +249,16 @@ export function walkLines(walk: RouteWalk, runner: string | null): WalkLine[] {
       state: "ran",
       text: runner ? `on ${runner}` : "",
     });
-  for (const key of walk.notInOrder)
-    lines.push({
-      position: null,
-      key,
-      state: "not_tried",
-      text: `not in ${orderName(walk, false)}`,
-    });
+  // Once a runner took the job, the providers its labels name but the order leaves out are noise:
+  // a relay often lists every provider. They only help explain a job nothing could take.
+  if (!walk.step)
+    for (const key of walk.notInOrder)
+      lines.push({
+        position: null,
+        key,
+        state: "not_tried",
+        text: `not in ${orderName(walk, false)}`,
+      });
   return lines;
 }
 

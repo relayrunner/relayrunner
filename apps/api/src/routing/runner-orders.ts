@@ -5,8 +5,8 @@
 // (repo_runner_order, #709): a full copy its jobs walk instead. Caps don't depend on the order:
 // GitHub minutes and provider spend are counted per GitHub account, and free minutes per
 // workspace, so a repository with its own order shares them with the rest of the workspace.
-import { readRunnerOrder, type RunnerOrder } from "@relayrunner/runner-order";
-import { and, asc, eq } from "drizzle-orm";
+import { minutesLimitOf, readRunnerOrder, type RunnerOrder } from "@relayrunner/runner-order";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { sha256Hex } from "../machines/machines.ts";
 
@@ -101,4 +101,31 @@ export function removeRepoRunnerOrder(db: Db, workspaceId: string, repositoryId:
   return db
     .delete(own)
     .where(and(eq(own.workspaceId, workspaceId), eq(own.repositoryId, repositoryId)));
+}
+
+/** Whether a stored order has a GitHub step that's on with a minutes limit. */
+const limitsGitHubMinutes = (stored: string | null) =>
+  readRunnerOrder(stored).steps.some(
+    (step) => step.key === "github" && !step.skipped && !!minutesLimitOf(step),
+  );
+
+/**
+ * The workspaces, of those given, whose order or any repository's own limits the GitHub step's
+ * minutes. Callers pass the few workspaces whose GitHub minutes can't be read.
+ */
+export async function workspacesLimitingGitHubMinutes(db: Db, workspaceIds: string[]) {
+  if (!workspaceIds.length) return new Set<string>();
+  const [workspaces, repos] = await Promise.all([
+    db
+      .select({ id: schema.workspace.id, order: schema.workspace.runnerOrder })
+      .from(schema.workspace)
+      .where(inArray(schema.workspace.id, workspaceIds)),
+    db
+      .select({ id: own.workspaceId, order: own.runnerOrder })
+      .from(own)
+      .where(inArray(own.workspaceId, workspaceIds)),
+  ]);
+  return new Set(
+    [...workspaces, ...repos].filter((row) => limitsGitHubMinutes(row.order)).map((row) => row.id),
+  );
 }

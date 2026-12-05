@@ -130,6 +130,28 @@ describe("telemetry settings", () => {
     expect(await missing.json()).toMatchObject({ error: { code: "TELEMETRY_HEADER_MISSING" } });
   });
 
+  test("moving the endpoint to another host needs every header value again", async () => {
+    const { cookie } = await owner();
+    await save(cookie, settings);
+    const moved = { ...settings, endpoint: "https://collector.example.test" };
+    const blank = await save(cookie, { ...moved, headers: [{ name: "x-honeycomb-team" }] });
+    expect(await blank.json()).toMatchObject({
+      error: { code: "TELEMETRY_HEADER_MISSING" },
+    });
+    // Nothing changed, so the test button still sends the key only to the host it was entered for.
+    const sent = stubEndpoint();
+    await testing.call(env, "/telemetry/test", cookie, {});
+    expect(sent.map((request) => new URL(request.url).host)).toEqual(["api.honeycomb.io"]);
+
+    // Another path on the same host keeps it.
+    const samePath = await save(cookie, {
+      ...settings,
+      endpoint: "https://api.honeycomb.io/otlp",
+      headers: [{ name: "x-honeycomb-team" }],
+    });
+    expect(samePath.status).toBe(200);
+  });
+
   test("refuses endpoints it shouldn't call", async () => {
     const { cookie } = await owner();
     for (const endpoint of [

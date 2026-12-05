@@ -5,9 +5,10 @@ import { api } from "./api";
 
 // A hosted provider's free minutes this month (GET /api/providers/<provider>/minutes), counted
 // from the workspace's connection in Settings › Providers: Blacksmith's from its hourly usage
-// sync, Groundbox's read live from its account. The Router's step for that provider can stop at a
-// share of them. The shape mirrors BlacksmithMinutes (apps/api/src/providers/blacksmith-minutes.ts) and
-// GroundboxMinutesView (apps/api/src/providers/groundbox-account.ts).
+// sync, Groundbox's read live from its account, and Checklane's counted from the jobs RelayRunner
+// saw finish there, with nothing to connect. The Router's step for that provider can stop at a
+// share of them. The shape mirrors BlacksmithMinutes (apps/api/src/providers/minutes/blacksmith-minutes.ts) and
+// GroundboxMinutesView (apps/api/src/providers/connections/groundbox-account.ts).
 export type FreeMinutesReason =
   | "not_connected"
   | "not_synced"
@@ -29,6 +30,9 @@ export interface FreeMinutes {
   cycleStart: string;
   // When the count was synced, or for Groundbox read.
   syncedAt: string | null;
+  // Blacksmith only: the minutes from jobs that asked for it by name instead of going through a
+  // relay, which a step's limit can't hold back, and the busiest of those jobs.
+  direct?: DirectMinutes;
   // Groundbox only: why it would hold jobs now, and its CI spend this month in dollars.
   held?: HeldReason | null;
   ciSpentUsd?: number | null;
@@ -36,6 +40,17 @@ export interface FreeMinutes {
   // dollars. A plan without free minutes (reason no_free_minutes) is named in the Router.
   plan?: string | null;
   balanceUsd?: number | null;
+}
+
+/** Free minutes from jobs that skipped the router. Mirrors the API's DirectMinutes. */
+export interface DirectMinutes {
+  minutes: number;
+  jobs: {
+    repository: string | null;
+    workflow: string | null;
+    job: string | null;
+    minutes: number;
+  }[];
 }
 
 /** Whether the provider says its plan has no free minutes, so a minutes limit has nothing to count. */

@@ -3,7 +3,8 @@ import { expect, test, vi } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { takeHealthAlerts } from "./health-issues.ts";
-import { checkIntegrations, emailWorkspaceAdmins } from "./integration-issues.ts";
+import { alertWorkspaces } from "../alerts/workspace-alerts.ts";
+import { checkIntegrations } from "./integration-issues.ts";
 import * as testing from "../testing.ts";
 
 test("emails a workspace's owners when its App is paused, reminds on schedule, and clears when it's back", async () => {
@@ -26,7 +27,7 @@ test("emails a workspace's owners when its App is paused, reminds on schedule, a
   const day = (days: number) => new Date(Date.UTC(2026, 10, 20) + days * 86_400_000);
   const sweep = async (at: Date) => {
     const alerts = await takeHealthAlerts(db, at);
-    await emailWorkspaceAdmins(env, db, alerts);
+    await alertWorkspaces(env, db, alerts);
     return alerts;
   };
   await suspend(day(0));
@@ -58,4 +59,50 @@ test("emails a workspace's owners when its App is paused, reminds on schedule, a
   expect(await checkIntegrations(env, db, day(31))).toBe(0);
   expect(await sweep(day(31))).toMatchObject([{ state: "cleared" }]);
   expect(send).toHaveBeenCalledTimes(3);
+});
+
+test("emails a workspace's owners when its GitHub minutes limit can't be applied, only while there's a limit", async () => {
+  const base = await testing.createTestEnv();
+  const send = vi.fn(async (_message: { to: string; subject: string; text: string }) => ({
+    messageId: "m",
+  }));
+  const env = { ...base, EMAIL: { send } as unknown as SendEmail } as Env;
+  const { cookie } = await testing.signIn(env);
+  const { workspace } = await testing.createWorkspace(env, cookie, "Acme", "acme-minutes");
+  const db = createDb(env.DB);
+  const at = new Date(Date.UTC(2026, 10, 20));
+  const order = (limit: boolean) =>
+    db
+      .update(schema.workspace)
+      .set({
+        runnerOrder: JSON.stringify({
+          steps: [{ key: "github", ...(limit ? { limit: { percent: 80 } } : {}) }],
+        }),
+      })
+      .where(eq(schema.workspace.id, workspace.id));
+  await db.insert(schema.actionsBilling).values({
+    installationId: workspace.installationId,
+    checkedAt: at,
+    failure: "missing_permission",
+    error: "refused",
+  });
+  send.mockClear(); // The welcome email.
+
+  // No limit: the dashboard says what's missing, but nothing depends on it.
+  await order(false);
+  expect(await checkIntegrations(env, db, at)).toBe(0);
+
+  await order(true);
+  expect(await checkIntegrations(env, db, at)).toBe(1);
+  await alertWorkspaces(env, db, await takeHealthAlerts(db, at));
+  const [message] = send.mock.calls[0]!;
+  expect(message.subject).toBe("Your GitHub minutes limit isn't being applied (Acme)");
+  expect(message.text).toContain("Install the RelayRunner Spend App on acme-minutes");
+
+  // Reading the minutes again clears it.
+  await db
+    .update(schema.actionsBilling)
+    .set({ failure: null })
+    .where(eq(schema.actionsBilling.installationId, workspace.installationId));
+  expect(await checkIntegrations(env, db, at)).toBe(0);
 });

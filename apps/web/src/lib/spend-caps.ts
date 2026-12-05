@@ -1,11 +1,12 @@
 import {
   FREE_MINUTES,
   isFreeMinutesProvider,
+  MACHINE_RUNNER_NOUNS,
   RUNNER_LABELS,
   type RunnerStep,
 } from "@relayrunner/runner-order";
 import { hasQuota, type AccountUsage } from "./actions-usage";
-import { type FreeMinutesByProvider, noFreeMinutes } from "./free-minutes";
+import { counted, type FreeMinutesByProvider, noFreeMinutes } from "./free-minutes";
 
 // What the Router's steps say about their spend caps: each cap button, the connector text that
 // says what hands a job on to the next step, and where a usage bar's cap tick sits.
@@ -83,7 +84,11 @@ export function handoffText(
   free: FreeMinutesByProvider,
   boatConnected = false,
 ): Handoff {
-  if (prev.key === "machine") return { text: "When every machine is busy or offline", warn: false };
+  if (prev.skipped) return { text: "While it's turned off, every job goes on", warn: false };
+  if (prev.key === "machine") {
+    const which = prev.runners ? MACHINE_RUNNER_NOUNS[prev.runners] : "machine";
+    return { text: `When every ${which} is busy or offline`, warn: false };
+  }
   const label = RUNNER_LABELS[prev.key];
   // A limit on free minutes the plan doesn't have never stops a job: the step reads as uncapped.
   if ("limit" in prev && prev.limit && !limitHasNoMinutes(prev, free))
@@ -116,15 +121,15 @@ export function handoffText(
  * Why a step can never take a job, or null when it can: the same provider earlier in the order
  * with the same kind of cap set at least as high has already passed on every job this one would
  * see ("Blacksmith to 90%, then Blacksmith to 50%"). An uncapped step above is the connector's
- * warning instead.
+ * warning instead. A step turned off above doesn't count.
  */
 export function unreachableText(steps: RunnerStep[], index: number) {
   const step = steps[index]!;
-  if (step.key === "machine") return null;
+  if (step.key === "machine" || step.skipped) return null;
   const cap = capOf(step);
   if (!cap) return null;
   const above = steps.slice(0, index).some((prev) => {
-    const prevCap = prev.key === step.key ? capOf(prev) : null;
+    const prevCap = prev.key === step.key && !prev.skipped ? capOf(prev) : null;
     return prevCap?.kind === cap.kind && prevCap.value >= cap.value;
   });
   return above
@@ -152,4 +157,50 @@ const TICK_EDGE = 10;
 export function barMarks(used: number, cap: number, full: number) {
   const scale = Math.min(Math.max(full, cap / ((100 - TICK_EDGE) / 100)), cap / (TICK_EDGE / 100));
   return { fill: Math.min((used / scale) * 100, 100), tick: (cap / scale) * 100 };
+}
+
+/**
+ * A step's spend limit when this month's spend has reached it, with that spend: GitHub's bill past
+ * included minutes across connected accounts, or a usage-billed provider's list-price spend. Null
+ * under the limit, without one, or when the spend couldn't be read.
+ */
+export function spendCapReached(
+  step: RunnerStep,
+  accounts: AccountUsage[],
+  spend: Partial<Record<string, number>> | null,
+) {
+  if (!("spendLimit" in step) || !step.spendLimit) return null;
+  const spentUsd =
+    step.key !== "github"
+      ? spend?.[step.key]
+      : accounts.length
+        ? accounts.reduce((sum, account) => sum + account.netAmount, 0)
+        : undefined;
+  const limitUsd = step.spendLimit.usd;
+  return spentUsd !== undefined && spentUsd >= limitUsd ? { spentUsd, limitUsd } : null;
+}
+
+/**
+ * Whether a step's own cap is used up this month, so the Router passes every job on until the
+ * month resets, whatever the steps above it do. GitHub's minutes limit counts the account furthest
+ * along, like the Router. A step with both a minutes limit and a spend limit closes at either.
+ */
+export function capReached(
+  step: RunnerStep,
+  accounts: AccountUsage[],
+  free: FreeMinutesByProvider,
+  spend: Partial<Record<string, number>> | null,
+) {
+  if ("limit" in step && step.limit) {
+    const percent = step.limit.percent / 100;
+    if (step.key === "github") {
+      const past = (account: AccountUsage) =>
+        account.usedMinutes >= account.quotaMinutes! * percent;
+      if (accounts.filter(hasQuota).some(past)) return true;
+    } else {
+      const count = isFreeMinutesProvider(step.key) ? free[step.key] : null;
+      if (counted(count) && count.usedMinutes >= count.quotaMinutes * percent) return true;
+    }
+  }
+  return spendCapReached(step, accounts, spend) !== null;
 }

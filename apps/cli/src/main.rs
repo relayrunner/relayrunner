@@ -94,6 +94,30 @@ const COMMANDS: &[Command] = &[
                 "Let jobs in VMs reach this Mac and your local network. They can't by default.",
             ),
             (
+                "--no-cache",
+                "Start each job in a VM with no tool caches from earlier jobs. By default, each repo keeps its npm, pip, Cargo and other caches between jobs, and only default-branch jobs save to them.",
+            ),
+            (
+                "--cache-gb GB",
+                "Clear a repo's cache when it grows past this size (default: 10)",
+            ),
+            (
+                "--cache-total-gb GB",
+                "Clear the least recently used caches when all of them, Docker images included, pass this size (default: 30)",
+            ),
+            (
+                "--cache-days N",
+                "Clear a repo's cache when no job has used it in this many days (default: 7)",
+            ),
+            (
+                "--no-docker-cache",
+                "Start Docker in each job's VM with no images from earlier jobs, while keeping the other caches",
+            ),
+            (
+                "--docker-cache-gb GB",
+                "How much each repo's Docker images and build cache can take (default: 10)",
+            ),
+            (
                 "--events",
                 "For apps that run connect: JSON events on stdout, one per line, and `pause` or `resume` on stdin",
             ),
@@ -180,6 +204,12 @@ const COMMANDS: &[Command] = &[
         "Show or change the firewall on this Mac that keeps isolated jobs off the Mac and your local network.",
         "relayrunner firewall [on|off]",
         &[],
+    ),
+    (
+        "cache",
+        "Show the tool caches that jobs in VMs keep for each repo, or clear one repo's or all of them.",
+        "relayrunner cache [--json] | relayrunner cache clear [OWNER/NAME]",
+        &[("--json", "Print the caches as JSON")],
     ),
     (
         "history",
@@ -406,6 +436,7 @@ async fn main() {
             }
         },
         "init" => init::command(&rest).await,
+        "cache" => plain(move || isolated::cache::command(&credentials::home(), &rest)).await,
         "history" => match history::command(&rest) {
             Ok(()) => 0,
             Err(e) => {

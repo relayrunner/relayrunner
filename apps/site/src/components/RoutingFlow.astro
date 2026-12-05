@@ -1,230 +1,616 @@
 ---
-// Homepage flowchart: one job goes through the relay and fans out to each runner in the order.
-const DESTINATIONS = [
-  { name: "Personal runners", logo: "/providers/machines.svg" },
-  { name: "Self-hosted runners", logo: "/providers/self-hosted.svg" },
-  { name: "Blacksmith", logo: "/providers/blacksmith.svg" },
-  { name: "GitHub-hosted", logo: "/providers/github.svg" },
+// Homepage hero animation: one workflow sends jobs through the relay. The first jobs run on the
+// MacBook until its lid closes, the next ones use GitHub's plan minutes until they run out, and the
+// rest go to the runner subscriptions you connected, each picked for what that job needs.
+import { INTEGRATION_IDS } from "../lib/integrations";
+import { CARD_FACES, STRENGTH_CARDS, type NeedId } from "../lib/strengths";
+
+// Each cloud job names what it needs, and goes to the provider the site ranks first for that need
+// (the same RunnersBench ranking as /integrations). The line under the cloud says why.
+const CLOUD_JOBS: { job: string; need: NeedId; why: string }[] = [
+  { job: "docker", need: "docker", why: "fastest Docker" },
+  { job: "ios", need: "mac", why: "fastest Mac runner" },
+  { job: "db-test", need: "disk", why: "fastest disk I/O" },
+  { job: "deploy", need: "cost", why: "lowest cost" },
 ];
-// The last row stands for every other runner cloud, shown as a stack of a few of their logos.
-const MORE_LOGOS = ["depot", "ubicloud", "boat", "namespace"];
-// Connector end points, as a share of the fan's height, centred on each row (the "more" row included).
-const rows = DESTINATIONS.length + 1;
-const ends = Array.from({ length: rows }, (_, i) => ((i + 0.5) / rows) * 100);
+const CLOUDS = Object.fromEntries(
+  CLOUD_JOBS.map(({ job, need, why }) => {
+    const top = CARD_FACES[need].find((face) => face.id !== "github")!;
+    const name = STRENGTH_CARDS.find((card) => card.id === top.id)!.name;
+    return [job, { id: top.id, name, why }];
+  }),
+);
+
+// Clouds shown as connected, then a few greyed logos from the rest of the catalog.
+const CONNECTED = [...new Set(Object.values(CLOUDS).map((cloud) => cloud.id))];
+const CATALOG = ["depot", "ubicloud", "namespace", "blacksmith", "warpbuild", "runs-on", "cloudflare"]
+  .filter((id) => !CONNECTED.includes(id))
+  .slice(0, 4);
+const moreClouds = INTEGRATION_IDS.filter(
+  (id) => id !== "github" && !CONNECTED.includes(id) && !CATALOG.includes(id),
+).length;
 ---
 
 <figure
   class="flow wrap"
-  aria-label="Each GitHub Actions job goes through relayrunner to the first free runner in your order: personal runners, self-hosted runners, Blacksmith, then GitHub-hosted, or many more runner clouds."
+  data-routing-flow
+  data-more={moreClouds}
+  data-clouds={JSON.stringify(CLOUDS)}
+  data-connected={JSON.stringify(CONNECTED)}
+  data-catalog={JSON.stringify(CATALOG)}
+  aria-label="A GitHub Actions workflow sends jobs through RelayRunner. Jobs run on your MacBook while it's online, then on GitHub-hosted runners until your plan minutes run out, then on the runner subscriptions you bring, each job going to the provider that suits it."
 >
-  <div class="flow-job" aria-hidden="true">
-    <b class="label">GitHub Actions</b>
-    <code>ci / test</code>
-  </div>
-  <span class="flow-line" aria-hidden="true"></span>
-  <div class="flow-relay" aria-hidden="true">
-    <img src="/assets/runner-head.svg" alt="" width="56" height="56" />
-    <b>relayrunner</b>
-  </div>
-  <svg class="flow-fan" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-    {ends.map((y) => <path d={`M0 50 C 55 50, 45 ${y}, 100 ${y}`} />)}
-  </svg>
-  <span class="flow-line flow-line-down" aria-hidden="true"></span>
-  <div class="flow-dest">
-    <ol class="flow-rows" aria-hidden="true">
-      {
-        DESTINATIONS.map((d, i) => (
-          <li>
-            <span class="flow-num">{i + 1}</span>
-            <img src={d.logo} alt="" width="28" height="28" />
-            {d.name}
-          </li>
-        ))
-      }
-    </ol>
-    <a class="flow-more" href="/integrations">
-      <span class="flow-num" aria-hidden="true">+</span>
-      <span class="flow-stack" aria-hidden="true">
-        {MORE_LOGOS.map((id) => <img src={`/providers/${id}.svg`} alt="" width="24" height="24" />)}
-      </span>
-      <span class="flow-more-name">Many more runner clouds</span>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
-    </a>
-  </div>
+  <svg class="flow-svg" aria-hidden="true"></svg>
+  <a class="flow-catalog" href="/integrations">See every runner cloud</a>
 </figure>
+
+<script>
+  const NS = "http://www.w3.org/2000/svg";
+
+  // Loop timing in ms. Ten jobs; several run at the same time.
+  const LOOP = 16850;
+  const TO_HUB = 350;
+  const FLY = 750;
+  // How long a job runs on each kind of runner. MacBook and GitHub jobs are short so each
+  // handoff lands about half a second after that runner's last job.
+  const RUN: Record<"mac" | "gh" | "pay", number> = { mac: 600, gh: 1000, pay: 1400 };
+  const MAC_OFF = 3450;
+  const MAC_ON = 16350;
+  // The first job for GitHub leaves the queue 0.85s after the MacBook goes offline, so the lid
+  // closes and the MacBook sits offline for a moment before GitHub lights up.
+  // GitHub's last job finishes at GH_END, which is also when its plan minutes hit zero. The first
+  // job for your runner subscriptions leaves the queue 1.35s after that, so GitHub shows "plan minutes
+  // used up" for about 1.7s before the clouds light up.
+  const GH_END = 7900;
+  // The cloud jobs leave 1.4s apart, so each cloud's name and reason stay up long enough to read.
+  const DEPARTS = [0, 1000, 1700, 4300, 5050, 5800, GH_END + 1350, GH_END + 2750, GH_END + 4150, GH_END + 5550];
+  const GH_LIT = DEPARTS[3] + TO_HUB;
+  const PAY_LIT = DEPARTS[6] + TO_HUB;
+  const GH_START = GH_LIT + FLY;
+  const GH_MINUTES = 360;
+  // When a job dispatches, the waiting job slides up into its place and the next one fades in below.
+  const SLIDE = 380;
+  const QUEUE_GAP = 28;
+  // The last four go to the runner subscriptions, each to the provider that best fits the job.
+  const JOBS = ["lint", "types", "unit", "build", "docs", "e2e", "docker", "ios", "db-test", "deploy"];
+  const flow = document.querySelector<HTMLElement>("[data-routing-flow]")!;
+  const CLOUDS: Record<string, { id: string; name: string; why: string }> = JSON.parse(
+    flow.dataset.clouds!,
+  );
+  const CONNECTED: string[] = JSON.parse(flow.dataset.connected!);
+  const CATALOG: string[] = JSON.parse(flow.dataset.catalog!);
+  const logo = (id: string) => `/providers/${id}.svg`;
+
+  type Key = "mac" | "gh" | "pay";
+  type Pt = [number, number];
+  type Layout = {
+    // Left edge of the viewBox. The phone column ends well short of its right edge, so its viewBox
+    // starts left of 0 to center what's drawn.
+    x0?: number;
+    w: number;
+    h: number;
+    hub: Pt;
+    hubLabel: Pt;
+    // The job queue: x and y place the current job's icon row, box is the queue's width.
+    src: { x: number; y: number; box: number; tx?: number };
+    rows: Record<Key, number>;
+    icon: number;
+    label: number;
+    srcPath: string;
+    rowPath: (y: number) => string;
+  };
+
+  const wide: Layout = {
+    // The hub sits at the center of the viewBox so it lines up with the page's center. The job's
+    // line to the hub is as long as each hub-to-runner line (130), so the job sits as close to the
+    // hub as the runners do.
+    w: 820,
+    h: 320,
+    hub: [410, 160],
+    hubLabel: [410, 218],
+    src: { x: 106, y: 160, box: 148 },
+    rows: { mac: 64, gh: 160, pay: 256 },
+    icon: 600,
+    label: 636,
+    srcPath: "M242 160 L372 160",
+    rowPath: (y) => `M448 160 C 528 160, 492 ${y}, 572 ${y}`,
+  };
+  const narrow: Layout = {
+    // Phones: one straight rail down x=66. The job queue sits at its top, then the hub with its name
+    // under it, and the rail leaves the name and runs past the runners, with a short branch to each.
+    x0: -5.5,
+    w: 360,
+    h: 516,
+    hub: [66, 180],
+    hubLabel: [66, 242],
+    // The queue box's left edge (x - 12) lines up with the hub's left edge (66 - 38).
+    src: { x: 40, y: 62, box: 166, tx: 82 },
+    rows: { mac: 306, gh: 386, pay: 466 },
+    icon: 122,
+    label: 158,
+    srcPath: "M66 112 L66 142",
+    rowPath: (y) => `M66 256 L 66 ${y - 16} Q 66 ${y}, 82 ${y} L 100 ${y}`,
+  };
+
+  const ease = (u: number) => (u < 0 ? 0 : u > 1 ? 1 : u < 0.5 ? 2 * u * u : 1 - (-2 * u + 2) ** 2 / 2);
+  const clamp = (u: number) => Math.max(0, Math.min(1, u));
+  const wrap = (e: number) => ((e % LOOP) + LOOP) % LOOP;
+  const macOn = (e: number) => wrap(e) < MAC_OFF || wrap(e) >= MAC_ON;
+  const lidOpen = (t: number) => {
+    const e = wrap(t);
+    if (e < MAC_OFF) return 1;
+    if (e < MAC_OFF + 300) return 1 - ease((e - MAC_OFF) / 300);
+    if (e < MAC_ON) return 0;
+    return ease((e - MAC_ON) / 400);
+  };
+  const ghLeft = (t: number) => {
+    const e = wrap(t);
+    if (e < GH_START) return 1;
+    if (e < GH_END) return 1 - (e - GH_START) / (GH_END - GH_START);
+    if (e < MAC_ON) return 0;
+    return ease((e - MAC_ON) / 400);
+  };
+  // Each job picks its runner by the state that runner will be in when the job arrives.
+  const job = (loop: number, k: number) => {
+    const e = DEPARTS[k];
+    const arrive = e + TO_HUB + FLY;
+    const to: Key =
+      macOn(arrive) && macOn(arrive + RUN.mac) ? "mac" : ghLeft(arrive) > 0.01 ? "gh" : "pay";
+    return { t0: loop * LOOP + e, seq: loop * DEPARTS.length + k, name: `ci / ${JOBS[k]}`, to, cloud: CLOUDS[JOBS[k]] };
+  };
+
+  function el<K extends keyof SVGElementTagNameMap>(
+    tag: K,
+    attrs: Record<string, string | number>,
+    parent: Element,
+  ): SVGElementTagNameMap[K] {
+    const node = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+    parent.appendChild(node);
+    return node;
+  }
+  const set = (node: Element, attrs: Record<string, string | number>) => {
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+  };
+
+  let clips = 0;
+  function build(svg: SVGSVGElement, L: Layout, more: number) {
+    svg.replaceChildren();
+    svg.setAttribute("viewBox", `${L.x0 ?? 0} 0 ${L.w} ${L.h}`);
+    const edges = el("g", { class: "e" }, svg);
+    const srcEdge = el("path", { d: L.srcPath }, edges);
+    const rowEdge = {} as Record<Key, SVGPathElement>;
+    (["mac", "gh", "pay"] as Key[]).forEach((k) => (rowEdge[k] = el("path", { d: L.rowPath(L.rows[k]) }, edges)));
+
+    // Job queue: the workflow, the job dispatching now, and one job waiting under it.
+    const s = L.src;
+    const tx = s.tx ?? s.x + 24;
+    const iconX = s.x + 8;
+    el("rect", { x: s.x - 12, y: s.y - 50, width: s.box, height: 50 + QUEUE_GAP + 22, rx: 10, class: "queue" }, svg);
+    el("image", { href: logo("github"), x: s.x + 1, y: s.y - 39, width: 14, height: 14 }, svg);
+    el("text", { x: tx, y: s.y - 28, class: "t-sub" }, svg).textContent = "ci.yml · push";
+    // Three slots, reused in turn: the job leaving, the current job and the waiting one. They're
+    // clipped below the workflow name, so the job leaving slides out under it.
+    const clipId = `queue-clip-${++clips}`;
+    const clip = el("clipPath", { id: clipId }, svg);
+    el("rect", { x: s.x - 12, y: s.y - 17, width: s.box, height: 17 + QUEUE_GAP + 22 }, clip);
+    const rows = el("g", { "clip-path": `url(#${clipId})` }, svg);
+    const slots = Array.from({ length: 3 }, () => {
+      const g = el("g", {}, rows);
+      const spin = el("circle", { cx: iconX, cy: s.y, r: 5, class: "spin" }, g);
+      const done = el("g", { transform: `translate(${iconX} ${s.y})` }, g);
+      el("circle", { r: 5.5, class: "done" }, done);
+      el("path", { d: "M-2.4 0.2 L-0.6 2 L2.6 -1.6", class: "tick" }, done);
+      const wait = el("circle", { cx: iconX, cy: s.y, r: 4.5, class: "wait" }, g);
+      const name = el("text", { x: tx, y: s.y + 4.5, class: "t-job" }, g);
+      return { g, spin, done, wait, name };
+    });
+
+    // Hub
+    const [hx, hy] = L.hub;
+    el("circle", { cx: hx, cy: hy, r: 38, class: "hub" }, svg);
+    el("image", { href: "/assets/runner-head.svg", x: hx - 23, y: hy - 23, width: 46, height: 46 }, svg);
+    el("text", {
+      x: L.hubLabel[0],
+      y: L.hubLabel[1],
+      "text-anchor": "middle",
+      class: "t-name t-hub",
+    }, svg).textContent = "relayrunner";
+
+    // Runners
+    const cx = L.icon;
+    const R = 22;
+    const row = (k: Key) => {
+      const y = L.rows[k];
+      const g = el("g", {}, svg);
+      const halo = el("circle", { cx, cy: y, r: R + 6, class: "halo" }, g);
+      const ring = el("circle", { cx, cy: y, r: R, class: "ring" }, g);
+      const top = k === "pay" ? y - 17 : y - 4;
+      const name = el("text", { x: L.label, y: top, class: "t-name" }, g);
+      const sub = el("text", { x: L.label, y: top + 17, class: "t-sub" }, g);
+      return { y, g, halo, ring, name, sub };
+    };
+    const mac = row("mac");
+    mac.name.textContent = "MacBook Pro";
+    const screen = el("rect", { x: cx - 11, width: 22, rx: 2.4, class: "lid" }, mac.g);
+    const eyes = [cx - 4.4, cx + 2.2].map((x) => el("rect", { x, width: 2.2, rx: 0.6, class: "eye" }, mac.g));
+    const base = el("rect", { x: cx - 13.5, y: mac.y + 6, width: 27, height: 2.2, rx: 1, class: "base" }, mac.g);
+
+    const gh = row("gh");
+    gh.name.textContent = "GitHub-hosted";
+    const C = 2 * Math.PI * R;
+    const meter = el("circle", {
+      cx,
+      cy: gh.y,
+      r: R,
+      class: "meter",
+      "stroke-dasharray": `0 ${C}`,
+      transform: `rotate(-90 ${cx} ${gh.y})`,
+    }, gh.g);
+    el("image", { href: logo("github"), x: cx - 12, y: gh.y - 12, width: 24, height: 24 }, gh.g);
+
+    const pay = row("pay");
+    pay.name.textContent = "Runner subscriptions";
+    const payIcon = el("image", { x: cx - 12, y: pay.y - 12, width: 24, height: 24 }, pay.g);
+    const ly = pay.y + 9;
+    const picks = CONNECTED.map((id, i) => {
+      const x = L.label + i * 19;
+      const box = el("rect", { x: x - 2.5, y: ly - 2.5, width: 19, height: 19, rx: 5, class: "pick" }, pay.g);
+      const img = el("image", { href: logo(id), x, y: ly, width: 14, height: 14 }, pay.g);
+      return { id, box, img };
+    });
+    const cxl = L.label + CONNECTED.length * 19 + 8;
+    el("rect", { x: cxl - 5, y: ly + 1, width: 1, height: 12, class: "divider" }, pay.g);
+    CATALOG.forEach((id, i) => el("image", { href: logo(id), x: cxl + i * 16, y: ly + 1, width: 12, height: 12, class: "grey" }, pay.g));
+    el("text", { x: cxl + CATALOG.length * 16 + 2, y: ly + 11, class: "t-more" }, pay.g).textContent = `+${more}`;
+
+    const packets = Array.from({ length: 6 }, () => el("circle", { r: 4.5, class: "packet" }, svg));
+    return { L, srcEdge, rowEdge, slots, iconX, mac, screen, eyes, base, gh, meter, C, pay, payIcon, picks, packets };
+  }
+
+  type Scene = ReturnType<typeof build>;
+
+  function draw(S: Scene, t: number) {
+    const { L } = S;
+    const e = wrap(t);
+    const loop = Math.floor(t / LOOP);
+    const active: Record<Key, number> = { mac: 0, gh: 0, pay: 0 };
+    const flying: { to: Key; a: number }[] = [];
+    const picked = new Set<string>();
+    let last: { seq: number; a: number; t0: number; run: number } | null = null;
+    let lastPick: (typeof CLOUDS)[string] | null = null;
+    for (const lp of [loop - 1, loop]) {
+      for (let k = 0; k < DEPARTS.length; k++) {
+        const j = job(lp, k);
+        const a = t - j.t0;
+        if (a < 0) continue;
+        if (!last || j.t0 > last.t0) last = { seq: j.seq, a, t0: j.t0, run: RUN[j.to] };
+        if (a < TO_HUB + FLY) flying.push({ to: j.to, a });
+        else if (a < TO_HUB + FLY + RUN[j.to]) {
+          active[j.to]++;
+          if (j.to === "pay" && j.cloud) {
+            picked.add(j.cloud.id);
+            lastPick = j.cloud;
+          }
+        }
+      }
+    }
+
+    // Queue: the job that just dispatched slides up from the waiting row, the one before it leaves
+    // upward, and the next job fades in below once the slide is mostly done.
+    if (last) {
+      const running = last.a < TO_HUB + FLY + last.run;
+      const u = ease(last.a / SLIDE);
+      const pop = ease((last.a - SLIDE * 0.6) / SLIDE);
+      const at = [
+        { dy: -QUEUE_GAP * u, op: 1 - u, state: "done" },
+        { dy: QUEUE_GAP * (1 - u), op: 0.45 + 0.55 * u, state: u < 0.5 ? "wait" : running ? "spin" : "done" },
+        { dy: QUEUE_GAP + 8 * (1 - pop), op: 0.45 * pop, state: "wait" },
+      ];
+      at.forEach((p, i) => {
+        const seq = last!.seq - 1 + i;
+        const slot = S.slots[((seq % 3) + 3) % 3];
+        slot.name.textContent = `ci / ${JOBS[((seq % JOBS.length) + JOBS.length) % JOBS.length]}`;
+        set(slot.g, { transform: `translate(0 ${p.dy})`, style: `opacity:${p.op}` });
+        set(slot.spin, { style: `display:${p.state === "spin" ? "inline" : "none"}`, transform: `rotate(${(t * 0.6) % 360} ${S.iconX} ${L.src.y})` });
+        set(slot.done, { style: `display:${p.state === "done" ? "inline" : "none"}` });
+        set(slot.wait, { style: `display:${p.state === "wait" ? "inline" : "none"}` });
+      });
+    }
+    const srcOn = flying.some((f) => f.a < TO_HUB + 60);
+    set(S.srcEdge, { class: srcOn ? "on" : "" });
+
+    const on = macOn(e);
+    const left = ghLeft(t);
+    const out: Record<Key, boolean> = { mac: !on, gh: left < 0.01, pay: false };
+    // The runner jobs are routed to right now stays lit for its whole turn, not per job.
+    // Between one runner running out and the first job reaching the hub for the next, none is lit.
+    const current: Key | null = on
+      ? "mac"
+      : left < 0.01
+        ? e >= PAY_LIT
+          ? "pay"
+          : null
+        : e >= GH_LIT
+          ? "gh"
+          : null;
+    (["mac", "gh", "pay"] as Key[]).forEach((k) => {
+      const lit = current === k;
+      set(S.rowEdge[k], { class: lit ? "on" : out[k] ? "out" : "" });
+      // Lit edges go on top, so a shared trunk on phones shows green.
+      if (lit) S.rowEdge[k].parentNode!.appendChild(S.rowEdge[k]);
+      const r = k === "mac" ? S.mac : k === "gh" ? S.gh : S.pay;
+      set(r.halo, { style: `opacity:${lit ? 1 : 0}` });
+      // On GitHub's turn its ring is the minutes meter.
+      const ring = k === "gh" && lit ? " track" : lit ? " lit" : out[k] ? " out" : "";
+      set(r.ring, { class: `ring${ring}` });
+      // Offline or used-up runners fade back.
+      set(r.g, { class: out[k] && !lit ? "row dim" : "row" });
+    });
+
+    // MacBook: the lid closes when it goes offline.
+    const lid = lidOpen(t);
+    const sh = Math.max(1, 14 * lid);
+    const y = S.mac.y;
+    set(S.screen, { y: y + 6 - sh, height: sh, class: on ? "lid" : "lid off" });
+    S.eyes.forEach((eye) => set(eye, { y: y + 6 - sh * 0.66, height: Math.max(0.1, sh * 0.3), style: `opacity:${on && lid > 0.4 ? 1 : 0}` }));
+    set(S.base, { class: on ? "base" : "base off" });
+    S.mac.sub.textContent = on ? "online" : "offline";
+    set(S.mac.sub, { class: on ? "t-sub t-go" : "t-sub" });
+
+    // GitHub: plan minutes left as a ring.
+    const minutes = Math.round(GH_MINUTES * left);
+    set(S.meter, {
+      "stroke-dasharray": `${S.C * left} ${S.C}`,
+      class: left > 0.3 ? "meter" : "meter low",
+      style: `opacity:${current === "gh" ? 1 : 0}`,
+    });
+    S.gh.sub.textContent = minutes > 0 ? `${minutes} plan min left` : "plan minutes used up";
+    set(S.gh.sub, { class: minutes > 0 ? "t-sub" : "t-sub t-run" });
+
+    // Runner clouds: the ones you connected light up as jobs pick them.
+    const shown = lastPick && active.pay ? lastPick : null;
+    set(S.payIcon, { href: logo(shown ? shown.id : CONNECTED[0]), class: shown ? "" : "grey" });
+    S.pay.sub.textContent = shown ? `${shown.name} · ${shown.why}` : "bring your own runner";
+    set(S.pay.sub, { class: shown ? "t-sub t-go" : "t-sub" });
+    S.picks.forEach((p) => {
+      const lit = picked.has(p.id);
+      set(p.box, { style: `opacity:${lit ? 1 : 0}` });
+      set(p.img, { style: `opacity:${active.pay && !lit ? 0.45 : 1}` });
+    });
+
+    // Packets travel along the edges.
+    S.packets.forEach((p, i) => {
+      const f = flying[i];
+      if (!f) return set(p, { style: "display:none" });
+      const path = f.a < TO_HUB ? S.srcEdge : S.rowEdge[f.to];
+      const u = f.a < TO_HUB ? ease(f.a / TO_HUB) : ease((f.a - TO_HUB) / FLY);
+      const pt = path.getPointAtLength(path.getTotalLength() * u);
+      const near = Math.hypot(pt.x - L.hub[0], pt.y - L.hub[1]) < 40;
+      set(p, { cx: pt.x, cy: pt.y, style: `display:${near ? "none" : "inline"}` });
+    });
+  }
+
+  for (const fig of document.querySelectorAll<HTMLElement>("[data-routing-flow]")) {
+    const svg = fig.querySelector("svg")!;
+    const more = Number(fig.dataset.more || 0);
+    const still = matchMedia("(prefers-reduced-motion: reduce)");
+    const phone = matchMedia("(max-width: 640px)");
+    let scene = build(svg, phone.matches ? narrow : wide, more);
+    let visible = true;
+    let start = performance.now();
+    let frame = 0;
+    const tick = (now: number) => {
+      draw(scene, now - start);
+      frame = requestAnimationFrame(tick);
+    };
+    const play = () => {
+      cancelAnimationFrame(frame);
+      // With reduced motion, hold the moment when your runner subscriptions pick their jobs.
+      if (still.matches || !visible || document.hidden) return draw(scene, 13250);
+      frame = requestAnimationFrame(tick);
+    };
+    phone.addEventListener("change", () => {
+      scene = build(svg, phone.matches ? narrow : wide, more);
+      play();
+    });
+    still.addEventListener("change", play);
+    document.addEventListener("visibilitychange", play);
+    new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      play();
+    }).observe(fig);
+    play();
+  }
+</script>
 
 <style>
   .flow {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 56px auto minmax(72px, 140px) minmax(0, 1.25fr);
-    align-items: center;
-    margin-top: 56px;
-  }
-  .flow-job {
     position: relative;
-    justify-self: end;
+    margin-top: 48px;
   }
-  .flow-job .label {
-    position: absolute;
-    bottom: calc(100% + 10px);
-    left: 0;
-    white-space: nowrap;
-  }
-  .flow-job code {
-    padding: 14px 18px;
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    background: var(--raised);
-    font-size: 16px;
-    box-shadow: var(--shadow-card);
-  }
-  .flow-line {
-    height: 2px;
-    margin: 0 10px;
-    background: var(--go-edge);
-  }
-  .flow-line-down {
-    display: none;
-  }
-  .flow-relay {
-    position: relative;
-    padding: 0 6px;
-  }
-  .flow-relay b {
-    position: absolute;
-    top: calc(100% + 6px);
-    left: 50%;
-    font-size: 16px;
-    transform: translateX(-50%);
-  }
-  .flow-fan {
-    align-self: stretch;
+  .flow-svg {
+    display: block;
     width: 100%;
-    height: 100%;
+    max-width: 880px;
+    height: auto;
+    margin-inline: auto;
     overflow: visible;
+    font-family: var(--sans);
   }
-  .flow-fan path {
-    fill: none;
-    stroke: var(--go-edge);
-    stroke-width: 2;
-    vector-effect: non-scaling-stroke;
-  }
-  .flow-dest,
-  .flow-rows {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-  .flow-dest {
-    max-width: 380px;
-  }
-  .flow-dest li,
-  .flow-more {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 10px 14px;
-    border: 1px solid var(--line);
-    border-radius: 12px;
-    background: var(--bg-deep);
-    font-weight: 600;
-  }
-  .flow-more {
-    color: var(--ink);
-    text-decoration: none;
-  }
-  .flow-more:hover {
-    border-color: var(--go-edge);
-  }
-  .flow-more-name {
-    flex: 1;
+  .flow-catalog {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
     white-space: nowrap;
   }
-  .flow-more svg {
-    width: 16px;
-    height: 16px;
+  .flow-catalog:focus-visible {
+    position: static;
+    display: block;
+    width: auto;
+    height: auto;
+    margin-top: 12px;
+    clip: auto;
+    text-align: center;
+  }
+  .flow-svg {
+    --flow-stroke: 1.5;
+  }
+  .flow-svg :global(.e path) {
     fill: none;
-    stroke: var(--mute);
-    stroke-width: 2;
+    stroke: var(--line);
+    stroke-width: var(--flow-stroke);
+  }
+  .flow-svg :global(.e path.on) {
+    stroke: var(--go);
+    stroke-width: var(--flow-stroke);
+  }
+  .flow-svg :global(.e path.out) {
+    stroke: var(--idle);
+    stroke-dasharray: 3 6;
+  }
+  .flow-svg :global(.hub) {
+    fill: var(--raised);
+    stroke: var(--go-edge);
+    stroke-width: var(--flow-stroke);
+    filter: drop-shadow(0 14px 22px rgba(47, 179, 68, 0.28));
+  }
+  .flow-svg :global(.halo) {
+    fill: var(--go-soft);
+    transition: opacity 0.25s;
+  }
+  .flow-svg :global(.ring) {
+    fill: var(--raised);
+    stroke: var(--line);
+    stroke-width: var(--flow-stroke);
+  }
+  .flow-svg :global(.ring.track) {
+    stroke: var(--meter-track);
+    stroke-width: var(--flow-stroke);
+  }
+  .flow-svg :global(.ring.lit) {
+    stroke: var(--go);
+  }
+  .flow-svg :global(.ring.out) {
+    stroke: var(--idle);
+    stroke-dasharray: 3 4;
+  }
+  .flow-svg :global(.row) {
+    transition: opacity 0.25s, filter 0.25s;
+  }
+  .flow-svg :global(.row.dim) {
+    opacity: 0.45;
+    filter: grayscale(1);
+  }
+  .flow-svg :global(.meter) {
+    fill: none;
+    stroke: var(--go);
+    stroke-width: var(--flow-stroke);
+    transition: opacity 0.25s, stroke 0.3s;
+  }
+  .flow-svg :global(.meter.low) {
+    stroke: var(--run);
+  }
+  .flow-svg :global(.lid) {
+    fill: #16241a;
+    stroke: var(--go);
+    stroke-width: var(--flow-stroke);
+  }
+  .flow-svg :global(.lid.off) {
+    fill: var(--meter-track);
+    stroke: var(--idle);
+  }
+  .flow-svg :global(.eye) {
+    fill: var(--go);
+  }
+  .flow-svg :global(.base) {
+    fill: var(--go);
+  }
+  .flow-svg :global(.base.off) {
+    fill: var(--idle);
+  }
+  .flow-svg :global(.pick) {
+    fill: none;
+    stroke: var(--go);
+    stroke-width: var(--flow-stroke);
+    transition: opacity 0.2s;
+  }
+  .flow-svg :global(.divider) {
+    fill: var(--line);
+  }
+  .flow-svg :global(.grey) {
+    filter: grayscale(1);
+    opacity: 0.35;
+  }
+  .flow-svg :global(.packet) {
+    fill: var(--go);
+    stroke: var(--go-soft);
+    stroke-width: 8;
+    paint-order: stroke;
+  }
+  .flow-svg :global(.spin) {
+    fill: none;
+    stroke: var(--go);
+    stroke-width: var(--flow-stroke);
+    stroke-dasharray: 9.4 31.4;
+  }
+  .flow-svg :global(.queue) {
+    fill: var(--raised);
+    stroke: var(--line);
+    stroke-width: 1;
+  }
+  .flow-svg :global(.wait) {
+    fill: none;
+    stroke: var(--idle);
+    stroke-width: var(--flow-stroke);
+  }
+  .flow-svg :global(.done) {
+    fill: var(--go);
+  }
+  .flow-svg :global(.tick) {
+    fill: none;
+    stroke: #fff;
+    stroke-width: var(--flow-stroke);
     stroke-linecap: round;
     stroke-linejoin: round;
   }
-  .flow-stack {
-    display: flex;
-    flex: none;
-    padding: 2px 0;
+  .flow-svg :global(.t-name) {
+    fill: var(--ink);
+    font-size: 13.5px;
+    font-weight: 600;
   }
-  .flow-stack img {
-    position: relative;
-    flex: none;
-    border-radius: 6px;
-    box-shadow: 0 0 0 2px var(--bg-deep);
+  .flow-svg :global(.t-hub) {
+    font-size: 14px;
+    font-weight: 700;
   }
-  .flow-stack img + img {
-    margin-left: -8px;
+  .flow-svg :global(.t-sub) {
+    fill: var(--mute);
+    font-variant-numeric: tabular-nums;
+    font-size: 11.5px;
   }
-  .flow-stack img:nth-child(1) {
-    z-index: 4;
+  .flow-svg :global(.t-go) {
+    fill: var(--go-text);
   }
-  .flow-stack img:nth-child(2) {
-    z-index: 3;
+  .flow-svg :global(.t-run) {
+    fill: var(--run-text);
   }
-  .flow-stack img:nth-child(3) {
-    z-index: 2;
+  .flow-svg :global(.t-job) {
+    fill: var(--ink);
+    font: 600 13px var(--mono);
   }
-  .flow-dest li:first-child {
-    border-color: var(--go-edge);
-    background: var(--raised);
-    box-shadow: var(--shadow-on);
-  }
-  .flow-num {
-    width: 14px;
-    color: var(--mute);
-    font: 500 13px var(--mono);
-  }
-  .flow-dest li:first-child .flow-num {
-    color: var(--go-text);
+  .flow-svg :global(.t-more) {
+    fill: var(--idle);
+    font: 500 10.5px var(--mono);
   }
 
-  /* Phones: stack top to bottom and drop the fan. */
-  @media (max-width: 720px) {
+  @media (max-width: 640px) {
     .flow {
-      grid-template-columns: 1fr;
-      justify-items: center;
-      margin-top: 40px;
+      margin-top: 36px;
     }
-    .flow-job {
-      justify-self: center;
-      margin-top: 28px;
-    }
-    .flow-job .label {
-      left: 50%;
-      transform: translateX(-50%);
-    }
-    .flow-relay {
-      margin-bottom: 30px;
-    }
-    .flow-line {
-      width: 2px;
-      height: 28px;
-      margin: 10px 0;
-    }
-    .flow-line-down {
-      display: block;
-    }
-    .flow-fan {
-      display: none;
-    }
-    .flow-dest {
-      width: 100%;
-      min-width: 0;
-    }
-    .flow-more-name {
-      white-space: normal;
-      line-height: 1.25;
-    }
-    .flow-stack img:nth-child(n + 3) {
-      display: none;
+    .flow-svg {
+      max-width: 420px;
     }
   }
 </style>

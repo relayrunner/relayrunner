@@ -1,0 +1,1 @@
+ALTER TABLE `user` ADD `analytics_off_at` integer;

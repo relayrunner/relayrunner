@@ -27,7 +27,8 @@ describe("labelForSize", () => {
     ["starsling", 4, "starsling-ubuntu-24.04"],
     ["monkci", 32, "monkci-ubuntu-24.04-32"],
     ["runloft", 2, "runloft-ubuntu-24.04"],
-    ["runloft", 4, null],
+    ["runloft", 4, "runloft-ubuntu-24.04-4cpu"],
+    ["runloft", 64, null],
     ["latchkey", 16, "latchkey-xlarge"],
     ["berrybox", 8, "berrybox-8vcpu-ubuntu-2404"],
     ["celesto", 2, "celesto-standard"],
@@ -40,6 +41,14 @@ describe("labelForSize", () => {
     ["groundbox", 2, "groundbox-2vcpu"],
     ["groundbox", 16, "groundbox-16vcpu"],
     ["groundbox", 32, null],
+    ["checklane", 2, "checklane-2vcpu"],
+    ["checklane", 6, "checklane-8vcpu"],
+    ["checklane", 32, null],
+    ["avrea", 6, "avrea-ubuntu-24.04-8-vcpu"],
+    ["luxor", 4, "luxor-ubuntu-medium-4c-8g"],
+    ["luxor", 8, null],
+    ["flamewill", 2, null],
+    ["homemade", 4, null],
     ["github", 2, "ubuntu-latest"],
     ["github", 1, "ubuntu-slim"],
     ["github", 4, null],
@@ -129,6 +138,13 @@ describe("labelForShape", () => {
     expect(sellsPlatform("ubicloud", "macos")).toBe(false);
     expect(sellsPlatform("lizard", "linux")).toBe(true);
     expect(sellsPlatform("lizard", "arm")).toBe(false);
+    expect(sellsPlatform("checklane", "macos")).toBe(false);
+    expect(sellsPlatform("flamewill", "arm")).toBe(true);
+    expect(sellsPlatform("flamewill", "linux")).toBe(false);
+    expect(labelForShape("flamewill", "arm", 3, { runId: 1 })).toBe(
+      "flamewill-4vcpu-16gb-ubuntu-2404",
+    );
+    expect(labelForShape("avrea", "windows", 4, { runId: 1 })).toBe("avrea-windows-2025-4-vcpu");
   });
 
   const PLATFORMS: ShapePlatform[] = ["linux", "arm", "windows", "macos"];
@@ -150,6 +166,11 @@ describe("labelForShape", () => {
       "instabox",
       "lizard",
       "groundbox",
+      "checklane",
+      "avrea",
+      "luxor",
+      "flamewill",
+      "homemade",
     ] as const)
       for (const vcpus of [1, 2, 4, 8, 16, 32, 64]) {
         const label = labelForShape(provider, platform, vcpus, { runId: 1 });

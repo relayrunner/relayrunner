@@ -38,17 +38,20 @@ import {
   type RunnerKey,
   type RunnerOrder,
   type FreeMinutesProvider,
+  MACHINE_RUNNER_NOUNS,
+  type MachineRunners,
 } from "@relayrunner/runner-order";
 import type {
   RouteWalk,
   FullMachine,
   GithubActor,
   MachineSharing,
+  MachineUnhealthy,
   NotSharedMachine,
 } from "@relayrunner/activity";
-import type { AccountUsage } from "../providers/actions-billing.ts";
+import type { AccountUsage } from "../providers/minutes/actions-billing.ts";
 import { minutesCheck, type MinutesSkip, type MinutesUsage } from "./minutes-rule.ts";
-import { context, scalar } from "./pipeline-context.ts";
+import { context, dictionary, scalar } from "./pipeline-context.ts";
 
 export const ROUTE_LABEL_PREFIX = "rr-";
 // 12 lowercase hex characters.
@@ -574,6 +577,10 @@ export interface JobContext extends RelayInputs {
   sha?: string;
   // The relay's `os`, `arch` and `cpus` inputs (relayShape), left out when it sets none.
   shape?: RelayShape;
+  // Whether the run is on the repo's default branch (`github.ref` against the event's
+  // `repository.default_branch`). Only such runs change what the Router page shows a job's relay
+  // asks for, so a branch that edits it can't. Left out when it isn't, or can't be told.
+  onDefaultBranch?: true;
 }
 
 /**
@@ -630,7 +637,21 @@ export function jobContext(contextData: unknown): JobContext | null {
     triggeredBy,
     ...(typeof sha === "string" && /^[0-9a-f]{40}$/i.test(sha) && { sha: sha.toLowerCase() }),
     ...(hasShape(shape) && { shape }),
+    ...(onDefaultBranch(github) && { onDefaultBranch: true as const }),
   };
+}
+
+function onDefaultBranch(github: Map<string, unknown>): boolean {
+  const ref = scalar(github.get("ref"));
+  const branch = scalar(
+    dictionary(dictionary(github.get("event"))?.get("repository"))?.get("default_branch"),
+  );
+  return (
+    typeof ref === "string" &&
+    typeof branch === "string" &&
+    !!branch &&
+    ref === `refs/heads/${branch}`
+  );
 }
 
 // `acme/app/.github/workflows/ci.yml@refs/heads/main` is `.github/workflows/ci.yml`.
@@ -672,12 +693,16 @@ import {
   type ProviderHeld,
   spendText,
   startLimitText,
+  turnedOffText,
+  unhealthyMachinesText,
   type SkipReason,
   type SpendUsage,
   type StartLimit,
 } from "@relayrunner/activity";
 
 export interface SkippedStep {
+  // A Self-hosted step narrowed to personal or shared runners.
+  runners?: MachineRunners;
   // no_size: the platform a shaped relay asked for (RouteRequest.platform).
   platform?: ShapePlatform;
   key: RunnerKey;
@@ -700,18 +725,20 @@ export interface SkippedStep {
   // provider_no_access: why the provider can't run the job's repo.
   access?: ProviderAccess;
   unhealthy?: Unhealthy;
+  // machine_unhealthy: the machines that fit but keep failing jobs in setup.
+  unhealthyMachines?: MachineUnhealthy[];
   // no_size: the job's size, in vCPUs.
   vcpus?: number;
 }
 
-// What the job's GitHub account has spent on a hosted provider this month (src/providers/provider-spend.ts).
+// What the job's GitHub account has spent on a hosted provider this month (src/providers/prices/provider-spend.ts).
 export type SpendCheck = (key: HostedProviderId) => Promise<{ account: string; spentUsd: number }>;
 
-// Whether a hosted provider's plan has job starts left (src/providers/boat-limits.ts): null when it does or
+// Whether a hosted provider's plan has job starts left (src/providers/connections/boat-limits.ts): null when it does or
 // can't be read, or the window that ran out. Only providers whose plans cap starts ever say no.
 export type StartCheck = (key: HostedProviderId) => Promise<StartLimit | null>;
 
-// Whether a hosted provider would hold the job rather than run it (src/providers/groundbox-account.ts): null
+// Whether a hosted provider would hold the job rather than run it (src/providers/connections/groundbox-account.ts): null
 // when it would run it or can't be read. Only providers whose connection says so ever say no.
 export type HeldCheck = (key: HostedProviderId) => Promise<ProviderHeld | null>;
 
@@ -739,6 +766,8 @@ export type MachinePick =
   // `machineIds`: the full machines' ids, for counting the jobs waiting on each (Router.drain).
   | { full: FullMachine[]; machineIds?: string[] }
   | { rateLimited: true }
+  // Every machine that fits and was free keeps failing jobs in setup (src/routing/machine-health.ts).
+  | { unhealthy: MachineUnhealthy[] }
   // Only for a re-run (Router.reroute): no machine took it, but one that fits it and admits it is
   // offline or paused, so it may yet.
   | { offline: true }
@@ -860,7 +889,10 @@ export function retryOrder(
 export async function decideRoute(
   order: RunnerOrder,
   job: RouteRequest,
-  pickMachine: () => Promise<MachinePick>,
+  // `ignoreHealth`: when nothing else can take the job, a machine skipped for failing jobs in setup
+  // may still take it.
+  // `runners`: only that kind of machine, for a Self-hosted step narrowed to one.
+  pickMachine: (ignoreHealth?: boolean, runners?: MachineRunners) => Promise<MachinePick>,
   githubUsage: () => Promise<AccountUsage | null> = async () => null,
   health: HealthCheck = async () => null,
   spend: SpendCheck = async () => ({ account: "", spentUsd: 0 }),
@@ -881,21 +913,26 @@ export async function decideRoute(
   const notInOrder = RUNNER_KEYS.filter((key) => !inOrder.has(key) && job[key].length > 0);
   for (const step of order.steps) {
     const { key } = step;
-    if (key === "machine") {
-      if (job.machine.length === 0) skipped.push({ key, reason: "not_configured" });
-      else if (!job.private) skipped.push({ key, reason: "public_repo" });
+    if (step.skipped) skipped.push({ key, reason: "turned_off" });
+    else if (key === "machine") {
+      const { runners } = step;
+      const skip = (skip: Omit<SkippedStep, "key">) =>
+        skipped.push({ key, ...skip, ...(runners && { runners }) });
+      if (job.machine.length === 0) skip({ reason: "not_configured" });
+      else if (!job.private) skip({ reason: "public_repo" });
       else {
-        const pick = await pickMachine();
+        const pick = await pickMachine(false, runners);
         if (typeof pick === "string") return { runner: pick, step: key, skipped, notInOrder };
         if (pick && "notShared" in pick && pick.notShared.length > 0)
-          skipped.push({ key, reason: "machine_not_shared", notShared: pick.notShared });
+          skip({ reason: "machine_not_shared", notShared: pick.notShared });
         else if (pick && "paused" in pick && pick.paused.length > 0)
-          skipped.push({ key, reason: "machine_paused", paused: pick.paused });
+          skip({ reason: "machine_paused", paused: pick.paused });
         else if (pick && "full" in pick && pick.full.length > 0)
-          skipped.push({ key, reason: "machine_full", full: pick.full });
-        else if (pick && "rateLimited" in pick)
-          skipped.push({ key, reason: "github_rate_limited" });
-        else skipped.push({ key, reason: "no_machine" });
+          skip({ reason: "machine_full", full: pick.full });
+        else if (pick && "rateLimited" in pick) skip({ reason: "github_rate_limited" });
+        else if (pick && "unhealthy" in pick)
+          skip({ reason: "machine_unhealthy", unhealthyMachines: pick.unhealthy });
+        else skip({ reason: "no_machine" });
       }
     } else if (key === "github") {
       if (job.github.length === 0) skipped.push({ key, reason: "not_configured" });
@@ -983,9 +1020,18 @@ export async function decideRoute(
       }
     }
   }
-  // Nothing fits: a provider skipped only for how it's been going (slow pickups, a recent miss in
-  // this repo) still beats failing the relay. Its takeover moves the job on if it misses again.
-  let fallback = skipped.findIndex((step) => step.reason === "provider_unhealthy");
+  // Nothing fits: a step skipped only for how it's been going (slow pickups, jobs failing in setup
+  // on a machine, a recent miss in this repo) still beats failing the relay. A provider's takeover
+  // moves the job on if it misses again; a machine's job is its trial.
+  let fallback = skipped.findIndex(
+    (step) => step.reason === "provider_unhealthy" || step.reason === "machine_unhealthy",
+  );
+  if (fallback >= 0 && skipped[fallback].key === "machine") {
+    const pick = await pickMachine(true, skipped[fallback].runners);
+    if (typeof pick === "string")
+      return { runner: pick, step: "machine", skipped: skipped.slice(0, fallback), notInOrder };
+    fallback = skipped.findIndex((step) => step.reason === "provider_unhealthy");
+  }
   if (fallback < 0)
     fallback = skipped.findIndex(
       (step) => step.reason === "provider_no_access" && step.access?.cause === "missed",
@@ -1026,10 +1072,12 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
   const parts = ranked.map(
     ({
       key,
+      runners,
       reason,
       paused = [],
       notShared = [],
       full = [],
+      unhealthyMachines = [],
       minutes,
       spend,
       starts,
@@ -1048,9 +1096,10 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
         case "no_machine": {
           const labels = job.machine.filter((label) => label.toLowerCase() !== "self-hosted");
           const wants = [...labels, ...(job.cpus ? [`${job.cpus}+ CPUs`] : [])];
+          const kind = runners ? MACHINE_RUNNER_NOUNS[runners] : "self-hosted machine";
           return wants.length === 0
-            ? "no self-hosted machine is online and idle"
-            : `no self-hosted machine with ${wants.join(", ")} is online and idle`;
+            ? `no ${kind} is online and idle`
+            : `no ${kind} with ${wants.join(", ")} is online and idle`;
         }
         case "machine_paused":
           return paused.length === 1
@@ -1060,6 +1109,8 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
           return notSharedText(notShared);
         case "machine_full":
           return fullText(full);
+        case "machine_unhealthy":
+          return unhealthyMachinesText(unhealthyMachines);
         case "github_rate_limited":
           return "GitHub's API limit for this org was reached, so no machine could be checked";
         case "too_many_labels":
@@ -1082,6 +1133,8 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
           return `${RUNNER_LABELS[key]} isn't picking up jobs`;
         case "no_size":
           return noSizeText(key, vcpus, platform);
+        case "turned_off":
+          return turnedOffText(RUNNER_LABELS[key]);
       }
     },
   );
@@ -1098,12 +1151,15 @@ const RANK: Record<MoveReason | "setup", number> = {
   unhealthy: 1,
   setup: 2,
 };
-const bySkipRank = (a: SkippedStep, b: SkippedStep) =>
-  RANK[MOVE_REASONS[a.reason] ?? "setup"] - RANK[MOVE_REASONS[b.reason] ?? "setup"];
+// A step the relay doesn't set explains the least: it's only the reason when nothing else is.
+const skipRank = ({ reason }: { reason: SkipReason }) =>
+  reason === "not_configured" ? RANK.setup + 1 : RANK[MOVE_REASONS[reason] ?? "setup"];
+const bySkipRank = (a: { reason: SkipReason }, b: { reason: SkipReason }) =>
+  skipRank(a) - skipRank(b);
 
 /** The skip that matters most for a pick: the one the no-runner reason and its fix lead with. */
-export function topSkipReason(skipped: SkippedStep[]): SkipReason | undefined {
-  return skipped.toSorted(bySkipRank)[0]?.reason;
+export function topSkip<T extends { reason: SkipReason }>(skipped: T[]): T | undefined {
+  return skipped.toSorted(bySkipRank)[0];
 }
 
 /**
@@ -1111,7 +1167,7 @@ export function topSkipReason(skipped: SkippedStep[]): SkipReason | undefined {
  * the Router for everything else (sizes, the runner order, provider access).
  */
 export function noRunnerPage(skipped: SkippedStep[]): "usage" | "runners" | "router" {
-  const [first] = skipped.toSorted(bySkipRank);
+  const first = topSkip(skipped);
   const move = first && MOVE_REASONS[first.reason];
   return move === "limit" ? "usage" : move === "machines" ? "runners" : "router";
 }

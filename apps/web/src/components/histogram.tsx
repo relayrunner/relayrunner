@@ -1,13 +1,16 @@
 // Bars for how many things fell in each range, such as jobs by how long they ran or pull requests
 // by their CI minutes. Bars stand side by side, one per range, labelled under the axis.
-import { type PointerEvent, type ReactNode, useState } from "react";
-import { ChartTip, CountGrid, countScale, topRounded, useWidth } from "@/components/chart-parts";
+import type { ReactNode } from "react";
+import { Bar, BarChart, CartesianGrid, Cell, ReferenceLine, XAxis, YAxis } from "recharts";
+import { BAR_CURSOR, countAxis, TIP_CARD, useWidth } from "@/components/chart-parts";
+import { ChartContainer, ChartTooltip } from "@/components/ui/chart";
 
 export type HistogramBar = { label: string; value: number; color: string; tip: ReactNode };
 /** A dashed line across the bars at `at`, counted in bars from the left edge (1.5 is mid second). */
 export type HistogramMarker = { at: number; label: string };
 
-const PAD = { top: 18, right: 0, bottom: 22, left: 40 };
+// The count axis's width, which countAxis sets.
+const AXIS_WIDTH = 40;
 
 export function Histogram({
   bars,
@@ -21,99 +24,63 @@ export function Histogram({
   height?: number;
 }) {
   const [ref, width] = useWidth<HTMLDivElement>();
-  const [hover, setHover] = useState<number | null>(null);
-  const max = Math.max(...bars.map((bar) => bar.value), 1);
-  const plotHeight = height - PAD.top - PAD.bottom;
-  const { y, ticks } = countScale(max, PAD.top, PAD.top + plotHeight);
-  const slot = width ? (width - PAD.left - PAD.right) / bars.length : 0;
-  const barWidth = Math.max(Math.min(slot * 0.55, 44), 1);
-  const x = (at: number) => PAD.left + at * slot;
+  // Bars take about half their slot, up to 44px. The number axis gives them no width of its own.
+  const barSize = Math.max(Math.min(((width - AXIS_WIDTH) / bars.length) * 0.55, 44), 1);
+  // Each bar sits at the middle of its slot on a 0..bars.length axis, so markers can fall between.
+  const data = bars.map((bar, i) => ({ ...bar, at: i + 0.5 }));
+  const y = countAxis(Math.max(...bars.map((bar) => bar.value), 1));
   // Labels too close to each other drop the right one, so they never overlap.
   const placed = markers
     .toSorted((a, b) => a.at - b.at)
-    .filter((marker, i, all) => i === 0 || x(marker.at) - x(all[i - 1]!.at) > 64);
-
-  function pointAt(event: PointerEvent<SVGSVGElement>) {
-    if (!slot) return;
-    const left = event.currentTarget.getBoundingClientRect().left;
-    const index = Math.floor((event.clientX - left - PAD.left) / slot);
-    setHover(index >= 0 && index < bars.length ? index : null);
-  }
+    .filter((marker, i, all) => i === 0 || marker.at - all[i - 1]!.at > 0.75);
 
   return (
-    <div ref={ref} className="relative">
-      {width > 0 && (
-        <svg
-          width={width}
-          height={height}
-          role="img"
-          aria-label={label}
-          className="block max-w-full"
-          onPointerMove={pointAt}
-          onPointerDown={pointAt}
-          onPointerLeave={(event) => event.pointerType !== "touch" && setHover(null)}
-        >
-          <CountGrid ticks={ticks} y={y} left={PAD.left} right={width - PAD.right} />
-          {bars.map((bar, i) => (
-            <g key={bar.label}>
-              <rect
-                x={x(i)}
-                y={PAD.top}
-                width={slot}
-                height={plotHeight}
-                fill={hover === i ? "var(--foreground)" : "transparent"}
-                fillOpacity={0.05}
-              />
-              {bar.value > 0 && (
-                <path
-                  d={topRounded(
-                    x(i) + (slot - barWidth) / 2,
-                    y(0),
-                    barWidth,
-                    Math.max(y(0) - y(bar.value), 1),
-                    2,
-                  )}
-                  fill={bar.color}
-                />
-              )}
-              <text
-                x={x(i + 0.5)}
-                y={height - 6}
-                textAnchor="middle"
-                className="fill-muted-foreground text-[10px]"
-              >
-                {bar.label}
-              </text>
-            </g>
+    <ChartContainer ref={ref} config={{}} className="aspect-auto w-full" style={{ height }}>
+      <BarChart data={data} aria-label={label} margin={{ top: 18, right: 0, bottom: 0, left: 0 }}>
+        <CartesianGrid vertical={false} stroke="var(--border)" />
+        <XAxis
+          dataKey="at"
+          type="number"
+          domain={[0, bars.length]}
+          ticks={data.map((bar) => bar.at)}
+          tickFormatter={(at: number) => bars[Math.floor(at)]?.label ?? ""}
+          interval={0}
+          tickLine={false}
+          axisLine={false}
+          fontSize={10}
+        />
+        <YAxis {...y} />
+        <ChartTooltip
+          cursor={BAR_CURSOR}
+          isAnimationActive={false}
+          content={({ active, payload }) =>
+            active && payload?.[0] ? (
+              <div className={TIP_CARD}>{(payload[0].payload as HistogramBar).tip}</div>
+            ) : null
+          }
+        />
+        <Bar dataKey="value" barSize={barSize} radius={[2, 2, 0, 0]} isAnimationActive={false}>
+          {data.map((bar) => (
+            <Cell key={bar.label} fill={bar.color} />
           ))}
-          {placed.map((marker) => (
-            <g key={marker.label} className="pointer-events-none">
-              <line
-                x1={x(marker.at)}
-                x2={x(marker.at)}
-                y1={PAD.top - 4}
-                y2={y(0)}
-                stroke="var(--foreground)"
-                strokeOpacity={0.55}
-                strokeDasharray="3 3"
-              />
-              <text
-                x={x(marker.at)}
-                y={PAD.top - 7}
-                textAnchor={x(marker.at) > width - 40 ? "end" : "middle"}
-                className="fill-foreground text-[10px] font-medium"
-              >
-                {marker.label}
-              </text>
-            </g>
-          ))}
-        </svg>
-      )}
-      {hover !== null && bars[hover] && (
-        <ChartTip x={x(hover + 0.5)} y={PAD.top} width={width}>
-          {bars[hover].tip}
-        </ChartTip>
-      )}
-    </div>
+        </Bar>
+        {placed.map((marker) => (
+          <ReferenceLine
+            key={marker.label}
+            x={marker.at}
+            stroke="var(--foreground)"
+            strokeOpacity={0.55}
+            strokeDasharray="3 3"
+            label={{
+              value: marker.label,
+              position: marker.at > bars.length - 0.6 ? "insideTopRight" : "top",
+              fill: "var(--foreground)",
+              fontSize: 10,
+              fontWeight: 500,
+            }}
+          />
+        ))}
+      </BarChart>
+    </ChartContainer>
   );
 }

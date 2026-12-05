@@ -10,6 +10,15 @@ export class DurableObject<Env = unknown> {
   }
 }
 
+export class WorkflowEntrypoint<Env = unknown> {
+  protected readonly ctx: unknown;
+  protected readonly env: Env;
+  constructor(ctx: unknown, env: Env) {
+    this.ctx = ctx;
+    this.env = env;
+  }
+}
+
 const span = {
   setAttribute: () => span,
   setAttributes: () => span,

@@ -37,6 +37,12 @@ pub struct Args {
     pub memory: Option<String>,
     pub image: Option<String>,
     pub local_network: bool,
+    pub no_cache: bool,
+    pub cache_gb: Option<String>,
+    pub cache_total_gb: Option<String>,
+    pub cache_days: Option<String>,
+    pub no_docker_cache: bool,
+    pub docker_cache_gb: Option<String>,
     pub events: bool,
 }
 
@@ -67,6 +73,12 @@ impl Args {
                 "--no-isolated" => out.isolated = Some(false),
                 "--macos" => out.macos = true,
                 "--local-network" => out.local_network = true,
+                "--no-cache" => out.no_cache = true,
+                "--cache-gb" => out.cache_gb = Some(value()?),
+                "--cache-total-gb" => out.cache_total_gb = Some(value()?),
+                "--cache-days" => out.cache_days = Some(value()?),
+                "--no-docker-cache" => out.no_docker_cache = true,
+                "--docker-cache-gb" => out.docker_cache_gb = Some(value()?),
                 "--events" => out.events = true,
                 other => {
                     return Err(Error::new(
@@ -80,6 +92,46 @@ impl Args {
     }
 }
 
+/// A flag's whole number from 1 to `most`, or None when it's left out.
+fn whole_flag(flag: &str, value: Option<&str>, most: u64) -> Result<Option<u64>, Error> {
+    let Some(v) = value.filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    v.trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|n| (1..=most).contains(n))
+        .map(Some)
+        .ok_or_else(|| {
+            Error::new(
+                "USAGE",
+                format!("{flag} takes a whole number from 1 to {most}, not \"{v}\"."),
+            )
+        })
+}
+
+/// The tool caches VM jobs keep, or None with --no-cache.
+fn cache_limits(args: &Args) -> Result<Option<isolated::cache::Limits>, Error> {
+    if args.no_cache {
+        return Ok(None);
+    }
+    let defaults = isolated::cache::Limits::default();
+    let limit = |flag, value: &Option<String>, default| {
+        Ok::<_, Error>(whole_flag(flag, value.as_deref(), 10_000)?.unwrap_or(default))
+    };
+    Ok(Some(isolated::cache::Limits {
+        repo_gb: limit("--cache-gb", &args.cache_gb, defaults.repo_gb)?,
+        total_gb: limit("--cache-total-gb", &args.cache_total_gb, defaults.total_gb)?,
+        days: limit("--cache-days", &args.cache_days, defaults.days)?,
+        docker_gb: match defaults.docker_gb {
+            Some(gb) if !args.no_docker_cache => {
+                Some(limit("--docker-cache-gb", &args.docker_cache_gb, gb)?)
+            }
+            _ => None,
+        },
+    }))
+}
+
 fn fail(error: &Error) {
     crate::ui::error(&error.message);
     events::emit(&Event::error(error.code, error.message.clone()));
@@ -88,22 +140,10 @@ fn fail(error: &Error) {
 /// The number of jobs at once: --concurrency, or as many VMs of the asked size as fit, or 2 with
 /// 8 or more cores.
 fn concurrency(value: Option<&str>, size: Wanted, cores: u32, memory: u64) -> Result<u32, Error> {
-    match value.filter(|v| !v.is_empty()) {
-        Some(v) => v
-            .trim()
-            .parse::<u32>()
-            .ok()
-            .filter(|n| (1..=1000).contains(n))
-            .ok_or_else(|| {
-                Error::new(
-                    "USAGE",
-                    format!("--concurrency takes a whole number from 1 to 1000, not \"{v}\"."),
-                )
-            }),
-        None => {
-            Ok(isolated::slots_for(size, cores, memory).unwrap_or(if cores >= 8 { 2 } else { 1 }))
-        }
-    }
+    Ok(match whole_flag("--concurrency", value, 1000)? {
+        Some(n) => n as u32,
+        None => isolated::slots_for(size, cores, memory).unwrap_or(if cores >= 8 { 2 } else { 1 }),
+    })
 }
 
 pub async fn command(args: Args) -> i32 {
@@ -283,6 +323,11 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
             } else {
                 "The firewall on this Mac is on."
             });
+            if crate::firewall::outdated() {
+                log(
+                    "The firewall on this Mac is from an older version of relayrunner. Run `relayrunner firewall on` again to update it.",
+                );
+            }
         }
         let runner_version = if args.image.is_some() {
             String::from("custom")
@@ -290,6 +335,16 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
             let r = runners.clone();
             blocking(move || install::latest_version(&r, &events::log)).await?
         };
+        let limits = cache_limits(args)?;
+        let cache = limits.map(|limits| {
+            let cache = isolated::cache::Cache::new(isolated::cache::root(&home), limits);
+            let start = cache.clone();
+            tokio::task::spawn_blocking(move || {
+                start.set_up();
+                start.trim_in_background();
+            });
+            cache
+        });
         let isolation = isolated::prepare(isolated::Prepare {
             slots,
             image: args.image.clone(),
@@ -300,6 +355,7 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
             home: home.clone(),
             runner_version,
             keep: Vec::new(),
+            cache,
         })
         .await?;
         log(&format!(
@@ -308,6 +364,12 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
         ));
         if isolation.local_network {
             log("Jobs can reach this Mac and your local network.");
+        }
+        if isolation.cache.is_some() {
+            log(&format!(
+                "Jobs keep tool caches and Docker images between runs in {}. Only default-branch jobs save to them. Turn them off with --no-cache.",
+                isolated::cache::root(&home).display()
+            ));
         }
         log(&format!(
             "If something goes wrong, {} has the details.",
@@ -321,6 +383,8 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
         vm_size = Some(VmSize {
             cpus: isolation.cpus,
             memory_gb: isolation.memory_gb,
+            cache_gb: limits.map_or(0, |l| l.repo_gb),
+            docker_cache_gb: limits.and_then(|l| l.docker_gb).unwrap_or(0),
         });
         let mut now = current.lock().unwrap();
         if !args.macos {
@@ -456,6 +520,7 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
         hello,
         run_job,
         runner_version,
+        work_dir: runners,
         user_agent: crate::USER_AGENT.clone(),
         stop: stop_rx,
     })
@@ -665,6 +730,12 @@ pub async fn login_command(args: &[String]) -> i32 {
             || args.memory.is_some()
             || args.image.is_some()
             || args.local_network
+            || args.no_cache
+            || args.cache_gb.is_some()
+            || args.cache_total_gb.is_some()
+            || args.cache_days.is_some()
+            || args.no_docker_cache
+            || args.docker_cache_gb.is_some()
             || args.events
         {
             return Err(Error::new(
@@ -724,6 +795,17 @@ pub async fn login_command(args: &[String]) -> i32 {
             1
         }
     }
+}
+
+/// The sign-in `init` offers someone who has never signed in: the same browser steps as
+/// `relayrunner login` (sign up with GitHub, install the App, approve this computer), without going
+/// online.
+pub async fn sign_in_for_init() -> Result<(), Error> {
+    let server = server_for(None, None)?;
+    let (os, arch) = install::platform()?;
+    let os = if os == "osx" { "macos" } else { "linux" };
+    enroll(&server, None, (os, arch), None).await?;
+    Ok(())
 }
 
 /// Pauses or resumes the machine for `p` or a command on stdin. Success shows up as the gateway's
@@ -831,6 +913,7 @@ async fn update(ctx: &UpdateContext, version: &str) -> Result<(), Error> {
                 runner_version: version.to_string(),
                 // Jobs may still be running from the old images.
                 keep: vec![old.base.clone(), old.image.clone()],
+                cache: old.cache.clone(),
             })
             .await?;
             let mut now = ctx.current.lock().unwrap();

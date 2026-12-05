@@ -219,6 +219,7 @@ mod tests {
             url: "https://github.com/acme/app/actions/runs/1/job/2".into(),
             run_attempt: 1,
             typical_ms: Some(150_000),
+            saves_cache: false,
         };
         let queue = vec![QueueEntry {
             repo: "acme/app".into(),

@@ -97,6 +97,8 @@ export function providerCatalog(rows: ProviderRow[]): CatalogProvider[] {
     docsUrl: optional(row.docsUrl),
     logoUrl: base ? undefined : optional(row.logoUrl),
     priceUrl: optional(row.priceUrl),
+    // Kept from code: operators don't edit it.
+    cache: base?.cache,
     prefixes: base ? base.prefixes : row.prefixes,
     builtIn: Boolean(base),
     // Off only applies to added providers: code matches its own providers' labels elsewhere too.

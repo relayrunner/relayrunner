@@ -147,7 +147,8 @@ pub fn shape_of(lower: &str, provider: &str) -> Shape {
         .any(|t| matches!(*t, "intel" | "x64" | "amd64" | "x86"));
     let arch = match os {
         "macos" if intel || (provider == "github" && macos_on_intel(&tokens)) => Some("x64"),
-        "linux" if arm => Some("arm64"),
+        // FlameWill runs Linux Arm only, and its labels don't say so.
+        "linux" if arm || provider == "flamewill" => Some("arm64"),
         _ => None,
     };
     let cpus = if provider == "github" {
@@ -186,8 +187,19 @@ fn cpus_of(tokens: &[&str]) -> Option<u32> {
         {
             return Some(n);
         }
-        if matches!(tokens.get(i + 1), Some(&"core" | &"cores"))
-            && let Some(n) = number(t)
+        // Luxor's sizes: `4c-8g`, cores then memory.
+        if let Some(n) = t.strip_suffix('c').and_then(number)
+            && tokens
+                .get(i + 1)
+                .and_then(|m| m.strip_suffix('g'))
+                .is_some_and(|m| m.parse::<u32>().is_ok())
+        {
+            return Some(n);
+        }
+        if matches!(
+            tokens.get(i + 1),
+            Some(&"core" | &"cores" | &"vcpu" | &"vcpus")
+        ) && let Some(n) = number(t)
         {
             return Some(n);
         }
@@ -1251,6 +1263,12 @@ mod tests {
         assert_eq!(hosted_provider_of("celesto"), Some("celesto"));
         assert_eq!(hosted_provider_of("instabox-medium"), Some("instabox"));
         assert_eq!(hosted_provider_of("groundbox"), Some("groundbox"));
+        assert_eq!(hosted_provider_of("checklane"), Some("checklane"));
+        assert_eq!(
+            hosted_provider_of("tenki-standard-medium-4c-8g"),
+            Some("luxor")
+        );
+        assert_eq!(hosted_provider_of("homemade-small"), Some("homemade"));
         assert_eq!(hosted_provider_of("boathouse"), None);
     }
 
@@ -1609,6 +1627,27 @@ jobs:
             ("groundbox-4vcpu", "groundbox", ("linux", None, Some(4))),
             ("boat-large", "boat", ("linux", None, None)),
             ("lizard-medium-ubuntu-2404", "lizard", ("linux", None, None)),
+            (
+                "checklane-8vcpu-ubuntu-2404",
+                "checklane",
+                ("linux", None, Some(8)),
+            ),
+            (
+                "avrea-ubuntu-24.04-arm-8-vcpu-16gb",
+                "avrea",
+                ("linux", Some("arm64"), Some(8)),
+            ),
+            (
+                "luxor-ubuntu-large-8c-16g",
+                "luxor",
+                ("linux", None, Some(8)),
+            ),
+            (
+                "flamewill-4vcpu-16gb-ubuntu-2404",
+                "flamewill",
+                ("linux", Some("arm64"), Some(4)),
+            ),
+            ("homemade-small", "homemade", ("linux", None, None)),
         ] {
             assert_eq!(shape(label, provider), want, "{label}");
         }

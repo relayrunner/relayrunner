@@ -1,5 +1,43 @@
 # relayrunner
 
+## 0.28.0
+
+### Minor Changes
+
+- 190b124: `relayrunner init` now checks whether you've signed in on this computer. If you haven't, it explains that the relays only run once the RelayRunner GitHub App is installed and offers to sign in and install it right after writing the changes. `--plan --json` and `--apply --json` report `signedIn`.
+
+## 0.27.2
+
+### Patch Changes
+
+- 35f47ff: `connect` reports how much free disk the machine has left, so the Runners page can warn before a full disk fails jobs.
+
+## 0.27.1
+
+### Patch Changes
+
+- fdbbad4: `connect` tells the dashboard how much of each repo's tool cache and Docker images VM jobs keep, so the Runners page can show which runners keep caches between jobs.
+
+## 0.27.0
+
+### Minor Changes
+
+- bdc54ec: Jobs in VMs on a Mac keep each repo's Docker images and build cache between runs, on a disk beside its tool caches. Only default-branch jobs save to it; other jobs get their own copy. `--docker-cache-gb` sets its size (10 GB) and `--no-docker-cache` turns it off. The total cap for caches is now 30 GB, Docker included.
+
+## 0.26.0
+
+### Minor Changes
+
+- 37416a3: Jobs in VMs on a Mac keep each repo's tool caches between runs, such as npm's, pip's and Cargo's, so they don't download the same packages every time. Only jobs from the default branch save to a cache; other jobs read it, and their changes go away with the VM. Turn this off with `--no-cache`, change the limits with `--cache-gb`, `--cache-total-gb` and `--cache-days`, and see or clear the caches with `relayrunner cache`.
+
+## 0.25.0
+
+### Minor Changes
+
+- dc04cac: `relayrunner init` recognises Checklane labels (`checklane-4vcpu` and the like) and keeps them as a job's fallback.
+- c93c925: `relayrunner init` recognises Avrea, Luxor (and older Tenki), FlameWill and Homemade labels and keeps them as a job's fallback.
+- f014958: Jobs in VMs on a Mac can't reach each other anymore. Each job slot gets its own network from Apple's container tool, which keeps networks apart. Before, jobs running at the same time shared one network, and a job that removed its VM's firewall through Docker could reach the other. If you use `relayrunner firewall on`, run it again so the firewall covers the new networks; `connect` reminds you.
+
 ## 0.24.1
 
 ### Patch Changes

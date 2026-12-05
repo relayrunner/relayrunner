@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, test, vi } from "vitest";
 import { emailOperators, sendEmail, type EmailArgs } from "./email.ts";
 import type { Env } from "./env.ts";
 import { createDb } from "./db/index.ts";
-import { operatorRecipients } from "./notifications.ts";
+import { operatorRecipients, workspaceRecipients } from "./notifications.ts";
 import * as testing from "./testing.ts";
 
 let env: Env;
@@ -14,7 +14,11 @@ beforeAll(async () => {
 const list = async (cookie: string) =>
   (
     (await (await testing.call(env, "/me/notifications", cookie)).json()) as {
-      notifications: { type: string; enabled: boolean }[];
+      notifications: {
+        type: string;
+        enabled: boolean;
+        workspaces?: { id: string; enabled: boolean }[];
+      }[];
     }
   ).notifications;
 
@@ -27,13 +31,21 @@ describe("/api/me/notifications", () => {
     const person = await testing.signIn(env);
     expect(await list(person.cookie)).toEqual([
       { type: "machine-connected", operator: false, enabled: true },
-      { type: "integration-problem", operator: false, enabled: true },
+      { type: "integration-problem", operator: false, enabled: true, workspaces: [] },
+      { type: "runner-offline", operator: false, enabled: true, workspaces: [] },
+      { type: "runner-problem", operator: false, enabled: true, workspaces: [] },
+      { type: "routing-problem", operator: false, enabled: true, workspaces: [] },
+      { type: "weekly-digest", operator: false, enabled: true, workspaces: [] },
     ]);
 
     const op = await operator();
     expect(await list(op.cookie)).toEqual([
       { type: "machine-connected", operator: false, enabled: true },
-      { type: "integration-problem", operator: false, enabled: true },
+      { type: "integration-problem", operator: false, enabled: true, workspaces: [] },
+      { type: "runner-offline", operator: false, enabled: true, workspaces: [] },
+      { type: "runner-problem", operator: false, enabled: true, workspaces: [] },
+      { type: "routing-problem", operator: false, enabled: true, workspaces: [] },
+      { type: "weekly-digest", operator: false, enabled: true, workspaces: [] },
       { type: "feedback", operator: true, enabled: false },
       { type: "dead-letter-alert", operator: true, enabled: false },
       { type: "health-alert", operator: true, enabled: false },
@@ -47,6 +59,48 @@ describe("/api/me/notifications", () => {
     expect((await list(cookie))[0]!.enabled).toBe(false);
     expect((await set(cookie, "machine-connected", true)).status).toBe(200);
     expect((await list(cookie))[0]!.enabled).toBe(true);
+  });
+
+  test("turns an email about a workspace on or off for one workspace", async () => {
+    const { cookie } = await testing.signIn(env);
+    const { workspace: a } = await testing.createWorkspace(env, cookie, "Alpha", "notify-alpha");
+    const { workspace: b } = await testing.createWorkspace(env, cookie, "Beta", "notify-beta");
+    const digest = async () => (await list(cookie)).find((n) => n.type === "weekly-digest");
+    const one = (workspaceId: string, enabled: boolean, type = "weekly-digest") =>
+      testing.call(env, `/me/notifications/${type}`, cookie, { enabled, workspaceId }, "PUT");
+
+    expect((await one(a.id, false)).status).toBe(200);
+    expect(await digest()).toMatchObject({
+      enabled: true,
+      workspaces: [
+        { id: a.id, name: "Alpha", slug: "notify-alpha", enabled: false },
+        { id: b.id, name: "Beta", enabled: true },
+      ],
+    });
+    expect(await workspaceRecipients(createDb(env.DB), a.id, "weekly-digest")).toEqual([]);
+    expect(await workspaceRecipients(createDb(env.DB), b.id, "weekly-digest")).toHaveLength(1);
+
+    // Turning the type off for everything clears the single-workspace choices, and a single
+    // workspace can then be turned back on.
+    expect((await set(cookie, "weekly-digest", false)).status).toBe(200);
+    expect((await one(b.id, true)).status).toBe(200);
+    expect((await digest())!.workspaces!.map((w) => w.enabled)).toEqual([false, true]);
+    expect(await workspaceRecipients(createDb(env.DB), b.id, "weekly-digest")).toHaveLength(1);
+
+    // Only for emails about a workspace, and only workspaces the person owns or admins.
+    expect((await one(a.id, false, "machine-connected")).status).toBe(404);
+    const stranger = await testing.signIn(env);
+    expect(
+      (
+        await testing.call(
+          env,
+          "/me/notifications/weekly-digest",
+          stranger.cookie,
+          { enabled: false, workspaceId: a.id },
+          "PUT",
+        )
+      ).status,
+    ).toBe(404);
   });
 
   test("refuses unknown types, operator alerts for others, and bad bodies", async () => {

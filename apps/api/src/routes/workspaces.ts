@@ -15,7 +15,7 @@ import { createDb, schema, type Db } from "../db/index.ts";
 import { isWorkspaceMember } from "../github/installations.ts";
 import { inWorkspace } from "../machines/machines.ts";
 import { requireUser } from "../middleware/session.ts";
-import { requireWorkspace } from "../middleware/workspace.ts";
+import { requireCurrentMemberships, requireWorkspace } from "../middleware/workspace.ts";
 import { canManage, requireManager } from "../auth/roles.ts";
 import { assertCanEditRepo, editableRepos } from "../github/repo-access.ts";
 import { findRepo, publicRepos } from "../github/repositories.ts";
@@ -27,19 +27,20 @@ import {
   saveRepoRunnerOrder,
 } from "../routing/runner-orders.ts";
 import { HOSTED_PROVIDER_IDS } from "@relayrunner/providers";
-import { workspaceProviderApps } from "../providers/provider-apps.ts";
+import { workspaceProviderApps } from "../providers/connections/provider-apps.ts";
 import { present } from "./github.ts";
 import { AppError } from "@relayrunner/errors";
 import { annotate } from "../tracing.ts";
 import { routerSetup } from "../reports/router-setup.ts";
 import { routeOutcomes } from "../reports/route-outcomes.ts";
+import { unroutableReport } from "../reports/unroutable.ts";
 import { chartBuckets, requireWindow } from "../reports/report-window.ts";
 import { RAW_RETENTION_DAYS } from "../time.ts";
 import { runnerGroupCheck } from "../github/runner-group-check.ts";
 import { repoChecks } from "../checks/repo-checks.ts";
-import { changeActor, changeSetting } from "../auth/changes.ts";
+import { changeActor, changeSetting, recordChange } from "../auth/changes.ts";
 import { DEFAULT_AUTO_SIZE } from "@relayrunner/providers";
-import { setWorkspaceAi } from "../ai/settings.ts";
+import { deleteAiAnswers, hasAiAnswers, setWorkspaceAi } from "../ai/settings.ts";
 import {
   autoJobSettingSchema,
   autoSizeSchema,
@@ -51,6 +52,7 @@ import {
 } from "../routing/auto-jobs.ts";
 import { log } from "../log.ts";
 import { workspaceEnterprises } from "../github/enterprise.ts";
+import { linkedProvider } from "../providers/catalog/provider-listing.ts";
 
 // Any member of the workspace in the path. Someone outside it gets a 404, so ids don't leak.
 // An agent token (agent-auth.ts) only reaches the workspaces it was granted, and changes one only
@@ -62,6 +64,7 @@ const requireMember = createMiddleware<AppEnv>(async (c, next) => {
     throw new AppError("NOT_FOUND");
   }
   const userId = c.var.user!.id;
+  await requireCurrentMemberships(c, userId);
   // A miss asks the primary, in case the replica hasn't caught up with a new workspace.
   const membership =
     (await isWorkspaceMember(c.var.db, workspaceId, userId)) ??
@@ -76,11 +79,15 @@ const requireMember = createMiddleware<AppEnv>(async (c, next) => {
 export const workspaceRoutes = new Hono<AppEnv>()
   .get("/current", requireUser, requireWorkspace, async (c) => {
     const { workspace, role, db } = c.var;
-    const installations = await db
-      .select()
-      .from(schema.githubInstallation)
-      .where(eq(schema.githubInstallation.id, workspace.installationId))
-      .orderBy(asc(schema.githubInstallation.accountLogin));
+    const [installations, provider] = await Promise.all([
+      db
+        .select()
+        .from(schema.githubInstallation)
+        .where(eq(schema.githubInstallation.id, workspace.installationId))
+        .orderBy(asc(schema.githubInstallation.accountLogin)),
+      // The runner provider this workspace speaks for, which gives it a Provider page.
+      linkedProvider(db, workspace.id),
+    ]);
     const { runnerOrder: _, ...rest } = workspace;
     // Right after installing on an org, the Setup URL usually lands before GitHub's
     // `installation.created` webhook, which is what names the installer as owner (#317). Until it
@@ -92,6 +99,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
       workspace: rest,
       role,
       ownerPending,
+      provider,
       installations: installations.map(present),
     });
   })
@@ -118,6 +126,32 @@ export const workspaceRoutes = new Hono<AppEnv>()
     const counts: Record<string, number> = {};
     for (const row of rows) if (row.userId) counts[row.userId] = row.machines;
     return c.json({ counts });
+  })
+  // What's left to set up, for the sidebar's cue on Runners and Router: whether the workspace has a
+  // runner (same filter as GET /api/machines), and whether any job has gone through the Router yet.
+  // Each is one row read off an index.
+  .get("/current/setup", requireUser, requireWorkspace, async (c) => {
+    const { db } = c.var;
+    const workspaceId = c.var.workspace.id;
+    const [runner, routed] = await Promise.all([
+      db
+        .select({ id: schema.machine.id })
+        .from(schema.machine)
+        .where(
+          and(
+            inWorkspace(db, workspaceId),
+            isNotNull(schema.machine.os),
+            isNull(schema.machine.revokedAt),
+          ),
+        )
+        .limit(1),
+      db
+        .select({ id: schema.routeDecision.id })
+        .from(schema.routeDecision)
+        .where(eq(schema.routeDecision.workspaceId, workspaceId))
+        .limit(1),
+    ]);
+    return c.json({ runners: runner.length > 0, routed: routed.length > 0 });
   })
   // The workspace's runner order (#110), or with `?repo=owner/name` the order that repo's jobs walk:
   // its own (#709), or the workspace's when it has none (`scope` says which). The workspace's also
@@ -316,7 +350,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
       return c.json({ check: null });
     }
   })
-  // Sizes picked in the Router page's "Route a repo" sheet for jobs that don't route yet, saved for
+  // Sizes and runners to try first picked in the Router page's "Route a repo" sheet for jobs that don't route yet, saved for
   // their first pick (src/routing/auto-jobs.ts). Same people as one job's size: owners, admins, and anyone
   // who can push to the repo. Answers the jobs it saved.
   .put("/:id/planned-sizes", requireUser, requireMember, async (c) => {
@@ -353,14 +387,14 @@ export const workspaceRoutes = new Hono<AppEnv>()
             workflow: job.workflow,
             job: job.relayJob,
             size: job.size,
-            first: null,
+            first: job.first,
             ...via,
           },
         }),
       ),
     );
     return c.json({
-      planned: planned.map(({ workflow, job, size }) => ({ workflow, job, size })),
+      planned: planned.map(({ workflow, job, size, first }) => ({ workflow, job, size, first })),
     });
   })
   // The workspace's public repos, so the dashboard can mark them wherever it names a repo. Machines
@@ -369,18 +403,15 @@ export const workspaceRoutes = new Hono<AppEnv>()
     c.json({ repositories: await publicRepos(c.var.db, c.req.param("id")) }),
   )
   // Whether the Router skips hosted provider runner types that stopped picking up jobs, and the
-  // ones it skips now (src/routing/provider-health.ts).
+  // ones it skips now (src/routing/provider-health.ts). Agents stay off the Router, so they get
+  // only the setting.
   .get("/:id/provider-health", requireUser, requireMember, async (c) => {
     const id = c.req.param("id");
-    const [[row], unhealthy] = await Promise.all([
-      c.var.db
-        .select({ enabled: schema.workspace.skipUnhealthyRunners })
-        .from(schema.workspace)
-        .where(eq(schema.workspace.id, id))
-        .limit(1),
-      c.env.ROUTER.getByName(id).unhealthy(),
+    const [{ skipUnhealthy: enabled }, unhealthy] = await Promise.all([
+      settings(c.var.db, id),
+      c.var.agent ? undefined : c.env.ROUTER.getByName(id).unhealthy(),
     ]);
-    return c.json({ enabled: row?.enabled ?? true, unhealthy });
+    return c.json({ enabled, unhealthy });
   })
   // The Router page's routing outcomes over ?from=&to= (src/reports/route-outcomes.ts), a day at a time
   // from ?origin= (the reader's midnight), or a week at a time past a month.
@@ -390,20 +421,36 @@ export const workspaceRoutes = new Hono<AppEnv>()
     const buckets = chartBuckets(window, query.origin);
     return c.json(await routeOutcomes(c.var.db, c.req.param("id"), window, buckets));
   })
+  // Why the workspace's jobs couldn't route over ?from=&to= (src/reports/unroutable.ts).
+  .get("/:id/unroutable", requireUser, requireMember, async (c) => {
+    const window = requireWindow(c.req.query(), { maxDays: RAW_RETENTION_DAYS, defaultDays: 7 });
+    return c.json(await unroutableReport(c.var.db, c.req.param("id"), window));
+  })
   // Turns skipping on or off. Owners and admins, like the order.
   .put("/:id/provider-health", requireUser, requireMember, requireManager, async (c) => {
     const body = (await c.req.json().catch(() => null)) as { enabled?: unknown } | null;
     if (typeof body?.enabled !== "boolean") throw new AppError("INVALID_REQUEST");
-    await c.var.db
-      .update(schema.workspace)
-      .set({ skipUnhealthyRunners: body.enabled })
-      .where(eq(schema.workspace.id, c.req.param("id")));
-    return c.json({ enabled: body.enabled });
+    const { enabled } = body;
+    const id = c.req.param("id");
+    const previous = (await settings(c.var.db, id)).skipUnhealthy;
+    await changeSetting(c, id, {
+      previous,
+      next: enabled,
+      write: () => setWorkspace(c.var.db, id, { skipUnhealthyRunners: enabled }),
+      event: { type: "settings.skip_unhealthy", data: { enabled } },
+    });
+    return c.json({ enabled, previous });
   })
-  // When the workspace turned off AI features (src/ai), or null while they're on (the default).
-  .get("/:id/ai", requireUser, requireMember, async (c) =>
-    c.json({ offAt: (await settings(c.var.db, c.req.param("id"))).aiOffAt }),
-  )
+  // When the workspace turned off AI features (src/ai), or null while they're on (the default), and
+  // whether AI has answers saved.
+  .get("/:id/ai", requireUser, requireMember, async (c) => {
+    const id = c.req.param("id");
+    const [{ aiOffAt }, saved] = await Promise.all([
+      settings(c.var.db, id),
+      hasAiAnswers(c.var.db, id),
+    ]);
+    return c.json({ offAt: aiOffAt, saved });
+  })
   // Turns AI on or off. Owners and admins, like the order.
   .put("/:id/ai", requireUser, requireMember, requireManager, async (c) => {
     const body = (await c.req.json().catch(() => null)) as { enabled?: unknown } | null;
@@ -411,7 +458,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
     const { enabled } = body;
     const id = c.req.param("id");
     const previous = !(await settings(c.var.db, id)).aiOffAt;
-    // Turning it off again would purge again and move its off time, so a repeat changes nothing.
+    // Turning it off again would move its off time, so a repeat changes nothing.
     await changeSetting(c, id, {
       previous,
       next: enabled,
@@ -419,6 +466,14 @@ export const workspaceRoutes = new Hono<AppEnv>()
       event: { type: "settings.ai", data: { enabled } },
     });
     return c.json({ enabled, previous });
+  })
+  // Deletes the answers AI saved (job types, failure causes), on or off. Owners and admins, and not
+  // agents: it can't be undone.
+  .delete("/:id/ai/answers", requireUser, requireMember, requireManager, async (c) => {
+    const id = c.req.param("id");
+    await deleteAiAnswers(c.var.db, id);
+    await recordChange(c, id, { type: "settings.ai_answers_deleted", data: {} });
+    return c.json({ saved: false });
   })
   // Automatic retries of jobs whose runner failed them (src/routing/retries.ts). Off until turned on.
   .get("/:id/retry-settings", requireUser, requireMember, async (c) =>
@@ -462,6 +517,7 @@ async function settings(db: Db, workspaceId: string) {
       autoSize: schema.workspace.autoSize,
       retrySettings: schema.workspace.retrySettings,
       aiOffAt: schema.workspace.aiOffAt,
+      skipUnhealthy: schema.workspace.skipUnhealthyRunners,
     })
     .from(schema.workspace)
     .where(eq(schema.workspace.id, workspaceId))
@@ -470,6 +526,7 @@ async function settings(db: Db, workspaceId: string) {
     autoSize: row?.autoSize ?? DEFAULT_AUTO_SIZE,
     retrySettings: readRetrySettings(row?.retrySettings),
     aiOffAt: row?.aiOffAt ?? null,
+    skipUnhealthy: row?.skipUnhealthy ?? true,
   };
 }
 

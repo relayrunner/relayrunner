@@ -1,6 +1,7 @@
 //! The jobs this machine ran, newest last, one JSON object per line in
 //! ~/.relayrunner/history.jsonl. `connect` appends a line when each job's runner exits, the Mac
-//! app reads the file for its Recent list, and `relayrunner history` prints it.
+//! app reads the file, and `relayrunner history` prints it. totals.json beside it counts the jobs
+//! trimmed off it.
 
 use crate::error::Error;
 use crate::protocol::{JobState, JobUsage, RunJob};
@@ -87,6 +88,29 @@ pub fn path() -> PathBuf {
     crate::credentials::home().join("history.jsonl")
 }
 
+/// The jobs trimmed off the history file, and how long they took, in ~/.relayrunner/totals.json.
+/// With the jobs still in the history file, they make every job this machine has run, which the
+/// Mac app shows.
+#[derive(Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Totals {
+    pub jobs: u64,
+    pub duration_ms: u64,
+    /// When the first job trimmed started. 0 before any are.
+    pub since_ms: u64,
+}
+
+fn totals_path(history: &Path) -> PathBuf {
+    history.with_file_name("totals.json")
+}
+
+/// Through a temporary file, so a reader never sees half a file.
+fn write_atomic(file: &Path, contents: &str) -> bool {
+    let mut temp = file.as_os_str().to_owned();
+    temp.push(".tmp");
+    std::fs::write(&temp, contents).is_ok() && std::fs::rename(&temp, file).is_ok()
+}
+
 pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -120,11 +144,28 @@ fn trim(file: &Path, keep: usize) {
     if lines.len() <= keep * 2 {
         return;
     }
-    let kept = lines[lines.len() - keep..].join("\n") + "\n";
-    // Through a temporary file, so a reader never sees half a file.
-    let temp = file.with_extension("jsonl.tmp");
-    if std::fs::write(&temp, kept).is_ok() {
-        let _ = std::fs::rename(&temp, file);
+    let (dropped, kept) = lines.split_at(lines.len() - keep);
+    // Counted before they go, so totals.json never misses a job.
+    let totals_file = totals_path(file);
+    let mut totals: Totals = std::fs::read(&totals_file)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    for entry in dropped
+        .iter()
+        .filter_map(|l| serde_json::from_str::<Entry>(l).ok())
+    {
+        totals.jobs += 1;
+        totals.duration_ms += entry.duration_ms;
+        if totals.since_ms == 0 || entry.started_at_ms < totals.since_ms {
+            totals.since_ms = entry.started_at_ms;
+        }
+    }
+    let Ok(json) = serde_json::to_string(&totals) else {
+        return;
+    };
+    if write_atomic(&totals_file, &json) {
+        write_atomic(file, &(kept.join("\n") + "\n"));
     }
 }
 
@@ -273,8 +314,11 @@ mod tests {
         })
     }
 
+    /// A history file in a folder of its own, since totals.json goes beside it.
     fn temp() -> PathBuf {
-        std::env::temp_dir().join(format!("rr-history-{}.jsonl", fastrand::u64(..)))
+        let dir = std::env::temp_dir().join(format!("rr-history-{}", fastrand::u64(..)));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("history.jsonl")
     }
 
     #[test]
@@ -290,7 +334,7 @@ mod tests {
         );
         assert_eq!(read[0].job.as_deref(), Some("test"));
         assert_eq!(read[0].result.as_deref(), Some("Succeeded"));
-        std::fs::remove_file(file).unwrap();
+        std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
     }
 
     #[test]
@@ -302,6 +346,7 @@ mod tests {
             url: "https://github.com/acme/app/actions/runs/1/job/2".into(),
             run_attempt: 2,
             typical_ms: Some(300_000),
+            saves_cache: false,
         };
         let entry = Entry::from(Finished {
             route_id: "r",
@@ -332,7 +377,7 @@ mod tests {
         trim(&file, 3);
         let ids: Vec<_> = read(&file, 10).into_iter().map(|e| e.route_id).collect();
         assert_eq!(ids, ["6", "5", "4"]);
-        std::fs::remove_file(file).unwrap();
+        std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
     }
 
     #[test]
@@ -341,7 +386,24 @@ mod tests {
         std::fs::write(&file, "not json\n{\"v\":1}\n").unwrap();
         append(&file, &entry("ok"));
         assert_eq!(read(&file, 10).len(), 1);
-        std::fs::remove_file(file).unwrap();
+        std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn counts_the_jobs_it_trims() {
+        let file = temp();
+        for i in 0..7 {
+            append(&file, &entry(&i.to_string()));
+        }
+        trim(&file, 3);
+        trim(&file, 1);
+        let totals: Totals =
+            serde_json::from_slice(&std::fs::read(totals_path(&file)).unwrap()).unwrap();
+        assert_eq!(read(&file, 10).len(), 1);
+        assert_eq!(totals.jobs, 6);
+        assert_eq!(totals.duration_ms, 6 * 250_000);
+        assert_eq!(totals.since_ms, 1_000);
+        std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
     }
 
     #[test]

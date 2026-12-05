@@ -2,7 +2,8 @@
  * Tells operators about early-access milestones in Slack (OPERATOR_SLACK_WEBHOOK_URL).
  *
  * Most pings go out as they happen, through the operator-pings queue (src/operator/ping-queue.ts):
- * a new signup, an App install, a workspace's first machine and its first run on a machine,
+ * a new signup, an App install, a workspace's first machine and its first run on a machine, its
+ * first run on each cloud provider other than GitHub,
  * someone's first use of the Mac app, a provider evaluation started, and an uninstall. The code
  * that writes the row queues a message naming it; handleOperatorPingBatch reads the row back,
  * renders the ping and posts it. A failed post retries with backoff. Each ping is keyed by what it's
@@ -18,8 +19,8 @@
  * (OPERATOR_PINGS_IGNORE_GITHUB_IDS): their signups, their personal account's install, and
  * workspaces where everyone is a test account or an operator.
  */
-import { providerName } from "@relayrunner/providers";
-import { and, asc, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import { HOSTED_PROVIDER_IDS, providerName } from "@relayrunner/providers";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import { type Db, createDb, isMissingTable, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
@@ -146,6 +147,8 @@ export function pingKey(message: OperatorPingMessage): string | null {
     case "first_machine":
     case "first_machine_run":
       return `${message.kind}:${message.workspaceId}`;
+    case "first_cloud_run":
+      return `first_cloud_run:${message.workspaceId}:${message.provider}`;
     case "evaluation":
       return `evaluation:${message.evaluationId}`;
     case "text":
@@ -265,6 +268,61 @@ export async function renderOperatorPing(
         : "";
       const who = run.startedBy ? `, started by ${esc(run.startedBy)}` : "";
       return `:tada: *${esc(run.workspace)}*: first run routed to a machine${where}${who}`;
+    }
+
+    // The workspace's first run routed to this cloud provider, while that's fresh. An evaluation's
+    // runs don't count: starting one has its own ping.
+    case "first_cloud_run": {
+      const decisions = schema.routeDecision;
+      const notEvaluation = isNull(schema.evaluation.id);
+      const fromEvaluation = and(
+        eq(schema.evaluation.repositoryId, decisions.repositoryId),
+        eq(schema.evaluation.runId, decisions.runId),
+      );
+      const [run] = await db
+        .select({
+          workspace: schema.workspace.name,
+          repository: schema.githubRepository.fullName,
+          runId: decisions.runId,
+          startedBy: decisions.startedByLogin,
+          createdAt: decisions.createdAt,
+        })
+        .from(decisions)
+        .innerJoin(schema.workspace, eq(schema.workspace.id, decisions.workspaceId))
+        .leftJoin(schema.githubRepository, eq(schema.githubRepository.id, decisions.repositoryId))
+        .leftJoin(schema.evaluation, fromEvaluation)
+        .where(
+          and(
+            eq(decisions.step, message.provider),
+            eq(decisions.workspaceId, message.workspaceId),
+            notEvaluation,
+          ),
+        )
+        .orderBy(asc(decisions.createdAt), asc(decisions.id))
+        .limit(1);
+      if (!run || !fresh(run.createdAt) || (await exclusions()).ours.has(message.workspaceId))
+        return null;
+      // Whether an earlier run went to another cloud provider, or this is their first.
+      const [earlier] = await db
+        .select({ id: decisions.id })
+        .from(decisions)
+        .leftJoin(schema.evaluation, fromEvaluation)
+        .where(
+          and(
+            eq(decisions.workspaceId, message.workspaceId),
+            inArray(decisions.step, [...HOSTED_PROVIDER_IDS]),
+            ne(decisions.step, message.provider),
+            lt(decisions.createdAt, run.createdAt),
+            notEvaluation,
+          ),
+        )
+        .limit(1);
+      const where = run.repository
+        ? ` in ${githubLink(`${run.repository}/actions/runs/${run.runId}`, run.repository)}`
+        : "";
+      const first = earlier ? "" : " (first cloud runner)";
+      const who = run.startedBy ? `, started by ${esc(run.startedBy)}` : "";
+      return `:cloud: *${esc(run.workspace)}*: first run routed to *${esc(providerName(message.provider))}*${first}${where}${who}`;
     }
 
     // Someone's first Mac app hello (mac_app_first_use, written by MachineLink). Quiet for
@@ -511,17 +569,26 @@ export async function collectOperatorPings(
   return pings.sort((a, b) => a.at - b.at).map((ping) => ping.text);
 }
 
+/** An installation about to be forgotten (the `installation.deleted` webhook), read once for every consumer. */
+export type Uninstall = {
+  workspaceId: string;
+  login: string;
+  accountType: "organization" | "personal";
+  /** Whole days it was installed. */
+  days: number;
+};
+
 /**
- * The "App uninstalled" text for an installation about to be forgotten (the `installation.deleted`
- * webhook), or null when it stays quiet: our own and test workspaces, and a workspace that's
- * already gone (an operator delete).
+ * The installation an `installation.deleted` webhook is about to forget, or null when it stays
+ * quiet: our own and test workspaces, and a workspace that's already gone (an operator delete).
+ * The Slack ping (pingUninstall) and the PostHog event (product-events.ts) both use it.
  */
-export async function uninstallPingText(
+export async function readUninstall(
   env: Env,
   db: Db,
   installationId: number,
   now = Date.now(),
-): Promise<string | null> {
+): Promise<Uninstall | null> {
   const [install] = await db
     .select({
       id: schema.workspace.id,
@@ -539,11 +606,30 @@ export async function uninstallPingText(
   if (!install) return null;
   const { ours } = await loadExclusions(db, parseGithubIds(env.OPERATOR_PINGS_IGNORE_GITHUB_IDS));
   if (ours.has(install.id)) return null;
-  const kind = install.type === "Organization" ? "org" : "personal account";
-  const days = Math.floor((now - install.createdAt.getTime()) / DAY_MS);
+  return {
+    workspaceId: install.id,
+    login: install.login,
+    accountType: install.type === "Organization" ? "organization" : "personal",
+    days: Math.floor((now - install.createdAt.getTime()) / DAY_MS),
+  };
+}
+
+/** The "App uninstalled" text for an installation about to be forgotten, or null (readUninstall). */
+export async function uninstallPingText(
+  env: Env,
+  db: Db,
+  installationId: number,
+  now = Date.now(),
+): Promise<string | null> {
+  const uninstall = await readUninstall(env, db, installationId, now);
+  return uninstall && uninstallText(uninstall);
+}
+
+function uninstallText({ login, accountType, days }: Uninstall) {
+  const kind = accountType === "organization" ? "org" : "personal account";
   const when =
     days === 0 ? "on the day it was installed" : `after ${days === 1 ? "1 day" : `${days} days`}`;
-  return `:wastebasket: App uninstalled from the ${kind} *${githubLink(install.login, install.login)}* ${when}`;
+  return `:wastebasket: App uninstalled from the ${kind} *${githubLink(login, login)}* ${when}`;
 }
 
 /**
@@ -551,12 +637,10 @@ export async function uninstallPingText(
  * is left for the consumer to read afterwards. A failure is logged, never thrown, so the uninstall
  * still goes through.
  */
-export async function pingUninstall(env: Env, db: Db, installationId: number, now = Date.now()) {
+export async function pingUninstall(env: Env, uninstall: Uninstall) {
   if (!env.OPERATOR_SLACK_WEBHOOK_URL) return false;
   try {
-    const text = await uninstallPingText(env, db, installationId, now);
-    if (!text) return false;
-    await enqueueOperatorPing({ kind: "text", text });
+    await enqueueOperatorPing({ kind: "text", text: uninstallText(uninstall) });
     return true;
   } catch (error) {
     log.error("operator.uninstall_ping_failed", "uninstall ping not sent", { error });

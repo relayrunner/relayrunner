@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, test } from "vitest";
 import { app } from "./app.ts";
 import type { Env } from "./env.ts";
 import * as testing from "./testing.ts";
+import { createDb, schema } from "./db/index.ts";
 
 let env: Env;
 
@@ -53,6 +54,7 @@ describe("workspaces", () => {
       }),
       role: "owner",
       ownerPending: false,
+      provider: null,
       installations: [expect.objectContaining({ id: workspace.installationId })],
     });
 
@@ -419,6 +421,52 @@ describe("machine counts (#136)", () => {
   });
 });
 
+describe("setup status", () => {
+  test("says whether the workspace has a runner and has routed a job", async () => {
+    const { user, cookie } = await signIn();
+    const { workspace, cookie: jar } = await createWorkspace(cookie, "Setup", "setup-status");
+    const read = async () => (await call("/workspaces/current/setup", jar)).json();
+
+    expect(await read()).toEqual({ runners: false, routed: false });
+
+    // A pending machine (no os yet) doesn't count; a claimed one does.
+    await env.DB.prepare(
+      `insert into machine (id, user_id, name, os, arch, created_at, updated_at)
+       values ('setup-pending', ?, 'pending', null, null, 1, 1), ('setup-mac', ?, 'mac', 'macos', 'arm64', 1, 1)`,
+    )
+      .bind(user.id, user.id)
+      .run();
+    await env.DB.prepare(
+      "insert into machine_workspace (machine_id, workspace_id, created_at) values ('setup-pending', ?, 1)",
+    )
+      .bind(workspace.id)
+      .run();
+    expect(await read()).toEqual({ runners: false, routed: false });
+    await env.DB.prepare(
+      "insert into machine_workspace (machine_id, workspace_id, created_at) values ('setup-mac', ?, 1)",
+    )
+      .bind(workspace.id)
+      .run();
+    expect(await read()).toEqual({ runners: true, routed: false });
+
+    await createDb(env.DB)
+      .insert(schema.routeDecision)
+      .values({
+        workspaceId: workspace.id,
+        repositoryId: 1,
+        runId: 1,
+        runAttempt: 1,
+        step: "github",
+        runner: "ubuntu-latest",
+        skipped: [],
+        notInOrder: [],
+        machine: [],
+        github: ["ubuntu-latest"],
+      });
+    expect(await read()).toEqual({ runners: true, routed: true });
+  });
+});
+
 describe("skipping runners that stop picking up jobs", () => {
   const cleared: string[] = [];
   const unhealthy = [{ key: "depot", label: "depot-ubuntu-24.04", misses: 3, retryAt: 1 }];
@@ -450,7 +498,7 @@ describe("skipping runners that stop picking up jobs", () => {
     expect(await read.json()).toEqual({ enabled: true, unhealthy });
 
     const off = await request(`${workspace.id}/provider-health`, jar, "PUT", { enabled: false });
-    expect(await off.json()).toEqual({ enabled: false });
+    expect(await off.json()).toEqual({ enabled: false, previous: true });
     const again = await request(`${workspace.id}/provider-health`, jar);
     expect(await again.json()).toMatchObject({ enabled: false });
 
@@ -462,7 +510,7 @@ describe("skipping runners that stop picking up jobs", () => {
     const { cookie } = await signIn();
     const { workspace, cookie: jar } = await createWorkspace(cookie, "Ai", "ai-on");
     const read = await request(`${workspace.id}/ai`, jar);
-    expect(await read.json()).toEqual({ offAt: null });
+    expect(await read.json()).toEqual({ offAt: null, saved: false });
 
     const off = await request(`${workspace.id}/ai`, jar, "PUT", { enabled: false });
     expect(await off.json()).toEqual({ enabled: false, previous: true });
@@ -470,13 +518,53 @@ describe("skipping runners that stop picking up jobs", () => {
       offAt: expect.any(String),
     });
     await request(`${workspace.id}/ai`, jar, "PUT", { enabled: true });
-    expect(await (await request(`${workspace.id}/ai`, jar)).json()).toEqual({ offAt: null });
+    expect(await (await request(`${workspace.id}/ai`, jar)).json()).toEqual({
+      offAt: null,
+      saved: false,
+    });
 
     const member = await testing.joinWorkspace(env, workspace.id, "member");
     const denied = await request(`${workspace.id}/ai`, member.cookie, "PUT", { enabled: false });
     expect(denied.status).toBe(403);
     const bad = await request(`${workspace.id}/ai`, jar, "PUT", { enabled: "yes" });
     expect(bad.status).toBe(400);
+  });
+
+  test("turning AI off keeps its saved answers; deleting them is a separate owner action", async () => {
+    const { cookie } = await signIn();
+    const { workspace, cookie: jar } = await createWorkspace(cookie, "Ai", "ai-answers");
+    const db = createDb(env.DB);
+    await db.insert(schema.jobType).values({
+      workspaceId: workspace.id,
+      repositoryId: 1,
+      workflow: "CI",
+      job: "suite",
+      kind: "test",
+      confidence: 0.9,
+      classifiedAt: new Date(),
+    });
+    await db.insert(schema.aiCache).values({
+      key: `ai-answers-${workspace.id}`,
+      workspaceId: workspace.id,
+      feature: "failure_cause",
+      answers: "{}",
+      expiresAt: new Date(Date.now() + 86_400_000),
+    });
+
+    await request(`${workspace.id}/ai`, jar, "PUT", { enabled: false });
+    expect(await (await request(`${workspace.id}/ai`, jar)).json()).toMatchObject({ saved: true });
+
+    const member = await testing.joinWorkspace(env, workspace.id, "member");
+    const denied = await request(`${workspace.id}/ai/answers`, member.cookie, "DELETE");
+    expect(denied.status).toBe(403);
+
+    const deleted = await request(`${workspace.id}/ai/answers`, jar, "DELETE");
+    expect(await deleted.json()).toEqual({ saved: false });
+    expect(await (await request(`${workspace.id}/ai`, jar)).json()).toMatchObject({ saved: false });
+    // Still off: deleting doesn't change the switch.
+    expect(await (await request(`${workspace.id}/ai`, jar)).json()).toMatchObject({
+      offAt: expect.any(String),
+    });
   });
 
   test("retries are off by default, and an owner turns them on", async () => {

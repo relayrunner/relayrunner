@@ -6,7 +6,6 @@
  */
 import PageMeta from "../components/PageMeta.astro";
 import SiteFooter from "../components/SiteFooter.astro";
-import LaunchBanner from "../components/LaunchBanner.astro";
 import SiteHeader from "../components/SiteHeader.astro";
 import "../style.css";
 import "../styles/solutions.css";
@@ -28,13 +27,12 @@ const { title, description, path, image, imageAlt } = Astro.props;
 <!doctype html>
 <html lang="en">
   <head>
-    <PageMeta title={`${title} · relayrunner`} {description} {path} {image} {imageAlt}>
+    <PageMeta title={`${title} · RelayRunner`} {description} {path} {image} {imageAlt}>
       <slot name="head" />
     </PageMeta>
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
-    <LaunchBanner />
     <SiteHeader />
     <main id="main">
       <slot />

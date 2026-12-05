@@ -50,6 +50,10 @@ export const user = sqliteTable("user", {
   // The IANA time zone the dashboard shows their times and days in (routes/me.ts). Null follows
   // the browser's zone.
   timeZone: text("time_zone"),
+  // When they turned off product analytics (Settings › Profile, routes/me.ts). Null shares usage
+  // analytics: the dashboard loads PostHog and the API's product events (operator/product-events.ts)
+  // carry their id. Set, the dashboard sends nothing and the API sends nothing under their id.
+  analyticsOffAt: integer("analytics_off_at", { mode: "timestamp_ms" }),
   ...timestamps,
 });
 
@@ -215,6 +219,10 @@ export const githubInstallation = sqliteTable("github_installation", {
   // 'all' or 'selected': whether the App sees every repo in the account or a chosen list.
   repositorySelection: text("repository_selection").notNull().default("all"),
   suspendedAt: integer("suspended_at", { mode: "timestamp_ms" }),
+  // The permissions the account granted, by GitHub's name ("pull_requests": "write"), from
+  // installation webhooks and the hourly GET /app/installations. Null until one says. Compared
+  // with what the App asks for (src/github/app-permissions.ts) to tell owners to accept new ones.
+  permissions: text("permissions", { mode: "json" }).$type<Record<string, string>>(),
   // When GitHub's view in this row was observed (a webhook's receivedAt, or a GET
   // /user/installations read). The queue is unordered and retries, so an older observation
   // never overwrites a newer one.
@@ -339,6 +347,10 @@ export const machine = sqliteTable(
     // The size of each job's VM (the hello's `vm`). Null when jobs run on the machine itself.
     vmCpus: integer("vm_cpus"),
     vmMemoryGb: integer("vm_memory_gb"),
+    // How much each repo's tool cache and Docker disk may hold between that VM's jobs (the hello's
+    // `vm.cacheGb`, `vm.dockerCacheGb`), 0 when turned off. Null from CLIs that don't say.
+    vmCacheGb: integer("vm_cache_gb"),
+    vmDockerCacheGb: integer("vm_docker_cache_gb"),
     // SHA-256 (hex) of the machine token. The token itself is only ever shown to the CLI.
     tokenHash: text("token_hash").unique(),
     // SHA-256 (hex) of the token the gateway sent to replace it on the machine's last connect,
@@ -619,6 +631,25 @@ export const jobTimingDaily = sqliteTable(
   ],
 );
 
+// Jobs a pick routed and their billed minutes, per installation and UTC day, for the Usage page's
+// "Jobs routed" and "Minutes routed" past job_timing's raw retention. The hourly rollup adds each
+// day as it leaves job_timing (src/reports/routed-jobs.ts), so a job is counted in one table or the
+// other. Unlike the other rollups it is never purged: it is the lasting count of what the router
+// did. Goes away with its installation.
+export const routedJobDay = sqliteTable(
+  "routed_job_day",
+  {
+    installationId: integer("installation_id")
+      .notNull()
+      .references(() => githubInstallation.id, { onDelete: "cascade" }),
+    // The UTC midnight starting the day the jobs finished on.
+    day: integer("day", { mode: "timestamp_ms" }).notNull(),
+    jobs: integer("jobs").notNull().default(0),
+    billedMinutes: integer("billed_minutes").notNull().default(0),
+  },
+  (table) => [primaryKey({ columns: [table.installationId, table.day] })],
+);
+
 // How many jobs finished, by result, for Admin › Jobs (src/ingest/job-counts.ts). Each job is counted
 // once, when job_timing first sees it finish, into three rollups so no read grows with jobs, and
 // the chart's doesn't grow with installations either: every installation per hour, each
@@ -723,7 +754,7 @@ export const runnerWaitDay = sqliteTable(
 );
 
 // What each GitHub account spent on each priced hosted provider per UTC calendar month, at list
-// prices, counted once when job_timing first records a job finished (src/providers/provider-spend.ts). A
+// prices, counted once when job_timing first records a job finished (src/providers/prices/provider-spend.ts). A
 // hosted step with a spend limit reads its row when it's reached, so the check is one key lookup.
 // Months that start before JOB_TIMING_RETENTION_DAYS are purged hourly.
 export const providerSpendMonth = sqliteTable(
@@ -780,8 +811,9 @@ export const workflowRun = sqliteTable(
     headBranch: text("head_branch"),
     headSha: text("head_sha").notNull(),
     pullRequestNumber: integer("pull_request_number"),
-    // The coding agent the run came from (AgentId in @relayrunner/api-types), from the account that
-    // started it or a trailer in its head commit's message. Null for none, and for runs stored before it was read.
+    // The coding agents the run came from (AgentIds in @relayrunner/api-types, comma-separated), from
+    // the account that started it, then the co-author trailers in its head commit's message. Null
+    // for none, and for runs stored before it was read.
     agent: text("agent"),
     // 'requested', 'queued', 'in_progress' or 'completed'.
     status: text("status").notNull(),
@@ -819,6 +851,17 @@ export const pullRequest = sqliteTable(
     openedAt: integer("opened_at", { mode: "timestamp_ms" }),
     mergedAt: integer("merged_at", { mode: "timestamp_ms" }),
     closedAt: integer("closed_at", { mode: "timestamp_ms" }),
+    // From deliveries since #1014; null on older rows. The login of the account that opened it, and
+    // of its first assignee (who asked, when an agent's account opened it).
+    authorLogin: text("author_login"),
+    assigneeLogin: text("assignee_login"),
+    // Its branch and the branch it merges into.
+    headRef: text("head_ref"),
+    baseRef: text("base_ref"),
+    // Its size at the latest delivery: lines added and deleted, and files changed.
+    additions: integer("additions"),
+    deletions: integer("deletions"),
+    changedFiles: integer("changed_files"),
     // The pull request's updated_at on GitHub. Deliveries are unordered, so a row only takes a newer one.
     githubUpdatedAt: integer("github_updated_at", { mode: "timestamp_ms" }).notNull(),
     ...timestamps,
@@ -894,6 +937,59 @@ export const pullRequestPaths = sqliteTable(
     primaryKey({ columns: [table.repositoryId, table.pullRequestNumber] }),
     // The retention purge, across all installations.
     index("pull_request_paths_read_idx").on(table.readAt),
+  ],
+);
+
+// The failing tests each workflow's latest finished run on a pull request reported, for the comment
+// that lists them (src/checks/failing-tests-comment.ts). Written once a run fails a test, and from
+// then on by every later run of a workflow on that pull request, so fixed tests can be shown. Gone
+// with the installation.
+export const pullRequestTestFailures = sqliteTable(
+  "pull_request_test_failures",
+  {
+    installationId: integer("installation_id")
+      .notNull()
+      .references(() => githubInstallation.id, { onDelete: "cascade" }),
+    repositoryId: integer("repository_id").notNull(),
+    pullRequestNumber: integer("pull_request_number").notNull(),
+    // The workflow's id, or its name when GitHub sent no id.
+    workflow: text("workflow").notNull(),
+    headSha: text("head_sha").notNull(),
+    // The run these came from. Deliveries are unordered, so a row only takes a newer run.
+    runId: integer("run_id").notNull(),
+    runAttempt: integer("run_attempt").notNull(),
+    failing: text("failing", { mode: "json" })
+      .$type<{ name: string; job: string; url: string }[]>()
+      .notNull(),
+    // Tests an earlier run failed that pass now.
+    fixed: text("fixed", { mode: "json" }).$type<string[]>().notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    primaryKey({ columns: [table.repositoryId, table.pullRequestNumber, table.workflow] }),
+    index("pull_request_test_failures_installation_idx").on(table.installationId),
+  ],
+);
+
+// The comment listing a pull request's failing tests: its id on GitHub, so later runs edit it, and
+// the body last written, so an edit that changes nothing isn't sent. `dismissedAt` is set when
+// someone deleted it, and then it isn't posted again on that pull request.
+export const pullRequestTestComment = sqliteTable(
+  "pull_request_test_comment",
+  {
+    installationId: integer("installation_id")
+      .notNull()
+      .references(() => githubInstallation.id, { onDelete: "cascade" }),
+    repositoryId: integer("repository_id").notNull(),
+    pullRequestNumber: integer("pull_request_number").notNull(),
+    commentId: integer("comment_id"),
+    body: text("body"),
+    dismissedAt: integer("dismissed_at", { mode: "timestamp_ms" }),
+    ...timestamps,
+  },
+  (table) => [
+    primaryKey({ columns: [table.repositoryId, table.pullRequestNumber] }),
+    index("pull_request_test_comment_installation_idx").on(table.installationId),
   ],
 );
 
@@ -1004,6 +1100,9 @@ export const autoJob = sqliteTable(
     cpus: integer("cpus"),
     // A runner order key to try before the rest of the order, or null for the order as it is.
     first: text("first"),
+    // The providers a relay that names labels instead of `auto` pins the job to, as of its last pick,
+    // or null for an auto relay. A pinned job runs on its labels, so size and first don't apply.
+    pinned: text("pinned", { mode: "json" }).$type<string[]>(),
     updatedBy: text("updated_by").references(() => user.id, { onDelete: "set null" }),
     updatedAt: integer("updated_at", { mode: "timestamp_ms" }),
     // The job's last pick. 0 for a size saved before the job's repo routed (planAutoJobs), which
@@ -1116,7 +1215,7 @@ export const routeDecision = sqliteTable(
 );
 
 // GitHub Actions usage this billing cycle from each org's billing usage report (#116,
-// src/providers/actions-billing.ts): one row per installation, cycle, repo and SKU, summed over the cycle's
+// src/providers/minutes/actions-billing.ts): one row per installation, cycle, repo and SKU, summed over the cycle's
 // days and replaced on every poll. Keyed by installation, never workspace, because each GitHub
 // account has its own included quota.
 export const actionsUsage = sqliteTable(
@@ -1152,7 +1251,7 @@ export const actionsUsage = sqliteTable(
 
 // Each UTC day's private-repo Actions minutes this cycle (Linux 2-core quota minutes), so the
 // dashboard can project when an account's included minutes run out at its recent pace
-// (src/providers/minutes-projection.ts). Every poll replaces the installation's rows, so only the
+// (src/providers/minutes/minutes-projection.ts). Every poll replaces the installation's rows, so only the
 // current cycle is kept.
 export const actionsUsageDay = sqliteTable(
   "actions_usage_day",
@@ -1527,7 +1626,7 @@ export const providerPrice = sqliteTable(
   ],
 );
 
-/** The daily price check's last run per provider's price page (apps/api/src/providers/price-check.ts). */
+/** The daily price check's last run per provider's price page (apps/api/src/providers/prices/price-check.ts). */
 export const priceCheck = sqliteTable("price_check", {
   provider: text("provider").primaryKey(),
   checkedAt: integer("checked_at", { mode: "timestamp_ms" }).notNull(),
@@ -1561,7 +1660,7 @@ export const runnerRelease = sqliteTable("runner_release", {
 });
 
 /**
- * Providers as operators saved them in the admin (apps/api/src/routes/admin-providers.ts), on top of
+ * Providers as operators saved them in the admin (apps/api/src/providers/routes/admin-providers.ts), on top of
  * the code list in @relayrunner/providers (see its catalog.ts). A row for a provider in code
  * replaces its text and links; a row with a new id adds a provider, matched by its label prefixes.
  * Deleting a row puts a provider in code back as it was, or removes an added one.
@@ -1592,6 +1691,21 @@ export const provider = sqliteTable("provider", {
     .$onUpdate(() => new Date()),
 });
 
+// The workspace that speaks for a provider: its own GitHub organization's. An operator links them
+// in Admin › Providers; that workspace's owners and admins then edit the provider's listing and
+// price file on its Provider page, and get told when the file can't be read.
+export const providerWorkspace = sqliteTable("provider_workspace", {
+  provider: text("provider").primaryKey(),
+  workspaceId: text("workspace_id")
+    .notNull()
+    .unique()
+    .references(() => workspace.id, { onDelete: "cascade" }),
+  linkedBy: text("linked_by").notNull(),
+  linkedAt: integer("linked_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
 // Emails a person turned off, one row per type (src/notifications.ts lists the types). No row
 // means the email is on. Emails that keep an account safe, like a machine taken over, always send.
 export const notificationSetting = sqliteTable(
@@ -1609,10 +1723,30 @@ export const notificationSetting = sqliteTable(
   (table) => [primaryKey({ columns: [table.userId, table.type] })],
 );
 
+// One workspace's choice for an email about a workspace (the weekly digest, integration problems),
+// which wins over the person's notificationSetting for that type. No row follows that setting.
+export const notificationWorkspaceSetting = sqliteTable(
+  "notification_workspace_setting",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id, { onDelete: "cascade" }),
+    type: text("type").notNull(),
+    enabled: integer("enabled", { mode: "boolean" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.workspaceId, table.type] })],
+);
+
 // A third-party runner provider account a workspace connected for real usage and billing
-// (src/provider-billing): the read-only API token its owner or an admin pasted, encrypted with
-// PROVIDER_TOKEN_KEY (src/providers/provider-tokens.ts). The token is never sent back; the dashboard sees
-// only its last four characters. The hourly cron syncs each connection (src/providers/provider-sync.ts).
+// (src/providers/connections/billing): the read-only API token its owner or an admin pasted, encrypted with
+// PROVIDER_TOKEN_KEY (src/providers/connections/provider-tokens.ts). The token is never sent back; the dashboard sees
+// only its last four characters. The hourly cron syncs each connection (src/providers/connections/provider-sync.ts).
 export const providerConnection = sqliteTable(
   "provider_connection",
   {
@@ -1701,7 +1835,7 @@ export const providerDailyUsage = sqliteTable(
 
 // Where a workspace sends its CI traces (Settings → Telemetry, src/telemetry): each finished run
 // and job as OpenTelemetry spans, POSTed to `endpoint` as OTLP/HTTP JSON. The header values (API
-// keys) are one JSON object, encrypted like provider tokens (src/providers/provider-tokens.ts) and never sent
+// keys) are one JSON object, encrypted like provider tokens (src/providers/connections/provider-tokens.ts) and never sent
 // back; the dashboard sees each header's name and last four characters. One per workspace.
 // How a telemetry export or log bucket is doing, and which jobs' logs it takes. Both tables have
 // these, so src/telemetry/otlp.ts records sends the same way for either.
@@ -1841,7 +1975,7 @@ export const aiCache = sqliteTable(
   },
   (table) => [
     index("ai_cache_expires_idx").on(table.expiresAt),
-    // Turning off AI deletes a workspace's answers (setWorkspaceAi).
+    // Deleting a workspace's saved answers (deleteAiAnswers).
     index("ai_cache_workspace_idx").on(table.workspaceId),
   ],
 );
@@ -1881,7 +2015,7 @@ export const healthIssue = sqliteTable(
     // What failed, e.g. "cron:syncRunnerReleases", "task:signals:<installation id>" or
     // "integration:app-suspended:<workspace id>".
     key: text("key").primaryKey(),
-    // A HEALTH_ISSUE_KINDS id: "cron", "task" or "integration".
+    // A HEALTH_ISSUE_KINDS id, such as "cron", "task" or "integration".
     kind: text("kind").notNull(),
     // The latest error, cut short, or what's wrong with an integration.
     error: text("error").notNull(),
@@ -1947,4 +2081,28 @@ export const evaluation = sqliteTable(
     uniqueIndex("evaluation_run_idx").on(table.repositoryId, table.runId),
     index("evaluation_workspace_idx").on(table.workspaceId, table.createdAt),
   ],
+);
+
+// Stripe events the webhook (src/stripe/webhook.ts) has received, one row per event id. Stripe
+// delivers at least once and retries for days, so this is what makes handling an event happen once:
+// a redelivery of a processed event is acknowledged and skipped. Only what identifies the event is
+// kept; the payload stays in Stripe (Workbench › Events).
+export const stripeEvent = sqliteTable(
+  "stripe_event",
+  {
+    // evt_...
+    id: text("id").primaryKey(),
+    type: text("type").notNull(),
+    livemode: integer("livemode", { mode: "boolean" }).notNull(),
+    // The id of the object the event is about (cus_..., cs_..., pi_...), when it has one.
+    objectId: text("object_id"),
+    // When Stripe created the event, and when it first reached us.
+    stripeCreatedAt: integer("stripe_created_at", { mode: "timestamp_ms" }).notNull(),
+    receivedAt: integer("received_at", { mode: "timestamp_ms" }).notNull(),
+    // Set once a handler finished without throwing (or there was no handler for the type). Null
+    // with an `error` means the last delivery failed and Stripe will retry it.
+    processedAt: integer("processed_at", { mode: "timestamp_ms" }),
+    error: text("error"),
+  },
+  (table) => [index("stripe_event_received_idx").on(table.receivedAt)],
 );

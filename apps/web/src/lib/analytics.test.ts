@@ -1,15 +1,17 @@
 import { describe, expect, test } from "vitest";
-import { analyticsEnabled } from "./analytics";
+import { scrubUrl } from "./analytics";
 
-describe("analyticsEnabled", () => {
-  test("sends from production builds on the live domain, whichever it is", () => {
-    expect(analyticsEnabled("app.relayrunner.app", true)).toBe(true);
-    expect(analyticsEnabled("app.relayrunner.dev", true)).toBe(true);
+describe("scrubUrl", () => {
+  test("drops the values of parameters that can name a repo, workflow or person", () => {
+    expect(
+      scrubUrl("https://app.relayrunner.dev/usage?repo=acme%2Fsecret&range=7d&person=ada#top"),
+    ).toBe("https://app.relayrunner.dev/usage?repo=&range=7d&person=");
   });
 
-  test("stays off in dev builds, on localhost and on preview URLs", () => {
-    expect(analyticsEnabled("app.relayrunner.app", false)).toBe(false);
-    expect(analyticsEnabled("localhost", true)).toBe(false);
-    expect(analyticsEnabled("feat-x-relayrunner-app.relayrun.workers.dev", true)).toBe(false);
+  test("leaves a URL with no parameters, or one it can't read, as it is", () => {
+    expect(scrubUrl("https://app.relayrunner.dev/runners")).toBe(
+      "https://app.relayrunner.dev/runners",
+    );
+    expect(scrubUrl("not a url")).toBe("not a url");
   });
 });

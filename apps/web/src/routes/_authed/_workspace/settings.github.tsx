@@ -137,6 +137,8 @@ function ConnectedOrg({
   refreshing: boolean;
 }) {
   const { accountLogin, repositorySelection, suspendedAt, settingsUrl } = installation;
+  const features = (installation.missingPermissions ?? []).map((m) => m.feature);
+  const action = suspendedAt ? "Fix" : features.length ? "Review" : "Manage";
   return (
     <li className="grid gap-2 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
@@ -156,14 +158,15 @@ function ConnectedOrg({
               href={settingsUrl}
               target="_blank"
               rel="noreferrer"
-              aria-label={`${suspendedAt ? "Fix" : "Manage"} ${accountLogin} on GitHub`}
+              aria-label={`${action} ${accountLogin} on GitHub`}
             >
-              {suspendedAt ? "Fix on GitHub" : "Manage on GitHub"}
+              {action} on GitHub
               <ExternalLink aria-hidden />
             </a>
           </Button>
         </div>
       </div>
+      {!suspendedAt && features.length > 0 && <PendingPermissions features={features} />}
       {/* A suspended installation can't get a token, so there's nothing to read. */}
       {minutes && (
         <ActionsMinutes
@@ -176,6 +179,19 @@ function ConnectedOrg({
         {!suspendedAt && <ApiUsage installationId={installation.id} />}
       </SectionBoundary>
     </li>
+  );
+}
+
+/**
+ * New permissions the App asked for that an owner hasn't accepted on GitHub yet, and the features
+ * that stay off until they do. Accepting happens on the installation's GitHub page.
+ */
+function PendingPermissions({ features }: { features: string[] }) {
+  return (
+    <p className="text-muted-foreground">
+      GitHub is waiting for an owner of this account to accept new permissions. Until then,{" "}
+      {features.length === 1 ? "this is off" : "these are off"}: {features.join(", ")}.
+    </p>
   );
 }
 
@@ -207,7 +223,8 @@ function PullRequestChecks({ workspaceId }: { workspaceId: string }) {
         <CardTitle className="text-sm">Pull request checks</CardTitle>
         <CardDescription>
           Each repo turns on its checks in <code>relayrunner.yml</code> on its default branch. To
-          change them, edit that file.{" "}
+          change them, edit that file. The comment listing a pull request's failing tests is on for
+          every repo until its file sets <code>comments: {"{ failing-tests: false }"}</code>.{" "}
           <a
             className="text-foreground underline underline-offset-2"
             href={`${DOCS_URL}/concepts/optimized-checks`}

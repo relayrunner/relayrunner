@@ -59,7 +59,7 @@ export interface RunFailures {
 // Colour codes: ESC, then "[...m".
 // oxlint-disable-next-line no-control-regex
 export const ANSI = /\u001b\[[0-9;]*m/g;
-const TIMESTAMP = /^\d{4}-\d\d-\d\dT[\d:.]+Z ?/;
+export const TIMESTAMP = /^\d{4}-\d\d-\d\dT[\d:.]+Z ?/;
 
 /**
  * The part of a log worth reading: up to MAX_LINES lines ending at its last `##[error]` line (or

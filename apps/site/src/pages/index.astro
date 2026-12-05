@@ -7,13 +7,11 @@ import PageMeta from "../components/PageMeta.astro";
 import SiteFooter from "../components/SiteFooter.astro";
 import MacAppPreview from "../components/MacAppPreview.astro";
 import Screenshot from "../components/Screenshot.astro";
-import LaunchBanner from "../components/LaunchBanner.astro";
 import SiteHeader from "../components/SiteHeader.astro";
-import ProviderLogo from "../components/docs/ProviderLogo.astro";
 import { setupPrompt } from "../lib/agent-setup";
 import { CHANGELOG_ID, latestUpdates, type UpdateType } from "../lib/changelog";
 import { INTEGRATION_IDS, integrationPath } from "../lib/integrations";
-import { PROVIDERS } from "../lib/providers";
+import { brandFill, HOME_HIGHLIGHTS, STRENGTHS_AS_OF } from "../lib/strengths";
 import "../style.css";
 
 const site = Astro.site!.origin;
@@ -40,8 +38,29 @@ const UPDATE_ICONS: Record<UpdateType, string> = {
   Reliability:
     '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
 };
-// Provider tiles: every integration without a card above.
-const MORE_PROVIDERS = INTEGRATION_IDS.filter((id) => id !== "blacksmith" && id !== "github");
+// Providers bento: your machines, the two runners whose minutes come with a plan, a few runner
+// clouds filled in their brand color with what each is good for (HOME_HIGHLIGHTS; main.ts rotates
+// them through five slots), then every other logo.
+const PLAN_CARDS = [
+  {
+    id: "github",
+    color: undefined,
+    name: "GitHub-hosted",
+    line: "Your included minutes, capped so you never pay overage.",
+  },
+  {
+    id: "blacksmith",
+    color: "#eef046",
+    name: "Blacksmith",
+    line: "Your Blacksmith plan minutes, used alongside the rest.",
+  },
+] as const;
+const MORE_LOGOS = [
+  "/providers/self-hosted.svg",
+  ...INTEGRATION_IDS.filter((id) => !PLAN_CARDS.some((plan) => plan.id === id)).map(
+    (id) => `/providers/${id}.svg`,
+  ),
+];
 // Structured data for search engines and agents: the project and what it is. Keywords use terms
 // that appear on the page.
 const structuredData = {
@@ -65,6 +84,13 @@ const structuredData = {
       operatingSystem: "macOS, Linux",
       keywords: "GitHub Actions, self-hosted runners, CI runner",
       license: "https://www.apache.org/licenses/LICENSE-2.0",
+      // Free and open source; providers bill their own minutes (FAQ).
+      offers: {
+        "@type": "Offer",
+        price: "0",
+        priceCurrency: "USD",
+        url: `${site}/docs/reference/faq#is-relayrunner-free`,
+      },
       softwareHelp: `${site}/docs`,
       publisher: { "@id": `${site}/#organization` },
     },
@@ -76,9 +102,9 @@ const structuredData = {
 <html lang="en">
   <head>
     <PageMeta
-      title="relayrunner: one router for every GitHub Actions runner"
-      description="Send each GitHub Actions job to the first free runner in your order: your own machines, self-hosted runners, Blacksmith or GitHub-hosted. Change the order any time without editing your workflows."
-      shareDescription="Send each GitHub Actions job to the first free runner in your order: your machines, self-hosted runners, Blacksmith or GitHub-hosted. No workflow changes."
+      title="RelayRunner: one router for every GitHub Actions runner"
+      description="Send each GitHub Actions job to the first free runner in your order, from your machines to hosted runners. Change runners and sizes without editing workflows."
+      shareDescription="Send each GitHub Actions job to the first free runner in your order, from your machines to hosted runners. Change runners and sizes without editing workflows."
       path="/"
     >
       <link rel="alternate" type="text/markdown" href="/index.md" />
@@ -90,13 +116,12 @@ const structuredData = {
   <body>
     <a class="skip" href="#main">Skip to content</a>
 
-    <LaunchBanner />
     <SiteHeader home />
 
     <main id="main">
       <!-- Hero -->
       <section class="hero wrap" id="top">
-        <img class="mascot" src="/mascot.webp" alt="" width="240" height="317" />
+        <img class="mascot" src="/mascot.webp" alt="The RelayRunner mascot" width="240" height="317" />
         <h1>One router for <span class="hl">every CI&nbsp;runner</span></h1>
         <p class="lede">
           Route GitHub Actions jobs across multiple runners. Use your included minutes, self-hosted
@@ -256,51 +281,91 @@ const structuredData = {
               Each provider is a step in your runner order. Add, reorder or remove them in the
               dashboard.
             </p>
-            <a class="feature-link" href="/integrations">Providers →</a>
+            <a class="feature-link" href="/integrations">Supported providers →</a>
           </div>
         </div>
-        <ul class="provider-grid">
-          <li class="provider-card">
-            <img src="/providers/machines.svg" alt="" width="48" height="48" />
-            <h3>Personal runners</h3>
-            <p>
-              Mac and Linux computers you connect with one command.
+        <ul class="bento">
+          <li class="bento-machines">
+            <p class="bento-machines-head">
+              <img src="/providers/machines.svg" alt="" width="40" height="40" />
+              <b>Your machines</b>
             </p>
-            <code class="provider-cmd">npx relayrunner connect</code>
-          </li>
-          <li class="provider-card">
-            <img src="/providers/self-hosted.svg" alt="" width="48" height="48" />
-            <h3>Self-hosted runners</h3>
-            <p>The runners already registered in your GitHub org. Nothing to change.</p>
-          </li>
-          <li class="provider-card">
-            <img src="/providers/blacksmith.svg" alt="" width="48" height="48" />
-            <h3>Blacksmith</h3>
-            <p>Connect your Blacksmith account and place it anywhere in your order.</p>
-          </li>
-          <li class="provider-card">
-            <img src="/providers/github.svg" alt="" width="48" height="48" />
-            <h3>GitHub-hosted</h3>
-            <p>
-              The minutes included in your plan, with a cap so you don't pay overage.
+            <h3>Run CI on the computers you own.</h3>
+            <p class="bento-machines-body">
+              A connected Mac or Linux machine takes your jobs while it's online. Workflows stay as
+              they are.
             </p>
-          </li>
-        </ul>
-        <ul class="provider-tiles" aria-label="More providers">
-          {
-            MORE_PROVIDERS.map((id) => (
+            <ul class="bento-facts">
               <li>
-                <a href={integrationPath(id)}>
-                  <ProviderLogo id={id} size={24} />
-                  {PROVIDERS[id].name}
+                On a Mac with Apple silicon, each job runs in its own Linux VM by default, away from
+                your files.
+              </li>
+              <li>Jobs here use no runner minutes.</li>
+              <li>When the machine goes offline, jobs go to the next runner in your order.</li>
+            </ul>
+            <div class="bento-cta">
+              <div>
+                <a class="btn-go btn-lg" href="/download">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14" />
+                  </svg>
+                  Download for Mac
+                </a>
+                <small>For Apple silicon</small>
+              </div>
+              <div>
+                <button class="cmd" type="button" data-copy-inline="npx relayrunner connect">
+                  <span aria-hidden="true">$</span> <code>npx relayrunner connect</code>
+                  <span class="visually-hidden">Copy command</span>
+                </button>
+                <small>Any Mac or Linux machine</small>
+              </div>
+            </div>
+          </li>
+          {
+            PLAN_CARDS.map((plan) => (
+              <li class="bento-plan">
+                <a href={integrationPath(plan.id)} class="brand-card" {...brandFill(plan.color)}>
+                  <img src={`/providers/${plan.id}.svg`} alt="" width="32" height="32" />
+                  <b>{plan.name}</b>
+                  <span>{plan.line}</span>
                 </a>
               </li>
             ))
           }
-          <li>
-            <a class="provider-tiles-all" href="/integrations">All providers →</a>
+          {
+            HOME_HIGHLIGHTS.slice(0, 5).map((face) => (
+              <li class="bento-highlight" data-highlight>
+                <a href={face.href} class="brand-card" {...brandFill(face.color)}>
+                  <span class="brand-card-head">
+                    <img src={face.logo} alt="" width="22" height="22" data-logo />
+                    <b data-name>{face.name}</b>
+                  </span>
+                  <span class="brand-card-text">
+                    <strong data-tag>{face.tag}</strong> <span data-proof>{face.proof}</span>
+                  </span>
+                </a>
+              </li>
+            ))
+          }
+          <li class="bento-more">
+            <a href="/integrations">
+              <span class="bento-wall" aria-hidden="true">
+                {MORE_LOGOS.map((logo) => <img src={logo} alt="" width="34" height="34" />)}
+              </span>
+              <b>Many more runner clouds</b>
+              <span class="bento-more-link">See what each is good at →</span>
+            </a>
           </li>
         </ul>
+        <p class="bento-note">
+          Measured against GitHub-hosted runners by RunnersBench, {STRENGTHS_AS_OF}.
+        </p>
+        <script
+          type="application/json"
+          data-highlight-faces
+          set:html={JSON.stringify(HOME_HIGHLIGHTS)}
+        />
       </section>
 
       <!-- Switch -->

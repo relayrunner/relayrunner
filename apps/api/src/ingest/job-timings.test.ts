@@ -6,6 +6,7 @@ import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { purgeOldJobTimings, type UsageReport } from "./job-timings.ts";
+import type { ArchivedJob } from "./archive.ts";
 import * as testing from "../testing.ts";
 import { processWebhook } from "./webhook-queue.ts";
 
@@ -87,7 +88,7 @@ async function connectedWorkspace() {
       githubStateAt: new Date(),
     },
   ]);
-  return { cookie, installationId };
+  return { cookie, installationId, workspaceId: workspace.id };
 }
 
 let jobIds = 50_000;
@@ -177,7 +178,7 @@ describe("usage report", () => {
       // 2 short Linux minutes + 1 short macOS minute.
       shortCost: 0.074,
     });
-    const linux = report.byRunner.find((row) => row.runnerClass === "linux-2-core");
+    const linux = report.byRunner.find((row) => row.key === "github:linux-2-core");
     expect(linux).toMatchObject({ jobs: 4, shortJobs: 3, billedMinutes: 5, cost: 0.024 });
     // (4 billed - 147s run) * $0.006, plus the public job's free minute.
     expect(linux?.roundingCost).toBeCloseTo((4 - 147 / 60) * 0.006, 3);
@@ -189,6 +190,41 @@ describe("usage report", () => {
     // 12, 20 and 20s; 30 and 45s; 90s.
     expect(report.lengths.map((bucket) => bucket.jobs)).toEqual([0, 3, 2, 1, 0, 0, 0, 0]);
     expect(report.lengths.at(-1)?.under).toBeNull();
+  });
+
+  test("lists each provider's runners on their own, at their own prices, picks left out", async () => {
+    const { cookie, installationId } = await connectedWorkspace();
+    const blacksmith = {
+      labels: ["blacksmith-2vcpu-ubuntu-2404"],
+      runnerName: "blacksmith-1",
+      runnerGroupName: "blacksmith scale sets - blacksmith-2vcpu-ubuntu-2404",
+    };
+    await processWebhook(env, finished(installationId, 90, blacksmith));
+    await processWebhook(env, finished(installationId, 20, blacksmith));
+    await processWebhook(
+      env,
+      finished(installationId, 20, { labels: ["self-hosted"], runnerGroupName: "Default" }),
+    );
+    // The pick that routed a run: not a job of its own here, as on the rest of the page.
+    await processWebhook(
+      env,
+      finished(installationId, 5, {
+        labels: ["relayrunner"],
+        runnerName: "pick",
+        runnerGroupName: "Default",
+      }),
+    );
+
+    const report = await usage(cookie);
+    expect(report.totals.jobs).toBe(3);
+    expect(report.byRunner.map((row) => row.key).sort()).toEqual([
+      "blacksmith:blacksmith-2vcpu-ubuntu-2404",
+      "self-hosted:default",
+    ]);
+    const row = report.byRunner.find((each) => each.key.startsWith("blacksmith:"))!;
+    expect(row).toMatchObject({ jobs: 2, billedMinutes: 3, size: { vcpus: 2 } });
+    expect(row.perMinute).toBeGreaterThan(0);
+    expect(row.cost).toBeCloseTo(3 * row.perMinute, 3);
   });
 
   test("counts a job on the retry when its rollups fail to write", async () => {
@@ -467,5 +503,71 @@ describe("usage report", () => {
     await processWebhook(env, finished(installationId, 10));
     const { cookie } = await connectedWorkspace();
     expect((await usage(cookie)).totals.jobs).toBe(0);
+  });
+});
+
+describe("routed job minutes", () => {
+  test("a routed job's step and minutes go on its finished line, once", async () => {
+    const { installationId, workspaceId } = await connectedWorkspace();
+    const label = "blacksmith-2vcpu-ubuntu-2404";
+    const routed = finished(installationId, 90, { labels: [label], runnerName: "blacksmith-1" });
+    if (routed.event !== "workflow_job") throw new Error("not a job");
+    await env.DB.prepare(
+      `insert into route_decision (workspace_id, repository_id, run_id, run_attempt, step, runner, skipped, not_in_order, machine, github, hosted, created_at) values (?1, ?2, ?3, 1, 'blacksmith', ?4, '[]', '[]', '[]', '[]', '{}', ?5)`,
+    )
+      .bind(workspaceId, routed.repository.id, routed.job.runId, label, Date.now())
+      .run();
+    expect(await processWebhook(env, routed)).toMatchObject({
+      routedStep: "blacksmith",
+      billedMinutes: 2,
+      runMs: 90_000,
+    });
+    // GitHub delivering it again doesn't count the job twice.
+    expect(await processWebhook(env, routed)).not.toHaveProperty("billedMinutes");
+    // A job no pick routed, a skipped one, and a pick itself.
+    for (const job of [
+      finished(installationId, 30),
+      finished(installationId, 0, { conclusion: "skipped" }),
+      finished(installationId, 12, { labels: ["relayrunner"] }),
+    ])
+      expect(await processWebhook(env, job)).not.toHaveProperty("routedStep");
+  });
+});
+
+describe("archive", () => {
+  // Noon UTC, 75 days ago: past raw retention, so the hourly cleanup rolls the day up.
+  const day = Math.floor((Date.now() - 75 * 86_400_000) / 86_400_000) * 86_400_000;
+  const aged = (message: WebhookMessage, minutes: number) => {
+    if (message.event !== "workflow_job") throw new Error("expected a job");
+    const completed = day + 12 * 3_600_000 + minutes * 60_000;
+    message.job.startedAt = new Date(completed - 10_000).toISOString();
+    message.job.completedAt = new Date(completed).toISOString();
+    return message;
+  };
+  const kept = async (installationId: number) =>
+    createDb(env.DB)
+      .select({ id: schema.jobTiming.id })
+      .from(schema.jobTiming)
+      .where(eq(schema.jobTiming.installationId, installationId));
+
+  test("sends every job of a day before rolling it up, and keeps the day when a send fails", async () => {
+    const { installationId } = await connectedWorkspace();
+    await processWebhook(env, aged(finished(installationId, 10), 0));
+    await processWebhook(env, aged(finished(installationId, 0, { conclusion: "skipped" }), 1));
+    const db = createDb(env.DB);
+
+    const down = { send: vi.fn(async () => Promise.reject(new Error("down"))) };
+    await purgeOldJobTimings(db, Date.now(), { jobs: down });
+    expect(down.send).toHaveBeenCalled();
+    expect(await kept(installationId)).toHaveLength(2);
+
+    const jobs = { send: vi.fn<(rows: ArchivedJob[]) => Promise<void>>(async () => {}) };
+    await purgeOldJobTimings(db, Date.now(), { jobs });
+    expect(await kept(installationId)).toHaveLength(0);
+    const sent = jobs.send.mock.calls.flatMap(([rows]) => rows);
+    const ours = sent.filter((row) => row.installation_id === installationId);
+    // Skipped jobs aren't counted in the rollup, but the archive keeps them.
+    expect(ours.map((row) => row.conclusion).sort()).toEqual(["skipped", "success"]);
+    expect(Object.keys(ours[0]!)).toEqual(testing.archiveFields("ci_jobs"));
   });
 });

@@ -76,11 +76,15 @@ export const HelloMessage = z.object({
   isolated: z.object({ os, arch }).optional(),
   // The size of each job's VM when jobs run in VMs (`--cpus`, `--memory`, or the CLI's own split).
   // Missing when jobs run on the machine itself, and from CLIs older than this field. One the
-  // gateway can't read is dropped rather than failing the hello.
+  // gateway can't read is dropped rather than failing the hello. `cacheGb` and `dockerCacheGb` say
+  // how much each repo's tool cache and Docker disk may hold between jobs, 0 when turned off; both
+  // are missing from CLIs older than reporting them.
   vm: z
     .object({
       cpus: z.number().int().positive().max(10_000),
       memoryGb: z.number().int().positive().max(100_000),
+      cacheGb: z.number().int().nonnegative().max(100_000).optional().catch(undefined),
+      dockerCacheGb: z.number().int().nonnegative().max(100_000).optional().catch(undefined),
     })
     .optional()
     .catch(undefined),
@@ -97,6 +101,15 @@ export const StatusMessage = z.object({
   // The actions/runner version new jobs run on now. It changes from the one in `hello` when the
   // CLI updates the runner while connected. Missing from CLIs older than that.
   runnerVersion: z.string().min(1).optional(),
+  // Free and total space on the disk the runner works on, in MB. Missing from CLIs older than that,
+  // and dropped when it doesn't parse rather than refusing the status.
+  disk: z
+    .object({
+      freeMb: z.number().int().nonnegative(),
+      totalMb: z.number().int().positive(),
+    })
+    .optional()
+    .catch(undefined),
 });
 
 // How much CPU and memory a job used, sampled every few seconds while its runner ran. CPU is a
@@ -157,6 +170,10 @@ export const RunJob = z.object({
   // How long this job usually runs on this machine: the median of its recent successful runs
   // here, in milliseconds. Null when it hasn't run here often enough to say.
   typicalMs: z.number().int().nonnegative().nullable(),
+  // Whether the job may save to the machine's tool cache for its repo: true only for runs of the
+  // repo's default branch started by a push, a schedule or by hand. Any other job, or one sent
+  // without it, gets that cache read-only.
+  savesCache: z.boolean().optional(),
 });
 
 // Run one job: start `run.sh --jitconfig <jitConfig>` in a fresh work directory. The config is

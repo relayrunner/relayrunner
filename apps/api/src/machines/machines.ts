@@ -444,7 +444,14 @@ export function presentMachine(machine: Machine, pausedBy: string | null = null)
       : null,
     // The size of each job's VM, from its last hello. Null when its jobs run on the machine itself
     // or its CLI doesn't say.
-    vm: machine.vmCpus ? { cpus: machine.vmCpus, memoryGb: machine.vmMemoryGb } : null,
+    vm: machine.vmCpus
+      ? {
+          cpus: machine.vmCpus,
+          memoryGb: machine.vmMemoryGb,
+          cacheGb: machine.vmCacheGb,
+          dockerCacheGb: machine.vmDockerCacheGb,
+        }
+      : null,
     // The CLI version from its last hello, and the newer release to update to, if any. Null for a
     // runner added from GitHub, or a CLI older than 0.7.0, which doesn't say.
     cli: machine.cliVersion
@@ -499,7 +506,7 @@ export function helloColumns(
     os: string;
     arch: string;
     isolated?: { os: string; arch: string };
-    vm?: { cpus: number; memoryGb: number };
+    vm?: { cpus: number; memoryGb: number; cacheGb?: number; dockerCacheGb?: number };
     cliVersion?: string;
     macAppVersion?: string;
     runnerVersion?: string;
@@ -514,6 +521,8 @@ export function helloColumns(
     isolatedArch: hello.isolated?.arch ?? null,
     vmCpus: hello.vm?.cpus ?? null,
     vmMemoryGb: hello.vm?.memoryGb ?? null,
+    vmCacheGb: hello.vm?.cacheGb ?? null,
+    vmDockerCacheGb: hello.vm?.dockerCacheGb ?? null,
     cliVersion: hello.cliVersion ?? null,
     macAppVersion: hello.macAppVersion ?? null,
     runnerVersion: hello.runnerVersion ?? null,
@@ -648,15 +657,15 @@ export async function setMachinePaused(
 }
 
 /**
- * Sets whose jobs a machine takes and logs it in Activity, as its owner. Setting what's already the
- * case changes nothing and logs nothing.
- * Returns the machine as it is now, or null if it's gone or revoked.
+ * Sets whose jobs a machine takes and logs it in Activity, as its owner: from the dashboard,
+ * through an agent, or from the machine's CLI. Setting what's already the case changes nothing and
+ * logs nothing. Returns the machine as it is now, or null if it's gone or revoked.
  */
 export async function setMachineSharing(
   db: Db,
   machineId: string,
   sharing: MachineSharing,
-  ownerId: string,
+  { userId: ownerId, ...via }: ChangeActor | { userId: string; via: "cli" },
 ) {
   const [current] = await db
     .select()
@@ -672,7 +681,7 @@ export async function setMachineSharing(
     .returning();
   await recordMachineEvents(db, machine, {
     type: "machine.sharing_changed",
-    data: { machineName: machine.name, sharing },
+    data: { machineName: machine.name, sharing, ...via },
     machineId: machine.id,
     actorUserId: ownerId,
   });

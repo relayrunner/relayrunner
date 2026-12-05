@@ -17,6 +17,9 @@ export type OperatorPingMessage =
   // the workspace's first.
   | { kind: "first_machine"; workspaceId: string }
   | { kind: "first_machine_run"; workspaceId: string }
+  // A run went to a cloud provider other than GitHub (Blacksmith, Boat and so on): the consumer
+  // pings only the workspace's first run on each provider.
+  | { kind: "first_cloud_run"; workspaceId: string; provider: string }
   | { kind: "mac_app"; userId: string }
   | { kind: "evaluation"; evaluationId: string }
   // Already written, for an uninstall: its workspace is gone by the time the consumer runs.

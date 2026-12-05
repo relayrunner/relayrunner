@@ -46,6 +46,11 @@ export const ERRORS = {
   },
   CANNOT_DEMOTE_SELF: { status: 400, message: "You can't remove your own operator role." },
   CANNOT_DELETE_SELF: { status: 400, message: "You can't delete your own account here." },
+  ACCOUNT_LAST_MEMBER: {
+    status: 409,
+    message:
+      "You're the last member of a workspace you can't delete. Ask an owner of the GitHub organization to uninstall the App, or have someone else sign in to it first.",
+  },
   USER_HAS_SHARED_WORKSPACES: {
     status: 409,
     message: "The user is in workspaces with other members. Remove them from those first.",
@@ -108,6 +113,16 @@ export const ERRORS = {
     status: 409,
     message: "Another provider, or GitHub's own runners, already use labels like that.",
   },
+  PROVIDER_NOT_LINKED: {
+    status: 404,
+    message:
+      "This workspace doesn't manage a provider listing. Email feedback@relayrunner.app to link one.",
+  },
+  PROVIDER_WORKSPACE_TAKEN: {
+    status: 409,
+    message: "That workspace already manages another provider.",
+  },
+  WORKSPACE_UNKNOWN: { status: 404, message: "There's no workspace with that slug." },
   PROVIDER_NOT_CONNECTED: { status: 404, message: "That provider isn't connected." },
   PROVIDER_SIGN_IN_UNAVAILABLE: {
     status: 404,
@@ -174,6 +189,10 @@ export const ERRORS = {
   },
 
   // GitHub
+  GITHUB_ACCESS_UNVERIFIED: {
+    status: 401,
+    message: "Sign in again so GitHub can confirm which workspaces you can see.",
+  },
   GITHUB_UNAVAILABLE: {
     status: 502,
     message: "GitHub didn't answer. Try again shortly.",
@@ -183,6 +202,13 @@ export const ERRORS = {
     message: "GitHub's API limit was reached. Try again shortly.",
   },
   GITHUB_APP_NOT_CONFIGURED: { status: 500, message: "The GitHub App isn't set up." },
+
+  // Stripe
+  STRIPE_NOT_CONFIGURED: { status: 503, message: "Payments aren't set up yet." },
+  STRIPE_SIGNATURE_INVALID: {
+    status: 400,
+    message: "The Stripe-Signature header doesn't match this endpoint's signing secret.",
+  },
 } as const satisfies Record<string, ErrorSpec>;
 
 export type ErrorCode = keyof typeof ERRORS;

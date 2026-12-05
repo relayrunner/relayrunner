@@ -26,7 +26,6 @@ export const SIDEBAR = [
       "docs/concepts/routing",
       "docs/concepts/runner-order",
       "docs/concepts/optimized-checks",
-      "docs/guides/spend-controls",
     ],
   },
   {
@@ -45,9 +44,13 @@ export const SIDEBAR = [
   },
   // Collapsed groups start closed, but the one holding the current page always opens.
   {
-    label: "Use cases",
+    label: "Guides",
     collapsed: true,
     items: [
+      { label: "All guides", link: "/docs/guides" },
+      "docs/guides/self-hosted-fallback",
+      "docs/guides/waiting-for-runner",
+      "docs/guides/spend-controls",
       "docs/guides/laptop-ci",
       "docs/guides/mac-builds",
       "docs/guides/team-machines",
@@ -63,6 +66,7 @@ export const SIDEBAR = [
       "docs/dashboard/performance",
       "docs/dashboard/usage",
       "docs/dashboard/telemetry",
+      "docs/dashboard/alerts",
       "docs/dashboard/ai",
     ],
   },

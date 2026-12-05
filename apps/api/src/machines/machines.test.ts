@@ -503,6 +503,8 @@ describe("machines in the dashboard", () => {
       isolatedArch: null,
       vmCpus: null,
       vmMemoryGb: null,
+      vmCacheGb: null,
+      vmDockerCacheGb: null,
       cliVersion: null,
       macAppVersion: null,
       runnerVersion: null,
@@ -511,6 +513,17 @@ describe("machines in the dashboard", () => {
     expect(
       helloColumns({ os: "linux", arch: "arm64", vm: { cpus: 4, memoryGb: 8 } }, new Date()),
     ).toMatchObject({ vmCpus: 4, vmMemoryGb: 8 });
+    // And how much each repo's caches may hold between its jobs, 0 when turned off.
+    expect(
+      helloColumns(
+        {
+          os: "linux",
+          arch: "arm64",
+          vm: { cpus: 4, memoryGb: 8, cacheGb: 10, dockerCacheGb: 0 },
+        },
+        new Date(),
+      ),
+    ).toMatchObject({ vmCacheGb: 10, vmDockerCacheGb: 0 });
   });
 
   test("a hello saves the machine's VM as a second place for jobs, and clears it when it's gone", async () => {
@@ -1381,8 +1394,8 @@ describe("sharing a machine (#242)", () => {
     const { items } = (await (await call("/activity", cookie)).json()) as ActivityPage;
     const changes = items.filter((item) => item.type === "machine.sharing_changed");
     expect(changes).toMatchObject([
-      { data: { machineName: "studio", sharing: "only_me" }, actor: {} },
-      { data: { machineName: "studio", sharing: "anyone" }, actor: {} },
+      { data: { machineName: "studio", sharing: "only_me", via: "dashboard" }, actor: {} },
+      { data: { machineName: "studio", sharing: "anyone", via: "dashboard" }, actor: {} },
     ]);
     expect(changes[0].actor).not.toBeNull();
   });
@@ -1457,7 +1470,9 @@ describe("sharing from the machine's own CLI (#244)", () => {
 
     const { items } = (await (await call("/activity", cookie)).json()) as ActivityPage;
     const [change] = items.filter((item) => item.type === "machine.sharing_changed");
-    expect(change).toMatchObject({ data: { machineName: "studio", sharing: "anyone" } });
+    expect(change).toMatchObject({
+      data: { machineName: "studio", sharing: "anyone", via: "cli" },
+    });
     expect(change.actor).not.toBeNull();
   });
 

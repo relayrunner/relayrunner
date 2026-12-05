@@ -1,12 +1,6 @@
 import { recordEvent } from "../ingest/activity-log.ts";
 import { beforeAll, describe, expect, test } from "vitest";
-import {
-  p95,
-  peakWaiting,
-  routingHealth,
-  setupReason,
-  unroutableReasons,
-} from "./admin-routing.ts";
+import { p95, peakWaiting, routingHealth, unroutableReasons } from "./admin-routing.ts";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import * as testing from "../testing.ts";
@@ -61,16 +55,6 @@ describe("unroutableReasons", () => {
         walk: null,
       }),
     ).toEqual([{ kind: "setup", provider: null, reason: "install_suspended" }]);
-    expect(setupReason("No runner available: RelayRunner doesn't have access to acme/app.")).toBe(
-      "no_repo_access",
-    );
-    expect(setupReason("the org's Default runner group doesn't allow public repositories")).toBe(
-      "runner_group",
-    );
-    expect(
-      setupReason("No runner available: RelayRunner couldn't read this job's repository and run."),
-    ).toBe("unreadable_job");
-    expect(setupReason("something new")).toBe("other");
   });
 });
 

@@ -367,6 +367,8 @@ const RELEASES_LATEST_URL = "https://github.com/actions/runner/releases/latest";
 export const RUNNER_VERSION_TTL_MS = 60 * 60 * 1000;
 /** How long the location's cache keeps a version to fall back on when GitHub fails. */
 const RUNNER_VERSION_KEEP_S = 7 * 24 * 60 * 60;
+/** A slower lookup gives up and falls back, so a stalled github.com can't hold up a pick. */
+const RUNNER_VERSION_TIMEOUT_MS = 5_000;
 
 type KnownVersion = { version: string; fetchedAt: number };
 // This isolate's copy, kept past its TTL as the last known version.
@@ -394,6 +396,7 @@ async function fetchLatestRunnerVersion() {
   const response = await fetch(RELEASES_LATEST_URL, {
     redirect: "manual",
     headers: { "user-agent": userAgent },
+    signal: AbortSignal.timeout(RUNNER_VERSION_TIMEOUT_MS),
   });
   const version = response.headers.get("location")?.match(/\/tag\/v([\d.]+)$/)?.[1];
   if (!version)
@@ -407,8 +410,9 @@ async function fetchLatestRunnerVersion() {
 /**
  * The newest actions/runner release, which RunnerClient reports to GitHub. Looked up at most once
  * an hour per isolate and location. A version up to an hour old costs nothing: GitHub keeps sending
- * jobs to an older runner for weeks after a newer release (see RunnerClient). When GitHub fails,
- * the last known version is used, so a GitHub outage doesn't hold up a pick. With none known (a
+ * jobs to an older runner for weeks after a newer release (see RunnerClient). When GitHub fails or
+ * takes longer than RUNNER_VERSION_TIMEOUT_MS, the last known version is used, so a GitHub outage
+ * doesn't hold up a pick. With none known (a
  * fresh deploy during the outage), the newest release in D1 is used: the hourly cron saves those
  * from api.github.com (src/machines/runner-releases.ts), which can answer when github.com doesn't.
  */

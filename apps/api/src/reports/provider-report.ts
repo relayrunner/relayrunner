@@ -7,7 +7,7 @@
 // workspace's installations, completed in the window), grouped by the columns environmentFor reads.
 // The provider is worked out from each group's labels afterwards, since it's derived and not stored.
 import { environmentFor } from "./environments.ts";
-import { cents, classRate, pricePeriods, runnerClass } from "./runner-rates.ts";
+import { cents, classRate, pricePeriods, rateFor, runnerClass } from "./runner-rates.ts";
 import {
   FAILED,
   OK,
@@ -30,8 +30,8 @@ import {
 import { type SQL, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { cachedPrior } from "../report-cache.ts";
-import { loadPriceBook } from "../providers/prices.ts";
-import { isCatalogProvider } from "../providers/provider-catalog.ts";
+import { loadPriceBook } from "../providers/prices/prices.ts";
+import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
 import {
   type Buckets,
   bucketStarts,
@@ -176,7 +176,8 @@ interface Group extends Sums {
   bucket: Bucket;
 }
 
-const PUBLIC = sql`coalesce(${repo.private} = 0, 0)`;
+/** A job in a public repo, where GitHub's standard runners are free. */
+export const PUBLIC = sql`coalesce(${repo.private} = 0, 0)`;
 
 // Machines are never a provider, so their jobs are left out in SQL.
 export const where = (workspaceId: string, { from, to }: Window) =>
@@ -200,6 +201,44 @@ function perMinuteOf(
   if (provider !== "github") return listRate(book, provider, env.label, at);
   const cls = runnerClass(labels, runnerGroupName);
   return cls === "other" || cls === "self-hosted" ? null : classRate(book, cls, at);
+}
+
+/**
+ * What a minute of one job cost: nothing on machines and self-hosted runners, or on GitHub's runners
+ * in a public repo; otherwise as perMinuteOf. Null when unknown.
+ */
+export function jobPerMinute(
+  book: PriceBook,
+  provider: string,
+  env: Environment,
+  labels: string[],
+  runnerGroupName: string | null,
+  at: number,
+  isPublic: boolean,
+) {
+  if (provider === "machine" || (provider === "github" && isPublic)) return 0;
+  if (provider === "other") return null;
+  return perMinuteOf(book, provider, env, labels, runnerGroupName, at);
+}
+
+/**
+ * What a minute of a job on these labels cost in a repo: a provider's runners at their list
+ * price, GitHub's at its rates (free in public repos), self-hosted runners free. A runner nothing
+ * prices (a larger GitHub runner, an unknown label) falls back to rateFor's ubuntu-latest floor.
+ */
+export function minuteRate(
+  book: PriceBook,
+  labels: string[],
+  runnerGroupName: string | null,
+  isPrivate: boolean | null | undefined,
+  at: number,
+) {
+  const env = environmentFor(labels, runnerGroupName, null);
+  const provider = providerOfEnvironment(env.key, isCatalogProvider);
+  return (
+    jobPerMinute(book, provider, env, labels, runnerGroupName, at, isPrivate === false) ??
+    rateFor(book, runnerClass(labels, runnerGroupName), isPrivate, at)
+  );
 }
 
 // Every provider runner type the workspace's jobs used, by environment key. Several label sets
