@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { addLoopsContact, firstName } from "./loops.ts";
+import { addLoopsContact, splitName } from "./loops.ts";
 
 const contact = { id: "user_1", email: "a@example.com", name: "Ada Lovelace" };
 
@@ -23,6 +23,7 @@ describe("addLoopsContact", () => {
       email: "a@example.com",
       userId: "user_1",
       firstName: "Ada",
+      lastName: "Lovelace",
       source: "signup",
     });
     expect(body).not.toHaveProperty("subscribed");
@@ -51,11 +52,12 @@ describe("addLoopsContact", () => {
   });
 });
 
-describe("firstName", () => {
-  it("takes the first word, or nothing for an empty name", () => {
-    expect(firstName("Ada Lovelace")).toBe("Ada");
-    expect(firstName("octocat")).toBe("octocat");
-    expect(firstName("  ")).toBeUndefined();
-    expect(firstName(null)).toBeUndefined();
+describe("splitName", () => {
+  it("splits at the first space, leaving out a missing part", () => {
+    expect(splitName("Ada Lovelace")).toEqual({ firstName: "Ada", lastName: "Lovelace" });
+    expect(splitName("Mary Ann  Evans")).toEqual({ firstName: "Mary", lastName: "Ann Evans" });
+    expect(splitName("octocat")).toEqual({ firstName: "octocat", lastName: undefined });
+    expect(splitName("  ")).toEqual({ firstName: undefined, lastName: undefined });
+    expect(splitName(null)).toEqual({ firstName: undefined, lastName: undefined });
   });
 });

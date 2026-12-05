@@ -2,7 +2,7 @@
  * Adds people who sign up to Loops (loops.so), where campaign email (product updates, launches) is
  * written and sent. Transactional email stays on Cloudflare Email Sending (src/email.ts).
  *
- * Only the contact is sent: email, first name and our user id, so Loops can match later updates.
+ * Only the contact is sent: email, first and last name and our user id, so Loops can match later updates.
  * `subscribed` is never sent, so someone who unsubscribed in Loops stays unsubscribed. Like
  * sendEmail it never throws: without LOOPS_API_KEY (local dev, tests, previews) it does nothing,
  * and a failed call only logs, so sign-in never fails because of Loops.
@@ -14,9 +14,13 @@ const LOOPS_UPDATE_CONTACT_URL = "https://app.loops.so/api/v1/contacts/update";
 
 export type LoopsContact = { id: string; email: string; name?: string | null };
 
-/** The first word of a GitHub display name, which can be a login or empty. */
-export function firstName(name: string | null | undefined) {
-  return name?.trim().split(/\s+/)[0] || undefined;
+/**
+ * A GitHub display name split at its first space: the first word, then the rest. GitHub has one
+ * name field, which can be a login or empty, so either part can be missing.
+ */
+export function splitName(name: string | null | undefined) {
+  const [first, ...rest] = name?.trim().split(/\s+/).filter(Boolean) ?? [];
+  return { firstName: first || undefined, lastName: rest.join(" ") || undefined };
 }
 
 /**
@@ -39,7 +43,7 @@ export async function addLoopsContact(
       body: JSON.stringify({
         email: contact.email,
         userId: contact.id,
-        firstName: firstName(contact.name),
+        ...splitName(contact.name),
         source: "signup",
       }),
     });
