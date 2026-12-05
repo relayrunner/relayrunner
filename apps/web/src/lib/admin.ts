@@ -186,8 +186,21 @@ export type ProviderFields = {
   featured: boolean;
 };
 
+/** The workspace that manages a provider's listing, by provider id. */
+export type ProviderWorkspace = { id: string; slug: string; name: string };
+
 export function listProviders() {
-  return api<{ providers: CatalogProvider[] }>("/admin/providers");
+  return api<{ providers: CatalogProvider[]; workspaces: Record<string, ProviderWorkspace> }>(
+    "/admin/providers",
+  );
+}
+
+/** Links a provider to the workspace (by slug) that manages its listing, or unlinks it with null. */
+export function linkProviderWorkspace(id: string, workspace: string | null) {
+  return api<{ ok: true }>(`/admin/providers/${encodeURIComponent(id)}/workspace`, {
+    method: "PUT",
+    body: JSON.stringify({ workspace }),
+  });
 }
 
 export function addProvider(provider: ProviderFields & { id: string }) {

@@ -34,8 +34,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { timeAgo } from "@/lib/activity";
 import {
   addProvider,
+  linkProviderWorkspace,
   listProviders,
   type ProviderFields,
+  type ProviderWorkspace,
   removeProvider,
   saveProvider,
   setProviderFlags,
@@ -82,7 +84,9 @@ const statusesFor = (provider: CatalogProvider | "new") =>
     : PROVIDER_STATUSES;
 
 function ProvidersAdminPage() {
-  const [providers, setProviders] = useState(Route.useLoaderData().providers);
+  const loaded = Route.useLoaderData();
+  const [providers, setProviders] = useState(loaded.providers);
+  const [workspaces, setWorkspaces] = useState(loaded.workspaces);
   const [editing, setEditing] = useState<Editing>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
@@ -95,8 +99,9 @@ function ProvidersAdminPage() {
   const shown = filter === "all" ? providers : providers.filter((p) => p.status === filter);
 
   async function reload(message: string) {
-    const { providers } = await listProviders();
+    const { providers, workspaces } = await listProviders();
     setProviders(providers);
+    setWorkspaces(workspaces);
     setProviderCatalog(providers);
     setNotice(message);
   }
@@ -156,12 +161,13 @@ function ProvidersAdminPage() {
         </p>
       )}
 
-      <ProviderActions value={{ edit: setEditing, remove, setFlags }}>
+      <ProviderActions value={{ edit: setEditing, remove, setFlags, workspaces }}>
         <DataTable columns={columns} data={shown} getRowId={(provider) => provider.id} />
       </ProviderActions>
 
       <ProviderDialog
         editing={editing}
+        workspaces={workspaces}
         onClose={() => setEditing(null)}
         onSaved={async (message) => {
           setEditing(null);
@@ -179,6 +185,7 @@ const [ProviderActions, useProviderActions] = createCellContext<{
     provider: CatalogProvider,
     flags: { status?: ProviderStatus; featured?: boolean },
   ) => Promise<void>;
+  workspaces: Record<string, ProviderWorkspace>;
 }>("Providers");
 
 const TOP = { className: "py-3 align-top" };
@@ -189,16 +196,7 @@ const columns = column.columns([
     header: "Provider",
     sortFn: "text",
     meta: TOP,
-    cell: ({ row }) => (
-      <Link
-        to="/providers/$provider"
-        params={{ provider: row.original.id }}
-        className="flex w-fit items-center gap-2.5 font-medium hover:underline"
-      >
-        <ProviderMark provider={row.original.id} className="size-6 rounded-md" />
-        {row.original.name}
-      </Link>
-    ),
+    cell: ({ row }) => <NameCell provider={row.original} />,
   }),
   column.accessor("status", {
     header: "Status",
@@ -231,6 +229,25 @@ const columns = column.columns([
     cell: ({ row }) => <Actions provider={row.original} />,
   }),
 ]);
+
+function NameCell({ provider }: { provider: CatalogProvider }) {
+  const managedBy = useProviderActions().workspaces[provider.id];
+  return (
+    <div className="grid gap-0.5">
+      <Link
+        to="/providers/$provider"
+        params={{ provider: provider.id }}
+        className="flex w-fit items-center gap-2.5 font-medium hover:underline"
+      >
+        <ProviderMark provider={provider.id} className="size-6 rounded-md" />
+        {provider.name}
+      </Link>
+      {managedBy && (
+        <span className="pl-8.5 text-xs text-muted-foreground">Managed by {managedBy.name}</span>
+      )}
+    </div>
+  );
+}
 
 function StatusCell({ provider }: { provider: CatalogProvider }) {
   const { setFlags } = useProviderActions();
@@ -359,10 +376,12 @@ const slug = (name: string) =>
 
 function ProviderDialog({
   editing,
+  workspaces,
   onClose,
   onSaved,
 }: {
   editing: Editing;
+  workspaces: Record<string, ProviderWorkspace>;
   onClose: () => void;
   onSaved: (message: string) => Promise<void>;
 }) {
@@ -373,6 +392,7 @@ function ProviderDialog({
           <ProviderForm
             key={editing === "new" ? "new" : editing.id}
             editing={editing}
+            workspace={editing === "new" ? "" : (workspaces[editing.id]?.slug ?? "")}
             onSaved={onSaved}
           />
         )}
@@ -383,11 +403,15 @@ function ProviderDialog({
 
 function ProviderForm({
   editing,
+  workspace: linked,
   onSaved,
 }: {
   editing: CatalogProvider | "new";
+  /** The slug of the workspace that manages its listing, or blank. */
+  workspace: string;
   onSaved: (message: string) => Promise<void>;
 }) {
+  const [workspace, setWorkspace] = useState(linked);
   const isNew = editing === "new";
   const [fields, setFields] = useState<ProviderFields>(isNew ? EMPTY : fieldsOf(editing));
   const [id, setId] = useState<string | null>(null);
@@ -416,6 +440,8 @@ function ProviderForm({
     try {
       if (isNew) await addProvider({ ...body, id: newId });
       else await saveProvider(editing.id, body);
+      if (workspace.trim() !== linked)
+        await linkProviderWorkspace(isNew ? newId : editing.id, workspace.trim() || null);
       await onSaved(isNew ? `Added ${fields.name}.` : `Saved ${fields.name}.`);
     } catch (caught) {
       setError(errorText(caught));
@@ -554,6 +580,18 @@ function ProviderForm({
           />
         </Field>
       )}
+
+      <Field
+        label="Managed by workspace"
+        hint="The slug of the provider's own workspace (its GitHub organization). Its owners and admins can then edit this listing and its price file."
+      >
+        <Input
+          className="font-mono"
+          placeholder="acme"
+          value={workspace}
+          onChange={(e) => setWorkspace(e.target.value)}
+        />
+      </Field>
 
       {error && <p className="text-sm text-destructive">{error}</p>}
       <DialogFooter>
