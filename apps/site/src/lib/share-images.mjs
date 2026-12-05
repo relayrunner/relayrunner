@@ -263,7 +263,13 @@ export function integrationsCard() {
       why: "Cheapest Mac builds",
     },
     { job: "arm64 tests", id: "depot", name: "Depot", why: "Top scores on Arm" },
-    { job: "compile", id: "starsling", name: "StarSling", why: "Fastest CPU for compiles" },
+    {
+      job: "compile",
+      id: "namespace",
+      name: "Namespace",
+      color: "#8ea2ff",
+      why: "Fast compiles",
+    },
   ];
   const check = `data:image/svg+xml;base64,${Buffer.from(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#0b0d10" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>',
