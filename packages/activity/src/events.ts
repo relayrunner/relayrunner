@@ -341,8 +341,8 @@ export const ActivityEvent = z.discriminatedUnion("type", [
     data: z.object({
       ...machineData,
       sharing: z.enum(MACHINE_SHARING),
+      ...changeData,
       via: changeData.via.optional(),
-      agent: changeData.agent,
     }),
   }),
   // The machine's owner put it in this workspace, or took it out (#363): it takes jobs here, or

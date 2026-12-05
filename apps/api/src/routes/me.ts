@@ -4,14 +4,13 @@ import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { accountDeletionPlan, canDeleteAccount, deleteAccount } from "../account-deletion.ts";
 import type { AppEnv } from "../app.ts";
-import { type AgentPrincipal, agentWorkspaceId } from "../auth/agent-auth.ts";
+import { agentMayChooseEmail } from "../auth/agent-auth.ts";
 import { createDb, schema } from "../db/index.ts";
 import { requireUser } from "../middleware/session.ts";
 import {
   isNotificationType,
   managesWorkspace,
   NOTIFICATION_TYPES,
-  type NotificationType,
   notificationSettings,
   notificationTypesFor,
   setNotification,
@@ -38,29 +37,6 @@ const TimeZoneBody = z.object({ timeZone: z.string().max(64).nullable() });
 
 // Whether they share usage analytics (Settings › Profile).
 const AnalyticsBody = z.object({ enabled: z.boolean() });
-
-/**
- * An agent changes its person's emails only within its grant: an email about a workspace one
- * workspace at a time, in a workspace where it may make changes, since the person's choice for
- * every workspace would reach workspaces it can't see; any other email where it may make changes
- * in at least one of its workspaces.
- */
-function agentMayChooseEmail(
-  agent: AgentPrincipal,
-  type: NotificationType,
-  workspaceId: string | undefined,
-) {
-  if (workspaceId !== undefined) {
-    if (agentWorkspaceId(agent, workspaceId, "PUT") === null) throw new AppError("NOT_FOUND");
-    return;
-  }
-  if (NOTIFICATION_TYPES[type].workspace) {
-    throw new AppError("INVALID_REQUEST", {
-      message: "Agents choose emails about a workspace one workspace at a time. Pass workspaceId.",
-    });
-  }
-  if (!agent.workspaces.some(({ canWrite }) => canWrite)) throw new AppError("AGENT_CHANGES_OFF");
-}
 
 /** Whether this runtime knows `zone` as a time zone. */
 function isTimeZone(zone: string) {

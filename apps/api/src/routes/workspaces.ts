@@ -430,11 +430,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
     await changeSetting(c, id, {
       previous,
       next: enabled,
-      write: () =>
-        c.var.db
-          .update(schema.workspace)
-          .set({ skipUnhealthyRunners: enabled })
-          .where(eq(schema.workspace.id, id)),
+      write: () => setWorkspace(c.var.db, id, { skipUnhealthyRunners: enabled }),
       event: { type: "settings.skip_unhealthy", data: { enabled } },
     });
     return c.json({ enabled, previous });

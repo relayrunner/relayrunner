@@ -379,25 +379,29 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
             message: `No email "${type}". See get_notifications.`,
           });
         }
-        const path = `/me/notifications/${encodeURIComponent(type)}`;
-        const onOff = enabled ? "on" : "off";
-        if (!setting.workspaces) {
-          const asked = confirmFirst(ctx, `Turn ${type} emails ${onOff}?`);
-          if (asked) return asked;
-          await request(path, { method: "PUT", body: { enabled } });
-          return { type, enabled, previous: setting.enabled };
-        }
-        const id = workspaceId(workspace);
-        const here = setting.workspaces.find((w) => w.id === id);
-        if (!here) {
+        // An email about a workspace changes for the one the call names; any other is the person's.
+        const id = setting.workspaces && workspaceId(workspace);
+        const here = id ? setting.workspaces?.find((w) => w.id === id) : undefined;
+        if (id && !here) {
           throw new AppError("NOT_FOUND", {
             message: `You get ${type} emails only for workspaces you own or admin.`,
           });
         }
-        const asked = confirmFirst(ctx, `Turn ${type} emails ${onOff} for ${here.name}?`);
+        const asked = confirmFirst(
+          ctx,
+          `Turn ${type} emails ${enabled ? "on" : "off"}${here ? ` for ${here.name}` : ""}?`,
+        );
         if (asked) return asked;
-        await request(path, { method: "PUT", body: { enabled, workspaceId: id } });
-        return { type, workspace: here.name, enabled, previous: here.enabled };
+        await request(`/me/notifications/${encodeURIComponent(type)}`, {
+          method: "PUT",
+          body: { enabled, workspaceId: id },
+        });
+        return {
+          type,
+          ...(here && { workspace: here.name }),
+          enabled,
+          previous: (here ?? setting).enabled,
+        };
       }),
   );
 }
