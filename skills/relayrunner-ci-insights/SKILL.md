@@ -30,14 +30,18 @@ If no RelayRunner MCP tools are available, help the user add the remote server `
 | What's making CI slow, costly or busier than it needs to be       | `get_signals`                                             |
 | Runs, minutes, cost or failures by workflow, person, agent, day   | `get_breakdown`                                           |
 | How each provider performs; where the Router sent routed runs     | `get_providers`                                           |
-| Auto jobs' sizes, the default size, retries and AI                | `get_router_settings`                                     |
+| Auto jobs' sizes, the default size, retries, AI, stalled runners  | `get_router_settings`                                     |
 | Reorder providers, change their limits, or turn one off for now   | `set_runner_order` (`version` from `get_runner_order`)    |
 | Put a repo with its own order back on the workspace's             | `use_workspace_order`                                     |
 | The size auto jobs get unless they have their own                 | `set_default_size`                                        |
 | One auto job's size or the provider it tries first                | `set_job_size` (`job` id from `get_router_settings`)      |
 | Turn automatic retries on or off                                  | `set_retries`                                             |
 | Turn AI features on or off                                        | `set_ai`                                                  |
+| Skip hosted runner types that stop picking up jobs, or stop       | `set_skip_stalled`                                        |
 | Stop routing jobs to a runner, or start again                     | `pause_runner`, `resume_runner`                           |
+| Make your own machine personal or shared                          | `set_runner_sharing`                                      |
+| Which emails you get, per workspace                               | `get_notifications`                                       |
+| Turn one of your emails on or off                                 | `set_notification` (`type` from `get_notifications`)      |
 | Report a bug, a confusing answer or a missing tool                | `send_feedback`                                           |
 
 Every tool takes an optional `workspace` (id or name), needed only when the connection can read more than one. Call `list_workspaces` first if you don't know which one.

@@ -127,7 +127,8 @@ The server also offers ready-made questions as MCP prompts. In Claude Code they'
 | `get_signals`         | What's making CI slow, costly or busier than it needs to be             |
 | `get_breakdown`       | Runs, minutes, cost and failures by workflow, person, agent and more    |
 | `get_providers`       | How each provider performed, and where the Router sent jobs             |
-| `get_router_settings` | Auto jobs' sizes, the default size, automatic retries and AI            |
+| `get_router_settings` | Auto jobs' sizes, the default size, retries, AI and stalled runners     |
+| `get_notifications`   | Which emails you get, and in which workspaces                           |
 | `send_feedback`       | Reports a bug, confusing result or missing tool to the RelayRunner team |
 
 These change settings, with Allow changes on:
@@ -139,6 +140,9 @@ These change settings, with Allow changes on:
 | `set_job_size`                  | One auto job's size and the provider it tries first                     |
 | `set_retries`                   | Automatic retries, on or off                                            |
 | `set_ai`                        | AI features, on or off                                                  |
+| `set_skip_stalled`              | Whether the Router skips hosted runner types that stop picking up jobs  |
 | `pause_runner`, `resume_runner` | Whether jobs route to a runner                                          |
+| `set_runner_sharing`            | Whether your own machine takes only your jobs or anyone's               |
+| `set_notification`              | One of your own emails, on or off, one workspace at a time              |
 
 Every tool takes an optional `workspace`, needed only when the agent can read more than one.

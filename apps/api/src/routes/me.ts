@@ -4,12 +4,14 @@ import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { accountDeletionPlan, canDeleteAccount, deleteAccount } from "../account-deletion.ts";
 import type { AppEnv } from "../app.ts";
+import { type AgentPrincipal, agentWorkspaceId } from "../auth/agent-auth.ts";
 import { createDb, schema } from "../db/index.ts";
 import { requireUser } from "../middleware/session.ts";
 import {
   isNotificationType,
   managesWorkspace,
   NOTIFICATION_TYPES,
+  type NotificationType,
   notificationSettings,
   notificationTypesFor,
   setNotification,
@@ -36,6 +38,29 @@ const TimeZoneBody = z.object({ timeZone: z.string().max(64).nullable() });
 
 // Whether they share usage analytics (Settings › Profile).
 const AnalyticsBody = z.object({ enabled: z.boolean() });
+
+/**
+ * An agent changes its person's emails only within its grant: an email about a workspace one
+ * workspace at a time, in a workspace where it may make changes, since the person's choice for
+ * every workspace would reach workspaces it can't see; any other email where it may make changes
+ * in at least one of its workspaces.
+ */
+function agentMayChooseEmail(
+  agent: AgentPrincipal,
+  type: NotificationType,
+  workspaceId: string | undefined,
+) {
+  if (workspaceId !== undefined) {
+    if (agentWorkspaceId(agent, workspaceId, "PUT") === null) throw new AppError("NOT_FOUND");
+    return;
+  }
+  if (NOTIFICATION_TYPES[type].workspace) {
+    throw new AppError("INVALID_REQUEST", {
+      message: "Agents choose emails about a workspace one workspace at a time. Pass workspaceId.",
+    });
+  }
+  if (!agent.workspaces.some(({ canWrite }) => canWrite)) throw new AppError("AGENT_CHANGES_OFF");
+}
 
 /** Whether this runtime knows `zone` as a time zone. */
 function isTimeZone(zone: string) {
@@ -65,10 +90,21 @@ export const meRoutes = new Hono<AppEnv>()
   .get("/", requireUser, (c) =>
     c.json({ user: c.var.user, ...(c.var.agent && { agent: c.var.agent }) }),
   )
-  // The emails the user can turn on or off (src/notifications.ts), and whether each is on.
-  .get("/notifications", requireUser, async (c) =>
-    c.json({ notifications: await notificationSettings(createDb(c.env.DB), c.var.user!) }),
-  )
+  // The emails the user can turn on or off (src/notifications.ts), and whether each is on. An agent
+  // sees only the workspaces its grant covers.
+  .get("/notifications", requireUser, async (c) => {
+    const notifications = await notificationSettings(createDb(c.env.DB), c.var.user!);
+    const { agent } = c.var;
+    if (!agent) return c.json({ notifications });
+    const granted = new Set(agent.workspaces.map(({ id }) => id));
+    return c.json({
+      notifications: notifications.map((setting) =>
+        setting.workspaces
+          ? { ...setting, workspaces: setting.workspaces.filter(({ id }) => granted.has(id)) }
+          : setting,
+      ),
+    });
+  })
   .put("/notifications/:type", requireUser, async (c) => {
     const type = c.req.param("type");
     if (!isNotificationType(type) || !notificationTypesFor(c.var.user!).includes(type)) {
@@ -78,6 +114,7 @@ export const meRoutes = new Hono<AppEnv>()
     if (!body.success) throw new AppError("INVALID_REQUEST");
     const db = createDb(c.env.DB);
     const { enabled, workspaceId } = body.data;
+    if (c.var.agent) agentMayChooseEmail(c.var.agent, type, workspaceId);
     if (workspaceId === undefined) {
       await setNotification(db, c.var.user!.id, type, enabled);
       return c.json({ type, enabled });
