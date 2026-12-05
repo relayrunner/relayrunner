@@ -4,7 +4,7 @@ import { syncSpendInstallations } from "./github/spend-app.ts";
 import { app } from "./app.ts";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import { checkDeadLetterGrowth } from "./ingest/dead-letter-alert.ts";
-import { createDb } from "./db/index.ts";
+import { createDb, type Db } from "./db/index.ts";
 import type { Env } from "./env.ts";
 import { purgeOldJobTimings } from "./ingest/job-timings.ts";
 import { loadCatalog } from "./providers/provider-catalog.ts";
@@ -18,8 +18,10 @@ import { purgeExpiredAiAnswers, purgeOldActivity } from "./ingest/retention.ts";
 import { purgeOldWorkflowRuns } from "./reports/runs.ts";
 import { releasesToken, syncRunnerReleases } from "./machines/runner-releases.ts";
 import { runCronTasks, sendHealthAlerts } from "./operator/health-issues.ts";
-import { checkIntegrations, emailWorkspaceAdmins } from "./operator/integration-issues.ts";
-import { emailMachineProblems } from "./operator/machine-issues.ts";
+import { checkIntegrations } from "./operator/integration-issues.ts";
+import { sweepUnroutable } from "./alerts/routing-issues.ts";
+import { sweepRunners } from "./alerts/runner-issues.ts";
+import { alertWorkspaces } from "./alerts/workspace-alerts.ts";
 import { sweepPicks } from "./routing/pick-sweep.ts";
 import { enqueueSignalRollups } from "./reports/signals.ts";
 import { sweepProviderHealth } from "./routing/provider-health.ts";
@@ -50,6 +52,21 @@ const USAGE_CRON = "*/15 * * * *";
 const PRICE_CRON = "30 6 * * *";
 const DIGEST_CRON = "0 13 * * *";
 
+// The 15-minute cron's workspace checks, then the health alerts that are due. The checks finish
+// first, so a runner that came back online stays quiet.
+function healthAlertTasks(env: Env, db: Db, at: Date) {
+  const checks = {
+    sweepRunners: sweepRunners(env, db, at),
+    sweepUnroutable: sweepUnroutable(db, at),
+  };
+  return {
+    ...checks,
+    sendHealthAlerts: Promise.allSettled(Object.values(checks))
+      .then(() => sendHealthAlerts(env, at))
+      .then((alerts) => alertWorkspaces(env, db, alerts)),
+  };
+}
+
 export default {
   fetch: (request, env, ctx) => wellKnown(request, env) ?? app.fetch(request, env, ctx),
   // GitHub webhooks arrive on a queue from the ingress Worker (apps/webhooks), not over HTTP. The
@@ -74,7 +91,8 @@ export default {
   // track of (src/routing/pick-sweep.ts), check which hosted provider runner types stopped picking up jobs
   // (src/routing/provider-health.ts), and post the
   // window's rolled-up operator pings to Slack (src/operator/operator-pings.ts) and its product events to PostHog
-  // (src/operator/product-events.ts). Hourly: alert when
+  // (src/operator/product-events.ts), check shared runners and unroutable jobs for their
+  // workspace's alerts (src/alerts), then send the health alerts that are due. Hourly: alert when
   // webhook dead letters pile up, drop job timings, workflow runs and Activity rows past retention, reconcile
   // which orgs installed the Spend App (src/github/spend-app.ts) and which enterprises installed the App
   // (src/github/enterprise.ts), and queue a sync of each connected
@@ -90,17 +108,12 @@ export default {
     await loadCatalog(db);
     const tasks: Record<string, Promise<unknown>> = controller.cron === USAGE_CRON
       ? {
+          ...healthAlertTasks(env, db, at),
           pollActionsUsage: pollActionsUsage(env, at),
           sweepPicks: sweepPicks(env),
           sendOperatorPings: sendOperatorPings(env, at),
           sendProductEvents: sendProductEvents(env, at),
           sweepProviderHealth: sweepProviderHealth(env, at.getTime()),
-          sendHealthAlerts: sendHealthAlerts(env, at).then((alerts) =>
-            Promise.all([
-              emailWorkspaceAdmins(env, db, alerts),
-              emailMachineProblems(env, db, alerts),
-            ]),
-          ),
         }
       : controller.cron === PRICE_CRON
         ? { checkPrices: checkPrices(env, at) }
