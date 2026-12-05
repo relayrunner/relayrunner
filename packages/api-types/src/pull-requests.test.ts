@@ -22,6 +22,10 @@ const pr = (minutes: number, rerunMinutes = 0): PullRequestMinutes => ({
   mergedAt: null,
   closedAt: null,
   firstRunAt: 100,
+  author: null,
+  agent: null,
+  size: null,
+  base: null,
 });
 
 describe("pull request summary", () => {
@@ -39,6 +43,15 @@ describe("pull request summary", () => {
     expect(summary.minutes.median).toBe(20);
   });
 
+  test("splits the typical pull request by whether an agent worked on it", () => {
+    const agent = { id: "claude", likely: false } as const;
+    const summary = summarizePullRequests([{ ...pr(30), agent }, { ...pr(10), agent }, pr(4)], []);
+    expect(summary.agents).toEqual({
+      with: { count: 2, median: 20 },
+      without: { count: 1, median: 4 },
+    });
+  });
+
   test("sorts by date, newest number first among ties", () => {
     const merged = { ...pr(1), number: 7, mergedAt: 300, closedAt: 300 };
     const opened = { ...pr(2), number: 8, openedAt: 200 };
@@ -47,6 +60,16 @@ describe("pull request summary", () => {
     expect(sorted.map((row) => row.number)).toEqual([7, 8, 9]);
     const tie = sortPullRequests([pr(5), { ...pr(5), number: 6 }], { id: "minutes", desc: true });
     expect(tie.map((row) => row.number)).toEqual([6, 5]);
+    // By lines changed, the ones without a known size last.
+    const sized = (number: number, additions: number, deletions: number) => ({
+      ...pr(number),
+      size: { additions, deletions, files: 1 },
+    });
+    const byLines = sortPullRequests([pr(1), sized(2, 10, 5), sized(3, 40, 0)], {
+      id: "lines",
+      desc: true,
+    });
+    expect(byLines.map((row) => row.number)).toEqual([3, 2, 1]);
   });
 });
 

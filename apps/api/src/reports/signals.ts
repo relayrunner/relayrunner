@@ -47,7 +47,7 @@ import { changedRows, jsonStatements } from "../db/changed-rows.ts";
 import { type Db, createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { enqueueInstallationTasks } from "../github/installation-queue.ts";
-import { loadPriceBook } from "../providers/prices.ts";
+import { loadPriceBook } from "../providers/prices/prices.ts";
 import type { ReportWindow } from "./report-window.ts";
 import { LIVE_DAYS, DAY_MS, utcDay } from "../time.ts";
 import { routeIdFromLabels } from "../routing/routing.ts";

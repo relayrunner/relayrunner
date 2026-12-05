@@ -1,3 +1,4 @@
+import type { RunAgent } from "./agents.ts";
 import { interpolate } from "./job-times.ts";
 
 // GET /api/usage/pull-requests (apps/api/src/reports/pull-request-minutes.ts): CI minutes per pull
@@ -22,7 +23,28 @@ export interface PullRequestMinutes {
   closedAt: number | null;
   /** When its first job in the range started, epoch ms. */
   firstRunAt: number;
+  /**
+   * Who opened it (the person it was assigned to, when an agent's account opened it), else who
+   * started its first run in the range that a person started. Null when neither names a person.
+   */
+  author: string | null;
+  /** The coding agents its runs came from, `likely` when only its branch name says so. */
+  agent: RunAgent | null;
+  /** Lines it adds and removes and files it changes, as GitHub last said. Null when not known. */
+  size: PullRequestSize | null;
+  /** The branch it merges into, when that isn't the repo's default branch. */
+  base: string | null;
 }
+
+export interface PullRequestSize {
+  additions: number;
+  deletions: number;
+  files: number;
+}
+
+/** Lines a pull request changes (added plus removed), or null when not known. */
+export const linesChanged = (pr: PullRequestMinutes) =>
+  pr.size ? pr.size.additions + pr.size.deletions : null;
 
 /** The median and p90 of some values, their mean and their sum. Zeros when there are none. */
 export interface Spread {
@@ -30,6 +52,12 @@ export interface Spread {
   p90: number;
   average: number;
   total: number;
+}
+
+/** How many pull requests, and the median minutes they used. */
+export interface AgentSplit {
+  count: number;
+  median: number;
 }
 
 /** One bar of the minutes spread: pull requests from `from` minutes up to `to` (null: and up). */
@@ -52,6 +80,8 @@ export interface PullRequestReport {
     rerunShare: number;
     /** How many pull requests used how many minutes, at round edges. */
     buckets: MinuteBucket[];
+    /** The typical (median) minutes of pull requests with a coding agent, and without one. */
+    agents: { with: AgentSplit; without: AgentSplit };
   };
   /** One page of the pull requests, in the order asked for. */
   pullRequests: PullRequestMinutes[];
@@ -78,6 +108,7 @@ export const PULL_REQUEST_SORTS = [
   "date",
   "rerunMinutes",
   "commits",
+  "lines",
   "cost",
 ] as const;
 export type PullRequestSortBy = (typeof PULL_REQUEST_SORTS)[number];
@@ -114,6 +145,8 @@ const SORT_VALUE: Record<PullRequestSortBy, (pr: PullRequestMinutes) => number> 
   date: (pr) => pullRequestDate(pr).at,
   rerunMinutes: (pr) => pr.rerunMinutes,
   commits: (pr) => pr.commits,
+  // Unknown sizes sort below every known one.
+  lines: (pr) => linesChanged(pr) ?? -1,
   cost: (pr) => pr.cost,
 };
 
@@ -158,8 +191,17 @@ export function summarizePullRequests(
       ? total(pullRequests.map((pr) => pr.rerunMinutes)) / minutes.total
       : 0,
     buckets: minuteBuckets(pullRequests.map((pr) => pr.minutes)),
+    agents: {
+      with: agentSplit(pullRequests.filter((pr) => pr.agent)),
+      without: agentSplit(pullRequests.filter((pr) => !pr.agent)),
+    },
   };
 }
+
+const agentSplit = (pullRequests: PullRequestMinutes[]): AgentSplit => ({
+  count: pullRequests.length,
+  median: spreadOf(pullRequests.map((pr) => pr.minutes)).median,
+});
 
 /** The summary of every pull request, and the page of them a query asks for, in its order. */
 export function pullRequestPage(
