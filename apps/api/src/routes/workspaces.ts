@@ -38,7 +38,7 @@ import { unroutableReport } from "../reports/unroutable.ts";
 import { chartBuckets, requireWindow } from "../reports/report-window.ts";
 import { RAW_RETENTION_DAYS } from "../time.ts";
 import { runnerGroupCheck } from "../github/runner-group-check.ts";
-import { repoChecks } from "../checks/repo-checks.ts";
+import { lookupRepoChecks, repoChecks } from "../checks/repo-checks.ts";
 import { changeActor, changeSetting, recordChange } from "../auth/changes.ts";
 import { DEFAULT_AUTO_SIZE } from "@relayrunner/providers";
 import { deleteAiAnswers, hasAiAnswers, setWorkspaceAi } from "../ai/settings.ts";
@@ -316,8 +316,11 @@ export const workspaceRoutes = new Hono<AppEnv>()
   // sheet works without it.
   // Which pull request checks each repo turns on in its relayrunner.yml, read from GitHub
   // (src/checks/repo-checks.ts). Read-only: the file is the only switch.
+  // Only the most recently active repos are read; `?repo=name` (or owner/name) reads that one repo
+  // instead, for any other.
   .get("/:id/repo-checks", requireUser, requireMember, async (c) => {
     const id = c.req.param("id");
+    const lookup = c.req.query("repo")?.trim() || null;
     const [installation] = await c.var.db
       .select({ id: schema.githubInstallation.id, login: schema.githubInstallation.accountLogin })
       .from(schema.githubInstallation)
@@ -325,6 +328,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
       .limit(1);
     if (!installation) throw new AppError("NOT_FOUND");
     try {
+      if (lookup) return c.json(await lookupRepoChecks(c.env, c.var.db, installation, lookup));
       return c.json(await repoChecks(c.env, c.var.db, id, installation));
     } catch (error) {
       if (error instanceof AppError) throw error;

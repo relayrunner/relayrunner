@@ -19,9 +19,26 @@ export interface RepoChecksView {
   lintAvailable: boolean;
 }
 
-/** GET /api/workspaces/:id/repo-checks: only repos that have a relayrunner.yml, by name. */
+// One repo looked up by name. `repository` is null when the GitHub App doesn't see it, `checks`
+// when it has no relayrunner.yml.
+export interface RepoLookup {
+  repository: string | null;
+  checks: RepoChecks | null;
+}
+
+/**
+ * GET /api/workspaces/:id/repo-checks: only repos that have a relayrunner.yml, out of the most
+ * recently active ones.
+ */
 export function getRepoChecks(workspaceId: string) {
   return api<RepoChecksView>(`/workspaces/${encodeURIComponent(workspaceId)}/repo-checks`);
+}
+
+/** GET /api/workspaces/:id/repo-checks?repo=: one repo's checks, by name or owner/name. */
+export function lookupRepoChecks(workspaceId: string, repo: string) {
+  return api<RepoLookup>(
+    `/workspaces/${encodeURIComponent(workspaceId)}/repo-checks?repo=${encodeURIComponent(repo)}`,
+  );
 }
 
 /** Each check (and comment) a repo has on, in words, such as "PR description (50+ characters)". */
