@@ -11,7 +11,9 @@ const ActivityQuery = z.object({
   // The nextBefore of the previous page.
   before: z
     .string()
-    .refine((value) => parseActivityCursor(value) !== null)
+    .transform(
+      (value, ctx) => parseActivityCursor(value) ?? (ctx.addIssue("not a cursor"), z.NEVER),
+    )
     .optional(),
   // Only one kind of event: 'job', 'check', 'machine' or 'member'.
   filter: z.enum(ACTIVITY_FILTERS).optional(),

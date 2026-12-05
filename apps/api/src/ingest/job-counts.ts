@@ -33,16 +33,6 @@ export function countsAsJob(conclusion: string | null, labels: string[]) {
   return conclusion !== "skipped" && !usesRelayRunner(labels);
 }
 
-/** Adds a job that just finished to its installation's hour. */
-export async function countFinishedJob(
-  db: Db,
-  installationId: number,
-  conclusion: string | null,
-  completedAt: Date,
-) {
-  await jobCountUpsert(db, installationId, conclusion, completedAt);
-}
-
 /** The upsert adding a finished job to its installation's hour, to send in a batch. */
 export function jobCountUpsert(
   db: Db,

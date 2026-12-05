@@ -19,3 +19,20 @@ export function changedRows<T extends object>(
   });
   return { changed, gone: [...before.values()] };
 }
+
+/**
+ * Statements that each bind up to `size` rows as one JSON parameter, after `binds`, for SQL that
+ * reads them with json_each: a few thousand rows per D1 query. None when there are no rows.
+ */
+export function jsonStatements(
+  d1: D1Database,
+  query: string,
+  rows: unknown[],
+  binds: unknown[],
+  size = 2000,
+) {
+  const statements: D1PreparedStatement[] = [];
+  for (let i = 0; i < rows.length; i += size)
+    statements.push(d1.prepare(query).bind(...binds, JSON.stringify(rows.slice(i, i + size))));
+  return statements;
+}

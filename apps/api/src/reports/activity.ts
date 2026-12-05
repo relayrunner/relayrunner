@@ -8,8 +8,9 @@ import {
   type ActivityStarters,
   type DisconnectReason,
   type RouteWalk,
+  type ActivityCursor,
   activityCursor,
-  parseActivityCursor,
+  routedJobId,
   routedJobItemId,
 } from "@relayrunner/activity";
 import {
@@ -29,6 +30,7 @@ import {
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { type Db, schema } from "../db/index.ts";
+import { inWorkspace as jobsInWorkspace } from "./job-sql.ts";
 import { recordEvent } from "../ingest/activity-log.ts";
 import { presentJob } from "../ingest/jobs.ts";
 import { inWorkspace, recordMachineEvents } from "../machines/machines.ts";
@@ -149,16 +151,27 @@ const RESULTS: Record<ActivityResult, SQL | undefined> = {
 export async function listActivity(
   db: Db,
   workspaceId: string,
-  { before, filter, since, repository, result, machine }: ActivityQuery & { before?: string } = {},
+  {
+    before,
+    filter,
+    since,
+    repository,
+    result,
+    machine,
+  }: ActivityQuery & { before?: ActivityCursor } = {},
 ): Promise<ActivityPage> {
-  const cursor = before === undefined ? null : parseActivityCursor(before);
   const limit = ACTIVITY_PAGE_SIZE + 1;
-  // Older than the cursor: an earlier time, or the same time and a lower id.
-  // Both times are stored as ms since the epoch.
-  const olderThan = (at: SQL, id: SQL) =>
-    cursor
-      ? sql`(${at} < ${cursor.at} or (${at} = ${cursor.at} and ${id} < ${cursor.id}))`
-      : undefined;
+  // Older than the cursor: an earlier time, or the same time and a lower id (times are stored as
+  // ms since the epoch). A row value, so the workspace and installation indexes can seek to it.
+  const olderEvent =
+    before && sql`(${table.occurredAt}, ${table.id}) < (${before.at}, ${before.id})`;
+  // Routed jobs sort below every event at the same time, so after an event's cursor every job at
+  // that time is older.
+  const olderJob =
+    before &&
+    (before.id >= 0
+      ? sql`${job.githubCreatedAt} <= ${before.at}`
+      : sql`(${job.githubCreatedAt}, ${job.id}) < (${before.at}, ${routedJobId(before.id)})`);
   const [events, routed] = await Promise.all([
     db
       .select({
@@ -180,7 +193,7 @@ export async function listActivity(
           eq(table.workspaceId, workspaceId),
           // Logged until routed jobs were read from their own rows; those rows stand in for them.
           ne(table.type, "job.routed"),
-          olderThan(sql`${table.occurredAt}`, sql`${table.id}`),
+          olderEvent,
           filter === undefined ? undefined : like(table.type, `${filter}.%`),
           since === undefined ? undefined : gte(table.occurredAt, new Date(since)),
           repository === undefined
@@ -206,17 +219,13 @@ export async function listActivity(
             private: schema.githubRepository.private,
           })
           .from(job)
-          .innerJoin(schema.workspace, eq(schema.workspace.installationId, job.installationId))
           .leftJoin(jobMachine, eq(jobMachine.id, job.machineId))
           .leftJoin(schema.githubRepository, eq(schema.githubRepository.id, job.repositoryId))
           .where(
             and(
-              eq(schema.workspace.id, workspaceId),
+              jobsInWorkspace(workspaceId, job.installationId),
               eq(job.kind, "job"),
-              olderThan(
-                sql`${job.githubCreatedAt}`,
-                sql`${job.id} + ${sql.raw(String(Number.MIN_SAFE_INTEGER))}`,
-              ),
+              olderJob,
               since === undefined ? undefined : gte(job.githubCreatedAt, new Date(since)),
               repository === undefined ? undefined : eq(job.repositoryFullName, repository),
               result === undefined ? undefined : JOB_RESULTS[result],

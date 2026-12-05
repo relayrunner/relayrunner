@@ -44,40 +44,42 @@ async function firstRunOnStep(db: Db, workspaceId: string, step: string, runId: 
  */
 export async function recordPick(db: Db, pick: PickRecord) {
   const { context, decision } = pick;
-  if (decision && pick.repositoryId !== null)
-    await db
-      .insert(table)
-      .values({
-        workspaceId: pick.workspaceId,
-        repositoryId: pick.repositoryId,
-        runId: context.runId,
-        runAttempt: context.runAttempt,
-        pickJobId: pick.pickJobId,
-        step: decision.runner === null ? null : decision.step,
-        runner: decision.runner,
-        skipped: decision.skipped,
-        notInOrder: decision.notInOrder,
-        ownOrder: Boolean(decision.ownOrder),
-        machine: context.machine,
-        github: context.github,
-        hosted: hostedInputs(context),
-        reason: decision.runner === null ? decision.reason : null,
-        waitedAt: decision.runner !== null && decision.waited ? new Date() : null,
-        startedById: context.startedBy?.id ?? null,
-        startedByLogin: context.startedBy?.login ?? null,
-        triggeredById: context.triggeredBy?.id ?? null,
-        triggeredByLogin: context.triggeredBy?.login ?? null,
-      })
-      .onConflictDoNothing();
   // A run on a machine may be the workspace's first, which operators hear about. So may a run on a
   // cloud provider other than GitHub, for that provider. Queued only while no other run of the
   // workspace went to that step, so every later run doesn't queue a ping the consumer drops.
   const step = decision?.runner != null && pick.repositoryId !== null ? decision.step : null;
-  if (
-    step &&
-    (step === "machine" || (HOSTED_PROVIDER_IDS as readonly string[]).includes(step)) &&
-    (await firstRunOnStep(db, pick.workspaceId, step, context.runId))
-  )
+  const pingable =
+    step === "machine" || (HOSTED_PROVIDER_IDS as readonly string[]).includes(step ?? "");
+  const [, first] = await Promise.all([
+    decision && pick.repositoryId !== null
+      ? db
+          .insert(table)
+          .values({
+            workspaceId: pick.workspaceId,
+            repositoryId: pick.repositoryId,
+            runId: context.runId,
+            runAttempt: context.runAttempt,
+            pickJobId: pick.pickJobId,
+            step: decision.runner === null ? null : decision.step,
+            runner: decision.runner,
+            skipped: decision.skipped,
+            notInOrder: decision.notInOrder,
+            ownOrder: Boolean(decision.ownOrder),
+            machine: context.machine,
+            github: context.github,
+            hosted: hostedInputs(context),
+            reason: decision.runner === null ? decision.reason : null,
+            waitedAt: decision.runner !== null && decision.waited ? new Date() : null,
+            startedById: context.startedBy?.id ?? null,
+            startedByLogin: context.startedBy?.login ?? null,
+            triggeredById: context.triggeredBy?.id ?? null,
+            triggeredByLogin: context.triggeredBy?.login ?? null,
+          })
+          .onConflictDoNothing()
+      : null,
+    step && pingable ? firstRunOnStep(db, pick.workspaceId, step, context.runId) : false,
+  ]);
+  if (step && first)
     await enqueueOperatorPing(
       step === "machine"
         ? { kind: "first_machine_run", workspaceId: pick.workspaceId }

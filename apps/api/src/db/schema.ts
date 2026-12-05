@@ -507,7 +507,12 @@ export const workflowJob = sqliteTable(
     ...timestamps,
   },
   (table) => [
-    index("workflow_job_installation_idx").on(table.installationId, table.id),
+    // An installation's routed jobs, newest first, for the Activity log (the rowid, id, breaks ties).
+    index("workflow_job_installation_kind_idx").on(
+      table.installationId,
+      table.kind,
+      table.githubCreatedAt,
+    ),
     index("workflow_job_run_idx").on(table.runId, table.kind),
     // The pick sweep's recent picks (src/routing/pick-sweep.ts).
     index("workflow_job_kind_created_idx").on(table.kind, table.githubCreatedAt),
@@ -1048,7 +1053,8 @@ export const activityEvent = sqliteTable(
       .$defaultFn(() => new Date()),
   },
   (table) => [
-    index("activity_event_workspace_idx").on(table.workspaceId, table.id),
+    // A workspace's log, newest first (the rowid, id, breaks ties).
+    index("activity_event_workspace_time_idx").on(table.workspaceId, table.occurredAt),
     // One event per type per job, so a redelivered webhook never logs a job twice. Machine events
     // have no job id, and NULLs never collide.
     uniqueIndex("activity_event_job_idx").on(table.jobId, table.type),
