@@ -12,6 +12,12 @@ import { log } from "./log.ts";
 
 const LOOPS_UPDATE_CONTACT_URL = "https://app.loops.so/api/v1/contacts/update";
 
+/**
+ * The Loops `userGroup` new signups join: the cohort they signed up in. Change it when a new era
+ * starts, so campaigns can still single out the people who came before.
+ */
+export const LOOPS_USER_GROUP = "early-users";
+
 export type LoopsContact = { id: string; email: string; name?: string | null };
 
 /**
@@ -25,7 +31,7 @@ export function splitName(name: string | null | undefined) {
 
 /**
  * Creates the contact, or updates it when it exists (by user id, then email), tagged
- * `source: "signup"`.
+ * `source: "signup"` and the current cohort as `userGroup`.
  */
 export async function addLoopsContact(
   env: Pick<Env, "LOOPS_API_KEY">,
@@ -45,6 +51,7 @@ export async function addLoopsContact(
         userId: contact.id,
         ...splitName(contact.name),
         source: "signup",
+        userGroup: LOOPS_USER_GROUP,
       }),
     });
     if (!response.ok) {

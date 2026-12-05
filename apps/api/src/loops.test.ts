@@ -25,6 +25,7 @@ describe("addLoopsContact", () => {
       firstName: "Ada",
       lastName: "Lovelace",
       source: "signup",
+      userGroup: "early-users",
     });
     expect(body).not.toHaveProperty("subscribed");
   });
