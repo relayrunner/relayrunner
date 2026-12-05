@@ -1,5 +1,6 @@
 // Usage › Overview's flow chart (GET /api/usage/flow): each repo's jobs, by how the router placed
-// them and the provider that ran them, laid out as three columns of nodes joined by ribbons.
+// them and the provider or runner size that ran them, laid out as three columns of nodes joined by
+// ribbons.
 import type { FlowLink, FlowRoute, RouterFlow, RunFilters } from "@relayrunner/api-types";
 import { FLOW_ROUTES } from "@relayrunner/api-types";
 import { api } from "./api";
@@ -15,6 +16,15 @@ export function getRouterFlow(range: TimeRange, filters: RunFilters) {
 export const FLOW_MEASURES = ["jobs", "minutes", "cost"] as const;
 export type FlowMeasure = (typeof FLOW_MEASURES)[number];
 
+/** What the last column groups by. */
+export const FLOW_RAN_ON = ["provider", "size"] as const;
+export type FlowRanOn = (typeof FLOW_RAN_ON)[number];
+
+/** A size node's key: the vCPUs, or UNKNOWN_SIZE when nothing says. */
+export const UNKNOWN_SIZE = "unknown";
+export const sizeKey = (link: FlowLink) =>
+  link.vcpus === null ? UNKNOWN_SIZE : String(link.vcpus);
+
 export const ROUTE_LABELS: Record<FlowRoute, string> = {
   first: "First choice",
   machines: "Moved down: machines busy",
@@ -28,11 +38,11 @@ export const ROUTE_LABELS: Record<FlowRoute, string> = {
 const REPO_LIMIT = 5;
 export const OTHER_REPOS = "Other repos";
 
-export type FlowColumn = "repository" | "route" | "provider";
+export type FlowColumn = "repository" | "route" | FlowRanOn;
 
 export interface FlowNode {
   column: FlowColumn;
-  /** A repo's full name, a route, a provider id, or OTHER_REPOS. */
+  /** A repo's full name, a route, a provider id, a size key, or OTHER_REPOS. */
   key: string;
   value: number;
   x: number;
@@ -46,6 +56,7 @@ export interface FlowRibbon {
   repository: string;
   route: FlowRoute;
   provider: string;
+  size: string;
   value: number;
   /** One SVG path per gap between columns. */
   paths: string[];
@@ -55,6 +66,8 @@ export interface FlowLayout {
   total: number;
   /** Provider ids in providerOrder, for their colours. */
   providers: string[];
+  /** Size keys, smallest first and unknown last, for their colours. */
+  sizes: string[];
   nodes: FlowNode[];
   ribbons: FlowRibbon[];
 }
@@ -70,6 +83,13 @@ export function providerOrder(links: FlowLink[]) {
     .sort(([a, x], [b, y]) => Number(a === "other") - Number(b === "other") || y - x)
     .map(([provider]) => provider);
 }
+
+/** Size keys smallest first, unknown last. */
+export function sizeOrder(links: FlowLink[]) {
+  const sizes = new Set(links.map(sizeKey));
+  return [...sizes].sort((a, b) => sizeRank(a) - sizeRank(b));
+}
+const sizeRank = (key: string) => (key === UNKNOWN_SIZE ? Infinity : Number(key));
 
 /** The repos with the most jobs, the rest to fold into OTHER_REPOS (unless it's just one). */
 function shownRepos(links: FlowLink[]) {
@@ -116,21 +136,24 @@ export function flowLayout({
   gap: number;
 }): FlowLayout {
   const providers = providerOrder(links);
+  const sizes = sizeOrder(links);
   const repos = shownRepos(links);
   const repoOf = (link: FlowLink) => (repos.has(link.repository) ? link.repository : OTHER_REPOS);
 
-  // One ribbon per shown repo, route and provider.
+  // One ribbon per shown repo, route, provider and size.
   const byKey = new Map<string, FlowRibbon>();
   for (const link of links) {
     const value = link[measure];
     if (value <= 0) continue;
     const repository = repoOf(link);
-    const key = `${repository}\0${link.route}\0${link.provider}`;
+    const size = sizeKey(link);
+    const key = `${repository}\0${link.route}\0${link.provider}\0${size}`;
     const ribbon = byKey.get(key) ?? {
       links: [],
       repository,
       route: link.route,
       provider: link.provider,
+      size,
       value: 0,
       paths: [],
     };
@@ -140,14 +163,15 @@ export function flowLayout({
   }
   const ribbons = [...byKey.values()];
   const total = ribbons.reduce((sum, ribbon) => sum + ribbon.value, 0);
-  if (!total) return { total, providers, nodes: [], ribbons: [] };
+  if (!total) return { total, providers, sizes, nodes: [], ribbons: [] };
 
   // Each column's nodes in a fixed order: repos busiest first with the rest last, routes as listed,
-  // providers by providerOrder.
+  // providers by providerOrder, sizes smallest first.
   const rank: Record<FlowColumn, (key: string) => number> = {
     repository: (repo) => (repo === OTHER_REPOS ? Infinity : 0),
     route: (key) => FLOW_ROUTES.indexOf(key as FlowRoute),
     provider: (key) => providers.indexOf(key),
+    size: sizeRank,
   };
   const nodesIn = columns.map((column) => {
     const values = new Map<string, number>();
@@ -216,6 +240,7 @@ export function flowLayout({
   return {
     total,
     providers,
+    sizes,
     nodes,
     ribbons: ribbons.toSorted((a, b) => b.value - a.value),
   };

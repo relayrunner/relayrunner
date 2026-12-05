@@ -1,6 +1,6 @@
 ---
-title: Run CI on your laptop while you work
-description: For a solo developer who wants CI on their own computer while they're working, and back on GitHub when the lid closes.
+title: Use your laptop as a GitHub Actions runner
+description: For a solo developer who finds GitHub-hosted runners slow or costly. Run GitHub Actions jobs on your laptop while you work, and on GitHub when it's closed.
 sidebar:
   label: Laptop CI
 ---

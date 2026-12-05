@@ -1,11 +1,14 @@
 ---
-title: Keep up with coding agents
-description: When agents push all day, run CI on your own machines first and burst to hosted runners when they're full.
+title: Stop coding agents from backing up your GitHub Actions queue
+description: When coding agents push all day and GitHub Actions jobs queue up, run CI on your own machines first and send the rest to hosted runners.
 sidebar:
   label: Agent CI surges
+head:
+  - tag: title
+    content: "Stop coding agents backing up GitHub Actions | RelayRunner"
 ---
 
-Coding agents open pull requests around the clock, and each push runs CI. A month's included minutes can go in a few days, a single self-hosted machine turns into a queue, and paying for fast hosted runners for every push adds up quickly.
+Coding agents open pull requests all day, and each push runs CI. A month's included minutes can go in a few days, a single self-hosted machine turns into a queue, and paying for fast hosted runners for every push adds up quickly.
 
 This guide uses every machine you have first, and sends only the overflow to a hosted provider.
 

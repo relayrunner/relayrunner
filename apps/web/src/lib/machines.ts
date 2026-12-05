@@ -1,7 +1,8 @@
 import { AppError } from "@relayrunner/errors";
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import type { MachineDevice } from "./device.ts";
+import type { MachineUnhealthy } from "@relayrunner/activity";
+import type { MachineDevice, MachineVm } from "./device.ts";
 /**
  * A machine jobs can route to (GET /api/machines): enrolled with `relayrunner connect`, or a
  * self-hosted runner added from GitHub.
@@ -26,6 +27,11 @@ export type Machine = {
    * null when its own CLI did. Missing from an API that predates pausing.
    */
   paused?: { at: string; by: string | null } | null;
+  /**
+   * Set while the Router skips it because its jobs keep failing before they get going: its disk is
+   * full, or its last few jobs failed in "Set up job". Missing from an API that predates it.
+   */
+  unhealthy?: Omit<MachineUnhealthy, "machine"> | null;
   /** Whether the signed-in user may revoke it. Missing from an API that predates roles. */
   canRevoke?: boolean;
   /** "github" for a runner added from GitHub. Missing from an API that predates them. */
@@ -51,8 +57,11 @@ export type Machine = {
    * predates it.
    */
   device?: MachineDevice | null;
-  /** The size of each job's VM, from its last hello. Null when it doesn't run jobs in VMs. */
-  vm?: { cpus: number; memoryGb: number } | null;
+  /**
+   * The size of each job's VM and the caches it keeps, from its last hello. Null when it doesn't
+   * run jobs in VMs.
+   */
+  vm?: MachineVm | null;
   /**
    * The relayrunner CLI version from its last hello, and the newer release to update to, or null
    * when up to date. Null for a runner added from GitHub or a CLI older than 0.7.0. Missing from an
@@ -101,6 +110,8 @@ export type Machine = {
      */
     slots?: number;
     running?: number;
+    /** Free and total MB on the disk its runner works on, from a CLI that reports it. */
+    disk?: { freeMb: number; totalMb: number };
   };
 };
 
@@ -288,6 +299,17 @@ export function timeAgo(date: string | number, now = Date.now()) {
 export function pauseMachine(id: string) {
   return api<{ machine: Machine }>(`/machines/${encodeURIComponent(id)}/pause`, {
     method: "POST",
+  });
+}
+
+/** Whether "Try again now" would send a skipped machine a job sooner than its timer. */
+export const canRetryNow = (machine: Machine) =>
+  machine.unhealthy != null && machine.unhealthy.retryAt > Date.now();
+
+/** "Try again now": jobs go to a machine the Router skips for failing jobs in setup. */
+export function clearMachineHealth(id: string) {
+  return api<{ cleared: true }>(`/machines/${encodeURIComponent(id)}/health`, {
+    method: "DELETE",
   });
 }
 

@@ -32,6 +32,8 @@ import { providerInfo } from "@/lib/provider-catalog";
 import { rangeSearch, textParam, useSetSearch } from "@/lib/search-params";
 import { rangePhrase, type TimeRange } from "@/lib/time-range";
 import { cn } from "@/lib/utils";
+import { ShareChart } from "@/components/chart-card";
+import { CHART_CARD } from "@/lib/chart-share";
 
 const DEFAULT_RANGE: TimeRange = "7d";
 const ranges = rangeSearch(JOB_RANGES, DEFAULT_RANGE);
@@ -160,36 +162,39 @@ function Overview({ report }: { report: WorkflowReport }) {
         </Stat>
       </div>
 
-      <Card className="gap-0 p-4">
+      <Card {...CHART_CARD} className="gap-0 p-4">
         <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
           <h2 className="font-semibold">Runs</h2>
-          <div
-            role="group"
-            aria-label="Show"
-            className="inline-flex rounded-md bg-raised-2 p-0.5 text-sm"
-          >
-            {(
-              [
-                ["Time", undefined],
-                ["Waiting", "wait"],
-                ["Cost per run", "cost"],
-              ] as const
-            ).map(([label, value]) => (
-              <button
-                key={label}
-                type="button"
-                aria-pressed={search.metric === value}
-                onClick={() => setSearch({ metric: value })}
-                className={cn(
-                  "rounded-[5px] px-2.5 py-0.5 whitespace-nowrap",
-                  search.metric === value
-                    ? "bg-card font-medium shadow-xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {label}
-              </button>
-            ))}
+          <div className="flex items-center gap-2">
+            <div
+              role="group"
+              aria-label="Show"
+              className="inline-flex rounded-md bg-raised-2 p-0.5 text-sm"
+            >
+              {(
+                [
+                  ["Time", undefined],
+                  ["Waiting", "wait"],
+                  ["Cost per run", "cost"],
+                ] as const
+              ).map(([label, value]) => (
+                <button
+                  key={label}
+                  type="button"
+                  aria-pressed={search.metric === value}
+                  onClick={() => setSearch({ metric: value })}
+                  className={cn(
+                    "rounded-[5px] px-2.5 py-0.5 whitespace-nowrap",
+                    search.metric === value
+                      ? "bg-card font-medium shadow-xs"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <ShareChart name="workflow-runs" repo={report.repository} />
           </div>
         </div>
         <WorkflowRunsChart runs={report.runs} runners={runners} metric={metric} />

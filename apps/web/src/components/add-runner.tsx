@@ -1,3 +1,4 @@
+import { RunnerLabels } from "@/components/runner-labels";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   CheckIcon,
@@ -455,15 +456,7 @@ function RunnerOption({
           <span className="font-mono">{runner.name}</span>
           <span className="text-xs text-muted-foreground">{status}</span>
         </span>
-        {runner.labels.length > 0 && (
-          <span className="flex flex-wrap gap-1">
-            {runner.labels.map((label) => (
-              <Badge key={label} variant="outline" className="font-mono font-normal">
-                {label}
-              </Badge>
-            ))}
-          </span>
-        )}
+        {runner.labels.length > 0 && <RunnerLabels labels={runner.labels} />}
         {blocked ? (
           <span className="text-xs text-run">
             Its group only allows selected workflows, so RelayRunner can't route to it yet.

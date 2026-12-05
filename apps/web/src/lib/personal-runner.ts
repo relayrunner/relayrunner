@@ -1,3 +1,4 @@
+import { machineRunnersOf } from "@relayrunner/runner-order";
 import type { Machine } from "./machines.ts";
 
 /**
@@ -6,5 +7,5 @@ import type { Machine } from "./machines.ts";
  * Kept apart from lib/machines.ts so modules tested without the API client can use it.
  */
 export function isPersonal(machine: Machine) {
-  return machine.source !== "github" && machine.sharing === "only_me";
+  return machineRunnersOf(machine) === "personal";
 }

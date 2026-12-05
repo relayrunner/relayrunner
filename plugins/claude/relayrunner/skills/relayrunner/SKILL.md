@@ -63,7 +63,7 @@ On a Mac with Apple silicon, macOS 26 and Apple's `container` tool (started once
 - `--cpus <n>` and `--memory <gb>`: a fixed size for every job's VM.
 - `--macos`: also take macOS jobs, which run on the Mac itself, not in a VM. Only for repos the user trusts.
 - `--local-network`: let job VMs reach the Mac and local network.
-- `--no-cache`: start each VM with no tool caches. By default each repo keeps npm, pip, Cargo and other caches in `~/.relayrunner/cache`; only default-branch jobs save to them, other jobs read them. Limits: `--cache-gb` (10 per repo), `--cache-total-gb` (20), `--cache-days` (7 unused). `relayrunner cache` lists them, `relayrunner cache clear [owner/name]` clears them.
+- `--no-cache`: start each VM with no tool caches. By default each repo keeps npm, pip, Cargo and other caches in `~/.relayrunner/cache`; only default-branch jobs save to them, other jobs read them. Each repo also keeps its Docker images on a disk of its own; `--no-docker-cache` turns that off, `--docker-cache-gb` sizes it (10). Limits: `--cache-gb` (10 per repo), `--cache-total-gb` (30, Docker included), `--cache-days` (7 unused). `relayrunner cache` lists them, `relayrunner cache clear [owner/name]` clears them.
 - `--image <image>`: start VMs from the user's own runner image.
 - `--no-isolated`: run jobs on the Mac itself, where they can read the user's files.
 - `--isolated`: fail instead of falling back when VMs aren't available.
@@ -101,6 +101,8 @@ checks:
 `pr-title` and `pr-description` work in every repo. `lint` is in preview for some organizations and needs the RelayRunner Checks App.
 
 When you set up a repo (routing its jobs, or any CI change), offer `pr-title` and `pr-description` if it has no `relayrunner.yml` yet; suggest `pr-title` only if its commits already follow Conventional Commits. Suggest only linters the repo already uses or would pass. Docs: https://relayrunner.dev/docs/reference/repo-config.md
+
+When a run on a pull request fails a test, the GitHub App posts one comment listing the failing tests with log links and edits it as runs finish. It's on by default; `comments: { failing-tests: false }` in the same file turns it off. Docs: https://relayrunner.dev/docs/reference/repo-config.md#commentsfailing-tests
 
 The same file's `retry: true` (or `false`) turns automatic retries on or off for the repo: the Router re-runs a job whose runner failed it, never one whose own steps failed. Docs: https://relayrunner.dev/docs/concepts/routing.md#automatic-retries
 

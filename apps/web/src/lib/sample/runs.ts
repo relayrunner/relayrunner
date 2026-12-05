@@ -89,11 +89,12 @@ export const sampleRunInfo = (n: number) => ({
   sha: sampleSha(n),
   actor: sampleActor(n),
   agent: runAgent(null, sampleBranch(n).branch),
+  defaultBranch: "main",
   ...sampleBranch(n),
 });
 
 function sampleRun(run: Partial<Run> & Pick<Run, "runId">): Run {
-  return {
+  const sample: Omit<Run, "jobMs"> = {
     repositoryId: 1,
     repository: "acme/app",
     runAttempt: 1,
@@ -103,6 +104,7 @@ function sampleRun(run: Partial<Run> & Pick<Run, "runId">): Run {
     actor: sampleActor(run.runId),
     sha: sampleSha(run.runId),
     branch: "main",
+    defaultBranch: "main",
     pullRequest: null,
     url: "https://github.com",
     status: "completed",
@@ -117,6 +119,8 @@ function sampleRun(run: Partial<Run> & Pick<Run, "runId">): Run {
     ...run,
     agent: run.agent ?? runAgent(null, run.branch ?? "main"),
   };
+  // Jobs run side by side, so a run's CI time is usually a few times its wall time.
+  return { ...sample, jobMs: run.jobMs ?? Math.round((sample.wallMs ?? 0) * 2.5) };
 }
 
 const SAMPLE_ENVIRONMENTS: Environment[] = [
@@ -130,6 +134,7 @@ export function sampleRuns(): RunsReport {
   return {
     days: 14,
     environments: SAMPLE_ENVIRONMENTS,
+    // Newest first, as the API lists them.
     runs: [
       sampleRun({
         runId: 6,
@@ -188,6 +193,63 @@ export function sampleRuns(): RunsReport {
         environments: ["github:linux-2-core"],
       }),
       sampleRun({
+        runId: 8,
+        title: "docs: add the runs view design",
+        event: "pull_request",
+        pullRequest: 216,
+        branch: "claude/runs-view-design",
+        startedAt: now - 70 * MIN,
+        updatedAt: now - 67 * MIN,
+        wallMs: 148_000,
+      }),
+      sampleRun({
+        runId: 9,
+        title: "docs: add the runs view design",
+        event: "pull_request",
+        pullRequest: 216,
+        branch: "claude/runs-view-design",
+        conclusion: "failure",
+        startedAt: now - 2 * 60 * MIN,
+        updatedAt: now - 2 * 60 * MIN + 3 * MIN,
+        wallMs: 190_000,
+      }),
+      sampleRun({
+        runId: 10,
+        title: "chore: release 1.4.0",
+        sha: sampleSha(3),
+        startedAt: now - 41 * MIN,
+        updatedAt: now - 38 * MIN,
+        wallMs: 158_000,
+      }),
+      sampleRun({
+        runId: 11,
+        title: "fix(web): keep the range when switching workspaces",
+        startedAt: now - 3 * 60 * MIN,
+        updatedAt: now - 3 * 60 * MIN + 3 * MIN,
+        wallMs: 166_000,
+      }),
+      sampleRun({
+        runId: 12,
+        title: "Build packages in parallel",
+        event: "pull_request",
+        pullRequest: 211,
+        branch: "faster-builds",
+        startedAt: now - 5 * 60 * MIN,
+        updatedAt: now - 5 * 60 * MIN + 2 * MIN,
+        wallMs: 118_000,
+        usualMs: 170_000,
+      }),
+      sampleRun({
+        runId: 13,
+        title: "Build packages in parallel",
+        event: "pull_request",
+        pullRequest: 211,
+        branch: "faster-builds",
+        startedAt: now - 6 * 60 * MIN,
+        updatedAt: now - 6 * 60 * MIN + 3 * MIN,
+        wallMs: 171_000,
+      }),
+      sampleRun({
         runId: 2,
         workflow: "Nightly",
         title: null,
@@ -201,7 +263,7 @@ export function sampleRuns(): RunsReport {
         usualMs: null,
         environments: ["github:linux-2-core"],
       }),
-    ],
+    ].sort((a, b) => b.updatedAt - a.updatedAt),
     truncated: false,
   };
 }

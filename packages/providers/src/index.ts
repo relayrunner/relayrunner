@@ -54,6 +54,8 @@ export interface ProviderInfo {
   hidden?: boolean;
   /** Listed first on the Providers page, with the names people know, until an operator changes it. */
   featured?: boolean;
+  /** Where actions/cache goes on its runners, in a few words, and its docs page that says so. */
+  cache?: { text: string; url: string };
 }
 
 export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
@@ -66,6 +68,10 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     dashboardUrl: "https://app.blacksmith.sh",
     docsUrl: "https://docs.blacksmith.sh",
     featured: true,
+    cache: {
+      text: "Next to its runners",
+      url: "https://docs.blacksmith.sh/blacksmith-caching/dependencies-actions",
+    },
   },
   depot: {
     name: "Depot",
@@ -76,6 +82,10 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     dashboardUrl: "https://depot.dev/orgs",
     docsUrl: "https://depot.dev/docs/github-actions/overview",
     featured: true,
+    cache: {
+      text: "Next to its runners",
+      url: "https://depot.dev/docs/cache/integrations/github-actions",
+    },
   },
   namespace: {
     name: "Namespace",
@@ -86,6 +96,10 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     dashboardUrl: "https://cloud.namespace.so",
     docsUrl: "https://namespace.so/docs",
     featured: true,
+    cache: {
+      text: "Disk kept between jobs",
+      url: "https://namespace.so/docs/solutions/github-actions/caching",
+    },
   },
   warpbuild: {
     name: "WarpBuild",
@@ -96,6 +110,10 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     dashboardUrl: "https://app.warpbuild.com",
     docsUrl: "https://docs.warpbuild.com",
     featured: true,
+    cache: {
+      text: "GitHub's or WarpBuild's",
+      url: "https://www.warpbuild.com/docs/ci/features/caching",
+    },
   },
   ubicloud: {
     name: "Ubicloud",
@@ -105,6 +123,10 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     setup: "Sign up for Ubicloud and install its GitHub App on your organization.",
     dashboardUrl: "https://console.ubicloud.com",
     featured: true,
+    cache: {
+      text: "Near its runners",
+      url: "https://www.ubicloud.com/docs/github-actions-integration/ubicloud-cache",
+    },
   },
   boat: {
     name: "Boat",
@@ -123,6 +145,10 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     example: "runs-on=${{ github.run_id }}/runner=2cpu-linux-x64",
     setup: "Deploy RunsOn into your AWS account and install the GitHub App it creates.",
     docsUrl: "https://runs-on.com/docs/",
+    cache: {
+      text: "S3 in your AWS account",
+      url: "https://runs-on.com/docs/performance/caching/actions/",
+    },
   },
   // Runner clouds added 2026-11-17, read from each one's own docs then and on 2026-11-18.
   starsling: {
@@ -287,6 +313,10 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     example: "ubuntu-latest",
     setup: "Nothing to set up. GitHub's runners work in every repository.",
     docsUrl: "https://docs.github.com/en/actions/reference/runners/github-hosted-runners",
+    cache: {
+      text: "GitHub's servers",
+      url: "https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching",
+    },
   },
   cloudflare: {
     name: "Cloudflare",

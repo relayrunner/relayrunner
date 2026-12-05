@@ -1,0 +1,60 @@
+/*
+ * A runner cloud's card on /integrations: a .brand-card (src/style.css) with a star beside the name
+ * and the plan and price at the bottom.
+ */
+.int-strength-card {
+  display: flex;
+}
+.int-strength-card[hidden] {
+  display: none;
+}
+.int-strength-card > a {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 184px;
+  padding: 14px 16px 12px;
+  border-radius: 12px;
+}
+.int-strength-card .brand-card-head b {
+  flex: 1;
+  font-weight: inherit;
+}
+.int-star {
+  font-size: 15px;
+}
+.int-star[hidden] {
+  display: none;
+}
+.int-strength-card .brand-card-text {
+  flex: 1;
+}
+.int-strength-card .brand-card-text strong {
+  /* Four across beside the list, "Heavy compiles" still fits on one line. */
+  font-size: 28px;
+}
+.int-strength-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.6;
+}
+@media (max-width: 760px) {
+  .int-strength-card > a {
+    min-height: 168px;
+    padding: 12px 12px 10px;
+  }
+  .int-strength-card .brand-card-text strong {
+    font-size: 22px;
+  }
+  .int-strength-card .brand-card-text span {
+    font-size: 13px;
+  }
+  .int-strength-foot {
+    flex-direction: column;
+  }
+}

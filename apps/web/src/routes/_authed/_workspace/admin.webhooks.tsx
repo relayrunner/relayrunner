@@ -100,7 +100,7 @@ function DeadLettersPage() {
   }
 
   return (
-    <section className="grid max-w-5xl gap-6">
+    <section className="grid gap-6">
       <PageHeader title="Webhook dead letters">
         GitHub deliveries that failed every retry, newest first. Fix the cause, then replay them:
         Replay sends the original message, with its delivery ID, back through the queue and

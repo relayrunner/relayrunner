@@ -379,79 +379,211 @@ button {
 
 /* ---------- Providers ---------- */
 
-.provider-grid {
+/* A bento of runners: your machines as the big tile, then plan cards, highlight cards with one
+   number each (rotated by main.ts) and a tile of every other logo. */
+.bento {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px;
+  gap: 14px;
   margin-top: 40px;
 }
-.provider-card {
-  padding: 24px;
+.bento-machines {
+  display: flex;
+  grid-column: span 2;
+  grid-row: span 2;
+  flex-direction: column;
+  gap: 16px;
+  padding: 28px;
   border: 1px solid var(--line);
-  border-radius: 16px;
-  background: var(--raised);
-}
-.provider-card h3 {
-  margin-top: 20px;
-  font-size: 20px;
-  line-height: 1.2;
-}
-.provider-card p {
-  margin-top: 8px;
-  color: var(--ink-2);
-  font-size: 15px;
-  line-height: 1.5;
-}
-.provider-cmd {
-  display: block;
-  margin-top: 14px;
-  color: var(--go-text);
-  font-size: 13px;
-}
-/* An even grid of provider tiles with hairlines between them. Each tile's right and bottom border
-   is pulled under the container's edge, so only inner lines show however the last row fills. */
-.provider-tiles {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  overflow: hidden;
-  margin-top: 16px;
-  border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: 18px;
   background: var(--bg-soft);
 }
-.provider-tiles li {
-  margin: 0 -1px -1px 0;
-  border-right: 1px solid var(--line-soft);
-  border-bottom: 1px solid var(--line-soft);
-}
-.provider-tiles a {
+.bento-machines-head {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 10px;
-  height: 100%;
-  min-height: 64px;
-  padding: 12px;
+  gap: 12px;
+  font-size: 20px;
+}
+.bento-machines h3 {
+  font-size: 30px;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+.bento-machines-body {
+  color: var(--ink-2);
+  font-size: 16px;
+  line-height: 1.5;
+}
+.bento-facts {
+  display: grid;
+  gap: 8px;
+  padding-left: 18px;
   color: var(--ink-2);
   font-size: 15px;
-  font-weight: 600;
-  text-decoration: none;
-  white-space: nowrap;
+  line-height: 1.45;
+  list-style: disc;
 }
-.provider-tiles a:hover {
-  background: var(--raised);
+.bento-facts li::marker {
+  color: var(--mute);
+}
+.bento-cta svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.bento-cta {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  margin-top: auto;
+  padding-top: 8px;
+}
+.bento-cta > div {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.bento-cta .btn-go {
+  gap: 8px;
+}
+.bento-cta .cmd {
+  justify-content: center;
+  padding: 13px 16px;
+}
+.bento-cta small {
+  color: var(--mute);
+  font-size: 12px;
+  text-align: center;
+}
+.bento-plan,
+.bento-highlight,
+.bento-more {
+  display: flex;
+}
+.bento-plan a,
+.bento-highlight a,
+.bento-more a {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 140px;
+  padding: 18px;
+  border-radius: 12px;
+}
+.bento-more a {
+  border: 1px solid var(--line);
   color: var(--ink);
+  text-decoration: none;
 }
-.provider-tiles img {
-  flex: none;
+/* A provider card filled with its brand color, or black without one (brandFill() in
+   lib/strengths.ts sets both): on the homepage bento and /integrations. Every brand color is light, so
+   text on it is dark. A head of logo and name, then a big title with a proof line under it. */
+.brand-card {
+  border: 1px solid transparent;
+  background: var(--brand, #000);
+  color: #0b0f14;
+  text-decoration: none;
+  transition: filter 0.15s;
 }
-.provider-tiles .provider-tiles-all {
+.brand-card:hover {
+  filter: brightness(1.06);
+}
+.brand-card[data-dark] {
+  color: #fff;
+}
+:root[data-theme="dark"] .brand-card[data-dark] {
+  border-color: rgba(255, 255, 255, 0.14);
+}
+.brand-card img {
+  box-sizing: border-box;
+  padding: 3px;
+  border-radius: 7px;
+  /* A dark chip, so logos in their own brand color still show on the fill. */
+  background: #0b0f14;
+}
+.brand-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.brand-card-text strong {
+  display: block;
+  font-size: 30px;
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+}
+.brand-card-text span {
+  display: block;
+  margin-top: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  opacity: 0.72;
+}
+.bento-more a:hover {
+  border-color: var(--go-edge);
+}
+.bento-plan img {
+  margin-bottom: 10px;
+  border-radius: 8px;
+}
+.bento-plan b {
+  font-size: 18px;
+  line-height: 1.2;
+}
+.bento-plan span:last-child {
+  font-size: 14px;
+  line-height: 1.45;
+  opacity: 0.75;
+}
+.bento-highlight a {
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 18px 18px;
+}
+.bento-highlight img {
+  width: 28px;
+  height: 28px;
+}
+.bento-note {
+  margin-top: 14px;
+  color: var(--mute);
+  font-size: 13px;
+}
+.bento-more a {
+  gap: 4px;
+  padding: 16px;
+  background: var(--bg-soft);
+}
+.bento-wall {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: auto;
+  padding-bottom: 12px;
+}
+.bento-wall img {
+  width: 100%;
+  max-width: 34px;
+  height: auto;
+  border-radius: 8px;
+}
+.bento-more b {
+  font-size: 16px;
+  line-height: 1.25;
+}
+.bento-more-link {
   color: var(--go-text);
-}
-@media (min-width: 1200px) {
-  .provider-tiles {
-    grid-template-columns: repeat(8, minmax(0, 1fr));
-  }
+  font-size: 14px;
+  font-weight: 600;
 }
 
 /* ---------- Features ---------- */
@@ -906,6 +1038,10 @@ button {
   font-size: 13px;
   font-weight: 700;
 }
+/* A second heading in the same column, such as Guides under Solutions. */
+ul + .footer-title {
+  margin-top: 28px;
+}
 .footer-grid ul {
   display: grid;
   gap: 10px;
@@ -1044,9 +1180,14 @@ button {
 /* ---------- Responsive ---------- */
 
 @media (max-width: 1080px) {
-  .provider-grid,
   .safety-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .bento {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .bento-machines {
+    grid-row: auto;
   }
   .stage {
     grid-template-columns: 1fr;
@@ -1115,32 +1256,27 @@ button {
   .lane-state {
     font-size: 12px;
   }
-  .provider-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .bento {
     gap: 10px;
   }
-  .provider-card {
-    padding: 16px;
+  .bento-machines {
+    padding: 20px;
   }
-  .provider-card img {
-    width: 36px;
-    height: 36px;
+  .bento-machines h3 {
+    font-size: 24px;
   }
-  .provider-card h3 {
-    margin-top: 12px;
-    font-size: 16px;
+  .bento-cta {
+    grid-template-columns: 1fr;
   }
-  .provider-card p,
-  .provider-cmd {
-    display: none;
+  .bento-highlight a {
+    min-height: 124px;
+    padding: 14px;
   }
-  .provider-tiles {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .brand-card-text strong {
+    font-size: 24px;
   }
-  .provider-tiles a {
-    justify-content: flex-start;
-    min-height: 56px;
-    padding-inline: 16px;
+  .bento-wall {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
   }
   .safety-grid {
     grid-template-columns: 1fr;

@@ -126,6 +126,12 @@
   //   cf r2 buckets create --name relayrunner-webhook-dead-letters
   //   cf r2 buckets lifecycle update relayrunner-webhook-dead-letters --rules '[{"id":"expire-30d","enabled":true,"conditions":{"prefix":""},"deleteObjectsTransition":{"condition":{"type":"Age","maxAge":2592000}}}]'
   "r2_buckets": [{ "binding": "DEAD_LETTERS", "bucket_name": "relayrunner-webhook-dead-letters" }],
+  // The CI history archive (archive/README.md): Basin streams that jobs and runs go to before the
+  // hourly cleanup deletes them from D1.
+  "pipelines": [
+    { "stream": "70afd7a0aee64563a4bed1be9766d0f6", "binding": "CI_JOBS_ARCHIVE" },
+    { "stream": "d58e74a7d6f24aaa9256afb55c475eab", "binding": "CI_RUNS_ARCHIVE" },
+  ],
   // Hourly dead-letter growth check (src/ingest/dead-letter-alert.ts), and the 15-minute Actions usage
   // poll (src/providers/actions-billing.ts) plus the relay sweep (src/routing/pick-sweep.ts), the daily price
   // check, and the operator digests at 13:00 UTC, 8 AM US Eastern in winter and 9 AM in summer
@@ -173,6 +179,20 @@
       "store_id": "eac3493b9fef4234a832f5f3fdcc8a41",
       "secret_name": "BOAT_OAUTH_CLIENT_SECRET",
     },
+    // Stripe (docs/stripe.md): a restricted API key and the webhook endpoint's signing secret.
+    // Create each once with (and the same for STRIPE_WEBHOOK_SECRET, whsec_...)
+    //   cf secrets-store secrets create eac3493b9fef4234a832f5f3fdcc8a41 \
+    //     --body "$(jq -n --arg v "rk_test_..." '[{name: "STRIPE_SECRET_KEY", value: $v, scopes: ["workers"]}]')"
+    {
+      "binding": "STRIPE_SECRET_KEY",
+      "store_id": "eac3493b9fef4234a832f5f3fdcc8a41",
+      "secret_name": "STRIPE_SECRET_KEY",
+    },
+    {
+      "binding": "STRIPE_WEBHOOK_SECRET",
+      "store_id": "eac3493b9fef4234a832f5f3fdcc8a41",
+      "secret_name": "STRIPE_WEBHOOK_SECRET",
+    },
   ],
   "d1_databases": [
     {
@@ -208,6 +228,14 @@
   // deploys with the pushed digest, so a deploy needs Docker only when an image changed (Workers
   // Builds has it). Plain `wrangler deploy` would rebuild both images every time. `wrangler dev`
   // builds them from these Dockerfiles.
+  // One instance per provider evaluation (src/workflows/evaluation.ts). Deploying creates it.
+  "workflows": [
+    {
+      "name": "relayrunner-evaluations",
+      "binding": "EVALUATIONS",
+      "class_name": "EvaluationWorkflow",
+    },
+  ],
   "containers": [
     {
       "class_name": "ContainerRunner",
@@ -264,12 +292,14 @@
         "max_retries": 6,
         "dead_letter_queue": "relayrunner-github-webhooks-dlq",
       },
-      // Each task records its own failure and the next cron run repeats it, so one retry and no DLQ.
+      // Most tasks record their own failure and the next cron run repeats them, so the handler drops
+      // them after two tries. A weekly digest or run history import runs once, so it gets six
+      // (ONE_OFF_ATTEMPTS in src/github/installation-tasks.ts) and opens a health issue if all fail.
       {
         "queue": "relayrunner-installation-tasks",
         "max_batch_size": 10,
         "max_batch_timeout": 5,
-        "max_retries": 1,
+        "max_retries": 5,
       },
       // Up to 100 spans' messages per batch, sent as one request per workspace. 429s, 5xx and
       // network errors retry with backoff for about an hour (src/telemetry/export.ts), then drop.

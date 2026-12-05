@@ -16,7 +16,7 @@ const TOTAL_KEYS = [
 export function sampleUsageReport(days: number): UsageReport {
   const scale = days / 30;
   const row = (
-    runnerClass: string,
+    key: string,
     label: string,
     perMinute: number,
     jobs: number,
@@ -27,7 +27,7 @@ export function sampleUsageReport(days: number): UsageReport {
     const s = Math.round(shortJobs * scale);
     const b = Math.round(billedMinutes * scale);
     return {
-      runnerClass,
+      key,
       label,
       perMinute,
       jobs: j,
@@ -41,16 +41,33 @@ export function sampleUsageReport(days: number): UsageReport {
     };
   };
   const byRunner = [
-    row("macos", "macOS", 0.062, 120, 40, 900),
-    row("linux-2-core", "ubuntu-latest", 0.006, 2400, 1500, 6200),
-    row("self-hosted", "Self-hosted", 0, 300, 90, 1400),
+    row("github:macos", "macOS", 0.062, 120, 40, 900),
+    { ...row("github:linux-2-core", "ubuntu-latest", 0.006, 2400, 1500, 6200), size: { vcpus: 2 } },
+    {
+      ...row(
+        "blacksmith:blacksmith-4vcpu-ubuntu-2404",
+        "blacksmith-4vcpu-ubuntu-2404",
+        0.008,
+        600,
+        200,
+        1800,
+      ),
+      size: { vcpus: 4 },
+    },
+    row("self-hosted:default", "Self-hosted", 0, 300, 90, 1400),
   ];
+  const totals = Object.fromEntries(
+    TOTAL_KEYS.map((key) => [key, byRunner.reduce((total, r) => total + r[key], 0)]),
+  ) as UsageReport["totals"];
+  // Everything but macOS went through the router.
+  const routed = {
+    jobs: totals.jobs - byRunner[0]!.jobs,
+    minutes: totals.billedMinutes - byRunner[0]!.billedMinutes,
+  };
   return {
     days,
     shortJobSeconds: 60,
-    totals: Object.fromEntries(
-      TOTAL_KEYS.map((key) => [key, byRunner.reduce((total, r) => total + r[key], 0)]),
-    ) as UsageReport["totals"],
+    totals,
     byRunner,
     byRepository: [
       { repository: "acme/app", private: true, jobs: 1800, shortJobs: 1100, shortCost: 8.9 },
@@ -68,6 +85,15 @@ export function sampleUsageReport(days: number): UsageReport {
         [null, 30],
       ] as const
     ).map(([under, jobs]) => ({ under, jobs: Math.round(jobs * scale) })),
+    routed: {
+      ...routed,
+      prior: { jobs: Math.round(routed.jobs * 0.88), minutes: Math.round(routed.minutes * 0.91) },
+      kept: {
+        since: Date.UTC(2026, 9, 3),
+        jobs: Math.round(routed.jobs * 2.4),
+        minutes: Math.round(routed.minutes * 2.3),
+      },
+    },
   };
 }
 

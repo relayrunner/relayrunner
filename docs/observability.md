@@ -96,6 +96,15 @@ sum by (stage) (count_over_time({service_name="relayrunner-api"} |= "pick.finish
 quantile_over_time(0.95, {service_name="relayrunner-api"} |= "pick.finished" | json | result=~"routed|no_runner|check_passed|check_failed" | unwrap queuedForMs [15m])
 ```
 
+### Installation tokens
+
+GitHub lets the App mint 2,000 installation tokens an hour across every installation, and blocks new tokens for a while past that. A token lasts an hour and is reused until 5 minutes before it expires. Picks, takeovers and machine jobs get it from their workspace's Router (`apps/api/src/github/workspace-token.ts`), which holds it in memory, so mints run about one per active installation per hour rather than one per job. Each mint logs `github.installation_token_minted`. A mint GitHub refuses for its limit logs `github.installation_token_limited` and holds back every mint in that isolate until GitHub's `retry-after` (else a minute), using the last token while it has a minute left.
+
+```logql
+# Installation tokens minted per hour (the App's limit is 2,000)
+sum(count_over_time({service_name="relayrunner-api"} |= "github.installation_token_minted" [1h]))
+```
+
 Only `service_name` (and the level) are stream labels. Ids stay in the line, so filter on them after `| json` rather than grouping by them.
 
 ## Grafana Cloud

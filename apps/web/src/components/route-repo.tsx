@@ -6,9 +6,11 @@ import {
   LoaderCircleIcon,
   TriangleAlertIcon,
 } from "lucide-react";
+import type { RunnerKey } from "@relayrunner/runner-order";
 import { type ReactNode, useState } from "react";
 import { useCopy } from "@/lib/use-copy";
-import { AUTO_DOCS, SizeSelect } from "@/components/router-workflows";
+import { ColumnHeading, RunnerMenu, SizeMenu } from "@/components/router-jobs";
+import { DOCS_URL } from "@/components/site-footer";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { plural } from "@/lib/job-times";
@@ -32,19 +34,29 @@ import { cn } from "@/lib/utils";
 import { PublicRepoMark } from "@/components/public-repo";
 
 const INIT_COMMAND = "npx relayrunner init";
+const AUTO_DOCS = `${DOCS_URL}/reference/relay-inputs#auto-sizes`;
 
-/** Where the sheet opens: a repo picked from the Workflows list starts at its jobs. */
+type Setting = Pick<PlannedSize, "size" | "first">;
+const NO_SETTING: Setting = { size: null, first: null };
+
+/** Where the sheet opens: a repo picked from the Jobs list starts at its jobs. */
 export type RouteStart = { repoId: number | null };
 
 /** A size picked for a job before its repo routes. */
-export type PlannedSize = { workflow: string; job: string; size: number };
+export type PlannedSize = {
+  workflow: string;
+  job: string;
+  size: number | null;
+  first: RunnerKey | null;
+};
 
 /** What the sheet needs from the page beyond the repos. */
 export type RouteRepoContext = {
   accessUrl: string | null;
-  /** The workspace's default size for auto jobs, in vCPUs. */
-  defaultSize: number;
   groupCheck: RunnerGroupCheck | null;
+  /** The runners in the order, which a job can try first, and the rest to show as unavailable. */
+  steps: RunnerKey[];
+  installed: RunnerKey[];
   /** Saves sizes for the repo's first routed run, and answers the jobs it saved. */
   onPlanSizes: (repoId: number, jobs: PlannedSize[]) => Promise<PlannedSize[]>;
   /** A prompt or command was copied: the page starts watching for the repo's first routed run. */
@@ -133,7 +145,7 @@ function RouteRepoSteps({
   context: RouteRepoContext;
   onClose: () => void;
 }) {
-  const { accessUrl, defaultSize, groupCheck } = context;
+  const { accessUrl, groupCheck } = context;
   // The repos as the sheet opened: one that routes while it's open stays, to show its first run.
   const [repos] = useState(() => [...progress.left, ...progress.quiet]);
   const [repoId, setRepoId] = useState(start.repoId ?? repos[0]?.id ?? null);
@@ -143,8 +155,8 @@ function RouteRepoSteps({
   const [auto, setAuto] = useState(true);
   // Repos taken through to the last step, for "Repo n of m" and Next repo.
   const [done, setDone] = useState(new Set<number>());
-  // Each repo's picked sizes by jobKey; a job left out uses the default size.
-  const [sizes, setSizes] = useState(new Map<number, Map<string, number>>());
+  // Each repo's picked sizes and runners by jobKey; a job left out uses the defaults.
+  const [sizes, setSizes] = useState(new Map<number, Map<string, Setting>>());
   // Repos whose prompt was copied, with the workflows to watch for a first routed run (null: any).
   const [watched, setWatched] = useState(new Map<number, string[] | null>());
   // What happened to each repo's picked sizes, once copied.
@@ -162,7 +174,11 @@ function RouteRepoSteps({
   const others = progress.left.filter((r) => r.id !== repo.id && !done.has(r.id));
   const next = others[0] ?? null;
 
-  const repoSizes = sizes.get(repo.id) ?? new Map<string, number>();
+  const repoSizes = sizes.get(repo.id) ?? new Map<string, Setting>();
+  // Machines never take a public repo's jobs.
+  const publicRepo = repo.private === false;
+  const steps = context.steps.filter((key) => key !== "machine");
+  const installed = context.installed.filter((key) => key !== "machine");
   const blockOf = new Map(groupCheck?.blocked.map((b) => [b.repositoryId, b.block]));
   const block = blockOf.get(repo.id);
   const groupBlock = block && groupCheck ? { block, check: groupCheck } : null;
@@ -171,9 +187,9 @@ function RouteRepoSteps({
     ? repo.workflows.flatMap((w) =>
         w.jobs.flatMap((job) => {
           const key = jobKey(w.workflow, job.name);
-          const size = repoSizes.get(key);
-          return picked.has(key) && size !== undefined
-            ? [{ workflow: w.workflow, job: job.name, size }]
+          const setting = repoSizes.get(key);
+          return picked.has(key) && setting && (setting.size !== null || setting.first !== null)
+            ? [{ workflow: w.workflow, job: job.name, ...setting }]
             : [];
         }),
       )
@@ -184,10 +200,9 @@ function RouteRepoSteps({
     if (!nextPicks.delete(key)) nextPicks.add(key);
     setPicks(new Map(picks).set(repo.id, nextPicks));
   };
-  const setSize = (key: string, size: number | null) => {
+  const setSetting = (key: string, change: Partial<Setting>) => {
     const next = new Map(repoSizes);
-    if (size === null) next.delete(key);
-    else next.set(key, size);
+    next.set(key, { ...(repoSizes.get(key) ?? NO_SETTING), ...change });
     setSizes(new Map(sizes).set(repo.id, next));
   };
   const copied = async () => {
@@ -200,9 +215,9 @@ function RouteRepoSteps({
     const message = await context.onPlanSizes(id, planned).then(
       (kept) =>
         kept.length === planned.length
-          ? `Saved ${plural(kept.length, "size")} for the first run.`
-          : `Saved ${kept.length} of ${plural(planned.length, "size")}. Set the rest under Workflows once the repo routes.`,
-      () => "Couldn't save the sizes. Set them under Workflows once the repo routes.",
+          ? `Saved ${plural(kept.length, "setting")} for the first run.`
+          : `Saved ${kept.length} of ${plural(planned.length, "setting")}. Set the rest under Jobs once the repo routes.`,
+      () => "Couldn't save these. Set them under Jobs once the repo routes.",
     );
     setSaved((map) => new Map(map).set(id, message));
   };
@@ -286,9 +301,21 @@ function RouteRepoSteps({
               : "Each keeps its current runner."}
           </p>
           <div className="grid gap-3">
-            {repo.workflows.map((w) => (
+            {repo.workflows.map((w, index) => (
               <div key={w.workflow} className="grid">
-                <h4 className="pb-1 text-xs font-medium text-muted-foreground">{w.workflow}</h4>
+                <div className="flex items-baseline justify-between gap-3 pb-1">
+                  <h4 className="min-w-0 truncate text-xs font-medium text-muted-foreground">
+                    {w.workflow}
+                  </h4>
+                  {/* Once, over the first workflow with menus. */}
+                  {auto &&
+                    index === repo.workflows.findIndex((each) => each.jobs.some(sizable)) && (
+                      <div className="grid shrink-0 grid-cols-[5.5rem_8.5rem] gap-2">
+                        <ColumnHeading>vCPU</ColumnHeading>
+                        <ColumnHeading>Runs on</ColumnHeading>
+                      </div>
+                    )}
+                </div>
                 {w.jobs.map((job) => {
                   const key = jobKey(w.workflow, job.name);
                   return (
@@ -319,13 +346,22 @@ function RouteRepoSteps({
                         </span>
                       </label>
                       {auto && sizable(job) && (
-                        <SizeSelect
-                          name={job.name}
-                          value={repoSizes.get(key) ?? null}
-                          defaultSize={defaultSize}
-                          disabled={!picked.has(key)}
-                          onChange={(size) => setSize(key, size)}
-                        />
+                        <div className="grid shrink-0 grid-cols-[5.5rem_8.5rem] gap-2">
+                          <SizeMenu
+                            name={job.name}
+                            size={repoSizes.get(key)?.size ?? null}
+                            disabled={!picked.has(key)}
+                            onChange={(size) => setSetting(key, { size })}
+                          />
+                          <RunnerMenu
+                            name={job.name}
+                            first={repoSizes.get(key)?.first ?? null}
+                            steps={publicRepo ? steps : context.steps}
+                            installed={publicRepo ? installed : context.installed}
+                            disabled={!picked.has(key)}
+                            onChange={(first) => setSetting(key, { first })}
+                          />
+                        </div>
                       )}
                     </div>
                   );

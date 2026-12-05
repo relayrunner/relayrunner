@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { RUNNER_LABELS, stepText } from "@relayrunner/runner-order";
 import {
   Archive,
+  Bot,
   Ban,
   ChevronRight,
   Cpu,
@@ -18,6 +19,7 @@ import {
   RotateCw,
   ScrollText,
   Sparkles,
+  Trash2,
   Unplug,
   UserCheck,
   UserMinus,
@@ -137,7 +139,13 @@ function settingsSentence(item: ActivityItem) {
         ? `turned on automatic retries, up to ${item.data.max} per run`
         : "turned off automatic retries";
     case "settings.ai":
-      return item.data.enabled ? "turned on AI features" : "turned off AI features";
+      return item.data.enabled ? "turned on AI labels" : "turned off AI labels";
+    case "settings.ai_answers_deleted":
+      return "deleted saved AI labels";
+    case "settings.agent_writes":
+      return item.data.enabled
+        ? `let ${item.data.client} change settings`
+        : `stopped ${item.data.client} changing settings`;
     case "settings.job_logs":
       return item.data.logs === "off"
         ? "stopped sending job logs"
@@ -194,6 +202,8 @@ const EVENT_ICONS = {
   "settings.job_size": Cpu,
   "settings.retries": RotateCw,
   "settings.ai": Sparkles,
+  "settings.ai_answers_deleted": Trash2,
+  "settings.agent_writes": Bot,
   "settings.job_logs": ScrollText,
   "settings.log_bucket": Archive,
   "settings.log_destination": Archive,
@@ -691,6 +701,7 @@ const RETRY_REASONS = {
   runner_start: () => "its runner never started it",
   machine_lost: (on: string | null) => `${on ?? "its machine"} went offline`,
   runner_lost: () => "GitHub lost touch with its runner",
+  disk_full: (on: string | null) => `${on ?? "its machine"} ran out of disk`,
   flaky: () => "it looked flaky",
   provider_missed: (on: string | null) => `${on ?? "its runner"} didn't pick it up`,
 } as const;

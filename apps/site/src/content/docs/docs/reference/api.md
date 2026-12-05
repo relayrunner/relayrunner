@@ -42,6 +42,7 @@ Send the access token as `Authorization: Bearer <token>`. Tokens last 15 minutes
 | `GET /providers`, `/providers/{provider}`                | How each provider and its runner types performed                       |
 | `GET /providers/{provider}/trends`                       | Queue wait and job time percentiles over time                          |
 | `GET /workspaces/{id}/route-outcomes`                    | How routed runs went down the runner order                             |
+| `GET /workspaces/{id}/unroutable`                        | Why jobs couldn't route, with the latest job for each reason           |
 | `GET /workspaces/{id}/auto-jobs`                         | Auto jobs' sizes and first providers, and the default size             |
 | `GET /workspaces/{id}/retry-settings`, `/ai`             | Automatic retries, and whether AI is on                                |
 | `POST /feedback`                                         | Reports a bug, confusing result or missing feature to the team         |

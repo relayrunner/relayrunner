@@ -137,6 +137,7 @@ export function sampleAutoJobs(): AutoJobs {
     size: null,
     cpus: null,
     first: null,
+    pinned: null,
     updatedAt: null,
     lastSeenAt: now - 3_600_000,
     canEdit: true,
@@ -149,7 +150,24 @@ export function sampleAutoJobs(): AutoJobs {
       job(2, "relay-typecheck"),
       job(3, "relay-test", { size: 8, updatedAt: now - 2 * 86_400_000 }),
       job(4, "relay-build", { size: 4, first: "blacksmith" }),
-      job(5, "relay", { workflowPath: ".github/workflows/e2e.yml", workflow: "E2E", cpus: 16 }),
+      job(5, "relay", {
+        workflowPath: ".github/workflows/e2e.yml",
+        workflow: "E2E",
+        cpus: 16,
+      }),
+      job(6, "relay-build-ios", {
+        workflowPath: ".github/workflows/ios.yml",
+        workflow: "iOS",
+        size: 4,
+        first: "groundbox",
+      }),
+      job(7, "relay-docker-image", {
+        repositoryId: 2,
+        repository: "acme/site",
+        workflowPath: ".github/workflows/preview.yml",
+        workflow: "Preview",
+        pinned: ["blacksmith"],
+      }),
     ],
   };
 }

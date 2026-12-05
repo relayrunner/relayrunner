@@ -5,6 +5,9 @@ import {
   DEFAULT_RUNNER_ORDER,
   FREE_MINUTES_PROVIDERS,
   type FreeMinutesProvider,
+  MACHINE_RUNNER_LABELS,
+  MACHINE_RUNNERS,
+  stepMachineRunners,
   hasSpendLimit,
   isFreeMinutesProvider,
   RETRY_RUNNERS,
@@ -56,7 +59,8 @@ const OTHER_HOSTED_IDS = HOSTED_PROVIDER_IDS.filter(
 const skipped = z.literal(true).optional();
 
 export const runnerStepSchema = z.discriminatedUnion("key", [
-  z.object({ key: z.literal("machine"), skipped }),
+  // Self-hosted: personal runners and shared runners, or only one kind (`runners`).
+  z.object({ key: z.literal("machine"), runners: z.enum(MACHINE_RUNNERS).optional(), skipped }),
   // GitHub: its included minutes, or what it bills past them (read from GitHub billing).
   z.object({
     key: z.literal("github"),
@@ -89,18 +93,24 @@ export const runnerOrderSchema = z.object({
       if (steps.length > 0 && steps.every((step) => step.skipped))
         ctx.addIssue({ code: "custom", message: "Keep at least one step turned on." });
       // A provider may come back any number of times with any cap (Blacksmith to 50%, GitHub to
-      // 80%, Blacksmith to 90%, then GitHub). Self-hosted comes once: a second step would see the
-      // same machines.
-      let machine = false;
+      // 80%, Blacksmith to 90%, then GitHub). Self-hosted machines come once each: personal and
+      // shared runners in one step, or one step for each, since two steps would see the same
+      // machines.
+      const machines = new Set<string>();
       steps.forEach((step, index) => {
         if (step.key === "machine") {
-          if (machine)
+          const kinds = stepMachineRunners(step);
+          const repeated = kinds.filter((kind) => machines.has(kind));
+          if (repeated.length > 0)
             ctx.addIssue({
               code: "custom",
               path: [index, "key"],
-              message: `${RUNNER_LABELS.machine} is already in the order.`,
+              message:
+                repeated.length === kinds.length && !step.runners
+                  ? `${RUNNER_LABELS.machine} is already in the order.`
+                  : `${MACHINE_RUNNER_LABELS[repeated[0]!]} are already in the order.`,
             });
-          machine = true;
+          for (const kind of kinds) machines.add(kind);
         }
         if ("limit" in step && step.limit && "spendLimit" in step && step.spendLimit)
           ctx.addIssue({

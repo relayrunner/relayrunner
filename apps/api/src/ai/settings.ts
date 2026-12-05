@@ -3,10 +3,9 @@
 // overrides per workspace. Workspaces start on: nothing runs until an operator turns on the global
 // switch and a feature, and an owner or admin can turn it off for their workspace.
 import { utcDay } from "../time.ts";
-import { eq, isNotNull, sql } from "drizzle-orm";
+import { and, eq, gt, isNotNull, sql } from "drizzle-orm";
 import { cachedRead } from "../d1-cache.ts";
 import { type Db, schema } from "../db/index.ts";
-import { purgeAiAnswers } from "../ingest/retention.ts";
 
 /** What a model call is for. Each can be turned off globally or, by operators, per workspace. */
 export const AI_FEATURES = {
@@ -102,9 +101,9 @@ export async function saveAiSettings(db: Db, values: AiGlobalSettings, by: strin
 }
 
 /**
- * Turns AI on or off for a workspace. It's on until an owner or admin turns it off, which also
- * deletes the answers AI saved for it (job types and cached answers), so the dashboard looks as it
- * would without AI. Applies everywhere within a minute.
+ * Turns AI on or off for a workspace. It's on until an owner or admin turns it off. Turning it off
+ * stops new answers and hides the saved ones; deleting them is its own step (deleteAiAnswers).
+ * Applies everywhere within a minute.
  */
 export async function setWorkspaceAi(
   db: Db,
@@ -112,22 +111,45 @@ export async function setWorkspaceAi(
   enabled: boolean,
   by: string | null,
 ) {
-  const workspace = schema.workspace;
-  if (enabled) {
-    await db
-      .update(workspace)
-      .set({ aiOffAt: null, aiOffBy: null })
-      .where(eq(workspace.id, workspaceId));
-  } else {
-    await db.batch([
-      db
-        .update(workspace)
-        .set({ aiOffAt: new Date(), aiOffBy: by })
-        .where(eq(workspace.id, workspaceId)),
-      ...purgeAiAnswers(db, workspaceId),
-    ]);
-  }
+  await db
+    .update(schema.workspace)
+    .set(enabled ? { aiOffAt: null, aiOffBy: null } : { aiOffAt: new Date(), aiOffBy: by })
+    .where(eq(schema.workspace.id, workspaceId));
   forgetAiSettings();
+}
+
+/** Whether an owner or admin turned AI off for the workspace, so its saved answers stay hidden. */
+export const aiTurnedOff = async (db: Db, workspaceId: string, now = Date.now()) =>
+  (await settings.load(db, now)).off.has(workspaceId);
+
+/** Whether AI has answers saved for a workspace: job types, or cached answers not yet expired. */
+export async function hasAiAnswers(db: Db, workspaceId: string, now = Date.now()) {
+  const [types, cached] = await db.batch([
+    db
+      .select({ one: sql`1` })
+      .from(schema.jobType)
+      .where(eq(schema.jobType.workspaceId, workspaceId))
+      .limit(1),
+    db
+      .select({ one: sql`1` })
+      .from(schema.aiCache)
+      .where(
+        and(
+          eq(schema.aiCache.workspaceId, workspaceId),
+          gt(schema.aiCache.expiresAt, new Date(now)),
+        ),
+      )
+      .limit(1),
+  ]);
+  return types.length > 0 || cached.length > 0;
+}
+
+/** Deletes every answer AI saved for a workspace, whether AI is on or off. */
+export async function deleteAiAnswers(db: Db, workspaceId: string) {
+  await db.batch([
+    db.delete(schema.jobType).where(eq(schema.jobType.workspaceId, workspaceId)),
+    db.delete(schema.aiCache).where(eq(schema.aiCache.workspaceId, workspaceId)),
+  ]);
 }
 
 /** Today's token limits for a workspace: its own and everyone's together. */

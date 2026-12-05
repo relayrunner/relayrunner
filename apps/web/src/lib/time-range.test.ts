@@ -3,6 +3,7 @@ import {
   customRange,
   dayPreset,
   presetDays,
+  priorWindow,
   rangeName,
   rangePhrase,
   reportQuery,
@@ -130,5 +131,26 @@ describe("timeRangeParam", () => {
     expect(
       timeRangeParam("2026-11-01..2026-11-07", { presets: ["24h"] }, "14d", now),
     ).toBeUndefined();
+  });
+});
+
+describe("priorWindow", () => {
+  const local = (month: number, day: number, hour = 0) =>
+    new Date(2026, month, day, hour).getTime();
+  const DAY = 24 * HOUR;
+
+  test("is the stretch just before a rolling range", () => {
+    expect(priorWindow("7d", 62, now)).toEqual({ from: now - 14 * DAY, to: now - 7 * DAY });
+  });
+
+  test("is the same stretch one period back for a calendar range", () => {
+    // Nov 1 to the 14th, 7 PM, against Oct 1 to the 14th, 7 PM.
+    expect(priorWindow("month", 62, now)).toEqual({ from: local(9, 1), to: local(9, 14, 19) });
+  });
+
+  test("is undefined past where rows are kept", () => {
+    expect(priorWindow("30d", 62, now)).toBeDefined();
+    // Sep 1 is 74 days back.
+    expect(priorWindow("lastmonth", 62, now)).toBeUndefined();
   });
 });

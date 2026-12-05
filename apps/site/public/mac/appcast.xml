@@ -4,21 +4,25 @@
   <channel>
     <title>RelayRunner for Mac</title>
     <item>
-      <title>0.7.1</title>
-      <pubDate>Sun, 29 Nov 2026 21:21:32 +0000</pubDate>
-      <sparkle:version>0.7.1</sparkle:version>
-      <sparkle:shortVersionString>0.7.1</sparkle:shortVersionString>
+      <title>0.10.0</title>
+      <pubDate>Fri, 04 Dec 2026 21:29:28 +0000</pubDate>
+      <sparkle:version>0.10.0</sparkle:version>
+      <sparkle:shortVersionString>0.10.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
       <description sparkle:format="markdown"><![CDATA[
 
+### New
+
+- The menu shows how many jobs your Mac ran today, and how many it has run in all and for how long. It counts every job the Mac has kept a record of, and hovering over the line shows when counting started.
+
 ### Fixes and improvements
 
-- A machine that takes only your jobs is now called a personal runner, and one shared with anyone is a shared runner. `connect`, `share`, `whoami` and `workspaces` say which it is, as does the Mac app's sharing setting.
+- Settings › About shows Check for Updates, and Settings › General shows the automatic update toggle, the first time you open Settings after launch. Before, they could stay hidden until you restarted the app.
 
-Includes the relayrunner CLI 0.25.0.
+Includes the relayrunner CLI 0.28.0.
 ]]></description>
       <sparkle:fullReleaseNotesLink>https://github.com/relayrunner/relayrunner/blob/main/apps/mac/CHANGELOG.md</sparkle:fullReleaseNotesLink>
-      <enclosure url="https://github.com/relayrunner/relayrunner/releases/download/mac-v0.7.1/RelayRunner-0.7.1.zip" sparkle:edSignature="mb5lcq117gqs9SL4PUVgvLGG81PYhMRihgkBn4YsW9bI+RoamNL0jhSF39GNjZZE9aT/s2K+pnOWDigPoNOiBg==" length="3269748" type="application/octet-stream"/>
+      <enclosure url="https://github.com/relayrunner/relayrunner/releases/download/mac-v0.10.0/RelayRunner-0.10.0.zip" sparkle:edSignature="esLO1Bs6UKUpW3OHlCmiAIg529WKWXqEOfw+0CSKwnl2SGdg0U1RRQHeZEDjgK1y7R5ysykdw7MKEaH2NsTSAg==" length="3328972" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>

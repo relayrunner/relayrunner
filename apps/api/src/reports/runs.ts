@@ -11,7 +11,7 @@
 // capped. One run's jobs are a range of job_timing_run_idx.
 import { purgeBefore } from "../ingest/purge.ts";
 import { environmentFor, nameMachines } from "./environments.ts";
-import { inWorkspace, PICK, RAN_ON_RUNNER } from "./job-sql.ts";
+import { DURATION_MS, inWorkspace, PICK, RAN_ON_RUNNER } from "./job-sql.ts";
 import type { RouteWalk } from "@relayrunner/activity";
 import {
   explicitAgent,
@@ -38,6 +38,7 @@ import {
 import { DAY_MS, RAW_RETENTION_DAYS } from "../time.ts";
 import { hasTrend, lastDays, type ReportWindow, type Window, windowDays } from "./report-window.ts";
 import { parseDate } from "../ingest/jobs.ts";
+import { archiveOldRuns, type ArchiveStreams } from "../ingest/archive.ts";
 import { jobKey, picksForJobs } from "../routing/route-decisions.ts";
 import { workflowCosts } from "./workflow-compare.ts";
 import { rowMatches } from "./run-filters.ts";
@@ -107,10 +108,18 @@ export function workflowRunValues(message: WorkflowRunMessage) {
 
 /**
  * Deletes runs last updated before job_timing keeps its jobs' own rows (RAW_RETENTION_DAYS), the
- * furthest back the Runs page could show their jobs. Returns how many rows went.
+ * furthest back the Runs page could show their jobs, archiving them first when the archive is
+ * bound (src/ingest/archive.ts). Returns how many rows went.
  */
-export function purgeOldWorkflowRuns(db: Db, now = Date.now()): Promise<number> {
-  return purgeBefore(db, table, table.githubUpdatedAt, new Date(now - RAW_RETENTION_DAYS * DAY_MS));
+export function purgeOldWorkflowRuns(
+  db: Db,
+  now = Date.now(),
+  archive: ArchiveStreams = {},
+): Promise<number> {
+  const cutoff = new Date(now - RAW_RETENTION_DAYS * DAY_MS);
+  return archive.runs
+    ? archiveOldRuns(db, archive.runs, cutoff)
+    : purgeBefore(db, table, table.githubUpdatedAt, cutoff);
 }
 
 type RunStatus = "queued" | "in_progress" | "completed";
@@ -131,6 +140,8 @@ export interface Run {
   /** The commit the run is for. Null when only job data is known. */
   sha: string | null;
   branch: string | null;
+  /** The repository's default branch when the run was stored, so lists can pin it. */
+  defaultBranch: string | null;
   pullRequest: number | null;
   url: string;
   status: RunStatus;
@@ -141,6 +152,8 @@ export interface Run {
   updatedAt: number;
   /** First job queued (or the run started) to last job finished. Null until it completes. */
   wallMs: number | null;
+  /** Its finished jobs' run times added up: the CI time it used. */
+  jobMs: number;
   /** Where its jobs ran, as environment keys. */
   environments: string[];
   /** A RelayRunner pick chose its runners. */
@@ -168,6 +181,8 @@ interface JobGroup {
   run_attempt: number;
   workflow_name: string | null;
   jobs: number;
+  /** Its jobs' run times added up: the CI time it used. Null with none on a runner. */
+  job_ms: number | null;
   failed: number;
   timed_out: number;
   cancelled: number;
@@ -187,6 +202,7 @@ function jobGroupsQuery(workspaceId: string, { from, to }: Window) {
       ${timing.runId} as run_id, ${timing.runAttempt} as run_attempt,
       min(${timing.workflowName}) as workflow_name,
       sum(not ${PICK}) as jobs,
+      sum(case when not ${PICK} and ${timing.startedAt} is not null then ${DURATION_MS} end) as job_ms,
       sum(${timing.conclusion} = 'failure') as failed,
       sum(${timing.conclusion} = 'timed_out') as timed_out,
       sum(${timing.conclusion} = 'cancelled') as cancelled,
@@ -287,6 +303,7 @@ const detailColumns = {
   repositoryId: table.repositoryId,
   displayTitle: table.displayTitle,
   headSha: table.headSha,
+  defaultBranch: table.defaultBranch,
   pullRequestNumber: table.pullRequestNumber,
   htmlUrl: table.htmlUrl,
 };
@@ -298,6 +315,7 @@ type DetailRow = Pick<
   | "actorLogin"
   | "agent"
   | "headBranch"
+  | "defaultBranch"
   | "headSha"
   | "pullRequestNumber"
   | "htmlUrl"
@@ -316,6 +334,7 @@ function runFields(
     agent: row ? runAgent(row.agent, row.headBranch) : null,
     sha: row?.headSha ?? null,
     branch: row?.headBranch ?? null,
+    defaultBranch: row?.defaultBranch ?? null,
     pullRequest: row?.pullRequestNumber ?? null,
     url:
       row?.htmlUrl ??
@@ -379,6 +398,7 @@ async function runSummaries(db: Db, workspaceId: string, window: Window, filters
           ? waitingMs(startedAt, completedAt, group.spans)
           : null,
       updatedAt: Math.max(group?.last_completed ?? 0, row?.githubUpdatedAt.getTime() ?? 0),
+      jobMs: Number(group?.job_ms ?? 0),
       workflow: workflowKey(
         row?.repositoryId ?? group?.repository_id ?? 0,
         row?.workflowName ?? group?.workflow_name ?? null,
@@ -564,6 +584,7 @@ export async function listRuns(
       startedAt: summary.startedAt,
       updatedAt: summary.updatedAt,
       wallMs: summary.wallMs,
+      jobMs: summary.jobMs,
       environments: [...keys],
       routed: Boolean(Number(group?.routed ?? 0)),
       usualMs: usual.get(summary.workflow) ?? null,

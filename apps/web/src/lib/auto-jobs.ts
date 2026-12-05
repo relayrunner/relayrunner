@@ -15,6 +15,8 @@ export type AutoJob = {
   cpus: number | null;
   // The provider tried before the rest of the runner order, or null for the order as it is.
   first: RunnerKey | null;
+  // The providers a relay that names labels pins the job to, or null for an auto relay.
+  pinned: RunnerKey[] | null;
   updatedAt: number | null;
   lastSeenAt: number;
   // Whether the signed-in user may change it: owners and admins, and anyone who can push to its repo.

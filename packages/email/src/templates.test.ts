@@ -170,6 +170,35 @@ describe("templates", () => {
     expect(email.text).toContain("https://app.example/settings/github");
   });
 
+  it("machine problem says why jobs skip it and links to its runner panel", () => {
+    const email = renderIntegrationProblemEmail({
+      kind: "machine-unhealthy",
+      machine: "build-box",
+      machineId: "m1",
+      cause: "disk_full",
+      failures: 1,
+      skipping: true,
+      workspace: "Acme",
+      dashboardUrl: "https://app.example",
+    });
+    expect(email.subject).toBe("build-box's disk is full (Acme)");
+    expect(email.text).toContain("sending its jobs to the next runner in your order");
+    expect(email.text).toContain("https://app.example/runners?runner=machine%3Am1");
+    const off = renderIntegrationProblemEmail({
+      kind: "machine-unhealthy",
+      machine: "build-box",
+      machineId: "m1",
+      cause: "setup_failed",
+      failures: 3,
+      skipping: false,
+      workspace: "Acme",
+      dashboardUrl: "https://app.example",
+    });
+    expect(off.subject).toBe("Jobs keep failing in setup on build-box (Acme)");
+    expect(off.text).toContain("build-box's last 3 jobs failed");
+    expect(off.text).toContain("jobs keep going to it");
+  });
+
   it("price check lists changes and unreadable pages", () => {
     const email = renderPriceCheckEmail({
       changes: [{ name: "Depot linux", price: "$0.0035/min", from: "2026-11-20" }],

@@ -25,6 +25,7 @@ import type { TimeRange } from "@/lib/time-range";
 import { formatDate, shortDate } from "@/lib/time-zone";
 import { money } from "@/lib/usage";
 import { percent } from "@/lib/utils";
+import { ChartCard } from "@/components/chart-card";
 
 const minutesOf = (minutes: number) => minutesText(minutes * 60_000);
 const min = (minutes: number) => `${minutesOf(minutes)} min`;
@@ -146,11 +147,11 @@ function Spread({ summary }: { summary: PullRequestReport["summary"] }) {
   const { buckets } = summary;
   const { median, p90, total } = summary.minutes;
   return (
-    <section className="grid gap-3 rounded-xl border bg-card p-4 sm:p-5">
-      <div>
-        <h2 className="text-sm font-semibold">Minutes per pull request</h2>
-        <p className="text-sm text-muted-foreground">How many pull requests used each amount.</p>
-      </div>
+    <ChartCard
+      title="Minutes per pull request"
+      note="How many pull requests used each amount."
+      name="minutes-per-pull-request"
+    >
       <Histogram
         label="Pull requests by the CI minutes they used"
         markers={[
@@ -174,7 +175,7 @@ function Spread({ summary }: { summary: PullRequestReport["summary"] }) {
           ),
         }))}
       />
-    </section>
+    </ChartCard>
   );
 }
 

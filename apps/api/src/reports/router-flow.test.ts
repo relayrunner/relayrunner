@@ -64,7 +64,7 @@ describe("router flow", () => {
     expect(flowRoute('[{"key":"github","reason":"minutes_limit"}]', false)).toBe("limit");
   });
 
-  test("follows each job from its repo through its pick to its provider", async () => {
+  test("follows each job from its repo through its pick to its provider and size", async () => {
     const { cookie: signedIn } = await testing.signIn(env);
     const { workspace, cookie } = await testing.createWorkspace(env, signedIn, "Flow", "flow");
     const installationId = 8300;
@@ -106,10 +106,19 @@ describe("router flow", () => {
       timing(installationId, 2, { labels: ["blacksmith-4vcpu-ubuntu-2404"] }),
       timing(installationId, 3, { labels: ["RR-ABC"], machineId: "m1" }),
       timing(installationId, 4, { labels: ["ubuntu-latest"] }),
+      // A runner on a machine whose jobs run on it, with all its cores.
+      timing(installationId, 6, { labels: ["rr-def"], machineId: "m2" }),
       // No pick, in a public repo: free on GitHub.
       timing(installationId, 5, { repositoryId: 802, repositoryFullName: "acme/oss" }),
     ];
     for (const row of jobs) await db.insert(schema.jobTiming).values(row);
+    await db.insert(schema.machine).values({
+      id: "m2",
+      workspaceId: workspace.id,
+      source: "github",
+      name: "mac-mini",
+      cpuCores: 8,
+    });
 
     const res = await testing.call(env, "/usage/flow?days=7", cookie);
     expect(res.status).toBe(200);
@@ -122,13 +131,18 @@ describe("router flow", () => {
     );
     expect(Object.keys(links).sort()).toEqual([
       "acme/app direct github",
+      "acme/app direct machine",
       "acme/app first machine",
       "acme/app limit github",
       "acme/app machines blacksmith",
       "acme/app waited machine",
       "acme/oss direct github",
     ]);
-    expect(links["acme/app first machine"]).toEqual({ jobs: 2, minutes: 4, cost: 0 });
+    // Sizes from the labels; a machine without a row (or a VM size) has none.
+    expect(links["acme/app first machine"]).toEqual({ vcpus: null, jobs: 2, minutes: 4, cost: 0 });
+    expect(links["acme/app machines blacksmith"]!.vcpus).toBe(4);
+    expect(links["acme/app direct machine"]!.vcpus).toBe(8);
+    expect(links["acme/app limit github"]!.vcpus).toBe(2);
     expect(links["acme/oss direct github"]).toMatchObject({ jobs: 1, minutes: 2, cost: 0 });
     expect(links["acme/app limit github"]!.cost).toBeGreaterThan(0);
     expect(links["acme/app machines blacksmith"]!.cost).toBeGreaterThan(0);

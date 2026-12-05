@@ -6,7 +6,7 @@
  * OPERATOR_SLACK_WEBHOOK_URL and emails OPERATOR_ALERT_EMAIL when an issue passes its kind's
  * threshold, reminds twice over the next week (REMINDER_GAPS_MS) while it stays open, then goes
  * quiet until it clears and breaks again. A workspace's owners and admins get the same schedule
- * for its integrations (src/operator/integration-issues.ts).
+ * for its integrations (src/operator/integration-issues.ts) and machines (src/operator/machine-issues.ts).
  */
 import { and, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { type Db, createDb, schema } from "../db/index.ts";
@@ -29,6 +29,12 @@ export const HEALTH_ISSUE_KINDS = {
   // Relay jobs nobody claimed for over 5 minutes, in two 15-minute sweeps in a row
   // (src/routing/pick-sweep.ts), so relays a deploy cut off and the next sweep rescued stay quiet.
   relays: { threshold: 2 },
+  // A queued task that runs only once, such as a weekly digest, used up its tries
+  // (src/github/installation-tasks.ts): nothing will run it again, so at once.
+  lost: { threshold: 1 },
+  // A self-hosted machine the Router skips for failing jobs in setup (src/operator/machine-issues.ts):
+  // opened when it trips, which already takes a full disk or a few failures in a row.
+  machine: { threshold: 1 },
 } as const;
 
 /**
@@ -197,6 +203,10 @@ export function alertLine(alert: HealthAlert) {
     return `${reminder}Relay jobs aren't being claimed (since ${alert.since.toISOString()}): ${alert.error}`;
   if (alert.kind === "integration")
     return `${reminder}${alert.key}: ${alert.error}. The workspace's owners and admins were emailed.`;
+  if (alert.kind === "machine")
+    return `${reminder}${alert.key} is skipped because ${alert.error}. The workspace's owners and admins were emailed.`;
+  if (alert.kind === "lost")
+    return `${reminder}${alert.key} ran out of tries and won't run again: ${alert.error}`;
   const failures = alert.failures === 1 ? "1 time" : `${alert.failures} times in a row`;
   return `${reminder}${alert.key} failed ${failures} since ${alert.since.toISOString()}: ${alert.error}`;
 }

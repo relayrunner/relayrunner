@@ -2,6 +2,7 @@ import { countStat, TipHead, TipNote, TipStats } from "@/components/chart-parts"
 import { Histogram } from "@/components/histogram";
 import type { UsageReport } from "@/lib/usage";
 import { percent } from "@/lib/utils";
+import { ChartCard } from "@/components/chart-card";
 
 /** "45s" or "12m": a bucket edge on the axis. */
 const edge = (seconds: number) => (seconds < 60 ? `${seconds}s` : `${seconds / 60}m`);
@@ -53,16 +54,18 @@ export function JobLengths({ report }: { report: UsageReport }) {
     };
   });
   return (
-    <section className="grid gap-3 rounded-xl border bg-card p-4 sm:p-5">
-      <div>
-        <h2 className="text-sm font-semibold">How long jobs ran</h2>
-        <p className="text-sm text-muted-foreground">
+    <ChartCard
+      title="How long jobs ran"
+      name="job-lengths"
+      note={
+        <>
           The average job ran {average(totals.runSeconds / Math.max(totals.jobs, 1))}. Jobs under a
           minute still bill a whole one.
           {counted < totals.jobs && " Lengths cover the last 62 days."}
-        </p>
-      </div>
+        </>
+      }
+    >
       <Histogram label="Jobs by how long they ran" bars={bars} />
-    </section>
+    </ChartCard>
   );
 }

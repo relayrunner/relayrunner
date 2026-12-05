@@ -37,7 +37,7 @@ export default defineConfig({
       serialize: (item) => ({ ...item, lastmod: lastmod(item.url) }),
     }),
     starlight({
-      title: "RelayRunner Docs",
+      title: "RelayRunner",
       // The header logo is the site favicon, not a separate copy.
       logo: { src: "./public/favicon.png", alt: "RelayRunner" },
       favicon: "/favicon.png",

@@ -6,6 +6,7 @@ import {
   startLimitText,
   startsPerWindow,
   turnedOffText,
+  unhealthyMachinesText,
   type FullMachine,
   type MinutesUsage,
   type NotSharedMachine,
@@ -104,6 +105,8 @@ function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
       return notSharedText(notShared, true);
     case "machine_full":
       return fullText(full, true);
+    case "machine_unhealthy":
+      return unhealthyMachinesText(step.unhealthyMachines ?? [], true);
     case "github_rate_limited":
       return "GitHub API limit reached";
     case "no_machine": {
@@ -169,6 +172,8 @@ function longSkip(walk: RouteWalk, step: SkippedStep): string {
       return notSharedText(notShared);
     case "machine_full":
       return fullText(full);
+    case "machine_unhealthy":
+      return `${unhealthyMachinesText(step.unhealthyMachines ?? [])}, until a job gets past setup there`;
     case "github_rate_limited":
       return "GitHub's API limit for this org was reached, so no machine could be checked";
     case "no_machine": {
@@ -230,6 +235,8 @@ export interface WalkLine {
   // The step's place in the runner order, or null for a provider outside it.
   position: number | null;
   key: RunnerKey;
+  // A Self-hosted step narrowed to personal or shared runners.
+  runners?: SkippedStep["runners"];
   state: "skipped" | "ran" | "not_tried";
   text: string;
 }
@@ -242,6 +249,7 @@ export function walkLines(walk: RouteWalk, runner: string | null): WalkLine[] {
   const lines: WalkLine[] = walk.skipped.map((step, index) => ({
     position: index + 1,
     key: step.key,
+    runners: step.runners,
     state: "skipped",
     text: longSkip(walk, step),
   }));
@@ -252,13 +260,16 @@ export function walkLines(walk: RouteWalk, runner: string | null): WalkLine[] {
       state: "ran",
       text: runner ? `on ${runner}` : "",
     });
-  for (const key of walk.notInOrder)
-    lines.push({
-      position: null,
-      key,
-      state: "not_tried",
-      text: `not in ${orderName(walk, false)}`,
-    });
+  // Once a runner took the job, the providers its labels name but the order leaves out are noise:
+  // a relay often lists every provider. They only help explain a job nothing could take.
+  if (!walk.step)
+    for (const key of walk.notInOrder)
+      lines.push({
+        position: null,
+        key,
+        state: "not_tried",
+        text: `not in ${orderName(walk, false)}`,
+      });
   return lines;
 }
 

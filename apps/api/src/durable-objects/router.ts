@@ -1,5 +1,12 @@
 import type { ShapePlatform } from "@relayrunner/providers";
-import { preferFirst, type RelayInputs, type RunnerKey } from "@relayrunner/runner-order";
+import {
+  type MachineRunners,
+  machineRunnersOf,
+  orderMachineRunners,
+  preferFirst,
+  type RelayInputs,
+  type RunnerKey,
+} from "@relayrunner/runner-order";
 import { Recent } from "../recent.ts";
 import { accountUsage } from "../providers/actions-billing.ts";
 import { accountSpend } from "../providers/provider-spend.ts";
@@ -27,7 +34,12 @@ import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import type { QueueEntry } from "@relayrunner/machine-protocol";
 import { GitHubRateLimitError } from "../github/github-api.ts";
-import { appInstallationToken, orgAppSlugs } from "../github/github-app.ts";
+import {
+  appInstallationToken,
+  installationTokenWithExpiry,
+  orgAppSlugs,
+} from "../github/github-app.ts";
+import type { SharedTokenAnswer } from "../github/workspace-token.ts";
 import { userCanReadRepo } from "../github/repos-api.ts";
 import { listRunners, type GitHubRunner, type RunnerScope } from "../github/runners-api.ts";
 import { installationRunnerScope } from "../github/installations.ts";
@@ -45,6 +57,19 @@ import {
   type LabelHealth,
 } from "../routing/provider-health.ts";
 import { earlierPick, jobKey } from "../routing/route-decisions.ts";
+import {
+  afterJob,
+  machineGate,
+  unhealthyOf,
+  type MachineHealth,
+  type MachineOutcome,
+  type MachineUnhealthy,
+} from "../routing/machine-health.ts";
+import { recordOutcomes } from "../operator/health-issues.ts";
+import { machineIssue } from "../operator/machine-issues.ts";
+
+/** A machine the Router skips, as the Runners page shows it beside the machine's own name. */
+export type UnhealthyMachine = Omit<MachineUnhealthy, "machine">;
 import type { RetryPick } from "../routing/retries.ts";
 import {
   MAX_REQUEUES,
@@ -55,7 +80,7 @@ import {
 import { log as baseLog, logDispatch, withLogContext } from "../log.ts";
 import { traced } from "../tracing.ts";
 import { providersOfAppSlugs, type HostedProviderId } from "@relayrunner/providers";
-import type { ProviderAccess } from "@relayrunner/activity";
+import { type ProviderAccess, unhealthyCauseText } from "@relayrunner/activity";
 import {
   APP_CHECKED,
   APPS_TTL_MS,
@@ -97,7 +122,7 @@ import {
   newRouteId,
   routeIdFromLabels,
   routeLabel,
-  topSkipReason,
+  topSkip,
   unavailableMachines,
   waitingDecision,
   waitingLine,
@@ -137,6 +162,9 @@ export interface PickedJob extends JobStarters, RelayInputs {
   // A shaped relay's platform and `cpus` input (RouteRequest).
   platform?: ShapePlatform;
   cpus?: number;
+  // Only this kind of machine may take the job: set on a job that waits for (or is re-run on) a
+  // Self-hosted step narrowed to personal or shared runners, so it keeps to that step's machines.
+  machineRunners?: MachineRunners;
 }
 
 const ROUTE_KEY = "route:";
@@ -177,6 +205,8 @@ const HEALTH_KEY = "health:";
 // Each hosted provider that missed a job of a repo (src/routing/provider-takeover.ts), by missId.
 const MISS_KEY = "miss:";
 const SEEN_KEY = "seen:";
+// Each machine whose jobs keep failing in setup (src/routing/machine-health.ts), by machine id.
+const MACHINE_HEALTH_KEY = "machine-health:";
 
 // How long a GitHub org's runner group access is reused before it's read again. Groups change
 // rarely and take a few calls to read.
@@ -214,6 +244,7 @@ export class Router extends DurableObject<Env> {
   private groupAccess = new Recent<number, Map<number, GroupAccess>>();
   private runnerLists = new Recent<string, RunnerList>();
   private ownerAccess = new Recent<string, boolean>();
+  private skipSetting = new Recent<string, boolean>();
   private spend = new Recent<string, { account: string; spentUsd: number }>();
   private freeMinutes = new Recent<string, BlacksmithMinutes>();
   private checklaneMinutes = new Recent<number, ChecklaneMinutes>();
@@ -227,6 +258,26 @@ export class Router extends DurableObject<Env> {
   // The hosted providers whose GitHub App is installed on an org, by installation id; null when
   // GitHub couldn't say.
   private providerApps = new Recent<number, HostedProviderId[] | null>(1_000);
+
+  /**
+   * The installation's GitHub token, shared by every pick, takeover and machine job of the
+   * workspace (src/github/workspace-token.ts). Held in this object's memory, never in storage,
+   * and reused until 5 minutes before it expires. A refusal for the App's token limit comes back as
+   * an answer, since an error's class doesn't survive the call.
+   */
+  async installationToken(installationId: number): Promise<SharedTokenAnswer> {
+    try {
+      const { token, expiresAt } = await installationTokenWithExpiry(this.env, installationId);
+      return { token, expiresAt };
+    } catch (error) {
+      if (!(error instanceof GitHubRateLimitError)) throw error;
+      return {
+        rateLimited: true,
+        retryAfter: error.retryAfter,
+        message: error.message,
+      };
+    }
+  }
 
   /**
    * An org's (or repo's) self-hosted runners for the dashboard's Runners and Router pages, reused
@@ -380,8 +431,9 @@ export class Router extends DurableObject<Env> {
           this.boatWallets.get(job.workspaceId, WALLET_TTL_MS, () => boatWallet(ctx, login)),
       });
     const boatReading = () => this.boat.read(readBoat);
-    // The machine step's pick, if the walk got that far.
-    let pick: MachinePick | undefined;
+    // The full machines the Self-hosted steps found, if the walk got that far, to tell them when a
+    // later step takes the job.
+    const spilled: string[] = [];
     const [[workspace], { order, scope }] = await Promise.all([
       db
         .select({
@@ -404,7 +456,16 @@ export class Router extends DurableObject<Env> {
       retryOrder(preferFirst(order, job.first), job.retry),
       // Some hosted providers only serve organizations (SKIPS_PERSONAL_ACCOUNTS).
       { ...job, personal: workspace?.accountType === "User" },
-      async () => (pick = await this.pickMachine(job)),
+      // Off: machines that keep failing jobs in setup still take them.
+      async (ignoreHealth, runners) => {
+        const pick = await this.pickMachine(job, {
+          ignoreHealth: ignoreHealth || workspace?.skipUnhealthy === false,
+          runners,
+        });
+        if (pick && typeof pick === "object" && "full" in pick && pick.machineIds)
+          spilled.push(...pick.machineIds);
+        return pick;
+      },
       // The job's own account: each GitHub account has its own quota, never pooled (#117).
       () => accountUsage(db, job.installationId),
       // Off: every hosted step takes its jobs, however they've been going.
@@ -447,14 +508,7 @@ export class Router extends DurableObject<Env> {
     const decision: RouteDecision = scope === "repository" ? { ...walked, ownOrder: true } : walked;
     if (decision.runner !== null && decision.step === "boat") this.boat.took();
     if (waitsForMachine(decision)) return this.wait(job, decision);
-    if (
-      decision.runner !== null &&
-      typeof pick === "object" &&
-      pick &&
-      "full" in pick &&
-      pick.machineIds?.length
-    )
-      await this.tellSpilled(pick.machineIds);
+    if (decision.runner !== null && spilled.length > 0) await this.tellSpilled(spilled);
     return decision;
   }
 
@@ -483,12 +537,14 @@ export class Router extends DurableObject<Env> {
     job: PickedJob,
     decision: Extract<RouteDecision, { runner: null }>,
   ): Promise<RouteDecision> {
+    // It waits for the machines of the step that found them full.
+    const runners = decision.skipped.find((step) => step.reason === "machine_full")?.runners;
     const waiting: WaitingJob = {
       id: newRouteId(),
       queuedAt: Date.now(),
       repositoryId: job.repositoryId,
       runId: job.runId,
-      job,
+      job: runners ? { ...job, machineRunners: runners } : job,
     };
     await this.ctx.storage.put(WAIT_KEY + waiting.id, waiting);
     await this.wakeIn(WAIT_POLL_MS);
@@ -524,7 +580,10 @@ export class Router extends DurableObject<Env> {
       const wants = wantsKey(entry.job);
       let none = stuck.get(wants);
       if (none === undefined) {
-        const pick = await this.pickMachine(entry.job, undefined, entry);
+        const pick = await this.pickMachine(entry.job, {
+          waiting: entry,
+          ignoreHealth: !(await this.skipsUnhealthy(entry.job.workspaceId)),
+        });
         if (typeof pick === "string") {
           if (!(await this.handOff(entry))) left++;
           continue;
@@ -865,6 +924,73 @@ export class Router extends DurableObject<Env> {
     if (state?.trippedAt != null) await this.ctx.storage.put(id, cleared(state, Date.now()));
   }
 
+  // Whether the workspace skips runners that aren't working (on unless turned off), read again
+  // after a minute. A new pick reads it with the workspace (decide).
+  private skipsUnhealthy(workspaceId: string) {
+    return this.skipSetting.get(workspaceId, SPEND_TTL_MS, async () => {
+      const [row] = await createDb(this.env.DB)
+        .select({ skip: schema.workspace.skipUnhealthyRunners })
+        .from(schema.workspace)
+        .where(eq(schema.workspace.id, workspaceId))
+        .limit(1);
+      return row?.skip !== false;
+    });
+  }
+
+  // Every machine failing jobs in setup or skipped for it, by machine id.
+  private async machineHealth() {
+    const stored = await this.ctx.storage.list<MachineHealth>({ prefix: MACHINE_HEALTH_KEY });
+    return new Map(
+      [...stored].map(([key, state]) => [key.slice(MACHINE_HEALTH_KEY.length), state]),
+    );
+  }
+
+  /**
+   * A job of this workspace finished on a machine: one that got past setup clears the machine, one
+   * that failed in setup (or with a full disk) counts toward skipping it.
+   */
+  async machineJobEnded(machineId: string, outcome: MachineOutcome): Promise<void> {
+    const id = MACHINE_HEALTH_KEY + machineId;
+    const state = await this.ctx.storage.get<MachineHealth>(id);
+    if (!state && outcome.passed) return;
+    const next = afterJob(state, outcome, Date.now());
+    if (next) await this.ctx.storage.put(id, next);
+    else await this.ctx.storage.delete(id);
+    if ((next?.trippedAt == null) === (state?.trippedAt == null)) return;
+    const healthy = next?.trippedAt == null;
+    this.log.info(
+      "machine.health_changed",
+      healthy ? "machine recovered" : "machine skipped for failing jobs in setup",
+      { machineId, healthy, cause: next?.cause },
+    );
+    // Opens (or clears) the issue that emails the workspace's owners and admins
+    // (src/operator/machine-issues.ts).
+    const workspaceId = this.ctx.id?.name;
+    if (workspaceId)
+      await recordOutcomes(createDb(this.env.DB), [
+        machineIssue(workspaceId, machineId, next ? unhealthyCauseText(next) : undefined),
+      ]);
+  }
+
+  /** The machines the Router skips now, by machine id, for the Runners page. */
+  async unhealthyMachines(): Promise<Record<string, UnhealthyMachine>> {
+    const skipped: Record<string, UnhealthyMachine> = {};
+    for (const [machineId, { trippedAt, cause, failures, retryAt }] of await this.machineHealth())
+      if (trippedAt !== null) skipped[machineId] = { cause, failures, retryAt };
+    return skipped;
+  }
+
+  /**
+   * "Try again now": the machine's next job goes as its trial, without waiting for the timer. It
+   * stays listed until a job gets past setup there.
+   */
+  async clearMachineHealth(machineId: string): Promise<void> {
+    const id = MACHINE_HEALTH_KEY + machineId;
+    const state = await this.ctx.storage.get<MachineHealth>(id);
+    if (state?.trippedAt != null)
+      await this.ctx.storage.put(id, { ...state, retryAt: Date.now(), trialAt: null });
+  }
+
   // A route to a free machine with the job's labels whose sharing takes the job, else why none
   // could (unavailableMachines), or null.
   //
@@ -872,12 +998,20 @@ export class Router extends DurableObject<Env> {
   // one workspace's picks run side by side and a slow GitHub call holds up only its own pick. Only
   // the choice and the route that reserves the machine run one at a time (reserve), against the
   // routes as they stand then, so two picks can't both take the same machine.
+  //
+  // A machine whose jobs keep failing in setup sits the pick out unless it's due its trial job
+  // (src/routing/machine-health.ts), or `ignoreHealth`.
   private async pickMachine(
     job: PickedJob,
-    rerun?: Rerun,
-    waiting?: Waiting,
+    {
+      rerun,
+      waiting,
+      ignoreHealth = false,
+      runners: only = job.machineRunners,
+    }: { rerun?: Rerun; waiting?: Waiting; ignoreHealth?: boolean; runners?: MachineRunners } = {},
   ): Promise<MachinePick> {
     const db = createDb(this.env.DB);
+    const health = ignoreHealth ? new Map<string, MachineHealth>() : await this.machineHealth();
     const machines = await db
       .select({
         id: schema.machine.id,
@@ -928,8 +1062,10 @@ export class Router extends DurableObject<Env> {
     const seen = new Set<string>();
     // A re-run or a waiting job keeps its `rr-<id>` label, which only a connected machine's minted
     // runner carries.
+    // A Self-hosted step narrowed to personal or shared runners sees only those.
     const fits = machines
       .filter((machine) => !seen.has(machine.id) && Boolean(seen.add(machine.id)))
+      .filter((machine) => !only || machineRunnersOf(machine) === only)
       .filter(
         (machine) =>
           machine.source !== "github" ||
@@ -975,7 +1111,21 @@ export class Router extends DurableObject<Env> {
         return this.ownerCanRead(machine.id, entry.ownerGithubId ?? null, job);
       }),
     );
-    const live = admitted.filter((_, index) => readable[index] === true);
+    const now = Date.now();
+    // The ones with the job's labels that are skipped for failing jobs in setup, and those due
+    // their trial job.
+    const unhealthy: MachineUnhealthy[] = [];
+    const trials = new Map<string, MachineHealth>();
+    const live = admitted.filter((machine, index) => {
+      if (readable[index] !== true) return false;
+      const state = health.get(machine.id);
+      const gate = machineGate(state, now);
+      if (gate === "trial") trials.set(machine.id, state!);
+      if (gate !== "skip") return true;
+      const entry = pool.find((e) => e.id === machine.id)!;
+      if (fitsLabels(entry, machineWant(job))) unhealthy.push(unhealthyOf(state!, entry.name));
+      return false;
+    });
     const added = live.filter((machine) => machine.source === "github");
     const [orgRunners, repoRunners] = await Promise.all([
       added.some((machine) => machine.githubRepositoryId === null) ? this.orgRunners(job) : null,
@@ -1010,7 +1160,15 @@ export class Router extends DurableObject<Env> {
     const routingLabels = new Map(fits.map((m) => [m.id, m.routingLabel ?? undefined]));
     // The OS of each machine's two places, for the route to say where its job goes.
     const places = new Map(fits.map((m) => [m.id, { host: m.os, vm: m.isolatedOs }]));
-    const reserved = await this.reserve(job, candidates, routingLabels, places, rerun, waiting);
+    const reserved = await this.reserve(
+      job,
+      candidates,
+      routingLabels,
+      places,
+      rerun,
+      waiting,
+      trials,
+    );
     if (reserved) return reserved;
     if (rateLimited) return { rateLimited: true };
     // A re-run whose machines are offline or paused could still be taken once one is back, so it
@@ -1020,6 +1178,7 @@ export class Router extends DurableObject<Env> {
       pool.some((machine) => fitsLabels(machine, machineWant(job)) && admits(machine, job))
     )
       return { offline: true };
+    if (unhealthy.length > 0) return { unhealthy };
     return unavailableMachines(pool, machineWant(job), job);
   }
 
@@ -1033,6 +1192,8 @@ export class Router extends DurableObject<Env> {
     places: Map<string, { host: string | null; vm: string | null }>,
     rerun?: Rerun,
     waiting?: Waiting,
+    // Machines due a trial job: the one chosen is marked as having its trial out.
+    trials?: Map<string, MachineHealth>,
   ): Promise<MachinePick | null> {
     return this.ctx.blockConcurrencyWhile(async () => {
       const now = Date.now();
@@ -1117,6 +1278,13 @@ export class Router extends DurableObject<Env> {
       };
       await this.ctx.storage.put(ROUTE_KEY + route.id, route);
       if (waiting) await this.ctx.storage.delete(WAIT_KEY + waiting.id);
+      const trial = trials?.get(machine.id);
+      if (trial) {
+        await this.ctx.storage.put(MACHINE_HEALTH_KEY + machine.id, { ...trial, trialAt: now });
+        this.log.info("machine.health_trial", "trial job for a machine failing jobs in setup", {
+          machineId: machine.id,
+        });
+      }
       return routingLabel ?? routeLabel(route.id);
     });
   }
@@ -1275,11 +1443,14 @@ export class Router extends DurableObject<Env> {
     if (runAttempt <= 1) return null;
     const db = createDb(this.env.DB);
     const key = { repositoryId: queued.repositoryId, runId: queued.runId, runAttempt };
-    const [pick, repo] = await Promise.all([
+    const [pick, repo, { order }] = await Promise.all([
       earlierPick(db, { ...key, label: routeLabel(routeId) }),
       findRepo(db, installationId, fullName),
+      resolveRunnerOrder(db, queued.workspaceId, queued.repositoryId),
     ]);
     if (!pick || !repo) return null;
+    // A re-run keeps to the kind of machine the order takes now, when it takes only one.
+    const machineRunners = orderMachineRunners(order);
     const rerun: Rerun = {
       routeId,
       jobId: queued.jobId,
@@ -1303,9 +1474,13 @@ export class Router extends DurableObject<Env> {
       startedBy: pick.startedBy,
       triggeredBy: starters.get(jobKey(key))?.triggeredBy ?? null,
       runAttempt,
+      ...(machineRunners && { machineRunners }),
     };
     const startedAt = Date.now();
-    const answered = await this.pickMachine(job, rerun);
+    const answered = await this.pickMachine(job, {
+      rerun,
+      ignoreHealth: !(await this.skipsUnhealthy(job.workspaceId)),
+    });
     const logRerun = (result: "routed" | "waiting" | "no_runner") =>
       baseLog[result === "no_runner" ? "warn" : "info"]("routing.decision", `re-run ${result}`, {
         workspaceId: job.workspaceId,
@@ -1448,6 +1623,7 @@ function githubId(accountId: string | null): number | null {
 // starters fit the same machines.
 function wantsKey(job: PickedJob): string {
   return JSON.stringify([
+    job.machineRunners,
     job.machine,
     job.cpus,
     job.repositoryId,
@@ -1496,7 +1672,7 @@ function logDecision(job: PickedJob, decision: RouteDecision, decideMs: number) 
       result === "waiting"
         ? "machine_full"
         : result === "no_runner"
-          ? (topSkipReason(decision.skipped) ?? "not_configured")
+          ? (topSkip(decision.skipped)?.reason ?? "not_configured")
           : undefined,
     skipped: decision.skipped.map(({ key, reason }) => `${key}:${reason}`),
     ownOrder: Boolean(decision.ownOrder),

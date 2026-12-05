@@ -130,6 +130,17 @@ describe("machine session", () => {
     expect(status("2.330.0").hello).toEqual({ ...session.hello, runnerVersion: "2.330.0" });
   });
 
+  test("a status's disk carries through, and one that leaves it out keeps the last", () => {
+    const disk = { freeMb: 3000, totalMb: 500_000 };
+    const session = said([
+      hello,
+      frame({ type: "status", state: "idle", disk }),
+      frame({ type: "status", state: "busy" }),
+    ]);
+    expect(statusOf(session, 2000).disk).toEqual(disk);
+    expect(statusOf(said([hello]), 2000)).not.toHaveProperty("disk");
+  });
+
   test("status messages set idle or busy", () => {
     const busy = said([hello, frame({ type: "status", state: "busy" })]);
     expect(statusOf(busy, 2000).state).toBe("busy");

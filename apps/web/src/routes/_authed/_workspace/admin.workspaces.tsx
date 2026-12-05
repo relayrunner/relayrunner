@@ -62,7 +62,7 @@ function WorkspacesPage() {
   }
 
   return (
-    <section className="grid max-w-5xl gap-6">
+    <section className="grid gap-6">
       <PageHeader title="Workspaces">
         Every workspace, newest first, with its members, connected GitHub accounts, and how far it
         got with setup. A setup step shows amber when it hasn't happened a day after the one before

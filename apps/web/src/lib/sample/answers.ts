@@ -28,6 +28,7 @@ import { SAMPLE_MACHINES } from "./machines";
 import { sampleProviderTrends } from "./provider-trends";
 import { sampleProviderReport, sampleProvidersOverview } from "./providers";
 import { sampleRouteOutcomes } from "./route-outcomes";
+import { sampleUnroutable } from "./unroutable";
 import { sampleRouterFlow } from "./router-flow";
 import { sampleRunnerReport } from "./runner-report";
 import {
@@ -52,6 +53,7 @@ import {
   sampleRunnerOrder,
 } from "./router";
 import { sampleAutoJobs, sampleRouterSetup, sampleRunnerGroupCheck } from "./router-setup";
+import { sampleBreakdown } from "./breakdown";
 import { sampleParam } from "./param";
 import { sampleRepoChecks } from "./repo-checks";
 import { sampleWorkflowReport } from "./workflow";
@@ -91,6 +93,7 @@ const ANSWERS: [RegExp, Answer][] = [
   ],
   [/^\/usage$/, (_, q) => sampleUsageReport(daysOf(q))],
   [/^\/usage\/checks$/, (_, q) => sampleCheckSavings(daysOf(q))],
+  [/^\/usage\/breakdown$/, (_, q) => sampleBreakdown(q, windowOf(q))],
   [/^\/usage\/flow$/, (_, q) => sampleRouterFlow(windowOf(q))],
   [/^\/usage\/pull-requests$/, (_, q) => samplePullRequests(windowOf(q), q)],
   [
@@ -178,6 +181,7 @@ const ANSWERS: [RegExp, Answer][] = [
   [/^\/job-times\/runner$/, (_, q) => sampleRunnerReport(q.get("key") ?? "", windowOf(q))],
   [/^\/machines$/, () => ({ machines: SAMPLE_MACHINES, others: [] })],
   [/^\/machines\/mine$/, () => ({ machines: SAMPLE_MACHINES })],
+  [/^\/workspaces\/current\/setup$/, () => ({ runners: SAMPLE_MACHINES.length > 0, routed: true })],
   [
     /^\/runs$/,
     (_, q) => {
@@ -255,17 +259,19 @@ const ANSWERS: [RegExp, Answer][] = [
     }),
   ],
   [/^\/workspaces\/[^/]+\/route-outcomes$/, () => sampleRouteOutcomes()],
+  [/^\/workspaces\/[^/]+\/unroutable$/, () => sampleUnroutable()],
   [/^\/workspaces\/[^/]+\/router-setup$/, () => sampleRouterSetup()],
   [/^\/workspaces\/[^/]+\/public-repos$/, () => ({ repositories: ["acme/docs"] })],
   [/^\/workspaces\/[^/]+\/repo-checks$/, () => sampleRepoChecks()],
   [/^\/workspaces\/[^/]+\/runner-group-check$/, () => ({ check: sampleRunnerGroupCheck() })],
   [/^\/workspaces\/[^/]+\/auto-jobs$/, () => sampleAutoJobs()],
   [/^\/workspaces\/[^/]+\/retry-settings$/, () => DEFAULT_RETRY_SETTINGS],
-  [/^\/workspaces\/[^/]+\/ai$/, () => ({ offAt: null })],
+  [/^\/workspaces\/[^/]+\/ai$/, () => ({ offAt: null, saved: true })],
   [/^\/workspaces\/[^/]+\/provider-health$/, () => sampleHealth()],
   // Every flag on, to show what's behind them.
   [/^\/flags$/, () => allFlags(true)],
-  // `localStorage["rr-status-preview"] = "degraded"` (or downtime, maintenance) previews the banner.
+  // `localStorage["rr-status-preview"] = "degraded"` (or downtime, maintenance) previews the banner,
+  // and "github" previews an upstream GitHub Actions outage.
   [/^\/status$/, () => sampleServiceStatus()],
 ];
 
@@ -362,8 +368,17 @@ const SAMPLE_INCIDENTS: Record<string, string> = {
 
 function sampleServiceStatus() {
   const state = localStorage.getItem("rr-status-preview");
-  if (!state || !(state in SAMPLE_INCIDENTS)) return { state: "operational", incident: null };
-  return { state, incident: SAMPLE_INCIDENTS[state] };
+  if (state === "github") {
+    return {
+      state: "operational",
+      incident: null,
+      upstream: [{ name: "GitHub Actions", state: "downtime" }],
+    };
+  }
+  if (!state || !(state in SAMPLE_INCIDENTS)) {
+    return { state: "operational", incident: null, upstream: [] };
+  }
+  return { state, incident: SAMPLE_INCIDENTS[state], upstream: [] };
 }
 
 function sampleBoatReadiness(sample: string | null) {

@@ -1,5 +1,33 @@
 # @relayrunner/mac
 
+## 0.10.0
+
+### Minor Changes
+
+- 023ad23: The menu shows how many jobs your Mac ran today, and how many it has run in all and for how long. It counts every job the Mac has kept a record of, and hovering over the line shows when counting started.
+
+### Patch Changes
+
+- 9f1644a: Settings › About shows Check for Updates, and Settings › General shows the automatic update toggle, the first time you open Settings after launch. Before, they could stay hidden until you restarted the app.
+
+## 0.9.1
+
+### Patch Changes
+
+- a2581ad: The app now includes the relayrunner CLI 0.28.0. The Runners page in the dashboard can show how much tool cache and how many Docker images this Mac keeps between jobs, and warn you before a full disk fails a job.
+
+## 0.9.0
+
+### Minor Changes
+
+- bdc54ec: Settings › Linux VMs can keep each repo's Docker images between jobs, with a size per repo.
+
+## 0.8.0
+
+### Minor Changes
+
+- 37416a3: Settings › Linux VMs can turn off the tool caches jobs keep between runs, change how much they keep, and clear them.
+
 ## 0.7.1
 
 ### Patch Changes

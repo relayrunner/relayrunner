@@ -1,7 +1,7 @@
 /**
  * Where CI time went, cut one way: the workspace's jobs in a window summed by repository, workflow,
- * job, person, branch, trigger, coding agent, provider, runner or job type, optionally a day at a
- * time, narrowed by the run filters. For agents (the MCP server's get_breakdown), so one general
+ * job, person, branch, trigger, coding agent, provider, runner, job type or operating system,
+ * optionally a day at a time, narrowed by the run filters and to one repo. For agents (the MCP server's get_breakdown), so one general
  * question ("which workflow runs most per day?", "what did agent branches cost?") needs one call.
  *
  * Counts the jobs a runner ran, picks left out, like job times. Cost is estimated at GitHub's rates
@@ -26,7 +26,9 @@ import { aiAccess } from "../ai/settings.ts";
 import { type Db, schema } from "../db/index.ts";
 import { loadPriceBook } from "../providers/prices.ts";
 import { DAY_MS } from "../time.ts";
-import { environmentFor, environmentProvider, nameMachines } from "./environments.ts";
+import { providerOfEnvironment } from "@relayrunner/providers";
+import { isCatalogProvider } from "../providers/provider-catalog.ts";
+import { environmentFor, nameMachines } from "./environments.ts";
 import type { Environment } from "./job-times.ts";
 import {
   BILLED_MINUTES,
@@ -38,14 +40,8 @@ import {
   windowWhere,
 } from "./job-sql.ts";
 import type { Window } from "./report-window.ts";
-import {
-  cents,
-  pricePeriods,
-  rateFor,
-  type RunnerClass,
-  runnerClass,
-  tenths,
-} from "./runner-rates.ts";
+import { cents, type JobOs, jobOs, pricePeriods, tenths } from "./runner-rates.ts";
+import { minuteRate } from "./provider-report.ts";
 import { jobFilterSql, PERSON } from "./run-filters.ts";
 
 const job = schema.jobTiming;
@@ -64,6 +60,8 @@ const COLUMNS: Record<BreakdownBy, SQL[]> = {
   provider: [],
   runner: [],
   job_type: [sql`${job.repositoryId}`, sql`${job.workflowName}`, sql`${job.name}`],
+  // From the labels, which every group already has.
+  os: [],
 };
 
 /** The cuts a whole run falls in, so its runs add up across rows. */
@@ -126,6 +124,8 @@ export interface Breakdown {
 export interface BreakdownOptions {
   by: BreakdownBy;
   filters?: RunFilters;
+  /** Only this repo's jobs, by its full name. */
+  repo?: string;
   perDay?: boolean;
   /** Minutes east of UTC, so days end at the reader's midnight. */
   utcOffset?: number;
@@ -197,6 +197,7 @@ export async function breakdown(
   {
     by,
     filters = {},
+    repo: repoName,
     perDay = false,
     utcOffset = 0,
     sort = "minutes",
@@ -216,7 +217,8 @@ export async function breakdown(
   const columns = COLUMNS[by];
   const byRunner = by === "provider" || by === "runner";
   const selected = columns.map((column, i) => sql`${column} as ${sql.raw(`d${i}`)}`);
-  const where = sql`${windowWhere(workspaceId, new Date(from), to)} and ${jobFilterSql(filters)}`;
+  const inRepo = repoName ? sql` and ${job.repositoryFullName} = ${repoName}` : sql``;
+  const where = sql`${windowWhere(workspaceId, new Date(from), to)} and ${jobFilterSql(filters)}${inRepo}`;
   const from_ = sql`${job}
     left join ${run} on ${run.id} = ${job.runId} and ${run.runAttempt} = ${job.runAttempt}`;
   const groupBy = (extra: SQL[]) => sql.join([...columns, sql`day`, ...extra], sql`, `);
@@ -257,7 +259,9 @@ export async function breakdown(
   // cuts, the runner environment).
   type Meta = Omit<BreakdownRow, keyof BreakdownCounts>;
   const envs = new Map<string, Environment>();
-  const metaOf = (values: (string | number | null)[], env?: Environment): [string, Meta] => {
+  type Runner = { labels: string[]; os: JobOs; env?: Environment };
+  const metaOf = (values: (string | number | null)[], runner?: Runner): [string, Meta] => {
+    const env = runner?.env;
     const text = (i: number) => (values[i] === null ? null : String(values[i]));
     switch (by) {
       case "workflow":
@@ -282,7 +286,11 @@ export async function breakdown(
         return [key, { key }];
       }
       case "provider": {
-        const key = environmentProvider(env!);
+        const key = providerOfEnvironment(env!.key, isCatalogProvider);
+        return [key, { key }];
+      }
+      case "os": {
+        const key = runner!.os;
         return [key, { key }];
       }
       case "runner":
@@ -313,14 +321,15 @@ export async function breakdown(
   const dayOf = (group: Group, value: number) => group.days?.[Number(value) - firstDay];
 
   // Label sets repeat across many groups: read each once.
-  const runners = new Map<string, { cls: RunnerClass; env?: Environment }>();
+  const runners = new Map<string, Runner>();
   const runnerOf = (row: Row) => {
     const id = `${row.labels}\0${row.runner_group_name ?? ""}\0${row.machine_id ?? ""}`;
     let found = runners.get(id);
     if (!found) {
       const labels = JSON.parse(row.labels) as string[];
       found = {
-        cls: runnerClass(labels, row.runner_group_name),
+        labels,
+        os: jobOs(labels),
         env: byRunner ? environmentFor(labels, row.runner_group_name, row.machine_id) : undefined,
       };
       runners.set(id, found);
@@ -329,7 +338,8 @@ export async function breakdown(
   };
 
   for (const row of rows) {
-    const { cls, env } = runnerOf(row);
+    const runner = runnerOf(row);
+    const { labels } = runner;
     const sums: Sums = {
       ...emptySums(),
       jobs: Number(row.jobs),
@@ -337,9 +347,10 @@ export async function breakdown(
       billedMinutes: Number(row.billed),
       cost:
         Number(row.billed) *
-        rateFor(
+        minuteRate(
           book,
-          cls,
+          labels,
+          row.runner_group_name,
           row.private === null ? null : Boolean(row.private),
           prices.at(Number(row.period)),
         ),
@@ -348,7 +359,7 @@ export async function breakdown(
       waitMs: Math.max(0, Number(row.wait_ms ?? 0)),
       waits: Number(row.waits),
     };
-    const group = groupFor(metaOf(dims(row, columns.length), env));
+    const group = groupFor(metaOf(dims(row, columns.length), runner));
     addSums(group.sums, sums);
     addSums(total, sums);
     const bucket = dayOf(group, row.day);

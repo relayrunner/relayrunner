@@ -50,23 +50,63 @@ export function describePlace(country: string | null, city: string | null) {
   return [city, countryName].filter(Boolean).join(", ") || null;
 }
 
-/**
- * Where a connected machine's jobs run, for its card. A Mac that reports Linux runs each job in a
- * Linux VM, and one that also has VM labels takes macOS jobs on itself. Null when the machine
- * hasn't said what it is, or what it runs on, so the card never claims more than it knows.
- */
-export function describeJobPlace(machine: {
+/** The size of each job's VM, and how much of its caches it keeps between jobs (0 = off). */
+export type MachineVm = {
+  cpus: number;
+  memoryGb: number;
+  /** Null or missing from CLIs that don't report it. */
+  cacheGb?: number | null;
+  dockerCacheGb?: number | null;
+};
+
+type JobPlaceMachine = {
   os: string | null;
   isolatedLabels?: string[];
   device?: Pick<MachineDevice, "osVersion"> | null;
-  vm?: { cpus: number; memoryGb: number } | null;
-}) {
-  if (machine.isolatedLabels) return "Linux in a VM · macOS on the Mac";
+  vm?: MachineVm | null;
+};
+
+/**
+ * Where a connected machine's jobs run: in a Linux VM per job, on the machine itself, or both (a
+ * Mac with VM labels). A Mac that reports Linux runs each job in a VM. Null when the machine hasn't
+ * said what it is, or what it runs on.
+ */
+function jobPlaceKind(machine: JobPlaceMachine): "vm" | "native" | "both" | null {
+  if (machine.isolatedLabels) return "both";
   const runsOn = machine.device?.osVersion;
   if (!machine.os || !runsOn) return null;
-  if (machine.os === "linux" && runsOn.startsWith("macOS")) {
-    const size = sizeText(machine.vm && { vcpus: machine.vm.cpus, memoryGb: machine.vm.memoryGb });
-    return size ? `Each in a Linux VM · ${size}` : "Each in a Linux VM";
+  return machine.os === "linux" && runsOn.startsWith("macOS") ? "vm" : "native";
+}
+
+/** Where a connected machine's jobs run, for its card. Null so the card never claims more than it knows. */
+export function describeJobPlace(machine: JobPlaceMachine) {
+  switch (jobPlaceKind(machine)) {
+    case "both":
+      return "Linux in a VM · macOS on the Mac";
+    case "native":
+      return "On the machine itself";
+    case "vm": {
+      const vm = machine.vm;
+      const size = sizeText(vm && { vcpus: vm.cpus, memoryGb: vm.memoryGb });
+      return size ? `Each in a Linux VM · ${size}` : "Each in a Linux VM";
+    }
+    default:
+      return null;
   }
-  return "On the machine itself";
+}
+
+/**
+ * What a connected machine keeps between jobs, for its card: a VM job's tool caches and Docker
+ * images are kept per repo unless turned off, and a job on the machine itself leaves its tool
+ * caches in the home folder. These are the machine's settings, not whether a job used them. Null
+ * when the machine hasn't said, so the card never claims a cache it can't vouch for.
+ */
+export function describeCaches(machine: JobPlaceMachine) {
+  const kind = jobPlaceKind(machine);
+  if (kind === "native") return "On the machine";
+  const cacheGb = machine.vm?.cacheGb;
+  if (kind === null || cacheGb == null) return null;
+  if (kind === "both") return cacheGb ? "Per repo · on the Mac" : "On the Mac";
+  if (!cacheGb) return "None";
+  return machine.vm?.dockerCacheGb ? "Per repo" : "Per repo, no Docker";
 }

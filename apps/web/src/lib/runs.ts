@@ -5,7 +5,13 @@ import type { RouteWalk } from "@/lib/route-walk";
 import { type Environment, JOB_RANGES, type JobRun, type TypicalTime } from "@/lib/job-times";
 import type { WorkflowRef } from "@/lib/workflow-ref";
 import { RAW_RETENTION_DAYS } from "@relayrunner/api-types";
-import { type RangeOptions, reportQuery, type TimeRange } from "@/lib/time-range";
+import {
+  priorWindow,
+  type RangeOptions,
+  reportQuery,
+  type TimeRange,
+  windowQuery,
+} from "@/lib/time-range";
 export type RunStatus = "queued" | "in_progress" | "completed";
 
 /** One attempt of a workflow run (GET /api/runs). Times are epoch ms. */
@@ -24,6 +30,8 @@ export type Run = {
   /** The commit the run is for. Null when only job data is known. */
   sha: string | null;
   branch: string | null;
+  /** The repository's default branch when the run was stored, so lists can pin it. */
+  defaultBranch: string | null;
   pullRequest: number | null;
   url: string;
   status: RunStatus;
@@ -32,6 +40,8 @@ export type Run = {
   /** When the run last changed. */
   updatedAt: number;
   wallMs: number | null;
+  /** Its finished jobs' run times added up: the CI time it used. */
+  jobMs: number;
   /** Environment keys, as in RunsReport.environments. */
   environments: string[];
   routed: boolean;
@@ -123,7 +133,7 @@ export type JobUsage = {
 /** A job a runner finished (GET /api/runs/jobs). */
 export type HistoryJob = JobRun &
   // Its run's, null for runs from before they were stored.
-  Pick<Run, "sha" | "actor" | "agent" | "branch" | "pullRequest" | "title"> & {
+  Pick<Run, "sha" | "actor" | "agent" | "branch" | "defaultBranch" | "pullRequest" | "title"> & {
     repositoryId: number;
     repository: string;
     workflow: string | null;
@@ -170,6 +180,20 @@ export const runsQuery = (range: TimeRange, filters: RunFilters = {}) =>
 export const jobsQuery = (range: TimeRange, filters: RunFilters = {}) =>
   pageQuery(["jobs", range, filters], () => getJobs(range, filters));
 
+// The stretch before the range, for the chart's change: null when there's none to compare with.
+// Rows older than RAW_RETENTION_DAYS are gone, so a range that reaches back that far has none.
+function priorQuery<T>(path: "runs" | "jobs", range: TimeRange, filters: RunFilters) {
+  return pageQuery([path, "prior", range, filters], async () => {
+    const window = priorWindow(range, RAW_RETENTION_DAYS);
+    const url = path === "runs" ? "/runs" : "/runs/jobs";
+    return window ? api<T>(`${url}?${windowQuery(window, { ...filters })}`) : null;
+  });
+}
+export const priorRunsQuery = (range: TimeRange, filters: RunFilters = {}) =>
+  priorQuery<RunsReport>("runs", range, filters);
+export const priorJobsQuery = (range: TimeRange, filters: RunFilters = {}) =>
+  priorQuery<JobsReport>("jobs", range, filters);
+
 export function getRunJobs(run: RunIds) {
   return api<RunJobs>(`/runs/${run.repositoryId}/${run.runId}/${run.runAttempt}/jobs`);
 }
@@ -210,6 +234,11 @@ export function triggerText(run: Pick<Run, "event" | "pullRequest">) {
 /** A failed result: the job or run broke or ran out of time, rather than being cancelled. */
 export const isFailure = (conclusion: string | null) =>
   conclusion === "failure" || conclusion === "timed_out";
+
+/** How a finished run or job ended, as History's chart and Result filter group them. */
+export type Result = "success" | "failed" | "cancelled";
+export const resultOf = (conclusion: string | null): Result =>
+  conclusion === "success" ? "success" : isFailure(conclusion) ? "failed" : "cancelled";
 
 /** A wait this long is worth pointing out. */
 export const LONG_WAIT_MS = 60_000;

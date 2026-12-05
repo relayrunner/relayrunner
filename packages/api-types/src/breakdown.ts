@@ -12,6 +12,7 @@ export const BREAKDOWN_BY = [
   "provider",
   "runner",
   "job_type",
+  "os",
 ] as const;
 export type BreakdownBy = (typeof BREAKDOWN_BY)[number];
 

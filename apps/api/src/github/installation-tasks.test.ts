@@ -5,7 +5,7 @@ import {
   INSTALLATION_TASK_QUEUE,
   type InstallationTask,
 } from "./installation-queue.ts";
-import { handleInstallationTaskBatch } from "./installation-tasks.ts";
+import { handleInstallationTaskBatch, ONE_OFF_ATTEMPTS } from "./installation-tasks.ts";
 
 const sweep = (installationId: number): InstallationTask => ({
   kind: "pick-sweep",
@@ -45,6 +45,39 @@ describe("handleInstallationTaskBatch", () => {
       } as unknown as MessageBatch<InstallationTask>,
       env,
     );
+    expect(ack).toHaveBeenCalledOnce();
+    expect(retry).not.toHaveBeenCalled();
+  });
+
+  const failingEnv = {
+    GITHUB_APP_ID: "1",
+    GITHUB_APP_PRIVATE_KEY: { get: async () => Promise.reject(new Error("no key")) },
+  } as unknown as Env;
+  const digest: InstallationTask = { kind: "weekly-digest", workspaceId: "w1", from: 0 };
+
+  async function deliver(task: InstallationTask, attempts: number) {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const ack = vi.fn();
+    const retry = vi.fn();
+    await handleInstallationTaskBatch(
+      {
+        queue: INSTALLATION_TASK_QUEUE,
+        messages: [{ body: task, attempts, ack, retry }],
+      } as unknown as MessageBatch<InstallationTask>,
+      failingEnv,
+    );
+    return { ack, retry };
+  }
+
+  test("retries a weekly digest that threw, with backoff", async () => {
+    const { ack, retry } = await deliver(digest, 2);
+    expect(ack).not.toHaveBeenCalled();
+    expect(retry).toHaveBeenCalledWith({ delaySeconds: 60 });
+  });
+
+  test("drops a weekly digest after its last try", async () => {
+    const { ack, retry } = await deliver(digest, ONE_OFF_ATTEMPTS);
     expect(ack).toHaveBeenCalledOnce();
     expect(retry).not.toHaveBeenCalled();
   });

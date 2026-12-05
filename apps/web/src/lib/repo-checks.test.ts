@@ -8,6 +8,7 @@ const repo = {
   prTitle: null,
   prDescription: null,
   lint: null,
+  failingTestsComment: false,
 };
 
 describe("checkLabels", () => {
@@ -19,8 +20,9 @@ describe("checkLabels", () => {
         prTitle: { types: [] },
         prDescription: { minLength: 1 },
         lint: { tools: ["oxlint", "typos"], paths: [] },
+        failingTestsComment: true,
       }),
-    ).toEqual(["PR title", "PR description", "Lint (oxlint, typos)"]);
+    ).toEqual(["PR title", "PR description", "Lint (oxlint, typos)", "Failing tests comment"]);
     expect(
       checkLabels({
         ...repo,

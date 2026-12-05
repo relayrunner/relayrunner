@@ -1,3 +1,4 @@
+import { track } from "@/lib/analytics";
 import { FEEDBACK_LIMITS } from "@relayrunner/activity";
 import { useRouter } from "@tanstack/react-router";
 import { CheckIcon } from "lucide-react";
@@ -50,6 +51,7 @@ export function FeedbackPopover({
     setError(null);
     try {
       await sendFeedback(message, router.state.location.pathname);
+      track("feedback_sent");
       setMessage("");
       setStatus("sent");
     } catch (caught) {

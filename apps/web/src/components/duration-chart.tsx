@@ -1,4 +1,11 @@
 import { ChartColumnStackedIcon, ChartLineIcon } from "lucide-react";
+import {
+  aroundText,
+  ChartStats,
+  FINISHED_FORMAT,
+  type Hovered,
+  HoverReport,
+} from "@/components/chart-stats";
 import { Count } from "@/components/count";
 import { memo, type ReactNode, useMemo, useState } from "react";
 import {
@@ -40,17 +47,22 @@ import {
   bucketMsFor,
   chartStart,
   groupsByCount,
+  MIN_TYPICAL,
   rollingSpreads,
+  type Spread,
+  typicalChange,
+  typicalOf,
 } from "@/lib/chart-trend";
-import { DAY_MS, HOUR_MS, niceStep, plural } from "@/lib/job-times";
-import { type HistoryJob, isFailure, type JobUsage, type Run } from "@/lib/runs";
+import { DAY_MS, HOUR_MS, niceStep, plural, spanText } from "@/lib/job-times";
+import { type HistoryJob, type JobUsage, type Result, resultOf, type Run } from "@/lib/runs";
 import { readFlag, saveFlag } from "@/lib/stored-flag";
 import { formatMemory } from "@/lib/device";
 import { formatTime, startOfHours } from "@/lib/time-zone";
 import { resolveRange, type TimeRange } from "@/lib/time-range";
 import { cn, count, elapsed, percent } from "@/lib/utils";
+import { ShareChart } from "@/components/chart-card";
+import { CHART_CARD, SHARE_HIDE } from "@/lib/chart-share";
 
-type Result = "success" | "failed" | "cancelled";
 /** How many runs or jobs ended each way from `at`, in one bar or less. */
 export type Tally = { at: number } & Record<Result, number>;
 
@@ -68,15 +80,13 @@ export type ChartPoint = {
 };
 
 // `z` is the drawing order: failures last, so they sit on top where dots crowd.
-const RESULT: Record<Result, { label: string; color: string; z: number }> = {
-  success: { label: "Succeeded", color: "var(--rr-go)", z: 1 },
-  failed: { label: "Failed", color: "var(--rr-del)", z: 2 },
-  cancelled: { label: "Cancelled", color: "var(--rr-mute)", z: 0 },
+const RESULT: Record<Result, { label: string; adjective: string; color: string; z: number }> = {
+  success: { label: "Succeeded", adjective: "successful", color: "var(--rr-go)", z: 1 },
+  failed: { label: "Failed", adjective: "failed", color: "var(--rr-del)", z: 2 },
+  cancelled: { label: "Cancelled", adjective: "cancelled", color: "var(--rr-mute)", z: 0 },
 };
 /** Legend order, and bottom to top in a stacked bar. */
 const RESULTS: Result[] = ["success", "failed", "cancelled"];
-const resultOf = (conclusion: string | null): Result =>
-  conclusion === "success" ? "success" : isFailure(conclusion) ? "failed" : "cancelled";
 
 type Metric = "duration" | "cpu" | "memory";
 /** What the dots can show: how long each took, or the CPU or memory it used (p95). */
@@ -95,7 +105,7 @@ const METRIC: Record<
     value: (point) => point.ms,
     scale: (max) => yScale(Math.max(max, 1000), niceStep(Math.max(max, 1000) / 3)),
     tickText: axisTime,
-    tipText: (point) => elapsed(point.ms),
+    tipText: (point) => spanText(point.ms),
   },
   cpu: {
     label: "P95 CPU",
@@ -125,8 +135,10 @@ const DAILY_FLAG = "rr:history-chart-daily";
 /**
  * How long one workflow's (or job's) runs took over the page's range, one dot per run in the order
  * they finished: the median of nearby runs as a line, the middle 80% shaded around it, and each
- * failure marked on top. Quiet hours take no room. Cancelled runs are hidden until their legend
- * entry is pressed. Or how many finished per bucket, by result, on a clock-time axis.
+ * failure marked on top. Quiet hours take no room, and cancelled runs show only when picked. Above it,
+ * the p50, p90 and max of the successes (or of the result picked), or of those around the hovered
+ * dot. Or how many finished per
+ * bucket, by result, on a clock-time axis. Pressing a result in the legend shows only that result.
  */
 export const DurationChart = memo(function DurationChart({
   points: all,
@@ -135,7 +147,12 @@ export const DurationChart = memo(function DurationChart({
   group,
   onGroup,
   groupLabel,
+  result: filter,
+  onResult,
+  prior,
+  capped,
 }: {
+  /** Every result's, so the legend can count them all; `result` picks which show. */
   points: ChartPoint[];
   range: TimeRange;
   /** "run" or "job". */
@@ -146,15 +163,34 @@ export const DurationChart = memo(function DurationChart({
   onGroup: (group: string | undefined) => void;
   /** What a group is, such as "Workflow". */
   groupLabel: string;
+  /** The one result shown, from the page's Result filter. Left out, all but cancelled. */
+  result?: Result;
+  /** Gets undefined when the shown result is pressed again. Left out, the chart keeps its own. */
+  onResult?: (result: Result | undefined) => void;
+  /**
+   * The stretch before the range, for the typical time's change: its points (undefined while they
+   * load) and what it is, such as "the 7 days before". Left out or null, no change is shown.
+   */
+  prior?: { points: ChartPoint[] | undefined; phrase: string } | null;
+  /** How many the list stops at, when it stopped short of the whole range. */
+  capped?: number;
 }) {
   const [bars, setBars] = useState(() => readFlag(BARS_FLAG));
   // The count view's bars a day each, whatever the range, rather than as many as fit.
   const [daily, setDaily] = useState(() => readFlag(DAILY_FLAG));
   const [picked, setMetric] = useState<Metric>("duration");
-  const [showCancelled, setShowCancelled] = useState(false);
+  const [own, setOwn] = useState<Result>();
+  // The median, p90 and most of the successes around the hovered dot, in place of the range's.
+  const [hovered, setHovered] = useState<Hovered>();
+  const result = onResult ? filter : own;
+  const pick = onResult ?? setOwn;
   const groups = useMemo(() => groupsByCount(all.map((point) => point.group)), [all]);
   const shown = group !== undefined && groups.includes(group) ? group : groups[0];
-  const points = useMemo(() => all.filter((point) => point.group === shown), [all, shown]);
+  const inGroup = useMemo(() => all.filter((point) => point.group === shown), [all, shown]);
+  const points = useMemo(
+    () => (result ? inGroup.filter((point) => point.result === result) : inGroup),
+    [inGroup, result],
+  );
   const sampled = useMemo(() => points.filter((point) => point.usage), [points]);
   // CPU and memory only when some of what's shown reported them.
   const metric = sampled.length > 0 ? picked : "duration";
@@ -175,9 +211,20 @@ export const DurationChart = memo(function DurationChart({
   });
   const counts = useMemo(() => {
     const totals: Record<Result, number> = { success: 0, failed: 0, cancelled: 0 };
-    for (const point of points) totals[point.result]++;
+    for (const point of inGroup) totals[point.result]++;
     return totals;
-  }, [points]);
+  }, [inGroup]);
+  // The typical time is of the successes, since a failure can end early, or of the result picked.
+  const typicalResult = result ?? "success";
+  const typical = useMemo(() => typicalOf(timesOf(points, typicalResult)), [points, typicalResult]);
+  const priorPoints = prior?.points;
+  const change = useMemo(
+    () =>
+      capped || !priorPoints
+        ? null
+        : typicalChange(typical, typicalOf(timesOf(priorPoints, typicalResult, shown))),
+    [capped, priorPoints, typical, shown, typicalResult],
+  );
   // Only the bar view needs them.
   const tallies = useMemo(
     () =>
@@ -201,7 +248,7 @@ export const DurationChart = memo(function DurationChart({
   const name = groups.length > 1 ? `${shown} ${noun}s` : `${noun}s`;
 
   return (
-    <div className="grid gap-3 rounded-xl border bg-card px-4 pt-3 pb-4">
+    <div {...CHART_CARD} className="grid gap-3 rounded-xl border bg-card px-4 pt-3 pb-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         {!bars && sampled.length > 0 ? (
           <div role="group" aria-label="Measure" className="flex gap-1">
@@ -228,7 +275,12 @@ export const DurationChart = memo(function DurationChart({
               value={shown}
               onValueChange={(next) => onGroup(next === groups[0] ? undefined : next)}
             >
-              <SelectTrigger size="sm" aria-label={groupLabel} className="h-7 min-w-0 max-w-64">
+              <SelectTrigger
+                {...SHARE_HIDE}
+                size="sm"
+                aria-label={groupLabel}
+                className="h-7 min-w-0 max-w-64"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent align="end">
@@ -242,6 +294,7 @@ export const DurationChart = memo(function DurationChart({
           )}
           {bars && spansDays && (
             <Button
+              {...SHARE_HIDE}
               size="xs"
               variant={daily ? "secondary" : "ghost"}
               aria-pressed={daily}
@@ -253,7 +306,7 @@ export const DurationChart = memo(function DurationChart({
               Per day
             </Button>
           )}
-          <div role="group" aria-label="Chart" className="flex gap-1">
+          <div role="group" aria-label="Chart" {...SHARE_HIDE} className="flex gap-1">
             <ChartToggle label="Duration" pressed={!bars} onClick={() => choose(false)}>
               <ChartLineIcon />
             </ChartToggle>
@@ -261,8 +314,19 @@ export const DurationChart = memo(function DurationChart({
               <ChartColumnStackedIcon />
             </ChartToggle>
           </div>
+          <ShareChart name={bars ? `${noun}s-per-${per}` : `${noun}-times`} />
         </div>
       </div>
+      {!bars && metric === "duration" && points.length > 0 && (
+        <TimeStats
+          typical={typical}
+          hovered={hovered}
+          noun={`${RESULT[typicalResult].adjective} ${noun}`}
+          change={change}
+          phrase={prior?.phrase}
+          capped={capped ? `newest ${count(capped)} ${noun}s` : undefined}
+        />
+      )}
       <div ref={ref} className="relative" style={{ height: HEIGHT }}>
         {points.length === 0 ? (
           <p className="grid h-full place-items-center text-sm text-muted-foreground">
@@ -279,7 +343,8 @@ export const DurationChart = memo(function DurationChart({
           <Trend
             points={metric === "duration" ? points : sampled}
             metric={metric}
-            showCancelled={showCancelled}
+            showCancelled={result === "cancelled"}
+            onHover={setHovered}
             width={frame.width}
             label={`${METRIC[metric].label} of each of the ${name}, in order: the median of nearby ${noun}s, the middle 80%, and each failure`}
           />
@@ -289,8 +354,8 @@ export const DurationChart = memo(function DurationChart({
         <ResultLegend
           counts={counts}
           trend={!bars}
-          showCancelled={showCancelled}
-          onCancelled={() => setShowCancelled(!showCancelled)}
+          active={result}
+          onPick={(next) => pick(next === result ? undefined : next)}
         />
         {!bars &&
           (metric === "duration" ? (
@@ -332,8 +397,11 @@ export const CountChart = memo(function CountChart({
   const per = perBar(bucketMs);
 
   return (
-    <div className="grid gap-3 rounded-xl border bg-card px-4 pt-3 pb-4">
-      <h2 className="text-sm font-medium first-letter:uppercase">{`${noun}s per ${per}`}</h2>
+    <div {...CHART_CARD} className="grid gap-3 rounded-xl border bg-card px-4 pt-3 pb-4">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-sm font-medium first-letter:uppercase">{`${noun}s per ${per}`}</h2>
+        <ShareChart name={`${noun}s-per-${per}`} />
+      </div>
       <div ref={ref} className="relative" style={{ height: HEIGHT }}>
         {total === 0 ? (
           <p className="grid h-full place-items-center text-sm text-muted-foreground">
@@ -357,43 +425,49 @@ export const CountChart = memo(function CountChart({
 
 /**
  * Each result's mark, name and count. Under a trend, succeeded shows as the line and its band, and
- * cancelled is a switch that shows or hides those runs.
+ * cancelled, which the trend leaves out, looks off unless it's picked. With `onPick`, pressing one
+ * shows only that result.
  */
 function ResultLegend({
   counts,
   trend,
-  showCancelled,
-  onCancelled,
+  active,
+  onPick,
 }: {
   counts: Record<Result, number>;
   trend?: boolean;
-  showCancelled?: boolean;
-  onCancelled?: () => void;
+  active?: Result;
+  onPick?: (result: Result) => void;
 }) {
   return (
     <ul className="flex flex-wrap gap-x-5 gap-y-1">
       {RESULTS.map((result) => {
+        const off = active ? active !== result : trend && result === "cancelled";
+        const label = RESULT[result].label;
         const entry = (
           <>
             {trend && result === "success" ? <TrendMark /> : <ResultMark result={result} />}
-            {RESULT[result].label}
+            {label}
             <span className="font-medium text-foreground tabular-nums">
               <Count value={counts[result]} />
             </span>
           </>
         );
         return (
-          <li key={result} className="inline-flex items-center gap-1.5">
-            {trend && result === "cancelled" ? (
+          <li
+            key={result}
+            className={cn(
+              "inline-flex items-center gap-1.5",
+              off && "opacity-60 [&_span]:text-muted-foreground",
+            )}
+          >
+            {onPick ? (
               <button
                 type="button"
-                aria-pressed={showCancelled}
-                title={showCancelled ? "Hide cancelled" : "Show cancelled"}
-                onClick={onCancelled}
-                className={cn(
-                  "-mx-1 inline-flex items-center gap-1.5 rounded px-1 hover:text-foreground",
-                  !showCancelled && "opacity-60 [&_span]:text-muted-foreground",
-                )}
+                aria-pressed={active === result}
+                title={active === result ? "Show every result" : `Show only ${label.toLowerCase()}`}
+                onClick={() => onPick(result)}
+                className="-mx-1 inline-flex items-center gap-1.5 rounded px-1 hover:text-foreground"
               >
                 {entry}
               </button>
@@ -404,6 +478,56 @@ function ResultLegend({
         );
       })}
     </ul>
+  );
+}
+
+/** The times of the runs or jobs that ended with `result`, in `group` when given. */
+const timesOf = (points: ChartPoint[], result: Result, group?: string) =>
+  points.flatMap((point) =>
+    point.result === result && (group === undefined || point.group === group) ? [point.ms] : [],
+  );
+
+/**
+ * The range's p50, p90 and slowest, or the ones around the hovered dot, over the chart, with how
+ * the p50 moved since the stretch before. A handful of runs is too few to go on, so they're dimmed.
+ */
+function TimeStats({
+  typical,
+  hovered,
+  noun,
+  change,
+  phrase,
+  capped,
+}: {
+  typical: ReturnType<typeof typicalOf>;
+  hovered: Hovered | undefined;
+  /** What one is, such as "successful job". */
+  noun: string;
+  change: number | null;
+  phrase: string | undefined;
+  /** Why there's no change, when the list stopped short: "newest 500 jobs". */
+  capped: string | undefined;
+}) {
+  if (!typical) return <p className="text-xs text-muted-foreground">No {noun}s in this range</p>;
+  const few = !hovered && typical.count < MIN_TYPICAL;
+  let note: string;
+  if (hovered) note = aroundText(hovered.at);
+  else if (few) note = `From ${plural(typical.count, noun)}`;
+  else if (capped) note = `${plural(typical.count, noun)}, ${capped}`;
+  else if (change !== null && phrase)
+    note =
+      change === 0
+        ? `About the same as ${phrase}`
+        : `${spanText(Math.abs(change))} ${change < 0 ? "faster" : "slower"} than ${phrase}`;
+  else note = plural(typical.count, noun);
+  return (
+    <ChartStats
+      stats={hovered ?? typical}
+      format={spanText}
+      mark={<TrendMark />}
+      dim={few}
+      note={note}
+    />
   );
 }
 
@@ -502,8 +626,8 @@ type TrendRow = {
   value: number;
   /** A success's median and spread of the successes around it. */
   spread?: ReturnType<typeof rollingSpreads>[number];
-  /** The median of the successes nearest it, for a failure's hover. */
-  near?: number;
+  /** The spread of the successes nearest it, for a failure's hover. */
+  near?: Spread;
 };
 
 /**
@@ -511,18 +635,21 @@ type TrendRow = {
  * The median of the successes around each one is a line, with their 10th to 90th percentile shaded
  * around it. Failures (and cancelled runs, when shown) are marked on top.
  */
-function Trend({
+const Trend = memo(function Trend({
   points,
   metric,
   showCancelled,
   width,
   label,
+  onHover,
 }: {
   points: ChartPoint[];
   metric: Metric;
   showCancelled: boolean;
   width: number;
   label: string;
+  /** Gets the spread around the hovered dot, and undefined when nothing is hovered. */
+  onHover: (hovered: Hovered | undefined) => void;
 }) {
   const { value, scale, tickText, tipText } = METRIC[metric];
   const shown = useMemo(
@@ -544,7 +671,7 @@ function Trend({
         point,
         value: value(point),
         spread: spread.get(index),
-        near: list.length > 0 ? stats[next]!.median : undefined,
+        near: list.length > 0 ? stats[next] : undefined,
       };
     });
     return { rows, successes: list.length };
@@ -665,9 +792,16 @@ function Trend({
           isAnimationActive={false}
         />
         <TrendHover rows={rows} />
+        <HoverReport rows={rows} pick={hoverSpread} onHover={onHover} />
       </ComposedChart>
     </ChartContainer>
   );
+});
+
+/** The spread of the successes around a run, or nearest it when it didn't succeed. */
+function hoverSpread(row: TrendRow): Hovered | undefined {
+  const spread = row.spread ?? row.near;
+  return spread && { ...spread, at: row.point.at };
 }
 
 /**
@@ -707,7 +841,7 @@ function TrendHover({ rows }: { rows: TrendRow[] }) {
     <ZIndexLayer zIndex={1200}>
       <g pointerEvents="none">
         {row.point.result !== "success" && row.near !== undefined && (
-          <circle cx={hx} cy={Number(y(row.near))} r={3} fill="var(--rr-go)" />
+          <circle cx={hx} cy={Number(y(row.near.median))} r={3} fill="var(--rr-go)" />
         )}
         <circle
           cx={hx}
@@ -776,13 +910,6 @@ function ResultBars({
     />
   );
 }
-
-const FINISHED_FORMAT: Intl.DateTimeFormatOptions = {
-  month: "short",
-  day: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-};
 
 /** The hour or midnight at or before `at`, on a `stepMs` boundary (1, 6 or 12 hours, or a day). */
 const floorTo = (at: number, stepMs: number) =>

@@ -12,7 +12,11 @@
 // - _headers: long-lived caching for Astro's hashed files in /_astro/ (CSS, JS, fonts). Without
 //   it every page load revalidates the fonts, and text paints in the fallback font first. The
 //   machine-readable files agents fetch get their media types and open CORS, since any page may
-//   read them.
+//   read them. The agent-only copies at the root (llms.txt, llms-full.txt, setup.md, index.md,
+//   the skills) get noindex so they don't show up in search results; robots.txt still lets
+//   crawlers fetch them, or they'd never see it. index.md points at / as canonical. The docs
+//   pages' .md and .txt copies get the same treatment from the Worker (worker/index.ts), which
+//   serves /docs/*.
 import { readFileSync, writeFileSync } from "node:fs";
 
 // The feed's enclosure is the zip Sparkle installs; the DMG sits next to it in the same release.
@@ -22,6 +26,8 @@ if (!macZip) throw new Error("public/mac/appcast.xml has no .zip enclosure to fi
 const macDmg = macZip.replace(/\.zip$/, ".dmg");
 
 const AUTH_METADATA = "https://app.relayrunner.dev/.well-known";
+// The same origin astro.config.mjs writes into canonical tags.
+const SITE = process.env.SITE_URL ?? "https://relayrunner.dev";
 
 writeFileSync(
   new URL("../dist/_redirects", import.meta.url),
@@ -65,10 +71,18 @@ writeFileSync(
     "  Access-Control-Allow-Origin: *",
     "/llms.txt",
     "  Access-Control-Allow-Origin: *",
+    "  X-Robots-Tag: noindex",
+    "/llms-full.txt",
+    "  X-Robots-Tag: noindex",
+    "/index.md",
+    "  X-Robots-Tag: noindex",
+    `  Link: <${new URL("/", SITE).href}>; rel="canonical"`,
     "/setup.md",
     "  Access-Control-Allow-Origin: *",
+    "  X-Robots-Tag: noindex",
     "/skills/*",
     "  Access-Control-Allow-Origin: *",
+    "  X-Robots-Tag: noindex",
     "",
   ].join("\n"),
 );

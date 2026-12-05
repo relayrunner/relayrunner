@@ -673,6 +673,55 @@
       "when": 1796043376429,
       "tag": "20261130125616_notification_workspace_setting",
       "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "6",
+      "when": 1796257072601,
+      "tag": "20261203001752_routed_job_day",
+      "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "6",
+      "when": 1796319461901,
+      "tag": "20261203173741_machine_vm_cache",
+      "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "6",
+      "when": 1796337208354,
+      "tag": "20261203223328_user_analytics_off",
+      "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "6",
+      "when": 1796375032634,
+      "tag": "20261204090352_auto_job_pinned",
+      "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "6",
+      "when": 1796419246135,
+      "tag": "20261204212046_pull_request_test_failures",
+      "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "6",
+      "when": 1796420665180,
+      "tag": "20261204214425_installation_permissions",
+      "breakpoints": true
+    },
+    {
+      "idx": 102,
+      "version": "6",
+      "when": 1796424215600,
+      "tag": "20261204224335_stripe_event",
+      "breakpoints": true
     }
   ]
 }

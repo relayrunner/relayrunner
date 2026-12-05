@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  describeCaches,
   describeJobPlace,
   describePlace,
   deviceName,
@@ -76,5 +77,41 @@ describe("where a machine's jobs run", () => {
     expect(describeJobPlace({ os: "linux", device: null })).toBeNull();
     expect(describeJobPlace({ os: "linux", device: device({}) })).toBeNull();
     expect(describeJobPlace({ os: null })).toBeNull();
+  });
+});
+
+describe("what a machine keeps between jobs", () => {
+  const mac = device({ osVersion: "macOS 27.2" });
+  const vm = (cacheGb?: number, dockerCacheGb?: number) => ({
+    cpus: 4,
+    memoryGb: 8,
+    cacheGb,
+    dockerCacheGb,
+  });
+  const labels = ["self-hosted", "Linux", "ARM64"];
+
+  test("a VM keeps tool caches and Docker images per repo unless turned off", () => {
+    expect(describeCaches({ os: "linux", device: mac, vm: vm(10, 10) })).toBe("Per repo");
+    expect(describeCaches({ os: "linux", device: mac, vm: vm(10, 0) })).toBe("Per repo, no Docker");
+    expect(describeCaches({ os: "linux", device: mac, vm: vm(0, 0) })).toBe("None");
+  });
+
+  test("a job on the machine itself leaves its caches there", () => {
+    expect(describeCaches({ os: "macos", device: mac })).toBe("On the machine");
+  });
+
+  test("a Mac with VM labels keeps caches in both places, or only on itself", () => {
+    expect(
+      describeCaches({ os: "macos", device: mac, isolatedLabels: labels, vm: vm(10, 10) }),
+    ).toBe("Per repo · on the Mac");
+    expect(describeCaches({ os: "macos", device: mac, isolatedLabels: labels, vm: vm(0, 0) })).toBe(
+      "On the Mac",
+    );
+  });
+
+  test("says nothing when the CLI didn't report its VM caches", () => {
+    expect(describeCaches({ os: "linux", device: mac, vm: vm() })).toBeNull();
+    expect(describeCaches({ os: "macos", device: mac, isolatedLabels: labels })).toBeNull();
+    expect(describeCaches({ os: null })).toBeNull();
   });
 });

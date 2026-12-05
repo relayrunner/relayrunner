@@ -34,6 +34,9 @@ const DeleteBody = z.object({
 // An IANA zone such as "Europe/Berlin", or null to follow the browser's.
 const TimeZoneBody = z.object({ timeZone: z.string().max(64).nullable() });
 
+// Whether they share usage analytics (Settings › Profile).
+const AnalyticsBody = z.object({ enabled: z.boolean() });
+
 /** Whether this runtime knows `zone` as a time zone. */
 function isTimeZone(zone: string) {
   try {
@@ -124,6 +127,19 @@ export const meRoutes = new Hono<AppEnv>()
       .where(eq(schema.user.id, c.var.user!.id));
     await refreshSessionCookie(c);
     return c.json({ timeZone });
+  })
+  // Turns usage analytics on or off for this person: off, the dashboard stops loading PostHog and
+  // the API's product events (src/operator/product-events.ts) leave their id out.
+  .put("/analytics", requireUser, async (c) => {
+    const parsed = AnalyticsBody.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) throw new AppError("INVALID_REQUEST");
+    const analyticsOffAt = parsed.data.enabled ? null : new Date();
+    await createDb(c.env.DB)
+      .update(schema.user)
+      .set({ analyticsOffAt })
+      .where(eq(schema.user.id, c.var.user!.id));
+    await refreshSessionCookie(c);
+    return c.json({ enabled: parsed.data.enabled });
   })
   // What deleting the account would delete and what it leaves (src/account-deletion.ts).
   .get("/deletion", requireUser, async (c) =>

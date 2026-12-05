@@ -83,6 +83,8 @@ private struct CacheSettings: View {
   @AppStorage(AppSettings.Key.cacheGB) private var cacheGB = 0
   @AppStorage(AppSettings.Key.cacheTotalGB) private var cacheTotalGB = 0
   @AppStorage(AppSettings.Key.cacheDays) private var cacheDays = 0
+  @AppStorage(AppSettings.Key.dockerCacheOff) private var dockerCacheOff = false
+  @AppStorage(AppSettings.Key.dockerCacheGB) private var dockerCacheGB = 0
   @State private var used: Int64?
   @State private var clearing = false
 
@@ -94,11 +96,20 @@ private struct CacheSettings: View {
           ForEach([(5, "5 GB"), (0, "10 GB"), (20, "20 GB"), (50, "50 GB")], id: \.0) { Text($0.1).tag($0.0) }
         }
         Picker("Size in all", selection: $cacheTotalGB) {
-          ForEach([(10, "10 GB"), (0, "20 GB"), (50, "50 GB"), (100, "100 GB")], id: \.0) { Text($0.1).tag($0.0) }
+          ForEach([(20, "20 GB"), (0, "30 GB"), (50, "50 GB"), (100, "100 GB")], id: \.0) { Text($0.1).tag($0.0) }
         }
         Picker("Clear after unused for", selection: $cacheDays) {
           ForEach([(1, "1 day"), (3, "3 days"), (0, "7 days"), (14, "14 days"), (30, "30 days")], id: \.0) {
             Text($0.1).tag($0.0)
+          }
+        }
+        Toggle(
+          "Keep Docker images between jobs",
+          isOn: Binding(get: { !dockerCacheOff }, set: { dockerCacheOff = !$0 })
+        )
+        if !dockerCacheOff {
+          Picker("Docker size per repo", selection: $dockerCacheGB) {
+            ForEach([(5, "5 GB"), (0, "10 GB"), (20, "20 GB"), (50, "50 GB")], id: \.0) { Text($0.1).tag($0.0) }
           }
         }
       }
@@ -111,7 +122,7 @@ private struct CacheSettings: View {
         }
       }
     } footer: {
-      Text("Each repo keeps its own npm, pip, Cargo and other caches. Only jobs from the default branch save to them. Other jobs can read them, and anything they change goes away with the VM.")
+      Text("Each repo keeps its own npm, pip, Cargo and other caches, and its Docker images and build cache. Only jobs from the default branch save to them. Other jobs can read them, and anything they change goes away with the VM.")
     }
     .task { await measure() }
   }

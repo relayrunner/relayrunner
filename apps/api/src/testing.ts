@@ -179,3 +179,10 @@ export async function joinWorkspace(env: Env, workspaceId: string, role: "admin"
   expect(active.status).toBe(200);
   return { user, githubId, githubToken, cookie: withSetCookies(cookie, active) };
 }
+
+/** The columns an archive stream's schema declares (archive/<name>.schema.json), in order. */
+export function archiveFields(name: "ci_jobs" | "ci_runs"): string[] {
+  const file = new URL(`../archive/${name}.schema.json`, import.meta.url);
+  const { fields } = JSON.parse(readFileSync(file, "utf8")) as { fields: { name: string }[] };
+  return fields.map((field) => field.name);
+}

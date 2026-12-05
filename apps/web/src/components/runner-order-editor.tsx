@@ -23,7 +23,12 @@ import {
   hasMinutesLimit,
   hasSpendLimit,
   isFreeMinutesProvider,
+  MACHINE_RUNNER_LABELS,
+  MACHINE_RUNNERS,
+  type MachineRunners,
+  machineStepLabel,
   RUNNER_LABELS,
+  stepMachineRunners,
   type RunnerKey,
   type RunnerStep,
 } from "@relayrunner/runner-order";
@@ -45,6 +50,9 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -102,6 +110,7 @@ export function RunnerOrderEditor({
   installedApps = null,
   spend = null,
   boatConnected = false,
+  below = null,
   aside = null,
 }: {
   workspaceId: string;
@@ -127,6 +136,8 @@ export function RunnerOrderEditor({
   spend?: Partial<Record<HostedProviderId, number>> | null;
   /** Whether the workspace connected Boat, so its step passes jobs on at its start limits. */
   boatConnected?: boolean;
+  /** Under the order, in its column: the page's jobs. */
+  below?: ReactNode;
   /** Beside the order: the page's setup card. */
   aside?: ReactNode;
 }) {
@@ -137,7 +148,10 @@ export function RunnerOrderEditor({
   const steps = items.map((item) => item.step);
   const [status, setStatus] = useState<SaveStatus>({ kind: "idle" });
   const dirty = JSON.stringify(steps) !== JSON.stringify(saved.steps);
-  const preview = previewRoute(steps, machines, accounts, freeMinutes, { spend, installedApps });
+  const preview = previewRoute(steps, machines, accounts, freeMinutes, {
+    spend,
+    installedApps,
+  });
   const limits = limitAvailability(accounts);
 
   function change(next: StepItem[]) {
@@ -147,7 +161,9 @@ export function RunnerOrderEditor({
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    }),
   );
   function onDragEnd({ active, over }: DragEndEvent) {
     if (!over || active.id === over.id) return;
@@ -173,15 +189,20 @@ export function RunnerOrderEditor({
     }
   }
 
-  const hasMachine = steps.some((step) => step.key === "machine");
+  const missingRunners = MACHINE_RUNNERS.filter(
+    (kind) => !steps.some((step) => stepMachineRunners(step).includes(kind)),
+  );
+  // The one kind of machine the order doesn't take yet, which "Add runner" adds as its own step.
+  const only = missingRunners.length === 1 ? missingRunners[0] : undefined;
   const onCount = steps.filter((step) => !step.skipped).length;
   function addStep(key: RunnerKey) {
     // A provider already in the order comes back capped, ready to be the next tier.
     const again = steps.some((step) => step.key === key);
     const step: RunnerStep =
       again && hasMinutesLimit(key) ? { key, limit: { percent: DEFAULT_LIMIT_PERCENT } } : { key };
-    change([...items, ...withIds([step])]);
+    add(step);
   }
+  const add = (step: RunnerStep) => change([...items, ...withIds([step])]);
 
   return (
     <div className="grid gap-5">
@@ -207,6 +228,9 @@ export function RunnerOrderEditor({
                     index={index}
                     count={steps.length}
                     lastOn={!step.skipped && onCount === 1}
+                    takenRunners={steps.flatMap((other, i) =>
+                      i === index ? [] : stepMachineRunners(other),
+                    )}
                     verdict={preview.steps[index]}
                     editable={editable}
                     accounts={accounts}
@@ -240,11 +264,22 @@ export function RunnerOrderEditor({
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="w-64">
+                {/* Self-hosted machines come once each: one step for both kinds, or one for the
+                    kind the order doesn't have yet. */}
                 <AddItem
                   runner="machine"
-                  note={hasMachine ? "Already in the order" : SELF_HOSTED_NOTE}
-                  disabled={hasMachine}
-                  onSelect={() => addStep("machine")}
+                  label={only ? MACHINE_RUNNER_LABELS[only] : undefined}
+                  note={
+                    only
+                      ? MACHINE_NOTES[only]
+                      : missingRunners.length === 0
+                        ? "Already in the order"
+                        : SELF_HOSTED_NOTE
+                  }
+                  disabled={missingRunners.length === 0}
+                  onSelect={() =>
+                    add(only ? { key: "machine", runners: only } : { key: "machine" })
+                  }
                 />
                 <AddItem
                   runner="github"
@@ -274,6 +309,7 @@ export function RunnerOrderEditor({
               </DropdownMenuContent>
             </DropdownMenu>
           )}
+          {below && <div className="mt-4 grid">{below}</div>}
         </div>
 
         {aside}
@@ -319,16 +355,23 @@ const withIds = (steps: RunnerStep[]): StepItem[] =>
 
 /** What the Self-hosted step covers: runners added from GitHub and machines connected with the CLI. */
 const SELF_HOSTED_NOTE = "Your personal runners and shared runners";
+/** What a Self-hosted step narrowed to one kind covers. */
+const MACHINE_NOTES: Record<MachineRunners, string> = {
+  personal: "Mac app and CLI machines, for their owner's jobs",
+  shared: "Shared machines and runners from GitHub",
+};
 /** GitHub's and Blacksmith's byline: free supply first, then pay as you go. */
 const INCLUDED_MINUTES_NOTE = "Your plan's minutes, then billed per minute";
 
 function AddItem({
   runner,
+  label = RUNNER_LABELS[runner],
   note,
   disabled,
   onSelect,
 }: {
   runner: RunnerKey;
+  label?: string;
   note: string;
   disabled: boolean;
   onSelect: () => void;
@@ -340,7 +383,7 @@ function AddItem({
       className="grid grid-cols-[auto_1fr] items-start gap-x-2.5 gap-y-0.5"
     >
       <ProviderMark provider={runner} className="row-span-2 mt-0.5" />
-      <span>{RUNNER_LABELS[runner]}</span>
+      <span>{label}</span>
       <span className="text-xs text-muted-foreground">{note}</span>
     </DropdownMenuItem>
   );
@@ -407,6 +450,7 @@ function StepCard({
   index,
   count,
   lastOn,
+  takenRunners,
   verdict,
   editable,
   accounts,
@@ -428,6 +472,8 @@ function StepCard({
   count: number;
   /** The only step turned on: turning it off too would leave nothing to take a job. */
   lastOn: boolean;
+  /** The kinds of machine other Self-hosted steps already take, so this one can't take them too. */
+  takenRunners: MachineRunners[];
   verdict: StepVerdict | undefined;
   editable: boolean;
   accounts: AccountUsage[];
@@ -449,7 +495,7 @@ function StepCard({
     transition,
     isDragging,
   } = useSortable({ id, disabled: !editable });
-  const label = RUNNER_LABELS[step.key];
+  const label = machineStepLabel(step);
   const limit = "limit" in step ? step.limit : undefined;
   const withQuota = accounts.filter(hasQuota);
   // The free minutes this step's provider counts, if it's one that does.
@@ -535,13 +581,15 @@ function StepCard({
               )}
             </div>
             {step.key === "machine" && (
-              <p className="text-xs text-muted-foreground">{SELF_HOSTED_NOTE}</p>
+              <p className="text-xs text-muted-foreground">
+                {step.runners ? MACHINE_NOTES[step.runners] : SELF_HOSTED_NOTE}
+              </p>
             )}
             {(step.key === "github" || step.key === "blacksmith") && (
               <p className="text-xs text-muted-foreground">{INCLUDED_MINUTES_NOTE}</p>
             )}
             {step.key !== "machine" && step.key !== "github" && step.key !== "blacksmith" && (
-              <p className="text-xs text-muted-foreground">Sized per job under Workflows</p>
+              <p className="text-xs text-muted-foreground">Sized per job under Jobs</p>
             )}
             {isFreeMinutesProvider(step.key) && !limit && free?.reason === "not_connected" && (
               <p className="text-xs text-muted-foreground">
@@ -559,7 +607,14 @@ function StepCard({
             )}
           </div>
           <div className="ml-auto flex items-center gap-2.5">
-            {step.key === "github" && editable ? (
+            {step.key === "machine" ? (
+              <MachineRunnersRule
+                step={step}
+                taken={takenRunners}
+                editable={editable}
+                onChange={onChange}
+              />
+            ) : step.key === "github" && editable ? (
               <GitHubRule
                 step={step}
                 limits={limits}
@@ -574,10 +629,7 @@ function StepCard({
                 step.key === "checklane") &&
               editable ? (
               <FreeMinutesRule step={step} free={free} canLimit canOther onChange={onChange} />
-            ) : step.key !== "machine" &&
-              step.key !== "github" &&
-              hasSpendLimit(step.key) &&
-              editable ? (
+            ) : step.key !== "github" && hasSpendLimit(step.key) && editable ? (
               <SpendRule step={step} onChange={onChange} />
             ) : (
               <span className="px-2.5 text-[13px] text-muted-foreground">
@@ -649,6 +701,69 @@ function StepCard({
         )}
       </div>
     </li>
+  );
+}
+
+const BOTH_RUNNERS = "both";
+
+/** What a Self-hosted step takes, as its rule button reads: "Personal and shared". */
+const MACHINE_RULE_TEXT: Record<MachineRunners | typeof BOTH_RUNNERS, string> = {
+  both: "Personal and shared",
+  personal: "Personal only",
+  shared: "Shared only",
+};
+
+/**
+ * Which machines a Self-hosted step takes, in the step's own rule button: personal and shared
+ * runners (the default, as the step always worked), or one kind, so the other can be left out or
+ * get a step of its own. A kind another step takes can't be picked.
+ */
+function MachineRunnersRule({
+  step,
+  taken,
+  editable,
+  onChange,
+}: {
+  step: Extract<RunnerStep, { key: "machine" }>;
+  taken: MachineRunners[];
+  editable: boolean;
+  onChange: (step: RunnerStep) => void;
+}) {
+  const value = step.runners ?? BOTH_RUNNERS;
+  if (!editable)
+    return (
+      <span className="px-2.5 text-[13px] text-muted-foreground">{MACHINE_RULE_TEXT[value]}</span>
+    );
+  const { runners: _, ...rest } = step;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" size="sm" className="h-8 gap-1.5 px-2.5 text-[13px] font-normal">
+          {MACHINE_RULE_TEXT[value]}
+          <ChevronDownIcon aria-hidden className="size-3.5 text-muted-foreground" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-64">
+        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+          Takes jobs on
+        </DropdownMenuLabel>
+        <DropdownMenuRadioGroup
+          value={value}
+          onValueChange={(next) =>
+            onChange(next === BOTH_RUNNERS ? rest : { ...rest, runners: next as MachineRunners })
+          }
+        >
+          <DropdownMenuRadioItem value={BOTH_RUNNERS} disabled={taken.length > 0}>
+            Personal and shared runners
+          </DropdownMenuRadioItem>
+          {MACHINE_RUNNERS.map((kind) => (
+            <DropdownMenuRadioItem key={kind} value={kind} disabled={taken.includes(kind)}>
+              {MACHINE_RUNNER_LABELS[kind]} only
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -1065,7 +1180,10 @@ function UsageBars({ bars, percent }: { bars: UsageBar[]; percent: number }) {
                 {directShare > 0 && (
                   <span
                     className="ml-auto h-full"
-                    style={{ width: `${directShare * 100}%`, background: DIRECT_HATCH }}
+                    style={{
+                      width: `${directShare * 100}%`,
+                      background: DIRECT_HATCH,
+                    }}
                   />
                 )}
               </div>
@@ -1148,7 +1266,11 @@ function DirectLine({ direct }: { direct: DirectMinutes }) {
 const CAP_TICK_PERCENT = 80;
 
 const usd = (n: number) =>
-  n.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 });
+  n.toLocaleString("en-US", {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: 2,
+  });
 
 /**
  * A usage-billed provider's spend this month. With a cap, a bar shows how close the step is to
@@ -1292,7 +1414,10 @@ function freeMinutesWarning(
         setUp: `Connect ${label}`,
       };
     case "not_synced":
-      return { text: `The first ${label} sync runs within the hour, ${takesAll}`, setUp: null };
+      return {
+        text: `The first ${label} sync runs within the hour, ${takesAll}`,
+        setUp: null,
+      };
     case "token_rejected":
       return {
         text: `${label} stopped accepting the ${provider === "boat" ? "connection" : "token"}, so its ${name} ${notCounted} and ${label} takes every job.`,

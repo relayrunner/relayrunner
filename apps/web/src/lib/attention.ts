@@ -1,4 +1,6 @@
+import { unhealthyMachinesText } from "@relayrunner/activity";
 import { type LiveJob, type LiveJobs, matches, waitReason } from "./live-jobs.ts";
+import { lowDisk } from "./machine-disk.ts";
 import type { Machine } from "./machines.ts";
 import { isPersonal } from "./personal-runner.ts";
 import { runnerUpdate } from "./runner-update.ts";
@@ -6,7 +8,7 @@ import { runnerUpdate } from "./runner-update.ts";
 /**
  * What fixes an attention item: unpausing the machine, running `relayrunner connect` on it, its
  * runner page on GitHub, adding a runner, adding back or removing a runner GitHub no longer has,
- * or the runner's panel when the signed-in user can't fix it themselves.
+ * sending a skipped machine its next job now, or the runner's panel when the signed-in user can't fix it themselves.
  */
 export type AttentionFix =
   | { kind: "unpause"; machine: Machine }
@@ -14,6 +16,7 @@ export type AttentionFix =
   | { kind: "github"; machine: Machine }
   | { kind: "add-runner" }
   | { kind: "missing"; machine: Machine }
+  | { kind: "unhealthy"; machine: Machine }
   | { kind: "runner"; machine: Machine };
 
 /** Something on the Runners page that won't sort itself out, and what fixes it. */
@@ -26,8 +29,8 @@ const jobs = (count: number) => (count === 1 ? "1 job" : `${count} jobs`);
 /**
  * The Runners page's "Needs attention" list, empty when all is well: machines that jobs are stuck
  * waiting on (offline or paused), queued jobs no runner has the labels for, and runners added from
- * GitHub that GitHub no longer has, and machines whose runner GitHub will soon stop sending jobs
- * to. A machine that's offline with nothing waiting on it isn't
+ * GitHub that GitHub no longer has, machines the Router skips because their jobs keep failing in
+ * setup or that are running out of disk, and machines whose runner GitHub will soon stop sending jobs to. A machine that's offline with nothing waiting on it isn't
  * listed, since laptops come and go, and neither is a teammate's personal runner, which only
  * ever waits on their own jobs.
  */
@@ -43,6 +46,7 @@ export function attentionItems(machines: Machine[], live: LiveJobs): AttentionIt
 
   const items: AttentionItem[] = [];
   const missing: AttentionItem[] = [];
+  const unhealthy: AttentionItem[] = [];
   const updates: AttentionItem[] = [];
   for (const machine of active) {
     if (isPersonal(machine) && machine.mine === false) continue;
@@ -54,6 +58,19 @@ export function attentionItems(machines: Machine[], live: LiveJobs): AttentionIt
       });
       continue;
     }
+    const low = lowDisk(machine);
+    if (low !== null && !machine.unhealthy)
+      unhealthy.push({
+        key: `low-disk:${machine.id}`,
+        text: `${machine.name} has ${low} GB of disk left`,
+        fix: { kind: "runner", machine },
+      });
+    if (machine.unhealthy)
+      unhealthy.push({
+        key: `unhealthy:${machine.id}`,
+        text: unhealthyMachinesText([{ ...machine.unhealthy, machine: machine.name }]),
+        fix: machine.canRevoke ? { kind: "unhealthy", machine } : { kind: "runner", machine },
+      });
     // A week from GitHub's cutoff for a runner update, or past it. Restarting `connect` updates
     // it, so only its owner can.
     const update = runnerUpdate(machine);
@@ -105,5 +122,5 @@ export function attentionItems(machines: Machine[], live: LiveJobs): AttentionIt
       fix: { kind: "add-runner" },
     });
   }
-  return [...items, ...updates, ...missing];
+  return [...items, ...unhealthy, ...updates, ...missing];
 }

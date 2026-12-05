@@ -40,6 +40,8 @@ export function sampleSignals(days: number, filter: SignalFilter = {}): SignalsR
     // Workflow rows link to their file; job rows don't, and runner rows open its panel.
     workflowPath: WORKFLOWS.has(subject) ? ".github/workflows/ci.yml" : null,
     runnerKey: SAMPLE_RUNNERS.has(subject) ? `github:${subject}` : null,
+    labels: SAMPLE_RUNNERS.has(subject) ? subject.split(", ") : null,
+    runnerName: null,
     count: Math.round(count * scale),
     minutes: Math.round(minutes * scale),
     cost: cost * scale,
@@ -63,6 +65,12 @@ export function sampleSignals(days: number, filter: SignalFilter = {}): SignalsR
       signal("queue-waits", [
         row("acme/web", "ubuntu-latest", 412, 1300, 0),
         row("acme/web", "macos-14", 96, 540, 0),
+        // Routed to the runner added from GitHub, by the label RelayRunner put on it.
+        {
+          ...row("acme/web", "rr-runner-3f9a2c1e", 21, 89, 0),
+          runnerKey: "machine:sample-github",
+          runnerName: "build-01",
+        },
       ]),
       signal("slowest-job", [row("acme/web", "CI › e2e", 640, 920, 0)]),
       signal("flaky-jobs", [

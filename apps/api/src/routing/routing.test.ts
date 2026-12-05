@@ -525,6 +525,37 @@ describe("jobContext", () => {
     expect(context?.workflowPath).toBe(".github/workflows/ci.yml");
   });
 
+  test("tells a run on the default branch from a branch or pull request run", () => {
+    const on = (ref: string, defaultBranch?: string) =>
+      jobContext(
+        github([
+          ["repository", "a/b"],
+          ["run_id", "5"],
+          ["ref", ref],
+          ...(defaultBranch
+            ? [
+                [
+                  "event",
+                  {
+                    t: 2,
+                    d: [
+                      {
+                        k: "repository",
+                        v: { t: 2, d: [{ k: "default_branch", v: defaultBranch }] },
+                      },
+                    ],
+                  },
+                ] as [string, unknown],
+              ]
+            : []),
+        ]),
+      )?.onDefaultBranch ?? false;
+    expect(on("refs/heads/main", "main")).toBe(true);
+    expect(on("refs/heads/feature", "main")).toBe(false);
+    expect(on("refs/pull/12/merge", "main")).toBe(false);
+    expect(on("refs/heads/main")).toBe(false);
+  });
+
   test("reads who started the run and this attempt", () => {
     const run = (extra: [string, unknown][]) =>
       jobContext(github([["repository", "a/b"], ["run_id", "5"], ...extra]));
@@ -675,6 +706,52 @@ describe("decideRoute", () => {
     });
   });
 
+  test("personal runners, then GitHub, then shared runners: each step picks only its kind", async () => {
+    const split: RunnerOrder = {
+      steps: [
+        { key: "machine", runners: "personal" },
+        { key: "github" },
+        { key: "machine", runners: "shared" },
+      ],
+    };
+    const limited = { ...both, github: [] };
+    const pick = vi.fn(async (_ignoreHealth?: boolean, runners?: string) =>
+      runners === "shared" ? "rr-0123456789ab" : null,
+    );
+    expect(await decideRoute(split, limited, pick)).toEqual({
+      runner: "rr-0123456789ab",
+      step: "machine",
+      skipped: [
+        { key: "machine", runners: "personal", reason: "no_machine" },
+        { key: "github", reason: "not_configured" },
+      ],
+      notInOrder: [],
+    });
+    expect(pick.mock.calls.map((call) => call[1])).toEqual(["personal", "shared"]);
+  });
+
+  test("a step for shared runners only never asks for personal ones", async () => {
+    const pick = vi.fn(none);
+    const decision = await decideRoute(
+      { steps: [{ key: "machine", runners: "shared" }, { key: "github" }] },
+      both,
+      pick,
+    );
+    expect(decision).toMatchObject({ step: "github" });
+    expect(pick).toHaveBeenCalledWith(false, "shared");
+  });
+
+  test("a narrowed step names its runners when nothing fits", async () => {
+    const decision = await decideRoute(
+      { steps: [{ key: "machine", runners: "personal" }] },
+      both,
+      none,
+    );
+    expect(decision.runner === null && decision.reason).toContain(
+      "no personal runner is online and idle",
+    );
+  });
+
   test("machine first: GitHub's API limit falls to github and says why", async () => {
     expect(await decideRoute(machineFirst, both, async () => ({ rateLimited: true }))).toEqual({
       runner: "ubuntu-latest",
@@ -739,6 +816,17 @@ describe("decideRoute", () => {
     expect(reason).toBe(
       "No runner available: acme has used 3,153 of its 3,000 free Blacksmith minutes (105%), past the 90% limit; " +
         "public repos never run on self-hosted machines; GitHub-hosted has no runner with 4 vCPU or more.",
+    );
+  });
+
+  test("a provider the relay doesn't set comes after every other reason", () => {
+    expect(
+      noRunnerReason({ ...both, machine: [], github: ["auto"] }, [
+        { key: "machine", reason: "not_configured" },
+        { key: "github", reason: "no_size", vcpus: 4 },
+      ]),
+    ).toBe(
+      "No runner available: GitHub-hosted has no runner with 4 vCPU or more; `machine` isn't set on this relay.",
     );
   });
 
@@ -1088,6 +1176,41 @@ describe("decideRoute", () => {
             depotDown,
           ),
         ).toEqual({ runner: "depot-ubuntu-24.04", step: "depot", skipped: [], notInOrder: [] });
+      });
+    });
+
+    describe("a machine whose jobs keep failing in setup", () => {
+      const unhealthy = [
+        { machine: "mac-mini", cause: "disk_full" as const, failures: 1, retryAt: 1_000 },
+      ];
+      // Skipped while health counts; the machine's label once it doesn't.
+      const sick = async (ignoreHealth?: boolean) =>
+        ignoreHealth ? "rr-runner-0123abcd" : { unhealthy };
+
+      test("is skipped for the next step", async () => {
+        expect(await decideRoute(machineFirst, both, sick)).toEqual({
+          runner: "ubuntu-latest",
+          step: "github",
+          skipped: [{ key: "machine", reason: "machine_unhealthy", unhealthyMachines: unhealthy }],
+          notInOrder: [],
+        });
+      });
+
+      test("still takes the job when nothing else can", async () => {
+        expect(await decideRoute(machineFirst, { ...both, github: [] }, sick)).toEqual({
+          runner: "rr-runner-0123abcd",
+          step: "machine",
+          skipped: [],
+          notInOrder: [],
+        });
+      });
+
+      test("says why when it can't take it either", async () => {
+        const gone = async (ignoreHealth?: boolean) => (ignoreHealth ? null : { unhealthy });
+        const decision = await decideRoute(machineFirst, { ...both, github: [] }, gone);
+        expect(decision.runner === null && decision.reason).toBe(
+          "No runner available: mac-mini is skipped because its disk is full; `github` isn't set on this relay.",
+        );
       });
     });
   });

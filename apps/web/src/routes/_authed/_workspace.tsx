@@ -64,7 +64,7 @@ import { loadProviderCatalog } from "@/lib/provider-catalog";
 import { isOperator } from "@/lib/roles";
 import { textParam } from "@/lib/search-params";
 import { rangeOrDaysParam, type TimeRange, timeRangeParam } from "@/lib/time-range";
-import { readFlag, saveFlag } from "@/lib/stored-flag";
+import { readChoice, readFlag, saveChoice, saveFlag } from "@/lib/stored-flag";
 import { cn } from "@/lib/utils";
 import {
   awaitingOwner,
@@ -74,6 +74,7 @@ import {
   watchForOwner,
 } from "@/lib/session";
 import type { CurrentWorkspace } from "@/lib/workspace";
+import { type SetupStep, useAwaitingSetup } from "@/lib/workspace-setup";
 
 // The panels load when one first opens, so they stay out of every page's first load.
 const RunnerSheet = lazy(() =>
@@ -172,11 +173,13 @@ type NavItem = {
   icon: LucideIcon | typeof GithubIcon;
   /** The page's tabs, listed under its name so they're easy to find. */
   tabs?: readonly Tab<string>[];
+  /** The setup step this page is for, marked in the sidebar until it's done. */
+  setup?: SetupStep;
 };
 
 const nav = [
-  { to: "/runners", label: "Runners", icon: ServerIcon },
-  { to: "/router", label: "Router", icon: RouteIcon },
+  { to: "/runners", label: "Runners", icon: ServerIcon, setup: "runners" },
+  { to: "/router", label: "Router", icon: RouteIcon, setup: "routed" },
   { to: "/providers", label: "Providers", icon: CloudIcon },
   { to: "/history", label: "History", icon: HistoryIcon, tabs: HISTORY_TABS },
   { to: "/activity", label: "Activity", icon: ActivityIcon },
@@ -239,10 +242,11 @@ const iconButton =
 // Whether the sidebar is collapsed to icons, kept per browser. Phones get a top bar with a menu instead.
 // The sidebar's children style themselves off its data-collapsed attribute (the sidebar group).
 const COLLAPSED_KEY = "relayrunner:sidebar:collapsed";
-// Whether an operator has folded the Admin group away, kept per browser.
-const ADMIN_COLLAPSED_KEY = "relayrunner:sidebar:admin-collapsed";
-// Whether a page's tabs are folded away in the sidebar, kept per browser and page (the key ends in its path).
-const TABS_FOLDED_KEY = "relayrunner:sidebar:tabs-folded";
+// Whether an operator opened the Admin group, kept per browser. Closed until they do.
+const ADMIN_OPEN_KEY = "relayrunner:sidebar:admin-open";
+// Whether a page's tabs show in the sidebar, kept per browser and page (the key ends in its path).
+// Until the user opens or closes them, they show only while that page is open.
+const TABS_OPEN_KEY = "relayrunner:sidebar:tabs-open";
 
 function WorkspaceLayout() {
   const { user, current } = Route.useRouteContext();
@@ -387,14 +391,14 @@ function PageNav({ showAdmin, collapsed = false }: { showAdmin: boolean; collaps
   );
 }
 
-/** The operator pages, under a heading that folds them away. Always open on an admin page. */
+/** The operator pages, under a heading that unfolds them. Closed by default, always open on an admin page. */
 function AdminNav({ collapsed }: { collapsed: boolean }) {
-  const [foldedPref, setFoldedPref] = useState(() => readFlag(ADMIN_COLLAPSED_KEY));
+  const [openPref, setOpenPref] = useState(() => readFlag(ADMIN_OPEN_KEY));
   const inAdmin = useMatchRoute()({ to: "/admin", fuzzy: true });
-  const open = !foldedPref || Boolean(inAdmin);
+  const open = openPref || Boolean(inAdmin);
   const toggle = () => {
-    saveFlag(ADMIN_COLLAPSED_KEY, open);
-    setFoldedPref(open);
+    saveFlag(ADMIN_OPEN_KEY, !open);
+    setOpenPref(!open);
   };
   const label = open ? "Hide admin pages" : "Show admin pages";
   return (
@@ -470,29 +474,54 @@ const navItem =
 
 /** A page in the sidebar: icon and name, or just the icon with the name on hover when collapsed. */
 function NavLink({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
+  const awaiting = useAwaitingSetup(item.setup);
   if (item.tabs && !collapsed) return <NavLinkWithTabs item={item} tabs={item.tabs} />;
   const { to, label, icon: Icon } = item;
   return (
-    <CollapsedTooltip label={label} collapsed={collapsed}>
+    <CollapsedTooltip label={awaiting ? `${label} · Set up` : label} collapsed={collapsed}>
       <Link to={to} className={cn(navLink, navItem)} activeProps={navActive}>
-        <Icon aria-hidden className="size-4 shrink-0" />
+        <span className="relative shrink-0">
+          <Icon aria-hidden className="size-4" />
+          {awaiting && collapsed && (
+            <span
+              aria-hidden
+              className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-blue-600 ring-2 ring-sidebar"
+            />
+          )}
+        </span>
         <span className="group-data-[collapsed]/sidebar:sr-only">{label}</span>
+        {awaiting && <SetupCue />}
       </Link>
     </CollapsedTooltip>
   );
 }
 
 /**
- * A page with tabs, listed under its name so they're easy to find. A chevron folds them away, kept
- * per browser. While they show, the open tab carries the highlight and the page name turns bold.
+ * Marks a page whose setup step isn't done yet: no runner, or no job through the Router. Blue, so it
+ * stays apart from green (live and actions) and reads as a next step rather than a warning.
+ */
+function SetupCue() {
+  return (
+    <span className="ml-auto rounded-full bg-blue-600 px-1.5 py-px text-[11px] leading-4 font-medium text-white group-data-[collapsed]/sidebar:sr-only">
+      Set up
+    </span>
+  );
+}
+
+/**
+ * A page with tabs, listed under its name so they're easy to find. They show while the page is open,
+ * and a chevron opens or closes them for good, kept per browser. While they show, the open tab
+ * carries the highlight and the page name turns bold.
  */
 function NavLinkWithTabs({ item, tabs }: { item: NavItem; tabs: readonly Tab<string>[] }) {
   const { to, label, icon: Icon } = item;
-  const key = `${TABS_FOLDED_KEY}:${to}`;
-  const [folded, setFolded] = useState(() => readFlag(key));
+  const key = `${TABS_OPEN_KEY}:${to}`;
+  const onPage = Boolean(useMatchRoute()({ to, fuzzy: true }));
+  const [openPref, setOpenPref] = useState(() => readChoice(key));
+  const folded = !(openPref ?? onPage);
   const toggle = () => {
-    saveFlag(key, !folded);
-    setFolded(!folded);
+    saveChoice(key, folded);
+    setOpenPref(folded);
   };
   return (
     <>

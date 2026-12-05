@@ -224,9 +224,34 @@ describe("installing the GitHub App makes a workspace (#316)", () => {
           repositorySelection: "selected",
           suspendedAt: null,
           settingsUrl: `https://github.com/organizations/${login}/settings/installations/${github.id}`,
+          missingPermissions: [],
         },
       ],
     });
+  });
+
+  test("names what's off until an owner accepts the App's new permissions", async () => {
+    const { githubId, githubToken, cookie } = await testing.signIn(env);
+    const github = installation();
+    visibleTo.set(githubToken, [github]);
+    await installed(github, githubId);
+    const back = await setupWith(cookie, github.id, await installState(cookie));
+    const missing = async () => (await current(back.cookie)).installations[0]!.missingPermissions;
+
+    // Not known yet: nothing to ask for.
+    expect(await missing()).toEqual([]);
+    await webhook("installation", {
+      action: "new_permissions_accepted",
+      installation: { ...github, permissions: { pull_requests: "read", checks: "write" } },
+    });
+    expect(await missing()).toEqual([
+      expect.objectContaining({ permission: "pull_requests", level: "write" }),
+    ]);
+    await webhook("installation", {
+      action: "new_permissions_accepted",
+      installation: { ...github, permissions: { pull_requests: "write", checks: "write" } },
+    });
+    expect(await missing()).toEqual([]);
   });
 
   test("each installation is its own workspace", async () => {

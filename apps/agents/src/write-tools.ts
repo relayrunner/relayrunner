@@ -80,7 +80,7 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
           .array(runnerStepSchema)
           .min(1)
           .describe(
-            "Each provider once, except 'github', which may come twice: once with a limit (percent of included minutes) and once without. spendLimit (whole dollars a month) only for hosted providers with list prices. skipped: true turns a step off for now: it keeps its place and limits, and gets no jobs until it's left out again. At least one step must be on.",
+            "A provider may come back with different caps, such as 'blacksmith' with a limit (percent of free minutes), then 'github', then 'blacksmith' without one. 'machine' (self-hosted) takes personal and shared runners together, or runners: 'personal' (machines connected with the Mac app or CLI that take only their owner's jobs) or 'shared' (every other machine, including runners added from GitHub) narrows it to one kind; each kind comes once, so personal and shared can be separate steps or one is left out. spendLimit (whole dollars a month) only for hosted providers with list prices. skipped: true turns a step off for now: it keeps its place and limits, and gets no jobs until it's left out again. At least one step must be on.",
           ),
       }),
       annotations: CHANGES,
@@ -207,7 +207,7 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
     "set_ai",
     {
       title: "Turn AI on or off",
-      description: `Turns the workspace's AI features on or off (job types, failure causes, smart retries). Turning them off also deletes the AI answers saved so far. ${ALLOW_CHANGES}`,
+      description: `Turns the workspace's AI labels on or off (job types, failure causes, smart retries). Turning them off hides saved labels but keeps them. ${ALLOW_CHANGES}`,
       inputSchema: z.object({ workspace: workspaceArg, enabled: z.boolean() }),
       annotations: CHANGES,
     },
@@ -217,7 +217,7 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
           ctx,
           enabled
             ? `Turn AI on in ${workspaceName(workspace)}?`
-            : `Turn AI off in ${workspaceName(workspace)}? This also deletes the AI answers saved so far.`,
+            : `Turn AI off in ${workspaceName(workspace)}?`,
         );
         if (asked) return asked;
         return put(workspace, "ai", { enabled });

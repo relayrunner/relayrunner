@@ -106,7 +106,14 @@ final class EventTests: XCTestCase {
       ["connect", "--events", "--cache-gb", "5", "--cache-total-gb", "50", "--cache-days", "14"]
     )
     XCTAssertEqual(
-      LaunchOptions(cacheOff: true, cacheGB: 5).arguments, ["connect", "--events", "--no-cache"]
+      LaunchOptions(cacheOff: true, cacheGB: 5, dockerCacheGB: 20).arguments, ["connect", "--events", "--no-cache"]
+    )
+    XCTAssertEqual(
+      LaunchOptions(dockerCacheGB: 20).arguments, ["connect", "--events", "--docker-cache-gb", "20"]
+    )
+    XCTAssertEqual(
+      LaunchOptions(dockerCacheOff: true, dockerCacheGB: 20).arguments,
+      ["connect", "--events", "--no-docker-cache"]
     )
   }
 }

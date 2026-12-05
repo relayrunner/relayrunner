@@ -15,6 +15,7 @@ import {
   type TrendMetric,
 } from "@/lib/provider-trends";
 import { type TimeRange } from "@/lib/time-range";
+import { ChartCard } from "@/components/chart-card";
 
 const NOTES: Record<TrendMetric, string> = {
   wait: "From queued until a runner started the job.",
@@ -83,17 +84,13 @@ export function ProviderTrendsCard({
   const title = TREND_METRICS.find((m) => m.value === metric)!.label;
 
   return (
-    <section className="grid gap-3 rounded-xl border bg-card p-4 sm:p-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h3 className="text-sm font-semibold">
-            {title}
-            {!failures && ` at P${percentile}`},{" "}
-            {trends.bucketMs > 86_400_000 ? "by week" : "by day"}
-          </h3>
-          <p className="text-sm text-muted-foreground">{NOTES[metric]}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
+    <ChartCard
+      heading="h3"
+      title={`${title}${failures ? "" : ` at P${percentile}`}, ${trends.bucketMs > 86_400_000 ? "by week" : "by day"}`}
+      note={NOTES[metric]}
+      name={`${metric}-by-runner`}
+      actions={
+        <>
           <OptionPicker label="Chart" options={TREND_METRICS} value={metric} onChange={onMetric} />
           {!failures && (
             <OptionPicker
@@ -103,8 +100,9 @@ export function ProviderTrendsCard({
               onChange={onPercentile}
             />
           )}
-        </div>
-      </div>
+        </>
+      }
+    >
       <LineChart
         starts={starts}
         bucketMs={trends.bucketMs}
@@ -118,6 +116,6 @@ export function ProviderTrendsCard({
         bridge={!failures}
       />
       <Legend series={lines} {...legend} />
-    </section>
+    </ChartCard>
   );
 }

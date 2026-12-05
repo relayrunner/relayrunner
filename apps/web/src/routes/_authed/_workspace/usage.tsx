@@ -36,8 +36,9 @@ import {
   unlessDefault,
   useSetSearch,
 } from "@/lib/search-params";
-import { type RangeOptions, rangePhrase, type TimeRange } from "@/lib/time-range";
-import { cn, count } from "@/lib/utils";
+import { type RangeOptions, rangePhrase, type TimeRange, trendPhrase } from "@/lib/time-range";
+import { utcShortDate } from "@/lib/time-zone";
+import { cn, count, percent } from "@/lib/utils";
 import {
   type FreeCheckSavings,
   getCheckSavings,
@@ -50,7 +51,9 @@ import {
 import { ExportMenu } from "@/components/export-menu";
 import { JobLengths } from "@/components/job-lengths";
 import { RouterFlowChart } from "@/components/router-flow";
-import { FLOW_MEASURES, type FlowMeasure } from "@/lib/router-flow";
+import { ShareUsage } from "@/components/share-usage";
+import { RunnerLink } from "@/components/runner-link";
+import { FLOW_MEASURES, FLOW_RAN_ON, type FlowMeasure, type FlowRanOn } from "@/lib/router-flow";
 import type { ExportColumn } from "@/lib/table-export";
 
 // As far back as the API keeps jobs, starting on this month since GitHub's included minutes reset
@@ -76,7 +79,7 @@ const ranges = rangeSearch(RANGES, DEFAULT_RANGE);
 
 type View = (typeof TABS)[number]["value"];
 type UsageSearch = RangeSearch &
-  RunFilters & { view?: View; repo?: string; sort?: string; flow?: FlowMeasure };
+  RunFilters & { view?: View; repo?: string; sort?: string; flow?: FlowMeasure; ran?: FlowRanOn };
 type Loaded =
   | { view: "overview"; usage: UsageData }
   | { view: "pull-requests"; pullRequests: InfiniteData<PullRequestReport, number> };
@@ -114,6 +117,7 @@ export const Route = createFileRoute("/_authed/_workspace/usage")({
     sort: sortSearchParam(parsePullRequestSort(search.sort)),
     // What Where jobs went sizes by, when not jobs.
     flow: optionParam(search.flow, FLOW_MEASURES),
+    ran: optionParam(search.ran, FLOW_RAN_ON),
     ...parseRunFilters(search),
   }),
   loaderDeps: ({ search }) => ({ view: search.view ?? "overview" }),
@@ -146,7 +150,8 @@ function UsagePage() {
         Every job in your connected repos, whichever runner took it. GitHub bills each job by the
         minute, rounded up, so a job that finishes in seconds still pays for a whole minute.
       </PageHeader>
-      <div className="max-w-4xl">
+      {/* The pull requests table takes the full width; the overview's charts read better narrower. */}
+      <div className={loaded.view === "pull-requests" ? undefined : "max-w-4xl"}>
         <PageTabs tabs={TABS} value={loaded.view} />
         {loaded.view === "pull-requests" ? (
           <PullRequests loaded={loaded.pullRequests} />
@@ -207,12 +212,17 @@ function Overview({ loaded }: { loaded: UsageData }) {
           onChange={(next) => setSearch(ranges.toSearch(next))}
         />
         <RunFilterBar range={range} value={filters} onChange={setSearch} />
+        <div className="ml-auto">
+          <ShareUsage range={range} />
+        </div>
       </div>
       {hasRunFilters(filters) && report.days > RAW_RETENTION_DAYS && (
         <p className="text-sm text-muted-foreground">
           With filters on, these count the last {RAW_RETENTION_DAYS} days.
         </p>
       )}
+
+      <Routed report={report} range={range} />
 
       {checks && checks.checks > 0 && (
         <SectionBoundary>
@@ -255,6 +265,8 @@ function Overview({ loaded }: { loaded: UsageData }) {
               filters={filters}
               measure={search.flow ?? "jobs"}
               onMeasure={(measure) => setSearch({ flow: unlessDefault(measure, "jobs") })}
+              ranOn={search.ran ?? "provider"}
+              onRanOn={(ranOn) => setSearch({ ran: unlessDefault(ranOn, "provider") })}
             />
           </SectionBoundary>
 
@@ -269,10 +281,19 @@ function Overview({ loaded }: { loaded: UsageData }) {
               head={["Runner", "Jobs", "Under a minute", "Billed min", "Short-job cost", "Total"]}
               hideOnPhone={[1, 3, 5]}
               rows={report.byRunner.map((row) => [
-                <span key="runner">
-                  {row.label}
-                  <span className="ml-1.5 text-muted-foreground">
-                    {row.perMinute ? `${money(row.perMinute)}/min` : "free"}
+                <span key="runner" className="inline-flex items-center gap-1.5">
+                  <RunnerLink
+                    runner={row}
+                    className="inline-flex items-center gap-1.5"
+                    markClassName="size-4 rounded-[4px]"
+                  />
+                  <span className="text-muted-foreground">
+                    {[
+                      row.size && `${row.size.vcpus} vCPU`,
+                      row.perMinute ? `${money(row.perMinute)}/min` : "free",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
                   </span>
                 </span>,
                 <Count key="jobs" value={row.jobs} />,
@@ -304,13 +325,53 @@ function Overview({ loaded }: { loaded: UsageData }) {
           </SectionBoundary>
 
           <p className="max-w-[62ch] text-sm text-muted-foreground">
-            Estimates use GitHub's per-minute prices for private repos: ubuntu-slim $0.002,
-            ubuntu-latest $0.006, windows-latest $0.010, macOS $0.062. Standard runners in public
-            repos and self-hosted runners are free. Larger runners are priced as ubuntu-latest, so
-            their cost is a floor. Skipped jobs and jobs cancelled before a runner took them aren't
-            counted.
+            Estimates use GitHub's per-minute prices for private repos (ubuntu-slim $0.002,
+            ubuntu-latest $0.006, windows-latest $0.010, macOS $0.062) and other providers' list
+            prices. Standard runners in public repos and self-hosted runners are free. Larger GitHub
+            runners are priced as ubuntu-latest, so their cost is a floor. Skipped jobs, jobs
+            cancelled before a runner took them, and relayrunner pick jobs aren't counted.
           </p>
         </>
+      )}
+    </div>
+  );
+}
+
+// What the router placed: jobs and billed minutes, their share of all the range's jobs, and the
+// change from the range before. Hidden until the workspace has routed something.
+function Routed({ report, range }: { report: UsageReport; range: TimeRange }) {
+  const { routed, totals } = report;
+  if (routed.jobs === 0 && !routed.kept) return null;
+  const share = (part: number, whole: number) => percent(whole ? part / whole : 0);
+  const trend = (now: number, before: number | undefined) => {
+    if (!before) return undefined;
+    const change = Math.round(((now - before) / before) * 100);
+    if (change === 0) return "No change";
+    return `${change > 0 ? "Up" : "Down"} ${Math.abs(change)}%`;
+  };
+  return (
+    <div className="grid gap-2">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <StatTile
+          label="Jobs routed"
+          value={<Count value={routed.jobs} />}
+          detail={`${share(routed.jobs, totals.jobs)} of ${count(totals.jobs)} jobs`}
+          note={trend(routed.jobs, routed.prior?.jobs)}
+          noteTitle={`Compared with ${trendPhrase(range)}`}
+        />
+        <StatTile
+          label="Minutes routed"
+          value={<Count value={routed.minutes} />}
+          detail={`${share(routed.minutes, totals.billedMinutes)} of ${count(totals.billedMinutes)} billed min`}
+          note={trend(routed.minutes, routed.prior?.minutes)}
+          noteTitle={`Compared with ${trendPhrase(range)}`}
+        />
+      </div>
+      {routed.kept && (
+        <p className="text-sm text-muted-foreground">
+          Since {utcShortDate(routed.kept.since)}: <Count value={routed.kept.jobs} /> jobs and{" "}
+          <Count value={routed.kept.minutes} /> minutes routed.
+        </p>
       )}
     </div>
   );
@@ -386,6 +447,7 @@ function RepoName({ repository, isPrivate }: { repository: string; isPrivate: bo
 // The usage tables' exports, with money in USD.
 const RUNNER_EXPORT_COLUMNS: ExportColumn<UsageRow>[] = [
   { header: "Runner", value: (row) => row.label },
+  { header: "vCPUs", value: (row) => row.size?.vcpus ?? null },
   { header: "Rate (USD/min)", value: (row) => row.perMinute },
   { header: "Jobs", value: (row) => row.jobs },
   { header: "Under a minute", value: (row) => row.shortJobs },

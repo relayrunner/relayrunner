@@ -1,5 +1,6 @@
 import {
   byRunnerKey,
+  MACHINE_RUNNERS,
   RETRY_RUNNERS,
   RUNNER_KEYS,
   retrySettingsSchema,
@@ -74,6 +75,10 @@ export const SKIP_REASONS = [
   // A hosted provider's runner type that stopped picking up jobs: its last few jobs waited with no
   // runner, so the Router skips it until a trial job starts (apps/api/src/routing/provider-health.ts).
   "provider_unhealthy",
+  // Every machine that fit kept failing its jobs before they got going (a full disk, or several
+  // jobs in a row ending in "Set up job"), so the Router skips them until a trial job gets past
+  // setup (apps/api/src/routing/machine-health.ts). In the step's `unhealthyMachines`.
+  "machine_unhealthy",
   // A hosted provider step with a spend limit: the job's account has spent the limit on that
   // provider this month, at list prices.
   "spend_limit",
@@ -118,6 +123,7 @@ export const MOVE_REASONS: Record<SkipReason, MoveReason | null> = {
   minutes_limit: "limit",
   minutes_runway: "limit",
   provider_unhealthy: "unhealthy",
+  machine_unhealthy: "machines",
   spend_limit: "limit",
   no_size: null,
   start_limit: "limit",
@@ -134,6 +140,9 @@ export const RETRY_KINDS = [
   "machine_lost",
   // GitHub reported that it lost the runner, or that the runner was shut down mid-job.
   "runner_lost",
+  // The job's machine ran out of disk. Always retried on a different runner first, whatever the
+  // retry settings say about where.
+  "disk_full",
   // The AI model was sure a re-run would pass (the retry_decision feature).
   "flaky",
   // A hosted provider didn't pick the job up within a minute, so RelayRunner ended it and re-ran
@@ -216,6 +225,17 @@ export const FullMachine = z.object({
 });
 export type FullMachine = z.infer<typeof FullMachine>;
 
+// A machine the Router skips because its jobs kept failing before they got going: its disk filled
+// up (`disk_full`, from GitHub's annotations) or `failures` jobs in a row ended in "Set up job"
+// (`setup_failed`). `retryAt` is when the next trial job may go.
+export const MachineUnhealthy = z.object({
+  machine: z.string(),
+  cause: z.enum(["disk_full", "setup_failed"]),
+  failures: z.number(),
+  retryAt: z.number(),
+});
+export type MachineUnhealthy = z.infer<typeof MachineUnhealthy>;
+
 const relayInputsShape = () => byRunnerKey(() => z.array(z.string()).default([]));
 
 /**
@@ -229,6 +249,8 @@ export const RouteWalk = z.object({
   skipped: z.array(
     z.object({
       key: z.enum(RUNNER_KEYS),
+      // A Self-hosted step narrowed to personal or shared runners.
+      runners: z.enum(MACHINE_RUNNERS).optional(),
       // Walks kept before other hosted providers say not_blacksmith_label.
       reason: z.preprocess(
         (reason) => (reason === "not_blacksmith_label" ? "not_provider_label" : reason),
@@ -253,6 +275,8 @@ export const RouteWalk = z.object({
       access: ProviderAccess.optional(),
       // provider_unhealthy: how many jobs in a row weren't picked up, and when the next trial goes.
       unhealthy: z.object({ misses: z.number(), retryAt: z.number() }).optional(),
+      // machine_unhealthy: the machines that fit but keep failing jobs in setup.
+      unhealthyMachines: z.array(MachineUnhealthy).optional(),
       // no_size: the job's size, in vCPUs, and the platform its relay's `os` and `arch` asked
       // for. Left out of a relay with no shape, which is Linux x64.
       vcpus: z.number().optional(),
@@ -364,6 +388,17 @@ export const ActivityEvent = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("settings.ai"),
     data: z.object({ ...changeData, enabled: z.boolean() }),
+  }),
+  // Someone let their own agent change settings in this workspace, or stopped it (Settings →
+  // Agents). `client` is the agent's app as it registered itself, such as "Claude Code".
+  z.object({
+    type: z.literal("settings.agent_writes"),
+    data: z.object({ ...changeData, client: z.string(), enabled: z.boolean() }),
+  }),
+  // An owner or admin deleted the answers AI saved (Settings → General).
+  z.object({
+    type: z.literal("settings.ai_answers_deleted"),
+    data: z.object(changeData),
   }),
   // Which finished jobs' logs go to the workspace's telemetry endpoint (Settings → Telemetry).
   z.object({

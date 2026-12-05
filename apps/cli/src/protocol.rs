@@ -36,6 +36,10 @@ pub struct Place {
 pub struct VmSize {
     pub cpus: u32,
     pub memory_gb: u32,
+    /// How much each repo's tool cache may hold, kept between jobs; 0 with `--no-cache`.
+    pub cache_gb: u64,
+    /// The size of each repo's Docker disk, kept between jobs; 0 when Docker starts empty.
+    pub docker_cache_gb: u64,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -66,6 +70,14 @@ pub enum JobState {
     Started,
     Finished,
     Failed,
+}
+
+/// Free and total space on the disk the runner works on, in MB.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Disk {
+    pub free_mb: u64,
+    pub total_mb: u64,
 }
 
 /// A `job` message without its envelope.
@@ -104,6 +116,8 @@ pub enum MachineMessage {
         running: u32,
         #[serde(rename = "runnerVersion", skip_serializing_if = "Option::is_none")]
         runner_version: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        disk: Option<Disk>,
     },
     Job(JobUpdate),
     TokenSaved,
@@ -269,6 +283,8 @@ mod tests {
                 vm: Some(VmSize {
                     cpus: 4,
                     memory_gb: 8,
+                    cache_gb: 10,
+                    docker_cache_gb: 10,
                 }),
             }),
         );
@@ -278,6 +294,7 @@ mod tests {
                 state: "idle",
                 running: 0,
                 runner_version: None,
+                disk: None,
             },
         );
         same(
@@ -286,6 +303,10 @@ mod tests {
                 state: "busy",
                 running: 1,
                 runner_version: Some("2.331.0".into()),
+                disk: Some(Disk {
+                    free_mb: 51_200,
+                    total_mb: 494_384,
+                }),
             },
         );
         let job = |state, message: Option<&str>, usage| {

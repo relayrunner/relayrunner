@@ -7,8 +7,10 @@ export type Installation = {
   accountType: string;
   repositorySelection: "all" | "selected";
   suspendedAt: string | null;
-  /** The installation's settings page on GitHub. */
+  /** The installation's settings page on GitHub, where an owner also accepts new permissions. */
   settingsUrl: string;
+  /** Permissions the App asks for that the account hasn't accepted, and what's off until then. */
+  missingPermissions?: { permission: string; level: string; feature: string }[];
 };
 
 /** GET /api/workspaces/current: the active workspace as the gateway sees it. */

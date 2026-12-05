@@ -73,7 +73,7 @@ function JobsPage() {
   const jobs = jobsIn(totals);
 
   return (
-    <section className="grid max-w-5xl gap-6">
+    <section className="grid gap-6">
       <PageHeader title="Jobs">
         Jobs that finished in every workspace's repos, by how they ended. Skipped jobs and picks
         aren't counted.

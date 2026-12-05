@@ -44,5 +44,5 @@ Open **Activity** in the [dashboard](https://app.relayrunner.dev) to see where t
 ## Next
 
 - [Runner order](/docs/concepts/runner-order): choose what's tried first.
-- [Run CI on your laptop while you work](/docs/guides/laptop-ci): the full laptop setup.
+- [Use your laptop as a GitHub Actions runner](/docs/guides/laptop-ci): the full laptop setup.
 - [Set up with an agent](/docs/get-started/agents): let a coding agent do all of this.

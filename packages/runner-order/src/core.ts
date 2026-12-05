@@ -113,6 +113,52 @@ export const RUNNER_LABELS = byRunnerKey((key) =>
   key === "machine" ? "Self-hosted" : key === "github" ? "GitHub-hosted" : PROVIDERS[key].name,
 );
 
+/**
+ * The two kinds of self-hosted runner a Self-hosted step can be narrowed to. A personal runner is a
+ * machine connected with the Mac app or CLI whose owner hasn't shared it, so it takes only their
+ * jobs. Every other machine, including runners added from GitHub, is shared.
+ */
+export const MACHINE_RUNNERS = ["personal", "shared"] as const;
+export type MachineRunners = (typeof MACHINE_RUNNERS)[number];
+
+/** How the Router page names a Self-hosted step: by the runners it takes, when it's narrowed. */
+export const MACHINE_RUNNER_LABELS: Record<MachineRunners, string> = {
+  personal: "Personal runners",
+  shared: "Shared runners",
+};
+
+/** One machine of each kind, in a sentence: "no personal runner is online". */
+export const MACHINE_RUNNER_NOUNS: Record<MachineRunners, string> = {
+  personal: "personal runner",
+  shared: "shared runner",
+};
+
+/** Which kind of self-hosted runner a machine is (MACHINE_RUNNERS). */
+export const machineRunnersOf = (machine: {
+  source?: string | null;
+  sharing?: string | null;
+}): MachineRunners =>
+  machine.source !== "github" && machine.sharing === "only_me" ? "personal" : "shared";
+
+/** The kinds of machine a step takes: both for a Self-hosted step unless it's narrowed, else none. */
+export const stepMachineRunners = (step: RunnerStep): readonly MachineRunners[] =>
+  step.key !== "machine" ? [] : step.runners ? [step.runners] : MACHINE_RUNNERS;
+
+/** A step's provider as the Router page names it, with a narrowed Self-hosted step by its runners. */
+export const machineStepLabel = (step: RunnerStep) =>
+  step.key === "machine" && step.runners
+    ? MACHINE_RUNNER_LABELS[step.runners]
+    : RUNNER_LABELS[step.key];
+
+/**
+ * The one kind of machine the order's Self-hosted steps take, for a pick that doesn't walk the
+ * order (a re-run on its old route), or undefined when they take both (or there are none).
+ */
+export function orderMachineRunners(order: RunnerOrder): MachineRunners | undefined {
+  const kinds = new Set(order.steps.filter((step) => !step.skipped).flatMap(stepMachineRunners));
+  return kinds.size === 1 ? [...kinds][0] : undefined;
+}
+
 /** A step's cap, without its quota: "When available", "While under 80%", "While under $100/mo", "No cap". */
 export function ruleText(step: RunnerStep) {
   if (step.key === "machine") return "When available";
@@ -124,7 +170,7 @@ export function ruleText(step: RunnerStep) {
 
 /** One step, with its cap as the Router page words it: "GitHub-hosted (while under 80%)". */
 export function stepText(step: RunnerStep) {
-  const label = RUNNER_LABELS[step.key];
+  const label = machineStepLabel(step);
   const limited = ("limit" in step && step.limit) || ("spendLimit" in step && step.spendLimit);
   const notes = [
     ...(limited ? [ruleText(step).toLowerCase()] : []),

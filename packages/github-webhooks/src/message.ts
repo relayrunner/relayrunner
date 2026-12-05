@@ -17,6 +17,9 @@ export interface WorkflowJob {
   headBranch: string | null;
   headSha: string;
   runnerName: string | null;
+  // GitHub's id for the runner that took the job, or null before one did. Absent on messages from
+  // an ingress that predates it.
+  runnerId?: number | null;
   createdAt: string;
   // Absent on messages from an ingress that predates them.
   startedAt?: string | null;
@@ -60,8 +63,11 @@ export interface WorkflowRun {
   startedBy: { id: number | null; login: string } | null;
   triggeredBy: { id: number | null; login: string } | null;
   headBranch: string | null;
+  // Who owns the repo the head branch is on: a fork's owner for a pull request from a fork,
+  // whose run lists no pull request. Absent from messages queued before it was added.
+  headOwner?: string | null;
   headSha: string;
-  // The first open pull request for the head commit, if any.
+  // The first open pull request for the head commit, if any (never one from a fork).
   pullRequestNumber: number | null;
   // The head commit's message, to spot a coding agent's trailer. Read, never stored.
   headCommitMessage: string | null;
@@ -102,6 +108,9 @@ export interface InstallationSummary {
   account: { id: number; login: string; type: string } | null;
   repositorySelection: "all" | "selected";
   suspendedAt: string | null;
+  // What the account granted, by GitHub's permission name ("pull_requests": "write"). Null when
+  // the event didn't say, and absent from messages queued before it was added.
+  permissions?: Record<string, string> | null;
 }
 
 // Which GitHub App the delivery came from. Absent means the main RelayRunner App; "checks" is the
@@ -228,6 +237,7 @@ export function toWebhookMessage(
           // GitHub sends "" for both when a job ended before any runner took it (cancelled while
           // queued): no runner, not one named "".
           runnerName: stringOrNull(job.runner_name) || null,
+          runnerId: typeof job.runner_id === "number" && job.runner_id > 0 ? job.runner_id : null,
           runnerGroupName: stringOrNull(job.runner_group_name) || null,
           createdAt: String(job.created_at ?? ""),
           // GitHub sets started_at before any runner takes the job, so a job still waiting for a
@@ -270,6 +280,10 @@ export function toWebhookMessage(
           startedBy: githubActor(run.actor),
           triggeredBy: githubActor(run.triggering_actor) ?? githubActor(run.actor),
           headBranch: stringOrNull(run.head_branch),
+          headOwner:
+            isRecord(run.head_repository) && isRecord(run.head_repository.owner)
+              ? stringOrNull(run.head_repository.owner.login)
+              : null,
           headSha: String(run.head_sha ?? ""),
           pullRequestNumber:
             typeof pullRequests[0]?.number === "number" ? pullRequests[0].number : null,
@@ -407,6 +421,13 @@ function installationSummary(value: unknown, selection?: unknown): InstallationS
     account,
     repositorySelection: picked === "selected" ? "selected" : "all",
     suspendedAt: stringOrNull(value.suspended_at),
+    permissions: isRecord(value.permissions)
+      ? Object.fromEntries(
+          Object.entries(value.permissions).filter(
+            (entry): entry is [string, string] => typeof entry[1] === "string",
+          ),
+        )
+      : null,
   };
 }
 

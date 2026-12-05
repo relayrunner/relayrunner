@@ -7,7 +7,7 @@ import { DOCS_URL } from "@/components/site-footer";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import type { AttentionFix, AttentionItem } from "@/lib/attention";
-import { resumeMachine, revokeMachine } from "@/lib/machines";
+import { canRetryNow, clearMachineHealth, resumeMachine, revokeMachine } from "@/lib/machines";
 
 /**
  * The Runners page's "Needs attention" list: one row per thing that won't sort itself out, each
@@ -118,6 +118,18 @@ function Fix({
         <RunnerPanelLink runner={`machine:${fix.machine.id}`} className={link}>
           Open {fix.machine.name}
         </RunnerPanelLink>
+      );
+    case "unhealthy":
+      // Fixed on the machine itself (such as freeing disk), then its next job tries it.
+      return canRetryNow(fix.machine) ? (
+        <ActionButton
+          label="Try again now"
+          pendingLabel="Trying…"
+          run={() => clearMachineHealth(fix.machine.id)}
+          onChanged={onChanged}
+        />
+      ) : (
+        <span className="text-xs text-muted-foreground">Its next job tries it again</span>
       );
     case "runner":
       return (

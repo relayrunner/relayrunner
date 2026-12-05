@@ -34,6 +34,7 @@ describe("toWebhookMessage", () => {
             message: "fix: keep picks\n\nCo-Authored-By: Claude <noreply@anthropic.com>",
           },
           pull_requests: [{ number: 12, head: {} }],
+          head_repository: { owner: { login: "acme" } },
           status: "completed",
           conclusion: "failure",
           html_url: "https://github.com/acme/app/actions/runs/42/attempts/2",
@@ -64,6 +65,7 @@ describe("toWebhookMessage", () => {
         startedBy: { id: 1, login: "author" },
         triggeredBy: { id: 2, login: "rerunner" },
         headBranch: "fix-picks",
+        headOwner: "acme",
         headSha: "abc123",
         pullRequestNumber: 12,
         headCommitMessage: "fix: keep picks\n\nCo-Authored-By: Claude <noreply@anthropic.com>",
@@ -95,7 +97,13 @@ describe("toWebhookMessage", () => {
       installationId: 7,
       receivedAt: "2026-11-04T00:00:00Z",
       event: "installation_repositories",
-      installation: { id: 7, account: null, repositorySelection: "all", suspendedAt: null },
+      installation: {
+        id: 7,
+        account: null,
+        repositorySelection: "all",
+        suspendedAt: null,
+        permissions: null,
+      },
       added: [{ id: 1, fullName: "acme/app", private: true }],
       removed: [],
     });
@@ -107,7 +115,7 @@ describe("toWebhookMessage", () => {
       account: { id: 10, login: "acme", type: "Organization", avatar_url: "x" },
       repository_selection: "all",
       suspended_at: "2026-11-04T12:00:00Z",
-      permissions: {},
+      permissions: { pull_requests: "write", checks: "write", bad: 1 },
     };
     expect(
       toWebhookMessage("installation", "d", { action: "suspend", installation }),
@@ -117,6 +125,7 @@ describe("toWebhookMessage", () => {
         account: { id: 10, login: "acme", type: "Organization" },
         repositorySelection: "all",
         suspendedAt: "2026-11-04T12:00:00Z",
+        permissions: { pull_requests: "write", checks: "write" },
       },
     });
     // installation_repositories carries the new selection at the top level.

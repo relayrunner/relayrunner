@@ -7,6 +7,8 @@ import {
   periodStarts,
   rollingSpreads,
   rollingWindow,
+  typicalChange,
+  typicalOf,
 } from "./chart-trend.ts";
 
 const HOUR_MS = 3_600_000;
@@ -78,7 +80,7 @@ describe("rollingSpreads", () => {
   it("finds the median and middle 80% of each value's neighbours", () => {
     const result = rollingSpreads([10, 20, 30, 40, 50], 3);
     expect(result.map((spread) => spread.median)).toEqual([20, 20, 30, 40, 40]);
-    expect(result[2]).toEqual({ p10: 22, median: 30, p90: 38 });
+    expect(result[2]).toEqual({ p10: 22, median: 30, p90: 38, max: 40 });
   });
 
   it("uses every value when there are fewer than the window", () => {
@@ -91,5 +93,29 @@ describe("periodStarts", () => {
     const day = (at: number) => Math.floor(at / 100);
     expect(periodStarts([10, 20, 150, 160, 420], day)).toEqual([0, 2, 4]);
     expect(periodStarts([], day)).toEqual([]);
+  });
+});
+
+describe("typicalOf", () => {
+  it("is the median and p90 of the values", () => {
+    expect(typicalOf([])).toBeNull();
+    expect(typicalOf([30, 10, 20])).toEqual({ median: 20, p90: 28, max: 30, count: 3 });
+  });
+});
+
+describe("typicalChange", () => {
+  const typical = (median: number, count = 10) => ({ median, p90: median, max: median, count });
+  it("is the change in median", () => {
+    expect(typicalChange(typical(50_000), typical(60_000))).toBe(-10_000);
+    expect(typicalChange(typical(70_000), typical(60_000))).toBe(10_000);
+  });
+  it("calls a small change no change", () => {
+    expect(typicalChange(typical(61_000), typical(60_000))).toBe(0);
+    expect(typicalChange(typical(2_500), typical(2_000))).toBe(0);
+  });
+  it("needs enough values on both sides", () => {
+    expect(typicalChange(typical(50_000, 4), typical(60_000))).toBeNull();
+    expect(typicalChange(typical(50_000), typical(60_000, 4))).toBeNull();
+    expect(typicalChange(typical(50_000), null)).toBeNull();
   });
 });

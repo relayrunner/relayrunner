@@ -489,6 +489,8 @@ export interface HistoryJob extends JobRun {
   agent: RunAgent | null;
   /** The run's branch and pull request, and the PR or commit title GitHub shows for it. */
   branch: string | null;
+  /** The repository's default branch when the run was stored, so lists can pin it. */
+  defaultBranch: string | null;
   pullRequest: number | null;
   title: string | null;
   /** The CPU and memory it used, when its machine reported them. */
@@ -523,6 +525,7 @@ export function jobListQuery(db: Db, where: SQL, limit: number) {
       sha: workflowRun.headSha,
       actor: workflowRun.actorLogin,
       branch: workflowRun.headBranch,
+      defaultBranch: workflowRun.defaultBranch,
       pullRequest: workflowRun.pullRequestNumber,
       title: workflowRun.displayTitle,
       agent: workflowRun.agent,

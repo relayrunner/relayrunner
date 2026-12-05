@@ -119,6 +119,13 @@ export function niceStep(ms: number) {
   return steps.find((step) => step >= ms) ?? 3_600_000;
 }
 
+/** "<1s", "52s", "1m 5s", "95m 10s": a job's time, in minutes past an hour as CI time is. */
+export function spanText(ms: number) {
+  if (ms < 1000) return "<1s";
+  const seconds = Math.round(ms / 1000);
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+
 /** Whole minutes in short form; "<1" for less than one. */
 export function minutesText(ms: number) {
   const minutes = ms / 60_000;

@@ -1,5 +1,5 @@
 import { pollActionsUsage } from "./providers/actions-billing.ts";
-import { syncEnterpriseInstallations } from "./github/enterprise.ts";
+import { syncAppInstallations } from "./github/enterprise.ts";
 import { syncSpendInstallations } from "./github/spend-app.ts";
 import { app } from "./app.ts";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
@@ -19,6 +19,7 @@ import { purgeOldWorkflowRuns } from "./reports/runs.ts";
 import { releasesToken, syncRunnerReleases } from "./machines/runner-releases.ts";
 import { runCronTasks, sendHealthAlerts } from "./operator/health-issues.ts";
 import { checkIntegrations, emailWorkspaceAdmins } from "./operator/integration-issues.ts";
+import { emailMachineProblems } from "./operator/machine-issues.ts";
 import { sweepPicks } from "./routing/pick-sweep.ts";
 import { enqueueSignalRollups } from "./reports/signals.ts";
 import { sweepProviderHealth } from "./routing/provider-health.ts";
@@ -42,6 +43,7 @@ export { PickRunner } from "./durable-objects/pick-runner.ts";
 export { Router } from "./durable-objects/router.ts";
 export { StrandedJob } from "./durable-objects/stranded-job.ts";
 export { ProviderTakeover } from "./durable-objects/provider-takeover.ts";
+export { EvaluationWorkflow } from "./workflows/evaluation.ts";
 
 // Match the second, third and fourth entries of triggers.crons in wrangler.jsonc.
 const USAGE_CRON = "*/15 * * * *";
@@ -84,6 +86,7 @@ export default {
   async scheduled(controller, env) {
     const at = new Date(controller.scheduledTime);
     const db = createDb(env.DB);
+    const archive = { jobs: env.CI_JOBS_ARCHIVE, runs: env.CI_RUNS_ARCHIVE };
     await loadCatalog(db);
     const tasks: Record<string, Promise<unknown>> = controller.cron === USAGE_CRON
       ? {
@@ -93,7 +96,10 @@ export default {
           sendProductEvents: sendProductEvents(env, at),
           sweepProviderHealth: sweepProviderHealth(env, at.getTime()),
           sendHealthAlerts: sendHealthAlerts(env, at).then((alerts) =>
-            emailWorkspaceAdmins(env, db, alerts),
+            Promise.all([
+              emailWorkspaceAdmins(env, db, alerts),
+              emailMachineProblems(env, db, alerts),
+            ]),
           ),
         }
       : controller.cron === PRICE_CRON
@@ -105,11 +111,11 @@ export default {
             }
           : {
               checkDeadLetterGrowth: checkDeadLetterGrowth(env),
-              purgeOldJobTimings: purgeOldJobTimings(db),
-              purgeOldWorkflowRuns: purgeOldWorkflowRuns(db),
+              purgeOldJobTimings: purgeOldJobTimings(db, at.getTime(), archive),
+              purgeOldWorkflowRuns: purgeOldWorkflowRuns(db, at.getTime(), archive),
               purgeOldActivity: purgeOldActivity(db),
               syncSpendInstallations: syncSpendInstallations(env, at),
-              syncEnterpriseInstallations: syncEnterpriseInstallations(env, db, at),
+              syncAppInstallations: syncAppInstallations(env, db, at),
               syncProviderConnections: syncProviderConnections(env),
               purgeOldProviderUsage: purgeOldProviderUsage(db, at),
               purgeExpiredAiAnswers: purgeExpiredAiAnswers(db, at.getTime()),

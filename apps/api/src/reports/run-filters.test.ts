@@ -8,6 +8,7 @@ import * as testing from "../testing.ts";
 import { recentJobs } from "./job-times.ts";
 import { lastDays, withPrior } from "./report-window.ts";
 import { breakdown } from "./breakdown.ts";
+import { jobOs } from "./runner-rates.ts";
 import { runFilterOptions } from "./run-filters.ts";
 import { listRuns, performanceReport, recordWorkflowRun } from "./runs.ts";
 
@@ -215,6 +216,15 @@ describe("breakdown", () => {
     expect(await keys("trigger", { person: "ada" })).toEqual({ pull_request: 2 });
     // Jobs, since one run's jobs can run on several providers.
     expect(await keys("provider")).toEqual({ github: 4 });
+    expect(await keys("os")).toEqual({ linux: 4 });
+  });
+
+  test("narrows to one repo", async () => {
+    const { db, workspaceId } = await workspaceWithRuns();
+    const jobs = async (repo?: string) =>
+      (await breakdown(db, workspaceId, lastDays(1), { by: "os", repo })).total.jobs;
+    expect(await jobs("acme/app")).toBe(await jobs());
+    expect(await jobs("acme/elsewhere")).toBe(0);
   });
 
   test("adds up minutes, cost and waits, a day at a time", async () => {
@@ -232,5 +242,17 @@ describe("breakdown", () => {
     expect(report.rows[0]).toMatchObject({ key: "CI", repository: "acme/app", runs: 3 });
     expect(report.rows[0]!.perDay!.runs!.reduce((a, b) => a + b, 0)).toBe(3);
     expect(report.rest).toMatchObject({ rows: 1, runs: 1 });
+  });
+});
+
+describe("jobOs", () => {
+  test("reads the operating system from runs-on labels, Linux by default", () => {
+    expect(jobOs(["macos-15"])).toBe("macos");
+    expect(jobOs(["blacksmith-6vcpu-macos-15"])).toBe("macos");
+    expect(jobOs(["self-hosted", "macOS", "ARM64"])).toBe("macos");
+    expect(jobOs(["xcode-27"])).toBe("macos");
+    expect(jobOs(["windows-latest"])).toBe("windows");
+    expect(jobOs(["ubuntu-latest"])).toBe("linux");
+    expect(jobOs(["self-hosted", "gpu"])).toBe("linux");
   });
 });
