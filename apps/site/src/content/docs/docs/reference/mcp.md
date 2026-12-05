@@ -51,9 +51,11 @@ The first time the agent uses it, your browser opens. Sign in with GitHub, pick 
 
 ## Allow changes
 
-An agent can only read until you turn on **Allow changes** for it under **Settings → Agents**, in each workspace. Then it can change the runner order, job sizes, automatic retries and AI, and pause or resume runners. It still acts as you: it can't change what you can't change in the dashboard.
+An agent can only read until you turn on **Allow changes** for it under **Settings → Agents**, in each workspace. Then it can change the runner order, job sizes, automatic retries, AI and skipping of stalled hosted runners, pause or resume runners, make your own machines personal or shared, and turn your own emails on or off. It still acts as you: it can't change what you can't change in the dashboard.
 
-Every change shows in **Activity** with your name and the agent's, such as "Ada set the default size for auto jobs to 4 vCPU through Claude". Agents ask before they change something, and each change answers the previous value, so you can ask the agent to undo it. In clients that support it, RelayRunner also asks you directly before every change. Turning Allow changes off takes effect at once. Agents can't delete anything or touch members, installs or billing.
+Every workspace change shows in **Activity** with your name and the agent's, such as "Ada set the default size for auto jobs to 4 vCPU through Claude". Agents ask before they change something, and each change answers the previous value, so you can ask the agent to undo it. In clients that support it, RelayRunner also asks you directly before every change. Turning Allow changes off takes effect at once. Agents can't delete anything or touch members, installs, credentials or billing.
+
+Emails are yours alone, so an agent only changes your own, and they don't show in Activity. It changes an email about a workspace one workspace at a time, only in workspaces you gave it with Allow changes on. It can't flip the switch for every workspace at once, since that would reach workspaces it can't see.
 
 ## Skills
 
@@ -95,6 +97,7 @@ Use `.claude/skills` inside a repo instead to share it with everyone who works t
 - "Which workflows aren't routed yet?"
 - "Run the e2e job on 8 vCPU." (needs Allow changes)
 - "Pause my Mac until tomorrow's demo is over." (needs Allow changes)
+- "Stop sending me the weekly digest for this workspace." (needs Allow changes)
 
 ## Prompts
 
