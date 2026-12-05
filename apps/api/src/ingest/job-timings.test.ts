@@ -88,7 +88,7 @@ async function connectedWorkspace() {
       githubStateAt: new Date(),
     },
   ]);
-  return { cookie, installationId };
+  return { cookie, installationId, workspaceId: workspace.id };
 }
 
 let jobIds = 50_000;
@@ -503,6 +503,34 @@ describe("usage report", () => {
     await processWebhook(env, finished(installationId, 10));
     const { cookie } = await connectedWorkspace();
     expect((await usage(cookie)).totals.jobs).toBe(0);
+  });
+});
+
+describe("routed job minutes", () => {
+  test("a routed job's step and minutes go on its finished line, once", async () => {
+    const { installationId, workspaceId } = await connectedWorkspace();
+    const label = "blacksmith-2vcpu-ubuntu-2404";
+    const routed = finished(installationId, 90, { labels: [label], runnerName: "blacksmith-1" });
+    if (routed.event !== "workflow_job") throw new Error("not a job");
+    await env.DB.prepare(
+      `insert into route_decision (workspace_id, repository_id, run_id, run_attempt, step, runner, skipped, not_in_order, machine, github, hosted, created_at) values (?1, ?2, ?3, 1, 'blacksmith', ?4, '[]', '[]', '[]', '[]', '{}', ?5)`,
+    )
+      .bind(workspaceId, routed.repository.id, routed.job.runId, label, Date.now())
+      .run();
+    expect(await processWebhook(env, routed)).toMatchObject({
+      routedStep: "blacksmith",
+      billedMinutes: 2,
+      runMs: 90_000,
+    });
+    // GitHub delivering it again doesn't count the job twice.
+    expect(await processWebhook(env, routed)).not.toHaveProperty("billedMinutes");
+    // A job no pick routed, a skipped one, and a pick itself.
+    for (const job of [
+      finished(installationId, 30),
+      finished(installationId, 0, { conclusion: "skipped" }),
+      finished(installationId, 12, { labels: ["relayrunner"] }),
+    ])
+      expect(await processWebhook(env, job)).not.toHaveProperty("routedStep");
   });
 });
 

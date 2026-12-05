@@ -14,6 +14,7 @@ import { syncMembershipsFromGitHub } from "../github/memberships.ts";
 import { refreshGitHubToken } from "../github/user-tokens.ts";
 import type { Env } from "../env.ts";
 import { log } from "../log.ts";
+import { addLoopsContact } from "../loops.ts";
 import { enqueueOperatorPing } from "../operator/ping-queue.ts";
 
 // Preview dashboards (Workers Builds `wrangler preview`) reach this Worker through their own API
@@ -115,12 +116,14 @@ export function createAuth(
     databaseHooks: {
       user: {
         create: {
-          // First GitHub sign-in creates the user: send the welcome email and tell operators.
+          // First GitHub sign-in creates the user: send the welcome email, tell operators and add
+          // them to Loops for campaign email.
           after: async (user) => {
             await enqueueOperatorPing({ kind: "signup", userId: user.id });
             await background(
               sendEmail(env, { to: user.email, template: "welcome", context: { name: user.name } }),
             );
+            await background(addLoopsContact(env, user));
           },
         },
       },

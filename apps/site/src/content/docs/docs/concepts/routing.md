@@ -67,7 +67,7 @@ A self-hosted machine can stay online and idle while every job it takes fails in
 
 If a job fails because the machine ran out of disk, the Router skips the machine right away. Any other setup failure counts after 3 in a row. Jobs then go to the next step in your runner order. The same timer applies: one job goes back to try it after 10 minutes, and the wait doubles up to an hour. A job that gets past setup puts the machine back in use. Once you've fixed the machine, **Try again now** on the Runners page sends it the next job without waiting for the timer.
 
-While a machine is skipped, it shows under **Needs attention** on the Runners page, and the workspace's owners and admins get an email. They get up to two reminders over the next week while it stays skipped. Turn these emails off under **Integration and runner problems** in Account settings › Email.
+While a machine is skipped, it shows under **Needs attention** on the Runners page, and the workspace's owners and admins get an email. They get up to two reminders over the next week while it stays skipped. Turn these emails off under **Runner problems** in Account settings › Email. See [Email alerts](/docs/dashboard/alerts) for the others.
 
 Machines you connect with the CLI or the Mac app also report their free disk. When one has less than 5 GB left, it shows under **Needs attention** before jobs start failing.
 

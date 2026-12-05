@@ -8,6 +8,7 @@
  * quiet until it clears and breaks again. A workspace's owners and admins get the same schedule
  * for its integrations (src/operator/integration-issues.ts) and machines (src/operator/machine-issues.ts).
  */
+import type { WorkspaceProblem } from "@relayrunner/email";
 import { and, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { type Db, createDb, schema } from "../db/index.ts";
 import { emailOperators } from "../email.ts";
@@ -35,7 +36,22 @@ export const HEALTH_ISSUE_KINDS = {
   // A self-hosted machine the Router skips for failing jobs in setup (src/operator/machine-issues.ts):
   // opened when it trips, which already takes a full disk or a few failures in a row.
   machine: { threshold: 1 },
-} as const;
+  // A workspace's own problems, told only to its owners and admins (src/alerts): a shared runner
+  // offline, low on disk, or gone from GitHub in two 15-minute sweeps in a row, and jobs that
+  // couldn't route piling up in the last hour. One that comes back within a week of its last
+  // alert picks up that alert's schedule instead of starting over, so a runner that drops every
+  // night doesn't email every night.
+  offline: { threshold: 2, workspace: true },
+  "low-disk": { threshold: 2, workspace: true },
+  removed: { threshold: 2, workspace: true },
+  unroutable: { threshold: 1, workspace: true },
+} satisfies Record<string, { threshold: number; workspace?: true }>;
+
+/** How long after its last alert a workspace problem that comes back continues that schedule. */
+const COMEBACK_MS = 7 * DAY_MS;
+
+const isWorkspaceKind = (kind: HealthIssueKind) =>
+  (HEALTH_ISSUE_KINDS[kind] as { workspace?: true }).workspace === true;
 
 /**
  * After the first alert, reminders go out 2 days later and 4 days after that (about a week in all),
@@ -84,10 +100,51 @@ export async function recordOutcomes(db: Db, outcomes: Outcome[], now = new Date
   );
 }
 
-// A failure after the issue cleared, before that was told, starts a new run of failures.
+/**
+ * Records a sweep that checks every issue of `kinds` at once. Failures open or count toward their
+ * issue; open issues that came back fine, or that the sweep no longer checks (not in `checked`),
+ * clear. Writes that change nothing are left out: a success with no open issue, and a failure
+ * already past its threshold with the same error.
+ */
+export async function recordSweep(
+  db: Db,
+  kinds: HealthIssueKind[],
+  outcomes: Outcome[],
+  checked: Set<string>,
+  now = new Date(),
+) {
+  const open = new Map(
+    (
+      await db
+        .select({ key: issue.key, kind: issue.kind, failures: issue.failures, error: issue.error })
+        .from(issue)
+        .where(and(inArray(issue.kind, kinds), isNull(issue.clearedAt)))
+    ).map((row) => [row.key, row]),
+  );
+  const reported = new Set(outcomes.map((outcome) => outcome.key));
+  const changes = outcomes.filter((outcome) => {
+    const row = open.get(outcome.key);
+    if (outcome.error === undefined) return Boolean(row);
+    return !(
+      row &&
+      row.failures >= HEALTH_ISSUE_KINDS[outcome.kind].threshold &&
+      row.error === errorMessage(outcome.error).slice(0, ERROR_LENGTH)
+    );
+  });
+  const unchecked = [...open.values()]
+    .filter((row) => !reported.has(row.key) && !checked.has(row.key))
+    .map((row) => ({ key: row.key, kind: row.kind as HealthIssueKind }));
+  await recordOutcomes(db, [...changes, ...unchecked], now);
+}
+
+// A failure after the issue cleared starts a new run of failures. A workspace problem told in the
+// last week keeps its alerts, so its next one is a reminder on that schedule.
 function failureUpsert(db: Db, outcome: Outcome, now: Date) {
   const error = errorMessage(outcome.error).slice(0, ERROR_LENGTH);
-  const restart = sql`${issue.clearedAt} is not null`;
+  const cleared = sql`${issue.clearedAt} is not null`;
+  const restart = isWorkspaceKind(outcome.kind)
+    ? sql`${cleared} and (${issue.alertedAt} is null or ${issue.alertedAt} < ${now.getTime() - COMEBACK_MS})`
+    : cleared;
   return db
     .insert(issue)
     .values({ key: outcome.key, kind: outcome.kind, error, failures: 1, firstFailedAt: now })
@@ -95,8 +152,8 @@ function failureUpsert(db: Db, outcome: Outcome, now: Date) {
       target: issue.key,
       set: {
         error,
-        failures: sql`case when ${restart} then 1 else ${issue.failures} + 1 end`,
-        firstFailedAt: sql`case when ${restart} then ${now.getTime()} else ${issue.firstFailedAt} end`,
+        failures: sql`case when ${cleared} then 1 else ${issue.failures} + 1 end`,
+        firstFailedAt: sql`case when ${cleared} then ${now.getTime()} else ${issue.firstFailedAt} end`,
         alerts: sql`case when ${restart} then 0 else ${issue.alerts} end`,
         alertedAt: sql`case when ${restart} then null else ${issue.alertedAt} end`,
         clearedAt: null,
@@ -134,6 +191,9 @@ export type HealthAlert = {
   error: string;
 };
 
+/** A problem due to be told to a workspace's owners and admins (src/alerts/workspace-alerts.ts). */
+export type WorkspaceAlert = { workspaceId: string; problem: WorkspaceProblem; reminder: boolean };
+
 /**
  * The alerts due now, marked as sent: issues past their threshold that are due their first alert or
  * a reminder, and cleared issues that were told (which are then deleted). Cleared issues nobody
@@ -159,6 +219,13 @@ export async function takeHealthAlerts(db: Db, now = new Date()): Promise<Health
       error: row.error,
     };
     if (row.clearedAt) {
+      // A workspace problem is kept for a week after its last alert, in case it comes back, and
+      // nobody is told it cleared: the dashboard shows it's fine.
+      if (isWorkspaceKind(kind)) {
+        if (!row.alertedAt || now.getTime() - row.alertedAt.getTime() >= COMEBACK_MS)
+          cleared.push(row.key);
+        continue;
+      }
       if (row.alertedAt) alerts.push({ ...alert, state: "cleared" });
       cleared.push(row.key);
     } else if (rules && row.failures >= rules.threshold && due(row, now)) {
@@ -217,16 +284,18 @@ export function alertLine(alert: HealthAlert) {
  */
 export async function sendHealthAlerts(env: Env, now = new Date(), fetcher: typeof fetch = fetch) {
   const alerts = await takeHealthAlerts(createDb(env.DB), now);
-  if (!alerts.length) return alerts;
-  log.error("operator.health_alerts", "health alerts", { alerts });
-  const lines = alerts.map(alertLine);
+  // A workspace's own problems go only to its owners and admins.
+  const ours = alerts.filter((alert) => !isWorkspaceKind(alert.kind));
+  if (!ours.length) return alerts;
+  log.error("operator.health_alerts", "health alerts", { alerts: ours });
+  const lines = ours.map(alertLine);
   if (env.OPERATOR_SLACK_WEBHOOK_URL) {
     const text = lines.map((line) => esc(line)).join("\n");
     await postToWebhook(env.OPERATOR_SLACK_WEBHOOK_URL, text, fetcher).catch((error) =>
       log.error("operator.health_alert_not_posted", "health alert not posted", { error }),
     );
   }
-  const failing = alerts.filter((alert) => alert.state === "failing").length;
+  const failing = ours.filter((alert) => alert.state === "failing").length;
   await emailOperators(env, { template: "health-alert", context: { failing, lines } });
   return alerts;
 }

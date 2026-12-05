@@ -197,7 +197,8 @@ const CATALOG: Partial<Record<ProviderId, Row[]>> = {
     },
   ],
   // https://groundbox.dev/pricing (flex runners wait for spare room, at half price),
-  // https://groundbox.dev/windows-ci and https://groundbox.dev/macos-ci
+  // https://groundbox.dev/docs/ci/arm64, https://groundbox.dev/windows-ci and
+  // https://groundbox.dev/macos-ci
   groundbox: [
     { platform: "linux", runners: sizes([2, 4, 8, 16], (n) => `groundbox-${n}vcpu`) },
     {
@@ -205,6 +206,7 @@ const CATALOG: Partial<Record<ProviderId, Row[]>> = {
       variant: "Flex",
       runners: sizes([2, 4, 8, 16], (n) => `groundbox-flex-${n}vcpu`),
     },
+    { platform: "arm", runners: sizes([2, 4, 8, 16], (n) => `groundbox-${n}vcpu-arm`) },
     { platform: "windows", runners: sizes([2, 4, 8, 16], (n) => `groundbox-windows-${n}vcpu`) },
     { platform: "macos", runners: [{ label: "groundbox-macos", note: "M6" }] },
   ],
@@ -298,16 +300,22 @@ export interface CatalogRunner {
 
 export interface CatalogRow {
   platform: CatalogPlatform;
+  /** A provider's second line on one system, such as "Memory-heavy", or null for its main one. */
+  variant: string | null;
   /** "Linux x64", or "Linux x64 · Memory-heavy" for a provider's second line on one system. */
   name: string;
   runners: CatalogRunner[];
 }
+
+/** Every provider with runners listed. */
+export const CATALOG_PROVIDERS = Object.keys(CATALOG) as ProviderId[];
 
 /** A provider's runners by system, priced at `at` (now by default). Empty when it has none listed. */
 export function runnerCatalog(book: PriceBook, provider: string, at = Date.now()): CatalogRow[] {
   const rows = CATALOG[provider as ProviderId] ?? [];
   return rows.map(({ platform, variant, runners }) => ({
     platform,
+    variant: variant ?? null,
     name: variant ? `${PLATFORM_NAMES[platform]} · ${variant}` : PLATFORM_NAMES[platform],
     runners: runners.map((entry) => ({
       label: entry.label,

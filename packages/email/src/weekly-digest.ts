@@ -1,5 +1,11 @@
-import { EMAIL_STYLE, escapeHtml, renderEmailCard, type RenderedEmail } from "./card.ts";
-import { githubMinutesFix, type UnreadGitHubMinutes } from "./integration-problem.ts";
+import {
+  EMAIL_STYLE,
+  escapeHtml,
+  renderEmailCard,
+  type RenderedEmail,
+  withUnsubscribe,
+} from "./card.ts";
+import { githubMinutesFix, type UnreadGitHubMinutes } from "./workspace-problem.ts";
 
 const { SANS, LINE, INK, BODY, MUTED, GO } = EMAIL_STYLE;
 
@@ -339,15 +345,5 @@ export function renderWeeklyDigestEmail(input: WeeklyDigestInput): RenderedEmail
     cta: { url: input.usageUrl, label: "Open usage →" },
     footNoteHtml: `You get this because you own or admin ${escapeHtml(input.workspace)} on RelayRunner. <a href="${escapeHtml(input.unsubscribeUrl)}" style="color:${BODY};text-decoration:underline;">Unsubscribe from this workspace's digest</a> · <a href="${escapeHtml(input.settingsUrl)}" style="color:${BODY};text-decoration:underline;">Email settings</a>`,
   });
-  // Gmail and Yahoo's one-click unsubscribe (RFC 8058). Email Sending turns down a send whose
-  // List-Unsubscribe isn't https, so a local http URL leaves the headers off.
-  return input.unsubscribeUrl.startsWith("https://")
-    ? {
-        ...email,
-        headers: {
-          "List-Unsubscribe": `<${input.unsubscribeUrl}>`,
-          "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
-        },
-      }
-    : email;
+  return withUnsubscribe(email, input.unsubscribeUrl);
 }
