@@ -68,6 +68,8 @@ const INTROS: Record<IntegrationId, string> = {
     "FlameWill runs each GitHub Actions job on its own fresh Arm machine with local NVMe, under your FlameWill account.",
   homemade:
     "Homemade runs each GitHub Actions job in a fresh VM that's deleted when the job ends, under your Homemade account.",
+  heaven:
+    "Heaven runs each GitHub Actions job on a fresh Computer in a pool of yours, deleted when the job ends, under your Heaven account.",
   github: "GitHub-hosted runners work in every repository with nothing to set up.",
 };
 
@@ -167,6 +169,23 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
       {
         q: "What's on a Homemade runner?",
         a: "Ubuntu 24.04 with Docker, git and the basics. Unlike GitHub's image, Node, Python and Go aren't preinstalled, so add actions/setup-node and the like to jobs that need them.",
+      },
+    ],
+  },
+  heaven: {
+    faqs: [
+      orgsOnly("Heaven"),
+      {
+        q: "How does Heaven bill runners?",
+        a: "For the pool, not the job. Runners are Computers in a pool in your Heaven account, and you pay for the pool's capacity whether jobs run or not: 4 vCPU and 16 GB, what one runner can use, is $0.0822 an hour as you go, billed per second, or $40 a month. Runners in a pool share its CPU and memory and a waiting runner uses almost none, so a small pool can run several light jobs at once. RelayRunner prices each job minute at the pay-as-you-go rate for one runner's share, so its estimates can be above or below your Heaven bill.",
+      },
+      {
+        q: "How do I set Heaven up?",
+        a: "Install the Heaven Runners GitHub App on your organization, then run heaven runner connect with the organization's name and approve the code it shows on GitHub. The command makes the pool, 4 vCPU and 16 GB unless you pick a size with --units or a pool you have with --pool, and the first runner is ready about 20 seconds after you approve. A new Heaven organization needs funds first: its $5 welcome credit holds a 2 vCPU pool, and a runner needs 4.",
+      },
+      {
+        q: "What's on a Heaven runner?",
+        a: "Ubuntu 24.04 on x64 with 4 vCPU, 16 GB of memory, a 60 GB disk and Docker. There's one size and one image, and a job can run for 6 hours.",
       },
     ],
   },

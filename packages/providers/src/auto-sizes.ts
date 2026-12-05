@@ -148,6 +148,11 @@ const LABELS: Partial<Record<ProviderId, Sized>> = {
     sizes: [2],
     label: () => "homemade-tiny",
   },
+  // Heaven has one size.
+  heaven: {
+    sizes: [4],
+    label: () => "heaven-4vcpu-ubuntu-2404",
+  },
   // GitHub's standard runners. Bigger ones are larger runners each org names itself.
   github: {
     sizes: [1, 2],

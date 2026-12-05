@@ -57,6 +57,7 @@ Unlike machines, hosted providers also run public repos' jobs. The Router skips 
 | Luxor      | `luxor`      |
 | FlameWill  | `flamewill`  |
 | Homemade   | `homemade`   |
+| Heaven     | `heaven`     |
 
 <Provider id="blacksmith" />
 
@@ -137,6 +138,10 @@ FlameWill runs Linux Arm only, in four sizes with 4 GB a vCPU: `flamewill-2vcpu-
 <Provider id="homemade" />
 
 Homemade runs Linux x64 on `homemade-nano` (half a vCPU), `-tiny` (2 vCPU), `-small` (4), `-medium` (8) and `-large` (16), billed per second at $0.0162 an hour for tiny up to $0.18 for large. The free Hobby plan runs nano and tiny only, one VM at a time, for 25 VM-hours a month, so `auto` stops at tiny. Pro is $20 a month with $20 of usage included. Organizations only. Node, Python and Go aren't preinstalled, so add `actions/setup-*` steps.
+
+<Provider id="heaven" />
+
+Heaven runs Linux x64 in one size, `heaven-4vcpu-ubuntu-2404`: Ubuntu 24.04 with 4 vCPU, 16 GB of memory, a 60 GB disk and Docker, on a fresh Heaven Computer that's deleted when the job ends. The runners are Computers in a pool in your Heaven account, and Heaven bills the pool, not the job or the minute: 4 vCPU and 16 GB, what one runner can use, is $0.0822 an hour as you go, billed per second, or $40 a month. Runners wait connected to GitHub, so a job usually starts within seconds. To set it up, install the Heaven Runners GitHub App on your organization, then run `heaven runner connect <your GitHub organization>` and approve the code it shows. A new Heaven organization adds funds first, since its $5 welcome credit holds a 2 vCPU pool. It doesn't run personal accounts' repos.
 
 ## Good to know
 

@@ -1269,6 +1269,10 @@ mod tests {
             Some("luxor")
         );
         assert_eq!(hosted_provider_of("homemade-small"), Some("homemade"));
+        assert_eq!(
+            hosted_provider_of("heaven-4vcpu-ubuntu-2404"),
+            Some("heaven")
+        );
         assert_eq!(hosted_provider_of("boathouse"), None);
     }
 
@@ -1648,6 +1652,11 @@ jobs:
                 ("linux", Some("arm64"), Some(4)),
             ),
             ("homemade-small", "homemade", ("linux", None, None)),
+            (
+                "heaven-4vcpu-ubuntu-2404",
+                "heaven",
+                ("linux", None, Some(4)),
+            ),
         ] {
             assert_eq!(shape(label, provider), want, "{label}");
         }

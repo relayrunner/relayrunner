@@ -72,6 +72,7 @@ Any input can say `auto` instead of a label. The Router then picks that provider
 | `luxor`      | none    | One Luxor label, such as `luxor-ubuntu-medium-4c-8g` or `luxor-macos-26-small`.                                                                                                                              |
 | `flamewill`  | none    | One FlameWill label, such as `flamewill-4vcpu-16gb-ubuntu-2404`. Linux Arm only, organizations' repos only.                                                                                                  |
 | `homemade`   | none    | One Homemade label, such as `homemade-small`. Organizations' repos only.                                                                                                                                     |
+| `heaven`     | none    | Heaven's label, `heaven-4vcpu-ubuntu-2404`. Organizations' repos only.                                                                                                                                       |
 | `runs-on`    | none    | One RunsOn label, such as `runs-on=${{ github.run_id }}/runner=2cpu-linux-x64`.                                                                                                                              |
 
 ## Auto sizes
