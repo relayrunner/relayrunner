@@ -9,7 +9,7 @@ import { purgeBefore } from "./purge.ts";
 import { BILLED_MINUTES, DURATION_MS, PICK } from "../reports/job-sql.ts";
 import { environmentFor, nameMachines } from "../reports/environments.ts";
 import { jobPerMinute } from "../reports/provider-report.ts";
-import { isCatalogProvider } from "../providers/provider-catalog.ts";
+import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
 import { RELAYRUNNER_LABEL } from "../routing/labels.ts";
 import { jobFilterSql } from "../reports/run-filters.ts";
 import { hasRunFilters, type RunFilters } from "@relayrunner/api-types";
@@ -29,11 +29,11 @@ import { stepTimes } from "../reports/step-phases.ts";
 import { jobAnnotations } from "../github/actions-api.ts";
 import { appInstallationToken } from "../github/github-app.ts";
 import { countsAsJob, jobCountUpserts } from "./job-counts.ts";
-import { providerSpendUpsert } from "../providers/provider-spend.ts";
+import { providerSpendUpsert } from "../providers/prices/provider-spend.ts";
 import { hostedRunner, runnerWaitUpsert } from "./runner-waits.ts";
 import type { InstallationLookup } from "../github/installations.ts";
 import { parseDate } from "./jobs.ts";
-import { loadPriceBook } from "../providers/prices.ts";
+import { loadPriceBook } from "../providers/prices/prices.ts";
 import { archiveJobDay, type ArchiveStreams } from "./archive.ts";
 import {
   DAY_MS,
@@ -141,14 +141,17 @@ export async function withTimeout(
  * unordered or redelivered webhook never rewinds it. Rows still going (no completedAt) are what the
  * Runs page shows while a run is live; every report reads finished rows only. Skipped when the
  * installation has no row yet.
+ *
+ * Returns the job's run time when this delivery is the one that recorded a job a runner ran
+ * finishing (picks and skipped jobs left out), so the caller can log it once; otherwise null.
  */
 export async function recordJobTiming(
   db: Db,
   message: WorkflowJobMessage,
   lookup: InstallationLookup,
-): Promise<boolean> {
+): Promise<FinishedRun | null> {
   const { installationId, repository } = message;
-  if (!installationId || !lookup.installation) return false;
+  if (!installationId || !lookup.installation) return null;
   const { job, completedAt, queuedAt, startedAt, values } = jobTimingValues(
     installationId,
     repository,
@@ -203,8 +206,20 @@ export async function recordJobTiming(
       await db.update(table).set({ completedAt: null }).where(eq(table.id, job.id));
       throw error;
     }
+    if (startedAt && job.runnerName) return finishedRun(startedAt, completedAt);
   }
-  return true;
+  return null;
+}
+
+/** A finished job's run time, and the minutes GitHub bills for it (as BILLED_MINUTES). */
+export interface FinishedRun {
+  runMs: number;
+  billedMinutes: number;
+}
+
+function finishedRun(startedAt: Date, completedAt: Date): FinishedRun {
+  const runMs = Math.max(0, completedAt.getTime() - startedAt.getTime());
+  return { runMs, billedMinutes: Math.max(1, Math.ceil(runMs / 60_000)) };
 }
 
 /** A job's job_timing row from its workflow_job payload. Also how imported jobs are written. */

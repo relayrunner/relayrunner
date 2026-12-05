@@ -252,9 +252,8 @@ export function previewRoute(
       reason = spendText(label, { account: "This workspace", ...over });
       skip = until;
     }
-    // Groundbox would hold the job: the Router passes it on (apps/api/src/providers/groundbox-account.ts).
     // Groundbox would hold the job, or Boat wouldn't start it: the Router passes it on
-    // (apps/api/src/providers/groundbox-account.ts, boat-limits.ts).
+    // (apps/api/src/providers/connections/groundbox-account.ts, boat-limits.ts).
     const held = step.key === "groundbox" || step.key === "boat" ? free[step.key]?.held : undefined;
     if (takes && held) {
       takes = false;

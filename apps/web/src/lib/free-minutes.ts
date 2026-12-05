@@ -15,9 +15,10 @@ import { monthReset, utcShortDate } from "./time-zone";
 // sync, Groundbox's read live from its account, and Checklane's counted from the jobs RelayRunner
 // saw finish there, with nothing to connect. Boat's are the VM time its plan includes, read live
 // from its /limits and shown in dollars. The Router's step for that provider can stop at a share
-// of them. The shape mirrors BlacksmithMinutes (apps/api/src/providers/blacksmith-minutes.ts),
-// GroundboxMinutesView (apps/api/src/providers/groundbox-account.ts) and BoatMinutesView
-// (apps/api/src/providers/boat-limits.ts).
+// of them. The shape mirrors BlacksmithMinutes
+// (apps/api/src/providers/minutes/blacksmith-minutes.ts), GroundboxMinutesView
+// (apps/api/src/providers/connections/groundbox-account.ts) and BoatMinutesView
+// (apps/api/src/providers/connections/boat-limits.ts).
 export type FreeMinutesReason =
   | "not_connected"
   | "not_synced"

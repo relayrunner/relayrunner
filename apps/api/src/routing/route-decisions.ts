@@ -2,7 +2,7 @@ import { recordEvent } from "../ingest/activity-log.ts";
 import { type GithubActor, RouteWalk } from "@relayrunner/activity";
 import { HOSTED_PROVIDER_IDS } from "@relayrunner/providers";
 import { relayInputs } from "@relayrunner/runner-order";
-import { and, desc, eq, inArray, lt } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, lt, lte, max, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { enqueueOperatorPing } from "../operator/ping-queue.ts";
 import type { JobContext, RouteDecision } from "./routing.ts";
@@ -258,4 +258,39 @@ export async function pickedLabel(
     )
     .limit(1);
   return row !== undefined;
+}
+
+/**
+ * The Router step that sent a job where it ran (`machine`, `github`, a provider key), or null when
+ * no pick routed it. As jobRoutingPick (src/reports/routed-jobs.ts), the routed jobs the Router and
+ * Usage pages count: the first pick of the latest attempt with picks, at or before the job's, that
+ * answered one of the job's labels.
+ */
+export async function routedStep(
+  db: Db,
+  job: JobKey & { labels: string[] },
+): Promise<string | null> {
+  if (job.labels.length === 0) return null;
+  const sameRun = and(eq(table.repositoryId, job.repositoryId), eq(table.runId, job.runId));
+  const latest = db
+    .select({ attempt: max(table.runAttempt) })
+    .from(table)
+    .where(and(sameRun, lte(table.runAttempt, job.runAttempt)));
+  const [row] = await db
+    .select({ step: table.step })
+    .from(table)
+    .where(
+      and(
+        sameRun,
+        isNotNull(table.runner),
+        eq(table.runAttempt, sql`(${latest})`),
+        inArray(
+          sql`lower(${table.runner})`,
+          job.labels.map((label) => label.toLowerCase()),
+        ),
+      ),
+    )
+    .orderBy(asc(table.id))
+    .limit(1);
+  return row?.step ?? null;
 }

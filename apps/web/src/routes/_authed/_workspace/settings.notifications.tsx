@@ -22,9 +22,22 @@ const EMAILS: Record<string, { label: string; description: string }> = {
     description: "When you connect a new machine with the CLI.",
   },
   "integration-problem": {
-    label: "Integration and runner problems",
+    label: "Integration problems",
     description:
-      "When something in a workspace you own or admin stops working, like the GitHub App being paused or a runner's disk filling up.",
+      "When an integration in a workspace you own or admin stops working, like the GitHub App being paused or a provider rejecting its token.",
+  },
+  "runner-offline": {
+    label: "Offline runners",
+    description: "When a shared runner that isn't a laptop stays offline for 15 minutes.",
+  },
+  "runner-problem": {
+    label: "Runner problems",
+    description:
+      "When a shared runner is low on disk or was removed on GitHub, or a runner keeps failing jobs in setup.",
+  },
+  "routing-problem": {
+    label: "Jobs that can't be routed",
+    description: "When 3 or more jobs in an hour find no runner in your order they can use.",
   },
   "weekly-digest": {
     label: "Weekly CI digest",

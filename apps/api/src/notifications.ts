@@ -13,8 +13,16 @@ import { isOperator, MANAGER_ROLES } from "./auth/roles.ts";
 export const NOTIFICATION_TYPES = {
   // To the person who approved the machine in the CLI.
   "machine-connected": { operator: false, on: true, workspace: false },
-  // To a workspace's owners and admins when one of its integrations stops working.
+  // To a workspace's owners and admins when something in it needs them (src/alerts). Each alert
+  // goes out once, then at most twice more over the next week while it lasts.
+  // An integration stopped working (src/operator/integration-issues.ts).
   "integration-problem": { operator: false, on: true, workspace: true },
+  // A shared runner that isn't a laptop stayed offline (src/alerts/runner-issues.ts).
+  "runner-offline": { operator: false, on: true, workspace: true },
+  // A runner is low on disk, was removed on GitHub, or keeps failing jobs in setup.
+  "runner-problem": { operator: false, on: true, workspace: true },
+  // Jobs keep finding no runner they can use (src/alerts/routing-issues.ts).
+  "routing-problem": { operator: false, on: true, workspace: true },
   // To a workspace's owners and admins on Mondays: its CI last week (src/reports/weekly-digest.ts).
   "weekly-digest": { operator: false, on: true, workspace: true },
   // Operator alerts always go to the team inbox (FEEDBACK_EMAIL, OPERATOR_ALERT_EMAIL). An

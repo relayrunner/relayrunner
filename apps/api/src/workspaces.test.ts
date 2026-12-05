@@ -54,6 +54,7 @@ describe("workspaces", () => {
       }),
       role: "owner",
       ownerPending: false,
+      provider: null,
       installations: [expect.objectContaining({ id: workspace.installationId })],
     });
 
@@ -497,7 +498,7 @@ describe("skipping runners that stop picking up jobs", () => {
     expect(await read.json()).toEqual({ enabled: true, unhealthy });
 
     const off = await request(`${workspace.id}/provider-health`, jar, "PUT", { enabled: false });
-    expect(await off.json()).toEqual({ enabled: false });
+    expect(await off.json()).toEqual({ enabled: false, previous: true });
     const again = await request(`${workspace.id}/provider-health`, jar);
     expect(await again.json()).toMatchObject({ enabled: false });
 

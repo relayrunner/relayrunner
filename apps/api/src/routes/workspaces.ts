@@ -27,7 +27,7 @@ import {
   saveRepoRunnerOrder,
 } from "../routing/runner-orders.ts";
 import { HOSTED_PROVIDER_IDS } from "@relayrunner/providers";
-import { workspaceProviderApps } from "../providers/provider-apps.ts";
+import { workspaceProviderApps } from "../providers/connections/provider-apps.ts";
 import { present } from "./github.ts";
 import { AppError } from "@relayrunner/errors";
 import { annotate } from "../tracing.ts";
@@ -52,6 +52,7 @@ import {
 } from "../routing/auto-jobs.ts";
 import { log } from "../log.ts";
 import { workspaceEnterprises } from "../github/enterprise.ts";
+import { linkedProvider } from "../providers/catalog/provider-listing.ts";
 
 // Any member of the workspace in the path. Someone outside it gets a 404, so ids don't leak.
 // An agent token (agent-auth.ts) only reaches the workspaces it was granted, and changes one only
@@ -78,11 +79,15 @@ const requireMember = createMiddleware<AppEnv>(async (c, next) => {
 export const workspaceRoutes = new Hono<AppEnv>()
   .get("/current", requireUser, requireWorkspace, async (c) => {
     const { workspace, role, db } = c.var;
-    const installations = await db
-      .select()
-      .from(schema.githubInstallation)
-      .where(eq(schema.githubInstallation.id, workspace.installationId))
-      .orderBy(asc(schema.githubInstallation.accountLogin));
+    const [installations, provider] = await Promise.all([
+      db
+        .select()
+        .from(schema.githubInstallation)
+        .where(eq(schema.githubInstallation.id, workspace.installationId))
+        .orderBy(asc(schema.githubInstallation.accountLogin)),
+      // The runner provider this workspace speaks for, which gives it a Provider page.
+      linkedProvider(db, workspace.id),
+    ]);
     const { runnerOrder: _, ...rest } = workspace;
     // Right after installing on an org, the Setup URL usually lands before GitHub's
     // `installation.created` webhook, which is what names the installer as owner (#317). Until it
@@ -94,6 +99,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
       workspace: rest,
       role,
       ownerPending,
+      provider,
       installations: installations.map(present),
     });
   })
@@ -397,18 +403,15 @@ export const workspaceRoutes = new Hono<AppEnv>()
     c.json({ repositories: await publicRepos(c.var.db, c.req.param("id")) }),
   )
   // Whether the Router skips hosted provider runner types that stopped picking up jobs, and the
-  // ones it skips now (src/routing/provider-health.ts).
+  // ones it skips now (src/routing/provider-health.ts). Agents stay off the Router, so they get
+  // only the setting.
   .get("/:id/provider-health", requireUser, requireMember, async (c) => {
     const id = c.req.param("id");
-    const [[row], unhealthy] = await Promise.all([
-      c.var.db
-        .select({ enabled: schema.workspace.skipUnhealthyRunners })
-        .from(schema.workspace)
-        .where(eq(schema.workspace.id, id))
-        .limit(1),
-      c.env.ROUTER.getByName(id).unhealthy(),
+    const [{ skipUnhealthy: enabled }, unhealthy] = await Promise.all([
+      settings(c.var.db, id),
+      c.var.agent ? undefined : c.env.ROUTER.getByName(id).unhealthy(),
     ]);
-    return c.json({ enabled: row?.enabled ?? true, unhealthy });
+    return c.json({ enabled, unhealthy });
   })
   // The Router page's routing outcomes over ?from=&to= (src/reports/route-outcomes.ts), a day at a time
   // from ?origin= (the reader's midnight), or a week at a time past a month.
@@ -427,11 +430,16 @@ export const workspaceRoutes = new Hono<AppEnv>()
   .put("/:id/provider-health", requireUser, requireMember, requireManager, async (c) => {
     const body = (await c.req.json().catch(() => null)) as { enabled?: unknown } | null;
     if (typeof body?.enabled !== "boolean") throw new AppError("INVALID_REQUEST");
-    await c.var.db
-      .update(schema.workspace)
-      .set({ skipUnhealthyRunners: body.enabled })
-      .where(eq(schema.workspace.id, c.req.param("id")));
-    return c.json({ enabled: body.enabled });
+    const { enabled } = body;
+    const id = c.req.param("id");
+    const previous = (await settings(c.var.db, id)).skipUnhealthy;
+    await changeSetting(c, id, {
+      previous,
+      next: enabled,
+      write: () => setWorkspace(c.var.db, id, { skipUnhealthyRunners: enabled }),
+      event: { type: "settings.skip_unhealthy", data: { enabled } },
+    });
+    return c.json({ enabled, previous });
   })
   // When the workspace turned off AI features (src/ai), or null while they're on (the default), and
   // whether AI has answers saved.
@@ -509,6 +517,7 @@ async function settings(db: Db, workspaceId: string) {
       autoSize: schema.workspace.autoSize,
       retrySettings: schema.workspace.retrySettings,
       aiOffAt: schema.workspace.aiOffAt,
+      skipUnhealthy: schema.workspace.skipUnhealthyRunners,
     })
     .from(schema.workspace)
     .where(eq(schema.workspace.id, workspaceId))
@@ -517,6 +526,7 @@ async function settings(db: Db, workspaceId: string) {
     autoSize: row?.autoSize ?? DEFAULT_AUTO_SIZE,
     retrySettings: readRetrySettings(row?.retrySettings),
     aiOffAt: row?.aiOffAt ?? null,
+    skipUnhealthy: row?.skipUnhealthy ?? true,
   };
 }
 

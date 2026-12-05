@@ -3,7 +3,8 @@ import { expect, test, vi } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { takeHealthAlerts } from "./health-issues.ts";
-import { checkIntegrations, emailWorkspaceAdmins } from "./integration-issues.ts";
+import { alertWorkspaces } from "../alerts/workspace-alerts.ts";
+import { checkIntegrations } from "./integration-issues.ts";
 import * as testing from "../testing.ts";
 
 test("emails a workspace's owners when its App is paused, reminds on schedule, and clears when it's back", async () => {
@@ -26,7 +27,7 @@ test("emails a workspace's owners when its App is paused, reminds on schedule, a
   const day = (days: number) => new Date(Date.UTC(2026, 10, 20) + days * 86_400_000);
   const sweep = async (at: Date) => {
     const alerts = await takeHealthAlerts(db, at);
-    await emailWorkspaceAdmins(env, db, alerts);
+    await alertWorkspaces(env, db, alerts);
     return alerts;
   };
   await suspend(day(0));
@@ -93,7 +94,7 @@ test("emails a workspace's owners when its GitHub minutes limit can't be applied
 
   await order(true);
   expect(await checkIntegrations(env, db, at)).toBe(1);
-  await emailWorkspaceAdmins(env, db, await takeHealthAlerts(db, at));
+  await alertWorkspaces(env, db, await takeHealthAlerts(db, at));
   const [message] = send.mock.calls[0]!;
   expect(message.subject).toBe("Your GitHub minutes limit isn't being applied (Acme)");
   expect(message.text).toContain("Install the RelayRunner Spend App on acme-minutes");

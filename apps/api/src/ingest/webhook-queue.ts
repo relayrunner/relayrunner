@@ -30,7 +30,7 @@ import {
   findInstallationAndWorkspace,
   upsertInstallation,
 } from "../github/installations.ts";
-import { recordJobTiming, withTimeout } from "./job-timings.ts";
+import { type FinishedRun, recordJobTiming, withTimeout } from "./job-timings.ts";
 import { lintTarget, startLintChecks } from "../checks/lint-check.ts";
 import { recordWorkflowJob, setJobMachine } from "./jobs.ts";
 import { noteMachineJob } from "./machine-outcomes.ts";
@@ -49,7 +49,7 @@ import { recordWorkflowRun } from "../reports/runs.ts";
 import { retryFailedRun } from "../routing/retries.ts";
 import { routingLabelFromLabels } from "../github/github-runners.ts";
 import { routeIdFromLabels, routeLabel } from "../routing/routing.ts";
-import { pickedLabel } from "../routing/route-decisions.ts";
+import { pickedLabel, routedStep } from "../routing/route-decisions.ts";
 import { strandedJobName } from "../routing/stranded-jobs.ts";
 import { hostedProviderOf } from "@relayrunner/providers";
 import { takeoverName } from "../routing/provider-takeover.ts";
@@ -76,6 +76,27 @@ export async function handleWebhookBatch(
 ): Promise<void> {
   const handle = batch.queue === WEBHOOK_DLQ ? deadLetter : processMessage;
   await Promise.all(batch.messages.map((msg) => handle(env, msg)));
+}
+
+// The Router step that sent a job that just finished, with its run time and billed minutes. Empty
+// when no pick routed the job. Never throws: the job is already stored, and this is only the log.
+async function routedMinutes(
+  db: Db,
+  message: Extract<WebhookMessage, { event: "workflow_job" }>,
+  finished: FinishedRun,
+): Promise<Fields> {
+  const { job, repository } = message;
+  try {
+    const step = await routedStep(db, {
+      repositoryId: repository.id,
+      runId: job.runId,
+      runAttempt: job.runAttempt,
+      labels: job.labels,
+    });
+    return step ? { routedStep: step, ...finished } : {};
+  } catch {
+    return {};
+  }
 }
 
 const NOTABLE_RESULTS = new Set(["no_route", "no_machine", "ended"]);
@@ -244,11 +265,13 @@ export async function processWebhook(
       // together.
       // A finished job's spans go out alongside, for workspaces that export traces (Settings →
       // Telemetry). The export never throws.
-      await Promise.all([
+      const [, finished] = await Promise.all([
         recordWorkflowJob(db, message, isPick, lookup),
         recordJobTiming(db, message, lookup),
         exportJob(env, db, message),
       ]);
+      // A routed job's minutes, once, for the Relay overview dashboard's job minutes chart.
+      const routed = finished ? await routedMinutes(db, message, finished) : {};
       const job = {
         workspaceId: lookup.workspaceId ?? undefined,
         jobName: message.job.name,
@@ -266,7 +289,7 @@ export async function processWebhook(
         lookup.workspaceId,
         fields.machineId as string | undefined,
       );
-      return { ...job, ...fields };
+      return { ...job, ...routed, ...fields };
     }
     case "workflow_run":
       // The run's title, trigger and status, for the Runs page.

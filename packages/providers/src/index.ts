@@ -1,7 +1,7 @@
 // The places a job can run that RelayRunner recognises by its runs-on labels: hosted runner
 // services, GitHub's own runners, and RelayRunner's Cloudflare Container. These are the facts every
 // workspace shares, so they live here in code and change by pull request. The API's label matching
-// (apps/api/src/providers/cloud-providers.ts) and the dashboard's logos and colours build on this list.
+// (apps/api/src/providers/catalog/cloud-providers.ts) and the dashboard's logos and colours build on this list.
 
 import relay from "./relay.json" with { type: "json" };
 
@@ -235,9 +235,9 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
   groundbox: {
     name: "Groundbox",
     summary:
-      "Linux x64, Windows and macOS runners for GitHub Actions, each job on a fresh single-use VM, billed per second.",
+      "Linux x64, Linux arm64, Windows and macOS runners for GitHub Actions, each job on a fresh single-use VM, billed per second.",
     labels:
-      "groundbox, groundbox-2vcpu, -4vcpu, -8vcpu, -16vcpu, groundbox-flex-*, groundbox-windows-*, groundbox-macos",
+      "groundbox, groundbox-2vcpu, -4vcpu, -8vcpu, -16vcpu, groundbox-flex-*, groundbox-arm, groundbox-*vcpu-arm, groundbox-windows-*, groundbox-macos",
     example: "groundbox-4vcpu",
     setup:
       "Sign up for Groundbox and install its GitHub App on an organization or a personal account.",
