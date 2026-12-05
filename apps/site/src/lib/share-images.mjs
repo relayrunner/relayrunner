@@ -262,20 +262,22 @@ export function integrationsCard() {
       color: "#f0905a",
       why: "Cheapest Mac builds",
     },
-    { job: "arm64 tests", id: "depot", name: "Depot", why: "Top scores on Arm" },
+    // Boat's own brand blue (its logo tile), which is dark, so its text is white.
     {
       job: "unit tests",
       id: "boat",
       name: "Boat",
-      color: "#8f9cff",
+      color: "#263fa9",
+      ink: "#fff",
       why: "45× the builds per dollar",
     },
+    { job: "arm64 tests", id: "depot", name: "Depot", why: "Top scores on Arm" },
   ];
   const check = `data:image/svg+xml;base64,${Buffer.from(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#0b0d10" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>',
   ).toString("base64")}`;
   // A runner's label: its brand color, logo on a dark chip (as .brand-card does), name and reason.
-  const label = ({ id, name, color, why }) =>
+  const label = ({ id, name, color, ink, why }) =>
     h(
       "div",
       {
@@ -286,7 +288,7 @@ export function integrationsCard() {
         padding: "0 14px 0 11px",
         borderRadius: 12,
         background: color ?? "#000",
-        color: color ? "#0b0f14" : "#fff",
+        color: ink ?? (color ? "#0b0f14" : "#fff"),
         border: `1px solid ${color ? "transparent" : "rgba(255, 255, 255, 0.22)"}`,
       },
       h(
