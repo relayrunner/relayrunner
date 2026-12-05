@@ -2,7 +2,7 @@ import { recordEvent } from "../ingest/activity-log.ts";
 import { type GithubActor, RouteWalk } from "@relayrunner/activity";
 import { HOSTED_PROVIDER_IDS } from "@relayrunner/providers";
 import { relayInputs } from "@relayrunner/runner-order";
-import { and, asc, desc, eq, inArray, isNotNull, lt, lte, max, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, lt, lte, max, ne, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { enqueueOperatorPing } from "../operator/ping-queue.ts";
 import type { JobContext, RouteDecision } from "./routing.ts";
@@ -24,6 +24,17 @@ export interface PickRecord {
   decision: RouteDecision | null;
   // Set when the relay failed: the message it failed with.
   reason: string | null;
+}
+
+// Whether no run of the workspace but `runId` has a decision on this step (read from
+// route_decision_step_workspace_idx). A run's own relays and attempts all count as its first.
+async function firstRunOnStep(db: Db, workspaceId: string, step: string, runId: number) {
+  const [other] = await db
+    .select({ runId: table.runId })
+    .from(table)
+    .where(and(eq(table.step, step), eq(table.workspaceId, workspaceId), ne(table.runId, runId)))
+    .limit(1);
+  return !other;
 }
 
 /**
@@ -58,20 +69,20 @@ export async function recordPick(db: Db, pick: PickRecord) {
         triggeredByLogin: context.triggeredBy?.login ?? null,
       })
       .onConflictDoNothing();
-  // A run on a machine may be the workspace's first, which operators hear about.
-  if (decision?.runner != null && decision.step === "machine" && pick.repositoryId !== null)
-    await enqueueOperatorPing({ kind: "first_machine_run", workspaceId: pick.workspaceId });
-  // So may a run on a cloud provider other than GitHub, for that provider.
+  // A run on a machine may be the workspace's first, which operators hear about. So may a run on a
+  // cloud provider other than GitHub, for that provider. Queued only while no other run of the
+  // workspace went to that step, so every later run doesn't queue a ping the consumer drops.
+  const step = decision?.runner != null && pick.repositoryId !== null ? decision.step : null;
   if (
-    decision?.runner != null &&
-    (HOSTED_PROVIDER_IDS as readonly string[]).includes(decision.step) &&
-    pick.repositoryId !== null
+    step &&
+    (step === "machine" || (HOSTED_PROVIDER_IDS as readonly string[]).includes(step)) &&
+    (await firstRunOnStep(db, pick.workspaceId, step, context.runId))
   )
-    await enqueueOperatorPing({
-      kind: "first_cloud_run",
-      workspaceId: pick.workspaceId,
-      provider: decision.step,
-    });
+    await enqueueOperatorPing(
+      step === "machine"
+        ? { kind: "first_machine_run", workspaceId: pick.workspaceId }
+        : { kind: "first_cloud_run", workspaceId: pick.workspaceId, provider: step },
+    );
   if (pick.reason !== null)
     await recordEvent(db, {
       workspaceId: pick.workspaceId,

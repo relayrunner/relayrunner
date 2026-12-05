@@ -21,6 +21,7 @@ import {
   asc,
   desc,
   eq,
+  exists,
   gt,
   gte,
   inArray,
@@ -89,6 +90,10 @@ export const READING_RETENTION_MS = 48 * HOUR_MS;
 // that could fix it happens: the installation changes (permissions accepted), the owner of a
 // personal account signs in again, or the org installs the Spend App.
 export const REFUSED_RETRY_MS = 6 * HOUR_MS;
+// An account with a job finished in the last ACTIVE_POLL_MS is read on every 15-minute poll; any
+// other about hourly (the poll after IDLE_POLL_MS passed).
+const ACTIVE_POLL_MS = 2 * HOUR_MS;
+const IDLE_POLL_MS = 55 * 60_000;
 // Failures that mean the read can't work until someone acts, as opposed to an error. A personal
 // account's owner whose token stopped refreshing is one: asking again only gets GitHub to refuse
 // the same refresh token. The same list decides who's told a minutes limit isn't applied.
@@ -163,8 +168,9 @@ export interface UsageAccount {
 /**
  * The 15-minute poll: queues one read per connected, unsuspended installation
  * (src/github/installation-tasks.ts), so each account is read in its own consumer invocation however many
- * there are, and drops readings past retention. Accounts whose billing GitHub refused wait for
- * REFUSED_RETRY_MS or a change that could fix it.
+ * there are, and drops readings past retention. Accounts that finished no job lately wait about an
+ * hour between reads; accounts whose billing GitHub refused wait for REFUSED_RETRY_MS or a change
+ * that could fix it.
  */
 export async function pollActionsUsage(env: Env, now = new Date()) {
   const db = createDb(env.DB);
@@ -201,12 +207,36 @@ export async function pollActionsUsage(env: Env, now = new Date()) {
         or(isNotNull(schema.workspace.id), eq(schema.githubInstallation.accountType, "Enterprise")),
         isNull(schema.githubInstallation.suspendedAt),
         or(
-          isNull(schema.actionsBilling.failure),
-          notInArray(schema.actionsBilling.failure, REFUSALS),
-          lt(schema.actionsBilling.checkedAt, new Date(now.getTime() - REFUSED_RETRY_MS)),
+          // Something changed that could fix a failed read: read it now.
           gt(schema.githubInstallation.githubStateAt, schema.actionsBilling.checkedAt),
           gt(schema.spendInstallation.createdAt, schema.actionsBilling.checkedAt),
           gt(schema.account.updatedAt, schema.actionsBilling.checkedAt),
+          and(
+            or(
+              isNull(schema.actionsBilling.failure),
+              notInArray(schema.actionsBilling.failure, REFUSALS),
+              lt(schema.actionsBilling.checkedAt, new Date(now.getTime() - REFUSED_RETRY_MS)),
+            ),
+            // An account that finished no job lately is read about hourly: its usage barely
+            // moves, and each read is a queue message and a few D1 writes. Enterprises are read
+            // every time.
+            or(
+              eq(schema.githubInstallation.accountType, "Enterprise"),
+              isNull(schema.actionsBilling.checkedAt),
+              lt(schema.actionsBilling.checkedAt, new Date(now.getTime() - IDLE_POLL_MS)),
+              exists(
+                db
+                  .select({ one: sql`1` })
+                  .from(schema.jobTiming)
+                  .where(
+                    and(
+                      eq(schema.jobTiming.installationId, schema.githubInstallation.id),
+                      gte(schema.jobTiming.completedAt, new Date(now.getTime() - ACTIVE_POLL_MS)),
+                    ),
+                  ),
+              ),
+            ),
+          ),
         ),
       ),
     );

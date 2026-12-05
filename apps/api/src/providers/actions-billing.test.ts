@@ -608,6 +608,41 @@ async function runActionsUsagePoll(target: Env, now: Date) {
 }
 
 describe("pollActionsUsage", () => {
+  test("reads an account that ran no job lately about hourly, and a busy one every time", async () => {
+    const idle = await connectedOrg();
+    const busy = await connectedOrg();
+    fakeGitHub({ plan: "team", usage: [item("2026-11-04", "app", 10)] });
+    const queuedAt = async (at: Date) => {
+      const queued: number[] = [];
+      const queue = {
+        sendBatch: async (messages: { body: InstallationTask }[]) => {
+          for (const { body } of messages)
+            if (body.kind === "actions-usage") queued.push(body.account.id);
+        },
+      } as unknown as Queue<InstallationTask>;
+      await pollActionsUsage({ ...env, INSTALLATION_TASKS: queue }, at);
+      return queued;
+    };
+    for (const { installationId, org } of [idle, busy])
+      await pollInstallation(idle.db, "tok", { id: installationId, accountLogin: org }, NOW);
+    await idle.db.insert(schema.jobTiming).values({
+      id: 990_000 + ids,
+      installationId: busy.installationId,
+      repositoryId: 1,
+      repositoryFullName: `${busy.org}/app`,
+      runId: 1,
+      runAttempt: 1,
+      name: "test",
+      labels: ["ubuntu-latest"],
+      completedAt: new Date(NOW.getTime() - 30 * 60_000),
+    });
+
+    const soon = await queuedAt(new Date(NOW.getTime() + 15 * 60_000));
+    expect(soon).toContain(busy.installationId);
+    expect(soon).not.toContain(idle.installationId);
+    expect(await queuedAt(new Date(NOW.getTime() + 60 * 60_000))).toContain(idle.installationId);
+  });
+
   test("reads a personal account with its owner's sign-in token", async () => {
     const { db, installationId, org, githubToken } = await connectedOrg("User");
     const calls = fakeGitHub({
