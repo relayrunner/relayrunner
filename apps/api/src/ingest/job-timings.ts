@@ -152,6 +152,13 @@ export async function recordJobTiming(
 ): Promise<FinishedRun | null> {
   const { installationId, repository } = message;
   if (!installationId || !lookup.installation) return null;
+  // A skipped job never ran, and every report leaves it out (job-sql.ts), so it gets no row. Most
+  // never reach the queue (the ingress drops them). One seen while queued drops that open row, so
+  // the Runs page doesn't show it as still going.
+  if (message.job.conclusion === "skipped") {
+    await db.delete(table).where(and(eq(table.id, message.job.id), isNull(table.completedAt)));
+    return null;
+  }
   const { job, completedAt, queuedAt, startedAt, values } = jobTimingValues(
     installationId,
     repository,

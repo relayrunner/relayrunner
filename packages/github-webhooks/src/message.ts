@@ -217,6 +217,10 @@ export function toWebhookMessage(
         typeof repo.full_name !== "string"
       )
         return null;
+      const labels = Array.isArray(job.labels)
+        ? job.labels.filter((label): label is string => typeof label === "string")
+        : [];
+      if (skippedElsewhere(job, labels)) return null;
       return {
         ...base,
         event,
@@ -229,9 +233,7 @@ export function toWebhookMessage(
           workflowName: stringOrNull(job.workflow_name),
           status: String(job.status ?? ""),
           conclusion: stringOrNull(job.conclusion),
-          labels: Array.isArray(job.labels)
-            ? job.labels.filter((label): label is string => typeof label === "string")
-            : [],
+          labels,
           headBranch: stringOrNull(job.head_branch),
           headSha: String(job.head_sha ?? ""),
           // GitHub sends "" for both when a job ended before any runner took it (cancelled while
@@ -438,6 +440,20 @@ function repos(value: unknown): InstallationRepo[] {
     fullName: String(repo.full_name),
     private: repo.private === true,
   }));
+}
+
+// A job GitHub skipped (its `if:` was false, or a job it needs failed) that never asked for a
+// RelayRunner runner. It never ran and every report leaves skipped jobs out, so it isn't worth a
+// queue message or a row. Jobs with no labels stay: a relay that couldn't route leaves its
+// dependents skipped with no labels, and Activity names them. The label rules match the API's
+// usesRelayRunner, routeIdFromLabels, routingLabelFromLabels and CONTAINER_LABEL.
+function skippedElsewhere(job: Record<string, any>, labels: string[]) {
+  if (job.status !== "completed" || job.conclusion !== "skipped" || labels.length === 0)
+    return false;
+  return !labels.some((label) => {
+    const lower = label.toLowerCase();
+    return lower === "relayrunner" || lower.startsWith("relayrunner-") || lower.startsWith("rr-");
+  });
 }
 
 function stringOrNull(value: unknown) {
