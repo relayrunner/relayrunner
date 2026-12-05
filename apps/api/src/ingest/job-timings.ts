@@ -28,7 +28,7 @@ import { type Window, windowDays } from "../reports/report-window.ts";
 import { stepTimes } from "../reports/step-phases.ts";
 import { jobAnnotations } from "../github/actions-api.ts";
 import { appInstallationToken } from "../github/github-app.ts";
-import { countsAsJob, jobCountUpserts } from "./job-counts.ts";
+import { countsAsJob, jobCountUpsert } from "./job-counts.ts";
 import { providerSpendUpsert } from "../providers/provider-spend.ts";
 import { hostedRunner, runnerWaitUpsert } from "./runner-waits.ts";
 import type { InstallationLookup } from "../github/installations.ts";
@@ -210,7 +210,7 @@ export async function recordJobTiming(
       const wait = runnerWaitUpsert(db, finishedJob);
       // One round trip for every rollup the job counts toward.
       await db.batch([
-        ...jobCountUpserts(db, installationId, job.conclusion, completedAt),
+        jobCountUpsert(db, installationId, job.conclusion, completedAt),
         ...(wait ? [wait] : []),
         ...(spend ? [spend.upsert] : []),
       ] as [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]]);

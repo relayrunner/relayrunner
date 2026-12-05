@@ -651,23 +651,23 @@ export const routedJobDay = sqliteTable(
 );
 
 // How many jobs finished, by result, for Admin › Jobs (src/ingest/job-counts.ts). Each job is counted
-// once, when job_timing first sees it finish, into three rollups so no read grows with jobs, and
-// the chart's doesn't grow with installations either: every installation per hour, each
-// installation per hour, and each installation per day. Kept as long as job_timing_daily.
+// once, when job_timing first sees it finish, into job_count (each installation per hour), so no
+// read grows with jobs. Kept as long as job_timing_daily. job_count_hour and job_count_day are no
+// longer written (a third of the writes for the same numbers); they purge empty by March 2027.
+// TODO: drop them then.
 const jobCounters = {
   success: integer("success").notNull().default(0),
   failed: integer("failed").notNull().default(0),
   cancelled: integer("cancelled").notNull().default(0),
 };
 
-// Every installation's jobs per UTC hour: the chart and totals.
+// Every installation's jobs per UTC hour. No longer written.
 export const jobCountHour = sqliteTable("job_count_hour", {
   hour: integer("hour", { mode: "timestamp_ms" }).primaryKey(),
   ...jobCounters,
 });
 
-// One installation's jobs per UTC hour: the 1-day breakdown, and our own installations' share to
-// take out of the chart.
+// One installation's jobs per UTC hour: the chart, totals and breakdown.
 export const jobCount = sqliteTable(
   "job_count",
   {
@@ -684,7 +684,7 @@ export const jobCount = sqliteTable(
   ],
 );
 
-// One installation's jobs per UTC day: the breakdown for longer ranges.
+// One installation's jobs per UTC day. No longer written.
 export const jobCountDay = sqliteTable(
   "job_count_day",
   {
