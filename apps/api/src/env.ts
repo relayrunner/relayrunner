@@ -44,6 +44,9 @@ export interface Env extends AccessEnv {
   // PostHog project token for the server-side product events (src/operator/product-events.ts). Public, so
   // it's a wrangler.jsonc var; unset, no events are sent.
   POSTHOG_TOKEN?: string;
+  // Loops (loops.so) API key, a Worker secret: new signups become Loops contacts for campaign email
+  // (src/loops.ts). Unset, nothing is sent.
+  LOOPS_API_KEY?: string;
   // Sees each provider evaluation through (src/workflows/evaluation.ts). Optional so tests and
   // evaluations started before it existed take the webhook path instead.
   EVALUATIONS?: Workflow<EvaluationParams>;
