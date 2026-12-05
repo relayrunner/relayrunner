@@ -27,12 +27,14 @@ import {
   type PullRequestReport,
   pullRequestPage,
   type PullRequestSort,
+  isAgentLogin,
+  isPersonLogin,
   mergeAgents,
   runAgent,
   type RunAgent,
 } from "@relayrunner/api-types";
 import { and, eq, gte, lt, sql } from "drizzle-orm";
-import { type Db, isMissingTable, schema } from "../db/index.ts";
+import { type Db, isMissingColumn, isMissingTable, schema } from "../db/index.ts";
 import { loadPriceBook } from "../providers/prices.ts";
 import { BILLED_MINUTES, DURATION_MS, RAN_ON_RUNNER } from "./job-sql.ts";
 import type { Window } from "./report-window.ts";
@@ -184,22 +186,38 @@ async function pullRequestRows(
     .where(and(counted, offDefault))
     .groupBy(job.repositoryFullName, run.pullRequestNumber, run.headBranch);
 
-  const datesQuery = db
-    .select({
-      repository: schema.pullRequest.repositoryFullName,
-      number: schema.pullRequest.number,
-      openedAt: schema.pullRequest.openedAt,
-      mergedAt: schema.pullRequest.mergedAt,
-      closedAt: schema.pullRequest.closedAt,
+  const prs = schema.pullRequest;
+  const dateFields = {
+    repository: prs.repositoryFullName,
+    number: prs.number,
+    openedAt: prs.openedAt,
+    mergedAt: prs.mergedAt,
+    closedAt: prs.closedAt,
+  };
+  const readDates = <Fields extends typeof dateFields>(fields: Fields) =>
+    db
+      .select(fields)
+      .from(prs)
+      // Only pull requests a run in the window named (the primary key answers each).
+      .where(
+        sql`(${prs.repositoryId}, ${prs.number}) in (
+          select distinct ${job.repositoryId}, ${run.pullRequestNumber} from ${job}
+          inner join ${run} on ${run.id} = ${job.runId} and ${run.runAttempt} = ${job.runAttempt}
+          where ${counted} and ${run.pullRequestNumber} is not null)`,
+      );
+  const datesQuery = readDates({
+    ...dateFields,
+    authorLogin: prs.authorLogin,
+    assigneeLogin: prs.assigneeLogin,
+  })
+    .catch((error) => {
+      // Before the migration that adds who opened it, the dates alone.
+      if (isMissingColumn(error))
+        return readDates(dateFields).then((rows) =>
+          rows.map((row) => ({ ...row, authorLogin: null, assigneeLogin: null })),
+        );
+      throw error;
     })
-    .from(schema.pullRequest)
-    // Only pull requests a run in the window named (the primary key answers each).
-    .where(
-      sql`(${schema.pullRequest.repositoryId}, ${schema.pullRequest.number}) in (
-        select distinct ${job.repositoryId}, ${run.pullRequestNumber} from ${job}
-        inner join ${run} on ${run.id} = ${job.runId} and ${run.runAttempt} = ${job.runAttempt}
-        where ${counted} and ${run.pullRequestNumber} is not null)`,
-    )
     // Before its migration has run, every pull request goes without dates.
     .catch((error) => {
       if (isMissingTable(error)) return [];
@@ -287,7 +305,7 @@ async function pullRequestRows(
 
   const all = [...pullRequests].map(([key, pr]) => ({
     ...pr,
-    author: people.get(key)?.split("|")[1] ?? null,
+    author: authorOf(datesOf.get(key)) ?? people.get(key)?.split("|")[1] ?? null,
     agent: mergeAgents(agents.get(key) ?? []),
     minutes: tenths(pr.minutes),
     rerunMinutes: tenths(pr.rerunMinutes),
@@ -298,4 +316,15 @@ async function pullRequestRows(
     minutes: tenths(minutes),
   }));
   return { all, outsideRows, repositories: repositories.sort() };
+}
+
+/**
+ * Who opened a pull request, as its row says: the person, or the person it was assigned to when an
+ * agent's account opened it. Undefined when its row names no person.
+ */
+function authorOf(row: { authorLogin: string | null; assigneeLogin: string | null } | undefined) {
+  if (isPersonLogin(row?.authorLogin)) return row.authorLogin;
+  if (row?.authorLogin && isAgentLogin(row.authorLogin) && isPersonLogin(row.assigneeLogin))
+    return row.assigneeLogin;
+  return undefined;
 }

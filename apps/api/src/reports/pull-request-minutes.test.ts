@@ -128,6 +128,9 @@ describe("pull request minutes", () => {
       mergedAt: new Date(merged),
       closedAt: new Date(merged),
       githubUpdatedAt: new Date(merged),
+      // An agent's account opened it for someone: they're its author, over its runs' first person.
+      authorLogin: "Copilot",
+      assigneeLogin: "grace",
     });
     // Each one's first job: #12's is the branch push before it opened.
     const firstRun = (index: number) => runs[index]!.jobs[0]!.startedAt!.getTime();
@@ -160,7 +163,7 @@ describe("pull request minutes", () => {
           mergedAt: merged,
           closedAt: merged,
           firstRunAt: firstRun(2),
-          author: "ada",
+          author: "grace",
           agent: { id: "claude", likely: false },
         },
         {

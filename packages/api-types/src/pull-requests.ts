@@ -24,8 +24,8 @@ export interface PullRequestMinutes {
   /** When its first job in the range started, epoch ms. */
   firstRunAt: number;
   /**
-   * Who started its first run in the range that a person started (not a bot or an agent's
-   * account), standing in for its author. Null when none did.
+   * Who opened it (the person it was assigned to, when an agent's account opened it), else who
+   * started its first run in the range that a person started. Null when neither names a person.
    */
   author: string | null;
   /** The coding agents its runs came from, `likely` when only its branch name says so. */
