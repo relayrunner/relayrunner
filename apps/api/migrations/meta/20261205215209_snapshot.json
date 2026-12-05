@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "6560ce6a-1162-452c-bc8b-babceacf8a45",
-  "prevId": "142a04b6-d1e1-49cf-942c-a7dbf62b6b99",
+  "id": "64a6c6d1-72da-42ff-9e69-39f84f979067",
+  "prevId": "ba0e8ea5-8351-40a7-add5-a351c9106442",
   "tables": {
     "account": {
       "name": "account",
@@ -5534,6 +5534,66 @@
           "name": "provider_spend_month_installation_id_month_provider_pk"
         }
       },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "provider_workspace": {
+      "name": "provider_workspace",
+      "columns": {
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "linked_by": {
+          "name": "linked_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "linked_at": {
+          "name": "linked_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "provider_workspace_workspace_id_unique": {
+          "name": "provider_workspace_workspace_id_unique",
+          "columns": [
+            "workspace_id"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "provider_workspace_workspace_id_workspace_id_fk": {
+          "name": "provider_workspace_workspace_id_workspace_id_fk",
+          "tableFrom": "provider_workspace",
+          "tableTo": "workspace",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
