@@ -706,6 +706,52 @@ describe("decideRoute", () => {
     });
   });
 
+  test("personal runners, then GitHub, then shared runners: each step picks only its kind", async () => {
+    const split: RunnerOrder = {
+      steps: [
+        { key: "machine", runners: "personal" },
+        { key: "github" },
+        { key: "machine", runners: "shared" },
+      ],
+    };
+    const limited = { ...both, github: [] };
+    const pick = vi.fn(async (_ignoreHealth?: boolean, runners?: string) =>
+      runners === "shared" ? "rr-0123456789ab" : null,
+    );
+    expect(await decideRoute(split, limited, pick)).toEqual({
+      runner: "rr-0123456789ab",
+      step: "machine",
+      skipped: [
+        { key: "machine", runners: "personal", reason: "no_machine" },
+        { key: "github", reason: "not_configured" },
+      ],
+      notInOrder: [],
+    });
+    expect(pick.mock.calls.map((call) => call[1])).toEqual(["personal", "shared"]);
+  });
+
+  test("a step for shared runners only never asks for personal ones", async () => {
+    const pick = vi.fn(none);
+    const decision = await decideRoute(
+      { steps: [{ key: "machine", runners: "shared" }, { key: "github" }] },
+      both,
+      pick,
+    );
+    expect(decision).toMatchObject({ step: "github" });
+    expect(pick).toHaveBeenCalledWith(false, "shared");
+  });
+
+  test("a narrowed step names its runners when nothing fits", async () => {
+    const decision = await decideRoute(
+      { steps: [{ key: "machine", runners: "personal" }] },
+      both,
+      none,
+    );
+    expect(decision.runner === null && decision.reason).toContain(
+      "no personal runner is online and idle",
+    );
+  });
+
   test("machine first: GitHub's API limit falls to github and says why", async () => {
     expect(await decideRoute(machineFirst, both, async () => ({ rateLimited: true }))).toEqual({
       runner: "ubuntu-latest",

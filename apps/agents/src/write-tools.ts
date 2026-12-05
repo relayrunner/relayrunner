@@ -80,7 +80,7 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
           .array(runnerStepSchema)
           .min(1)
           .describe(
-            "Each provider once, except 'github', which may come twice: once with a limit (percent of included minutes) and once without. spendLimit (whole dollars a month) only for hosted providers with list prices. skipped: true turns a step off for now: it keeps its place and limits, and gets no jobs until it's left out again. At least one step must be on.",
+            "A provider may come back with different caps, such as 'blacksmith' with a limit (percent of free minutes), then 'github', then 'blacksmith' without one. 'machine' (self-hosted) takes personal and shared runners together, or runners: 'personal' (machines connected with the Mac app or CLI that take only their owner's jobs) or 'shared' (every other machine, including runners added from GitHub) narrows it to one kind; each kind comes once, so personal and shared can be separate steps or one is left out. spendLimit (whole dollars a month) only for hosted providers with list prices. skipped: true turns a step off for now: it keeps its place and limits, and gets no jobs until it's left out again. At least one step must be on.",
           ),
       }),
       annotations: CHANGES,

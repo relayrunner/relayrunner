@@ -23,7 +23,12 @@ import {
   hasMinutesLimit,
   hasSpendLimit,
   isFreeMinutesProvider,
+  MACHINE_RUNNER_LABELS,
+  MACHINE_RUNNERS,
+  type MachineRunners,
+  machineStepLabel,
   RUNNER_LABELS,
+  stepMachineRunners,
   type RunnerKey,
   type RunnerStep,
 } from "@relayrunner/runner-order";
@@ -45,6 +50,9 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -175,15 +183,20 @@ export function RunnerOrderEditor({
     }
   }
 
-  const hasMachine = steps.some((step) => step.key === "machine");
+  const missingRunners = MACHINE_RUNNERS.filter(
+    (kind) => !steps.some((step) => stepMachineRunners(step).includes(kind)),
+  );
+  // The one kind of machine the order doesn't take yet, which "Add runner" adds as its own step.
+  const only = missingRunners.length === 1 ? missingRunners[0] : undefined;
   const onCount = steps.filter((step) => !step.skipped).length;
   function addStep(key: RunnerKey) {
     // A provider already in the order comes back capped, ready to be the next tier.
     const again = steps.some((step) => step.key === key);
     const step: RunnerStep =
       again && hasMinutesLimit(key) ? { key, limit: { percent: DEFAULT_LIMIT_PERCENT } } : { key };
-    change([...items, ...withIds([step])]);
+    add(step);
   }
+  const add = (step: RunnerStep) => change([...items, ...withIds([step])]);
 
   return (
     <div className="grid gap-5">
@@ -209,6 +222,9 @@ export function RunnerOrderEditor({
                     index={index}
                     count={steps.length}
                     lastOn={!step.skipped && onCount === 1}
+                    takenRunners={steps.flatMap((other, i) =>
+                      i === index ? [] : stepMachineRunners(other),
+                    )}
                     verdict={preview.steps[index]}
                     editable={editable}
                     accounts={accounts}
@@ -242,11 +258,22 @@ export function RunnerOrderEditor({
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="w-64">
+                {/* Self-hosted machines come once each: one step for both kinds, or one for the
+                    kind the order doesn't have yet. */}
                 <AddItem
                   runner="machine"
-                  note={hasMachine ? "Already in the order" : SELF_HOSTED_NOTE}
-                  disabled={hasMachine}
-                  onSelect={() => addStep("machine")}
+                  label={only ? MACHINE_RUNNER_LABELS[only] : undefined}
+                  note={
+                    only
+                      ? MACHINE_NOTES[only]
+                      : missingRunners.length === 0
+                        ? "Already in the order"
+                        : SELF_HOSTED_NOTE
+                  }
+                  disabled={missingRunners.length === 0}
+                  onSelect={() =>
+                    add(only ? { key: "machine", runners: only } : { key: "machine" })
+                  }
                 />
                 <AddItem
                   runner="github"
@@ -322,16 +349,23 @@ const withIds = (steps: RunnerStep[]): StepItem[] =>
 
 /** What the Self-hosted step covers: runners added from GitHub and machines connected with the CLI. */
 const SELF_HOSTED_NOTE = "Your personal runners and shared runners";
+/** What a Self-hosted step narrowed to one kind covers. */
+const MACHINE_NOTES: Record<MachineRunners, string> = {
+  personal: "Mac app and CLI machines, for their owner's jobs",
+  shared: "Shared machines and runners from GitHub",
+};
 /** GitHub's and Blacksmith's byline: free supply first, then pay as you go. */
 const INCLUDED_MINUTES_NOTE = "Your plan's minutes, then billed per minute";
 
 function AddItem({
   runner,
+  label = RUNNER_LABELS[runner],
   note,
   disabled,
   onSelect,
 }: {
   runner: RunnerKey;
+  label?: string;
   note: string;
   disabled: boolean;
   onSelect: () => void;
@@ -343,7 +377,7 @@ function AddItem({
       className="grid grid-cols-[auto_1fr] items-start gap-x-2.5 gap-y-0.5"
     >
       <ProviderMark provider={runner} className="row-span-2 mt-0.5" />
-      <span>{RUNNER_LABELS[runner]}</span>
+      <span>{label}</span>
       <span className="text-xs text-muted-foreground">{note}</span>
     </DropdownMenuItem>
   );
@@ -410,6 +444,7 @@ function StepCard({
   index,
   count,
   lastOn,
+  takenRunners,
   verdict,
   editable,
   accounts,
@@ -431,6 +466,8 @@ function StepCard({
   count: number;
   /** The only step turned on: turning it off too would leave nothing to take a job. */
   lastOn: boolean;
+  /** The kinds of machine other Self-hosted steps already take, so this one can't take them too. */
+  takenRunners: MachineRunners[];
   verdict: StepVerdict | undefined;
   editable: boolean;
   accounts: AccountUsage[];
@@ -452,7 +489,7 @@ function StepCard({
     transition,
     isDragging,
   } = useSortable({ id, disabled: !editable });
-  const label = RUNNER_LABELS[step.key];
+  const label = machineStepLabel(step);
   const limit = "limit" in step ? step.limit : undefined;
   const withQuota = accounts.filter(hasQuota);
   // The free minutes this step's provider counts, if it's one that does.
@@ -538,7 +575,9 @@ function StepCard({
               )}
             </div>
             {step.key === "machine" && (
-              <p className="text-xs text-muted-foreground">{SELF_HOSTED_NOTE}</p>
+              <p className="text-xs text-muted-foreground">
+                {step.runners ? MACHINE_NOTES[step.runners] : SELF_HOSTED_NOTE}
+              </p>
             )}
             {(step.key === "github" || step.key === "blacksmith") && (
               <p className="text-xs text-muted-foreground">{INCLUDED_MINUTES_NOTE}</p>
@@ -593,7 +632,10 @@ function StepCard({
                     <MoreHorizontalIcon aria-hidden />
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-44">
+                <DropdownMenuContent
+                  align="end"
+                  className={step.key === "machine" ? "w-52" : "w-44"}
+                >
                   <DropdownMenuItem disabled={index === 0} onSelect={() => onMove(-1)}>
                     Move up
                   </DropdownMenuItem>
@@ -601,6 +643,9 @@ function StepCard({
                     Move down
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
+                  {step.key === "machine" && (
+                    <MachineRunnersChoice step={step} taken={takenRunners} onChange={onChange} />
+                  )}
                   {step.skipped ? (
                     <DropdownMenuItem onSelect={() => onChange(withoutSkipped(step))}>
                       Use again
@@ -651,6 +696,47 @@ function StepCard({
         )}
       </div>
     </li>
+  );
+}
+
+const BOTH_RUNNERS = "both";
+
+/**
+ * Which machines a Self-hosted step takes: personal and shared runners, or one kind, so the other
+ * can be left out or get a step of its own. A kind another step takes can't be picked.
+ */
+function MachineRunnersChoice({
+  step,
+  taken,
+  onChange,
+}: {
+  step: Extract<RunnerStep, { key: "machine" }>;
+  taken: MachineRunners[];
+  onChange: (step: RunnerStep) => void;
+}) {
+  const { runners: _, ...rest } = step;
+  return (
+    <>
+      <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+        Takes jobs on
+      </DropdownMenuLabel>
+      <DropdownMenuRadioGroup
+        value={step.runners ?? BOTH_RUNNERS}
+        onValueChange={(value) =>
+          onChange(value === BOTH_RUNNERS ? rest : { ...rest, runners: value as MachineRunners })
+        }
+      >
+        <DropdownMenuRadioItem value={BOTH_RUNNERS} disabled={taken.length > 0}>
+          Personal and shared
+        </DropdownMenuRadioItem>
+        {MACHINE_RUNNERS.map((kind) => (
+          <DropdownMenuRadioItem key={kind} value={kind} disabled={taken.includes(kind)}>
+            {MACHINE_RUNNER_LABELS[kind]} only
+          </DropdownMenuRadioItem>
+        ))}
+      </DropdownMenuRadioGroup>
+      <DropdownMenuSeparator />
+    </>
   );
 }
 

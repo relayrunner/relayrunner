@@ -3,6 +3,7 @@ import {
   DEFAULT_RUNNER_ORDER,
   isAutoRelay,
   noSizeText,
+  orderMachineRunners,
   preferFirst,
   readRunnerOrder,
   relayInputs,
@@ -48,6 +49,42 @@ describe("runnerOrderSchema", () => {
       path: ["steps", 2, "key"],
       message: "Self-hosted is already in the order.",
     });
+  });
+
+  test("personal and shared runners may be separate steps, each once", () => {
+    const split = {
+      steps: [
+        { key: "machine", runners: "personal" },
+        { key: "github" },
+        { key: "machine", runners: "shared" },
+      ],
+    };
+    expect(runnerOrderSchema.parse(split)).toEqual(split);
+    const overlap = runnerOrderSchema.safeParse({
+      steps: [{ key: "machine" }, { key: "machine", runners: "shared" }],
+    });
+    expect(overlap.error?.issues[0]?.message).toBe("Shared runners are already in the order.");
+  });
+
+  test("orderMachineRunners says which one kind of machine the order takes", () => {
+    expect(orderMachineRunners({ steps: [{ key: "machine" }] })).toBeUndefined();
+    expect(orderMachineRunners({ steps: [{ key: "machine", runners: "shared" }] })).toBe("shared");
+    expect(
+      orderMachineRunners({
+        steps: [
+          { key: "machine", runners: "shared", skipped: true },
+          { key: "machine", runners: "personal" },
+        ],
+      }),
+    ).toBe("personal");
+    expect(
+      orderMachineRunners({
+        steps: [
+          { key: "machine", runners: "shared" },
+          { key: "machine", runners: "personal" },
+        ],
+      }),
+    ).toBeUndefined();
   });
 
   test("a hosted provider may come back any number of times, with any cap", () => {
