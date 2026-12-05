@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "02e48e2c-70d9-49e2-a871-e36a065ea8e7",
-  "prevId": "ba0e8ea5-8351-40a7-add5-a351c9106442",
+  "id": "c6b213d0-84fd-44f8-8503-7037ade6c6d4",
+  "prevId": "1a6e929d-5446-445a-8d7c-f33cef1fb5ed",
   "tables": {
     "account": {
       "name": "account",
@@ -544,11 +544,11 @@
         }
       },
       "indexes": {
-        "activity_event_workspace_idx": {
-          "name": "activity_event_workspace_idx",
+        "activity_event_workspace_time_idx": {
+          "name": "activity_event_workspace_time_idx",
           "columns": [
             "workspace_id",
-            "id"
+            "occurred_at"
           ],
           "isUnique": false
         },
@@ -7512,11 +7512,12 @@
         }
       },
       "indexes": {
-        "workflow_job_installation_idx": {
-          "name": "workflow_job_installation_idx",
+        "workflow_job_installation_kind_idx": {
+          "name": "workflow_job_installation_kind_idx",
           "columns": [
             "installation_id",
-            "id"
+            "kind",
+            "github_created_at"
           ],
           "isUnique": false
         },
