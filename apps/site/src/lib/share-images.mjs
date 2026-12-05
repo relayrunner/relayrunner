@@ -264,11 +264,11 @@ export function integrationsCard() {
     },
     { job: "arm64 tests", id: "depot", name: "Depot", why: "Top scores on Arm" },
     {
-      job: "compile",
-      id: "namespace",
-      name: "Namespace",
-      color: "#8ea2ff",
-      why: "Fast compiles",
+      job: "unit tests",
+      id: "boat",
+      name: "Boat",
+      color: "#8f9cff",
+      why: "45× the builds per dollar",
     },
   ];
   const check = `data:image/svg+xml;base64,${Buffer.from(
