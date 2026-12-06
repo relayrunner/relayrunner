@@ -52,6 +52,7 @@ function sampleWorkspaceOrder(): RunnerOrderResponse {
         sample === "no-groundbox"
           ? { key: "groundbox" }
           : { key: "groundbox", limit: { percent: 100 } },
+        { key: "depot" },
         { key: "github" },
       ],
     },

@@ -35,6 +35,7 @@ import {
 import { HOSTED_PROVIDER_IDS, type HostedProviderId } from "@relayrunner/providers";
 import { Link, useRouter } from "@tanstack/react-router";
 import {
+  ArrowDownIcon,
   ChevronDownIcon,
   GripVerticalIcon,
   MoreHorizontalIcon,
@@ -59,7 +60,7 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/h
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { hasQuota, unavailableText, type AccountUsage } from "@/lib/actions-usage";
 import { capacity } from "@/lib/capacity";
-import { unreachableText } from "@/lib/spend-caps";
+import { handoffText, unreachableText } from "@/lib/spend-caps";
 import {
   counted,
   type DirectMinutes,
@@ -211,6 +212,7 @@ export function RunnerOrderEditor({
                       id={id}
                       step={step}
                       unreachable={unreachableText(steps, index)}
+                      handoff={index > 0 ? handoffText(steps[index - 1]!) : null}
                       index={index}
                       count={steps.length}
                       lastOn={!step.skipped && onCount === 1}
@@ -430,6 +432,7 @@ function StepRow({
   id,
   step,
   unreachable,
+  handoff,
   index,
   count,
   lastOn,
@@ -450,6 +453,8 @@ function StepRow({
   step: RunnerStep;
   /** Why no job can reach this step, or null. */
   unreachable: string | null;
+  /** Above the row: what sends a job here from the step before, or null for the first step. */
+  handoff: string | null;
   index: number;
   count: number;
   /** The only step turned on: turning it off too would leave nothing to take a job. */
@@ -503,8 +508,14 @@ function StepRow({
     <li
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={cn("grid bg-card", isDragging && "relative z-10 shadow-lg ring-1 ring-ring/40")}
+      className={cn("relative grid bg-card", isDragging && "z-10 shadow-lg ring-1 ring-ring/40")}
     >
+      {handoff && (
+        <div className="flex items-center gap-1.5 border-b bg-muted/40 py-1 pl-[3.25rem] text-[11.5px] text-muted-foreground">
+          <ArrowDownIcon aria-hidden className="size-3" />
+          {handoff}
+        </div>
+      )}
       <div className={cn("grid items-center gap-3 px-3 py-2.5", GRID)}>
         {editable ? (
           <button
@@ -682,9 +693,6 @@ const MONO = "font-mono text-[11px] whitespace-nowrap text-muted-foreground tabu
 /** A bar turns amber once usage reaches this share of what bounds it. */
 const WARN_AT = 0.8;
 
-/** The most job slots shown as squares before the Self-hosted cell switches to a bar. */
-const MAX_SQUARES = 16;
-
 /** A thin bar of usage against what bounds it: included minutes, or a dollar cap. */
 function Track({
   used,
@@ -835,25 +843,20 @@ function Slots({ machines, runners }: { machines: Machine[] | null; runners?: Ma
   const each = ready.map((machine) => ({ machine, ...capacity(machine.status) }));
   const total = each.reduce((sum, m) => sum + m.slots, 0);
   const busy = each.reduce((sum, m) => sum + Math.min(m.running, m.slots), 0);
-  // Past a row's worth of squares, one bar says the same without wrapping.
-  if (total > MAX_SQUARES)
-    return (
-      <>
-        <Track used={busy} of={total} label={`${busy} of ${total} job slots running`} tone="go" />
-        <span className={MONO}>
-          {total - busy} of {total} free
-        </span>
-      </>
-    );
   return (
     <>
       <div
         role="img"
         aria-label={`${busy} of ${total} job slots running`}
-        className="flex min-w-0 flex-wrap items-center gap-1.5"
+        className="flex min-w-0 items-center gap-1.5"
       >
         {each.map(({ machine, slots, running }) => (
-          <div key={machine.id} title={machine.name} className="flex gap-[2px]">
+          // Two rows of slots per machine, so a big machine grows sideways at half the width.
+          <div
+            key={machine.id}
+            title={machine.name}
+            className="grid grid-flow-col grid-rows-2 gap-[2px]"
+          >
             {Array.from({ length: slots }, (_, i) => (
               <span
                 key={i}

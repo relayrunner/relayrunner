@@ -2,7 +2,7 @@ import type { RunnerStep } from "@relayrunner/runner-order";
 import { describe, expect, test } from "vitest";
 import type { AccountUsage } from "./actions-usage";
 import { sampleFreeMinutes } from "./sample/free-minutes.ts";
-import { capReached, unreachableText } from "./spend-caps";
+import { capReached, handoffText, unreachableText } from "./spend-caps";
 
 const account: AccountUsage = {
   installationId: 1,
@@ -94,5 +94,20 @@ describe("capReached", () => {
   test("a step without a cap never is", () => {
     expect(capped({ key: "github" })).toBe(false);
     expect(capped({ key: "machine" })).toBe(false);
+  });
+});
+
+describe("handoffText", () => {
+  test("says what sends a job on, from how the step above is set up", () => {
+    expect(handoffText({ key: "machine" })).toBe("When every runner is busy or offline");
+    expect(handoffText({ key: "github", limit: { percent: 100 } })).toBe(
+      "Once GitHub-hosted's included minutes are used",
+    );
+    expect(handoffText({ key: "blacksmith", limit: { percent: 80 } })).toBe(
+      "Once 80% of Blacksmith's free minutes are used",
+    );
+    expect(handoffText({ key: "boat", spendLimit: { usd: 50 } })).toBe("Once $50 is spent on Boat");
+    expect(handoffText({ key: "depot" })).toBe("When Depot can't start the job");
+    expect(handoffText({ key: "depot", skipped: true })).toBe("It's turned off, so jobs go on");
   });
 });

@@ -2,8 +2,27 @@ import { isFreeMinutesProvider, RUNNER_LABELS, type RunnerStep } from "@relayrun
 import { hasQuota, type AccountUsage } from "./actions-usage";
 import { counted, type FreeMinutesByProvider } from "./free-minutes";
 
-// What the Router's steps say about their spend caps: whether a step can be reached, and whether
-// its cap is used up this month.
+// What the Router's steps say about their spend caps: what hands a job on to the next step,
+// whether a step can be reached, and whether its cap is used up this month.
+
+/**
+ * What sends a job on from `prev` to the next step, said from how `prev` is set up: "Once $50 is
+ * spent on Boat", "When every runner is busy or offline".
+ */
+export function handoffText(prev: RunnerStep): string {
+  if (prev.skipped) return "It's turned off, so jobs go on";
+  if (prev.key === "machine") return "When every runner is busy or offline";
+  const label = RUNNER_LABELS[prev.key];
+  if ("limit" in prev && prev.limit) {
+    const kind = isFreeMinutesProvider(prev.key) ? "free" : "included";
+    return prev.limit.percent >= 100
+      ? `Once ${label}'s ${kind} minutes are used`
+      : `Once ${prev.limit.percent}% of ${label}'s ${kind} minutes are used`;
+  }
+  if ("spendLimit" in prev && prev.spendLimit)
+    return `Once $${prev.spendLimit.usd.toLocaleString("en-US")} is spent on ${label}`;
+  return `When ${label} can't start the job`;
+}
 
 /**
  * Why a step can never take a job, or null when it can: the same provider earlier in the order
