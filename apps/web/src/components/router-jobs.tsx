@@ -334,8 +334,8 @@ function Choice({
 }
 
 // A quiet text menu, like the runner order's spend cap: the value and a chevron, no outline. It
-// starts at its column's left edge so every row's values line up, and its hover only covers the
-// value. Disabled, it's the value alone.
+// sits at its column's right edge so every row's chevrons line up, and its hover only covers the
+// value. Disabled, it's the value alone, in the same spot.
 function Trigger({
   label,
   disabled,
@@ -349,13 +349,17 @@ function Trigger({
       aria-label={label}
       disabled={disabled}
       className={cn(
-        "inline-flex h-6 w-fit max-w-full min-w-0 items-center justify-self-start gap-1 rounded px-1.5 text-left text-[13px] whitespace-nowrap hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-60",
+        "inline-flex h-6 w-fit max-w-full min-w-0 items-center justify-self-end gap-1 rounded px-1.5 text-left text-[13px] whitespace-nowrap hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-60",
         className,
       )}
       {...props}
     >
       <span className="flex min-w-0 items-center gap-1.5">{children}</span>
-      {!disabled && <ChevronDownIcon aria-hidden className="size-3.5 shrink-0 opacity-60" />}
+      {/* Disabled, the chevron keeps its space so the value lines up with the menus above it. */}
+      <ChevronDownIcon
+        aria-hidden
+        className={cn("size-3.5 shrink-0 opacity-60", disabled && "invisible")}
+      />
     </button>
   );
 }
