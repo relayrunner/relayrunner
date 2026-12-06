@@ -104,7 +104,6 @@ These replace patterns that are built several ways today. Until they land, follo
 
 - Cells don't wrap. Truncate with `truncate` and put the full value in a `Tooltip`.
 - A cell shows the value only: "$10", "Free", "Unlimited", "8 vCPU". Units, periods and explanations live in the menu or the hover.
-- Drop column headings when every cell already says what it is.
 - Settings inside rows use quiet xs ghost triggers, never outlined buttons.
 - Numbers align right and use `tabular-nums`.
 - Long lists follow the "start small" principle: most recent first, the rest behind "All N" and a search.
@@ -140,7 +139,6 @@ Rules that came out of design reviews, newest first. Each one applies to new wor
 | 2026-12-06 | A bar only when something bounds it; unbounded amounts are plain text                       | Router usage column         |
 | 2026-12-06 | Calm by default: quiet xs ghost triggers, no extra text rows, no outlined buttons in tables | Router page                 |
 | 2026-12-06 | Big lists start small: the most recent item open, the rest behind "All N" and a search      | Router Jobs table           |
-| 2026-12-06 | Drop column headings when cells say what they are                                           | Router Jobs table           |
 | 2026-12-06 | Cells show the value only; units and periods live in the menu                               | Router spend caps           |
 | 2026-12-06 | A right rail stays light: one small card, one-line rows, no per-row bars                    | Router rail, Couldn't route |
 | 2026-12-03 | Brand colour only on the numbers; borders and fills stay neutral                            | Site provider pages         |
