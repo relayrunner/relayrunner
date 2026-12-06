@@ -36,6 +36,7 @@ const API_EVENTS = [
   "github.apps_unavailable",
   "provider.health_trial",
   "provider.health_changed",
+  "provider.app_not_detected",
   "provider.repo_trial",
   "provider.repo_missed",
   "provider.repo_recovered",

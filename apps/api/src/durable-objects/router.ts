@@ -248,9 +248,11 @@ export class Router extends DurableObject<Env> {
   private boatStarts = new StartBudget();
   // Groundbox's account (free minutes, holds), from the workspace's connection.
   private groundbox = new Recent<string, GroundboxReading>(1_000);
-  // The hosted providers whose GitHub App is installed on an org, by installation id; null when
-  // GitHub couldn't say.
-  private providerApps = new Recent<number, HostedProviderId[] | null>(1_000);
+  // The slugs of the GitHub Apps installed on an org, by installation id; null when GitHub couldn't
+  // say.
+  private orgApps = new Recent<number, string[] | null>(1_000);
+  // When each org and provider's undetected app was last logged, so the log comes once per read.
+  private appMissLogged = new Recent<string, true>(1_000);
 
   /**
    * The installation's GitHub token, shared by every pick, takeover and machine job of the
@@ -789,22 +791,22 @@ export class Router extends DurableObject<Env> {
 
   // Null when a hosted provider may take the repo's job, marking it as the repo's trial when it's
   // due one; else why it can't. The installed-apps check only covers orgs (GitHub lists an org's
-  // installed Apps, not a personal account's) and the providers in APP_CHECKED. Unknown never
-  // skips.
+  // installed Apps, not a personal account's) and only skips the providers in APP_CHECKED; for
+  // the rest it logs the org's app slugs. Unknown never skips.
   private async checkAccess(
     key: HostedProviderId,
     job: PickedJob,
     accountType: string | null,
     accountLogin: string | null,
   ): Promise<ProviderAccess | null> {
-    if (accountType === "Organization" && accountLogin && APP_CHECKED.includes(key)) {
-      const installed = await this.providerApps.get(
+    if (accountType === "Organization" && accountLogin) {
+      const slugs = await this.orgApps.get(
         job.installationId,
         APPS_TTL_MS,
         async () => {
           try {
             const token = await appInstallationToken(this.env, job.installationId);
-            return providersOfAppSlugs(await orgAppSlugs(token, accountLogin));
+            return await orgAppSlugs(token, accountLogin);
           } catch (error) {
             this.log.warn("github.apps_unavailable", "org's installed apps unavailable", {
               installationId: job.installationId,
@@ -815,7 +817,20 @@ export class Router extends DurableObject<Env> {
         },
         (apps) => apps !== null,
       );
-      if (installed && !installed.includes(key)) return { cause: "not_installed" };
+      if (slugs && !providersOfAppSlugs(slugs).includes(key)) {
+        if (APP_CHECKED.includes(key)) return { cause: "not_installed" };
+        // Not checked yet: the job still goes, and the org's real slugs are logged so a provider
+        // can join APP_CHECKED once a job it ran shows its slug matches.
+        void this.appMissLogged.get(`${job.installationId}:${key}`, APPS_TTL_MS, async () => {
+          this.log.info("provider.app_not_detected", "provider's GitHub App not among the org's", {
+            provider: key,
+            installationId: job.installationId,
+            org: accountLogin,
+            appSlugs: slugs,
+          });
+          return true;
+        });
+      }
     }
     const id = MISS_KEY + missId(key, job.repositoryId);
     const state = await this.ctx.storage.get<RepoMiss>(id);
