@@ -79,20 +79,6 @@ export function includedUsd(minutes: number, free?: FreeMinutes | null) {
   return dollars(minutes * (free?.usdPerMinute ?? BOAT_INCLUDED_MINUTE_USD));
 }
 
-/**
- * An amount of a provider's allowance: "2,400" (followed by `unit`), or for Boat, whose included
- * time reads in dollars, "$18.40".
- */
-export function allowanceAmount(
-  provider: FreeMinutesProvider,
-  minutes: number,
-  free?: FreeMinutes | null,
-) {
-  return provider === "boat"
-    ? includedUsd(minutes, free)
-    : Math.round(minutes).toLocaleString("en-US");
-}
-
 /** The whole allowance in words: "3,000 free minutes", or "$20 of included VM time". */
 export function allowanceTotal(provider: FreeMinutesProvider, free?: FreeMinutes | null) {
   const quota = free?.quotaMinutes ?? FREE_MINUTES[provider];
