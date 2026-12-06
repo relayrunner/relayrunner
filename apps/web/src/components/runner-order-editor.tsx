@@ -948,7 +948,7 @@ function CapCell({
           <ChevronDownIcon aria-hidden className="size-3.5 opacity-60" />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-72 p-3">
+      <PopoverContent align="start" className={options.soon ? "w-auto p-3" : "w-72 p-3"}>
         <CapMenu
           step={step}
           cap={cap}
@@ -1086,29 +1086,26 @@ function CapMenu({
           </span>
         )}
       </div>
-      <label className="flex items-center gap-2">
-        <span className="flex h-6 w-24 items-center gap-1 rounded-md border bg-background px-2 text-xs focus-within:border-ring">
-          <span className="text-muted-foreground">$</span>
-          <input
-            type="number"
-            inputMode="numeric"
-            min={options.zero.allowed ? 0 : 1}
-            max={100_000}
-            value={text}
-            placeholder={options.soon ? "0" : "None"}
-            aria-label={`${label} spend cap, dollars a month`}
-            disabled={!options.usd}
-            onChange={(event) => typed(event.target.value)}
-            className="w-full bg-transparent tabular-nums [appearance:textfield] focus-visible:outline-none disabled:opacity-60 [&::-webkit-inner-spin-button]:appearance-none"
-          />
-        </span>
-        <span className="text-xs text-muted-foreground">a month</span>
-        {options.soon && (
-          <span className="ml-auto rounded-md bg-accent px-1.5 text-[11px] text-muted-foreground">
-            Coming soon
+      {!options.soon && (
+        <label className="flex items-center gap-2">
+          <span className="flex h-6 w-24 items-center gap-1 rounded-md border bg-background px-2 text-xs focus-within:border-ring">
+            <span className="text-muted-foreground">$</span>
+            <input
+              type="number"
+              inputMode="numeric"
+              min={options.zero.allowed ? 0 : 1}
+              max={100_000}
+              value={text}
+              placeholder={options.soon ? "0" : "None"}
+              aria-label={`${label} spend cap, dollars a month`}
+              disabled={!options.usd}
+              onChange={(event) => typed(event.target.value)}
+              className="w-full bg-transparent tabular-nums [appearance:textfield] focus-visible:outline-none disabled:opacity-60 [&::-webkit-inner-spin-button]:appearance-none"
+            />
           </span>
-        )}
-      </label>
+          <span className="text-xs text-muted-foreground">a month</span>
+        </label>
+      )}
       <div role="radiogroup" aria-label={`${label} spend cap`} className="flex flex-wrap gap-1.5">
         {options.zero.allowed &&
           chip(
@@ -1121,7 +1118,7 @@ function CapMenu({
             "zero",
           )}
         {cap.kind === "percent" && chip(true, capLabel(cap), () => undefined, "percent")}
-        {(options.usd || options.soon) &&
+        {options.usd &&
           PRESETS.map((usdCap) =>
             chip(
               cap.kind === "usd" && cap.usd === usdCap,
@@ -1144,6 +1141,12 @@ function CapMenu({
           "none",
         )}
       </div>
+      {options.soon && (
+        <span className="flex items-center gap-2 text-xs text-muted-foreground">
+          Dollar amounts
+          <span className="rounded-md bg-accent px-1.5 text-[11px]">Coming soon</span>
+        </span>
+      )}
       {!options.zero.allowed && options.zero.blocked ? (
         <span className="text-xs text-muted-foreground">
           {options.zero.blocked}{" "}
