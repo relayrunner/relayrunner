@@ -6,10 +6,9 @@ The colours and fonts come from the site's design system in [apps/site/DESIGN.md
 
 ## Principles
 
-1. **Calm by default.** A page shows its data and the few controls that change it. Controls inside tables are quiet until hovered.
-2. **No explainer text.** If a screen needs a paragraph to make sense, fix the layout. Titles, legends, labels and short data notes carry the meaning.
-3. **Numbers first.** Lead with the figure people came for, and give it a true chart form or a plain number. Never decorate a number.
-4. **Mockups look like the real app.** Explore designs inside the running app with sample data, not in hand-drawn boards that look different.
+1. **No explainer text.** If a screen needs a paragraph to make sense, fix the layout. Titles, legends, labels and short data notes carry the meaning.
+2. **Numbers first.** Lead with the figure people came for, and give it a true chart form or a plain number. Never decorate a number.
+3. **Mockups look like the real app.** Explore designs inside the running app with sample data, not in hand-drawn boards that look different.
 
 ## Tokens
 
@@ -27,7 +26,7 @@ Tokens live in [src/styles.css](src/styles.css). Use the Tailwind names, never r
 | Del       | `text-destructive`, `bg-destructive`       | Failed, over a limit, destructive actions                        |
 | Job types | `--job-*`                                  | Job type series in charts, in the order `lib/job-types.ts` gives |
 
-Colour carries state, not decoration. Green on a change means "better" only where the page has a reason to judge; otherwise changes are neutral (see the taste log).
+Colour carries state, not decoration.
 
 ### Type
 
@@ -51,7 +50,7 @@ Radius is 10px (`rounded-lg`) for cards and panels, `rounded-md` for controls, `
 
 - **Header.** Every page starts with `PageHeader` (title plus one optional action). No subtitle paragraph unless the page has no other way to say what it's for.
 - **Sections.** Each section gets one heading and its content. No description under the heading. Actions for a section sit at the right end of its heading row.
-- **Main column and rail.** A page with a summary beside its main content uses a right rail. The rail's top lines up with the main column's top, and it holds small, light cards (one-line rows, no progress bars per row).
+- **Main column and rail.** A page with a summary beside its main content uses a right rail. The rail's top lines up with the main column's top.
 - **Tabs.** Use page tabs only when the views answer different questions. Don't split one table across tabs.
 - **Phones.** Every page works at 390px. Tables keep their first column readable; wide tables scroll inside their own wrapper.
 
@@ -102,15 +101,12 @@ These replace patterns that are built several ways today. Until they land, follo
 ## Tables
 
 - Cells don't wrap. Truncate with `truncate` and put the full value in a `Tooltip`.
-- A cell shows the value only: "$10", "Free", "Unlimited", "8 vCPU". Units, periods and explanations live in the menu or the hover.
-- Settings inside rows use quiet xs ghost triggers, never outlined buttons.
 - Numbers align right and use `tabular-nums`.
 
 ## Charts
 
 - Use the shadcn `chart` wrappers in `components/ui/chart.tsx` and the shared hover card.
 - A legend or a key (a "Median" swatch, a dashed "GitHub median") instead of a caption.
-- No spark lines in tables.
 - Thin bars for shares; a range bar for spread; a line for a level over time.
 
 ## Copy in the UI
@@ -132,19 +128,9 @@ The writing rules in [AGENTS.md](../../AGENTS.md#writing-copy) apply. On top of 
 
 Rules that came out of design reviews, newest first. Each one applies to new work, not only the page where it was decided.
 
-| Date       | Rule                                                                                        | Where it came up            |
-| ---------- | ------------------------------------------------------------------------------------------- | --------------------------- |
-| 2026-12-06 | A bar only when something bounds it; unbounded amounts are plain text                       | Router usage column         |
-| 2026-12-06 | Calm by default: quiet xs ghost triggers, no extra text rows, no outlined buttons in tables | Router page                 |
-| 2026-12-06 | Cells show the value only; units and periods live in the menu                               | Router spend caps           |
-| 2026-12-06 | A right rail stays light: one small card, one-line rows, no per-row bars                    | Router rail, Couldn't route |
-| 2026-12-03 | Brand colour only on the numbers; borders and fills stay neutral                            | Site provider pages         |
-| 2026-12-03 | No mono uppercase kicker labels or pill-chip filter rows                                    | Site /integrations          |
-| 2026-12-03 | Don't single out a provider as worse in visuals or copy                                     | Site and marketing          |
-| 2026-11-29 | No explainer text; fix the layout instead                                                   | Workflow page               |
-| 2026-11-29 | No tinted brand headers on cards                                                            | Runners cloud cards         |
-| 2026-11-23 | Cards in a row share one height, with the footer pinned                                     | Runners cloud cards         |
-| 2026-11-23 | Changes are neutral; colour is a quiet hint, never a wall of green                          | Workflow page               |
-| 2026-11-22 | No text wrapping in table cells                                                             | Workflow page               |
-| 2026-11-22 | No spark lines in tables                                                                    | Performance page            |
-| 2026-11-21 | Mockups look like the real app; prefer prototypes in the app                                | Router spend caps           |
+| Date       | Rule                                                         | Where it came up   |
+| ---------- | ------------------------------------------------------------ | ------------------ |
+| 2026-12-03 | Don't single out a provider as worse in visuals or copy      | Site and marketing |
+| 2026-11-29 | No explainer text; fix the layout instead                    | Workflow page      |
+| 2026-11-22 | No text wrapping in table cells                              | Workflow page      |
+| 2026-11-21 | Mockups look like the real app; prefer prototypes in the app | Router spend caps  |
