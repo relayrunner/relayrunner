@@ -130,7 +130,7 @@ export function RouterJobs({
 
 /** A quiet label over the vCPU or Runs on menus. */
 export function ColumnHeading({ children }: { children: React.ReactNode }) {
-  return <span className="pl-2.5 text-xs font-normal text-muted-foreground">{children}</span>;
+  return <span className="pl-1.5 text-xs font-normal text-muted-foreground">{children}</span>;
 }
 
 /** A repo's header over its jobs: clicking it folds them away or opens them again. */
@@ -341,26 +341,29 @@ function Choice({
   );
 }
 
-// An outline button that fills its column: the menu's trigger, or a disabled stand-in.
+// A quiet text menu, like the runner order's spend cap: the value and a chevron, no outline. It
+// fills its column so every row's values line up. Disabled, it's the value alone.
 function Trigger({
   label,
   disabled,
   children,
+  className,
   ...props
 }: React.ComponentProps<"button"> & { label: string }) {
   return (
-    <Button
+    <button
       type="button"
-      variant="outline"
-      size="xs"
       aria-label={label}
       disabled={disabled}
-      className="w-full justify-between gap-0.5 pr-1 pl-2 text-xs font-normal"
+      className={cn(
+        "flex h-6 w-full min-w-0 items-center gap-1 rounded px-1.5 text-left text-[13px] whitespace-nowrap hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-60",
+        className,
+      )}
       {...props}
     >
       <span className="flex min-w-0 items-center gap-1.5">{children}</span>
-      <ChevronDownIcon aria-hidden className="size-3.5 text-muted-foreground" />
-    </Button>
+      {!disabled && <ChevronDownIcon aria-hidden className="size-3.5 shrink-0 opacity-60" />}
+    </button>
   );
 }
 
