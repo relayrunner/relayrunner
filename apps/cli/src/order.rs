@@ -493,9 +493,35 @@ pub fn command(rest: &[String]) -> Result<(), Error> {
         println!("You kept the current runner order.");
         return Ok(());
     }
-    let changed = request(&mut session, method, &path, ws, body.as_ref())?;
-    println!("\n{}", describe(&read_current(&changed)?, &target));
+    let changed = read_current(&request(&mut session, method, &path, ws, body.as_ref())?)?;
+    println!("\n{}", describe(&changed, &target));
+    if args.action == Action::Set {
+        for warning in dropped(&args.steps, &changed.order.steps) {
+            eprintln!("{warning}");
+        }
+    }
     Ok(())
+}
+
+/// What the API left out of the order it saved. It drops a cap the provider doesn't take
+/// instead of refusing it, so compare what was sent with what came back.
+fn dropped(sent: &[Step], saved: &[Step]) -> Vec<String> {
+    let mut out = Vec::new();
+    if sent.len() == saved.len() {
+        for (i, (s, v)) in sent.iter().zip(saved).enumerate() {
+            let (n, key) = (i + 1, &s.key);
+            if s.limit.is_some() && v.limit.is_none() {
+                out.push(format!("Warning: The API saved step {n} ({key}) without its minutes cap, because {key} doesn't take one."));
+            }
+            if s.spend_limit.is_some() && v.spend_limit.is_none() {
+                out.push(format!("Warning: The API saved step {n} ({key}) without its spend cap, because {key} doesn't take one."));
+            }
+        }
+    }
+    if out.is_empty() && sent != saved {
+        out.push("Warning: The saved order differs from the one you sent. Check it above.".into());
+    }
+    out
 }
 
 #[cfg(test)]
@@ -512,6 +538,34 @@ mod tests {
             "version": "version-1", "isDefault": is_default
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn warns_about_caps_the_api_dropped() {
+        let sent = args(&["set", "depot:80%", "runloft:$5", "github"])
+            .unwrap()
+            .steps;
+        let saved = current(
+            json!([{ "key": "depot" }, { "key": "runloft", "spendLimit": { "usd": 5 } }, { "key": "github" }]),
+            "workspace",
+            false,
+        );
+        assert_eq!(
+            dropped(&sent, &saved.order.steps),
+            vec![
+                "Warning: The API saved step 1 (depot) without its minutes cap, because depot doesn't take one."
+            ]
+        );
+        let same = current(
+            json!([{ "key": "depot", "limit": { "percent": 80 } }, { "key": "runloft", "spendLimit": { "usd": 5 } }, { "key": "github" }]),
+            "workspace",
+            false,
+        );
+        assert!(dropped(&sent, &same.order.steps).is_empty());
+        assert_eq!(
+            dropped(&sent, &saved.order.steps[..1]),
+            vec!["Warning: The saved order differs from the one you sent. Check it above."]
+        );
     }
 
     #[test]
