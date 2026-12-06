@@ -1,19 +1,8 @@
-export type { BillingEvent, BillingLog } from "./log.ts";
+// What the API uses. stripeClient and webhookCrypto are for tests that sign events.
 export { stripeStatus, type StripeStatus } from "./status.ts";
-export {
-  type Secret,
-  STRIPE_API_VERSION,
-  stripeClient,
-  type StripeEvent,
-  stripeMode,
-  type StripeMode,
-  type StripeSecrets,
-  webhookCrypto,
-} from "./stripe.ts";
+export { STRIPE_API_VERSION, stripeClient, type StripeEvent, webhookCrypto } from "./stripe.ts";
 export {
   handleStripeEvent,
-  type HandleResult,
-  type ReceivedStripeEvent,
   type StripeEventStore,
   type StripeHandler,
   verifyStripeEvent,

@@ -7,15 +7,7 @@
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { isMissingTable, schema, type Db } from "./db/index.ts";
 import { isOperator, MANAGER_ROLES } from "./auth/roles.ts";
-import {
-  isNotificationType,
-  NOTIFICATION_TYPES,
-  type NotificationType,
-} from "@relayrunner/email/catalog";
-
-// The types, their defaults and their copy live in @relayrunner/email/catalog, shared with the
-// dashboard and the MCP server.
-export { isNotificationType, NOTIFICATION_TYPES, type NotificationType };
+import { NOTIFICATION_TYPES, type NotificationType } from "@relayrunner/email/catalog";
 
 /** The types this user can choose: operator alerts only for operators. */
 export function notificationTypesFor(user: { role?: string | null }) {

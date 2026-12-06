@@ -437,6 +437,9 @@ importers:
 
   packages/api-types:
     dependencies:
+      '@relayrunner/machine-protocol':
+        specifier: workspace:*
+        version: link:../machine-protocol
       '@relayrunner/providers':
         specifier: workspace:*
         version: link:../providers
@@ -446,6 +449,9 @@ importers:
       '@relayrunner/errors':
         specifier: workspace:*
         version: link:../errors
+      '@relayrunner/log':
+        specifier: workspace:*
+        version: link:../log
       stripe:
         specifier: ^23.2.0
         version: 23.2.0(@types/node@22.20.5)

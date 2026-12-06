@@ -78,12 +78,10 @@ export async function handleStripeEvent(
     store,
     log,
     handlers = {},
-    now = new Date(),
   }: {
     store: StripeEventStore;
     log: BillingLog;
     handlers?: Partial<Record<string, StripeHandler>>;
-    now?: Date;
   },
 ): Promise<HandleResult> {
   const object = event.data.object as { id?: unknown };
@@ -93,7 +91,7 @@ export async function handleStripeEvent(
     livemode: event.livemode,
     objectId: typeof object.id === "string" ? object.id : null,
     stripeCreatedAt: new Date(event.created * 1000),
-    receivedAt: now,
+    receivedAt: new Date(),
   });
   if (processed) return "duplicate";
 

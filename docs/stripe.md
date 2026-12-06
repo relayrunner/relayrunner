@@ -1,6 +1,6 @@
 # Stripe
 
-The Stripe code lives in its own package, `packages/billing` (`@relayrunner/billing`): one client, the webhook's signature check and event handling, and the operator status check. The package doesn't touch D1 or Worker bindings; the API passes in its Secrets Store bindings, its logger, and an event store over the `stripe_event` table (`apps/api/src/billing.ts`). Nothing charges anyone yet: billing builds on these pieces.
+The Stripe code lives in its own package, `packages/billing` (`@relayrunner/billing`): one client, the webhook's signature check and event handling, and the operator status check. The package doesn't touch D1 or Worker bindings; the API passes in its Secrets Store bindings, its logger, and an event store over the `stripe_event` table (`apps/api/src/stripe-event-store.ts`). Nothing charges anyone yet: billing builds on these pieces.
 
 ## What's here
 

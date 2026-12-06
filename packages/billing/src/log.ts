@@ -1,14 +1,12 @@
-/** What billing logs. The API's logger takes these events (apps/api/src/log.ts). */
-export type BillingEvent =
-  | "stripe.event_received"
-  | "stripe.event_failed"
-  | "stripe.signature_invalid";
+import type { Logger } from "@relayrunner/log";
 
-type Write = (event: BillingEvent, msg: string, fields?: Record<string, unknown>) => void;
+/** What billing logs. The API's logger takes these events (API_EVENTS in apps/api/src/log.ts). */
+export const BILLING_EVENTS = [
+  "stripe.event_received",
+  "stripe.event_failed",
+  "stripe.signature_invalid",
+] as const;
+export type BillingEvent = (typeof BILLING_EVENTS)[number];
 
 /** The logger the API passes in. */
-export interface BillingLog {
-  info: Write;
-  warn: Write;
-  error: Write;
-}
+export type BillingLog = Pick<Logger<BillingEvent>, "info" | "warn" | "error">;

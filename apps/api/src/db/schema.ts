@@ -2093,7 +2093,7 @@ export const evaluation = sqliteTable(
   ],
 );
 
-// Stripe events the webhook (@relayrunner/billing, stored by src/billing.ts) has received, one row per event id. Stripe
+// Stripe events the webhook (@relayrunner/billing, stored by src/stripe-event-store.ts) has received, one row per event id. Stripe
 // delivers at least once and retries for days, so this is what makes handling an event happen once:
 // a redelivery of a processed event is acknowledged and skipped. Only what identifies the event is
 // kept; the payload stays in Stripe (Workbench › Events).

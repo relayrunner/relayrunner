@@ -25,7 +25,7 @@ import { decodeProtectedHeader } from "jose";
 import type { Auth, Session } from "./auth.ts";
 import { createDb, schema, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import { NOTIFICATION_TYPES, type NotificationType } from "../notifications.ts";
+import { NOTIFICATION_TYPES, type NotificationType } from "@relayrunner/email/catalog";
 import { and, desc, eq, gt } from "drizzle-orm";
 
 const AGENT_READ_SCOPE = "workspace:read";

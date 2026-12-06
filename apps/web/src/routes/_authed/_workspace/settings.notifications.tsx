@@ -20,12 +20,14 @@ export const Route = createFileRoute("/_authed/_workspace/settings/notifications
   component: NotificationSettingsPage,
 });
 
+type KnownSetting = NotificationSetting & { type: NotificationType };
+
 function NotificationSettingsPage() {
   const { user } = Route.useRouteContext();
   const { notifications } = Route.useLoaderData();
   // The API lists them in order, operator alerts only for operators; a type this build doesn't know
   // yet is left out.
-  const known = notifications.filter((n) => isNotificationType(n.type));
+  const known = notifications.filter((n): n is KnownSetting => isNotificationType(n.type));
   const yours = known.filter((n) => !n.operator);
   const operator = known.filter((n) => n.operator);
 
@@ -56,7 +58,7 @@ function EmailCard({
 }: {
   title: string;
   description?: string;
-  settings: NotificationSetting[];
+  settings: KnownSetting[];
 }) {
   return (
     <Card className="py-4">
@@ -73,12 +75,12 @@ function EmailCard({
   );
 }
 
-function EmailToggle({ setting }: { setting: NotificationSetting }) {
+function EmailToggle({ setting }: { setting: KnownSetting }) {
   const [enabled, setEnabled] = useState(setting.enabled);
   const [workspaces, setWorkspaces] = useState(setting.workspaces ?? []);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { label, description } = NOTIFICATION_TYPES[setting.type as NotificationType];
+  const { label, description } = NOTIFICATION_TYPES[setting.type];
   // With two or more workspaces, each gets its own switch; this one then turns them all on or off.
   const perWorkspace = workspaces.length > 1;
   const on = perWorkspace ? workspaces.every((w) => w.enabled) : enabled;

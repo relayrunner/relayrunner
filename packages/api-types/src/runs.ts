@@ -1,7 +1,11 @@
 // GET /api/runs, /api/runs/jobs and a run's jobs (apps/api/src/reports/runs.ts and job-times.ts),
 // as the dashboard reads them. Times are epoch ms.
 import type { RunAgent } from "./agents.ts";
+import type { JobUsage } from "@relayrunner/machine-protocol";
 import type { Environment } from "./job-times.ts";
+
+// The CPU and memory a job used, as the connected machine that ran it sampled them.
+export type { JobUsage };
 
 export type RunStatus = "queued" | "in_progress" | "completed";
 
@@ -109,21 +113,6 @@ export interface JobRun {
   queuedAt: number | null;
   startedAt: number;
   completedAt: number;
-}
-
-/**
- * The CPU and memory a job used, as the connected machine that ran it sampled them (JobUsage in
- * @relayrunner/machine-protocol, which validates it). CPU is a share (0 to 1) of the job's `cpus`;
- * memory is in MB, out of `memoryMb`.
- */
-export interface JobUsage {
-  cpuP95: number;
-  cpuPeak: number;
-  memoryP95Mb: number;
-  memoryPeakMb: number;
-  cpus: number;
-  memoryMb: number;
-  samples: number;
 }
 
 /** A job in the History page's job list: a run of one job, with what it belongs to. */

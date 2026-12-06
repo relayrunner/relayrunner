@@ -11,7 +11,7 @@ import {
   type StripeHandler,
   webhookCrypto,
 } from "@relayrunner/billing";
-import { stripeEventStore } from "./billing.ts";
+import { stripeEventStore } from "./stripe-event-store.ts";
 import { log } from "./log.ts";
 import * as testing from "./testing.ts";
 import { accessEnv, accessJwt } from "./testing-access.ts";

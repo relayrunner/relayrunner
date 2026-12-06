@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { handleStripeEvent, verifyStripeEvent } from "@relayrunner/billing";
 import type { AppEnv } from "../app.ts";
-import { stripeEventStore } from "../billing.ts";
+import { stripeEventStore } from "../stripe-event-store.ts";
 import { createDb } from "../db/index.ts";
 import { log } from "../log.ts";
 
