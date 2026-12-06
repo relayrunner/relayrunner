@@ -1,12 +1,12 @@
 # Stripe
 
-The API talks to Stripe through one client (`apps/api/src/stripe/client.ts`) and receives Stripe's events at one webhook endpoint (`apps/api/src/stripe/webhook.ts`). Nothing charges anyone yet: billing builds on these two pieces.
+The Stripe code lives in its own package, `packages/billing` (`@relayrunner/billing`): one client, the webhook's signature check and event handling, and the operator status check. The package doesn't touch D1 or Worker bindings; the API passes in its Secrets Store bindings, its logger, and an event store over the `stripe_event` table (`apps/api/src/billing.ts`). Nothing charges anyone yet: billing builds on these pieces.
 
 ## What's here
 
-- **Client.** `stripeClient(env)` returns a Stripe SDK client that uses `fetch`, so it runs on Workers. It throws `STRIPE_NOT_CONFIGURED` until `STRIPE_SECRET_KEY` exists in the Secrets Store. The mode (sandbox or live) comes from the key's prefix.
-- **API version.** The `stripe` package pins the API version it sends (`Stripe.API_VERSION`). To move to a newer version, upgrade the package, then set the webhook endpoint to the same version.
-- **Webhook.** `POST /api/stripe/webhook` on the API Worker checks the `Stripe-Signature` header against `STRIPE_WEBHOOK_SECRET`, records the event in `stripe_event`, and runs the handler for its type from `STRIPE_HANDLERS`. There are no handlers yet, so each event is recorded and acknowledged.
+- **Client.** `stripeClient(secrets)` returns a Stripe SDK client that uses `fetch`, so it runs on Workers. It throws `STRIPE_NOT_CONFIGURED` until `STRIPE_SECRET_KEY` exists in the Secrets Store. The mode (sandbox or live) comes from the key's prefix.
+- **API version.** The `stripe` package pins the API version it sends (`STRIPE_API_VERSION`). To move to a newer version, upgrade the package, then set the webhook endpoint to the same version.
+- **Webhook.** `POST /api/stripe/webhook` on the API Worker checks the `Stripe-Signature` header against `STRIPE_WEBHOOK_SECRET`, records the event in `stripe_event`, and runs the handler for its type, from the `handlers` the API passes to `handleStripeEvent`. There are no handlers yet, so each event is recorded and acknowledged.
   - Stripe delivers each event at least once, so a redelivery of an event that was already processed is acknowledged and skipped. Write handlers so running one twice does no harm.
   - A handler that throws makes the endpoint answer 500. The event keeps its error in `stripe_event.error`, and Stripe retries it with backoff for up to three days.
   - Until the signing secret is set, the endpoint answers 503, so Stripe keeps retrying instead of dropping events.

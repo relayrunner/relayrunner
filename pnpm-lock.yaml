@@ -138,6 +138,9 @@ importers:
       '@relayrunner/api-types':
         specifier: workspace:*
         version: link:../../packages/api-types
+      '@relayrunner/billing':
+        specifier: workspace:*
+        version: link:../../packages/billing
       '@relayrunner/blacksmith-cli':
         specifier: workspace:*
         version: link:../../packages/blacksmith-cli
@@ -180,9 +183,6 @@ importers:
       jose:
         specifier: ^6.2.15
         version: 6.2.15
-      stripe:
-        specifier: ^23.2.0
-        version: 23.2.0(@types/node@22.20.5)
       yaml:
         specifier: ^2.9.1
         version: 2.9.1
@@ -440,6 +440,15 @@ importers:
       '@relayrunner/providers':
         specifier: workspace:*
         version: link:../providers
+
+  packages/billing:
+    dependencies:
+      '@relayrunner/errors':
+        specifier: workspace:*
+        version: link:../errors
+      stripe:
+        specifier: ^23.2.0
+        version: 23.2.0(@types/node@22.20.5)
 
   packages/blacksmith-cli: {}
 

@@ -1,11 +1,18 @@
-import Stripe from "stripe";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { app } from "./app.ts";
 import { createDb } from "./db/index.ts";
 import type { Env } from "./env.ts";
 import type { AdminStripeStatus } from "./routes/admin-stripe.ts";
-import { stripeClient, stripeMode, webhookCrypto } from "./stripe/client.ts";
-import { handleStripeEvent, type StripeHandler } from "./stripe/webhook.ts";
+import {
+  handleStripeEvent,
+  STRIPE_API_VERSION,
+  stripeClient,
+  type StripeEvent,
+  type StripeHandler,
+  webhookCrypto,
+} from "@relayrunner/billing";
+import { stripeEventStore } from "./billing.ts";
+import { log } from "./log.ts";
 import * as testing from "./testing.ts";
 import { accessEnv, accessJwt } from "./testing-access.ts";
 
@@ -42,7 +49,7 @@ function event(type = "customer.created", object: object = { id: "cus_1", object
     type,
     livemode: false,
     created: 1764892800,
-    api_version: Stripe.API_VERSION,
+    api_version: STRIPE_API_VERSION,
     data: { object },
   };
 }
@@ -70,23 +77,6 @@ const row = (id: string) =>
     processed_at: number | null;
     error: string | null;
   }>();
-
-describe("stripeMode", () => {
-  test("reads the mode from the key's prefix", () => {
-    expect(stripeMode("sk_test_abc")).toBe("test");
-    expect(stripeMode("rk_test_abc")).toBe("test");
-    expect(stripeMode("rk_live_abc")).toBe("live");
-    expect(stripeMode("pk_test_abc")).toBeNull();
-    expect(stripeMode(undefined)).toBeNull();
-  });
-
-  test("no client without a key", async () => {
-    await expect(stripeClient({})).rejects.toMatchObject({ code: "STRIPE_NOT_CONFIGURED" });
-    await expect(stripeClient({ STRIPE_SECRET_KEY: secret() })).rejects.toMatchObject({
-      code: "STRIPE_NOT_CONFIGURED",
-    });
-  });
-});
 
 describe("POST /api/stripe/webhook", () => {
   test("records a signed event and acknowledges it", async () => {
@@ -136,21 +126,21 @@ describe("POST /api/stripe/webhook", () => {
 
 describe("handleStripeEvent", () => {
   test("a failing handler leaves the event unprocessed so the retry runs it", async () => {
-    const db = createDb(env.DB);
-    const body = event("checkout.session.completed", { id: "cs_1" }) as unknown as Stripe.Event;
+    const store = stripeEventStore(createDb(env.DB));
+    const body = event("checkout.session.completed", { id: "cs_1" }) as unknown as StripeEvent;
     let calls = 0;
     const handler: StripeHandler = async () => {
       calls += 1;
       if (calls === 1) throw new Error("D1 blip");
     };
-    const handlers = { "checkout.session.completed": handler };
+    const options = { store, log, handlers: { "checkout.session.completed": handler } };
 
-    await expect(handleStripeEvent(db, env, body, handlers)).rejects.toThrow("D1 blip");
+    await expect(handleStripeEvent(body, options)).rejects.toThrow("D1 blip");
     expect(await row(body.id)).toMatchObject({ processed_at: null, error: "D1 blip" });
 
-    expect(await handleStripeEvent(db, env, body, handlers)).toBe("processed");
+    expect(await handleStripeEvent(body, options)).toBe("processed");
     expect(await row(body.id)).toMatchObject({ error: null });
-    expect(await handleStripeEvent(db, env, body, handlers)).toBe("duplicate");
+    expect(await handleStripeEvent(body, options)).toBe("duplicate");
     expect(calls).toBe(2);
   });
 });
@@ -175,7 +165,7 @@ describe("GET /api/admin/stripe", () => {
     const result = await status(env);
     expect(result).toMatchObject({
       mode: "test",
-      apiVersion: Stripe.API_VERSION,
+      apiVersion: STRIPE_API_VERSION,
       keyWorks: true,
       keyError: null,
       webhookSecretSet: true,

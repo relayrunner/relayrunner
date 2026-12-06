@@ -141,7 +141,7 @@ export interface Env extends AccessEnv {
   // Groundbox in one click. Groundbox's apps are public clients, so there's no secret. Without the
   // id, Groundbox connects only with a pasted API key, as before.
   GROUNDBOX_OAUTH_CLIENT_ID?: string;
-  // Stripe (src/stripe/client.ts, docs/stripe.md), both from the Secrets Store. The API key (a
+  // Stripe (@relayrunner/billing, docs/stripe.md), both from the Secrets Store. The API key (a
   // restricted key, rk_test_... in the sandbox, rk_live_... in live mode) and the signing secret
   // (whsec_...) of the webhook endpoint at /api/stripe/webhook. Until they're created, Stripe calls
   // and the webhook answer STRIPE_NOT_CONFIGURED.
