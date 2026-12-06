@@ -225,7 +225,7 @@ const COMMANDS: &[Command] = &[
             ("--yes", "Save or reset without asking for confirmation"),
             (
                 "<step>",
-                "Use provider[:cap][:skip], such as machine, github:80%, runloft:$5 or groundbox:80%:skip. Quote steps containing $. Caps use 1-100% or $1-$100000 in whole dollars.",
+                "Use provider[:cap][:skip], such as github:80% or runloft:$5:skip. Caps use N% or $N in whole numbers; the API checks provider support and ranges. Use machine for both kinds of self-hosted runner, or machine:personal and machine:shared, each optionally followed by :skip. Include each kind at most once. Quote steps containing $.",
             ),
         ],
     ),

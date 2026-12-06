@@ -1,7 +1,8 @@
 //! Signs the CLI in as an agent with the OAuth device grant (docs/agent-device-sign-in.md), for
 //! commands that read or change a workspace's settings, such as `relayrunner order`. The tokens
-//! live in `agent.json` beside `machine.json`, which this never reads: the machine token can't
-//! change settings, and the person picks the workspaces and allows changes in Settings › Agents.
+//! live in `agent.json` beside `machine.json`. The machine token can't change settings, and the
+//! person picks the workspaces and allows changes in Settings › Agents. On a runner whose jobs
+//! use the host, sign-in warns that those jobs can read it.
 
 use crate::api::{self, Reply};
 use crate::credentials;
@@ -197,6 +198,18 @@ fn show_code(url: &str, code: &str) {
     login::open_browser(url);
 }
 
+/// Linux and Intel Macs always run jobs on the host (isolated::unsupported_reason), so a saved
+/// runner sign-in there means jobs can read `agent.json`. Apple silicon runs them in VMs unless
+/// connected with --no-isolated or --macos, which isn't recorded, so it gets no warning.
+fn runner_warning(machine_file: &Path, os: &str, arch: &str) -> Option<&'static str> {
+    if !machine_file.try_exists().unwrap_or(true) {
+        return None;
+    }
+    (os == "linux" || (os == "macos" && arch == "x86_64")).then_some(
+        "Warning: This machine runs jobs on the host, so they can use the CLI's sign-in once Allow changes is on. Turn Allow changes off or disconnect in Settings › Agents.",
+    )
+}
+
 /// The device-grant sign-in: ask for a code, show it, and poll until the person approves it.
 /// `saved` is the client id from an earlier sign-in, reused so the new grant replaces the old one.
 fn sign_in(file: &Path, server: &str, saved: Option<&str>) -> Result<Session, Error> {
@@ -271,6 +284,13 @@ fn sign_in(file: &Path, server: &str, saved: Option<&str>) -> Result<Session, Er
                     .ok_or_else(|| sign_in_failed("the gateway sent no tokens"))?;
                 save_to(file, &session)?;
                 ui::stop_spinner("Signed in", true);
+                if let Some(warning) = runner_warning(
+                    &file.with_file_name("machine.json"),
+                    std::env::consts::OS,
+                    std::env::consts::ARCH,
+                ) {
+                    eprintln!("{warning}");
+                }
                 return Ok(session);
             }
             // A network blip or a server error: try again on the next tick.
@@ -423,6 +443,31 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
+
+    #[test]
+    fn warns_only_where_saved_runners_use_the_host() {
+        let dir = std::env::temp_dir().join(format!("rr-agent-warning-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("machine.json");
+        for (os, arch) in [
+            ("linux", "aarch64"),
+            ("macos", "x86_64"),
+            ("macos", "aarch64"),
+        ] {
+            assert_eq!(runner_warning(&file, os, arch), None);
+        }
+        std::fs::write(&file, "{}").unwrap();
+        let host_warning = "Warning: This machine runs jobs on the host, so they can use the CLI's sign-in once Allow changes is on. Turn Allow changes off or disconnect in Settings › Agents.";
+        for (os, arch) in [
+            ("linux", "aarch64"),
+            ("linux", "x86_64"),
+            ("macos", "x86_64"),
+        ] {
+            assert_eq!(runner_warning(&file, os, arch), Some(host_warning));
+        }
+        assert_eq!(runner_warning(&file, "macos", "aarch64"), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     fn session(expires_at: u64) -> Session {
         Session {

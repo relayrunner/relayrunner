@@ -7,50 +7,41 @@ use crate::ui;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-const USAGE: &str = "Usage: relayrunner order [--workspace ID] [--repo OWNER/NAME] [--json]\n       relayrunner order set <step>... [--workspace ID] [--repo OWNER/NAME] [--version V] [--yes]\n       relayrunner order reset --repo OWNER/NAME [--workspace ID] [--yes]\nSteps: provider[:cap][:skip], such as github:80%, runloft:$5 or groundbox:80%:skip. Caps use 1-100% or $1-$100000 in whole dollars. Quote steps containing $ in your shell.";
+const USAGE: &str = "Usage: relayrunner order [--workspace ID] [--repo OWNER/NAME] [--json]\n       relayrunner order set <step>... [--workspace ID] [--repo OWNER/NAME] [--version V] [--yes]\n       relayrunner order reset --repo OWNER/NAME [--workspace ID] [--yes]\nSteps: provider[:cap][:skip], such as github:80%, runloft:$5 or groundbox:80%:skip. Caps use N% or $N in whole numbers; the API checks provider support and ranges. Use machine for both kinds of self-hosted runner, or machine:personal and machine:shared, each optionally followed by :skip. Include each kind at most once. Quote steps containing $ in your shell.";
 
-// RUNNER_KEYS and RUNNER_LABELS in packages/runner-order/src/core.ts, with names from
-// packages/providers/src/index.ts. Namespace and RunsOn have no list prices.
-const PROVIDERS: &[(&str, &str)] = &[
-    ("machine", "Self-hosted"),
-    ("github", "GitHub-hosted"),
-    ("blacksmith", "Blacksmith"),
-    ("depot", "Depot"),
-    ("namespace", "Namespace"),
-    ("warpbuild", "WarpBuild"),
-    ("ubicloud", "Ubicloud"),
-    ("boat", "Boat"),
-    ("runs-on", "RunsOn"),
-    ("starsling", "StarSling"),
-    ("monkci", "Monk CI"),
-    ("runloft", "Runloft"),
-    ("latchkey", "Latchkey"),
-    ("berrybox", "BerryBox"),
-    ("celesto", "Celesto"),
-    ("instabox", "InstaBox"),
-    ("lizard", "Lizard"),
-    ("groundbox", "Groundbox"),
-    ("checklane", "Checklane"),
-    ("avrea", "Avrea"),
-    ("luxor", "Luxor"),
-    ("flamewill", "FlameWill"),
-    ("homemade", "Homemade"),
-];
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum MachineRunners {
+    Personal,
+    Shared,
+}
+
+impl MachineRunners {
+    // MACHINE_RUNNER_LABELS in packages/runner-order/src/core.ts.
+    fn label(self) -> &'static str {
+        match self {
+            Self::Personal => "Personal runners",
+            Self::Shared => "Shared runners",
+        }
+    }
+}
 
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
 struct MinutesLimit {
-    percent: u32,
+    percent: u64,
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
 struct SpendLimit {
-    usd: u32,
+    usd: u64,
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct Step {
     key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    runners: Option<MachineRunners>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     limit: Option<MinutesLimit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -67,24 +58,22 @@ fn usage(message: impl Into<String>) -> Error {
     Error::new("USAGE", message)
 }
 
-fn number(value: &str, max: u32) -> Option<u32> {
+fn number(value: &str) -> Option<u64> {
     if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    value.parse().ok().filter(|n| (1..=max).contains(n))
+    value.parse().ok()
 }
 
 fn parse_step(value: &str) -> Result<Step, Error> {
     let mut parts = value.split(':');
     let key = parts.next().unwrap_or_default();
-    if !PROVIDERS.iter().any(|(id, _)| *id == key) {
-        return Err(usage(format!(
-            "Unknown runner {key:?}. Use one of: {}.",
-            PROVIDERS.iter().map(|p| p.0).collect::<Vec<_>>().join(", ")
-        )));
+    if key.is_empty() || key.starts_with('-') || key.chars().any(char::is_whitespace) {
+        return Err(usage(format!("Invalid provider key {key:?}.\n{USAGE}")));
     }
     let mut step = Step {
         key: key.into(),
+        runners: None,
         limit: None,
         spend_limit: None,
         skipped: false,
@@ -92,28 +81,30 @@ fn parse_step(value: &str) -> Result<Step, Error> {
     for part in parts {
         if part == "skip" && !step.skipped {
             step.skipped = true;
-        } else if let Some(percent) = part.strip_suffix('%') {
-            if !matches!(key, "github" | "blacksmith" | "groundbox" | "checklane") {
-                return Err(usage(format!("{key} doesn't support a minutes cap.")));
+        } else if key == "machine" {
+            if step.runners.is_some() {
+                return Err(usage(format!("Invalid step {value:?}.\n{USAGE}")));
             }
+            step.runners = Some(match part {
+                "personal" => MachineRunners::Personal,
+                "shared" => MachineRunners::Shared,
+                _ => return Err(usage(format!("Invalid step {value:?}.\n{USAGE}"))),
+            });
+        } else if let Some(percent) = part.strip_suffix('%') {
             if step.limit.is_some() || step.spend_limit.is_some() {
                 return Err(usage("Use only one cap per step."));
             }
             step.limit = Some(MinutesLimit {
-                percent: number(percent, 100)
-                    .ok_or_else(|| usage("Use a minutes cap from 1% to 100%."))?,
+                percent: number(percent)
+                    .ok_or_else(|| usage("Use a whole number followed by % for a minutes cap."))?,
             });
         } else if let Some(usd) = part.strip_prefix('$') {
-            if matches!(key, "machine" | "namespace" | "runs-on") {
-                return Err(usage(format!("{key} doesn't support a spend cap.")));
-            }
             if step.limit.is_some() || step.spend_limit.is_some() {
                 return Err(usage("Use only one cap per step."));
             }
             step.spend_limit = Some(SpendLimit {
-                usd: number(usd, 100_000).ok_or_else(|| {
-                    usage("Use a spend cap from $1 to $100,000 in whole dollars.")
-                })?,
+                usd: number(usd)
+                    .ok_or_else(|| usage("Use $ followed by a whole number for a spend cap."))?,
             });
         } else {
             return Err(usage(format!("Invalid step {value:?}.\n{USAGE}")));
@@ -193,10 +184,19 @@ impl Args {
             if args.steps.is_empty() || args.steps.iter().all(|s| s.skipped) {
                 return Err(usage("Keep at least one step turned on."));
             }
-            if args.steps.iter().filter(|s| s.key == "machine").count() > 1 {
-                return Err(usage(
-                    "Self-hosted is already in the order. Include machine only once.",
-                ));
+            let mut seen = Vec::new();
+            for step in args.steps.iter().filter(|s| s.key == "machine") {
+                for kind in [MachineRunners::Personal, MachineRunners::Shared] {
+                    if step.runners.is_none() || step.runners == Some(kind) {
+                        if seen.contains(&kind) {
+                            return Err(usage(format!(
+                                "{} are already in the order.",
+                                kind.label()
+                            )));
+                        }
+                        seen.push(kind);
+                    }
+                }
             }
         }
         Ok(args)
@@ -222,10 +222,13 @@ fn describe_steps(steps: &[Step]) -> String {
         .iter()
         .enumerate()
         .map(|(i, step)| {
-            let label = PROVIDERS
-                .iter()
-                .find(|(id, _)| *id == step.key)
-                .map_or(step.key.as_str(), |(_, label)| *label);
+            // The API sends keys only, so other providers show their key.
+            let name = if step.key == "machine" {
+                let label = step.runners.map_or("Self-hosted", MachineRunners::label);
+                format!("{label} (machine)")
+            } else {
+                step.key.clone()
+            };
             let cap = if let Some(limit) = &step.limit {
                 format!("while under {}%", limit.percent)
             } else if let Some(limit) = &step.spend_limit {
@@ -236,7 +239,7 @@ fn describe_steps(steps: &[Step]) -> String {
                 "no cap".into()
             };
             let state = if step.skipped { "skipped" } else { "on" };
-            format!("  {}. {label} ({}): {cap}; {state}", i + 1, step.key)
+            format!("  {}. {name}: {cap}; {state}", i + 1)
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -278,6 +281,41 @@ fn reply(server: &str, reply: Reply) -> Result<Value, Error> {
                 "RUNNER_ORDER_CHANGED",
                 "Someone changed the runner order. Run the command again to review their changes before saving.",
             ))
+        }
+        Reply::Status(_, body) if body["error"]["code"] == "RUNNER_ORDER_INVALID" => {
+            let mut message = body["error"]["message"]
+                .as_str()
+                .unwrap_or("The runner order isn't valid.")
+                .to_string();
+            if let Some(issues) = body["error"]["details"]["issues"].as_array() {
+                for issue in issues {
+                    let Some(detail) = issue["message"].as_str() else {
+                        continue;
+                    };
+                    let path = issue["path"]
+                        .as_array()
+                        .map(|parts| {
+                            parts
+                                .iter()
+                                .map(|part| match part {
+                                    Value::String(s) => s.clone(),
+                                    other => other.to_string(),
+                                })
+                                .collect::<Vec<_>>()
+                                .join(".")
+                        })
+                        .unwrap_or_default();
+                    message.push_str(&format!(
+                        "\n  {}{detail}",
+                        if path.is_empty() {
+                            String::new()
+                        } else {
+                            format!("{path}: ")
+                        }
+                    ));
+                }
+            }
+            Err(Error::new("RUNNER_ORDER_INVALID", message))
         }
         Reply::Revoked => Err(Error::new(
             "ORDER_AUTH_REQUIRED",
@@ -526,34 +564,73 @@ mod tests {
     }
 
     #[test]
-    fn accepts_every_provider_and_only_the_caps_it_supports() {
-        for (key, _) in PROVIDERS {
+    fn accepts_provider_keys_and_leaves_cap_rules_to_the_api() {
+        for key in [
+            "future-provider",
+            "cloudflare",
+            "GitHub",
+            "depot",
+            "namespace",
+            "runs-on",
+        ] {
             assert!(parse_step(key).is_ok(), "{key}");
             assert!(parse_step(&format!("{key}:skip")).unwrap().skipped);
             assert_eq!(
-                parse_step(&format!("{key}:50%")).is_ok(),
-                matches!(*key, "github" | "blacksmith" | "groundbox" | "checklane"),
-                "{key} minutes"
+                parse_step(&format!("{key}:101%"))
+                    .unwrap()
+                    .limit
+                    .unwrap()
+                    .percent,
+                101
             );
             assert_eq!(
-                parse_step(&format!("{key}:$1")).is_ok(),
-                !matches!(*key, "machine" | "namespace" | "runs-on"),
-                "{key} spend"
+                parse_step(&format!("{key}:$100001"))
+                    .unwrap()
+                    .spend_limit
+                    .unwrap()
+                    .usd,
+                100001
             );
         }
+        assert_eq!(parse_step("github:0%").unwrap().limit.unwrap().percent, 0);
+        assert_eq!(parse_step("github:$0").unwrap().spend_limit.unwrap().usd, 0);
+        assert!(args(&["set", "future-provider:80%", "future-provider:$5:skip"]).is_ok());
+    }
+
+    #[test]
+    fn narrowed_machine_steps_round_trip_and_display() {
+        let parsed = args(&["set", "machine:personal", "machine:shared:skip"]).unwrap();
+        let expected = json!([
+            { "key": "machine", "runners": "personal" },
+            { "key": "machine", "runners": "shared", "skipped": true }
+        ]);
+        let body = json!({ "order": { "steps": expected }, "scope": "workspace", "version": "v", "isDefault": false });
+        let current = read_current(&body).unwrap();
+        assert_eq!(parsed.steps, current.order.steps);
+        assert_eq!(
+            set_body(&parsed, &current),
+            json!({ "steps": expected, "version": "v" })
+        );
+        assert_eq!(
+            serde_json::to_value(&current.order.steps).unwrap(),
+            expected
+        );
+        assert_eq!(
+            describe(&current, "Workspace Acme"),
+            "Workspace Acme uses the workspace order.\nVersion: v\n  1. Personal runners (machine): when available; on\n  2. Shared runners (machine): when available; skipped"
+        );
+        assert!(read_current(&json!({ "order": { "steps": [{ "key": "machine", "runners": "unknown" }] }, "scope": "workspace", "version": "v", "isDefault": false })).is_err());
     }
 
     #[test]
     fn rejects_invalid_caps_and_steps() {
         for value in [
             "",
-            "other",
-            "cloudflare",
-            "GitHub",
+            " ",
+            "provider name",
+            "-provider",
             "github:",
             "github:skip:skip",
-            "github:0%",
-            "github:101%",
             "github:1.5%",
             "github:-1%",
             "github:+1%",
@@ -561,8 +638,6 @@ mod tests {
             "github:80%:90%",
             "github:80%:$5",
             "github:$5:80%",
-            "github:$0",
-            "github:$100001",
             "github:$1.50",
             "github:$-1",
             "github:$+1",
@@ -572,9 +647,12 @@ mod tests {
             "github:off",
             "machine:80%",
             "machine:$5",
-            "depot:80%",
-            "namespace:$5",
-            "runs-on:$5",
+            "machine:other",
+            "machine:personal:shared",
+            "machine:shared:shared",
+            "machine:personal:80%",
+            "machine:shared:$5",
+            "machine:shared:skip:skip",
         ] {
             assert!(parse_step(value).is_err(), "{value}");
         }
@@ -587,9 +665,16 @@ mod tests {
             vec!["set"],
             vec!["set", "github:skip", "blacksmith:skip"],
             vec!["set", "machine", "machine:skip", "github"],
+            vec!["set", "machine", "machine:personal"],
+            vec!["set", "machine:personal", "machine"],
+            vec!["set", "machine", "machine:shared"],
+            vec!["set", "machine:shared", "machine:shared"],
+            vec!["set", "machine:personal:skip", "machine:personal", "github"],
         ] {
             assert!(args(&values).is_err(), "{values:?}");
         }
+        assert!(args(&["set", "machine:personal", "machine:shared"]).is_ok());
+        assert!(args(&["set", "machine:shared", "machine:personal"]).is_ok());
         assert!(
             args(&[
                 "set",
@@ -658,20 +743,24 @@ mod tests {
         );
         assert_eq!(
             describe(&order, "acme/web"),
-            "acme/web uses the repository order.\nVersion: version-1\n  1. Self-hosted (machine): when available; on\n  2. GitHub-hosted (github): while under 80%; on\n  3. Runloft (runloft): while under $5/mo; skipped\n  4. GitHub-hosted (github): no cap; on"
+            "acme/web uses the repository order.\nVersion: version-1\n  1. Self-hosted (machine): when available; on\n  2. github: while under 80%; on\n  3. runloft: while under $5/mo; skipped\n  4. github: no cap; on"
         );
     }
 
     #[test]
-    fn identifies_inheritance_and_preserves_unknown_provider_names() {
+    fn identifies_inheritance_and_shows_unknown_providers_by_key() {
         let order = current(json!([{ "key": "future-provider" }]), "workspace", true);
         assert_eq!(
             describe(&order, "acme/web"),
-            "acme/web uses the workspace order (default).\nVersion: version-1\n  1. future-provider (future-provider): no cap; on"
+            "acme/web uses the workspace order (default).\nVersion: version-1\n  1. future-provider: no cap; on"
         );
         assert_eq!(
             describe(&order, "Workspace ws_1").lines().next(),
             Some("Workspace ws_1 uses the workspace order (default).")
+        );
+        assert_eq!(
+            serde_json::to_value(&order.order.steps).unwrap(),
+            json!([{ "key": "future-provider" }])
         );
     }
 
@@ -741,5 +830,36 @@ mod tests {
             "Couldn't manage the runner order: You can't change this order (FORBIDDEN)."
         );
         assert!(read_current(&Value::Null).is_err());
+    }
+
+    #[test]
+    fn prints_invalid_order_messages_and_issue_paths() {
+        let error = reply("https://x", Reply::Status(400, json!({
+            "error": {
+                "code": "RUNNER_ORDER_INVALID",
+                "message": "The runner order isn't valid.",
+                "details": { "issues": [
+                    { "path": ["steps", 0, "limit", "percent"], "message": "Pick a limit from 1 to 100%." },
+                    { "path": ["steps", 1, "spendLimit"], "message": "Namespace has no list prices, so its spend can't be counted." },
+                    { "path": [], "message": "Check the order." }
+                ] }
+            }
+        }))).unwrap_err();
+        assert_eq!(error.code, "RUNNER_ORDER_INVALID");
+        assert_eq!(
+            error.to_string(),
+            "The runner order isn't valid.\n  steps.0.limit.percent: Pick a limit from 1 to 100%.\n  steps.1.spendLimit: Namespace has no list prices, so its spend can't be counted.\n  Check the order."
+        );
+        let error = reply(
+            "https://x",
+            Reply::Status(
+                400,
+                json!({ "error": {
+            "code": "RUNNER_ORDER_INVALID", "message": "Use a supported provider."
+        } }),
+            ),
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "Use a supported provider.");
     }
 }
