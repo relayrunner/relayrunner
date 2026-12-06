@@ -1256,6 +1256,20 @@
           "notNull": false,
           "autoincrement": false
         },
+        "oauth_client_id": {
+          "name": "oauth_client_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "resources": {
+          "name": "resources",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "request_ip": {
           "name": "request_ip",
           "type": "text",
