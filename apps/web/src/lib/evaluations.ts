@@ -2,6 +2,7 @@
 // compared with its recent runs. These mirror the API's shapes.
 import { AUTO_SIZES, labelForSize } from "@relayrunner/providers";
 import { api } from "@/lib/api";
+import { providerInfo } from "@/lib/provider-catalog";
 export const EVALUATION_RUNS = 5;
 
 export type EvaluationState =
@@ -23,6 +24,8 @@ export interface EvaluationWorkflow {
   /** null while the run history is still being read: GitHub listed the workflow, no run named it yet. */
   relayed: boolean | null;
   dispatched: boolean;
+  /** Only a private repo's workflows can be benchmarked on a machine. */
+  private: boolean;
 }
 
 export interface Split {
@@ -51,6 +54,8 @@ export interface Attempt {
   ms: number | null;
   /** The run's cost at list prices, once done; null when a job ran without a price. */
   usd: number | null;
+  /** A machine's benchmark only: another job ran on the machine at the same time. */
+  busy: boolean;
   jobs: AttemptJob[];
 }
 
@@ -96,7 +101,37 @@ export interface EvaluationReport {
   jobs: JobComparison[];
   /** Runs of this workflow on the provider since the evaluation, evaluations left out. */
   routedRuns: number;
+  /** The machine a machine benchmark ran on; null for a provider's (or a removed machine). */
+  machine: { id: string; name: string; cpuCores: number | null } | null;
+  /** A machine benchmark's: how often the workflow ran a month before it, for the saving. */
+  runsPerMonth: number | null;
 }
+
+/** The `provider` of a benchmark on one of your own machines. */
+export const MACHINE = "machine";
+
+/** What an evaluation ran on, as a page names it: the provider, or the machine. */
+export const evaluatedName = (report: Pick<EvaluationReport, "provider" | "machine">) =>
+  report.provider === MACHINE
+    ? (report.machine?.name ?? "your machine")
+    : providerInfo(report.provider).name;
+
+/** One of your own connected machines, which you can benchmark (GET /evaluations/machines). */
+export interface EvaluableMachine {
+  id: string;
+  name: string;
+  os: string | null;
+  arch: string | null;
+  isolatedOs: string | null;
+  cpuCores: number | null;
+  paused: boolean;
+  online: boolean;
+  slots: number;
+  running: number;
+}
+
+export const getEvaluableMachines = () =>
+  api<{ machines: EvaluableMachine[] }>("/evaluations/machines").then((r) => r.machines);
 
 export interface EvaluationSummary {
   id: string;
@@ -160,9 +195,9 @@ export const listEvaluations = (provider: string) =>
     `/evaluations?provider=${encodeURIComponent(provider)}`,
   ).then((r) => r.evaluations);
 
-export const getRecentEvaluations = (provider: string) =>
+export const getRecentEvaluations = (provider: string, machineId?: string) =>
   api<{ evaluations: RecentEvaluation[] }>(
-    `/evaluations/recent?provider=${encodeURIComponent(provider)}`,
+    `/evaluations/recent?provider=${encodeURIComponent(provider)}${machineId ? `&machine=${encodeURIComponent(machineId)}` : ""}`,
   ).then((r) => r.evaluations);
 
 export const getEvaluation = (id: string) =>
@@ -175,6 +210,8 @@ export const startEvaluation = (body: {
   workflowName?: string;
   provider: string;
   vcpus: number;
+  /** With provider MACHINE: which of your machines. */
+  machineId?: string;
 }) =>
   api<{ id: string }>("/evaluations", {
     method: "POST",

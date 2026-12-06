@@ -106,7 +106,11 @@ export async function withGitHubWorkflows(
   known: EvaluationWorkflow[],
 ): Promise<EvaluationWorkflow[]> {
   const repos = await db
-    .select({ id: schema.githubRepository.id, fullName: schema.githubRepository.fullName })
+    .select({
+      id: schema.githubRepository.id,
+      fullName: schema.githubRepository.fullName,
+      private: schema.githubRepository.private,
+    })
     .from(schema.githubRepository)
     .where(
       and(
@@ -144,6 +148,7 @@ export async function withGitHubWorkflows(
       medianMs: null,
       relayed: null,
       dispatched: false,
+      private: repo.private,
     }));
   return [...known.map((w) => ({ ...w, relayed: w.relayed || null })), ...added];
 }

@@ -51,6 +51,7 @@ import { Route as AuthedWorkspaceSettingsMembersRouteImport } from './routes/_au
 import { Route as AuthedWorkspaceSettingsNotificationsRouteImport } from './routes/_authed/_workspace/settings.notifications'
 import { Route as AuthedWorkspaceSettingsProvidersRouteImport } from './routes/_authed/_workspace/settings.providers'
 import { Route as AuthedWorkspaceSettingsTelemetryRouteImport } from './routes/_authed/_workspace/settings.telemetry'
+import { Route as AuthedWorkspaceMachinesMachineIdEvaluateRouteImport } from './routes/_authed/_workspace/machines.$machineId.evaluate'
 import { Route as AuthedWorkspaceProvidersProviderEvaluateRouteImport } from './routes/_authed/_workspace/providers.$provider_.evaluate'
 
 const IndexRoute = IndexRouteImport.update({
@@ -283,6 +284,12 @@ const AuthedWorkspaceSettingsTelemetryRoute =
     path: '/settings/telemetry',
     getParentRoute: () => AuthedWorkspaceRoute,
   } as any)
+const AuthedWorkspaceMachinesMachineIdEvaluateRoute =
+  AuthedWorkspaceMachinesMachineIdEvaluateRouteImport.update({
+    id: '/machines/$machineId/evaluate',
+    path: '/machines/$machineId/evaluate',
+    getParentRoute: () => AuthedWorkspaceRoute,
+  } as any)
 const AuthedWorkspaceProvidersProviderEvaluateRoute =
   AuthedWorkspaceProvidersProviderEvaluateRouteImport.update({
     id: '/providers/$provider_/evaluate',
@@ -331,6 +338,7 @@ export interface FileRoutesByFullPath {
   '/admin/': typeof AuthedWorkspaceAdminIndexRoute
   '/providers/': typeof AuthedWorkspaceProvidersIndexRoute
   '/settings/': typeof AuthedWorkspaceSettingsIndexRoute
+  '/machines/$machineId/evaluate': typeof AuthedWorkspaceMachinesMachineIdEvaluateRoute
   '/providers/$provider/evaluate': typeof AuthedWorkspaceProvidersProviderEvaluateRoute
 }
 export interface FileRoutesByTo {
@@ -374,6 +382,7 @@ export interface FileRoutesByTo {
   '/admin': typeof AuthedWorkspaceAdminIndexRoute
   '/providers': typeof AuthedWorkspaceProvidersIndexRoute
   '/settings': typeof AuthedWorkspaceSettingsIndexRoute
+  '/machines/$machineId/evaluate': typeof AuthedWorkspaceMachinesMachineIdEvaluateRoute
   '/providers/$provider/evaluate': typeof AuthedWorkspaceProvidersProviderEvaluateRoute
 }
 export interface FileRoutesById {
@@ -420,6 +429,7 @@ export interface FileRoutesById {
   '/_authed/_workspace/admin/': typeof AuthedWorkspaceAdminIndexRoute
   '/_authed/_workspace/providers/': typeof AuthedWorkspaceProvidersIndexRoute
   '/_authed/_workspace/settings/': typeof AuthedWorkspaceSettingsIndexRoute
+  '/_authed/_workspace/machines/$machineId/evaluate': typeof AuthedWorkspaceMachinesMachineIdEvaluateRoute
   '/_authed/_workspace/providers/$provider_/evaluate': typeof AuthedWorkspaceProvidersProviderEvaluateRoute
 }
 export interface FileRouteTypes {
@@ -465,6 +475,7 @@ export interface FileRouteTypes {
     | '/admin/'
     | '/providers/'
     | '/settings/'
+    | '/machines/$machineId/evaluate'
     | '/providers/$provider/evaluate'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -508,6 +519,7 @@ export interface FileRouteTypes {
     | '/admin'
     | '/providers'
     | '/settings'
+    | '/machines/$machineId/evaluate'
     | '/providers/$provider/evaluate'
   id:
     | '__root__'
@@ -553,6 +565,7 @@ export interface FileRouteTypes {
     | '/_authed/_workspace/admin/'
     | '/_authed/_workspace/providers/'
     | '/_authed/_workspace/settings/'
+    | '/_authed/_workspace/machines/$machineId/evaluate'
     | '/_authed/_workspace/providers/$provider_/evaluate'
   fileRoutesById: FileRoutesById
 }
@@ -863,6 +876,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedWorkspaceSettingsTelemetryRouteImport
       parentRoute: typeof AuthedWorkspaceRoute
     }
+    '/_authed/_workspace/machines/$machineId/evaluate': {
+      id: '/_authed/_workspace/machines/$machineId/evaluate'
+      path: '/machines/$machineId/evaluate'
+      fullPath: '/machines/$machineId/evaluate'
+      preLoaderRoute: typeof AuthedWorkspaceMachinesMachineIdEvaluateRouteImport
+      parentRoute: typeof AuthedWorkspaceRoute
+    }
     '/_authed/_workspace/providers/$provider_/evaluate': {
       id: '/_authed/_workspace/providers/$provider_/evaluate'
       path: '/providers/$provider/evaluate'
@@ -906,6 +926,7 @@ interface AuthedWorkspaceRouteChildren {
   AuthedWorkspaceAdminIndexRoute: typeof AuthedWorkspaceAdminIndexRoute
   AuthedWorkspaceProvidersIndexRoute: typeof AuthedWorkspaceProvidersIndexRoute
   AuthedWorkspaceSettingsIndexRoute: typeof AuthedWorkspaceSettingsIndexRoute
+  AuthedWorkspaceMachinesMachineIdEvaluateRoute: typeof AuthedWorkspaceMachinesMachineIdEvaluateRoute
   AuthedWorkspaceProvidersProviderEvaluateRoute: typeof AuthedWorkspaceProvidersProviderEvaluateRoute
 }
 
@@ -944,6 +965,8 @@ const AuthedWorkspaceRouteChildren: AuthedWorkspaceRouteChildren = {
   AuthedWorkspaceAdminIndexRoute: AuthedWorkspaceAdminIndexRoute,
   AuthedWorkspaceProvidersIndexRoute: AuthedWorkspaceProvidersIndexRoute,
   AuthedWorkspaceSettingsIndexRoute: AuthedWorkspaceSettingsIndexRoute,
+  AuthedWorkspaceMachinesMachineIdEvaluateRoute:
+    AuthedWorkspaceMachinesMachineIdEvaluateRoute,
   AuthedWorkspaceProvidersProviderEvaluateRoute:
     AuthedWorkspaceProvidersProviderEvaluateRoute,
 }

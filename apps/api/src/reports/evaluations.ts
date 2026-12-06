@@ -39,6 +39,7 @@ import {
   runnerSize,
 } from "@relayrunner/providers";
 import { AppError } from "@relayrunner/errors";
+import type { RelayInputs } from "@relayrunner/runner-order";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import { and, desc, eq, gte, inArray, isNull, lt, notInArray, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
@@ -51,7 +52,8 @@ import {
   rerunRun,
 } from "../github/actions-api.ts";
 import { appInstallationToken } from "../github/github-app.ts";
-import { repoDefaultBranch } from "../github/repos-api.ts";
+import { repoDefaultBranch, userCanReadRepo } from "../github/repos-api.ts";
+import { inWorkspace as machineInWorkspace } from "../machines/machines.ts";
 import { loadPriceBook } from "../providers/prices/prices.ts";
 import { hostedRunner } from "../ingest/runner-waits.ts";
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -82,6 +84,13 @@ export const EVALUABLE_PROVIDERS: readonly HostedProviderId[] = HOSTED_PROVIDER_
 export const isEvaluable = (provider: string): provider is HostedProviderId =>
   (EVALUABLE_PROVIDERS as readonly string[]).includes(provider);
 
+/**
+ * The `provider` of an evaluation that runs on one of its starter's own connected machines rather
+ * than a hosted provider. Its jobs go to that machine through the Router (Router.route with
+ * `evaluationMachineId`), and its runs cost nothing.
+ */
+export const MACHINE = "machine";
+
 type State = (typeof schema.evaluation.$inferSelect)["state"];
 const ACTIVE: State[] = ["dispatching", "waiting", "running"];
 
@@ -107,6 +116,8 @@ export interface EvaluationWorkflow {
   relayed: boolean | null;
   /** Whether it was ever started with workflow_dispatch lately: then it surely can be. */
   dispatched: boolean;
+  /** Whether its repo is private: only those can be benchmarked on a machine. */
+  private: boolean;
 }
 
 /** The workspace's workflows that ran lately, busiest first. */
@@ -126,6 +137,7 @@ export async function evaluationWorkflows(
     pull_request_runs: number;
     dispatched: number;
     relayed: number;
+    private: number | null;
   }>(sql`
     select ${runs.repositoryId} as repository_id, max(${runs.repositoryFullName}) as repository,
       max(${runs.workflowName}) as workflow, ${runs.workflowPath} as path,
@@ -139,7 +151,9 @@ export async function evaluationWorkflows(
         -- An evaluation's own run says nothing about how the workflow runs day to day: a branch
         -- evaluation's push run has relay jobs that the default branch doesn't.
         and not exists (select 1 from ${table} where ${table.repositoryId} = ${runs.repositoryId}
-          and ${table.runId} = ${runs.id})) as relayed
+          and ${table.runId} = ${runs.id})) as relayed,
+      (select ${schema.githubRepository.private} from ${schema.githubRepository}
+        where ${schema.githubRepository.id} = ${runs.repositoryId}) as private
     from ${runs}
     where ${inWorkspace(workspaceId, runs.installationId)} and ${runs.runStartedAt} >= ${since}
       and ${runs.workflowPath} is not null
@@ -162,6 +176,7 @@ export async function evaluationWorkflows(
       medianMs: medians[i] ?? null,
       relayed: Boolean(row.relayed),
       dispatched: Boolean(row.dispatched),
+      private: Boolean(row.private),
     }))
     .sort((a, b) => b.runs - a.runs || a.path.localeCompare(b.path));
 }
@@ -178,6 +193,8 @@ export interface StartRequest {
   vcpus: number;
   /** The workflow's name, when the dashboard knows it from GitHub rather than from runs. */
   workflowName?: string | null;
+  /** The machine to run on, with provider MACHINE: one the starter connected themselves. */
+  machineId?: string | null;
   /**
    * A branch and the commit about to be pushed to it, from `relayrunner benchmark`: attempt 1 is
    * that push's run instead of a dispatch on the default branch.
@@ -190,12 +207,18 @@ export interface StartRequest {
  * run, so the run's first relay job finds it (evaluationRunner waits for the run id briefly).
  */
 export async function startEvaluation(env: Env, db: Db, request: StartRequest) {
-  if (!isEvaluable(request.provider))
+  const onMachine = request.provider === MACHINE;
+  if (!onMachine && !isEvaluable(request.provider))
     throw new AppError("INVALID_REQUEST", { message: "That provider can't be evaluated." });
-  const label = labelForSize(request.provider, request.vcpus, 0);
-  if (!label) throw new AppError("INVALID_REQUEST", { message: "That size isn't offered." });
+  // A machine's jobs get their label from the Router when they're picked.
+  const label = onMachine ? "" : labelForSize(request.provider, request.vcpus, 0);
+  if (label === null)
+    throw new AppError("INVALID_REQUEST", { message: "That size isn't offered." });
   const repo = await db
-    .select({ fullName: schema.githubRepository.fullName })
+    .select({
+      fullName: schema.githubRepository.fullName,
+      private: schema.githubRepository.private,
+    })
     .from(schema.githubRepository)
     .where(
       and(
@@ -206,6 +229,8 @@ export async function startEvaluation(env: Env, db: Db, request: StartRequest) {
     )
     .get();
   if (!repo) throw new AppError("NOT_FOUND", { message: "RelayRunner can't see that repo." });
+  // Anyone who can open a pull request could run code on a machine through a public repo.
+  if (onMachine && !repo.private) throw new AppError("EVALUATION_MACHINE_PUBLIC_REPO");
   await expirePushWaits(db, request.repositoryId, request.workflowPath);
   const active = await db
     .select({ id: table.id })
@@ -221,6 +246,7 @@ export async function startEvaluation(env: Env, db: Db, request: StartRequest) {
   if (active) throw new AppError("EVALUATION_ACTIVE");
 
   const token = await appInstallationToken(env, request.installationId);
+  const machine = onMachine ? await evaluatedMachine(env, db, request, token, repo.fullName) : null;
   const ref = request.push?.branch ?? (await repoDefaultBranch(token, repo.fullName));
   const latestName = await db
     .select({ name: runs.workflowName })
@@ -240,8 +266,9 @@ export async function startEvaluation(env: Env, db: Db, request: StartRequest) {
     workflowPath: request.workflowPath,
     workflowName: latestName?.name ?? request.workflowName ?? null,
     provider: request.provider,
-    vcpus: request.vcpus,
+    vcpus: machine?.cpus ?? request.vcpus,
     label,
+    machineId: machine?.id ?? null,
     ref,
     headSha: request.push?.sha ?? null,
     runs: EVALUATION_RUNS,
@@ -256,6 +283,113 @@ export async function startEvaluation(env: Env, db: Db, request: StartRequest) {
   if (request.push) await lookForPushRun(env, db, id);
   else await dispatch(env, db, id);
   return id;
+}
+
+/**
+ * The machine a MACHINE evaluation runs on, checked before anything is dispatched: one the starter
+ * connected themselves, in this workspace, not paused and online now, whose owner can read the
+ * repo. Its runs are started by the App, so the machine's sharing setting can't vouch for them the
+ * way it does for its owner's own runs; this check stands in for it.
+ */
+async function evaluatedMachine(
+  env: Env,
+  db: Db,
+  request: StartRequest,
+  token: string,
+  repo: string,
+) {
+  if (!request.machineId || !request.userId) throw new AppError("INVALID_REQUEST");
+  const row = await db
+    .select({
+      id: schema.machine.id,
+      userId: schema.machine.userId,
+      pausedAt: schema.machine.pausedAt,
+      cpuCores: schema.machine.cpuCores,
+      githubId: schema.account.accountId,
+    })
+    .from(schema.machine)
+    .leftJoin(
+      schema.account,
+      and(
+        eq(schema.account.userId, schema.machine.userId),
+        eq(schema.account.providerId, "github"),
+      ),
+    )
+    .where(
+      and(
+        eq(schema.machine.id, request.machineId),
+        eq(schema.machine.source, "connect"),
+        isNull(schema.machine.revokedAt),
+        machineInWorkspace(db, request.workspaceId),
+      ),
+    )
+    .get();
+  if (!row)
+    throw new AppError("NOT_FOUND", { message: "There's no such machine in this workspace." });
+  if (row.userId !== request.userId) throw new AppError("EVALUATION_MACHINE_NOT_YOURS");
+  if (row.pausedAt) throw new AppError("EVALUATION_MACHINE_PAUSED");
+  const githubId = Number(row.githubId);
+  if (!Number.isSafeInteger(githubId) || !(await userCanReadRepo(token, repo, githubId)))
+    throw new AppError("EVALUATION_MACHINE_NO_ACCESS");
+  const status = await env.MACHINE_LINK.getByName(row.id).status();
+  if (!status.online) throw new AppError("EVALUATION_MACHINE_OFFLINE");
+  return { id: row.id, cpus: row.cpuCores ?? 0 };
+}
+
+export interface EvaluableMachine {
+  id: string;
+  name: string;
+  os: string | null;
+  arch: string | null;
+  /** The OS of its VM for isolated jobs, such as a Mac's Linux VM, or null without one. */
+  isolatedOs: string | null;
+  cpuCores: number | null;
+  paused: boolean;
+  online: boolean;
+  slots: number;
+  running: number;
+}
+
+/** A person's own connected machines in a workspace, for picking one to benchmark. */
+export async function evaluableMachines(
+  env: Env,
+  db: Db,
+  workspaceId: string,
+  userId: string,
+): Promise<EvaluableMachine[]> {
+  const rows = await db
+    .select({
+      id: schema.machine.id,
+      name: schema.machine.name,
+      os: schema.machine.os,
+      arch: schema.machine.arch,
+      isolatedOs: schema.machine.isolatedOs,
+      cpuCores: schema.machine.cpuCores,
+      pausedAt: schema.machine.pausedAt,
+    })
+    .from(schema.machine)
+    .where(
+      and(
+        eq(schema.machine.userId, userId),
+        eq(schema.machine.source, "connect"),
+        isNull(schema.machine.revokedAt),
+        sql`${schema.machine.tokenHash} is not null`,
+        machineInWorkspace(db, workspaceId),
+      ),
+    )
+    .orderBy(schema.machine.name);
+  return Promise.all(
+    rows.map(async ({ pausedAt, ...row }) => {
+      const status = await env.MACHINE_LINK.getByName(row.id).status();
+      return {
+        ...row,
+        paused: pausedAt !== null,
+        online: status.online,
+        slots: status.slots,
+        running: status.running,
+      };
+    }),
+  );
 }
 
 // Why an evaluation that never got its run ended: a branch evaluation's push never ran the
@@ -290,7 +424,12 @@ async function adoptPushRun(
         isNull(table.runId),
       ),
     )
-    .returning({ id: table.id, provider: table.provider, label: table.label });
+    .returning({
+      id: table.id,
+      provider: table.provider,
+      label: table.label,
+      machineId: table.machineId,
+    });
   return row ?? null;
 }
 
@@ -472,11 +611,10 @@ function finish(db: Db, id: string, state: State, error: string | null) {
 const RUN_ID_WAIT_MS = 10_000;
 const RUN_ID_POLL_MS = 1_000;
 
-export interface EvaluationPick {
-  evaluationId: string;
-  provider: HostedProviderId;
-  label: string;
-}
+export type EvaluationPick =
+  | { evaluationId: string; provider: HostedProviderId; label: string; machineId?: undefined }
+  /** A MACHINE evaluation's: the Router gives its jobs a route on the machine. */
+  | { evaluationId: string; provider: typeof MACHINE; machineId: string; label?: undefined };
 
 /**
  * The evaluation whose run this relay job belongs to, or null for any other run. A first attempt
@@ -493,18 +631,27 @@ export async function evaluationRunner(
 ): Promise<EvaluationPick | null> {
   const deadline = Date.now() + waitMs;
   // The evaluation that has this run, or undefined when none has it yet.
-  const byRun = async () => {
+  const byRun = async (): Promise<EvaluationPick | null | undefined> => {
     const row = await db
-      .select({ id: table.id, provider: table.provider, label: table.label, state: table.state })
+      .select({
+        id: table.id,
+        provider: table.provider,
+        label: table.label,
+        machineId: table.machineId,
+        state: table.state,
+      })
       .from(table)
       .where(and(eq(table.repositoryId, repositoryId), eq(table.runId, context.runId)))
       .get();
-    return (
-      row &&
-      (row.state === "running" && isEvaluable(row.provider)
-        ? { evaluationId: row.id, provider: row.provider, label: row.label }
-        : null)
-    );
+    if (!row) return undefined;
+    if (row.state !== "running") return null;
+    if (row.provider === MACHINE)
+      return row.machineId
+        ? { evaluationId: row.id, provider: MACHINE, machineId: row.machineId }
+        : null;
+    return isEvaluable(row.provider)
+      ? { evaluationId: row.id, provider: row.provider, label: row.label }
+      : null;
   };
   for (;;) {
     const found = await byRun();
@@ -517,6 +664,8 @@ export async function evaluationRunner(
         context.sha,
         context.runId,
       );
+      if (adopted?.provider === MACHINE && adopted.machineId)
+        return { evaluationId: adopted.id, provider: MACHINE, machineId: adopted.machineId };
       if (adopted && isEvaluable(adopted.provider))
         return { evaluationId: adopted.id, provider: adopted.provider, label: adopted.label };
       // A run's relay jobs ask at once: another of them can adopt the run between the lookup
@@ -545,6 +694,26 @@ const startedByApp = (context: Pick<JobContext, "startedBy">) =>
   context.startedBy?.login.endsWith("[bot]") ?? false;
 
 const defaultSleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * The labels a MACHINE evaluation's job asks its machine for: the relay's own `machine` input when
+ * it has one, else the OS its other labels name (`ubuntu-latest` is Linux), so a Linux job on a Mac
+ * runs in the Mac's Linux VM or waits for one.
+ */
+export function evaluationMachineLabels(inputs: RelayInputs): string[] {
+  if (inputs.machine.length > 0) return inputs.machine;
+  const named = Object.entries(inputs)
+    .filter(([key]) => key !== "machine")
+    .flatMap(([, labels]) => labels)
+    .map((label) => label.toLowerCase());
+  if (named.some((label) => label.includes("macos"))) return ["self-hosted", "macOS"];
+  if (named.some((label) => label.includes("windows"))) return ["self-hosted", "Windows"];
+  if (named.some((label) => label.includes("ubuntu") || label.includes("linux")))
+    return named.some((label) => label.includes("arm"))
+      ? ["self-hosted", "Linux", "ARM64"]
+      : ["self-hosted", "Linux"];
+  return ["self-hosted"];
+}
 
 // ---- The next attempt ----------------------------------------------------------------------------
 
@@ -771,6 +940,11 @@ export interface Attempt {
   ms: number | null;
   /** What the run cost at list prices once done (see runUsd), or null when a job has no price. */
   usd: number | null;
+  /**
+   * A machine's evaluation only: another job ran on the machine while this run's jobs did, so it
+   * shared the machine's CPU and its times may be slower than the machine alone would be.
+   */
+  busy: boolean;
   jobs: AttemptJob[];
 }
 
@@ -817,6 +991,13 @@ export interface EvaluationReport {
   jobs: JobComparison[];
   /** Runs of the workflow on the provider since the evaluation (routedRunsSince). */
   routedRuns: number;
+  /** The machine a MACHINE evaluation ran on, or null for a provider's (or a removed machine). */
+  machine: { id: string; name: string; cpuCores: number | null } | null;
+  /**
+   * A MACHINE evaluation's: how many times a month the workflow ran in the BASELINE_DAYS before
+   * it, for what running it on the machine would save at that pace. Null for a provider's.
+   */
+  runsPerMonth: number | null;
 }
 
 type JobRow = Pick<
@@ -831,6 +1012,7 @@ type JobRow = Pick<
   | "startedAt"
   | "completedAt"
   | "runAttempt"
+  | "machineId"
 >;
 
 const jobColumns = {
@@ -844,6 +1026,7 @@ const jobColumns = {
   startedAt: jobs.startedAt,
   completedAt: jobs.completedAt,
   runAttempt: jobs.runAttempt,
+  machineId: jobs.machineId,
 };
 
 /** The workspace's recent evaluations, newest first, optionally of one provider. */
@@ -906,6 +1089,8 @@ export async function recentEvaluations(
   workspaceId: string,
   provider: string,
   now = Date.now(),
+  /** For MACHINE: only this machine's. */
+  machineId?: string,
 ): Promise<RecentEvaluation[]> {
   const rows = await db
     .select({ id: table.id })
@@ -914,6 +1099,7 @@ export async function recentEvaluations(
       and(
         eq(table.workspaceId, workspaceId),
         eq(table.provider, provider),
+        machineId ? eq(table.machineId, machineId) : undefined,
         sql`(${table.createdAt} >= ${now - RECENT_DAYS * DAY_MS} or ${inArray(table.state, ACTIVE)})`,
       ),
     )
@@ -960,11 +1146,23 @@ const ROUTED_JOB_LIMIT = 2000;
 export async function routedRunsSince(
   db: Db,
   workspaceId: string,
-  ref: { repositoryId: number; workflow: string | null; provider: string; since: Date },
+  ref: {
+    repositoryId: number;
+    workflow: string | null;
+    provider: string;
+    since: Date;
+    /** For a MACHINE evaluation: its machine, whose jobs count instead of a provider's. */
+    machineId?: string | null;
+  },
 ): Promise<number> {
   const [rows, evaluated] = await Promise.all([
     db
-      .select({ runId: jobs.runId, labels: jobs.labels, runnerGroupName: jobs.runnerGroupName })
+      .select({
+        runId: jobs.runId,
+        labels: jobs.labels,
+        runnerGroupName: jobs.runnerGroupName,
+        machineId: jobs.machineId,
+      })
       .from(jobs)
       .where(
         and(
@@ -988,7 +1186,9 @@ export async function routedRunsSince(
   for (const row of rows)
     if (
       !skip.has(row.runId) &&
-      hostedRunner(row.labels, row.runnerGroupName)?.provider === ref.provider
+      (ref.provider === MACHINE
+        ? ref.machineId != null && row.machineId === ref.machineId
+        : hostedRunner(row.labels, row.runnerGroupName)?.provider === ref.provider)
     )
       runIds.add(row.runId);
   return runIds.size;
@@ -1006,7 +1206,15 @@ export async function evaluationReport(
     .get();
   if (!row) throw new AppError("NOT_FOUND");
 
-  const [ownJobs, { spans: baseline, from: baselineFrom }, book, routedRuns] = await Promise.all([
+  const onMachine = row.provider === MACHINE;
+  const [
+    ownJobs,
+    { spans: baseline, from: baselineFrom },
+    book,
+    routedRuns,
+    machine,
+    runsPerMonth,
+  ] = await Promise.all([
     row.runId
       ? db
           .select(jobColumns)
@@ -1020,14 +1228,37 @@ export async function evaluationReport(
       workflow: row.workflowName,
       provider: row.provider,
       since: row.createdAt,
+      machineId: row.machineId,
     }),
+    onMachine && row.machineId
+      ? db
+          .select({
+            id: schema.machine.id,
+            name: schema.machine.name,
+            cpuCores: schema.machine.cpuCores,
+          })
+          .from(schema.machine)
+          .where(eq(schema.machine.id, row.machineId))
+          .get()
+      : Promise.resolve(undefined),
+    onMachine
+      ? workflowRunsPerMonth(db, row.repositoryId, row.workflowPath, row.createdAt.getTime())
+      : Promise.resolve(null),
   ]);
   // Priced at each runner's charge rate even where it costs nothing today (GitHub's included
   // minutes, or a public repo), so the comparison is like for like.
   const usdOf = (rows: JobRow[]) => runUsd(book, rows, true);
   const real = (rows: JobRow[]) => rows.filter((job) => !isPick(job));
   const byAttempt = Map.groupBy(real(ownJobs), (job) => job.runAttempt);
-  const providerJob = (job: JobRow) => job.labels.includes(row.label);
+  // A machine's jobs carry a route's label, which names no machine: the route set the job's machine.
+  const providerJob = (job: JobRow) =>
+    onMachine
+      ? job.machineId !== null && job.machineId === row.machineId
+      : job.labels.includes(row.label);
+  const others =
+    onMachine && row.machineId && row.runId
+      ? await machineJobsSince(db, row.machineId, row.runId, row.createdAt)
+      : [];
 
   const attempts: Attempt[] = Array.from({ length: row.runs }, (_, i) => {
     const attempt = i + 1;
@@ -1048,6 +1279,7 @@ export async function evaluationReport(
       conclusion: done ? runConclusion(attemptJobs) : null,
       ms: done ? spanMs(attemptJobs) : null,
       usd: done ? usdOf(attemptJobs) : null,
+      busy: sharedMachine(attemptJobs.filter(providerJob), others),
       jobs: attemptJobs
         .map((job) => ({
           id: job.id,
@@ -1139,7 +1371,74 @@ export async function evaluationReport(
       ),
     })),
     routedRuns,
+    machine: machine ?? null,
+    runsPerMonth,
   };
+}
+
+/** Most other jobs machineJobsSince reads: plenty for five runs. */
+const MACHINE_JOB_LIMIT = 500;
+
+/** The jobs of other runs a machine ran since `since`, or is running, for sharedMachine. */
+function machineJobsSince(db: Db, machineId: string, runId: number, since: Date) {
+  return db
+    .select({ startedAt: jobs.startedAt, completedAt: jobs.completedAt })
+    .from(jobs)
+    .where(
+      and(
+        eq(jobs.machineId, machineId),
+        sql`(${jobs.completedAt} is null or ${jobs.completedAt} >= ${since.getTime()})`,
+        sql`${jobs.runId} <> ${runId}`,
+        sql`${jobs.startedAt} is not null`,
+      ),
+    )
+    .limit(MACHINE_JOB_LIMIT);
+}
+
+/** Whether any of `others` ran on the machine at the same time as one of `ours`. */
+export function sharedMachine(
+  ours: Pick<JobRow, "startedAt" | "completedAt">[],
+  others: Pick<JobRow, "startedAt" | "completedAt">[],
+  now = Date.now(),
+) {
+  const end = (job: Pick<JobRow, "completedAt">) => job.completedAt?.getTime() ?? now;
+  return ours.some(
+    (job) =>
+      job.startedAt !== null &&
+      others.some(
+        (other) =>
+          other.startedAt !== null &&
+          other.startedAt.getTime() < end(job) &&
+          end(other) > job.startedAt!.getTime(),
+      ),
+  );
+}
+
+/**
+ * How many times a month a workflow ran, from its first attempts in the BASELINE_DAYS before
+ * `before`, evaluations' dispatches left out. Scaled from those days to 30.
+ */
+async function workflowRunsPerMonth(
+  db: Db,
+  repositoryId: number,
+  workflowPath: string,
+  before: number,
+): Promise<number> {
+  const row = await db
+    .select({ count: sql<number>`count(*)` })
+    .from(runs)
+    .where(
+      and(
+        eq(runs.repositoryId, repositoryId),
+        eq(runs.workflowPath, workflowPath),
+        eq(runs.runAttempt, 1),
+        sql`${runs.event} <> 'workflow_dispatch'`,
+        gte(runs.runStartedAt, new Date(before - BASELINE_DAYS * DAY_MS)),
+        lt(runs.runStartedAt, new Date(before)),
+      ),
+    )
+    .get();
+  return Math.round((Number(row?.count ?? 0) * 30) / BASELINE_DAYS);
 }
 
 function summary(attempts: Attempt[]) {

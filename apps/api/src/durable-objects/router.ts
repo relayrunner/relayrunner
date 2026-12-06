@@ -115,6 +115,7 @@ import {
   runsIsolated,
   lastPicked,
   needsOwnerAccess,
+  NO_RUNNER,
   newRouteId,
   routeIdFromLabels,
   routeLabel,
@@ -158,6 +159,10 @@ export interface PickedJob extends JobStarters, RelayInputs {
   // A shaped relay's platform and `cpus` input (RouteRequest).
   platform?: ShapePlatform;
   cpus?: number;
+  // Set for a machine's evaluation (src/reports/evaluations.ts): the job goes to this machine or
+  // waits for it, whatever the runner order says. Its owner started the evaluation and was checked
+  // then, so the machine's sharing and its owner's repo access aren't asked again.
+  evaluationMachineId?: string;
   // Only this kind of machine may take the job: set on a job that waits for (or is re-run on) a
   // Self-hosted step narrowed to personal or shared runners, so it keeps to that step's machines.
   machineRunners?: MachineRunners;
@@ -408,6 +413,7 @@ export class Router extends DurableObject<Env> {
   }
 
   private async decide(job: PickedJob): Promise<RouteDecision> {
+    if (job.evaluationMachineId) return this.decideEvaluation(job);
     const db = createDb(this.env.DB);
     // One Groundbox reading per workspace a minute; a failed read is tried again next job.
     const groundboxAccount = () =>
@@ -491,6 +497,30 @@ export class Router extends DurableObject<Env> {
     if (waitsForMachine(decision)) return this.wait(job, decision);
     if (decision.runner !== null && spilled.length > 0) await this.tellSpilled(spilled);
     return decision;
+  }
+
+  /**
+   * A machine evaluation's job: a route on its machine now, else it waits in line for that machine
+   * however the machine is (busy, offline or paused), and ends after a while like any waiting job
+   * no machine can take (noMachine). A public repo's job never goes to a machine.
+   */
+  private async decideEvaluation(job: PickedJob): Promise<RouteDecision> {
+    const none = { skipped: [], notInOrder: [] };
+    if (!job.private)
+      return {
+        runner: null,
+        reason: `${NO_RUNNER}: machines only run jobs from private repos.`,
+        skipped: [{ key: "machine", reason: "public_repo" }],
+        notInOrder: [],
+      };
+    const [pick] = await Promise.all([this.pickMachine(job), this.drain()]);
+    if (typeof pick === "string") return { runner: pick, step: "machine", ...none };
+    return this.wait(job, {
+      runner: null,
+      reason: `${NO_RUNNER}: the benchmarked machine has no free slot.`,
+      skipped: [{ key: "machine", reason: "machine_full", full: [] }],
+      notInOrder: [],
+    });
   }
 
   // Tells each full machine a job that fit it went elsewhere, so its app can say so.
@@ -992,7 +1022,12 @@ export class Router extends DurableObject<Env> {
     }: { rerun?: Rerun; waiting?: Waiting; ignoreHealth?: boolean; runners?: MachineRunners } = {},
   ): Promise<MachinePick> {
     const db = createDb(this.env.DB);
-    const health = ignoreHealth ? new Map<string, MachineHealth>() : await this.machineHealth();
+    // A benchmark of one machine runs there even while it's skipped for failing jobs in setup: its
+    // owner picked it, and the benchmark shows whether it's working again.
+    const health =
+      ignoreHealth || job.evaluationMachineId
+        ? new Map<string, MachineHealth>()
+        : await this.machineHealth();
     const machines = await db
       .select({
         id: schema.machine.id,
@@ -1031,6 +1066,12 @@ export class Router extends DurableObject<Env> {
           // Router, so reserve below also takes the machine's own hold (MachineLink.reserve).
           inWorkspace(db, job.workspaceId),
           isNull(schema.machine.revokedAt),
+          job.evaluationMachineId
+            ? and(
+                eq(schema.machine.id, job.evaluationMachineId),
+                eq(schema.machine.source, "connect"),
+              )
+            : undefined,
           or(
             isNotNull(schema.machine.tokenHash),
             and(eq(schema.machine.source, "github"), isNotNull(schema.machine.routingLabel)),
@@ -1066,7 +1107,9 @@ export class Router extends DurableObject<Env> {
       isolatedLabels: isolatedLabels(machine),
       ...machineCpus(machine),
       paused: machine.pausedAt !== null,
-      sharing: machine.sharing,
+      // A machine evaluation's owner started it (evaluatedMachine checked them), but the App
+      // dispatched the run, so `only_me` would turn its jobs away.
+      sharing: job.evaluationMachineId ? ("anyone" as const) : machine.sharing,
       ownerGithubId: githubId(machine.ownerGithubId),
       ownerName: machine.ownerName,
     }));
@@ -1087,7 +1130,8 @@ export class Router extends DurableObject<Env> {
     const readable = await Promise.all(
       admitted.map((machine) => {
         const entry = pool.find((e) => e.id === machine.id)!;
-        if (machine.source === "github" || !needsOwnerAccess(entry, job)) return true;
+        if (machine.source === "github" || job.evaluationMachineId || !needsOwnerAccess(entry, job))
+          return true;
         if (!fitsLabels(entry, machineWant(job))) return false;
         return this.ownerCanRead(machine.id, entry.ownerGithubId ?? null, job);
       }),
@@ -1604,6 +1648,7 @@ function githubId(accountId: string | null): number | null {
 // starters fit the same machines.
 function wantsKey(job: PickedJob): string {
   return JSON.stringify([
+    job.evaluationMachineId,
     job.machineRunners,
     job.machine,
     job.cpus,

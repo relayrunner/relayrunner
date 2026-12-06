@@ -22,7 +22,7 @@ import { createDb, schema } from "../db/index.ts";
 import { isOverloaded } from "../db/retry.ts";
 import { isTransient } from "../transient.ts";
 import { recordPick, type PickRecord } from "../routing/route-decisions.ts";
-import { evaluationRunner } from "../reports/evaluations.ts";
+import { evaluationMachineLabels, evaluationRunner } from "../reports/evaluations.ts";
 import { findInstallationAndWorkspace, installationRunnerScope } from "../github/installations.ts";
 import { findRepo } from "../github/repositories.ts";
 import { retryOf } from "../routing/retries.ts";
@@ -560,6 +560,39 @@ async function pickRunner(
   // An evaluation's run (src/reports/evaluations.ts) goes to the evaluated provider, whatever the runner
   // order says. It keeps no route decision, so it stays out of the Router's numbers and retries.
   const evaluation = await evaluationRunner(db, repo.id, context);
+  // A machine's evaluation: the Router holds a slot on that one machine for the job, or puts it in
+  // line for one, as for any machine job.
+  if (evaluation?.machineId) {
+    log.info("pick.evaluation", "evaluation pick", {
+      evaluationId: evaluation.evaluationId,
+      repo: context.repo,
+      runId: context.runId,
+      runAttempt: context.runAttempt,
+      machineId: evaluation.machineId,
+    });
+    const decision = await env.ROUTER.getByName(workspaceId).route({
+      workspaceId,
+      installationId,
+      repositoryId: repo.id,
+      repo: context.repo,
+      runId: context.runId,
+      ...relayInputs(context),
+      machine: evaluationMachineLabels(relayInputs(context)),
+      private: repo.private,
+      startedBy: context.startedBy,
+      triggeredBy: context.triggeredBy,
+      runAttempt: context.runAttempt,
+      evaluationMachineId: evaluation.machineId,
+    });
+    return {
+      ...decision,
+      repo: context.repo,
+      runId: context.runId,
+      runAttempt: context.runAttempt,
+      private: repo.private,
+      ...relayInputs(context),
+    };
+  }
   if (evaluation) {
     log.info("pick.evaluation", "evaluation pick", {
       evaluationId: evaluation.evaluationId,

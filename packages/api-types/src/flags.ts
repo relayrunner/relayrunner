@@ -4,7 +4,10 @@
 // once the feature is released for everyone.
 //
 // Each flag is a boolean in the Flagship app, and reads as off when Flagship can't answer.
-export const FLAG_KEYS = [] as const satisfies readonly string[];
+export const FLAG_KEYS = [
+  // Benchmark one of your own machines like a provider (apps/api/src/reports/evaluations.ts, MACHINE).
+  "machine-benchmarks",
+] as const satisfies readonly string[];
 
 export type FlagKey = (typeof FLAG_KEYS)[number];
 
