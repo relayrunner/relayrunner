@@ -1,6 +1,6 @@
 // The Router page's week of routing, as a small card in the rail beside the order: the share of
 // jobs that took their first choice and a strip a day, each day's breakdown in a tooltip.
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { ChartTip, TipHead, TipRow, useWidth } from "@/components/chart-parts";
 import { Swatch } from "@/components/stacked-bars";
 import {
@@ -47,9 +47,11 @@ function useOutcomes(workspaceId: string) {
 export function RouteOutcomesCard({
   workspaceId,
   className,
+  children,
 }: {
   workspaceId: string;
   className?: string;
+  children?: ReactNode;
 }) {
   const outcomes = useOutcomes(workspaceId);
 
@@ -80,6 +82,7 @@ export function RouteOutcomesCard({
       </p>
 
       <DayStrip buckets={outcomes.buckets} series={series} />
+      {children}
     </section>
   );
 }

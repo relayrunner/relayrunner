@@ -6,10 +6,12 @@ import { RunnerLink } from "@/components/runner-link";
 import { SectionBoundary } from "@/components/error-boundary";
 import { PageHeader } from "@/components/page-header";
 import { RetrySettingsCard } from "@/components/retry-settings";
-import { RunnerOrderEditor } from "@/components/runner-order-editor";
+import { RunnerOrderEditor as RealEditor } from "@/components/runner-order-editor";
+import { ProtoEditor, EditOrderButton } from "@/components/router-proto";
 import { RepoOrderScope } from "@/components/repo-order-scope";
 import { RouteOutcomesCard } from "@/components/route-outcomes";
 import { UnroutableCard } from "@/components/unroutable-reasons";
+import { ProtoRail } from "@/components/rail-proto";
 import { RouterJobs } from "@/components/router-jobs";
 import { RouteRepoSheet, type RouteStart, SetupCard } from "@/components/route-repo";
 import { Badge } from "@/components/ui/badge";
@@ -55,11 +57,13 @@ import { getProviderSpend } from "@/lib/provider-spend";
 import { listConnections } from "@/lib/provider-connections";
 
 // `?repo=owner/name` shows and edits that repo's order instead of the workspace's.
-type RouterSearch = { repo?: string };
+type RouterSearch = { repo?: string; proto?: string; rail?: string };
 
 export const Route = createFileRoute("/_authed/_workspace/router")({
   validateSearch: (search: Record<string, unknown>): RouterSearch => ({
     repo: textParam(search.repo),
+    proto: textParam(search.proto),
+    rail: textParam(search.rail),
   }),
   loaderDeps: ({ search }) => ({ repo: search.repo }),
   loader: async ({ context, deps }) => {
@@ -99,6 +103,11 @@ export const Route = createFileRoute("/_authed/_workspace/router")({
 
 // Where jobs go: the runner order. The runners themselves live on the Runners page.
 function RouterPage() {
+  const proto = Route.useSearch().proto;
+  const rail = Route.useSearch().rail;
+  const RunnerOrderEditor = (
+    proto ? (p: any) => <ProtoEditor variant={proto} {...p} /> : RealEditor
+  ) as typeof RealEditor;
   const loaded = Route.useLoaderData();
   // Blacksmith's and Groundbox's free minutes, for their steps' limits.
   const freeMinutes = useQuery(allFreeMinutesQuery).data;
@@ -164,6 +173,7 @@ function RouterPage() {
         title="Router"
         action={
           <div className="flex items-center gap-2">
+            {proto === "d" && <EditOrderButton />}
             {shown.isDefault && !repoOrder && <Badge variant="outline">Default</Badge>}
             <Button variant="outline" size="sm" onClick={() => setSettingsOpen(true)}>
               <Settings2Icon aria-hidden />
@@ -226,19 +236,33 @@ function RouterPage() {
               </SectionBoundary>
             }
             aside={
-              <div className="grid min-w-0 flex-[1_1_300px] content-start gap-3">
-                <SectionBoundary>
-                  <RouteOutcomesCard workspaceId={current.workspace.id} />
-                </SectionBoundary>
-                <SectionBoundary>
-                  <UnroutableCard workspaceId={current.workspace.id} />
-                </SectionBoundary>
-                <SetupCard
-                  progress={progress}
-                  onRoute={() => setRouteStart({ repoId: null })}
-                  className="flex-none"
+              rail ? (
+                <ProtoRail
+                  variant={rail}
+                  workspaceId={current.workspace.id}
+                  setup={
+                    <SetupCard
+                      progress={progress}
+                      onRoute={() => setRouteStart({ repoId: null })}
+                      className="flex-none"
+                    />
+                  }
                 />
-              </div>
+              ) : (
+                <div className="grid min-w-0 flex-[1_1_300px] content-start gap-3">
+                  <SectionBoundary>
+                    <RouteOutcomesCard workspaceId={current.workspace.id} />
+                  </SectionBoundary>
+                  <SectionBoundary>
+                    <UnroutableCard workspaceId={current.workspace.id} />
+                  </SectionBoundary>
+                  <SetupCard
+                    progress={progress}
+                    onRoute={() => setRouteStart({ repoId: null })}
+                    className="flex-none"
+                  />
+                </div>
+              )
             }
           />
         </SectionBoundary>
