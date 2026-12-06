@@ -9,8 +9,7 @@ The colours and fonts come from the site's design system in [apps/site/DESIGN.md
 1. **Calm by default.** A page shows its data and the few controls that change it. Controls inside tables are quiet until hovered.
 2. **No explainer text.** If a screen needs a paragraph to make sense, fix the layout. Titles, legends, labels and short data notes carry the meaning.
 3. **Numbers first.** Lead with the figure people came for, and give it a true chart form or a plain number. Never decorate a number.
-4. **Start small.** A list that can grow to hundreds shows the most recent few and lets people ask for the rest.
-5. **Mockups look like the real app.** Explore designs inside the running app with sample data, not in hand-drawn boards that look different.
+4. **Mockups look like the real app.** Explore designs inside the running app with sample data, not in hand-drawn boards that look different.
 
 ## Tokens
 
@@ -93,7 +92,7 @@ These replace patterns that are built several ways today. Until they land, follo
 | `Delta`          | A change is neutral by default; the page opts into a quiet colour only when it can say which way is better. Percent and baseline go in the hover                                                                                                             | `Change` in `change.tsx` and in `performance-workflows.tsx`, `Delta` in evaluation results, hand-rolled triangles |
 | `RangeBar`       | A p10 to p90 band with a median tick, one scale per table, a dashed baseline when comparing against GitHub                                                                                                                                                   | The workflow page's `RangeBar`                                                                                    |
 | `QuietSelect`    | A setting inside a table cell: xs ghost trigger showing the value and a chevron, default value dimmed, chevrons lining up down the column, disabled keeps its space                                                                                          | Hand-built triggers in the Router Jobs table and cap cells                                                        |
-| `ExpandableList` | A list that can grow: most recent item open, first five shown, then "All N" and a search                                                                                                                                                                     | Router Jobs accordion, Couldn't route line, Needs attention, recent evaluations                                   |
+| `ExpandableList` | One way to show a long list when a page opts in: the first few shown, then "All N" and a search                                                                                                                                                              | Router Jobs accordion, Couldn't route line, Needs attention, recent evaluations                                   |
 | `Section`        | One heading style with an optional action slot                                                                                                                                                                                                               | Over 20 heading class strings                                                                                     |
 | `Stat`           | Label, value and optional `Delta` at one size                                                                                                                                                                                                                | `StatTile`, local `Stat`s and `Tile`                                                                              |
 | `CardGrid`       | Cards in a row share one height, footer pinned to the bottom                                                                                                                                                                                                 | Runners cloud cards, provider and machine cards                                                                   |
@@ -106,7 +105,6 @@ These replace patterns that are built several ways today. Until they land, follo
 - A cell shows the value only: "$10", "Free", "Unlimited", "8 vCPU". Units, periods and explanations live in the menu or the hover.
 - Settings inside rows use quiet xs ghost triggers, never outlined buttons.
 - Numbers align right and use `tabular-nums`.
-- Long lists follow the "start small" principle: most recent first, the rest behind "All N" and a search.
 
 ## Charts
 
@@ -138,7 +136,6 @@ Rules that came out of design reviews, newest first. Each one applies to new wor
 | ---------- | ------------------------------------------------------------------------------------------- | --------------------------- |
 | 2026-12-06 | A bar only when something bounds it; unbounded amounts are plain text                       | Router usage column         |
 | 2026-12-06 | Calm by default: quiet xs ghost triggers, no extra text rows, no outlined buttons in tables | Router page                 |
-| 2026-12-06 | Big lists start small: the most recent item open, the rest behind "All N" and a search      | Router Jobs table           |
 | 2026-12-06 | Cells show the value only; units and periods live in the menu                               | Router spend caps           |
 | 2026-12-06 | A right rail stays light: one small card, one-line rows, no per-row bars                    | Router rail, Couldn't route |
 | 2026-12-03 | Brand colour only on the numbers; borders and fills stay neutral                            | Site provider pages         |
