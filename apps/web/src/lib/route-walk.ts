@@ -224,6 +224,8 @@ export interface WalkLine {
   // The step's place in the runner order, or null for a provider outside it.
   position: number | null;
   key: RunnerKey;
+  // A Self-hosted step narrowed to personal or shared runners.
+  runners?: SkippedStep["runners"];
   state: "skipped" | "ran" | "not_tried";
   text: string;
 }
@@ -236,6 +238,7 @@ export function walkLines(walk: RouteWalk, runner: string | null): WalkLine[] {
   const lines: WalkLine[] = walk.skipped.map((step, index) => ({
     position: index + 1,
     key: step.key,
+    runners: step.runners,
     state: "skipped",
     text: longSkip(walk, step),
   }));

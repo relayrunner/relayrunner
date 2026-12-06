@@ -31,6 +31,7 @@ export function WalkLines({ walk, runner }: { walk: RouteWalk; runner: string | 
           </span>
           <span className="text-foreground/75">
             {line.position ?? "–"} {line.key}
+            {line.runners && ` (${line.runners})`}
           </span>{" "}
           <span className={line.state === "ran" ? "text-go" : undefined}>
             {LINE_STATES[line.state]}

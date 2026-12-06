@@ -304,6 +304,10 @@ export const deviceCode = sqliteTable("device_code", {
   pollingInterval: integer("polling_interval"),
   clientId: text("client_id"),
   scope: text("scope"),
+  // Set for an agent's code (OAuth device grant, src/auth/agent-auth.ts): the OAuth client it's for
+  // and the resources (the MCP URL) its tokens are bound to. Null for `relayrunner connect`.
+  oauthClientId: text("oauth_client_id"),
+  resources: text("resources", { mode: "json" }).$type<string[]>(),
   // Where the CLI asked for the code from (src/machines/device-origin.ts), so the approval page can show it
   // and warn when it's far from whoever approves. Null when the request didn't say.
   requestIp: text("request_ip"),
@@ -507,7 +511,12 @@ export const workflowJob = sqliteTable(
     ...timestamps,
   },
   (table) => [
-    index("workflow_job_installation_idx").on(table.installationId, table.id),
+    // An installation's routed jobs, newest first, for the Activity log (the rowid, id, breaks ties).
+    index("workflow_job_installation_kind_idx").on(
+      table.installationId,
+      table.kind,
+      table.githubCreatedAt,
+    ),
     index("workflow_job_run_idx").on(table.runId, table.kind),
     // The pick sweep's recent picks (src/routing/pick-sweep.ts).
     index("workflow_job_kind_created_idx").on(table.kind, table.githubCreatedAt),
@@ -651,23 +660,23 @@ export const routedJobDay = sqliteTable(
 );
 
 // How many jobs finished, by result, for Admin › Jobs (src/ingest/job-counts.ts). Each job is counted
-// once, when job_timing first sees it finish, into three rollups so no read grows with jobs, and
-// the chart's doesn't grow with installations either: every installation per hour, each
-// installation per hour, and each installation per day. Kept as long as job_timing_daily.
+// once, when job_timing first sees it finish, into job_count (each installation per hour), so no
+// read grows with jobs. Kept as long as job_timing_daily. job_count_hour and job_count_day are no
+// longer written (a third of the writes for the same numbers); they purge empty by March 2027.
+// TODO: drop them then.
 const jobCounters = {
   success: integer("success").notNull().default(0),
   failed: integer("failed").notNull().default(0),
   cancelled: integer("cancelled").notNull().default(0),
 };
 
-// Every installation's jobs per UTC hour: the chart and totals.
+// Every installation's jobs per UTC hour. No longer written.
 export const jobCountHour = sqliteTable("job_count_hour", {
   hour: integer("hour", { mode: "timestamp_ms" }).primaryKey(),
   ...jobCounters,
 });
 
-// One installation's jobs per UTC hour: the 1-day breakdown, and our own installations' share to
-// take out of the chart.
+// One installation's jobs per UTC hour: the chart, totals and breakdown.
 export const jobCount = sqliteTable(
   "job_count",
   {
@@ -684,7 +693,7 @@ export const jobCount = sqliteTable(
   ],
 );
 
-// One installation's jobs per UTC day: the breakdown for longer ranges.
+// One installation's jobs per UTC day. No longer written.
 export const jobCountDay = sqliteTable(
   "job_count_day",
   {
@@ -754,7 +763,7 @@ export const runnerWaitDay = sqliteTable(
 );
 
 // What each GitHub account spent on each priced hosted provider per UTC calendar month, at list
-// prices, counted once when job_timing first records a job finished (src/providers/provider-spend.ts). A
+// prices, counted once when job_timing first records a job finished (src/providers/prices/provider-spend.ts). A
 // hosted step with a spend limit reads its row when it's reached, so the check is one key lookup.
 // Months that start before JOB_TIMING_RETENTION_DAYS are purged hourly.
 export const providerSpendMonth = sqliteTable(
@@ -811,8 +820,9 @@ export const workflowRun = sqliteTable(
     headBranch: text("head_branch"),
     headSha: text("head_sha").notNull(),
     pullRequestNumber: integer("pull_request_number"),
-    // The coding agent the run came from (AgentId in @relayrunner/api-types), from the account that
-    // started it or a trailer in its head commit's message. Null for none, and for runs stored before it was read.
+    // The coding agents the run came from (AgentIds in @relayrunner/api-types, comma-separated), from
+    // the account that started it, then the co-author trailers in its head commit's message. Null
+    // for none, and for runs stored before it was read.
     agent: text("agent"),
     // 'requested', 'queued', 'in_progress' or 'completed'.
     status: text("status").notNull(),
@@ -850,6 +860,17 @@ export const pullRequest = sqliteTable(
     openedAt: integer("opened_at", { mode: "timestamp_ms" }),
     mergedAt: integer("merged_at", { mode: "timestamp_ms" }),
     closedAt: integer("closed_at", { mode: "timestamp_ms" }),
+    // From deliveries since #1014; null on older rows. The login of the account that opened it, and
+    // of its first assignee (who asked, when an agent's account opened it).
+    authorLogin: text("author_login"),
+    assigneeLogin: text("assignee_login"),
+    // Its branch and the branch it merges into.
+    headRef: text("head_ref"),
+    baseRef: text("base_ref"),
+    // Its size at the latest delivery: lines added and deleted, and files changed.
+    additions: integer("additions"),
+    deletions: integer("deletions"),
+    changedFiles: integer("changed_files"),
     // The pull request's updated_at on GitHub. Deliveries are unordered, so a row only takes a newer one.
     githubUpdatedAt: integer("github_updated_at", { mode: "timestamp_ms" }).notNull(),
     ...timestamps,
@@ -1048,7 +1069,8 @@ export const activityEvent = sqliteTable(
       .$defaultFn(() => new Date()),
   },
   (table) => [
-    index("activity_event_workspace_idx").on(table.workspaceId, table.id),
+    // A workspace's log, newest first (the rowid, id, breaks ties).
+    index("activity_event_workspace_time_idx").on(table.workspaceId, table.occurredAt),
     // One event per type per job, so a redelivered webhook never logs a job twice. Machine events
     // have no job id, and NULLs never collide.
     uniqueIndex("activity_event_job_idx").on(table.jobId, table.type),
@@ -1203,7 +1225,7 @@ export const routeDecision = sqliteTable(
 );
 
 // GitHub Actions usage this billing cycle from each org's billing usage report (#116,
-// src/providers/actions-billing.ts): one row per installation, cycle, repo and SKU, summed over the cycle's
+// src/providers/minutes/actions-billing.ts): one row per installation, cycle, repo and SKU, summed over the cycle's
 // days and replaced on every poll. Keyed by installation, never workspace, because each GitHub
 // account has its own included quota.
 export const actionsUsage = sqliteTable(
@@ -1239,7 +1261,7 @@ export const actionsUsage = sqliteTable(
 
 // Each UTC day's private-repo Actions minutes this cycle (Linux 2-core quota minutes), so the
 // dashboard can project when an account's included minutes run out at its recent pace
-// (src/providers/minutes-projection.ts). Every poll replaces the installation's rows, so only the
+// (src/providers/minutes/minutes-projection.ts). Every poll replaces the installation's rows, so only the
 // current cycle is kept.
 export const actionsUsageDay = sqliteTable(
   "actions_usage_day",
@@ -1614,7 +1636,7 @@ export const providerPrice = sqliteTable(
   ],
 );
 
-/** The daily price check's last run per provider's price page (apps/api/src/providers/price-check.ts). */
+/** The daily price check's last run per provider's price page (apps/api/src/providers/prices/price-check.ts). */
 export const priceCheck = sqliteTable("price_check", {
   provider: text("provider").primaryKey(),
   checkedAt: integer("checked_at", { mode: "timestamp_ms" }).notNull(),
@@ -1648,7 +1670,7 @@ export const runnerRelease = sqliteTable("runner_release", {
 });
 
 /**
- * Providers as operators saved them in the admin (apps/api/src/routes/admin-providers.ts), on top of
+ * Providers as operators saved them in the admin (apps/api/src/providers/routes/admin-providers.ts), on top of
  * the code list in @relayrunner/providers (see its catalog.ts). A row for a provider in code
  * replaces its text and links; a row with a new id adds a provider, matched by its label prefixes.
  * Deleting a row puts a provider in code back as it was, or removes an added one.
@@ -1677,6 +1699,21 @@ export const provider = sqliteTable("provider", {
     .notNull()
     .$defaultFn(() => new Date())
     .$onUpdate(() => new Date()),
+});
+
+// The workspace that speaks for a provider: its own GitHub organization's. An operator links them
+// in Admin › Providers; that workspace's owners and admins then edit the provider's listing and
+// price file on its Provider page, and get told when the file can't be read.
+export const providerWorkspace = sqliteTable("provider_workspace", {
+  provider: text("provider").primaryKey(),
+  workspaceId: text("workspace_id")
+    .notNull()
+    .unique()
+    .references(() => workspace.id, { onDelete: "cascade" }),
+  linkedBy: text("linked_by").notNull(),
+  linkedAt: integer("linked_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
 });
 
 // Emails a person turned off, one row per type (src/notifications.ts lists the types). No row
@@ -1717,9 +1754,9 @@ export const notificationWorkspaceSetting = sqliteTable(
 );
 
 // A third-party runner provider account a workspace connected for real usage and billing
-// (src/provider-billing): the read-only API token its owner or an admin pasted, encrypted with
-// PROVIDER_TOKEN_KEY (src/providers/provider-tokens.ts). The token is never sent back; the dashboard sees
-// only its last four characters. The hourly cron syncs each connection (src/providers/provider-sync.ts).
+// (src/providers/connections/billing): the read-only API token its owner or an admin pasted, encrypted with
+// PROVIDER_TOKEN_KEY (src/providers/connections/provider-tokens.ts). The token is never sent back; the dashboard sees
+// only its last four characters. The hourly cron syncs each connection (src/providers/connections/provider-sync.ts).
 export const providerConnection = sqliteTable(
   "provider_connection",
   {
@@ -1808,7 +1845,7 @@ export const providerDailyUsage = sqliteTable(
 
 // Where a workspace sends its CI traces (Settings → Telemetry, src/telemetry): each finished run
 // and job as OpenTelemetry spans, POSTed to `endpoint` as OTLP/HTTP JSON. The header values (API
-// keys) are one JSON object, encrypted like provider tokens (src/providers/provider-tokens.ts) and never sent
+// keys) are one JSON object, encrypted like provider tokens (src/providers/connections/provider-tokens.ts) and never sent
 // back; the dashboard sees each header's name and last four characters. One per workspace.
 // How a telemetry export or log bucket is doing, and which jobs' logs it takes. Both tables have
 // these, so src/telemetry/otlp.ts records sends the same way for either.

@@ -16,6 +16,8 @@
 
 import { bearerToken } from "./bearer.ts";
 import { mcp } from "@better-auth/mcp";
+import { extendOAuthProvider } from "@better-auth/oauth-provider";
+import type { BetterAuthPlugin } from "better-auth";
 import { AppError } from "@relayrunner/errors";
 import { APIError } from "better-auth/api";
 import { verifyJwsAccessToken } from "better-auth/oauth2";
@@ -23,6 +25,7 @@ import { decodeProtectedHeader } from "jose";
 import type { Auth, Session } from "./auth.ts";
 import { createDb, schema, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import { NOTIFICATION_TYPES, type NotificationType } from "../notifications.ts";
 import { and, desc, eq, gt } from "drizzle-orm";
 
 const AGENT_READ_SCOPE = "workspace:read";
@@ -65,16 +68,50 @@ export function agentOAuth(env: Env) {
         return grantId;
       },
     },
-    // Runs on every issue and refresh: someone removed from every granted workspace (or
-    // disconnected from all of them) stops getting tokens.
-    customAccessTokenClaims: async ({ user, referenceId }) => {
-      if (!user || !referenceId) return {};
-      if ((await grantedWorkspaces(db(), referenceId, user.id)).length === 0) {
-        throw new APIError("FORBIDDEN", { error: "not_a_member" });
-      }
-      return { [GRANT_CLAIM]: referenceId };
-    },
+    // Each token names its grant: agentGrantClaim below.
   });
+}
+
+/**
+ * Names the grant in every agent access token, on each issue and refresh, so someone removed from
+ * every granted workspace (or disconnected from all of them) stops getting tokens. The redirect
+ * flow's tokens carry the grant as their reference id (consentReferenceId above). The device grant
+ * (`oauthDeviceAuthorization` in auth.ts, for a CLI a browser redirect can't reach) issues tokens
+ * without one, so those find it from the client's consent, which approving the code at /device
+ * writes (routes/agents.ts POST /device/approve). A plugin of its own because only an extension's
+ * claims hook is told the client.
+ */
+export function agentGrantClaim(env: Env) {
+  const db = () => createDb(env.DB);
+  return {
+    id: "agent-grant-claim",
+    init(ctx) {
+      extendOAuthProvider(ctx, {
+        claims: {
+          accessToken: async ({ user, client, referenceId }) => {
+            if (!user) return {};
+            const grantId = referenceId ?? (await consentGrant(db(), client.clientId, user.id));
+            if (!grantId) throw new APIError("FORBIDDEN", { error: "no_agent_grant" });
+            if ((await grantedWorkspaces(db(), grantId, user.id)).length === 0) {
+              throw new APIError("FORBIDDEN", { error: "not_a_member" });
+            }
+            return { [GRANT_CLAIM]: grantId };
+          },
+        },
+      });
+    },
+  } satisfies BetterAuthPlugin;
+}
+
+/** The grant a client's consent names for this user: how a device-grant token finds its grant. */
+async function consentGrant(db: Db, clientId: string, userId: string) {
+  const [consent] = await db
+    .select({ grantId: schema.oauthConsent.referenceId })
+    .from(schema.oauthConsent)
+    .where(and(eq(schema.oauthConsent.clientId, clientId), eq(schema.oauthConsent.userId, userId)))
+    .orderBy(desc(schema.oauthConsent.createdAt))
+    .limit(1);
+  return consent?.grantId ?? null;
 }
 
 /** An agent's app name as it registered itself, such as "Claude", or null when it gave none. */
@@ -157,6 +194,29 @@ export function agentWorkspaceId(
   return granted.id;
 }
 
+/**
+ * An agent changes its person's emails only within its grant: an email about a workspace one
+ * workspace at a time, in a workspace where it may make changes, since the person's choice for
+ * every workspace would reach workspaces it can't see; any other email where it may make changes
+ * in at least one of its workspaces.
+ */
+export function agentMayChooseEmail(
+  agent: AgentPrincipal,
+  type: NotificationType,
+  workspaceId: string | undefined,
+) {
+  if (workspaceId !== undefined) {
+    if (agentWorkspaceId(agent, workspaceId, "PUT") === null) throw new AppError("NOT_FOUND");
+    return;
+  }
+  if (NOTIFICATION_TYPES[type].workspace) {
+    throw new AppError("INVALID_REQUEST", {
+      message: "Agents choose emails about a workspace one workspace at a time. Pass workspaceId.",
+    });
+  }
+  if (!agent.workspaces.some(({ canWrite }) => canWrite)) throw new AppError("AGENT_CHANGES_OFF");
+}
+
 // Keeps verified signing keys per isolate (5 minutes, refetched on an unknown key id) instead of
 // reading the jwks table on every agent request.
 const JWKS_CACHE_KEY = {};
@@ -221,8 +281,10 @@ export function agentIssuer(env: Env) {
 // id in the path only accept the token's workspaces (requireMember in routes/workspaces.ts).
 const AGENT_ROUTES: RegExp[] = [
   /^\/api\/me$/,
+  // The person's own email choices, limited to the grant's workspaces (routes/me.ts).
+  /^\/api\/me\/notifications$/,
   /^\/api\/workspaces\/current$/,
-  /^\/api\/workspaces\/[^/]+\/(runner-order|router-setup|auto-jobs|retry-settings|ai|route-outcomes|unroutable)$/,
+  /^\/api\/workspaces\/[^/]+\/(runner-order|router-setup|auto-jobs|retry-settings|ai|provider-health|route-outcomes|unroutable)$/,
   /^\/api\/machines$/,
   /^\/api\/runs$/,
   /^\/api\/runs\/\d+\/\d+\/\d+\/(jobs|failures)$/,
@@ -238,11 +300,16 @@ const AGENT_ROUTES: RegExp[] = [
 ];
 
 // The settings an agent may change, by method, in a workspace that allows it changes
-// (agentWorkspaceId). Each is a dashboard route that logs the change in Activity and checks the user's
-// role itself. None deletes data or touches members, installs or billing: the one DELETE puts a repo
-// back on the workspace's runner order.
+// (agentWorkspaceId). Each is a dashboard route that checks the user's role itself, and logs the
+// change in Activity, apart from the person's own emails (agentMayChooseEmail), which belong to no
+// workspace's log. None deletes data or touches members, installs, credentials or billing: the one
+// DELETE puts a repo back on the workspace's runner order.
 const AGENT_WRITE_ROUTES: Record<string, RegExp[]> = {
-  PUT: [/^\/api\/workspaces\/[^/]+\/(runner-order|auto-size|auto-jobs\/\d+|retry-settings|ai)$/],
+  PUT: [
+    /^\/api\/workspaces\/[^/]+\/(runner-order|auto-size|auto-jobs\/\d+|retry-settings|ai|provider-health)$/,
+    /^\/api\/machines\/[^/]+\/sharing$/,
+    /^\/api\/me\/notifications\/[^/]+$/,
+  ],
   POST: [/^\/api\/machines\/[^/]+\/(pause|resume)$/],
   DELETE: [/^\/api\/workspaces\/[^/]+\/runner-order$/],
 };

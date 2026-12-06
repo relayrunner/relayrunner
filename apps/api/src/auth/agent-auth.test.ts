@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { AGENT_CONSENT_PAGE, AGENT_WORKSPACE_PAGE, agentIssuer } from "./agent-auth.ts";
 import { app } from "../app.ts";
+import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import * as testing from "../testing.ts";
 import { wellKnown } from "./well-known.ts";
@@ -45,6 +46,19 @@ function asAgent(path: string, token: string, init: RequestInit = {}, workspace?
         ...(workspace && { "x-relayrunner-workspace": workspace }),
         ...init.headers,
       },
+    },
+    env,
+  );
+}
+
+// An OAuth endpoint's form-encoded POST, as clients send it.
+function postForm(path: string, params: Record<string, string>) {
+  return app.request(
+    path,
+    {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams(params),
     },
     env,
   );
@@ -137,42 +151,26 @@ async function signInAgent(
   expect(callback.origin + callback.pathname).toBe(REDIRECT_URI);
   const code = callback.searchParams.get("code")!;
 
-  const tokens = await app.request(
-    "/api/auth/oauth2/token",
-    {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        grant_type: "authorization_code",
-        code,
-        redirect_uri: REDIRECT_URI,
-        client_id,
-        code_verifier: verifier,
-        resource: env.AGENTS_MCP_URL,
-      }),
-    },
-    env,
-  );
+  const tokens = await postForm("/api/auth/oauth2/token", {
+    grant_type: "authorization_code",
+    code,
+    redirect_uri: REDIRECT_URI,
+    client_id,
+    code_verifier: verifier,
+    resource: env.AGENTS_MCP_URL,
+  });
   expect(tokens.status, await tokens.clone().text()).toBe(200);
   const body = (await tokens.json()) as { access_token: string; refresh_token: string };
   return { ...body, client_id };
 }
 
 function refresh(client_id: string, refresh_token: string) {
-  return app.request(
-    "/api/auth/oauth2/token",
-    {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        grant_type: "refresh_token",
-        refresh_token,
-        client_id,
-        resource: env.AGENTS_MCP_URL,
-      }),
-    },
-    env,
-  );
+  return postForm("/api/auth/oauth2/token", {
+    grant_type: "refresh_token",
+    refresh_token,
+    client_id,
+    resource: env.AGENTS_MCP_URL,
+  });
 }
 
 describe("agent sign-in", () => {
@@ -695,6 +693,7 @@ describe("agent changes", () => {
       ["auto-size", { size: 8 }],
       ["retry-settings", { enabled: true, runner: "any", max: 2 }],
       ["ai", { enabled: false }],
+      ["provider-health", { enabled: false }],
     ] as const) {
       const response = await asAgent(
         `/workspaces/${workspace.id}/${route}`,
@@ -714,6 +713,7 @@ describe("agent changes", () => {
     });
     items.reverse();
     expect(items.map((item) => item.type)).toEqual([
+      "settings.skip_unhealthy",
       "settings.ai",
       "settings.retries",
       "settings.auto_size",
@@ -739,6 +739,72 @@ describe("agent changes", () => {
     expect(off.status).toBe(403);
   });
 
+  test("change only their own person's emails, within the grant", async () => {
+    const { cookie } = await testing.signIn(env);
+    const { workspace: other, cookie: first } = await testing.createWorkspace(
+      env,
+      cookie,
+      "emails-other",
+      "emails-other",
+    );
+    const { workspace, cookie: jar } = await testing.createWorkspace(
+      env,
+      first,
+      "emails",
+      "emails",
+    );
+    const { access_token } = await signInAgent(jar, { workspaceIds: [workspace.id] });
+    const listed = (await (await testing.call(env, "/agents", jar)).json()) as {
+      agents: { id: string }[];
+    };
+    const path = "/me/notifications/weekly-digest";
+    const put = (body: unknown) => asAgent(path, access_token, json(body));
+
+    // The list names only the granted workspace.
+    const read = (await (await asAgent("/me/notifications", access_token)).json()) as {
+      notifications: { type: string; workspaces?: { id: string }[] }[];
+    };
+    const digest = read.notifications.find(({ type }) => type === "weekly-digest");
+    expect(digest?.workspaces?.map(({ id }) => id)).toEqual([workspace.id]);
+
+    expect(await (await put({ enabled: false, workspaceId: workspace.id })).json()).toMatchObject({
+      error: { code: "AGENT_CHANGES_OFF" },
+    });
+    expect((await allowChanges(jar, listed.agents[0].id, true)).status).toBe(200);
+
+    expect(await (await put({ enabled: false, workspaceId: workspace.id })).json()).toEqual({
+      type: "weekly-digest",
+      workspaceId: workspace.id,
+      enabled: false,
+    });
+    // Not every workspace at once, and not one outside the grant.
+    expect((await put({ enabled: false })).status).toBe(400);
+    expect((await put({ enabled: false, workspaceId: other.id })).status).toBe(404);
+    // An email about no workspace is the person's alone.
+    const connected = await asAgent(
+      "/me/notifications/machine-connected",
+      access_token,
+      json({ enabled: false }),
+    );
+    expect(connected.status).toBe(200);
+
+    const after = (await (await testing.call(env, "/me/notifications", jar)).json()) as {
+      notifications: {
+        type: string;
+        enabled: boolean;
+        workspaces?: { id: string; enabled: boolean }[];
+      }[];
+    };
+    const byType = new Map(after.notifications.map((n) => [n.type, n]));
+    expect(byType.get("machine-connected")?.enabled).toBe(false);
+    expect(byType.get("weekly-digest")?.workspaces).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: workspace.id, enabled: false }),
+        expect.objectContaining({ id: other.id, enabled: true }),
+      ]),
+    );
+  });
+
   test("members can allow their own agent, which can't do more than they can", async () => {
     const { workspace, agentId } = await connected("changes-role");
     const member = await testing.joinWorkspace(env, workspace.id, "member");
@@ -759,5 +825,271 @@ describe("agent changes", () => {
     );
     expect(order.status).toBe(403);
     expect(await order.json()).toMatchObject({ error: { code: "FORBIDDEN" } });
+  });
+});
+
+// A CLI signing in where a browser redirect can't reach it: it registers for the device grant,
+// asks for a code bound to the MCP URL, the person approves it on /device with the workspace
+// picker, and the CLI polls the token endpoint.
+describe("agent device sign-in", () => {
+  const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
+
+  async function registerCli(name = "RelayRunner CLI") {
+    const registered = await post("/auth/oauth2/register", {
+      client_name: name,
+      token_endpoint_auth_method: "none",
+      grant_types: [DEVICE_GRANT, "refresh_token"],
+      response_types: [],
+    });
+    expect(registered.status, await registered.clone().text()).toBe(201);
+    return ((await registered.json()) as { client_id: string }).client_id;
+  }
+
+  async function requestCode(client_id: string) {
+    const response = await postForm("/api/auth/device/code", {
+      client_id,
+      scope: "workspace:read offline_access",
+      resource: env.AGENTS_MCP_URL,
+    });
+    expect(response.status, await response.clone().text()).toBe(200);
+    return (await response.json()) as { device_code: string; user_code: string };
+  }
+
+  function poll(client_id: string, device_code: string) {
+    return postForm("/api/auth/oauth2/token", { grant_type: DEVICE_GRANT, device_code, client_id });
+  }
+
+  async function signInCli(cookie: string, workspaceIds: string[], client_id?: string) {
+    const client = client_id ?? (await registerCli());
+    const { device_code, user_code } = await requestCode(client);
+    const looked = await testing.call(
+      env,
+      `/machines/device?user_code=${user_code}`,
+      cookie,
+      undefined,
+      "GET",
+    );
+    expect(await looked.json()).toMatchObject({
+      status: "pending",
+      agent: { name: "RelayRunner CLI" },
+    });
+
+    const approved = await testing.call(env, "/agents/device/approve", cookie, {
+      userCode: user_code,
+      workspaceIds,
+    });
+    expect(approved.status, await approved.clone().text()).toBe(200);
+    const tokens = await poll(client, device_code);
+    expect(tokens.status, await tokens.clone().text()).toBe(200);
+    const body = (await tokens.json()) as { access_token: string; refresh_token: string };
+    return { ...body, client_id: client, device_code, user_code };
+  }
+
+  test("an approved code gets agent tokens for the picked workspaces, refresh included", async () => {
+    const { user, cookie } = await testing.signIn(env);
+    const { workspace, cookie: jar } = await testing.createWorkspace(
+      env,
+      cookie,
+      "Device",
+      "agents-device",
+    );
+    const { access_token, refresh_token, client_id } = await signInCli(jar, [workspace.id]);
+    expect(refresh_token).toBeTruthy();
+
+    const me = await asAgent("/me", access_token);
+    expect(me.status).toBe(200);
+    expect(await me.json()).toMatchObject({
+      user: { id: user.id },
+      agent: { workspaces: [{ id: workspace.id, canWrite: false }] },
+    });
+    // Agent tokens, not a session: dashboard-only routes stay closed.
+    expect((await asAgent("/agents", access_token)).status).toBe(403);
+
+    const refreshed = await refresh(client_id, refresh_token);
+    expect(refreshed.status, await refreshed.clone().text()).toBe(200);
+    const next = (await refreshed.json()) as { access_token: string };
+    expect((await asAgent("/me", next.access_token)).status).toBe(200);
+  });
+
+  test("changes follow Allow changes, and disconnecting in Settings ends it", async () => {
+    const { cookie } = await testing.signIn(env);
+    const { workspace, cookie: jar } = await testing.createWorkspace(
+      env,
+      cookie,
+      "Device order",
+      "agents-device-order",
+    );
+    const { access_token, refresh_token, client_id } = await signInCli(jar, [workspace.id]);
+    const orderPath = `/workspaces/${workspace.id}/runner-order`;
+    const put = () =>
+      asAgent(orderPath, access_token, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ steps: [{ key: "github" }] }),
+      });
+    expect(await (await put()).json()).toMatchObject({ error: { code: "AGENT_CHANGES_OFF" } });
+
+    const listed = (await (await testing.call(env, "/agents", jar, undefined, "GET")).json()) as {
+      agents: { id: string; clientName: string }[];
+    };
+    expect(listed.agents).toEqual([expect.objectContaining({ clientName: "RelayRunner CLI" })]);
+    const agentId = listed.agents[0].id;
+    expect(
+      (await testing.call(env, `/agents/${agentId}/changes`, jar, { enabled: true }, "PUT")).status,
+    ).toBe(200);
+    expect((await put()).status).toBe(200);
+
+    const removed = await app.request(
+      `/api/agents/${agentId}`,
+      { method: "DELETE", headers: { cookie: jar, origin: env.BETTER_AUTH_URL } },
+      env,
+    );
+    expect(removed.status).toBe(200);
+    expect((await asAgent("/me", access_token)).status).toBe(401);
+    expect((await refresh(client_id, refresh_token)).status).not.toBe(200);
+  });
+
+  // What `relayrunner order --repo` sends: read the order a repo walks, give it its own, put it
+  // back on the workspace's.
+  test("a repo's own order: read, saved and removed with ?repo=", async () => {
+    const { cookie } = await testing.signIn(env);
+    const { workspace, cookie: jar } = await testing.createWorkspace(
+      env,
+      cookie,
+      "Device repo",
+      "agents-device-repo",
+    );
+    const repo = {
+      id: Math.floor(Math.random() * 1e9),
+      fullName: `acme/api-${crypto.randomUUID().slice(0, 8)}`,
+    };
+    await createDb(env.DB)
+      .insert(schema.githubRepository)
+      .values({
+        ...repo,
+        installationId: workspace.installationId,
+        private: true,
+        githubStateAt: new Date(),
+      });
+    const { access_token } = await signInCli(jar, [workspace.id]);
+    const listed = (await (await testing.call(env, "/agents", jar, undefined, "GET")).json()) as {
+      agents: { id: string }[];
+    };
+    await testing.call(
+      env,
+      `/agents/${listed.agents[0].id}/changes`,
+      jar,
+      { enabled: true },
+      "PUT",
+    );
+
+    const workspaceOrder = `/workspaces/${workspace.id}/runner-order`;
+    const repoOrder = `${workspaceOrder}?repo=${encodeURIComponent(repo.fullName)}`;
+    const send = (path: string, method: string, body?: unknown) =>
+      asAgent(path, access_token, {
+        method,
+        ...(body !== undefined && {
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      });
+
+    const inherited = await send(repoOrder, "GET");
+    expect(inherited.status).toBe(200);
+    const read = (await inherited.json()) as { version: string };
+    expect(read).toMatchObject({ scope: "workspace", repository: repo.fullName, canEdit: true });
+
+    const steps = [{ key: "github", limit: { percent: 80 } }, { key: "machine" }];
+    const saved = await send(repoOrder, "PUT", { steps, version: read.version });
+    expect(saved.status, await saved.clone().text()).toBe(200);
+    expect(await saved.json()).toMatchObject({
+      scope: "repository",
+      repository: repo.fullName,
+      order: { steps },
+    });
+    // The repo's order is its own: the workspace's stays as it was.
+    expect(await (await send(workspaceOrder, "GET")).json()).toMatchObject({
+      scope: "workspace",
+      isDefault: true,
+      ownOrders: [{ repository: repo.fullName }],
+    });
+    expect(await (await send(repoOrder, "GET")).json()).toMatchObject({
+      scope: "repository",
+      order: { steps },
+    });
+
+    const reset = await send(repoOrder, "DELETE");
+    expect(reset.status).toBe(200);
+    expect(await reset.json()).toMatchObject({
+      scope: "workspace",
+      repository: repo.fullName,
+      previous: { steps },
+    });
+    expect(await (await send(repoOrder, "GET")).json()).toMatchObject({ scope: "workspace" });
+    expect((await send(`${workspaceOrder}?repo=someone%2Felse`, "GET")).status).toBe(404);
+  });
+
+  test("signing in again replaces the client's grant", async () => {
+    const { cookie } = await testing.signIn(env);
+    const { workspace, cookie: jar } = await testing.createWorkspace(
+      env,
+      cookie,
+      "Again",
+      "agents-device-again",
+    );
+    const first = await signInCli(jar, [workspace.id]);
+    const second = await signInCli(jar, [workspace.id], first.client_id);
+    expect((await asAgent("/me", second.access_token)).status).toBe(200);
+    expect((await asAgent("/me", first.access_token)).status).toBe(401);
+    expect((await refresh(first.client_id, first.refresh_token)).status).not.toBe(200);
+    const listed = (await (await testing.call(env, "/agents", jar, undefined, "GET")).json()) as {
+      agents: unknown[];
+    };
+    expect(listed.agents).toHaveLength(1);
+  });
+
+  test("codes go to the right approval, and only for the person's own workspaces", async () => {
+    const { cookie } = await testing.signIn(env);
+    const { workspace, cookie: jar } = await testing.createWorkspace(
+      env,
+      cookie,
+      "Mixed",
+      "agents-device-mixed",
+    );
+    const client_id = await registerCli();
+    const { device_code, user_code } = await requestCode(client_id);
+
+    // Not a machine's code, and not a first-party session either.
+    const asMachine = await testing.call(env, "/machines/approve", jar, {
+      userCode: user_code,
+      name: "laptop",
+    });
+    expect(await asMachine.json()).toMatchObject({ error: { code: "DEVICE_CODE_INVALID" } });
+    const session = await app.request(
+      "/api/auth/device/token",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ grant_type: DEVICE_GRANT, device_code, client_id }),
+      },
+      env,
+    );
+    expect(session.status).not.toBe(200);
+
+    const other = await testing.signIn(env);
+    const { workspace: theirs } = await testing.createWorkspace(
+      env,
+      other.cookie,
+      "Theirs",
+      "agents-device-theirs",
+    );
+    const foreign = await testing.call(env, "/agents/device/approve", jar, {
+      userCode: user_code,
+      workspaceIds: [workspace.id, theirs.id],
+    });
+    expect(foreign.status).toBe(404);
+    expect(await (await poll(client_id, device_code)).json()).toMatchObject({
+      error: "authorization_pending",
+    });
   });
 });

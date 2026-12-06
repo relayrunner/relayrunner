@@ -1,5 +1,8 @@
 import { Hono } from "hono";
-import { refreshWorkspaceUsage, workspaceActionsUsage } from "../providers/actions-billing.ts";
+import {
+  refreshWorkspaceUsage,
+  workspaceActionsUsage,
+} from "../providers/minutes/actions-billing.ts";
 import type { AppEnv } from "../app.ts";
 import { freeCheckSavings } from "../checks/free-checks.ts";
 import { usageReport } from "../ingest/job-timings.ts";
@@ -83,6 +86,7 @@ export const usageRoutes = new Hono<AppEnv>()
     return c.json(
       await pullRequestReport(c.var.db, c.var.workspace.installationId, window, {
         repository: repo,
+        agent: parseRunFilters(query).agent,
         ...page,
       }),
     );

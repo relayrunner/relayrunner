@@ -88,7 +88,7 @@ async function connectedWorkspace() {
       githubStateAt: new Date(),
     },
   ]);
-  return { cookie, installationId };
+  return { cookie, installationId, workspaceId: workspace.id };
 }
 
 let jobIds = 50_000;
@@ -498,11 +498,57 @@ describe("usage report", () => {
     expect(rows).toHaveLength(1);
   });
 
+  test("stores no timing for a skipped job that reaches the queue", async () => {
+    const { installationId } = await connectedWorkspace();
+    const skipped = finished(installationId, 0, { conclusion: "skipped", labels: [] });
+    if (skipped.event !== "workflow_job") throw new Error("expected a job");
+    // Seen while queued first, so its open row has to go too.
+    await processWebhook(env, {
+      ...skipped,
+      action: "queued",
+      job: { ...skipped.job, status: "queued", conclusion: null, completedAt: null },
+    });
+    await processWebhook(env, skipped);
+    const timings = await createDb(env.DB)
+      .select({ id: schema.jobTiming.id })
+      .from(schema.jobTiming)
+      .where(eq(schema.jobTiming.id, skipped.job.id));
+    expect(timings).toHaveLength(0);
+  });
+
   test("another workspace's jobs stay out", async () => {
     const { installationId } = await connectedWorkspace();
     await processWebhook(env, finished(installationId, 10));
     const { cookie } = await connectedWorkspace();
     expect((await usage(cookie)).totals.jobs).toBe(0);
+  });
+});
+
+describe("routed job minutes", () => {
+  test("a routed job's step and minutes go on its finished line, once", async () => {
+    const { installationId, workspaceId } = await connectedWorkspace();
+    const label = "blacksmith-2vcpu-ubuntu-2404";
+    const routed = finished(installationId, 90, { labels: [label], runnerName: "blacksmith-1" });
+    if (routed.event !== "workflow_job") throw new Error("not a job");
+    await env.DB.prepare(
+      `insert into route_decision (workspace_id, repository_id, run_id, run_attempt, step, runner, skipped, not_in_order, machine, github, hosted, created_at) values (?1, ?2, ?3, 1, 'blacksmith', ?4, '[]', '[]', '[]', '[]', '{}', ?5)`,
+    )
+      .bind(workspaceId, routed.repository.id, routed.job.runId, label, Date.now())
+      .run();
+    expect(await processWebhook(env, routed)).toMatchObject({
+      routedStep: "blacksmith",
+      billedMinutes: 2,
+      runMs: 90_000,
+    });
+    // GitHub delivering it again doesn't count the job twice.
+    expect(await processWebhook(env, routed)).not.toHaveProperty("billedMinutes");
+    // A job no pick routed, a skipped one, and a pick itself.
+    for (const job of [
+      finished(installationId, 30),
+      finished(installationId, 0, { conclusion: "skipped" }),
+      finished(installationId, 12, { labels: ["relayrunner"] }),
+    ])
+      expect(await processWebhook(env, job)).not.toHaveProperty("routedStep");
   });
 });
 
@@ -525,7 +571,7 @@ describe("archive", () => {
   test("sends every job of a day before rolling it up, and keeps the day when a send fails", async () => {
     const { installationId } = await connectedWorkspace();
     await processWebhook(env, aged(finished(installationId, 10), 0));
-    await processWebhook(env, aged(finished(installationId, 0, { conclusion: "skipped" }), 1));
+    await processWebhook(env, aged(finished(installationId, 4, { conclusion: "failure" }), 1));
     const db = createDb(env.DB);
 
     const down = { send: vi.fn(async () => Promise.reject(new Error("down"))) };
@@ -538,8 +584,7 @@ describe("archive", () => {
     expect(await kept(installationId)).toHaveLength(0);
     const sent = jobs.send.mock.calls.flatMap(([rows]) => rows);
     const ours = sent.filter((row) => row.installation_id === installationId);
-    // Skipped jobs aren't counted in the rollup, but the archive keeps them.
-    expect(ours.map((row) => row.conclusion).sort()).toEqual(["skipped", "success"]);
+    expect(ours.map((row) => row.conclusion).sort()).toEqual(["failure", "success"]);
     expect(Object.keys(ours[0]!)).toEqual(testing.archiveFields("ci_jobs"));
   });
 });
