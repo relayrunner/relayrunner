@@ -12,6 +12,10 @@ These rules apply to anything people read: the site, the docs, dashboard labels,
 - Use active voice with a real subject, such as "you", "the job", "the dashboard", or "GitHub". Don't make the product name the subject of a body sentence ("RelayRunner runs…").
 - Be clear before you are complete. Leave out caveats, edge cases, and internal detail that don't change what the reader does.
 
+## Dashboard design
+
+Read [apps/web/DESIGN.md](apps/web/DESIGN.md) before you design or build UI in the dashboard. Build screens from the parts it lists, follow its taste log, and add any new rule that comes out of a design review to that log in the same PR.
+
 ## Commits and pull requests
 
 Use [Conventional Commits](https://www.conventionalcommits.org/) for every commit message and every pull request title. This applies to each commit you make, not only the squash-merge title, and to cloud agents as much as local ones.
