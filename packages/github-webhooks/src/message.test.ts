@@ -180,6 +180,9 @@ describe("toWebhookMessage", () => {
       full_name: "acme/app",
       private: false,
       owner: { login: "acme" },
+      pushed_at: "2026-11-03T12:00:00Z",
+      archived: true,
+      fork: false,
     };
     expect(
       toWebhookMessage(
@@ -194,7 +197,14 @@ describe("toWebhookMessage", () => {
       installationId: 7,
       receivedAt: "2026-11-04T00:00:00Z",
       event: "repository",
-      repository: { id: 3, fullName: "acme/app", private: false },
+      repository: {
+        id: 3,
+        fullName: "acme/app",
+        private: false,
+        pushedAt: "2026-11-03T12:00:00Z",
+        archived: true,
+        fork: false,
+      },
     });
     expect(
       toWebhookMessage("repository", "d", {

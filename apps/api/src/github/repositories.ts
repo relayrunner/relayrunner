@@ -1,5 +1,5 @@
 import type { InstallationRepo } from "@relayrunner/github-webhooks";
-import { and, asc, eq, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, lte, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { findInstallation } from "./installations.ts";
 
@@ -9,8 +9,8 @@ import { findInstallation } from "./installations.ts";
 // repos in "All repositories" installs. The queue is unordered and retries, so every write is
 // stamped with the event's receivedAt and never overwrites a row stamped later.
 
-// D1 allows 100 bound parameters per statement. Each row binds 8, plus a few for the update.
-const CHUNK = 10;
+// D1 allows 100 bound parameters per statement. Each row binds 11, plus a few for the update.
+const CHUNK = 8;
 
 // Records repos the installation can see.
 export function upsertRepositories(
@@ -52,6 +52,10 @@ async function writeRepositories(
       private: repo.private,
       removedAt,
       githubStateAt: observedAt,
+      // Left null when the event didn't say, so the update keeps what's stored.
+      pushedAt: repo.pushedAt ? new Date(repo.pushedAt) : null,
+      archived: repo.archived ?? null,
+      fork: repo.fork ?? null,
     }));
     await db
       .insert(table)
@@ -64,6 +68,9 @@ async function writeRepositories(
           private: sql`excluded.private`,
           removedAt: sql`excluded.removed_at`,
           githubStateAt: sql`excluded.github_state_at`,
+          pushedAt: sql`coalesce(excluded.pushed_at, ${table.pushedAt})`,
+          archived: sql`coalesce(excluded.archived, ${table.archived})`,
+          fork: sql`coalesce(excluded.fork, ${table.fork})`,
           updatedAt: sql`excluded.updated_at`,
         },
         // A tombstone from another installation (the repo was transferred out) never hides the
@@ -163,6 +170,17 @@ export async function publicRepos(db: Db, workspaceId: string) {
     .orderBy(asc(repo.fullName));
   return rows.map((row) => row.fullName);
 }
+
+/**
+ * The order an account's repos are worked through when there are too many to take them all:
+ * most recently pushed first, repos never read from GitHub last.
+ */
+export const byLastPush = () =>
+  [
+    sql`${schema.githubRepository.pushedAt} is null`,
+    desc(schema.githubRepository.pushedAt),
+    asc(schema.githubRepository.fullName),
+  ] as const;
 
 // The repo row is on the workspace's installation.
 const ofWorkspace = (workspaceId: string) =>
