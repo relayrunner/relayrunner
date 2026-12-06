@@ -37,6 +37,7 @@ import {
   type RetryRunner,
   type RunnerKey,
   type RunnerOrder,
+  BOAT_INCLUDED_MINUTE_USD,
   type FreeMinutesProvider,
   MACHINE_RUNNER_NOUNS,
   type MachineRunners,
@@ -1218,9 +1219,15 @@ export function minutesText(
 ): string {
   if (!minutes) return `${RUNNER_LABELS[key]} is past its minutes limit`;
   const { account, usedMinutes, quotaMinutes, percent, burnRatePerHour } = minutes;
+  const share = `${Math.floor((usedMinutes / quotaMinutes) * 100)}%`;
+  // Boat's plan includes VM time, which reads best in dollars: "$12.40 of its $20.00".
+  if (key === "boat") {
+    const usd = (n: number) => `$${(n * BOAT_INCLUDED_MINUTE_USD).toFixed(2)}`;
+    return `${account || "This workspace"} has used ${usd(usedMinutes)} of its ${usd(quotaMinutes)} of included Boat VM time (${share}), past the ${percent}% limit`;
+  }
   const free = key !== "github";
   const kind = free ? `free ${RUNNER_LABELS[key]} minutes` : "included minutes";
-  const used = `${account || "This workspace"} has used ${count(usedMinutes)} of its ${count(quotaMinutes)} ${kind} (${Math.floor((usedMinutes / quotaMinutes) * 100)}%)`;
+  const used = `${account || "This workspace"} has used ${count(usedMinutes)} of its ${count(quotaMinutes)} ${kind} (${share})`;
   return reason === "minutes_limit"
     ? `${used}, past the ${percent}% limit`
     : `${used}, and at ${count(burnRatePerHour ?? 0)} minutes an hour it could run out before ${free ? `${RUNNER_LABELS[key]}'s usage` : "GitHub's billing"} catches up`;

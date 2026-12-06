@@ -16,7 +16,14 @@ import {
   type BlacksmithMinutes,
 } from "../providers/minutes/blacksmith-minutes.ts";
 import { checklaneMinutes, type ChecklaneMinutes } from "../providers/minutes/checklane-minutes.ts";
-import { readBoatStarts, StartBudget } from "../providers/connections/boat-limits.ts";
+import {
+  BoatBudget,
+  boatHeld,
+  boatMinutes,
+  boatWallet,
+  readBoatAccount,
+  WALLET_TTL_MS,
+} from "../providers/connections/boat-limits.ts";
 import {
   ACCOUNT_TTL_MS,
   groundboxHeld,
@@ -244,8 +251,11 @@ export class Router extends DurableObject<Env> {
   private spend = new Recent<string, { account: string; spentUsd: number }>();
   private freeMinutes = new Recent<string, BlacksmithMinutes>();
   private checklaneMinutes = new Recent<number, ChecklaneMinutes>();
-  // Boat's job starts left, from the workspace's Boat connection (src/providers/connections/boat-limits.ts).
-  private boatStarts = new StartBudget();
+  // Boat's plan (job starts, included VM time, whether it would start a job), from the
+  // workspace's Boat connection (src/providers/connections/boat-limits.ts), and the wallet each
+  // workspace's jobs bill.
+  private boat = new BoatBudget();
+  private boatWallets = new Recent<string, string | null>(1_000);
   // Groundbox's account (free minutes, holds), from the workspace's connection.
   private groundbox = new Recent<string, GroundboxReading>(1_000);
   // The hosted providers whose GitHub App is installed on an org, by installation id; null when
@@ -417,6 +427,13 @@ export class Router extends DurableObject<Env> {
         () => readGroundboxAccount(this.env, db, job.workspaceId),
         (reading) => reading.ok || reading.reason !== "read_failed",
       );
+    // One Boat reading per workspace every few seconds, its jobs counted against its starts.
+    const readBoat = () =>
+      readBoatAccount(this.env, db, job.workspaceId, {
+        wallet: (ctx, login) =>
+          this.boatWallets.get(job.workspaceId, WALLET_TTL_MS, () => boatWallet(ctx, login)),
+      });
+    const boatReading = () => this.boat.read(readBoat);
     // The full machines the Self-hosted steps found, if the walk got that far, to tell them when a
     // later step takes the job.
     const spilled: string[] = [];
@@ -464,30 +481,35 @@ export class Router extends DurableObject<Env> {
         this.spend.get(`${job.installationId}:${key}`, SPEND_TTL_MS, () =>
           accountSpend(db, job.installationId, key),
         ),
-      // Blacksmith's count only changes when the hourly sync lands; Groundbox's is read live.
-      // Checklane's is the job's own account's, from its spend, which a minute-old read covers.
+      // Blacksmith's count only changes when the hourly sync lands; Groundbox's and Boat's are
+      // read live. Checklane's is the job's own account's, from its spend, which a minute-old read
+      // covers.
       async (key) =>
         key === "groundbox"
           ? groundboxMinutes(await groundboxAccount())
-          : key === "checklane"
-            ? this.checklaneMinutes.get(job.installationId, SPEND_TTL_MS, () =>
-                checklaneMinutes(db, job.installationId),
-              )
-            : this.freeMinutes.get(job.workspaceId, SPEND_TTL_MS, () =>
-                blacksmithMinutes(db, job.workspaceId),
-              ),
+          : key === "boat"
+            ? boatMinutes((await boatReading()).reading)
+            : key === "checklane"
+              ? this.checklaneMinutes.get(job.installationId, SPEND_TTL_MS, () =>
+                  checklaneMinutes(db, job.installationId),
+                )
+              : this.freeMinutes.get(job.workspaceId, SPEND_TTL_MS, () =>
+                  blacksmithMinutes(db, job.workspaceId),
+                ),
       // Only Boat's plans cap job starts, and only its connection can say how many are left.
+      async (key) => (key === "boat" ? this.boat.starts(readBoat) : null),
+      // Only Groundbox's and Boat's connections say when they would hold a job.
       async (key) =>
-        key === "boat"
-          ? this.boatStarts.check(() => readBoatStarts(this.env, db, job.workspaceId))
-          : null,
-      // Only Groundbox's connection says when it would hold a job.
-      async (key) => (key === "groundbox" ? groundboxHeld(await groundboxAccount()) : null),
+        key === "groundbox"
+          ? groundboxHeld(await groundboxAccount())
+          : key === "boat"
+            ? boatHeld((await boatReading()).reading)
+            : null,
       (key) =>
         this.checkAccess(key, job, workspace?.accountType ?? null, workspace?.accountLogin ?? null),
     );
     const decision: RouteDecision = scope === "repository" ? { ...walked, ownOrder: true } : walked;
-    if (decision.runner !== null && decision.step === "boat") this.boatStarts.took();
+    if (decision.runner !== null && decision.step === "boat") this.boat.took();
     if (waitsForMachine(decision)) return this.wait(job, decision);
     if (decision.runner !== null && spilled.length > 0) await this.tellSpilled(spilled);
     return decision;

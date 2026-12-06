@@ -4,7 +4,8 @@
 // workspace starts with, `no-blacksmith` a workspace that hasn't connected Blacksmith, so its step
 // can't stop at the free minutes yet, `no-groundbox` the same for Groundbox,
 // `sponsored-groundbox` a Groundbox team on a plan without free minutes, and `boat` (connected) or
-// `no-boat` an uncapped Boat step.
+// `no-boat` an uncapped Boat step, and `boat-limit` a connected Boat step stopping at 80% of its
+// plan's included VM time.
 import { DEFAULT_RUNNER_ORDER, type FreeMinutesProvider } from "@relayrunner/runner-order";
 import type { FreeMinutes } from "../free-minutes.ts";
 import { sampleFreeMinutes } from "./free-minutes.ts";
@@ -33,6 +34,13 @@ export function sampleRunnerOrder(repo: string | null): RunnerOrderResponse | Re
 function sampleWorkspaceOrder(): RunnerOrderResponse {
   const sample = sampleParam();
   if (sample === "default") return { order: DEFAULT_RUNNER_ORDER, isDefault: true };
+  if (sample === "boat-limit")
+    return {
+      order: {
+        steps: [{ key: "machine" }, { key: "boat", limit: { percent: 80 } }, { key: "github" }],
+      },
+      isDefault: false,
+    };
   if (sample === "boat" || sample === "no-boat")
     return {
       order: { steps: [{ key: "machine" }, { key: "boat" }, { key: "github" }] },
@@ -70,6 +78,8 @@ export function sampleRouterFreeMinutes(provider: FreeMinutesProvider): FreeMinu
       plan: "sponsored",
       balanceUsd: 50,
     };
+  // Boat counts its included time only with its connection, which `?sample=boat` adds.
+  if (provider === "boat") return sampleFreeMinutes("boat", boatConnected(sample));
   return sampleFreeMinutes(provider, sample !== `no-${provider}`);
 }
 
@@ -77,7 +87,7 @@ export function sampleRouterFreeMinutes(provider: FreeMinutesProvider): FreeMinu
 export function sampleRouterConnections() {
   const { connections } = sampleConnections();
   const signIn = ["boat" as const, "groundbox" as const];
-  if (sampleParam() !== "boat") return { connections, signIn };
+  if (!boatConnected(sampleParam())) return { connections, signIn };
   return {
     connections: connections.map((c) => (c.provider === "boat" ? { ...c, connected: true } : c)),
     signIn,
@@ -105,3 +115,6 @@ export function sampleProviderSpend(): { spend: ProviderSpend } {
     },
   };
 }
+
+/** The samples with Boat connected. */
+const boatConnected = (sample: string | null) => sample === "boat" || sample === "boat-limit";

@@ -68,7 +68,7 @@ export const BILLING_PROVIDERS: Record<BillingProviderId, BillingProviderInfo> =
     tokenHelp:
       "Create a Boat API key allowed only the account.read action, and paste it. It starts with boat_.",
     reads:
-      "How many job starts your plan has left this hour and day, so jobs go to the next step in your runner order when Boat has none left.",
+      "Your plan's included VM time and wallet, and how many job starts it has left this hour and day, so jobs go to the next step in your runner order at your limit, or when Boat can't start them.",
     limitsOnly: true,
   },
   depot: {

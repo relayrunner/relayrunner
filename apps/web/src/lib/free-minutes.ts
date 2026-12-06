@@ -1,14 +1,24 @@
 import { queryOptions } from "@tanstack/react-query";
 import type { HeldReason } from "@relayrunner/activity";
-import { FREE_MINUTES_PROVIDERS, type FreeMinutesProvider } from "@relayrunner/runner-order";
+import {
+  BOAT_INCLUDED_MINUTE_USD,
+  FREE_MINUTES,
+  FREE_MINUTES_PROVIDERS,
+  type FreeMinutesProvider,
+  RUNNER_LABELS,
+} from "@relayrunner/runner-order";
 import { api } from "./api";
+import { monthReset, utcShortDate } from "./time-zone";
 
 // A hosted provider's free minutes this month (GET /api/providers/<provider>/minutes), counted
 // from the workspace's connection in Settings › Providers: Blacksmith's from its hourly usage
 // sync, Groundbox's read live from its account, and Checklane's counted from the jobs RelayRunner
-// saw finish there, with nothing to connect. The Router's step for that provider can stop at a
-// share of them. The shape mirrors BlacksmithMinutes (apps/api/src/providers/minutes/blacksmith-minutes.ts) and
-// GroundboxMinutesView (apps/api/src/providers/connections/groundbox-account.ts).
+// saw finish there, with nothing to connect. Boat's are the VM time its plan includes, read live
+// from its /limits and shown in dollars. The Router's step for that provider can stop at a share
+// of them. The shape mirrors BlacksmithMinutes
+// (apps/api/src/providers/minutes/blacksmith-minutes.ts), GroundboxMinutesView
+// (apps/api/src/providers/connections/groundbox-account.ts) and BoatMinutesView
+// (apps/api/src/providers/connections/boat-limits.ts).
 export type FreeMinutesReason =
   | "not_connected"
   | "not_synced"
@@ -40,6 +50,53 @@ export interface FreeMinutes {
   // dollars. A plan without free minutes (reason no_free_minutes) is named in the Router.
   plan?: string | null;
   balanceUsd?: number | null;
+  // Boat only: when the included time resets (its billing period, not the calendar month), the
+  // plan's monthly fee, and what a minute of included time is worth.
+  resetsAt?: string | null;
+  planUsd?: number | null;
+  usdPerMinute?: number;
+}
+
+/** What a provider's allowance is called: "free minutes", or Boat's "included VM time". */
+export const allowanceName = (provider: FreeMinutesProvider) =>
+  provider === "boat" ? "included VM time" : "free minutes";
+
+/** The same, as a heading. */
+export const allowanceTitle = (provider: FreeMinutesProvider) =>
+  provider === "boat" ? "Included VM time" : "Free minutes";
+
+/** "$20", or "$10.92" when there are cents. */
+const dollars = (n: number) =>
+  n.toLocaleString("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: Math.abs(n - Math.round(n)) < 0.005 ? 0 : 2,
+    maximumFractionDigits: 2,
+  });
+
+/** A dollar amount of Boat's included time, from its minutes: "$18.40". */
+export function includedUsd(minutes: number, free?: FreeMinutes | null) {
+  return dollars(minutes * (free?.usdPerMinute ?? BOAT_INCLUDED_MINUTE_USD));
+}
+
+/** The whole allowance in words: "3,000 free minutes", or "$20 of included VM time". */
+export function allowanceTotal(provider: FreeMinutesProvider, free?: FreeMinutes | null) {
+  const quota = free?.quotaMinutes ?? FREE_MINUTES[provider];
+  return provider === "boat"
+    ? `${includedUsd(quota, free)} of included VM time`
+    : `${Math.round(quota).toLocaleString("en-US")} free minutes`;
+}
+
+/** The day the allowance next resets: Boat's period end, else the next UTC month: "Dec 1". */
+export function allowanceResets(free: Pick<FreeMinutes, "cycleStart" | "resetsAt">) {
+  if (free.resetsAt) return utcShortDate(free.resetsAt);
+  return monthReset(free.cycleStart);
+}
+
+/** "Groundbox's sponsored plan", "Boat's $20 plan", or "Boat's plan" when the plan wasn't given. */
+export function planName(provider: FreeMinutesProvider, free: FreeMinutes | null) {
+  const plan = provider === "boat" && free?.planUsd ? dollars(free.planUsd) : free?.plan?.trim();
+  return `${RUNNER_LABELS[provider]}'s ${plan ? `${plan} ` : ""}plan`;
 }
 
 /** Free minutes from jobs that skipped the router. Mirrors the API's DirectMinutes. */

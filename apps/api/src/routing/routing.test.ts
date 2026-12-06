@@ -2003,6 +2003,45 @@ describe("decideRoute with a provider out of job starts", () => {
   });
 });
 
+describe("decideRoute with a Boat included-time limit", () => {
+  const job = { ...relayInputs({ boat: ["boat"], github: ["ubuntu-latest"] }), private: true };
+  const none = async () => null;
+  // The $20 plan's 555.56 hours of a default machine, in minutes.
+  const included = (usedMinutes: number) => ({
+    status: "ok" as const,
+    accountLogin: "acme",
+    quotaMinutes: 33_333,
+    usedMinutes,
+    burnRatePerHour: null,
+  });
+  const walk = (order: RunnerOrder, read: () => Promise<ReturnType<typeof included> | null>) =>
+    decideRoute(order, job, none, undefined, undefined, undefined, read);
+
+  test("past the share of included time, jobs move on, and say so in dollars", async () => {
+    const moved = await walk(
+      { steps: [{ key: "boat", limit: { percent: 80 } }, { key: "github" }] },
+      async () => included(30_000),
+    );
+    expect(moved).toMatchObject({
+      runner: "ubuntu-latest",
+      skipped: [{ key: "boat", reason: "minutes_limit", minutes: { percent: 80 } }],
+    });
+    const stuck = await walk({ steps: [{ key: "boat", limit: { percent: 80 } }] }, async () =>
+      included(30_000),
+    );
+    expect(stuck.runner === null && stuck.reason).toContain(
+      "acme has used $18.00 of its $20.00 of included Boat VM time (90%), past the 80% limit",
+    );
+  });
+
+  test("under the share, or without a reading, Boat takes the job", async () => {
+    const order: RunnerOrder = { steps: [{ key: "boat", limit: { percent: 80 } }] };
+    for (const read of [async () => included(10_000), async () => null]) {
+      expect(await walk(order, read)).toMatchObject({ runner: "boat", step: "boat" });
+    }
+  });
+});
+
 describe("decideRoute with a Groundbox step", () => {
   const job = {
     ...relayInputs({ groundbox: ["groundbox-4vcpu"], github: ["ubuntu-latest"] }),

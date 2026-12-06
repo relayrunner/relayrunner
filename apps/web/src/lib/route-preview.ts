@@ -9,7 +9,12 @@ import {
   type RunnerStep,
 } from "@relayrunner/runner-order";
 import { hasQuota, type AccountUsage } from "./actions-usage.ts";
-import { counted, type FreeMinutesByProvider } from "./free-minutes.ts";
+import {
+  allowanceName,
+  allowanceResets,
+  counted,
+  type FreeMinutesByProvider,
+} from "./free-minutes.ts";
 import { capacity } from "./capacity.ts";
 import type { Machine } from "./machines.ts";
 import { fullText } from "./route-walk.ts";
@@ -148,14 +153,18 @@ export function previewRoute(
     !!installedApps &&
     !installedApps.includes(step.key);
   // What sends jobs past a step whether or not one above takes them: turned off, its GitHub App
-  // missing, or its own cap used up until the month resets.
+  // missing, or its own cap used up until it resets: the month, or Boat's plan period.
+  const untilFor = (step: RunnerStep) =>
+    step.key === "boat" && free.boat?.resetsAt
+      ? `Skipped until ${allowanceResets(free.boat)}`
+      : until;
   const standingSkip = (step: RunnerStep) =>
     step.skipped
       ? TURNED_OFF
       : appMissing(step)
         ? APP_MISSING
         : capReached(step, accounts, free, spend)
-          ? until
+          ? untilFor(step)
           : undefined;
   const verdicts: StepVerdict[] = [];
   const skipped: string[] = [];
@@ -215,17 +224,18 @@ export function previewRoute(
       reason = "Past the included minutes, so GitHub bills overage";
     } else if (isFreeMinutesProvider(step.key) && "limit" in step && step.limit) {
       const count = free[step.key];
+      const name = allowanceName(step.key);
       if (!counted(count))
-        reason = `${label}'s free minutes aren't counted yet, so ${label} takes it`;
+        reason = `${label}'s ${name} ${step.key === "boat" ? "isn't" : "aren't"} counted yet, so ${label} takes it`;
       else {
-        const check = minutesVerdict(count, step.limit.percent, until);
+        const check = minutesVerdict(count, step.limit.percent, untilFor(step));
         takes = check.takes;
         skip = check.skip;
         reason = check.past
-          ? `Used ${check.percent}% of the free minutes, past the ${step.limit.percent}% limit`
+          ? `Used ${check.percent}% of the ${name}, past the ${step.limit.percent}% limit`
           : check.runwayShort
-            ? `Used ${check.percent}% of the free minutes, under 2 hours of use left`
-            : `Used ${check.percent}% of the free minutes, under the ${step.limit.percent}% limit`;
+            ? `Used ${check.percent}% of the ${name}, under 2 hours of use left`
+            : `Used ${check.percent}% of the ${name}, under the ${step.limit.percent}% limit`;
       }
     } else if (
       step.key === "blacksmith" &&
@@ -242,10 +252,12 @@ export function previewRoute(
       reason = spendText(label, { account: "This workspace", ...over });
       skip = until;
     }
-    // Groundbox would hold the job: the Router passes it on (apps/api/src/providers/connections/groundbox-account.ts).
-    if (takes && step.key === "groundbox" && free.groundbox?.held) {
+    // Groundbox would hold the job, or Boat wouldn't start it: the Router passes it on
+    // (apps/api/src/providers/connections/groundbox-account.ts, boat-limits.ts).
+    const held = step.key === "groundbox" || step.key === "boat" ? free[step.key]?.held : undefined;
+    if (takes && held) {
       takes = false;
-      reason = heldText("Groundbox", { reason: free.groundbox.held });
+      reason = heldText(label, { reason: held });
       skip = "Skipped · account on hold";
     }
     if (takes) {

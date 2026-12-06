@@ -62,11 +62,15 @@ import { hasQuota, unavailableText, type AccountUsage } from "@/lib/actions-usag
 import { capacity } from "@/lib/capacity";
 import { handoffText, unreachableText } from "@/lib/spend-caps";
 import {
+  allowanceName,
+  allowanceTotal,
   counted,
   type DirectMinutes,
   type FreeMinutes,
   type FreeMinutesByProvider,
+  includedUsd,
   noFreeMinutes,
+  planName,
 } from "@/lib/free-minutes";
 import { AppError } from "@relayrunner/errors";
 import type { Machine } from "@/lib/machines";
@@ -732,16 +736,22 @@ function MinutesBar({
   used,
   quota,
   direct,
+  format,
 }: {
   used: number;
   quota: number;
   /** Minutes from jobs that skipped the router, named on hover. */
   direct?: DirectMinutes | null;
+  /** How an amount reads when not as minutes: Boat's included VM time, in dollars. */
+  format?: (minutes: number) => string;
 }) {
-  const text = `${n(used)} / ${n(quota)} min`;
+  const text = format ? `${format(used)} / ${format(quota)}` : `${n(used)} / ${n(quota)} min`;
+  const label = format
+    ? `${format(used)} of ${format(quota)} of included VM time used`
+    : `${n(used)} of ${n(quota)} included minutes used`;
   return (
     <>
-      <Track used={used} of={quota} label={`${n(used)} of ${n(quota)} included minutes used`} />
+      <Track used={used} of={quota} label={label} />
       <span className={MONO}>
         {direct && direct.minutes >= 0.5 ? <DirectHover direct={direct}>{text}</DirectHover> : text}
       </span>
@@ -761,12 +771,26 @@ function DollarBar({ spent, cap }: { spent: number; cap: number }) {
 }
 
 /** Spend nothing bounds, as a number: a bar would have no end to fill toward. */
-function Spent({ spent, included }: { spent: number | null; included?: number | null }) {
+function Spent({
+  spent,
+  included,
+  format,
+}: {
+  spent: number | null;
+  included?: number | null;
+  /** How the included amount reads when not as minutes, as in MinutesBar. */
+  format?: (minutes: number) => string;
+}) {
   if (spent === null) return <span className={MONO}>—</span>;
   return (
     <span className={MONO}>
       {usd(spent)} spent
-      {included ? <span className="opacity-60"> · after {n(included)} incl. min</span> : null}
+      {included ? (
+        <span className="opacity-60">
+          {" "}
+          · after {format ? `${format(included)} incl.` : `${n(included)} incl. min`}
+        </span>
+      ) : null}
     </span>
   );
 }
@@ -802,14 +826,22 @@ function UsageCell({
   const spent = spend ? (spend[step.key] ?? 0) : null;
   if (isFreeMinutesProvider(step.key)) {
     const reason = free?.reason;
+    // Boat's included VM time reads in dollars.
+    const format =
+      step.key === "boat" ? (minutes: number) => includedUsd(minutes, free) : undefined;
     if (cap.kind === "usd")
       return spent === null ? <Spent spent={null} /> : <DollarBar spent={spent} cap={cap.usd} />;
     if (counted(free)) {
       if (cap.kind !== "none" || free.usedMinutes < free.quotaMinutes)
         return (
-          <MinutesBar used={free.usedMinutes} quota={free.quotaMinutes} direct={free.direct} />
+          <MinutesBar
+            used={free.usedMinutes}
+            quota={free.quotaMinutes}
+            direct={free.direct}
+            format={format}
+          />
         );
-      return <Spent spent={spent} included={free.quotaMinutes} />;
+      return <Spent spent={spent} included={free.quotaMinutes} format={format} />;
     }
     if (reason === "not_connected")
       return (
@@ -817,7 +849,7 @@ function UsageCell({
           to="/settings/providers"
           className="text-xs whitespace-nowrap text-go hover:text-go-hover"
         >
-          Connect to count minutes
+          {step.key === "boat" ? "Connect to count VM time" : "Connect to count minutes"}
         </Link>
       );
     return <Spent spent={spent} />;
@@ -909,10 +941,11 @@ function withCap(step: HostedStep | Extract<RunnerStep, { key: "github" }>, cap:
 type HostedStep = Exclude<RunnerStep, { key: "machine" | "github" }>;
 
 /** A cap as its cell reads: "$0", "$10", "80% of min", or "Free" for Self-hosted. */
-function capLabel(cap: Cap) {
+function capLabel(cap: Cap, step?: RunnerStep) {
   if (cap.kind === "free") return "Free";
   if (cap.kind === "zero") return "$0";
-  if (cap.kind === "percent") return `${cap.percent}% of min`;
+  // Boat's included VM time is counted in dollars, so its share reads "80% of incl.".
+  if (cap.kind === "percent") return `${cap.percent}% of ${step?.key === "boat" ? "incl." : "min"}`;
   if (cap.kind === "usd") return `$${cap.usd.toLocaleString("en-US")}`;
   return "Unlimited";
 }
@@ -933,7 +966,9 @@ function CapCell({
   onChange: (step: RunnerStep) => void;
 }) {
   const cap = capOf(step);
-  const text = <span className="px-1.5 text-[13px] text-muted-foreground">{capLabel(cap)}</span>;
+  const text = (
+    <span className="px-1.5 text-[13px] text-muted-foreground">{capLabel(cap, step)}</span>
+  );
   if (step.key === "machine") return text;
   const options = capOptions(step, account, limits, free);
   if (!editable || (!options.zero.allowed && !options.usd)) return text;
@@ -944,7 +979,7 @@ function CapCell({
           type="button"
           className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[13px] whitespace-nowrap text-muted-foreground hover:bg-accent hover:text-foreground"
         >
-          {capLabel(cap)}
+          {capLabel(cap, step)}
           <ChevronDownIcon aria-hidden className="size-3.5 opacity-60" />
         </button>
       </PopoverTrigger>
@@ -971,6 +1006,8 @@ type CapOptions = {
   included: number | null;
   /** "included" for GitHub's plan minutes, "free" for a provider's free tier. */
   noun: "included" | "free" | null;
+  /** What $0 stops at, when not counted in minutes: "$20 of included VM time" for Boat. */
+  includedText?: string;
 };
 type SetUp = "/settings/github" | "/settings/providers";
 
@@ -1006,8 +1043,8 @@ function capOptions(
           : {
               allowed: false,
               blocked: free
-                ? `Connect ${label} to count its free minutes.`
-                : `${label}'s free minutes couldn't be read.`,
+                ? `Connect ${label} to count its ${allowanceName(step.key)}.`
+                : `${label}'s ${allowanceName(step.key)} couldn't be read.`,
               setUp: free ? "/settings/providers" : null,
             },
       // Until spend past the free minutes is counted on its own, a dollar amount here would count
@@ -1016,6 +1053,7 @@ function capOptions(
       soon: !none && capOf(step).kind !== "usd",
       included: none ? null : (free?.quotaMinutes ?? FREE_MINUTES[step.key]),
       noun: none ? null : "free",
+      includedText: step.key === "boat" && !none ? allowanceTotal("boat", free) : undefined,
     };
   }
   return {
@@ -1082,7 +1120,7 @@ function CapMenu({
         <span className="text-sm font-medium">{label} spend cap</span>
         {options.included !== null && (
           <span className="text-xs text-muted-foreground">
-            After {n(options.included)} {options.noun} min
+            After {options.includedText ?? `${n(options.included)} ${options.noun} min`}
           </span>
         )}
       </div>
@@ -1117,7 +1155,7 @@ function CapMenu({
             },
             "zero",
           )}
-        {cap.kind === "percent" && chip(true, capLabel(cap), () => undefined, "percent")}
+        {cap.kind === "percent" && chip(true, capLabel(cap, step), () => undefined, "percent")}
         {options.usd &&
           PRESETS.map((usdCap) =>
             chip(
@@ -1202,14 +1240,17 @@ function freeMinutesWarning(
   free: FreeMinutes | null,
 ): { text: string; setUp: string | null } | null {
   const label = RUNNER_LABELS[provider];
+  const name = allowanceName(provider);
+  // "Its free minutes aren't counted", "its included VM time isn't".
+  const notCounted = provider === "boat" ? "isn't counted" : "aren't counted";
   const takesAll = `so ${label} takes every job until then.`;
-  if (!free) return { text: `${label}'s free minutes couldn't be read.`, setUp: null };
+  if (!free) return { text: `${label}'s ${name} couldn't be read.`, setUp: null };
   switch (free.reason) {
     case null:
       return null;
     case "not_connected":
       return {
-        text: `${label} isn't connected, so its free minutes aren't counted and ${label} takes every job.`,
+        text: `${label} isn't connected, so its ${name} ${notCounted} and ${label} takes every job.`,
         setUp: `Connect ${label}`,
       };
     case "not_synced":
@@ -1219,7 +1260,7 @@ function freeMinutesWarning(
       };
     case "token_rejected":
       return {
-        text: `${label} stopped accepting the token, so its free minutes aren't counted and ${label} takes every job.`,
+        text: `${label} stopped accepting the ${provider === "boat" ? "connection" : "token"}, so its ${name} ${notCounted} and ${label} takes every job.`,
         setUp: "Paste a new one",
       };
     case "sync_failed":
@@ -1235,18 +1276,12 @@ function freeMinutesWarning(
     case "no_free_minutes": {
       const credit =
         free.balanceUsd != null && free.balanceUsd > 0
-          ? ` bills from its ${usd(free.balanceUsd)} of credit, so there are no free minutes to track.`
-          : " has no free minutes to track.";
+          ? ` bills from its ${usd(free.balanceUsd)} of credit, so there's no ${name} to track.`
+          : ` has no ${name} to track.`;
       return {
         text: `${planName(provider, free)}${credit} Set a monthly spend cap to cap ${label}'s usage here.`,
         setUp: null,
       };
     }
   }
-}
-
-/** "Groundbox's sponsored plan", or "Groundbox's plan" when the plan wasn't given. */
-function planName(provider: FreeMinutesProvider, free: FreeMinutes | null) {
-  const plan = free?.plan?.trim();
-  return `${RUNNER_LABELS[provider]}'s ${plan ? `${plan} ` : ""}plan`;
 }
