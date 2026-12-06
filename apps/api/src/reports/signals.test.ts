@@ -3,14 +3,8 @@ import { eq } from "drizzle-orm";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import type { InstallationTask } from "../github/installation-queue.ts";
-import {
-  enqueueSignalRollups,
-  lastUtcDays,
-  rollUpSignals,
-  type SignalRunsReport,
-  type SignalsReport,
-  utcDaysOf,
-} from "./signals.ts";
+import { enqueueSignalRollups, lastUtcDays, rollUpSignals, utcDaysOf } from "./signals.ts";
+import type { SignalRunsReport, SignalsReport } from "@relayrunner/api-types";
 import { withPrior } from "./report-window.ts";
 import * as testing from "../testing.ts";
 

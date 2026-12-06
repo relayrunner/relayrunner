@@ -6,8 +6,6 @@ import { requireWorkspace } from "../middleware/workspace.ts";
 import {
   lastUtcDays,
   type SignalFilter,
-  type SignalId,
-  SIGNALS,
   signalRuns,
   signalsReport,
   utcDaysOf,
@@ -15,6 +13,7 @@ import {
 import { requireWindow, windowDays } from "../reports/report-window.ts";
 import { JOB_TIMING_RETENTION_DAYS } from "../time.ts";
 import { AppError } from "@relayrunner/errors";
+import { type SignalId, SIGNALS } from "@relayrunner/api-types";
 
 const value = z.string().trim().min(1).max(300).optional();
 
