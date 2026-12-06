@@ -49,6 +49,34 @@ export const DEFAULT_RUNNER_ORDER: RunnerOrder = {
   steps: [{ key: "machine" }, { key: "github" }],
 };
 
+/**
+ * The order with a hosted provider taking jobs once GitHub's free minutes run out, as `relayrunner
+ * benchmark` offers it after a benchmark: the provider goes right after the first GitHub-hosted
+ * step, which gets a limit of DEFAULT_LIMIT_PERCENT if it has no cap, and an uncapped GitHub-hosted
+ * step stays last for jobs the provider can't run (macOS, say). An order without GitHub-hosted gets
+ * the provider last. Null when the provider is already in the order.
+ */
+export function withProviderAfterGitHub(
+  order: RunnerOrder,
+  provider: RunnerKey,
+): RunnerOrder | null {
+  if (provider === "machine" || provider === "github") return null;
+  if (order.steps.some((step) => step.key === provider)) return null;
+  const steps = [...order.steps];
+  const github = steps.findIndex((step) => step.key === "github");
+  if (github === -1) return { steps: [...steps, { key: provider } as RunnerStep] };
+  const step = steps[github] as Extract<RunnerStep, { key: "github" }>;
+  if (!step.limit && !step.spendLimit) {
+    steps[github] = { ...step, limit: { percent: DEFAULT_LIMIT_PERCENT } };
+  }
+  steps.splice(github + 1, 0, { key: provider } as RunnerStep);
+  const catchAll = steps
+    .slice(github + 2)
+    .some((s) => s.key === "github" && !s.limit && !s.spendLimit);
+  if (!catchAll) steps.push({ key: "github" });
+  return { steps };
+}
+
 /** Whether a provider's step can take a spend limit. */
 export const hasSpendLimit = (key: RunnerKey) =>
   (SPEND_LIMIT_PROVIDERS as readonly string[]).includes(key);

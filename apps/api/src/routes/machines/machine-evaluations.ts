@@ -1,10 +1,23 @@
-import { eq } from "drizzle-orm";
-import { Hono } from "hono";
+import { and, eq } from "drizzle-orm";
+import { type Context, Hono } from "hono";
 import { createMiddleware } from "hono/factory";
 import { AppError } from "@relayrunner/errors";
+import {
+  RUNNER_KEYS,
+  type RunnerStep,
+  stepText,
+  withProviderAfterGitHub,
+} from "@relayrunner/runner-order";
+import { canManage, requireManager } from "../../auth/roles.ts";
 import { schema } from "../../db/index.ts";
 import type { MachineEnv } from "../../middleware/machine.ts";
 import { chooseWorkspace } from "../../providers/connections/provider-connections.ts";
+import { recordEvent } from "../../ingest/activity-log.ts";
+import {
+  presentRunnerOrder,
+  resolveRunnerOrder,
+  saveRepoRunnerOrder,
+} from "../../routing/runner-orders.ts";
 import { evaluationHandlers } from "../evaluations.ts";
 
 // `relayrunner eval`: the dashboard's evaluation routes (routes/evaluations.ts), called with the
@@ -57,6 +70,78 @@ const asOwner = createMiddleware<MachineEnv>(async (c, next) => {
   await next();
 });
 
+/**
+ * What adding an evaluation's provider to the Router would change: the order its repo walks now and
+ * with the provider after GitHub's free minutes (withProviderAfterGitHub), null when it's in already.
+ */
+async function routerChange(c: Context<MachineEnv>, id: string) {
+  const { db, workspace } = c.var;
+  const [evaluation] = await db
+    .select({
+      provider: schema.evaluation.provider,
+      repositoryId: schema.evaluation.repositoryId,
+      repository: schema.evaluation.repositoryFullName,
+    })
+    .from(schema.evaluation)
+    .where(and(eq(schema.evaluation.id, id), eq(schema.evaluation.workspaceId, workspace.id)))
+    .limit(1);
+  if (!evaluation) throw new AppError("NOT_FOUND");
+  const resolved = await resolveRunnerOrder(db, workspace.id, evaluation.repositoryId);
+  const presented = await presentRunnerOrder(resolved);
+  const provider = RUNNER_KEYS.find((key) => key === evaluation.provider);
+  const next = provider ? withProviderAfterGitHub(resolved.order, provider) : null;
+  return { evaluation, provider, presented, next };
+}
+
+const describe = (steps: RunnerStep[]) => steps.map(stepText);
+
 export const machineEvaluationRoutes = new Hono<MachineEnv>()
   .use("*", asOwner)
+  // After a benchmark, `relayrunner benchmark` offers to send jobs to the provider once GitHub's
+  // free minutes run out: this answers what that changes in the order the evaluated repo walks.
+  .get("/:id/router", async (c) => {
+    const { provider, presented, next } = await routerChange(c, c.req.param("id"));
+    return c.json({
+      provider: provider ?? null,
+      scope: presented.scope,
+      version: presented.version,
+      steps: describe(presented.order.steps),
+      next: next && describe(next.steps),
+      canChange: canManage(c.var.role),
+    });
+  })
+  // Saves it, if the order is still at `version`. Owners and admins, as for the workspace's order on
+  // the Router page; a repo's own order stays the repo's.
+  .post("/:id/router", requireManager, async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { version?: unknown } | null;
+    const { evaluation, provider, presented, next } = await routerChange(c, c.req.param("id"));
+    if (typeof body?.version === "string" && body.version !== presented.version) {
+      throw new AppError("RUNNER_ORDER_CHANGED");
+    }
+    if (!provider || !next) {
+      return c.json({ saved: false, steps: describe(presented.order.steps) });
+    }
+    const { db, workspace, user } = c.var;
+    const stored = JSON.stringify(next);
+    const repo = { id: evaluation.repositoryId, fullName: evaluation.repository };
+    if (presented.scope === "repository") {
+      await saveRepoRunnerOrder(db, workspace.id, repo, stored, user!.id);
+    } else {
+      await db
+        .update(schema.workspace)
+        .set({ runnerOrder: stored })
+        .where(eq(schema.workspace.id, workspace.id));
+    }
+    await recordEvent(db, {
+      workspaceId: workspace.id,
+      actorUserId: user!.id,
+      type: "settings.runner_order",
+      data: {
+        steps: next.steps,
+        ...(presented.scope === "repository" && { repository: repo.fullName }),
+        via: "cli",
+      },
+    });
+    return c.json({ saved: true, scope: presented.scope, steps: describe(next.steps) });
+  })
   .route("/", evaluationHandlers);
