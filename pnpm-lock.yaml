@@ -95,6 +95,9 @@ importers:
       '@relayrunner/api-types':
         specifier: workspace:*
         version: link:../../packages/api-types
+      '@relayrunner/email':
+        specifier: workspace:*
+        version: link:../../packages/email
       '@relayrunner/errors':
         specifier: workspace:*
         version: link:../../packages/errors
@@ -294,6 +297,9 @@ importers:
       '@relayrunner/api-types':
         specifier: workspace:*
         version: link:../../packages/api-types
+      '@relayrunner/email':
+        specifier: workspace:*
+        version: link:../../packages/email
       '@relayrunner/errors':
         specifier: workspace:*
         version: link:../../packages/errors
