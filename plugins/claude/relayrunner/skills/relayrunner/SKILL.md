@@ -97,7 +97,9 @@ relayrunner order set github:80% groundbox:80%:skip github --repo acme/web --wor
 relayrunner order reset --repo acme/web --workspace ws_123
 ```
 
-`order` shows the steps from top to bottom, their caps, whether each is skipped, the order's version and whether a repository inherits the workspace's order. `--json` prints the API's full answer. `--workspace` takes an id and defaults to the only available workspace; name it when there are several.
+The first `order` command signs the CLI in with a code the user approves in their browser, where they pick the workspaces it may use. This sign-in is separate from the machine's: it shows in Settings › Agents, where the user can disconnect it. Changing an order also needs Allow changes turned on for it there. Leave both steps to the user. The sign-in is kept in `~/.relayrunner/agent.json` and refreshes itself.
+
+`order` shows the steps from top to bottom, their caps, whether each is skipped, the order's version and whether a repository inherits the workspace's order. `--json` prints the API's full answer. `--workspace` takes an id and defaults to the only workspace the sign-in covers; name it when there are several.
 
 `order set` replaces the whole order. A step uses `provider[:cap][:skip]`: `machine`, `blacksmith`, `github:80%`, `'runloft:$5'` or `groundbox:80%:skip`. Quote steps containing `$` so the shell keeps the dollar sign. Minutes caps use whole percentages from 1 to 100 for GitHub, Blacksmith, Groundbox and Checklane. Spend caps use whole dollars from $1 to $100,000 for GitHub and hosted providers with list prices. A step may have one cap and may also be skipped. You may repeat providers; include `machine` at most once and keep at least one step on. Providers left out get no jobs.
 

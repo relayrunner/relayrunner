@@ -1,7 +1,7 @@
 //! Read and replace the runner order through the dashboard's workspace routes.
 
+use crate::agent_auth::{self, Session};
 use crate::api::{self, Reply};
-use crate::credentials::Credentials;
 use crate::error::Error;
 use crate::ui;
 use serde::{Deserialize, Serialize};
@@ -281,7 +281,7 @@ fn reply(server: &str, reply: Reply) -> Result<Value, Error> {
         }
         Reply::Revoked => Err(Error::new(
             "ORDER_AUTH_REQUIRED",
-            "The gateway doesn't allow this CLI sign-in to manage runner orders. Use the dashboard or MCP server.",
+            "The gateway still rejected the CLI's sign-in after it signed in again. Check Settings › Agents, then run the command again.",
         )),
         Reply::Status(status, body) => Err(failed(api::failure_reason(server, status, &body))),
         Reply::Unreachable(reason) => Err(failed(reason)),
@@ -317,63 +317,96 @@ fn confirm(args: &Args, question: &str) -> Result<bool, Error> {
 }
 
 fn request(
-    credentials: &Credentials,
+    session: &mut Session,
     method: &str,
     path: &str,
+    workspace: Option<&str>,
     body: Option<&Value>,
 ) -> Result<Value, Error> {
-    // These are the dashboard/MCP routes. They currently require user or agent auth rather
-    // than a machine token; upstream must enable CLI auth before these calls can succeed.
+    let server = session.server.clone();
     reply(
-        &credentials.server,
-        api::call_as_machine(credentials, method, path, body),
+        &server,
+        agent_auth::call(session, method, path, workspace, body)?,
     )
 }
 
-fn workspace(credentials: &Credentials, args: &Args) -> Result<String, Error> {
-    if let Some(id) = &args.workspace {
-        return Ok(id.clone());
-    }
-    // An order belongs to the user, so include workspaces this machine doesn't take jobs in.
-    let body = request(credentials, "GET", "/api/machines/me/workspaces", None)?;
-    let available: crate::workspaces::MachineWorkspaces =
-        serde_json::from_value(body).map_err(|_| {
+#[derive(Deserialize)]
+struct Granted {
+    id: String,
+    name: String,
+    #[serde(rename = "canWrite", default)]
+    can_write: bool,
+}
+
+/// The workspaces this sign-in covers, from GET /api/me.
+fn granted(body: &Value) -> Result<Vec<Granted>, Error> {
+    serde_json::from_value(body["agent"]["workspaces"].clone()).map_err(|_| {
+        Error::new(
+            "ORDER_FAILED",
+            "The gateway sent an unexpected sign-in response.",
+        )
+    })
+}
+
+/// The workspace to use: the one --workspace names, or the sign-in's only one.
+fn pick(choices: Vec<Granted>, requested: Option<&str>) -> Result<Granted, Error> {
+    let listing = |choices: &[Granted]| {
+        choices
+            .iter()
+            .map(|w| format!("  {}  {}", w.id, w.name))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    if let Some(id) = requested {
+        let list = listing(&choices);
+        return choices.into_iter().find(|w| w.id == id).ok_or_else(|| {
             Error::new(
-                "ORDER_FAILED",
-                "The gateway sent an unexpected workspace response.",
+                "NO_WORKSPACE_ACCESS",
+                format!(
+                    "The CLI's sign-in doesn't cover workspace {id}. Add it in Settings › Agents, or use one it covers:\n{list}"
+                ),
             )
-        })?;
-    let choices: Vec<_> = available
-        .workspaces
-        .into_iter()
-        .chain(available.others)
-        .collect();
-    match choices.as_slice() {
-        [only] => Ok(only.id.clone()),
-        [] => Err(Error::new(
-            "NO_WORKSPACES",
-            crate::workspaces::no_workspace_yet(&credentials.machine.name, &credentials.server),
+        });
+    }
+    match choices.len() {
+        0 => Err(Error::new(
+            "NO_WORKSPACE_ACCESS",
+            "The CLI's sign-in doesn't cover any workspace. Add one in Settings › Agents.",
         )),
+        1 => Ok(choices.into_iter().next().expect("one")),
         _ => Err(usage(format!(
             "Name the workspace with --workspace ID:\n{}",
-            choices
-                .iter()
-                .map(|w| format!("  {}  {}", w.id, w.name))
-                .collect::<Vec<_>>()
-                .join("\n")
+            listing(&choices)
         ))),
     }
 }
 
-pub fn command(credentials: &Credentials, rest: &[String]) -> Result<(), Error> {
+fn changes_off(workspace: &Granted) -> Error {
+    Error::new(
+        "AGENT_CHANGES_OFF",
+        format!(
+            "The CLI can read {} but not change it. Turn on Allow changes for the RelayRunner CLI in Settings › Agents, then run the command again.",
+            workspace.name
+        ),
+    )
+}
+
+pub fn command(rest: &[String]) -> Result<(), Error> {
     let args = Args::parse(rest)?;
-    let workspace = workspace(credentials, &args)?;
+    let mut session = agent_auth::session(&agent_auth::server()?)?;
+    let me = request(&mut session, "GET", "/api/me", None, None)?;
+    let chosen = pick(granted(&me)?, args.workspace.as_deref())?;
+    if args.action != Action::Show && !chosen.can_write {
+        return Err(changes_off(&chosen));
+    }
+    let workspace = chosen.id.clone();
+    let ws = Some(workspace.as_str());
     let path = order_path(&workspace, args.repo.as_deref());
     let target = args
         .repo
         .clone()
-        .unwrap_or_else(|| format!("Workspace {workspace}"));
-    let body = request(credentials, "GET", &path, None)?;
+        .unwrap_or_else(|| format!("Workspace {}", chosen.name));
+    let body = request(&mut session, "GET", &path, ws, None)?;
     if args.action == Action::Show && args.json {
         println!(
             "{}",
@@ -407,7 +440,7 @@ pub fn command(credentials: &Credentials, rest: &[String]) -> Result<(), Error> 
             format!("Replace the runner order for {target}?"),
         )
     } else {
-        let inherited = request(credentials, "GET", &order_path(&workspace, None), None)?;
+        let inherited = request(&mut session, "GET", &order_path(&workspace, None), ws, None)?;
         println!(
             "\nAfter the reset, {}",
             describe(&read_current(&inherited)?, &target)
@@ -422,7 +455,7 @@ pub fn command(credentials: &Credentials, rest: &[String]) -> Result<(), Error> 
         println!("You kept the current runner order.");
         return Ok(());
     }
-    let changed = request(credentials, method, &path, body.as_ref())?;
+    let changed = request(&mut session, method, &path, ws, body.as_ref())?;
     println!("\n{}", describe(&read_current(&changed)?, &target));
     Ok(())
 }
@@ -441,6 +474,28 @@ mod tests {
             "version": "version-1", "isDefault": is_default
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn picks_the_workspace_from_the_sign_in() {
+        let me = json!({ "user": {}, "agent": { "workspaces": [
+            { "id": "w1", "name": "Acme", "canWrite": true },
+            { "id": "w2", "name": "Beta", "canWrite": false }
+        ] } });
+        let both = || granted(&me).unwrap();
+        assert_eq!(pick(both(), Some("w2")).unwrap().name, "Beta");
+        assert!(!pick(both(), Some("w2")).unwrap().can_write);
+        let several = pick(both(), None).err().unwrap().to_string();
+        assert!(
+            several.contains("--workspace") && several.contains("w1  Acme"),
+            "{several}"
+        );
+        let missing = pick(both(), Some("w3")).err().unwrap().to_string();
+        assert!(missing.contains("doesn't cover workspace w3"), "{missing}");
+        let one = json!({ "agent": { "workspaces": [{ "id": "w1", "name": "Acme", "canWrite": true }] } });
+        assert_eq!(pick(granted(&one).unwrap(), None).unwrap().id, "w1");
+        assert!(pick(Vec::new(), None).is_err());
+        assert!(granted(&json!({ "user": {} })).is_err());
     }
 
     #[test]

@@ -107,7 +107,7 @@ fn write(value: &Value) -> std::io::Result<()> {
 
 // 0600 in a temp file, then renamed, so a crash never leaves half a token. A fresh account
 // has no ~/.relayrunner yet when `login` or `benchmark` signs in before `connect` ever ran.
-fn write_to(path: &std::path::Path, value: &Value) -> std::io::Result<()> {
+pub(crate) fn write_to(path: &std::path::Path, value: &Value) -> std::io::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     if let Some(dir) = path.parent() {
         std::fs::DirBuilder::new()
