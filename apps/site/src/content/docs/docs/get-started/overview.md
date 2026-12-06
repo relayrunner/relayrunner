@@ -31,7 +31,7 @@ jobs:
   relay-test:
     uses: relayrunner/actions/.github/workflows/relay.yml@v1
     with:
-      os: linux # any runner in your runner order that has Linux
+      os: linux # any available Linux runner
 
   test:
     needs: relay-test
