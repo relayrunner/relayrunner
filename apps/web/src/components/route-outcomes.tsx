@@ -1,5 +1,5 @@
-// The Router page's week of routing, as a small card in the rail beside the order: the share of
-// jobs that took their first choice and a strip a day, each day's breakdown in a tooltip.
+// The Router page's week of routing, at the top of the rail beside the order: the share of jobs
+// that took their first choice and a strip a day, each day's breakdown in a tooltip.
 import { useEffect, useState } from "react";
 import { ChartTip, TipHead, TipRow, useWidth } from "@/components/chart-parts";
 import { Swatch } from "@/components/stacked-bars";
@@ -24,9 +24,8 @@ const SERIES: { key: Outcome; label: string; color: string }[] = [
 ];
 
 const DAY = zoneFormat({ weekday: "short", month: "short", day: "numeric" });
-const WEEKDAY = zoneFormat({ weekday: "narrow" });
 // The strip's height in px.
-const STRIP = 48;
+const STRIP = 24;
 
 function useOutcomes(workspaceId: string) {
   const [outcomes, setOutcomes] = useState<RouteOutcomes | null>(null);
@@ -60,23 +59,16 @@ export function RouteOutcomesCard({
   return (
     <section
       aria-label={`Routing, past ${OUTCOME_DAYS} days`}
-      className={cn(
-        "grid content-start gap-2.5 rounded-lg border border-border/60 bg-card px-4 py-3.5",
-        className,
-      )}
+      className={cn("grid content-start gap-2", className)}
     >
-      <div className="flex items-baseline justify-between gap-2">
-        <h2 className="text-sm font-semibold">Past {OUTCOME_DAYS} days</h2>
-        <span className="text-xs text-muted-foreground tabular-nums">
-          {count(outcomes.runs)} jobs
-        </span>
-      </div>
-
+      <h2 className="text-xs font-normal text-muted-foreground">
+        Past {OUTCOME_DAYS} days · {count(outcomes.runs)} jobs
+      </h2>
       <p className="flex items-baseline gap-1.5">
-        <span className="text-xl font-semibold tabular-nums">
+        <span className="text-base font-semibold tabular-nums">
           {percent(outcomes.first / outcomes.runs)}
         </span>
-        <span className="text-xs text-muted-foreground">took their first choice</span>
+        <span className="text-xs text-muted-foreground">first choice</span>
       </p>
 
       <DayStrip buckets={outcomes.buckets} series={series} />
@@ -112,7 +104,7 @@ function DayStrip({ buckets, series }: { buckets: OutcomeBucket[]; series: typeo
             type="button"
             aria-label={`${DAY.format(bucket.start + DAY_MS / 2)}: ${exact(totals[i] ?? 0)} jobs`}
             aria-pressed={hover === i}
-            className="grid gap-1 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="grid rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
             onPointerEnter={() => setHover(i)}
             onClick={() => setHover((h) => (h === i ? null : i))}
             onFocus={() => setHover(i)}
@@ -136,14 +128,6 @@ function DayStrip({ buckets, series }: { buckets: OutcomeBucket[]; series: typeo
                   />
                 );
               })}
-            </span>
-            <span
-              className={cn(
-                "text-center text-[10px] leading-none text-muted-foreground",
-                hover === i && "font-medium text-foreground",
-              )}
-            >
-              {WEEKDAY.format(bucket.start + DAY_MS / 2)}
             </span>
           </button>
         ))}

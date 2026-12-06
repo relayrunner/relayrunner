@@ -1,5 +1,5 @@
 // The Router page's "Couldn't route" line, in the rail under the week of routing: how many jobs
-// found nowhere to run this week and the top reason, opening to one row per reason that links to
+// found nowhere to run this week, opening to one row per reason that links to
 // where it's fixed. Hidden while every job found a runner.
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -32,27 +32,21 @@ export function UnroutableCard({
   });
   const [open, setOpen] = useState(false);
   if (!report || report.reasons.length === 0) return null;
-  const top = report.reasons[0]!;
 
   return (
     <section
       aria-label={`Couldn't route, past ${UNROUTABLE_DAYS} days`}
-      className={cn("grid rounded-lg border border-border/60 bg-card", className)}
+      className={cn("grid", className)}
     >
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="flex items-center gap-2.5 rounded-lg px-4 py-3 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="-mx-1 flex items-center gap-2 rounded-md px-1 py-0.5 text-left text-[13px] outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <span aria-hidden className="size-2 shrink-0 rounded-full bg-[var(--rr-del)]" />
+        <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-[var(--rr-del)]" />
         <span className="min-w-0 flex-1">
-          <span className="font-medium">{plural(report.failed, "job")} couldn't route</span>
-          {!open && (
-            <span className="block truncate text-xs text-muted-foreground">
-              Mostly {shortText(top).toLowerCase()} ({exact(top.count)})
-            </span>
-          )}
+          <span className="block truncate">{plural(report.failed, "job")} couldn't route</span>
         </span>
         <ChevronDownIcon
           aria-hidden
@@ -60,7 +54,7 @@ export function UnroutableCard({
         />
       </button>
       {open && (
-        <div className="grid gap-2 px-4 pb-3.5">
+        <div className="grid gap-2 pt-2">
           <ul className="grid">
             {report.reasons.map((reason) => (
               <Reason key={reasonCode(reason)} reason={reason} />

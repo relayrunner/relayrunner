@@ -4,6 +4,7 @@ import {
   CopyIcon,
   GlobeIcon,
   LoaderCircleIcon,
+  PlusIcon,
   TriangleAlertIcon,
 } from "lucide-react";
 import type { RunnerKey } from "@relayrunner/runner-order";
@@ -63,7 +64,7 @@ export type RouteRepoContext = {
   onCopied: () => void;
 };
 
-/** The Router page's setup card: how far the workspace's repos are, and the way in. */
+/** The Router page's setup line, at the foot of the rail: how far the workspace's repos are, and the way in. */
 export function SetupCard({
   progress,
   onRoute,
@@ -77,23 +78,19 @@ export function SetupCard({
   return (
     <section
       aria-label="Set up a repo"
-      className={cn(
-        "grid min-w-0 flex-[1_1_300px] content-start gap-2 rounded-lg border border-border/60 bg-dormant px-4 py-3.5",
-        className,
-      )}
+      className={cn("flex min-w-0 items-center justify-between gap-2", className)}
     >
-      <h2 className="text-sm font-semibold">Set up a repo</h2>
-      <p className="text-[12.5px] text-muted-foreground">
-        {active === 0
-          ? "Route a repo's jobs through your runner order."
-          : `${routed} of ${plural(active, "repo")} routed`}
-      </p>
+      <span className="text-xs text-muted-foreground">
+        {active === 0 ? "No repos routed yet" : `${routed} of ${plural(active, "repo")} routed`}
+      </span>
       <Button
-        size="sm"
-        className="justify-self-start"
+        variant="ghost"
+        size="xs"
+        className="text-go hover:text-go-hover"
         disabled={left.length + quiet.length === 0}
         onClick={onRoute}
       >
+        <PlusIcon aria-hidden />
         Route a repo
       </Button>
     </section>
