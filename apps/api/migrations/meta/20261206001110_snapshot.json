@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "42ef6dab-9670-47ec-8655-8c6a4ba8f8dc",
-  "prevId": "1a6e929d-5446-445a-8d7c-f33cef1fb5ed",
+  "id": "22287bae-2229-41a1-9eb0-e1a915704365",
+  "prevId": "3f5dd1f0-38db-49d9-8900-2310d1cba9eb",
   "tables": {
     "account": {
       "name": "account",
@@ -1251,6 +1251,20 @@
         },
         "scope": {
           "name": "scope",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "oauth_client_id": {
+          "name": "oauth_client_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "resources": {
+          "name": "resources",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
