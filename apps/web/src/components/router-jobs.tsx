@@ -71,15 +71,7 @@ export function RouterJobs({
       aria-label="Jobs"
       className="grid overflow-hidden rounded-xl border bg-card px-4 pt-3.5"
     >
-      <div className="grid grid-cols-[minmax(0,1fr)_5.5rem_8.5rem] items-baseline gap-2 pb-3">
-        <h2 className="text-sm font-semibold">Jobs</h2>
-        {routed.length > 0 && (
-          <>
-            <ColumnHeading>vCPU</ColumnHeading>
-            <ColumnHeading>Runs on</ColumnHeading>
-          </>
-        )}
-      </div>
+      <h2 className="pb-3 text-sm font-semibold">Jobs</h2>
       {routed.map((repo) => (
         <div key={repo.id} className="grid">
           <RepoBand
@@ -231,7 +223,7 @@ function JobRow({
   );
 }
 
-/** A job's size: Any (the workspace's default) or a vCPU count. */
+/** A job's size: Default (the workspace's) or a vCPU count. */
 export function SizeMenu({
   name,
   size,
@@ -252,7 +244,7 @@ export function SizeMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-40">
         <Choice checked={size === null} onSelect={() => onChange(null)}>
-          Any
+          Default
         </Choice>
         {AUTO_SIZES.map((each) => (
           <Choice key={each} checked={size === each} onSelect={() => onChange(each)}>
@@ -342,7 +334,8 @@ function Choice({
 }
 
 // A quiet text menu, like the runner order's spend cap: the value and a chevron, no outline. It
-// fills its column so every row's values line up. Disabled, it's the value alone.
+// starts at its column's left edge so every row's values line up, and its hover only covers the
+// value. Disabled, it's the value alone.
 function Trigger({
   label,
   disabled,
@@ -356,7 +349,7 @@ function Trigger({
       aria-label={label}
       disabled={disabled}
       className={cn(
-        "flex h-6 w-full min-w-0 items-center gap-1 rounded px-1.5 text-left text-[13px] whitespace-nowrap hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-60",
+        "inline-flex h-6 w-fit max-w-full min-w-0 items-center justify-self-start gap-1 rounded px-1.5 text-left text-[13px] whitespace-nowrap hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-60",
         className,
       )}
       {...props}
@@ -369,7 +362,7 @@ function Trigger({
 
 function SizeText({ size }: { size: number | null }) {
   return size === null ? (
-    <span className="text-muted-foreground">Any</span>
+    <span className="text-muted-foreground">Default</span>
   ) : (
     <span>{size} vCPU</span>
   );

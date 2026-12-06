@@ -948,7 +948,7 @@ function CapCell({
           <ChevronDownIcon aria-hidden className="size-3.5 opacity-60" />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-72 p-3">
+      <PopoverContent align="start" className="w-72 p-3">
         <CapMenu
           step={step}
           cap={cap}
