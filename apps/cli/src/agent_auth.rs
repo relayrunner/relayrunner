@@ -20,7 +20,7 @@ const DEFAULT_SERVER: &str = "https://app.relayrunner.dev";
 /// Refresh this long before the access token expires, so a request doesn't race the expiry.
 const EXPIRY_MARGIN_SECS: u64 = 60;
 /// The header that picks the workspace when the grant covers several.
-pub const WORKSPACE_HEADER: &str = "x-relayrunner-workspace";
+const WORKSPACE_HEADER: &str = "x-relayrunner-workspace";
 
 #[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
 pub struct Session {
@@ -55,19 +55,13 @@ fn resource() -> String {
         .unwrap_or_else(|| DEFAULT_RESOURCE.to_string())
 }
 
-/// RELAYRUNNER_URL wins; otherwise the gateway this CLI last signed in to, as an agent or a machine.
+/// RELAYRUNNER_URL wins; otherwise the gateway this CLI last signed in to as an agent.
 pub fn server() -> Result<String, Error> {
     let env = std::env::var("RELAYRUNNER_URL")
         .ok()
         .filter(|s| !s.is_empty());
     let saved = read_from(&path()).map(|s| s.server);
-    let machine = credentials::read().ok().flatten().map(|c| c.server);
-    credentials::normalize_server(
-        env.or(saved)
-            .or(machine)
-            .as_deref()
-            .unwrap_or(DEFAULT_SERVER),
-    )
+    credentials::normalize_server(env.or(saved).as_deref().unwrap_or(DEFAULT_SERVER))
 }
 
 fn read_from(path: &Path) -> Option<Session> {
@@ -204,36 +198,32 @@ fn show_code(url: &str, code: &str) {
 }
 
 /// The device-grant sign-in: ask for a code, show it, and poll until the person approves it.
-fn sign_in(server: &str, client_id: Option<String>) -> Result<Session, Error> {
-    let resource = resource();
-    let mut client_id = match client_id {
-        Some(id) => id,
+/// `saved` is the client id from an earlier sign-in, reused so the new grant replaces the old one.
+fn sign_in(file: &Path, server: &str, saved: Option<&str>) -> Result<Session, Error> {
+    let client_id = match saved {
+        Some(id) => id.to_string(),
         None => register(server)?,
     };
-    let mut registered_again = false;
-    let code = loop {
-        match post_form(
-            server,
-            "/api/auth/device/code",
-            &[
-                ("client_id", &client_id),
-                ("scope", SCOPE),
-                ("resource", &resource),
-            ],
-        ) {
-            Answer::Ok(body) => break body,
-            // The saved client was deleted on the server: register once more.
-            Answer::Failed(_, body)
-                if oauth_error(&body) == Some("invalid_client") && !registered_again =>
-            {
-                registered_again = true;
-                client_id = register(server)?;
-            }
-            Answer::Failed(status, body) => {
-                return Err(sign_in_failed(describe_failure(server, status, &body)));
-            }
-            Answer::Unreachable(reason) => return Err(sign_in_failed(reason)),
+    let code = match post_form(
+        server,
+        "/api/auth/device/code",
+        &[
+            ("client_id", &client_id),
+            ("scope", SCOPE),
+            ("resource", &resource()),
+        ],
+    ) {
+        Answer::Ok(body) => body,
+        // The server no longer knows the saved client: register a new one.
+        Answer::Failed(_, body)
+            if saved.is_some() && oauth_error(&body) == Some("invalid_client") =>
+        {
+            return sign_in(file, server, None);
         }
+        Answer::Failed(status, body) => {
+            return Err(sign_in_failed(describe_failure(server, status, &body)));
+        }
+        Answer::Unreachable(reason) => return Err(sign_in_failed(reason)),
     };
     let field = |key: &str| code[key].as_str().filter(|s| !s.is_empty());
     let (Some(device_code), Some(user_code), Some(url)) = (
@@ -279,7 +269,7 @@ fn sign_in(server: &str, client_id: Option<String>) -> Result<Session, Error> {
             Answer::Ok(body) => {
                 let session = session_from(server, &client_id, &body, None, now())
                     .ok_or_else(|| sign_in_failed("the gateway sent no tokens"))?;
-                save_to(&path(), &session)?;
+                save_to(file, &session)?;
                 ui::stop_spinner("Signed in", true);
                 return Ok(session);
             }
@@ -362,30 +352,28 @@ fn refresh(file: &Path, session: &Session) -> Result<Refreshed, Error> {
     }
 }
 
-/// A usable session for `server`: the saved one, refreshed when it's about to expire, or a new
-/// sign-in when there is none or its grant has ended.
-pub fn session(server: &str) -> Result<Session, Error> {
-    let saved = read_from(&path());
-    let client_id = saved
-        .as_ref()
-        .filter(|s| s.server == server)
-        .map(|s| s.client_id.clone());
+/// A usable session for `server`: `saved` when it's still fresh (unless `rejected`, after the
+/// gateway refused its access token), else refreshed, else a new sign-in.
+fn usable(
+    file: &Path,
+    server: &str,
+    saved: Option<Session>,
+    rejected: bool,
+) -> Result<Session, Error> {
     match saved.filter(|s| s.server == server) {
-        Some(s) if s.fresh(now()) => Ok(s),
-        Some(s) => match refresh(&path(), &s)? {
+        Some(s) if !rejected && s.fresh(now()) => Ok(s),
+        Some(s) => match refresh(file, &s)? {
             Refreshed::Ok(next) => Ok(next),
-            Refreshed::Ended => sign_in(server, client_id),
+            Refreshed::Ended => sign_in(file, server, Some(&s.client_id)),
         },
-        None => sign_in(server, client_id),
+        None => sign_in(file, server, None),
     }
 }
 
-/// Signs in again after the gateway rejected the session's access token.
-fn renew(file: &Path, session: &Session) -> Result<Session, Error> {
-    match refresh(file, session)? {
-        Refreshed::Ok(next) if next.access_token != session.access_token => Ok(next),
-        _ => sign_in(&session.server, Some(session.client_id.clone())),
-    }
+/// The saved sign-in for `server`, refreshed or replaced as needed.
+pub fn session(server: &str) -> Result<Session, Error> {
+    let file = path();
+    usable(&file, server, read_from(&file), false)
 }
 
 /// One request to the gateway as the agent, naming `workspace` when given. A 401 refreshes or
@@ -426,7 +414,7 @@ fn call_in(
     if !matches!(first, Reply::Revoked) {
         return Ok(first);
     }
-    *session = renew(file, session)?;
+    *session = usable(file, &session.server.clone(), Some(session.clone()), true)?;
     Ok(send(session))
 }
 
