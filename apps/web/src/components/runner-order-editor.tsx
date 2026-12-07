@@ -42,7 +42,7 @@ import {
   PlusIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useState, useSyncExternalStore } from "react";
 import { ProviderMark } from "@/components/providers";
 import { Button } from "@/components/ui/button";
 import {
@@ -61,6 +61,9 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { TipHead, TipNote, TipRow } from "@/components/chart-parts";
@@ -208,6 +211,16 @@ export function RunnerOrderEditor({
     add(step);
   }
   const add = (step: RunnerStep) => change([...items, ...withIds([step])]);
+  // Only providers operators made Live (Admin › Providers); a Hidden one already in the order keeps
+  // its step. Ones whose GitHub app the org has installed come first; the rest wait in a submenu,
+  // still addable to try out an order. While we can't tell, they all stay at the top.
+  const clouds = HOSTED_PROVIDER_IDS.filter(
+    (id) => providerInfo(id).status === "live" || steps.some((step) => step.key === id),
+  );
+  const connectedClouds = installedApps
+    ? clouds.filter((id) => installedApps.includes(id))
+    : clouds;
+  const otherClouds = installedApps ? clouds.filter((id) => !installedApps.includes(id)) : [];
 
   return (
     <div className="grid gap-5">
@@ -296,25 +309,16 @@ export function RunnerOrderEditor({
                   disabled={false}
                   onSelect={() => addStep("github")}
                 />
-                <DropdownMenuSeparator />
-                {/* Only providers operators made Live (Admin › Providers); a Hidden one already
-                    in the order keeps its step. */}
-                {HOSTED_PROVIDER_IDS.filter(
-                  (id) =>
-                    providerInfo(id).status === "live" || steps.some((step) => step.key === id),
-                ).map((id) => (
-                  <AddItem
-                    key={id}
-                    runner={id}
-                    note={
-                      installedApps?.includes(id)
-                        ? "App installed"
-                        : `Needs ${RUNNER_LABELS[id]}'s GitHub app`
-                    }
-                    disabled={false}
-                    onSelect={() => addStep(id)}
-                  />
+                {connectedClouds.length > 0 && <DropdownMenuSeparator />}
+                {connectedClouds.map((id) => (
+                  <AddItem key={id} runner={id} disabled={false} onSelect={() => addStep(id)} />
                 ))}
+                {otherClouds.length > 0 && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <NotConnected clouds={otherClouds} onAdd={addStep} />
+                  </>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
           )}
@@ -400,7 +404,7 @@ function AddItem({
 }: {
   runner: RunnerKey;
   label?: string;
-  note: string;
+  note?: string;
   disabled: boolean;
   onSelect: () => void;
 }) {
@@ -408,16 +412,93 @@ function AddItem({
     <DropdownMenuItem
       disabled={disabled}
       onSelect={onSelect}
-      className="grid grid-cols-[auto_1fr] items-start gap-x-2.5 gap-y-0.5"
+      className={cn(
+        "grid grid-cols-[auto_1fr] gap-x-2.5 gap-y-0.5",
+        note ? "items-start" : "items-center",
+      )}
     >
-      <ProviderMark provider={runner} className="row-span-2 mt-0.5" />
+      <ProviderMark provider={runner} className={cn(note && "row-span-2 mt-0.5")} />
       <span className="flex items-center gap-1.5">
         {label}
         {/* A menu has no room for the seal's card; the provider's page has it. */}
         {providerInfo(runner).trust === "verified" && <Seal className="size-3.5" />}
       </span>
-      <span className="text-xs text-muted-foreground">{note}</span>
+      {note && <span className="text-xs text-muted-foreground">{note}</span>}
     </DropdownMenuItem>
+  );
+}
+
+/**
+ * Runner clouds whose GitHub app the org hasn't installed, kept out of the way but still addable.
+ * A flyout where there's room beside the menu; on a phone, which has none, they open in place.
+ */
+function NotConnected({
+  clouds,
+  onAdd,
+}: {
+  clouds: HostedProviderId[];
+  onAdd: (id: HostedProviderId) => void;
+}) {
+  const wide = useWide();
+  const [open, setOpen] = useState(false);
+  const label = (
+    <>
+      Not connected
+      <span className="text-xs text-muted-foreground tabular-nums">{clouds.length}</span>
+    </>
+  );
+  const list = clouds.map((id) => (
+    <AddItem
+      key={id}
+      runner={id}
+      note={`Needs ${RUNNER_LABELS[id]}'s GitHub app`}
+      disabled={false}
+      onSelect={() => onAdd(id)}
+    />
+  ));
+  if (wide)
+    return (
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger>{label}</DropdownMenuSubTrigger>
+        <DropdownMenuSubContent
+          collisionPadding={8}
+          className="max-h-(--radix-dropdown-menu-content-available-height) w-64 overflow-y-auto"
+        >
+          {list}
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>
+    );
+  return (
+    <>
+      <DropdownMenuItem
+        aria-expanded={open}
+        onSelect={(event) => {
+          event.preventDefault();
+          setOpen(!open);
+        }}
+      >
+        {label}
+        <ChevronDownIcon
+          aria-hidden
+          className={cn("ml-auto transition-transform", open && "rotate-180")}
+        />
+      </DropdownMenuItem>
+      {open && list}
+    </>
+  );
+}
+
+/** Whether the screen has room for a submenu beside a menu (Tailwind's `sm` and up). */
+const WIDE = "(min-width: 640px)";
+function useWide() {
+  return useSyncExternalStore(
+    (onChange) => {
+      const query = window.matchMedia(WIDE);
+      query.addEventListener("change", onChange);
+      return () => query.removeEventListener("change", onChange);
+    },
+    () => window.matchMedia(WIDE).matches,
+    () => true,
   );
 }
 
@@ -903,7 +984,11 @@ function Slots({ machines, runners }: { machines: Machine[] | null; runners?: Ma
         {/* One run of slots for the whole pool, busy first, wrapping onto more rows when full. */}
         {each
           .flatMap(({ machine, slots, running }) =>
-            Array.from({ length: slots }, (_, i) => ({ machine, i, busy: i < running })),
+            Array.from({ length: slots }, (_, i) => ({
+              machine,
+              i,
+              busy: i < running,
+            })),
           )
           .sort((x, y) => Number(y.busy) - Number(x.busy))
           .map(({ machine, i, busy }) => (
