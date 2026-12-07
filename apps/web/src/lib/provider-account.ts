@@ -20,18 +20,24 @@ export type ListingFields = Pick<
   "summary" | "setup" | "dashboardUrl" | "docsUrl" | "logoUrl" | "priceUrl"
 >;
 
+// The web app can deploy (or preview) before the API that answers with `prices`, so it starts empty.
+async function account(path: string, init?: RequestInit): Promise<ProviderAccount> {
+  const body = await api<Omit<ProviderAccount, "prices"> & { prices?: RatePrices[] }>(path, init);
+  return { ...body, prices: body.prices ?? [] };
+}
+
 export function getProviderAccount() {
-  return api<ProviderAccount>("/provider-account");
+  return account("/provider-account");
 }
 
 export function saveListing(fields: ListingFields) {
-  return api<ProviderAccount>("/provider-account", { method: "PUT", body: JSON.stringify(fields) });
+  return account("/provider-account", { method: "PUT", body: JSON.stringify(fields) });
 }
 
 export function hideListing() {
-  return api<ProviderAccount>("/provider-account/hide", { method: "POST" });
+  return account("/provider-account/hide", { method: "POST" });
 }
 
 export function checkPriceFile() {
-  return api<ProviderAccount>("/provider-account/check", { method: "POST" });
+  return account("/provider-account/check", { method: "POST" });
 }
