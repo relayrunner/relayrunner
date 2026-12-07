@@ -1,3 +1,5 @@
+import { CommunityTag, isVerified, proto, protoOpen, Seal } from "@/lib/proto-trust";
+import { UsersIcon } from "lucide-react";
 import {
   DndContext,
   KeyboardSensor,
@@ -62,6 +64,9 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
 } from "@/components/ui/dropdown-menu";
 import { TipHead, TipNote, TipRow } from "@/components/chart-parts";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
@@ -295,25 +300,14 @@ export function RunnerOrderEditor({
                   disabled={false}
                   onSelect={() => addStep("github")}
                 />
-                <DropdownMenuSeparator />
-                {/* Only providers operators made Live (Admin › Providers); a Hidden one already
-                    in the order keeps its step. */}
-                {HOSTED_PROVIDER_IDS.filter(
-                  (id) =>
-                    providerInfo(id).status === "live" || steps.some((step) => step.key === id),
-                ).map((id) => (
-                  <AddItem
-                    key={id}
-                    runner={id}
-                    note={
-                      installedApps?.includes(id)
-                        ? "App installed"
-                        : `Needs ${RUNNER_LABELS[id]}'s GitHub app`
-                    }
-                    disabled={false}
-                    onSelect={() => addStep(id)}
-                  />
-                ))}
+                <ProtoProviderItems
+                  ids={HOSTED_PROVIDER_IDS.filter(
+                    (id) =>
+                      providerInfo(id).status === "live" || steps.some((step) => step.key === id),
+                  )}
+                  installed={installedApps ?? []}
+                  onAdd={(id) => addStep(id as RunnerKey)}
+                />
               </DropdownMenuContent>
             </DropdownMenu>
           )}
@@ -390,13 +384,89 @@ const MACHINE_NOTES: Record<MachineRunners, string> = {
   shared: "Shared machines and runners from GitHub",
 };
 
+function ProtoProviderItems({
+  ids,
+  installed,
+  onAdd,
+}: {
+  ids: string[];
+  installed: readonly string[];
+  onAdd: (id: string) => void;
+}) {
+  const p = proto();
+  const inst = p ? ["blacksmith", "ubicloud", "depot"] : installed;
+  const note = (id: string) =>
+    inst.includes(id) ? "App installed" : `Needs ${RUNNER_LABELS[id as RunnerKey]}'s GitHub app`;
+  const item = (id: string, plain = false) => (
+    <AddItem
+      key={id}
+      runner={id as RunnerKey}
+      label={RUNNER_LABELS[id as RunnerKey]}
+      badge={
+        p === "a" && isVerified(id) ? (
+          <Seal />
+        ) : !plain && (p === "c" || p === "d") && !isVerified(id) ? (
+          <CommunityTag />
+        ) : null
+      }
+      note={note(id)}
+      disabled={false}
+      onSelect={() => onAdd(id)}
+    />
+  );
+  if (p === "b") {
+    return (
+      <>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+          <Seal className="size-3.5" /> Verified
+        </DropdownMenuLabel>
+        {ids.filter(isVerified).map(item)}
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">
+          Community
+        </DropdownMenuLabel>
+        {ids.filter((id) => !isVerified(id)).map(item)}
+      </>
+    );
+  }
+  if (p === "d") {
+    const community = ids.filter((id) => !isVerified(id));
+    return (
+      <>
+        <DropdownMenuSeparator />
+        {ids.filter(isVerified).map(item)}
+        <DropdownMenuSeparator />
+        <DropdownMenuSub open={protoOpen() || undefined}>
+          <DropdownMenuSubTrigger className="gap-2.5">
+            <UsersIcon className="size-4 text-muted-foreground" />
+            <span className="grid">
+              <span>Community</span>
+              <span className="text-xs text-muted-foreground">{community.length} runner clouds</span>
+            </span>
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="w-64">{community.map((id) => item(id, true))}</DropdownMenuSubContent>
+        </DropdownMenuSub>
+      </>
+    );
+  }
+  return (
+    <>
+      <DropdownMenuSeparator />
+      {ids.map(item)}
+    </>
+  );
+}
+
 function AddItem({
   runner,
   label = RUNNER_LABELS[runner],
   note,
   disabled,
   onSelect,
+  badge,
 }: {
+  badge?: ReactNode;
   runner: RunnerKey;
   label?: string;
   note: string;
@@ -410,7 +480,10 @@ function AddItem({
       className="grid grid-cols-[auto_1fr] items-start gap-x-2.5 gap-y-0.5"
     >
       <ProviderMark provider={runner} className="row-span-2 mt-0.5" />
-      <span>{label}</span>
+      <span className="flex items-center gap-1.5">
+        {label}
+        {badge}
+      </span>
       <span className="text-xs text-muted-foreground">{note}</span>
     </DropdownMenuItem>
   );

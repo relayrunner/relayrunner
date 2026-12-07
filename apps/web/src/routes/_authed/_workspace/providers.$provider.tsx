@@ -1,3 +1,12 @@
+import {
+  CommunityConnectDialog,
+  CommunityTag,
+  isVerified,
+  proto,
+  protoOpen,
+  VerifiedHover,
+  VerifiedPill,
+} from "@/lib/proto-trust";
 import { dayMs, priceAt, providerPlans, type RatePrices } from "@relayrunner/providers";
 import { isFreeMinutesProvider } from "@relayrunner/runner-order";
 import { Count } from "@/components/count";
@@ -145,7 +154,13 @@ function ProviderView({ first, unused }: { first: ProviderReport; unused: boolea
         <div className="flex min-w-0 items-center gap-3.5">
           <span className={cn(TILE, "size-12 rounded-[10px] [&_svg]:scale-150", tile)}>{icon}</span>
           <div className="grid min-w-0 gap-1">
-            <h1 className="text-2xl leading-tight font-bold tracking-[-0.01em]">{info.name}</h1>
+            <div className="flex items-center gap-2">
+              <h1 className="text-2xl leading-tight font-bold tracking-[-0.01em]">{info.name}</h1>
+              {proto() === "a" && isVerified(provider) && <VerifiedHover id={provider} />}
+              {(proto() === "b" || proto() === "d") &&
+                (isVerified(provider) ? <VerifiedPill /> : <CommunityTag />)}
+              {proto() === "c" && !isVerified(provider) && <CommunityTag />}
+            </div>
             <p className="text-muted-foreground">{info.summary}</p>
             {info.cache && (
               <p className="text-sm text-muted-foreground">
@@ -172,7 +187,9 @@ function ProviderView({ first, unused }: { first: ProviderReport; unused: boolea
             </Button>
           )}
           {/* Before its first job here, the way in is connecting it; after, its dashboard. */}
-          {notSetUp && connectUrl ? (
+          {notSetUp && connectUrl && proto() === "c" && !isVerified(provider) ? (
+            <ProtoConnect id={provider} url={connectUrl} />
+          ) : notSetUp && connectUrl ? (
             <ExternalLink href={connectUrl}>Connect</ExternalLink>
           ) : (
             info.dashboardUrl && (
@@ -629,5 +646,17 @@ function PriceChanges({ prices }: { prices: RatePrices[] }) {
         </>
       )}
     </div>
+  );
+}
+
+function ProtoConnect({ id, url }: { id: string; url: string }) {
+  const [open, setOpen] = useState(protoOpen());
+  return (
+    <>
+      <Button variant="outline" onClick={() => setOpen(true)}>
+        Connect
+      </Button>
+      <CommunityConnectDialog id={id} url={url} open={open} onOpenChange={setOpen} />
+    </>
   );
 }
