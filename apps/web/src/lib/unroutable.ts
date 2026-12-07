@@ -7,13 +7,12 @@ import { api } from "@/lib/api";
 import { startOfDay } from "@/lib/time-zone";
 
 import type {
-  FailedJob,
   ReasonKey,
   SetupReason,
   UnroutableReason,
   UnroutableReport,
 } from "@relayrunner/api-types";
-export type { FailedJob, ReasonKey, SetupReason, UnroutableReason, UnroutableReport };
+export type { UnroutableReason, UnroutableReport };
 
 export const UNROUTABLE_DAYS = 7;
 

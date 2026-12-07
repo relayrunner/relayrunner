@@ -1,9 +1,7 @@
 import { api } from "@/lib/api";
 import { rangeQuery, reportQuery, type TimeRange } from "@/lib/time-range";
-import type { RunFilters, UsageReport, UsageRow } from "@relayrunner/api-types";
-export type { UsageReport, UsageRow };
-import type { FreeCheckSavings } from "@relayrunner/api-types";
-export type { FreeCheckSavings };
+import type { FreeCheckSavings, RunFilters, UsageReport, UsageRow } from "@relayrunner/api-types";
+export type { FreeCheckSavings, UsageReport, UsageRow };
 
 /** The workspace's finished jobs in a range, with the range before it for trends. */
 export function getUsage(range: TimeRange, filters: RunFilters = {}) {

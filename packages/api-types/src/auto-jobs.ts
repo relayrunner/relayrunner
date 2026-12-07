@@ -2,7 +2,7 @@
 import type { RunnerKey } from "@relayrunner/runner-order";
 
 /** A job whose relay hands its runner to the Router (`auto`), and what the Router page set for it. */
-export interface AutoJob {
+export interface AutoJobRow {
   id: number;
   repositoryId: number;
   repository: string;
@@ -22,10 +22,11 @@ export interface AutoJob {
   pinned: RunnerKey[] | null;
   updatedAt: number | null;
   lastSeenAt: number;
-  /**
-   * Whether the signed-in user may change it: owners and admins, and anyone who can push to its
-   * repo. Added by the route, per reader.
-   */
+}
+
+/** An auto job as the dashboard reads it. */
+export interface AutoJob extends AutoJobRow {
+  /** Whether the reader may change it: owners and admins, and anyone who can push to its repo. */
   canEdit: boolean;
 }
 

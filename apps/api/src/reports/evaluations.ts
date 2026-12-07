@@ -54,7 +54,7 @@ import { appInstallationToken } from "../github/github-app.ts";
 import { repoDefaultBranch } from "../github/repos-api.ts";
 import { loadPriceBook } from "../providers/prices/prices.ts";
 import { hostedRunner } from "../ingest/runner-waits.ts";
-const DAY_MS = 24 * 60 * 60 * 1000;
+import { DAY_MS } from "../time.ts";
 import type { JobContext } from "../routing/routing.ts";
 import { log } from "../log.ts";
 import { errorMessage } from "../errors.ts";

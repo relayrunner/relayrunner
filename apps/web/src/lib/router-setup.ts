@@ -1,23 +1,13 @@
 import type { RunnerKey } from "@relayrunner/runner-order";
 import { api } from "@/lib/api";
 import type {
-  LabelUse,
   RouterSetup,
   RunnerGroupBlock,
   RunnerGroupCheck,
   SetupJob,
-  SetupRepo,
   SetupWorkflow,
 } from "@relayrunner/api-types";
-export type {
-  LabelUse,
-  RouterSetup,
-  RunnerGroupBlock,
-  RunnerGroupCheck,
-  SetupJob,
-  SetupRepo,
-  SetupWorkflow,
-};
+export type { RouterSetup, RunnerGroupBlock, RunnerGroupCheck, SetupJob, SetupWorkflow };
 
 export function getRouterSetup(workspaceId: string) {
   return api<RouterSetup>(`/workspaces/${encodeURIComponent(workspaceId)}/router-setup`);

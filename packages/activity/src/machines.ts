@@ -4,8 +4,7 @@ import { RUNNER_LABELS, type RunnerKey } from "@relayrunner/runner-order";
 import type { FullMachine, MinutesUsage, NotSharedMachine } from "./events.ts";
 
 /** "a, b and c". */
-const list = (names: string[]) =>
-  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+const list = (names: string[]) => `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 
 /**
  * "atticus-mbp only runs Atticus's jobs", or for several, "a and b only run their owners' jobs".
@@ -38,7 +37,7 @@ export function fullText(machines: FullMachine[], short = false): string {
 const count = (n: number) => Math.round(n).toLocaleString("en-US");
 
 /** 82, for 1,640 of 2,000 minutes. */
-export const usedPercent = (minutes: MinutesUsage) =>
+export const usedPercent = (minutes: Pick<MinutesUsage, "usedMinutes" | "quotaMinutes">) =>
   Math.floor((minutes.usedMinutes / minutes.quotaMinutes) * 100);
 
 /**

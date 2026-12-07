@@ -1,5 +1,5 @@
 // Provider evaluations (apps/api/src/reports/evaluations.ts): a workflow run five times on a provider,
-// compared with its recent runs. These mirror the API's shapes.
+// compared with its recent runs.
 import { AUTO_SIZES, labelForSize } from "@relayrunner/providers";
 import { api } from "@/lib/api";
 import type {
@@ -8,7 +8,6 @@ import type {
   EvaluationReport,
   EvaluationState,
   EvaluationWorkflow,
-  JobComparison,
   RecentEvaluation,
   Split,
 } from "@relayrunner/api-types";
@@ -19,7 +18,6 @@ export type {
   EvaluationReport,
   EvaluationState,
   EvaluationWorkflow,
-  JobComparison,
   RecentEvaluation,
   Split,
 };

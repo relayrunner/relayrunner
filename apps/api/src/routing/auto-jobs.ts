@@ -28,10 +28,7 @@ import { and, desc, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { type Db, schema } from "../db/index.ts";
 import type { JobContext } from "./routing.ts";
-import type { AutoJob } from "@relayrunner/api-types";
-
-/** An auto job as listAutoJobs reads it; the route adds `canEdit` for the reader. */
-type AutoJobRow = Omit<AutoJob, "canEdit">;
+import type { AutoJobRow } from "@relayrunner/api-types";
 
 const table = schema.autoJob;
 

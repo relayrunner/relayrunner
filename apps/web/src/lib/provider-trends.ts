@@ -8,10 +8,8 @@ import {
   type Percentiles,
   PERCENTILES,
   type ProviderTrends,
-  type TrendPoint,
-  type TrendRunner,
 } from "@relayrunner/api-types";
-export type { Percentile, Percentiles, ProviderTrends, TrendPoint, TrendRunner };
+export type { Percentile, Percentiles, ProviderTrends };
 export const PERCENTILE_OPTIONS = PERCENTILES.map((p) => ({ value: p, label: `P${p}` }));
 
 export const TREND_METRICS = [

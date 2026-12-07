@@ -5,16 +5,17 @@ import type { PartTimes, SetupItem } from "./phases.ts";
 import type { RoutedTotals } from "./router-flow.ts";
 
 /** The per-job sums a usage row carries. */
-export type UsageCounters = {
-  jobs: number;
-  shortJobs: number;
-  runSeconds: number;
-  billedMinutes: number;
-  shortBilledMinutes: number;
-  cost: number;
-  shortCost: number;
-  roundingCost: number;
-};
+export const USAGE_COUNTERS = [
+  "jobs",
+  "shortJobs",
+  "runSeconds",
+  "billedMinutes",
+  "shortBilledMinutes",
+  "cost",
+  "shortCost",
+  "roundingCost",
+] as const;
+export type UsageCounters = Record<(typeof USAGE_COUNTERS)[number], number>;
 
 export interface UsageRow extends UsageCounters {
   /** The runner environment's key, as on Performance › Runners. */

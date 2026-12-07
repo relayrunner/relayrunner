@@ -1,7 +1,13 @@
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import { and, asc, eq, gte, isNotNull, isNull, lt, ne, not, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
-import type { Environment, UsageCounters, UsageReport, UsageRow } from "@relayrunner/api-types";
+import {
+  type Environment,
+  USAGE_COUNTERS,
+  type UsageCounters,
+  type UsageReport,
+  type UsageRow,
+} from "@relayrunner/api-types";
 import { type PriceBook, providerOfEnvironment } from "@relayrunner/providers";
 import { type Db, prepare, schema } from "../db/index.ts";
 import { routedDayRollup } from "../reports/routed-jobs.ts";
@@ -409,19 +415,6 @@ const ROLLUP_SQL = `
     billed_minutes = billed_minutes + excluded.billed_minutes,
     short_billed_minutes = short_billed_minutes + excluded.short_billed_minutes`;
 
-// The per-job sums a report row carries, all starting at zero.
-const COUNTERS = [
-  "jobs",
-  "shortJobs",
-  "runSeconds",
-  "billedMinutes",
-  "shortBilledMinutes",
-  "cost",
-  "shortCost",
-  "roundingCost",
-] as const satisfies readonly (keyof UsageCounters)[];
-type Counters = UsageCounters;
-
 // The usage report's job length buckets, in seconds.
 const LENGTH_BUCKETS = [10, 30, 60, 120, 300, 600, 1800];
 
@@ -480,7 +473,7 @@ export async function usageReport(
     const runSeconds = Number(row.runMs) / 1000;
     const billedMinutes = Number(row.billedMinutes);
     const shortBilledMinutes = Number(row.shortBilledMinutes);
-    const sums: Counters = {
+    const sums: UsageCounters = {
       jobs: Number(row.jobs),
       shortJobs: Number(row.shortJobs),
       runSeconds,
@@ -679,15 +672,15 @@ function runnerFor(
 const total = <T>(rows: T[], value: (row: T) => number) =>
   rows.reduce((sum, row) => sum + value(row), 0);
 
-function zero(): Counters {
-  return Object.fromEntries(COUNTERS.map((key) => [key, 0])) as Counters;
+function zero(): UsageCounters {
+  return Object.fromEntries(USAGE_COUNTERS.map((key) => [key, 0])) as UsageCounters;
 }
 
-function add(into: Counters, sums: Counters) {
-  for (const key of COUNTERS) into[key] += sums[key];
+function add(into: UsageCounters, sums: UsageCounters) {
+  for (const key of USAGE_COUNTERS) into[key] += sums[key];
 }
 
-function rounded<T extends Counters>(row: T): T {
+function rounded<T extends UsageCounters>(row: T): T {
   return {
     ...row,
     cost: cents(row.cost),

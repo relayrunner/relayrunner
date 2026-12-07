@@ -25,7 +25,7 @@ export interface JobFailure {
   annotations: string[];
   // The log's last lines up to its last error, or null when GitHub no longer has the log.
   log: string[] | null;
-  // What most likely caused it, from the AI model (src/ai/failure-cause.ts). Null when AI is off
+  // What most likely caused it, from the AI model. Null when AI is off
   // for the workspace or couldn't tell.
   cause: FailureCause | null;
 }

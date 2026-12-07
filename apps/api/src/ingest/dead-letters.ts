@@ -15,6 +15,7 @@
  */
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import { log } from "../log.ts";
+import { DAY_MS } from "../time.ts";
 import type { DeadLetter, DeadLetterFilter, DeadLetterPage } from "@relayrunner/api-types";
 
 export const RETENTION_DAYS = 30;
@@ -247,8 +248,6 @@ export async function countDeadLettersSince(
   }
   return count;
 }
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 function startOfDay(date: Date) {
   return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());

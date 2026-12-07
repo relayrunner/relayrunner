@@ -1,4 +1,11 @@
-import { accessText, heldText, spendText, turnedOffText } from "@relayrunner/activity";
+import {
+  accessText,
+  fullText,
+  heldText,
+  spendText,
+  turnedOffText,
+  usedPercent,
+} from "@relayrunner/activity";
 import type { HostedProviderId } from "@relayrunner/providers";
 import {
   isFreeMinutesProvider,
@@ -12,7 +19,6 @@ import { hasQuota, type AccountUsage } from "./actions-usage.ts";
 import { counted, type FreeMinutesByProvider } from "./free-minutes.ts";
 import { capacity } from "./capacity.ts";
 import type { Machine } from "./machines.ts";
-import { fullText } from "@relayrunner/activity";
 import { capReached, spendCapReached } from "./spend-caps.ts";
 import { monthReset } from "./time-zone.ts";
 
@@ -45,7 +51,10 @@ export type RoutePreview = {
 export function mostUsed(accounts: AccountUsage[]) {
   let worst: { account: AccountUsage; percent: number } | null = null;
   for (const account of accounts.filter(hasQuota)) {
-    const percent = Math.floor((account.usedMinutes / account.quotaMinutes!) * 100);
+    const percent = usedPercent({
+      usedMinutes: account.usedMinutes,
+      quotaMinutes: account.quotaMinutes!,
+    });
     if (!worst || percent > worst.percent) worst = { account, percent };
   }
   return worst;
@@ -113,7 +122,7 @@ function minutesVerdict(
   until: string,
 ) {
   const { usedMinutes, quotaMinutes, burnRatePerHour } = usage;
-  const percent = Math.floor((usedMinutes / quotaMinutes) * 100);
+  const percent = usedPercent(usage);
   const past = usedMinutes >= (quotaMinutes * limit) / 100;
   const runwayShort = !!burnRatePerHour && quotaMinutes - usedMinutes < burnRatePerHour * 2;
   const skip = past ? until : runwayShort ? "Skipped · under 2 hours left" : undefined;

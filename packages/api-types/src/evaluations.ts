@@ -7,13 +7,15 @@ export const EVALUATION_RUNS = 5;
 /** How long an evaluation stays on its provider's page: after that, Performance says more. */
 export const RECENT_DAYS = 30;
 
-export type EvaluationState =
-  | "dispatching"
-  | "waiting"
-  | "running"
-  | "done"
-  | "failed"
-  | "cancelled";
+export const EVALUATION_STATES = [
+  "dispatching",
+  "waiting",
+  "running",
+  "done",
+  "failed",
+  "cancelled",
+] as const;
+export type EvaluationState = (typeof EVALUATION_STATES)[number];
 
 export const ACTIVE_STATES: readonly EvaluationState[] = ["dispatching", "waiting", "running"];
 

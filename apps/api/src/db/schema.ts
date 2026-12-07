@@ -3,6 +3,7 @@
 // Gateway tables (installations and their repos, then machines and routes) follow. After changing anything
 // here, run `pnpm db:generate` to write a new migration.
 import { JOB_LOG_CHOICES, type MachineSharing } from "@relayrunner/activity";
+import { EVALUATION_STATES } from "@relayrunner/api-types";
 import type { JobUsage } from "@relayrunner/machine-protocol";
 import type { HostedProviderId } from "@relayrunner/providers";
 import type {
@@ -2098,9 +2099,7 @@ export const evaluation = sqliteTable(
     // dispatches again. With `headSha`, waiting is for the push run of that commit instead.
     // running: attempts going. done: every attempt finished. failed: an attempt
     // failed or GitHub refused (see `error`). cancelled: stopped from the dashboard.
-    state: text("state", {
-      enum: ["dispatching", "waiting", "running", "done", "failed", "cancelled"],
-    }).notNull(),
+    state: text("state", { enum: EVALUATION_STATES }).notNull(),
     error: text("error"),
     startedById: text("started_by_id").references(() => user.id, { onDelete: "set null" }),
     finishedAt: integer("finished_at", { mode: "timestamp_ms" }),

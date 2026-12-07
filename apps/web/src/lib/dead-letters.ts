@@ -1,6 +1,6 @@
 import { api } from "@/lib/api";
 import type { DeadLetter, DeadLetterFilter, DeadLetterPage } from "@relayrunner/api-types";
-export type { DeadLetter, DeadLetterFilter, DeadLetterPage };
+export type { DeadLetter, DeadLetterPage };
 
 const BASE = "/admin/webhooks/dead-letters";
 

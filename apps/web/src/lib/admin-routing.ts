@@ -1,13 +1,7 @@
+// Routing health across workspaces, for Admin › Routing (apps/api/src/operator/admin-routing.ts).
 import { api } from "@/lib/api";
-import type {
-  ReasonCount,
-  RoutingBucket,
-  RoutingHealth,
-  RoutingRange,
-  RoutingWorkspace,
-} from "@relayrunner/api-types";
-export type { ReasonCount, RoutingBucket, RoutingHealth, RoutingRange, RoutingWorkspace };
-/** Routing health across workspaces, for Admin › Routing (apps/api/src/operator/admin-routing.ts). */
+import type { RoutingBucket, RoutingHealth, RoutingRange } from "@relayrunner/api-types";
+export type { RoutingBucket, RoutingHealth, RoutingRange };
 
 export const ROUTING_RANGES: RoutingRange[] = ["24h", "7d"];
 

@@ -10,7 +10,7 @@ import type {
   Stickiness,
   StickinessState,
 } from "@relayrunner/api-types";
-export type { AdminPriceRow, AdminRate, DeletedWorkspace, PendingPrice, PriceCheckStatus };
+export type { AdminRate, PendingPrice, PriceCheckStatus };
 
 /** Operator admin over users and workspaces (apps/api/src/routes/admin.ts). */
 export type UserRole = "operator" | null;

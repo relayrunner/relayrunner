@@ -1,8 +1,8 @@
 import { api } from "./api";
 import { shortDate, utcShortDate } from "./time-zone";
 import { count, exact } from "./utils";
-import type { AccountUsage, AccountUsageReason, MinutesProjection } from "@relayrunner/api-types";
-export type { AccountUsage, AccountUsageReason, MinutesProjection };
+import type { AccountUsage, MinutesProjection } from "@relayrunner/api-types";
+export type { AccountUsage, MinutesProjection };
 
 // Each connected GitHub account's Actions minutes this billing cycle, read from GitHub billing
 // (#116, GET /api/usage/actions). Per account, never pooled: each has its own included quota.
