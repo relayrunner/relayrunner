@@ -44,6 +44,11 @@ export const ERRORS = {
     message:
       "This token reads more than one workspace. Name one with the x-relayrunner-workspace header.",
   },
+  OPS_CONFIRM_INVALID: {
+    status: 409,
+    message:
+      "The confirmation token is invalid or expired. Call again without it for a fresh preview.",
+  },
   CANNOT_DEMOTE_SELF: { status: 400, message: "You can't remove your own operator role." },
   CANNOT_DELETE_SELF: { status: 400, message: "You can't delete your own account here." },
   ACCOUNT_LAST_MEMBER: {

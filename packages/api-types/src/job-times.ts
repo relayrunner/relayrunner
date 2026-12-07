@@ -2,6 +2,7 @@
 // workflow's whole-run times beside them (the Performance page, apps/api/src/reports/runs.ts). Times are ms.
 import type { RunnerSize } from "@relayrunner/providers";
 import type { DeviceKind } from "./device.ts";
+import type { Part } from "./phases.ts";
 
 /** The q-quantile (0 to 1) of ascending values, interpolated: how every percentile is worked out. */
 export function interpolate(sorted: number[], q: number) {
@@ -187,3 +188,12 @@ export type WorkflowReport = {
   /** More jobs fell in the window than the report reads. */
   truncated: boolean;
 };
+
+/** A step of a job's average successful run. */
+export interface RunStep {
+  name: string;
+  part: Part;
+  ms: number;
+  /** A setup step the job has a cache step for (see sortSteps). */
+  cache?: true;
+}

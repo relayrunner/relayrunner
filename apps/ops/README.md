@@ -34,6 +34,21 @@ Each operator gets 60 calls a minute.
 | `routing_health` | Routing across workspaces over 24 hours or 7 days (Admin › Routing)                  |
 | `job_trace`      | One routed run by job or run id: jobs, route decisions, machines and retries         |
 | `digest`         | The operator digest for any day or week, without posting it to Slack                 |
+| `dead_letters`   | Webhooks that failed every retry, kept 14 days                                       |
+| `audit_log`      | The changes operators applied with the tools below                                   |
+
+### Changes
+
+Each change takes two calls. The first only previews: it says what would change and returns a confirmation token. The second, with the same arguments and that token, applies it. The token is an HMAC of the operator, the tool and its exact arguments, and lasts 5 to 10 minutes, so an agent can only apply what the person saw. Every applied change goes in the `ops_audit` table (`apps/api/src/operator/ops-actions.ts`).
+
+| Tool                  | What it changes                                                                       |
+| --------------------- | ------------------------------------------------------------------------------------- |
+| `replay_dead_letter`  | Sends a webhook dead letter back through the webhook queue                            |
+| `discard_dead_letter` | Deletes a webhook dead letter                                                         |
+| `rerun_install_task`  | Queues an installation's signals refresh or a provider connection's usage sync        |
+| `set_operator`        | Grants or revokes a user's operator role (never your own)                             |
+| `pause_routing`       | Pauses a workspace's routing: its jobs run on their GitHub-hosted label until resumed |
+| `check_price_file`    | Runs the price check for one provider now                                             |
 
 All are D1 or R2 reads in `apps/api/src/operator/ops-lookups.ts`, sharing code with the Admin pages and the digest. None calls GitHub or the Router.
 

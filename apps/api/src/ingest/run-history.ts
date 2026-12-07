@@ -26,11 +26,12 @@ import { attemptJobs, recentRuns, repoWorkflows } from "../github/actions-api.ts
 import { appInstallationToken } from "../github/github-app.ts";
 import { enqueueInstallationTasks } from "../github/installation-queue.ts";
 import { repoDefaultBranch } from "../github/repos-api.ts";
-import { BASELINE_DAYS, BASELINE_RUNS, type EvaluationWorkflow } from "../reports/evaluations.ts";
+import { BASELINE_DAYS, BASELINE_RUNS } from "../reports/evaluations.ts";
 import { workflowRunValues } from "../reports/runs.ts";
 import { DAY_MS } from "../time.ts";
 import { jobTimingValues } from "./job-timings.ts";
 import { log } from "../log.ts";
+import type { EvaluationWorkflow } from "@relayrunner/api-types";
 
 const table = schema.runHistoryImport;
 

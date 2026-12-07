@@ -14,6 +14,7 @@ import { cycleStart } from "./actions-billing.ts";
 import { type Db, schema } from "../../db/index.ts";
 import type { MinutesUsage } from "../../routing/minutes-rule.ts";
 import { DAY_MS } from "../../time.ts";
+import type { DirectMinutes } from "@relayrunner/api-types";
 
 /** The vCPUs one free minute covers: a 4-vCPU job's minute uses two. */
 export const VCPUS_PER_FREE_MINUTE = 2;
@@ -36,17 +37,6 @@ export interface BlacksmithMinutes extends MinutesUsage {
   // The month the count is for (UTC midnight, ISO), and when the last sync finished.
   cycleStart: string;
   syncedAt: string | null;
-}
-
-/** Free minutes used by jobs that skipped the router, and the jobs that used the most. */
-export interface DirectMinutes {
-  minutes: number;
-  jobs: {
-    repository: string | null;
-    workflow: string | null;
-    job: string | null;
-    minutes: number;
-  }[];
 }
 
 // The busiest jobs that skipped the router, for the Router page to name.

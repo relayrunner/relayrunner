@@ -6,35 +6,13 @@ import { DOCS_URL } from "@/components/site-footer";
 import { api } from "@/lib/api";
 import { startOfDay } from "@/lib/time-zone";
 
-export type SetupReason =
-  | "install_suspended"
-  | "no_repo_access"
-  | "runner_group"
-  | "unreadable_job"
-  | "other";
-
-/** What kept a relay from routing, without its count. */
-export type ReasonKey =
-  | { kind: "routing"; provider: string; reason: string }
-  | { kind: "setup"; provider: null; reason: SetupReason };
-
-export type FailedJob = {
-  at: number;
-  repository: string | null;
-  runId: number | null;
-  runAttempt: number | null;
-  workflow: string | null;
-  job: string | null;
-};
-
-export type UnroutableReason = ReasonKey & { count: number; latest: FailedJob };
-
-export type UnroutableReport = {
-  from: number;
-  to: number;
-  failed: number;
-  reasons: UnroutableReason[];
-};
+import type {
+  ReasonKey,
+  SetupReason,
+  UnroutableReason,
+  UnroutableReport,
+} from "@relayrunner/api-types";
+export type { UnroutableReason, UnroutableReport };
 
 export const UNROUTABLE_DAYS = 7;
 

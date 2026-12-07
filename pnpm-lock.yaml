@@ -459,12 +459,18 @@ importers:
 
   packages/api-types:
     dependencies:
+      '@relayrunner/activity':
+        specifier: workspace:*
+        version: link:../activity
       '@relayrunner/machine-protocol':
         specifier: workspace:*
         version: link:../machine-protocol
       '@relayrunner/providers':
         specifier: workspace:*
         version: link:../providers
+      '@relayrunner/runner-order':
+        specifier: workspace:*
+        version: link:../runner-order
 
   packages/billing:
     dependencies:

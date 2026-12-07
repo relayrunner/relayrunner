@@ -62,6 +62,7 @@ import {
   type MachineUnhealthy,
 } from "../routing/machine-health.ts";
 import { recordOutcomes } from "../operator/health-issues.ts";
+import { ROUTING_PAUSED_TEXT, routingOrder } from "../operator/routing-pause.ts";
 import { machineIssue } from "../operator/machine-issues.ts";
 
 /** A machine the Router skips, as the Runners page shows it beside the machine's own name. */
@@ -426,7 +427,7 @@ export class Router extends DurableObject<Env> {
     // The full machines the Self-hosted steps found, if the walk got that far, to tell them when a
     // later step takes the job.
     const spilled: string[] = [];
-    const [[workspace], { order, scope }] = await Promise.all([
+    const [[workspace], resolved] = await Promise.all([
       db
         .select({
           skipUnhealthy: schema.workspace.skipUnhealthyRunners,
@@ -440,10 +441,11 @@ export class Router extends DurableObject<Env> {
         )
         .where(eq(schema.workspace.id, job.workspaceId))
         .limit(1),
-      resolveRunnerOrder(db, job.workspaceId, job.repositoryId),
+      routingOrder(db, job.workspaceId, job.repositoryId),
       // Jobs already waiting get a free slot before this one can.
       this.drain(),
     ]);
+    const { order, scope } = resolved;
     const walked = await decideRoute(
       retryOrder(preferFirst(order, job.first), job.retry),
       // Some hosted providers only serve organizations (SKIPS_PERSONAL_ACCOUNTS).
@@ -492,7 +494,12 @@ export class Router extends DurableObject<Env> {
       (key) =>
         this.checkAccess(key, job, workspace?.accountType ?? null, workspace?.accountLogin ?? null),
     );
-    const decision: RouteDecision = scope === "repository" ? { ...walked, ownOrder: true } : walked;
+    const decision: RouteDecision =
+      "paused" in resolved && walked.runner === null
+        ? { ...walked, reason: `${ROUTING_PAUSED_TEXT} ${walked.reason}` }
+        : scope === "repository"
+          ? { ...walked, ownOrder: true }
+          : walked;
     if (decision.runner !== null && decision.step === "boat") this.boatStarts.took();
     if (waitsForMachine(decision)) return this.wait(job, decision);
     if (decision.runner !== null && spilled.length > 0) await this.tellSpilled(spilled);

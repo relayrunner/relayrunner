@@ -23,6 +23,7 @@ import { adminProviderRoutes } from "../providers/routes/admin-providers.ts";
 import { adminProviderAccountRoutes } from "../providers/routes/provider-account.ts";
 import { adminStripeRoutes } from "./admin-stripe.ts";
 import { USER_ROLES } from "../auth/roles.ts";
+import { setUserRole } from "../operator/user-role.ts";
 import { AppError } from "@relayrunner/errors";
 import { log } from "../log.ts";
 
@@ -78,23 +79,12 @@ export const adminRoutes = new Hono<AppEnv>()
   .patch("/users/:id", async (c) => {
     const parsed = RoleBody.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) throw new AppError("INVALID_REQUEST");
-    const id = c.req.param("id");
-    // Keeps at least the caller an operator, so nobody locks the last one out by accident.
-    if (id === c.var.user!.id && parsed.data.role !== "operator") {
-      throw new AppError("CANNOT_DEMOTE_SELF");
-    }
-    const [updated] = await createDb(c.env.DB)
-      .update(schema.user)
-      .set({ role: parsed.data.role })
-      .where(eq(schema.user.id, id))
-      .returning({ id: schema.user.id, role: schema.user.role });
-    if (!updated) throw new AppError("NOT_FOUND");
-    log.info("admin.user_role_changed", "user role changed", {
-      byUserId: c.var.user!.id,
-      accessId: who(c.var.accessIdentity),
-      userId: id,
-      role: updated.role,
-    });
+    const updated = await setUserRole(
+      createDb(c.env.DB),
+      { userId: c.var.user!.id, accessId: who(c.var.accessIdentity) },
+      c.req.param("id"),
+      parsed.data.role,
+    );
     return c.json({ user: updated });
   })
   .delete("/users/:id", async (c) => {

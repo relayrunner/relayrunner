@@ -1,0 +1,191 @@
+// The Usage pages (apps/api/src/ingest/job-timings.ts, reports/job-type-times.ts,
+// checks/free-checks.ts, providers/minutes/*). Money is estimated USD.
+import type { Environment, JobType } from "./job-times.ts";
+import type { PartTimes, SetupItem } from "./phases.ts";
+import type { RoutedTotals } from "./router-flow.ts";
+
+/** The per-job sums a usage row carries. */
+export const USAGE_COUNTERS = [
+  "jobs",
+  "shortJobs",
+  "runSeconds",
+  "billedMinutes",
+  "shortBilledMinutes",
+  "cost",
+  "shortCost",
+  "roundingCost",
+] as const;
+export type UsageCounters = Record<(typeof USAGE_COUNTERS)[number], number>;
+
+export interface UsageRow extends UsageCounters {
+  /** The runner environment's key, as on Performance › Runners. */
+  key: string;
+  label: string;
+  /** The runner's size, when its label or machine says. */
+  size?: Environment["size"];
+  /** USD per minute in a private repo. */
+  perMinute: number;
+}
+
+export interface UsageReport {
+  days: number;
+  shortJobSeconds: number;
+  /**
+   * runSeconds: time the jobs ran. billedMinutes: after rounding each job up. shortBilledMinutes:
+   * the billed minutes of jobs under a minute. cost, shortCost: estimated USD after free
+   * public-repo minutes. roundingCost: what rounding up added on top of the time run.
+   */
+  totals: UsageCounters;
+  byRunner: UsageRow[];
+  /** Repos with the most short-job cost first. */
+  byRepository: {
+    repository: string;
+    private: boolean | null;
+    jobs: number;
+    shortJobs: number;
+    shortCost: number;
+  }[];
+  /**
+   * How long the jobs ran, shortest first: jobs under `under` seconds and at least the previous
+   * bucket's, the last (`under: null`) the rest. Read from jobs' own rows only, so a range past
+   * RAW_RETENTION_DAYS has fewer jobs here than in `totals`.
+   */
+  lengths: { under: number | null; jobs: number }[];
+  /** The jobs and minutes RelayRunner routed, with the range before for the trend. */
+  routed: RoutedTotals;
+}
+
+export type JobTypeTime = {
+  repository: string;
+  workflow: string | null;
+  /** The job's name; a matrix job's legs are added up under their shared name. */
+  job: string;
+  /** Null until the model has read the job, or when it wasn't sure. */
+  type: JobType | null;
+  runs: number;
+  /** Run time, from a runner taking the job to it finishing. */
+  ms: number;
+  /** Run time in the prior window, when raw timings still go back that far. */
+  priorMs: number | null;
+  /** Run time on each day of the window, oldest first. */
+  byDay: number[];
+  /** Runs in the window that reported their steps, and those steps' time by part. */
+  stepped: number;
+  parts: PartTimes;
+  /** The setup the job has a cache step for (see sortSteps). */
+  cached: SetupItem[];
+};
+
+export type JobTypeTimes = {
+  days: number;
+  /** The first day's local midnight, in epoch ms. */
+  start: number;
+  /** Whether the classifier may read this workspace's jobs. */
+  ai: boolean;
+  /** Whether each job has priorMs. */
+  compare: boolean;
+  /** The most run time first. */
+  jobs: JobTypeTime[];
+};
+
+export interface FreeCheckSavings {
+  days: number;
+  /** The runner and rate each check is priced at. */
+  runner: { label: string; perMinute: number };
+  /** Check runs, each one billed minute saved, public repos included. */
+  checks: number;
+  /** USD, after free public-repo minutes. */
+  savedCost: number;
+  /** Each kind of check ("PR title", "Lint"), the most runs first. */
+  byCheck: { check: string; checks: number; savedCost: number }[];
+  /** Repos with the most checks first. */
+  byRepository: {
+    repository: string;
+    private: boolean | null;
+    checks: number;
+    savedCost: number;
+  }[];
+}
+
+export type AccountUsageReason =
+  // An enterprise org, and the App isn't installed on its enterprise.
+  | "enterprise"
+  // The App is on the enterprise, but GitHub refused its billing: the enterprise owner hasn't
+  // accepted the App's enterprise billing permission.
+  | "enterprise_permission"
+  | "missing_permission"
+  // A personal account whose owner has no usable sign-in token in this workspace: they aren't a
+  // member, never signed in, or their token stopped refreshing. Signing in again fixes it.
+  | "sign_in_needed"
+  | "unknown_plan"
+  | "not_read_yet"
+  | "error";
+
+/** One GitHub account's Actions usage this cycle, as GET /api/usage/actions and #117 read it. */
+export interface AccountUsage {
+  installationId: number;
+  accountLogin: string;
+  accountType: string;
+  status: "ok" | "not_available";
+  // Why it's not available; null when status is "ok".
+  reason: AccountUsageReason | null;
+  plan: string | null;
+  // From PLAN_QUOTA_MINUTES only. #117 applies its typed override on top.
+  quotaMinutes: number | null;
+  // Private-repo (and unknown-repo) Actions minutes this cycle, in Linux 2-core minutes.
+  usedMinutes: number;
+  // USD, private and unknown repos, this cycle, before discounts.
+  grossAmount: number;
+  // USD GitHub billed this cycle, all repos. Above 0 means the account went past its quota.
+  netAmount: number;
+  // Minutes per hour over the last two hours of readings; null with too few readings.
+  burnRatePerHour: number | null;
+  budget: { amountUsd: number; preventFurtherUsage: boolean } | null;
+  cycleStart: string;
+  readAt: string | null;
+  // Whether the org installed the RelayRunner Spend App, which reads its billing. Null for a
+  // personal account, whose billing is read with its owner's sign-in instead.
+  spendApp: boolean | null;
+  // The enterprise whose shared minutes these are (its slug), when the org is in one we read.
+  // Every number above is then the enterprise's.
+  enterprise: string | null;
+  // With `enterprise`: this org's own share of the enterprise's used minutes. Only on the
+  // dashboard's reads (withProjection).
+  orgUsedMinutes?: number;
+  // Where the cycle is headed at the recent pace. Only on the dashboard's reads (withProjection),
+  // not routing's; null without a quota or on the cycle's first day.
+  projection?: MinutesProjection | null;
+}
+
+export type MinutesOutlook =
+  // The included minutes run out before the reset; GitHub bills jobs after that.
+  | "runs_out"
+  // Already past the included minutes this cycle.
+  | "over"
+  // At least SURPLUS_SHARE of the minutes will go unused.
+  | "surplus"
+  // Most of the minutes get used, and they last.
+  | "on_track";
+
+export interface MinutesProjection {
+  outlook: MinutesOutlook;
+  // Quota minutes a day at the current pace (weekday and weekend averaged over a week).
+  minutesPerDay: number;
+  // Quota minutes used by the reset at this pace.
+  projectedMinutes: number;
+  // When the included minutes run out, for "runs_out". Null otherwise.
+  runsOutAt: string | null;
+  // When the cycle resets: the first of next month, UTC.
+  resetsAt: string;
+}
+
+/** Free minutes used by jobs that skipped the router, and the jobs that used the most. */
+export interface DirectMinutes {
+  minutes: number;
+  jobs: {
+    repository: string | null;
+    workflow: string | null;
+    job: string | null;
+    minutes: number;
+  }[];
+}
