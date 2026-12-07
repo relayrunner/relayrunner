@@ -10,7 +10,6 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.4.0",
-    "@relayrunner/access": "workspace:*",
     "@relayrunner/errors": "workspace:*",
     "zod": "catalog:"
   },

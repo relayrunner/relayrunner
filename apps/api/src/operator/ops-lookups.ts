@@ -7,9 +7,10 @@ import { AppError } from "@relayrunner/errors";
 import { and, desc, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import { DAY_MS } from "../time.ts";
 import { listDeadLetters } from "../ingest/dead-letters.ts";
 import { workspaceJobs } from "./admin-adoption.ts";
-import { routingHealth } from "./admin-routing.ts";
+import { routingReport } from "./admin-routing.ts";
 import { findIntegrationProblems } from "./integration-issues.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
 import {
@@ -21,9 +22,8 @@ import {
 } from "./operator-digest.ts";
 import { parseGithubIds } from "./operator-pings.ts";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 /** The most matches a search answers. */
-export const MAX_MATCHES = 10;
+const MAX_MATCHES = 10;
 
 // Case-insensitive "contains", with no LIKE wildcards to escape.
 const contains = (column: Parameters<typeof sql>[1], query: string) =>
@@ -63,9 +63,7 @@ export async function opsStatus(env: Env, db: Db, now = new Date()) {
   const [issues, letters, routing] = await Promise.all([
     openHealthIssues(db),
     listDeadLetters(env.DEAD_LETTERS, { limit: 200, now }),
-    routingHealth(db, "24h", {
-      ignoredGithubIds: parseGithubIds(env.OPERATOR_PINGS_IGNORE_GITHUB_IDS),
-    }),
+    routingReport(env, db),
   ]);
   const since = now.getTime() - DAY_MS;
   const recent = letters.deadLetters.filter((l) => Date.parse(l.deadLetteredAt) >= since);
@@ -302,18 +300,23 @@ export async function jobTrace(db: Db, { jobId, runId }: { jobId?: number; runId
       message: "No routed run has that job. Only runs that went through the Router are kept.",
     });
   }
-  const [jobs, decisions, retries] = await Promise.all([
-    db.select().from(job).where(eq(job.runId, run)).orderBy(job.githubCreatedAt),
+  const jobs = await db.select().from(job).where(eq(job.runId, run)).orderBy(job.githubCreatedAt);
+  if (jobs.length === 0) throw new AppError("NOT_FOUND", { message: "No routed run has that id." });
+  // The decision and retry indexes start with the repository, so name it to use them.
+  const { repositoryId } = jobs[0]!;
+  const decision = schema.routeDecision;
+  const retry = schema.jobRetry;
+  const [decisions, retries] = await Promise.all([
     db
       .select()
-      .from(schema.routeDecision)
-      .where(eq(schema.routeDecision.runId, run))
-      .orderBy(schema.routeDecision.createdAt),
-    db.select().from(schema.jobRetry).where(eq(schema.jobRetry.runId, run)),
+      .from(decision)
+      .where(and(eq(decision.repositoryId, repositoryId), eq(decision.runId, run)))
+      .orderBy(decision.createdAt),
+    db
+      .select()
+      .from(retry)
+      .where(and(eq(retry.repositoryId, repositoryId), eq(retry.runId, run))),
   ]);
-  if (jobs.length === 0 && decisions.length === 0) {
-    throw new AppError("NOT_FOUND", { message: "No routed run has that id." });
-  }
   const machineIds = [
     ...new Set(jobs.map((row) => row.machineId).filter((id): id is string => id !== null)),
   ];
@@ -326,7 +329,7 @@ export async function jobTrace(db: Db, { jobId, runId }: { jobId?: number; runId
   const workspaceId = decisions[0]?.workspaceId ?? null;
   return {
     runId: run,
-    repository: jobs[0]?.repositoryFullName ?? null,
+    repository: jobs[0]!.repositoryFullName,
     workspaceId,
     jobs: jobs.map((row) => ({
       id: row.id,

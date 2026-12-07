@@ -1,20 +1,27 @@
 # RelayRunner ops
 
-The operator MCP server at `https://ops.relayrunner.dev/mcp`. RelayRunner operators connect an agent to it to check production: health, workspaces, users, routing and single-job traces. It's a separate Worker from the public MCP server (`apps/agents`), so nothing operator-only ships there.
+The operator MCP server at `https://agents.relayrunner.app/ops`. RelayRunner operators connect an agent to it to check production: health, workspaces, users, routing and single-job traces.
 
 ```
-agent ──▶ Cloudflare Access ──▶ relayrunner-ops ──▶ relayrunner-api /api/ops (service binding)
-          MCP OAuth sign-in      checks the JWT       checks the JWT again + operator role
+agent ──▶ relayrunner-ops ──▶ relayrunner-api /api/ops (service binding)
+          /ops zone routes     checks the token and the operator role
+   │
+   └─ OAuth sign-in ──▶ app.relayrunner.dev (Better Auth in relayrunner-api)
 ```
+
+## Hosting
+
+The Worker has no custom domain. It owns two zone routes on the public MCP server's host: `agents.relayrunner.app/ops*` and `agents.relayrunner.app/.well-known/oauth-protected-resource/ops*`. Cloudflare runs a route ahead of a custom domain on the same hostname, so these paths reach `relayrunner-ops` and everything else still reaches `relayrunner-agents`, which never holds operator code. The routes also match paths like `/opsfoo`; the Worker answers 404 for those.
 
 ## Signing in
 
-`ops.relayrunner.dev` is a Cloudflare Access MCP server application with managed OAuth, so MCP clients sign in through Access when you add the URL. The Access policy decides who gets a token. Then, on every call:
+Operators sign in the same way as for the public server: add the URL, and the client finds the dashboard's auth server at `/.well-known/oauth-protected-resource/ops`. The token is for this server's own resource (`OPS_MCP_URL` in `apps/api/wrangler.jsonc`):
 
-1. This Worker verifies the `Cf-Access-Jwt-Assertion` JWT against `ACCESS_AUD` and refuses service tokens.
-2. It forwards the JWT to the API's `/api/ops` routes, which verify it again against `OPS_ACCESS_AUD`, find the RelayRunner user with the JWT's email, and require `user.role = 'operator'` (`apps/api/src/middleware/ops.ts`).
+1. Only an operator (`user.role = 'operator'`) gets a token for it (`agentGrantClaim` in `apps/api/src/auth/agent-auth.ts`). The sign-in still asks which workspaces to share, but an ops token reads across all of them.
+2. Each call forwards the token to the API's `/api/ops` routes, which verify it for that resource and read the role from D1 again (`apps/api/src/middleware/ops.ts`). Revoking operator on `/admin/users` cuts off the next call.
+3. Tokens for the public server don't open `/api/ops`, and ops tokens don't open any other route.
 
-Sign in to Access with the email on your RelayRunner account (your GitHub primary email). Revoking operator on `/admin/users` cuts off the next call. While `ACCESS_AUD` or `OPS_ACCESS_AUD` is empty, both answer 404.
+Each operator gets 60 calls a minute.
 
 ## Tools
 
@@ -32,6 +39,4 @@ All are D1 or R2 reads in `apps/api/src/operator/ops-lookups.ts`, sharing code w
 
 ## Setup
 
-1. Create the Access MCP server application for `ops.relayrunner.dev` with managed OAuth and an operators-only policy.
-2. Put its AUD in `ACCESS_AUD` here and `OPS_ACCESS_AUD` in `apps/api/wrangler.jsonc`.
-3. Add a Workers Builds trigger for `relayrunner-ops`, like the other Workers.
+Add a Workers Builds trigger for `relayrunner-ops`, like the other Workers. Deploy the API first, so the auth server knows the ops resource.

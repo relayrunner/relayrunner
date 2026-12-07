@@ -1,28 +1,32 @@
 import { AppError } from "@relayrunner/errors";
 import { describe, expect, test } from "vitest";
-import { accessEnv, accessJwt } from "../../api/src/testing-access.ts";
 import type { Env } from "./env.ts";
 import worker from "./index.ts";
 
-const URL_ = "https://ops.relayrunner.dev/mcp";
+const MCP_URL = "https://agents.relayrunner.app/ops";
 
-// relayrunner-api as the ops Worker sees it: canned answers by path, recording what was asked and
-// with which JWT.
-function fakeEnv(answers: Record<string, unknown> = {}, configured = true) {
-  const asked: { path: string; jwt: string | null }[] = [];
+// relayrunner-api as the ops Worker sees it: /api/ops/me for the token "good", canned answers by
+// path, and every path asked with the token it carried.
+function fakeEnv(answers: Record<string, unknown> = {}, { limited = false } = {}) {
+  const asked: string[] = [];
   const env = {
-    ...accessEnv,
-    ...(configured ? {} : { ACCESS_AUD: "" }),
+    MCP_URL,
+    AUTH_ISSUER: "https://app.relayrunner.dev/api/auth",
+    LIMITER: { limit: async () => ({ success: !limited }) },
     API: {
       fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = new URL(String(input));
-        asked.push({
-          path: url.pathname + url.search,
-          jwt: new Headers(init?.headers).get("Cf-Access-Jwt-Assertion"),
-        });
+        asked.push(url.pathname + url.search);
+        const auth = new Headers(init?.headers).get("authorization");
+        if (auth === "Bearer member")
+          return Response.json(new AppError("FORBIDDEN"), { status: 403 });
+        if (auth !== "Bearer good") {
+          return Response.json(new AppError("INVALID_TOKEN"), { status: 401 });
+        }
+        if (url.pathname === "/api/ops/me") return Response.json({ userId: "u1" });
         const found = answers[url.pathname];
         return found === undefined
-          ? Response.json(new AppError("FORBIDDEN"), { status: 403 })
+          ? Response.json(new AppError("INVALID_REQUEST"), { status: 400 })
           : Response.json(found);
       },
     },
@@ -30,15 +34,18 @@ function fakeEnv(answers: Record<string, unknown> = {}, configured = true) {
   return { env, asked };
 }
 
-async function rpc(env: Env, body: unknown, jwt: string | null) {
-  const headers: Record<string, string> = {
-    "content-type": "application/json",
-    accept: "application/json, text/event-stream",
-    "mcp-protocol-version": "2025-06-18",
-  };
-  if (jwt) headers["Cf-Access-Jwt-Assertion"] = jwt;
+function rpc(env: Env, body: unknown, token: string | null = "good") {
   return worker.fetch(
-    new Request(URL_, { method: "POST", headers, body: JSON.stringify(body) }),
+    new Request(MCP_URL, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        "mcp-protocol-version": "2025-06-18",
+        ...(token && { authorization: `Bearer ${token}` }),
+      },
+      body: JSON.stringify(body),
+    }),
     env,
   );
 }
@@ -50,24 +57,44 @@ const call = (name: string, args: Record<string, unknown> = {}) => ({
   params: { name, arguments: args },
 });
 
-type ToolResult = { result: { content: { text: string }[]; isError?: boolean } };
+async function toolResult(response: Response) {
+  const { result } = (await response.json()) as {
+    result: { content: { text: string }[]; isError?: boolean };
+  };
+  return result;
+}
 
 describe("ops MCP server", () => {
-  test("needs a person's Access JWT", async () => {
-    const { env, asked } = fakeEnv();
-    expect((await rpc(env, call("ops_status"), null)).status).toBe(403);
-    expect((await rpc(env, call("ops_status"), await accessJwt())).status).toBe(403);
-    expect((await rpc(fakeEnv({}, false).env, call("ops_status"), null)).status).toBe(404);
-    expect(asked).toEqual([]);
+  test("sends clients without a valid token to sign in, and refuses non-operators", async () => {
+    const { env } = fakeEnv();
+    for (const token of [null, "expired"]) {
+      const response = await rpc(env, call("ops_status"), token);
+      expect(response.status).toBe(401);
+      expect(response.headers.get("www-authenticate")).toContain(
+        'resource_metadata="https://agents.relayrunner.app/.well-known/oauth-protected-resource/ops"',
+      );
+    }
+    expect((await rpc(env, call("ops_status"), "member")).status).toBe(403);
+    expect((await rpc(fakeEnv({}, { limited: true }).env, call("ops_status"))).status).toBe(429);
+  });
+
+  test("names its own resource and the dashboard's auth server", async () => {
+    const { env } = fakeEnv();
+    const response = await worker.fetch(
+      new Request("https://agents.relayrunner.app/.well-known/oauth-protected-resource/ops"),
+      env,
+    );
+    expect(await response.json()).toMatchObject({
+      resource: MCP_URL,
+      authorization_servers: ["https://app.relayrunner.dev/api/auth"],
+    });
+    const other = await worker.fetch(new Request("https://agents.relayrunner.app/opsfoo"), env);
+    expect(other.status).toBe(404);
   });
 
   test("lists its tools", async () => {
     const { env } = fakeEnv();
-    const response = await rpc(
-      env,
-      { jsonrpc: "2.0", id: 1, method: "tools/list" },
-      await accessJwt({ email: "op@example.com" }),
-    );
+    const response = await rpc(env, { jsonrpc: "2.0", id: 1, method: "tools/list" });
     const { result } = (await response.json()) as { result: { tools: { name: string }[] } };
     expect(result.tools.map((tool) => tool.name)).toEqual([
       "ops_status",
@@ -80,24 +107,17 @@ describe("ops MCP server", () => {
     ]);
   });
 
-  test("forwards the JWT to the API and answers its JSON", async () => {
+  test("forwards each call to the API and answers its JSON, or its error as a tool error", async () => {
     const { env, asked } = fakeEnv({ "/api/ops/workspaces": { workspaces: [{ id: "w1" }] } });
-    const jwt = await accessJwt({ email: "op@example.com" });
-    const response = await rpc(env, call("find_workspace", { query: "acme" }), jwt);
-    const { result } = (await response.json()) as ToolResult;
-    expect(JSON.parse(result.content[0]!.text)).toEqual({ workspaces: [{ id: "w1" }] });
-    expect(asked).toEqual([{ path: "/api/ops/workspaces?q=acme", jwt }]);
-  });
-
-  test("answers API refusals and bad arguments as tool errors", async () => {
-    const { env, asked } = fakeEnv();
-    const jwt = await accessJwt({ email: "op@example.com" });
-    const refused = (await (await rpc(env, call("ops_status"), jwt)).json()) as ToolResult;
-    expect(refused.result.isError).toBe(true);
-    const both = (await (
-      await rpc(env, call("job_trace", { job_id: 1, run_id: 2 }), jwt)
-    ).json()) as ToolResult;
-    expect(both.result).toMatchObject({ isError: true });
-    expect(asked.map((a) => a.path)).toEqual(["/api/ops/status"]);
+    const found = await toolResult(await rpc(env, call("find_workspace", { query: "acme" })));
+    expect(JSON.parse(found.content[0]!.text)).toEqual({ workspaces: [{ id: "w1" }] });
+    const refused = await toolResult(await rpc(env, call("job_trace", { job_id: 1, run_id: 2 })));
+    expect(refused.isError).toBe(true);
+    expect(asked).toEqual([
+      "/api/ops/me",
+      "/api/ops/workspaces?q=acme",
+      "/api/ops/me",
+      "/api/ops/trace?job=1&run=2",
+    ]);
   });
 });

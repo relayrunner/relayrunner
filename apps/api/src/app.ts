@@ -50,8 +50,10 @@ export interface AppEnv {
     db: Db;
     workspace: typeof schema.workspace.$inferSelect;
     role: string;
-    // Set by requireAccess on /api/admin/*, and by requireOpsOperator on /api/ops/*.
+    // Set by requireAccess on /api/admin/*.
     accessIdentity: AccessIdentity;
+    // The operator calling /api/ops/* (requireOpsOperator).
+    operator: { id: string };
     // Set by attachSession when the request carries an agent access token (agent-auth.ts).
     agent?: AgentPrincipal;
     // Flag values already evaluated for this request (src/flags.ts).
@@ -81,8 +83,9 @@ app.route("/unsubscribe", unsubscribeRoutes);
 // Webhook dead letters need no session or D1, so they work while D1 is down.
 app.use("/admin/*", requireAccess);
 app.route("/admin/webhooks", adminWebhookRoutes);
-// The operator MCP server (apps/ops): its own Access app's JWT and an operator, checked on every
-// call (middleware/ops.ts). No session cookie, so it sits before attachSession.
+// The operator MCP server (apps/ops): an access token for its own resource and an operator, checked
+// on every call (middleware/ops.ts). Its tokens aren't the public server's, so it sits before
+// attachSession.
 app.route("/ops", opsRoutes);
 // Stripe's webhook: signed by Stripe, so no session; it opens D1 itself.
 app.route("/stripe", stripeRoutes);
