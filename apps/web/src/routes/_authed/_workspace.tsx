@@ -531,6 +531,19 @@ function ProviderNav({ provider }: { provider: string }) {
         {providerNav.map((item) => (
           <NavLink key={item.to} item={item} collapsed={false} />
         ))}
+        {/* Starting runners from a webhook isn't built yet. */}
+        <span
+          aria-disabled
+          className={cn(
+            navLink,
+            navItem,
+            "cursor-default opacity-50 hover:text-sidebar-foreground",
+          )}
+        >
+          <WebhookIcon aria-hidden className="size-4 shrink-0" />
+          <span className="flex-1">Webhooks</span>
+          <span className="rounded-md bg-accent px-1.5 text-[11px]">Coming soon</span>
+        </span>
       </nav>
     </div>
   );

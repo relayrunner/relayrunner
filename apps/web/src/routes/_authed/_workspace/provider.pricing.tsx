@@ -1,6 +1,6 @@
 import { dayMs, PRICE_FILE_PATH, priceAt, type RatePrices, rateText } from "@relayrunner/providers";
 import { createFileRoute } from "@tanstack/react-router";
-import { ArrowUpRightIcon, CircleAlertIcon, CircleCheckIcon } from "lucide-react";
+import { ArrowUpRightIcon, CircleAlertIcon, ShieldCheckIcon } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { CodeBlock } from "@/components/code-block";
 import { PageHeader } from "@/components/page-header";
@@ -163,10 +163,14 @@ function CheckStatus({ account: { check } }: { account: ProviderAccount }) {
       </span>
     </p>
   ) : (
-    <p className="flex items-center gap-1.5 text-muted-foreground">
-      <CircleCheckIcon aria-hidden className="size-4 shrink-0 text-go" />
-      Read {when}
-    </p>
+    // A good read of the file on the provider's own site is what verifies it.
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <Badge variant="go">
+        <ShieldCheckIcon aria-hidden className="text-go" />
+        Verified
+      </Badge>
+      <span className="text-muted-foreground">Read {when}</span>
+    </div>
   );
 }
 
