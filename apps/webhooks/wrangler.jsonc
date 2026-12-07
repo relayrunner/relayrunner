@@ -22,8 +22,11 @@
   // the TypeScript source.
   "observability": {
     "enabled": true,
-    "logs": { "enabled": true, "invocation_logs": true },
-    "traces": { "enabled": true },
+    // No invocation logs: each one is ~2.8 KB of request metadata for a delivery the API already
+    // logs as webhook.processed. The Worker's own lines (warns, errors) are still kept. Traces
+    // only cover signature check + queue send, so 1% is plenty (docs/observability.md).
+    "logs": { "enabled": true, "invocation_logs": false },
+    "traces": { "enabled": true, "head_sampling_rate": 0.01 },
     "issues": { "enabled": true },
   },
   "upload_source_maps": true,

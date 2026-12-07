@@ -107,6 +107,18 @@ sum(count_over_time({service_name="relayrunner-api"} |= "github.installation_tok
 
 Only `service_name` (and the level) are stream labels. Ids stay in the line, so filter on them after `| json` rather than grouping by them.
 
+## Sampling
+
+Cloudflare bills Workers Logs and Traces by the GB ingested and stored, past an allowance each month. Sampling is head-based: a sampled-out invocation is dropped whole, errors included. So logs stay at 100%, and traces carry the savings.
+
+| Worker                 | Logs                     | Traces |
+| ---------------------- | ------------------------ | ------ |
+| `relayrunner-api`      | 100%                     | 5%     |
+| `relayrunner-webhooks` | 100%, no invocation logs | 1%     |
+| Others                 | 100%                     | 100%   |
+
+To follow one delivery or request without a trace, search the logs for its `deliveryId` or `requestId`. To check volume per Worker, call `GET /accounts/<account>/workers/observability/usage?from=<ms>&to=<ms>`, or open **Billable Usage** in the dashboard.
+
 ## Grafana Cloud
 
 The API exports its logs and traces to RelayRunner's Grafana Cloud stack over OTLP, alongside Workers Observability, which keeps its own copy (`persist: true`). Logs land in Loki, and traces in Tempo.
@@ -116,6 +128,6 @@ The API exports its logs and traces to RelayRunner's Grafana Cloud stack over OT
 1. In the Cloudflare dashboard, go to **Observability** > **Destinations** and add `grafana-logs` and `grafana-traces`, with the stack's OTLP endpoints (`<otlp gateway>/v1/logs` and `/v1/traces`) and an `Authorization: Basic <base64 of instanceId:token>` header. The token is a Grafana Cloud access policy token with `logs:write` and `traces:write`. Cloudflare sends OTLP over HTTP with JSON, not protobuf.
 2. `apps/api/wrangler.jsonc` names both destinations, so they have to exist before it deploys.
 
-The token lives in the destination, never in the repo. Every request is traced today. If volume outgrows the plan, set `traces.head_sampling_rate` (for example `0.1`).
+The token lives in the destination, never in the repo. Tempo gets the same 5% of traces as Cloudflare (see Sampling).
 
 Logs from the API have `service_name="relayrunner-api"`. Query them by selecting the stream with `{service_name="relayrunner-api"}` and read the line's fields after `| json`.
