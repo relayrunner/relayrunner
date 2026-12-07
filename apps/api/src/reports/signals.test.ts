@@ -8,6 +8,7 @@ import {
   lastUtcDays,
   rollUpSignals,
   type SignalRunsReport,
+  stepSignals,
   type SignalsReport,
   utcDaysOf,
 } from "./signals.ts";
@@ -422,6 +423,32 @@ describe("rollUpSignals", () => {
     expect(rows[0]?.subject).toBe("CI › e2e");
   });
 
+  test("counts setup steps that ran one after another and steps waiting on a service", async () => {
+    const ctx = await connectedWorkspace();
+    const steps: [string, number][] = [
+      ["Run pnpm install --frozen-lockfile", 90],
+      ["Run docker compose pull", 60],
+      ["Run npx wait-on http://localhost:3000", 30],
+      ["Run pnpm test", 120],
+    ];
+    await job(ctx, { start: 60, minutes: 5, name: "e2e", steps });
+    // The same steps, already in a parallel group: not counted.
+    await job(ctx, {
+      start: 30,
+      minutes: 5,
+      name: "e2e",
+      steps: steps.map(([name, seconds]) => [name, seconds, 1]),
+    });
+    await rollUpSignals(createDb(env.DB), ctx.installationId);
+    const setup = await dayRows(ctx.installationId, "serial-setup");
+    expect(sum(setup)).toEqual({ count: 1, minutes: 1 });
+    expect(setup[0]?.subject).toBe("CI › e2e");
+    expect(sum(await dayRows(ctx.installationId, "service-waits"))).toEqual({
+      count: 1,
+      minutes: 0.5,
+    });
+  });
+
   test("counts failed jobs that passed on the next attempt, with the failed attempt's time", async () => {
     const ctx = await connectedWorkspace();
     await job(ctx, { start: 60, minutes: 5, runId: 3, conclusion: "failure" });
@@ -595,6 +622,63 @@ describe("rollUpSignals", () => {
       .where(eq(schema.jobTiming.installationId, ctx.installationId));
     await rollUpSignals(db, ctx.installationId);
     expect(await dayRows(ctx.installationId, "total")).toEqual([]);
+  });
+});
+
+describe("stepSignals", () => {
+  const MIN = 60_000;
+
+  test("saves all but the longest of setup steps that could run at once", () => {
+    expect(
+      stepSignals(
+        [
+          ["Run actions/setup-node@v4", 40],
+          ["Run pnpm install", 90],
+          ["Run sudo apt-get install -y libvips", 45],
+          ["Run docker pull postgres:16", 30],
+          ["Run pnpm test", 60],
+        ],
+        5 * MIN,
+      ),
+    ).toEqual([["serial-setup", 75]]);
+  });
+
+  test("leaves out short steps, two of one kind, and containers GitHub starts", () => {
+    expect(
+      stepSignals(
+        [
+          ["Initialize containers", 50],
+          ["Run pnpm install", 90],
+          ["Run pip install -r requirements.txt", 60],
+          ["Run docker pull redis", 10],
+        ],
+        5 * MIN,
+      ),
+    ).toEqual([]);
+  });
+
+  test("adds up steps waiting on a service", () => {
+    expect(
+      stepSignals(
+        [
+          ["Run sleep 15", 15],
+          ["Wait for postgres", 8],
+          ["Run pg_isready -h localhost", 3],
+          ["Run pnpm test", 60],
+        ],
+        2 * MIN,
+      ),
+    ).toEqual([["service-waits", 26]]);
+  });
+
+  test("skips jobs whose steps ran at the same time", () => {
+    const steps: [string, number][] = [
+      ["Run pnpm install", 90],
+      ["Run docker compose pull", 60],
+    ];
+    // Older rows don't mark steps that ran together, but add up to more than the job took.
+    expect(stepSignals(steps, 100_000)).toEqual([]);
+    expect(stepSignals([[...steps[0]!, 1], steps[1]!], 5 * MIN)).toEqual([]);
   });
 });
 

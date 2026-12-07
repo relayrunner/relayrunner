@@ -3,6 +3,7 @@
 // (src/telemetry/logs.ts) sends them to an OTLP endpoint and src/telemetry/bucket.ts writes them to
 // a bucket.
 import type { WorkflowJob } from "@relayrunner/github-webhooks";
+import { parseDate } from "../ingest/jobs.ts";
 import { redactSecrets } from "../operator/feedback.ts";
 import { ANSI } from "../reports/job-failures.ts";
 import { stepSpanId } from "./spans.ts";
@@ -86,18 +87,21 @@ interface Step {
   name: string;
   spanId: string;
   start: number;
+  /** When the step finished, or Infinity when GitHub didn't say. */
+  end: number;
 }
 
 /** The job's steps that ran, by start time, with their span ids. */
 async function stepsOf(job: Job): Promise<Step[]> {
   const steps = await Promise.all(
     (job.steps ?? []).map(async (step) => {
-      const start = step.startedAt ? Date.parse(step.startedAt) : Number.NaN;
-      if (Number.isNaN(start) || step.conclusion === "skipped") return null;
+      const start = parseDate(step.startedAt)?.getTime();
+      if (start === undefined || step.conclusion === "skipped") return null;
       return {
         number: step.number,
         name: step.name,
         start,
+        end: parseDate(step.completedAt)?.getTime() ?? Infinity,
         spanId: await stepSpanId(job.id, step.number),
       };
     }),
@@ -107,13 +111,15 @@ async function stepsOf(job: Job): Promise<Step[]> {
 
 /**
  * Turns a log, line by line, into records. GitHub gives step times to the second, so a line belongs
- * to the last step that started in or before its second.
+ * to the step that started last among those still going in its second. Steps can run at the same
+ * time (`background` and `parallel`), so a finished step doesn't keep a later line from a step that
+ * started before it. Between steps, a line goes to the last one that started.
  */
 export async function logRecords(job: Job) {
   const steps = await stepsOf(job);
   const redact = redactor();
   let time = { nanos: "0", ms: 0 };
-  // Lines come in time order, so the step only moves forward; `next` is the first not yet started.
+  // Lines mostly come in time order, so `next`, the first step not yet started, only moves forward.
   let next = 0;
   return (line: string): LogRecord => {
     const parsed = lineTime(line);
@@ -121,11 +127,19 @@ export async function logRecords(job: Job) {
     const text = redact((parsed ? parsed.rest : line).replace(ANSI, "")).slice(0, MAX_LINE_CHARS);
     const second = Math.floor(time.ms / 1000) * 1000;
     while (next < steps.length && steps[next]!.start <= second) next++;
+    let last: Step | null = null;
+    let step: Step | null = null;
+    for (let index = next - 1; index >= 0 && !step; index--) {
+      const each = steps[index]!;
+      if (each.start > second) continue;
+      last ??= each;
+      if (second <= each.end) step = each;
+    }
     return {
       timeUnixNano: time.nanos,
       severity: severityOf(text),
       body: text,
-      step: steps[next - 1] ?? null,
+      step: step ?? last,
     };
   };
 }
