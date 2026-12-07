@@ -101,6 +101,15 @@ export type PickStage =
   | "claim"
   | "answer";
 
+/**
+ * Whether a pick that GitHub's rate limit stopped at `stage` waits for the reset. Only before its
+ * runner claims the job: once claimed, the job is no longer queued, and holding it would keep a
+ * started job waiting for up to an hour.
+ */
+export function holdsForRateLimit(stage: PickStage) {
+  return stage !== "claim" && stage !== "answer";
+}
+
 /** What the sweep's rescue found: a runner started, one already active, or no attempts left. */
 export type RescueResult = "rescued" | "active" | "exhausted";
 
@@ -153,6 +162,8 @@ export class PickRunner extends DurableObject<Env> {
     if (!work) return;
     const attempt = (await this.ctx.storage.get<number>("attempt")) ?? 1;
     const retries = (await this.ctx.storage.get<number>("transientRetries")) ?? 0;
+    // A pick held for GitHub's rate limit may have waited up to an hour: check its job first.
+    const held = ((await this.ctx.storage.get<number>("rateLimitHolds")) ?? 0) > 0;
     await this.ctx.storage.delete("work");
     await this.ctx.storage.put("runningSince", Date.now());
     try {
@@ -172,7 +183,7 @@ export class PickRunner extends DurableObject<Env> {
               "github.repository": work.repo,
               "relayrunner.pick.attempt": attempt,
             },
-            () => this.run(work, attempt, retries),
+            () => this.run(work, attempt, retries, held),
           ),
       );
     } finally {
@@ -181,7 +192,8 @@ export class PickRunner extends DurableObject<Env> {
   }
 
   // `retries` counts the earlier runners that failed on GitHub's side: they don't use up `attempt`.
-  private async run(work: PickWork, attempt: number, retries = 0) {
+  // `held` says an earlier run waited out GitHub's rate limit, so the job may have moved on since.
+  private async run(work: PickWork, attempt: number, retries = 0, held = false) {
     const startedAt = Date.now();
     let outcome: Record<string, unknown> = { result: "no-job" };
     let token: string | undefined;
@@ -198,7 +210,7 @@ export class PickRunner extends DurableObject<Env> {
       ]);
       stage = "status";
       // A replacement runner first makes sure its job still needs one.
-      if (attempt + retries > 1 && (await this.jobStatus(token, work)) !== "queued") {
+      if ((held || attempt + retries > 1) && (await this.jobStatus(token, work)) !== "queued") {
         log.info("pick.finished", "pick finished", {
           result: "not_needed",
           durationMs: Date.now() - startedAt,
@@ -391,7 +403,7 @@ export class PickRunner extends DurableObject<Env> {
         runnerId = undefined; // GitHub removes a JIT runner once its job is done.
       }
     } catch (error) {
-      rateLimitWait = rateLimitWaitMs(error);
+      if (holdsForRateLimit(stage)) rateLimitWait = rateLimitWaitMs(error);
       outcome = {
         result: "error",
         stage,
@@ -468,8 +480,8 @@ export class PickRunner extends DurableObject<Env> {
     }
   }
 
-  // Stores the relay for a later alarm at GitHub's reset, without touching its attempt: no runner
-  // was registered, so nothing was tried. False once the relay has been held its fill.
+  // Stores the relay for a later alarm at GitHub's reset, without touching its attempt: its runner
+  // never claimed the job, so nothing was tried. False once the relay has been held its fill.
   private async holdForRateLimit(work: PickWork, attempt: number, waitMs: number) {
     const holds = (await this.ctx.storage.get<number>("rateLimitHolds")) ?? 0;
     if (holds >= MAX_RATE_LIMIT_HOLDS) return false;

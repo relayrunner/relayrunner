@@ -8,6 +8,11 @@ const github = vi.hoisted(() => ({
   mint: vi.fn(),
   token: vi.fn(async () => "ghs_test"),
   scope: vi.fn(async () => ({ kind: "repo", repo: "acme/app" })),
+  jobStatus: vi.fn(),
+}));
+vi.mock("../github/actions-api.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../github/actions-api.ts")>()),
+  workflowJobStatus: github.jobStatus,
 }));
 vi.mock("../github/workspace-token.ts", () => ({ workspaceInstallationToken: github.token }));
 vi.mock("../github/installations.ts", async (importOriginal) => ({
@@ -19,7 +24,7 @@ vi.mock("../routing/repo-runner.ts", async (importOriginal) => ({
   mintRepoFirst: github.mint,
 }));
 
-const { PickRunner } = await import("./pick-runner.ts");
+const { PickRunner, holdsForRateLimit } = await import("./pick-runner.ts");
 
 const work = {
   jobId: 42,
@@ -64,6 +69,7 @@ describe("PickRunner", () => {
 
   test("wears an attempt once the pick has been held its fill", async () => {
     await state.ctx.storage.put("rateLimitHolds", 3);
+    github.jobStatus.mockResolvedValueOnce("queued");
     github.mint.mockRejectedValueOnce(limited(600));
 
     await pick.alarm();
@@ -71,5 +77,33 @@ describe("PickRunner", () => {
     expect(state.data.get("rateLimitHolds")).toBe(3);
     expect(state.data.get("attempt")).toBe(2);
     expect(state.data.get("work")).toEqual(work);
+  });
+
+  test("checks the job is still queued after a hold before registering a runner", async () => {
+    github.mint.mockRejectedValueOnce(limited(600));
+    await pick.alarm();
+    github.jobStatus.mockResolvedValueOnce("completed");
+
+    await pick.alarm();
+
+    expect(github.jobStatus).toHaveBeenCalledTimes(1);
+    expect(github.mint).toHaveBeenCalledTimes(1);
+    expect(state.data.get("work")).toBeUndefined();
+  });
+});
+
+describe("holdsForRateLimit", () => {
+  test("holds only before the runner claims the job", () => {
+    for (const stage of [
+      "token",
+      "status",
+      "register",
+      "runner_version",
+      "session",
+      "wait",
+    ] as const)
+      expect(holdsForRateLimit(stage)).toBe(true);
+    expect(holdsForRateLimit("claim")).toBe(false);
+    expect(holdsForRateLimit("answer")).toBe(false);
   });
 });
