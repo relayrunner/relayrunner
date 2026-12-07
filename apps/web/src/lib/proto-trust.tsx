@@ -49,14 +49,14 @@ type Facts = {
 const FACTS: Record<string, Facts> = {
   blacksmith: {
     company: "Blacksmith Software, Inc.",
-    since: "Since Jan 2023 · 3 years",
+    since: "Jan 2023",
     soc2: "Type 2",
     zdr: "Yes",
     policies: true,
   },
   depot: {
     company: "Depot Technologies, Inc.",
-    since: "Since Jun 2022 · 4 years",
+    since: "Jun 2022",
     soc2: "Type 2",
     zdr: "Yes",
     policies: true,
@@ -65,8 +65,8 @@ const FACTS: Record<string, Facts> = {
 export const factsOf = (id: string): Facts =>
   FACTS[id] ??
   (isVerified(id)
-    ? { company: `${providerInfo(id).name}, Inc.`, since: "Since Mar 2022 · 4 years", soc2: "Type 2", zdr: "Yes", policies: true }
-    : { company: `${providerInfo(id).name} (independent)`, since: "Since Aug 2026 · 4 months", soc2: "", zdr: "", policies: true });
+    ? { company: `${providerInfo(id).name}, Inc.`, since: "Mar 2022", soc2: "Type 2", zdr: "Yes", policies: true }
+    : { company: `${providerInfo(id).name} (independent)`, since: "Aug 2026", soc2: "", zdr: "", policies: true });
 
 /** A: the seal beside a verified name. */
 export function Seal({ className }: { className?: string }) {
@@ -100,7 +100,7 @@ function FactRows({ id }: { id: string }) {
   const f = factsOf(id);
   const rows: [string, ReactNode][] = [
     ["Company", f.company],
-    ["Started", f.since],
+    ["Operating since", f.since],
     ["SOC 2", f.soc2],
     ["Zero data retention", f.zdr],
     [
