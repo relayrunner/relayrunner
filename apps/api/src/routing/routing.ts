@@ -686,8 +686,11 @@ export const sameLogin = (a: string, b: string) => a.toLowerCase() === b.toLower
 export type { SkipReason } from "@relayrunner/activity";
 import {
   accessText,
+  fullText,
   heldText,
+  minutesText,
   MOVE_REASONS,
+  notSharedText,
   type MoveReason,
   type ProviderAccess,
   type ProviderHeld,
@@ -1179,49 +1182,4 @@ export function noRunnerLead(reason: string) {
   const prefix = `${NO_RUNNER}: `;
   const text = reason.startsWith(prefix) ? reason.slice(prefix.length) : reason;
   return text.split("; ")[0].replace(/`/g, "").replace(/\.$/, "");
-}
-
-/** "atticus-mbp only runs Atticus's jobs", or for several, "a and b only run their owners' jobs". */
-export function notSharedText(machines: NotSharedMachine[]): string {
-  if (machines.length === 1) {
-    const [{ machine, owner }] = machines;
-    return `${machine} only runs ${owner ? `${owner}'s` : "its owner's"} jobs`;
-  }
-  const names = machines.map((m) => m.machine);
-  const list =
-    names.length === 2
-      ? names.join(" and ")
-      : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-  return `${list} only run their owners' jobs`;
-}
-
-/** "atticus-mbp is full (2 of 2 running)", or for several, "every machine that fits is full (…)". */
-export function fullText(machines: FullMachine[]): string {
-  if (machines.length === 1) {
-    const [{ machine, running, slots }] = machines;
-    return `${machine} is full (${running} of ${slots} running)`;
-  }
-  const each = machines.map((m) => `${m.machine} ${m.running} of ${m.slots}`).join(", ");
-  return `every machine that fits is full (${each} running)`;
-}
-
-const count = (n: number) => Math.round(n).toLocaleString("en-US");
-
-/**
- * "relayrunner has used 1,640 of its 2,000 included minutes (82%), past the 80% limit", or for
- * Blacksmith "relayrunner has used 2,450 of its 3,000 free Blacksmith minutes (82%), …".
- */
-export function minutesText(
-  reason: "minutes_limit" | "minutes_runway",
-  minutes: SkippedStep["minutes"],
-  key: RunnerKey = "github",
-): string {
-  if (!minutes) return `${RUNNER_LABELS[key]} is past its minutes limit`;
-  const { account, usedMinutes, quotaMinutes, percent, burnRatePerHour } = minutes;
-  const free = key !== "github";
-  const kind = free ? `free ${RUNNER_LABELS[key]} minutes` : "included minutes";
-  const used = `${account || "This workspace"} has used ${count(usedMinutes)} of its ${count(quotaMinutes)} ${kind} (${Math.floor((usedMinutes / quotaMinutes) * 100)}%)`;
-  return reason === "minutes_limit"
-    ? `${used}, past the ${percent}% limit`
-    : `${used}, and at ${count(burnRatePerHour ?? 0)} minutes an hour it could run out before ${free ? `${RUNNER_LABELS[key]}'s usage` : "GitHub's billing"} catches up`;
 }

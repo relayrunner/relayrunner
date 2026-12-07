@@ -32,9 +32,7 @@ import {
   routeLabel,
   takeHold,
   type MachineHold,
-  notSharedText,
   fullMachines,
-  fullText,
   heldSlots,
   unavailableMachines,
   type Route,
@@ -239,18 +237,6 @@ describe("machine slots (#179)", () => {
     expect(fullMachines(candidates.slice(0, 3), new Map())).toEqual([
       { machine: "mbp", running: 1, slots: 1 },
     ]);
-  });
-
-  test("the reason text", () => {
-    expect(fullText([{ machine: "atticus-mbp", running: 2, slots: 2 }])).toBe(
-      "atticus-mbp is full (2 of 2 running)",
-    );
-    expect(
-      fullText([
-        { machine: "a", running: 2, slots: 2 },
-        { machine: "b", running: 1, slots: 1 },
-      ]),
-    ).toBe("every machine that fits is full (a 2 of 2, b 1 of 1 running)");
   });
 });
 
@@ -1548,22 +1534,6 @@ describe("machine sharing (#242)", () => {
     expect(unavailableMachines(pool, ["Linux"], by(bot))).toEqual({ paused: ["linux-box"] });
     // No machine has the labels.
     expect(unavailableMachines(pool, ["Windows"], by(atticus))).toBeNull();
-  });
-
-  test("notSharedText names the owner", () => {
-    expect(notSharedText([{ machine: "atticus-mbp", owner: "Atticus" }])).toBe(
-      "atticus-mbp only runs Atticus's jobs",
-    );
-    expect(notSharedText([{ machine: "old-mini", owner: null }])).toBe(
-      "old-mini only runs its owner's jobs",
-    );
-    expect(
-      notSharedText([
-        { machine: "a", owner: "A" },
-        { machine: "b", owner: "B" },
-        { machine: "c", owner: "C" },
-      ]),
-    ).toBe("a, b and c only run their owners' jobs");
   });
 });
 

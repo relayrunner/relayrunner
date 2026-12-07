@@ -12,7 +12,7 @@ import { hasQuota, type AccountUsage } from "./actions-usage.ts";
 import { counted, type FreeMinutesByProvider } from "./free-minutes.ts";
 import { capacity } from "./capacity.ts";
 import type { Machine } from "./machines.ts";
-import { fullText } from "./route-walk.ts";
+import { fullText } from "@relayrunner/activity";
 import { capReached, spendCapReached } from "./spend-caps.ts";
 import { monthReset } from "./time-zone.ts";
 
