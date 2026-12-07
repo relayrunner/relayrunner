@@ -38,6 +38,7 @@ import {
   protoOpen,
   protoShow,
   Seal,
+  SealHover,
 } from "@/lib/proto-trust";
 
 const PLATFORM_OPTIONS = TABLE_PLATFORMS.map((p) => ({ value: p.id, label: p.label }));
@@ -50,7 +51,11 @@ const SORT_OPTIONS = [
 // An operator can take a provider off the list in the admin.
 const listed = (id: string) => isKnownProvider(id) && providerInfo(id).status === "live";
 
-export function HostedRunnersTable({ connected: realConnected }: { connected: ReadonlySet<string> }) {
+export function HostedRunnersTable({
+  connected: realConnected,
+}: {
+  connected: ReadonlySet<string>;
+}) {
   const p = proto();
   const connected: ReadonlySet<string> = p
     ? new Set(["blacksmith", "ubicloud", "depot"])
@@ -62,7 +67,8 @@ export function HostedRunnersTable({ connected: realConnected }: { connected: Re
   const [size, setSize] = useState<TableSize>(2);
   const [sort, setSort] = useState<"name" | "price">("name");
   const mac = platform === "macos";
-  const shown = (id: string) => listed(id) && !(p === "d" && trust === "verified" && !isVerified(id));
+  const shown = (id: string) =>
+    listed(id) && !(p === "d" && trust === "verified" && !isVerified(id));
   let rows = rowsFor(
     RUNNER_TABLE_ROWS.filter((row) => shown(row.id)),
     platform,
@@ -217,7 +223,12 @@ export function HostedRunnersTable({ connected: realConnected }: { connected: Re
           {p === "d" && trust === "verified" && (
             <TableRow className="hover:bg-transparent">
               <TableCell colSpan={6} className="py-3">
-                <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => setTrust("all")}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="text-muted-foreground"
+                  onClick={() => setTrust("all")}
+                >
                   Show {communityCount} community runner clouds
                 </Button>
               </TableCell>
@@ -241,7 +252,8 @@ function ProviderName({ id, label }: { id: string; label?: string }) {
       <span className="grid min-w-0 leading-tight">
         <span className="flex items-center gap-1.5">
           <span className="font-medium group-hover:underline">{name}</span>
-          {(proto() === "a" || proto() === "e") && isVerified(id) && <Seal />}
+          {proto() === "a" && isVerified(id) && <Seal />}
+          {proto() === "e" && isVerified(id) && <SealHover id={id} />}
           {(proto() === "c" || proto() === "d") && !isVerified(id) && <CommunityTag />}
         </span>
         {label && <code className="truncate font-mono text-xs text-muted-foreground">{label}</code>}

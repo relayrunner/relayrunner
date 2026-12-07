@@ -18,7 +18,9 @@ import { cn } from "@/lib/utils";
 
 export type Proto = "a" | "b" | "c" | "d" | "e" | null;
 const params = () =>
-  typeof window === "undefined" ? new URLSearchParams() : new URLSearchParams(window.location.search);
+  typeof window === "undefined"
+    ? new URLSearchParams()
+    : new URLSearchParams(window.location.search);
 export const proto = (): Proto => {
   const p = params().get("proto");
   return p === "a" || p === "b" || p === "c" || p === "d" || p === "e" ? p : null;
@@ -65,8 +67,20 @@ const FACTS: Record<string, Facts> = {
 export const factsOf = (id: string): Facts =>
   FACTS[id] ??
   (isVerified(id)
-    ? { company: `${providerInfo(id).name}, Inc.`, since: "Mar 2022", soc2: "Type 2", zdr: "Yes", policies: true }
-    : { company: `${providerInfo(id).name} (independent)`, since: "Aug 2026", soc2: "", zdr: "", policies: true });
+    ? {
+        company: `${providerInfo(id).name}, Inc.`,
+        since: "Mar 2022",
+        soc2: "Type 2",
+        zdr: "Yes",
+        policies: true,
+      }
+    : {
+        company: `${providerInfo(id).name} (independent)`,
+        since: "Aug 2026",
+        soc2: "",
+        zdr: "",
+        policies: true,
+      });
 
 /** A: the seal beside a verified name. */
 export function Seal({ className }: { className?: string }) {
@@ -212,6 +226,28 @@ export function CommunityHover({ id }: { id: string }) {
       <HoverCardContent className="w-96" align="start">
         <div className="grid gap-3">
           <div className="font-medium">Community runner cloud</div>
+          <FactRows id={id} />
+        </div>
+      </HoverCardContent>
+    </HoverCard>
+  );
+}
+
+/** E: a list's seal, with what was checked on hover. */
+export function SealHover({ id }: { id: string }) {
+  return (
+    <HoverCard open={(protoOpen() && id === "blacksmith") || undefined}>
+      <HoverCardTrigger asChild>
+        <span className="inline-flex cursor-default">
+          <Seal />
+        </span>
+      </HoverCardTrigger>
+      <HoverCardContent className="w-96" align="start">
+        <div className="grid gap-3">
+          <div className="flex items-center gap-2 font-medium">
+            <Seal />
+            Verified by RelayRunner
+          </div>
           <FactRows id={id} />
         </div>
       </HoverCardContent>

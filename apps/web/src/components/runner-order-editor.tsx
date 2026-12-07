@@ -421,12 +421,12 @@ function ProtoProviderItems({
         <DropdownMenuLabel className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
           <Seal className="size-3.5" /> Verified
         </DropdownMenuLabel>
-        {ids.filter(isVerified).map(item)}
+        {ids.filter(isVerified).map((id) => item(id))}
         <DropdownMenuSeparator />
         <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">
           Community
         </DropdownMenuLabel>
-        {ids.filter((id) => !isVerified(id)).map(item)}
+        {ids.filter((id) => !isVerified(id)).map((id) => item(id))}
       </>
     );
   }
@@ -435,17 +435,21 @@ function ProtoProviderItems({
     return (
       <>
         <DropdownMenuSeparator />
-        {ids.filter(isVerified).map(item)}
+        {ids.filter(isVerified).map((id) => item(id))}
         <DropdownMenuSeparator />
         <DropdownMenuSub open={protoOpen() || undefined}>
           <DropdownMenuSubTrigger className="gap-2.5">
             <UsersIcon className="size-4 text-muted-foreground" />
             <span className="grid">
               <span>Community</span>
-              <span className="text-xs text-muted-foreground">{community.length} runner clouds</span>
+              <span className="text-xs text-muted-foreground">
+                {community.length} runner clouds
+              </span>
             </span>
           </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent className="w-64">{community.map((id) => item(id, true))}</DropdownMenuSubContent>
+          <DropdownMenuSubContent className="w-64">
+            {community.map((id) => item(id, true))}
+          </DropdownMenuSubContent>
         </DropdownMenuSub>
       </>
     );
@@ -453,7 +457,7 @@ function ProtoProviderItems({
   return (
     <>
       <DropdownMenuSeparator />
-      {ids.map(item)}
+      {ids.map((id) => item(id))}
     </>
   );
 }

@@ -1,4 +1,4 @@
-import { isVerified, proto, Seal } from "@/lib/proto-trust";
+import { isVerified, proto, Seal, SealHover } from "@/lib/proto-trust";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { Count } from "@/components/count";
@@ -266,7 +266,10 @@ const inUseColumns = column.columns([
       >
         <ProviderMark provider={row.original.provider} className="size-7 rounded-md" />
         {providerInfo(row.original.provider).name}
-        {(proto() === "a" || proto() === "e") && isVerified(row.original.provider) && <Seal />}
+        {proto() === "a" && isVerified(row.original.provider) && <Seal />}
+        {proto() === "e" && isVerified(row.original.provider) && (
+          <SealHover id={row.original.provider} />
+        )}
       </Link>
     ),
   }),
