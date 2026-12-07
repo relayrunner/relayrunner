@@ -48,8 +48,8 @@ function MembersPage() {
               <span className="font-normal text-muted-foreground">{data.members.length}</span>
             </CardTitle>
             <CardDescription>
-              Membership comes from GitHub: anyone who can see {workspace.name}'s installation joins
-              when they sign in, and leaves when GitHub stops showing it to them.
+              Membership comes from GitHub: anyone with access to {workspace.name} there joins when
+              they sign in.
               {manager && " Change who's an admin or owner here."}
             </CardDescription>
           </CardHeader>

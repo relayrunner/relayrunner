@@ -66,8 +66,7 @@ function ProviderSettingsPage() {
   return (
     <section>
       <PageHeader className="max-w-3xl" title="Providers">
-        Connect a hosted runner provider to see what it actually billed, not just an estimate. Its
-        token is stored encrypted and never shown again.
+        Connect a runner provider to see what it actually billed instead of an estimate.
       </PageHeader>
       <div className="grid max-w-3xl gap-4">
         {connections.map((connection) => (

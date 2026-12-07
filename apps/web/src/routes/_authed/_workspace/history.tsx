@@ -152,8 +152,7 @@ function HistoryPage() {
   return (
     <section>
       <PageHeader title="History">
-        Every workflow run and job in your connected repos, newest first. Open a run to see where
-        each of its jobs ran and how long it waited for a runner.
+        Every workflow run and job in your connected repos, newest first.
       </PageHeader>
       <PageTabs tabs={TABS} value={loaded.view} />
       {loaded.view === "jobs" ? (

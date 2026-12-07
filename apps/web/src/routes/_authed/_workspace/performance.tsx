@@ -201,9 +201,8 @@ function PerformancePage() {
     <TooltipProvider>
       <section>
         <PageHeader title="Performance">
-          How long each workflow takes and what it costs, on every runner it has used. Open one to
-          compare its runners. Times come from successful runs, so failures that stop early don't
-          skew them.
+          How long each workflow takes and what it costs on each runner it has used. Times come from
+          successful runs.
         </PageHeader>
         <PageTabs tabs={TABS} value={view} />
         <div className="grid gap-6">

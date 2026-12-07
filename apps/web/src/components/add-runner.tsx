@@ -522,7 +522,7 @@ function LocalMachineDialog({
           <Step n={3} title="Keep it running">
             <p className="text-muted-foreground">
               The machine shows up on this page as online and picks up jobs. Turn the app off, or
-              press Ctrl-C in the terminal, to take it offline. Later runs reuse the saved sign-in.
+              press Ctrl-C in the terminal, to take it offline.
             </p>
           </Step>
         </ol>

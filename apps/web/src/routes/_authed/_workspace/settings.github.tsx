@@ -49,8 +49,7 @@ function GitHubSettingsPage() {
   return (
     <section>
       <PageHeader className="max-w-3xl" title="GitHub">
-        {workspace.name} is the RelayRunner GitHub App installed on this account. Its repos' jobs
-        are what this workspace routes.
+        Where the RelayRunner GitHub App is installed, and the checks it runs on pull requests.
       </PageHeader>
       <div className="grid max-w-3xl gap-4">
         {github && <GitHubNotice outcome={github} />}
@@ -222,9 +221,9 @@ function PullRequestChecks({ workspaceId }: { workspaceId: string }) {
       <CardHeader className="px-4">
         <CardTitle className="text-sm">Pull request checks</CardTitle>
         <CardDescription>
-          Each repo turns on its checks in <code>relayrunner.yml</code> on its default branch. To
-          change them, edit that file. The comment listing a pull request's failing tests is on for
-          every repo until its file sets <code>comments: {"{ failing-tests: false }"}</code>.{" "}
+          Each repo sets its checks in <code>relayrunner.yml</code> on its default branch. The
+          failing tests comment is on unless that file sets{" "}
+          <code>comments: {"{ failing-tests: false }"}</code>.{" "}
           <a
             className="text-foreground underline underline-offset-2"
             href={`${DOCS_URL}/concepts/optimized-checks`}
