@@ -27,6 +27,8 @@ Paths under `/admin` and `/api/admin` on the dashboard Worker are for RelayRunne
 
 The Worker checks the JWT in addition to the Access edge check. If the Access app is removed or misconfigured, these paths stay closed.
 
+Operator pages outside `/admin`, such as another provider's console under `/provider`, still call `/api/admin`. Loading them doesn't pass through Access, so without a current Access cookie the call is redirected to Access's sign-in. The dashboard stops at that redirect (`lib/api.ts`) and sends the browser through `/admin/sign-in?to=<page>`, which Access guards, and back to the page. A provider's own workspace calls `/api/provider-account` and never meets Access.
+
 To add an admin view, put its page under `/admin/` (`apps/web/src/routes/_authed/_workspace/admin.*.tsx`, plus a link in `adminNav`) and its data under `/api/admin/`. The API Worker's own `workers.dev` URL is public. `apps/api/src/app.ts` runs `requireAccess` (which calls `gateAdmin`) on all of `/api/admin/*`, so a new admin router there is gated without doing anything. It must not trust a header set by the dashboard Worker. Add `requireUser` and `requireOperator` to routes that touch D1 data.
 
 ## Users and workspaces
