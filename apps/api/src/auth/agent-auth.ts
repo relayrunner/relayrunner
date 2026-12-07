@@ -16,13 +16,17 @@
 
 import { bearerToken } from "./bearer.ts";
 import { mcp } from "@better-auth/mcp";
+import { extendOAuthProvider } from "@better-auth/oauth-provider";
+import type { BetterAuthPlugin } from "better-auth";
 import { AppError } from "@relayrunner/errors";
 import { APIError } from "better-auth/api";
 import { verifyJwsAccessToken } from "better-auth/oauth2";
 import { decodeProtectedHeader } from "jose";
 import type { Auth, Session } from "./auth.ts";
+import { isOperator } from "./roles.ts";
 import { createDb, schema, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import { NOTIFICATION_TYPES, type NotificationType } from "@relayrunner/email/catalog";
 import { and, desc, eq, gt } from "drizzle-orm";
 
 const AGENT_READ_SCOPE = "workspace:read";
@@ -44,11 +48,19 @@ export const AGENT_CONSENT_PAGE = "/agents/consent";
  */
 export function agentOAuth(env: Env) {
   const db = () => createDb(env.DB);
+  const [primary, ...fallback] = agentResourceUrls(env, env.AGENTS_MCP_URL);
+  const ops = opsResourceUrls(env);
   return mcp({
-    resource: env.AGENTS_MCP_URL,
+    resource: primary,
     loginPage: "/login",
     consentPage: AGENT_CONSENT_PAGE,
     scopes: ["openid", "profile", "email", "offline_access", AGENT_READ_SCOPE],
+    // Every server URL on both hosts is a resource linked to every client that registers, so a
+    // client can connect at either host. The operator MCP server (apps/ops) is one more resource of
+    // the same sign-in: only operators get a token for it (agentGrantClaim), and only /api/ops
+    // accepts one (middleware/ops.ts).
+    resources: [...fallback, ...ops],
+    clientRegistrationDefaultResources: [primary, ...fallback, ...ops],
     allowDynamicClientRegistration: true,
     allowUnauthenticatedClientRegistration: true,
     // Access tokens can't be revoked once issued, so keep them short; refresh re-checks membership.
@@ -65,16 +77,83 @@ export function agentOAuth(env: Env) {
         return grantId;
       },
     },
-    // Runs on every issue and refresh: someone removed from every granted workspace (or
-    // disconnected from all of them) stops getting tokens.
-    customAccessTokenClaims: async ({ user, referenceId }) => {
-      if (!user || !referenceId) return {};
-      if ((await grantedWorkspaces(db(), referenceId, user.id)).length === 0) {
-        throw new APIError("FORBIDDEN", { error: "not_a_member" });
-      }
-      return { [GRANT_CLAIM]: referenceId };
-    },
+    // Each token names its grant: agentGrantClaim below.
   });
+}
+
+/**
+ * Names the grant in every agent access token, on each issue and refresh, so someone removed from
+ * every granted workspace (or disconnected from all of them) stops getting tokens. The redirect
+ * flow's tokens carry the grant as their reference id (consentReferenceId above). The device grant
+ * (`oauthDeviceAuthorization` in auth.ts, for a CLI a browser redirect can't reach) issues tokens
+ * without one, so those find it from the client's consent, which approving the code at /device
+ * writes (routes/agents.ts POST /device/approve). A plugin of its own because only an extension's
+ * claims hook is told the client.
+ */
+export function agentGrantClaim(env: Env) {
+  const db = () => createDb(env.DB);
+  const ops = opsResourceUrls(env);
+  return {
+    id: "agent-grant-claim",
+    init(ctx) {
+      extendOAuthProvider(ctx, {
+        claims: {
+          accessToken: async ({ user, client, referenceId, resources }) => {
+            if (!user) return {};
+            // A token for the operator MCP server names no grant: it reads across workspaces, and
+            // only an operator gets one. middleware/ops.ts checks the role again on every call.
+            if (resources?.some((resource) => ops.includes(resource))) {
+              if (!(await isOperatorId(db(), user.id))) {
+                throw new APIError("FORBIDDEN", { error: "not_an_operator" });
+              }
+              return {};
+            }
+            const grantId = referenceId ?? (await consentGrant(db(), client.clientId, user.id));
+            if (!grantId) throw new APIError("FORBIDDEN", { error: "no_agent_grant" });
+            if ((await grantedWorkspaces(db(), grantId, user.id)).length === 0) {
+              throw new APIError("FORBIDDEN", { error: "not_a_member" });
+            }
+            return { [GRANT_CLAIM]: grantId };
+          },
+        },
+      });
+    },
+  } satisfies BetterAuthPlugin;
+}
+
+/**
+ * A server URL and, when AGENTS_FALLBACK_ORIGIN is set, the same path on that host. Both are
+ * resources a token may be issued for, so either host works; the first is the one to advertise.
+ */
+export function agentResourceUrls(env: Env, url: string) {
+  if (!env.AGENTS_FALLBACK_ORIGIN) return [url];
+  return [url, new URL(new URL(url).pathname, env.AGENTS_FALLBACK_ORIGIN).href];
+}
+
+/** The operator MCP server's URLs, or none when it's off. */
+export function opsResourceUrls(env: Env) {
+  return env.OPS_MCP_URL ? agentResourceUrls(env, env.OPS_MCP_URL) : [];
+}
+
+/** Whether the user is an operator now (user.role), read from D1 rather than any token. */
+export async function isOperatorId(db: Db, userId: string) {
+  const [user] = await db
+    .select({ role: schema.user.role })
+    .from(schema.user)
+    .where(eq(schema.user.id, userId))
+    .limit(1);
+  return isOperator(user);
+}
+
+/** The grant a client's consent names for this user: how a device-grant token finds its grant. */
+async function consentGrant(db: Db, clientId: string, userId: string) {
+  const [consent] = await db
+    .select({ grantId: schema.oauthConsent.referenceId })
+    .from(schema.oauthConsent)
+    .where(and(eq(schema.oauthConsent.clientId, clientId), eq(schema.oauthConsent.userId, userId)))
+    .orderBy(desc(schema.oauthConsent.createdAt))
+    .limit(1);
+  return consent?.grantId ?? null;
 }
 
 /** An agent's app name as it registered itself, such as "Claude", or null when it gave none. */
@@ -157,6 +236,29 @@ export function agentWorkspaceId(
   return granted.id;
 }
 
+/**
+ * An agent changes its person's emails only within its grant: an email about a workspace one
+ * workspace at a time, in a workspace where it may make changes, since the person's choice for
+ * every workspace would reach workspaces it can't see; any other email where it may make changes
+ * in at least one of its workspaces.
+ */
+export function agentMayChooseEmail(
+  agent: AgentPrincipal,
+  type: NotificationType,
+  workspaceId: string | undefined,
+) {
+  if (workspaceId !== undefined) {
+    if (agentWorkspaceId(agent, workspaceId, "PUT") === null) throw new AppError("NOT_FOUND");
+    return;
+  }
+  if (NOTIFICATION_TYPES[type].workspace) {
+    throw new AppError("INVALID_REQUEST", {
+      message: "Agents choose emails about a workspace one workspace at a time. Pass workspaceId.",
+    });
+  }
+  if (!agent.workspaces.some(({ canWrite }) => canWrite)) throw new AppError("AGENT_CHANGES_OFF");
+}
+
 // Keeps verified signing keys per isolate (5 minutes, refetched on an unknown key id) instead of
 // reading the jwks table on every agent request.
 const JWKS_CACHE_KEY = {};
@@ -178,21 +280,13 @@ export function agentBearer(headers: Headers) {
  * belongs to. requireWorkspace picks the request's workspace from these (agentWorkspaceId).
  */
 export async function agentSession(env: Env, auth: Auth, token: string) {
-  let claims;
-  try {
-    claims = await verifyJwsAccessToken(token, {
-      jwksFetch: () => auth.api.getJwks(),
-      jwksCacheKey: JWKS_CACHE_KEY,
-      verifyOptions: {
-        issuer: agentIssuer(env),
-        audience: env.AGENTS_MCP_URL,
-        typ: "at+jwt",
-        requiredClaims: ["azp", "sub"],
-      },
-    });
-  } catch {
-    return null;
-  }
+  const claims = await verifyAgentToken(
+    env,
+    auth,
+    token,
+    agentResourceUrls(env, env.AGENTS_MCP_URL),
+  );
+  if (!claims) return null;
   const scopes = typeof claims.scope === "string" ? claims.scope.split(" ") : [];
   if (!scopes.includes(AGENT_READ_SCOPE)) return null;
   const db = createDb(env.DB);
@@ -210,6 +304,27 @@ export async function agentSession(env: Env, auth: Auth, token: string) {
   };
 }
 
+/**
+ * The claims of an access token this Worker's Better Auth issued for one of `audience`, or null
+ * when it's bad, expired or for another audience. Each MCP server's tokens only open its own routes.
+ */
+export async function verifyAgentToken(env: Env, auth: Auth, token: string, audience: string[]) {
+  try {
+    return await verifyJwsAccessToken(token, {
+      jwksFetch: () => auth.api.getJwks(),
+      jwksCacheKey: JWKS_CACHE_KEY,
+      verifyOptions: {
+        issuer: agentIssuer(env),
+        audience,
+        typ: "at+jwt",
+        requiredClaims: ["azp", "sub"],
+      },
+    });
+  } catch {
+    return null;
+  }
+}
+
 // The issuer Better Auth stamps on access tokens: its auth base URL.
 export function agentIssuer(env: Env) {
   return new URL("/api/auth", env.BETTER_AUTH_URL).toString();
@@ -221,8 +336,10 @@ export function agentIssuer(env: Env) {
 // id in the path only accept the token's workspaces (requireMember in routes/workspaces.ts).
 const AGENT_ROUTES: RegExp[] = [
   /^\/api\/me$/,
+  // The person's own email choices, limited to the grant's workspaces (routes/me.ts).
+  /^\/api\/me\/notifications$/,
   /^\/api\/workspaces\/current$/,
-  /^\/api\/workspaces\/[^/]+\/(runner-order|router-setup|auto-jobs|retry-settings|ai|route-outcomes|unroutable)$/,
+  /^\/api\/workspaces\/[^/]+\/(runner-order|router-setup|auto-jobs|retry-settings|ai|provider-health|route-outcomes|unroutable)$/,
   /^\/api\/machines$/,
   /^\/api\/runs$/,
   /^\/api\/runs\/\d+\/\d+\/\d+\/(jobs|failures)$/,
@@ -238,11 +355,16 @@ const AGENT_ROUTES: RegExp[] = [
 ];
 
 // The settings an agent may change, by method, in a workspace that allows it changes
-// (agentWorkspaceId). Each is a dashboard route that logs the change in Activity and checks the user's
-// role itself. None deletes data or touches members, installs or billing: the one DELETE puts a repo
-// back on the workspace's runner order.
+// (agentWorkspaceId). Each is a dashboard route that checks the user's role itself, and logs the
+// change in Activity, apart from the person's own emails (agentMayChooseEmail), which belong to no
+// workspace's log. None deletes data or touches members, installs, credentials or billing: the one
+// DELETE puts a repo back on the workspace's runner order.
 const AGENT_WRITE_ROUTES: Record<string, RegExp[]> = {
-  PUT: [/^\/api\/workspaces\/[^/]+\/(runner-order|auto-size|auto-jobs\/\d+|retry-settings|ai)$/],
+  PUT: [
+    /^\/api\/workspaces\/[^/]+\/(runner-order|auto-size|auto-jobs\/\d+|retry-settings|ai|provider-health)$/,
+    /^\/api\/machines\/[^/]+\/sharing$/,
+    /^\/api\/me\/notifications\/[^/]+$/,
+  ],
   POST: [/^\/api\/machines\/[^/]+\/(pause|resume)$/],
   DELETE: [/^\/api\/workspaces\/[^/]+\/runner-order$/],
 };

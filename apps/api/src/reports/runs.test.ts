@@ -10,15 +10,11 @@ import {
   waitingMs,
   recordWorkflowRun,
   type PerformanceReport,
-  type LiveJobs,
-  type Run,
-  type RunHeader,
-  type RunJob,
-  type RunsReport,
 } from "./runs.ts";
-import type { HistoryJob } from "./job-times.ts";
+import type { HistoryJob, Run, RunHeader, RunJob, RunsReport } from "@relayrunner/api-types";
 import * as testing from "../testing.ts";
 import type { ArchivedRun } from "../ingest/archive.ts";
+import type { LiveJobs } from "@relayrunner/api-types";
 
 vi.mock("../github/github-app.ts", async (original) => ({
   ...(await original<typeof import("../github/github-app.ts")>()),
@@ -242,12 +238,12 @@ describe("runs list", () => {
       db,
       runMessage(installationId, { id: 200, conclusion: "failure", displayTitle: "fix: picks" }),
     );
-    // A run still going: only its workflow_run is known.
+    // A run still going: only its workflow_run is known, and no job of it has started yet.
     await recordWorkflowRun(
       db,
       runMessage(installationId, {
         id: 201,
-        status: "in_progress",
+        status: "queued",
         conclusion: null,
         updatedAt: new Date().toISOString(),
       }),
@@ -265,7 +261,7 @@ describe("runs list", () => {
     expect(ci.runs.map((run) => run.runId)).toEqual(expect.arrayContaining([201, 200]));
     expect((await list(cookie, "?repo=acme/app&workflow=Deploy")).runs).toEqual([]);
     const [live, routed] = week.runs;
-    expect(live).toMatchObject({ status: "in_progress", conclusion: null, wallMs: null });
+    expect(live).toMatchObject({ status: "queued", conclusion: null, wallMs: null });
     expect(routed).toMatchObject<Partial<Run>>({
       title: "fix: picks",
       event: "pull_request",
@@ -391,8 +387,13 @@ describe("runs list", () => {
         completedAt: null,
       }),
     ]);
-    // Still going, so the run list doesn't count them.
-    expect((await list(cookie)).runs[0]).toMatchObject({ runId: 201, environments: [] });
+    // Still going, so the run list doesn't count them, but a started job puts the run in progress
+    // (GitHub's in_progress for runs isn't kept).
+    expect((await list(cookie)).runs[0]).toMatchObject({
+      runId: 201,
+      status: "in_progress",
+      environments: [],
+    });
     const liveRes = await testing.call(env, `/runs/${installationId * 10}/201/1/jobs`, cookie);
     const liveJobs = (await liveRes.json()) as { environments: { key: string }[]; jobs: RunJob[] };
     expect(liveJobs.jobs).toMatchObject([

@@ -7,8 +7,13 @@ import type { JobType, Part, SetupItem } from "@relayrunner/api-types";
 import type { JobStep } from "@relayrunner/github-webhooks";
 import { parseDate } from "../ingest/jobs.ts";
 
-/** A step that ran: its name and how long it took, in whole seconds (GitHub's precision). */
-export type StepTime = [name: string, seconds: number];
+/**
+ * A step that ran: its name and how long it took, in whole seconds (GitHub's precision), with 1
+ * after them when it ran alongside another step (`background` or `parallel`). Such a step's
+ * seconds are its share of the time they ran together, so a job's steps never add up to more than
+ * the job took.
+ */
+export type StepTime = [name: string, seconds: number, together?: 1];
 
 export type { Part, PartTimes, SetupItem } from "@relayrunner/api-types";
 
@@ -18,8 +23,19 @@ const BROWSERS =
   /\b(playwright|cypress) install\b|\binstall-deps\b|\bbrowsers?\b|\/setup-(chrome|firefox)\b|chromedriver/i;
 const SYSTEM =
   /\bapt(-get)? (-\S+ )*install\b|\bbrew (bundle|install)\b|\bchoco install\b|\b(yum|dnf) install\b|\bapk add\b|\bsystem (packages|dependencies|deps)\b/i;
-const IMAGES =
-  /\bdocker (compose )?pull\b|\bpull (the )?(docker )?images?\b|^(Initialize|Stop) containers$/i;
+/** The steps GitHub runs to start and stop a job's service containers. */
+export const SERVICE_CONTAINERS = /^(Initialize|Stop) containers$/i;
+const IMAGES = new RegExp(
+  String.raw`\bdocker (compose )?pull\b|\bpull (the )?(docker )?images?\b|` +
+    SERVICE_CONTAINERS.source,
+  "i",
+);
+/**
+ * A step that waits for a server, database or container to come up, by its name: a sleep, a wait
+ * tool, a readiness probe or a loop around one.
+ */
+export const SERVICE_WAIT =
+  /^Run (sleep|timeout) \d|\bwait-(on|port|for-it)\b|\bdockerize\b.*-wait\b|\bpg_isready\b|\b(mysqladmin|redis-cli)\b.*\bping\b|^Run (until|while)\b|^wait (for|until)\b|\bhealth ?check\b/i;
 // A provider's image builder: it pulls images and keeps their layers, so it's also a cache step.
 const DOCKER_BUILDER = /setup-docker-builder/i;
 const PACKAGES = new RegExp(
@@ -107,17 +123,45 @@ export function sortSteps(names: Iterable<string>, type: JobType | null): Sorted
   return { parts, cached };
 }
 
+// A `wait` or `wait-all` step does no work of its own: it holds the job until background steps
+// finish. GitHub names the one that ends a `parallel` group "Wait for all background steps".
+const WAIT_STEP = /^wait\b/i;
+
 /**
  * The webhook's steps that took time, as stored. Skipped steps, steps without times and steps
- * under a second (most post-run steps) add no time, so they're left out.
+ * under a second (most post-run steps) add no time, so they're left out. Steps that ran at the
+ * same time split that time evenly, and a wait step that started while another step was going is
+ * left out, since its time is the steps it waits on.
  */
 export function stepTimes(steps: JobStep[] | undefined): StepTime[] | null {
   if (!steps?.length) return null;
-  return steps.flatMap((step): StepTime[] => {
+  const ran = steps.flatMap((step) => {
     const started = parseDate(step.startedAt);
     const completed = parseDate(step.completedAt);
     if (step.conclusion === "skipped" || !started || !completed) return [];
-    const seconds = Math.round((completed.getTime() - started.getTime()) / 1000);
-    return seconds > 0 ? [[step.name, seconds]] : [];
+    const start = started.getTime();
+    return [
+      { name: step.name, start, end: Math.max(start, completed.getTime()), ms: 0, together: false },
+    ];
+  });
+  const timed = ran.filter(
+    (step) =>
+      !WAIT_STEP.test(step.name) ||
+      !ran.some((other) => other !== step && other.start <= step.start && step.start < other.end),
+  );
+  const edges = [...new Set(timed.flatMap((step) => [step.start, step.end]))].sort((a, b) => a - b);
+  for (const [index, from] of edges.entries()) {
+    const to = edges[index + 1];
+    if (to === undefined) break;
+    const running = timed.filter((step) => step.start <= from && to <= step.end);
+    for (const step of running) {
+      step.ms += (to - from) / running.length;
+      if (running.length > 1) step.together = true;
+    }
+  }
+  return timed.flatMap((step): StepTime[] => {
+    const seconds = Math.round(step.ms / 1000);
+    if (seconds <= 0) return [];
+    return [step.together ? [step.name, seconds, 1] : [step.name, seconds]];
   });
 }

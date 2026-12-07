@@ -7,17 +7,19 @@
 // workspace's installations, completed in the window), never a scan of the table. The detail is
 // a range of job_timing_job_idx. job-times.test.ts checks the rows D1 reads.
 import { DAY_MS } from "../time.ts";
-import type { JobUsage } from "@relayrunner/machine-protocol";
 import { and, eq, gte, isNotNull, isNull, lt, type SQL, sql } from "drizzle-orm";
 import type {
+  RunStep,
   Confidence,
   Environment,
   EnvironmentSummary,
+  HistoryJob,
   JobRow,
+  JobRun,
   JobTimesReport,
-  RunAgent,
   RunFilters,
   Stat,
+  TypicalTime,
   WorkflowRow,
 } from "@relayrunner/api-types";
 import { interpolate, runAgent } from "@relayrunner/api-types";
@@ -35,7 +37,7 @@ import {
 } from "./job-sql.ts";
 import { environmentFor, MACHINE, nameMachines } from "./environments.ts";
 import { jobFilterSql } from "./run-filters.ts";
-import { type Part, type SetupItem, sortSteps } from "./step-phases.ts";
+import { type SetupItem, sortSteps } from "./step-phases.ts";
 import {
   hasTrend,
   lastDays,
@@ -436,17 +438,6 @@ function sortByRuns(rows: JobRow[]) {
   );
 }
 
-export interface JobRun {
-  id: number;
-  runId: number;
-  runAttempt: number;
-  environment: string;
-  conclusion: string | null;
-  queuedAt: number | null;
-  startedAt: number;
-  completedAt: number;
-}
-
 export const JOB_RUN_COLUMNS = {
   id: table.id,
   runId: table.runId,
@@ -474,27 +465,6 @@ export function jobRunOf(row: JobRunRow, env?: Environment): JobRun | null {
     startedAt: row.startedAt.getTime(),
     completedAt: row.completedAt.getTime(),
   };
-}
-
-/** A job in the History page's job list: a run of one job, with what it belongs to. */
-export interface HistoryJob extends JobRun {
-  repositoryId: number;
-  repository: string;
-  workflow: string | null;
-  name: string;
-  /** The run's commit and who started the run, from workflow_run. Null for runs without one. */
-  sha: string | null;
-  actor: string | null;
-  /** The coding agent the run came from, `likely` when only its branch name says so. */
-  agent: RunAgent | null;
-  /** The run's branch and pull request, and the PR or commit title GitHub shows for it. */
-  branch: string | null;
-  /** The repository's default branch when the run was stored, so lists can pin it. */
-  defaultBranch: string | null;
-  pullRequest: number | null;
-  title: string | null;
-  /** The CPU and memory it used, when its machine reported them. */
-  usage?: JobUsage;
 }
 
 const workflowRun = schema.workflowRun;
@@ -623,15 +593,6 @@ export async function jobRuns(
   return { days, runs, steps };
 }
 
-/** A step of a job's average successful run. */
-export interface RunStep {
-  name: string;
-  part: Part;
-  ms: number;
-  /** A setup step the job has a cache step for (see sortSteps). */
-  cache?: true;
-}
-
 /**
  * The average time of each step over the successful runs in `where` that reported steps, in the
  * order steps run. Failed runs stop early, so like the medians they're left out. A step a run
@@ -726,17 +687,6 @@ export interface TypicalJobKey {
   name: string;
   /** Its environment key (environmentFor), such as `machine:<id>` or `github:linux-2-core`. */
   environment: string;
-}
-
-/**
- * How long a job usually takes on an environment: the median and p90 of its newest SAMPLE_CAP
- * successful runs there over DEFAULT_DAYS, as on the Job times page.
- */
-export interface TypicalTime {
-  medianMs: number;
-  p90Ms: number;
-  /** Successful runs behind it: FEW_RUNS at least, at most SAMPLE_CAP. */
-  samples: number;
 }
 
 /** The key typicalJobTimes' map uses for a job. */

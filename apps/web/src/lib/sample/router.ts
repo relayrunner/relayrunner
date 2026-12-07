@@ -3,19 +3,50 @@
 // checked, `personal` a personal account whose owner hasn't signed in, `default` the order a new
 // workspace starts with, `no-blacksmith` a workspace that hasn't connected Blacksmith, so its step
 // can't stop at the free minutes yet, `no-groundbox` the same for Groundbox,
-// `sponsored-groundbox` a Groundbox team on a plan without free minutes, and `boat` (connected) or
-// `no-boat` an uncapped Boat step.
+// `sponsored-groundbox` a Groundbox team on a plan without free minutes, `boat` (connected) or
+// `no-boat` an uncapped Boat step, and `site` the order the site's screenshots show.
 import { DEFAULT_RUNNER_ORDER, type FreeMinutesProvider } from "@relayrunner/runner-order";
 import type { FreeMinutes } from "../free-minutes.ts";
 import { sampleFreeMinutes } from "./free-minutes.ts";
 import { sampleConnections } from "./provider-connections.ts";
 import type { ProviderSpend } from "../provider-spend.ts";
-import type { RunnerOrderResponse } from "../runner-order.ts";
+import type { RepoRunnerOrder, RunnerOrderResponse } from "../runner-order.ts";
 import { sampleParam } from "./param.ts";
 
-export function sampleRunnerOrder(): RunnerOrderResponse {
+/** acme/site has its own order: `?repo=acme/site` shows it, another repo the workspace's. */
+export function sampleRunnerOrder(repo: string | null): RunnerOrderResponse | RepoRunnerOrder {
+  const workspace = sampleWorkspaceOrder();
+  if (repo === "acme/site")
+    return {
+      order: { steps: [{ key: "machine", runners: "shared" }, { key: "github" }] },
+      isDefault: false,
+      scope: "repository",
+      repository: repo,
+      repositoryId: 2,
+      canEdit: true,
+    };
+  if (repo)
+    return { ...workspace, scope: "workspace", repository: repo, repositoryId: 1, canEdit: true };
+  return { ...workspace, ownOrders: [{ repositoryId: 2, repository: "acme/site" }] };
+}
+
+function sampleWorkspaceOrder(): RunnerOrderResponse {
   const sample = sampleParam();
   if (sample === "default") return { order: DEFAULT_RUNNER_ORDER, isDefault: true };
+  if (sample === "site")
+    return {
+      order: {
+        steps: [
+          { key: "machine" },
+          { key: "github", limit: { percent: 100 } },
+          { key: "blacksmith", limit: { percent: 100 } },
+          { key: "groundbox", limit: { percent: 100 } },
+          { key: "checklane", limit: { percent: 100 } },
+          { key: "berrybox", spendLimit: { usd: 10 } },
+        ],
+      },
+      isDefault: false,
+    };
   if (sample === "boat" || sample === "no-boat")
     return {
       order: { steps: [{ key: "machine" }, { key: "boat" }, { key: "github" }] },
@@ -26,15 +57,16 @@ export function sampleRunnerOrder(): RunnerOrderResponse {
   return {
     order: {
       steps: [
-        { key: "github", limit: { percent: 80 } },
+        { key: "github", limit: { percent: 100 } },
         { key: "machine" },
         sample === "no-blacksmith"
           ? { key: "blacksmith" }
-          : { key: "blacksmith", limit: { percent: 90 } },
+          : { key: "blacksmith", limit: { percent: 100 } },
         { key: "boat", spendLimit: { usd: 50 } },
         sample === "no-groundbox"
           ? { key: "groundbox" }
-          : { key: "groundbox", limit: { percent: 90 } },
+          : { key: "groundbox", limit: { percent: 100 } },
+        { key: "depot" },
         { key: "github" },
       ],
     },
@@ -79,7 +111,7 @@ export function sampleProviderSpend(): { spend: ProviderSpend } {
       starsling: 9.75,
       monkci: 22.3,
       runloft: 6.8,
-      berrybox: 15.2,
+      berrybox: sampleParam() === "site" ? 6.8 : 15.2,
       latchkey: 27.5,
       celesto: 2.05,
       instabox: 11.6,

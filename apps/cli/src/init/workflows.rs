@@ -252,6 +252,23 @@ fn get<'a>(map: &'a Hash, key: &str) -> Option<&'a Yaml> {
     map.get(&Yaml::String(key.to_string()))
 }
 
+/// A job's steps, with each `parallel:` group's steps in its place.
+fn job_steps(job: &Hash) -> Vec<&Hash> {
+    let Some(Yaml::Array(steps)) = get(job, "steps") else {
+        return Vec::new();
+    };
+    hashes(steps)
+        .flat_map(|step| match get(step, "parallel") {
+            Some(Yaml::Array(group)) => hashes(group).collect(),
+            _ => vec![step],
+        })
+        .collect()
+}
+
+fn hashes(items: &[Yaml]) -> impl Iterator<Item = &Hash> {
+    items.iter().filter_map(Yaml::as_hash)
+}
+
 fn key_text(key: &Yaml) -> Option<String> {
     match key {
         Yaml::String(s) | Yaml::Real(s) => Some(s.clone()),
@@ -503,11 +520,7 @@ fn requests_id_token(job: &Hash, workflow: &Hash) -> bool {
 /// cloud or registry with it, or a publish command. A token alone, such as for a remote cache,
 /// isn't a deploy.
 fn oidc_sign_in(job: &Hash) -> Option<String> {
-    let Some(Yaml::Array(steps)) = get(job, "steps") else {
-        return None;
-    };
-    steps.iter().find_map(|step| {
-        let Yaml::Hash(step) = step else { return None };
+    job_steps(job).into_iter().find_map(|step| {
         if let Some(Yaml::String(uses)) = get(step, "uses") {
             let action = uses.split('@').next().unwrap_or_default();
             let known = OIDC_SIGN_INS.iter().any(|known| {
@@ -640,24 +653,20 @@ fn job_warnings(job: &Hash, options: &Options) -> Vec<String> {
     }
     let mut provider_actions: Vec<&str> = Vec::new();
     let mut packages = false;
-    if let Some(Yaml::Array(steps)) = get(job, "steps") {
-        for step in steps {
-            let Yaml::Hash(step) = step else { continue };
-            if let Some(Yaml::String(run)) = get(step, "run")
-                && installs_linux_packages(run)
-            {
-                packages = true;
+    for step in job_steps(job) {
+        if let Some(Yaml::String(run)) = get(step, "run")
+            && installs_linux_packages(run)
+        {
+            packages = true;
+        }
+        if let Some(Yaml::String(uses)) = get(step, "uses") {
+            let action = uses.split('@').next().unwrap_or_default();
+            if action.starts_with("useblacksmith/") && !provider_actions.contains(&action) {
+                provider_actions.push(action);
             }
-            if let Some(Yaml::String(uses)) = get(step, "uses") {
-                let action = uses.split('@').next().unwrap_or_default();
-                if action.starts_with("useblacksmith/") && !provider_actions.contains(&action) {
-                    provider_actions.push(action);
-                }
-                if docker && action.starts_with("docker://") {
-                    warnings.push(
-                        "runs a Docker action, which needs Docker on the machine".to_string(),
-                    );
-                }
+            if docker && action.starts_with("docker://") {
+                warnings
+                    .push("runs a Docker action, which needs Docker on the machine".to_string());
             }
         }
     }
@@ -1299,6 +1308,10 @@ mod tests {
             ),
             (
                 "    runs-on: ubuntu-latest\n    permissions:\n      id-token: write\n    steps:\n      - run: npm publish --provenance\n",
+                "deploy job (id-token: write with npm publish)",
+            ),
+            (
+                "    runs-on: ubuntu-latest\n    permissions:\n      id-token: write\n    steps:\n      - parallel:\n          - run: npm test\n          - run: npm publish --provenance\n",
                 "deploy job (id-token: write with npm publish)",
             ),
             (

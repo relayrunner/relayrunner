@@ -5,7 +5,6 @@ import {
   type RunnerOrder,
   runnerOrderSchema,
 } from "@relayrunner/runner-order";
-import type { AccountUsage } from "../providers/actions-billing.ts";
 import type { MinutesUsage } from "./minutes-rule.ts";
 import { describe, expect, test, vi } from "vitest";
 import {
@@ -32,9 +31,7 @@ import {
   routeLabel,
   takeHold,
   type MachineHold,
-  notSharedText,
   fullMachines,
-  fullText,
   heldSlots,
   unavailableMachines,
   type Route,
@@ -47,6 +44,7 @@ import {
   waitsForMachine,
   ROUTE_TTL_MS,
 } from "./routing.ts";
+import type { AccountUsage } from "@relayrunner/api-types";
 
 const route: Route = {
   id: "0123456789ab",
@@ -239,18 +237,6 @@ describe("machine slots (#179)", () => {
     expect(fullMachines(candidates.slice(0, 3), new Map())).toEqual([
       { machine: "mbp", running: 1, slots: 1 },
     ]);
-  });
-
-  test("the reason text", () => {
-    expect(fullText([{ machine: "atticus-mbp", running: 2, slots: 2 }])).toBe(
-      "atticus-mbp is full (2 of 2 running)",
-    );
-    expect(
-      fullText([
-        { machine: "a", running: 2, slots: 2 },
-        { machine: "b", running: 1, slots: 1 },
-      ]),
-    ).toBe("every machine that fits is full (a 2 of 2, b 1 of 1 running)");
   });
 });
 
@@ -704,6 +690,52 @@ describe("decideRoute", () => {
       skipped: [{ key: "machine", reason: "no_machine" }],
       notInOrder: [],
     });
+  });
+
+  test("personal runners, then GitHub, then shared runners: each step picks only its kind", async () => {
+    const split: RunnerOrder = {
+      steps: [
+        { key: "machine", runners: "personal" },
+        { key: "github" },
+        { key: "machine", runners: "shared" },
+      ],
+    };
+    const limited = { ...both, github: [] };
+    const pick = vi.fn(async (_ignoreHealth?: boolean, runners?: string) =>
+      runners === "shared" ? "rr-0123456789ab" : null,
+    );
+    expect(await decideRoute(split, limited, pick)).toEqual({
+      runner: "rr-0123456789ab",
+      step: "machine",
+      skipped: [
+        { key: "machine", runners: "personal", reason: "no_machine" },
+        { key: "github", reason: "not_configured" },
+      ],
+      notInOrder: [],
+    });
+    expect(pick.mock.calls.map((call) => call[1])).toEqual(["personal", "shared"]);
+  });
+
+  test("a step for shared runners only never asks for personal ones", async () => {
+    const pick = vi.fn(none);
+    const decision = await decideRoute(
+      { steps: [{ key: "machine", runners: "shared" }, { key: "github" }] },
+      both,
+      pick,
+    );
+    expect(decision).toMatchObject({ step: "github" });
+    expect(pick).toHaveBeenCalledWith(false, "shared");
+  });
+
+  test("a narrowed step names its runners when nothing fits", async () => {
+    const decision = await decideRoute(
+      { steps: [{ key: "machine", runners: "personal" }] },
+      both,
+      none,
+    );
+    expect(decision.runner === null && decision.reason).toContain(
+      "no personal runner is online and idle",
+    );
   });
 
   test("machine first: GitHub's API limit falls to github and says why", async () => {
@@ -1502,22 +1534,6 @@ describe("machine sharing (#242)", () => {
     expect(unavailableMachines(pool, ["Linux"], by(bot))).toEqual({ paused: ["linux-box"] });
     // No machine has the labels.
     expect(unavailableMachines(pool, ["Windows"], by(atticus))).toBeNull();
-  });
-
-  test("notSharedText names the owner", () => {
-    expect(notSharedText([{ machine: "atticus-mbp", owner: "Atticus" }])).toBe(
-      "atticus-mbp only runs Atticus's jobs",
-    );
-    expect(notSharedText([{ machine: "old-mini", owner: null }])).toBe(
-      "old-mini only runs its owner's jobs",
-    );
-    expect(
-      notSharedText([
-        { machine: "a", owner: "A" },
-        { machine: "b", owner: "B" },
-        { machine: "c", owner: "C" },
-      ]),
-    ).toBe("a, b and c only run their owners' jobs");
   });
 });
 

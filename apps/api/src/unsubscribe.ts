@@ -13,16 +13,16 @@ import { eq } from "drizzle-orm";
 import { createDb, schema } from "./db/index.ts";
 import { dashboardUrl } from "./email.ts";
 import type { Env } from "./env.ts";
-import {
-  isNotificationType,
-  type NotificationType,
-  setNotification,
-  setWorkspaceNotification,
-} from "./notifications.ts";
+import { isNotificationType, type NotificationType } from "@relayrunner/email/catalog";
+import { setNotification, setWorkspaceNotification } from "./notifications.ts";
 
 // What each email is called on the page, for the types an unsubscribe link can turn off.
 const NAMES: Partial<Record<NotificationType, string>> = {
   "weekly-digest": "the weekly CI digest",
+  "integration-problem": "integration problem emails",
+  "runner-offline": "offline runner emails",
+  "runner-problem": "runner problem emails",
+  "routing-problem": "routing problem emails",
 };
 
 const encoder = new TextEncoder();

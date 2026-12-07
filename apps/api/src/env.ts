@@ -44,6 +44,9 @@ export interface Env extends AccessEnv {
   // PostHog project token for the server-side product events (src/operator/product-events.ts). Public, so
   // it's a wrangler.jsonc var; unset, no events are sent.
   POSTHOG_TOKEN?: string;
+  // Loops (loops.so) API key, a Worker secret: new signups become Loops contacts for campaign email
+  // (src/loops.ts). Unset, nothing is sent.
+  LOOPS_API_KEY?: string;
   // Sees each provider evaluation through (src/workflows/evaluation.ts). Optional so tests and
   // evaluations started before it existed take the webhook path instead.
   EVALUATIONS?: Workflow<EvaluationParams>;
@@ -101,8 +104,15 @@ export interface Env extends AccessEnv {
   DASHBOARD_URL?: string;
 
   BETTER_AUTH_URL: string;
-  // The MCP server's URL (apps/agents): the audience agent access tokens are issued for.
+  // The MCP server's URL (apps/agents): the audience agent access tokens are issued for, and the
+  // one Settings › Agents shows.
   AGENTS_MCP_URL: string;
+  // The operator MCP server's URL (apps/ops): a second OAuth resource, whose tokens only operators
+  // get and only /api/ops accepts (middleware/ops.ts). Unset: no ops tokens, and /api/ops answers 404.
+  OPS_MCP_URL?: string;
+  // The MCP servers' old host (https://agents.relayrunner.app). Tokens are issued and accepted for
+  // the same paths there too, so clients that connected before the move keep working.
+  AGENTS_FALLBACK_ORIGIN?: string;
   BETTER_AUTH_SECRET: string;
   // Comma-separated origin patterns of dashboard previews allowed to sign in (see auth.ts).
   PREVIEW_ORIGINS?: string;
@@ -126,19 +136,19 @@ export interface Env extends AccessEnv {
   GITHUB_SPEND_APP_ID: string;
   GITHUB_SPEND_APP_PRIVATE_KEY: SecretsStoreSecret;
   // AES-256 key (32 bytes, base64) that encrypts the provider tokens workspaces paste
-  // (src/providers/provider-tokens.ts), from the Secrets Store. Optional so tests and local dev run without
+  // (src/providers/connections/provider-tokens.ts), from the Secrets Store. Optional so tests and local dev run without
   // it; connecting a provider fails until it's set.
   PROVIDER_TOKEN_KEY?: SecretsStoreSecret;
-  // The "RelayRunner" OAuth app on Boat (src/providers/boat-oauth.ts): connecting Boat in one click.
+  // The "RelayRunner" OAuth app on Boat (src/providers/connections/boat-oauth.ts): connecting Boat in one click.
   // The client id is a var; the secret is in the Secrets Store. Without the id, Boat connects only
   // with a pasted API key, as before.
   BOAT_OAUTH_CLIENT_ID?: string;
   BOAT_OAUTH_CLIENT_SECRET?: SecretsStoreSecret;
-  // The "RelayRunner" partner app on Groundbox (src/providers/groundbox-oauth.ts): connecting
+  // The "RelayRunner" partner app on Groundbox (src/providers/connections/groundbox-oauth.ts): connecting
   // Groundbox in one click. Groundbox's apps are public clients, so there's no secret. Without the
   // id, Groundbox connects only with a pasted API key, as before.
   GROUNDBOX_OAUTH_CLIENT_ID?: string;
-  // Stripe (src/stripe/client.ts, docs/stripe.md), both from the Secrets Store. The API key (a
+  // Stripe (@relayrunner/billing, docs/stripe.md), both from the Secrets Store. The API key (a
   // restricted key, rk_test_... in the sandbox, rk_live_... in live mode) and the signing secret
   // (whsec_...) of the webhook endpoint at /api/stripe/webhook. Until they're created, Stripe calls
   // and the webhook answer STRIPE_NOT_CONFIGURED.

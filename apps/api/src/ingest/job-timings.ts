@@ -1,7 +1,13 @@
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import { and, asc, eq, gte, isNotNull, isNull, lt, ne, not, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
-import type { Environment } from "@relayrunner/api-types";
+import {
+  type Environment,
+  USAGE_COUNTERS,
+  type UsageCounters,
+  type UsageReport,
+  type UsageRow,
+} from "@relayrunner/api-types";
 import { type PriceBook, providerOfEnvironment } from "@relayrunner/providers";
 import { type Db, prepare, schema } from "../db/index.ts";
 import { routedDayRollup } from "../reports/routed-jobs.ts";
@@ -9,7 +15,7 @@ import { purgeBefore } from "./purge.ts";
 import { BILLED_MINUTES, DURATION_MS, PICK } from "../reports/job-sql.ts";
 import { environmentFor, nameMachines } from "../reports/environments.ts";
 import { jobPerMinute } from "../reports/provider-report.ts";
-import { isCatalogProvider } from "../providers/provider-catalog.ts";
+import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
 import { RELAYRUNNER_LABEL } from "../routing/labels.ts";
 import { jobFilterSql } from "../reports/run-filters.ts";
 import { hasRunFilters, type RunFilters } from "@relayrunner/api-types";
@@ -28,12 +34,12 @@ import { type Window, windowDays } from "../reports/report-window.ts";
 import { stepTimes } from "../reports/step-phases.ts";
 import { jobAnnotations } from "../github/actions-api.ts";
 import { appInstallationToken } from "../github/github-app.ts";
-import { countsAsJob, jobCountUpserts } from "./job-counts.ts";
-import { providerSpendUpsert } from "../providers/provider-spend.ts";
+import { countsAsJob, jobCountUpsert } from "./job-counts.ts";
+import { providerSpendUpsert } from "../providers/prices/provider-spend.ts";
 import { hostedRunner, runnerWaitUpsert } from "./runner-waits.ts";
 import type { InstallationLookup } from "../github/installations.ts";
 import { parseDate } from "./jobs.ts";
-import { loadPriceBook } from "../providers/prices.ts";
+import { loadPriceBook } from "../providers/prices/prices.ts";
 import { archiveJobDay, type ArchiveStreams } from "./archive.ts";
 import {
   DAY_MS,
@@ -141,37 +147,54 @@ export async function withTimeout(
  * unordered or redelivered webhook never rewinds it. Rows still going (no completedAt) are what the
  * Runs page shows while a run is live; every report reads finished rows only. Skipped when the
  * installation has no row yet.
+ *
+ * Returns the job's run time when this delivery is the one that recorded a job a runner ran
+ * finishing (picks and skipped jobs left out), so the caller can log it once; otherwise null.
  */
 export async function recordJobTiming(
   db: Db,
   message: WorkflowJobMessage,
   lookup: InstallationLookup,
-): Promise<boolean> {
+): Promise<FinishedRun | null> {
   const { installationId, repository } = message;
-  if (!installationId || !lookup.installation) return false;
+  if (!installationId || !lookup.installation) return null;
+  // A skipped job never ran, and every report leaves it out (job-sql.ts), so it gets no row. Most
+  // never reach the queue (the ingress drops them). One seen while queued drops that open row, so
+  // the Runs page doesn't show it as still going.
+  if (message.job.conclusion === "skipped") {
+    await db.delete(table).where(and(eq(table.id, message.job.id), isNull(table.completedAt)));
+    return null;
+  }
   const { job, completedAt, queuedAt, startedAt, values } = jobTimingValues(
     installationId,
     repository,
     message.job,
   );
+  const started = {
+    runnerName: sql`coalesce(excluded.runner_name, ${table.runnerName})`,
+    runnerGroupName: sql`coalesce(excluded.runner_group_name, ${table.runnerGroupName})`,
+    machineId: sql`coalesce(${table.machineId}, excluded.machine_id)`,
+    queuedAt: sql`coalesce(${table.queuedAt}, excluded.queued_at)`,
+    startedAt: sql`coalesce(excluded.started_at, ${table.startedAt})`,
+    updatedAt: sql`excluded.updated_at`,
+  };
   const [written] = await db
     .insert(table)
     .values(values)
     .onConflictDoUpdate({
       target: table.id,
-      set: {
-        conclusion: sql`excluded.conclusion`,
-        runnerName: sql`coalesce(excluded.runner_name, ${table.runnerName})`,
-        runnerGroupName: sql`coalesce(excluded.runner_group_name, ${table.runnerGroupName})`,
-        machineId: sql`coalesce(${table.machineId}, excluded.machine_id)`,
-        queuedAt: sql`coalesce(${table.queuedAt}, excluded.queued_at)`,
-        startedAt: sql`coalesce(excluded.started_at, ${table.startedAt})`,
-        completedAt: sql`excluded.completed_at`,
-        ranSteps: sql`excluded.ran_steps`,
-        failedStep: sql`excluded.failed_step`,
-        steps: sql`excluded.steps`,
-        updatedAt: sql`excluded.updated_at`,
-      },
+      // Before it finishes, a delivery leaves completed_at and the finish out of the update: four
+      // indexes hold completed_at, and D1 bills a write to each index an update names.
+      set: completedAt
+        ? {
+            ...started,
+            conclusion: sql`excluded.conclusion`,
+            completedAt: sql`excluded.completed_at`,
+            ranSteps: sql`excluded.ran_steps`,
+            failedStep: sql`excluded.failed_step`,
+            steps: sql`excluded.steps`,
+          }
+        : started,
       setWhere: sql`${table.completedAt} is null`,
     })
     // A row comes back only when this delivery wrote it, so a redelivered `completed` returns
@@ -193,7 +216,7 @@ export async function recordJobTiming(
       const wait = runnerWaitUpsert(db, finishedJob);
       // One round trip for every rollup the job counts toward.
       await db.batch([
-        ...jobCountUpserts(db, installationId, job.conclusion, completedAt),
+        jobCountUpsert(db, installationId, job.conclusion, completedAt),
         ...(wait ? [wait] : []),
         ...(spend ? [spend.upsert] : []),
       ] as [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]]);
@@ -203,8 +226,20 @@ export async function recordJobTiming(
       await db.update(table).set({ completedAt: null }).where(eq(table.id, job.id));
       throw error;
     }
+    if (startedAt && job.runnerName) return finishedRun(startedAt, completedAt);
   }
-  return true;
+  return null;
+}
+
+/** A finished job's run time, and the minutes GitHub bills for it (as BILLED_MINUTES). */
+export interface FinishedRun {
+  runMs: number;
+  billedMinutes: number;
+}
+
+function finishedRun(startedAt: Date, completedAt: Date): FinishedRun {
+  const runMs = Math.max(0, completedAt.getTime() - startedAt.getTime());
+  return { runMs, billedMinutes: Math.max(1, Math.ceil(runMs / 60_000)) };
 }
 
 /** A job's job_timing row from its workflow_job payload. Also how imported jobs are written. */
@@ -380,55 +415,6 @@ const ROLLUP_SQL = `
     billed_minutes = billed_minutes + excluded.billed_minutes,
     short_billed_minutes = short_billed_minutes + excluded.short_billed_minutes`;
 
-// The per-job sums a report row carries, all starting at zero.
-const COUNTERS = [
-  "jobs",
-  "shortJobs",
-  "runSeconds",
-  "billedMinutes",
-  "shortBilledMinutes",
-  "cost",
-  "shortCost",
-  "roundingCost",
-] as const;
-type Counters = Record<(typeof COUNTERS)[number], number>;
-
-export interface UsageRow extends Counters {
-  /** The runner environment's key, as on Performance › Runners. */
-  key: string;
-  label: string;
-  /** The runner's size, when its label or machine says. */
-  size?: Environment["size"];
-  /** USD per minute in a private repo. */
-  perMinute: number;
-}
-
-export interface UsageReport {
-  days: number;
-  shortJobSeconds: number;
-  /**
-   * runSeconds: time the jobs ran. billedMinutes: after rounding each job up. shortBilledMinutes:
-   * the billed minutes of jobs under a minute. cost, shortCost: estimated USD after free
-   * public-repo minutes. roundingCost: what rounding up added on top of the time run.
-   */
-  totals: Counters;
-  byRunner: UsageRow[];
-  /** Repos with the most short-job cost first. */
-  byRepository: {
-    repository: string;
-    private: boolean | null;
-    jobs: number;
-    shortJobs: number;
-    shortCost: number;
-  }[];
-  /**
-   * How long the jobs ran, shortest first: jobs under `under` seconds and at least the previous
-   * bucket's, the last (`under: null`) the rest. Read from jobs' own rows only, so a range past
-   * RAW_RETENTION_DAYS has fewer jobs here than in `totals`.
-   */
-  lengths: { under: number | null; jobs: number }[];
-}
-
 // The usage report's job length buckets, in seconds.
 const LENGTH_BUCKETS = [10, 30, 60, 120, 300, 600, 1800];
 
@@ -444,7 +430,7 @@ export async function usageReport(
   workspaceId: string,
   window: Window,
   filters: RunFilters = {},
-): Promise<UsageReport> {
+): Promise<Omit<UsageReport, "routed">> {
   const now = Date.now();
   const book = await loadPriceBook(db, now);
   // The daily sums don't know who or what started a job, so a filtered report reads jobs' own rows
@@ -487,7 +473,7 @@ export async function usageReport(
     const runSeconds = Number(row.runMs) / 1000;
     const billedMinutes = Number(row.billedMinutes);
     const shortBilledMinutes = Number(row.shortBilledMinutes);
-    const sums: Counters = {
+    const sums: UsageCounters = {
       jobs: Number(row.jobs),
       shortJobs: Number(row.shortJobs),
       runSeconds,
@@ -686,15 +672,15 @@ function runnerFor(
 const total = <T>(rows: T[], value: (row: T) => number) =>
   rows.reduce((sum, row) => sum + value(row), 0);
 
-function zero(): Counters {
-  return Object.fromEntries(COUNTERS.map((key) => [key, 0])) as Counters;
+function zero(): UsageCounters {
+  return Object.fromEntries(USAGE_COUNTERS.map((key) => [key, 0])) as UsageCounters;
 }
 
-function add(into: Counters, sums: Counters) {
-  for (const key of COUNTERS) into[key] += sums[key];
+function add(into: UsageCounters, sums: UsageCounters) {
+  for (const key of USAGE_COUNTERS) into[key] += sums[key];
 }
 
-function rounded<T extends Counters>(row: T): T {
+function rounded<T extends UsageCounters>(row: T): T {
   return {
     ...row,
     cost: cents(row.cost),

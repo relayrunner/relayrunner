@@ -1,19 +1,29 @@
 import type { ShapePlatform } from "@relayrunner/providers";
-import { preferFirst, type RelayInputs, type RunnerKey } from "@relayrunner/runner-order";
+import {
+  type MachineRunners,
+  machineRunnersOf,
+  orderMachineRunners,
+  preferFirst,
+  type RelayInputs,
+  type RunnerKey,
+} from "@relayrunner/runner-order";
 import { Recent } from "../recent.ts";
-import { accountUsage } from "../providers/actions-billing.ts";
-import { accountSpend } from "../providers/provider-spend.ts";
+import { accountUsage } from "../providers/minutes/actions-billing.ts";
+import { accountSpend } from "../providers/prices/provider-spend.ts";
 import { resolveRunnerOrder } from "../routing/runner-orders.ts";
-import { blacksmithMinutes, type BlacksmithMinutes } from "../providers/blacksmith-minutes.ts";
-import { checklaneMinutes, type ChecklaneMinutes } from "../providers/checklane-minutes.ts";
-import { readBoatStarts, StartBudget } from "../providers/boat-limits.ts";
+import {
+  blacksmithMinutes,
+  type BlacksmithMinutes,
+} from "../providers/minutes/blacksmith-minutes.ts";
+import { checklaneMinutes, type ChecklaneMinutes } from "../providers/minutes/checklane-minutes.ts";
+import { readBoatStarts, StartBudget } from "../providers/connections/boat-limits.ts";
 import {
   ACCOUNT_TTL_MS,
   groundboxHeld,
   groundboxMinutes,
   type GroundboxReading,
   readGroundboxAccount,
-} from "../providers/groundbox-account.ts";
+} from "../providers/connections/groundbox-account.ts";
 import { DurableObject } from "cloudflare:workers";
 import { and, eq, isNotNull, isNull, or } from "drizzle-orm";
 import { createDb, schema } from "../db/index.ts";
@@ -52,6 +62,7 @@ import {
   type MachineUnhealthy,
 } from "../routing/machine-health.ts";
 import { recordOutcomes } from "../operator/health-issues.ts";
+import { ROUTING_PAUSED_TEXT, routingOrder } from "../operator/routing-pause.ts";
 import { machineIssue } from "../operator/machine-issues.ts";
 
 /** A machine the Router skips, as the Runners page shows it beside the machine's own name. */
@@ -148,6 +159,9 @@ export interface PickedJob extends JobStarters, RelayInputs {
   // A shaped relay's platform and `cpus` input (RouteRequest).
   platform?: ShapePlatform;
   cpus?: number;
+  // Only this kind of machine may take the job: set on a job that waits for (or is re-run on) a
+  // Self-hosted step narrowed to personal or shared runners, so it keeps to that step's machines.
+  machineRunners?: MachineRunners;
 }
 
 const ROUTE_KEY = "route:";
@@ -231,7 +245,7 @@ export class Router extends DurableObject<Env> {
   private spend = new Recent<string, { account: string; spentUsd: number }>();
   private freeMinutes = new Recent<string, BlacksmithMinutes>();
   private checklaneMinutes = new Recent<number, ChecklaneMinutes>();
-  // Boat's job starts left, from the workspace's Boat connection (src/providers/boat-limits.ts).
+  // Boat's job starts left, from the workspace's Boat connection (src/providers/connections/boat-limits.ts).
   private boatStarts = new StartBudget();
   // Groundbox's account (free minutes, holds), from the workspace's connection.
   private groundbox = new Recent<string, GroundboxReading>(1_000);
@@ -404,9 +418,10 @@ export class Router extends DurableObject<Env> {
         () => readGroundboxAccount(this.env, db, job.workspaceId),
         (reading) => reading.ok || reading.reason !== "read_failed",
       );
-    // The machine step's pick, if the walk got that far.
-    let pick: MachinePick | undefined;
-    const [[workspace], { order, scope }] = await Promise.all([
+    // The full machines the Self-hosted steps found, if the walk got that far, to tell them when a
+    // later step takes the job.
+    const spilled: string[] = [];
+    const [[workspace], resolved] = await Promise.all([
       db
         .select({
           skipUnhealthy: schema.workspace.skipUnhealthyRunners,
@@ -420,19 +435,25 @@ export class Router extends DurableObject<Env> {
         )
         .where(eq(schema.workspace.id, job.workspaceId))
         .limit(1),
-      resolveRunnerOrder(db, job.workspaceId, job.repositoryId),
+      routingOrder(db, job.workspaceId, job.repositoryId),
       // Jobs already waiting get a free slot before this one can.
       this.drain(),
     ]);
+    const { order, scope } = resolved;
     const walked = await decideRoute(
       retryOrder(preferFirst(order, job.first), job.retry),
       // Some hosted providers only serve organizations (SKIPS_PERSONAL_ACCOUNTS).
       { ...job, personal: workspace?.accountType === "User" },
       // Off: machines that keep failing jobs in setup still take them.
-      async (ignoreHealth) =>
-        (pick = await this.pickMachine(job, {
+      async (ignoreHealth, runners) => {
+        const pick = await this.pickMachine(job, {
           ignoreHealth: ignoreHealth || workspace?.skipUnhealthy === false,
-        })),
+          runners,
+        });
+        if (pick && typeof pick === "object" && "full" in pick && pick.machineIds)
+          spilled.push(...pick.machineIds);
+        return pick;
+      },
       // The job's own account: each GitHub account has its own quota, never pooled (#117).
       () => accountUsage(db, job.installationId),
       // Off: every hosted step takes its jobs, however they've been going.
@@ -467,17 +488,15 @@ export class Router extends DurableObject<Env> {
       (key) =>
         this.checkAccess(key, job, workspace?.accountType ?? null, workspace?.accountLogin ?? null),
     );
-    const decision: RouteDecision = scope === "repository" ? { ...walked, ownOrder: true } : walked;
+    const decision: RouteDecision =
+      "paused" in resolved && walked.runner === null
+        ? { ...walked, reason: `${ROUTING_PAUSED_TEXT} ${walked.reason}` }
+        : scope === "repository"
+          ? { ...walked, ownOrder: true }
+          : walked;
     if (decision.runner !== null && decision.step === "boat") this.boatStarts.took();
     if (waitsForMachine(decision)) return this.wait(job, decision);
-    if (
-      decision.runner !== null &&
-      typeof pick === "object" &&
-      pick &&
-      "full" in pick &&
-      pick.machineIds?.length
-    )
-      await this.tellSpilled(pick.machineIds);
+    if (decision.runner !== null && spilled.length > 0) await this.tellSpilled(spilled);
     return decision;
   }
 
@@ -506,12 +525,14 @@ export class Router extends DurableObject<Env> {
     job: PickedJob,
     decision: Extract<RouteDecision, { runner: null }>,
   ): Promise<RouteDecision> {
+    // It waits for the machines of the step that found them full.
+    const runners = decision.skipped.find((step) => step.reason === "machine_full")?.runners;
     const waiting: WaitingJob = {
       id: newRouteId(),
       queuedAt: Date.now(),
       repositoryId: job.repositoryId,
       runId: job.runId,
-      job,
+      job: runners ? { ...job, machineRunners: runners } : job,
     };
     await this.ctx.storage.put(WAIT_KEY + waiting.id, waiting);
     await this.wakeIn(WAIT_POLL_MS);
@@ -974,7 +995,8 @@ export class Router extends DurableObject<Env> {
       rerun,
       waiting,
       ignoreHealth = false,
-    }: { rerun?: Rerun; waiting?: Waiting; ignoreHealth?: boolean } = {},
+      runners: only = job.machineRunners,
+    }: { rerun?: Rerun; waiting?: Waiting; ignoreHealth?: boolean; runners?: MachineRunners } = {},
   ): Promise<MachinePick> {
     const db = createDb(this.env.DB);
     const health = ignoreHealth ? new Map<string, MachineHealth>() : await this.machineHealth();
@@ -1028,8 +1050,10 @@ export class Router extends DurableObject<Env> {
     const seen = new Set<string>();
     // A re-run or a waiting job keeps its `rr-<id>` label, which only a connected machine's minted
     // runner carries.
+    // A Self-hosted step narrowed to personal or shared runners sees only those.
     const fits = machines
       .filter((machine) => !seen.has(machine.id) && Boolean(seen.add(machine.id)))
+      .filter((machine) => !only || machineRunnersOf(machine) === only)
       .filter(
         (machine) =>
           machine.source !== "github" ||
@@ -1407,11 +1431,14 @@ export class Router extends DurableObject<Env> {
     if (runAttempt <= 1) return null;
     const db = createDb(this.env.DB);
     const key = { repositoryId: queued.repositoryId, runId: queued.runId, runAttempt };
-    const [pick, repo] = await Promise.all([
+    const [pick, repo, { order }] = await Promise.all([
       earlierPick(db, { ...key, label: routeLabel(routeId) }),
       findRepo(db, installationId, fullName),
+      resolveRunnerOrder(db, queued.workspaceId, queued.repositoryId),
     ]);
     if (!pick || !repo) return null;
+    // A re-run keeps to the kind of machine the order takes now, when it takes only one.
+    const machineRunners = orderMachineRunners(order);
     const rerun: Rerun = {
       routeId,
       jobId: queued.jobId,
@@ -1435,6 +1462,7 @@ export class Router extends DurableObject<Env> {
       startedBy: pick.startedBy,
       triggeredBy: starters.get(jobKey(key))?.triggeredBy ?? null,
       runAttempt,
+      ...(machineRunners && { machineRunners }),
     };
     const startedAt = Date.now();
     const answered = await this.pickMachine(job, {
@@ -1583,6 +1611,7 @@ function githubId(accountId: string | null): number | null {
 // starters fit the same machines.
 function wantsKey(job: PickedJob): string {
   return JSON.stringify([
+    job.machineRunners,
     job.machine,
     job.cpus,
     job.repositoryId,

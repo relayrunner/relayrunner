@@ -1,6 +1,7 @@
 /**
  * Workspace integrations that stopped working and need someone in the workspace to fix them: the
- * App paused (suspended) on GitHub, a provider rejecting its API token, a telemetry export or log
+ * App paused (suspended) on GitHub, a provider rejecting its API token, a provider's own price file
+ * that can't be read (to the provider's workspace), a telemetry export or log
  * bucket that paused after days of failed sends, or GitHub minutes that can't be read while a
  * GitHub step has a minutes limit. Unreadable minutes alone aren't one: GitHub already asks owners
  * to accept new permissions and the dashboard shows what's missing. With a limit, though, the
@@ -8,8 +9,8 @@
  * The hourly cron reads them
  * from the rows that already record each failure and keeps one health issue per problem
  * (src/operator/health-issues.ts). The health alert sweep then tells each one on its schedule (first alert,
- * two reminders over a week, then quiet): to the workspace's owners and admins by email, and to
- * operators in Slack.
+ * two reminders over a week, then quiet): to the workspace's owners and admins
+ * (src/alerts/workspace-alerts.ts), and to operators in Slack.
  */
 import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import {
@@ -19,13 +20,11 @@ import {
   type WorkspaceProblem,
 } from "@relayrunner/email";
 import { providerName } from "@relayrunner/providers";
-import { type Db, schema } from "../db/index.ts";
-import { sendEmail } from "../email.ts";
-import { workspaceRecipients } from "../notifications.ts";
+import { type Db, isMissingTable, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { installationSettingsUrl } from "../github/github.ts";
 import { workspacesLimitingGitHubMinutes } from "../routing/runner-orders.ts";
-import { type HealthAlert, recordOutcomes } from "./health-issues.ts";
+import { type HealthAlert, recordOutcomes, type WorkspaceAlert } from "./health-issues.ts";
 
 /** A problem, its health issue key, and what operators read about it. */
 export type IntegrationProblem = WorkspaceProblem & {
@@ -38,7 +37,7 @@ const w = schema.workspace;
 
 /** Every problem open now, by its health issue key. */
 export async function findIntegrationProblems(db: Db): Promise<IntegrationProblem[]> {
-  const [suspended, providers, exports, buckets, unread] = await Promise.all([
+  const [suspended, providers, exports, buckets, unread, priceFiles] = await Promise.all([
     db
       .select({
         workspaceId: w.id,
@@ -65,6 +64,7 @@ export async function findIntegrationProblems(db: Db): Promise<IntegrationProble
       .from(schema.logBucket)
       .where(isNotNull(schema.logBucket.pausedAt)),
     unreadGitHubMinutes(db),
+    unreadPriceFiles(db),
   ]);
   return [
     ...suspended.map(({ workspaceId, ...installation }) => ({
@@ -81,6 +81,14 @@ export async function findIntegrationProblems(db: Db): Promise<IntegrationProble
       kind: "provider-token" as const,
       providerName: providerName(provider),
       summary: `${providerName(provider)} rejected its API token`,
+    })),
+    ...priceFiles.map(({ workspaceId, provider, error }) => ({
+      key: `integration:price-file:${workspaceId}:${provider}`,
+      workspaceId,
+      kind: "price-file" as const,
+      providerName: providerName(provider),
+      error,
+      summary: `${providerName(provider)}'s price file can't be read: ${error}`,
     })),
     ...exports.map(({ workspaceId }) => ({
       key: `integration:telemetry-paused:${workspaceId}`,
@@ -102,6 +110,29 @@ export async function findIntegrationProblems(db: Db): Promise<IntegrationProble
       summary: `the GitHub minutes limit is off: ${account.account}'s minutes can't be read (${account.reason})`,
     })),
   ];
+}
+
+/**
+ * Providers whose own price file the last price check couldn't read, with the workspace that speaks
+ * for them (provider_workspace). A page RelayRunner reads for a provider isn't theirs to fix.
+ */
+async function unreadPriceFiles(db: Db) {
+  const check = schema.priceCheck;
+  const link = schema.providerWorkspace;
+  try {
+    const rows = await db
+      .select({ workspaceId: link.workspaceId, provider: link.provider, error: check.error })
+      .from(link)
+      .innerJoin(check, eq(check.provider, link.provider))
+      .innerJoin(schema.provider, eq(schema.provider.id, link.provider))
+      .where(and(isNotNull(check.error), isNotNull(schema.provider.priceUrl)));
+    // The query keeps only rows with an error.
+    return rows.map((row) => ({ ...row, error: row.error! }));
+  } catch (error) {
+    // Before provider_workspace's migration, no workspace speaks for a provider.
+    if (isMissingTable(error)) return [];
+    throw error;
+  }
 }
 
 /**
@@ -165,47 +196,21 @@ export async function checkIntegrations(env: Env, db: Db, now = new Date()) {
 }
 
 /**
- * Emails the owners and admins of each workspace whose integration alert is due (from
- * sendHealthAlerts), re-reading each problem for what the email links to.
+ * The integration problems due to be told (from sendHealthAlerts), re-read for what the email
+ * links to, so one fixed since stays quiet.
  */
-export async function emailWorkspaceAdmins(env: Env, db: Db, alerts: HealthAlert[]) {
+export async function integrationAlerts(db: Db, alerts: HealthAlert[]): Promise<WorkspaceAlert[]> {
   const due = new Map(
     alerts
       .filter((alert) => alert.kind === "integration" && alert.state === "failing")
       .map((alert) => [alert.key, alert.reminder]),
   );
-  if (!due.size) return;
-  const problems = (await findIntegrationProblems(db)).filter((problem) => due.has(problem.key));
-  await Promise.all(
-    problems.map((problem) => emailProblem(env, db, problem, due.get(problem.key) ?? false)),
-  );
-}
-
-function emailProblem(env: Env, db: Db, problem: IntegrationProblem, reminder: boolean) {
-  const { key: _key, workspaceId, summary: _summary, ...context } = problem;
-  return emailWorkspaceProblem(env, db, workspaceId, context, reminder);
-}
-
-/** Emails a workspace's owners and admins (who haven't turned it off) about one problem. */
-export async function emailWorkspaceProblem(
-  env: Env,
-  db: Db,
-  workspaceId: string,
-  problem: WorkspaceProblem,
-  reminder: boolean,
-) {
-  const [admins, [named]] = await Promise.all([
-    workspaceRecipients(db, workspaceId, "integration-problem"),
-    db.select({ name: w.name }).from(w).where(eq(w.id, workspaceId)),
-  ]);
-  if (!named) return;
-  await Promise.all(
-    admins.map(({ email }) =>
-      sendEmail(env, {
-        to: email,
-        template: "integration-problem",
-        context: { ...problem, workspace: named.name, reminder },
-      }),
-    ),
-  );
+  if (!due.size) return [];
+  return (await findIntegrationProblems(db))
+    .filter((problem) => due.has(problem.key))
+    .map(({ key, workspaceId, summary: _summary, ...problem }) => ({
+      workspaceId,
+      problem,
+      reminder: due.get(key) ?? false,
+    }));
 }

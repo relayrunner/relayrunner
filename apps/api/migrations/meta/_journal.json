@@ -726,8 +726,64 @@
     {
       "idx": 103,
       "version": "6",
-      "when": 1796425441096,
-      "tag": "20261204230401_repo_activity",
+      "when": 1796505982542,
+      "tag": "20261205212622_pull_request_details",
+      "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "6",
+      "when": 1796507297695,
+      "tag": "20261205214817_provider_workspace",
+      "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "6",
+      "when": 1796507905921,
+      "tag": "20261205215825_activity_feed_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "6",
+      "when": 1796514065851,
+      "tag": "20261205234105_agent_device_codes",
+      "breakpoints": true
+    },
+    {
+      "idx": 107,
+      "version": "6",
+      "when": 1796677041658,
+      "tag": "20261207205721_provider_compliance",
+      "breakpoints": true
+    },
+    {
+      "idx": 108,
+      "version": "6",
+      "when": 1796677680790,
+      "tag": "20261207210800_provider_region",
+      "breakpoints": true
+    },
+    {
+      "idx": 109,
+      "version": "6",
+      "when": 1796678516202,
+      "tag": "20261207212156_agents_dev_host",
+      "breakpoints": true
+    },
+    {
+      "idx": 110,
+      "version": "6",
+      "when": 1796680000458,
+      "tag": "20261207214640_ops_actions",
+      "breakpoints": true
+    },
+    {
+      "idx": 111,
+      "version": "6",
+      "when": 1796681182925,
+      "tag": "20261207220622_repo_activity",
       "breakpoints": true
     }
   ]

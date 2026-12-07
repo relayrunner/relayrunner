@@ -1,7 +1,16 @@
-import type { Stickiness, StickinessState } from "@relayrunner/api-types";
 import type { CatalogProvider, ProviderStatus } from "@relayrunner/providers/catalog";
 import { api } from "@/lib/api";
 import type { Setup } from "@/lib/admin-setup";
+import type {
+  AdminPriceRow,
+  AdminRate,
+  DeletedWorkspace,
+  PendingPrice,
+  PriceCheckStatus,
+  Stickiness,
+  StickinessState,
+} from "@relayrunner/api-types";
+export type { AdminRate, PendingPrice, PriceCheckStatus };
 
 /** Operator admin over users and workspaces (apps/api/src/routes/admin.ts). */
 export type UserRole = "operator" | null;
@@ -59,16 +68,6 @@ export function listWorkspaces() {
   return api<{ workspaces: AdminWorkspace[] }>("/admin/workspaces");
 }
 
-/** What an operator delete removed (apps/api/src/operator/admin-delete.ts). */
-export type DeletedWorkspace = {
-  id: string;
-  name: string;
-  machines: number;
-  uninstalled: string[];
-  /** Still installed on GitHub; its next installation webhook makes the workspace again. */
-  forgotten: string[];
-};
-
 export function deleteWorkspace(id: string, uninstallGitHubApp: boolean) {
   return api<{ workspace: DeletedWorkspace }>(`/admin/workspaces/${encodeURIComponent(id)}`, {
     method: "DELETE",
@@ -94,39 +93,6 @@ export function deletedNotice(workspace: DeletedWorkspace) {
     parts.push(`${workspace.forgotten.join(", ")} forgotten but still installed`);
   return `${parts.join(", ")}.`;
 }
-
-/** A runner price row (apps/api/src/routes/admin-prices.ts). Base-list rows have no id. */
-export type AdminPriceRow = {
-  id: string | null;
-  usd: number;
-  from: string;
-  source: string | null;
-  createdBy: string | null;
-};
-
-export type AdminRate = {
-  provider: string;
-  rate: string;
-  per: "vcpu" | "runner";
-  current: number | null;
-  rows: AdminPriceRow[];
-};
-
-/** A price the daily check found, waiting for an operator. */
-export type PendingPrice = {
-  id: string;
-  provider: string;
-  rate: string;
-  per: "vcpu" | "runner";
-  usd: number;
-  from: string;
-  source: string | null;
-  /** What jobs are priced at on that day now. */
-  current: number | null;
-};
-
-/** The price check's last run on one provider's page. */
-export type PriceCheckStatus = { provider: string; checkedAt: string; error: string | null };
 
 export function listPrices() {
   return api<{ rates: AdminRate[]; pending: PendingPrice[]; checks: PriceCheckStatus[] }>(
@@ -167,7 +133,7 @@ export function removePrice(id: string) {
   return api<{ ok: true }>(`/admin/prices/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
-/** What an operator saves for a provider (apps/api/src/routes/admin-providers.ts). */
+/** What an operator saves for a provider (apps/api/src/providers/routes/admin-providers.ts). */
 export type ProviderFields = {
   name: string;
   summary: string;
@@ -186,8 +152,37 @@ export type ProviderFields = {
   featured: boolean;
 };
 
+/** A provider's fields as an operator edits them, blank where it has none. */
+export const providerFields = (provider: CatalogProvider): ProviderFields => ({
+  name: provider.name,
+  summary: provider.summary,
+  labels: provider.labels,
+  prefixes: provider.prefixes,
+  example: provider.example ?? "",
+  setup: provider.setup ?? "",
+  dashboardUrl: provider.dashboardUrl ?? "",
+  docsUrl: provider.docsUrl ?? "",
+  logoUrl: provider.logoUrl ?? "",
+  priceUrl: provider.priceUrl ?? "",
+  status: provider.status,
+  featured: provider.featured,
+});
+
+/** The workspace that manages a provider's listing, by provider id. */
+export type ProviderWorkspace = { id: string; slug: string; name: string };
+
 export function listProviders() {
-  return api<{ providers: CatalogProvider[] }>("/admin/providers");
+  return api<{ providers: CatalogProvider[]; workspaces: Record<string, ProviderWorkspace> }>(
+    "/admin/providers",
+  );
+}
+
+/** Links a provider to the workspace (by slug) that manages its listing, or unlinks it with null. */
+export function linkProviderWorkspace(id: string, workspace: string | null) {
+  return api<{ ok: true }>(`/admin/providers/${encodeURIComponent(id)}/workspace`, {
+    method: "PUT",
+    body: JSON.stringify({ workspace }),
+  });
 }
 
 export function addProvider(provider: ProviderFields & { id: string }) {

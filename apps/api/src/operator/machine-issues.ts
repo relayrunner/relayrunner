@@ -2,14 +2,14 @@
  * A self-hosted machine whose jobs keep failing in setup, such as when its disk is full. The
  * workspace's Router opens a health issue when it starts skipping the machine and clears it when a
  * job gets past setup there again (src/durable-objects/router.ts, machineJobEnded). The health
- * alert sweep then emails the workspace's owners and admins on the same schedule as a broken
- * integration (first alert, two reminders over a week, then quiet), and tells operators in Slack.
+ * alert sweep then tells the workspace's owners and admins (src/alerts/workspace-alerts.ts) on the
+ * same schedule as a broken integration (first alert, two reminders over a week, then quiet), and
+ * operators in Slack.
  */
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import type { HealthAlert, Outcome } from "./health-issues.ts";
-import { emailWorkspaceProblem } from "./integration-issues.ts";
+import type { HealthAlert, Outcome, WorkspaceAlert } from "./health-issues.ts";
 
 const PREFIX = "machine:";
 
@@ -27,11 +27,14 @@ function parseKey(key: string) {
 }
 
 /**
- * Emails the owners and admins of each workspace whose machine alert is due (from
- * sendHealthAlerts). The Router is asked again for each machine, so one that recovered since
- * stays quiet.
+ * The machine problems due to be told (from sendHealthAlerts). The Router is asked again for each
+ * machine, so one that recovered since stays quiet.
  */
-export async function emailMachineProblems(env: Env, db: Db, alerts: HealthAlert[]) {
+export async function machineAlerts(
+  env: Env,
+  db: Db,
+  alerts: HealthAlert[],
+): Promise<WorkspaceAlert[]> {
   const byWorkspace = new Map<string, { machineId: string; reminder: boolean }[]>();
   for (const alert of alerts) {
     if (alert.kind !== "machine" || alert.state !== "failing") continue;
@@ -41,17 +44,18 @@ export async function emailMachineProblems(env: Env, db: Db, alerts: HealthAlert
     list.push({ machineId: named.machineId, reminder: alert.reminder });
     byWorkspace.set(named.workspaceId, list);
   }
-  await Promise.all(
-    [...byWorkspace].map(([workspaceId, due]) => emailWorkspace(env, db, workspaceId, due)),
+  const found = await Promise.all(
+    [...byWorkspace].map(([workspaceId, due]) => workspaceAlerts(env, db, workspaceId, due)),
   );
+  return found.flat();
 }
 
-async function emailWorkspace(
+async function workspaceAlerts(
   env: Env,
   db: Db,
   workspaceId: string,
   due: { machineId: string; reminder: boolean }[],
-) {
+): Promise<WorkspaceAlert[]> {
   const [unhealthy, [workspace], machines] = await Promise.all([
     env.ROUTER.getByName(workspaceId).unhealthyMachines(),
     db
@@ -71,27 +75,25 @@ async function emailWorkspace(
         ),
       ),
   ]);
-  if (!workspace) return;
+  if (!workspace) return [];
   const names = new Map(machines.map((machine) => [machine.id, machine.name]));
-  await Promise.all(
-    due.map(({ machineId, reminder }) => {
-      const health = unhealthy[machineId];
-      const machine = names.get(machineId);
-      if (!health || !machine) return;
-      return emailWorkspaceProblem(
-        env,
-        db,
+  return due.flatMap(({ machineId, reminder }) => {
+    const health = unhealthy[machineId];
+    const machine = names.get(machineId);
+    if (!health || !machine) return [];
+    return [
+      {
         workspaceId,
-        {
-          kind: "machine-unhealthy",
+        reminder,
+        problem: {
+          kind: "machine-unhealthy" as const,
           machine,
           machineId,
           cause: health.cause,
           failures: health.failures,
           skipping: workspace.skip !== false,
         },
-        reminder,
-      );
-    }),
-  );
+      },
+    ];
+  });
 }

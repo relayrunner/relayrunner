@@ -2,10 +2,10 @@ import { beforeAll, describe, expect, test } from "vitest";
 import { app } from "./app.ts";
 import { createDb } from "./db/index.ts";
 import type { Env } from "./env.ts";
-import { loadPriceBook } from "./providers/prices.ts";
-import type { AdminRate, PendingPrice } from "./routes/admin-prices.ts";
+import { loadPriceBook } from "./providers/prices/prices.ts";
 import * as testing from "./testing.ts";
 import { accessEnv, accessJwt } from "./testing-access.ts";
+import type { AdminRate, PendingPrice } from "@relayrunner/api-types";
 
 let env: Env;
 
@@ -115,5 +115,22 @@ describe("/api/admin/prices", () => {
     expect((await call("/p2/dismiss", op.cookie, { method: "POST" })).status).toBe(200);
     expect(await list()).toEqual([]);
     expect((await rateOf(op.cookie, "warpbuild", "arm")).current).toBe(0.0015);
+  });
+
+  test("approving replaces a price a price file set for that day", async () => {
+    const op = await operator();
+    await env.DB.prepare(
+      "insert into provider_price (id, provider, rate, usd, effective_from, source, created_by, created_at) values ('f1', 'groundbox', 'groundbox-4vcpu', 0.006, '2026-12-01', 'file', 'price file', 0)",
+    ).run();
+    await env.DB.prepare(
+      "insert into price_finding (id, provider, rate, usd, effective_from, source, found_at) values ('g1', 'groundbox', 'groundbox-4vcpu', 0.007, '2026-12-01', 'file', 0)",
+    ).run();
+    expect((await call("/g1/approve", op.cookie, { method: "POST" })).status).toBe(200);
+    const rows = (await rateOf(op.cookie, "groundbox", "groundbox-4vcpu")).rows.filter(
+      (row) => row.from === "2026-12-01",
+    );
+    expect(rows).toEqual([
+      expect.objectContaining({ id: "f1", usd: 0.007, createdBy: op.user.email }),
+    ]);
   });
 });

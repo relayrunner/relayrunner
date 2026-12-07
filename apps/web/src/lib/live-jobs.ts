@@ -1,34 +1,10 @@
 import { api } from "./api.ts";
 import { capacity } from "./capacity.ts";
-import type { Environment, TypicalTime } from "./job-times.ts";
+import type { Environment } from "./job-times.ts";
 import type { Machine } from "./machines.ts";
 import { runnerUpdate } from "./runner-update.ts";
-/** A job still going: running on a runner, or queued and waiting for one (GET /api/runs/live). */
-export type LiveJob = {
-  id: number;
-  repositoryId: number;
-  repository: string;
-  runId: number;
-  runAttempt: number;
-  workflow: string | null;
-  name: string;
-  /** Its runs-on labels. */
-  labels: string[];
-  /** Environment key: where it runs, or for a queued job the runner it's waiting for. */
-  environment: string;
-  queuedAt: number | null;
-  startedAt: number | null;
-  /** How long it usually takes on its runner, when it has 5+ successful runs there. */
-  typical: TypicalTime | null;
-};
-
-export type LiveJobs = {
-  environments: Environment[];
-  /** Longest running first. */
-  running: LiveJob[];
-  /** Longest waiting first. */
-  queued: LiveJob[];
-};
+import type { LiveJob, LiveJobs } from "@relayrunner/api-types";
+export type { LiveJob, LiveJobs };
 
 export const NO_LIVE_JOBS: LiveJobs = { environments: [], running: [], queued: [] };
 

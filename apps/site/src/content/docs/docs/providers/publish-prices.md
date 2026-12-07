@@ -27,14 +27,16 @@ If you run a runner service, you can publish your list prices in a small JSON fi
 | `usd_per_minute` | The list price of one minute in US dollars, written as a string such as `"0.004"` so it isn't rounded.                                                                                                                       |
 | `from`           | Optional. The UTC day the price starts, such as `"2027-01-01"`. Leave it out for a price that applies now.                                                                                                                   |
 
-List the prices anyone pays without a plan or discount. You can announce a change ahead of time by listing the new price with its `from` day next to the current one.
+List the prices anyone pays without a plan or discount. You can announce a change ahead of time by listing the new price with its `from` day next to the current one. Once that day comes, the dated price takes over from the undated one, so you can remove the old row whenever you like.
 
 The [JSON Schema](https://relayrunner.dev/schemas/runner-prices.json) describes the same format, so your editor or CI can check the file before you publish it. The format is strict. Any field not in the table, a price written as a number, or a `per` that doesn't match makes the check ignore the whole file until it's fixed, and your current prices stay as they are.
 
 ## Set it up
 
 1. Host the file at `https://<your-domain>/.well-known/runner-prices.json`. Any `https` URL on a domain you control works.
-2. Email the URL to [feedback@relayrunner.app](mailto:feedback@relayrunner.app). A maintainer adds it once, and from then on the file is the only place you need to change.
+2. Email the URL to [feedback@relayrunner.app](mailto:feedback@relayrunner.app), along with your GitHub organization. A maintainer adds the file and links your organization's workspace to your listing.
+
+From then on the file is the only place you need to change. Your workspace gets a page in the dashboard sidebar where owners and admins can change the file's URL, see when it was last read and why it couldn't be, run the check right away, and edit your listing's summary, setup step and links. If the file stops reading, they get an email.
 
 ## When a change applies
 

@@ -2,13 +2,15 @@ import { queryOptions } from "@tanstack/react-query";
 import type { HeldReason } from "@relayrunner/activity";
 import { FREE_MINUTES_PROVIDERS, type FreeMinutesProvider } from "@relayrunner/runner-order";
 import { api } from "./api";
+import type { DirectMinutes } from "@relayrunner/api-types";
+export type { DirectMinutes };
 
 // A hosted provider's free minutes this month (GET /api/providers/<provider>/minutes), counted
 // from the workspace's connection in Settings › Providers: Blacksmith's from its hourly usage
 // sync, Groundbox's read live from its account, and Checklane's counted from the jobs RelayRunner
 // saw finish there, with nothing to connect. The Router's step for that provider can stop at a
-// share of them. The shape mirrors BlacksmithMinutes (apps/api/src/providers/blacksmith-minutes.ts) and
-// GroundboxMinutesView (apps/api/src/providers/groundbox-account.ts).
+// share of them. The shape mirrors BlacksmithMinutes (apps/api/src/providers/minutes/blacksmith-minutes.ts) and
+// GroundboxMinutesView (apps/api/src/providers/connections/groundbox-account.ts).
 export type FreeMinutesReason =
   | "not_connected"
   | "not_synced"
@@ -40,17 +42,6 @@ export interface FreeMinutes {
   // dollars. A plan without free minutes (reason no_free_minutes) is named in the Router.
   plan?: string | null;
   balanceUsd?: number | null;
-}
-
-/** Free minutes from jobs that skipped the router. Mirrors the API's DirectMinutes. */
-export interface DirectMinutes {
-  minutes: number;
-  jobs: {
-    repository: string | null;
-    workflow: string | null;
-    job: string | null;
-    minutes: number;
-  }[];
 }
 
 /** Whether the provider says its plan has no free minutes, so a minutes limit has nothing to count. */

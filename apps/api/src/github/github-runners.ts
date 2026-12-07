@@ -22,6 +22,7 @@ import {
 } from "./runners-api.ts";
 import { hostedProviderOf } from "@relayrunner/providers";
 import { routeIdFromLabels } from "../routing/routing.ts";
+import type { RunnerGroupBlock } from "@relayrunner/api-types";
 
 export const ROUTING_LABEL_PREFIX = "rr-runner-";
 // 8 lowercase hex characters. Distinct from a route's `rr-<12 hex>` label.
@@ -127,11 +128,14 @@ function toGroupAccess(group: RunnerGroup, repositoryIds: number[] | null): Grou
  * `public` (the group doesn't allow public repos), `private_only`, or `not_selected` (missing from
  * a `selected` group's list). Workflow limits aren't checked here.
  */
-export function groupBlocksRepo(access: GroupAccess, repo: { id: number; private: boolean }) {
-  if (!repo.private && !access.allowsPublicRepositories) return "public" as const;
-  if (!repo.private && access.visibility === "private") return "private_only" as const;
+export function groupBlocksRepo(
+  access: GroupAccess,
+  repo: { id: number; private: boolean },
+): RunnerGroupBlock | null {
+  if (!repo.private && !access.allowsPublicRepositories) return "public";
+  if (!repo.private && access.visibility === "private") return "private_only";
   if (access.visibility === "selected" && !access.repositoryIds?.includes(repo.id))
-    return "not_selected" as const;
+    return "not_selected";
   return null;
 }
 

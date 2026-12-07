@@ -38,6 +38,8 @@ import {
   type RunnerKey,
   type RunnerOrder,
   type FreeMinutesProvider,
+  MACHINE_RUNNER_NOUNS,
+  type MachineRunners,
 } from "@relayrunner/runner-order";
 import type {
   RouteWalk,
@@ -47,9 +49,9 @@ import type {
   MachineUnhealthy,
   NotSharedMachine,
 } from "@relayrunner/activity";
-import type { AccountUsage } from "../providers/actions-billing.ts";
 import { minutesCheck, type MinutesSkip, type MinutesUsage } from "./minutes-rule.ts";
 import { context, dictionary, scalar } from "./pipeline-context.ts";
+import type { AccountUsage } from "@relayrunner/api-types";
 
 export const ROUTE_LABEL_PREFIX = "rr-";
 // 12 lowercase hex characters.
@@ -684,8 +686,11 @@ export const sameLogin = (a: string, b: string) => a.toLowerCase() === b.toLower
 export type { SkipReason } from "@relayrunner/activity";
 import {
   accessText,
+  fullText,
   heldText,
+  minutesText,
   MOVE_REASONS,
+  notSharedText,
   type MoveReason,
   type ProviderAccess,
   type ProviderHeld,
@@ -699,6 +704,8 @@ import {
 } from "@relayrunner/activity";
 
 export interface SkippedStep {
+  // A Self-hosted step narrowed to personal or shared runners.
+  runners?: MachineRunners;
   // no_size: the platform a shaped relay asked for (RouteRequest.platform).
   platform?: ShapePlatform;
   key: RunnerKey;
@@ -727,14 +734,14 @@ export interface SkippedStep {
   vcpus?: number;
 }
 
-// What the job's GitHub account has spent on a hosted provider this month (src/providers/provider-spend.ts).
+// What the job's GitHub account has spent on a hosted provider this month (src/providers/prices/provider-spend.ts).
 export type SpendCheck = (key: HostedProviderId) => Promise<{ account: string; spentUsd: number }>;
 
-// Whether a hosted provider's plan has job starts left (src/providers/boat-limits.ts): null when it does or
+// Whether a hosted provider's plan has job starts left (src/providers/connections/boat-limits.ts): null when it does or
 // can't be read, or the window that ran out. Only providers whose plans cap starts ever say no.
 export type StartCheck = (key: HostedProviderId) => Promise<StartLimit | null>;
 
-// Whether a hosted provider would hold the job rather than run it (src/providers/groundbox-account.ts): null
+// Whether a hosted provider would hold the job rather than run it (src/providers/connections/groundbox-account.ts): null
 // when it would run it or can't be read. Only providers whose connection says so ever say no.
 export type HeldCheck = (key: HostedProviderId) => Promise<ProviderHeld | null>;
 
@@ -887,7 +894,8 @@ export async function decideRoute(
   job: RouteRequest,
   // `ignoreHealth`: when nothing else can take the job, a machine skipped for failing jobs in setup
   // may still take it.
-  pickMachine: (ignoreHealth?: boolean) => Promise<MachinePick>,
+  // `runners`: only that kind of machine, for a Self-hosted step narrowed to one.
+  pickMachine: (ignoreHealth?: boolean, runners?: MachineRunners) => Promise<MachinePick>,
   githubUsage: () => Promise<AccountUsage | null> = async () => null,
   health: HealthCheck = async () => null,
   spend: SpendCheck = async () => ({ account: "", spentUsd: 0 }),
@@ -910,22 +918,24 @@ export async function decideRoute(
     const { key } = step;
     if (step.skipped) skipped.push({ key, reason: "turned_off" });
     else if (key === "machine") {
-      if (job.machine.length === 0) skipped.push({ key, reason: "not_configured" });
-      else if (!job.private) skipped.push({ key, reason: "public_repo" });
+      const { runners } = step;
+      const skip = (skip: Omit<SkippedStep, "key">) =>
+        skipped.push({ key, ...skip, ...(runners && { runners }) });
+      if (job.machine.length === 0) skip({ reason: "not_configured" });
+      else if (!job.private) skip({ reason: "public_repo" });
       else {
-        const pick = await pickMachine();
+        const pick = await pickMachine(false, runners);
         if (typeof pick === "string") return { runner: pick, step: key, skipped, notInOrder };
         if (pick && "notShared" in pick && pick.notShared.length > 0)
-          skipped.push({ key, reason: "machine_not_shared", notShared: pick.notShared });
+          skip({ reason: "machine_not_shared", notShared: pick.notShared });
         else if (pick && "paused" in pick && pick.paused.length > 0)
-          skipped.push({ key, reason: "machine_paused", paused: pick.paused });
+          skip({ reason: "machine_paused", paused: pick.paused });
         else if (pick && "full" in pick && pick.full.length > 0)
-          skipped.push({ key, reason: "machine_full", full: pick.full });
-        else if (pick && "rateLimited" in pick)
-          skipped.push({ key, reason: "github_rate_limited" });
+          skip({ reason: "machine_full", full: pick.full });
+        else if (pick && "rateLimited" in pick) skip({ reason: "github_rate_limited" });
         else if (pick && "unhealthy" in pick)
-          skipped.push({ key, reason: "machine_unhealthy", unhealthyMachines: pick.unhealthy });
-        else skipped.push({ key, reason: "no_machine" });
+          skip({ reason: "machine_unhealthy", unhealthyMachines: pick.unhealthy });
+        else skip({ reason: "no_machine" });
       }
     } else if (key === "github") {
       if (job.github.length === 0) skipped.push({ key, reason: "not_configured" });
@@ -1020,7 +1030,7 @@ export async function decideRoute(
     (step) => step.reason === "provider_unhealthy" || step.reason === "machine_unhealthy",
   );
   if (fallback >= 0 && skipped[fallback].key === "machine") {
-    const pick = await pickMachine(true);
+    const pick = await pickMachine(true, skipped[fallback].runners);
     if (typeof pick === "string")
       return { runner: pick, step: "machine", skipped: skipped.slice(0, fallback), notInOrder };
     fallback = skipped.findIndex((step) => step.reason === "provider_unhealthy");
@@ -1065,6 +1075,7 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
   const parts = ranked.map(
     ({
       key,
+      runners,
       reason,
       paused = [],
       notShared = [],
@@ -1088,9 +1099,10 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
         case "no_machine": {
           const labels = job.machine.filter((label) => label.toLowerCase() !== "self-hosted");
           const wants = [...labels, ...(job.cpus ? [`${job.cpus}+ CPUs`] : [])];
+          const kind = runners ? MACHINE_RUNNER_NOUNS[runners] : "self-hosted machine";
           return wants.length === 0
-            ? "no self-hosted machine is online and idle"
-            : `no self-hosted machine with ${wants.join(", ")} is online and idle`;
+            ? `no ${kind} is online and idle`
+            : `no ${kind} with ${wants.join(", ")} is online and idle`;
         }
         case "machine_paused":
           return paused.length === 1
@@ -1170,49 +1182,4 @@ export function noRunnerLead(reason: string) {
   const prefix = `${NO_RUNNER}: `;
   const text = reason.startsWith(prefix) ? reason.slice(prefix.length) : reason;
   return text.split("; ")[0].replace(/`/g, "").replace(/\.$/, "");
-}
-
-/** "atticus-mbp only runs Atticus's jobs", or for several, "a and b only run their owners' jobs". */
-export function notSharedText(machines: NotSharedMachine[]): string {
-  if (machines.length === 1) {
-    const [{ machine, owner }] = machines;
-    return `${machine} only runs ${owner ? `${owner}'s` : "its owner's"} jobs`;
-  }
-  const names = machines.map((m) => m.machine);
-  const list =
-    names.length === 2
-      ? names.join(" and ")
-      : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-  return `${list} only run their owners' jobs`;
-}
-
-/** "atticus-mbp is full (2 of 2 running)", or for several, "every machine that fits is full (…)". */
-export function fullText(machines: FullMachine[]): string {
-  if (machines.length === 1) {
-    const [{ machine, running, slots }] = machines;
-    return `${machine} is full (${running} of ${slots} running)`;
-  }
-  const each = machines.map((m) => `${m.machine} ${m.running} of ${m.slots}`).join(", ");
-  return `every machine that fits is full (${each} running)`;
-}
-
-const count = (n: number) => Math.round(n).toLocaleString("en-US");
-
-/**
- * "relayrunner has used 1,640 of its 2,000 included minutes (82%), past the 80% limit", or for
- * Blacksmith "relayrunner has used 2,450 of its 3,000 free Blacksmith minutes (82%), …".
- */
-export function minutesText(
-  reason: "minutes_limit" | "minutes_runway",
-  minutes: SkippedStep["minutes"],
-  key: RunnerKey = "github",
-): string {
-  if (!minutes) return `${RUNNER_LABELS[key]} is past its minutes limit`;
-  const { account, usedMinutes, quotaMinutes, percent, burnRatePerHour } = minutes;
-  const free = key !== "github";
-  const kind = free ? `free ${RUNNER_LABELS[key]} minutes` : "included minutes";
-  const used = `${account || "This workspace"} has used ${count(usedMinutes)} of its ${count(quotaMinutes)} ${kind} (${Math.floor((usedMinutes / quotaMinutes) * 100)}%)`;
-  return reason === "minutes_limit"
-    ? `${used}, past the ${percent}% limit`
-    : `${used}, and at ${count(burnRatePerHour ?? 0)} minutes an hour it could run out before ${free ? `${RUNNER_LABELS[key]}'s usage` : "GitHub's billing"} catches up`;
 }

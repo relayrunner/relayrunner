@@ -1,5 +1,6 @@
 import {
   byRunnerKey,
+  MACHINE_RUNNERS,
   RETRY_RUNNERS,
   RUNNER_KEYS,
   retrySettingsSchema,
@@ -248,6 +249,8 @@ export const RouteWalk = z.object({
   skipped: z.array(
     z.object({
       key: z.enum(RUNNER_KEYS),
+      // A Self-hosted step narrowed to personal or shared runners.
+      runners: z.enum(MACHINE_RUNNERS).optional(),
       // Walks kept before other hosted providers say not_blacksmith_label.
       reason: z.preprocess(
         (reason) => (reason === "not_blacksmith_label" ? "not_provider_label" : reason),
@@ -331,10 +334,16 @@ export const ActivityEvent = z.discriminatedUnion("type", [
     type: z.literal("machine.resumed"),
     data: z.object({ ...machineData, ...changeData }),
   }),
-  // The machine's owner changed whose jobs it takes. Actor: the owner.
+  // The machine's owner changed whose jobs it takes. Actor: the owner. `via` is left out of
+  // events from before it was recorded.
   z.object({
     type: z.literal("machine.sharing_changed"),
-    data: z.object({ ...machineData, sharing: z.enum(MACHINE_SHARING) }),
+    data: z.object({
+      ...machineData,
+      sharing: z.enum(MACHINE_SHARING),
+      ...changeData,
+      via: changeData.via.optional(),
+    }),
   }),
   // The machine's owner put it in this workspace, or took it out (#363): it takes jobs here, or
   // stops. Actor: the owner.
@@ -386,6 +395,11 @@ export const ActivityEvent = z.discriminatedUnion("type", [
     type: z.literal("settings.ai"),
     data: z.object({ ...changeData, enabled: z.boolean() }),
   }),
+  // Whether the Router skips hosted runner types that stop picking up jobs.
+  z.object({
+    type: z.literal("settings.skip_unhealthy"),
+    data: z.object({ ...changeData, enabled: z.boolean() }),
+  }),
   // Someone let their own agent change settings in this workspace, or stopped it (Settings →
   // Agents). `client` is the agent's app as it registered itself, such as "Claude Code".
   z.object({
@@ -417,6 +431,17 @@ export const ActivityEvent = z.discriminatedUnion("type", [
       target: z.enum(["endpoint", "bucket"]),
       change: z.enum(["place", "key"]),
       name: z.string(),
+    }),
+  }),
+  // An owner or admin of a provider's own workspace changed its listing on the Provider page: its
+  // text and links, its compliance details, its price file (set or removed), or took it off the
+  // Providers page.
+  z.object({
+    type: z.literal("settings.provider_listing"),
+    data: z.object({
+      ...changeData,
+      provider: z.string(),
+      change: z.enum(["listing", "compliance", "price_file", "price_file_removed", "hidden"]),
     }),
   }),
   // Someone left the workspace (`left`): their GitHub sign-in can no longer see its installation

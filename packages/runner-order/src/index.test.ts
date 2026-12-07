@@ -1,10 +1,13 @@
 import { describe, expect, test } from "vitest";
+import { z } from "zod";
 import {
   DEFAULT_RUNNER_ORDER,
   isAutoRelay,
   noSizeText,
+  orderMachineRunners,
   preferFirst,
   readRunnerOrder,
+  rejectUnsupportedStepFields,
   relayInputs,
   resolveAutoInputs,
   type RunnerOrder,
@@ -50,6 +53,42 @@ describe("runnerOrderSchema", () => {
     });
   });
 
+  test("personal and shared runners may be separate steps, each once", () => {
+    const split = {
+      steps: [
+        { key: "machine", runners: "personal" },
+        { key: "github" },
+        { key: "machine", runners: "shared" },
+      ],
+    };
+    expect(runnerOrderSchema.parse(split)).toEqual(split);
+    const overlap = runnerOrderSchema.safeParse({
+      steps: [{ key: "machine" }, { key: "machine", runners: "shared" }],
+    });
+    expect(overlap.error?.issues[0]?.message).toBe("Shared runners are already in the order.");
+  });
+
+  test("orderMachineRunners says which one kind of machine the order takes", () => {
+    expect(orderMachineRunners({ steps: [{ key: "machine" }] })).toBeUndefined();
+    expect(orderMachineRunners({ steps: [{ key: "machine", runners: "shared" }] })).toBe("shared");
+    expect(
+      orderMachineRunners({
+        steps: [
+          { key: "machine", runners: "shared", skipped: true },
+          { key: "machine", runners: "personal" },
+        ],
+      }),
+    ).toBe("personal");
+    expect(
+      orderMachineRunners({
+        steps: [
+          { key: "machine", runners: "shared" },
+          { key: "machine", runners: "personal" },
+        ],
+      }),
+    ).toBeUndefined();
+  });
+
   test("a hosted provider may come back any number of times, with any cap", () => {
     const steps = [
       { key: "blacksmith", limit: { percent: 50 } },
@@ -80,6 +119,28 @@ describe("runnerOrderSchema", () => {
   test("only GitHub-hosted and Blacksmith take a minutes limit", () => {
     const parsed = runnerOrderSchema.parse({ steps: [{ key: "depot", limit: { percent: 80 } }] });
     expect(parsed).toEqual({ steps: [{ key: "depot" }] });
+  });
+
+  test("an order sent to be saved can't carry what its provider doesn't take", () => {
+    const input = z.unknown().superRefine(rejectUnsupportedStepFields).pipe(runnerOrderSchema);
+    const issues = (steps: unknown[]) =>
+      input.safeParse({ steps }).error?.issues.map(({ path, message }) => ({ path, message }));
+    expect(issues([{ key: "depot", limit: { percent: 80 } }])).toEqual([
+      { path: ["steps", 0, "limit"], message: "Depot doesn't take a minutes limit." },
+    ]);
+    expect(issues([{ key: "github" }, { key: "machine", spendLimit: { usd: 5 } }])).toEqual([
+      { path: ["steps", 1, "spendLimit"], message: "Self-hosted doesn't take a spend limit." },
+    ]);
+    expect(issues([{ key: "github", runners: "personal" }])).toEqual([
+      { path: ["steps", 0, "runners"], message: "Only Self-hosted steps take runners." },
+    ]);
+    expect(
+      issues([
+        { key: "machine", runners: "shared" },
+        { key: "blacksmith", limit: { percent: 50 } },
+        { key: "depot", spendLimit: { usd: 5 } },
+      ]),
+    ).toBeUndefined();
   });
 
   test("a limit is a whole percent from 1 to 100", () => {

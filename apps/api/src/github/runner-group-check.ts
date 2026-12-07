@@ -10,16 +10,7 @@ import { type Db, schema } from "../db/index.ts";
 import { appInstallationToken } from "./github-app.ts";
 import { DEFAULT_RUNNER_GROUP_ID } from "./runners-api.ts";
 import { fetchOneGroupAccess, groupBlocksRepo } from "./github-runners.ts";
-
-type Block = NonNullable<ReturnType<typeof groupBlocksRepo>>;
-
-export interface RunnerGroupCheck {
-  groupName: string;
-  /** The group's page on GitHub, where an org owner changes Repository access. */
-  settingsUrl: string;
-  /** Each repo the group leaves out, and why. */
-  blocked: { repositoryId: number; block: Block }[];
-}
+import type { RunnerGroupCheck } from "@relayrunner/api-types";
 
 /** Null for a personal account, which has no runner groups. */
 export async function runnerGroupCheck(

@@ -3,7 +3,7 @@ import {
   renderDeadLetterAlertEmail,
   renderFeedbackEmail,
   renderHealthAlertEmail,
-  renderIntegrationProblemEmail,
+  renderWorkspaceProblemEmail,
   renderPriceCheckEmail,
   renderMachineConnectedEmail,
   renderMachineTakenOverEmail,
@@ -138,17 +138,25 @@ describe("templates", () => {
   });
 
   it("integration problem names the provider and links to its fix, escaping the workspace", () => {
-    const email = renderIntegrationProblemEmail({
-      kind: "provider-token",
-      providerName: "Depot",
+    const email = renderWorkspaceProblemEmail({
+      problems: [
+        {
+          kind: "provider-token",
+          providerName: "Depot",
+        },
+      ],
       workspace: "<Acme>",
       dashboardUrl: "https://app.example",
     });
     expect(email.subject).toBe("Depot rejected its API token (<Acme>)");
     expect(email.text).toContain("https://app.example/settings/providers");
     expect(email.html).not.toContain("<Acme>");
-    const reminder = renderIntegrationProblemEmail({
-      kind: "telemetry-paused",
+    const reminder = renderWorkspaceProblemEmail({
+      problems: [
+        {
+          kind: "telemetry-paused",
+        },
+      ],
       workspace: "Acme",
       dashboardUrl: "https://app.example",
       reminder: true,
@@ -157,11 +165,15 @@ describe("templates", () => {
   });
 
   it("integration problem says a GitHub minutes limit is off and what fixes it", () => {
-    const email = renderIntegrationProblemEmail({
-      kind: "github-minutes-unread",
-      account: "acme",
-      accountType: "Organization",
-      reason: "missing_permission",
+    const email = renderWorkspaceProblemEmail({
+      problems: [
+        {
+          kind: "github-minutes-unread",
+          account: "acme",
+          accountType: "Organization",
+          reason: "missing_permission",
+        },
+      ],
       workspace: "Acme",
       dashboardUrl: "https://app.example",
     });
@@ -171,32 +183,87 @@ describe("templates", () => {
   });
 
   it("machine problem says why jobs skip it and links to its runner panel", () => {
-    const email = renderIntegrationProblemEmail({
-      kind: "machine-unhealthy",
-      machine: "build-box",
-      machineId: "m1",
-      cause: "disk_full",
-      failures: 1,
-      skipping: true,
+    const email = renderWorkspaceProblemEmail({
+      problems: [
+        {
+          kind: "machine-unhealthy",
+          machine: "build-box",
+          machineId: "m1",
+          cause: "disk_full",
+          failures: 1,
+          skipping: true,
+        },
+      ],
       workspace: "Acme",
       dashboardUrl: "https://app.example",
     });
     expect(email.subject).toBe("build-box's disk is full (Acme)");
     expect(email.text).toContain("sending its jobs to the next runner in your order");
     expect(email.text).toContain("https://app.example/runners?runner=machine%3Am1");
-    const off = renderIntegrationProblemEmail({
-      kind: "machine-unhealthy",
-      machine: "build-box",
-      machineId: "m1",
-      cause: "setup_failed",
-      failures: 3,
-      skipping: false,
+    const off = renderWorkspaceProblemEmail({
+      problems: [
+        {
+          kind: "machine-unhealthy",
+          machine: "build-box",
+          machineId: "m1",
+          cause: "setup_failed",
+          failures: 3,
+          skipping: false,
+        },
+      ],
       workspace: "Acme",
       dashboardUrl: "https://app.example",
     });
     expect(off.subject).toBe("Jobs keep failing in setup on build-box (Acme)");
     expect(off.text).toContain("build-box's last 3 jobs failed");
     expect(off.text).toContain("jobs keep going to it");
+  });
+
+  it("runner problems batch into one email per workspace, with a one-click unsubscribe", () => {
+    const now = Date.now();
+    const one = renderWorkspaceProblemEmail({
+      problems: [
+        {
+          kind: "runner-offline",
+          machine: "build-box",
+          machineId: "m1",
+          since: new Date(now - 40 * 60_000),
+        },
+      ],
+      workspace: "Acme",
+      slug: "acme",
+      dashboardUrl: "https://app.example",
+      unsubscribeUrl: "https://app.example/api/unsubscribe/t",
+    });
+    expect(one.subject).toBe("build-box is offline (Acme)");
+    expect(one.text).toContain("offline for 40 minutes");
+    expect(one.text).toContain("https://app.example/runners?runner=machine%3Am1&workspace=acme");
+    expect(one.headers?.["List-Unsubscribe"]).toBe("<https://app.example/api/unsubscribe/t>");
+
+    const many = renderWorkspaceProblemEmail({
+      problems: [
+        { kind: "runner-low-disk", machine: "build-box", machineId: "m1", freeGb: 3.2 },
+        { kind: "runner-removed", machine: "old-box", machineId: "m2" },
+      ],
+      workspace: "Acme",
+      dashboardUrl: "http://localhost:5173",
+      unsubscribeUrl: "http://localhost:5173/api/unsubscribe/t",
+    });
+    expect(many.subject).toBe("2 things need a look (Acme)");
+    expect(many.text).toContain("build-box has 3.2 GB of disk left");
+    expect(many.text).toContain("GitHub no longer lists old-box");
+    // Email Sending only takes https unsubscribe links.
+    expect(many.headers).toBeUndefined();
+  });
+
+  it("unroutable jobs link to the Router page", () => {
+    const email = renderWorkspaceProblemEmail({
+      problems: [{ kind: "jobs-unroutable", count: 4 }],
+      workspace: "Acme",
+      dashboardUrl: "https://app.example",
+    });
+    expect(email.subject).toBe("4 jobs couldn't be routed (Acme)");
+    expect(email.text).toContain("https://app.example/router");
   });
 
   it("price check lists changes and unreadable pages", () => {

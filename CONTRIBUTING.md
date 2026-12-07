@@ -11,20 +11,21 @@ This is a pnpm workspace. The apps are deployed as Cloudflare Workers, except th
 | [`apps/api`](apps/api)           | The gateway: auth, workspaces, routing, the webhook queue consumer and the Durable Objects. |
 | [`apps/web`](apps/web)           | The dashboard, a React SPA that reaches the API over a service binding.                     |
 | [`apps/webhooks`](apps/webhooks) | Verifies GitHub webhook deliveries and queues them for the API.                             |
-| [`apps/agents`](apps/agents)     | The MCP server agents connect to, read-only, at agents.relayrunner.app/mcp.                 |
+| [`apps/agents`](apps/agents)     | The MCP server agents connect to, read-only, at agents.relayrunner.dev/mcp.                 |
 | [`apps/cli`](apps/cli)           | The `relayrunner` CLI, in Rust, that connects a machine to a workspace.                     |
 | [`apps/mac`](apps/mac)           | RelayRunner for Mac, a menu bar app that runs the CLI's `connect` for you.                  |
 | [`apps/site`](apps/site)         | The public site at [relayrunner.dev](https://relayrunner.dev): landing page and docs.       |
 
-| Package                                                  | What it is                                                             |
-| -------------------------------------------------------- | ---------------------------------------------------------------------- |
-| [`packages/access`](packages/access)                     | Cloudflare Access JWT checks and the gate for operator `/admin` views. |
-| [`packages/activity`](packages/activity)                 | Activity log event schemas and feed types shared by the API and web.   |
-| [`packages/email`](packages/email)                       | Transactional email templates.                                         |
-| [`packages/github-webhooks`](packages/github-webhooks)   | Webhook signature checks and the compact queue message format.         |
-| [`packages/lint-runner`](packages/lint-runner)           | The lint container image and its protocol with the API.                |
-| [`packages/machine-protocol`](packages/machine-protocol) | Messages between a connected machine and the gateway.                  |
-| [`packages/runner-order`](packages/runner-order)         | The runner order schema, defaults and labels.                          |
+| Package                                                  | What it is                                                              |
+| -------------------------------------------------------- | ----------------------------------------------------------------------- |
+| [`packages/access`](packages/access)                     | Cloudflare Access JWT checks and the gate for operator `/admin` views.  |
+| [`packages/activity`](packages/activity)                 | Activity log event schemas and feed types shared by the API and web.    |
+| [`packages/billing`](packages/billing)                   | The Stripe client, webhook checks and event handling.                   |
+| [`packages/email`](packages/email)                       | Transactional email templates and the list of emails people can choose. |
+| [`packages/github-webhooks`](packages/github-webhooks)   | Webhook signature checks and the compact queue message format.          |
+| [`packages/lint-runner`](packages/lint-runner)           | The lint container image and its protocol with the API.                 |
+| [`packages/machine-protocol`](packages/machine-protocol) | Messages between a connected machine and the gateway.                   |
+| [`packages/runner-order`](packages/runner-order)         | The runner order schema, defaults and labels.                           |
 
 Each app and package has its own README. Longer write-ups live in [`docs/`](docs): [Cloudflare Access](docs/cloudflare-access.md), the [GitHub App](docs/github-app.md) and the [pick runner](docs/architecture/pick-runner.md).
 

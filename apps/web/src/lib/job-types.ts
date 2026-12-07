@@ -1,46 +1,10 @@
 import { api } from "@/lib/api";
-import {
-  addInside,
-  addParts,
-  emptyInside,
-  type Inside,
-  type PartTimes,
-  type SetupItem,
-} from "./job-phases.ts";
+import { addInside, addParts, emptyInside, type Inside } from "./job-phases.ts";
 import { DAY_MS, JOB_TYPE_LABELS, type JobType } from "./job-times.ts";
 import { zoneOffset } from "./time-zone.ts";
 import { reportQuery, type TimeRange } from "./time-range.ts";
-/** One job's run time over the window (GET /api/job-times/types). */
-export type JobTypeTime = {
-  repository: string;
-  workflow: string | null;
-  /** A matrix job's legs are added up under their shared name. */
-  job: string;
-  /** Null until the AI model has read the job, or when it wasn't sure. */
-  type: JobType | null;
-  runs: number;
-  ms: number;
-  /** Run time in the window just as long before; null when timings don't go back that far. */
-  priorMs: number | null;
-  /** Run time on each day of the window, oldest first. */
-  byDay: number[];
-  /** Runs that reported their steps, and those steps' time by part. */
-  stepped: number;
-  parts: PartTimes;
-  /** The setup the job has a cache step for. */
-  cached: SetupItem[];
-};
-
-export type JobTypeTimes = {
-  days: number;
-  /** The first day's local midnight, in epoch ms. */
-  start: number;
-  /** Whether the AI model may read this workspace's jobs. */
-  ai: boolean;
-  /** Whether jobs carry priorMs. */
-  compare: boolean;
-  jobs: JobTypeTime[];
-};
+import type { JobTypeTime, JobTypeTimes } from "@relayrunner/api-types";
+export type { JobTypeTime, JobTypeTimes };
 
 export function getJobTypeTimes(range: TimeRange) {
   const query = reportQuery(range, { utcOffset: String(zoneOffset(Date.now())) });

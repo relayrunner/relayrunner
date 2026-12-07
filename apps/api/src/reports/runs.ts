@@ -14,14 +14,20 @@ import { environmentFor, nameMachines } from "./environments.ts";
 import { DURATION_MS, inWorkspace, PICK, RAN_ON_RUNNER } from "./job-sql.ts";
 import type { RouteWalk } from "@relayrunner/activity";
 import {
-  explicitAgent,
+  agentColumn,
+  explicitAgents,
   type PerformanceReport,
-  type RunAgent,
   type RunFilters,
+  type Run,
+  type RunHeader,
+  type RunJob,
+  type RunsReport,
+  type RunStatus,
+  type TypicalTime,
   runAgent,
 } from "@relayrunner/api-types";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { findInstallation } from "../github/installations.ts";
 import {
@@ -31,7 +37,6 @@ import {
   quantile,
   type Stat,
   statOf,
-  type TypicalTime,
   typicalJobTimes,
   typicalKey,
 } from "./job-times.ts";
@@ -43,6 +48,7 @@ import { jobKey, picksForJobs } from "../routing/route-decisions.ts";
 import { workflowCosts } from "./workflow-compare.ts";
 import { rowMatches } from "./run-filters.ts";
 import { cached, SETTLED_MS, settledWindow } from "../report-cache.ts";
+import type { LiveJob, LiveJobs } from "@relayrunner/api-types";
 
 type WorkflowRunMessage = Extract<WebhookMessage, { event: "workflow_run" }>;
 
@@ -62,12 +68,22 @@ export async function recordWorkflowRun(db: Db, message: WorkflowRunMessage): Pr
   const { installationId, run } = message;
   if (!installationId || !(await findInstallation(db, installationId))) return false;
   const values = workflowRunValues(message);
+  // What an attempt never changes stays out of the update: those columns are indexed, and D1 bills
+  // a write to each index an update names.
+  const {
+    installationId: _installation,
+    repositoryId: _repository,
+    headBranch: _branch,
+    headSha: _sha,
+    runStartedAt: _started,
+    ...changing
+  } = values;
   await db
     .insert(table)
     .values({ id: run.id, runAttempt: run.runAttempt, ...values })
     .onConflictDoUpdate({
       target: [table.id, table.runAttempt],
-      set: { ...values, updatedAt: new Date() },
+      set: { ...changing, updatedAt: new Date() },
       setWhere: sql`excluded.github_updated_at >= ${table.githubUpdatedAt}`,
     });
   return true;
@@ -94,9 +110,11 @@ export function workflowRunValues(message: WorkflowRunMessage) {
     headBranch: run.headBranch,
     headSha: run.headSha,
     pullRequestNumber: run.pullRequestNumber,
-    agent: explicitAgent(
-      [run.startedBy?.login, run.triggeredBy?.login, run.actorLogin],
-      run.headCommitMessage,
+    agent: agentColumn(
+      explicitAgents(
+        [run.startedBy?.login, run.triggeredBy?.login, run.actorLogin],
+        run.headCommitMessage,
+      ),
     ),
     status: run.status,
     conclusion: run.conclusion,
@@ -120,58 +138,6 @@ export function purgeOldWorkflowRuns(
   return archive.runs
     ? archiveOldRuns(db, archive.runs, cutoff)
     : purgeBefore(db, table, table.githubUpdatedAt, cutoff);
-}
-
-type RunStatus = "queued" | "in_progress" | "completed";
-
-export interface Run {
-  repositoryId: number;
-  repository: string;
-  runId: number;
-  runAttempt: number;
-  workflow: string | null;
-  /** The commit or PR title. Null for runs from before workflow_run was stored. */
-  title: string | null;
-  /** push, pull_request, schedule, ... Null when only job data is known. */
-  event: string | null;
-  actor: string | null;
-  /** The coding agent it came from, `likely` when only its branch name says so. */
-  agent: RunAgent | null;
-  /** The commit the run is for. Null when only job data is known. */
-  sha: string | null;
-  branch: string | null;
-  /** The repository's default branch when the run was stored, so lists can pin it. */
-  defaultBranch: string | null;
-  pullRequest: number | null;
-  url: string;
-  status: RunStatus;
-  /** GitHub's run conclusion, or one worked out from the jobs. Null until it completes. */
-  conclusion: string | null;
-  startedAt: number | null;
-  /** When the run last changed: its last job finished, or GitHub last updated it. */
-  updatedAt: number;
-  /** First job queued (or the run started) to last job finished. Null until it completes. */
-  wallMs: number | null;
-  /** Its finished jobs' run times added up: the CI time it used. */
-  jobMs: number;
-  /** Where its jobs ran, as environment keys. */
-  environments: string[];
-  /** A RelayRunner pick chose its runners. */
-  routed: boolean;
-  /** The workflow's usual time: the p90 of its successful runs, with FEW_RUNS+ of them. */
-  usualMs: number | null;
-  /** For a cancelled run, the newer run on the same branch that it was cancelled for. */
-  supersededBy: { runId: number; runAttempt: number } | null;
-}
-
-export interface RunsReport {
-  /** Days the usual times come from: the window, or the USUAL_DAYS up to its end if longer. */
-  days: number;
-  /** Environments the runs used, most used first. */
-  environments: Environment[];
-  runs: Run[];
-  /** More runs fell in the window than RUN_LIMIT. */
-  truncated: boolean;
 }
 
 interface JobGroup {
@@ -268,9 +234,12 @@ function runConclusion(github: string | null | undefined, jobs: JobConclusions |
   return github ?? (jobs ? conclusionOfJobs(jobs) : null);
 }
 
-function runStatus(status: string | undefined): RunStatus {
+// A run's status from its workflow_run row and whether any of its jobs has started. The ingress
+// drops GitHub's `in_progress` for runs (their jobs say the same, more often), so a run that isn't
+// completed is in progress once a job started. Rows stored before that can still say in_progress.
+function runStatus(status: string | undefined, jobStarted: boolean): RunStatus {
   if (status === undefined || status === "completed") return "completed";
-  return status === "in_progress" ? "in_progress" : "queued";
+  return status === "in_progress" || jobStarted ? "in_progress" : "queued";
 }
 
 const runKey = (repositoryId: number, runId: number, runAttempt: number) =>
@@ -351,7 +320,7 @@ export const workflowKey = (repositoryId: number, workflow: string | null) =>
  * `filters`, only the runs they match.
  */
 async function runSummaries(db: Db, workspaceId: string, window: Window, filters: RunFilters = {}) {
-  const [groups, rows] = await Promise.all([
+  const [groups, rows, going] = await Promise.all([
     db.all<JobGroup>(jobGroupsQuery(workspaceId, window)),
     db
       .select(summaryColumns)
@@ -363,7 +332,24 @@ async function runSummaries(db: Db, workspaceId: string, window: Window, filters
           sql`${table.githubUpdatedAt} < ${window.to}`,
         ),
       ),
+    // Runs with a job running now. Finished jobs are in `groups`.
+    db
+      .selectDistinct({
+        repositoryId: timing.repositoryId,
+        runId: timing.runId,
+        runAttempt: timing.runAttempt,
+      })
+      .from(timing)
+      .where(
+        and(
+          isNull(timing.completedAt),
+          isNotNull(timing.startedAt),
+          inWorkspace(workspaceId),
+          sql`not ${PICK}`,
+        ),
+      ),
   ]);
+  const running = new Set(going.map((run) => runKey(run.repositoryId, run.runId, run.runAttempt)));
 
   // First the cheap parts of every run: enough for the usual times and the order.
   const sources = new Map<string, { group?: JobGroup; row?: SummaryRow }>();
@@ -374,11 +360,11 @@ async function runSummaries(db: Db, workspaceId: string, window: Window, filters
     sources.set(key, { ...sources.get(key), row });
   }
   const summaries = [];
-  for (const { group, row } of sources.values()) {
+  for (const [key, { group, row }] of sources) {
     // A run seen only as a pick (its jobs still running, no workflow_run yet) has nothing to show.
     if (!row && !Number(group?.jobs)) continue;
     if (!rowMatches(filters, row, row?.workflowName ?? group?.workflow_name ?? null)) continue;
-    const status = runStatus(row?.status);
+    const status = runStatus(row?.status, Number(group?.jobs) > 0 || running.has(key));
     const startedAt = row?.runStartedAt?.getTime() ?? group?.first_queued ?? null;
     const completedAt =
       status === "completed"
@@ -601,39 +587,6 @@ export async function listRuns(
   };
 }
 
-export interface RunJob {
-  id: number;
-  name: string;
-  /**
-   * Environment key: where it ran, or for a queued job the runner it's waiting for. Null for a job
-   * that finished without a runner taking it.
-   */
-  environment: string | null;
-  status: RunStatus;
-  conclusion: string | null;
-  queuedAt: number | null;
-  startedAt: number | null;
-  completedAt: number | null;
-  /** How long the job usually takes where it runs, when it has FEW_RUNS+ successful runs there. */
-  typical: TypicalTime | null;
-}
-
-/** What a run's detail says about the run itself, for when the run list hasn't loaded it. */
-export type RunHeader = Pick<
-  Run,
-  | "repository"
-  | "workflow"
-  | "title"
-  | "event"
-  | "actor"
-  | "sha"
-  | "branch"
-  | "pullRequest"
-  | "url"
-  | "status"
-  | "conclusion"
->;
-
 /**
  * One run attempt's jobs from job_timing, picks left out: finished ones and ones still queued or
  * running. Oldest queued first. Jobs that wait on others (`needs:`) only show once GitHub queues
@@ -683,7 +636,10 @@ export async function runJobs(
   if (repository) {
     // Without a workflow_run row, the run is going while any of its jobs is.
     const status = row
-      ? runStatus(row.status)
+      ? runStatus(
+          row.status,
+          rows.some((each) => each.startedAt),
+        )
       : rows.some((each) => !each.completedAt)
         ? "in_progress"
         : "completed";
@@ -751,36 +707,6 @@ export async function runJobs(
       (a, b) => (a.queuedAt ?? Infinity) - (b.queuedAt ?? Infinity) || a.name.localeCompare(b.name),
     ),
   };
-}
-
-/** A job still going: running on a runner, or queued and waiting for one. Times are epoch ms. */
-export interface LiveJob {
-  id: number;
-  repositoryId: number;
-  repository: string;
-  runId: number;
-  runAttempt: number;
-  workflow: string | null;
-  name: string;
-  /** Its runs-on labels. */
-  labels: string[];
-  /** Environment key: where it runs, or for a queued job the runner it's waiting for. */
-  environment: string;
-  queuedAt: number | null;
-  startedAt: number | null;
-  /**
-   * How long the job usually takes on its environment, when it has FEW_RUNS+ successful runs there.
-   * With startedAt, when it should finish.
-   */
-  typical: TypicalTime | null;
-}
-
-export interface LiveJobs {
-  environments: Environment[];
-  /** Running now, longest running first. */
-  running: LiveJob[];
-  /** Waiting for a runner, longest waiting first. */
-  queued: LiveJob[];
 }
 
 /** Jobs left unfinished longer than this are left out: GitHub never said they ended. */

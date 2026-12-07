@@ -96,6 +96,37 @@ describe("stepTimes", () => {
     ]);
   });
 
+  test("splits time between steps that ran at once and marks them", () => {
+    // A server in the background for the whole job, and two builds in a parallel group.
+    expect(
+      stepTimes([
+        step("Start server", "2026-11-20T10:00:00Z", "2026-11-20T10:02:00Z"),
+        step("Build web", "2026-11-20T10:00:00Z", "2026-11-20T10:01:00Z"),
+        step("Build api", "2026-11-20T10:00:00Z", "2026-11-20T10:00:30Z"),
+        step("Wait for all background steps", "2026-11-20T10:00:00Z", "2026-11-20T10:01:00Z"),
+        step("Run tests", "2026-11-20T10:01:00Z", "2026-11-20T10:02:00Z"),
+      ]),
+    ).toEqual([
+      // 30s shared by three, 30s by two, 60s by two.
+      ["Start server", 55, 1],
+      ["Build web", 25, 1],
+      ["Build api", 10, 1],
+      ["Run tests", 30, 1],
+    ]);
+  });
+
+  test("keeps a wait step that ran on its own", () => {
+    expect(
+      stepTimes([
+        step("Start database", "2026-11-20T10:00:00Z", "2026-11-20T10:00:05Z"),
+        step("Wait for postgres", "2026-11-20T10:00:05Z", "2026-11-20T10:00:25Z"),
+      ]),
+    ).toEqual([
+      ["Start database", 5],
+      ["Wait for postgres", 20],
+    ]);
+  });
+
   test("is null without steps", () => {
     expect(stepTimes(undefined)).toBeNull();
     expect(stepTimes([])).toBeNull();

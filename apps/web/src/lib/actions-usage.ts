@@ -1,58 +1,11 @@
 import { api } from "./api";
 import { shortDate, utcShortDate } from "./time-zone";
 import { count, exact } from "./utils";
+import type { AccountUsage, MinutesProjection } from "@relayrunner/api-types";
+export type { AccountUsage, MinutesProjection };
 
 // Each connected GitHub account's Actions minutes this billing cycle, read from GitHub billing
-// (#116, GET /api/usage/actions). Per account, never pooled: each has its own included quota. The
-// shape mirrors AccountUsage in apps/api/src/providers/actions-billing.ts.
-export type AccountUsageReason =
-  | "enterprise"
-  | "enterprise_permission"
-  | "missing_permission"
-  | "sign_in_needed"
-  | "unknown_plan"
-  | "not_read_yet"
-  | "error";
-
-export interface AccountUsage {
-  installationId: number;
-  accountLogin: string;
-  accountType: string;
-  status: "ok" | "not_available";
-  reason: AccountUsageReason | null;
-  plan: string | null;
-  // Included minutes from the plan (Free 2,000, Pro/Team 3,000). Null when unknown.
-  quotaMinutes: number | null;
-  // Private-repo minutes this cycle, in Linux 2-core minutes (a macOS minute counts ~10).
-  usedMinutes: number;
-  grossAmount: number;
-  // USD GitHub billed this cycle. Above 0: the account went past its included minutes.
-  netAmount: number;
-  burnRatePerHour: number | null;
-  budget: { amountUsd: number; preventFurtherUsage: boolean } | null;
-  cycleStart: string;
-  readAt: string | null;
-  // Whether the org installed RelayRunner Spend. Null for a personal account.
-  spendApp: boolean | null;
-  // The enterprise whose shared minutes these are, when the org is in one RelayRunner reads.
-  enterprise: string | null;
-  // With `enterprise`: this org's own share of the enterprise's used minutes.
-  orgUsedMinutes?: number;
-  // Where the cycle is headed at the recent pace (apps/api/src/providers/minutes-projection.ts).
-  // Null without a quota or on the cycle's first day.
-  projection?: MinutesProjection | null;
-}
-
-export interface MinutesProjection {
-  // runs_out: before the reset. over: already past the included minutes. surplus: a quarter or
-  // more will go unused. on_track: most get used, and they last.
-  outlook: "runs_out" | "over" | "surplus" | "on_track";
-  minutesPerDay: number;
-  // Quota minutes used by the reset at this pace.
-  projectedMinutes: number;
-  runsOutAt: string | null;
-  resetsAt: string;
-}
+// (#116, GET /api/usage/actions). Per account, never pooled: each has its own included quota.
 
 export interface ActionsUsage {
   accounts: AccountUsage[];

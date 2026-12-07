@@ -234,58 +234,111 @@ export function integrationCard({ id, name, url }) {
 }
 
 /**
- * The integrations index card: jobs split across runner clouds. On the right, a week of jobs with
- * each runner's share: the runners that cost nothing (your machines, the minutes plans include)
- * take the most, then the cheapest per-minute clouds. The shares are illustrative.
+ * The integrations index card: one workflow's jobs, each on the runner that's best at that kind of
+ * job, with the reason in the runner's label. The labels are the brand cards from /integrations
+ * (src/lib/strengths.ts holds the same colors). Sized to stay legible in X's ~500px-wide preview.
  */
-export function integrationsCard({ url }) {
+export function integrationsCard() {
   const c = dark;
-  const run = "#d29922";
-  const included = [
-    { id: "machines", name: "Personal runners", pct: 38, tone: c.go },
-    { id: "blacksmith", name: "Blacksmith", pct: 22, tone: "#2ea043" },
-    { id: "github", name: "GitHub-hosted", pct: 14, tone: "#238636" },
+  const rows = [
+    {
+      job: "lint",
+      id: "machines",
+      name: "Your machines",
+      color: "#3fb950",
+      why: "Free on the Mac you have",
+    },
+    {
+      job: "docker build",
+      id: "blacksmith",
+      name: "Blacksmith",
+      color: "#eef046",
+      why: "Fastest for Docker builds",
+    },
+    {
+      job: "ios archive",
+      id: "groundbox",
+      name: "Groundbox",
+      color: "#f0905a",
+      why: "Cheapest Mac builds",
+    },
+    // Boat's own brand blue (its logo tile), which is dark, so its text is white.
+    {
+      job: "unit tests",
+      id: "boat",
+      name: "Boat",
+      color: "#263fa9",
+      ink: "#fff",
+      why: "45× the builds per dollar",
+    },
+    { job: "arm64 tests", id: "depot", name: "Depot", why: "Top scores on Arm" },
   ];
-  const perMinute = [
-    { id: "depot", name: "Depot", pct: 12, tone: run },
-    { id: "ubicloud", name: "Ubicloud", pct: 9, tone: "#bb8009" },
-    { id: "namespace", name: "Namespace", pct: 5, tone: "#9e6a03" },
-  ];
-  const row = ({ id, name, pct, tone }) =>
+  const check = `data:image/svg+xml;base64,${Buffer.from(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#0b0d10" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>',
+  ).toString("base64")}`;
+  // A runner's label: its brand color, logo on a dark chip (as .brand-card does), name and reason.
+  const label = ({ id, name, color, ink, why }) =>
     h(
       "div",
-      { alignItems: "center", gap: 12, height: 44 },
-      img(provider(id), 28),
-      h("div", { width: 150, fontSize: 19, fontWeight: 700 }, name),
+      {
+        alignItems: "center",
+        gap: 12,
+        width: 350,
+        height: 72,
+        padding: "0 14px 0 11px",
+        borderRadius: 12,
+        background: color ?? "#000",
+        color: ink ?? (color ? "#0b0f14" : "#fff"),
+        border: `1px solid ${color ? "transparent" : "rgba(255, 255, 255, 0.22)"}`,
+      },
       h(
         "div",
-        { flex: 1, height: 12, borderRadius: 6, border: `1px solid ${c.line}`, background: c.lane },
-        // The biggest share (38%) nearly fills its track.
-        h("div", { width: `${Math.round((pct / 40) * 100)}%`, borderRadius: 6, background: tone }),
+        {
+          width: 40,
+          height: 40,
+          borderRadius: 10,
+          background: "#0b0f14",
+          alignItems: "center",
+          justifyContent: "center",
+          flexShrink: 0,
+        },
+        img(logoOf(id), 34),
       ),
-      h("div", { width: 48, justifyContent: "flex-end", ...mono(17, c.body, 500) }, `${pct}%`),
+      h(
+        "div",
+        { flexDirection: "column" },
+        h("div", { fontSize: 23, fontWeight: 700, letterSpacing: "-0.01em" }, name),
+        h("div", { fontSize: 19, fontWeight: 600, opacity: 0.82 }, why),
+      ),
     );
-  const group = (label, tag, rows) =>
+  const row = (r, i) =>
     h(
       "div",
-      { flexDirection: "column", gap: 2 },
+      { alignItems: "center", gap: 14, height: 88, borderTop: i ? `1px solid ${c.line}` : "none" },
       h(
         "div",
-        { alignItems: "center", gap: 10, marginBottom: 6 },
-        h("div", caps(c), label),
-        h("div", mono(14, c.mute), tag),
+        {
+          width: 24,
+          height: 24,
+          borderRadius: 12,
+          background: c.go,
+          alignItems: "center",
+          justifyContent: "center",
+          flexShrink: 0,
+        },
+        img(check, 18),
       ),
-      rows.map(row),
+      h("div", { flex: 1, ...mono(22, c.ink, 500) }, r.job),
+      label(r),
     );
   return h(
     "div",
     {
       width: 1200,
       height: 630,
-      position: "relative",
       alignItems: "center",
-      gap: 52,
-      padding: "0 72px",
+      gap: 40,
+      padding: "0 44px 0 64px",
       background: c.bg,
       color: c.ink,
       fontFamily: "Hanken Grotesk",
@@ -293,51 +346,39 @@ export function integrationsCard({ url }) {
     h(
       "div",
       { flexDirection: "column", flex: 1 },
-      brand(c),
+      brand(c, 28),
       h(
         "div",
         {
           flexDirection: "column",
-          marginTop: 40,
+          marginTop: 34,
           fontSize: 60,
           fontWeight: 700,
           lineHeight: 1.02,
           letterSpacing: "-0.045em",
         },
-        h("div", {}, "Split your CI across"),
-        h("div", { color: c.go }, "every runner cloud."),
+        h("div", {}, "Send each job"),
+        h("div", {}, "to the runner"),
+        h("div", { color: c.go }, "that's best at it."),
       ),
       h(
         "div",
-        { marginTop: 24, color: c.body, fontSize: 24, lineHeight: 1.45 },
-        "Each job goes to the cheapest runner with room: your machines, the minutes your plans include, then the lowest price per minute.",
+        { marginTop: 22, color: c.body, fontSize: 25, lineHeight: 1.4 },
+        "20+ runner clouds and your own machines, behind one CI router.",
       ),
     ),
     h(
       "div",
       {
         flexDirection: "column",
-        gap: 18,
-        width: 500,
+        width: 620,
         flexShrink: 0,
-        padding: "24px 26px",
-        borderRadius: 14,
+        padding: "12px 22px 4px",
+        borderRadius: 16,
         border: `1px solid ${c.line}`,
         background: "#0f1216",
       },
-      h(
-        "div",
-        { alignItems: "center", ...mono(16, c.body) },
-        h("div", {}, "jobs this week"),
-        h("div", { marginLeft: "auto", color: c.mute }, "1,284"),
-      ),
-      group("Free first", "$0", included),
-      group("Then paid", "per minute", perMinute),
-    ),
-    h(
-      "div",
-      { position: "absolute", left: 72, bottom: 40, color: c.mute, fontSize: 18, fontWeight: 500 },
-      url,
+      rows.map(row),
     ),
   );
 }

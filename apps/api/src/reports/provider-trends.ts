@@ -12,6 +12,7 @@ import { type Db, schema } from "../db/index.ts";
 import { type Environment, quantile } from "./job-times.ts";
 import { labelProviders, where } from "./provider-report.ts";
 import { type Buckets, bucketStarts, type Window } from "./report-window.ts";
+import { type Percentiles, PERCENTILES, type ProviderTrends } from "@relayrunner/api-types";
 
 const table = schema.jobTiming;
 
@@ -19,34 +20,6 @@ const table = schema.jobTiming;
 export const TREND_RUNNERS = 6;
 /** Fewer values than this in a bar give no percentiles, so one slow job isn't a spike. */
 export const MIN_VALUES = 3;
-
-export const PERCENTILES = [50, 75, 90, 95, 99] as const;
-export type Percentile = (typeof PERCENTILES)[number];
-/** Milliseconds at each percentile, or null when the bar had fewer than MIN_VALUES. */
-export type Percentiles = Record<`p${Percentile}`, number> | null;
-
-export interface TrendPoint {
-  /** Epoch ms. */
-  start: number;
-  jobs: number;
-  /** Failed jobs the runner gave up on before any step ran. */
-  runnerFailures: number;
-  /** From queued to started, for every job with both. */
-  wait: Percentiles;
-  /** From started to completed, for successful jobs, like the rest of the page's times. */
-  run: Percentiles;
-}
-
-export interface TrendRunner extends Environment {
-  jobs: number;
-  points: TrendPoint[];
-}
-
-export interface ProviderTrends {
-  bucketMs: number;
-  /** The busiest TREND_RUNNERS runner types, busiest first. */
-  runners: TrendRunner[];
-}
 
 interface Row {
   bucket: number;

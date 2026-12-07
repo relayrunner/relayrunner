@@ -1,11 +1,18 @@
 import {
+  activityCursor,
   dollars,
   type ActivityItem,
   type ActivityPage,
   type ActivityStarter,
   type RouteWalk,
 } from "@relayrunner/activity";
-import type { JobRow, PerformanceReport, Stat } from "@relayrunner/api-types";
+import type {
+  JobRow,
+  Percentiles,
+  PerformanceReport,
+  ProviderCounts,
+  Stat,
+} from "@relayrunner/api-types";
 
 // Agent clients cap tool results (Claude Code's is about 25k tokens), and the dashboard's answers
 // carry everything a page might render. These cut them down to what an agent reasons over.
@@ -78,14 +85,14 @@ export function compactActivityItem(item: ActivityItem) {
 
 /**
  * The first `limit` entries of a page. When that cuts the page short, nextBefore points just past
- * the last entry kept (the API pages by event id), so the next call picks up there.
+ * the last entry kept, so the next call picks up there.
  */
 export function compactActivityPage(page: ActivityPage, limit: number, detail: boolean) {
   const items = page.items.slice(0, limit);
   const cut = items.length < page.items.length;
   return {
     items: detail ? items : items.map(compactActivityItem),
-    nextBefore: cut ? items[items.length - 1].id : page.nextBefore,
+    nextBefore: cut ? activityCursor(items[items.length - 1]) : page.nextBefore,
   };
 }
 
@@ -138,16 +145,13 @@ export function compactJobTimes(
 // route-outcomes.ts), declared with only the fields these read: the rest passes through as the
 // dashboard has it.
 
-interface ProviderCounts {
-  waits: number;
-  quickStarts: number;
-}
+type Counts = Pick<ProviderCounts, "waits" | "quickStarts">;
 
-type Percentiles = Record<"p50" | "p90" | "p99", number> | null;
+type Quantiles = Pick<NonNullable<Percentiles>, "p50" | "p90" | "p99"> | null;
 
 export interface ProvidersAnswer {
   days: number;
-  providers: (ProviderCounts & { provider: string; stat: Stat; runners: unknown[] })[];
+  providers: (Counts & { provider: string; stat: Stat; runners: unknown[] })[];
 }
 
 export interface RouteOutcomesAnswer {
@@ -159,11 +163,11 @@ export interface RouteOutcomesAnswer {
   reasons: unknown[];
 }
 
-export interface ProviderAnswer extends ProviderCounts {
+export interface ProviderAnswer extends Counts {
   stat: Stat;
   /** List prices with their history, which perMinute on each runner type already gives. */
   prices: unknown[];
-  runners: (ProviderCounts & { key: string; stat: Stat })[];
+  runners: (Counts & { key: string; stat: Stat })[];
 }
 
 export interface ProviderTrendsAnswer {
@@ -174,19 +178,19 @@ export interface ProviderTrendsAnswer {
       start: number;
       jobs: number;
       runnerFailures: number;
-      wait: Percentiles;
-      run: Percentiles;
+      wait: Quantiles;
+      run: Quantiles;
     }[];
   }[];
 }
 
 const seconds = (ms: number | null) => (ms === null ? null : Math.round(ms / 1000));
 
-const secondsAt = (p: Percentiles) =>
+const secondsAt = (p: Quantiles) =>
   p && { p50: seconds(p.p50), p90: seconds(p.p90), p99: seconds(p.p99) };
 
 /** Counts with the share of jobs started within a minute instead of the two counts behind it. */
-function counts<T extends ProviderCounts>({ waits, quickStarts, ...rest }: T) {
+function counts<T extends Counts>({ waits, quickStarts, ...rest }: T) {
   return {
     ...rest,
     startedWithinMinute: waits ? Math.round((quickStarts / waits) * 100) / 100 : null,

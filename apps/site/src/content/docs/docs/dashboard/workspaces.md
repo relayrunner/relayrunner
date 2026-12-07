@@ -41,7 +41,7 @@ Each install is its own workspace, so installing the App on another org adds one
 
 ## Emails
 
-A few service emails come from `noreply@send.relayrunner.app`. There's no marketing email.
+A few service emails come from `noreply@send.relayrunner.app`. Occasional product emails come separately, and each has an unsubscribe link.
 
 | Email                       | Sent to                    | When                                                                                                              |
 | --------------------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------- |

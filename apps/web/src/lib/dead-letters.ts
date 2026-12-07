@@ -1,21 +1,6 @@
 import { api } from "@/lib/api";
-
-/** A webhook delivery that reached the DLQ, as GET /api/admin/webhooks/dead-letters lists it. */
-export type DeadLetter = {
-  id: string;
-  deliveryId: string;
-  event: string;
-  action: string | null;
-  repository: string | null;
-  installationId: number | null;
-  attempts: number;
-  deadLetteredAt: string;
-  lastError: string | null;
-};
-
-export type DeadLetterPage = { deadLetters: DeadLetter[]; nextCursor: string | null };
-
-export type DeadLetterFilter = { event?: string; repository?: string };
+import type { DeadLetter, DeadLetterFilter, DeadLetterPage } from "@relayrunner/api-types";
+export type { DeadLetter, DeadLetterPage };
 
 const BASE = "/admin/webhooks/dead-letters";
 

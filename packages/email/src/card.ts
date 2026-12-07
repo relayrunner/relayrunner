@@ -46,6 +46,21 @@ const GO_INK = "#03140a"; // --rr-go-ink
 /** The shell's fonts and colors, for templates that draw their own rows. */
 export const EMAIL_STYLE = { SANS, MONO, PANEL, LINE, INK, BODY, MUTED, GO } as const;
 
+/**
+ * Adds Gmail and Yahoo's one-click unsubscribe (RFC 8058). Email Sending turns down a send whose
+ * List-Unsubscribe isn't https, so a local http URL leaves the headers off.
+ */
+export function withUnsubscribe(email: RenderedEmail, url: string | undefined): RenderedEmail {
+  if (!url?.startsWith("https://")) return email;
+  return {
+    ...email,
+    headers: {
+      "List-Unsubscribe": `<${url}>`,
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    },
+  };
+}
+
 export function escapeHtml(value: string): string {
   return value.replace(
     /[&<>"']/g,

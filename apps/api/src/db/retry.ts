@@ -65,7 +65,12 @@ export const isRetryable = (error: unknown) =>
     /D1 DB is overloaded|internal error; reference|network connection lost|transient issue|object to be reset|reset because its code was updated/i,
   );
 
-function causedBy(error: unknown, pattern: RegExp, depth = 0): boolean {
-  if (!(error instanceof Error) || depth > 3) return false;
+/**
+ * Whether the error, or one of its causes, matches: Drizzle wraps the database's own error as the
+ * cause of its "Failed query" one. A thrown non-Error matches on its text.
+ */
+export function causedBy(error: unknown, pattern: RegExp, depth = 0): boolean {
+  if (!(error instanceof Error)) return depth === 0 && pattern.test(String(error));
+  if (depth > 3) return false;
   return pattern.test(error.message) || causedBy(error.cause, pattern, depth + 1);
 }

@@ -7,66 +7,15 @@
 // over the window, one a lookup of github_repository_installation_idx; none is a scan.
 import { inWorkspace, matrixName, PICK } from "./job-sql.ts";
 import { DAY_MS } from "../time.ts";
-import { hostedProviderOf, type HostedProviderId } from "@relayrunner/providers";
+import { hostedProviderOf } from "@relayrunner/providers";
 import { sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { installationSettingsUrl } from "../github/github.ts";
 import { DEFAULT_DAYS } from "./job-times.ts";
+import type { RouterSetup, SetupJob } from "@relayrunner/api-types";
 
 const table = schema.jobTiming;
 const repo = schema.githubRepository;
-
-/** One workflow in one repo, over the window. */
-export interface SetupWorkflow {
-  repositoryId: number;
-  repository: string;
-  workflow: string;
-  runs: number;
-  /** Runs where at least one job went through a relay. */
-  routedRuns: number;
-  /** Its jobs, busiest first, with a matrix's legs as one job. */
-  jobs: SetupJob[];
-}
-
-/** A job in a workflow, by the name GitHub shows, over the window. */
-export interface SetupJob {
-  name: string;
-  /** Matrix legs seen (`test (18)`, `test (20)`), or 1. */
-  legs: number;
-  /** The runs-on label it asked for, when it asked for one. */
-  label: string | null;
-  runs: number;
-  /** Its average time on a successful run, in whole minutes, or null with none. */
-  minutes: number | null;
-}
-
-/** A repo the App can see. */
-export interface SetupRepo {
-  id: number;
-  fullName: string;
-  private: boolean;
-  /** GitHub's last push, or null when it hasn't been read yet (src/github/repo-sync.ts). */
-  pushedAt: string | null;
-  /** Null, like pushedAt, until read. */
-  archived: boolean | null;
-  fork: boolean | null;
-}
-
-/** A hosted provider label the workspace's jobs ran on, and how many jobs. */
-export interface LabelUse {
-  key: HostedProviderId;
-  label: string;
-  jobs: number;
-}
-
-export interface RouterSetup {
-  days: number;
-  workflows: SetupWorkflow[];
-  labels: LabelUse[];
-  repos: SetupRepo[];
-  /** Where an owner changes which repos the App sees, or null with no installation. */
-  accessUrl: string | null;
-}
 
 export async function routerSetup(
   db: Db,

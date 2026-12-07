@@ -2,35 +2,12 @@
  * Which emails a person gets, chosen in Account settings. Each type starts at its `on` default;
  * src/db/schema.ts notificationSetting keeps only what someone changed. Emails about a workspace
  * (`workspace: true`) can also be turned on or off for one workspace (notificationWorkspaceSetting),
- * which wins over the person's choice for the type. Emails left out of this
- * list always send: the welcome email (sent once, before anyone could choose) and a machine taken
- * over (it's how you learn someone else has your machine's token).
+ * which wins over the person's choice for the type.
  */
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { isMissingTable, schema, type Db } from "./db/index.ts";
 import { isOperator, MANAGER_ROLES } from "./auth/roles.ts";
-
-export const NOTIFICATION_TYPES = {
-  // To the person who approved the machine in the CLI.
-  "machine-connected": { operator: false, on: true, workspace: false },
-  // To a workspace's owners and admins when one of its integrations stops working.
-  "integration-problem": { operator: false, on: true, workspace: true },
-  // To a workspace's owners and admins on Mondays: its CI last week (src/reports/weekly-digest.ts).
-  "weekly-digest": { operator: false, on: true, workspace: true },
-  // Operator alerts always go to the team inbox (FEEDBACK_EMAIL, OPERATOR_ALERT_EMAIL). An
-  // operator can also get a copy at their own address; off by default, since the team inbox
-  // forwards to operators already.
-  feedback: { operator: true, on: false, workspace: false },
-  "dead-letter-alert": { operator: true, on: false, workspace: false },
-  "health-alert": { operator: true, on: false, workspace: false },
-  "price-check": { operator: true, on: false, workspace: false },
-} as const;
-
-export type NotificationType = keyof typeof NOTIFICATION_TYPES;
-
-export function isNotificationType(type: string): type is NotificationType {
-  return Object.hasOwn(NOTIFICATION_TYPES, type);
-}
+import { NOTIFICATION_TYPES, type NotificationType } from "@relayrunner/email/catalog";
 
 /** The types this user can choose: operator alerts only for operators. */
 export function notificationTypesFor(user: { role?: string | null }) {

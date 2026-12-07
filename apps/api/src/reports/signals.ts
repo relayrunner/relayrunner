@@ -30,58 +30,56 @@ import {
   RUNNER_FAILED,
   WAIT_MS,
 } from "./job-sql.ts";
-import { and, eq, exists, gte, inArray, isNull, lt, notLike, sql } from "drizzle-orm";
+import {
+  and,
+  eq,
+  exists,
+  getTableColumns,
+  gte,
+  inArray,
+  isNull,
+  lt,
+  notLike,
+  sql,
+} from "drizzle-orm";
+import {
+  SIGNAL_BREAKDOWNS,
+  SIGNALS,
+  type Signal,
+  type SignalBreakdown,
+  type SignalBreakdownBy,
+  type SignalBreakdownRow,
+  type SignalId,
+  type SignalRowRef,
+  type SignalRun,
+  type SignalRunsReport,
+  type SignalsReport,
+  type SignalTrend,
+} from "@relayrunner/api-types";
 import type { PriceBook } from "@relayrunner/providers";
-import { type Db, createDb, prepare, schema } from "../db/index.ts";
+import { changedRows, jsonStatements } from "../db/changed-rows.ts";
+import { type Db, createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { enqueueInstallationTasks } from "../github/installation-queue.ts";
-import { loadPriceBook } from "../providers/prices.ts";
+import { loadPriceBook } from "../providers/prices/prices.ts";
 import type { ReportWindow } from "./report-window.ts";
 import { LIVE_DAYS, DAY_MS, utcDay } from "../time.ts";
 import { routeIdFromLabels } from "../routing/routing.ts";
 import { routingLabelFromLabels } from "../github/github-runners.ts";
-
-export type SignalArea = "speed" | "cost" | "complexity";
-
-/** Every signal, by the area it answers to. The page's titles and copy live in the web app. */
-export const SIGNALS = {
-  // Runs that kept going after a newer run of the same workflow started on the same branch.
-  "no-concurrency": "cost",
-  // A commit that ran a workflow from both push and pull_request: the push run is the extra one.
-  "same-commit": "cost",
-  // Jobs under a minute on a billed runner, which pay for the rest of the minute.
-  "short-jobs": "cost",
-  // Jobs that waited over a minute for a runner to take them, by runs-on labels.
-  "queue-waits": "speed",
-  // A job that ran alongside others in its run and kept the run going after they all finished.
-  "slowest-job": "speed",
-  // Jobs that failed in one of their steps and then passed when the run was tried again.
-  "flaky-jobs": "speed",
-  // Jobs whose runner failed them before any of their steps started, by runs-on labels.
-  "runner-failures": "speed",
-  // Runs for pull requests that only changed docs, or, where we haven't read a run's files, for
-  // commits or pull requests titled as docs changes (docs: in Conventional Commits).
-  "docs-changes": "complexity",
-  // Runs on a branch other than the default that started FANOUT_JOBS jobs or more.
-  "wide-fanout": "complexity",
-} as const satisfies Record<string, SignalArea>;
-
-export type SignalId = keyof typeof SIGNALS;
-
-/**
- * How the Breakdown splits counted jobs. The repository view sums the workflow view. The path view
- * holds only pull request runs whose files we read, each under every folder it changed, so its
- * rows overlap.
- */
-export const BREAKDOWNS = ["person", "workflow", "branch", "trigger", "path"] as const;
-export type BreakdownBy = (typeof BREAKDOWNS)[number] | "repository";
+import {
+  type Part,
+  partOf,
+  SERVICE_CONTAINERS,
+  SERVICE_WAIT,
+  type StepTime,
+} from "./step-phases.ts";
 
 /**
  * What a filtered page narrows to: a Breakdown value, by view. Each is a fact about the whole run,
  * so a run's jobs all match or none do. A workflow is matched by name and a path is a folder of
  * one repo, so both come with their repo.
  */
-export type SignalFilter = Partial<Record<BreakdownBy, string>>;
+export type SignalFilter = Partial<Record<SignalBreakdownBy, string>>;
 
 /**
  * A report's whole UTC days, as signal_day keeps them: `start` up to `end` (UTC midnights), and
@@ -133,6 +131,10 @@ const ACTIVE_MS = 2 * 60 * 60_000;
 const QUEUE_WAIT_MS = 60_000;
 // A run waited on its slowest job once that job ran this long after every other job finished.
 const SLOWEST_JOB_MS = 60_000;
+// A setup step counts toward serial-setup once it takes this long.
+const SERIAL_SETUP_SECONDS = 20;
+// Steps waiting for a service count once they take this long in a job.
+const SERVICE_WAIT_SECONDS = 10;
 // A run fans out once it starts this many jobs.
 const FANOUT_JOBS = 10;
 // A signal shows once it covers this many minutes and this share of all the range's job minutes.
@@ -186,7 +188,9 @@ export async function enqueueSignalRollups(env: Env, now = Date.now()) {
 
 /**
  * Works out one installation's signals for today (and yesterday, just after midnight), or the last
- * 30 days on its first run, and replaces those days' signal_day rows in one batch.
+ * 30 days on its first run, and writes only the signal_day rows that changed: new and different
+ * rows are upserted, and rows whose key no longer comes up are deleted. Most runs, every 15
+ * minutes, find most rows as they were, and D1 bills each row written.
  */
 export async function rollUpSignals(db: Db, installationId: number, now = Date.now()) {
   const [seen, { book, privacy }] = await Promise.all([
@@ -201,35 +205,51 @@ export async function rollUpSignals(db: Db, installationId: number, now = Date.n
   // The first run goes back LIVE_DAYS, in whole days.
   const since = seen ? utcDay(now - LATE_MS) : utcDay(now) - (LIVE_DAYS - 1) * DAY_MS;
   const rows = new Rows();
-  await addAll({ db, book, rows, privacy, installationId, since, filter: {} });
-
-  // The rows go in as JSON parameters, a few thousand per statement, so even a first run's 30 days
-  // take a handful of D1 queries. Sent straight to D1: Drizzle's batch can't carry a raw statement.
-  const values = rows.values();
-  const d1 = db.$client;
-  const cleared = db
-    .delete(day)
-    .where(and(eq(day.installationId, installationId), gte(day.day, new Date(since))));
-  await d1.batch([
-    prepare(db, cleared),
-    ...chunk(values, ROWS_PER_INSERT).map((part) =>
-      d1.prepare(INSERT_SQL).bind(installationId, JSON.stringify(part)),
-    ),
+  const [stored] = await Promise.all([
+    seen
+      ? db
+          .select({ ...getTableColumns(day), day: sql<number>`${day.day}` })
+          .from(day)
+          .where(and(eq(day.installationId, installationId), gte(day.day, new Date(since))))
+      : [],
+    addAll({ db, book, rows, privacy, installationId, since, filter: {} }),
   ]);
-  return values.length;
+  const { changed, gone } = changedRows<InsertRow>(stored, rows.values(), rowId, [
+    "repositoryFullName",
+    "workflowPath",
+    "runnerKey",
+    "count",
+    "runMs",
+    "cost",
+  ]);
+  // Sent straight to D1: Drizzle's batch can't carry a raw statement.
+  const d1 = db.$client;
+  const statements = [
+    ...jsonStatements(d1, DELETE_SQL, gone, [installationId]),
+    ...jsonStatements(d1, UPSERT_SQL, changed, [installationId]),
+  ];
+  if (statements.length) await d1.batch(statements);
+  return changed.length;
 }
 
-const INSERT_SQL = `
+// `where true` lets SQLite tell the upsert's `on conflict` from a join on json_each.
+const UPSERT_SQL = `
   insert into signal_day (installation_id, day, signal, repository_id, repository_full_name,
     subject, workflow_path, runner_key, count, run_ms, cost)
   select ?1, value ->> 'day', value ->> 'signal', value ->> 'repositoryId',
     value ->> 'repositoryFullName', value ->> 'subject', value ->> 'workflowPath',
     value ->> 'runnerKey',
     value ->> 'count', value ->> 'runMs', value ->> 'cost'
-  from json_each(?2)`;
+  from json_each(?2) where true
+  on conflict (installation_id, day, signal, repository_id, subject) do update set
+    repository_full_name = excluded.repository_full_name, workflow_path = excluded.workflow_path,
+    runner_key = excluded.runner_key, count = excluded.count, run_ms = excluded.run_ms,
+    cost = excluded.cost`;
 
-// Rows per insert statement: well under D1's limit on one parameter's size.
-const ROWS_PER_INSERT = 2000;
+const DELETE_SQL = `
+  delete from signal_day where installation_id = ?1
+    and (day, signal, repository_id, subject) in (select value ->> 'day', value ->> 'signal',
+      value ->> 'repositoryId', value ->> 'subject' from json_each(?2))`;
 
 type Scope = {
   db: Db;
@@ -250,6 +270,7 @@ async function addAll(scope: Scope) {
     addSupersededRuns(scope),
     addSameCommitRuns(scope),
     addSlowestJobs(scope),
+    addStepJobs(scope),
     addFlakyJobs(scope),
     addDocsRuns(scope),
     addWideRuns(scope),
@@ -507,7 +528,7 @@ class DayBreakdown {
     } & Record<"person" | "branch" | "trigger", string | null>,
     sums: DaySums,
   ) {
-    for (const by of BREAKDOWNS) {
+    for (const by of SIGNAL_BREAKDOWNS) {
       const perRepo = by === "workflow" || by === "path";
       const key = perRepo
         ? { ...where, signal: `by-${by}` }
@@ -547,7 +568,7 @@ type Value = DaySums & { path: string | null };
 // The Breakdown values a job counts under in one view: every folder its pull request changed in
 // the path view (none without read files, the rest's empty subject without listed ones).
 function subjectsOf(
-  by: (typeof BREAKDOWNS)[number],
+  by: (typeof SIGNAL_BREAKDOWNS)[number],
   job: { areas: string[] | null } & Record<
     "person" | "workflow" | "branch" | "trigger",
     string | null
@@ -834,6 +855,70 @@ async function addSlowestJobs(scope: Scope) {
     addJob(scope, "slowest-job", utcDay(job.completedAt), job, job.aloneMs, 0);
 }
 
+// Finished jobs and their stored steps (job_timing.steps), for the step signals: serial-setup
+// and service-waits. Jobs that already ran steps at the same time are left out of both.
+async function addStepJobs(scope: Scope) {
+  const { db, installationId, since, filter } = scope;
+  const found = await db.all<
+    JobRow & {
+      labels: string;
+      runnerGroupName: string | null;
+      completedAt: number;
+      runMs: number;
+      steps: string;
+    }
+  >(sql`
+    select j.repository_id as repositoryId, j.repository_full_name as repository,
+      j.workflow_name as workflow, j.name as job, r.workflow_path as path, j.run_id as runId,
+      j.run_attempt as runAttempt, j.id as jobId, j.labels as labels,
+      j.runner_group_name as runnerGroupName, j.completed_at as completedAt,
+      max(0, j.completed_at - j.started_at) as runMs, j.steps as steps
+    from job_timing j
+    left join workflow_run r on r.id = j.run_id and r.run_attempt = j.run_attempt
+    where j.installation_id = ${installationId} and j.completed_at >= ${since}
+      and j.steps is not null and ${COUNTED_JOB} and ${matching(filter, "r")}`);
+  for (const job of found) {
+    const signals = stepSignals(JSON.parse(job.steps) as StepTime[], job.runMs);
+    if (!signals.length) continue;
+    const at = utcDay(job.completedAt);
+    const labels = JSON.parse(job.labels) as string[];
+    const perMinute = rate(scope, labels, job.runnerGroupName, job.repositoryId, at);
+    for (const [signal, seconds] of signals)
+      addJob(scope, signal, at, job, seconds * 1000, (seconds / 60) * perMinute);
+  }
+}
+
+// Setup that one job can run at once: package installs, system packages and image pulls rarely
+// need each other. Tools (setup-node), caches and browsers usually come before or after packages,
+// so they're left out, and so are service containers GitHub starts itself.
+const PARALLEL_SETUP = new Set<Part>(["packages", "system", "images"]);
+
+/**
+ * The step signals one job's stored steps show, each with the seconds it could save. A job whose
+ * steps ran at the same time shows none: it already uses `background` or `parallel`. Older rows
+ * don't mark those steps, so steps adding up to more than the job took count as that too.
+ */
+export function stepSignals(steps: StepTime[], jobMs: number): [SignalId, number][] {
+  const total = steps.reduce((sum, [, seconds]) => sum + seconds, 0);
+  if (steps.some(([, , together]) => together) || total * 1000 > jobMs + 5_000) return [];
+  const found: [SignalId, number][] = [];
+  // The longest step of each part, since two package steps usually need each other.
+  const longest = new Map<Part, number>();
+  let waited = 0;
+  for (const [name, seconds] of steps) {
+    if (SERVICE_WAIT.test(name)) waited += seconds;
+    if (seconds < SERIAL_SETUP_SECONDS || SERVICE_CONTAINERS.test(name)) continue;
+    const part = partOf(name);
+    if (PARALLEL_SETUP.has(part)) longest.set(part, Math.max(longest.get(part) ?? 0, seconds));
+  }
+  if (longest.size > 1) {
+    const times = [...longest.values()];
+    found.push(["serial-setup", times.reduce((sum, each) => sum + each, 0) - Math.max(...times)]);
+  }
+  if (waited >= SERVICE_WAIT_SECONDS) found.push(["service-waits", waited]);
+  return found;
+}
+
 // Jobs that failed (or timed out) in a step and passed on the run's next attempt, whether someone
 // re-ran them or automatic retries did. Jobs their runner failed before any step are
 // runner-failures instead. The time and cost are the failed attempt's, counted on the day the
@@ -869,14 +954,15 @@ async function addFlakyJobs(scope: Scope) {
 // A signal_day row as it goes into the insert, less the installation.
 type InsertRow = Omit<typeof day.$inferInsert, "installationId" | "day"> & { day: number };
 
+// A signal_day row's key, as text.
+const rowId = (row: Pick<InsertRow, "day" | "signal" | "repositoryId" | "subject">) =>
+  `${row.day}:${row.signal}:${row.repositoryId}:${row.subject}`;
+
 type RowKey = Pick<InsertRow, "day" | "signal" | "repositoryId" | "subject"> & {
   repository: string;
   workflowPath?: string | null;
   runnerKey?: string | null;
 };
-
-/** One signal's row: a repo and its workflow, job or runner. */
-export type SignalRowRef = { signal: SignalId; repository: string; subject: string };
 
 /** A run attempt behind a signal row, and the job in it when the signal is about one job. */
 type RunRef = { runId: number; runAttempt: number; jobId: number | null };
@@ -901,7 +987,7 @@ class Rows implements Sink {
   add(key: RowKey, count: number, runMs: number, cost: number) {
     if (key.day >= this.#until) return;
     const day = this.#wholeRange ? 0 : key.day;
-    const id = `${day}:${key.signal}:${key.repositoryId}:${key.subject}`;
+    const id = rowId({ ...key, day });
     const row = this.#rows.get(id) ?? {
       day: key.day,
       signal: key.signal,
@@ -923,84 +1009,6 @@ class Rows implements Sink {
   values() {
     return [...this.#rows.values()].map((row) => ({ ...row, cost: cents(row.cost) }));
   }
-}
-
-export interface SignalRow {
-  repository: string;
-  /** The workflow, or "workflow › job". */
-  subject: string;
-  workflowPath: string | null;
-  /** On queue-waits rows, the runner's Job times environment key, for its panel. */
-  runnerKey: string | null;
-  /** On runner rows (queue-waits, runner-failures), the runs-on labels the subject names. */
-  labels: string[] | null;
-  /**
-   * On runner rows for jobs RelayRunner routed to a runner added from GitHub, that runner's name.
-   * Those jobs asked for the label RelayRunner added to it (`rr-runner-<hex>`), which isn't the
-   * person's, so `labels` leaves it out.
-   */
-  runnerName: string | null;
-  count: number;
-  minutes: number;
-  /** Estimated USD. */
-  cost: number;
-}
-
-export interface Signal {
-  id: SignalId;
-  area: SignalArea;
-  count: number;
-  minutes: number;
-  cost: number;
-  /** The rows with the most time first, at most MAX_ROWS. */
-  rows: SignalRow[];
-}
-
-export interface BreakdownRow {
-  /**
-   * A login, workflow, branch, trigger (an event name, or "rerun"), folder (ROOT_AREA for files at
-   * the root) or repository.
-   */
-  name: string;
-  /** The workflow's or folder's repository, on workflow and path rows. */
-  repository: string | null;
-  workflowPath: string | null;
-  runs: number;
-  minutes: number;
-  /** Estimated USD. */
-  cost: number;
-}
-
-export interface Breakdown {
-  /** The most time first, at most MAX_BREAKDOWN_ROWS. */
-  rows: BreakdownRow[];
-  /** Everything past those rows, and jobs whose run we never saw. */
-  other: { runs: number; minutes: number; cost: number } | null;
-}
-
-export interface SignalsReport {
-  days: number;
-  /** Every counted job in the range, for the area summaries. */
-  totals: { jobs: number; minutes: number; cost: number };
-  /** Signals over the threshold, the most time first. */
-  signals: Signal[];
-  /**
-   * Every counted job split by who started it, repo, workflow, branch and trigger, and pull request
-   * runs by the folders they changed. Left out when the caller asks for signals only.
-   */
-  breakdown?: Record<BreakdownBy, Breakdown>;
-  /** On a filtered page, the filter's minutes per day against the range before. */
-  trend?: SignalTrend | null;
-}
-
-export interface SignalTrend {
-  /** Job minutes per UTC day over the range, oldest first. */
-  minutes: number[];
-  /**
-   * As many days of the range before (the same days of last month for this month), or null when no
-   * rollup goes back that far.
-   */
-  previous: number[] | null;
 }
 
 /**
@@ -1105,7 +1113,7 @@ function summarize(found: FoundRow[], days: number, breakdown: boolean): Signals
       totals.cost += cost;
       continue;
     }
-    const by = BREAKDOWNS.find((view) => row.signal === `by-${view}`);
+    const by = SIGNAL_BREAKDOWNS.find((view) => row.signal === `by-${view}`);
     if (by) {
       if (breakdown) breakdowns.add(by, row, { runs: Number(row.count), minutes, cost });
       continue;
@@ -1221,35 +1229,6 @@ async function filterTrend(
   return { minutes, previous: rolledUpBefore ? previous : null };
 }
 
-/** One run attempt behind a signal row. Times are epoch ms; money is USD. */
-export interface SignalRun {
-  repositoryId: number;
-  repository: string;
-  runId: number;
-  runAttempt: number;
-  /** The job the signal is about, on job signals, to open in the run. */
-  jobId: number | null;
-  workflow: string | null;
-  title: string | null;
-  event: string | null;
-  branch: string | null;
-  sha: string | null;
-  actor: string | null;
-  conclusion: string | null;
-  startedAt: number | null;
-  /** The part of the run the signal counts, as on its row. */
-  runMs: number;
-  cost: number;
-}
-
-export interface SignalRunsReport {
-  days: number;
-  /** Newest first, at most MAX_RUNS. */
-  runs: SignalRun[];
-  /** Every run behind the row, listed or not. */
-  total: number;
-}
-
 // Runs a signal row lists.
 const MAX_RUNS = 50;
 
@@ -1261,6 +1240,8 @@ const FINDERS: Record<SignalId, (scope: Scope) => Promise<void>> = {
   "queue-waits": addJobs,
   "runner-failures": addJobs,
   "slowest-job": addSlowestJobs,
+  "serial-setup": addStepJobs,
+  "service-waits": addStepJobs,
   "flaky-jobs": addFlakyJobs,
   "docs-changes": addDocsRuns,
   "wide-fanout": addWideRuns,
@@ -1376,18 +1357,18 @@ class RunHits implements Sink {
 }
 
 type BreakdownSums = { runs: number; minutes: number; cost: number };
-type BreakdownName = Pick<BreakdownRow, "name" | "repository" | "workflowPath">;
+type BreakdownName = Pick<SignalBreakdownRow, "name" | "repository" | "workflowPath">;
 
 // The Breakdown's views summed from signal_day rows over the range. Logins, branches and triggers
 // are stored for the whole installation; workflows and folders per repo, and the repository view
 // sums the workflows. Empty names are the rest of a day's values, and go to `other`.
 class Breakdowns {
-  #views = new Map<BreakdownBy, Map<string, BreakdownRow>>(
-    [...BREAKDOWNS, "repository" as const].map((by) => [by, new Map()]),
+  #views = new Map<SignalBreakdownBy, Map<string, SignalBreakdownRow>>(
+    [...SIGNAL_BREAKDOWNS, "repository" as const].map((by) => [by, new Map()]),
   );
 
   add(
-    by: (typeof BREAKDOWNS)[number],
+    by: (typeof SIGNAL_BREAKDOWNS)[number],
     row: { repository: string; subject: string; workflowPath: string | null },
     sums: BreakdownSums,
   ) {
@@ -1407,7 +1388,7 @@ class Breakdowns {
     );
   }
 
-  #sum(by: BreakdownBy, id: string, name: BreakdownName, sums: BreakdownSums) {
+  #sum(by: SignalBreakdownBy, id: string, name: BreakdownName, sums: BreakdownSums) {
     const view = this.#views.get(by)!;
     const found = view.get(id) ?? { ...name, runs: 0, minutes: 0, cost: 0 };
     found.workflowPath ??= name.workflowPath;
@@ -1430,23 +1411,17 @@ class Breakdowns {
         }),
         { runs: 0, minutes: 0, cost: 0 },
       );
-      const breakdown: Breakdown = {
+      const breakdown: SignalBreakdown = {
         rows: named.slice(0, MAX_BREAKDOWN_ROWS).map(rounded),
         other: rest.length ? rounded(other) : null,
       };
       return [by, breakdown] as const;
     });
-    return Object.fromEntries(entries) as Record<BreakdownBy, Breakdown>;
+    return Object.fromEntries(entries) as Record<SignalBreakdownBy, SignalBreakdown>;
   }
 }
 
 // Minutes to the whole minute and USD to the cent, for the page.
 function rounded<T extends { minutes: number; cost: number }>(sums: T): T {
   return { ...sums, minutes: Math.round(sums.minutes), cost: cents(sums.cost) };
-}
-
-function chunk<T>(items: T[], size: number): T[][] {
-  const parts: T[][] = [];
-  for (let i = 0; i < items.length; i += size) parts.push(items.slice(i, i + size));
-  return parts;
 }

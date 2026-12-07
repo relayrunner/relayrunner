@@ -30,11 +30,12 @@ import { enqueueInstallationTasks } from "../github/installation-queue.ts";
 import { repoDefaultBranch } from "../github/repos-api.ts";
 import { byLastPush } from "../github/repositories.ts";
 import { trySyncRepositories } from "../github/repo-sync.ts";
-import { BASELINE_DAYS, BASELINE_RUNS, type EvaluationWorkflow } from "../reports/evaluations.ts";
+import { BASELINE_DAYS, BASELINE_RUNS } from "../reports/evaluations.ts";
 import { workflowRunValues } from "../reports/runs.ts";
 import { DAY_MS } from "../time.ts";
 import { jobTimingValues } from "./job-timings.ts";
 import { log } from "../log.ts";
+import type { EvaluationWorkflow } from "@relayrunner/api-types";
 
 const table = schema.runHistoryImport;
 
@@ -238,7 +239,8 @@ async function importRuns(env: Env, db: Db, installationId: number, now: number)
           },
           receivedAt,
         ) as JobMessage | null;
-        if (message) jobs.push(message);
+        // Skipped jobs never ran, and reports leave them out (as recordJobTiming does).
+        if (message && message.job.conclusion !== "skipped") jobs.push(message);
       }
     }
     await writeInBatches(

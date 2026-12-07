@@ -10,12 +10,13 @@ import type { Flags } from "@relayrunner/api-types";
 import { respondError } from "./errors.ts";
 import { requireAccess } from "./middleware/admin.ts";
 import { d1Session } from "./middleware/d1-session.ts";
-import { withCatalog } from "./providers/provider-catalog.ts";
+import { withCatalog } from "./providers/catalog/provider-catalog.ts";
 import { attachSession } from "./middleware/session.ts";
 import { activityRoutes } from "./routes/activity.ts";
 import { agentRoutes } from "./routes/agents.ts";
 import { adminWebhookRoutes } from "./routes/admin-webhooks.ts";
 import { adminRoutes } from "./routes/admin.ts";
+import { opsRoutes } from "./routes/ops.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { feedbackRoutes } from "./routes/feedback.ts";
 import { flagRoutes } from "./routes/flags.ts";
@@ -30,7 +31,8 @@ import { jobTimesRoutes } from "./routes/job-times.ts";
 import { signalRoutes } from "./routes/signals.ts";
 import { statusRoutes } from "./routes/status.ts";
 import { stripeRoutes } from "./routes/stripe.ts";
-import { providerRoutes } from "./routes/providers.ts";
+import { providerRoutes } from "./providers/routes/providers.ts";
+import { providerAccountRoutes } from "./providers/routes/provider-account.ts";
 import { evaluationRoutes } from "./routes/evaluations.ts";
 import { runRoutes } from "./routes/runs.ts";
 import { usageRoutes } from "./routes/usage.ts";
@@ -50,6 +52,8 @@ export interface AppEnv {
     role: string;
     // Set by requireAccess on /api/admin/*.
     accessIdentity: AccessIdentity;
+    // The operator calling /api/ops/* (requireOpsOperator).
+    operator: { id: string };
     // Set by attachSession when the request carries an agent access token (agent-auth.ts).
     agent?: AgentPrincipal;
     // Flag values already evaluated for this request (src/flags.ts).
@@ -79,6 +83,10 @@ app.route("/unsubscribe", unsubscribeRoutes);
 // Webhook dead letters need no session or D1, so they work while D1 is down.
 app.use("/admin/*", requireAccess);
 app.route("/admin/webhooks", adminWebhookRoutes);
+// The operator MCP server (apps/ops): an access token for its own resource and an operator, checked
+// on every call (middleware/ops.ts). Its tokens aren't the public server's, so it sits before
+// attachSession.
+app.route("/ops", opsRoutes);
 // Stripe's webhook: signed by Stripe, so no session; it opens D1 itself.
 app.route("/stripe", stripeRoutes);
 
@@ -95,6 +103,7 @@ app.route("/signals", signalRoutes);
 app.route("/job-times", jobTimesRoutes);
 app.route("/runs", runRoutes);
 app.route("/providers", providerRoutes);
+app.route("/provider-account", providerAccountRoutes);
 app.route("/evaluations", evaluationRoutes);
 app.route("/github", githubRoutes);
 app.route("/machines", machineRoutes);

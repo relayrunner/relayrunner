@@ -353,6 +353,33 @@ describe("log lines", () => {
   });
 });
 
+describe("logRecords", () => {
+  test("puts a line under the latest step still going, for steps that ran at once", async () => {
+    const at = (second: number) => `2026-11-20T10:00:${String(second).padStart(2, "0")}Z`;
+    const step = (number: number, from: number, to: number) => ({
+      name: `Step ${number}`,
+      number,
+      conclusion: "success",
+      startedAt: at(from),
+      completedAt: at(to),
+    });
+    // Step 1 runs in the background for the whole job; step 2 is short; step 3 starts after it.
+    const toRecord = await logRecords({
+      id: 1,
+      runId: 2,
+      runAttempt: 1,
+      name: "t",
+      workflowName: null,
+      conclusion: "success",
+      steps: [step(1, 0, 50), step(2, 10, 20), step(3, 40, 45)],
+    });
+    const stepAt = (second: number) => toRecord(`${at(second).replace("Z", ".0000000Z")} x`).step;
+    expect([5, 15, 30, 42, 48, 55].map((second) => stepAt(second)?.number)).toEqual([
+      1, 2, 1, 3, 1, 3,
+    ]);
+  });
+});
+
 const bucketSettings = {
   endpoint: "https://0123456789abcdef.r2.cloudflarestorage.com",
   bucket: "ci-logs",

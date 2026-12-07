@@ -1,11 +1,24 @@
-import { accessText, heldText, spendText, turnedOffText } from "@relayrunner/activity";
+import {
+  accessText,
+  fullText,
+  heldText,
+  spendText,
+  turnedOffText,
+  usedPercent,
+} from "@relayrunner/activity";
 import type { HostedProviderId } from "@relayrunner/providers";
-import { isFreeMinutesProvider, RUNNER_LABELS, type RunnerStep } from "@relayrunner/runner-order";
+import {
+  isFreeMinutesProvider,
+  MACHINE_RUNNER_NOUNS,
+  machineRunnersOf,
+  machineStepLabel,
+  type MachineRunners,
+  type RunnerStep,
+} from "@relayrunner/runner-order";
 import { hasQuota, type AccountUsage } from "./actions-usage.ts";
 import { counted, type FreeMinutesByProvider } from "./free-minutes.ts";
 import { capacity } from "./capacity.ts";
 import type { Machine } from "./machines.ts";
-import { fullText } from "./route-walk.ts";
 import { capReached, spendCapReached } from "./spend-caps.ts";
 import { monthReset } from "./time-zone.ts";
 
@@ -38,19 +51,29 @@ export type RoutePreview = {
 export function mostUsed(accounts: AccountUsage[]) {
   let worst: { account: AccountUsage; percent: number } | null = null;
   for (const account of accounts.filter(hasQuota)) {
-    const percent = Math.floor((account.usedMinutes / account.quotaMinutes!) * 100);
+    const percent = usedPercent({
+      usedMinutes: account.usedMinutes,
+      quotaMinutes: account.quotaMinutes!,
+    });
     if (!worst || percent > worst.percent) worst = { account, percent };
   }
   return worst;
 }
 
-function machineVerdict(machines: Machine[]): {
+function machineVerdict(
+  machines: Machine[],
+  runners?: MachineRunners,
+): {
   takes: boolean;
   reason: string;
   skip?: string;
   name?: string;
 } {
-  const active = machines.filter((machine) => !machine.revokedAt);
+  // A step narrowed to personal or shared runners sees only those.
+  const active = machines.filter(
+    (machine) => !machine.revokedAt && (!runners || machineRunnersOf(machine) === runners),
+  );
+  const noun = runners ? MACHINE_RUNNER_NOUNS[runners] : "self-hosted runner";
   const online = active.filter((machine) => machine.status?.online);
   const ready = online.filter((machine) => !machine.paused);
   // Like the Router's chooseMachine: any online, unpaused machine with a free slot takes it.
@@ -66,13 +89,13 @@ function machineVerdict(machines: Machine[]): {
   if (active.length === 0)
     return {
       takes: false,
-      reason: "No self-hosted runner is connected",
+      reason: `No ${noun} is connected`,
       skip: "Skipped · none connected",
     };
   if (online.length === 0)
     return active.length === 1
       ? { takes: false, reason: `${active[0]!.name} is offline`, skip: "Skipped · offline" }
-      : { takes: false, reason: "No self-hosted runner is online", skip: "Skipped · all offline" };
+      : { takes: false, reason: `No ${noun} is online`, skip: "Skipped · all offline" };
   if (ready.length === 0)
     return online.length === 1
       ? { takes: false, reason: `${online[0]!.name} is paused`, skip: "Skipped · paused" }
@@ -99,7 +122,7 @@ function minutesVerdict(
   until: string,
 ) {
   const { usedMinutes, quotaMinutes, burnRatePerHour } = usage;
-  const percent = Math.floor((usedMinutes / quotaMinutes) * 100);
+  const percent = usedPercent(usage);
   const past = usedMinutes >= (quotaMinutes * limit) / 100;
   const runwayShort = !!burnRatePerHour && quotaMinutes - usedMinutes < burnRatePerHour * 2;
   const skip = past ? until : runwayShort ? "Skipped · under 2 hours left" : undefined;
@@ -159,7 +182,7 @@ export function previewRoute(
       verdicts.push({ state: "unknown", reason: "", skip: standingSkip(step) });
       continue;
     }
-    const label = RUNNER_LABELS[step.key];
+    const label = machineStepLabel(step);
     let takes = true;
     let reason = `${label} takes every job`;
     let skip: string | undefined;
@@ -169,11 +192,11 @@ export function previewRoute(
       reason = turnedOffText(label);
       skip = TURNED_OFF;
     } else if (step.key === "machine") {
-      const verdict = machineVerdict(machines!);
+      const verdict = machineVerdict(machines!, step.runners);
       takes = verdict.takes;
       reason = verdict.reason;
       skip = verdict.skip;
-      if (verdict.name) title = `Self-hosted · ${verdict.name}`;
+      if (verdict.name) title = `${label} · ${verdict.name}`;
     } else if (appMissing(step)) {
       // The Router skips a provider whose GitHub App can't see the job's account (provider_no_access).
       takes = false;
@@ -228,7 +251,7 @@ export function previewRoute(
       reason = spendText(label, { account: "This workspace", ...over });
       skip = until;
     }
-    // Groundbox would hold the job: the Router passes it on (apps/api/src/providers/groundbox-account.ts).
+    // Groundbox would hold the job: the Router passes it on (apps/api/src/providers/connections/groundbox-account.ts).
     if (takes && step.key === "groundbox" && free.groundbox?.held) {
       takes = false;
       reason = heldText("Groundbox", { reason: free.groundbox.held });
