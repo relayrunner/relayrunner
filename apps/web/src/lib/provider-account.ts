@@ -1,3 +1,4 @@
+import type { RatePrices } from "@relayrunner/providers";
 import type { CatalogProvider } from "@relayrunner/providers/catalog";
 import type { PriceCheckStatus, ProviderFields } from "@/lib/admin";
 import { api } from "@/lib/api";
@@ -7,6 +8,8 @@ export type ProviderAccount = {
   provider: CatalogProvider;
   /** The price check's last run for it, or null before the first. */
   check: Omit<PriceCheckStatus, "provider"> | null;
+  /** Its rates, each with every price it has had or will have, oldest first. */
+  prices: RatePrices[];
   /** Prices the check found that wait for an operator, such as a change of more than 2x. */
   waiting: { rate: string; usd: number; from: string }[];
 };

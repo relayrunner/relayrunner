@@ -19,6 +19,7 @@ import {
   CircleUserIcon,
   CloudIcon,
   GaugeIcon,
+  ReceiptTextIcon,
   HistoryIcon,
   LoaderCircleIcon,
   type LucideIcon,
@@ -33,6 +34,7 @@ import {
   ServerIcon,
   SettingsIcon,
   SlidersHorizontalIcon,
+  SquarePenIcon,
   StoreIcon,
   TagIcon,
   UsersIcon,
@@ -45,6 +47,7 @@ import { FeedbackPopover } from "@/components/feedback-popover";
 import { PagePending } from "@/components/page-pending";
 import { HISTORY_TABS, PERFORMANCE_TABS, type Tab, USAGE_TABS } from "@/components/page-tabs";
 import { GithubIcon } from "@/components/provider-logos";
+import { ProviderMark } from "@/components/providers";
 import { DOCS_URL, SiteFooter } from "@/components/site-footer";
 import { StatusBanner, StatusLink } from "@/components/service-status";
 import { parseWorkflowParam } from "@/lib/workflow-ref";
@@ -232,6 +235,12 @@ const settingsNav = [
   },
 ] as const satisfies { label: string; items: NavItem[] }[];
 
+// The provider console's pages, shown in place of the workspace nav under /provider.
+const providerNav = [
+  { to: "/provider/listing", label: "Listing", icon: SquarePenIcon },
+  { to: "/provider/pricing", label: "Pricing", icon: ReceiptTextIcon },
+] as const satisfies NavItem[];
+
 const navLink =
   "rounded-md px-2.5 py-1.5 text-[15px] text-sidebar-foreground transition-colors hover:text-sidebar-accent-foreground";
 const navActive = { className: "bg-sidebar-accent text-sidebar-accent-foreground" };
@@ -255,10 +264,13 @@ function WorkspaceLayout() {
   const { runner, runnerRange, wf, wfRange } = Route.useSearch();
   const workflow = useMemo(() => parseWorkflowParam(wf), [wf]);
   const showAdmin = authDisabled || isOperator(user);
-  const inSettings = useMatchRoute()({ to: "/settings", fuzzy: true });
+  const matchRoute = useMatchRoute();
+  const inSettings = matchRoute({ to: "/settings", fuzzy: true });
+  const inProvider = !!current.provider && !!matchRoute({ to: "/provider", fuzzy: true });
   const [collapsedPref, setCollapsedPref] = useState(() => readFlag(COLLAPSED_KEY));
-  // Settings has its own short nav and a way back, so it always shows in full.
-  const collapsed = collapsedPref && !inSettings;
+  // Settings and the provider console have their own short nav and a way back, so they always
+  // show in full.
+  const collapsed = collapsedPref && !inSettings && !inProvider;
   const [switching, setSwitching] = useState(false);
   const toggle = () => {
     const next = !collapsedPref;
@@ -283,6 +295,8 @@ function WorkspaceLayout() {
         <MobileMenu>
           {inSettings ? (
             <SettingsNav workspace={current.workspace} />
+          ) : inProvider ? (
+            <ProviderNav provider={current.provider!} />
           ) : (
             <>
               <PageNav showAdmin={showAdmin} provider={current.provider} />
@@ -297,6 +311,8 @@ function WorkspaceLayout() {
       >
         {inSettings ? (
           <SettingsNav workspace={current.workspace} />
+        ) : inProvider ? (
+          <ProviderNav provider={current.provider!} />
         ) : (
           <TooltipProvider>
             <SectionBoundary>
@@ -401,7 +417,11 @@ function PageNav({
         <nav aria-label="Provider" className="px-1 group-data-[collapsed]/sidebar:px-0">
           <NavGroup label="Provider">
             <NavLink
-              item={{ to: "/provider", label: providerInfo(provider).name, icon: StoreIcon }}
+              item={{
+                to: "/provider/listing",
+                label: providerInfo(provider).name,
+                icon: StoreIcon,
+              }}
               collapsed={collapsed}
             />
           </NavGroup>
@@ -484,6 +504,32 @@ function SettingsNav({ workspace }: { workspace: { name: string; logo: string | 
               <NavLink key={item.to} item={item} collapsed={false} />
             ))}
           </NavGroup>
+        ))}
+      </nav>
+    </div>
+  );
+}
+
+function ProviderNav({ provider }: { provider: string }) {
+  return (
+    <div className="grid gap-5 px-1">
+      <Link
+        to="/runners"
+        className="inline-flex items-center gap-1.5 px-2.5 text-sm text-muted-foreground hover:text-foreground"
+      >
+        <ArrowLeftIcon aria-hidden className="size-4" />
+        Back to dashboard
+      </Link>
+      <div className="flex min-w-0 items-center gap-2.5 px-2.5">
+        <ProviderMark provider={provider} className="size-6 [&>span]:text-xs" />
+        <span className="grid min-w-0">
+          <span className="truncate text-[15px] font-semibold">{providerInfo(provider).name}</span>
+          <span className="text-xs text-muted-foreground">Provider console</span>
+        </span>
+      </div>
+      <nav aria-label="Provider" className="flex flex-col gap-0.5">
+        {providerNav.map((item) => (
+          <NavLink key={item.to} item={item} collapsed={false} />
         ))}
       </nav>
     </div>

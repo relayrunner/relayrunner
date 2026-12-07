@@ -18,6 +18,7 @@ afterEach(() => vi.unstubAllGlobals());
 type Account = {
   provider: CatalogProvider;
   check: { checkedAt: string; error: string | null } | null;
+  prices: { rate: string; per: string; history: { usd: number; from: string }[] }[];
   waiting: unknown[];
 };
 
@@ -68,6 +69,10 @@ describe("/api/provider-account", () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as Account;
     expect(body.provider).toMatchObject({ id: "depot", name: "Depot" });
+    // Its rates and what each costs, from the price book.
+    expect(body.prices.length).toBeGreaterThan(0);
+    expect(body.prices[0]).toMatchObject({ per: expect.any(String) });
+    expect(body.prices[0]!.history[0]).toMatchObject({ usd: expect.any(Number) });
     const current = await (await testing.call(env, "/workspaces/current", cookie)).json();
     expect(current).toMatchObject({ provider: "depot" });
     // One workspace speaks for one provider.

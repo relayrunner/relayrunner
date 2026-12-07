@@ -6,6 +6,7 @@
  * change shows in the workspace's Activity.
  */
 import { AppError } from "@relayrunner/errors";
+import { ratePrices } from "@relayrunner/providers";
 import type { CatalogProvider } from "@relayrunner/providers/catalog";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { type Context, Hono } from "hono";
@@ -17,6 +18,7 @@ import { schema } from "../../db/index.ts";
 import { requireUser } from "../../middleware/session.ts";
 import { requireWorkspace } from "../../middleware/workspace.ts";
 import { checkPrices } from "../prices/price-check.ts";
+import { readPriceBook } from "../prices/prices.ts";
 import { readCatalog } from "../catalog/provider-catalog.ts";
 import {
   fieldsOf,
@@ -57,11 +59,14 @@ async function reread(c: Context<AppEnv>, id: string) {
   return (await readCatalog(c.var.db)).find((p) => p.id === id)!;
 }
 
-/** What the page shows: the listing, the price file's last check, and prices waiting for review. */
+/**
+ * What the pages show: the listing, the price file's last check, its prices with their history
+ * (read fresh, so a check's changes show at once), and prices waiting for review.
+ */
 async function view(c: Context<AppEnv>, provider: CatalogProvider) {
   const { db } = c.var;
   const finding = schema.priceFinding;
-  const [[check], waiting] = await Promise.all([
+  const [[check], waiting, book] = await Promise.all([
     db
       .select({ checkedAt: schema.priceCheck.checkedAt, error: schema.priceCheck.error })
       .from(schema.priceCheck)
@@ -71,8 +76,9 @@ async function view(c: Context<AppEnv>, provider: CatalogProvider) {
       .from(finding)
       .where(and(eq(finding.provider, provider.id), isNull(finding.dismissedAt)))
       .orderBy(asc(finding.rate), asc(finding.from)),
+    readPriceBook(db),
   ]);
-  return { provider, check: check ?? null, waiting };
+  return { provider, check: check ?? null, prices: ratePrices(book, provider.id), waiting };
 }
 
 export const providerAccountRoutes = new Hono<AppEnv>()
