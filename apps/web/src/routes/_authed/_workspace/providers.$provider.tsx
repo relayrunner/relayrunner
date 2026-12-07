@@ -1,7 +1,7 @@
 import { dayMs, priceAt, providerPlans, type RatePrices } from "@relayrunner/providers";
 import { isFreeMinutesProvider } from "@relayrunner/runner-order";
 import { Count } from "@/components/count";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useSearch } from "@tanstack/react-router";
 import { ArrowLeftIcon, ArrowUpRightIcon, FlaskConicalIcon } from "lucide-react";
 import { useState } from "react";
 import { IncludedMinutes } from "@/components/actions-minutes";
@@ -64,7 +64,7 @@ type ProviderSearch = RangeSearch & { prices?: PriceView; chart?: TrendMetric; p
 
 // The range, `?prices=chart` when Machine prices shows its chart, and the trend chart's metric and
 // percentile when they aren't queue wait at P50.
-const validateSearch = (search: Record<string, unknown>): ProviderSearch => ({
+export const validateSearch = (search: Record<string, unknown>): ProviderSearch => ({
   ...rangeParams.validateSearch(search),
   prices: optionParam(
     search.prices,
@@ -85,23 +85,26 @@ const providerQuery = (provider: string, range: TimeRange) =>
 
 export const Route = createFileRoute("/_authed/_workspace/providers/$provider")({
   validateSearch,
-  loader: async ({ params, location }) => {
-    // An unknown provider says so inside the app (ProviderPage). Throwing notFound() would show
-    // it in place of the whole app, sidebar included.
-    if (!isKnownProvider(params.provider)) return null;
-    const search = validateSearch(location.search);
-    const report = await loadPage(providerQuery(params.provider, rangeOf(search)));
-    // Nothing ran here this month: look back further before leading with how to start.
-    const unused =
-      report.jobs === 0 &&
-      !search.range &&
-      (await loadPage(providerQuery(params.provider, WIDEST))).jobs === 0;
-    return { report, unused };
-  },
+  loader: ({ params, location }) => loadProviderPage(params.provider, location.search),
   // A new range loads in the page, keeping the last one up meanwhile.
   shouldReload: ({ cause }) => cause !== "stay",
   component: ProviderPage,
 });
+
+/** The provider's report for the page, or null for a provider RelayRunner doesn't know. */
+export async function loadProviderPage(provider: string, rawSearch: Record<string, unknown>) {
+  // An unknown provider says so inside the app (ProviderPage). Throwing notFound() would show
+  // it in place of the whole app, sidebar included.
+  if (!isKnownProvider(provider)) return null;
+  const search = validateSearch(rawSearch);
+  const report = await loadPage(providerQuery(provider, rangeOf(search)));
+  // Nothing ran here this month: look back further before leading with how to start.
+  const unused =
+    report.jobs === 0 &&
+    !search.range &&
+    (await loadPage(providerQuery(provider, WIDEST))).jobs === 0;
+  return { report, unused };
+}
 
 // Keyed by provider, so moving to another provider's page starts from its own loaded report.
 function ProviderPage() {
@@ -111,9 +114,22 @@ function ProviderPage() {
   return <ProviderView key={report.provider} first={report} unused={unused} />;
 }
 
-function ProviderView({ first, unused }: { first: ProviderReport; unused: boolean }) {
+/**
+ * The provider's page. `preview` is how the provider's own team sees it from the provider console
+ * (/provider/preview): without the way back to Providers or the workspace's recent evaluations.
+ */
+export function ProviderView({
+  first,
+  unused,
+  preview = false,
+}: {
+  first: ProviderReport;
+  unused: boolean;
+  preview?: boolean;
+}) {
   const { provider } = first;
-  const search = Route.useSearch();
+  // Read loosely, since the provider console's preview shows this page under its own route.
+  const search = useSearch({ strict: false }) as ProviderSearch;
   const range = rangeOf(search);
   const setSearch = useSetSearch<ProviderSearch>();
   const { report } = usePageReport(providerQuery(provider, range), first);
@@ -133,13 +149,15 @@ function ProviderView({ first, unused }: { first: ProviderReport; unused: boolea
 
   return (
     <section className="grid max-w-5xl gap-8">
-      <Link
-        to="/providers"
-        className="flex w-fit items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
-      >
-        <ArrowLeftIcon aria-hidden className="size-4" />
-        Providers
-      </Link>
+      {!preview && (
+        <Link
+          to="/providers"
+          className="flex w-fit items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
+        >
+          <ArrowLeftIcon aria-hidden className="size-4" />
+          Providers
+        </Link>
+      )}
 
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 items-center gap-3.5">
@@ -183,7 +201,9 @@ function ProviderView({ first, unused }: { first: ProviderReport; unused: boolea
         </div>
       </header>
 
-      <SectionBoundary>{evaluable && <ProviderEvaluations provider={provider} />}</SectionBoundary>
+      <SectionBoundary>
+        {evaluable && !preview && <ProviderEvaluations provider={provider} />}
+      </SectionBoundary>
 
       {notSetUp ? (
         <SetUp provider={provider} />

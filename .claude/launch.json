@@ -12,6 +12,21 @@
       "runtimeExecutable": "pnpm",
       "runtimeArgs": ["--dir", "apps/web", "dev", "--port", "5179", "--strictPort"],
       "port": 5179
+    },
+    {
+      "name": "web-sample",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "VITE_AUTH_DISABLED=true",
+        "pnpm",
+        "--dir",
+        "apps/web",
+        "dev",
+        "--port",
+        "5180",
+        "--strictPort"
+      ],
+      "port": 5180
     }
   ]
 }

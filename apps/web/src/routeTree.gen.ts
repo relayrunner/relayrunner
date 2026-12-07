@@ -40,6 +40,11 @@ import { Route as AuthedWorkspaceAdminUsersRouteImport } from './routes/_authed/
 import { Route as AuthedWorkspaceAdminWebhooksRouteImport } from './routes/_authed/_workspace/admin.webhooks'
 import { Route as AuthedWorkspaceAdminWorkspacesRouteImport } from './routes/_authed/_workspace/admin.workspaces'
 import { Route as AuthedWorkspacePerformanceWorkflowRouteImport } from './routes/_authed/_workspace/performance_.workflow'
+import { Route as AuthedWorkspaceProviderIndexRouteImport } from './routes/_authed/_workspace/provider.index'
+import { Route as AuthedWorkspaceProviderListingRouteImport } from './routes/_authed/_workspace/provider.listing'
+import { Route as AuthedWorkspaceProviderPreviewRouteImport } from './routes/_authed/_workspace/provider.preview'
+import { Route as AuthedWorkspaceProviderPricingRouteImport } from './routes/_authed/_workspace/provider.pricing'
+import { Route as AuthedWorkspaceProviderWebhooksRouteImport } from './routes/_authed/_workspace/provider.webhooks'
 import { Route as AuthedWorkspaceProvidersIndexRouteImport } from './routes/_authed/_workspace/providers.index'
 import { Route as AuthedWorkspaceProvidersProviderRouteImport } from './routes/_authed/_workspace/providers.$provider'
 import { Route as AuthedWorkspaceSettingsIndexRouteImport } from './routes/_authed/_workspace/settings.index'
@@ -217,6 +222,36 @@ const AuthedWorkspacePerformanceWorkflowRoute =
     path: '/performance/workflow',
     getParentRoute: () => AuthedWorkspaceRoute,
   } as any)
+const AuthedWorkspaceProviderIndexRoute =
+  AuthedWorkspaceProviderIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AuthedWorkspaceProviderRoute,
+  } as any)
+const AuthedWorkspaceProviderListingRoute =
+  AuthedWorkspaceProviderListingRouteImport.update({
+    id: '/listing',
+    path: '/listing',
+    getParentRoute: () => AuthedWorkspaceProviderRoute,
+  } as any)
+const AuthedWorkspaceProviderPreviewRoute =
+  AuthedWorkspaceProviderPreviewRouteImport.update({
+    id: '/preview',
+    path: '/preview',
+    getParentRoute: () => AuthedWorkspaceProviderRoute,
+  } as any)
+const AuthedWorkspaceProviderPricingRoute =
+  AuthedWorkspaceProviderPricingRouteImport.update({
+    id: '/pricing',
+    path: '/pricing',
+    getParentRoute: () => AuthedWorkspaceProviderRoute,
+  } as any)
+const AuthedWorkspaceProviderWebhooksRoute =
+  AuthedWorkspaceProviderWebhooksRouteImport.update({
+    id: '/webhooks',
+    path: '/webhooks',
+    getParentRoute: () => AuthedWorkspaceProviderRoute,
+  } as any)
 const AuthedWorkspaceProvidersIndexRoute =
   AuthedWorkspaceProvidersIndexRouteImport.update({
     id: '/providers/',
@@ -303,7 +338,7 @@ export interface FileRoutesByFullPath {
   '/history': typeof AuthedWorkspaceHistoryRoute
   '/job-times': typeof AuthedWorkspaceJobTimesRoute
   '/performance': typeof AuthedWorkspacePerformanceRoute
-  '/provider': typeof AuthedWorkspaceProviderRoute
+  '/provider': typeof AuthedWorkspaceProviderRouteWithChildren
   '/router': typeof AuthedWorkspaceRouterRoute
   '/runners': typeof AuthedWorkspaceRunnersRoute
   '/runs': typeof AuthedWorkspaceRunsRoute
@@ -319,6 +354,10 @@ export interface FileRoutesByFullPath {
   '/admin/webhooks': typeof AuthedWorkspaceAdminWebhooksRoute
   '/admin/workspaces': typeof AuthedWorkspaceAdminWorkspacesRoute
   '/performance/workflow': typeof AuthedWorkspacePerformanceWorkflowRoute
+  '/provider/listing': typeof AuthedWorkspaceProviderListingRoute
+  '/provider/preview': typeof AuthedWorkspaceProviderPreviewRoute
+  '/provider/pricing': typeof AuthedWorkspaceProviderPricingRoute
+  '/provider/webhooks': typeof AuthedWorkspaceProviderWebhooksRoute
   '/providers/$provider': typeof AuthedWorkspaceProvidersProviderRoute
   '/settings/account': typeof AuthedWorkspaceSettingsAccountRoute
   '/settings/agents': typeof AuthedWorkspaceSettingsAgentsRoute
@@ -329,6 +368,7 @@ export interface FileRoutesByFullPath {
   '/settings/providers': typeof AuthedWorkspaceSettingsProvidersRoute
   '/settings/telemetry': typeof AuthedWorkspaceSettingsTelemetryRoute
   '/admin/': typeof AuthedWorkspaceAdminIndexRoute
+  '/provider/': typeof AuthedWorkspaceProviderIndexRoute
   '/providers/': typeof AuthedWorkspaceProvidersIndexRoute
   '/settings/': typeof AuthedWorkspaceSettingsIndexRoute
   '/providers/$provider/evaluate': typeof AuthedWorkspaceProvidersProviderEvaluateRoute
@@ -346,7 +386,6 @@ export interface FileRoutesByTo {
   '/history': typeof AuthedWorkspaceHistoryRoute
   '/job-times': typeof AuthedWorkspaceJobTimesRoute
   '/performance': typeof AuthedWorkspacePerformanceRoute
-  '/provider': typeof AuthedWorkspaceProviderRoute
   '/router': typeof AuthedWorkspaceRouterRoute
   '/runners': typeof AuthedWorkspaceRunnersRoute
   '/runs': typeof AuthedWorkspaceRunsRoute
@@ -362,6 +401,10 @@ export interface FileRoutesByTo {
   '/admin/webhooks': typeof AuthedWorkspaceAdminWebhooksRoute
   '/admin/workspaces': typeof AuthedWorkspaceAdminWorkspacesRoute
   '/performance/workflow': typeof AuthedWorkspacePerformanceWorkflowRoute
+  '/provider/listing': typeof AuthedWorkspaceProviderListingRoute
+  '/provider/preview': typeof AuthedWorkspaceProviderPreviewRoute
+  '/provider/pricing': typeof AuthedWorkspaceProviderPricingRoute
+  '/provider/webhooks': typeof AuthedWorkspaceProviderWebhooksRoute
   '/providers/$provider': typeof AuthedWorkspaceProvidersProviderRoute
   '/settings/account': typeof AuthedWorkspaceSettingsAccountRoute
   '/settings/agents': typeof AuthedWorkspaceSettingsAgentsRoute
@@ -372,6 +415,7 @@ export interface FileRoutesByTo {
   '/settings/providers': typeof AuthedWorkspaceSettingsProvidersRoute
   '/settings/telemetry': typeof AuthedWorkspaceSettingsTelemetryRoute
   '/admin': typeof AuthedWorkspaceAdminIndexRoute
+  '/provider': typeof AuthedWorkspaceProviderIndexRoute
   '/providers': typeof AuthedWorkspaceProvidersIndexRoute
   '/settings': typeof AuthedWorkspaceSettingsIndexRoute
   '/providers/$provider/evaluate': typeof AuthedWorkspaceProvidersProviderEvaluateRoute
@@ -392,7 +436,7 @@ export interface FileRoutesById {
   '/_authed/_workspace/history': typeof AuthedWorkspaceHistoryRoute
   '/_authed/_workspace/job-times': typeof AuthedWorkspaceJobTimesRoute
   '/_authed/_workspace/performance': typeof AuthedWorkspacePerformanceRoute
-  '/_authed/_workspace/provider': typeof AuthedWorkspaceProviderRoute
+  '/_authed/_workspace/provider': typeof AuthedWorkspaceProviderRouteWithChildren
   '/_authed/_workspace/router': typeof AuthedWorkspaceRouterRoute
   '/_authed/_workspace/runners': typeof AuthedWorkspaceRunnersRoute
   '/_authed/_workspace/runs': typeof AuthedWorkspaceRunsRoute
@@ -408,6 +452,10 @@ export interface FileRoutesById {
   '/_authed/_workspace/admin/webhooks': typeof AuthedWorkspaceAdminWebhooksRoute
   '/_authed/_workspace/admin/workspaces': typeof AuthedWorkspaceAdminWorkspacesRoute
   '/_authed/_workspace/performance_/workflow': typeof AuthedWorkspacePerformanceWorkflowRoute
+  '/_authed/_workspace/provider/listing': typeof AuthedWorkspaceProviderListingRoute
+  '/_authed/_workspace/provider/preview': typeof AuthedWorkspaceProviderPreviewRoute
+  '/_authed/_workspace/provider/pricing': typeof AuthedWorkspaceProviderPricingRoute
+  '/_authed/_workspace/provider/webhooks': typeof AuthedWorkspaceProviderWebhooksRoute
   '/_authed/_workspace/providers/$provider': typeof AuthedWorkspaceProvidersProviderRoute
   '/_authed/_workspace/settings/account': typeof AuthedWorkspaceSettingsAccountRoute
   '/_authed/_workspace/settings/agents': typeof AuthedWorkspaceSettingsAgentsRoute
@@ -418,6 +466,7 @@ export interface FileRoutesById {
   '/_authed/_workspace/settings/providers': typeof AuthedWorkspaceSettingsProvidersRoute
   '/_authed/_workspace/settings/telemetry': typeof AuthedWorkspaceSettingsTelemetryRoute
   '/_authed/_workspace/admin/': typeof AuthedWorkspaceAdminIndexRoute
+  '/_authed/_workspace/provider/': typeof AuthedWorkspaceProviderIndexRoute
   '/_authed/_workspace/providers/': typeof AuthedWorkspaceProvidersIndexRoute
   '/_authed/_workspace/settings/': typeof AuthedWorkspaceSettingsIndexRoute
   '/_authed/_workspace/providers/$provider_/evaluate': typeof AuthedWorkspaceProvidersProviderEvaluateRoute
@@ -453,6 +502,10 @@ export interface FileRouteTypes {
     | '/admin/webhooks'
     | '/admin/workspaces'
     | '/performance/workflow'
+    | '/provider/listing'
+    | '/provider/preview'
+    | '/provider/pricing'
+    | '/provider/webhooks'
     | '/providers/$provider'
     | '/settings/account'
     | '/settings/agents'
@@ -463,6 +516,7 @@ export interface FileRouteTypes {
     | '/settings/providers'
     | '/settings/telemetry'
     | '/admin/'
+    | '/provider/'
     | '/providers/'
     | '/settings/'
     | '/providers/$provider/evaluate'
@@ -480,7 +534,6 @@ export interface FileRouteTypes {
     | '/history'
     | '/job-times'
     | '/performance'
-    | '/provider'
     | '/router'
     | '/runners'
     | '/runs'
@@ -496,6 +549,10 @@ export interface FileRouteTypes {
     | '/admin/webhooks'
     | '/admin/workspaces'
     | '/performance/workflow'
+    | '/provider/listing'
+    | '/provider/preview'
+    | '/provider/pricing'
+    | '/provider/webhooks'
     | '/providers/$provider'
     | '/settings/account'
     | '/settings/agents'
@@ -506,6 +563,7 @@ export interface FileRouteTypes {
     | '/settings/providers'
     | '/settings/telemetry'
     | '/admin'
+    | '/provider'
     | '/providers'
     | '/settings'
     | '/providers/$provider/evaluate'
@@ -541,6 +599,10 @@ export interface FileRouteTypes {
     | '/_authed/_workspace/admin/webhooks'
     | '/_authed/_workspace/admin/workspaces'
     | '/_authed/_workspace/performance_/workflow'
+    | '/_authed/_workspace/provider/listing'
+    | '/_authed/_workspace/provider/preview'
+    | '/_authed/_workspace/provider/pricing'
+    | '/_authed/_workspace/provider/webhooks'
     | '/_authed/_workspace/providers/$provider'
     | '/_authed/_workspace/settings/account'
     | '/_authed/_workspace/settings/agents'
@@ -551,6 +613,7 @@ export interface FileRouteTypes {
     | '/_authed/_workspace/settings/providers'
     | '/_authed/_workspace/settings/telemetry'
     | '/_authed/_workspace/admin/'
+    | '/_authed/_workspace/provider/'
     | '/_authed/_workspace/providers/'
     | '/_authed/_workspace/settings/'
     | '/_authed/_workspace/providers/$provider_/evaluate'
@@ -786,6 +849,41 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedWorkspacePerformanceWorkflowRouteImport
       parentRoute: typeof AuthedWorkspaceRoute
     }
+    '/_authed/_workspace/provider/': {
+      id: '/_authed/_workspace/provider/'
+      path: '/'
+      fullPath: '/provider/'
+      preLoaderRoute: typeof AuthedWorkspaceProviderIndexRouteImport
+      parentRoute: typeof AuthedWorkspaceProviderRoute
+    }
+    '/_authed/_workspace/provider/listing': {
+      id: '/_authed/_workspace/provider/listing'
+      path: '/listing'
+      fullPath: '/provider/listing'
+      preLoaderRoute: typeof AuthedWorkspaceProviderListingRouteImport
+      parentRoute: typeof AuthedWorkspaceProviderRoute
+    }
+    '/_authed/_workspace/provider/preview': {
+      id: '/_authed/_workspace/provider/preview'
+      path: '/preview'
+      fullPath: '/provider/preview'
+      preLoaderRoute: typeof AuthedWorkspaceProviderPreviewRouteImport
+      parentRoute: typeof AuthedWorkspaceProviderRoute
+    }
+    '/_authed/_workspace/provider/pricing': {
+      id: '/_authed/_workspace/provider/pricing'
+      path: '/pricing'
+      fullPath: '/provider/pricing'
+      preLoaderRoute: typeof AuthedWorkspaceProviderPricingRouteImport
+      parentRoute: typeof AuthedWorkspaceProviderRoute
+    }
+    '/_authed/_workspace/provider/webhooks': {
+      id: '/_authed/_workspace/provider/webhooks'
+      path: '/webhooks'
+      fullPath: '/provider/webhooks'
+      preLoaderRoute: typeof AuthedWorkspaceProviderWebhooksRouteImport
+      parentRoute: typeof AuthedWorkspaceProviderRoute
+    }
     '/_authed/_workspace/providers/': {
       id: '/_authed/_workspace/providers/'
       path: '/providers'
@@ -873,12 +971,34 @@ declare module '@tanstack/react-router' {
   }
 }
 
+interface AuthedWorkspaceProviderRouteChildren {
+  AuthedWorkspaceProviderListingRoute: typeof AuthedWorkspaceProviderListingRoute
+  AuthedWorkspaceProviderPreviewRoute: typeof AuthedWorkspaceProviderPreviewRoute
+  AuthedWorkspaceProviderPricingRoute: typeof AuthedWorkspaceProviderPricingRoute
+  AuthedWorkspaceProviderWebhooksRoute: typeof AuthedWorkspaceProviderWebhooksRoute
+  AuthedWorkspaceProviderIndexRoute: typeof AuthedWorkspaceProviderIndexRoute
+}
+
+const AuthedWorkspaceProviderRouteChildren: AuthedWorkspaceProviderRouteChildren =
+  {
+    AuthedWorkspaceProviderListingRoute: AuthedWorkspaceProviderListingRoute,
+    AuthedWorkspaceProviderPreviewRoute: AuthedWorkspaceProviderPreviewRoute,
+    AuthedWorkspaceProviderPricingRoute: AuthedWorkspaceProviderPricingRoute,
+    AuthedWorkspaceProviderWebhooksRoute: AuthedWorkspaceProviderWebhooksRoute,
+    AuthedWorkspaceProviderIndexRoute: AuthedWorkspaceProviderIndexRoute,
+  }
+
+const AuthedWorkspaceProviderRouteWithChildren =
+  AuthedWorkspaceProviderRoute._addFileChildren(
+    AuthedWorkspaceProviderRouteChildren,
+  )
+
 interface AuthedWorkspaceRouteChildren {
   AuthedWorkspaceActivityRoute: typeof AuthedWorkspaceActivityRoute
   AuthedWorkspaceHistoryRoute: typeof AuthedWorkspaceHistoryRoute
   AuthedWorkspaceJobTimesRoute: typeof AuthedWorkspaceJobTimesRoute
   AuthedWorkspacePerformanceRoute: typeof AuthedWorkspacePerformanceRoute
-  AuthedWorkspaceProviderRoute: typeof AuthedWorkspaceProviderRoute
+  AuthedWorkspaceProviderRoute: typeof AuthedWorkspaceProviderRouteWithChildren
   AuthedWorkspaceRouterRoute: typeof AuthedWorkspaceRouterRoute
   AuthedWorkspaceRunnersRoute: typeof AuthedWorkspaceRunnersRoute
   AuthedWorkspaceRunsRoute: typeof AuthedWorkspaceRunsRoute
@@ -914,7 +1034,7 @@ const AuthedWorkspaceRouteChildren: AuthedWorkspaceRouteChildren = {
   AuthedWorkspaceHistoryRoute: AuthedWorkspaceHistoryRoute,
   AuthedWorkspaceJobTimesRoute: AuthedWorkspaceJobTimesRoute,
   AuthedWorkspacePerformanceRoute: AuthedWorkspacePerformanceRoute,
-  AuthedWorkspaceProviderRoute: AuthedWorkspaceProviderRoute,
+  AuthedWorkspaceProviderRoute: AuthedWorkspaceProviderRouteWithChildren,
   AuthedWorkspaceRouterRoute: AuthedWorkspaceRouterRoute,
   AuthedWorkspaceRunnersRoute: AuthedWorkspaceRunnersRoute,
   AuthedWorkspaceRunsRoute: AuthedWorkspaceRunsRoute,

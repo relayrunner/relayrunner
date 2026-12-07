@@ -18,7 +18,10 @@ import {
   ChevronRightIcon,
   CircleUserIcon,
   CloudIcon,
+  EyeIcon,
   GaugeIcon,
+  ListChecksIcon,
+  ReceiptTextIcon,
   HistoryIcon,
   LoaderCircleIcon,
   type LucideIcon,
@@ -33,6 +36,7 @@ import {
   ServerIcon,
   SettingsIcon,
   SlidersHorizontalIcon,
+  SquarePenIcon,
   StoreIcon,
   TagIcon,
   UsersIcon,
@@ -45,6 +49,7 @@ import { FeedbackPopover } from "@/components/feedback-popover";
 import { PagePending } from "@/components/page-pending";
 import { HISTORY_TABS, PERFORMANCE_TABS, type Tab, USAGE_TABS } from "@/components/page-tabs";
 import { GithubIcon } from "@/components/provider-logos";
+import { ProviderMark } from "@/components/providers";
 import { DOCS_URL, SiteFooter } from "@/components/site-footer";
 import { StatusBanner, StatusLink } from "@/components/service-status";
 import { parseWorkflowParam } from "@/lib/workflow-ref";
@@ -95,7 +100,8 @@ const devWorkspace: CurrentWorkspace = {
   },
   role: "owner",
   installations: [],
-  provider: null,
+  // PROTOTYPE: the preview speaks for Groundbox so the provider console has something to show.
+  provider: "groundbox",
 };
 
 // Pathless layout for pages that act on a workspace. Sends users without one to /welcome (installing
@@ -232,6 +238,20 @@ const settingsNav = [
   },
 ] as const satisfies { label: string; items: NavItem[] }[];
 
+// PROTOTYPE: the provider console's pages, shown in place of the workspace nav under /provider.
+const providerNav = [
+  {
+    label: "Provider",
+    items: [
+      { to: "/provider", label: "Set up", icon: ListChecksIcon },
+      { to: "/provider/listing", label: "Listing", icon: SquarePenIcon },
+      { to: "/provider/pricing", label: "Pricing", icon: ReceiptTextIcon },
+      { to: "/provider/webhooks", label: "Webhooks", icon: WebhookIcon },
+      { to: "/provider/preview", label: "Preview", icon: EyeIcon },
+    ],
+  },
+] as const satisfies { label: string; items: NavItem[] }[];
+
 const navLink =
   "rounded-md px-2.5 py-1.5 text-[15px] text-sidebar-foreground transition-colors hover:text-sidebar-accent-foreground";
 const navActive = { className: "bg-sidebar-accent text-sidebar-accent-foreground" };
@@ -255,10 +275,12 @@ function WorkspaceLayout() {
   const { runner, runnerRange, wf, wfRange } = Route.useSearch();
   const workflow = useMemo(() => parseWorkflowParam(wf), [wf]);
   const showAdmin = authDisabled || isOperator(user);
-  const inSettings = useMatchRoute()({ to: "/settings", fuzzy: true });
+  const matchRoute = useMatchRoute();
+  const inSettings = matchRoute({ to: "/settings", fuzzy: true });
+  const inProvider = current.provider && matchRoute({ to: "/provider", fuzzy: true });
   const [collapsedPref, setCollapsedPref] = useState(() => readFlag(COLLAPSED_KEY));
   // Settings has its own short nav and a way back, so it always shows in full.
-  const collapsed = collapsedPref && !inSettings;
+  const collapsed = collapsedPref && !inSettings && !inProvider;
   const [switching, setSwitching] = useState(false);
   const toggle = () => {
     const next = !collapsedPref;
@@ -283,6 +305,8 @@ function WorkspaceLayout() {
         <MobileMenu>
           {inSettings ? (
             <SettingsNav workspace={current.workspace} />
+          ) : inProvider ? (
+            <ProviderNav provider={current.provider!} />
           ) : (
             <>
               <PageNav showAdmin={showAdmin} provider={current.provider} />
@@ -297,6 +321,8 @@ function WorkspaceLayout() {
       >
         {inSettings ? (
           <SettingsNav workspace={current.workspace} />
+        ) : inProvider ? (
+          <ProviderNav provider={current.provider!} />
         ) : (
           <TooltipProvider>
             <SectionBoundary>
@@ -490,17 +516,66 @@ function SettingsNav({ workspace }: { workspace: { name: string; logo: string | 
   );
 }
 
+function ProviderNav({ provider }: { provider: string }) {
+  return (
+    <div className="grid gap-5 px-1">
+      <Link
+        to="/runners"
+        className="inline-flex items-center gap-1.5 px-2.5 text-sm text-muted-foreground hover:text-foreground"
+      >
+        <ArrowLeftIcon aria-hidden className="size-4" />
+        Back to dashboard
+      </Link>
+      <div className="flex min-w-0 items-center gap-2.5 px-2.5">
+        <ProviderMark provider={provider} className="size-6 [&>span]:text-xs" />
+        <span className="grid min-w-0">
+          <span className="truncate text-[15px] font-semibold">{providerInfo(provider).name}</span>
+          <span className="text-xs text-muted-foreground">Provider console</span>
+        </span>
+      </div>
+      <nav aria-label="Provider" className="flex flex-col gap-5">
+        {providerNav.map((group) => (
+          <NavGroup key={group.label} label={group.label}>
+            {group.items.map((item) => (
+              <NavLink
+                key={item.to}
+                item={item}
+                collapsed={false}
+                exact={item.to === "/provider"}
+              />
+            ))}
+          </NavGroup>
+        ))}
+      </nav>
+    </div>
+  );
+}
+
 const navItem =
   "flex items-center gap-2.5 group-data-[collapsed]/sidebar:justify-center group-data-[collapsed]/sidebar:px-0";
 
 /** A page in the sidebar: icon and name, or just the icon with the name on hover when collapsed. */
-function NavLink({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
+function NavLink({
+  item,
+  collapsed,
+  exact = false,
+}: {
+  item: NavItem;
+  collapsed: boolean;
+  /** Highlight only on this page, not on the pages under it. */
+  exact?: boolean;
+}) {
   const awaiting = useAwaitingSetup(item.setup);
   if (item.tabs && !collapsed) return <NavLinkWithTabs item={item} tabs={item.tabs} />;
   const { to, label, icon: Icon } = item;
   return (
     <CollapsedTooltip label={awaiting ? `${label} · Set up` : label} collapsed={collapsed}>
-      <Link to={to} className={cn(navLink, navItem)} activeProps={navActive}>
+      <Link
+        to={to}
+        className={cn(navLink, navItem)}
+        activeProps={navActive}
+        activeOptions={{ exact }}
+      >
         <span className="relative shrink-0">
           <Icon aria-hidden className="size-4" />
           {awaiting && collapsed && (

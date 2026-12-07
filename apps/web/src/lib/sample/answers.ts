@@ -81,18 +81,17 @@ const ACME_ENTERPRISE = {
   avatar: "https://avatars.githubusercontent.com/b/999999999?v=4",
 };
 
+function sampleProviderAccount() {
+  const provider = BASE_CATALOG.find((p) => p.id === "groundbox")!;
+  return {
+    provider: { ...provider, priceUrl: "https://groundbox.dev/.well-known/runner-prices.json" },
+    check: { checkedAt: new Date(Date.now() - 3 * 3_600_000).toISOString(), error: null },
+    waiting: [],
+  };
+}
+
 const ANSWERS: [RegExp, Answer][] = [
-  [
-    /^\/provider-account$/,
-    () => {
-      const provider = BASE_CATALOG.find((p) => p.id === "groundbox")!;
-      return {
-        provider: { ...provider, priceUrl: "https://groundbox.dev/.well-known/runner-prices.json" },
-        check: { checkedAt: new Date(Date.now() - 3 * 3_600_000).toISOString(), error: null },
-        waiting: [],
-      };
-    },
-  ],
+  [/^\/provider-account$/, () => sampleProviderAccount()],
   [
     /^\/me\/deletion$/,
     () => ({
@@ -294,6 +293,14 @@ const CHANGES: [RegExp, (body: Record<string, unknown>) => unknown][] = [
   [/\/planned-sizes$/, (body) => ({ planned: body.jobs })],
   // A new evaluation opens the running sample.
   [/^\/evaluations$/, (body) => ({ id: `sample:${body.provider}` })],
+  // A listing edit comes back saved.
+  [
+    /^\/provider-account$/,
+    (body) => {
+      const account = sampleProviderAccount();
+      return { ...account, provider: { ...account.provider, ...body } };
+    },
+  ],
 ];
 
 // An Evaluate page's `?id=sample:<provider>` runs 2 of 5; `sample:<provider>:waiting`, `:starting`,
