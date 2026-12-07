@@ -8,7 +8,11 @@ import { isProviderId } from "@relayrunner/providers";
 import {
   type CatalogProvider,
   FIXED_STATUS,
+  NO_COMPLIANCE,
+  type ProviderCompliance,
   type ProviderStatus,
+  SOC2_STATUSES,
+  ZERO_DATA_RETENTION,
 } from "@relayrunner/providers/catalog";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
@@ -28,6 +32,22 @@ export const url = optional(
     .refine((value) => !value || value.startsWith("https://")),
 );
 
+/** A provider's policy links, data retention, SOC 2 status and subprocessors. Blank is null. */
+export const ComplianceBody = z.object({
+  dataPolicyUrl: url,
+  privacyPolicyUrl: url,
+  termsUrl: url,
+  zeroDataRetention: z
+    .enum(ZERO_DATA_RETENTION)
+    .nullish()
+    .transform((v) => v ?? null),
+  soc2: z
+    .enum(SOC2_STATUSES)
+    .nullish()
+    .transform((v) => v ?? null),
+  subprocessors: optionalText(2000),
+});
+
 /** Everything a provider's row holds that someone can edit. */
 export interface ProviderFields {
   name: string;
@@ -43,6 +63,7 @@ export interface ProviderFields {
   status: ProviderStatus;
   /** Null keeps the code's choice for a provider in code. */
   featured: boolean | null;
+  compliance: ProviderCompliance;
 }
 
 /** A provider's fields as saved now, so a change to some of them keeps the rest. */
@@ -60,12 +81,19 @@ export const fieldsOf = (provider: CatalogProvider): ProviderFields => ({
   status: provider.status,
   // A provider in code keeps following the code until someone changes Featured.
   featured: provider.builtIn && !provider.updatedBy ? null : provider.featured,
+  compliance: provider.compliance ?? NO_COMPLIANCE,
 });
 
 /** Saves a provider's row, replacing any it had, and answers the status it was saved with. */
-export async function saveProvider(db: Db, id: string, fields: ProviderFields, by: string) {
+export async function saveProvider(
+  db: Db,
+  id: string,
+  { compliance, ...fields }: ProviderFields,
+  by: string,
+) {
   const values = {
     ...fields,
+    ...compliance,
     // Providers in code keep their matching in code, and can't be turned off: code matches their
     // labels in more places than the list.
     prefixes: isProviderId(id) ? [] : fields.prefixes,

@@ -23,6 +23,34 @@ export type ProviderStatus = (typeof PROVIDER_STATUSES)[number];
 /** Providers whose status can't change: GitHub is the fallback and Other catches the rest. */
 export const FIXED_STATUS = new Set(["github", "other"]);
 
+/** Whether the provider keeps anything from the jobs it runs once they finish. */
+export const ZERO_DATA_RETENTION = ["yes", "no"] as const;
+export type ZeroDataRetention = (typeof ZERO_DATA_RETENTION)[number];
+
+/** How far along the provider's SOC 2 report is. */
+export const SOC2_STATUSES = ["type_2", "type_1", "in_progress", "none"] as const;
+export type Soc2Status = (typeof SOC2_STATUSES)[number];
+
+/** What a provider says about its policies and audits. Null where it hasn't said. */
+export interface ProviderCompliance {
+  dataPolicyUrl: string | null;
+  privacyPolicyUrl: string | null;
+  termsUrl: string | null;
+  zeroDataRetention: ZeroDataRetention | null;
+  soc2: Soc2Status | null;
+  /** Written by hand, one per line. */
+  subprocessors: string | null;
+}
+
+export const NO_COMPLIANCE: ProviderCompliance = {
+  dataPolicyUrl: null,
+  privacyPolicyUrl: null,
+  termsUrl: null,
+  zeroDataRetention: null,
+  soc2: null,
+  subprocessors: null,
+};
+
 export interface CatalogProvider extends ProviderInfo {
   id: string;
   /** Label prefixes that pick out its runners. Empty for ones code matches another way. */
@@ -31,6 +59,8 @@ export interface CatalogProvider extends ProviderInfo {
   logoUrl?: string;
   /** The price file the provider publishes, which the daily price check reads. */
   priceUrl?: string;
+  /** Its policies and audits, as its owners or operators set them. Left out before anyone has. */
+  compliance?: ProviderCompliance;
   /** In the code list. An operator can change its text but not remove it. */
   builtIn: boolean;
   status: ProviderStatus;
@@ -58,6 +88,12 @@ export interface ProviderRow {
   status: ProviderStatus;
   /** Null keeps the code's choice. */
   featured: boolean | null;
+  dataPolicyUrl?: string | null;
+  privacyPolicyUrl?: string | null;
+  termsUrl?: string | null;
+  zeroDataRetention?: ZeroDataRetention | null;
+  soc2?: Soc2Status | null;
+  subprocessors?: string | null;
   updatedBy: string;
   updatedAt: string;
 }
@@ -97,6 +133,14 @@ export function providerCatalog(rows: ProviderRow[]): CatalogProvider[] {
     docsUrl: optional(row.docsUrl),
     logoUrl: base ? undefined : optional(row.logoUrl),
     priceUrl: optional(row.priceUrl),
+    compliance: {
+      dataPolicyUrl: row.dataPolicyUrl ?? null,
+      privacyPolicyUrl: row.privacyPolicyUrl ?? null,
+      termsUrl: row.termsUrl ?? null,
+      zeroDataRetention: row.zeroDataRetention ?? null,
+      soc2: row.soc2 ?? null,
+      subprocessors: row.subprocessors ?? null,
+    },
     // Kept from code: operators don't edit it.
     cache: base?.cache,
     prefixes: base ? base.prefixes : row.prefixes,

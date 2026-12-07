@@ -26,6 +26,7 @@ import { checkPrices } from "../prices/price-check.ts";
 import { readPriceBook } from "../prices/prices.ts";
 import { readCatalog } from "../catalog/provider-catalog.ts";
 import {
+  ComplianceBody,
   fieldsOf,
   linkedProvider,
   optionalText,
@@ -135,6 +136,22 @@ function consoleRoutes(resolve: (c: Context<AppEnv>) => Promise<Console>) {
         ]);
         return c.json(await view(c, await reread(c, provider.id)));
       })
+      // Its policy links, data retention, SOC 2 status and subprocessors.
+      .put("/compliance", async (c) => {
+        const parsed = ComplianceBody.safeParse(await c.req.json().catch(() => null));
+        if (!parsed.success) throw new AppError("PROVIDER_INVALID");
+        const target = await resolve(c);
+        const { provider } = target;
+        const before = fieldsOf(provider);
+        const compliance = parsed.data;
+        const keys = Object.keys(compliance) as (keyof typeof compliance)[];
+        if (keys.every((key) => before.compliance[key] === compliance[key])) {
+          return c.json(await view(c, provider));
+        }
+        await saveProvider(c.var.db, provider.id, { ...before, compliance }, c.var.user!.email);
+        await changed(c, target, "compliance");
+        return c.json(await view(c, await reread(c, provider.id)));
+      })
       // Takes the listing off the Providers page. Putting it back is an operator's call, in Admin ›
       // Providers.
       .post("/hide", async (c) => {
@@ -179,7 +196,7 @@ export const adminProviderAccountRoutes = new Hono<AppEnv>()
 async function changed(
   c: Context<AppEnv>,
   { provider, workspaceId }: Console,
-  change: "listing" | "price_file" | "price_file_removed" | "hidden",
+  change: "listing" | "compliance" | "price_file" | "price_file_removed" | "hidden",
 ) {
   // An operator's change goes in the audit log too, since it may land in no workspace's Activity.
   if (c.var.accessIdentity) audit(c, "provider listing changed", { provider: provider.id, change });

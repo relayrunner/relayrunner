@@ -1,3 +1,9 @@
+import {
+  NO_COMPLIANCE,
+  type ProviderCompliance,
+  type Soc2Status,
+  type ZeroDataRetention,
+} from "@relayrunner/providers/catalog";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowRightIcon } from "lucide-react";
 import { type FormEvent, useState } from "react";
@@ -6,6 +12,13 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { NoticeLine, useAccountAction } from "@/features/provider-console/actions";
 import {
@@ -13,6 +26,7 @@ import {
   hideListing,
   type ListingFields,
   type ProviderAccount,
+  saveCompliance,
   saveListing,
 } from "@/lib/provider-account";
 import { updateCatalogProvider } from "@/lib/provider-catalog";
@@ -63,6 +77,7 @@ function ListingPage() {
       </PageHeader>
       <div className="grid gap-8">
         <DetailsSection account={account} manager={manager} onChange={apply} />
+        <ComplianceSection account={account} manager={manager} onChange={apply} />
         <VisibilitySection account={account} manager={manager} onChange={apply} />
       </div>
     </section>
@@ -148,6 +163,166 @@ function DetailsSection({ account, manager, onChange }: SectionProps) {
       <p className="text-sm text-muted-foreground">
         To change its name, labels or runner sizes, email feedback@relayrunner.app.
       </p>
+    </div>
+  );
+}
+
+// The form's copy of the compliance fields: blank text and "unset" where the provider hasn't said.
+type ComplianceForm = {
+  dataPolicyUrl: string;
+  privacyPolicyUrl: string;
+  termsUrl: string;
+  zeroDataRetention: ZeroDataRetention | "unset";
+  soc2: Soc2Status | "unset";
+  subprocessors: string;
+};
+
+const complianceOf = ({ provider }: ProviderAccount): ComplianceForm => {
+  const c = provider.compliance ?? NO_COMPLIANCE;
+  return {
+    dataPolicyUrl: c.dataPolicyUrl ?? "",
+    privacyPolicyUrl: c.privacyPolicyUrl ?? "",
+    termsUrl: c.termsUrl ?? "",
+    zeroDataRetention: c.zeroDataRetention ?? "unset",
+    soc2: c.soc2 ?? "unset",
+    subprocessors: c.subprocessors ?? "",
+  };
+};
+
+const toCompliance = (form: ComplianceForm): ProviderCompliance => ({
+  dataPolicyUrl: form.dataPolicyUrl || null,
+  privacyPolicyUrl: form.privacyPolicyUrl || null,
+  termsUrl: form.termsUrl || null,
+  zeroDataRetention: form.zeroDataRetention === "unset" ? null : form.zeroDataRetention,
+  soc2: form.soc2 === "unset" ? null : form.soc2,
+  subprocessors: form.subprocessors || null,
+});
+
+const POLICY_LINKS = [
+  { key: "dataPolicyUrl", label: "Data policy link" },
+  { key: "privacyPolicyUrl", label: "Privacy policy link" },
+  { key: "termsUrl", label: "Terms of service link" },
+] as const;
+
+const ZDR_OPTIONS: { value: ComplianceForm["zeroDataRetention"]; label: string }[] = [
+  { value: "unset", label: "Not set" },
+  { value: "yes", label: "Yes, no code, logs or artifacts retained" },
+  { value: "no", label: "No" },
+];
+
+const SOC2_OPTIONS: { value: ComplianceForm["soc2"]; label: string }[] = [
+  { value: "unset", label: "Not set" },
+  { value: "type_2", label: "Type 2" },
+  { value: "type_1", label: "Type 1" },
+  { value: "in_progress", label: "In progress" },
+  { value: "none", label: "None" },
+];
+
+function ComplianceSection({ account, manager, onChange }: SectionProps) {
+  const { consoleApi } = Route.useRouteContext();
+  const { pending, notice, run } = useAccountAction(onChange);
+  const [form, setForm] = useState(() => complianceOf(account));
+  const saved = complianceOf(account);
+  const changed = (Object.keys(form) as (keyof ComplianceForm)[]).some(
+    (key) => form[key] !== saved[key],
+  );
+  const set = <K extends keyof ComplianceForm>(key: K, value: ComplianceForm[K]) =>
+    setForm((f) => ({ ...f, [key]: value }));
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    void run(
+      () => saveCompliance(consoleApi, toCompliance(form)),
+      (next) => {
+        setForm(complianceOf(next));
+        return { ok: true, text: "Saved." };
+      },
+    );
+  }
+
+  return (
+    <div className="grid gap-2">
+      <h2 className="text-base font-medium">Compliance</h2>
+      <Card className="py-4">
+        <CardContent className="px-4">
+          <form onSubmit={submit} className="grid gap-4 text-sm">
+            <div className="grid gap-3 sm:grid-cols-3">
+              {POLICY_LINKS.map(({ key, label }) => (
+                <Field key={key} label={label}>
+                  <Input
+                    type="url"
+                    placeholder="https://"
+                    maxLength={500}
+                    disabled={!manager}
+                    value={form[key]}
+                    onChange={(e) => set(key, e.target.value)}
+                  />
+                </Field>
+              ))}
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Zero data retention">
+                <Select
+                  disabled={!manager}
+                  value={form.zeroDataRetention}
+                  onValueChange={(value) =>
+                    set("zeroDataRetention", value as ComplianceForm["zeroDataRetention"])
+                  }
+                >
+                  <SelectTrigger className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {ZDR_OPTIONS.map(({ value, label }) => (
+                      <SelectItem key={value} value={value}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field label="SOC 2">
+                <Select
+                  disabled={!manager}
+                  value={form.soc2}
+                  onValueChange={(value) => set("soc2", value as ComplianceForm["soc2"])}
+                >
+                  <SelectTrigger className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {SOC2_OPTIONS.map(({ value, label }) => (
+                      <SelectItem key={value} value={value}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+            </div>
+            <Field label="Subprocessors">
+              <Textarea
+                rows={4}
+                maxLength={2000}
+                placeholder="One per line"
+                disabled={!manager}
+                value={form.subprocessors}
+                onChange={(e) => set("subprocessors", e.target.value)}
+              />
+            </Field>
+            {manager ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button type="submit" disabled={pending || !changed}>
+                  Save
+                </Button>
+              </div>
+            ) : (
+              <p className="text-muted-foreground">An owner or admin can change this.</p>
+            )}
+            <NoticeLine notice={notice} />
+          </form>
+        </CardContent>
+      </Card>
     </div>
   );
 }

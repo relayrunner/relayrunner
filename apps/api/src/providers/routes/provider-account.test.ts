@@ -112,6 +112,47 @@ describe("/api/provider-account", () => {
     expect((await account(cookie, { summary: "x", docsUrl: "http://plain" })).status).toBe(400);
   });
 
+  test("owners set compliance details, and a listing save keeps them", async () => {
+    const { workspace, cookie } = await providerWorkspace("blacksmith");
+    const compliance = {
+      dataPolicyUrl: "https://blacksmith.example/data",
+      privacyPolicyUrl: "https://blacksmith.example/privacy",
+      termsUrl: "",
+      zeroDataRetention: "yes",
+      soc2: "type_2",
+      subprocessors: "  AWS\nCloudflare  ",
+    };
+    const res = await account(cookie, compliance, "PUT", "/compliance");
+    expect(res.status).toBe(200);
+    const saved = {
+      ...compliance,
+      termsUrl: null,
+      subprocessors: "AWS\nCloudflare",
+    };
+    expect(((await res.json()) as Account).provider.compliance).toEqual(saved);
+
+    const before = ((await (await account(cookie)).json()) as Account).provider;
+    const listing = await account(cookie, { summary: "Faster runners.", setup: before.setup });
+    expect(((await listing.json()) as Account).provider.compliance).toEqual(saved);
+
+    const events = await env.DB.prepare(
+      "select data from activity_event where workspace_id = ? and type = 'settings.provider_listing'",
+    )
+      .bind(workspace.id)
+      .all<{ data: string }>();
+    expect(events.results.map((row) => JSON.parse(row.data).change)).toEqual([
+      "compliance",
+      "listing",
+    ]);
+
+    const bad = (body: object) => account(cookie, { ...compliance, ...body }, "PUT", "/compliance");
+    expect((await bad({ soc2: "type_3" })).status).toBe(400);
+    expect((await bad({ zeroDataRetention: "maybe" })).status).toBe(400);
+    expect((await bad({ termsUrl: "http://plain" })).status).toBe(400);
+    const member = await testing.joinWorkspace(env, workspace.id, "member");
+    expect((await account(member.cookie, compliance, "PUT", "/compliance")).status).toBe(403);
+  });
+
   test("hiding takes the listing off the Providers page", async () => {
     const { cookie } = await providerWorkspace("ubicloud");
     const res = await account(cookie, {}, "POST", "/hide");
@@ -174,6 +215,16 @@ describe("/api/provider-account", () => {
       const saved = await operatorCall("starsling", { ...before, summary: "Edited by us." });
       expect(saved.status).toBe(200);
       expect(((await saved.json()) as Account).provider.summary).toBe("Edited by us.");
+      const compliance = await operatorCall(
+        "starsling",
+        { soc2: "in_progress" },
+        "PUT",
+        "/compliance",
+      );
+      expect(((await compliance.json()) as Account).provider.compliance).toMatchObject({
+        soc2: "in_progress",
+        zeroDataRetention: null,
+      });
       const hidden = await operatorCall("starsling", {}, "POST", "/hide");
       expect(((await hidden.json()) as Account).provider.status).toBe("hidden");
     });
