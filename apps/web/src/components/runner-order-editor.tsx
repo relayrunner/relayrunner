@@ -444,7 +444,7 @@ function limitAvailability(accounts: AccountUsage[]): LimitAvailability {
 }
 
 /** The order's columns: drag grip, runner, usage this month, spend cap, options. */
-const GRID = "grid-cols-[1.25rem_minmax(9rem,1fr)_minmax(9rem,14rem)_6.5rem_1.5rem]";
+const GRID = "grid-cols-[1.25rem_minmax(9rem,1fr)_minmax(9rem,14rem)_5.5rem_1.5rem]";
 
 /** The order's column headings, once over the rows. */
 function StepHeader() {
