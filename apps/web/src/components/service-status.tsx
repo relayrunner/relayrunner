@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ActivityIcon, ArrowUpRightIcon } from "lucide-react";
+import { ArrowUpRightIcon, HeartPulseIcon } from "lucide-react";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -84,7 +84,7 @@ export function StatusLink({ className }: { className?: string }) {
       className={cn(className, dot !== "operational" && "text-sidebar-accent-foreground")}
     >
       {dot === "operational" ? (
-        <ActivityIcon aria-hidden className="size-4 shrink-0" />
+        <HeartPulseIcon aria-hidden className="size-4 shrink-0" />
       ) : (
         <span className="flex size-4 shrink-0 items-center justify-center">
           <StatusDot state={dot} />
