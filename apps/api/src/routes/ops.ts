@@ -1,7 +1,8 @@
 /**
  * Routes for the operator MCP server (apps/ops), which calls them over a service binding with the
  * operator's OAuth access token. requireOpsOperator checks the token and the operator role on every
- * call (middleware/ops.ts). All reads for now (operator/ops-lookups.ts).
+ * call (middleware/ops.ts). Reads (operator/ops-lookups.ts), and changes that preview first and
+ * apply only with the preview's confirmation token (operator/ops-actions.ts).
  */
 import { AppError } from "@relayrunner/errors";
 import { Hono } from "hono";
@@ -17,6 +18,8 @@ import {
   jobTrace,
   opsStatus,
 } from "../operator/ops-lookups.ts";
+import { listDeadLetters } from "../ingest/dead-letters.ts";
+import { isOpsAction, opsAuditLog, runOpsAction } from "../operator/ops-actions.ts";
 
 const Search = z.object({ q: z.string().trim().min(2).max(200) });
 const Trace = z.object({
@@ -29,6 +32,18 @@ const Digest = z.object({
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .optional(),
+});
+
+const DeadLetters = z.object({
+  event: z.string().min(1).max(100).optional(),
+  repository: z.string().min(1).max(200).optional(),
+  cursor: z.string().max(20).optional(),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+const Audit = z.object({ limit: z.coerce.number().int().min(1).max(100).default(20) });
+const ActionBody = z.object({
+  args: z.unknown().optional(),
+  confirm: z.string().min(1).max(200).optional(),
 });
 
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -57,4 +72,20 @@ export const opsRoutes = new Hono<AppEnv>()
   })
   .get("/digest", async (c) =>
     c.json(await digestFor(c.env, c.var.db, parse(Digest, c.req.query()))),
-  );
+  )
+  .get("/dead-letters", async (c) => {
+    const { event, repository, cursor, limit } = parse(DeadLetters, c.req.query());
+    return c.json(
+      await listDeadLetters(c.env.DEAD_LETTERS, { cursor, limit, filter: { event, repository } }),
+    );
+  })
+  .get("/audit", async (c) =>
+    c.json(await opsAuditLog(c.var.db, parse(Audit, c.req.query()).limit)),
+  )
+  .post("/actions/:action", async (c) => {
+    const name = c.req.param("action");
+    if (!isOpsAction(name)) throw new AppError("NOT_FOUND");
+    const { args, confirm } = parse(ActionBody, await c.req.json().catch(() => null));
+    const ctx = { env: c.env, db: c.var.db, operatorId: c.var.operator.id };
+    return c.json(await runOpsAction(ctx, name, args, confirm));
+  });

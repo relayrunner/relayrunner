@@ -55,6 +55,7 @@ import {
 import { log } from "../log.ts";
 import { workspaceEnterprises } from "../github/enterprise.ts";
 import { linkedProvider } from "../providers/catalog/provider-listing.ts";
+import type { AutoJobs } from "@relayrunner/api-types";
 
 // Any member of the workspace in the path. Someone outside it gets a 404, so ids don't leak.
 // An agent token (agent-auth.ts) only reaches the workspaces it was granted, and changes one only
@@ -282,7 +283,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
     return c.json({
       size: row.autoSize,
       jobs: jobs.map((job) => ({ ...job, canEdit: !editable || editable.has(job.repositoryId) })),
-    });
+    } satisfies AutoJobs);
   })
   // The default size for auto jobs. Owners and admins, like the order.
   .put("/:id/auto-size", requireUser, requireMember, requireManager, async (c) => {

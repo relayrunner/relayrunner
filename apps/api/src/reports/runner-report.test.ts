@@ -1,8 +1,8 @@
 import { beforeAll, describe, expect, test } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import type { RunnerReport } from "./runner-report.ts";
 import * as testing from "../testing.ts";
+import type { RunnerReport } from "@relayrunner/api-types";
 
 let env: Env;
 

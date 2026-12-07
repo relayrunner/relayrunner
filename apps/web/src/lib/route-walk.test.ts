@@ -146,7 +146,7 @@ describe("walkSummary", () => {
       tone: "fallback",
     });
     expect(walkLines(limited, "rr-0123456789ab")[0]?.text).toBe(
-      "acme has used 1,640 of 2,000 included minutes (82%), past the 80% limit",
+      "acme has used 1,640 of its 2,000 included minutes (82%), past the 80% limit",
     );
     const runway = walk({
       step: "machine",
@@ -159,7 +159,7 @@ describe("walkSummary", () => {
       ],
     });
     expect(walkLines(runway, "rr-0123456789ab")[0]?.text).toBe(
-      "acme has used 1,400 of 2,000 included minutes (70%); at 400 min/hour it could run out before billing catches up",
+      "acme has used 1,400 of its 2,000 included minutes (70%), and at 400 minutes an hour it could run out before GitHub's billing catches up",
     );
   });
 

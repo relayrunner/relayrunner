@@ -47,6 +47,7 @@ const API_EVENTS = [
   "account.deleted",
   "account.github_grant_revoke_failed",
   "admin.dead_letter_discarded",
+  "ops.action_applied",
   "admin.dead_letter_replayed",
   "admin.dead_letters_replayed",
   "admin.price_check_run",

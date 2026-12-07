@@ -3,9 +3,9 @@ import { app } from "./app.ts";
 import { createDb } from "./db/index.ts";
 import type { Env } from "./env.ts";
 import { loadPriceBook } from "./providers/prices/prices.ts";
-import type { AdminRate, PendingPrice } from "./routes/admin-prices.ts";
 import * as testing from "./testing.ts";
 import { accessEnv, accessJwt } from "./testing-access.ts";
+import type { AdminRate, PendingPrice } from "@relayrunner/api-types";
 
 let env: Env;
 

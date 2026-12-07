@@ -1,15 +1,11 @@
 import { beforeAll, describe, expect, test } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import {
-  type ProviderReport,
-  type ProvidersOverview,
-  providerReport,
-  providersOverview,
-} from "./provider-report.ts";
+import { providerReport, providersOverview } from "./provider-report.ts";
 import { percentilesOf, providerTrends } from "./provider-trends.ts";
 import { lastDays, withPrior } from "./report-window.ts";
 import * as testing from "../testing.ts";
+import type { ProviderReport, ProvidersOverview } from "@relayrunner/api-types";
 
 let env: Env;
 

@@ -1,7 +1,13 @@
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import { and, asc, eq, gte, isNotNull, isNull, lt, ne, not, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
-import type { Environment } from "@relayrunner/api-types";
+import {
+  type Environment,
+  USAGE_COUNTERS,
+  type UsageCounters,
+  type UsageReport,
+  type UsageRow,
+} from "@relayrunner/api-types";
 import { type PriceBook, providerOfEnvironment } from "@relayrunner/providers";
 import { type Db, prepare, schema } from "../db/index.ts";
 import { routedDayRollup } from "../reports/routed-jobs.ts";
@@ -409,55 +415,6 @@ const ROLLUP_SQL = `
     billed_minutes = billed_minutes + excluded.billed_minutes,
     short_billed_minutes = short_billed_minutes + excluded.short_billed_minutes`;
 
-// The per-job sums a report row carries, all starting at zero.
-const COUNTERS = [
-  "jobs",
-  "shortJobs",
-  "runSeconds",
-  "billedMinutes",
-  "shortBilledMinutes",
-  "cost",
-  "shortCost",
-  "roundingCost",
-] as const;
-type Counters = Record<(typeof COUNTERS)[number], number>;
-
-export interface UsageRow extends Counters {
-  /** The runner environment's key, as on Performance › Runners. */
-  key: string;
-  label: string;
-  /** The runner's size, when its label or machine says. */
-  size?: Environment["size"];
-  /** USD per minute in a private repo. */
-  perMinute: number;
-}
-
-export interface UsageReport {
-  days: number;
-  shortJobSeconds: number;
-  /**
-   * runSeconds: time the jobs ran. billedMinutes: after rounding each job up. shortBilledMinutes:
-   * the billed minutes of jobs under a minute. cost, shortCost: estimated USD after free
-   * public-repo minutes. roundingCost: what rounding up added on top of the time run.
-   */
-  totals: Counters;
-  byRunner: UsageRow[];
-  /** Repos with the most short-job cost first. */
-  byRepository: {
-    repository: string;
-    private: boolean | null;
-    jobs: number;
-    shortJobs: number;
-    shortCost: number;
-  }[];
-  /**
-   * How long the jobs ran, shortest first: jobs under `under` seconds and at least the previous
-   * bucket's, the last (`under: null`) the rest. Read from jobs' own rows only, so a range past
-   * RAW_RETENTION_DAYS has fewer jobs here than in `totals`.
-   */
-  lengths: { under: number | null; jobs: number }[];
-}
-
 // The usage report's job length buckets, in seconds.
 const LENGTH_BUCKETS = [10, 30, 60, 120, 300, 600, 1800];
 
@@ -473,7 +430,7 @@ export async function usageReport(
   workspaceId: string,
   window: Window,
   filters: RunFilters = {},
-): Promise<UsageReport> {
+): Promise<Omit<UsageReport, "routed">> {
   const now = Date.now();
   const book = await loadPriceBook(db, now);
   // The daily sums don't know who or what started a job, so a filtered report reads jobs' own rows
@@ -516,7 +473,7 @@ export async function usageReport(
     const runSeconds = Number(row.runMs) / 1000;
     const billedMinutes = Number(row.billedMinutes);
     const shortBilledMinutes = Number(row.shortBilledMinutes);
-    const sums: Counters = {
+    const sums: UsageCounters = {
       jobs: Number(row.jobs),
       shortJobs: Number(row.shortJobs),
       runSeconds,
@@ -715,15 +672,15 @@ function runnerFor(
 const total = <T>(rows: T[], value: (row: T) => number) =>
   rows.reduce((sum, row) => sum + value(row), 0);
 
-function zero(): Counters {
-  return Object.fromEntries(COUNTERS.map((key) => [key, 0])) as Counters;
+function zero(): UsageCounters {
+  return Object.fromEntries(USAGE_COUNTERS.map((key) => [key, 0])) as UsageCounters;
 }
 
-function add(into: Counters, sums: Counters) {
-  for (const key of COUNTERS) into[key] += sums[key];
+function add(into: UsageCounters, sums: UsageCounters) {
+  for (const key of USAGE_COUNTERS) into[key] += sums[key];
 }
 
-function rounded<T extends Counters>(row: T): T {
+function rounded<T extends UsageCounters>(row: T): T {
   return {
     ...row,
     cost: cents(row.cost),

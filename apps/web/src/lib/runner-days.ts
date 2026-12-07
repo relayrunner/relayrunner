@@ -1,6 +1,6 @@
 // A runner's online spans for its panel, kept apart from the API so tests can import them.
-
-export type RunnerBucket = { start: number; jobs: number; failures: number; busyMs: number };
+import type { RunnerBucket } from "@relayrunner/api-types";
+export type { RunnerBucket };
 
 /** The machine's live connection, to close the last span with. */
 export type LiveConnection = {

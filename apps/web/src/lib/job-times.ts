@@ -1,4 +1,5 @@
 import type {
+  RunStep,
   JobRun,
   RunFilters,
   PerformanceReport,
@@ -11,11 +12,11 @@ import type {
 import { api } from "@/lib/api";
 import { type RangeOptions, reportQuery, type TimeRange } from "./time-range.ts";
 import { count } from "@/lib/utils";
-import type { Part } from "./job-phases.ts";
 
 // GET /api/job-times: the Performance page's report. The dashboard calls each workflow row
 // a WorkflowRow and the report a JobTimesReport.
 export type {
+  RunStep,
   Confidence,
   Environment,
   EnvironmentSummary,
@@ -51,9 +52,6 @@ export const JOB_TYPE_LABELS: Record<JobType, string> = {
   deploy: "Deploy",
   other: "Other",
 };
-
-/** A step of a job's average run; `cache` marks setup the job has a cache step for. */
-export type RunStep = { name: string; part: Part; ms: number; cache?: true };
 
 /**
  * The ranges a report from single jobs offers: as far back as the API keeps them (62 days), so

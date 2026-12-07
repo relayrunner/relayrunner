@@ -19,7 +19,8 @@ import { userCanReadRepo } from "../github/repos-api.ts";
 import { FAILED_CONCLUSIONS } from "../ingest/job-counts.ts";
 import { Recent } from "../recent.ts";
 import { userGitHubId } from "../github/memberships.ts";
-import { type FailureCause, failureCauseOf } from "../ai/failure-cause.ts";
+import { failureCauseOf } from "../ai/failure-cause.ts";
+import type { JobFailure, RunFailures } from "@relayrunner/api-types";
 
 const timing = schema.jobTiming;
 
@@ -31,30 +32,6 @@ export const MAX_LINES = 50;
 export const MAX_EXCERPT_CHARS = 8 * 1024;
 const MAX_LINE_CHARS = 500;
 const MAX_ANNOTATIONS = 10;
-
-export interface JobFailure {
-  id: number;
-  name: string;
-  conclusion: string;
-  // Where it ran: a runner's label, such as ubuntu-latest.
-  runner: string | null;
-  // True when the runner failed the job before any of its steps started.
-  runnerFailed: boolean;
-  // "3. Run tests", or null when GitHub sent no failed step.
-  failedStep: string | null;
-  annotations: string[];
-  // The log's last lines up to its last error, or null when GitHub no longer has the log.
-  log: string[] | null;
-  // What most likely caused it, from the AI model (src/ai/failure-cause.ts). Null when AI is off
-  // for the workspace or couldn't tell.
-  cause: FailureCause | null;
-}
-
-export interface RunFailures {
-  jobs: JobFailure[];
-  // Failed jobs left out past MAX_JOBS.
-  more: number;
-}
 
 // Colour codes: ESC, then "[...m".
 // oxlint-disable-next-line no-control-regex

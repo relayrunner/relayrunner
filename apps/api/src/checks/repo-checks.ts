@@ -7,7 +7,8 @@ import { schema, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { appInstallationToken } from "../github/github-app.ts";
 import { containerRunnerAllowed } from "../routing/container-runner.ts";
-import { loadRepoConfig, type ConfigResult, type LintConfig } from "./repo-config.ts";
+import { loadRepoConfig, type ConfigResult } from "./repo-config.ts";
+import type { RepoChecks, RepoChecksView } from "@relayrunner/api-types";
 
 // Each repo costs up to two GitHub reads, so a big "All repositories" install reads only the
 // first ones by name, a few at a time.
@@ -16,29 +17,6 @@ const BATCH = 10;
 // One view per workspace is reused for this long per isolate, so reloading the page doesn't
 // read every repo again.
 const CACHE_MS = 60_000;
-
-export interface RepoChecks {
-  repository: string;
-  // Where the file is, such as ".github/relayrunner.yml".
-  path: string;
-  // Why the file couldn't be read, or null. When set, the checks below are all off.
-  error: string | null;
-  prTitle: { types: string[] } | null;
-  prDescription: { minLength: number } | null;
-  lint: LintConfig | null;
-  // Whether a failing run posts the comment listing failing tests (on unless the file turns it off).
-  failingTestsComment: boolean;
-}
-
-export interface RepoChecksView {
-  // Only repos that have a relayrunner.yml, by name.
-  repositories: RepoChecks[];
-  // How many repos were read, and how many the installation has.
-  checked: number;
-  total: number;
-  // Whether lint runs for this account, which is in the lint preview or not.
-  lintAvailable: boolean;
-}
 
 const cache = new Map<string, { view: RepoChecksView; until: number }>();
 
