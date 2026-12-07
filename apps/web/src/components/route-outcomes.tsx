@@ -13,6 +13,7 @@ import {
 import { zoneFormat } from "@/lib/time-zone";
 import { DAY_MS, plural } from "@/lib/job-times";
 import { cn, count, exact, percent } from "@/lib/utils";
+import { RAIL_ASIDE, RAIL_HEADING, RAIL_LINE } from "@/components/rail-text";
 
 type Outcome = keyof OutcomeCounts;
 
@@ -59,16 +60,17 @@ export function RouteOutcomesCard({
   return (
     <section
       aria-label={`Routing, past ${OUTCOME_DAYS} days`}
-      className={cn("grid content-start gap-2", className)}
+      className={cn("grid content-start gap-1.5", className)}
     >
-      <h2 className="text-xs font-normal text-muted-foreground">
-        Past {OUTCOME_DAYS} days · {count(outcomes.runs)} jobs
-      </h2>
-      <p className="flex items-baseline gap-1.5">
-        <span className="text-base font-semibold tabular-nums">
-          {percent(outcomes.first / outcomes.runs)}
+      <h2 className={RAIL_HEADING}>Past {OUTCOME_DAYS} days</h2>
+      <p className={RAIL_LINE}>
+        <span>
+          <span className="font-medium tabular-nums">
+            {percent(outcomes.first / outcomes.runs)}
+          </span>{" "}
+          first choice
         </span>
-        <span className="text-xs text-muted-foreground">first choice</span>
+        <span className={RAIL_ASIDE}>{count(outcomes.runs)} jobs</span>
       </p>
 
       <DayStrip buckets={outcomes.buckets} series={series} />

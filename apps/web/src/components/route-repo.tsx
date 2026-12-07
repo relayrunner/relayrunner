@@ -4,7 +4,6 @@ import {
   CopyIcon,
   GlobeIcon,
   LoaderCircleIcon,
-  PlusIcon,
   TriangleAlertIcon,
 } from "lucide-react";
 import type { RunnerKey } from "@relayrunner/runner-order";
@@ -31,7 +30,8 @@ import {
   SKILLS_INSTALL,
 } from "@/lib/route-repo";
 import type { RunnerGroupBlock, RunnerGroupCheck } from "@/lib/router-setup";
-import { cn } from "@/lib/utils";
+import { cn, exact } from "@/lib/utils";
+import { RAIL_HEADING, RAIL_LINE } from "@/components/rail-text";
 import { PublicRepoMark } from "@/components/public-repo";
 
 const INIT_COMMAND = "npx relayrunner init";
@@ -76,23 +76,21 @@ export function SetupCard({
 }) {
   const { routed, active, left, quiet } = progress;
   return (
-    <section
-      aria-label="Set up a repo"
-      className={cn("flex min-w-0 items-center justify-between gap-2", className)}
-    >
-      <span className="text-xs text-muted-foreground">
-        {active === 0 ? "No repos routed yet" : `${routed} of ${plural(active, "repo")} routed`}
-      </span>
-      <Button
-        variant="ghost"
-        size="xs"
-        className="text-go hover:text-go-hover"
-        disabled={left.length + quiet.length === 0}
-        onClick={onRoute}
-      >
-        <PlusIcon aria-hidden />
-        Route a repo
-      </Button>
+    <section aria-label="Set up a repo" className={cn("grid gap-1.5", className)}>
+      <h2 className={RAIL_HEADING}>Repos</h2>
+      <p className={RAIL_LINE}>
+        <span className="truncate">
+          {active === 0 ? "None routed yet" : `${routed} of ${exact(active)} routed`}
+        </span>
+        <Button
+          variant="link"
+          className="h-auto p-0 text-sm font-normal text-go hover:text-go-hover"
+          disabled={left.length + quiet.length === 0}
+          onClick={onRoute}
+        >
+          Route a repo
+        </Button>
+      </p>
     </section>
   );
 }
