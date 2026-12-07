@@ -7,16 +7,11 @@
  */
 import { Hono } from "hono";
 import type { AppEnv } from "../app.ts";
-import {
-  discardDeadLetter,
-  listDeadLetters,
-  replayDeadLetter,
-  type DeadLetter,
-  type DeadLetterFilter,
-} from "../ingest/dead-letters.ts";
+import { discardDeadLetter, listDeadLetters, replayDeadLetter } from "../ingest/dead-letters.ts";
 import { who } from "../middleware/admin.ts";
 import { AppError } from "@relayrunner/errors";
 import { log } from "../log.ts";
+import type { DeadLetter, DeadLetterFilter } from "@relayrunner/api-types";
 
 // The most a bulk replay sends at once. Fix the cause first, then replay a slice.
 export const MAX_BULK_REPLAY = 100;

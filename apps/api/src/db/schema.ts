@@ -3,6 +3,7 @@
 // Gateway tables (installations and their repos, then machines and routes) follow. After changing anything
 // here, run `pnpm db:generate` to write a new migration.
 import { JOB_LOG_CHOICES, type MachineSharing } from "@relayrunner/activity";
+import { EVALUATION_STATES } from "@relayrunner/api-types";
 import type { JobUsage } from "@relayrunner/machine-protocol";
 import type { HostedProviderId } from "@relayrunner/providers";
 import type {
@@ -2103,9 +2104,7 @@ export const evaluation = sqliteTable(
     // dispatches again. With `headSha`, waiting is for the push run of that commit instead.
     // running: attempts going. done: every attempt finished. failed: an attempt
     // failed or GitHub refused (see `error`). cancelled: stopped from the dashboard.
-    state: text("state", {
-      enum: ["dispatching", "waiting", "running", "done", "failed", "cancelled"],
-    }).notNull(),
+    state: text("state", { enum: EVALUATION_STATES }).notNull(),
     error: text("error"),
     startedById: text("started_by_id").references(() => user.id, { onDelete: "set null" }),
     finishedAt: integer("finished_at", { mode: "timestamp_ms" }),
@@ -2140,3 +2139,33 @@ export const stripeEvent = sqliteTable(
   },
   (table) => [index("stripe_event_received_idx").on(table.receivedAt)],
 );
+
+// Every change an operator made through the operator MCP server (apps/ops, routes/ops.ts), one row
+// per applied action, read back by its audit_log tool. Previews aren't recorded.
+export const opsAudit = sqliteTable(
+  "ops_audit",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    operatorId: text("operator_id").references(() => user.id, { onDelete: "set null" }),
+    // The tool's name (operator/ops-actions.ts) and its arguments as JSON.
+    action: text("action").notNull(),
+    args: text("args").notNull(),
+    // What the preview said would change, kept so the log reads without the code.
+    summary: text("summary").notNull(),
+    at: integer("at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [index("ops_audit_at_idx").on(table.at)],
+);
+
+// A workspace whose routing an operator paused (operator/ops-actions.ts): while a row exists, the
+// Router sends each job to its GitHub-hosted label, or fails the relay with why when it has none.
+export const workspaceRoutingPause = sqliteTable("workspace_routing_pause", {
+  workspaceId: text("workspace_id")
+    .primaryKey()
+    .references(() => workspace.id, { onDelete: "cascade" }),
+  operatorId: text("operator_id").references(() => user.id, { onDelete: "set null" }),
+  reason: text("reason"),
+  pausedAt: integer("paused_at", { mode: "timestamp_ms" }).notNull(),
+});

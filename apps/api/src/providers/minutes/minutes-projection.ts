@@ -10,6 +10,7 @@
 // already paid for will go unused, so GitHub-hosted runners could take more jobs this cycle.
 
 import { DAY_MS, utcDay } from "../../time.ts";
+import type { MinutesOutlook, MinutesProjection } from "@relayrunner/api-types";
 
 // The pace looks back over this many complete days at most.
 export const PACE_WINDOW_DAYS = 14;
@@ -18,28 +19,6 @@ const MIN_WEEKDAYS = 3;
 const MIN_WEEKEND_DAYS = 1;
 // Unused minutes at the reset above this share of the quota count as a surplus.
 export const SURPLUS_SHARE = 0.25;
-
-export type MinutesOutlook =
-  // The included minutes run out before the reset; GitHub bills jobs after that.
-  | "runs_out"
-  // Already past the included minutes this cycle.
-  | "over"
-  // At least SURPLUS_SHARE of the minutes will go unused.
-  | "surplus"
-  // Most of the minutes get used, and they last.
-  | "on_track";
-
-export interface MinutesProjection {
-  outlook: MinutesOutlook;
-  // Quota minutes a day at the current pace (weekday and weekend averaged over a week).
-  minutesPerDay: number;
-  // Quota minutes used by the reset at this pace.
-  projectedMinutes: number;
-  // When the included minutes run out, for "runs_out". Null otherwise.
-  runsOutAt: string | null;
-  // When the cycle resets: the first of next month, UTC.
-  resetsAt: string;
-}
 
 /** One UTC day's quota minutes. `day` is YYYY-MM-DD. */
 export interface DayUsage {

@@ -54,11 +54,24 @@ import { appInstallationToken } from "../github/github-app.ts";
 import { repoDefaultBranch } from "../github/repos-api.ts";
 import { loadPriceBook } from "../providers/prices/prices.ts";
 import { hostedRunner } from "../ingest/runner-waits.ts";
-const DAY_MS = 24 * 60 * 60 * 1000;
+import { DAY_MS } from "../time.ts";
 import type { JobContext } from "../routing/routing.ts";
 import { log } from "../log.ts";
 import { errorMessage } from "../errors.ts";
 import { enqueueOperatorPing } from "../operator/ping-queue.ts";
+import {
+  ACTIVE_STATES,
+  EVALUATION_RUNS,
+  RECENT_DAYS,
+  type AttemptJob,
+  type BaselineFrom,
+  type Attempt,
+  type EvaluationReport,
+  type EvaluationState,
+  type EvaluationWorkflow,
+  type RecentEvaluation,
+  type Split,
+} from "@relayrunner/api-types";
 
 const table = schema.evaluation;
 
@@ -66,8 +79,6 @@ type WorkflowRunMessage = Extract<WebhookMessage, { event: "workflow_run" }>;
 const runs = schema.workflowRun;
 const jobs = schema.jobTiming;
 
-/** Attempts per evaluation: one cold, four warm. */
-export const EVALUATION_RUNS = 5;
 /** How far back the workflow list and the baseline look. */
 export const BASELINE_DAYS = 14;
 /** How many recent passing runs make the baseline. */
@@ -82,32 +93,7 @@ export const EVALUABLE_PROVIDERS: readonly HostedProviderId[] = HOSTED_PROVIDER_
 export const isEvaluable = (provider: string): provider is HostedProviderId =>
   (EVALUABLE_PROVIDERS as readonly string[]).includes(provider);
 
-type State = (typeof schema.evaluation.$inferSelect)["state"];
-const ACTIVE: State[] = ["dispatching", "waiting", "running"];
-
 // ---- Workflows to pick from ----------------------------------------------------------------------
-
-export interface EvaluationWorkflow {
-  repositoryId: number;
-  repository: string;
-  workflow: string | null;
-  /** The workflow's file, such as `.github/workflows/ci.yml`. */
-  path: string;
-  /** Runs in the last BASELINE_DAYS, first attempts only. */
-  runs: number;
-  /**
-   * Passing runs in that time that the baseline is made of: on the default branch, or from pull
-   * requests when none ran there (BaselineFrom).
-   */
-  baselineRuns: number;
-  /** The median baseline run, start to finish, or null with none. */
-  medianMs: number | null;
-  /** Whether any of its runs had a relay job, so an evaluation can steer its jobs. */
-  /** Whether its jobs go through a relay; null while the run history is still importing. */
-  relayed: boolean | null;
-  /** Whether it was ever started with workflow_dispatch lately: then it surely can be. */
-  dispatched: boolean;
-}
 
 /** The workspace's workflows that ran lately, busiest first. */
 export async function evaluationWorkflows(
@@ -214,7 +200,7 @@ export async function startEvaluation(env: Env, db: Db, request: StartRequest) {
       and(
         eq(table.repositoryId, request.repositoryId),
         eq(table.workflowPath, request.workflowPath),
-        inArray(table.state, ACTIVE),
+        inArray(table.state, ACTIVE_STATES),
       ),
     )
     .get();
@@ -431,7 +417,7 @@ export async function cancelEvaluation(env: Env, db: Db, workspaceId: string, id
     .where(and(eq(table.id, id), eq(table.workspaceId, workspaceId)))
     .get();
   if (!row) throw new AppError("NOT_FOUND");
-  if (!ACTIVE.includes(row.state)) return;
+  if (!ACTIVE_STATES.includes(row.state)) return;
   await finish(db, id, "cancelled", null);
   await Promise.all([stopEvaluationWorkflow(env, id), cancelEvaluationRun(env, row)]);
 }
@@ -458,11 +444,11 @@ async function stopEvaluationWorkflow(env: Env, id: string) {
     });
 }
 
-function finish(db: Db, id: string, state: State, error: string | null) {
+function finish(db: Db, id: string, state: EvaluationState, error: string | null) {
   return db
     .update(table)
     .set({ state, error, finishedAt: new Date() })
-    .where(and(eq(table.id, id), inArray(table.state, ACTIVE)));
+    .where(and(eq(table.id, id), inArray(table.state, ACTIVE_STATES)));
 }
 
 // ---- The pick ------------------------------------------------------------------------------------
@@ -682,7 +668,7 @@ export async function waitingState(
     .from(table)
     .where(eq(table.id, id))
     .get();
-  if (!row || !ACTIVE.includes(row.state)) return { state: "ended" };
+  if (!row || !ACTIVE_STATES.includes(row.state)) return { state: "ended" };
   if (row.state === "running") return { state: "running" };
   const [waitMs, reason] = row.headSha ? [PUSH_WAIT_MS, PUSH_NEVER_RAN] : [WAITING_MS, NO_DISPATCH];
   return { state: "waiting", msLeft: row.createdAt.getTime() + waitMs - now, reason };
@@ -742,83 +728,6 @@ export async function failedRunText(
 
 // ---- The comparison ------------------------------------------------------------------------------
 
-/** Where a job's time went, in ms: waiting for a runner, then running. */
-export interface Split {
-  waitMs: number;
-  runMs: number;
-}
-
-export interface AttemptJob {
-  /** The GitHub job's id, for reading why it failed (GET /runs/jobs/:id/failure). */
-  id: number;
-  name: string;
-  status: "queued" | "running" | "done";
-  conclusion: string | null;
-  /** The step that failed, such as "2. Set up runner", once a failed job finished. */
-  failedStep: string | null;
-  split: Split | null;
-  /** What it cost at its runner's list price once finished (see runUsd), or null without one. */
-  usd: number | null;
-  /** Whether it ran on the evaluated provider: jobs without a relay keep their own runner. */
-  onProvider: boolean;
-}
-
-export interface Attempt {
-  attempt: number;
-  status: "waiting" | "running" | "done";
-  conclusion: string | null;
-  /** First job queued to last job finished, once done. */
-  ms: number | null;
-  /** What the run cost at list prices once done (see runUsd), or null when a job has no price. */
-  usd: number | null;
-  jobs: AttemptJob[];
-}
-
-export interface JobComparison {
-  name: string;
-  baseline: Split | null;
-  cold: Split | null;
-  warm: Split | null;
-  /** Medians of what the job cost at list prices: today, run 1, and runs 2 on. */
-  usd: { baseline: number | null; cold: number | null; warm: number | null };
-  onProvider: boolean;
-}
-
-export interface EvaluationReport {
-  id: string;
-  state: State;
-  error: string | null;
-  provider: string;
-  vcpus: number;
-  label: string;
-  repositoryId: number;
-  repository: string;
-  workflow: string | null;
-  workflowPath: string;
-  ref: string;
-  runs: number;
-  runId: number | null;
-  createdAt: number;
-  finishedAt: number | null;
-  attempts: Attempt[];
-  /** On a pushed branch: the commit whose push run is attempt 1. Null for a dispatched one. */
-  headSha: string | null;
-  /** Medians of the baseline's runs; `usd` counts only runs whose every job has a price. */
-  baseline: {
-    from: BaselineFrom;
-    runs: number;
-    medianMs: number | null;
-    waitMs: number | null;
-    usd: number | null;
-  };
-  /** The evaluation's medians: run 1, and runs 2 on. */
-  cold: { ms: number | null; waitMs: number | null; usd: number | null };
-  warm: { ms: number | null; waitMs: number | null; usd: number | null };
-  jobs: JobComparison[];
-  /** Runs of the workflow on the provider since the evaluation (routedRunsSince). */
-  routedRuns: number;
-}
-
 type JobRow = Pick<
   typeof jobs.$inferSelect,
   | "id"
@@ -871,32 +780,6 @@ export async function listEvaluations(db: Db, workspaceId: string, provider?: st
   }));
 }
 
-/** How long an evaluation stays on its provider's page: after that, Performance says more. */
-export const RECENT_DAYS = 30;
-
-export interface RecentEvaluation {
-  id: string;
-  state: State;
-  provider: string;
-  repositoryId: number;
-  repository: string;
-  workflow: string | null;
-  workflowPath: string;
-  vcpus: number;
-  attempt: number;
-  runs: number;
-  createdAt: number;
-  /** Attempts that finished, and their median time and cost (warm runs, else the cold one). */
-  finished: number;
-  ms: number | null;
-  usd: number | null;
-  /** The workflow's recent runs the evaluation compares against. */
-  baselineMs: number | null;
-  baselineUsd: number | null;
-  /** Runs of the workflow on the provider since, evaluations left out: it's been adopted. */
-  routedRuns: number;
-}
-
 /**
  * A provider's evaluations from the last RECENT_DAYS days, and any still going, newest first, each
  * with its headline numbers. Reads each one's report, so it's kept to a few.
@@ -914,7 +797,7 @@ export async function recentEvaluations(
       and(
         eq(table.workspaceId, workspaceId),
         eq(table.provider, provider),
-        sql`(${table.createdAt} >= ${now - RECENT_DAYS * DAY_MS} or ${inArray(table.state, ACTIVE)})`,
+        sql`(${table.createdAt} >= ${now - RECENT_DAYS * DAY_MS} or ${inArray(table.state, ACTIVE_STATES)})`,
       ),
     )
     .orderBy(desc(table.createdAt))
@@ -1212,12 +1095,6 @@ interface Span {
   ms: number;
   jobs: JobRow[];
 }
-
-/**
- * Where a baseline's runs come from: the default branch, or pull requests for a workflow that runs
- * only on them.
- */
-export type BaselineFrom = "default_branch" | "pull_request";
 
 /**
  * The workflow's last BASELINE_RUNS passing runs on its default branch over BASELINE_DAYS before

@@ -10,11 +10,11 @@ import {
   waitingMs,
   recordWorkflowRun,
   type PerformanceReport,
-  type LiveJobs,
 } from "./runs.ts";
 import type { HistoryJob, Run, RunHeader, RunJob, RunsReport } from "@relayrunner/api-types";
 import * as testing from "../testing.ts";
 import type { ArchivedRun } from "../ingest/archive.ts";
+import type { LiveJobs } from "@relayrunner/api-types";
 
 vi.mock("../github/github-app.ts", async (original) => ({
   ...(await original<typeof import("../github/github-app.ts")>()),

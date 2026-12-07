@@ -9,6 +9,7 @@ const MCP_URL = "https://agents.relayrunner.dev/ops";
 // path, and every path asked with the token it carried.
 function fakeEnv(answers: Record<string, unknown> = {}, { limited = false } = {}) {
   const asked: string[] = [];
+  const bodies: unknown[] = [];
   const env = {
     MCP_URL,
     AUTH_ISSUER: "https://app.relayrunner.dev/api/auth",
@@ -17,6 +18,7 @@ function fakeEnv(answers: Record<string, unknown> = {}, { limited = false } = {}
       fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = new URL(String(input));
         asked.push(url.pathname + url.search);
+        if (init?.body) bodies.push(JSON.parse(String(init.body)));
         const auth = new Headers(init?.headers).get("authorization");
         if (auth === "Bearer member")
           return Response.json(new AppError("FORBIDDEN"), { status: 403 });
@@ -31,7 +33,7 @@ function fakeEnv(answers: Record<string, unknown> = {}, { limited = false } = {}
       },
     },
   } as unknown as Env;
-  return { env, asked };
+  return { env, asked, bodies };
 }
 
 function rpc(env: Env, body: unknown, token: string | null = "good") {
@@ -120,6 +122,14 @@ describe("ops MCP server", () => {
       "routing_health",
       "job_trace",
       "digest",
+      "dead_letters",
+      "audit_log",
+      "replay_dead_letter",
+      "discard_dead_letter",
+      "rerun_install_task",
+      "set_operator",
+      "pause_routing",
+      "check_price_file",
     ]);
   });
 
@@ -134,6 +144,24 @@ describe("ops MCP server", () => {
       "/api/ops/workspaces?q=acme",
       "/api/ops/me",
       "/api/ops/trace?job=1&run=2",
+    ]);
+  });
+
+  test("sends a change's arguments and confirm token to the API's action route", async () => {
+    const { env, bodies } = fakeEnv({
+      "/api/ops/actions/pause_routing": { preview: "Pause routing", confirm: "t" },
+    });
+    const preview = await toolResult(
+      await rpc(env, call("pause_routing", { workspace_id: "w1", paused: true })),
+    );
+    expect(JSON.parse(preview.content[0]!.text)).toEqual({
+      preview: "Pause routing",
+      confirm: "t",
+    });
+    await rpc(env, call("pause_routing", { workspace_id: "w1", paused: true, confirm: "t" }));
+    expect(bodies).toEqual([
+      { args: { paused: true, workspaceId: "w1" } },
+      { args: { paused: true, workspaceId: "w1" }, confirm: "t" },
     ]);
   });
 });

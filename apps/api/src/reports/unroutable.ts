@@ -9,14 +9,12 @@ import { and, desc, eq, gte, lt } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { topSkip } from "../routing/routing.ts";
 import type { Window } from "./report-window.ts";
-
-/** A pick that stopped before the runner order, because of how the install or repo is set up. */
-export type SetupReason =
-  | "install_suspended"
-  | "no_repo_access"
-  | "runner_group"
-  | "unreadable_job"
-  | "other";
+import type {
+  FailureReason,
+  SetupReason,
+  UnroutableReason,
+  UnroutableReport,
+} from "@relayrunner/api-types";
 
 /** Which setup problem a relay that failed before the runner order hit, from its message. */
 export function setupReason(message: string): SetupReason {
@@ -25,36 +23,6 @@ export function setupReason(message: string): SetupReason {
   if (/runner group/i.test(message)) return "runner_group";
   if (/couldn't read this job/i.test(message)) return "unreadable_job";
   return "other";
-}
-
-/** What kept one relay from routing. */
-export type FailureReason =
-  | { kind: "routing"; provider: string; reason: SkipReason }
-  | { kind: "setup"; provider: null; reason: SetupReason };
-
-export interface FailedJob {
-  /** Epoch ms. */
-  at: number;
-  repository: string | null;
-  runId: number | null;
-  runAttempt: number | null;
-  workflow: string | null;
-  job: string | null;
-}
-
-export type UnroutableReason = FailureReason & {
-  count: number;
-  /** The most recent job that failed for this reason. */
-  latest: FailedJob;
-};
-
-export interface UnroutableReport {
-  from: number;
-  to: number;
-  /** Relays that couldn't route in the window. */
-  failed: number;
-  /** Most first. */
-  reasons: UnroutableReason[];
 }
 
 type Walk = { skipped?: { key: string; reason: SkipReason }[] } | null;

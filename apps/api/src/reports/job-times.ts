@@ -9,6 +9,7 @@
 import { DAY_MS } from "../time.ts";
 import { and, eq, gte, isNotNull, isNull, lt, type SQL, sql } from "drizzle-orm";
 import type {
+  RunStep,
   Confidence,
   Environment,
   EnvironmentSummary,
@@ -36,7 +37,7 @@ import {
 } from "./job-sql.ts";
 import { environmentFor, MACHINE, nameMachines } from "./environments.ts";
 import { jobFilterSql } from "./run-filters.ts";
-import { type Part, type SetupItem, sortSteps } from "./step-phases.ts";
+import { type SetupItem, sortSteps } from "./step-phases.ts";
 import {
   hasTrend,
   lastDays,
@@ -590,15 +591,6 @@ export async function jobRuns(
     return run ? [run] : [];
   });
   return { days, runs, steps };
-}
-
-/** A step of a job's average successful run. */
-export interface RunStep {
-  name: string;
-  part: Part;
-  ms: number;
-  /** A setup step the job has a cache step for (see sortSteps). */
-  cache?: true;
 }
 
 /**
