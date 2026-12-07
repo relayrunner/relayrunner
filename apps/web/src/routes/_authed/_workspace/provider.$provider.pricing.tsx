@@ -30,16 +30,17 @@ import { canManage } from "@/lib/roles";
 // The provider's prices: the price file it publishes on its own site, which the daily price check
 // reads (apps/api/src/providers/prices/price-check.ts), the prices in use now, and changes that
 // wait for an operator.
-export const Route = createFileRoute("/_authed/_workspace/provider/pricing")({
-  loaderDeps: ({ search }) => ({ provider: search.provider }),
-  loader: ({ deps }): Promise<ProviderAccount> => getProviderAccount(deps.provider),
+export const Route = createFileRoute("/_authed/_workspace/provider/$provider/pricing")({
+  loader: ({ context }): Promise<ProviderAccount> => getProviderAccount(context.consoleApi),
+  // Another provider's console starts fresh, rather than keeping the last one's form.
+  remountDeps: ({ params }) => params,
   component: PricingPage,
 });
 
 function PricingPage() {
-  const { current } = Route.useRouteContext();
+  const { current, operatorConsole } = Route.useRouteContext();
   const [account, setAccount] = useState<ProviderAccount>(Route.useLoaderData());
-  const manager = canManage(current.role);
+  const manager = operatorConsole || canManage(current.role);
   const { provider, prices, waiting } = account;
 
   return (
@@ -72,6 +73,7 @@ function PriceFileSection({
   manager: boolean;
   onChange: (account: ProviderAccount) => void;
 }) {
+  const { consoleApi } = Route.useRouteContext();
   const { pending, notice, run } = useAccountAction(onChange);
   const { provider } = account;
   const saved = provider.priceUrl ?? "";
@@ -82,12 +84,12 @@ function PriceFileSection({
   function submit(event: FormEvent) {
     event.preventDefault();
     if (!edited) {
-      void run(checkPriceFile, readNotice);
+      void run(() => checkPriceFile(consoleApi), readNotice);
       return;
     }
     void run(
       async () => {
-        const next = await saveListing({
+        const next = await saveListing(consoleApi, {
           summary: provider.summary,
           setup: provider.setup ?? "",
           dashboardUrl: provider.dashboardUrl ?? "",
@@ -96,7 +98,7 @@ function PriceFileSection({
           priceUrl: trimmed,
         });
         // A new file is read straight away; a removed one has nothing to read.
-        return trimmed ? checkPriceFile() : next;
+        return trimmed ? checkPriceFile(consoleApi) : next;
       },
       (next) => {
         setUrl(next.provider.priceUrl ?? "");

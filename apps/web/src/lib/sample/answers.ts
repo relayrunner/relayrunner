@@ -99,7 +99,8 @@ function sampleProviderAccount(fields: Record<string, unknown> = {}, id = "groun
 }
 
 const ANSWERS: [RegExp, Answer][] = [
-  [/^\/provider-account$/, (_, q) => sampleProviderAccount({}, q.get("provider") ?? undefined)],
+  [/^\/provider-account$/, () => sampleProviderAccount()],
+  [/^\/admin\/provider-account\/([^/]+)$/, ([, id]) => sampleProviderAccount({}, id)],
   [
     /^\/me\/deletion$/,
     () => ({

@@ -240,8 +240,8 @@ const settingsNav = [
 
 // The provider console's pages, shown in place of the workspace nav under /provider.
 const providerNav = [
-  { to: "/provider/listing", label: "Listing", icon: SquarePenIcon },
-  { to: "/provider/pricing", label: "Pricing", icon: ReceiptTextIcon },
+  { to: "/provider/$provider/listing", label: "Listing", icon: SquarePenIcon },
+  { to: "/provider/$provider/pricing", label: "Pricing", icon: ReceiptTextIcon },
 ] as const satisfies NavItem[];
 
 const navLink =
@@ -277,9 +277,9 @@ function WorkspaceLayout() {
   const inSettings = matchRoute({ to: "/settings", fuzzy: true });
   // The console's provider: the workspace's own, or the one an operator opened.
   const consoleProvider = useMatch({
-    from: "/_authed/_workspace/provider",
+    from: "/_authed/_workspace/provider/$provider",
     shouldThrow: false,
-    select: (match) => match.context.consoleProvider,
+    select: (match) => match.params.provider,
   });
   const inProvider = !!consoleProvider && !!matchRoute({ to: "/provider", fuzzy: true });
   const [collapsedPref, setCollapsedPref] = useState(() => readFlag(COLLAPSED_KEY));
@@ -488,7 +488,7 @@ function ProviderConsoles({
       {open && (
         <>
           {shown.map((id) => (
-            <ProviderConsoleLink key={id} provider={id} named={all} collapsed={collapsed} />
+            <ProviderConsoleLink key={id} provider={id} collapsed={collapsed} />
           ))}
           {hidden > 1 && (
             <CollapsedTooltip
@@ -524,29 +524,11 @@ function ProviderConsoles({
 }
 
 /** A provider's console in the sidebar, by its logo and name. */
-function ProviderConsoleLink({
-  provider,
-  named,
-  collapsed,
-}: {
-  provider: string;
-  /** Names the provider in the link, as an operator opening any console does. */
-  named: boolean;
-  collapsed: boolean;
-}) {
+function ProviderConsoleLink({ provider, collapsed }: { provider: string; collapsed: boolean }) {
   const name = providerInfo(provider).name;
-  const active = useLocation({
-    select: (location) =>
-      location.pathname.startsWith("/provider") &&
-      (location.search as { provider?: string }).provider === (named ? provider : undefined),
-  });
   return (
     <CollapsedTooltip label={name} collapsed={collapsed}>
-      <Link
-        to="/provider/listing"
-        search={named ? { provider } : {}}
-        className={cn(navLink, navItem, active && navActive.className)}
-      >
+      <Link to="/provider/$provider/listing" params={{ provider }} className={cn(navLink, navItem)}>
         <ProviderMark
           provider={provider}
           className="-my-0.5 size-5 shrink-0 rounded-[5px] [&_svg]:max-h-3 [&_svg]:max-w-3"
@@ -689,12 +671,11 @@ function ProviderNav({ provider }: { provider: string }) {
         </span>
       </div>
       <nav aria-label="Provider" className="flex flex-col gap-0.5">
-        {/* Each keeps the provider an operator opened. */}
         {providerNav.map(({ to, label, icon: Icon }) => (
           <Link
             key={to}
             to={to}
-            search={true}
+            params={{ provider }}
             className={cn(navLink, navItem)}
             activeProps={navActive}
           >

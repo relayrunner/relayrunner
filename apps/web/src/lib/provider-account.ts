@@ -26,21 +26,28 @@ async function account(path: string, init?: RequestInit): Promise<ProviderAccoun
   return { ...body, prices: body.prices ?? [] };
 }
 
-/** An operator names `provider` to open any provider's console; everyone else gets their own. */
-export function getProviderAccount(provider?: string) {
-  return account(
-    provider ? `/provider-account?provider=${encodeURIComponent(provider)}` : "/provider-account",
-  );
+/**
+ * Where a console's calls go: a provider's own workspace uses /provider-account, and an operator
+ * opening any other provider's console uses the admin route for it.
+ */
+export function consoleApi(provider: string, own: string | null) {
+  return provider === own
+    ? "/provider-account"
+    : `/admin/provider-account/${encodeURIComponent(provider)}`;
 }
 
-export function saveListing(fields: ListingFields) {
-  return account("/provider-account", { method: "PUT", body: JSON.stringify(fields) });
+export function getProviderAccount(base: string) {
+  return account(base);
 }
 
-export function hideListing() {
-  return account("/provider-account/hide", { method: "POST" });
+export function saveListing(base: string, fields: ListingFields) {
+  return account(base, { method: "PUT", body: JSON.stringify(fields) });
 }
 
-export function checkPriceFile() {
-  return account("/provider-account/check", { method: "POST" });
+export function hideListing(base: string) {
+  return account(`${base}/hide`, { method: "POST" });
+}
+
+export function checkPriceFile(base: string) {
+  return account(`${base}/check`, { method: "POST" });
 }
