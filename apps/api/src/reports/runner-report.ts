@@ -7,6 +7,7 @@
 // environmentFor reads, like the Performance summary, since the environment is derived and not
 // stored; its recent jobs are a second, newest-first read of that range that stops at RECENT_LIMIT.
 // A machine's connections are a range of activity_event_type_idx.
+import type { HistoryJob } from "@relayrunner/api-types";
 import { environmentFor, nameMachines } from "./environments.ts";
 import { FAILED, NOT_PICKED_UP, OK, SAMPLES, windowWhere } from "./job-sql.ts";
 import { and, asc, eq, gte, inArray, lt, type SQL, sql } from "drizzle-orm";
@@ -15,7 +16,6 @@ import {
   bucketOf,
   emptyBucket,
   type Environment,
-  type HistoryJob,
   historyJobOf,
   jobListQuery,
   machineWindowWhere,

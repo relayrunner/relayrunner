@@ -10,7 +10,9 @@
 import { and, eq, gte } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
-import { testAccounts } from "./operator-pings.ts";
+import { parseGithubIds, testAccounts } from "./operator-pings.ts";
+import type { Env } from "../env.ts";
+import { AppError } from "@relayrunner/errors";
 import { ROUTE_LABEL_PREFIX, ROUTE_TTL_MS } from "../routing/routing.ts";
 import { leadReason, type SetupReason } from "../reports/unroutable.ts";
 
@@ -78,6 +80,17 @@ export interface RoutingHealth {
   reasons: UnroutableReason[];
   /** Workspaces with relays in the window: failures first, then the longest waits. */
   workspaces: RoutingWorkspace[];
+}
+
+/**
+ * routingHealth for a range given as a query value (24 hours by default), leaving out the test
+ * accounts the operator pings ignore: Admin › Routing and the ops MCP server's routing_health.
+ */
+export function routingReport(env: Env, db: Db, range = "24h") {
+  if (!Object.hasOwn(ROUTING_RANGES, range)) throw new AppError("INVALID_REQUEST");
+  return routingHealth(db, range as RoutingRange, {
+    ignoredGithubIds: parseGithubIds(env.OPERATOR_PINGS_IGNORE_GITHUB_IDS),
+  });
 }
 
 /** Nearest-rank p95, or null for no values. */

@@ -1,6 +1,6 @@
 ---
 name: relayrunner
-description: Set up and run RelayRunner from the command line. Use when the user wants to run their GitHub Actions jobs on their own Mac or Linux computer, sign a machine in, put it online or take it offline, pause it, share it with teammates, change its workspaces, size or isolate jobs on a Mac, turn on the Mac firewall, set up relayrunner.yml checks, or fix a machine that isn't taking jobs. Covers the `relayrunner` CLI (`npx relayrunner`).
+description: Set up and run RelayRunner from the command line. Use when the user wants to run their GitHub Actions jobs on their own Mac or Linux computer, sign a machine in, put it online or take it offline, pause it, share it with teammates, change its workspaces or runner order, size or isolate jobs on a Mac, turn on the Mac firewall, set up relayrunner.yml checks, or fix a machine that isn't taking jobs. Covers the `relayrunner` CLI (`npx relayrunner`).
 license: Apache-2.0
 ---
 
@@ -13,7 +13,7 @@ To route a repo's jobs (relay jobs and `runs-on`), use the `relayrunner-route-jo
 ## How to work
 
 - Use the CLI. Check `relayrunner <command> --help` for a flag you aren't sure of instead of guessing.
-- Add `--json` where a command has it (`whoami`, `init`, `workspaces`) and read that instead of prose.
+- Add `--json` where a command has it (`whoami`, `init`, `workspaces`, `order`) and read that instead of prose.
 - Explain each step in a sentence before you run it.
 - Machines only take jobs from private repos. Don't try to work around that.
 - Leave sharing and workspaces to the user. Ask before `share anyone` or `workspaces add`.
@@ -86,6 +86,25 @@ relayrunner history --json     # the jobs this machine ran, newest first
 `relayrunner benchmark <provider>` evaluates a hosted provider, such as `depot` or `boat`, on one of the user's workflows: five runs from the default branch on that provider, compared with the workflow's recent runs. It's the dashboard's Evaluate page, so the user can watch it there too. The runs bill to the user's provider account, so ask before starting one. In a clone it uses that repo; pass `--workflow ci.yml` (and `--repo OWNER/NAME`, `--vcpus N`, `--workspace <slug>` when needed). When the workflow doesn't go through a relay on the default branch, run it in a clone of the repo: it routes the workflow on a branch named `relayrunner/benchmark-<provider>`, adds a push trigger for that branch, pushes it, and runs the evaluation from that push, so the default branch doesn't change. Pushing changes to workflow files over HTTPS needs a GitHub sign-in with the `workflow` scope. For an agent, `--yes --detach --json` starts it and prints `{id, url, branch}`, and `relayrunner benchmark watch <id> --json` waits and prints the result. Once it's over, delete the branch with `git push origin --delete <branch>`. Exit code 3 means the user has a step to do first, such as installing the provider's GitHub App or adding `workflow_dispatch` to a workflow the default branch already routes; the output says which. `relayrunner benchmark list` and `relayrunner benchmark stop <id>` list and stop evaluations. It needs `relayrunner login` first, and only workspace owners and admins can start one. `relayrunner eval` is its old name and still works.
 
 `relayrunner feedback "…"` sends a message to the RelayRunner team from the machine's account (`--category bug|confusing|feature_request|other`, `--file PATH`, `--anonymous` to leave out their name and email). Show the user what you'll send and ask first, since by default it goes out with their name and email.
+
+## Manage the runner order
+
+```sh
+relayrunner order --workspace ws_123 --json
+relayrunner order --workspace ws_123 --repo acme/web
+relayrunner order set machine blacksmith:80% 'runloft:$5' github --workspace ws_123
+relayrunner order set machine:personal blacksmith:80% machine:shared:skip github --workspace ws_123
+relayrunner order set github:80% groundbox:80%:skip github --repo acme/web --workspace ws_123 --version VERSION --yes
+relayrunner order reset --repo acme/web --workspace ws_123
+```
+
+The first `order` command signs the CLI in with a code the user approves in their browser, where they pick the workspaces it may use. This sign-in is separate from the machine's: it shows in Settings › Agents, where the user can disconnect it. Changing an order also needs Allow changes turned on for it there. Leave both steps to the user. The sign-in is kept in `~/.relayrunner/agent.json` and refreshes itself. On a Linux or Intel Mac runner, where jobs use the host, sign-in warns that those jobs can use it once Allow changes is on.
+
+`order` shows the steps from top to bottom, their caps, whether each is skipped, the order's version and whether a repository inherits the workspace's order. `--json` prints the API's full answer. `--workspace` takes an id and defaults to the only workspace the sign-in covers; name it when there are several.
+
+`order set` replaces the whole order. A step uses `provider[:cap][:skip]`: `blacksmith`, `github:80%`, `'runloft:$5'` or `groundbox:80%:skip`. Quote steps containing `$` so the shell keeps the dollar sign. Caps use `N%` for minutes or `$N` for spend in whole numbers. The CLI accepts provider keys without a built-in list; the API checks providers, cap ranges and which caps each provider takes. If the API rejects an order, the CLI prints its message and each issue's path and detail. A step may have one cap and may also be skipped. Use `machine` for both kinds of self-hosted runner, `machine:personal` for Personal runners or `machine:shared` for Shared runners. You can append `:skip`, such as `machine:shared:skip`. Include each kind at most once: use one `machine` step or one step per kind. You may repeat other providers. Keep at least one step on. Providers left out get no jobs.
+
+Read the order and show the proposed change to the user before setting or resetting it. Both commands ask for confirmation unless `--yes` is passed; use `--yes` only after the user approves the change. `set` reads the current version before saving, or uses `--version` when provided. If someone changed it, read it again and have the user review the new change. `--repo` gives a repository its own order; `reset --repo` removes that override so future workspace changes apply to it again. Workspace changes need an owner or admin; repository changes also allow someone who can push to that repository.
 
 ## Optimized checks
 

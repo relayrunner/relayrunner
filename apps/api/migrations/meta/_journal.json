@@ -754,8 +754,22 @@
     {
       "idx": 107,
       "version": "6",
-      "when": 1796515870928,
-      "tag": "20261206001110_repo_activity",
+      "when": 1796677041658,
+      "tag": "20261207205721_provider_compliance",
+      "breakpoints": true
+    },
+    {
+      "idx": 108,
+      "version": "6",
+      "when": 1796677680790,
+      "tag": "20261207210800_provider_region",
+      "breakpoints": true
+    },
+    {
+      "idx": 109,
+      "version": "6",
+      "when": 1796678259612,
+      "tag": "20261207211739_repo_activity",
       "breakpoints": true
     }
   ]

@@ -7,6 +7,7 @@
  */
 import { isProviderId } from "@relayrunner/providers";
 import {
+  NO_COMPLIANCE,
   PROVIDER_STATUSES,
   prefixProblem,
   providerIdProblem,
@@ -113,7 +114,7 @@ export const adminProviderRoutes = new Hono<AppEnv>()
     const catalog = await readCatalog(createDb(c.env.DB));
     const problem = providerIdProblem(catalog, id) ?? prefixProblem(catalog, id, fields.prefixes);
     if (problem) throw new AppError(problem);
-    await save(c, id, { ...fields, status, featured }, "provider added");
+    await save(c, id, { ...fields, status, featured, compliance: NO_COMPLIANCE }, "provider added");
     return c.json({ ok: true }, 201);
   })
   .put("/:id", async (c) => {
@@ -129,7 +130,7 @@ export const adminProviderRoutes = new Hono<AppEnv>()
     }
     const kept = fieldsOf(provider);
     const { status = kept.status, featured = kept.featured, ...fields } = parsed.data;
-    await save(c, id, { ...fields, status, featured }, "provider saved");
+    await save(c, id, { ...kept, ...fields, status, featured }, "provider saved");
     return c.json({ ok: true });
   })
   // Status and Featured, from the table.

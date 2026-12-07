@@ -11,4 +11,6 @@ export * from "./pull-requests.ts";
 export * from "./roles.ts";
 export * from "./router-flow.ts";
 export * from "./run-filters.ts";
+export * from "./runs.ts";
+export * from "./signals.ts";
 export * from "./stickiness.ts";

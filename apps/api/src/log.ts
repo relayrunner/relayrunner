@@ -9,6 +9,7 @@
  * (once they're known), and every line inside carries them.
  */
 import { env } from "cloudflare:workers";
+import { BILLING_EVENTS } from "@relayrunner/billing/log";
 import { createLogger, type Level } from "@relayrunner/log";
 import type { Env } from "./env.ts";
 
@@ -163,9 +164,7 @@ const API_EVENTS = [
   "provider.blacksmith_cli_run",
   "lint.step",
   "container.step",
-  "stripe.event_received",
-  "stripe.event_failed",
-  "stripe.signature_invalid",
+  ...BILLING_EVENTS,
 ] as const;
 
 export type ApiEvent = (typeof API_EVENTS)[number];

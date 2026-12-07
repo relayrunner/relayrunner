@@ -1,5 +1,6 @@
 import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { MACHINE_SHARING } from "@relayrunner/activity";
+import { NOTIFICATION_TYPES } from "@relayrunner/email/catalog";
 import { AppError } from "@relayrunner/errors";
 import { AUTO_SIZE_MESSAGE, isAutoSize } from "@relayrunner/providers";
 import {
@@ -34,6 +35,12 @@ const CHANGES = {
   idempotentHint: true,
   openWorldHint: false,
 } as const;
+
+// "machine-connected: When you connect a new machine with the CLI. …", for get_notifications.
+const EMAIL_LIST = Object.entries(NOTIFICATION_TYPES)
+  .filter(([, email]) => !email.operator)
+  .map(([type, email]) => `${type}: ${email.description}`)
+  .join(" ");
 
 const sizeArg = z.number().int().refine(isAutoSize, { message: AUTO_SIZE_MESSAGE });
 
@@ -352,8 +359,7 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
     "get_notifications",
     {
       title: "Your emails",
-      description:
-        "The emails RelayRunner sends you, the person this connection acts for, and whether each is on: machine-connected (you connected a machine), integration-problem, runner-offline (a shared runner that isn't a laptop stayed offline 15 minutes), runner-problem (low disk, removed on GitHub, failing jobs in setup), routing-problem (3+ jobs an hour found no runner) and weekly-digest (Mondays). Emails about a workspace list each of this connection's workspaces you own or admin, with whether it's on there. Operators also see their alert types.",
+      description: `The emails RelayRunner sends you, the person this connection acts for, and whether each is on. ${EMAIL_LIST} Emails about a workspace list each of this connection's workspaces you own or admin, with whether it's on there. Operators also see their alert types.`,
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
     () => answer(() => notifications()),

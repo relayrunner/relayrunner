@@ -39,7 +39,7 @@ Jobs the model hasn't read yet, or wasn't sure about, count as **Not sorted**. T
 
 ### Setup, build and test
 
-The dashboard sorts each step by its name. **Setup** gets the machine ready: starting the runner, checkout, tools such as `setup-node`, installing packages and browsers, container images and cache steps. The rest is the job's own work: **Build**, **Test**, or **Other work** when the step's name doesn't say. Each type gets a bar in minutes. Hover it to see what's inside.
+The dashboard sorts each step by its name. **Setup** gets the machine ready: starting the runner, checkout, tools such as `setup-node`, installing packages and browsers, container images and cache steps. The rest is the job's own work: **Build**, **Test**, or **Other work** when the step's name doesn't say. Each type gets a bar in minutes. Hover it to see what's inside. Steps that ran at the same time, with `background` or `parallel`, share that time, so a job's bars add up to the time it took.
 
 Setup shows solid when a cache step names what it holds, such as "Cache Playwright browsers", or when `setup-node` has caching on. That means a cache is set up, and it may still have missed. Everything else reads as **No cache we can see**, though a runner can also cache in ways step names don't show.
 

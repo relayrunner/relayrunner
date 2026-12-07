@@ -5,7 +5,12 @@
 import { JOB_LOG_CHOICES, type MachineSharing } from "@relayrunner/activity";
 import type { JobUsage } from "@relayrunner/machine-protocol";
 import type { HostedProviderId } from "@relayrunner/providers";
-import type { ProviderStatus } from "@relayrunner/providers/catalog";
+import type {
+  ProviderRegion,
+  ProviderStatus,
+  Soc2Status,
+  ZeroDataRetention,
+} from "@relayrunner/providers/catalog";
 import type { RetryRunner } from "@relayrunner/runner-order";
 import type { StepTime } from "../reports/step-phases.ts";
 import { sql } from "drizzle-orm";
@@ -313,6 +318,10 @@ export const deviceCode = sqliteTable("device_code", {
   pollingInterval: integer("polling_interval"),
   clientId: text("client_id"),
   scope: text("scope"),
+  // Set for an agent's code (OAuth device grant, src/auth/agent-auth.ts): the OAuth client it's for
+  // and the resources (the MCP URL) its tokens are bound to. Null for `relayrunner connect`.
+  oauthClientId: text("oauth_client_id"),
+  resources: text("resources", { mode: "json" }).$type<string[]>(),
   // Where the CLI asked for the code from (src/machines/device-origin.ts), so the approval page can show it
   // and warn when it's far from whoever approves. Null when the request didn't say.
   requestIp: text("request_ip"),
@@ -1699,6 +1708,20 @@ export const provider = sqliteTable("provider", {
   status: text("status").$type<ProviderStatus>().notNull().default("live"),
   /** Listed first on the Providers page. Null keeps the code's choice. */
   featured: integer("featured", { mode: "boolean" }),
+  // Compliance, from the provider console's Listing page. Null where the provider hasn't said.
+  dataPolicyUrl: text("data_policy_url"),
+  privacyPolicyUrl: text("privacy_policy_url"),
+  termsUrl: text("terms_url"),
+  /** yes | no (ZeroDataRetention in @relayrunner/providers/catalog). */
+  zeroDataRetention: text("zero_data_retention").$type<ZeroDataRetention>(),
+  /** type_2 | type_1 | in_progress | none (Soc2Status in @relayrunner/providers/catalog). */
+  soc2: text("soc2").$type<Soc2Status>(),
+  /** us | eu | other (ProviderRegion in @relayrunner/providers/catalog). */
+  region: text("region").$type<ProviderRegion>(),
+  /** The region in the provider's words, when region is other. */
+  regionOther: text("region_other"),
+  /** Free text, one subprocessor per line. */
+  subprocessors: text("subprocessors"),
   updatedBy: text("updated_by").notNull(),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" })
     .notNull()
@@ -2098,7 +2121,7 @@ export const evaluation = sqliteTable(
   ],
 );
 
-// Stripe events the webhook (src/stripe/webhook.ts) has received, one row per event id. Stripe
+// Stripe events the webhook (@relayrunner/billing, stored by src/stripe-event-store.ts) has received, one row per event id. Stripe
 // delivers at least once and retries for days, so this is what makes handling an event happen once:
 // a redelivery of a processed event is acknowledged and skipped. Only what identifies the event is
 // kept; the payload stays in Stripe (Workbench › Events).

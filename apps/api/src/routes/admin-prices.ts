@@ -12,7 +12,7 @@ import { z } from "zod";
 import type { AppEnv } from "../app.ts";
 import { createDb, schema } from "../db/index.ts";
 import { who } from "../middleware/admin.ts";
-import { checkPrices } from "../providers/prices/price-check.ts";
+import { checkPrices, PRICE_FILE_AUTHOR } from "../providers/prices/price-check.ts";
 import { forgetPriceBook, readPriceBook } from "../providers/prices/prices.ts";
 import { readCatalog } from "../providers/catalog/provider-catalog.ts";
 import { AppError } from "@relayrunner/errors";
@@ -95,15 +95,22 @@ async function allRates(c: Context<AppEnv>) {
   return [...inCode, ...added];
 }
 
-// Records a price row; null when the rate already has one from that day.
+// Records a price row; null when the rate already has one from that day. A row a price file set
+// for that day gives way: the operator's call wins over the file's.
 async function recordPrice(
   c: Context<AppEnv>,
   price: { provider: string; rate: string; usd: number; from: string; source: string | null },
 ) {
+  const createdBy = c.var.user!.email;
+  const p = schema.providerPrice;
   const [row] = await createDb(c.env.DB)
-    .insert(schema.providerPrice)
-    .values({ id: crypto.randomUUID(), ...price, createdBy: c.var.user!.email })
-    .onConflictDoNothing()
+    .insert(p)
+    .values({ id: crypto.randomUUID(), ...price, createdBy })
+    .onConflictDoUpdate({
+      target: [p.provider, p.rate, p.from],
+      set: { usd: price.usd, source: price.source, createdBy, createdAt: new Date() },
+      setWhere: eq(p.createdBy, PRICE_FILE_AUTHOR),
+    })
     .returning();
   if (!row) return null;
   forgetPriceBook();

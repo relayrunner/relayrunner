@@ -52,7 +52,6 @@ import { allFreeMinutesQuery } from "@/lib/free-minutes";
 import { queryClient } from "@/lib/query";
 import { formatTime } from "@/lib/time-zone";
 import { getProviderSpend } from "@/lib/provider-spend";
-import { listConnections } from "@/lib/provider-connections";
 
 // `?repo=owner/name` shows and edits that repo's order instead of the workspace's.
 type RouterSearch = { repo?: string };
@@ -68,7 +67,7 @@ export const Route = createFileRoute("/_authed/_workspace/router")({
     // Free minutes aren't either: Groundbox's are read from its API, so they fill in after.
     void queryClient.prefetchQuery(allFreeMinutesQuery);
     const workspaceId = context.current.workspace.id;
-    const [workspaceOrder, repoOrder, accounts, spend, boatConnected] = await Promise.all([
+    const [workspaceOrder, repoOrder, accounts, spend] = await Promise.all([
       getRunnerOrder(workspaceId),
       // A repo that isn't in the workspace (an old link) shows the workspace's order.
       deps.repo ? getRepoRunnerOrder(workspaceId, deps.repo).catch(() => null) : null,
@@ -78,12 +77,6 @@ export const Route = createFileRoute("/_authed/_workspace/router")({
         .catch((): AccountUsage[] => []),
       // And this month's spend per provider, for the spend caps' bars.
       getProviderSpend().catch(() => null),
-      // And whether Boat is connected, so its step passes jobs on at its start limits.
-      listConnections()
-        .then(({ connections }) =>
-          connections.some((c) => c.provider === "boat" && c.connected && !c.failure),
-        )
-        .catch(() => false),
     ]);
     return {
       workspaceOrder,
@@ -91,7 +84,6 @@ export const Route = createFileRoute("/_authed/_workspace/router")({
       machines: null as Machine[] | null,
       accounts,
       spend,
-      boatConnected,
     };
   },
   component: RouterPage,
@@ -193,7 +185,6 @@ function RouterPage() {
             freeMinutes={freeMinutes}
             installedApps={installedApps}
             spend={loaded.spend}
-            boatConnected={loaded.boatConnected ?? false}
             above={
               repoNames.length > 0 && (
                 <RepoOrderScope
@@ -215,8 +206,6 @@ function RouterPage() {
                     }
                   }
                   jobs={(auto.jobs?.jobs ?? []).filter((job) => inRepo(job.repositoryId))}
-                  ownOrders={repoOrder ? undefined : ownOrders}
-                  onOrder={pickRepo}
                   steps={steps}
                   installed={installed}
                   onChange={auto.setJob}
@@ -226,18 +215,14 @@ function RouterPage() {
               </SectionBoundary>
             }
             aside={
-              <div className="grid min-w-0 flex-[1_1_300px] content-start gap-3">
+              <div className="grid min-w-0 flex-[0_1_220px] content-start [&>*]:py-3 [&>*+*]:border-t [&>*:first-child]:pt-0">
                 <SectionBoundary>
                   <RouteOutcomesCard workspaceId={current.workspace.id} />
                 </SectionBoundary>
                 <SectionBoundary>
                   <UnroutableCard workspaceId={current.workspace.id} />
                 </SectionBoundary>
-                <SetupCard
-                  progress={progress}
-                  onRoute={() => setRouteStart({ repoId: null })}
-                  className="flex-none"
-                />
+                <SetupCard progress={progress} onRoute={() => setRouteStart({ repoId: null })} />
               </div>
             }
           />

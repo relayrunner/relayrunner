@@ -2,6 +2,7 @@ import { recordEvent } from "../ingest/activity-log.ts";
 import { inWorkspace as installedIn } from "../reports/job-sql.ts";
 import {
   readRetrySettings,
+  rejectUnsupportedStepFields,
   retrySettingsSchema,
   runnerOrderSchema,
 } from "@relayrunner/runner-order";
@@ -573,5 +574,9 @@ function assertCanChangeOrder(c: Context<AppEnv>, repo?: { id: number; fullName:
   }
 }
 
-// The PUT's body: the order, and optionally the version it was read at.
-const runnerOrderBody = runnerOrderSchema.extend({ version: z.string().optional() });
+// The PUT's body: the order, and optionally the version it was read at. A cap or rule the step's
+// provider doesn't take is refused rather than dropped, so the order saved is the one sent.
+const runnerOrderBody = z
+  .unknown()
+  .superRefine(rejectUnsupportedStepFields)
+  .pipe(runnerOrderSchema.extend({ version: z.string().optional() }));

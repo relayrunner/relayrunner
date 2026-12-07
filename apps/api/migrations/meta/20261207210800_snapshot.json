@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "22287bae-2229-41a1-9eb0-e1a915704365",
-  "prevId": "3f5dd1f0-38db-49d9-8900-2310d1cba9eb",
+  "id": "78dfe756-8bf8-4273-ada8-7ae93a94cbd8",
+  "prevId": "ca7e5681-5b38-4b08-a1cb-ce1afaa7a091",
   "tables": {
     "account": {
       "name": "account",
@@ -1821,13 +1821,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "repos_synced_at": {
-          "name": "repos_synced_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "integer",
@@ -1892,27 +1885,6 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
-          "autoincrement": false
-        },
-        "pushed_at": {
-          "name": "pushed_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "archived": {
-          "name": "archived",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "fork": {
-          "name": "fork",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
           "autoincrement": false
         },
         "created_at": {
@@ -4998,6 +4970,62 @@
         "featured": {
           "name": "featured",
           "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "data_policy_url": {
+          "name": "data_policy_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "privacy_policy_url": {
+          "name": "privacy_policy_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "terms_url": {
+          "name": "terms_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "zero_data_retention": {
+          "name": "zero_data_retention",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "soc2": {
+          "name": "soc2",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "region": {
+          "name": "region",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "region_other": {
+          "name": "region_other",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "subprocessors": {
+          "name": "subprocessors",
+          "type": "text",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
