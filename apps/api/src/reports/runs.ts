@@ -48,6 +48,7 @@ import { jobKey, picksForJobs } from "../routing/route-decisions.ts";
 import { workflowCosts } from "./workflow-compare.ts";
 import { rowMatches } from "./run-filters.ts";
 import { cached, SETTLED_MS, settledWindow } from "../report-cache.ts";
+import type { LiveJob, LiveJobs } from "@relayrunner/api-types";
 
 type WorkflowRunMessage = Extract<WebhookMessage, { event: "workflow_run" }>;
 
@@ -706,36 +707,6 @@ export async function runJobs(
       (a, b) => (a.queuedAt ?? Infinity) - (b.queuedAt ?? Infinity) || a.name.localeCompare(b.name),
     ),
   };
-}
-
-/** A job still going: running on a runner, or queued and waiting for one. Times are epoch ms. */
-export interface LiveJob {
-  id: number;
-  repositoryId: number;
-  repository: string;
-  runId: number;
-  runAttempt: number;
-  workflow: string | null;
-  name: string;
-  /** Its runs-on labels. */
-  labels: string[];
-  /** Environment key: where it runs, or for a queued job the runner it's waiting for. */
-  environment: string;
-  queuedAt: number | null;
-  startedAt: number | null;
-  /**
-   * How long the job usually takes on its environment, when it has FEW_RUNS+ successful runs there.
-   * With startedAt, when it should finish.
-   */
-  typical: TypicalTime | null;
-}
-
-export interface LiveJobs {
-  environments: Environment[];
-  /** Running now, longest running first. */
-  running: LiveJob[];
-  /** Waiting for a runner, longest waiting first. */
-  queued: LiveJob[];
 }
 
 /** Jobs left unfinished longer than this are left out: GitHub never said they ended. */
