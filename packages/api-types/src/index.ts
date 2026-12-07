@@ -1,5 +1,6 @@
 export * from "./account.ts";
 export * from "./agents.ts";
+export * from "./auto-jobs.ts";
 export * from "./breakdown.ts";
 export * from "./dead-letters.ts";
 export * from "./device.ts";

@@ -28,6 +28,10 @@ import { and, desc, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { type Db, schema } from "../db/index.ts";
 import type { JobContext } from "./routing.ts";
+import type { AutoJob } from "@relayrunner/api-types";
+
+/** An auto job as listAutoJobs reads it; the route adds `canEdit` for the reader. */
+type AutoJobRow = Omit<AutoJob, "canEdit">;
 
 const table = schema.autoJob;
 
@@ -169,25 +173,6 @@ export const autoJobSettingSchema = z.object({
 });
 export type AutoJobSetting = z.infer<typeof autoJobSettingSchema>;
 
-/** An auto job as the Router page lists it. */
-export interface AutoJob {
-  id: number;
-  repositoryId: number;
-  repository: string;
-  workflowPath: string;
-  workflow: string | null;
-  relayJob: string;
-  size: number | null;
-  // The relay's `cpus` input on its last default-branch pick. When set, it's the job's size and the Router page
-  // can't change it.
-  cpus: number | null;
-  first: RunnerKey | null;
-  // The providers the relay names labels for, when it pins the job instead of using `auto`.
-  pinned: RunnerKey[] | null;
-  updatedAt: number | null;
-  lastSeenAt: number;
-}
-
 // How long a job that stopped running stays on the Router page.
 const LISTED_DAYS = 30;
 
@@ -203,7 +188,7 @@ export async function listAutoJobs(db: Db, workspaceId: string, now = Date.now()
       ),
     )
     .orderBy(table.repository, table.workflowPath, table.relayJob, desc(table.lastSeenAt));
-  return rows.map((row): AutoJob => ({
+  return rows.map((row): AutoJobRow => ({
     id: row.id,
     repositoryId: row.repositoryId,
     repository: row.repository,

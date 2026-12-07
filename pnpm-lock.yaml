@@ -468,6 +468,9 @@ importers:
       '@relayrunner/providers':
         specifier: workspace:*
         version: link:../providers
+      '@relayrunner/runner-order':
+        specifier: workspace:*
+        version: link:../runner-order
 
   packages/billing:
     dependencies:
