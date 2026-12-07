@@ -49,7 +49,6 @@ import type {
   MachineUnhealthy,
   NotSharedMachine,
 } from "@relayrunner/activity";
-import type { AccountUsage } from "../providers/minutes/actions-billing.ts";
 import { minutesCheck, type MinutesSkip, type MinutesUsage } from "./minutes-rule.ts";
 import { context, dictionary, scalar } from "./pipeline-context.ts";
 
@@ -702,6 +701,7 @@ import {
   type SpendUsage,
   type StartLimit,
 } from "@relayrunner/activity";
+import type { AccountUsage } from "@relayrunner/api-types";
 
 export interface SkippedStep {
   // A Self-hosted step narrowed to personal or shared runners.

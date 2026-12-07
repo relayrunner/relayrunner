@@ -57,7 +57,8 @@ import { GitHubAccessError, GitHubError } from "../../github/github-api.ts";
 import { appInstallationToken } from "../../github/github-app.ts";
 import { log } from "../../log.ts";
 import { isTransient } from "../../transient.ts";
-import { type DayUsage, type MinutesProjection, projectMinutes } from "./minutes-projection.ts";
+import { type DayUsage, projectMinutes } from "./minutes-projection.ts";
+import type { AccountUsage, AccountUsageReason } from "@relayrunner/api-types";
 
 /**
  * Included Actions minutes per plan. GitHub counts them in Linux 2-core minutes; other runners use
@@ -98,56 +99,6 @@ const IDLE_POLL_MS = 55 * 60_000;
 // account's owner whose token stopped refreshing is one: asking again only gets GitHub to refuse
 // the same refresh token. The same list decides who's told a minutes limit isn't applied.
 const REFUSALS = [...UNREAD_REASONS];
-
-export type AccountUsageReason =
-  // An enterprise org, and the App isn't installed on its enterprise.
-  | "enterprise"
-  // The App is on the enterprise, but GitHub refused its billing: the enterprise owner hasn't
-  // accepted the App's enterprise billing permission.
-  | "enterprise_permission"
-  | "missing_permission"
-  // A personal account whose owner has no usable sign-in token in this workspace: they aren't a
-  // member, never signed in, or their token stopped refreshing. Signing in again fixes it.
-  | "sign_in_needed"
-  | "unknown_plan"
-  | "not_read_yet"
-  | "error";
-
-/** One GitHub account's Actions usage this cycle, as GET /api/usage/actions and #117 read it. */
-export interface AccountUsage {
-  installationId: number;
-  accountLogin: string;
-  accountType: string;
-  status: "ok" | "not_available";
-  // Why it's not available; null when status is "ok".
-  reason: AccountUsageReason | null;
-  plan: string | null;
-  // From PLAN_QUOTA_MINUTES only. #117 applies its typed override on top.
-  quotaMinutes: number | null;
-  // Private-repo (and unknown-repo) Actions minutes this cycle, in Linux 2-core minutes.
-  usedMinutes: number;
-  // USD, private and unknown repos, this cycle, before discounts.
-  grossAmount: number;
-  // USD GitHub billed this cycle, all repos. Above 0 means the account went past its quota.
-  netAmount: number;
-  // Minutes per hour over the last two hours of readings; null with too few readings.
-  burnRatePerHour: number | null;
-  budget: { amountUsd: number; preventFurtherUsage: boolean } | null;
-  cycleStart: string;
-  readAt: string | null;
-  // Whether the org installed the RelayRunner Spend App, which reads its billing. Null for a
-  // personal account, whose billing is read with its owner's sign-in instead.
-  spendApp: boolean | null;
-  // The enterprise whose shared minutes these are (its slug), when the org is in one we read.
-  // Every number above is then the enterprise's.
-  enterprise: string | null;
-  // With `enterprise`: this org's own share of the enterprise's used minutes. Only on the
-  // dashboard's reads (withProjection).
-  orgUsedMinutes?: number;
-  // Where the cycle is headed at the recent pace. Only on the dashboard's reads (withProjection),
-  // not routing's; null without a quota or on the cycle's first day.
-  projection?: MinutesProjection | null;
-}
 
 /** The start of the billing cycle `now` is in: the UTC calendar month. */
 export function cycleStart(now: Date) {

@@ -13,6 +13,7 @@ import { createCheckRun } from "../github/repos-api.ts";
 import { workspaceIdForInstallation } from "../github/installations.ts";
 import { loadPriceBook } from "../providers/prices/prices.ts";
 import { type Window, windowDays } from "../reports/report-window.ts";
+import type { FreeCheckSavings } from "@relayrunner/api-types";
 
 const table = schema.activityEvent;
 
@@ -89,25 +90,6 @@ export async function recordRepoCheck(
     data: { ...data, repository, repositoryId: repo.id },
   });
   return true;
-}
-
-export interface FreeCheckSavings {
-  days: number;
-  /** The runner and rate each check is priced at. */
-  runner: { label: string; perMinute: number };
-  /** Check runs, each one billed minute saved, public repos included. */
-  checks: number;
-  /** USD, after free public-repo minutes. */
-  savedCost: number;
-  /** Each kind of check ("PR title", "Lint"), the most runs first. */
-  byCheck: { check: string; checks: number; savedCost: number }[];
-  /** Repos with the most checks first. */
-  byRepository: {
-    repository: string;
-    private: boolean | null;
-    checks: number;
-    savedCost: number;
-  }[];
 }
 
 /** The workspace's free check runs in the window, and the money they saved. */

@@ -5,7 +5,6 @@ import {
   type RunnerOrder,
   runnerOrderSchema,
 } from "@relayrunner/runner-order";
-import type { AccountUsage } from "../providers/minutes/actions-billing.ts";
 import type { MinutesUsage } from "./minutes-rule.ts";
 import { describe, expect, test, vi } from "vitest";
 import {
@@ -45,6 +44,7 @@ import {
   waitsForMachine,
   ROUTE_TTL_MS,
 } from "./routing.ts";
+import type { AccountUsage } from "@relayrunner/api-types";
 
 const route: Route = {
   id: "0123456789ab",

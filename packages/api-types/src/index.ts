@@ -21,3 +21,4 @@ export * from "./runner-report.ts";
 export * from "./runs.ts";
 export * from "./signals.ts";
 export * from "./stickiness.ts";
+export * from "./usage.ts";
