@@ -14,7 +14,10 @@ import {
   pageQuery,
   usePagedReport,
   usePageReport,
+  useTabPages,
+  useTabReport,
 } from "@/lib/query";
+import { TabPending } from "@/components/page-pending";
 import { PageTabs, USAGE_TABS as TABS, viewOf } from "@/components/page-tabs";
 import { RunFilterBar } from "@/components/run-filters";
 import {
@@ -122,22 +125,18 @@ export const Route = createFileRoute("/_authed/_workspace/usage")({
     ran: optionParam(search.ran, FLOW_RAN_ON),
     ...parseRunFilters(search),
   }),
-  loaderDeps: ({ search }) => ({ view: search.view ?? "overview" }),
-  // Each view loads its first range here, and another range in the page.
-  loader: async ({ deps: { view }, location }): Promise<Loaded> => {
+  // The view the page opens on loads its first range here; another range, or the other tab, loads
+  // in the page, so switching tabs keeps the header and tabs up.
+  loader: async ({ location }): Promise<Loaded> => {
+    const search = location.search as UsageSearch;
+    const view = search.view ?? "overview";
     if (view === "pull-requests") {
-      const search = location.search as UsageSearch;
       const range = pullRequestRange(search);
       return { view, pullRequests: await loadPages(pullRequestsQuery(range, listOf(search))) };
     }
     return {
       view,
-      usage: await loadPage(
-        usageQuery(
-          ranges.rangeOf(location.search as UsageSearch),
-          parseRunFilters(location.search as UsageSearch),
-        ),
-      ),
+      usage: await loadPage(usageQuery(ranges.rangeOf(search), parseRunFilters(search))),
     };
   },
   shouldReload: ({ cause }) => cause === "enter",
@@ -146,6 +145,7 @@ export const Route = createFileRoute("/_authed/_workspace/usage")({
 
 function UsagePage() {
   const loaded = Route.useLoaderData();
+  const view = Route.useSearch({ select: (search) => search.view ?? "overview" });
   return (
     <section>
       <PageHeader className="max-w-4xl" title="Usage">
@@ -153,16 +153,31 @@ function UsagePage() {
         whole minute.
       </PageHeader>
       {/* The pull requests table takes the full width; the overview's charts read better narrower. */}
-      <div className={loaded.view === "pull-requests" ? undefined : "max-w-4xl"}>
-        <PageTabs tabs={TABS} value={loaded.view} />
-        {loaded.view === "pull-requests" ? (
-          <PullRequests loaded={loaded.pullRequests} />
+      <div className={view === "pull-requests" ? undefined : "max-w-4xl"}>
+        <PageTabs tabs={TABS} value={view} />
+        {view === "pull-requests" ? (
+          <PullRequestsTab
+            loaded={loaded.view === "pull-requests" ? loaded.pullRequests : undefined}
+          />
         ) : (
-          <Overview loaded={loaded.usage} />
+          <OverviewTab loaded={loaded.view === "overview" ? loaded.usage : undefined} />
         )}
       </div>
     </section>
   );
+}
+
+function PullRequestsTab({ loaded }: { loaded?: InfiniteData<PullRequestReport, number> }) {
+  const search = Route.useSearch();
+  const pages = useTabPages(pullRequestsQuery(pullRequestRange(search), listOf(search)), loaded);
+  return pages ? <PullRequests loaded={pages} /> : <TabPending />;
+}
+
+function OverviewTab({ loaded }: { loaded?: UsageData }) {
+  const search = Route.useSearch();
+  const filters = useMemo(() => parseRunFilters(search), [search]);
+  const usage = useTabReport(usageQuery(ranges.rangeOf(search), filters), loaded);
+  return usage ? <Overview loaded={usage} /> : <TabPending />;
 }
 
 function PullRequests({ loaded }: { loaded: InfiniteData<PullRequestReport, number> }) {

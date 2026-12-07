@@ -59,6 +59,18 @@ export function usePageReport<T>(options: ReturnType<typeof pageQuery<T>>, first
 }
 
 /**
+ * A tab's first report: the loader's when it loaded this tab, else read here (null until it's
+ * back). Switching tabs then keeps the page's header and tabs up instead of reloading the page.
+ */
+export function useTabReport<T>(options: ReturnType<typeof pageQuery<T>>, loaded: T | undefined) {
+  // Only the first: the tab's own report hook takes over from there, for new ranges and filters.
+  const first = useRef(loaded);
+  const query = useQuery({ ...options, enabled: first.current === undefined });
+  first.current ??= query.data;
+  return first.current ?? null;
+}
+
+/**
  * A page's report that lists its rows a page at a time: `queryFn` reads the page from an offset,
  * and `nextOffset` says where the next one starts after `pages` (undefined when there's none).
  */
@@ -81,6 +93,17 @@ type PagedQuery<T> = ReturnType<typeof pagedQuery<T>>;
 /** loadPage for a paged report: its first page, or every page it has cached. */
 export function loadPages<T>(options: PagedQuery<T>) {
   return queryClient.ensureInfiniteQueryData({ ...options, revalidateIfStale: true });
+}
+
+/** useTabReport for a paged report. */
+export function useTabPages<T>(
+  options: PagedQuery<T>,
+  loaded: InfiniteData<T, number> | undefined,
+) {
+  const first = useRef(loaded);
+  const query = useInfiniteQuery({ ...options, enabled: first.current === undefined });
+  first.current ??= query.data;
+  return first.current ?? null;
 }
 
 /** usePageReport for a paged report: the pages read so far, and a way to read the next one. */
