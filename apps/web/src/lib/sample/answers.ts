@@ -295,6 +295,16 @@ const ANSWERS: [RegExp, Answer][] = [
       ),
   ],
   [/^\/telemetry$/, () => sampleTelemetry()],
+  [
+    /^\/modal$/,
+    () => ({
+      connected: true,
+      tokenId: "ak-sample1234",
+      secretHint: "9f3a",
+      environment: null,
+      maxSandboxes: 5,
+    }),
+  ],
   [/^\/log-bucket$/, () => sampleLogBucket()],
   [/^\/workspaces\/[^/]+\/runner-order$/, (_, q) => sampleRunnerOrder(q.get("repo"))],
   // Boat's Evaluate page: `?sample=boat-connect` not connected yet, `?sample=boat-trial` connected
