@@ -12,7 +12,6 @@ import { RouteOutcomesCard } from "@/components/route-outcomes";
 import { UnroutableCard } from "@/components/unroutable-reasons";
 import { RouterJobs } from "@/components/router-jobs";
 import { RouteRepoSheet, type RouteStart, SetupCard } from "@/components/route-repo";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { getActionsUsage, type AccountUsage } from "@/lib/actions-usage";
@@ -156,7 +155,9 @@ function RouterPage() {
         title="Router"
         action={
           <div className="flex items-center gap-2">
-            {shown.isDefault && !repoOrder && <Badge variant="outline">Default</Badge>}
+            {shown.isDefault && !repoOrder && (
+              <span className="text-sm text-muted-foreground">Default</span>
+            )}
             <Button variant="outline" size="sm" onClick={() => setSettingsOpen(true)}>
               <Settings2Icon aria-hidden />
               Settings

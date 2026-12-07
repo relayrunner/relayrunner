@@ -5,7 +5,6 @@ import { type FormEvent, useState } from "react";
 import { CodeBlock } from "@/components/code-block";
 import { PageHeader } from "@/components/page-header";
 import { DOCS_URL } from "@/components/site-footer";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -168,10 +167,10 @@ function CheckStatus({ account: { check } }: { account: ProviderAccount }) {
   ) : (
     // A good read of the file on the provider's own site is what verifies it.
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-      <Badge variant="go">
-        <ShieldCheckIcon aria-hidden className="text-go" />
+      <span className="flex items-center gap-1.5">
+        <ShieldCheckIcon aria-hidden className="size-4 text-go" />
         Verified
-      </Badge>
+      </span>
       <span className="text-muted-foreground">Read {when}</span>
     </div>
   );
@@ -262,9 +261,7 @@ function WaitingSection({ account: { prices, waiting } }: { account: ProviderAcc
                 <span className="text-foreground">{rateText(usd)}</span>
               </span>
               <span className="text-muted-foreground">from {from}</span>
-              <Badge variant="run" className="ml-auto">
-                In review
-              </Badge>
+              <span className="ml-auto text-run">In review</span>
             </div>
           );
         })}

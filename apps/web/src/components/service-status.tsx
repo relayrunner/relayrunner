@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowUpRightIcon } from "lucide-react";
+import { ActivityIcon, ArrowUpRightIcon } from "lucide-react";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -67,8 +67,9 @@ export function StatusDot({ state, className }: { state: ServiceState; className
 }
 
 /**
- * The sidebar's status row: a dot and the short state, linking to the status page. RelayRunner's
- * own trouble comes first; while it's operational, an upstream outage shows as degraded.
+ * The sidebar's status row, linking to the status page: a plain icon while all is well, and a
+ * dot with the short state when it isn't. RelayRunner's own trouble comes first; while it's
+ * operational, an upstream outage shows as degraded.
  */
 export function StatusLink({ className }: { className?: string }) {
   const { state, upstream } = useServiceStatus();
@@ -82,9 +83,13 @@ export function StatusLink({ className }: { className?: string }) {
       title={title}
       className={cn(className, dot !== "operational" && "text-sidebar-accent-foreground")}
     >
-      <span className="flex size-4 shrink-0 items-center justify-center">
-        <StatusDot state={dot} />
-      </span>
+      {dot === "operational" ? (
+        <ActivityIcon aria-hidden className="size-4 shrink-0" />
+      ) : (
+        <span className="flex size-4 shrink-0 items-center justify-center">
+          <StatusDot state={dot} />
+        </span>
+      )}
       <span className="group-data-[collapsed]/sidebar:sr-only">{label}</span>
     </a>
   );

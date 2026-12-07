@@ -1,7 +1,6 @@
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { PageHeader } from "@/components/page-header";
-import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Select,
@@ -148,7 +147,7 @@ function MemberRow({
             </SelectContent>
           </Select>
         ) : (
-          <Badge variant={member.role === "member" ? "idle" : "outline"}>{roleLabel}</Badge>
+          <span className="text-muted-foreground">{roleLabel}</span>
         )}
       </div>
     </li>

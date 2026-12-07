@@ -6,7 +6,6 @@ import { ActionsMinutes, OverageBanner, useActionsUsage } from "@/components/act
 import { PageHeader } from "@/components/page-header";
 import { PublicRepoMark } from "@/components/public-repo";
 import { DOCS_URL } from "@/components/site-footer";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { type AccountUsage, type ActionsUsage } from "@/lib/actions-usage";
@@ -148,10 +147,11 @@ function ConnectedOrg({
           </span>
         </OrgName>
         <div className="flex items-center gap-2">
-          {suspendedAt ? (
-            <Badge variant="run">Suspended</Badge>
-          ) : (
-            <Badge variant="go">Active</Badge>
+          {suspendedAt && (
+            <span className="flex items-center gap-1 text-run">
+              <TriangleAlert aria-hidden className="size-3.5" />
+              Suspended
+            </span>
           )}
           <Button asChild variant="outline" size="xs">
             <a
@@ -401,7 +401,9 @@ function OrgName({ installation, children }: { installation: Installation; child
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
       <span className="truncate font-mono">{installation.accountLogin}</span>
-      <Badge variant="idle">{installation.accountType === "User" ? "Personal" : "Org"}</Badge>
+      <span className="text-muted-foreground">
+        {installation.accountType === "User" ? "Personal" : "Org"}
+      </span>
       {children}
     </div>
   );
