@@ -1,6 +1,6 @@
 # RelayRunner ops
 
-The operator MCP server at `https://agents.relayrunner.app/ops`. RelayRunner operators connect an agent to it to check production: health, workspaces, users, routing and single-job traces.
+The operator MCP server at `https://agents.relayrunner.dev/ops` (the old `agents.relayrunner.app` host works too). RelayRunner operators connect an agent to it to check production: health, workspaces, users, routing and single-job traces.
 
 ```
 agent ──▶ relayrunner-ops ──▶ relayrunner-api /api/ops (service binding)
@@ -11,7 +11,7 @@ agent ──▶ relayrunner-ops ──▶ relayrunner-api /api/ops (service bind
 
 ## Hosting
 
-The Worker has no custom domain. It owns two zone routes on the public MCP server's host: `agents.relayrunner.app/ops*` and `agents.relayrunner.app/.well-known/oauth-protected-resource/ops*`. Cloudflare runs a route ahead of a custom domain on the same hostname, so these paths reach `relayrunner-ops` and everything else still reaches `relayrunner-agents`, which never holds operator code. The routes also match paths like `/opsfoo`; the Worker answers 404 for those.
+The Worker has no custom domain. On each of the public MCP server's hosts (`agents.relayrunner.dev`, and the old `agents.relayrunner.app`), it owns two zone routes: `/ops*` and `/.well-known/oauth-protected-resource/ops*`. Cloudflare runs a route ahead of a custom domain on the same hostname, so these paths reach `relayrunner-ops` and everything else still reaches `relayrunner-agents`, which never holds operator code. The routes also match paths like `/opsfoo`; the Worker answers 404 for those.
 
 ## Signing in
 
