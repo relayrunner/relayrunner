@@ -141,7 +141,12 @@ export const Route = createFileRoute("/_authed/_workspace")({
   },
   beforeLoad: async ({ context, location }) => {
     if (authDisabled || !context.session) {
-      return { current: devWorkspace, flags: await loadFlags(devWorkspace.workspace.id) };
+      // The dev preview's sample catalog labels some providers Verified or Community.
+      const [flags] = await Promise.all([
+        loadFlags(devWorkspace.workspace.id),
+        loadProviderCatalog(),
+      ]);
+      return { current: devWorkspace, flags };
     }
     // A link naming a workspace switches to it first, so it opens where it was made.
     const named = textParam((location.search as { workspace?: unknown }).workspace);

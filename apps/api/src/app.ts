@@ -30,6 +30,7 @@ import { unsubscribeRoutes } from "./unsubscribe.ts";
 import { jobTimesRoutes } from "./routes/job-times.ts";
 import { signalRoutes } from "./routes/signals.ts";
 import { statusRoutes } from "./routes/status.ts";
+import { providerTrustRoutes } from "./providers/routes/provider-trust.ts";
 import { stripeRoutes } from "./routes/stripe.ts";
 import { providerRoutes } from "./providers/routes/providers.ts";
 import { providerAccountRoutes } from "./providers/routes/provider-account.ts";
@@ -77,6 +78,8 @@ app.use("*", (c, next) =>
 // Public routes. These never touch auth, and only the unsubscribe link touches D1.
 app.route("/health", healthRoutes);
 app.route("/status", statusRoutes);
+// Verified or Community for the site's /integrations pages: reads the cached provider list only.
+app.route("/provider-trust", providerTrustRoutes);
 // Signed unsubscribe links from emails: no session, only D1 when one is used.
 app.route("/unsubscribe", unsubscribeRoutes);
 // Operator admin: everything under /api/admin checks the Access JWT (docs/cloudflare-access.md).

@@ -1,5 +1,9 @@
 import type { Stickiness, StickinessState } from "@relayrunner/api-types";
-import type { CatalogProvider, ProviderStatus } from "@relayrunner/providers/catalog";
+import type {
+  CatalogProvider,
+  ProviderStatus,
+  ProviderTrust,
+} from "@relayrunner/providers/catalog";
 import { api } from "@/lib/api";
 import type { Setup } from "@/lib/admin-setup";
 
@@ -234,10 +238,14 @@ export function saveProvider(id: string, provider: ProviderFields) {
 }
 
 /** Changes a provider's status or Featured from the table, keeping the rest. */
-export function setProviderFlags(
-  id: string,
-  flags: { status?: ProviderStatus; featured?: boolean },
-) {
+/** What the Admin › Providers table changes in place. Trust null clears it. */
+export type ProviderFlags = {
+  status?: ProviderStatus;
+  featured?: boolean;
+  trust?: ProviderTrust | null;
+};
+
+export function setProviderFlags(id: string, flags: ProviderFlags) {
   return api<{ ok: true }>(`/admin/providers/${encodeURIComponent(id)}`, {
     method: "PATCH",
     body: JSON.stringify(flags),

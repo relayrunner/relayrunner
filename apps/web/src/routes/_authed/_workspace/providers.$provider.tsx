@@ -1,17 +1,8 @@
-import {
-  CommunityConnectDialog,
-  CommunityHover,
-  CommunityTag,
-  isVerified,
-  proto,
-  protoOpen,
-  VerifiedHover,
-  VerifiedPill,
-} from "@/lib/proto-trust";
 import { dayMs, priceAt, providerPlans, type RatePrices } from "@relayrunner/providers";
 import { isFreeMinutesProvider } from "@relayrunner/runner-order";
 import { Count } from "@/components/count";
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { TrustLabel } from "@/components/provider-trust";
 import { ArrowLeftIcon, ArrowUpRightIcon, FlaskConicalIcon } from "lucide-react";
 import { useState } from "react";
 import { IncludedMinutes } from "@/components/actions-minutes";
@@ -157,16 +148,7 @@ function ProviderView({ first, unused }: { first: ProviderReport; unused: boolea
           <div className="grid min-w-0 gap-1">
             <div className="flex items-center gap-2">
               <h1 className="text-2xl leading-tight font-bold tracking-[-0.01em]">{info.name}</h1>
-              {proto() === "a" && isVerified(provider) && <VerifiedHover id={provider} />}
-              {(proto() === "b" || proto() === "d") &&
-                (isVerified(provider) ? <VerifiedPill /> : <CommunityTag />)}
-              {proto() === "c" && !isVerified(provider) && <CommunityTag />}
-              {proto() === "e" &&
-                (isVerified(provider) ? (
-                  <VerifiedHover id={provider} />
-                ) : (
-                  <CommunityHover id={provider} />
-                ))}
+              <TrustLabel provider={info} />
             </div>
             <p className="text-muted-foreground">{info.summary}</p>
             {info.cache && (
@@ -194,9 +176,7 @@ function ProviderView({ first, unused }: { first: ProviderReport; unused: boolea
             </Button>
           )}
           {/* Before its first job here, the way in is connecting it; after, its dashboard. */}
-          {notSetUp && connectUrl && proto() === "c" && !isVerified(provider) ? (
-            <ProtoConnect id={provider} url={connectUrl} />
-          ) : notSetUp && connectUrl ? (
+          {notSetUp && connectUrl ? (
             <ExternalLink href={connectUrl}>Connect</ExternalLink>
           ) : (
             info.dashboardUrl && (
@@ -653,17 +633,5 @@ function PriceChanges({ prices }: { prices: RatePrices[] }) {
         </>
       )}
     </div>
-  );
-}
-
-function ProtoConnect({ id, url }: { id: string; url: string }) {
-  const [open, setOpen] = useState(protoOpen());
-  return (
-    <>
-      <Button variant="outline" onClick={() => setOpen(true)}>
-        Connect
-      </Button>
-      <CommunityConnectDialog id={id} url={url} open={open} onOpenChange={setOpen} />
-    </>
   );
 }

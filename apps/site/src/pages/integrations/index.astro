@@ -9,6 +9,7 @@ import Chevron from "../../components/Chevron.astro";
 import CloseBox from "../../components/CloseBox.astro";
 import StrengthCard from "../../components/StrengthCard.astro";
 import LandingPage from "../../layouts/LandingPage.astro";
+import ProviderTrust from "../../components/ProviderTrust.astro";
 import { integrationPath, SUGGEST_EMAIL, SUGGEST_ISSUE_URL } from "../../lib/integrations";
 import {
   cellKey,
@@ -156,6 +157,7 @@ const first = cellKey("linux", 2);
               return (
                 <tr
                   data-row
+                  data-provider={row.id}
                   data-cells={JSON.stringify(cells)}
                   hidden={!cell}
                 >
@@ -244,7 +246,7 @@ const first = cellKey("linux", 2);
       { label: "Optionally, turn this computer into a runner", command: "npx relayrunner connect" },
     ]}
   />
-  <script is:inline src="/proto-trust.js"></script>
+  <ProviderTrust />
 </LandingPage>
 
 <script>
