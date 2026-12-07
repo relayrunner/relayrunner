@@ -18,6 +18,7 @@ afterEach(() => vi.unstubAllGlobals());
 type Account = {
   provider: CatalogProvider;
   check: { checkedAt: string; error: string | null } | null;
+  prices: { rate: string; per: string; history: { usd: number; from: string }[] }[];
   waiting: unknown[];
 };
 
@@ -68,6 +69,10 @@ describe("/api/provider-account", () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as Account;
     expect(body.provider).toMatchObject({ id: "depot", name: "Depot" });
+    // Its rates and what each costs, from the price book.
+    expect(body.prices.length).toBeGreaterThan(0);
+    expect(body.prices[0]).toMatchObject({ per: expect.any(String) });
+    expect(body.prices[0]!.history[0]).toMatchObject({ usd: expect.any(Number) });
     const current = await (await testing.call(env, "/workspaces/current", cookie)).json();
     expect(current).toMatchObject({ provider: "depot" });
     // One workspace speaks for one provider.
@@ -140,5 +145,67 @@ describe("/api/provider-account", () => {
         providerName: "Namespace",
       }),
     );
+  });
+
+  describe("an operator's console for any provider", () => {
+    async function operatorCall(provider: string, body?: unknown, method = "PUT", path = "") {
+      const op = await testing.signInOperator(env);
+      return app.request(
+        `/api/admin/provider-account/${provider}${path}`,
+        {
+          method: body === undefined ? "GET" : method,
+          headers: {
+            cookie: op.cookie,
+            "content-type": "application/json",
+            origin: env.BETTER_AUTH_URL,
+            "Cf-Access-Jwt-Assertion": await accessJwt(),
+          },
+          ...(body !== undefined && { body: JSON.stringify(body) }),
+        },
+        env,
+      );
+    }
+
+    test("opens a provider no workspace speaks for, and edits it", async () => {
+      const res = await operatorCall("starsling");
+      expect(res.status).toBe(200);
+      const before = ((await res.json()) as Account).provider;
+      expect(before.id).toBe("starsling");
+      const saved = await operatorCall("starsling", { ...before, summary: "Edited by us." });
+      expect(saved.status).toBe(200);
+      expect(((await saved.json()) as Account).provider.summary).toBe("Edited by us.");
+      const hidden = await operatorCall("starsling", {}, "POST", "/hide");
+      expect(((await hidden.json()) as Account).provider.status).toBe("hidden");
+    });
+
+    test("edits a linked provider, and the change shows in that workspace's Activity", async () => {
+      const { workspace } = await providerWorkspace("lizard");
+      const before = ((await (await operatorCall("lizard")).json()) as Account).provider;
+      expect((await operatorCall("lizard", { ...before, summary: "Operator edit." })).status).toBe(
+        200,
+      );
+      const events = await env.DB.prepare(
+        "select data from activity_event where workspace_id = ? and type = 'settings.provider_listing'",
+      )
+        .bind(workspace.id)
+        .all<{ data: string }>();
+      expect(events.results.map((row) => JSON.parse(row.data))).toEqual([
+        { provider: "lizard", change: "listing", via: "dashboard" },
+      ]);
+    });
+
+    test("refuses GitHub, Other and unknown ids, and anyone who isn't an operator", async () => {
+      expect((await operatorCall("github")).status).toBe(404);
+      expect((await operatorCall("other")).status).toBe(404);
+      expect((await operatorCall("no-such-provider")).status).toBe(404);
+      // A provider's own workspace can't reach another provider's console.
+      const { cookie } = await providerWorkspace("boat");
+      const res = await app.request(
+        "/api/admin/provider-account/depot",
+        { headers: { cookie, "Cf-Access-Jwt-Assertion": await accessJwt() } },
+        env,
+      );
+      expect(res.status).toBe(403);
+    });
   });
 });

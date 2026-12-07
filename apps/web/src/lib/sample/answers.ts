@@ -1,6 +1,6 @@
 // The dev preview's API (VITE_AUTH_DISABLED): what each GET answers with sample data instead of the
 // gateway. lib/api.ts imports this only in that mode, so none of it ships in the real dashboard.
-import { HOSTED_PROVIDER_IDS } from "@relayrunner/providers";
+import { BASE_BOOK, HOSTED_PROVIDER_IDS, ratePrices } from "@relayrunner/providers";
 import type { ActivityFilter, ActivityResult } from "@/lib/activity";
 import type { RoutingRange } from "@/lib/admin-routing";
 import { EVALUATION_RUNS } from "@/lib/evaluations";
@@ -81,18 +81,26 @@ const ACME_ENTERPRISE = {
   avatar: "https://avatars.githubusercontent.com/b/999999999?v=4",
 };
 
-const ANSWERS: [RegExp, Answer][] = [
-  [
-    /^\/provider-account$/,
-    () => {
-      const provider = BASE_CATALOG.find((p) => p.id === "groundbox")!;
-      return {
-        provider: { ...provider, priceUrl: "https://groundbox.dev/.well-known/runner-prices.json" },
-        check: { checkedAt: new Date(Date.now() - 3 * 3_600_000).toISOString(), error: null },
-        waiting: [],
-      };
+// The provider console speaks for Groundbox, with a price file read 3 hours ago and one change held
+// for review.
+function sampleProviderAccount(fields: Record<string, unknown> = {}, id = "groundbox") {
+  const provider =
+    BASE_CATALOG.find((p) => p.id === id) ?? BASE_CATALOG.find((p) => p.id === "groundbox")!;
+  return {
+    provider: {
+      ...provider,
+      priceUrl: "https://groundbox.dev/.well-known/runner-prices.json",
+      ...fields,
     },
-  ],
+    check: { checkedAt: new Date(Date.now() - 3 * 3_600_000).toISOString(), error: null },
+    prices: ratePrices(BASE_BOOK, provider.id),
+    waiting: [{ rate: "groundbox-windows-4vcpu", usd: 0.024, from: "2026-12-15" }],
+  };
+}
+
+const ANSWERS: [RegExp, Answer][] = [
+  [/^\/provider-account$/, () => sampleProviderAccount()],
+  [/^\/admin\/provider-account\/([^/]+)$/, ([, id]) => sampleProviderAccount({}, id)],
   [
     /^\/me\/deletion$/,
     () => ({
@@ -158,7 +166,7 @@ const ANSWERS: [RegExp, Answer][] = [
   [/^\/providers\/connections$/, () => sampleRouterConnections()],
   [/^\/providers\/spend$/, () => sampleProviderSpend()],
   [
-    /^\/providers\/(blacksmith|groundbox)\/minutes$/,
+    /^\/providers\/(blacksmith|groundbox|checklane)\/minutes$/,
     ([, provider]) => sampleRouterFreeMinutes(provider as FreeMinutesProvider),
   ],
   [
@@ -191,7 +199,8 @@ const ANSWERS: [RegExp, Answer][] = [
   [/^\/job-times\/machines$/, (_, q) => ({ days: daysOf(q), machines: {} })],
   [/^\/job-times\/types$/, (_, q) => sampleJobTypeTimes(daysOf(q))],
   [/^\/job-times\/runner$/, (_, q) => sampleRunnerReport(q.get("key") ?? "", windowOf(q))],
-  [/^\/machines$/, () => ({ machines: SAMPLE_MACHINES, others: [] })],
+  // The site's screenshots leave out build-01, a one-slot GitHub runner.
+  [/^\/machines$/, () => ({ machines: siteMachines(), others: [] })],
   [/^\/machines\/mine$/, () => ({ machines: SAMPLE_MACHINES })],
   [/^\/workspaces\/current\/setup$/, () => ({ runners: SAMPLE_MACHINES.length > 0, routed: true })],
   [
@@ -310,6 +319,9 @@ const CHANGES: [RegExp, (body: Record<string, unknown>) => unknown][] = [
   [/\/planned-sizes$/, (body) => ({ planned: body.jobs })],
   // A new evaluation opens the running sample.
   [/^\/evaluations$/, (body) => ({ id: `sample:${body.provider}` })],
+  // A listing or price file edit comes back saved.
+  [/^\/provider-account$/, (body) => sampleProviderAccount(body)],
+  [/^\/provider-account\/check$/, () => sampleProviderAccount()],
 ];
 
 // An Evaluate page's `?id=sample:<provider>` runs 2 of 5; `sample:<provider>:waiting`, `:starting`,
@@ -466,4 +478,10 @@ function sampleBoatReadiness(sample: string | null) {
     unreachable: false,
     ready: runsCi && installed,
   };
+}
+
+function siteMachines() {
+  return sampleParam() === "site"
+    ? SAMPLE_MACHINES.filter((machine) => machine.name !== "build-01")
+    : SAMPLE_MACHINES;
 }

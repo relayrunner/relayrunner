@@ -2,6 +2,7 @@
 //! `login`, `whoami`, `pause`, `resume`, `share`, `workspaces`, `firewall`, `history`, `jobs`,
 //! `benchmark` (once `eval`), `blacksmith` and `feedback`. It shares ~/.relayrunner with older (TypeScript) versions.
 
+mod agent_auth;
 mod api;
 mod blacksmith;
 mod connect;
@@ -22,6 +23,7 @@ mod job;
 mod jobs;
 mod live;
 mod login;
+mod order;
 mod pause;
 mod protocol;
 mod share;
@@ -198,6 +200,34 @@ const COMMANDS: &[Command] = &[
         "Show or change which of your workspaces this machine runs jobs in: `list` (the default), `add <name>`, `remove <name>`.",
         "relayrunner workspaces [list [--json] | add [name] | remove [name]]",
         &[("--json", "With list: print the result as JSON")],
+    ),
+    (
+        "order",
+        "Show or replace the runner order for a workspace or repository, or reset a repository to the workspace's order. The first time, you approve the CLI in your browser and pick the workspaces it may use; changes need Allow changes for it in Settings › Agents.",
+        "relayrunner order [--workspace ID] [--repo OWNER/NAME] [--json] | relayrunner order set <step>... [--workspace ID] [--repo OWNER/NAME] [--version V] [--yes] | relayrunner order reset --repo OWNER/NAME [--workspace ID] [--yes]",
+        &[
+            (
+                "--workspace ID",
+                "Use this workspace (default: the only workspace the CLI's sign-in covers)",
+            ),
+            (
+                "--repo OWNER/NAME",
+                "Read or change this repository's order",
+            ),
+            (
+                "--json",
+                "Print the API's answer as JSON when reading the order",
+            ),
+            (
+                "--version V",
+                "With set: save only if the order still has this version (default: read it first)",
+            ),
+            ("--yes", "Save or reset without asking for confirmation"),
+            (
+                "<step>",
+                "Use provider[:cap][:skip], such as github:80% or runloft:$5:skip. Caps use N% or $N in whole numbers; the API checks provider support and ranges. Use machine for both kinds of self-hosted runner, or machine:personal and machine:shared, each optionally followed by :skip. Include each kind at most once. Quote steps containing $.",
+            ),
+        ],
     ),
     (
         "firewall",
@@ -428,6 +458,7 @@ async fn main() {
             plain(move || share::command(&signed_in()?, rest.first().map(String::as_str))).await
         }
         "workspaces" => plain(move || workspaces::command(&signed_in()?, &rest)).await,
+        "order" => plain(move || order::command(&rest)).await,
         "jobs" => plain(move || jobs::command(&signed_in()?, &rest)).await,
         "benchmark" | "eval" => benchmark_command(rest).await,
         "blacksmith" => plain(move || blacksmith::command(&signed_in()?, &rest)).await,

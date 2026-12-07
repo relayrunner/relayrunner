@@ -21,6 +21,7 @@ import { requireUser } from "../middleware/session.ts";
 import { adminAiRoutes } from "./admin-ai.ts";
 import { adminPriceRoutes } from "./admin-prices.ts";
 import { adminProviderRoutes } from "../providers/routes/admin-providers.ts";
+import { adminProviderAccountRoutes } from "../providers/routes/provider-account.ts";
 import { adminStripeRoutes } from "./admin-stripe.ts";
 import { USER_ROLES } from "../auth/roles.ts";
 import { AppError } from "@relayrunner/errors";
@@ -49,6 +50,8 @@ export const adminRoutes = new Hono<AppEnv>()
   .route("/ai", adminAiRoutes)
   .route("/prices", adminPriceRoutes)
   .route("/providers", adminProviderRoutes)
+  // The provider console for any provider (provider-account.ts).
+  .route("/provider-account/:provider", adminProviderAccountRoutes)
   .route("/stripe", adminStripeRoutes)
   // Routing health across workspaces (src/operator/admin-routing.ts), over the last 24 hours or 7 days.
   .get("/routing", async (c) => {
