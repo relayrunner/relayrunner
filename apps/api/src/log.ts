@@ -62,6 +62,8 @@ const API_EVENTS = [
   "email.operators_not_read",
   "email.send_failed",
   "email.sent",
+  "loops.contact_added",
+  "loops.contact_failed",
   "evaluation.cancel_failed",
   "evaluation.workflow_not_started",
   "evaluation.workflow_not_stopped",

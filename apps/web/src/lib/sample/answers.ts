@@ -83,6 +83,17 @@ const ACME_ENTERPRISE = {
 
 const ANSWERS: [RegExp, Answer][] = [
   [
+    /^\/provider-account$/,
+    () => {
+      const provider = BASE_CATALOG.find((p) => p.id === "groundbox")!;
+      return {
+        provider: { ...provider, priceUrl: "https://groundbox.dev/.well-known/runner-prices.json" },
+        check: { checkedAt: new Date(Date.now() - 3 * 3_600_000).toISOString(), error: null },
+        waiting: [],
+      };
+    },
+  ],
+  [
     /^\/me\/deletion$/,
     () => ({
       deleted: [{ id: "sample-personal", name: "ada" }],
@@ -241,7 +252,7 @@ const ANSWERS: [RegExp, Answer][] = [
   ],
   [/^\/telemetry$/, () => sampleTelemetry()],
   [/^\/log-bucket$/, () => sampleLogBucket()],
-  [/^\/workspaces\/[^/]+\/runner-order$/, () => sampleRunnerOrder()],
+  [/^\/workspaces\/[^/]+\/runner-order$/, (_, q) => sampleRunnerOrder(q.get("repo"))],
   // Boat's Evaluate page: `?sample=boat-connect` not connected yet, `?sample=boat-trial` connected
   // on the free trial, `?sample=boat-app` on a plan without Boat's GitHub App; otherwise ready.
   [/^\/providers\/boat\/readiness$/, () => sampleBoatReadiness(sampleParam())],

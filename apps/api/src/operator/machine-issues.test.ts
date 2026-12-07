@@ -2,7 +2,8 @@ import { expect, test, vi } from "vitest";
 import { createDb } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { recordOutcomes, takeHealthAlerts } from "./health-issues.ts";
-import { emailMachineProblems, machineIssue } from "./machine-issues.ts";
+import { alertWorkspaces } from "../alerts/workspace-alerts.ts";
+import { machineIssue } from "./machine-issues.ts";
 import * as testing from "../testing.ts";
 
 test("emails a workspace's owners while the Router skips one of its machines, and not once it's back", async () => {
@@ -32,7 +33,7 @@ test("emails a workspace's owners while the Router skips one of its machines, an
   await recordOutcomes(db, [machineIssue(workspace.id, "m1", "its disk is full")], at);
   const alerts = await takeHealthAlerts(db, at);
   expect(alerts).toMatchObject([{ key: `machine:${workspace.id}:m1`, state: "failing" }]);
-  await emailMachineProblems(env, db, alerts);
+  await alertWorkspaces(env, db, alerts);
   expect(send).toHaveBeenCalledTimes(1);
   const [message] = send.mock.calls[0]!;
   expect(message.subject).toBe("build-box's disk is full (Acme)");
@@ -40,7 +41,7 @@ test("emails a workspace's owners while the Router skips one of its machines, an
   // Recovered by the time the reminder is due: nothing goes out.
   unhealthyMachines.mockResolvedValue({});
   const later = new Date(at.getTime() + 2 * 86_400_000);
-  await emailMachineProblems(env, db, await takeHealthAlerts(db, later));
+  await alertWorkspaces(env, db, await takeHealthAlerts(db, later));
   expect(send).toHaveBeenCalledTimes(1);
 
   await recordOutcomes(db, [machineIssue(workspace.id, "m1")], later);

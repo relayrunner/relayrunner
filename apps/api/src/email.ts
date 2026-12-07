@@ -8,15 +8,15 @@ import {
   renderFeedbackEmail,
   renderDeadLetterAlertEmail,
   renderHealthAlertEmail,
-  renderIntegrationProblemEmail,
   renderMachineConnectedEmail,
   renderMachineTakenOverEmail,
   renderPriceCheckEmail,
   renderWelcomeEmail,
   renderWeeklyDigestEmail,
+  renderWorkspaceProblemEmail,
   type ConnectionPlace,
   type RenderedEmail,
-  type WorkspaceProblem,
+  type WorkspaceProblemEmailInput,
 } from "@relayrunner/email";
 import { providerName, rateText } from "@relayrunner/providers";
 import type { Env } from "./env.ts";
@@ -59,8 +59,8 @@ export type EmailArgs = (
   | { to: string; template: "dead-letter-alert"; context: { count: number; threshold: number } }
   | {
       to: string;
-      template: "integration-problem";
-      context: WorkspaceProblem & { workspace: string; reminder: boolean };
+      template: "workspace-problem";
+      context: Omit<WorkspaceProblemEmailInput, "dashboardUrl" | "settingsUrl">;
     }
   | {
       to: string;
@@ -115,8 +115,12 @@ function render(env: Env, args: EmailArgs): RenderedEmail {
         ...args.context,
         inspectorUrl: `${dashboard}/admin/webhooks`,
       });
-    case "integration-problem":
-      return renderIntegrationProblemEmail({ ...args.context, dashboardUrl: dashboard });
+    case "workspace-problem":
+      return renderWorkspaceProblemEmail({
+        ...args.context,
+        dashboardUrl: dashboard,
+        settingsUrl: `${dashboard}/settings/notifications`,
+      });
     case "health-alert":
       return renderHealthAlertEmail(args.context);
     case "price-check": {

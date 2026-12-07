@@ -32,6 +32,9 @@ describe("/api/me/notifications", () => {
     expect(await list(person.cookie)).toEqual([
       { type: "machine-connected", operator: false, enabled: true },
       { type: "integration-problem", operator: false, enabled: true, workspaces: [] },
+      { type: "runner-offline", operator: false, enabled: true, workspaces: [] },
+      { type: "runner-problem", operator: false, enabled: true, workspaces: [] },
+      { type: "routing-problem", operator: false, enabled: true, workspaces: [] },
       { type: "weekly-digest", operator: false, enabled: true, workspaces: [] },
     ]);
 
@@ -39,6 +42,9 @@ describe("/api/me/notifications", () => {
     expect(await list(op.cookie)).toEqual([
       { type: "machine-connected", operator: false, enabled: true },
       { type: "integration-problem", operator: false, enabled: true, workspaces: [] },
+      { type: "runner-offline", operator: false, enabled: true, workspaces: [] },
+      { type: "runner-problem", operator: false, enabled: true, workspaces: [] },
+      { type: "routing-problem", operator: false, enabled: true, workspaces: [] },
       { type: "weekly-digest", operator: false, enabled: true, workspaces: [] },
       { type: "feedback", operator: true, enabled: false },
       { type: "dead-letter-alert", operator: true, enabled: false },

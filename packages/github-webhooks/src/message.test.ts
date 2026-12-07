@@ -209,7 +209,18 @@ describe("toWebhookMessage", () => {
       action,
       installation: { id: 7 },
       repository: { id: 1, full_name: "acme/app" },
-      pull_request: { number: 3, title: "feat: x", head: { sha: "abc" }, body: "long" },
+      pull_request: {
+        number: 3,
+        title: "feat: x",
+        head: { sha: "abc", ref: "feature" },
+        base: { ref: "main" },
+        body: "long",
+        user: { login: "ada" },
+        assignees: [{ login: "grace" }],
+        additions: 10,
+        deletions: 2,
+        changed_files: 3,
+      },
       ...extra,
     });
 
@@ -231,6 +242,13 @@ describe("toWebhookMessage", () => {
           mergedAt: null,
           closedAt: null,
           updatedAt: null,
+          author: "ada",
+          assignee: "grace",
+          headRef: "feature",
+          baseRef: "main",
+          additions: 10,
+          deletions: 2,
+          changedFiles: 3,
         },
       });
     });
@@ -420,5 +438,45 @@ describe("job start", () => {
     expect(startedAt("queued", null)).toBeNull();
     expect(startedAt("completed", "")).toBeNull();
     expect(startedAt("in_progress", "mighty-m1")).toBe("2026-11-14T10:00:01Z");
+  });
+});
+
+describe("events nothing reads", () => {
+  const skipped = (labels: string[]) => ({
+    action: "completed",
+    repository: { id: 1, full_name: "a/b" },
+    workflow_job: { id: 9, run_id: 3, status: "completed", conclusion: "skipped", labels },
+  });
+
+  test("a skipped job on another runner's labels is dropped", () => {
+    expect(toWebhookMessage("workflow_job", "d", skipped(["ubuntu-latest"]))).toBeNull();
+  });
+
+  test("a skipped job that asked for RelayRunner, or has no labels, is kept", () => {
+    for (const labels of [
+      ["relayrunner"],
+      ["rr-0123456789ab"],
+      ["rr-runner-0123abcd"],
+      ["relayrunner-container"],
+      [],
+    ])
+      expect(toWebhookMessage("workflow_job", "d", skipped(labels))).not.toBeNull();
+  });
+
+  test("a job that ran keeps its message whatever its labels", () => {
+    const ran = skipped(["ubuntu-latest"]);
+    ran.workflow_job.conclusion = "success";
+    expect(toWebhookMessage("workflow_job", "d", ran)).not.toBeNull();
+  });
+
+  test("a run's in_progress is dropped; its other actions stay", () => {
+    const run = (action: string) => ({
+      action,
+      repository: { id: 1, full_name: "a/b" },
+      workflow_run: { id: 42, status: action === "requested" ? "queued" : action },
+    });
+    expect(toWebhookMessage("workflow_run", "d", run("in_progress"))).toBeNull();
+    expect(toWebhookMessage("workflow_run", "d", run("requested"))).not.toBeNull();
+    expect(toWebhookMessage("workflow_run", "d", run("completed"))).not.toBeNull();
   });
 });
