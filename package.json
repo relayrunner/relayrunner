@@ -31,6 +31,7 @@
     "test:watch": "vitest watch",
     "deploy:webhooks": "pnpm --filter @relayrunner/webhooks run deploy",
     "deploy:agents": "pnpm --filter @relayrunner/agents run deploy",
+    "deploy:ops": "pnpm --filter @relayrunner/ops run deploy",
     "deploy:api": "pnpm --filter @relayrunner/api run deploy",
     "deploy:web": "pnpm --filter @relayrunner/web run deploy",
     "deploy:site": "pnpm --filter @relayrunner/site run deploy",

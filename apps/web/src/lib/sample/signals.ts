@@ -73,6 +73,7 @@ export function sampleSignals(days: number, filter: SignalFilter = {}): SignalsR
         },
       ]),
       signal("slowest-job", [row("acme/web", "CI › e2e", 640, 920, 0)]),
+      signal("serial-setup", [row("acme/web", "CI › e2e", 410, 290, 2.2)]),
       signal("flaky-jobs", [
         row("acme/web", "CI › e2e", 34, 264, 11),
         row("acme/api", "Test › integration", 12, 96, 4),

@@ -8,21 +8,22 @@ import { count, desc, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { machineMilestones, workspaceJobs } from "../operator/admin-adoption.ts";
-import { ROUTING_RANGES, type RoutingRange, routingHealth } from "../operator/admin-routing.ts";
+import { routingReport } from "../operator/admin-routing.ts";
 import { deleteUser, deleteWorkspaces } from "../operator/admin-delete.ts";
 import type { AppEnv } from "../app.ts";
 import { createDb, schema } from "../db/index.ts";
 import { internalWorkspaceIds } from "../operator/internal-workspaces.ts";
 import { workspaceStickiness } from "../routing/stickiness.ts";
 import { JOB_COUNT_RANGES, jobCountReport } from "../ingest/job-counts.ts";
-import { parseGithubIds } from "../operator/operator-pings.ts";
 import { requireOperator, who } from "../middleware/admin.ts";
 import { requireUser } from "../middleware/session.ts";
 import { adminAiRoutes } from "./admin-ai.ts";
 import { adminPriceRoutes } from "./admin-prices.ts";
 import { adminProviderRoutes } from "../providers/routes/admin-providers.ts";
+import { adminProviderAccountRoutes } from "../providers/routes/provider-account.ts";
 import { adminStripeRoutes } from "./admin-stripe.ts";
 import { USER_ROLES } from "../auth/roles.ts";
+import { setUserRole } from "../operator/user-role.ts";
 import { AppError } from "@relayrunner/errors";
 import { log } from "../log.ts";
 
@@ -49,17 +50,13 @@ export const adminRoutes = new Hono<AppEnv>()
   .route("/ai", adminAiRoutes)
   .route("/prices", adminPriceRoutes)
   .route("/providers", adminProviderRoutes)
+  // The provider console for any provider (provider-account.ts).
+  .route("/provider-account/:provider", adminProviderAccountRoutes)
   .route("/stripe", adminStripeRoutes)
   // Routing health across workspaces (src/operator/admin-routing.ts), over the last 24 hours or 7 days.
-  .get("/routing", async (c) => {
-    const range = (c.req.query("range") ?? "24h") as RoutingRange;
-    if (!Object.hasOwn(ROUTING_RANGES, range)) throw new AppError("INVALID_REQUEST");
-    return c.json(
-      await routingHealth(createDb(c.env.DB), range, {
-        ignoredGithubIds: parseGithubIds(c.env.OPERATOR_PINGS_IGNORE_GITHUB_IDS),
-      }),
-    );
-  })
+  .get("/routing", async (c) =>
+    c.json(await routingReport(c.env, createDb(c.env.DB), c.req.query("range"))),
+  )
   .get("/users", async (c) => {
     const db = createDb(c.env.DB);
     const users = await db
@@ -82,23 +79,12 @@ export const adminRoutes = new Hono<AppEnv>()
   .patch("/users/:id", async (c) => {
     const parsed = RoleBody.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) throw new AppError("INVALID_REQUEST");
-    const id = c.req.param("id");
-    // Keeps at least the caller an operator, so nobody locks the last one out by accident.
-    if (id === c.var.user!.id && parsed.data.role !== "operator") {
-      throw new AppError("CANNOT_DEMOTE_SELF");
-    }
-    const [updated] = await createDb(c.env.DB)
-      .update(schema.user)
-      .set({ role: parsed.data.role })
-      .where(eq(schema.user.id, id))
-      .returning({ id: schema.user.id, role: schema.user.role });
-    if (!updated) throw new AppError("NOT_FOUND");
-    log.info("admin.user_role_changed", "user role changed", {
-      byUserId: c.var.user!.id,
-      accessId: who(c.var.accessIdentity),
-      userId: id,
-      role: updated.role,
-    });
+    const updated = await setUserRole(
+      createDb(c.env.DB),
+      { userId: c.var.user!.id, accessId: who(c.var.accessIdentity) },
+      c.req.param("id"),
+      parsed.data.role,
+    );
     return c.json({ user: updated });
   })
   .delete("/users/:id", async (c) => {

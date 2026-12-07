@@ -8,10 +8,13 @@ import {
   MACHINE_RUNNER_LABELS,
   MACHINE_RUNNERS,
   stepMachineRunners,
+  hasMinutesLimit,
   hasSpendLimit,
   isFreeMinutesProvider,
   RETRY_RUNNERS,
+  RUNNER_KEYS,
   RUNNER_LABELS,
+  type RunnerKey,
 } from "./core.ts";
 
 // The Zod schemas for a runner order and retry settings, and the readers for their stored
@@ -134,6 +137,31 @@ export const runnerOrderSchema = z.object({
     }),
 });
 export type RunnerOrder = z.infer<typeof runnerOrderSchema>;
+
+/**
+ * Flags a field the step's provider doesn't take, which runnerOrderSchema would otherwise drop
+ * without a word: a minutes limit on a provider without one, a spend limit on Self-hosted, or
+ * `runners` on anything but Self-hosted. For orders someone sends to be saved; stored orders keep
+ * reading through runnerOrderSchema, which drops them.
+ */
+export function rejectUnsupportedStepFields(value: unknown, ctx: z.RefinementCtx) {
+  const steps = (value as { steps?: unknown } | null)?.steps;
+  if (!Array.isArray(steps)) return;
+  steps.forEach((step: unknown, index) => {
+    if (!step || typeof step !== "object") return;
+    const { key, limit, spendLimit, runners } = step as Record<string, unknown>;
+    if (!(RUNNER_KEYS as readonly unknown[]).includes(key)) return;
+    const label = RUNNER_LABELS[key as RunnerKey];
+    const flag = (field: string, message: string) =>
+      ctx.addIssue({ code: "custom", path: ["steps", index, field], message });
+    if (limit !== undefined && !hasMinutesLimit(key as RunnerKey))
+      flag("limit", `${label} doesn't take a minutes limit.`);
+    if (spendLimit !== undefined && key === "machine")
+      flag("spendLimit", `${label} doesn't take a spend limit.`);
+    if (runners !== undefined && key !== "machine")
+      flag("runners", `Only ${RUNNER_LABELS.machine} steps take runners.`);
+  });
+}
 
 /**
  * The stored column's value as an order. A missing or unreadable value reads as the default,

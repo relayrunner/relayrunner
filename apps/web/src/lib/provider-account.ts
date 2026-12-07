@@ -1,4 +1,5 @@
-import type { CatalogProvider } from "@relayrunner/providers/catalog";
+import type { RatePrices } from "@relayrunner/providers";
+import type { CatalogProvider, ProviderCompliance } from "@relayrunner/providers/catalog";
 import type { PriceCheckStatus, ProviderFields } from "@/lib/admin";
 import { api } from "@/lib/api";
 
@@ -7,6 +8,8 @@ export type ProviderAccount = {
   provider: CatalogProvider;
   /** The price check's last run for it, or null before the first. */
   check: Omit<PriceCheckStatus, "provider"> | null;
+  /** Its rates, each with every price it has had or will have, oldest first. */
+  prices: RatePrices[];
   /** Prices the check found that wait for an operator, such as a change of more than 2x. */
   waiting: { rate: string; usd: number; from: string }[];
 };
@@ -17,18 +20,38 @@ export type ListingFields = Pick<
   "summary" | "setup" | "dashboardUrl" | "docsUrl" | "logoUrl" | "priceUrl"
 >;
 
-export function getProviderAccount() {
-  return api<ProviderAccount>("/provider-account");
+// The web app can deploy (or preview) before the API that answers with `prices`, so it starts empty.
+async function account(path: string, init?: RequestInit): Promise<ProviderAccount> {
+  const body = await api<Omit<ProviderAccount, "prices"> & { prices?: RatePrices[] }>(path, init);
+  return { ...body, prices: body.prices ?? [] };
 }
 
-export function saveListing(fields: ListingFields) {
-  return api<ProviderAccount>("/provider-account", { method: "PUT", body: JSON.stringify(fields) });
+/**
+ * Where a console's calls go: a provider's own workspace uses /provider-account, and an operator
+ * opening any other provider's console uses the admin route for it.
+ */
+export function consoleApi(provider: string, own: string | null) {
+  return provider === own
+    ? "/provider-account"
+    : `/admin/provider-account/${encodeURIComponent(provider)}`;
 }
 
-export function hideListing() {
-  return api<ProviderAccount>("/provider-account/hide", { method: "POST" });
+export function getProviderAccount(base: string) {
+  return account(base);
 }
 
-export function checkPriceFile() {
-  return api<ProviderAccount>("/provider-account/check", { method: "POST" });
+export function saveListing(base: string, fields: ListingFields) {
+  return account(base, { method: "PUT", body: JSON.stringify(fields) });
+}
+
+export function saveCompliance(base: string, compliance: ProviderCompliance) {
+  return account(`${base}/compliance`, { method: "PUT", body: JSON.stringify(compliance) });
+}
+
+export function hideListing(base: string) {
+  return account(`${base}/hide`, { method: "POST" });
+}
+
+export function checkPriceFile(base: string) {
+  return account(`${base}/check`, { method: "POST" });
 }

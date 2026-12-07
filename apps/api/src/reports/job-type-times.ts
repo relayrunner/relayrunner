@@ -4,47 +4,14 @@
 import { matrixName, windowWhere } from "./job-sql.ts";
 import { DAY_MS } from "../time.ts";
 import { sql } from "drizzle-orm";
-import type { JobType } from "@relayrunner/api-types";
 import { jobTypeKey, readJobTypes } from "../ai/job-type.ts";
 import { aiAccess } from "../ai/settings.ts";
 import { type Db, schema } from "../db/index.ts";
 import { hasTrend, type ReportWindow } from "./report-window.ts";
-import { type PartTimes, type SetupItem, sortSteps } from "./step-phases.ts";
+import { sortSteps } from "./step-phases.ts";
+import type { JobTypeTime, JobTypeTimes } from "@relayrunner/api-types";
 
 const table = schema.jobTiming;
-
-export type JobTypeTime = {
-  repository: string;
-  workflow: string | null;
-  /** The job's name; a matrix job's legs are added up under their shared name. */
-  job: string;
-  /** Null until the model has read the job, or when it wasn't sure. */
-  type: JobType | null;
-  runs: number;
-  /** Run time, from a runner taking the job to it finishing. */
-  ms: number;
-  /** Run time in the prior window, when raw timings still go back that far. */
-  priorMs: number | null;
-  /** Run time on each day of the window, oldest first. */
-  byDay: number[];
-  /** Runs in the window that reported their steps, and those steps' time by part. */
-  stepped: number;
-  parts: PartTimes;
-  /** The setup the job has a cache step for (see sortSteps). */
-  cached: SetupItem[];
-};
-
-export type JobTypeTimes = {
-  days: number;
-  /** The first day's local midnight, in epoch ms. */
-  start: number;
-  /** Whether the classifier may read this workspace's jobs. */
-  ai: boolean;
-  /** Whether each job has priorMs. */
-  compare: boolean;
-  /** The most run time first. */
-  jobs: JobTypeTime[];
-};
 
 type Row = {
   repository_id: number;

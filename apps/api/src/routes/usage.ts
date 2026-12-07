@@ -20,6 +20,7 @@ import {
   parseRunFilters,
   PULL_REQUEST_MAX_PAGE,
   PULL_REQUEST_PAGE,
+  type UsageReport,
 } from "@relayrunner/api-types";
 import { AppError } from "@relayrunner/errors";
 import { z } from "zod";
@@ -66,7 +67,7 @@ export const usageRoutes = new Hono<AppEnv>()
       usageReport(c.var.db, c.var.workspace.id, window, filters),
       routedTotals(c.var.db, c.var.workspace.id, window, filters),
     ]);
-    return c.json({ ...report, routed });
+    return c.json({ ...report, routed } satisfies UsageReport);
   })
   // Each repo's jobs by how the router placed them and the provider that ran them
   // (src/reports/router-flow.ts). A range past RAW_RETENTION_DAYS reads its last days.

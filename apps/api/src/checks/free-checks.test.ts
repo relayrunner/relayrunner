@@ -3,13 +3,9 @@ import { eq, sql } from "drizzle-orm";
 import { beforeAll, describe, expect, test } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import {
-  type FreeCheck,
-  type FreeCheckSavings,
-  recordFreeCheck,
-  recordRepoCheck,
-} from "./free-checks.ts";
+import { type FreeCheck, recordFreeCheck, recordRepoCheck } from "./free-checks.ts";
 import * as testing from "../testing.ts";
+import type { FreeCheckSavings } from "@relayrunner/api-types";
 
 let env: Env;
 

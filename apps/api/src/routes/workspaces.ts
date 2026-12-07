@@ -2,6 +2,7 @@ import { recordEvent } from "../ingest/activity-log.ts";
 import { inWorkspace as installedIn } from "../reports/job-sql.ts";
 import {
   readRetrySettings,
+  rejectUnsupportedStepFields,
   retrySettingsSchema,
   runnerOrderSchema,
 } from "@relayrunner/runner-order";
@@ -53,6 +54,7 @@ import {
 import { log } from "../log.ts";
 import { workspaceEnterprises } from "../github/enterprise.ts";
 import { linkedProvider } from "../providers/catalog/provider-listing.ts";
+import type { AutoJobs } from "@relayrunner/api-types";
 
 // Any member of the workspace in the path. Someone outside it gets a 404, so ids don't leak.
 // An agent token (agent-auth.ts) only reaches the workspaces it was granted, and changes one only
@@ -268,7 +270,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
     return c.json({
       size: row.autoSize,
       jobs: jobs.map((job) => ({ ...job, canEdit: !editable || editable.has(job.repositoryId) })),
-    });
+    } satisfies AutoJobs);
   })
   // The default size for auto jobs. Owners and admins, like the order.
   .put("/:id/auto-size", requireUser, requireMember, requireManager, async (c) => {
@@ -560,5 +562,9 @@ function assertCanChangeOrder(c: Context<AppEnv>, repo?: { id: number; fullName:
   }
 }
 
-// The PUT's body: the order, and optionally the version it was read at.
-const runnerOrderBody = runnerOrderSchema.extend({ version: z.string().optional() });
+// The PUT's body: the order, and optionally the version it was read at. A cap or rule the step's
+// provider doesn't take is refused rather than dropped, so the order saved is the one sent.
+const runnerOrderBody = z
+  .unknown()
+  .superRefine(rejectUnsupportedStepFields)
+  .pipe(runnerOrderSchema.extend({ version: z.string().optional() }));

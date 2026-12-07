@@ -2,7 +2,6 @@ import { generateKeyPairSync } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import {
-  type AccountUsage,
   accountUsage,
   burnRate,
   cycleStart,
@@ -17,6 +16,7 @@ import type { InstallationTask } from "../../github/installation-queue.ts";
 import { runInstallationTask } from "../../github/installation-tasks.ts";
 import { recordSpendInstallation } from "../../github/spend-app.ts";
 import * as testing from "../../testing.ts";
+import type { AccountUsage } from "@relayrunner/api-types";
 
 let env: Env;
 

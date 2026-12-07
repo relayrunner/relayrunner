@@ -34,7 +34,14 @@
       "persist": true,
       "destinations": ["grafana-logs"],
     },
-    "traces": { "enabled": true, "persist": true, "destinations": ["grafana-traces"] },
+    // Logs are never sampled: error triage, Issues and the wide events need every line. Traces are
+    // most of the billed volume, so only 5% of invocations are traced (docs/observability.md).
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.05,
+      "persist": true,
+      "destinations": ["grafana-traces"],
+    },
     "issues": { "enabled": true },
   },
   "upload_source_maps": true,
@@ -47,8 +54,13 @@
     "BETTER_AUTH_URL": "https://app.relayrunner.dev",
     // Where links in emails point (src/email.ts): the dashboard people use, not the OAuth host.
     "DASHBOARD_URL": "https://app.relayrunner.dev",
-    // The MCP server (apps/agents). Agent access tokens are issued for this URL only (src/auth/agent-auth.ts).
-    "AGENTS_MCP_URL": "https://agents.relayrunner.app/mcp",
+    // The MCP server (apps/agents). Agent access tokens are issued for this URL (src/auth/agent-auth.ts).
+    "AGENTS_MCP_URL": "https://agents.relayrunner.dev/mcp",
+    // The operator MCP server (apps/ops), on the same host: a second OAuth resource for operators.
+    // Must match MCP_URL in apps/ops/wrangler.jsonc.
+    "OPS_MCP_URL": "https://agents.relayrunner.dev/ops",
+    // Both MCP servers also answer on their old host; tokens for the same paths there still work.
+    "AGENTS_FALLBACK_ORIGIN": "https://agents.relayrunner.app",
     // Sender for transactional email; must stay in send_email's allowed_sender_addresses below.
     "EMAIL_FROM": "noreply@send.relayrunner.app",
     // Agent feedback from the MCP server's send_feedback tool (src/operator/feedback.ts) is emailed here.

@@ -10,74 +10,36 @@
 import { and, eq, gte } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
-import { testAccounts } from "./operator-pings.ts";
+import { parseGithubIds, testAccounts } from "./operator-pings.ts";
+import type { Env } from "../env.ts";
+import { AppError } from "@relayrunner/errors";
 import { ROUTE_LABEL_PREFIX, ROUTE_TTL_MS } from "../routing/routing.ts";
-import { leadReason, type SetupReason } from "../reports/unroutable.ts";
+import { leadReason } from "../reports/unroutable.ts";
+import type {
+  ReasonCount,
+  ReasonKey,
+  RoutingBucket,
+  RoutingHealth,
+  RoutingRange,
+  RoutingWorkspace,
+} from "@relayrunner/api-types";
 
 const HOUR_MS = 60 * 60 * 1000;
 
 export const ROUTING_RANGES = {
   "24h": { ms: 24 * HOUR_MS, bucketMs: HOUR_MS },
   "7d": { ms: 7 * 24 * HOUR_MS, bucketMs: 6 * HOUR_MS },
-} as const;
-export type RoutingRange = keyof typeof ROUTING_RANGES;
+} as const satisfies Record<RoutingRange, { ms: number; bucketMs: number }>;
 
 /**
- * Why a relay couldn't route. `routing`: the pick walked the runner order and every step was
- * skipped; `provider` is the step's key and `reason` its skip reason (or `not_in_order` for a
- * provider the relay set that the order leaves out). `setup`: the pick stopped before the order,
- * because of how the install or repo is set up.
+ * routingHealth for a range given as a query value (24 hours by default), leaving out the test
+ * accounts the operator pings ignore: Admin › Routing and the ops MCP server's routing_health.
  */
-export type UnroutableReason =
-  | { kind: "routing"; provider: string; reason: string; count: number }
-  | { kind: "setup"; provider: null; reason: SetupReason; count: number };
-
-export interface RoutingBucket {
-  start: string;
-  /** Relays that got a runner right away. */
-  routed: number;
-  /** Relays that queued for a full machine's slot. */
-  queued: number;
-  unroutable: number;
-  /** The most jobs waiting for a machine at once during the bucket. */
-  peakWaiting: number;
-  /** p95 of how long the bucket's machine jobs waited to start, or null when none started. */
-  p95WaitMs: number | null;
-}
-
-export interface RoutingWorkspace {
-  id: string;
-  name: string;
-  slug: string;
-  relays: number;
-  queued: number;
-  unroutable: number;
-  p95WaitMs: number | null;
-  /** The most common reason its relays couldn't route, or null when none failed. */
-  topReason: Omit<UnroutableReason, "count"> | null;
-}
-
-export interface RoutingHealth {
-  range: RoutingRange;
-  from: string;
-  to: string;
-  bucketMs: number;
-  totals: {
-    relays: number;
-    routed: number;
-    queued: number;
-    unroutable: number;
-    unroutableWorkspaces: number;
-    p95WaitMs: number | null;
-    /** Jobs queued on a machine's label that no runner has started. */
-    waitingNow: number;
-    oldestWaitingMs: number | null;
-  };
-  buckets: RoutingBucket[];
-  /** Most common first. */
-  reasons: UnroutableReason[];
-  /** Workspaces with relays in the window: failures first, then the longest waits. */
-  workspaces: RoutingWorkspace[];
+export function routingReport(env: Env, db: Db, range = "24h") {
+  if (!Object.hasOwn(ROUTING_RANGES, range)) throw new AppError("INVALID_REQUEST");
+  return routingHealth(db, range as RoutingRange, {
+    ignoredGithubIds: parseGithubIds(env.OPERATOR_PINGS_IGNORE_GITHUB_IDS),
+  });
 }
 
 /** Nearest-rank p95, or null for no values. */
@@ -90,11 +52,9 @@ export function p95(values: number[]): number | null {
 type Walk = { skipped?: { key: string; reason: string }[]; notInOrder?: string[] } | null;
 
 /** The distinct reasons one failed relay gives, from its `job.unroutable` event data. */
-export function unroutableReasons(
-  data: Record<string, unknown>,
-): Omit<UnroutableReason, "count">[] {
+export function unroutableReasons(data: Record<string, unknown>): ReasonKey[] {
   const walk = (data.walk ?? null) as Walk;
-  if (!walk) return [leadReason(data) as Omit<UnroutableReason, "count">];
+  if (!walk) return [leadReason(data) as ReasonKey];
   const reasons = [
     ...(walk.skipped ?? []).map((step) => ({ provider: step.key, reason: step.reason })),
     ...(walk.notInOrder ?? []).map((key) => ({ provider: key, reason: "not_in_order" })),
@@ -110,7 +70,7 @@ export function unroutableReasons(
     .map((r) => ({ kind: "routing" as const, ...r }));
 }
 
-const reasonKey = (r: Omit<UnroutableReason, "count">) => `${r.kind}:${r.provider}:${r.reason}`;
+const reasonKey = (r: ReasonKey) => `${r.kind}:${r.provider}:${r.reason}`;
 
 /** A job on a machine's label: queued at `createdAt`, waiting until `endAt` (null: still waiting). */
 interface MachineJob {
@@ -254,7 +214,7 @@ export async function routingHealth(
     }
   }
 
-  const reasonCounts = new Map<string, UnroutableReason>();
+  const reasonCounts = new Map<string, ReasonCount>();
   const failedWorkspaces = new Set<string>();
   let unroutable = 0;
   for (const row of failures) {
@@ -270,7 +230,7 @@ export async function routingHealth(
       const key = reasonKey(reason);
       const known = reasonCounts.get(key);
       if (known) known.count += 1;
-      else reasonCounts.set(key, { ...reason, count: 1 } as UnroutableReason);
+      else reasonCounts.set(key, { ...reason, count: 1 } as ReasonCount);
       t.reasons.set(key, (t.reasons.get(key) ?? 0) + 1);
     }
   }

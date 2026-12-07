@@ -1,6 +1,6 @@
 # RelayRunner agents
 
-The MCP server at `https://agents.relayrunner.app/mcp`. An AI agent connects to it to ask about a workspace's runners, runs and usage, and, where the person allows it, to change the workspace's routing settings. `send_feedback` lets an agent report a problem to the RelayRunner team.
+The MCP server at `https://agents.relayrunner.dev/mcp`. It also answers at the old `https://agents.relayrunner.app/mcp`, so clients that connected there keep working. An AI agent connects to it to ask about a workspace's runners, runs and usage, and, where the person allows it, to change the workspace's routing settings. `send_feedback` lets an agent report a problem to the RelayRunner team.
 
 ```
 agent ──▶ relayrunner-agents ──▶ relayrunner-api (service binding)
@@ -82,4 +82,4 @@ Start the API (`pnpm --filter @relayrunner/api dev`), then `pnpm --filter @relay
 
 ## Deploy
 
-`pnpm deploy:agents`. The first deploy creates the `agents.relayrunner.app` custom domain.
+`pnpm deploy:agents`. Deploys create the `agents.relayrunner.dev` and `agents.relayrunner.app` custom domains.

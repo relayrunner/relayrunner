@@ -1,19 +1,19 @@
 import {
   dollars,
   accessText,
+  fullText,
+  minutesText,
+  notSharedText,
+  usedPercent,
   heldText,
   spendText,
   startLimitText,
   startsPerWindow,
   turnedOffText,
   unhealthyMachinesText,
-  type FullMachine,
-  type MinutesUsage,
-  type NotSharedMachine,
   type RouteWalk,
 } from "@relayrunner/activity";
 import {
-  BOAT_INCLUDED_MINUTE_USD,
   noSizeText,
   notProviderLabelText,
   personalAccountText,
@@ -43,37 +43,10 @@ function pausedText(paused: string[] = []) {
   return paused.length ? `${paused.length} machines are paused` : "machines are paused";
 }
 
-// "atticus-mbp only runs Atticus's jobs"; for several, the short form counts them.
-function notSharedText(notShared: NotSharedMachine[] = [], short = false) {
-  const [only] = notShared;
-  if (notShared.length === 1 && only) {
-    const { machine, owner } = only;
-    return `${machine} only runs ${owner ? `${owner}'s` : "its owner's"} jobs`;
-  }
-  if (notShared.length === 0) return "no machine takes this job";
-  if (short || notShared.length > 3)
-    return `${notShared.length} machines only run their owners' jobs`;
-  const names = notShared.map((m) => m.machine);
-  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]} only run their owners' jobs`;
-}
-
-// "atticus-mbp is full (2 of 2 running)"; for several, the short form counts them.
-export function fullText(full: FullMachine[] = [], short = false) {
-  const [only] = full;
-  if (full.length === 1 && only)
-    return `${only.machine} is full (${only.running} of ${only.slots} running)`;
-  if (full.length === 0) return "machines are full";
-  if (short) return `${full.length} machines are full`;
-  const each = full.map((m) => `${m.machine} ${m.running} of ${m.slots}`).join(", ");
-  return `every machine that fits is full (${each} running)`;
-}
-
 type SkippedStep = RouteWalk["skipped"][number];
 
 // The label the relay asked a provider for, or the provider's name.
 const runnerOf = (walk: RouteWalk, key: RunnerKey) => walk[key][0] ?? RUNNER_LABELS[key];
-
-const count = (n: number) => Math.round(n).toLocaleString("en-US");
 
 /** What a minutes limit counts: GitHub's minutes, a provider's free minutes, or Boat's included VM time. */
 const minutesKind = (key: RunnerKey, github: string) =>
@@ -82,10 +55,9 @@ const minutesKind = (key: RunnerKey, github: string) =>
     : key === "boat"
       ? "included Boat VM time"
       : `free ${RUNNER_LABELS[key]} minutes`;
-const usedPercent = (m: MinutesUsage) => Math.floor((m.usedMinutes / m.quotaMinutes) * 100);
 
 function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
-  const { key, reason, paused, minutes, notShared, full } = step;
+  const { key, reason, paused, minutes, notShared = [], full = [] } = step;
   switch (reason) {
     case "minutes_limit": {
       const kind = minutesKind(key, "GitHub minutes");
@@ -148,19 +120,11 @@ function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
 }
 
 function longSkip(walk: RouteWalk, step: SkippedStep): string {
-  const { key, reason, paused = [], minutes, notShared, full } = step;
+  const { key, reason, paused = [], minutes, notShared = [], full = [] } = step;
   switch (reason) {
     case "minutes_limit":
-    case "minutes_runway": {
-      if (!minutes) return "past its minutes limit";
-      const kind = minutesKind(key, "included minutes");
-      // Boat's included VM time reads in dollars.
-      const amount = key === "boat" ? (n: number) => dollars(n * BOAT_INCLUDED_MINUTE_USD) : count;
-      const used = `${minutes.account || "This workspace"} has used ${amount(minutes.usedMinutes)} of ${amount(minutes.quotaMinutes)} ${kind} (${usedPercent(minutes)}%)`;
-      return reason === "minutes_limit"
-        ? `${used}, past the ${minutes.percent}% limit`
-        : `${used}; at ${count(minutes.burnRatePerHour ?? 0)} min/hour it could run out before billing catches up`;
-    }
+    case "minutes_runway":
+      return minutesText(reason, minutes, key);
     case "machine_paused": {
       const labels = machineLabels(walk);
       const fits = labels ? `with ${labels}` : "that fits";

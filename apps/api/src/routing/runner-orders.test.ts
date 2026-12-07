@@ -249,6 +249,34 @@ describe("a repo's own order through the API", () => {
     expect((await send(order(), member.cookie, "PUT", { steps })).status).toBe(403);
   });
 
+  test("a cap or rule the provider doesn't take is refused, not dropped", async () => {
+    const { workspace, owner, repos, order } = await setup();
+    for (const [path, steps, field] of [
+      [order(), [{ key: "depot", limit: { percent: 80 } }], "limit"],
+      [order(repos[0].fullName), [{ key: "machine", spendLimit: { usd: 5 } }], "spendLimit"],
+      [order(), [{ key: "github", runners: "personal" }], "runners"],
+    ] as const) {
+      const refused = await send(path, owner, "PUT", { steps });
+      expect(refused.status).toBe(400);
+      expect(await refused.json()).toMatchObject({
+        error: {
+          code: "RUNNER_ORDER_INVALID",
+          details: { issues: [{ path: ["steps", 0, field] }] },
+        },
+      });
+    }
+    expect(await events(workspace.id)).toEqual([]);
+    // What each provider takes still saves.
+    const steps = [
+      { key: "machine", runners: "personal" },
+      { key: "github", limit: { percent: 80 } },
+      { key: "depot" },
+    ];
+    const saved = await send(order(), owner, "PUT", { steps });
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toMatchObject({ order: { steps } });
+  });
+
   test("a repo outside the workspace is not found, and a DELETE must name one", async () => {
     const { owner, order } = await setup();
     expect((await send(order("someone/else"), owner, "GET")).status).toBe(404);

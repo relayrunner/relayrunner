@@ -9,6 +9,8 @@ import {
 } from "@relayrunner/runner-order";
 import { api } from "./api";
 import { monthReset, utcShortDate } from "./time-zone";
+import type { DirectMinutes } from "@relayrunner/api-types";
+export type { DirectMinutes };
 
 // A hosted provider's free minutes this month (GET /api/providers/<provider>/minutes), counted
 // from the workspace's connection in Settings › Providers: Blacksmith's from its hourly usage
@@ -97,17 +99,6 @@ export function allowanceResets(free: Pick<FreeMinutes, "cycleStart" | "resetsAt
 export function planName(provider: FreeMinutesProvider, free: FreeMinutes | null) {
   const plan = provider === "boat" && free?.planUsd ? dollars(free.planUsd) : free?.plan?.trim();
   return `${RUNNER_LABELS[provider]}'s ${plan ? `${plan} ` : ""}plan`;
-}
-
-/** Free minutes from jobs that skipped the router. Mirrors the API's DirectMinutes. */
-export interface DirectMinutes {
-  minutes: number;
-  jobs: {
-    repository: string | null;
-    workflow: string | null;
-    job: string | null;
-    minutes: number;
-  }[];
 }
 
 /** Whether the provider says its plan has no free minutes, so a minutes limit has nothing to count. */

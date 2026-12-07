@@ -186,7 +186,7 @@ function ProviderView({ first, unused }: { first: ProviderReport; unused: boolea
       <SectionBoundary>{evaluable && <ProviderEvaluations provider={provider} />}</SectionBoundary>
 
       {notSetUp ? (
-        <SetUp provider={provider} />
+        <SetUp provider={provider} os={relayOs(catalog)} />
       ) : (
         <div className="grid gap-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -257,12 +257,11 @@ function ProviderView({ first, unused }: { first: ProviderReport; unused: boolea
         <div className="grid max-w-3xl gap-3">
           <h2 className="font-semibold">Use it</h2>
           <p className="text-sm text-muted-foreground">
-            Jobs ask for {info.name} with{" "}
-            <code className="font-mono text-[13px]">{info.labels}</code> labels. Point a job's{" "}
-            <code className="font-mono text-[13px]">runs-on</code> at one, and it shows up here a
-            minute after it finishes.
+            Add a relay job in front of a job, and the <RouterLink /> sends it to {info.name} when{" "}
+            {info.name} is next in your runner order. Its jobs show up here a minute after they
+            finish.
           </p>
-          <RunsOn example={info.example} />
+          <RelayYaml os={relayOs(catalog)} />
         </div>
       )}
 
@@ -273,19 +272,45 @@ function ProviderView({ first, unused }: { first: ProviderReport; unused: boolea
   );
 }
 
-function RunsOn({ example }: { example: string }) {
+/** The OS a relay job asks for to reach this provider: Linux, unless it only runs Mac or Windows. */
+function relayOs(catalog: ReturnType<typeof reportCatalog>) {
+  const platforms = new Set(catalog.map((group) => group.platform));
+  if (!catalog.length || platforms.has("linux") || platforms.has("arm")) return "linux";
+  return platforms.has("macos") ? "macos" : "windows";
+}
+
+/** A job routed through RelayRunner's reusable relay workflow, as in the getting-started docs. */
+function RelayYaml({ os }: { os: string }) {
   return (
     <CodeBlock
-      code={`jobs:\n  test:\n    runs-on: ${example}`}
+      code={[
+        "jobs:",
+        "  relay:",
+        "    uses: relayrunner/actions/.github/workflows/relay.yml@v1",
+        "    with:",
+        `      os: ${os}`,
+        "",
+        "  test:",
+        "    needs: relay",
+        "    runs-on: ${{ needs.relay.outputs.runner }}",
+      ].join("\n")}
       lang="yaml"
       className="rounded-lg"
     />
   );
 }
 
+function RouterLink() {
+  return (
+    <Link to="/router" className="underline underline-offset-2 hover:text-foreground">
+      Router
+    </Link>
+  );
+}
+
 /** For a provider no job has used yet: the steps to send it a first job. */
-function SetUp({ provider }: { provider: string }) {
-  const { name, labels, example, setup } = providerInfo(provider);
+function SetUp({ provider, os }: { provider: string; os: string }) {
+  const { name, example, setup } = providerInfo(provider);
   if (!example) return null;
   return (
     <div className="grid max-w-3xl gap-3">
@@ -296,12 +321,12 @@ function SetUp({ provider }: { provider: string }) {
       <ol className="grid list-decimal gap-3 pl-5 text-sm marker:text-muted-foreground">
         {setup && <li>{setup}</li>}
         <li>
+          Add {name} to your runner order on the <RouterLink /> page.
+        </li>
+        <li>
           <div className="grid gap-2.5">
-            <span>
-              Point a job's <code className="font-mono text-[13px]">runs-on</code> at one of its
-              labels (<code className="font-mono text-[13px]">{labels}</code>).
-            </span>
-            <RunsOn example={example} />
+            <span>Add a relay job in front of the job, and run the job from its output.</span>
+            <RelayYaml os={os} />
           </div>
         </li>
         <li>Its jobs show up here, with their cost, a minute after they finish.</li>

@@ -104,8 +104,15 @@ export interface Env extends AccessEnv {
   DASHBOARD_URL?: string;
 
   BETTER_AUTH_URL: string;
-  // The MCP server's URL (apps/agents): the audience agent access tokens are issued for.
+  // The MCP server's URL (apps/agents): the audience agent access tokens are issued for, and the
+  // one Settings › Agents shows.
   AGENTS_MCP_URL: string;
+  // The operator MCP server's URL (apps/ops): a second OAuth resource, whose tokens only operators
+  // get and only /api/ops accepts (middleware/ops.ts). Unset: no ops tokens, and /api/ops answers 404.
+  OPS_MCP_URL?: string;
+  // The MCP servers' old host (https://agents.relayrunner.app). Tokens are issued and accepted for
+  // the same paths there too, so clients that connected before the move keep working.
+  AGENTS_FALLBACK_ORIGIN?: string;
   BETTER_AUTH_SECRET: string;
   // Comma-separated origin patterns of dashboard previews allowed to sign in (see auth.ts).
   PREVIEW_ORIGINS?: string;
@@ -141,7 +148,7 @@ export interface Env extends AccessEnv {
   // Groundbox in one click. Groundbox's apps are public clients, so there's no secret. Without the
   // id, Groundbox connects only with a pasted API key, as before.
   GROUNDBOX_OAUTH_CLIENT_ID?: string;
-  // Stripe (src/stripe/client.ts, docs/stripe.md), both from the Secrets Store. The API key (a
+  // Stripe (@relayrunner/billing, docs/stripe.md), both from the Secrets Store. The API key (a
   // restricted key, rk_test_... in the sandbox, rk_live_... in live mode) and the signing secret
   // (whsec_...) of the webhook endpoint at /api/stripe/webhook. Until they're created, Stripe calls
   // and the webhook answer STRIPE_NOT_CONFIGURED.

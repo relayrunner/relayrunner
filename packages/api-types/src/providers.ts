@@ -1,0 +1,108 @@
+// GET /api/providers and /api/providers/:provider (apps/api/src/reports/provider-report.ts and
+// provider-trends.ts), as the dashboard reads them. Times are epoch ms; money is estimated USD.
+import type { RatePrices } from "@relayrunner/providers";
+import type { Environment, Stat } from "./job-times.ts";
+
+/** The percentiles a provider's trend charts. */
+export const PERCENTILES = [50, 75, 90, 95, 99] as const;
+
+export interface ProviderCounts {
+  /** Jobs a runner finished, whatever their result. */
+  jobs: number;
+  /** Jobs that failed or timed out. Cancelled jobs count in neither. */
+  failures: number;
+  /** Minutes after rounding each job up, as the services bill. */
+  billedMinutes: number;
+  /** Estimated USD at list price, for the jobs on runner types with a known price. */
+  cost: number;
+  /** Jobs on runner types without a known price, left out of `cost`. */
+  unpricedJobs: number;
+  /** Jobs with a known wait between queued and started. */
+  waits: number;
+  /** Of those, the jobs a runner started within QUICK_START_MS. */
+  quickStarts: number;
+  /** Failed jobs the runner gave up on before any step ran, such as a runner that never came up. */
+  runnerFailures: number;
+}
+
+export interface ProviderRunner extends Environment, ProviderCounts {
+  stat: Stat;
+  /** USD per minute at list price (a private repo's, for GitHub), or null when unknown. */
+  perMinute: number | null;
+}
+
+export interface ProviderWorkflow {
+  repository: string;
+  workflow: string;
+  jobs: number;
+}
+
+export interface ProviderReport extends ProviderCounts {
+  provider: string;
+  days: number;
+  /** When the list prices were last checked. */
+  pricesChecked: string;
+  /** Times across every runner type, from the newest successful runs. */
+  stat: Stat;
+  /** Busiest first. */
+  runners: ProviderRunner[];
+  /** The workflows with the most jobs here, busiest first, at most WORKFLOW_LIMIT. */
+  workflows: ProviderWorkflow[];
+  /** The provider's list prices, each with its history. Empty when it has none. */
+  prices: RatePrices[];
+}
+
+export interface ProviderSummary extends ProviderCounts {
+  provider: string;
+  stat: Stat;
+  /** Its runner types, busiest first. */
+  runners: ProviderRunner[];
+  /** Billed minutes in the window the trend compares with, or null when job_timing doesn't reach it. */
+  priorBilledMinutes: number | null;
+}
+
+/** Billed minutes per provider in one stretch of the window. */
+export interface ShareBucket {
+  /** Epoch ms. */
+  start: number;
+  minutes: Record<string, number>;
+}
+
+export interface ProvidersOverview {
+  days: number;
+  pricesChecked: string;
+  /** Providers with jobs in the window, busiest first. */
+  providers: ProviderSummary[];
+  /** How long each of `buckets` is: an hour, a day, or a week. 0 when not asked for. */
+  bucketMs: number;
+  /** Each provider's billed minutes over the window, oldest first. Empty when not asked for. */
+  buckets: ShareBucket[];
+}
+
+export type Percentile = (typeof PERCENTILES)[number];
+
+/** Milliseconds at each percentile, or null when the bar had fewer than MIN_VALUES. */
+export type Percentiles = Record<`p${Percentile}`, number> | null;
+
+export interface TrendPoint {
+  /** Epoch ms. */
+  start: number;
+  jobs: number;
+  /** Failed jobs the runner gave up on before any step ran. */
+  runnerFailures: number;
+  /** From queued to started, for every job with both. */
+  wait: Percentiles;
+  /** From started to completed, for successful jobs, like the rest of the page's times. */
+  run: Percentiles;
+}
+
+export interface TrendRunner extends Environment {
+  jobs: number;
+  points: TrendPoint[];
+}
+
+export interface ProviderTrends {
+  bucketMs: number;
+  /** The busiest TREND_RUNNERS runner types, busiest first. */
+  runners: TrendRunner[];
+}
