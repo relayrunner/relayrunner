@@ -40,10 +40,7 @@ export const MAX_TAKEOVER_TRIES = 3;
 export const MAX_TAKEOVER_ATTEMPT = 3;
 // How long a provider's GitHub App installations are trusted for an account.
 export const APPS_TTL_MS = 5 * 60_000;
-// The providers whose GitHub App slug APP_SLUG_PATTERNS is known to match, from a real install. A
-// pattern that missed a provider's real slug would skip it for every job, so the others are left
-// to the takeover.
-export const APP_CHECKED: readonly HostedProviderId[] = ["blacksmith", "groundbox"];
+export { APP_CHECKED } from "@relayrunner/providers";
 
 /** The error the taken-over job shows on its run. `slow`: the provider can see the repo. */
 export function takeoverMessage(key: HostedProviderId, slow = false): string {

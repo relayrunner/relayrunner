@@ -1,5 +1,5 @@
 import { accessText, heldText, spendText, turnedOffText } from "@relayrunner/activity";
-import type { HostedProviderId } from "@relayrunner/providers";
+import { APP_CHECKED, type HostedProviderId } from "@relayrunner/providers";
 import {
   isFreeMinutesProvider,
   MACHINE_RUNNER_NOUNS,
@@ -142,9 +142,12 @@ export function previewRoute(
   const worst = mostUsed(accounts);
   const many = accounts.filter(hasQuota).length > 1;
   const until = `Skipped until ${monthReset(now)}`;
+  // Only the providers the Router checks for (APP_CHECKED) are skipped for a missing app; the rest
+  // are sent the job and benched if they miss it.
   const appMissing = (step: RunnerStep) =>
     step.key !== "machine" &&
     step.key !== "github" &&
+    APP_CHECKED.includes(step.key) &&
     !!installedApps &&
     !installedApps.includes(step.key);
   // What sends jobs past a step whether or not one above takes them: turned off, its GitHub App

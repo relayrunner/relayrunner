@@ -423,6 +423,21 @@ export const APP_SLUG_PATTERNS: Record<HostedProviderId, RegExp> = {
 };
 
 /**
+ * The providers whose GitHub App the Router checks for before sending an org's job, skipping the
+ * provider when the org hasn't installed it. A provider joins only once a real install proves
+ * APP_SLUG_PATTERNS matches its app's slug: a pattern that missed it would skip the provider for
+ * every job. For the others the Router logs the org's slugs (provider.app_not_detected) instead.
+ * Public app pages (github.com/apps/<slug>) point at these, unproven by an install: depot-managed-runners,
+ * ubicloud-managed-runners, namespace-cloud, boat-ci, starslingdev, monk-ci-runners, runloft,
+ * latchkey-dev and latchkey-app, berrybox-ci, celesto-ci, instabox-runner, lizardbuild, checklane,
+ * avrea, luxor-runner, flamewill.
+ */
+export const APP_CHECKED: readonly HostedProviderId[] = [
+  "blacksmith", // blacksmith-sh
+  "groundbox", // groundbox-dev
+];
+
+/**
  * Hosted providers that refuse public repos' jobs, so the Router skips them for public repos
  * instead of leaving the job queued. Boat until the account allows them
  * (https://docs.boat.dev/ci); BerryBox runs private repos only
