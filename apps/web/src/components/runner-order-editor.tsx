@@ -79,6 +79,7 @@ import {
 import { AppError } from "@relayrunner/errors";
 import type { Machine } from "@/lib/machines";
 import { providerInfo } from "@/lib/provider-catalog";
+import { Seal } from "@/components/provider-trust";
 import { previewRoute, type StepVerdict } from "@/lib/route-preview";
 import { saveRunnerOrder } from "@/lib/runner-order";
 import { cn } from "@/lib/utils";
@@ -410,7 +411,11 @@ function AddItem({
       className="grid grid-cols-[auto_1fr] items-start gap-x-2.5 gap-y-0.5"
     >
       <ProviderMark provider={runner} className="row-span-2 mt-0.5" />
-      <span>{label}</span>
+      <span className="flex items-center gap-1.5">
+        {label}
+        {/* A menu has no room for the seal's card; the provider's page has it. */}
+        {providerInfo(runner).trust === "verified" && <Seal className="size-3.5" />}
+      </span>
       <span className="text-xs text-muted-foreground">{note}</span>
     </DropdownMenuItem>
   );
@@ -444,7 +449,7 @@ function limitAvailability(accounts: AccountUsage[]): LimitAvailability {
 }
 
 /** The order's columns: drag grip, runner, usage this month, spend cap, options. */
-const GRID = "grid-cols-[1.25rem_minmax(9rem,1fr)_minmax(9rem,14rem)_6.5rem_1.5rem]";
+const GRID = "grid-cols-[1.25rem_minmax(9rem,1fr)_minmax(9rem,14rem)_5.5rem_1.5rem]";
 
 /** The order's column headings, once over the rows. */
 function StepHeader() {
@@ -888,35 +893,34 @@ function Slots({ machines, runners }: { machines: Machine[] | null; runners?: Ma
   const total = each.reduce((sum, m) => sum + m.slots, 0);
   const busy = each.reduce((sum, m) => sum + Math.min(m.running, m.slots), 0);
   return (
-    <>
+    // On a phone the count goes under the squares, so the squares get the cell's full width.
+    <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5 sm:flex-row sm:items-center">
       <div
         role="img"
         aria-label={`${busy} of ${total} job slots running`}
-        className="flex min-w-0 items-center gap-1.5"
+        className="flex min-w-0 flex-1 flex-wrap gap-[3px]"
       >
-        {each.map(({ machine, slots, running }) => (
-          // Two rows of slots per machine, so a big machine grows sideways at half the width.
-          <div
-            key={machine.id}
-            title={machine.name}
-            className="grid grid-flow-col grid-rows-2 gap-[2px]"
-          >
-            {Array.from({ length: slots }, (_, i) => (
-              <span
-                key={i}
-                className={cn(
-                  "size-2 rounded-[2px]",
-                  i < running ? "bg-go" : "border border-muted-foreground/50",
-                )}
-              />
-            ))}
-          </div>
-        ))}
+        {/* One run of slots for the whole pool, busy first, wrapping onto more rows when full. */}
+        {each
+          .flatMap(({ machine, slots, running }) =>
+            Array.from({ length: slots }, (_, i) => ({ machine, i, busy: i < running })),
+          )
+          .sort((x, y) => Number(y.busy) - Number(x.busy))
+          .map(({ machine, i, busy }) => (
+            <span
+              key={`${machine.id}-${i}`}
+              title={machine.name}
+              className={cn(
+                "size-2 shrink-0 rounded-[2px]",
+                busy ? "bg-go" : "border border-muted-foreground/50",
+              )}
+            />
+          ))}
       </div>
-      <span className={MONO}>
+      <span className={cn(MONO, "shrink-0 sm:ml-auto sm:pl-3")}>
         {total - busy} of {total} free
       </span>
-    </>
+    </div>
   );
 }
 

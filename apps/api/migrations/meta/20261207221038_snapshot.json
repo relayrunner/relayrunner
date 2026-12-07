@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "c033718c-ac72-4e2c-b2d1-ccd327df7d1e",
-  "prevId": "660195fb-8b0e-4e06-80f8-b73a7ff90936",
+  "id": "63c5f9cb-ca4b-428d-949b-96fa71097759",
+  "prevId": "b3fbb03a-c8d0-4bd9-9f31-5418b18fc3c8",
   "tables": {
     "account": {
       "name": "account",
@@ -5127,6 +5127,20 @@
         },
         "subprocessors": {
           "name": "subprocessors",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "operating_since": {
+          "name": "operating_since",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "trust": {
+          "name": "trust",
           "type": "text",
           "primaryKey": false,
           "notNull": false,

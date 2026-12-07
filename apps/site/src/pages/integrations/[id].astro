@@ -6,6 +6,7 @@
  * out as FAQPage structured data. The numbers come from src/lib/provider-page.ts.
  */
 import LandingPage from "../../layouts/LandingPage.astro";
+import ProviderTrust from "../../components/ProviderTrust.astro";
 import {
   INTEGRATIONS,
   integrationPath,
@@ -175,7 +176,7 @@ if (throughputFirst) groups.reverse();
     <section class="wrap pp-hero">
       <div>
         <a class="int-back" href="/integrations">← All integrations</a>
-        <p class="eyebrow sol-eyebrow int-eyebrow">
+        <p class="eyebrow sol-eyebrow int-eyebrow" data-provider={id}>
           <img src={logo} alt="" width="28" height="28" />
           {name}
         </p>
@@ -492,4 +493,5 @@ if (throughputFirst) groups.reverse();
       </p>
     </nav>
   </div>
+  <ProviderTrust />
 </LandingPage>

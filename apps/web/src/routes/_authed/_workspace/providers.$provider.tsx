@@ -2,6 +2,7 @@ import { dayMs, priceAt, providerPlans, type RatePrices } from "@relayrunner/pro
 import { isFreeMinutesProvider } from "@relayrunner/runner-order";
 import { Count } from "@/components/count";
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { TrustLabel } from "@/components/provider-trust";
 import { ArrowLeftIcon, ArrowUpRightIcon, FlaskConicalIcon } from "lucide-react";
 import { useState } from "react";
 import { IncludedMinutes } from "@/components/actions-minutes";
@@ -145,7 +146,10 @@ function ProviderView({ first, unused }: { first: ProviderReport; unused: boolea
         <div className="flex min-w-0 items-center gap-3.5">
           <span className={cn(TILE, "size-12 rounded-[10px] [&_svg]:scale-150", tile)}>{icon}</span>
           <div className="grid min-w-0 gap-1">
-            <h1 className="text-2xl leading-tight font-bold tracking-[-0.01em]">{info.name}</h1>
+            <div className="flex items-center gap-2">
+              <h1 className="text-2xl leading-tight font-bold tracking-[-0.01em]">{info.name}</h1>
+              <TrustLabel provider={info} />
+            </div>
             <p className="text-muted-foreground">{info.summary}</p>
             {info.cache && (
               <p className="text-sm text-muted-foreground">

@@ -178,6 +178,9 @@ type ComplianceForm = {
   region: ProviderRegion | "unset";
   regionOther: string;
   subprocessors: string;
+  /** YYYY and MM, blank when unset. */
+  sinceYear: string;
+  sinceMonth: string;
 };
 
 const complianceOf = ({ provider }: ProviderAccount): ComplianceForm => {
@@ -191,6 +194,8 @@ const complianceOf = ({ provider }: ProviderAccount): ComplianceForm => {
     region: c.region ?? "unset",
     regionOther: c.regionOther ?? "",
     subprocessors: c.subprocessors ?? "",
+    sinceYear: c.operatingSince?.slice(0, 4) ?? "",
+    sinceMonth: c.operatingSince?.slice(5, 7) ?? "",
   };
 };
 
@@ -203,7 +208,27 @@ const toCompliance = (form: ComplianceForm): ProviderCompliance => ({
   region: form.region === "unset" ? null : form.region,
   regionOther: form.region === "other" ? form.regionOther || null : null,
   subprocessors: form.subprocessors || null,
+  operatingSince: form.sinceYear && form.sinceMonth ? `${form.sinceYear}-${form.sinceMonth}` : null,
 });
+
+const MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+].map((label, i) => ({ value: String(i + 1).padStart(2, "0"), label }));
+// This year back to 1990, newest first.
+const YEARS = Array.from({ length: new Date().getFullYear() - 1989 }, (_, i) =>
+  String(new Date().getFullYear() - i),
+);
 
 const POLICY_LINKS = [
   { key: "dataPolicyUrl", label: "Data policy link" },
@@ -242,6 +267,8 @@ function ComplianceSection({ account, manager, onChange }: SectionProps) {
   );
   const set = <K extends keyof ComplianceForm>(key: K, value: ComplianceForm[K]) =>
     setForm((f) => ({ ...f, [key]: value }));
+  // Operating since needs both its month and its year, or neither.
+  const halfDate = !form.sinceMonth !== !form.sinceYear;
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -346,6 +373,46 @@ function ComplianceSection({ account, manager, onChange }: SectionProps) {
                 </Field>
               )}
             </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Operating since">
+                <div className="flex gap-2">
+                  <Select
+                    disabled={!manager}
+                    value={form.sinceMonth || "unset"}
+                    onValueChange={(value) => set("sinceMonth", value === "unset" ? "" : value)}
+                  >
+                    <SelectTrigger className="w-full" aria-label="Month">
+                      <SelectValue placeholder="Month" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="unset">Month</SelectItem>
+                      {MONTHS.map(({ value, label }) => (
+                        <SelectItem key={value} value={value}>
+                          {label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Select
+                    disabled={!manager}
+                    value={form.sinceYear || "unset"}
+                    onValueChange={(value) => set("sinceYear", value === "unset" ? "" : value)}
+                  >
+                    <SelectTrigger className="w-full" aria-label="Year">
+                      <SelectValue placeholder="Year" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="unset">Year</SelectItem>
+                      {YEARS.map((year) => (
+                        <SelectItem key={year} value={year}>
+                          {year}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </Field>
+            </div>
             <Field label="Subprocessors">
               <Textarea
                 rows={4}
@@ -358,7 +425,7 @@ function ComplianceSection({ account, manager, onChange }: SectionProps) {
             </Field>
             {manager ? (
               <div className="flex flex-wrap items-center gap-2">
-                <Button type="submit" disabled={pending || !changed}>
+                <Button type="submit" disabled={pending || !changed || halfDate}>
                   Save
                 </Button>
               </div>

@@ -35,6 +35,17 @@ export type Soc2Status = (typeof SOC2_STATUSES)[number];
 export const PROVIDER_REGIONS = ["us", "eu", "other"] as const;
 export type ProviderRegion = (typeof PROVIDER_REGIONS)[number];
 
+/**
+ * How much RelayRunner vouches for a provider, as an operator sets it. Verified: an established
+ * company we've checked. Community: listed, but run by a small team or one person. Null until an
+ * operator decides, and then nothing is shown.
+ */
+export const PROVIDER_TRUST = ["verified", "community"] as const;
+export type ProviderTrust = (typeof PROVIDER_TRUST)[number];
+
+/** A year and month, as YYYY-MM. */
+export const YEAR_MONTH = /^(19|20)\d\d-(0[1-9]|1[0-2])$/;
+
 /** What a provider says about its policies and audits. Null where it hasn't said. */
 export interface ProviderCompliance {
   dataPolicyUrl: string | null;
@@ -47,6 +58,8 @@ export interface ProviderCompliance {
   regionOther: string | null;
   /** Written by hand, one per line. */
   subprocessors: string | null;
+  /** The month the provider started operating, as YYYY-MM. */
+  operatingSince: string | null;
 }
 
 export const NO_COMPLIANCE: ProviderCompliance = {
@@ -58,6 +71,7 @@ export const NO_COMPLIANCE: ProviderCompliance = {
   region: null,
   regionOther: null,
   subprocessors: null,
+  operatingSince: null,
 };
 
 export interface CatalogProvider extends ProviderInfo {
@@ -75,6 +89,8 @@ export interface CatalogProvider extends ProviderInfo {
   status: ProviderStatus;
   /** Listed first on the Providers page, with the names people know. */
   featured: boolean;
+  /** Verified or Community, as an operator set it; null when none has. */
+  trust: ProviderTrust | null;
   /** Who last saved it in the admin, or null when it's as in code. */
   updatedBy: string | null;
   updatedAt: string | null;
@@ -105,6 +121,8 @@ export interface ProviderRow {
   region?: ProviderRegion | null;
   regionOther?: string | null;
   subprocessors?: string | null;
+  operatingSince?: string | null;
+  trust?: ProviderTrust | null;
   updatedBy: string;
   updatedAt: string;
 }
@@ -119,6 +137,7 @@ const fromCode = (id: (typeof PROVIDER_IDS)[number]): CatalogProvider => ({
   builtIn: true,
   status: PROVIDERS[id].hidden ? "hidden" : "live",
   featured: PROVIDERS[id].featured ?? false,
+  trust: null,
   updatedBy: null,
   updatedAt: null,
 });
@@ -153,6 +172,7 @@ export function providerCatalog(rows: ProviderRow[]): CatalogProvider[] {
       region: row.region ?? null,
       regionOther: row.regionOther ?? null,
       subprocessors: row.subprocessors ?? null,
+      operatingSince: row.operatingSince ?? null,
     },
     // Kept from code: operators don't edit it.
     cache: base?.cache,
@@ -165,6 +185,7 @@ export function providerCatalog(rows: ProviderRow[]): CatalogProvider[] {
         ? "hidden"
         : row.status,
     featured: row.featured ?? base?.featured ?? false,
+    trust: row.trust ?? null,
     updatedBy: row.updatedBy,
     updatedAt: row.updatedAt,
   });

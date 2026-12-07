@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { Count } from "@/components/count";
+import { TrustSeal } from "@/components/provider-trust";
 import { SectionBoundary } from "@/components/error-boundary";
 import { PageHeader } from "@/components/page-header";
 import { HostedRunnersTable } from "@/components/hosted-runners-table";
@@ -265,6 +266,7 @@ const inUseColumns = column.columns([
       >
         <ProviderMark provider={row.original.provider} className="size-7 rounded-md" />
         {providerInfo(row.original.provider).name}
+        <TrustSeal provider={providerInfo(row.original.provider)} />
       </Link>
     ),
   }),
