@@ -104,7 +104,7 @@ function PriceFileSection({
     );
   }
 
-  const label = !saved ? "Read file" : !edited ? "Read now" : trimmed ? "Save and read" : "Remove";
+  const label = !saved ? "Add" : !edited ? "Read now" : trimmed ? "Save and read" : "Remove";
 
   return (
     <div className="grid gap-2">
