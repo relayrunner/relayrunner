@@ -92,7 +92,7 @@ async function waitForHealth(port: Fetcher) {
 
 // Runs `work`, aborting its signal and rejecting after `ms`. The timer is cleared when the work
 // ends: a pending timer (such as AbortSignal.timeout's) keeps the Durable Object running.
-async function withTimeout<T>(
+export async function withTimeout<T>(
   ms: number,
   what: string,
   work: (signal: AbortSignal) => Promise<T>,

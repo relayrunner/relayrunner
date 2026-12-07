@@ -26,6 +26,7 @@
     "@relayrunner/lint-runner": "workspace:*",
     "@relayrunner/log": "workspace:*",
     "@relayrunner/machine-protocol": "workspace:*",
+    "@relayrunner/modal-launcher": "workspace:*",
     "@relayrunner/providers": "workspace:*",
     "@relayrunner/runner-order": "workspace:*",
     "aws4fetch": "^1.0.20",

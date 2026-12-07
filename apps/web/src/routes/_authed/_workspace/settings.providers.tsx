@@ -11,6 +11,7 @@ import { createFileRoute, Link, useSearch } from "@tanstack/react-router";
 import { ArrowUpRightIcon, CheckIcon, ChevronRightIcon, CopyIcon } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { FreeMinutesMeter } from "@/components/free-minutes-meter";
+import { ModalCard } from "@/components/modal-card";
 import { PageHeader } from "@/components/page-header";
 import { ProviderMark } from "@/components/providers";
 import { Button } from "@/components/ui/button";
@@ -26,6 +27,7 @@ import {
 } from "@/components/ui/select";
 import { timeAgo } from "@/lib/activity";
 import { errorText } from "@/lib/api";
+import { Flag } from "@/lib/flags";
 import {
   counted,
   type FreeMinutes as FreeMinutesCount,
@@ -69,6 +71,11 @@ function ProviderSettingsPage() {
         Connect a runner provider to see what it actually billed instead of an estimate.
       </PageHeader>
       <div className="grid max-w-3xl gap-4">
+        <Flag name="provider-modal">
+          <SectionBoundary>
+            <ModalCard manager={manager} />
+          </SectionBoundary>
+        </Flag>
         {connections.map((connection) => (
           <SectionBoundary key={connection.provider}>
             <ProviderCard

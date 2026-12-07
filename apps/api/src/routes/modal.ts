@@ -1,0 +1,50 @@
+import { Hono } from "hono";
+import { z } from "zod";
+import { AppError } from "@relayrunner/errors";
+import type { AppEnv } from "../app.ts";
+import { requireUser } from "../middleware/session.ts";
+import { requireWorkspace } from "../middleware/workspace.ts";
+import { requireManager } from "../auth/roles.ts";
+import { requireFlag } from "../flags.ts";
+import {
+  MAX_SANDBOXES_LIMIT,
+  modalConnectionView,
+  removeModalConnection,
+  saveModalConnection,
+} from "../providers/connections/modal-connection.ts";
+
+const SaveBody = z.object({
+  // Modal token ids look like `ak-…` and secrets like `as-…`.
+  tokenId: z.string().trim().min(4).max(200),
+  // Blank keeps the saved secret.
+  tokenSecret: z.string().trim().max(200).optional(),
+  environment: z.string().trim().max(100).optional(),
+  maxSandboxes: z.number().int().min(1).max(MAX_SANDBOXES_LIMIT),
+});
+
+// Settings › Providers › Modal: the workspace's own Modal account, for `runs-on: relayrunner-modal`
+// jobs. Behind the `provider-modal` flag. Any member can look; owners and admins change it.
+export const modalRoutes = new Hono<AppEnv>()
+  .use("*", requireUser, requireWorkspace, requireFlag("provider-modal"))
+  .get("/", async (c) => c.json(await modalConnectionView(c.env, c.var.db, c.var.workspace.id)))
+  .use("*", requireManager)
+  .put("/", async (c) => {
+    const parsed = SaveBody.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success)
+      throw new AppError("INVALID_REQUEST", {
+        message: `Check the token id, and keep the sandbox limit between 1 and ${MAX_SANDBOXES_LIMIT}.`,
+      });
+    const { tokenId, tokenSecret, environment, maxSandboxes } = parsed.data;
+    const result = await saveModalConnection(c.env, c.var.db, c.var.workspace.id, c.var.user!.id, {
+      tokenId,
+      tokenSecret: tokenSecret || null,
+      environment: environment || null,
+      maxSandboxes,
+    });
+    if (!result.ok) throw new AppError(result.error, { message: result.message });
+    return c.json(result.view);
+  })
+  .delete("/", async (c) => {
+    await removeModalConnection(c.var.db, c.var.workspace.id);
+    return c.json(await modalConnectionView(c.env, c.var.db, c.var.workspace.id));
+  });

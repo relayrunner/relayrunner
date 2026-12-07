@@ -1,0 +1,68 @@
+// What the API's ModalLauncher Durable Object and the Modal launcher container (src/server.ts) say
+// to each other. The Durable Object POSTs one request to /run and the container answers. Every
+// request carries the workspace's Modal token, because the container keeps nothing between requests.
+
+export const MODAL_PORT = 8080;
+
+// The Modal app, in the workspace's own Modal account, that every runner sandbox belongs to.
+export const MODAL_APP = "relayrunner";
+
+/** A Modal token, as `modal token new` makes it. */
+export interface ModalCredentials {
+  tokenId: string;
+  tokenSecret: string;
+  // A Modal environment other than the account's default.
+  environment?: string;
+}
+
+/** Check a token works: find or create the relayrunner app. */
+export interface VerifyRequest {
+  kind: "verify";
+  credentials: ModalCredentials;
+}
+
+/** Start one sandbox that runs GitHub's runner with a one-job JIT config. */
+export interface StartRequest {
+  kind: "start";
+  credentials: ModalCredentials;
+  workspaceId: string;
+  jobId: number;
+  jitConfig: string;
+  image: string;
+  cpu: number;
+  memoryMiB: number;
+  timeoutMs: number;
+  // The most sandboxes the workspace may have running at once; past it the answer is `full`.
+  maxSandboxes: number;
+}
+
+/** Whether a sandbox is still running. */
+export interface StatusRequest {
+  kind: "status";
+  credentials: ModalCredentials;
+  sandboxId: string;
+}
+
+/** Stop a sandbox. Stopping one that already ended succeeds. */
+export interface StopRequest {
+  kind: "stop";
+  credentials: ModalCredentials;
+  sandboxId: string;
+}
+
+export type LauncherRequest = VerifyRequest | StartRequest | StatusRequest | StopRequest;
+
+export type LauncherFailure = {
+  ok: false;
+  // auth: Modal refused the token. full: the workspace's pool is at its limit. error: anything else.
+  reason: "auth" | "full" | "error";
+  message: string;
+};
+
+export type VerifyResponse = { ok: true; appId: string } | LauncherFailure;
+export type StartResponse = { ok: true; sandboxId: string; running: number } | LauncherFailure;
+// exitCode is null while the sandbox runs.
+export type StatusResponse = { ok: true; exitCode: number | null } | LauncherFailure;
+export type StopResponse = { ok: true } | LauncherFailure;
+
+export type LauncherResponse = VerifyResponse | StartResponse | StatusResponse | StopResponse;

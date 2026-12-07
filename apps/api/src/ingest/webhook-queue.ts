@@ -35,6 +35,8 @@ import { lintTarget, startLintChecks } from "../checks/lint-check.ts";
 import { recordWorkflowJob, setJobMachine } from "./jobs.ts";
 import { noteMachineJob } from "./machine-outcomes.ts";
 import { containerRunnerAllowed, usesContainerRunner } from "../routing/container-runner.ts";
+import { usesModalRunner } from "../routing/modal-runner.ts";
+import { hasModalConnection } from "../providers/connections/modal-connection.ts";
 import { recordPullRequest } from "./pull-requests.ts";
 import { updateFailingTestsComment } from "../checks/failing-tests-comment.ts";
 import { checkPullRequest } from "../checks/pull-request-checks.ts";
@@ -359,6 +361,8 @@ async function routeJob(
   if (routingLabel) return trackRunnerJob(env, message, routingLabel);
   // A job that runs in a container: boot one for it on `queued`.
   if (usesContainerRunner(message.job.labels)) return startContainerRunner(env, message);
+  // A job that runs in the workspace's own Modal account: start a sandbox for it on `queued`.
+  if (usesModalRunner(message.job.labels)) return startModalRunner(env, message, workspaceId);
   if (!isPick) return watchProviderJob(env, message, workspaceId);
   // On `queued`, wake a PickRunner for the job, which answers it with the Router's route.
   if (message.action === "queued" && message.installationId) {
@@ -603,6 +607,27 @@ async function startContainerRunner(
     jobId: message.job.id,
     installationId: message.installationId,
     repo: message.repository.fullName,
+  });
+  return handled;
+}
+
+// Starts a ModalRunner for a queued `runs-on: relayrunner-modal` job from a workspace that connected
+// Modal (only possible behind the `provider-modal` flag).
+async function startModalRunner(
+  env: Env,
+  message: Extract<WebhookMessage, { event: "workflow_job" }>,
+  workspaceId: string | null,
+): Promise<Fields> {
+  const namespace = env.MODAL_RUNNER;
+  const connected =
+    !!workspaceId && !!namespace && (await hasModalConnection(createDb(env.DB), workspaceId));
+  const handled = { handler: "modal_job", allowed: connected };
+  if (message.action !== "queued" || !message.installationId || !connected) return handled;
+  await namespace!.getByName(String(message.job.id)).start({
+    jobId: message.job.id,
+    installationId: message.installationId,
+    repo: message.repository.fullName,
+    workspaceId: workspaceId!,
   });
   return handled;
 }

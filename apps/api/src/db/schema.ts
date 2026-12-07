@@ -1810,6 +1810,25 @@ export const providerConnection = sqliteTable(
   (table) => [primaryKey({ columns: [table.workspaceId, table.provider] })],
 );
 
+// A workspace's own Modal account, for running jobs in Modal sandboxes (src/routing/modal-runner.ts,
+// behind the `provider-modal` flag). One per workspace. The token secret goes in encrypted
+// (src/providers/connections/provider-tokens.ts) and never comes back out.
+export const modalConnection = sqliteTable("modal_connection", {
+  workspaceId: text("workspace_id")
+    .primaryKey()
+    .references(() => workspace.id, { onDelete: "cascade" }),
+  // Modal token ids aren't secret; they name the token in Modal's dashboard.
+  tokenId: text("token_id").notNull(),
+  // "v<key version>.<iv>.<ciphertext>", base64url. Bound to this workspace and "modal".
+  tokenSecret: text("token_secret").notNull(),
+  // A Modal environment other than the account's default.
+  environment: text("environment"),
+  // The most sandboxes the workspace's jobs may run at once.
+  maxSandboxes: integer("max_sandboxes").notNull(),
+  connectedBy: text("connected_by").references(() => user.id, { onDelete: "set null" }),
+  ...timestamps,
+});
+
 // One job a connected provider ran, as its API reports it, keyed by GitHub's job id so it lines up
 // with job_timing. Replaced on every sync that sees the job again, and purged after 90 days.
 export const providerJobUsage = sqliteTable(

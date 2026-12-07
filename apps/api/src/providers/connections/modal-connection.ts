@@ -1,0 +1,147 @@
+// A workspace's own Modal account (Settings › Providers, behind the `provider-modal` flag): save,
+// check and remove the Modal token that `runs-on: relayrunner-modal` jobs start sandboxes with
+// (src/routing/modal-runner.ts). The token secret goes in encrypted and never comes back out.
+import type { ModalCredentials } from "@relayrunner/modal-launcher/protocol";
+import { eq } from "drizzle-orm";
+import { type Db, schema } from "../../db/index.ts";
+import type { Env } from "../../env.ts";
+import { modalLauncher } from "../../durable-objects/modal-launcher.ts";
+import { openToken, sealToken, tokenHint } from "./provider-tokens.ts";
+
+const PURPOSE = "modal";
+export const DEFAULT_MAX_SANDBOXES = 5;
+export const MAX_SANDBOXES_LIMIT = 50;
+
+/** What the dashboard sees of the connection: never the secret. */
+export interface ModalConnectionView {
+  connected: boolean;
+  tokenId: string | null;
+  // The secret's last four characters.
+  secretHint: string | null;
+  environment: string | null;
+  maxSandboxes: number;
+}
+
+export interface ModalSettings {
+  tokenId: string;
+  tokenSecret: string;
+  environment: string | null;
+  maxSandboxes: number;
+}
+
+type Row = typeof schema.modalConnection.$inferSelect;
+
+async function row(db: Db, workspaceId: string): Promise<Row | undefined> {
+  const [found] = await db
+    .select()
+    .from(schema.modalConnection)
+    .where(eq(schema.modalConnection.workspaceId, workspaceId))
+    .limit(1);
+  return found;
+}
+
+export async function modalConnectionView(
+  env: Pick<Env, "PROVIDER_TOKEN_KEY">,
+  db: Db,
+  workspaceId: string,
+): Promise<ModalConnectionView> {
+  const found = await row(db, workspaceId);
+  if (!found)
+    return {
+      connected: false,
+      tokenId: null,
+      secretHint: null,
+      environment: null,
+      maxSandboxes: DEFAULT_MAX_SANDBOXES,
+    };
+  const secret = await openToken(env, workspaceId, PURPOSE, found.tokenSecret).catch(() => "");
+  return {
+    connected: true,
+    tokenId: found.tokenId,
+    secretHint: secret ? tokenHint(secret) : null,
+    environment: found.environment,
+    maxSandboxes: found.maxSandboxes,
+  };
+}
+
+/** The workspace's Modal token and pool limit, or null when it hasn't connected Modal. */
+export async function modalAccount(
+  env: Pick<Env, "PROVIDER_TOKEN_KEY">,
+  db: Db,
+  workspaceId: string,
+): Promise<{ credentials: ModalCredentials; maxSandboxes: number } | null> {
+  const found = await row(db, workspaceId);
+  if (!found) return null;
+  return {
+    credentials: {
+      tokenId: found.tokenId,
+      tokenSecret: await openToken(env, workspaceId, PURPOSE, found.tokenSecret),
+      ...(found.environment ? { environment: found.environment } : {}),
+    },
+    maxSandboxes: found.maxSandboxes,
+  };
+}
+
+export type SaveResult =
+  | { ok: true; view: ModalConnectionView }
+  | { ok: false; error: "PROVIDER_TOKEN_REJECTED" | "PROVIDER_UNREACHABLE"; message: string };
+
+/**
+ * Check the token with Modal (it finds or creates the `relayrunner` app), then save it. A blank
+ * secret keeps the saved one, so the pool limit can change without pasting the token again.
+ */
+export async function saveModalConnection(
+  env: Env,
+  db: Db,
+  workspaceId: string,
+  userId: string,
+  settings: Omit<ModalSettings, "tokenSecret"> & { tokenSecret: string | null },
+): Promise<SaveResult> {
+  const existing = await row(db, workspaceId);
+  const tokenSecret =
+    settings.tokenSecret ??
+    (existing ? await openToken(env, workspaceId, PURPOSE, existing.tokenSecret) : null);
+  if (!tokenSecret)
+    return { ok: false, error: "PROVIDER_TOKEN_REJECTED", message: "Paste the token secret." };
+  const launcher = modalLauncher(env, workspaceId);
+  if (!launcher)
+    return { ok: false, error: "PROVIDER_UNREACHABLE", message: "Modal isn't set up here." };
+  const checked = await launcher.run({
+    kind: "verify",
+    credentials: {
+      tokenId: settings.tokenId,
+      tokenSecret,
+      ...(settings.environment ? { environment: settings.environment } : {}),
+    },
+  });
+  if (!checked.ok)
+    return {
+      ok: false,
+      error: checked.reason === "auth" ? "PROVIDER_TOKEN_REJECTED" : "PROVIDER_UNREACHABLE",
+      message: checked.message,
+    };
+  const values = {
+    tokenId: settings.tokenId,
+    tokenSecret: await sealToken(env, workspaceId, PURPOSE, tokenSecret),
+    environment: settings.environment,
+    maxSandboxes: settings.maxSandboxes,
+    connectedBy: userId,
+    updatedAt: new Date(),
+  };
+  await db
+    .insert(schema.modalConnection)
+    .values({ workspaceId, ...values })
+    .onConflictDoUpdate({ target: schema.modalConnection.workspaceId, set: values });
+  return { ok: true, view: await modalConnectionView(env, db, workspaceId) };
+}
+
+export async function removeModalConnection(db: Db, workspaceId: string) {
+  await db
+    .delete(schema.modalConnection)
+    .where(eq(schema.modalConnection.workspaceId, workspaceId));
+}
+
+/** Whether the workspace connected Modal, without opening the token. */
+export async function hasModalConnection(db: Db, workspaceId: string) {
+  return !!(await row(db, workspaceId));
+}

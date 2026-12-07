@@ -23,6 +23,10 @@ allowBuilds:
   workerd: true
   # posthog-js pulls in core-js, whose script only prints a funding notice.
   core-js: false
+  # Modal's SDK (packages/modal-launcher) pulls these in. protobufjs's script only checks its
+  # version, and cbor-x falls back to plain JS without cbor-extract's native build.
+  protobufjs: false
+  cbor-extract: false
 # pnpm 11 holds back releases newer than a day (minimumReleaseAge). These
 # lockfile entries were published inside that window; drop them once they age.
 minimumReleaseAgeExclude:
@@ -44,3 +48,9 @@ minimumReleaseAgeExclude:
   - astro@7.4.10
   - knip@6.48.0
   - everystate@0.4.3
+# Modal's SDK (packages/modal-launcher) bundles protobuf code but its type declarations import
+# @bufbuild/protobuf, which it doesn't list.
+packageExtensions:
+  modal@0.12.0:
+    dependencies:
+      "@bufbuild/protobuf": ^2.0.0
