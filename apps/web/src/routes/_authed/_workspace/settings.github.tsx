@@ -148,8 +148,8 @@ function ConnectedOrg({
         </OrgName>
         <div className="flex items-center gap-2">
           {suspendedAt && (
-            <span className="flex items-center gap-1 text-run">
-              <TriangleAlert aria-hidden className="size-3.5" />
+            <span className="flex items-center gap-1.5 text-run">
+              <TriangleAlert aria-hidden className="size-3.5 shrink-0" />
               Suspended
             </span>
           )}

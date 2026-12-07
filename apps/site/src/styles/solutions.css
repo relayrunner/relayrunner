@@ -886,12 +886,6 @@ ol.sol-steps h3 {
     margin-left: 0;
   }
 }
-/* The index's group labels are small headings. */
-.int-index h2.kicker {
-  margin-top: 0;
-  font-size: 17px;
-  line-height: inherit;
-}
 .int-suggest {
   margin-top: 28px;
   color: var(--ink-2);
