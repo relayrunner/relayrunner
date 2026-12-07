@@ -1,5 +1,6 @@
 import type {
   FailureCause,
+  JobFailure,
   HistoryJob,
   JobsReport,
   Run,
@@ -114,20 +115,7 @@ export function getJobSteps(jobId: number) {
   return api<{ steps: JobStep[] | null }>(`/runs/jobs/${jobId}/steps`).then(({ steps }) => steps);
 }
 
-/** Why a job failed: its failed step, GitHub's annotations and the end of its log. */
-export type JobFailure = {
-  /** "3. Run tests", or null when GitHub sent no failed step. */
-  failedStep: string | null;
-  /** True when the runner failed the job before any of its steps started. */
-  runnerFailed: boolean;
-  annotations: string[];
-  /** The log's last lines up to its last error, or null when GitHub no longer has the log. */
-  log: string[] | null;
-  /** What most likely caused it, from the AI model, or null when AI is off or couldn't tell. */
-  cause: FailureCause | null;
-};
-
-export type { FailureCause };
+export type { FailureCause, JobFailure };
 
 export function getJobFailure(jobId: number) {
   return api<JobFailure>(`/runs/jobs/${jobId}/failure`);
