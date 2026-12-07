@@ -40,6 +40,15 @@ function refresh(client_id: string, refresh_token: string) {
 }
 
 describe("agent sign-in", () => {
+  test("a token for the old host's URL works too", async () => {
+    const { cookie } = await testing.signIn(env);
+    const { cookie: jar } = await testing.createWorkspace(env, cookie, "Old Host", "old-host");
+    const resource = `${env.AGENTS_FALLBACK_ORIGIN}/mcp`;
+    expect(resource).not.toBe(env.AGENTS_MCP_URL);
+    const { access_token } = await signInAgent(jar, { resource });
+    expect((await asAgent("/me", access_token)).status).toBe(200);
+  });
+
   test("an agent token reads its own workspace and nothing else", async () => {
     const { user, cookie } = await testing.signIn(env);
     const { workspace, cookie: jar } = await testing.createWorkspace(

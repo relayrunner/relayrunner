@@ -5,7 +5,12 @@
 import { JOB_LOG_CHOICES, type MachineSharing } from "@relayrunner/activity";
 import type { JobUsage } from "@relayrunner/machine-protocol";
 import type { HostedProviderId } from "@relayrunner/providers";
-import type { ProviderStatus } from "@relayrunner/providers/catalog";
+import type {
+  ProviderRegion,
+  ProviderStatus,
+  Soc2Status,
+  ZeroDataRetention,
+} from "@relayrunner/providers/catalog";
 import type { RetryRunner } from "@relayrunner/runner-order";
 import type { StepTime } from "../reports/step-phases.ts";
 import { sql } from "drizzle-orm";
@@ -1694,6 +1699,20 @@ export const provider = sqliteTable("provider", {
   status: text("status").$type<ProviderStatus>().notNull().default("live"),
   /** Listed first on the Providers page. Null keeps the code's choice. */
   featured: integer("featured", { mode: "boolean" }),
+  // Compliance, from the provider console's Listing page. Null where the provider hasn't said.
+  dataPolicyUrl: text("data_policy_url"),
+  privacyPolicyUrl: text("privacy_policy_url"),
+  termsUrl: text("terms_url"),
+  /** yes | no (ZeroDataRetention in @relayrunner/providers/catalog). */
+  zeroDataRetention: text("zero_data_retention").$type<ZeroDataRetention>(),
+  /** type_2 | type_1 | in_progress | none (Soc2Status in @relayrunner/providers/catalog). */
+  soc2: text("soc2").$type<Soc2Status>(),
+  /** us | eu | other (ProviderRegion in @relayrunner/providers/catalog). */
+  region: text("region").$type<ProviderRegion>(),
+  /** The region in the provider's words, when region is other. */
+  regionOther: text("region_other"),
+  /** Free text, one subprocessor per line. */
+  subprocessors: text("subprocessors"),
   updatedBy: text("updated_by").notNull(),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" })
     .notNull()

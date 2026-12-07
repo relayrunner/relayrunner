@@ -10,7 +10,7 @@ The RelayRunner MCP server reads a workspace's runners, runs, routing decisions 
 
 ## Connect it
 
-If no RelayRunner MCP tools are available, help the user add the remote server `https://agents.relayrunner.app/mcp` (streamable HTTP, OAuth sign-in in the browser, no key). In Claude Code: `claude mcp add --transport http relayrunner https://agents.relayrunner.app/mcp`, then `/mcp` to sign in. Steps for other agents: https://relayrunner.dev/docs/reference/mcp.md
+If no RelayRunner MCP tools are available, help the user add the remote server `https://agents.relayrunner.dev/mcp` (streamable HTTP, OAuth sign-in in the browser, no key). In Claude Code: `claude mcp add --transport http relayrunner https://agents.relayrunner.dev/mcp`, then `/mcp` to sign in. Steps for other agents: https://relayrunner.dev/docs/reference/mcp.md
 
 ## Tools
 

@@ -6,7 +6,7 @@ description: Let AI agents read your workspace's runners, runs and usage, and ch
 The MCP server lets your agent answer questions about your CI without you opening the dashboard. Where you allow it, the agent can also change your routing, such as the runner order or a job's size. It comes with RelayRunner's [skills](#skills), which tell your agent which tool answers which question.
 
 ```text
-https://agents.relayrunner.app/mcp
+https://agents.relayrunner.dev/mcp
 ```
 
 ## Connect an agent
@@ -16,7 +16,7 @@ https://agents.relayrunner.app/mcp
 Add the server, then run `/mcp` in Claude Code to sign in.
 
 ```sh
-claude mcp add --transport http relayrunner https://agents.relayrunner.app/mcp
+claude mcp add --transport http relayrunner https://agents.relayrunner.dev/mcp
 ```
 
 Or install the [plugin](/docs/get-started/agents#claude-code-and-codex-plugin), which adds the server and the skills together. It works in Codex too.
@@ -30,7 +30,7 @@ In Claude, open **Settings → Connectors** and choose **Add custom connector**.
 Add this to `~/.cursor/mcp.json`, then choose **Connect** next to RelayRunner in Cursor's MCP settings.
 
 ```json
-{ "mcpServers": { "relayrunner": { "url": "https://agents.relayrunner.app/mcp" } } }
+{ "mcpServers": { "relayrunner": { "url": "https://agents.relayrunner.dev/mcp" } } }
 ```
 
 ### VS Code
@@ -38,7 +38,7 @@ Add this to `~/.cursor/mcp.json`, then choose **Connect** next to RelayRunner in
 Add the server, then start it from the **MCP Servers** list to sign in.
 
 ```sh
-code --add-mcp '{"name":"relayrunner","type":"http","url":"https://agents.relayrunner.app/mcp"}'
+code --add-mcp '{"name":"relayrunner","type":"http","url":"https://agents.relayrunner.dev/mcp"}'
 ```
 
 ### Other agents
