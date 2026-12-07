@@ -48,6 +48,15 @@ describe("ops sign-in", () => {
     );
   });
 
+  test("a token for the old host's URL works too", async () => {
+    const op = await testing.signInOperator(env);
+    const { cookie } = await testing.createWorkspace(env, op.cookie, "Old Ops", "old-ops");
+    const { access_token } = await signInAgent(cookie, {
+      resource: `${env.AGENTS_FALLBACK_ORIGIN}/ops`,
+    });
+    expect(await json("/ops/me", access_token)).toEqual({ userId: op.user.id });
+  });
+
   test("checks the operator role on every call", async () => {
     const op = await operator("Demoted Co", "demoted-co");
     await env.DB.prepare("update user set role = null where id = ?").bind(op.user.id).run();

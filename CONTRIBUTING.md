@@ -11,7 +11,7 @@ This is a pnpm workspace. The apps are deployed as Cloudflare Workers, except th
 | [`apps/api`](apps/api)           | The gateway: auth, workspaces, routing, the webhook queue consumer and the Durable Objects. |
 | [`apps/web`](apps/web)           | The dashboard, a React SPA that reaches the API over a service binding.                     |
 | [`apps/webhooks`](apps/webhooks) | Verifies GitHub webhook deliveries and queues them for the API.                             |
-| [`apps/agents`](apps/agents)     | The MCP server agents connect to, read-only, at agents.relayrunner.app/mcp.                 |
+| [`apps/agents`](apps/agents)     | The MCP server agents connect to, read-only, at agents.relayrunner.dev/mcp.                 |
 | [`apps/cli`](apps/cli)           | The `relayrunner` CLI, in Rust, that connects a machine to a workspace.                     |
 | [`apps/mac`](apps/mac)           | RelayRunner for Mac, a menu bar app that runs the CLI's `connect` for you.                  |
 | [`apps/site`](apps/site)         | The public site at [relayrunner.dev](https://relayrunner.dev): landing page and docs.       |

@@ -12,7 +12,7 @@ import { SUPPORTED_PROTOCOL_VERSIONS } from "@modelcontextprotocol/server";
  * Also the version the server reports when a client connects (index.ts) and the version in
  * server.json. Bump both together: merging a server.json change publishes it to the MCP Registry.
  */
-export const SERVER_VERSION = "0.1.0";
+export const SERVER_VERSION = "0.2.0";
 
 export const SERVER_CARD_TYPE = "application/mcp-server-card+json";
 

@@ -140,7 +140,7 @@ codex mcp login relayrunner
 
 Without them, the [setup guide](https://relayrunner.dev/setup.md) ([source](docs/agent-install.md)) walks an agent through the whole setup in one prompt.
 
-Agents can also read your workspace through the [MCP server](https://relayrunner.dev/docs/reference/mcp) at `https://agents.relayrunner.app/mcp`.
+Agents can also read your workspace through the [MCP server](https://relayrunner.dev/docs/reference/mcp) at `https://agents.relayrunner.dev/mcp`.
 
 ## Contributing
 
