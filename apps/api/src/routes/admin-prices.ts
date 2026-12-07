@@ -17,6 +17,7 @@ import { forgetPriceBook, readPriceBook } from "../providers/prices/prices.ts";
 import { readCatalog } from "../providers/catalog/provider-catalog.ts";
 import { AppError } from "@relayrunner/errors";
 import { log } from "../log.ts";
+import type { AdminRate, PendingPrice, PriceCheckStatus } from "@relayrunner/api-types";
 
 const PriceBody = z.object({
   provider: z.string(),
@@ -26,46 +27,6 @@ const PriceBody = z.object({
   from: z.string().refine(isDay),
   source: z.string().trim().max(500).optional(),
 });
-
-export interface AdminPriceRow {
-  /** Null for a base-list row, which changes in code. */
-  id: string | null;
-  usd: number;
-  from: string;
-  source: string | null;
-  createdBy: string | null;
-}
-
-export interface AdminRate {
-  provider: string;
-  rate: string;
-  /** What a minute is per: one vCPU, or the whole runner. */
-  per: "vcpu" | "runner";
-  /** USD for a minute today. */
-  current: number | null;
-  /** Oldest first. */
-  rows: AdminPriceRow[];
-}
-
-/** A price the daily check found, waiting for an operator. */
-export interface PendingPrice {
-  id: string;
-  provider: string;
-  rate: string;
-  per: "vcpu" | "runner";
-  usd: number;
-  from: string;
-  source: string | null;
-  /** What jobs are priced at on that day now. */
-  current: number | null;
-}
-
-/** The price check's last run on one provider's page. */
-export interface PriceCheckStatus {
-  provider: string;
-  checkedAt: string;
-  error: string | null;
-}
 
 // A price row change, for the audit log.
 function logPrice(

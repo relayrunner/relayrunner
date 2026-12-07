@@ -1,4 +1,5 @@
 export * from "./account.ts";
+export * from "./admin.ts";
 export * from "./agents.ts";
 export * from "./auto-jobs.ts";
 export * from "./breakdown.ts";
@@ -12,6 +13,7 @@ export * from "./machine-disk.ts";
 export * from "./phases.ts";
 export * from "./providers.ts";
 export * from "./pull-requests.ts";
+export * from "./repo-checks.ts";
 export * from "./roles.ts";
 export * from "./route-outcomes.ts";
 export * from "./router-flow.ts";

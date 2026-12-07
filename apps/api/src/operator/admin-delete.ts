@@ -15,23 +15,11 @@ import { schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { deleteInstallation } from "../github/github-app.ts";
 import { removeRoutingLabel } from "../machines/machines.ts";
+import type { DeletedWorkspace } from "@relayrunner/api-types";
 
 export type DeleteOptions = {
   /** Also uninstall the App from the workspaces' GitHub accounts. */
   uninstallGitHubApp: boolean;
-};
-
-export type DeletedWorkspace = {
-  id: string;
-  name: string;
-  machines: number;
-  /** Accounts the App was uninstalled from. */
-  uninstalled: string[];
-  /**
-   * Accounts forgotten but still installed (uninstallGitHubApp was off). GitHub's next
-   * installation webhook, or the installer's next visit to the Setup URL, makes them again.
-   */
-  forgotten: string[];
 };
 
 /**
