@@ -18,6 +18,10 @@ import type { OperatorPingMessage } from "./operator/ping-queue.ts";
 
 // Bindings from wrangler.jsonc, plus Worker secrets (`cf workers secrets update`, or .dev.vars locally).
 export interface Env extends AccessEnv {
+  // The AUD of the Access app in front of the operator MCP server (apps/ops), whose JWTs /api/ops/*
+  // accepts (middleware/ops.ts). Kept apart from ACCESS_AUD so neither app's token opens the
+  // other's routes. Unset: /api/ops answers 404.
+  OPS_ACCESS_AUD?: string;
   DB: D1Database;
   // Webhook dead letters (src/ingest/dead-letters.ts), and the queue a replay sends them back to.
   DEAD_LETTERS: R2Bucket;

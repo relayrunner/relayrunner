@@ -91,6 +91,8 @@
     // workers.dev host, or from a preview carry no accepted JWT and get 403.
     "ACCESS_TEAM_DOMAIN": "relayrunner.cloudflareaccess.com",
     "ACCESS_AUD": "45a666d9534b30a03ef5e04e9ce04da805afa430d00b6bffddeb245aef130460",
+    // The Access app in front of the operator MCP server (apps/ops, ops.relayrunner.dev), whose JWTs
+    // /api/ops/* accepts. Left out until that app exists, so /api/ops answers 404.
     // Alert when at least this many webhook deliveries are dead-lettered in an hour
     // (src/ingest/dead-letter-alert.ts). Set DEAD_LETTER_ALERT_WEBHOOK_URL with `cf workers secrets update` to
     // also post the alert to a Slack or Discord incoming webhook.
