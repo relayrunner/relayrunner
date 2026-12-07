@@ -1,6 +1,6 @@
 {
-  "id": "0d148951-51d6-4d11-ad38-fb69b40685b1",
-  "prevId": "3f5dd1f0-38db-49d9-8900-2310d1cba9eb",
+  "id": "d8a392a1-7aa7-4f79-865e-3844f274b00f",
+  "prevId": "78dfe756-8bf8-4273-ada8-7ae93a94cbd8",
   "version": "6",
   "dialect": "sqlite",
   "tables": {
@@ -4970,6 +4970,62 @@
         "featured": {
           "name": "featured",
           "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "data_policy_url": {
+          "name": "data_policy_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "privacy_policy_url": {
+          "name": "privacy_policy_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "terms_url": {
+          "name": "terms_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "zero_data_retention": {
+          "name": "zero_data_retention",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "soc2": {
+          "name": "soc2",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "region": {
+          "name": "region",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "region_other": {
+          "name": "region_other",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "subprocessors": {
+          "name": "subprocessors",
+          "type": "text",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
