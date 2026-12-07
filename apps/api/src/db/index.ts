@@ -14,11 +14,17 @@ export { schema };
  * Whether a D1 error is a table that doesn't exist yet. Migrations and the deploy both run on merge,
  * so code that reads or writes a new table can land first.
  */
-export const isMissingTable = (error: unknown) => String(error).includes("no such table");
+export const isMissingTable = (error: unknown) => /no such table/.test(errorChain(error));
 
 /** A query naming a column its migration hasn't added yet: a read's or a write's error. */
 export const isMissingColumn = (error: unknown) =>
-  /no such column|has no column named/.test(String(error));
+  /no such column|has no column named/.test(errorChain(error));
+
+// An error with its causes: Drizzle wraps the database's own error in a "Failed query" one.
+function errorChain(error: unknown): string {
+  const cause = error instanceof Error ? error.cause : undefined;
+  return cause === undefined ? String(error) : `${String(error)}\n${errorChain(cause)}`;
+}
 
 /**
  * A Drizzle query as a raw D1 statement, for a `$client.batch` that also carries hand-written SQL,

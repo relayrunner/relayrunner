@@ -18,6 +18,15 @@ async function answer(read: () => Promise<unknown>) {
 
 const query = z.string().min(2).max(200);
 
+// Changes take two calls: the first only previews (operator/ops-actions.ts in the API).
+const CHANGE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false } as const;
+const TWO_STEP =
+  " Call it first without confirm: it changes nothing and returns a preview and a confirm token. Show the person the preview, and call again with the same arguments and the token only once they agree.";
+const confirm = z
+  .string()
+  .optional()
+  .describe("The token the preview returned. Leave out to preview.");
+
 /** The operator tools, each one GET of an /api/ops route (apps/api/src/routes/ops.ts). */
 export function registerTools(server: McpServer, api: OpsApi) {
   server.registerTool(
@@ -110,5 +119,129 @@ export function registerTools(server: McpServer, api: OpsApi) {
       annotations: READ_ONLY,
     },
     ({ kind, day }) => answer(() => api("/digest", { kind, day })),
+  );
+
+  server.registerTool(
+    "dead_letters",
+    {
+      title: "Webhook dead letters",
+      description:
+        "GitHub webhooks that failed every retry, newest first, kept 14 days, with the event, repository and last error. Filter by event or repository; page with the returned cursor.",
+      inputSchema: z.object({
+        event: z.string().optional(),
+        repository: z.string().optional().describe("owner/name"),
+        cursor: z.string().optional(),
+      }),
+      annotations: READ_ONLY,
+    },
+    (args) => answer(() => api("/dead-letters", args)),
+  );
+
+  server.registerTool(
+    "audit_log",
+    {
+      title: "Audit log",
+      description: "The latest changes operators applied with these tools, newest first.",
+      inputSchema: z.object({ limit: z.number().int().min(1).max(100).default(20) }),
+      annotations: READ_ONLY,
+    },
+    ({ limit }) => answer(() => api("/audit", { limit })),
+  );
+
+  const change = (
+    action: string,
+    { confirm, ...args }: { confirm?: string; [arg: string]: unknown },
+  ) => answer(() => api(`/actions/${action}`, {}, { args, confirm }));
+
+  server.registerTool(
+    "replay_dead_letter",
+    {
+      title: "Replay a dead letter",
+      description:
+        "Sends one webhook dead letter back through the webhook queue, then removes it. Fix what made it fail first." +
+        TWO_STEP,
+      inputSchema: z.object({ id: z.string().describe("The dead letter's id."), confirm }),
+      annotations: CHANGE,
+    },
+    (args) => change("replay_dead_letter", args),
+  );
+
+  server.registerTool(
+    "discard_dead_letter",
+    {
+      title: "Discard a dead letter",
+      description: "Deletes one webhook dead letter without processing it." + TWO_STEP,
+      inputSchema: z.object({ id: z.string().describe("The dead letter's id."), confirm }),
+      annotations: { ...CHANGE, destructiveHint: true },
+    },
+    (args) => change("discard_dead_letter", args),
+  );
+
+  server.registerTool(
+    "rerun_install_task",
+    {
+      title: "Rerun a background task",
+      description:
+        "Queues one background task again: an installation's signals refresh (kind signals, installation_id), or a provider connection's usage sync (kind provider-sync, workspace_id, provider)." +
+        TWO_STEP,
+      inputSchema: z.object({
+        kind: z.enum(["signals", "provider-sync"]),
+        installation_id: z.number().int().positive().optional(),
+        workspace_id: z.string().optional(),
+        provider: z.string().optional().describe("A billing provider id, such as depot."),
+        confirm,
+      }),
+      annotations: CHANGE,
+    },
+    ({ installation_id, workspace_id, ...args }) =>
+      change("rerun_install_task", {
+        ...args,
+        installationId: installation_id,
+        workspaceId: workspace_id,
+      }),
+  );
+
+  server.registerTool(
+    "set_operator",
+    {
+      title: "Grant or revoke operator",
+      description:
+        "Makes a user an operator (the dashboard's Admin and this server) or removes the role. You can't remove your own." +
+        TWO_STEP,
+      inputSchema: z.object({ user_id: z.string(), operator: z.boolean(), confirm }),
+      annotations: CHANGE,
+    },
+    ({ user_id, ...args }) => change("set_operator", { ...args, userId: user_id }),
+  );
+
+  server.registerTool(
+    "pause_routing",
+    {
+      title: "Pause a workspace's routing",
+      description:
+        "Pauses or resumes one workspace's routing. While paused, each of its jobs runs on its GitHub-hosted label, and a job without one fails its relay saying routing is paused." +
+        TWO_STEP,
+      inputSchema: z.object({
+        workspace_id: z.string(),
+        paused: z.boolean(),
+        reason: z.string().max(500).optional().describe("Why, for the audit log."),
+        confirm,
+      }),
+      annotations: { ...CHANGE, destructiveHint: true },
+    },
+    ({ workspace_id, ...args }) => change("pause_routing", { ...args, workspaceId: workspace_id }),
+  );
+
+  server.registerTool(
+    "check_price_file",
+    {
+      title: "Check a provider's prices now",
+      description:
+        "Runs the daily price check for one provider now. Changes from its own price file apply; others wait in Admin › Prices." +
+        TWO_STEP,
+      inputSchema: z.object({ provider: z.string(), confirm }),
+      annotations: { ...CHANGE, openWorldHint: true },
+    },
+    (args) => change("check_price_file", args),
   );
 }

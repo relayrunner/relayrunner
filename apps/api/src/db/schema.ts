@@ -2135,3 +2135,33 @@ export const stripeEvent = sqliteTable(
   },
   (table) => [index("stripe_event_received_idx").on(table.receivedAt)],
 );
+
+// Every change an operator made through the operator MCP server (apps/ops, routes/ops.ts), one row
+// per applied action, read back by its audit_log tool. Previews aren't recorded.
+export const opsAudit = sqliteTable(
+  "ops_audit",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    operatorId: text("operator_id").references(() => user.id, { onDelete: "set null" }),
+    // The tool's name (operator/ops-actions.ts) and its arguments as JSON.
+    action: text("action").notNull(),
+    args: text("args").notNull(),
+    // What the preview said would change, kept so the log reads without the code.
+    summary: text("summary").notNull(),
+    at: integer("at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [index("ops_audit_at_idx").on(table.at)],
+);
+
+// A workspace whose routing an operator paused (operator/ops-actions.ts): while a row exists, the
+// Router sends each job to its GitHub-hosted label, or fails the relay with why when it has none.
+export const workspaceRoutingPause = sqliteTable("workspace_routing_pause", {
+  workspaceId: text("workspace_id")
+    .primaryKey()
+    .references(() => workspace.id, { onDelete: "cascade" }),
+  operatorId: text("operator_id").references(() => user.id, { onDelete: "set null" }),
+  reason: text("reason"),
+  pausedAt: integer("paused_at", { mode: "timestamp_ms" }).notNull(),
+});

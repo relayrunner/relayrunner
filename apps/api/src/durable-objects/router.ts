@@ -62,6 +62,7 @@ import {
   type MachineUnhealthy,
 } from "../routing/machine-health.ts";
 import { recordOutcomes } from "../operator/health-issues.ts";
+import { routingPaused } from "../operator/routing-pause.ts";
 import { machineIssue } from "../operator/machine-issues.ts";
 
 /** A machine the Router skips, as the Runners page shows it beside the machine's own name. */
@@ -102,6 +103,7 @@ import {
   chooseAndHold,
   chooseMachine,
   decideRoute,
+  pausedRoute,
   fits as fitsLabels,
   fullMachines,
   readyMachines,
@@ -420,7 +422,7 @@ export class Router extends DurableObject<Env> {
     // The full machines the Self-hosted steps found, if the walk got that far, to tell them when a
     // later step takes the job.
     const spilled: string[] = [];
-    const [[workspace], { order, scope }] = await Promise.all([
+    const [[workspace], { order, scope }, paused] = await Promise.all([
       db
         .select({
           skipUnhealthy: schema.workspace.skipUnhealthyRunners,
@@ -435,9 +437,11 @@ export class Router extends DurableObject<Env> {
         .where(eq(schema.workspace.id, job.workspaceId))
         .limit(1),
       resolveRunnerOrder(db, job.workspaceId, job.repositoryId),
+      routingPaused(db, job.workspaceId),
       // Jobs already waiting get a free slot before this one can.
       this.drain(),
     ]);
+    if (paused) return pausedRoute(job);
     const walked = await decideRoute(
       retryOrder(preferFirst(order, job.first), job.retry),
       // Some hosted providers only serve organizations (SKIPS_PERSONAL_ACCOUNTS).

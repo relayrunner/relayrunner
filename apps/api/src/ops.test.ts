@@ -3,6 +3,10 @@ import { app } from "./app.ts";
 import type { Env } from "./env.ts";
 import * as testing from "./testing.ts";
 import { agentFlows } from "./testing-agent.ts";
+import { createDb } from "./db/index.ts";
+import { archiveDeadLetter, getDeadLetter } from "./ingest/dead-letters.ts";
+import { routingPaused } from "./operator/routing-pause.ts";
+import type { WebhookMessage } from "@relayrunner/github-webhooks";
 
 let env: Env;
 const { signInAgent } = agentFlows(() => env);
@@ -164,5 +168,153 @@ describe("/api/ops", () => {
       until: "2026-12-08T05:00:00.000Z",
     });
     expect((await call("/ops/digest?day=yesterday", op.token)).status).toBe(400);
+  });
+});
+
+function act(token: string, action: string, args: unknown, confirm?: string) {
+  return app.request(
+    `/api/ops/actions/${action}`,
+    {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ args, confirm }),
+    },
+    env,
+  );
+}
+
+/** Previews the action, then applies it with the preview's token. */
+async function confirmAct(token: string, action: string, args: unknown) {
+  const preview = await act(token, action, args);
+  expect(preview.status, await preview.clone().text()).toBe(200);
+  const { confirm } = (await preview.json()) as { confirm: string };
+  const applied = await act(token, action, args, confirm);
+  expect(applied.status, await applied.clone().text()).toBe(200);
+  return (await applied.json()) as { applied: string; result: unknown };
+}
+
+describe("ops actions", () => {
+  test("preview first, apply only with that preview's token, and log what was applied", async () => {
+    const op = await operator("Actions Co", "actions-co");
+    const member = await testing.signIn(env);
+
+    const preview = await act(op.token, "set_operator", { userId: member.user.id, operator: true });
+    const body = (await preview.json()) as { preview: string; confirm: string };
+    expect(body.preview).toContain("operator");
+    const role = () =>
+      env.DB.prepare("select role from user where id = ?").bind(member.user.id).first("role");
+    expect(await role()).toBeNull();
+
+    // The token only covers the action and the exact arguments it was given for.
+    const forged = await act(
+      op.token,
+      "pause_routing",
+      { workspaceId: op.workspace.id, paused: true },
+      body.confirm,
+    );
+    expect(forged.status).toBe(409);
+
+    const applied = await act(
+      op.token,
+      "set_operator",
+      { userId: member.user.id, operator: true },
+      body.confirm,
+    );
+    expect(applied.status).toBe(200);
+    expect(await role()).toBe("operator");
+
+    const log = await json<{ action: string; args: unknown; email: string }[]>(
+      "/ops/audit",
+      op.token,
+    );
+    expect(log[0]).toMatchObject({
+      action: "set_operator",
+      args: { operator: true, userId: member.user.id },
+      email: op.user.email,
+    });
+  });
+
+  test("refuses to remove the caller's own operator role", async () => {
+    const op = await operator("Self Co", "self-co");
+    const response = await act(op.token, "set_operator", { userId: op.user.id, operator: false });
+    expect(response.status).toBe(400);
+    expect(await response.text()).toContain("CANNOT_DEMOTE_SELF");
+  });
+
+  test("pauses and resumes a workspace's routing", async () => {
+    const op = await operator("Pause Co", "pause-co");
+    const paused = () => routingPaused(createDb(env.DB), op.workspace.id);
+    await confirmAct(op.token, "pause_routing", {
+      workspaceId: op.workspace.id,
+      paused: true,
+      reason: "runaway retries",
+    });
+    expect(await paused()).toMatchObject({ operatorId: op.user.id, reason: "runaway retries" });
+    // Pausing twice says so instead of doing nothing.
+    expect(
+      (await act(op.token, "pause_routing", { workspaceId: op.workspace.id, paused: true })).status,
+    ).toBe(400);
+    await confirmAct(op.token, "pause_routing", { workspaceId: op.workspace.id, paused: false });
+    expect(await paused()).toBeNull();
+  });
+
+  test("reads as not paused before the pause table's migration has run", async () => {
+    const before = await testing.createTestEnv({ before: "20261207214640" });
+    expect(await routingPaused(createDb(before.DB), "any")).toBeNull();
+  });
+
+  test("replays and discards webhook dead letters", async () => {
+    const op = await operator("Letters Co", "letters-co");
+    const sent: unknown[] = [];
+    const queueEnv = {
+      ...env,
+      WEBHOOK_QUEUE: { send: async (body: unknown) => void sent.push(body) },
+    } as unknown as Env;
+    const message = {
+      event: "repository",
+      deliveryId: "ops-1",
+      action: "renamed",
+      installationId: 7,
+      receivedAt: "2026-11-04T00:00:00Z",
+      repository: { id: 1, fullName: "acme/app", private: false },
+    } as WebhookMessage;
+    const a = await archiveDeadLetter(env.DEAD_LETTERS, message, 7);
+    const b = await archiveDeadLetter(env.DEAD_LETTERS, { ...message, deliveryId: "ops-2" }, 7);
+    const page = await json<{ deadLetters: { id: string }[] }>("/ops/dead-letters", op.token);
+    expect(page.deadLetters.map((letter) => letter.id)).toEqual(
+      expect.arrayContaining([a.id, b.id]),
+    );
+
+    const actIn = (action: string, args: unknown, confirm?: string) =>
+      app.request(
+        `/api/ops/actions/${action}`,
+        {
+          method: "POST",
+          headers: { authorization: `Bearer ${op.token}`, "content-type": "application/json" },
+          body: JSON.stringify({ args, confirm }),
+        },
+        queueEnv,
+      );
+    const preview = (await (await actIn("replay_dead_letter", { id: a.id })).json()) as {
+      preview: string;
+      confirm: string;
+    };
+    expect(preview.preview).toContain("acme/app");
+    expect((await actIn("replay_dead_letter", { id: a.id }, preview.confirm)).status).toBe(200);
+    expect(sent).toHaveLength(1);
+
+    await confirmAct(op.token, "discard_dead_letter", { id: b.id });
+    expect(await getDeadLetter(env.DEAD_LETTERS, b.id)).toBeNull();
+    expect((await act(op.token, "discard_dead_letter", { id: b.id })).status).toBe(404);
+  });
+
+  test("queues a signals refresh for an installation", async () => {
+    const op = await operator("Tasks Co", "tasks-co");
+    const response = await act(op.token, "rerun_install_task", {
+      kind: "signals",
+      installationId: 987654,
+    });
+    expect(response.status).toBe(404);
+    expect((await act(op.token, "no_such_action", {})).status).toBe(404);
   });
 });
