@@ -209,6 +209,31 @@ export const SIGNAL_COPY: Record<
     minutes: "Failed minutes",
     action: { label: "Set up retries", href: "/router" },
   },
+  "serial-setup": {
+    area: "speed",
+    title: "Setup runs one step at a time",
+    about:
+      "These jobs installed packages, system packages or container images one after another. Steps that don't need each other can run at once in a parallel group, so the job waits only for the longest one. Minutes are the time that would save.",
+    found: (n: number) =>
+      `${plural(n, "job")} ran setup steps one after another that could run at once.`,
+    passed: "No job ran setup steps one after another that could run at once.",
+    subject: "Job",
+    count: "Jobs",
+    minutes: "Minutes to save",
+    docs: "https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idstepsparallel",
+  },
+  "service-waits": {
+    area: "speed",
+    title: "Waiting for a service to start",
+    about:
+      "These jobs spent a step waiting for a server, database or container to come up, with a sleep or a wait loop. Start the service in a background step before you install packages, and it's ready by the time the tests need it. Minutes are the time spent waiting.",
+    found: (n: number) => `${plural(n, "job")} waited in a step for a service to start.`,
+    passed: "No job waited in a step for a service to start.",
+    subject: "Job",
+    count: "Jobs waited",
+    minutes: "Minutes waited",
+    docs: "https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idstepsbackground",
+  },
   "docs-changes": {
     area: "complexity",
     title: "Docs changes run CI",

@@ -41,6 +41,38 @@ Click a runner's name to open its panel, with its jobs per day and recent jobs. 
 
 This job ran alongside the others in its run and was still going after they all finished, so the run waited on it alone. The minutes are that wait. Jobs that wait for another job with `needs` aren't counted, since they start after it by design. Split the job, or compare its times on each runner on the [Performance](/docs/dashboard/performance) page.
 
+### Setup runs one step at a time
+
+These jobs installed packages, system packages or container images one after another, each for 20 seconds or more. Those steps rarely need each other, so they can run at once in a `parallel` group and the job waits only for the longest one. The minutes are the time that would save. Jobs that already run steps with `parallel` or `background` aren't counted.
+
+```yaml
+steps:
+  - uses: actions/checkout@v6
+  - parallel:
+      - name: Install packages
+        run: pnpm install --frozen-lockfile
+      - name: Pull images
+        run: docker compose pull
+  - run: pnpm test
+```
+
+### Waiting for a service to start
+
+These jobs spent a step waiting for a server, database or container to come up, such as `sleep 10`, `wait-on` or a `pg_isready` loop. Start the service in a `background` step before you install packages, and it's ready by the time the tests need it. Stop it with `cancel` when you're done. The minutes are the time spent waiting.
+
+```yaml
+steps:
+  - uses: actions/checkout@v6
+  - name: Start the database
+    id: db
+    run: docker compose up db
+    background: true
+  - run: pnpm install --frozen-lockfile
+  - run: pnpm test
+  - name: Stop the database
+    cancel: db
+```
+
 ### Flaky jobs
 
 These jobs failed in one of their steps and then passed when the run was tried again, so the failure likely had nothing to do with the change. The minutes and spend are the failed attempts. Fixing the test or step that fails now and then saves the re-run and the wait for it.

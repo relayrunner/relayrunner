@@ -1,4 +1,4 @@
-//! Calls to the gateway's HTTP API with the machine token, and the reasons they fail.
+//! Calls to the gateway's HTTP API, with the machine token or an agent's, and the reasons they fail.
 
 use crate::credentials::{self, Credentials};
 use serde_json::Value;
@@ -43,11 +43,26 @@ pub fn call(
     bearer: Option<&str>,
     body: Option<&Value>,
 ) -> Reply {
+    call_with_headers(server, method, path, bearer, &[], body)
+}
+
+/// `call` with extra request headers.
+pub fn call_with_headers(
+    server: &str,
+    method: &str,
+    path: &str,
+    bearer: Option<&str>,
+    headers: &[(&str, &str)],
+    body: Option<&Value>,
+) -> Reply {
     let url = format!("{}{path}", server.trim_end_matches('/'));
     let agent = agent();
     let mut request = ureq::http::Request::builder().method(method).uri(&url);
     if let Some(token) = bearer {
         request = request.header("authorization", format!("Bearer {token}"));
+    }
+    for (name, value) in headers {
+        request = request.header(*name, *value);
     }
     let result = match body {
         Some(body) => agent.run(

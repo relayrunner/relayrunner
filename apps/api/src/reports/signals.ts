@@ -66,6 +66,13 @@ import type { ReportWindow } from "./report-window.ts";
 import { LIVE_DAYS, DAY_MS, utcDay } from "../time.ts";
 import { routeIdFromLabels } from "../routing/routing.ts";
 import { routingLabelFromLabels } from "../github/github-runners.ts";
+import {
+  type Part,
+  partOf,
+  SERVICE_CONTAINERS,
+  SERVICE_WAIT,
+  type StepTime,
+} from "./step-phases.ts";
 
 /**
  * What a filtered page narrows to: a Breakdown value, by view. Each is a fact about the whole run,
@@ -124,6 +131,10 @@ const ACTIVE_MS = 2 * 60 * 60_000;
 const QUEUE_WAIT_MS = 60_000;
 // A run waited on its slowest job once that job ran this long after every other job finished.
 const SLOWEST_JOB_MS = 60_000;
+// A setup step counts toward serial-setup once it takes this long.
+const SERIAL_SETUP_SECONDS = 20;
+// Steps waiting for a service count once they take this long in a job.
+const SERVICE_WAIT_SECONDS = 10;
 // A run fans out once it starts this many jobs.
 const FANOUT_JOBS = 10;
 // A signal shows once it covers this many minutes and this share of all the range's job minutes.
@@ -259,6 +270,7 @@ async function addAll(scope: Scope) {
     addSupersededRuns(scope),
     addSameCommitRuns(scope),
     addSlowestJobs(scope),
+    addStepJobs(scope),
     addFlakyJobs(scope),
     addDocsRuns(scope),
     addWideRuns(scope),
@@ -843,6 +855,70 @@ async function addSlowestJobs(scope: Scope) {
     addJob(scope, "slowest-job", utcDay(job.completedAt), job, job.aloneMs, 0);
 }
 
+// Finished jobs and their stored steps (job_timing.steps), for the step signals: serial-setup
+// and service-waits. Jobs that already ran steps at the same time are left out of both.
+async function addStepJobs(scope: Scope) {
+  const { db, installationId, since, filter } = scope;
+  const found = await db.all<
+    JobRow & {
+      labels: string;
+      runnerGroupName: string | null;
+      completedAt: number;
+      runMs: number;
+      steps: string;
+    }
+  >(sql`
+    select j.repository_id as repositoryId, j.repository_full_name as repository,
+      j.workflow_name as workflow, j.name as job, r.workflow_path as path, j.run_id as runId,
+      j.run_attempt as runAttempt, j.id as jobId, j.labels as labels,
+      j.runner_group_name as runnerGroupName, j.completed_at as completedAt,
+      max(0, j.completed_at - j.started_at) as runMs, j.steps as steps
+    from job_timing j
+    left join workflow_run r on r.id = j.run_id and r.run_attempt = j.run_attempt
+    where j.installation_id = ${installationId} and j.completed_at >= ${since}
+      and j.steps is not null and ${COUNTED_JOB} and ${matching(filter, "r")}`);
+  for (const job of found) {
+    const signals = stepSignals(JSON.parse(job.steps) as StepTime[], job.runMs);
+    if (!signals.length) continue;
+    const at = utcDay(job.completedAt);
+    const labels = JSON.parse(job.labels) as string[];
+    const perMinute = rate(scope, labels, job.runnerGroupName, job.repositoryId, at);
+    for (const [signal, seconds] of signals)
+      addJob(scope, signal, at, job, seconds * 1000, (seconds / 60) * perMinute);
+  }
+}
+
+// Setup that one job can run at once: package installs, system packages and image pulls rarely
+// need each other. Tools (setup-node), caches and browsers usually come before or after packages,
+// so they're left out, and so are service containers GitHub starts itself.
+const PARALLEL_SETUP = new Set<Part>(["packages", "system", "images"]);
+
+/**
+ * The step signals one job's stored steps show, each with the seconds it could save. A job whose
+ * steps ran at the same time shows none: it already uses `background` or `parallel`. Older rows
+ * don't mark those steps, so steps adding up to more than the job took count as that too.
+ */
+export function stepSignals(steps: StepTime[], jobMs: number): [SignalId, number][] {
+  const total = steps.reduce((sum, [, seconds]) => sum + seconds, 0);
+  if (steps.some(([, , together]) => together) || total * 1000 > jobMs + 5_000) return [];
+  const found: [SignalId, number][] = [];
+  // The longest step of each part, since two package steps usually need each other.
+  const longest = new Map<Part, number>();
+  let waited = 0;
+  for (const [name, seconds] of steps) {
+    if (SERVICE_WAIT.test(name)) waited += seconds;
+    if (seconds < SERIAL_SETUP_SECONDS || SERVICE_CONTAINERS.test(name)) continue;
+    const part = partOf(name);
+    if (PARALLEL_SETUP.has(part)) longest.set(part, Math.max(longest.get(part) ?? 0, seconds));
+  }
+  if (longest.size > 1) {
+    const times = [...longest.values()];
+    found.push(["serial-setup", times.reduce((sum, each) => sum + each, 0) - Math.max(...times)]);
+  }
+  if (waited >= SERVICE_WAIT_SECONDS) found.push(["service-waits", waited]);
+  return found;
+}
+
 // Jobs that failed (or timed out) in a step and passed on the run's next attempt, whether someone
 // re-ran them or automatic retries did. Jobs their runner failed before any step are
 // runner-failures instead. The time and cost are the failed attempt's, counted on the day the
@@ -1164,6 +1240,8 @@ const FINDERS: Record<SignalId, (scope: Scope) => Promise<void>> = {
   "queue-waits": addJobs,
   "runner-failures": addJobs,
   "slowest-job": addSlowestJobs,
+  "serial-setup": addStepJobs,
+  "service-waits": addStepJobs,
   "flaky-jobs": addFlakyJobs,
   "docs-changes": addDocsRuns,
   "wide-fanout": addWideRuns,

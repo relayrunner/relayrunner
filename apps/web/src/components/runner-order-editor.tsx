@@ -33,7 +33,7 @@ import {
   type RunnerStep,
 } from "@relayrunner/runner-order";
 import { HOSTED_PROVIDER_IDS, type HostedProviderId } from "@relayrunner/providers";
-import { Link, useRouter } from "@tanstack/react-router";
+import { Link, useBlocker, useRouter } from "@tanstack/react-router";
 import {
   ArrowDownIcon,
   ChevronDownIcon,
@@ -45,6 +45,14 @@ import {
 import { type ReactNode, useState } from "react";
 import { ProviderMark } from "@/components/providers";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -123,7 +131,7 @@ export function RunnerOrderEditor({
    * prices, or null when it couldn't be read (those steps then show no spend).
    */
   spend?: Partial<Record<HostedProviderId, number>> | null;
-  /** Over the order, in its column: which order it is. */
+  /** Over the order and the aside: which order it is. */
   above?: ReactNode;
   /** Under the order, in its column: the page's jobs. */
   below?: ReactNode;
@@ -137,6 +145,13 @@ export function RunnerOrderEditor({
   const steps = items.map((item) => item.step);
   const [status, setStatus] = useState<SaveStatus>({ kind: "idle" });
   const dirty = JSON.stringify(steps) !== JSON.stringify(saved.steps);
+  // Leaving with unsaved changes asks first: a reload or closed tab gets the browser's own prompt,
+  // a link in the app gets ours. Picking another repo's order is a navigation too.
+  const leaving = useBlocker({
+    shouldBlockFn: () => dirty,
+    enableBeforeUnload: () => dirty,
+    withResolver: true,
+  });
   const preview = previewRoute(steps, machines, accounts, freeMinutes, {
     spend,
     installedApps,
@@ -195,9 +210,10 @@ export function RunnerOrderEditor({
 
   return (
     <div className="grid gap-5">
+      {/* Which order this is sits over both columns, so the order and the aside start level. */}
+      {above && <div className="-mb-2">{above}</div>}
       <div className="flex flex-wrap items-start gap-6">
         <div className="grid min-w-0 flex-[1_1_480px] gap-1.5">
-          {above}
           <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
             <SortableContext
               items={items.map((item) => item.id)}
@@ -335,6 +351,27 @@ export function RunnerOrderEditor({
           )}
         </div>
       )}
+
+      <Dialog
+        open={leaving.status === "blocked"}
+        onOpenChange={(open) => !open && leaving.reset?.()}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Leave without saving?</DialogTitle>
+            <DialogDescription>
+              You changed the runner order but didn't save it. Jobs keep using the saved order until
+              you do.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => leaving.proceed?.()}>
+              Leave without saving
+            </Button>
+            <Button onClick={() => leaving.reset?.()}>Keep editing</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -688,7 +725,11 @@ function appMissing(key: RunnerKey, installed: HostedProviderId[] | null) {
 
 const n = (x: number) => Math.round(x).toLocaleString("en-US");
 const usd = (x: number) =>
-  x.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 });
+  x.toLocaleString("en-US", {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: 2,
+  });
 const MONO = "font-mono text-[11px] whitespace-nowrap text-muted-foreground tabular-nums";
 /** A bar turns amber once usage reaches this share of what bounds it. */
 const WARN_AT = 0.8;
@@ -840,7 +881,10 @@ function Slots({ machines, runners }: { machines: Machine[] | null; runners?: Ma
       (!runners || machineRunnersOf(machine) === runners),
   );
   if (ready.length === 0) return <span className={MONO}>None online</span>;
-  const each = ready.map((machine) => ({ machine, ...capacity(machine.status) }));
+  const each = ready.map((machine) => ({
+    machine,
+    ...capacity(machine.status),
+  }));
   const total = each.reduce((sum, m) => sum + m.slots, 0);
   const busy = each.reduce((sum, m) => sum + Math.min(m.running, m.slots), 0);
   return (
@@ -899,7 +943,10 @@ function capOf(step: RunnerStep): Cap {
 
 /** The step with `cap` in place of its own, keeping whether it's turned off. */
 function withCap(step: HostedStep | Extract<RunnerStep, { key: "github" }>, cap: Cap): RunnerStep {
-  const base = { key: step.key, ...(step.skipped ? { skipped: true as const } : {}) };
+  const base = {
+    key: step.key,
+    ...(step.skipped ? { skipped: true as const } : {}),
+  };
   if (cap.kind === "zero") return { ...base, limit: { percent: 100 } } as RunnerStep;
   if (cap.kind === "percent") return { ...base, limit: { percent: cap.percent } } as RunnerStep;
   if (cap.kind === "usd") return { ...base, spendLimit: { usd: cap.usd } } as RunnerStep;

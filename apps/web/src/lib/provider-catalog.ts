@@ -33,3 +33,6 @@ export const isKnownProvider = (id: string) => byId.has(id);
 
 /** A provider's name, text and links; Other's for an id that isn't one. */
 export const providerInfo = (id: string): CatalogProvider => byId.get(id) ?? byId.get("other")!;
+
+/** Every provider in the list, in its order. */
+export const catalogProviders = (): CatalogProvider[] => catalog;

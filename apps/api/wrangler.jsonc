@@ -34,7 +34,14 @@
       "persist": true,
       "destinations": ["grafana-logs"],
     },
-    "traces": { "enabled": true, "persist": true, "destinations": ["grafana-traces"] },
+    // Logs are never sampled: error triage, Issues and the wide events need every line. Traces are
+    // most of the billed volume, so only 5% of invocations are traced (docs/observability.md).
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.05,
+      "persist": true,
+      "destinations": ["grafana-traces"],
+    },
     "issues": { "enabled": true },
   },
   "upload_source_maps": true,

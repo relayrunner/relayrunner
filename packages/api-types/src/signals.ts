@@ -19,6 +19,12 @@ export const SIGNALS = {
   "flaky-jobs": "speed",
   // Jobs whose runner failed them before any of their steps started, by runs-on labels.
   "runner-failures": "speed",
+  // Jobs whose package installs, system packages or image pulls ran one after another, though they
+  // could run at once with `parallel`.
+  "serial-setup": "speed",
+  // Jobs that sat in a step waiting for a service to start, which a `background` step started
+  // earlier would have had ready.
+  "service-waits": "speed",
   // Runs for pull requests that only changed docs, or, where we haven't read a run's files, for
   // commits or pull requests titled as docs changes (docs: in Conventional Commits).
   "docs-changes": "complexity",

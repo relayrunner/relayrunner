@@ -392,6 +392,27 @@ describe("checkPrices", () => {
       ).toBe(0.008);
     });
 
+    test("drops the current price once the file's dated one starts", async () => {
+      await setPriceUrl("groundbox");
+      // The file keeps the price it announced the change next to (BASE_PRICES has both).
+      const both = priceFile([
+        { rate: "groundbox-2vcpu", usd: "0.003" },
+        { rate: "groundbox-2vcpu", usd: "0.0035", from: "2026-12-01" },
+      ]);
+      for (const day of ["2026-11-30", "2026-12-01", "2026-12-02"]) {
+        const [groundbox] = await checkPrices(
+          env,
+          new Date(`${day}T06:30:00Z`),
+          fetcher(PAGES, { [url]: both }),
+          "groundbox",
+        );
+        expect(groundbox, day).toMatchObject({ error: null, found: [], applied: [] });
+      }
+      expect(await pendingRows()).toEqual([]);
+      const book = await readPriceBook(createDb(env.DB));
+      expect(book.usd("groundbox", "groundbox-2vcpu", Date.parse("2026-12-02"))).toBe(0.0035);
+    });
+
     test("reads the file in place of the provider's page", async () => {
       await setPriceUrl("depot");
       // Depot's page would read fine; its file says one price changed.
