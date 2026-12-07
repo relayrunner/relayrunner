@@ -13,8 +13,10 @@ import { schema, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { enqueueInstallationTasks } from "../github/installation-queue.ts";
 import { checkPrices } from "../providers/prices/price-check.ts";
-import { syncTask } from "../providers/connections/provider-sync.ts";
 import { log } from "../log.ts";
+import { base64url, fromBase64url } from "../base64url.ts";
+import { canonicalJson } from "../canonical-json.ts";
+import { checkRoleChange, setUserRole } from "./user-role.ts";
 import { discardDeadLetter, getDeadLetter, replayDeadLetter } from "../ingest/dead-letters.ts";
 import { routingPaused, setRoutingPaused } from "./routing-pause.ts";
 
@@ -48,10 +50,12 @@ const RerunInstallTask = z.discriminatedUnion("kind", [
 
 const DeadLetterId = z.object({ id: z.string().min(1).max(200) });
 
+const noDeadLetter = () => new AppError("NOT_FOUND", { message: "No such dead letter." });
+
 /** One line naming a webhook dead letter, or NOT_FOUND. */
 async function deadLetterLine(env: Env, id: string) {
   const letter = await getDeadLetter(env.DEAD_LETTERS, id);
-  if (!letter) throw new AppError("NOT_FOUND", { message: "No such dead letter." });
+  if (!letter) throw noDeadLetter();
   const what = [letter.event, letter.action].filter(Boolean).join(".");
   const where = letter.repository ? ` for ${letter.repository}` : "";
   return `the ${what} webhook${where} (delivery ${letter.deliveryId}, failed ${letter.attempts} times: ${letter.lastError ?? "no error kept"})`;
@@ -65,7 +69,7 @@ export const OPS_ACTIONS = {
       `Send ${await deadLetterLine(env, id)} back through the webhook queue, and remove the dead letter.`,
     async apply({ env }, { id }) {
       const letter = await replayDeadLetter(env.DEAD_LETTERS, env.WEBHOOK_QUEUE, id);
-      if (!letter) throw new AppError("NOT_FOUND", { message: "No such dead letter." });
+      if (!letter) throw noDeadLetter();
       return { replayed: id };
     },
   }),
@@ -75,8 +79,7 @@ export const OPS_ACTIONS = {
     preview: async ({ env }, { id }) =>
       `Delete ${await deadLetterLine(env, id)} without processing it.`,
     async apply({ env }, { id }) {
-      if (!(await discardDeadLetter(env.DEAD_LETTERS, id)))
-        throw new AppError("NOT_FOUND", { message: "No such dead letter." });
+      if (!(await discardDeadLetter(env.DEAD_LETTERS, id))) throw noDeadLetter();
       return { discarded: id };
     },
   }),
@@ -113,11 +116,8 @@ export const OPS_ACTIONS = {
       return `Queue a ${task.provider} usage sync for workspace ${task.workspaceId} (last synced ${last}).`;
     },
     async apply({ env }, task) {
-      await enqueueInstallationTasks(env, [
-        task.kind === "signals"
-          ? { kind: "signals", installationId: task.installationId }
-          : syncTask(task.workspaceId, task.provider),
-      ]);
+      // The arguments are already the queue's task shapes.
+      await enqueueInstallationTasks(env, [task]);
       return { queued: true };
     },
   }),
@@ -125,7 +125,7 @@ export const OPS_ACTIONS = {
   set_operator: action({
     args: z.object({ userId: z.string().min(1), operator: z.boolean() }),
     async preview({ db, operatorId }, { userId, operator }) {
-      if (userId === operatorId && !operator) throw new AppError("CANNOT_DEMOTE_SELF");
+      checkRoleChange(operatorId, userId, operator ? "operator" : null);
       const [user] = await db
         .select({ email: schema.user.email, role: schema.user.role })
         .from(schema.user)
@@ -141,12 +141,8 @@ export const OPS_ACTIONS = {
         ? `Make ${user.email} an operator: Admin in the dashboard and the operator MCP server.`
         : `Remove ${user.email}'s operator role.`;
     },
-    async apply({ db }, { userId, operator }) {
-      await db
-        .update(schema.user)
-        .set({ role: operator ? "operator" : null })
-        .where(eq(schema.user.id, userId));
-      return { userId, operator };
+    async apply({ db, operatorId }, { userId, operator }) {
+      return setUserRole(db, { userId: operatorId }, userId, operator ? "operator" : null);
     },
   }),
 
@@ -157,19 +153,21 @@ export const OPS_ACTIONS = {
       reason: z.string().trim().max(500).optional(),
     }),
     async preview({ db }, { workspaceId, paused }) {
-      const [workspace] = await db
-        .select({ name: schema.workspace.name })
-        .from(schema.workspace)
-        .where(eq(schema.workspace.id, workspaceId))
-        .limit(1);
+      const [[workspace], pause] = await Promise.all([
+        db
+          .select({ name: schema.workspace.name })
+          .from(schema.workspace)
+          .where(eq(schema.workspace.id, workspaceId))
+          .limit(1),
+        routingPaused(db, workspaceId),
+      ]);
       if (!workspace) throw new AppError("NOT_FOUND", { message: "No such workspace." });
-      const pause = await routingPaused(db, workspaceId);
       if (Boolean(pause) === paused)
         throw new AppError("INVALID_REQUEST", {
           message: `Routing for ${workspace.name} is already ${paused ? "paused" : "on"}.`,
         });
       return paused
-        ? `Pause routing for ${workspace.name}: until resumed, each of its jobs runs on its GitHub-hosted label, and a job without one fails its relay saying routing is paused.`
+        ? `Pause routing for ${workspace.name}: until resumed, each new job runs on its GitHub-hosted label, and a job without one fails its relay saying routing is paused. Re-runs of jobs that ran on a machine still go to a machine.`
         : `Resume routing for ${workspace.name}: jobs follow its runner order again.`;
     },
     async apply({ db, operatorId }, { workspaceId, paused, reason }) {
@@ -225,19 +223,31 @@ export async function runOpsAction(
   const parsed = spec.args.safeParse(input ?? {});
   if (!parsed.success) throw new AppError("INVALID_REQUEST", { message: parsed.error.message });
   const args = parsed.data;
-  // Checked again on apply: what was true at the preview may not be now.
-  const summary = await spec.preview(ctx, args);
-  const sign = (window: number) => confirmToken(ctx, name, args, window);
+  const argsJson = canonicalJson(args);
+  const key = await confirmKey(ctx.env);
+  const message = (window: number) =>
+    new TextEncoder().encode(["ops-confirm", ctx.operatorId, name, argsJson, window].join("\n"));
   const window = Math.floor(now / WINDOW_MS);
-  if (!confirm) return { preview: summary, confirm: await sign(window) };
-  const valid = (await sign(window)) === confirm || (await sign(window - 1)) === confirm;
-  if (!valid) throw new AppError("OPS_CONFIRM_INVALID");
+  if (confirm) {
+    const mac = decodeToken(confirm);
+    const valid =
+      mac !== null &&
+      ((await crypto.subtle.verify("HMAC", key, mac, message(window))) ||
+        (await crypto.subtle.verify("HMAC", key, mac, message(window - 1))));
+    if (!valid) throw new AppError("OPS_CONFIRM_INVALID");
+  }
+  // Run on apply too: what was true at the preview may not be now.
+  const summary = await spec.preview(ctx, args);
+  if (!confirm) {
+    const mac = await crypto.subtle.sign("HMAC", key, message(window));
+    return { preview: summary, confirm: base64url(new Uint8Array(mac)) };
+  }
 
   const result = await spec.apply(ctx, args);
   await ctx.db.insert(schema.opsAudit).values({
     operatorId: ctx.operatorId,
     action: name,
-    args: canonical(args),
+    args: argsJson,
     summary,
     at: new Date(now),
   });
@@ -270,24 +280,20 @@ export async function opsAuditLog(db: Db, limit: number) {
   }));
 }
 
-async function confirmToken(ctx: ActionContext, name: string, args: unknown, window: number) {
-  const key = await crypto.subtle.importKey(
+function confirmKey(env: Env) {
+  return crypto.subtle.importKey(
     "raw",
-    new TextEncoder().encode(ctx.env.BETTER_AUTH_SECRET),
+    new TextEncoder().encode(env.BETTER_AUTH_SECRET),
     { name: "HMAC", hash: "SHA-256" },
     false,
-    ["sign"],
+    ["sign", "verify"],
   );
-  const message = ["ops-confirm", ctx.operatorId, name, canonical(args), window].join("\n");
-  const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message));
-  return Buffer.from(mac).toString("base64url");
 }
 
-/** JSON with keys sorted at every level, so the same arguments always sign the same. */
-function canonical(value: unknown): string {
-  return JSON.stringify(value, (_key, inner: unknown) =>
-    inner && typeof inner === "object" && !Array.isArray(inner)
-      ? Object.fromEntries(Object.entries(inner).sort(([a], [b]) => a.localeCompare(b)))
-      : inner,
-  );
+function decodeToken(token: string) {
+  try {
+    return fromBase64url(token);
+  } catch {
+    return null;
+  }
 }

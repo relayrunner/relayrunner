@@ -1043,19 +1043,6 @@ export async function decideRoute(
   return { runner: null, reason: noRunnerReason(job, skipped), skipped, notInOrder };
 }
 
-export const ROUTING_PAUSED_TEXT =
-  "An operator paused routing for this workspace, and this job names no GitHub-hosted runner to run on instead.";
-
-/**
- * Where a job goes while an operator has paused its workspace's routing (workspace_routing_pause):
- * its GitHub-hosted label, as if the runner order were only that step with no limits, or nowhere.
- */
-export function pausedRoute(job: RelayInputs): RouteDecision {
-  if (job.github.length === 1 && !unsized(job.github))
-    return { runner: job.github[0], step: "github", skipped: [], notInOrder: [] };
-  return { runner: null, reason: ROUTING_PAUSED_TEXT, skipped: [], notInOrder: [] };
-}
-
 // An `auto` input that no label of the job's size replaced (resolveAutoInputs).
 const unsized = (labels: string[]) => labels.length === 1 && labels[0] === AUTO;
 

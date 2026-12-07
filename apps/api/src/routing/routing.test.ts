@@ -1,7 +1,6 @@
 import { machineRunnerName } from "@relayrunner/machine-protocol";
 import {
   relayInputs,
-  type RelayInputs,
   type RunnerKey,
   type RunnerOrder,
   runnerOrderSchema,
@@ -11,8 +10,6 @@ import type { MinutesUsage } from "./minutes-rule.ts";
 import { describe, expect, test, vi } from "vitest";
 import {
   admits,
-  pausedRoute,
-  ROUTING_PAUSED_TEXT,
   canClaim,
   mayReroute,
   chooseAndHold,
@@ -2145,24 +2142,5 @@ describe("decideRoute with a Groundbox step", () => {
     expect(failed.runner === null && failed.reason).toContain(
       "acme has used 2,900 of its 3,000 free Groundbox minutes (96%), past the 80% limit",
     );
-  });
-});
-
-describe("pausedRoute", () => {
-  const job = (github: string[]) =>
-    ({ github, machine: ["self-hosted"], blacksmith: [], depot: [] }) as unknown as RelayInputs;
-
-  test("sends the job to its GitHub-hosted label and skips the runner order", () => {
-    expect(pausedRoute(job(["ubuntu-latest"]))).toEqual({
-      runner: "ubuntu-latest",
-      step: "github",
-      skipped: [],
-      notInOrder: [],
-    });
-  });
-
-  test("fails the relay when the job has no GitHub-hosted label", () => {
-    expect(pausedRoute(job([]))).toMatchObject({ runner: null, reason: ROUTING_PAUSED_TEXT });
-    expect(pausedRoute(job(["auto"]))).toMatchObject({ runner: null });
   });
 });

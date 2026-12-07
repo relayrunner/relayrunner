@@ -148,7 +148,7 @@ describe("ops MCP server", () => {
   });
 
   test("sends a change's arguments and confirm token to the API's action route", async () => {
-    const { env, asked, bodies } = fakeEnv({
+    const { env, bodies } = fakeEnv({
       "/api/ops/actions/pause_routing": { preview: "Pause routing", confirm: "t" },
     });
     const preview = await toolResult(
@@ -159,7 +159,6 @@ describe("ops MCP server", () => {
       confirm: "t",
     });
     await rpc(env, call("pause_routing", { workspace_id: "w1", paused: true, confirm: "t" }));
-    expect(asked.filter((path) => path.startsWith("/api/ops/actions"))).toHaveLength(2);
     expect(bodies).toEqual([
       { args: { paused: true, workspaceId: "w1" } },
       { args: { paused: true, workspaceId: "w1" }, confirm: "t" },

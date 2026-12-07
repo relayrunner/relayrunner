@@ -5,7 +5,7 @@ import * as testing from "./testing.ts";
 import { agentFlows } from "./testing-agent.ts";
 import { createDb } from "./db/index.ts";
 import { archiveDeadLetter, getDeadLetter } from "./ingest/dead-letters.ts";
-import { routingPaused } from "./operator/routing-pause.ts";
+import { routingOrder, routingPaused } from "./operator/routing-pause.ts";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 
 let env: Env;
@@ -171,7 +171,7 @@ describe("/api/ops", () => {
   });
 });
 
-function act(token: string, action: string, args: unknown, confirm?: string) {
+function act(token: string, action: string, args: unknown, confirm?: string, on: Env = env) {
   return app.request(
     `/api/ops/actions/${action}`,
     {
@@ -179,16 +179,16 @@ function act(token: string, action: string, args: unknown, confirm?: string) {
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify({ args, confirm }),
     },
-    env,
+    on,
   );
 }
 
 /** Previews the action, then applies it with the preview's token. */
-async function confirmAct(token: string, action: string, args: unknown) {
-  const preview = await act(token, action, args);
+async function confirmAct(token: string, action: string, args: unknown, on: Env = env) {
+  const preview = await act(token, action, args, undefined, on);
   expect(preview.status, await preview.clone().text()).toBe(200);
   const { confirm } = (await preview.json()) as { confirm: string };
-  const applied = await act(token, action, args, confirm);
+  const applied = await act(token, action, args, confirm, on);
   expect(applied.status, await applied.clone().text()).toBe(200);
   return (await applied.json()) as { applied: string; result: unknown };
 }
@@ -250,12 +250,18 @@ describe("ops actions", () => {
       reason: "runaway retries",
     });
     expect(await paused()).toMatchObject({ operatorId: op.user.id, reason: "runaway retries" });
+    // New picks walk only GitHub-hosted while it lasts.
+    const walked = await routingOrder(createDb(env.DB), op.workspace.id, 1);
+    expect(walked.order).toEqual({ steps: [{ key: "github" }] });
     // Pausing twice says so instead of doing nothing.
     expect(
       (await act(op.token, "pause_routing", { workspaceId: op.workspace.id, paused: true })).status,
     ).toBe(400);
     await confirmAct(op.token, "pause_routing", { workspaceId: op.workspace.id, paused: false });
     expect(await paused()).toBeNull();
+    expect((await routingOrder(createDb(env.DB), op.workspace.id, 1)).order.steps).not.toEqual([
+      { key: "github" },
+    ]);
   });
 
   test("reads as not paused before the pause table's migration has run", async () => {
@@ -285,22 +291,8 @@ describe("ops actions", () => {
       expect.arrayContaining([a.id, b.id]),
     );
 
-    const actIn = (action: string, args: unknown, confirm?: string) =>
-      app.request(
-        `/api/ops/actions/${action}`,
-        {
-          method: "POST",
-          headers: { authorization: `Bearer ${op.token}`, "content-type": "application/json" },
-          body: JSON.stringify({ args, confirm }),
-        },
-        queueEnv,
-      );
-    const preview = (await (await actIn("replay_dead_letter", { id: a.id })).json()) as {
-      preview: string;
-      confirm: string;
-    };
-    expect(preview.preview).toContain("acme/app");
-    expect((await actIn("replay_dead_letter", { id: a.id }, preview.confirm)).status).toBe(200);
+    const { applied } = await confirmAct(op.token, "replay_dead_letter", { id: a.id }, queueEnv);
+    expect(applied).toContain("acme/app");
     expect(sent).toHaveLength(1);
 
     await confirmAct(op.token, "discard_dead_letter", { id: b.id });

@@ -18,12 +18,17 @@ export function opsApi(env: Env, token: string): OpsApi {
     for (const [key, value] of Object.entries(query)) {
       if (value !== undefined) url.searchParams.set(key, String(value));
     }
-    const headers: Record<string, string> = { authorization: `Bearer ${token}` };
-    if (body !== undefined) headers["content-type"] = "application/json";
-    const response = await env.API.fetch(url, {
-      headers,
-      ...(body !== undefined && { method: "POST", body: JSON.stringify(body) }),
-    });
+    const authorization = `Bearer ${token}`;
+    const response = await env.API.fetch(
+      url,
+      body === undefined
+        ? { headers: { authorization } }
+        : {
+            method: "POST",
+            headers: { authorization, "content-type": "application/json" },
+            body: JSON.stringify(body),
+          },
+    );
     if (!response.ok) throw parseError(await response.json().catch(() => null), response.status);
     return response.json();
   };
