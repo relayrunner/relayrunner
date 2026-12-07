@@ -96,6 +96,8 @@ function sampleProviderAccount(fields: Record<string, unknown> = {}, id = "groun
         termsUrl: "https://groundbox.dev/legal/terms",
         zeroDataRetention: "yes",
         soc2: "in_progress",
+        region: "other",
+        regionOther: "US and EU",
         subprocessors: "Amazon Web Services (compute, US)\nCloudflare (network)\nStripe (billing)",
       },
       ...fields,

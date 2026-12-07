@@ -31,6 +31,10 @@ export type ZeroDataRetention = (typeof ZERO_DATA_RETENTION)[number];
 export const SOC2_STATUSES = ["type_2", "type_1", "in_progress", "none"] as const;
 export type Soc2Status = (typeof SOC2_STATUSES)[number];
 
+/** Where the provider runs jobs and keeps their data. Other comes with the provider's own words. */
+export const PROVIDER_REGIONS = ["us", "eu", "other"] as const;
+export type ProviderRegion = (typeof PROVIDER_REGIONS)[number];
+
 /** What a provider says about its policies and audits. Null where it hasn't said. */
 export interface ProviderCompliance {
   dataPolicyUrl: string | null;
@@ -38,6 +42,9 @@ export interface ProviderCompliance {
   termsUrl: string | null;
   zeroDataRetention: ZeroDataRetention | null;
   soc2: Soc2Status | null;
+  region: ProviderRegion | null;
+  /** The region in the provider's words, when it's Other. */
+  regionOther: string | null;
   /** Written by hand, one per line. */
   subprocessors: string | null;
 }
@@ -48,6 +55,8 @@ export const NO_COMPLIANCE: ProviderCompliance = {
   termsUrl: null,
   zeroDataRetention: null,
   soc2: null,
+  region: null,
+  regionOther: null,
   subprocessors: null,
 };
 
@@ -93,6 +102,8 @@ export interface ProviderRow {
   termsUrl?: string | null;
   zeroDataRetention?: ZeroDataRetention | null;
   soc2?: Soc2Status | null;
+  region?: ProviderRegion | null;
+  regionOther?: string | null;
   subprocessors?: string | null;
   updatedBy: string;
   updatedAt: string;
@@ -139,6 +150,8 @@ export function providerCatalog(rows: ProviderRow[]): CatalogProvider[] {
       termsUrl: row.termsUrl ?? null,
       zeroDataRetention: row.zeroDataRetention ?? null,
       soc2: row.soc2 ?? null,
+      region: row.region ?? null,
+      regionOther: row.regionOther ?? null,
       subprocessors: row.subprocessors ?? null,
     },
     // Kept from code: operators don't edit it.

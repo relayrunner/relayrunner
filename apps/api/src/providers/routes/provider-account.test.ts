@@ -120,6 +120,8 @@ describe("/api/provider-account", () => {
       termsUrl: "",
       zeroDataRetention: "yes",
       soc2: "type_2",
+      region: "other",
+      regionOther: "Asia Pacific",
       subprocessors: "  AWS\nCloudflare  ",
     };
     const res = await account(cookie, compliance, "PUT", "/compliance");
@@ -149,6 +151,14 @@ describe("/api/provider-account", () => {
     expect((await bad({ soc2: "type_3" })).status).toBe(400);
     expect((await bad({ zeroDataRetention: "maybe" })).status).toBe(400);
     expect((await bad({ termsUrl: "http://plain" })).status).toBe(400);
+    expect((await bad({ region: "mars" })).status).toBe(400);
+    expect((await bad({ regionOther: "" })).status).toBe(400);
+    // Only Other keeps its name.
+    const us = await account(cookie, { ...compliance, region: "us" }, "PUT", "/compliance");
+    expect(((await us.json()) as Account).provider.compliance).toMatchObject({
+      region: "us",
+      regionOther: null,
+    });
     const member = await testing.joinWorkspace(env, workspace.id, "member");
     expect((await account(member.cookie, compliance, "PUT", "/compliance")).status).toBe(403);
   });

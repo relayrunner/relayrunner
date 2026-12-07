@@ -1,6 +1,7 @@
 import {
   NO_COMPLIANCE,
   type ProviderCompliance,
+  type ProviderRegion,
   type Soc2Status,
   type ZeroDataRetention,
 } from "@relayrunner/providers/catalog";
@@ -174,6 +175,8 @@ type ComplianceForm = {
   termsUrl: string;
   zeroDataRetention: ZeroDataRetention | "unset";
   soc2: Soc2Status | "unset";
+  region: ProviderRegion | "unset";
+  regionOther: string;
   subprocessors: string;
 };
 
@@ -185,6 +188,8 @@ const complianceOf = ({ provider }: ProviderAccount): ComplianceForm => {
     termsUrl: c.termsUrl ?? "",
     zeroDataRetention: c.zeroDataRetention ?? "unset",
     soc2: c.soc2 ?? "unset",
+    region: c.region ?? "unset",
+    regionOther: c.regionOther ?? "",
     subprocessors: c.subprocessors ?? "",
   };
 };
@@ -195,6 +200,8 @@ const toCompliance = (form: ComplianceForm): ProviderCompliance => ({
   termsUrl: form.termsUrl || null,
   zeroDataRetention: form.zeroDataRetention === "unset" ? null : form.zeroDataRetention,
   soc2: form.soc2 === "unset" ? null : form.soc2,
+  region: form.region === "unset" ? null : form.region,
+  regionOther: form.region === "other" ? form.regionOther || null : null,
   subprocessors: form.subprocessors || null,
 });
 
@@ -216,6 +223,13 @@ const SOC2_OPTIONS: { value: ComplianceForm["soc2"]; label: string }[] = [
   { value: "type_1", label: "Type 1" },
   { value: "in_progress", label: "In progress" },
   { value: "none", label: "None" },
+];
+
+const REGION_OPTIONS: { value: ComplianceForm["region"]; label: string }[] = [
+  { value: "unset", label: "Not set" },
+  { value: "us", label: "US" },
+  { value: "eu", label: "EU" },
+  { value: "other", label: "Other" },
 ];
 
 function ComplianceSection({ account, manager, onChange }: SectionProps) {
@@ -299,6 +313,38 @@ function ComplianceSection({ account, manager, onChange }: SectionProps) {
                   </SelectContent>
                 </Select>
               </Field>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Region">
+                <Select
+                  disabled={!manager}
+                  value={form.region}
+                  onValueChange={(value) => set("region", value as ComplianceForm["region"])}
+                >
+                  <SelectTrigger className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {REGION_OPTIONS.map(({ value, label }) => (
+                      <SelectItem key={value} value={value}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+              {form.region === "other" && (
+                <Field label="Other region">
+                  <Input
+                    required
+                    maxLength={100}
+                    placeholder="Asia Pacific"
+                    disabled={!manager}
+                    value={form.regionOther}
+                    onChange={(e) => set("regionOther", e.target.value)}
+                  />
+                </Field>
+              )}
             </div>
             <Field label="Subprocessors">
               <Textarea

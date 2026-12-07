@@ -10,6 +10,7 @@ import {
   FIXED_STATUS,
   NO_COMPLIANCE,
   type ProviderCompliance,
+  PROVIDER_REGIONS,
   type ProviderStatus,
   SOC2_STATUSES,
   ZERO_DATA_RETENTION,
@@ -33,20 +34,32 @@ export const url = optional(
 );
 
 /** A provider's policy links, data retention, SOC 2 status and subprocessors. Blank is null. */
-export const ComplianceBody = z.object({
-  dataPolicyUrl: url,
-  privacyPolicyUrl: url,
-  termsUrl: url,
-  zeroDataRetention: z
-    .enum(ZERO_DATA_RETENTION)
-    .nullish()
-    .transform((v) => v ?? null),
-  soc2: z
-    .enum(SOC2_STATUSES)
-    .nullish()
-    .transform((v) => v ?? null),
-  subprocessors: optionalText(2000),
-});
+export const ComplianceBody = z
+  .object({
+    dataPolicyUrl: url,
+    privacyPolicyUrl: url,
+    termsUrl: url,
+    zeroDataRetention: z
+      .enum(ZERO_DATA_RETENTION)
+      .nullish()
+      .transform((v) => v ?? null),
+    soc2: z
+      .enum(SOC2_STATUSES)
+      .nullish()
+      .transform((v) => v ?? null),
+    region: z
+      .enum(PROVIDER_REGIONS)
+      .nullish()
+      .transform((v) => v ?? null),
+    regionOther: optionalText(100),
+    subprocessors: optionalText(2000),
+  })
+  // Other needs its name, and only Other keeps one.
+  .refine((body) => body.region !== "other" || body.regionOther)
+  .transform((body) => ({
+    ...body,
+    regionOther: body.region === "other" ? body.regionOther : null,
+  }));
 
 /** Everything a provider's row holds that someone can edit. */
 export interface ProviderFields {
