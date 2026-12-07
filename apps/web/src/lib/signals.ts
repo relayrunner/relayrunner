@@ -3,78 +3,37 @@ import { api } from "@/lib/api";
 import { triggerText } from "@/lib/runs";
 import { reportQuery, type TimeRange } from "@/lib/time-range";
 import { plural } from "@/lib/job-times";
-export type SignalArea = "speed" | "cost" | "complexity";
-export type SignalId =
-  | "no-concurrency"
-  | "same-commit"
-  | "short-jobs"
-  | "queue-waits"
-  | "slowest-job"
-  | "flaky-jobs"
-  | "runner-failures"
-  | "serial-setup"
-  | "service-waits"
-  | "docs-changes"
-  | "wide-fanout";
+import type {
+  Signal,
+  SignalArea,
+  SignalBreakdown as Breakdown,
+  SignalBreakdownBy as BreakdownBy,
+  SignalBreakdownRow as BreakdownRow,
+  SignalId,
+  SignalRow,
+  SignalRowRef,
+  SignalRun,
+  SignalRunsReport,
+  SignalsReport as ApiSignalsReport,
+  SignalTrend,
+} from "@relayrunner/api-types";
 
-/** One repo and workflow (or workflow › job) a signal affects. Money is USD. */
-export type SignalRow = {
-  repository: string;
-  subject: string;
-  workflowPath: string | null;
-  /** On Waiting for a runner rows, the runner the jobs went to, for its panel. */
-  runnerKey: string | null;
-  /** On runner rows, the runs-on labels the subject names. */
-  labels: string[] | null;
-  /** On runner rows for jobs RelayRunner routed to a runner added from GitHub, its name. */
-  runnerName: string | null;
-  count: number;
-  minutes: number;
-  cost: number;
+export type {
+  Breakdown,
+  BreakdownBy,
+  BreakdownRow,
+  Signal,
+  SignalArea,
+  SignalId,
+  SignalRow,
+  SignalRowRef,
+  SignalRun,
+  SignalRunsReport,
+  SignalTrend,
 };
 
-export type Signal = {
-  id: SignalId;
-  area: SignalArea;
-  count: number;
-  minutes: number;
-  cost: number;
-  rows: SignalRow[];
-};
-
-export type BreakdownBy = "person" | "repository" | "workflow" | "branch" | "trigger" | "path";
-
-/** One login, repo, workflow, branch, trigger or folder and the jobs it ran. Money is USD. */
-export type BreakdownRow = {
-  /** A trigger is an event name, or "rerun"; a folder is ROOT_FOLDER for files at the root. */
-  name: string;
-  /** The workflow's or folder's repository, on workflow and path rows. */
-  repository: string | null;
-  workflowPath: string | null;
-  runs: number;
-  minutes: number;
-  cost: number;
-};
-
-export type Breakdown = {
-  /** The most time first. */
-  rows: BreakdownRow[];
-  /** Everything else, summed. */
-  other: { runs: number; minutes: number; cost: number } | null;
-};
-
-/** A filter's job minutes per UTC day, oldest first, and the same days of the range before. */
-export type SignalTrend = { minutes: number[]; previous: number[] | null };
-
-/** GET /api/signals: the signals over the threshold, the most time first, and the Breakdown. */
-export type SignalsReport = {
-  days: number;
-  totals: { jobs: number; minutes: number; cost: number };
-  signals: Signal[];
-  breakdown: Record<BreakdownBy, Breakdown>;
-  /** On a filtered page; null when the filter is on more than one view. */
-  trend?: SignalTrend | null;
-};
+/** GET /api/signals as the page asks for it: always with the Breakdown. */
+export type SignalsReport = ApiSignalsReport & { breakdown: Record<BreakdownBy, Breakdown> };
 
 /**
  * What the page narrows to, as the URL and the API name it: Breakdown values, a workflow or folder
@@ -95,32 +54,6 @@ export function rowFilter(by: BreakdownBy, row: BreakdownRow): SignalFilter {
     return { repo: row.repository ?? undefined, [by]: row.name };
   return { [by === "repository" ? "repo" : by]: row.name };
 }
-
-/** One run attempt behind a signal row (GET /api/signals/runs). Times are epoch ms. */
-export type SignalRun = {
-  repositoryId: number;
-  repository: string;
-  runId: number;
-  runAttempt: number;
-  /** The job the signal is about, on job signals. */
-  jobId: number | null;
-  workflow: string | null;
-  title: string | null;
-  event: string | null;
-  branch: string | null;
-  sha: string | null;
-  actor: string | null;
-  conclusion: string | null;
-  startedAt: number | null;
-  /** The part of the run the signal counts. */
-  runMs: number;
-  cost: number;
-};
-
-export type SignalRunsReport = { days: number; runs: SignalRun[]; total: number };
-
-/** A signal row, as the runs panel names it. */
-export type SignalRowRef = { signal: SignalId; repository: string; subject: string };
 
 /** The Breakdown's views, in the order the page offers them. */
 export const BREAKDOWN_VIEWS: { value: BreakdownBy; label: string }[] = [

@@ -11,12 +11,8 @@ import {
   recordWorkflowRun,
   type PerformanceReport,
   type LiveJobs,
-  type Run,
-  type RunHeader,
-  type RunJob,
-  type RunsReport,
 } from "./runs.ts";
-import type { HistoryJob } from "./job-times.ts";
+import type { HistoryJob, Run, RunHeader, RunJob, RunsReport } from "@relayrunner/api-types";
 import * as testing from "../testing.ts";
 import type { ArchivedRun } from "../ingest/archive.ts";
 

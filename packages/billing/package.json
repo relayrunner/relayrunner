@@ -1,0 +1,17 @@
+{
+  "name": "@relayrunner/billing",
+  "private": true,
+  "license": "Apache-2.0",
+  "version": "0.0.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./log": "./src/log.ts"
+  },
+  "dependencies": {
+    "@relayrunner/errors": "workspace:*",
+    "@relayrunner/log": "workspace:*",
+    "stripe": "^23.2.0"
+  }
+}

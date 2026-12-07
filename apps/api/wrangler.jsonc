@@ -56,6 +56,9 @@
     "DASHBOARD_URL": "https://app.relayrunner.dev",
     // The MCP server (apps/agents). Agent access tokens are issued for this URL only (src/auth/agent-auth.ts).
     "AGENTS_MCP_URL": "https://agents.relayrunner.app/mcp",
+    // The operator MCP server (apps/ops), on the same host: a second OAuth resource for operators.
+    // Must match MCP_URL in apps/ops/wrangler.jsonc.
+    "OPS_MCP_URL": "https://agents.relayrunner.app/ops",
     // Sender for transactional email; must stay in send_email's allowed_sender_addresses below.
     "EMAIL_FROM": "noreply@send.relayrunner.app",
     // Agent feedback from the MCP server's send_feedback tool (src/operator/feedback.ts) is emailed here.

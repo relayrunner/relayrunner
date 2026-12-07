@@ -42,6 +42,20 @@ import {
   notLike,
   sql,
 } from "drizzle-orm";
+import {
+  SIGNAL_BREAKDOWNS,
+  SIGNALS,
+  type Signal,
+  type SignalBreakdown,
+  type SignalBreakdownBy,
+  type SignalBreakdownRow,
+  type SignalId,
+  type SignalRowRef,
+  type SignalRun,
+  type SignalRunsReport,
+  type SignalsReport,
+  type SignalTrend,
+} from "@relayrunner/api-types";
 import type { PriceBook } from "@relayrunner/providers";
 import { changedRows, jsonStatements } from "../db/changed-rows.ts";
 import { type Db, createDb, schema } from "../db/index.ts";
@@ -60,53 +74,12 @@ import {
   type StepTime,
 } from "./step-phases.ts";
 
-export type SignalArea = "speed" | "cost" | "complexity";
-
-/** Every signal, by the area it answers to. The page's titles and copy live in the web app. */
-export const SIGNALS = {
-  // Runs that kept going after a newer run of the same workflow started on the same branch.
-  "no-concurrency": "cost",
-  // A commit that ran a workflow from both push and pull_request: the push run is the extra one.
-  "same-commit": "cost",
-  // Jobs under a minute on a billed runner, which pay for the rest of the minute.
-  "short-jobs": "cost",
-  // Jobs that waited over a minute for a runner to take them, by runs-on labels.
-  "queue-waits": "speed",
-  // A job that ran alongside others in its run and kept the run going after they all finished.
-  "slowest-job": "speed",
-  // Jobs that failed in one of their steps and then passed when the run was tried again.
-  "flaky-jobs": "speed",
-  // Jobs whose runner failed them before any of their steps started, by runs-on labels.
-  "runner-failures": "speed",
-  // Jobs whose package installs, system packages or image pulls ran one after another, though they
-  // could run at once with `parallel`.
-  "serial-setup": "speed",
-  // Jobs that sat in a step waiting for a service to start, which a `background` step started
-  // earlier would have had ready.
-  "service-waits": "speed",
-  // Runs for pull requests that only changed docs, or, where we haven't read a run's files, for
-  // commits or pull requests titled as docs changes (docs: in Conventional Commits).
-  "docs-changes": "complexity",
-  // Runs on a branch other than the default that started FANOUT_JOBS jobs or more.
-  "wide-fanout": "complexity",
-} as const satisfies Record<string, SignalArea>;
-
-export type SignalId = keyof typeof SIGNALS;
-
-/**
- * How the Breakdown splits counted jobs. The repository view sums the workflow view. The path view
- * holds only pull request runs whose files we read, each under every folder it changed, so its
- * rows overlap.
- */
-export const BREAKDOWNS = ["person", "workflow", "branch", "trigger", "path"] as const;
-export type BreakdownBy = (typeof BREAKDOWNS)[number] | "repository";
-
 /**
  * What a filtered page narrows to: a Breakdown value, by view. Each is a fact about the whole run,
  * so a run's jobs all match or none do. A workflow is matched by name and a path is a folder of
  * one repo, so both come with their repo.
  */
-export type SignalFilter = Partial<Record<BreakdownBy, string>>;
+export type SignalFilter = Partial<Record<SignalBreakdownBy, string>>;
 
 /**
  * A report's whole UTC days, as signal_day keeps them: `start` up to `end` (UTC midnights), and
@@ -555,7 +528,7 @@ class DayBreakdown {
     } & Record<"person" | "branch" | "trigger", string | null>,
     sums: DaySums,
   ) {
-    for (const by of BREAKDOWNS) {
+    for (const by of SIGNAL_BREAKDOWNS) {
       const perRepo = by === "workflow" || by === "path";
       const key = perRepo
         ? { ...where, signal: `by-${by}` }
@@ -595,7 +568,7 @@ type Value = DaySums & { path: string | null };
 // The Breakdown values a job counts under in one view: every folder its pull request changed in
 // the path view (none without read files, the rest's empty subject without listed ones).
 function subjectsOf(
-  by: (typeof BREAKDOWNS)[number],
+  by: (typeof SIGNAL_BREAKDOWNS)[number],
   job: { areas: string[] | null } & Record<
     "person" | "workflow" | "branch" | "trigger",
     string | null
@@ -991,9 +964,6 @@ type RowKey = Pick<InsertRow, "day" | "signal" | "repositoryId" | "subject"> & {
   runnerKey?: string | null;
 };
 
-/** One signal's row: a repo and its workflow, job or runner. */
-export type SignalRowRef = { signal: SignalId; repository: string; subject: string };
-
 /** A run attempt behind a signal row, and the job in it when the signal is about one job. */
 type RunRef = { runId: number; runAttempt: number; jobId: number | null };
 
@@ -1039,84 +1009,6 @@ class Rows implements Sink {
   values() {
     return [...this.#rows.values()].map((row) => ({ ...row, cost: cents(row.cost) }));
   }
-}
-
-export interface SignalRow {
-  repository: string;
-  /** The workflow, or "workflow › job". */
-  subject: string;
-  workflowPath: string | null;
-  /** On queue-waits rows, the runner's Job times environment key, for its panel. */
-  runnerKey: string | null;
-  /** On runner rows (queue-waits, runner-failures), the runs-on labels the subject names. */
-  labels: string[] | null;
-  /**
-   * On runner rows for jobs RelayRunner routed to a runner added from GitHub, that runner's name.
-   * Those jobs asked for the label RelayRunner added to it (`rr-runner-<hex>`), which isn't the
-   * person's, so `labels` leaves it out.
-   */
-  runnerName: string | null;
-  count: number;
-  minutes: number;
-  /** Estimated USD. */
-  cost: number;
-}
-
-export interface Signal {
-  id: SignalId;
-  area: SignalArea;
-  count: number;
-  minutes: number;
-  cost: number;
-  /** The rows with the most time first, at most MAX_ROWS. */
-  rows: SignalRow[];
-}
-
-export interface BreakdownRow {
-  /**
-   * A login, workflow, branch, trigger (an event name, or "rerun"), folder (ROOT_AREA for files at
-   * the root) or repository.
-   */
-  name: string;
-  /** The workflow's or folder's repository, on workflow and path rows. */
-  repository: string | null;
-  workflowPath: string | null;
-  runs: number;
-  minutes: number;
-  /** Estimated USD. */
-  cost: number;
-}
-
-export interface Breakdown {
-  /** The most time first, at most MAX_BREAKDOWN_ROWS. */
-  rows: BreakdownRow[];
-  /** Everything past those rows, and jobs whose run we never saw. */
-  other: { runs: number; minutes: number; cost: number } | null;
-}
-
-export interface SignalsReport {
-  days: number;
-  /** Every counted job in the range, for the area summaries. */
-  totals: { jobs: number; minutes: number; cost: number };
-  /** Signals over the threshold, the most time first. */
-  signals: Signal[];
-  /**
-   * Every counted job split by who started it, repo, workflow, branch and trigger, and pull request
-   * runs by the folders they changed. Left out when the caller asks for signals only.
-   */
-  breakdown?: Record<BreakdownBy, Breakdown>;
-  /** On a filtered page, the filter's minutes per day against the range before. */
-  trend?: SignalTrend | null;
-}
-
-export interface SignalTrend {
-  /** Job minutes per UTC day over the range, oldest first. */
-  minutes: number[];
-  /**
-   * As many days of the range before (the same days of last month for this month), or null when no
-   * rollup goes back that far.
-   */
-  previous: number[] | null;
 }
 
 /**
@@ -1221,7 +1113,7 @@ function summarize(found: FoundRow[], days: number, breakdown: boolean): Signals
       totals.cost += cost;
       continue;
     }
-    const by = BREAKDOWNS.find((view) => row.signal === `by-${view}`);
+    const by = SIGNAL_BREAKDOWNS.find((view) => row.signal === `by-${view}`);
     if (by) {
       if (breakdown) breakdowns.add(by, row, { runs: Number(row.count), minutes, cost });
       continue;
@@ -1335,35 +1227,6 @@ async function filterTrend(
     if (index >= 0 && index < days) series[index] = Math.round(Number(row.runMs) / 60_000);
   }
   return { minutes, previous: rolledUpBefore ? previous : null };
-}
-
-/** One run attempt behind a signal row. Times are epoch ms; money is USD. */
-export interface SignalRun {
-  repositoryId: number;
-  repository: string;
-  runId: number;
-  runAttempt: number;
-  /** The job the signal is about, on job signals, to open in the run. */
-  jobId: number | null;
-  workflow: string | null;
-  title: string | null;
-  event: string | null;
-  branch: string | null;
-  sha: string | null;
-  actor: string | null;
-  conclusion: string | null;
-  startedAt: number | null;
-  /** The part of the run the signal counts, as on its row. */
-  runMs: number;
-  cost: number;
-}
-
-export interface SignalRunsReport {
-  days: number;
-  /** Newest first, at most MAX_RUNS. */
-  runs: SignalRun[];
-  /** Every run behind the row, listed or not. */
-  total: number;
 }
 
 // Runs a signal row lists.
@@ -1494,18 +1357,18 @@ class RunHits implements Sink {
 }
 
 type BreakdownSums = { runs: number; minutes: number; cost: number };
-type BreakdownName = Pick<BreakdownRow, "name" | "repository" | "workflowPath">;
+type BreakdownName = Pick<SignalBreakdownRow, "name" | "repository" | "workflowPath">;
 
 // The Breakdown's views summed from signal_day rows over the range. Logins, branches and triggers
 // are stored for the whole installation; workflows and folders per repo, and the repository view
 // sums the workflows. Empty names are the rest of a day's values, and go to `other`.
 class Breakdowns {
-  #views = new Map<BreakdownBy, Map<string, BreakdownRow>>(
-    [...BREAKDOWNS, "repository" as const].map((by) => [by, new Map()]),
+  #views = new Map<SignalBreakdownBy, Map<string, SignalBreakdownRow>>(
+    [...SIGNAL_BREAKDOWNS, "repository" as const].map((by) => [by, new Map()]),
   );
 
   add(
-    by: (typeof BREAKDOWNS)[number],
+    by: (typeof SIGNAL_BREAKDOWNS)[number],
     row: { repository: string; subject: string; workflowPath: string | null },
     sums: BreakdownSums,
   ) {
@@ -1525,7 +1388,7 @@ class Breakdowns {
     );
   }
 
-  #sum(by: BreakdownBy, id: string, name: BreakdownName, sums: BreakdownSums) {
+  #sum(by: SignalBreakdownBy, id: string, name: BreakdownName, sums: BreakdownSums) {
     const view = this.#views.get(by)!;
     const found = view.get(id) ?? { ...name, runs: 0, minutes: 0, cost: 0 };
     found.workflowPath ??= name.workflowPath;
@@ -1548,13 +1411,13 @@ class Breakdowns {
         }),
         { runs: 0, minutes: 0, cost: 0 },
       );
-      const breakdown: Breakdown = {
+      const breakdown: SignalBreakdown = {
         rows: named.slice(0, MAX_BREAKDOWN_ROWS).map(rounded),
         other: rest.length ? rounded(other) : null,
       };
       return [by, breakdown] as const;
     });
-    return Object.fromEntries(entries) as Record<BreakdownBy, Breakdown>;
+    return Object.fromEntries(entries) as Record<SignalBreakdownBy, SignalBreakdown>;
   }
 }
 

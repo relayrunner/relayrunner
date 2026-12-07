@@ -7,11 +7,10 @@ import {
   enqueueSignalRollups,
   lastUtcDays,
   rollUpSignals,
-  type SignalRunsReport,
   stepSignals,
-  type SignalsReport,
   utcDaysOf,
 } from "./signals.ts";
+import type { SignalRunsReport, SignalsReport } from "@relayrunner/api-types";
 import { withPrior } from "./report-window.ts";
 import * as testing from "../testing.ts";
 

@@ -1,5 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
+import {
+  isNotificationType,
+  NOTIFICATION_TYPES,
+  type NotificationType,
+} from "@relayrunner/email/catalog";
 import { PageHeader } from "@/components/page-header";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { errorText } from "@/lib/api";
@@ -15,57 +20,14 @@ export const Route = createFileRoute("/_authed/_workspace/settings/notifications
   component: NotificationSettingsPage,
 });
 
-// What each email is. The API lists them in order, operator alerts only for operators.
-const EMAILS: Record<string, { label: string; description: string }> = {
-  "machine-connected": {
-    label: "Machine connected",
-    description: "When you connect a new machine with the CLI.",
-  },
-  "integration-problem": {
-    label: "Integration problems",
-    description:
-      "When an integration in a workspace you own or admin stops working, like the GitHub App being paused or a provider rejecting its token.",
-  },
-  "runner-offline": {
-    label: "Offline runners",
-    description: "When a shared runner that isn't a laptop stays offline for 15 minutes.",
-  },
-  "runner-problem": {
-    label: "Runner problems",
-    description:
-      "When a shared runner is low on disk or was removed on GitHub, or a runner keeps failing jobs in setup.",
-  },
-  "routing-problem": {
-    label: "Jobs that can't be routed",
-    description: "When 3 or more jobs in an hour find no runner in your order they can use.",
-  },
-  "weekly-digest": {
-    label: "Weekly CI digest",
-    description:
-      "On Mondays, last week's CI minutes, spend and what changed, for each workspace you own or admin.",
-  },
-  feedback: {
-    label: "Feedback",
-    description: "When someone sends feedback from the dashboard or an agent.",
-  },
-  "dead-letter-alert": {
-    label: "Webhook failures",
-    description: "When GitHub webhooks keep failing to process.",
-  },
-  "health-alert": {
-    label: "Failing tasks",
-    description: "When background work keeps failing, and when it works again.",
-  },
-  "price-check": {
-    label: "Price changes",
-    description: "When the daily price check finds a new price or can't read a page.",
-  },
-};
+type KnownSetting = NotificationSetting & { type: NotificationType };
 
 function NotificationSettingsPage() {
   const { user } = Route.useRouteContext();
   const { notifications } = Route.useLoaderData();
-  const known = notifications.filter((n) => EMAILS[n.type]);
+  // The API lists them in order, operator alerts only for operators; a type this build doesn't know
+  // yet is left out.
+  const known = notifications.filter((n): n is KnownSetting => isNotificationType(n.type));
   const yours = known.filter((n) => !n.operator);
   const operator = known.filter((n) => n.operator);
 
@@ -96,7 +58,7 @@ function EmailCard({
 }: {
   title: string;
   description?: string;
-  settings: NotificationSetting[];
+  settings: KnownSetting[];
 }) {
   return (
     <Card className="py-4">
@@ -113,12 +75,12 @@ function EmailCard({
   );
 }
 
-function EmailToggle({ setting }: { setting: NotificationSetting }) {
+function EmailToggle({ setting }: { setting: KnownSetting }) {
   const [enabled, setEnabled] = useState(setting.enabled);
   const [workspaces, setWorkspaces] = useState(setting.workspaces ?? []);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { label, description } = EMAILS[setting.type]!;
+  const { label, description } = NOTIFICATION_TYPES[setting.type];
   // With two or more workspaces, each gets its own switch; this one then turns them all on or off.
   const perWorkspace = workspaces.length > 1;
   const on = perWorkspace ? workspaces.every((w) => w.enabled) : enabled;

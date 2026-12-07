@@ -16,6 +16,7 @@ import { activityRoutes } from "./routes/activity.ts";
 import { agentRoutes } from "./routes/agents.ts";
 import { adminWebhookRoutes } from "./routes/admin-webhooks.ts";
 import { adminRoutes } from "./routes/admin.ts";
+import { opsRoutes } from "./routes/ops.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { feedbackRoutes } from "./routes/feedback.ts";
 import { flagRoutes } from "./routes/flags.ts";
@@ -51,6 +52,8 @@ export interface AppEnv {
     role: string;
     // Set by requireAccess on /api/admin/*.
     accessIdentity: AccessIdentity;
+    // The operator calling /api/ops/* (requireOpsOperator).
+    operator: { id: string };
     // Set by attachSession when the request carries an agent access token (agent-auth.ts).
     agent?: AgentPrincipal;
     // Flag values already evaluated for this request (src/flags.ts).
@@ -80,6 +83,10 @@ app.route("/unsubscribe", unsubscribeRoutes);
 // Webhook dead letters need no session or D1, so they work while D1 is down.
 app.use("/admin/*", requireAccess);
 app.route("/admin/webhooks", adminWebhookRoutes);
+// The operator MCP server (apps/ops): an access token for its own resource and an operator, checked
+// on every call (middleware/ops.ts). Its tokens aren't the public server's, so it sits before
+// attachSession.
+app.route("/ops", opsRoutes);
 // Stripe's webhook: signed by Stripe, so no session; it opens D1 itself.
 app.route("/stripe", stripeRoutes);
 
