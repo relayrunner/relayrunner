@@ -1,6 +1,7 @@
 // A repo on GitHub: check runs, pull request files, its contents, and who can read or push to it.
 
 import {
+  getFileText,
   getJson,
   GitHubAccessError,
   githubFetch,
@@ -151,7 +152,10 @@ export async function repoTarball(token: string, repo: string, sha: string) {
   return response.body;
 }
 
-/** A file's text from the repo's default branch (or `ref`), or null when it doesn't exist. */
+/**
+ * A file's text from the repo's default branch (or `ref`), or null when it doesn't exist. A file
+ * read before is re-read with its ETag, so an unchanged one costs no rate limit.
+ */
 export async function repoFile(
   token: string,
   repo: string,
@@ -159,11 +163,11 @@ export async function repoFile(
   ref?: string,
 ): Promise<string | null> {
   const query = ref ? `?ref=${encodeURIComponent(ref)}` : "";
-  const response = await githubFetch(token, `/repos/${repo}/contents/${path}${query}`, {
-    accept: "application/vnd.github.raw+json",
-    allow: [404],
-  });
-  return response.status === 404 ? null : response.text();
+  return getFileText(
+    token,
+    `/repos/${repo}/contents/${path}${query}`,
+    "application/vnd.github.raw+json",
+  );
 }
 
 /** The repo's default branch (Metadata read). */

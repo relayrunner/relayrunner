@@ -65,6 +65,11 @@ import {
   WAIT_FOR_JOB_MS,
 } from "../routing/pick-attempts.ts";
 import { log, withLogContext } from "../log.ts";
+import {
+  MAX_RATE_LIMIT_HOLDS,
+  rateLimitHoldDelayMs,
+  rateLimitWaitMs,
+} from "../github/rate-limit-wait.ts";
 
 export interface PickWork {
   jobId: number;
@@ -184,6 +189,8 @@ export class PickRunner extends DurableObject<Env> {
     let runnerId: number | undefined;
     let client: RunnerClient | undefined;
     let stage: PickStage = "token";
+    // Set when GitHub answered the pick with its rate limit: every call is refused until it resets.
+    let rateLimitWait: number | null = null;
     try {
       [token, scope] = await Promise.all([
         workspaceInstallationToken(this.env, work.workspaceId, work.installationId),
@@ -384,6 +391,7 @@ export class PickRunner extends DurableObject<Env> {
         runnerId = undefined; // GitHub removes a JIT runner once its job is done.
       }
     } catch (error) {
+      rateLimitWait = rateLimitWaitMs(error);
       outcome = {
         result: "error",
         stage,
@@ -409,12 +417,7 @@ export class PickRunner extends DurableObject<Env> {
       "relayrunner.pick.result": String(outcome.result),
       "relayrunner.runner": typeof outcome.runner === "string" ? outcome.runner : undefined,
     });
-    const next =
-      outcome.transient === true && retries < MAX_TRANSIENT_RETRIES
-        ? await this.retryTransient(work, attempt, retries + 1)
-        : token
-          ? await this.rearmIfQueued(work, attempt, token)
-          : undefined;
+    const next = await this.nextStep(work, attempt, retries, token, outcome, rateLimitWait);
     // The pick's wide event: one per pick runner, with how it ended and whether a replacement
     // runner follows (`next`).
     // An error is only an error once nothing follows it. A replacement runner (`rearm`) tries the
@@ -424,6 +427,7 @@ export class PickRunner extends DurableObject<Env> {
     const recovers =
       next === "rearm" ||
       next === "retry" ||
+      next === "held" ||
       next === "done" ||
       (next !== "give_up" && outcome.transient === true);
     const level = outcome.result !== "error" ? log.info : recovers ? log.warn : log.error;
@@ -433,6 +437,52 @@ export class PickRunner extends DurableObject<Env> {
       durationMs: Date.now() - startedAt,
       ...queuedFor(work),
     });
+  }
+
+  // What follows this pick. GitHub's rate limit refuses every call until it resets, so a retry
+  // before then is refused the same way and spends one of the job's attempts; a rate-limited pick
+  // waits for the reset on the same attempt instead.
+  private async nextStep(
+    work: PickWork,
+    attempt: number,
+    retries: number,
+    token: string | undefined,
+    outcome: Record<string, unknown>,
+    rateLimitWait: number | null,
+  ): Promise<"rearm" | "retry" | "held" | "done" | "give_up" | undefined> {
+    if (rateLimitWait !== null && (await this.holdForRateLimit(work, attempt, rateLimitWait)))
+      return "held";
+    if (outcome.transient === true && retries < MAX_TRANSIENT_RETRIES)
+      return this.retryTransient(work, attempt, retries + 1);
+    if (!token) return undefined;
+    try {
+      return await this.rearmIfQueued(work, attempt, token);
+    } catch (error) {
+      // The last attempt checks the job with GitHub, which the limit refused. The job stays where
+      // GitHub has it, so nothing else starts a runner for it.
+      const wait = rateLimitWaitMs(error);
+      if (wait === null) throw error;
+      if (await this.holdForRateLimit(work, attempt, wait)) return "held";
+      logCleanupError("check job status", work, error);
+      return undefined;
+    }
+  }
+
+  // Stores the relay for a later alarm at GitHub's reset, without touching its attempt: no runner
+  // was registered, so nothing was tried. False once the relay has been held its fill.
+  private async holdForRateLimit(work: PickWork, attempt: number, waitMs: number) {
+    const holds = (await this.ctx.storage.get<number>("rateLimitHolds")) ?? 0;
+    if (holds >= MAX_RATE_LIMIT_HOLDS) return false;
+    await this.ctx.storage.put({ work, attempt, rateLimitHolds: holds + 1 });
+    await this.ctx.storage.setAlarm(Date.now() + rateLimitHoldDelayMs(waitMs));
+    log.warn("pick.rate_limited", "pick held while GitHub's API limit resets", {
+      jobId: work.jobId,
+      repo: work.repo,
+      attempt,
+      holds: holds + 1,
+      waitMs,
+    });
+    return true;
   }
 
   // The job's status: from its webhooks once they say it started, else from GitHub.
@@ -468,6 +518,8 @@ export class PickRunner extends DurableObject<Env> {
           ? await this.jobStatus(token, work)
           : await startedJobStatus(createDb(this.env.DB), work.jobId);
     } catch (error) {
+      // A spent limit is not the job's answer: the caller holds the relay until it resets.
+      if (rateLimitWaitMs(error) !== null) throw error;
       logCleanupError("check job status", work, error);
       return;
     }

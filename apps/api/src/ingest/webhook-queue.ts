@@ -17,6 +17,7 @@
 import { sendUninstallEvent } from "../operator/product-events.ts";
 import { usesRelayRunner } from "../routing/labels.ts";
 import { retryDelaySeconds } from "../queue-retry.ts";
+import { rateLimitWaitMs } from "../github/rate-limit-wait.ts";
 import { WEBHOOK_DLQ, type WebhookMessage } from "@relayrunner/github-webhooks";
 import { and, eq, isNull } from "drizzle-orm";
 import { archiveDeadLetter, recordLastError } from "./dead-letters.ts";
@@ -128,7 +129,10 @@ function processMessage(env: Env, msg: Message<WebhookMessage>) {
         durationMs: Date.now() - startedAt,
       });
     } catch (error) {
-      const delaySeconds = retryDelaySeconds(msg.attempts);
+      // A delivery whose own call GitHub refused for the rate limit is refused again until the
+      // reset, so the retry waits at least that long instead of spending attempts on refusals.
+      const resetSeconds = Math.ceil((rateLimitWaitMs(error) ?? 0) / 1000);
+      const delaySeconds = Math.max(retryDelaySeconds(msg.attempts), resetSeconds);
       log.warn("webhook.processed", "webhook processing failed; retrying", {
         ...fields,
         status: "retrying",
