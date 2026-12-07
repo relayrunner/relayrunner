@@ -12,7 +12,9 @@ import {
   type ProviderCompliance,
   PROVIDER_REGIONS,
   type ProviderStatus,
+  type ProviderTrust,
   SOC2_STATUSES,
+  YEAR_MONTH,
   ZERO_DATA_RETENTION,
 } from "@relayrunner/providers/catalog";
 import { eq } from "drizzle-orm";
@@ -33,7 +35,10 @@ export const url = optional(
     .refine((value) => !value || value.startsWith("https://")),
 );
 
-/** A provider's policy links, data retention, SOC 2 status and subprocessors. Blank is null. */
+/**
+ * A provider's policy links, data retention, SOC 2 status, region, subprocessors and the month it
+ * started operating. Blank is null.
+ */
 export const ComplianceBody = z
   .object({
     dataPolicyUrl: url,
@@ -53,6 +58,7 @@ export const ComplianceBody = z
       .transform((v) => v ?? null),
     regionOther: optionalText(100),
     subprocessors: optionalText(2000),
+    operatingSince: optional(z.string().trim().regex(YEAR_MONTH)),
   })
   // Other needs its name, and only Other keeps one.
   .refine((body) => body.region !== "other" || body.regionOther)
@@ -76,6 +82,8 @@ export interface ProviderFields {
   status: ProviderStatus;
   /** Null keeps the code's choice for a provider in code. */
   featured: boolean | null;
+  /** Set by operators only. */
+  trust: ProviderTrust | null;
   compliance: ProviderCompliance;
 }
 
@@ -94,6 +102,7 @@ export const fieldsOf = (provider: CatalogProvider): ProviderFields => ({
   status: provider.status,
   // A provider in code keeps following the code until someone changes Featured.
   featured: provider.builtIn && !provider.updatedBy ? null : provider.featured,
+  trust: provider.trust,
   compliance: provider.compliance ?? NO_COMPLIANCE,
 });
 

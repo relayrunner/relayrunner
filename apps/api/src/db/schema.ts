@@ -9,6 +9,7 @@ import type { HostedProviderId } from "@relayrunner/providers";
 import type {
   ProviderRegion,
   ProviderStatus,
+  ProviderTrust,
   Soc2Status,
   ZeroDataRetention,
 } from "@relayrunner/providers/catalog";
@@ -1714,6 +1715,10 @@ export const provider = sqliteTable("provider", {
   regionOther: text("region_other"),
   /** Free text, one subprocessor per line. */
   subprocessors: text("subprocessors"),
+  /** The month the provider started operating, as YYYY-MM. */
+  operatingSince: text("operating_since"),
+  /** verified | community (ProviderTrust), set by operators only. Null shows neither. */
+  trust: text("trust").$type<ProviderTrust>(),
   updatedBy: text("updated_by").notNull(),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" })
     .notNull()

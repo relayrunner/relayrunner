@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "8c0f4587-8cfe-46aa-ab86-cdb9d31ab6b0",
+  "id": "b3fbb03a-c8d0-4bd9-9f31-5418b18fc3c8",
   "prevId": "660195fb-8b0e-4e06-80f8-b73a7ff90936",
   "tables": {
     "account": {
@@ -1414,13 +1414,6 @@
           "notNull": true,
           "autoincrement": false
         },
-        "machine_id": {
-          "name": "machine_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "ref": {
           "name": "ref",
           "type": "text",
@@ -1530,19 +1523,6 @@
             "id"
           ],
           "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "evaluation_machine_id_machine_id_fk": {
-          "name": "evaluation_machine_id_machine_id_fk",
-          "tableFrom": "evaluation",
-          "tableTo": "machine",
-          "columnsFrom": [
-            "machine_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
           "onUpdate": "no action"
         },
         "evaluation_started_by_id_user_id_fk": {
@@ -5119,6 +5099,20 @@
         },
         "subprocessors": {
           "name": "subprocessors",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "operating_since": {
+          "name": "operating_since",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "trust": {
+          "name": "trust",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
