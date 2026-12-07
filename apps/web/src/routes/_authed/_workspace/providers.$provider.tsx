@@ -1,5 +1,6 @@
 import {
   CommunityConnectDialog,
+  CommunityHover,
   CommunityTag,
   isVerified,
   proto,
@@ -160,6 +161,12 @@ function ProviderView({ first, unused }: { first: ProviderReport; unused: boolea
               {(proto() === "b" || proto() === "d") &&
                 (isVerified(provider) ? <VerifiedPill /> : <CommunityTag />)}
               {proto() === "c" && !isVerified(provider) && <CommunityTag />}
+              {proto() === "e" &&
+                (isVerified(provider) ? (
+                  <VerifiedHover id={provider} />
+                ) : (
+                  <CommunityHover id={provider} />
+                ))}
             </div>
             <p className="text-muted-foreground">{info.summary}</p>
             {info.cache && (

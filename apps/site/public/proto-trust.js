@@ -27,7 +27,7 @@
   const tag = (text, withSeal) => { const t = document.createElement("span"); t.className = "pt-tag"; if (withSeal) { const s = seal(); s.style.margin="0"; s.style.width="13px"; s.style.height="13px"; t.append(s);} t.append(text); return t; };
   const mark = (el, id) => {
     if (!el) return;
-    if (p === "a" && v(id)) el.after(seal());
+    if ((p === "a" || p === "e") && v(id)) el.after(seal());
     if ((p === "c" || p === "d") && !v(id)) el.after(tag("Community"));
   };
   const idOf = (a) => a?.getAttribute("href")?.split("/").filter(Boolean).pop();
@@ -79,7 +79,7 @@
   if (eyebrow) {
     const id = location.pathname.split("/").filter(Boolean).pop();
     if (p === "a" && v(id)) eyebrow.append(tag("Verified", true));
-    if ((p === "b" || p === "d")) eyebrow.append(v(id) ? tag("Verified", true) : tag("Community"));
+    if ((p === "b" || p === "d" || p === "e")) eyebrow.append(v(id) ? tag("Verified", true) : tag("Community"));
     if (p === "c" && !v(id)) eyebrow.append(tag("Community"));
     const card = document.querySelector(".pp-card");
     if (card && (p === "c" || p === "a" || p === "b")) {

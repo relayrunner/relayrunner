@@ -241,7 +241,7 @@ function ProviderName({ id, label }: { id: string; label?: string }) {
       <span className="grid min-w-0 leading-tight">
         <span className="flex items-center gap-1.5">
           <span className="font-medium group-hover:underline">{name}</span>
-          {proto() === "a" && isVerified(id) && <Seal />}
+          {(proto() === "a" || proto() === "e") && isVerified(id) && <Seal />}
           {(proto() === "c" || proto() === "d") && !isVerified(id) && <CommunityTag />}
         </span>
         {label && <code className="truncate font-mono text-xs text-muted-foreground">{label}</code>}

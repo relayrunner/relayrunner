@@ -403,7 +403,7 @@ function ProtoProviderItems({
       runner={id as RunnerKey}
       label={RUNNER_LABELS[id as RunnerKey]}
       badge={
-        p === "a" && isVerified(id) ? (
+        (p === "a" || p === "e") && isVerified(id) ? (
           <Seal />
         ) : !plain && (p === "c" || p === "d") && !isVerified(id) ? (
           <CommunityTag />

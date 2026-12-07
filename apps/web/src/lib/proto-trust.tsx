@@ -16,12 +16,12 @@ import { ProviderMark } from "@/components/providers";
 import { providerInfo } from "@/lib/provider-catalog";
 import { cn } from "@/lib/utils";
 
-export type Proto = "a" | "b" | "c" | "d" | null;
+export type Proto = "a" | "b" | "c" | "d" | "e" | null;
 const params = () =>
   typeof window === "undefined" ? new URLSearchParams() : new URLSearchParams(window.location.search);
 export const proto = (): Proto => {
   const p = params().get("proto");
-  return p === "a" || p === "b" || p === "c" || p === "d" ? p : null;
+  return p === "a" || p === "b" || p === "c" || p === "d" || p === "e" ? p : null;
 };
 export const protoOpen = () => params().get("open") === "1";
 export const protoShow = () => params().get("show");
@@ -197,5 +197,24 @@ export function CommunityConnectDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** E: the provider page's Community pill, with what the provider told us on hover. */
+export function CommunityHover({ id }: { id: string }) {
+  return (
+    <HoverCard open={protoOpen() || undefined}>
+      <HoverCardTrigger asChild>
+        <span className="cursor-default">
+          <CommunityTag className="py-0.5 text-xs" />
+        </span>
+      </HoverCardTrigger>
+      <HoverCardContent className="w-96" align="start">
+        <div className="grid gap-3">
+          <div className="font-medium">Community runner cloud</div>
+          <FactRows id={id} />
+        </div>
+      </HoverCardContent>
+    </HoverCard>
   );
 }
