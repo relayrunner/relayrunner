@@ -3,7 +3,7 @@ import { describe, expect, test } from "vitest";
 import type { Env } from "./env.ts";
 import worker from "./index.ts";
 
-const MCP_URL = "https://agents.relayrunner.app/ops";
+const MCP_URL = "https://agents.relayrunner.dev/ops";
 
 // relayrunner-api as the ops Worker sees it: /api/ops/me for the token "good", canned answers by
 // path, and every path asked with the token it carried.
@@ -71,7 +71,7 @@ describe("ops MCP server", () => {
       const response = await rpc(env, call("ops_status"), token);
       expect(response.status).toBe(401);
       expect(response.headers.get("www-authenticate")).toContain(
-        'resource_metadata="https://agents.relayrunner.app/.well-known/oauth-protected-resource/ops"',
+        'resource_metadata="https://agents.relayrunner.dev/.well-known/oauth-protected-resource/ops"',
       );
     }
     expect((await rpc(env, call("ops_status"), "member")).status).toBe(403);
@@ -81,15 +81,31 @@ describe("ops MCP server", () => {
   test("names its own resource and the dashboard's auth server", async () => {
     const { env } = fakeEnv();
     const response = await worker.fetch(
-      new Request("https://agents.relayrunner.app/.well-known/oauth-protected-resource/ops"),
+      new Request("https://agents.relayrunner.dev/.well-known/oauth-protected-resource/ops"),
       env,
     );
     expect(await response.json()).toMatchObject({
       resource: MCP_URL,
       authorization_servers: ["https://app.relayrunner.dev/api/auth"],
     });
-    const other = await worker.fetch(new Request("https://agents.relayrunner.app/opsfoo"), env);
+    const other = await worker.fetch(new Request("https://agents.relayrunner.dev/opsfoo"), env);
     expect(other.status).toBe(404);
+  });
+
+  test("names the old host's URL when asked there", async () => {
+    const { env } = fakeEnv();
+    const metadata = await worker.fetch(
+      new Request("https://agents.relayrunner.app/.well-known/oauth-protected-resource/ops"),
+      env,
+    );
+    expect(await metadata.json()).toMatchObject({ resource: "https://agents.relayrunner.app/ops" });
+    const unsigned = await worker.fetch(
+      new Request("https://agents.relayrunner.app/ops", { method: "POST" }),
+      env,
+    );
+    expect(unsigned.headers.get("www-authenticate")).toContain(
+      'resource_metadata="https://agents.relayrunner.app/.well-known/oauth-protected-resource/ops"',
+    );
   });
 
   test("lists its tools", async () => {
