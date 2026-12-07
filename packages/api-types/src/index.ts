@@ -15,6 +15,7 @@ export * from "./roles.ts";
 export * from "./route-outcomes.ts";
 export * from "./router-flow.ts";
 export * from "./router-setup.ts";
+export * from "./routing-health.ts";
 export * from "./run-filters.ts";
 export * from "./runs.ts";
 export * from "./signals.ts";
