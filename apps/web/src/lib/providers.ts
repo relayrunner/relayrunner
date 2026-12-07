@@ -1,6 +1,5 @@
-import { type RatePrices, priceBook, runnerCatalog } from "@relayrunner/providers";
+import { priceBook, runnerCatalog } from "@relayrunner/providers";
 import { api } from "@/lib/api";
-import type { Environment, Stat } from "@/lib/job-times";
 import {
   type RangeOptions,
   rangeQuery,
@@ -10,69 +9,30 @@ import {
 } from "@/lib/time-range";
 import { startOfDay, startOfHours, startOfWeek } from "@/lib/time-zone";
 import { money } from "@/lib/usage";
+import type {
+  ProviderCounts,
+  ProviderReport,
+  ProviderRunner,
+  ProvidersOverview,
+  ProviderSummary,
+  ProviderWorkflow,
+  ShareBucket,
+} from "@relayrunner/api-types";
+export type {
+  ProviderCounts,
+  ProviderReport,
+  ProviderRunner,
+  ProvidersOverview,
+  ProviderSummary,
+  ProviderWorkflow,
+  ShareBucket,
+};
 /** How a provider page shows its machine prices (components/machine-prices.tsx). */
 export const PRICE_VIEWS = [
   { value: "grid", label: "Grid" },
   { value: "chart", label: "Chart" },
 ] as const;
 export type PriceView = (typeof PRICE_VIEWS)[number]["value"];
-
-export type ProviderCounts = {
-  jobs: number;
-  failures: number;
-  /** Minutes after rounding each job up. */
-  billedMinutes: number;
-  /** Estimated USD at list price, for the jobs on runner types with a known price. */
-  cost: number;
-  /** Jobs on runner types without a known price, left out of `cost`. */
-  unpricedJobs: number;
-  /** Jobs with a known wait between queued and started. */
-  waits: number;
-  /** Of those, the jobs a runner started within a minute. */
-  quickStarts: number;
-  /** Failed jobs the runner gave up on before any step ran. */
-  runnerFailures: number;
-};
-
-export type ProviderRunner = Environment &
-  ProviderCounts & { stat: Stat; perMinute: number | null };
-
-export type ProviderWorkflow = { repository: string; workflow: string; jobs: number };
-
-/** A provider's page (GET /api/providers/:provider): the workspace's jobs on it. */
-export type ProviderReport = ProviderCounts & {
-  provider: string;
-  days: number;
-  pricesChecked: string;
-  stat: Stat;
-  runners: ProviderRunner[];
-  workflows: ProviderWorkflow[];
-  /** The provider's list prices, each with its history. Empty when it has none. */
-  prices: RatePrices[];
-};
-
-export type ProviderSummary = ProviderCounts & {
-  provider: string;
-  stat: Stat;
-  /** Its runner types, busiest first. */
-  runners: ProviderRunner[];
-  /** Billed minutes in the window the trend compares with, or null when there's no trend. */
-  priorBilledMinutes: number | null;
-};
-
-/** Billed minutes per provider in one hour, day or week of the window. */
-export type ShareBucket = { start: number; minutes: Record<string, number> };
-
-/** The Providers page (GET /api/providers): every provider the workspace's jobs ran on. */
-export type ProvidersOverview = {
-  days: number;
-  pricesChecked: string;
-  providers: ProviderSummary[];
-  /** An hour when asked over two days or less, a day, or a week when asked or past a month. */
-  bucketMs: number;
-  /** Each provider's billed minutes over the window, oldest first. */
-  buckets: ShareBucket[];
-};
 
 /**
  * The ranges the provider pages and the Runners page's cloud table offer: as far back as the API

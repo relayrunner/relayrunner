@@ -7,6 +7,7 @@ export * from "./flags.ts";
 export * from "./job-times.ts";
 export * from "./machine-disk.ts";
 export * from "./phases.ts";
+export * from "./providers.ts";
 export * from "./pull-requests.ts";
 export * from "./roles.ts";
 export * from "./router-flow.ts";
