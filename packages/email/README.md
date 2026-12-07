@@ -9,6 +9,10 @@ Templates for RelayRunner's transactional emails. Each one renders to a `{ subje
 | `renderMachineConnectedEmail` | A new machine is connected to a workspace.        |
 | `renderDeadLetterAlertEmail`  | Webhook dead letters pile up (sent to operators). |
 
+## Choosing emails
+
+`@relayrunner/email/catalog` lists every email a person can turn on or off (`NOTIFICATION_TYPES`): its default, whether it's an operator alert or about one workspace, and the label and description people see. The API, the dashboard's Email settings and the MCP server's `get_notifications` all read it, so a new type goes there once.
+
 ## Writing a template
 
 Every template wraps its content in `renderEmailCard` from `src/card.ts`, the shared shell with the wordmark, an eyebrow label, a title, body paragraphs and an optional button. `escapeHtml`, `strong`, `code` and `link` build inline HTML safely.

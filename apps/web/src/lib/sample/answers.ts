@@ -90,6 +90,16 @@ function sampleProviderAccount(fields: Record<string, unknown> = {}, id = "groun
     provider: {
       ...provider,
       priceUrl: "https://groundbox.dev/.well-known/runner-prices.json",
+      compliance: {
+        dataPolicyUrl: "https://groundbox.dev/legal/data",
+        privacyPolicyUrl: "https://groundbox.dev/legal/privacy",
+        termsUrl: "https://groundbox.dev/legal/terms",
+        zeroDataRetention: "yes",
+        soc2: "in_progress",
+        region: "other",
+        regionOther: "US and EU",
+        subprocessors: "Amazon Web Services (compute, US)\nCloudflare (network)\nStripe (billing)",
+      },
       ...fields,
     },
     check: { checkedAt: new Date(Date.now() - 3 * 3_600_000).toISOString(), error: null },
@@ -322,6 +332,7 @@ const CHANGES: [RegExp, (body: Record<string, unknown>) => unknown][] = [
   // A listing or price file edit comes back saved.
   [/^\/provider-account$/, (body) => sampleProviderAccount(body)],
   [/^\/provider-account\/check$/, () => sampleProviderAccount()],
+  [/^\/provider-account\/compliance$/, (body) => sampleProviderAccount({ compliance: body })],
 ];
 
 // An Evaluate page's `?id=sample:<provider>` runs 2 of 5; `sample:<provider>:waiting`, `:starting`,

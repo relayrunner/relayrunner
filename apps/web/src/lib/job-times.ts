@@ -1,9 +1,11 @@
 import type {
+  JobRun,
   RunFilters,
   PerformanceReport,
   PerformanceWorkflow,
   Stat,
   JobType,
+  TypicalTime,
   WorkflowReport,
 } from "@relayrunner/api-types";
 import { api } from "@/lib/api";
@@ -18,8 +20,10 @@ export type {
   Environment,
   EnvironmentSummary,
   JobRow,
+  JobRun,
   JobType,
   Stat,
+  TypicalTime,
   WorkflowReport,
   WorkflowRunner,
   WorkflowRunPoint,
@@ -46,17 +50,6 @@ export const JOB_TYPE_LABELS: Record<JobType, string> = {
   build: "Build",
   deploy: "Deploy",
   other: "Other",
-};
-
-export type JobRun = {
-  id: number;
-  runId: number;
-  runAttempt: number;
-  environment: string;
-  conclusion: string | null;
-  queuedAt: number | null;
-  startedAt: number;
-  completedAt: number;
 };
 
 /** A step of a job's average run; `cache` marks setup the job has a cache step for. */
@@ -141,12 +134,6 @@ export function clock(ms: number | null) {
   const s = String(total % 60).padStart(2, "0");
   return h ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
 }
-
-/**
- * How long a job usually takes on the runner it runs on (GET /api/runs/live and a run's jobs): the
- * median and p90 of its newest successful runs there over 14 days, with 5 or more of them.
- */
-export type TypicalTime = { medianMs: number; p90Ms: number; samples: number };
 
 /**
  * How far past its median a job has to run before it counts as slow: at least this long and this

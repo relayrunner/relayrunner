@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "9f6bd9d7-6deb-4743-84fb-6bb3658dcb79",
-  "prevId": "3f5dd1f0-38db-49d9-8900-2310d1cba9eb",
+  "id": "f0ea0876-482b-4d8d-8b06-cc377d05967a",
+  "prevId": "78dfe756-8bf8-4273-ada8-7ae93a94cbd8",
   "tables": {
     "account": {
       "name": "account",
@@ -4990,6 +4990,62 @@
         "featured": {
           "name": "featured",
           "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "data_policy_url": {
+          "name": "data_policy_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "privacy_policy_url": {
+          "name": "privacy_policy_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "terms_url": {
+          "name": "terms_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "zero_data_retention": {
+          "name": "zero_data_retention",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "soc2": {
+          "name": "soc2",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "region": {
+          "name": "region",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "region_other": {
+          "name": "region_other",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "subprocessors": {
+          "name": "subprocessors",
+          "type": "text",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false

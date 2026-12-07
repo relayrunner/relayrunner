@@ -95,6 +95,9 @@ importers:
       '@relayrunner/api-types':
         specifier: workspace:*
         version: link:../../packages/api-types
+      '@relayrunner/email':
+        specifier: workspace:*
+        version: link:../../packages/email
       '@relayrunner/errors':
         specifier: workspace:*
         version: link:../../packages/errors
@@ -135,6 +138,9 @@ importers:
       '@relayrunner/api-types':
         specifier: workspace:*
         version: link:../../packages/api-types
+      '@relayrunner/billing':
+        specifier: workspace:*
+        version: link:../../packages/billing
       '@relayrunner/blacksmith-cli':
         specifier: workspace:*
         version: link:../../packages/blacksmith-cli
@@ -177,9 +183,6 @@ importers:
       jose:
         specifier: ^6.2.15
         version: 6.2.15
-      stripe:
-        specifier: ^23.2.0
-        version: 23.2.0(@types/node@22.20.5)
       yaml:
         specifier: ^2.9.1
         version: 2.9.1
@@ -203,6 +206,28 @@ importers:
   apps/cli: {}
 
   apps/mac: {}
+
+  apps/ops:
+    dependencies:
+      '@modelcontextprotocol/server':
+        specifier: ^2.4.0
+        version: 2.4.0
+      '@relayrunner/errors':
+        specifier: workspace:*
+        version: link:../../packages/errors
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
+    devDependencies:
+      '@cloudflare/workers-types':
+        specifier: 'catalog:'
+        version: 5.20261104.1
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+      wrangler:
+        specifier: 'catalog:'
+        version: 4.157.0(@cloudflare/workers-types@5.20261104.1)(@types/node@22.20.5)
 
   apps/site:
     dependencies:
@@ -294,6 +319,9 @@ importers:
       '@relayrunner/api-types':
         specifier: workspace:*
         version: link:../../packages/api-types
+      '@relayrunner/email':
+        specifier: workspace:*
+        version: link:../../packages/email
       '@relayrunner/errors':
         specifier: workspace:*
         version: link:../../packages/errors
@@ -431,9 +459,24 @@ importers:
 
   packages/api-types:
     dependencies:
+      '@relayrunner/machine-protocol':
+        specifier: workspace:*
+        version: link:../machine-protocol
       '@relayrunner/providers':
         specifier: workspace:*
         version: link:../providers
+
+  packages/billing:
+    dependencies:
+      '@relayrunner/errors':
+        specifier: workspace:*
+        version: link:../errors
+      '@relayrunner/log':
+        specifier: workspace:*
+        version: link:../log
+      stripe:
+        specifier: ^23.2.0
+        version: 23.2.0(@types/node@22.20.5)
 
   packages/blacksmith-cli: {}
 

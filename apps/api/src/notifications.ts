@@ -2,43 +2,12 @@
  * Which emails a person gets, chosen in Account settings. Each type starts at its `on` default;
  * src/db/schema.ts notificationSetting keeps only what someone changed. Emails about a workspace
  * (`workspace: true`) can also be turned on or off for one workspace (notificationWorkspaceSetting),
- * which wins over the person's choice for the type. Emails left out of this
- * list always send: the welcome email (sent once, before anyone could choose) and a machine taken
- * over (it's how you learn someone else has your machine's token).
+ * which wins over the person's choice for the type.
  */
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { isMissingTable, schema, type Db } from "./db/index.ts";
 import { isOperator, MANAGER_ROLES } from "./auth/roles.ts";
-
-export const NOTIFICATION_TYPES = {
-  // To the person who approved the machine in the CLI.
-  "machine-connected": { operator: false, on: true, workspace: false },
-  // To a workspace's owners and admins when something in it needs them (src/alerts). Each alert
-  // goes out once, then at most twice more over the next week while it lasts.
-  // An integration stopped working (src/operator/integration-issues.ts).
-  "integration-problem": { operator: false, on: true, workspace: true },
-  // A shared runner that isn't a laptop stayed offline (src/alerts/runner-issues.ts).
-  "runner-offline": { operator: false, on: true, workspace: true },
-  // A runner is low on disk, was removed on GitHub, or keeps failing jobs in setup.
-  "runner-problem": { operator: false, on: true, workspace: true },
-  // Jobs keep finding no runner they can use (src/alerts/routing-issues.ts).
-  "routing-problem": { operator: false, on: true, workspace: true },
-  // To a workspace's owners and admins on Mondays: its CI last week (src/reports/weekly-digest.ts).
-  "weekly-digest": { operator: false, on: true, workspace: true },
-  // Operator alerts always go to the team inbox (FEEDBACK_EMAIL, OPERATOR_ALERT_EMAIL). An
-  // operator can also get a copy at their own address; off by default, since the team inbox
-  // forwards to operators already.
-  feedback: { operator: true, on: false, workspace: false },
-  "dead-letter-alert": { operator: true, on: false, workspace: false },
-  "health-alert": { operator: true, on: false, workspace: false },
-  "price-check": { operator: true, on: false, workspace: false },
-} as const;
-
-export type NotificationType = keyof typeof NOTIFICATION_TYPES;
-
-export function isNotificationType(type: string): type is NotificationType {
-  return Object.hasOwn(NOTIFICATION_TYPES, type);
-}
+import { NOTIFICATION_TYPES, type NotificationType } from "@relayrunner/email/catalog";
 
 /** The types this user can choose: operator alerts only for operators. */
 export function notificationTypesFor(user: { role?: string | null }) {

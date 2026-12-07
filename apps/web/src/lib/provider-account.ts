@@ -1,5 +1,5 @@
 import type { RatePrices } from "@relayrunner/providers";
-import type { CatalogProvider } from "@relayrunner/providers/catalog";
+import type { CatalogProvider, ProviderCompliance } from "@relayrunner/providers/catalog";
 import type { PriceCheckStatus, ProviderFields } from "@/lib/admin";
 import { api } from "@/lib/api";
 
@@ -42,6 +42,10 @@ export function getProviderAccount(base: string) {
 
 export function saveListing(base: string, fields: ListingFields) {
   return account(base, { method: "PUT", body: JSON.stringify(fields) });
+}
+
+export function saveCompliance(base: string, compliance: ProviderCompliance) {
+  return account(`${base}/compliance`, { method: "PUT", body: JSON.stringify(compliance) });
 }
 
 export function hideListing(base: string) {
