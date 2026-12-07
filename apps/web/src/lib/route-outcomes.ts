@@ -3,30 +3,10 @@
 import type { MoveReason } from "@relayrunner/activity";
 import { api } from "@/lib/api";
 import { startOfDay } from "@/lib/time-zone";
+import type { OutcomeBucket, OutcomeCounts, RouteOutcomes } from "@relayrunner/api-types";
+export type { OutcomeBucket, OutcomeCounts, RouteOutcomes };
 
 export type { MoveReason };
-export type OutcomeCounts = {
-  /** Runs that took the first step that fits them. */
-  first: number;
-  /** Runs that went further down the order because a step that fits them couldn't take them. */
-  movedOn: number;
-  /** Runs that queued for a slot on a full machine. */
-  waited: number;
-  /** Runs nothing in the order could take. */
-  failed: number;
-};
-
-export type OutcomeBucket = OutcomeCounts & { start: number };
-
-export type RouteOutcomes = OutcomeCounts & {
-  from: number;
-  to: number;
-  bucketMs: number;
-  runs: number;
-  /** Why runs moved on, most first. */
-  reasons: { reason: MoveReason; count: number }[];
-  buckets: OutcomeBucket[];
-};
 
 export const OUTCOME_DAYS = 7;
 

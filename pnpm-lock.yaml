@@ -459,6 +459,9 @@ importers:
 
   packages/api-types:
     dependencies:
+      '@relayrunner/activity':
+        specifier: workspace:*
+        version: link:../activity
       '@relayrunner/machine-protocol':
         specifier: workspace:*
         version: link:../machine-protocol

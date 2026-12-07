@@ -9,6 +9,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@relayrunner/activity": "workspace:*",
     "@relayrunner/machine-protocol": "workspace:*",
     "@relayrunner/providers": "workspace:*"
   }
