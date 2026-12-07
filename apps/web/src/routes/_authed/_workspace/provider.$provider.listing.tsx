@@ -242,7 +242,7 @@ function ComplianceSection({ account, manager, onChange }: SectionProps) {
 
   return (
     <div className="grid gap-2">
-      <h2 className="text-base font-medium">Compliance</h2>
+      <h2 className="text-base font-medium">Data &amp; Compliance</h2>
       <Card className="py-4">
         <CardContent className="px-4">
           <form onSubmit={submit} className="grid gap-4 text-sm">

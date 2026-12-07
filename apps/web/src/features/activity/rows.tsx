@@ -167,7 +167,7 @@ function settingsSentence(item: ActivityItem) {
         case "listing":
           return `edited ${name}'s listing`;
         case "compliance":
-          return `edited ${name}'s compliance details`;
+          return `edited ${name}'s data and compliance details`;
         case "price_file":
           return `set ${name}'s price file`;
         case "price_file_removed":
