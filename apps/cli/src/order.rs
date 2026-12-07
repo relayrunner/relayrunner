@@ -503,8 +503,8 @@ pub fn command(rest: &[String]) -> Result<(), Error> {
     Ok(())
 }
 
-/// What the API left out of the order it saved. It drops a cap the provider doesn't take
-/// instead of refusing it, so compare what was sent with what came back.
+/// What the API left out of the order it saved. Older servers dropped a cap the provider didn't
+/// take instead of refusing it, so compare what was sent with what came back.
 fn dropped(sent: &[Step], saved: &[Step]) -> Vec<String> {
     let mut out = Vec::new();
     if sent.len() == saved.len() {
