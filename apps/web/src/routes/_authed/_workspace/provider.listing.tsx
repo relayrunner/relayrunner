@@ -21,7 +21,8 @@ import { canManage } from "@/lib/roles";
 // The listing of the runner provider this workspace speaks for: what the Providers page and its
 // own page say about it, and whether it's listed. The price file is on Pricing.
 export const Route = createFileRoute("/_authed/_workspace/provider/listing")({
-  loader: (): Promise<ProviderAccount> => getProviderAccount(),
+  loaderDeps: ({ search }) => ({ provider: search.provider }),
+  loader: ({ deps }): Promise<ProviderAccount> => getProviderAccount(deps.provider),
   component: ListingPage,
 });
 

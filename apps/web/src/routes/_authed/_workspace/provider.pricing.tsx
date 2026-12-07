@@ -31,7 +31,8 @@ import { canManage } from "@/lib/roles";
 // reads (apps/api/src/providers/prices/price-check.ts), the prices in use now, and changes that
 // wait for an operator.
 export const Route = createFileRoute("/_authed/_workspace/provider/pricing")({
-  loader: (): Promise<ProviderAccount> => getProviderAccount(),
+  loaderDeps: ({ search }) => ({ provider: search.provider }),
+  loader: ({ deps }): Promise<ProviderAccount> => getProviderAccount(deps.provider),
   component: PricingPage,
 });
 

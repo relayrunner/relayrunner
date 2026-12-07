@@ -83,8 +83,9 @@ const ACME_ENTERPRISE = {
 
 // The provider console speaks for Groundbox, with a price file read 3 hours ago and one change held
 // for review.
-function sampleProviderAccount(fields: Record<string, unknown> = {}) {
-  const provider = BASE_CATALOG.find((p) => p.id === "groundbox")!;
+function sampleProviderAccount(fields: Record<string, unknown> = {}, id = "groundbox") {
+  const provider =
+    BASE_CATALOG.find((p) => p.id === id) ?? BASE_CATALOG.find((p) => p.id === "groundbox")!;
   return {
     provider: {
       ...provider,
@@ -92,13 +93,13 @@ function sampleProviderAccount(fields: Record<string, unknown> = {}) {
       ...fields,
     },
     check: { checkedAt: new Date(Date.now() - 3 * 3_600_000).toISOString(), error: null },
-    prices: ratePrices(BASE_BOOK, "groundbox"),
+    prices: ratePrices(BASE_BOOK, provider.id),
     waiting: [{ rate: "groundbox-windows-4vcpu", usd: 0.024, from: "2026-12-15" }],
   };
 }
 
 const ANSWERS: [RegExp, Answer][] = [
-  [/^\/provider-account$/, () => sampleProviderAccount()],
+  [/^\/provider-account$/, (_, q) => sampleProviderAccount({}, q.get("provider") ?? undefined)],
   [
     /^\/me\/deletion$/,
     () => ({

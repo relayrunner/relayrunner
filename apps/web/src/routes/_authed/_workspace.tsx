@@ -4,6 +4,7 @@ import {
   createFileRoute,
   redirect,
   useLocation,
+  useMatch,
   useMatchRoute,
 } from "@tanstack/react-router";
 import {
@@ -16,6 +17,8 @@ import {
   ChartColumnIcon,
   ChartColumnStackedIcon,
   ChevronRightIcon,
+  ChevronUpIcon,
+  EllipsisIcon,
   CircleUserIcon,
   CloudIcon,
   GaugeIcon,
@@ -35,7 +38,6 @@ import {
   SettingsIcon,
   SlidersHorizontalIcon,
   SquarePenIcon,
-  StoreIcon,
   TagIcon,
   UsersIcon,
   WaypointsIcon,
@@ -64,7 +66,8 @@ import { setWorkspace } from "@/lib/analytics";
 import { authDisabled } from "@/lib/auth-client";
 import { loadFlags } from "@/lib/flags";
 import { isGitHubOutcome } from "@/lib/github";
-import { loadProviderCatalog, providerInfo } from "@/lib/provider-catalog";
+import { FIXED_STATUS } from "@relayrunner/providers/catalog";
+import { catalogProviders, loadProviderCatalog, providerInfo } from "@/lib/provider-catalog";
 import { isOperator } from "@/lib/roles";
 import { textParam } from "@/lib/search-params";
 import { rangeOrDaysParam, type TimeRange, timeRangeParam } from "@/lib/time-range";
@@ -255,6 +258,12 @@ const iconButton =
 const COLLAPSED_KEY = "relayrunner:sidebar:collapsed";
 // Whether an operator opened the Admin group, kept per browser. Closed until they do.
 const ADMIN_OPEN_KEY = "relayrunner:sidebar:admin-open";
+// Whether the provider consoles show in the sidebar, kept per browser. Open until closed.
+const PROVIDERS_OPEN_KEY = "relayrunner:sidebar:providers-closed";
+// Whether an operator listed every provider console rather than the first few, kept per browser.
+const PROVIDERS_ALL_KEY = "relayrunner:sidebar:providers-all";
+// How many provider consoles show before "Show N more".
+const PROVIDERS_SHOWN = 5;
 // Whether a page's tabs show in the sidebar, kept per browser and page (the key ends in its path).
 // Until the user opens or closes them, they show only while that page is open.
 const TABS_OPEN_KEY = "relayrunner:sidebar:tabs-open";
@@ -266,7 +275,13 @@ function WorkspaceLayout() {
   const showAdmin = authDisabled || isOperator(user);
   const matchRoute = useMatchRoute();
   const inSettings = matchRoute({ to: "/settings", fuzzy: true });
-  const inProvider = !!current.provider && !!matchRoute({ to: "/provider", fuzzy: true });
+  // The console's provider: the workspace's own, or the one an operator opened.
+  const consoleProvider = useMatch({
+    from: "/_authed/_workspace/provider",
+    shouldThrow: false,
+    select: (match) => match.context.consoleProvider,
+  });
+  const inProvider = !!consoleProvider && !!matchRoute({ to: "/provider", fuzzy: true });
   const [collapsedPref, setCollapsedPref] = useState(() => readFlag(COLLAPSED_KEY));
   // Settings and the provider console have their own short nav and a way back, so they always
   // show in full.
@@ -296,7 +311,7 @@ function WorkspaceLayout() {
           {inSettings ? (
             <SettingsNav workspace={current.workspace} />
           ) : inProvider ? (
-            <ProviderNav provider={current.provider!} />
+            <ProviderNav provider={consoleProvider!} />
           ) : (
             <>
               <PageNav showAdmin={showAdmin} provider={current.provider} />
@@ -312,7 +327,7 @@ function WorkspaceLayout() {
         {inSettings ? (
           <SettingsNav workspace={current.workspace} />
         ) : inProvider ? (
-          <ProviderNav provider={current.provider!} />
+          <ProviderNav provider={consoleProvider!} />
         ) : (
           <TooltipProvider>
             <SectionBoundary>
@@ -413,22 +428,168 @@ function PageNav({
           ))}
         </NavGroup>
       </nav>
-      {provider && (
-        <nav aria-label="Provider" className="px-1 group-data-[collapsed]/sidebar:px-0">
-          <NavGroup label="Provider">
-            <NavLink
-              item={{
-                to: "/provider/listing",
-                label: providerInfo(provider).name,
-                icon: StoreIcon,
-              }}
-              collapsed={collapsed}
-            />
-          </NavGroup>
-        </nav>
-      )}
+      <ProviderConsoles own={provider} all={showAdmin} collapsed={collapsed} />
       {showAdmin && <AdminNav collapsed={collapsed} />}
     </>
+  );
+}
+
+/**
+ * The provider consoles this person can open: their workspace's own, and for operators every
+ * provider's, own first and the rest by name. Each shows its logo.
+ */
+function consoleProviders(own: string | null, all: boolean): string[] {
+  if (!all) return own ? [own] : [];
+  const rest = catalogProviders()
+    .filter((p) => p.status !== "off" && !FIXED_STATUS.has(p.id) && p.id !== own)
+    .toSorted((a, b) => a.name.localeCompare(b.name))
+    .map((p) => p.id);
+  return own ? [own, ...rest] : rest;
+}
+
+/**
+ * The provider consoles, under a heading that folds them away. Past the first few, the rest wait
+ * behind "Show N more".
+ */
+function ProviderConsoles({
+  own,
+  all,
+  collapsed,
+}: {
+  own: string | null;
+  all: boolean;
+  collapsed: boolean;
+}) {
+  const providers = consoleProviders(own, all);
+  const [open, setOpen] = useState(() => !readFlag(PROVIDERS_OPEN_KEY));
+  const [showAll, setShowAll] = useState(() => readFlag(PROVIDERS_ALL_KEY));
+  if (providers.length === 0) return null;
+  const toggle = () => {
+    saveFlag(PROVIDERS_OPEN_KEY, open);
+    setOpen(!open);
+  };
+  const toggleAll = () => {
+    saveFlag(PROVIDERS_ALL_KEY, !showAll);
+    setShowAll(!showAll);
+  };
+  const hidden = providers.length - PROVIDERS_SHOWN;
+  const shown = showAll || hidden <= 1 ? providers : providers.slice(0, PROVIDERS_SHOWN);
+  const heading = providers.length > 1 ? "Providers" : "Provider";
+  const label = open ? `Hide ${heading.toLowerCase()}` : `Show ${heading.toLowerCase()}`;
+  return (
+    <nav aria-label={heading} className="grid gap-0.5 px-1 group-data-[collapsed]/sidebar:px-0">
+      <SectionToggle
+        label={label}
+        heading={heading}
+        open={open}
+        onToggle={toggle}
+        collapsed={collapsed}
+      />
+      {open && (
+        <>
+          {shown.map((id) => (
+            <ProviderConsoleLink key={id} provider={id} named={all} collapsed={collapsed} />
+          ))}
+          {hidden > 1 && (
+            <CollapsedTooltip
+              label={showAll ? "Show less" : `Show ${hidden} more`}
+              collapsed={collapsed}
+            >
+              <button
+                type="button"
+                onClick={toggleAll}
+                aria-expanded={showAll}
+                className={cn(navLink, navItem, "w-full text-sm text-muted-foreground")}
+              >
+                <span
+                  aria-hidden
+                  className="flex size-4 shrink-0 items-center justify-center text-[11px] font-medium"
+                >
+                  {showAll ? (
+                    <ChevronUpIcon className="size-4" />
+                  ) : (
+                    <EllipsisIcon className="size-4" />
+                  )}
+                </span>
+                <span className="group-data-[collapsed]/sidebar:sr-only">
+                  {showAll ? "Show less" : `Show ${hidden} more`}
+                </span>
+              </button>
+            </CollapsedTooltip>
+          )}
+        </>
+      )}
+    </nav>
+  );
+}
+
+/** A provider's console in the sidebar, by its logo and name. */
+function ProviderConsoleLink({
+  provider,
+  named,
+  collapsed,
+}: {
+  provider: string;
+  /** Names the provider in the link, as an operator opening any console does. */
+  named: boolean;
+  collapsed: boolean;
+}) {
+  const name = providerInfo(provider).name;
+  const active = useLocation({
+    select: (location) =>
+      location.pathname.startsWith("/provider") &&
+      (location.search as { provider?: string }).provider === (named ? provider : undefined),
+  });
+  return (
+    <CollapsedTooltip label={name} collapsed={collapsed}>
+      <Link
+        to="/provider/listing"
+        search={named ? { provider } : {}}
+        className={cn(navLink, navItem, active && navActive.className)}
+      >
+        <ProviderMark
+          provider={provider}
+          className="-my-0.5 size-5 shrink-0 rounded-[5px] [&_svg]:max-h-3 [&_svg]:max-w-3"
+        />
+        <span className="truncate group-data-[collapsed]/sidebar:sr-only">{name}</span>
+      </Link>
+    </CollapsedTooltip>
+  );
+}
+
+/** A group's heading that folds it away, or just its chevron when the sidebar is collapsed. */
+function SectionToggle({
+  heading,
+  label,
+  open,
+  onToggle,
+  collapsed,
+  disabled,
+}: {
+  heading: string;
+  label: string;
+  open: boolean;
+  onToggle: () => void;
+  collapsed: boolean;
+  disabled?: boolean;
+}) {
+  return (
+    <CollapsedTooltip label={label} collapsed={collapsed}>
+      <button
+        type="button"
+        onClick={onToggle}
+        disabled={disabled}
+        aria-expanded={open}
+        aria-label={collapsed ? label : undefined}
+        className="flex items-center gap-1 rounded-md px-2.5 pb-1 text-xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none group-data-[collapsed]/sidebar:justify-center group-data-[collapsed]/sidebar:px-0"
+      >
+        <span className="group-data-[collapsed]/sidebar:sr-only">{heading}</span>
+        <ChevronRightIcon
+          aria-hidden
+          className={cn("size-3.5 transition-transform", open && "rotate-90")}
+        />
+      </button>
+    </CollapsedTooltip>
   );
 }
 
@@ -528,8 +689,18 @@ function ProviderNav({ provider }: { provider: string }) {
         </span>
       </div>
       <nav aria-label="Provider" className="flex flex-col gap-0.5">
-        {providerNav.map((item) => (
-          <NavLink key={item.to} item={item} collapsed={false} />
+        {/* Each keeps the provider an operator opened. */}
+        {providerNav.map(({ to, label, icon: Icon }) => (
+          <Link
+            key={to}
+            to={to}
+            search={true}
+            className={cn(navLink, navItem)}
+            activeProps={navActive}
+          >
+            <Icon aria-hidden className="size-4 shrink-0" />
+            <span>{label}</span>
+          </Link>
         ))}
         {/* Starting runners from a webhook isn't built yet. */}
         <span

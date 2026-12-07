@@ -26,8 +26,11 @@ async function account(path: string, init?: RequestInit): Promise<ProviderAccoun
   return { ...body, prices: body.prices ?? [] };
 }
 
-export function getProviderAccount() {
-  return account("/provider-account");
+/** An operator names `provider` to open any provider's console; everyone else gets their own. */
+export function getProviderAccount(provider?: string) {
+  return account(
+    provider ? `/provider-account?provider=${encodeURIComponent(provider)}` : "/provider-account",
+  );
 }
 
 export function saveListing(fields: ListingFields) {
