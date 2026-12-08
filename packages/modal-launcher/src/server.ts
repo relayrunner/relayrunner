@@ -314,68 +314,81 @@ async function handleAgentLine(
     answer = { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
   console.log(`[cache-agent] job ${request.jobId} ${ask.op} ${ask.key}: ${JSON.stringify(answer)}`);
-  await writeAgentFile(sandbox, `done-${ask.id}`, JSON.stringify(answer));
+  // Retried: a failed write would leave the action waiting for an answer that never comes.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await within(
+        15_000,
+        "writing the answer",
+        writeAgentFile(sandbox, `done-${ask.id}`, JSON.stringify(answer)),
+      );
+      return;
+    } catch {}
+  }
 }
 
+// Rejects if work takes longer than ms, so one stuck Modal call can't stall the agent.
+function within<T>(ms: number, what: string, work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    work,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${what} took over ${ms / 1000}s`)), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+// Reads the request lines after the first `handled` with one short exec.
+async function readRequests(sandbox: Sandbox, handled: number) {
+  const proc = await sandbox.exec(
+    ["bash", "-c", `tail -n +$0 ${AGENT_DIR}/requests 2>/dev/null`, String(handled + 1)],
+    { stdout: "pipe", stderr: "ignore", timeoutMs: 10_000 },
+  );
+  const [out] = await Promise.all([proc.stdout.readText(), proc.wait()]);
+  // Only whole lines: a line still being written waits for the next read.
+  return out
+    .slice(0, out.lastIndexOf("\n") + 1)
+    .split("\n")
+    .filter(Boolean);
+}
+
+// Polls the sandbox's request file twice a second for as long as the sandbox runs. Short execs,
+// each with a time limit, rather than one long stream: Docker resetting the sandbox's network can
+// silently kill a long one.
 async function runCacheAgent(request: StartRequest, sandboxId: string) {
   const modal = client(request.credentials);
   const environment = request.credentials.environment
     ? { environment: request.credentials.environment }
     : {};
+  const deadline = Date.now() + request.timeoutMs;
+  let failures = 0;
   try {
-    const sandbox = await modal.sandboxes.fromId(sandboxId);
-    await writeAgentFile(sandbox, "agent", JSON.stringify({ save: !!request.cacheSave }));
-    // Follow the request file. A heartbeat line every 5s keeps the stream from looking idle, and if
-    // it drops anyway, it restarts after the last line handled, for as long as the sandbox runs.
+    const sandbox = await within(30_000, "finding the sandbox", modal.sandboxes.fromId(sandboxId));
+    await within(
+      30_000,
+      "writing the agent file",
+      writeAgentFile(sandbox, "agent", JSON.stringify({ save: !!request.cacheSave })),
+    );
     let handled = 0;
-    while ((await sandbox.poll()) === null) {
-      const follow = await sandbox.exec(
-        [
-          "bash",
-          "-c",
-          `mkdir -p ${AGENT_DIR} && touch ${AGENT_DIR}/requests && (while sleep 5; do echo; done &) && exec tail -n +$0 -F ${AGENT_DIR}/requests`,
-          String(handled + 1),
-        ],
-        { stdout: "pipe", stderr: "ignore", timeoutMs: request.timeoutMs },
-      );
-      let buffered = "";
-      const reader = follow.stdout.getReader();
+    while (Date.now() < deadline) {
       try {
-        for (;;) {
-          // No output, not even a heartbeat, for 15s: the stream is dead (Docker resetting the
-          // sandbox's network can do this). Drop it and follow again from the last line handled.
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          const next = await Promise.race([
-            reader.read(),
-            new Promise<"stalled">((resolve) => {
-              timer = setTimeout(() => resolve("stalled"), 15_000);
-            }),
-          ]).finally(() => clearTimeout(timer));
-          if (next === "stalled") {
-            console.log(`[cache-agent] job ${request.jobId} stream stalled, following again`);
-            reader.cancel().catch(() => {});
-            break;
-          }
-          if (next.done) break;
-          buffered += next.value;
-          let newline;
-          while ((newline = buffered.indexOf("\n")) >= 0) {
-            const line = buffered.slice(0, newline).trim();
-            buffered = buffered.slice(newline + 1);
-            if (!line) continue; // heartbeat
-            handled++;
-            await handleAgentLine(modal, sandbox, request, line, environment);
-          }
+        if ((await within(15_000, "polling the sandbox", sandbox.poll())) !== null) break;
+        const lines = await within(15_000, "reading requests", readRequests(sandbox, handled));
+        for (const line of lines) {
+          handled++;
+          await handleAgentLine(modal, sandbox, request, line, environment);
         }
+        failures = 0;
       } catch (error) {
+        failures++;
         console.log(
-          `[cache-agent] job ${request.jobId} stream dropped: ${error instanceof Error ? error.message : String(error)}`,
+          `[cache-agent] job ${request.jobId} poll failed (${failures}): ${error instanceof Error ? error.message : String(error)}`,
         );
+        if (failures >= 20) break;
       }
-      await new Promise((resolve) => setTimeout(resolve, 1000));
+      await new Promise((resolve) => setTimeout(resolve, 500));
     }
   } catch (error) {
-    // The sandbox ended (the job finished, was cancelled or timed out), or Modal was unreachable.
     console.log(
       `[cache-agent] job ${request.jobId} ended: ${error instanceof Error ? error.message : String(error)}`,
     );
