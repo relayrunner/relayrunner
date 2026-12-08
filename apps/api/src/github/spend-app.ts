@@ -88,6 +88,8 @@ export async function recordSpendInstallation(
 
 /** Make spend_installation match the Spend App's installations on GitHub. */
 export async function syncSpendInstallations(env: Env, now = new Date()) {
+  // Staging has no Spend App (wrangler.jsonc leaves its id empty and its key unbound).
+  if (!env.GITHUB_SPEND_APP_ID) return;
   const key = await importAppPrivateKey(await env.GITHUB_SPEND_APP_PRIVATE_KEY.get());
   const installations = await listAppInstallations(await appJwt(env.GITHUB_SPEND_APP_ID, key));
   const db = createDb(env.DB);
