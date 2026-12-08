@@ -4,7 +4,7 @@ import { BASE_BOOK, HOSTED_PROVIDER_IDS, ratePrices } from "@relayrunner/provide
 import type { ActivityFilter, ActivityResult } from "@/lib/activity";
 import type { RoutingRange } from "@/lib/admin-routing";
 import { EVALUATION_RUNS } from "@/lib/evaluations";
-import { BASE_CATALOG } from "@relayrunner/providers/catalog";
+import { BASE_CATALOG, type CatalogProvider, NO_COMPLIANCE } from "@relayrunner/providers/catalog";
 import { DEFAULT_RETRY_SETTINGS, type FreeMinutesProvider } from "@relayrunner/runner-order";
 import { allFlags } from "@/lib/flags";
 import { DAY_MS } from "@/lib/job-times";
@@ -14,6 +14,13 @@ import type { RunJob } from "@/lib/runs";
 import { FILTER_KEYS, type SignalFilter, type SignalId } from "@/lib/signals";
 import { sampleActionsUsage } from "./actions-usage";
 import { sampleRoutingHealth } from "./admin-routing";
+import { sampleAdminWorkspaces, sampleRoutedJobs } from "./admin-workspaces";
+import {
+  sampleAdminWorkspace,
+  sampleWorkspaceJobs,
+  sampleWorkspaceRateLimit,
+} from "./admin-workspace";
+import type { WorkspaceRange } from "@/lib/admin-workspace";
 import {
   SAMPLE_HISTORY_WORKFLOWS,
   SAMPLE_WORKFLOWS,
@@ -57,6 +64,30 @@ import { sampleBreakdown } from "./breakdown";
 import { sampleParam } from "./param";
 import { sampleRepoChecks } from "./repo-checks";
 import { sampleWorkflowReport } from "./workflow";
+
+// A few providers labelled the way operators would, so lists show seals and pages show labels.
+const SAMPLE_TRUST: Record<string, Pick<CatalogProvider, "trust" | "compliance">> = {
+  blacksmith: {
+    trust: "verified",
+    compliance: {
+      ...NO_COMPLIANCE,
+      operatingSince: "2023-01",
+      soc2: "type_2",
+      zeroDataRetention: "yes",
+      region: "us",
+      privacyPolicyUrl: "https://example.com/privacy",
+      termsUrl: "https://example.com/terms",
+    },
+  },
+  depot: { trust: "verified", compliance: { ...NO_COMPLIANCE, operatingSince: "2022-06" } },
+  github: { trust: "verified", compliance: NO_COMPLIANCE },
+  ubicloud: { trust: "verified", compliance: NO_COMPLIANCE },
+  latchkey: {
+    trust: "community",
+    compliance: { ...NO_COMPLIANCE, operatingSince: "2026-08", region: "eu" },
+  },
+};
+const SAMPLE_CATALOG = BASE_CATALOG.map((p) => ({ ...p, ...SAMPLE_TRUST[p.id] }));
 
 type Answer = (match: RegExpMatchArray, query: URLSearchParams) => unknown;
 
@@ -149,6 +180,24 @@ const ANSWERS: [RegExp, Answer][] = [
       ],
     }),
   ],
+  [/^\/admin\/providers$/, () => ({ providers: SAMPLE_CATALOG, workspaces: {} })],
+  [/^\/admin\/workspaces$/, () => sampleAdminWorkspaces()],
+  [
+    /^\/admin\/workspaces\/routed$/,
+    (_, q) => sampleRoutedJobs((q.get("range") ?? "7d") as WorkspaceRange),
+  ],
+  [
+    /^\/admin\/workspaces\/([^/]+)\/jobs$/,
+    (_, q) => sampleWorkspaceJobs(q.get("range") as WorkspaceRange),
+  ],
+  [/^\/admin\/workspaces\/([^/]+)\/rate-limit$/, () => sampleWorkspaceRateLimit()],
+  [/^\/admin\/workspaces\/([^/]+)$/, ([, id]) => sampleAdminWorkspace(id!)],
+  [
+    /^\/admin\/workspaces\/([^/]+)\/jobs$/,
+    (_, q) => sampleWorkspaceJobs((q.get("range") ?? "7d") as WorkspaceRange),
+  ],
+  [/^\/admin\/workspaces\/([^/]+)\/rate-limit$/, () => sampleWorkspaceRateLimit()],
+  [/^\/admin\/workspaces\/([^/]+)$/, ([, id]) => sampleAdminWorkspace(id!)],
   [/^\/admin\/routing$/, (_, q) => sampleRoutingHealth(q.get("range") as RoutingRange)],
   // `?sample=history`: a new installation whose run history is still being read.
   [
@@ -171,11 +220,11 @@ const ANSWERS: [RegExp, Answer][] = [
     }),
   ],
   [/^\/evaluations\/([^/]+)$/, ([, id]) => sampleEvaluationById(decodeURIComponent(id!))],
-  [/^\/providers\/catalog$/, () => ({ providers: BASE_CATALOG })],
+  [/^\/providers\/catalog$/, () => ({ providers: SAMPLE_CATALOG })],
   [/^\/providers\/connections$/, () => sampleRouterConnections()],
   [/^\/providers\/spend$/, () => sampleProviderSpend()],
   [
-    /^\/providers\/(blacksmith|groundbox|boat|checklane)\/minutes$/,
+    /^\/providers\/(blacksmith|groundbox|boat|checklane|jog)\/minutes$/,
     ([, provider]) => sampleRouterFreeMinutes(provider as FreeMinutesProvider),
   ],
   [

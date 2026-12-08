@@ -42,7 +42,7 @@ import {
   PlusIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useState, useSyncExternalStore } from "react";
 import { ProviderMark } from "@/components/providers";
 import { Button } from "@/components/ui/button";
 import {
@@ -61,6 +61,9 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { TipHead, TipNote, TipRow } from "@/components/chart-parts";
@@ -83,6 +86,7 @@ import {
 import { AppError } from "@relayrunner/errors";
 import type { Machine } from "@/lib/machines";
 import { providerInfo } from "@/lib/provider-catalog";
+import { Seal } from "@/components/provider-trust";
 import { previewRoute, type StepVerdict } from "@/lib/route-preview";
 import { saveRunnerOrder } from "@/lib/runner-order";
 import { cn } from "@/lib/utils";
@@ -100,6 +104,8 @@ type SaveStatus =
 export function RunnerOrderEditor({
   workspaceId,
   repo,
+  follows = false,
+  switching = false,
   order,
   isDefault,
   editable,
@@ -113,8 +119,12 @@ export function RunnerOrderEditor({
   aside = null,
 }: {
   workspaceId: string;
-  /** The repo whose own order this is, or none for the workspace's. */
+  /** The repo whose order this is, or none for the workspace's. */
   repo?: string;
+  /** The repo follows the workspace's order: saving a change gives it its own. */
+  follows?: boolean;
+  /** Another repo's order is loading: this one stays up, dimmed. */
+  switching?: boolean;
   order: { steps: RunnerStep[] };
   isDefault: boolean;
   /** Owners and admins change the order (#134); members read it. The API refuses a member's save. */
@@ -211,6 +221,16 @@ export function RunnerOrderEditor({
     add(step);
   }
   const add = (step: RunnerStep) => change([...items, ...withIds([step])]);
+  // Only providers operators made Live (Admin › Providers); a Hidden one already in the order keeps
+  // its step. Ones whose GitHub app the org has installed come first; the rest wait in a submenu,
+  // still addable to try out an order. While we can't tell, they all stay at the top.
+  const clouds = HOSTED_PROVIDER_IDS.filter(
+    (id) => providerInfo(id).status === "live" || steps.some((step) => step.key === id),
+  );
+  const connectedClouds = installedApps
+    ? clouds.filter((id) => installedApps.includes(id))
+    : clouds;
+  const otherClouds = installedApps ? clouds.filter((id) => !installedApps.includes(id)) : [];
 
   return (
     <div className="grid gap-5">
@@ -223,7 +243,13 @@ export function RunnerOrderEditor({
               items={items.map((item) => item.id)}
               strategy={verticalListSortingStrategy}
             >
-              <div className="overflow-hidden rounded-lg border bg-card">
+              <div
+                aria-busy={switching}
+                className={cn(
+                  "overflow-hidden rounded-lg border bg-card transition-opacity",
+                  switching && "pointer-events-none opacity-60",
+                )}
+              >
                 <StepHeader />
                 <ol className="divide-y" aria-label="Runner order">
                   {items.map(({ id, step }, index) => (
@@ -299,25 +325,16 @@ export function RunnerOrderEditor({
                   disabled={false}
                   onSelect={() => addStep("github")}
                 />
-                <DropdownMenuSeparator />
-                {/* Only providers operators made Live (Admin › Providers); a Hidden one already
-                    in the order keeps its step. */}
-                {HOSTED_PROVIDER_IDS.filter(
-                  (id) =>
-                    providerInfo(id).status === "live" || steps.some((step) => step.key === id),
-                ).map((id) => (
-                  <AddItem
-                    key={id}
-                    runner={id}
-                    note={
-                      installedApps?.includes(id)
-                        ? "App installed"
-                        : `Needs ${RUNNER_LABELS[id]}'s GitHub app`
-                    }
-                    disabled={false}
-                    onSelect={() => addStep(id)}
-                  />
+                {connectedClouds.length > 0 && <DropdownMenuSeparator />}
+                {connectedClouds.map((id) => (
+                  <AddItem key={id} runner={id} disabled={false} onSelect={() => addStep(id)} />
                 ))}
+                {otherClouds.length > 0 && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <NotConnected clouds={otherClouds} onAdd={addStep} />
+                  </>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
           )}
@@ -339,6 +356,10 @@ export function RunnerOrderEditor({
               <span className="text-destructive">{status.message}</span>
             ) : status.kind === "saved" && !dirty ? (
               <span className="text-muted-foreground">Order saved.</span>
+            ) : follows ? (
+              <span className="text-muted-foreground">
+                These changes apply only to {repo}, and it stops using the workspace order.
+              </span>
             ) : (
               <span className="text-muted-foreground">You changed the runner order.</span>
             )}
@@ -349,7 +370,7 @@ export function RunnerOrderEditor({
                 Discard
               </Button>
               <Button size="sm" disabled={status.kind === "saving"} onClick={() => void save()}>
-                {status.kind === "saving" ? "Saving…" : "Save order"}
+                {status.kind === "saving" ? "Saving…" : follows ? "Apply" : "Save order"}
               </Button>
             </div>
           )}
@@ -403,7 +424,7 @@ function AddItem({
 }: {
   runner: RunnerKey;
   label?: string;
-  note: string;
+  note?: string;
   disabled: boolean;
   onSelect: () => void;
 }) {
@@ -411,12 +432,93 @@ function AddItem({
     <DropdownMenuItem
       disabled={disabled}
       onSelect={onSelect}
-      className="grid grid-cols-[auto_1fr] items-start gap-x-2.5 gap-y-0.5"
+      className={cn(
+        "grid grid-cols-[auto_1fr] gap-x-2.5 gap-y-0.5",
+        note ? "items-start" : "items-center",
+      )}
     >
-      <ProviderMark provider={runner} className="row-span-2 mt-0.5" />
-      <span>{label}</span>
-      <span className="text-xs text-muted-foreground">{note}</span>
+      <ProviderMark provider={runner} className={cn(note && "row-span-2 mt-0.5")} />
+      <span className="flex items-center gap-1.5">
+        {label}
+        {/* A menu has no room for the seal's card; the provider's page has it. */}
+        {providerInfo(runner).trust === "verified" && <Seal className="size-3.5" />}
+      </span>
+      {note && <span className="text-xs text-muted-foreground">{note}</span>}
     </DropdownMenuItem>
+  );
+}
+
+/**
+ * Runner clouds whose GitHub app the org hasn't installed, kept out of the way but still addable.
+ * A flyout where there's room beside the menu; on a phone, which has none, they open in place.
+ */
+function NotConnected({
+  clouds,
+  onAdd,
+}: {
+  clouds: HostedProviderId[];
+  onAdd: (id: HostedProviderId) => void;
+}) {
+  const wide = useWide();
+  const [open, setOpen] = useState(false);
+  const label = (
+    <>
+      Not connected
+      <span className="text-xs text-muted-foreground tabular-nums">{clouds.length}</span>
+    </>
+  );
+  const list = clouds.map((id) => (
+    <AddItem
+      key={id}
+      runner={id}
+      note={`Needs ${RUNNER_LABELS[id]}'s GitHub app`}
+      disabled={false}
+      onSelect={() => onAdd(id)}
+    />
+  ));
+  if (wide)
+    return (
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger>{label}</DropdownMenuSubTrigger>
+        <DropdownMenuSubContent
+          collisionPadding={8}
+          className="max-h-(--radix-dropdown-menu-content-available-height) w-64 overflow-y-auto"
+        >
+          {list}
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>
+    );
+  return (
+    <>
+      <DropdownMenuItem
+        aria-expanded={open}
+        onSelect={(event) => {
+          event.preventDefault();
+          setOpen(!open);
+        }}
+      >
+        {label}
+        <ChevronDownIcon
+          aria-hidden
+          className={cn("ml-auto transition-transform", open && "rotate-180")}
+        />
+      </DropdownMenuItem>
+      {open && list}
+    </>
+  );
+}
+
+/** Whether the screen has room for a submenu beside a menu (Tailwind's `sm` and up). */
+const WIDE = "(min-width: 640px)";
+function useWide() {
+  return useSyncExternalStore(
+    (onChange) => {
+      const query = window.matchMedia(WIDE);
+      query.addEventListener("change", onChange);
+      return () => query.removeEventListener("change", onChange);
+    },
+    () => window.matchMedia(WIDE).matches,
+    () => true,
   );
 }
 
@@ -448,7 +550,7 @@ function limitAvailability(accounts: AccountUsage[]): LimitAvailability {
 }
 
 /** The order's columns: drag grip, runner, usage this month, spend cap, options. */
-const GRID = "grid-cols-[1.25rem_minmax(9rem,1fr)_minmax(9rem,14rem)_6.5rem_1.5rem]";
+const GRID = "grid-cols-[1.25rem_minmax(9rem,1fr)_minmax(9rem,14rem)_5.5rem_1.5rem]";
 
 /** The order's column headings, once over the rows. */
 function StepHeader() {
@@ -920,35 +1022,38 @@ function Slots({ machines, runners }: { machines: Machine[] | null; runners?: Ma
   const total = each.reduce((sum, m) => sum + m.slots, 0);
   const busy = each.reduce((sum, m) => sum + Math.min(m.running, m.slots), 0);
   return (
-    <>
+    // On a phone the count goes under the squares, so the squares get the cell's full width.
+    <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5 sm:flex-row sm:items-center">
       <div
         role="img"
         aria-label={`${busy} of ${total} job slots running`}
-        className="flex min-w-0 items-center gap-1.5"
+        className="flex min-w-0 flex-1 flex-wrap gap-[3px]"
       >
-        {each.map(({ machine, slots, running }) => (
-          // Two rows of slots per machine, so a big machine grows sideways at half the width.
-          <div
-            key={machine.id}
-            title={machine.name}
-            className="grid grid-flow-col grid-rows-2 gap-[2px]"
-          >
-            {Array.from({ length: slots }, (_, i) => (
-              <span
-                key={i}
-                className={cn(
-                  "size-2 rounded-[2px]",
-                  i < running ? "bg-go" : "border border-muted-foreground/50",
-                )}
-              />
-            ))}
-          </div>
-        ))}
+        {/* One run of slots for the whole pool, busy first, wrapping onto more rows when full. */}
+        {each
+          .flatMap(({ machine, slots, running }) =>
+            Array.from({ length: slots }, (_, i) => ({
+              machine,
+              i,
+              busy: i < running,
+            })),
+          )
+          .sort((x, y) => Number(y.busy) - Number(x.busy))
+          .map(({ machine, i, busy }) => (
+            <span
+              key={`${machine.id}-${i}`}
+              title={machine.name}
+              className={cn(
+                "size-2 shrink-0 rounded-[2px]",
+                busy ? "bg-go" : "border border-muted-foreground/50",
+              )}
+            />
+          ))}
       </div>
-      <span className={MONO}>
+      <span className={cn(MONO, "shrink-0 sm:ml-auto sm:pl-3")}>
         {total - busy} of {total} free
       </span>
-    </>
+    </div>
   );
 }
 

@@ -9,6 +9,7 @@ import type { HostedProviderId } from "@relayrunner/providers";
 import type {
   ProviderRegion,
   ProviderStatus,
+  ProviderTrust,
   Soc2Status,
   ZeroDataRetention,
 } from "@relayrunner/providers/catalog";
@@ -1714,6 +1715,10 @@ export const provider = sqliteTable("provider", {
   regionOther: text("region_other"),
   /** Free text, one subprocessor per line. */
   subprocessors: text("subprocessors"),
+  /** The month the provider started operating, as YYYY-MM. */
+  operatingSince: text("operating_since"),
+  /** verified | community (ProviderTrust), set by operators only. Null shows neither. */
+  trust: text("trust").$type<ProviderTrust>(),
   updatedBy: text("updated_by").notNull(),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" })
     .notNull()
@@ -2163,4 +2168,20 @@ export const workspaceRoutingPause = sqliteTable("workspace_routing_pause", {
   operatorId: text("operator_id").references(() => user.id, { onDelete: "set null" }),
   reason: text("reason"),
   pausedAt: integer("paused_at", { mode: "timestamp_ms" }).notNull(),
+});
+
+// An operator's relay limits for one workspace (routing/usage-limits.ts), in place of the defaults
+// (DEFAULT_USAGE_LIMITS). A null column means no limit for that window. Without a row the
+// defaults apply.
+export const workspaceUsageLimit = sqliteTable("workspace_usage_limit", {
+  workspaceId: text("workspace_id")
+    .primaryKey()
+    .references(() => workspace.id, { onDelete: "cascade" }),
+  relaysPerMinute: integer("relays_per_minute"),
+  relaysPerDay: integer("relays_per_day"),
+  // Jobs kept in full per UTC month (src/ingest/job-cap.ts); past it, only finished jobs are stored.
+  jobsPerMonth: integer("jobs_per_month"),
+  operatorId: text("operator_id").references(() => user.id, { onDelete: "set null" }),
+  reason: text("reason"),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
 });

@@ -17,6 +17,7 @@ import { Link } from "@tanstack/react-router";
 import { ArrowUpRightIcon, CheckIcon } from "lucide-react";
 import { useState } from "react";
 import { ProviderMark } from "@/components/providers";
+import { TrustSeal } from "@/components/provider-trust";
 import { OptionPicker } from "@/components/range-picker";
 import { Button } from "@/components/ui/button";
 import {
@@ -155,7 +156,7 @@ export function HostedRunnersTable({ connected }: { connected: ReadonlySet<strin
 }
 
 function ProviderName({ id, label }: { id: string; label?: string }) {
-  const { name } = providerInfo(id);
+  const info = providerInfo(id);
   return (
     <Link
       to="/providers/$provider"
@@ -164,7 +165,10 @@ function ProviderName({ id, label }: { id: string; label?: string }) {
     >
       <ProviderMark provider={id} className="size-7 shrink-0 rounded-md" />
       <span className="grid min-w-0 leading-tight">
-        <span className="font-medium group-hover:underline">{name}</span>
+        <span className="flex items-center gap-1.5">
+          <span className="font-medium group-hover:underline">{info.name}</span>
+          <TrustSeal provider={info} />
+        </span>
         {label && <code className="truncate font-mono text-xs text-muted-foreground">{label}</code>}
       </span>
     </Link>

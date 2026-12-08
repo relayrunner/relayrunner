@@ -26,7 +26,7 @@ export const NOTIFICATION_TYPES = {
     workspace: true,
     label: "Integration problems",
     description:
-      "When an integration in a workspace you own or admin stops working, like the GitHub App being paused or a provider rejecting its token.",
+      "When the GitHub App or a provider connection stops working in a workspace you own or admin.",
   },
   "runner-offline": {
     operator: false,
@@ -48,7 +48,8 @@ export const NOTIFICATION_TYPES = {
     on: true,
     workspace: true,
     label: "Jobs that can't be routed",
-    description: "When 3 or more jobs in an hour find no runner in your order they can use.",
+    description:
+      "When 3 or more jobs in an hour find no runner in your order they can use, or your workspace passes its relay limit.",
   },
   // To a workspace's owners and admins on Mondays (apps/api/src/reports/weekly-digest.ts).
   "weekly-digest": {

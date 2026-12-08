@@ -2,6 +2,7 @@ import { relayInputs } from "@relayrunner/runner-order";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { Env } from "../env.ts";
 import { createTestEnv } from "../testing.ts";
+import { memoryState } from "./test-state.ts";
 
 // GitHub reads the Router makes itself: tests that need them set the answers.
 const github = vi.hoisted(() => ({
@@ -25,40 +26,6 @@ vi.mock("../github/runners-api.ts", async (importOriginal) => ({
 
 const { Router } = await import("./router.ts");
 const { GitHubRateLimitError } = await import("../github/github-api.ts");
-
-function memoryState() {
-  const data = new Map<string, unknown>();
-  let alarm: number | null = null;
-  const clone = <T>(value: T): T => structuredClone(value);
-  const storage = {
-    get: async (key: string) => clone(data.get(key)),
-    put: async (key: string | Record<string, unknown>, value?: unknown) => {
-      if (typeof key === "string") data.set(key, clone(value));
-      else for (const [k, v] of Object.entries(key)) data.set(k, clone(v));
-    },
-    delete: async (keys: string | string[]) => {
-      for (const key of [keys].flat()) data.delete(key);
-    },
-    list: async ({ prefix = "", limit = Infinity }: { prefix?: string; limit?: number } = {}) =>
-      new Map(
-        [...data]
-          .filter(([key]) => key.startsWith(prefix))
-          .sort(([a], [b]) => a.localeCompare(b))
-          .slice(0, limit)
-          .map(([key, value]) => [key, clone(value)]),
-      ),
-    getAlarm: async () => alarm,
-    setAlarm: async (at: number) => {
-      alarm = at;
-    },
-    deleteAll: async () => data.clear(),
-  };
-  return {
-    data,
-    alarm: () => alarm,
-    ctx: { storage, blockConcurrencyWhile: <T>(fn: () => Promise<T>) => fn() },
-  };
-}
 
 const owner = { id: 500, login: "leonel" };
 const job = (runId: number) => ({
@@ -124,6 +91,35 @@ describe("Router: jobs wait for a full machine", () => {
     } as unknown as Env;
     state = memoryState();
     router = new Router(state.ctx as never, env);
+  });
+
+  test("past the workspace's relay limit, a job runs on GitHub-hosted and says why", async () => {
+    const { setUsageLimits } = await import("../routing/usage-limits.ts");
+    const { createDb } = await import("../db/index.ts");
+    await setUsageLimits(createDb(env.DB), "w1", {
+      minute: null,
+      day: 1,
+      jobsPerMonth: null,
+      operatorId: "u1",
+      reason: null,
+    });
+    running = 0;
+    const both = {
+      ...job(1),
+      ...relayInputs({ machine: ["self-hosted"], github: ["ubuntu-latest"] }),
+    };
+    expect(await router.route(both)).toMatchObject({ step: "machine" });
+    expect(await router.route({ ...both, runId: 2 })).toEqual({
+      runner: "ubuntu-latest",
+      step: "github",
+      skipped: [{ key: "machine", reason: "usage_limit", usage: { window: "day", limit: 1 } }],
+      notInOrder: [],
+    });
+    expect(await router.usage()).toMatchObject({ dayCount: 2 });
+    const [issue] = await env.DB.prepare("select key, kind from health_issue")
+      .all()
+      .then((r) => r.results);
+    expect(issue).toEqual({ key: "usage-limit:w1", kind: "usage-limit" });
   });
 
   test("the busy machine hears how many jobs wait for it, and when none do", async () => {
@@ -234,7 +230,9 @@ describe("Router: jobs wait for a full machine", () => {
     const decision = await router.route(job(1));
     expect(decision).toMatchObject({ step: "machine", skipped: [], notInOrder: [] });
     expect(decision.runner).toMatch(/^rr-[0-9a-f]{12}$/);
-    expect([...state.data.keys()]).toEqual([`wait:${decision.runner!.slice(3)}`]);
+    expect([...state.data.keys()].filter((key) => key !== "usage")).toEqual([
+      `wait:${decision.runner!.slice(3)}`,
+    ]);
     expect(state.alarm()).not.toBeNull();
   });
 

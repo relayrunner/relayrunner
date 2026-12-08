@@ -867,6 +867,21 @@ describe("decideRoute", () => {
     );
   });
 
+  test("a job from a relay that routes several jobs never gets a machine", async () => {
+    const pick = vi.fn(free);
+    expect(await decideRoute(machineFirst, { ...both, batch: true }, pick)).toEqual({
+      runner: "ubuntu-latest",
+      step: "github",
+      skipped: [{ key: "machine", reason: "batch_relay" }],
+      notInOrder: [],
+    });
+    expect(pick).not.toHaveBeenCalled();
+    const decision = await decideRoute(machineFirst, { ...both, github: [], batch: true }, pick);
+    expect(decision.runner === null && decision.reason).toBe(
+      "No runner available: machines don't take jobs from a relay that routes several jobs; give this job a relay of its own; `github` isn't set on this relay.",
+    );
+  });
+
   test("github takes one label", async () => {
     const decision = await decideRoute(
       { steps: [{ key: "github" }] },

@@ -9,6 +9,7 @@ import Chevron from "../../components/Chevron.astro";
 import CloseBox from "../../components/CloseBox.astro";
 import StrengthCard from "../../components/StrengthCard.astro";
 import LandingPage from "../../layouts/LandingPage.astro";
+import ProviderTrust from "../../components/ProviderTrust.astro";
 import { integrationPath, SUGGEST_EMAIL, SUGGEST_ISSUE_URL } from "../../lib/integrations";
 import {
   cellKey,
@@ -156,6 +157,7 @@ const first = cellKey("linux", 2);
               return (
                 <tr
                   data-row
+                  data-provider={row.id}
                   data-cells={JSON.stringify(cells)}
                   hidden={!cell}
                 >
@@ -244,6 +246,7 @@ const first = cellKey("linux", 2);
       { label: "Optionally, turn this computer into a runner", command: "npx relayrunner connect" },
     ]}
   />
+  <ProviderTrust />
 </LandingPage>
 
 <script>
@@ -363,11 +366,30 @@ const first = cellKey("linux", 2);
       show(need);
     };
 
+    // The picked situation lives in the URL as `?for=<need>`, so a link can open the page on it.
+    // Picking replaces the URL rather than adding history, so Back still leaves the page.
+    const linked = new URL(window.location.href).searchParams.get("for");
+    const start = linked && linked !== "all" && Object.hasOwn(faces, linked) ? linked : "all";
+
     nav.addEventListener("click", (event) => {
       const button = (event.target as Element).closest<HTMLButtonElement>("[data-need]");
-      if (button) show(button.dataset.need!);
+      if (!button) return;
+      const need = button.dataset.need!;
+      show(need);
+      const url = new URL(window.location.href);
+      if (need === "all") url.searchParams.delete("for");
+      else url.searchParams.set("for", need);
+      history.replaceState(history.state, "", url);
     });
     holdHeight();
     window.addEventListener("resize", holdHeight);
+    if (start !== "all") {
+      show(start);
+      section.scrollIntoView({ block: "start" });
+      // On a phone the list scrolls sideways: bring the picked situation into view.
+      const picked = nav.querySelector<HTMLElement>(`[data-need="${start}"]`)!;
+      const row = picked.closest("ul")!;
+      row.scrollLeft += picked.getBoundingClientRect().left - row.getBoundingClientRect().left - 16;
+    }
   }
 </script>

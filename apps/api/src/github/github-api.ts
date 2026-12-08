@@ -146,6 +146,37 @@ async function getPage(token: string, path: string): Promise<unknown> {
   return body;
 }
 
+// A file's text and ETag by path, kept for the isolate's life. The same config file is read on
+// every pull request delivery, and a request that answers 304 costs no rate limit, so reading it
+// again is nearly free. An absent file is remembered briefly, so a repo that keeps its config at
+// one of two paths stops paying a 404 for the other on every delivery.
+const repoFiles = new Map<string, { etag?: string; text: string | null; at: number }>();
+const MAX_CACHED_FILES = 500;
+const ABSENT_FILE_MS = 60_000;
+
+/** Forget cached repo files. For tests. */
+export function clearRepoFiles() {
+  repoFiles.clear();
+}
+
+/** A file's text, or null when GitHub answers 404, re-reading it only when its ETag changed. */
+export async function getFileText(token: string, path: string, accept: string) {
+  const now = Date.now();
+  const cached = repoFiles.get(path);
+  if (cached && cached.text === null && now - cached.at < ABSENT_FILE_MS) return null;
+  const response = await githubFetch(token, path, {
+    accept,
+    etag: cached?.etag,
+    allow: [304, 404],
+  });
+  if (response.status === 304 && cached) return cached.text;
+  const text = response.status === 404 ? null : await response.text();
+  repoFiles.delete(path);
+  repoFiles.set(path, { etag: response.headers.get("etag") ?? undefined, text, at: now });
+  if (repoFiles.size > MAX_CACHED_FILES) repoFiles.delete(repoFiles.keys().next().value!);
+  return text;
+}
+
 /** A failed GitHub call, with GitHub's status. A rate limit is GitHubRateLimitError instead. */
 export class GitHubError extends Error {
   constructor(

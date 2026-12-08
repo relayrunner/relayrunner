@@ -56,8 +56,8 @@ export const hasSpendLimit = (key: RunnerKey) =>
 /**
  * The providers whose free minutes a step can stop at: GitHub's included minutes, the free
  * minutes of Blacksmith and Groundbox and the included VM time of Boat (which need the provider
- * connected in Settings › Providers to count), and Checklane's (counted from the jobs RelayRunner
- * sees, with nothing to connect).
+ * connected in Settings › Providers to count), and Checklane's and Jog's (counted from the jobs
+ * RelayRunner sees, with nothing to connect).
  */
 export const MINUTES_LIMIT_PROVIDERS = [
   "github",
@@ -65,6 +65,7 @@ export const MINUTES_LIMIT_PROVIDERS = [
   "groundbox",
   "boat",
   "checklane",
+  "jog",
 ] as const;
 export type MinutesLimitProvider = (typeof MINUTES_LIMIT_PROVIDERS)[number];
 
@@ -77,7 +78,13 @@ export const hasMinutesLimit = (key: RunnerKey): key is MinutesLimitProvider =>
  * Boat's are the VM time its plan includes, counted in minutes of a `default` (4 vCPU) machine
  * and shown in dollars (BOAT_INCLUDED_MINUTE_USD).
  */
-export const FREE_MINUTES_PROVIDERS = ["blacksmith", "groundbox", "boat", "checklane"] as const;
+export const FREE_MINUTES_PROVIDERS = [
+  "blacksmith",
+  "groundbox",
+  "boat",
+  "checklane",
+  "jog",
+] as const;
 export type FreeMinutesProvider = (typeof FREE_MINUTES_PROVIDERS)[number];
 
 export const isFreeMinutesProvider = (key: string): key is FreeMinutesProvider =>
@@ -97,6 +104,8 @@ export const FREE_MINUTES: Record<FreeMinutesProvider, number> = {
   boat: Math.round(20 / (0.036 / 60)),
   // Counted in 2-vCPU minutes, like Blacksmith's. https://checklane.sh/docs/billing/free-minutes
   checklane: 3_000,
+  // Counted in 2-vCPU minutes too, while the account has credit. https://usejog.com/docs/runners/
+  jog: 5_000,
 };
 
 /**
@@ -190,6 +199,10 @@ export const RUNNER_EXAMPLES = byRunnerKey((key) =>
  */
 export const notProviderLabelText = (key: RunnerKey, labels: string[]) =>
   `takes a ${RUNNER_LABELS[key]} label such as ${RUNNER_EXAMPLES[key]}, not ${labels.join(", ")}`;
+
+/** Why a machine sat out a job routed by a relay's `jobs` input. */
+export const BATCH_RELAY_TEXT =
+  "machines don't take jobs from a relay that routes several jobs; give this job a relay of its own";
 
 /**
  * Why a step skipped a public repo's job: machines never run them, and some hosted providers

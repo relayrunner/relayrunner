@@ -14,7 +14,10 @@ import {
   pageQuery,
   usePagedReport,
   usePageReport,
+  useTabPages,
+  useTabReport,
 } from "@/lib/query";
+import { TabPending } from "@/components/page-pending";
 import { PageTabs, USAGE_TABS as TABS, viewOf } from "@/components/page-tabs";
 import { RunFilterBar } from "@/components/run-filters";
 import {
@@ -122,22 +125,18 @@ export const Route = createFileRoute("/_authed/_workspace/usage")({
     ran: optionParam(search.ran, FLOW_RAN_ON),
     ...parseRunFilters(search),
   }),
-  loaderDeps: ({ search }) => ({ view: search.view ?? "overview" }),
-  // Each view loads its first range here, and another range in the page.
-  loader: async ({ deps: { view }, location }): Promise<Loaded> => {
+  // The view the page opens on loads its first range here; another range, or the other tab, loads
+  // in the page, so switching tabs keeps the header and tabs up.
+  loader: async ({ location }): Promise<Loaded> => {
+    const search = location.search as UsageSearch;
+    const view = search.view ?? "overview";
     if (view === "pull-requests") {
-      const search = location.search as UsageSearch;
       const range = pullRequestRange(search);
       return { view, pullRequests: await loadPages(pullRequestsQuery(range, listOf(search))) };
     }
     return {
       view,
-      usage: await loadPage(
-        usageQuery(
-          ranges.rangeOf(location.search as UsageSearch),
-          parseRunFilters(location.search as UsageSearch),
-        ),
-      ),
+      usage: await loadPage(usageQuery(ranges.rangeOf(search), parseRunFilters(search))),
     };
   },
   shouldReload: ({ cause }) => cause === "enter",
@@ -146,23 +145,39 @@ export const Route = createFileRoute("/_authed/_workspace/usage")({
 
 function UsagePage() {
   const loaded = Route.useLoaderData();
+  const view = Route.useSearch({ select: (search) => search.view ?? "overview" });
   return (
     <section>
       <PageHeader className="max-w-4xl" title="Usage">
-        Every job in your connected repos, whichever runner took it. GitHub bills each job by the
-        minute, rounded up, so a job that finishes in seconds still pays for a whole minute.
+        Every job in your connected repos, whichever runner took it. GitHub rounds each job up to a
+        whole minute.
       </PageHeader>
       {/* The pull requests table takes the full width; the overview's charts read better narrower. */}
-      <div className={loaded.view === "pull-requests" ? undefined : "max-w-4xl"}>
-        <PageTabs tabs={TABS} value={loaded.view} />
-        {loaded.view === "pull-requests" ? (
-          <PullRequests loaded={loaded.pullRequests} />
+      <div className={view === "pull-requests" ? undefined : "max-w-4xl"}>
+        <PageTabs tabs={TABS} value={view} />
+        {view === "pull-requests" ? (
+          <PullRequestsTab
+            loaded={loaded.view === "pull-requests" ? loaded.pullRequests : undefined}
+          />
         ) : (
-          <Overview loaded={loaded.usage} />
+          <OverviewTab loaded={loaded.view === "overview" ? loaded.usage : undefined} />
         )}
       </div>
     </section>
   );
+}
+
+function PullRequestsTab({ loaded }: { loaded?: InfiniteData<PullRequestReport, number> }) {
+  const search = Route.useSearch();
+  const pages = useTabPages(pullRequestsQuery(pullRequestRange(search), listOf(search)), loaded);
+  return pages ? <PullRequests loaded={pages} /> : <TabPending />;
+}
+
+function OverviewTab({ loaded }: { loaded?: UsageData }) {
+  const search = Route.useSearch();
+  const filters = useMemo(() => parseRunFilters(search), [search]);
+  const usage = useTabReport(usageQuery(ranges.rangeOf(search), filters), loaded);
+  return usage ? <Overview loaded={usage} /> : <TabPending />;
 }
 
 function PullRequests({ loaded }: { loaded: InfiniteData<PullRequestReport, number> }) {
@@ -329,11 +344,8 @@ function Overview({ loaded }: { loaded: UsageData }) {
           </SectionBoundary>
 
           <p className="max-w-[62ch] text-sm text-muted-foreground">
-            Estimates use GitHub's per-minute prices for private repos (ubuntu-slim $0.002,
-            ubuntu-latest $0.006, windows-latest $0.010, macOS $0.062) and other providers' list
-            prices. Standard runners in public repos and self-hosted runners are free. Larger GitHub
-            runners are priced as ubuntu-latest, so their cost is a floor. Skipped jobs, jobs
-            cancelled before a runner took them, and relayrunner pick jobs aren't counted.
+            Estimates use GitHub's private repo prices and other providers' list prices. Standard
+            runners in public repos and self-hosted runners are free.
           </p>
         </>
       )}
@@ -428,10 +440,8 @@ function FreeChecks({ savings }: { savings: FreeCheckSavings }) {
         />
       )}
       <p className="max-w-[62ch] text-sm text-muted-foreground">
-        Each PR title check, and each lint run (all of a commit's linters together, from a pull
-        request or a <code>checks/lint</code> job), stands in for a workflow job on ubuntu-latest
-        that would bill at least a whole minute. Public repos don't pay for standard runners, so
-        their checks save minutes but no money.
+        Each PR title check and lint run stands in for a job on ubuntu-latest that would bill at
+        least a minute. In public repos they save minutes but no money.
       </p>
     </div>
   );

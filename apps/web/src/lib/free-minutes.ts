@@ -14,10 +14,10 @@ export type { DirectMinutes };
 
 // A hosted provider's free minutes this month (GET /api/providers/<provider>/minutes), counted
 // from the workspace's connection in Settings › Providers: Blacksmith's from its hourly usage
-// sync, Groundbox's read live from its account, and Checklane's counted from the jobs RelayRunner
-// saw finish there, with nothing to connect. Boat's are the VM time its plan includes, read live
-// from its /limits and shown in dollars. The Router's step for that provider can stop at a share
-// of them. The shape mirrors BlacksmithMinutes
+// sync, Groundbox's read live from its account, and Checklane's and Jog's counted from the jobs
+// RelayRunner saw finish there, with nothing to connect. Boat's are the VM time its plan includes,
+// read live from its /limits and shown in dollars. The Router's step for that provider can stop at
+// a share of them. The shape mirrors BlacksmithMinutes
 // (apps/api/src/providers/minutes/blacksmith-minutes.ts), GroundboxMinutesView
 // (apps/api/src/providers/connections/groundbox-account.ts) and BoatMinutesView
 // (apps/api/src/providers/connections/boat-limits.ts).

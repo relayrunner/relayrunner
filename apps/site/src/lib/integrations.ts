@@ -68,6 +68,7 @@ const INTROS: Record<IntegrationId, string> = {
     "FlameWill runs each GitHub Actions job on its own fresh Arm machine with local NVMe, under your FlameWill account.",
   homemade:
     "Homemade runs each GitHub Actions job in a fresh VM that's deleted when the job ends, under your Homemade account.",
+  jog: "Jog runs each GitHub Actions job in a fresh Ubuntu 24.04 VM, under your Jog account.",
   github: "GitHub-hosted runners work in every repository with nothing to set up.",
 };
 
@@ -199,6 +200,26 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
       {
         q: "Which runners does InstaBox's free plan run?",
         a: "Only instabox-medium (4 vCPU). Other sizes need a paid plan, and InstaBox leaves jobs for them queued until you have one.",
+      },
+    ],
+  },
+  jog: {
+    priceNote:
+      "Jog Max runs the same sizes on faster AMD Zen 5 CPUs at twice the price. The Router's auto sizes use plain Jog, and you can ask for a jog-max label yourself.",
+    publicRepos:
+      "Not through RelayRunner. Jog refuses a public repo's runs from people without write access, such as fork pull requests, and doesn't hand them back to GitHub, so the Router sends public repos' jobs to the next runner in your order.",
+    faqs: [
+      {
+        q: "How far do Jog's free minutes go?",
+        a: "Jog gives 5,000 free minutes a month while your account has credit loaded, counted on a 2 vCPU machine, so they're 2,500 minutes on 4 vCPU and 1,250 on 8. Jog Max uses them twice as fast. Past them, jobs run on prepaid credit, and a job that starts with no credit left fails with a Jog check that says why.",
+      },
+      {
+        q: "Which runners does Jog have?",
+        a: "Linux x64 only, on Ubuntu 24.04: jog-2vcpu, -4vcpu, -8vcpu, -16vcpu and -32vcpu, with 4 GB of memory a vCPU. Jog has no macOS, Windows, Arm or GPU runners, and its image leaves out a few of GitHub's tools, such as the Android SDK, Swift and Chromium.",
+      },
+      {
+        q: "Can I use Jog with a personal GitHub account?",
+        a: "Yes. Personal accounts start right away. A new organization may wait on Jog's waitlist before its jobs run, and those jobs stay queued until it's let in.",
       },
     ],
   },

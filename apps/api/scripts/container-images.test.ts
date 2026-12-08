@@ -109,6 +109,15 @@ describe("withRegistryImages", () => {
     expect(dockerfileImages(out, "/repo/apps/api")).toEqual([]);
   });
 
+  it("swaps every copy of an entry, so an env block deploys the same image", () => {
+    const [image] = dockerfileImages(config, "/repo/apps/api");
+    const entry = `"dockerfile": ${JSON.stringify(image!.dockerfile)}`;
+    const withEnv = `${config}\n// env.staging repeats it: ${entry}\n`;
+    const out = withRegistryImages(withEnv, [{ image: image!, ref: "registry/x@sha256:1" }]);
+    expect(out).not.toContain(entry);
+    expect(out.split('"image": "registry/x@sha256:1"').length - 1).toBe(2);
+  });
+
   it("throws when an entry isn't written the expected way", () => {
     const [image] = dockerfileImages(config, "/repo/apps/api");
     expect(() =>
