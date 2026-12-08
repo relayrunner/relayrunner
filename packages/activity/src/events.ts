@@ -45,6 +45,9 @@ export const SKIP_REASONS = [
   "not_configured",
   // Machines never run a public repo's jobs, nor do hosted providers that refuse them (Boat, BerryBox).
   "public_repo",
+  // A machine and a relay that routes several jobs (its `jobs` input): it decides every job's
+  // runner up front, and a machine would sit held for jobs that start much later.
+  "batch_relay",
   // A hosted provider whose runners only serve organizations (StarSling, say) and a job from a
   // personal account's repo.
   "personal_account",
@@ -115,6 +118,7 @@ export type MoveReason = "machines" | "limit" | "unhealthy";
 export const MOVE_REASONS: Record<SkipReason, MoveReason | null> = {
   not_configured: null,
   public_repo: null,
+  batch_relay: null,
   personal_account: null,
   no_machine: "machines",
   machine_paused: "machines",
@@ -417,6 +421,12 @@ export const ActivityEvent = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("settings.agent_writes"),
     data: z.object({ ...changeData, client: z.string(), enabled: z.boolean() }),
+  }),
+  // An owner or admin trusted an agent platform whose agents sign in without a person (Settings →
+  // Agents). `client` is the name it was given, `issuer` the URL its grants are signed by.
+  z.object({
+    type: z.literal("settings.agent_platform"),
+    data: z.object({ ...changeData, client: z.string(), issuer: z.string() }),
   }),
   // An owner or admin deleted the answers AI saved (Settings → General).
   z.object({

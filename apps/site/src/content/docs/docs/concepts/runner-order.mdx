@@ -83,6 +83,10 @@ A Checklane step can be capped at a share of Checklane's 3,000 free minutes a mo
 
 Once Checklane's free minutes and credit are both used, Checklane leaves new jobs queued, so put a step after a capped Checklane step for the jobs past it.
 
+## Jog's free minutes
+
+A Jog step can be capped at a share of Jog's 5,000 free minutes a month, counted the same way as Checklane's: from the Jog jobs RelayRunner sees finish, in 2-vCPU minutes, with nothing to connect. Jog's 8 vCPU and larger runners cost a little less per vCPU, so their minutes count a little short. Jog only gives free minutes while the account has credit, and a job that starts with no credit left fails instead of waiting, so keep auto top-up on in Jog.
+
 ## Spend limits
 
 A hosted provider's step, apart from Namespace and RunsOn, can be capped at a monthly spend, such as $200. It then takes a job only while the job's GitHub account has spent less than that on the provider this calendar month (UTC). Spend is worked out from each finished job's minutes and the provider's list price, so it can differ a little from your bill, and jobs still running count once they finish.
@@ -90,6 +94,10 @@ A hosted provider's step, apart from Namespace and RunsOn, can be capped at a mo
 A GitHub-hosted step can have a monthly spend cap too. It uses what GitHub has billed the account for Actions this month, as GitHub's billing reports it. That covers every repo on the account, including ones you don't route, and GitHub's billing can lag behind by up to a couple of hours. If GitHub won't share the account's billing, the cap never blocks its jobs.
 
 Put another step after a capped one, such as GitHub-hosted or your machines, so jobs past the cap still have somewhere to go.
+
+## Relay limits
+
+Each workspace can route up to 600 relays a minute and 10,000 a day. Past either, until the next minute or midnight UTC, only a GitHub-hosted step already in your order takes jobs. Every other step skips them as past the workspace's relay limit. RelayRunner never adds GitHub-hosted to an order that leaves it out or turns it off, so without one those jobs fail fast with the reason. Owners and admins get an [email](/docs/dashboard/alerts). If your workflows need more, ask with **Feedback** in the dashboard.
 
 ## Boat's job-start limits
 

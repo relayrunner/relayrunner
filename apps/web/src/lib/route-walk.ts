@@ -19,6 +19,7 @@ import {
   notProviderLabelText,
   personalAccountText,
   publicRepoText,
+  BATCH_RELAY_TEXT,
   RUNNER_LABELS,
   type RunnerKey,
 } from "@relayrunner/runner-order";
@@ -80,6 +81,8 @@ function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
     }
     case "public_repo":
       return "public repo";
+    case "batch_relay":
+      return "relay routes several jobs";
     case "personal_account":
       return "personal account";
     case "too_many_labels":
@@ -145,6 +148,8 @@ function longSkip(walk: RouteWalk, step: SkippedStep): string {
     }
     case "public_repo":
       return publicRepoText(key);
+    case "batch_relay":
+      return BATCH_RELAY_TEXT;
     case "personal_account":
       return personalAccountText(key);
     case "too_many_labels":
@@ -187,7 +192,11 @@ export function walkSummary(walk: RouteWalk): { text: string; tone: WalkTone } |
   for (const step of walk.skipped) {
     const text = shortSkip(walk, step);
     if (text) parts.push(text);
-    if (!["not_configured", "public_repo", "personal_account", "turned_off"].includes(step.reason))
+    if (
+      !["not_configured", "public_repo", "batch_relay", "personal_account", "turned_off"].includes(
+        step.reason,
+      )
+    )
       tone = "fallback";
   }
   for (const key of walk.notInOrder) parts.push(`${key} is set but not in ${orderName(walk)}`);

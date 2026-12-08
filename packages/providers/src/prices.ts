@@ -106,6 +106,10 @@ export const GITHUB_LARGER: GitHubLargerRunner[] = [
   },
 ];
 
+// Jog's sizes, and its two tiers: Jog and the faster, pricier Jog Max.
+const JOG_SIZES = [2, 4, 8, 16, 32] as const;
+const JOG_TIERS = ["jog", "jog-max"] as const;
+
 /** A provider's rates, and what one minute of each is per. */
 export const RATES = {
   blacksmith: { linux: "vcpu", arm: "vcpu", windows: "vcpu", macos: "vcpu" },
@@ -140,6 +144,8 @@ export const RATES = {
     "instabox-large": "runner",
     "instabox-xlarge": "runner",
     "instabox-2xlarge": "runner",
+    "instabox-macos": "runner",
+    "instabox-macos-large": "runner",
   },
   lizard: {
     "lizard-small": "runner",
@@ -191,6 +197,11 @@ export const RATES = {
     "homemade-medium": "runner",
     "homemade-large": "runner",
   },
+  // Per runner: Jog's 8, 16 and 32 vCPU sizes cost less per vCPU than 2 and 4. Jog Max is the
+  // same sizes on faster CPUs at twice the price.
+  jog: Object.fromEntries(
+    JOG_TIERS.flatMap((tier) => JOG_SIZES.map((n) => [`${tier}-${n}vcpu`, "runner"])),
+  ) as Record<`${(typeof JOG_TIERS)[number]}-${(typeof JOG_SIZES)[number]}vcpu`, "runner">,
   github: {
     "linux-1-core": "runner",
     "linux-2-core": "runner",
@@ -332,6 +343,11 @@ export const BASE_PRICES: PriceRow[] = [
   { provider: "instabox", rate: "instabox-large", usd: 0.068 / 60, from: "2026-11-17" },
   { provider: "instabox", rate: "instabox-xlarge", usd: 0.136 / 60, from: "2026-11-17" },
   { provider: "instabox", rate: "instabox-2xlarge", usd: 0.272 / 60, from: "2026-11-17" },
+  // InstaBox macOS CI jobs (M6) are per minute, billed per second with no Mac lease:
+  // instabox-macos (6/8) $0.04, instabox-macos-large (a whole Mac, 12/16) $0.08.
+  // https://instabox.sh/docs/use-cases/ci
+  { provider: "instabox", rate: "instabox-macos", usd: 0.04, from: "2026-12-08" },
+  { provider: "instabox", rate: "instabox-macos-large", usd: 0.08, from: "2026-12-08" },
   // Lizard: Sandbox prices, per hour small (2/4) $0.0162, medium (4/8) $0.0324, large (8/16)
   // $0.0648. https://lizard.build/ci
   { provider: "lizard", rate: "lizard-small", usd: 0.0162 / 60, from: "2026-11-18" },
@@ -406,6 +422,19 @@ export const BASE_PRICES: PriceRow[] = [
   { provider: "homemade", rate: "homemade-small", usd: 0.0324 / 60, from: "2026-11-29" },
   { provider: "homemade", rate: "homemade-medium", usd: 0.0648 / 60, from: "2026-11-29" },
   { provider: "homemade", rate: "homemade-large", usd: 0.18 / 60, from: "2026-11-29" },
+  // Jog: per runner, billed per second; Jog Max is twice Jog. https://usejog.com/pricing.md
+  ...(
+    [
+      [2, 0.0012],
+      [4, 0.0024],
+      [8, 0.0044],
+      [16, 0.0088],
+      [32, 0.0176],
+    ] as const
+  ).flatMap(([n, usd]) => [
+    { provider: "jog" as const, rate: `jog-${n}vcpu`, usd, from: "2026-12-08" },
+    { provider: "jog" as const, rate: `jog-max-${n}vcpu`, usd: usd * 2, from: "2026-12-08" },
+  ]),
   // GitHub, in a private repo; standard runners are free in public ones.
   // https://docs.github.com/en/billing/reference/actions-runner-pricing
   { provider: "github", rate: "linux-1-core", usd: 0.002, from: "2026-11-11" },
@@ -589,6 +618,8 @@ const NAMED_RUNNERS: Partial<Record<string, RunnerSize>> = {
   "instabox-large": { vcpus: 8, memoryGb: 16 },
   "instabox-xlarge": { vcpus: 16, memoryGb: 32 },
   "instabox-2xlarge": { vcpus: 32, memoryGb: 64 },
+  "instabox-macos": { vcpus: 6, memoryGb: 8 },
+  "instabox-macos-large": { vcpus: 12, memoryGb: 16 },
   // https://lizard.build/ci (`-ubuntu-2404` follows the size)
   "lizard-small": { vcpus: 2, memoryGb: 4 },
   "lizard-medium": { vcpus: 4, memoryGb: 8 },
@@ -634,6 +665,15 @@ function luxorSize(label: string): RunnerSize | null {
 
 // A FlameWill label's size. Its sizes have 4 GB a vCPU, and the older 2vcpu-16gb and 4vcpu-32gb
 // labels run (and are billed) as the size with that memory, 4 and 8 vCPU.
+// jog[-max][-<n>vcpu], one of Jog's sizes. https://usejog.com/docs/runners/
+function jogRate(label: string) {
+  const match = /^(jog(?:-max)?)(?:-(\d+)vcpu)?$/.exec(label);
+  if (!match) return null;
+  const vcpus = Number(match[2] ?? 2);
+  if (!(JOG_SIZES as readonly number[]).includes(vcpus)) return null;
+  return { rate: `${match[1]}-${vcpus}vcpu`, vcpus };
+}
+
 // https://flamewill.com/docs/
 function flamewillSize(label: string): RunnerSize | null {
   const memoryGb = Number(/^flamewill-\d+vcpu-(\d+)gb/.exec(label)?.[1]);
@@ -680,6 +720,7 @@ function groundboxRate(label: string): { rate: string; vcpus: number } | null {
 // The size-named runner a label asks for: `celesto` is micro, `instabox-medium-snapshot-x` medium.
 const namedRunner = (label: string) => {
   if (label === "celesto") return "celesto-micro";
+  if (/^instabox-macos-large(?:-|$)/.test(label)) return "instabox-macos-large";
   const [provider, size] = label.split("-");
   return `${provider}-${size}`;
 };
@@ -760,6 +801,9 @@ export function labelRate(
       const size = luxorSize(label);
       return size ? { rate: platformOf(label), vcpus: size.vcpus } : null;
     }
+    // jog, jog-8vcpu, jog-max, jog-max-8vcpu. A bare `jog` or `jog-max` is 2 vCPU.
+    case "jog":
+      return jogRate(label);
     // flamewill-4vcpu-16gb-ubuntu-2404
     case "flamewill": {
       const size = flamewillSize(label);
@@ -873,6 +917,11 @@ export function runnerSize(provider: string, label: string): RunnerSize | null {
     case "checklane": {
       const vcpus = labelRate("checklane", label)!.vcpus;
       return { vcpus, memoryGb: vcpus * 4 };
+    }
+    // jog-8vcpu is 8 vCPU · 32 GB: 4 GB a vCPU. https://usejog.com/docs/runners/
+    case "jog": {
+      const vcpus = jogRate(label)?.vcpus;
+      return vcpus ? { vcpus, memoryGb: vcpus * 4 } : null;
     }
     // The runner= part of its labels, such as 2cpu-linux-x64.
     case "runs-on": {

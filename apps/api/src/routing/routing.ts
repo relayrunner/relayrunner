@@ -29,6 +29,7 @@ import {
   notProviderLabelText,
   personalAccountText,
   publicRepoText,
+  BATCH_RELAY_TEXT,
   RUNNER_KEYS,
   RUNNER_LABELS,
   type RelayInputs,
@@ -604,15 +605,19 @@ export function relayShape(inputs: Map<string, unknown> | null | undefined): Rel
 
 // Reads the job message's `contextData` (src/routing/pipeline-context.ts). Returns null when
 // `github.repository` or `github.run_id` is missing.
-// Missing `inputs` (a relay older than per-provider inputs) reads as no labels.
-export function jobContext(contextData: unknown): JobContext | null {
+// Missing `inputs` (a relay older than per-provider inputs) reads as no labels. `entryInputs`
+// stands in for `inputs` when one entry of a relay's `jobs` routes (src/routing/relay-batch.ts).
+export function jobContext(
+  contextData: unknown,
+  entryInputs?: Map<string, unknown>,
+): JobContext | null {
   const github = context(contextData, "github");
   if (!github) return null;
   const repo = scalar(github.get("repository"));
   const runId = Number(scalar(github.get("run_id")));
   if (typeof repo !== "string" || !repo.includes("/") || !Number.isSafeInteger(runId) || runId <= 0)
     return null;
-  const inputs = context(contextData, "inputs");
+  const inputs = entryInputs ?? context(contextData, "inputs");
   const shape = relayShape(inputs);
   const runAttempt = Number(scalar(github.get("run_attempt")));
   const workflow = scalar(github.get("workflow"));
@@ -817,6 +822,10 @@ export interface RouteRequest extends RelayInputs {
   platform?: ShapePlatform;
   // The relay's `cpus` input: a machine needs at least this many (MachineWant).
   cpus?: number;
+  // One entry of a relay that routes several jobs (src/routing/relay-batch.ts): machines sit it out.
+  batch?: true;
+  // A leg after the batch's first: it doesn't count toward the workspace's relay limits again.
+  uncounted?: true;
 }
 
 /**
@@ -935,6 +944,7 @@ export async function decideRoute(
       const skip = (skip: Omit<SkippedStep, "key">) =>
         skipped.push({ key, ...skip, ...(runners && { runners }) });
       if (job.machine.length === 0) skip({ reason: "not_configured" });
+      else if (job.batch) skip({ reason: "batch_relay" });
       else if (!job.private) skip({ reason: "public_repo" });
       else {
         const pick = await pickMachine(false, runners);
@@ -1108,6 +1118,8 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
           return `\`${key}\` isn't set on this relay`;
         case "public_repo":
           return publicRepoText(key);
+        case "batch_relay":
+          return BATCH_RELAY_TEXT;
         case "personal_account":
           return personalAccountText(key);
         case "no_machine": {

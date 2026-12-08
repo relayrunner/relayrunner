@@ -36,7 +36,11 @@ The API answers every failure with a code from `@relayrunner/errors`: `throw new
 
 ## Feature flags
 
-Ship unreleased user-facing work behind a Cloudflare Flagship flag, so it can merge and deploy before anyone sees it. Add the key to `FLAG_KEYS` in `packages/api-types/src/flags.ts`, guard the API with `requireFlag` or `isFlagOn` (`apps/api/src/flags.ts`) and the dashboard with `useFlag`, `<Flag>` or `requireFlagRoute` (`apps/web/src/lib/flags.tsx`). Don't create or change flags in Flagship unless a maintainer asks. See [docs/feature-flags.md](docs/feature-flags.md).
+Use a Cloudflare Flagship flag when unreleased work changes what existing users see or how their CI behaves, or carries real risk, so it can merge and deploy before anyone sees it. Be judicious: low-risk additions that change nothing until someone opts in, such as a new setting, don't need one. To add one, add the key to `FLAG_KEYS` in `packages/api-types/src/flags.ts`, guard the API with `requireFlag` or `isFlagOn` (`apps/api/src/flags.ts`) and the dashboard with `useFlag`, `<Flag>` or `requireFlagRoute` (`apps/web/src/lib/flags.tsx`). Don't create or change flags in Flagship unless a maintainer asks. See [docs/feature-flags.md](docs/feature-flags.md).
+
+## Staging
+
+To try a branch end to end before it merges (webhooks, Durable Objects, containers, migrations), add the `deploy:staging` label to its PR. The Staging workflow deploys it to https://staging.relayrunner.dev and comments when it's live; push to `relayrunner/relayrunner-staging-ci-tests` to run jobs through it. Add `staging:reset` to start from a fresh database. When you add a D1 table, list it in `apps/api/src/db/table-kinds.ts`; when you add a binding to a `wrangler.jsonc`, add it to that file's `env.staging` too, or note why staging leaves it out. See [docs/staging.md](docs/staging.md).
 
 ## Releasing the CLI
 

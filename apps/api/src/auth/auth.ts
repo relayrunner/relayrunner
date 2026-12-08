@@ -4,6 +4,7 @@ import { createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { bearer, jwt, oAuthProxy, organization } from "better-auth/plugins";
 import { oauthDeviceAuthorization } from "@better-auth/oauth-provider";
 import { agentGrantClaim, agentOAuth } from "./agent-auth.ts";
+import { workloadGrant } from "./workload-grant.ts";
 import { eq } from "drizzle-orm";
 import { createDb, schema } from "../db/index.ts";
 import { isOverloaded } from "../db/retry.ts";
@@ -220,6 +221,8 @@ export function createAuth(
       jwt({ disableSettingJwtHeader: true }),
       agentOAuth(env),
       agentGrantClaim(env),
+      // Agents that sign in without a person, with a grant from a platform an admin trusts.
+      workloadGrant(env),
       // Signing in with the code GitHub sends after an install (routes/github.ts /setup).
       installSignIn({ setupURL: new URL("/api/github/setup", env.BETTER_AUTH_URL).toString() }),
     ],

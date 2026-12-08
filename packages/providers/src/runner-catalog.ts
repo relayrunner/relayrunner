@@ -187,6 +187,11 @@ const CATALOG: Partial<Record<ProviderId, Row[]>> = {
         label: `instabox-${size}`,
       })),
     },
+    // https://instabox.sh/docs/use-cases/ci (paid plans only)
+    {
+      platform: "macos",
+      runners: ["instabox-macos", "instabox-macos-large"].map((label) => ({ label, note: "M6" })),
+    },
   ],
   lizard: [
     {
@@ -274,6 +279,15 @@ const CATALOG: Partial<Record<ProviderId, Row[]>> = {
       runners: ["nano", "tiny", "small", "medium", "large"].map((size) => ({
         label: `homemade-${size}`,
       })),
+    },
+  ],
+  // https://usejog.com/docs/runners/
+  jog: [
+    { platform: "linux", runners: sizes([2, 4, 8, 16, 32], (n) => `jog-${n}vcpu`) },
+    {
+      platform: "linux",
+      variant: "Jog Max",
+      runners: sizes([2, 4, 8, 16, 32], (n) => `jog-max-${n}vcpu`),
     },
   ],
 };

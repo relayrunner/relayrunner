@@ -56,9 +56,16 @@ export const hasSpendLimit = (key: RunnerKey) =>
 /**
  * The providers whose free minutes a step can stop at: GitHub's included minutes, the free
  * minutes of Blacksmith and Groundbox (which need the provider connected in Settings › Providers
- * to count), and Checklane's (counted from the jobs RelayRunner sees, with nothing to connect).
+ * to count), and Checklane's and Jog's (counted from the jobs RelayRunner sees, with nothing to
+ * connect).
  */
-export const MINUTES_LIMIT_PROVIDERS = ["github", "blacksmith", "groundbox", "checklane"] as const;
+export const MINUTES_LIMIT_PROVIDERS = [
+  "github",
+  "blacksmith",
+  "groundbox",
+  "checklane",
+  "jog",
+] as const;
 export type MinutesLimitProvider = (typeof MINUTES_LIMIT_PROVIDERS)[number];
 
 /** Whether a provider's step can take a minutes limit. */
@@ -66,7 +73,7 @@ export const hasMinutesLimit = (key: RunnerKey): key is MinutesLimitProvider =>
   (MINUTES_LIMIT_PROVIDERS as readonly string[]).includes(key);
 
 /** The hosted providers whose monthly free minutes a connection counts, for their steps' limits. */
-export const FREE_MINUTES_PROVIDERS = ["blacksmith", "groundbox", "checklane"] as const;
+export const FREE_MINUTES_PROVIDERS = ["blacksmith", "groundbox", "checklane", "jog"] as const;
 export type FreeMinutesProvider = (typeof FREE_MINUTES_PROVIDERS)[number];
 
 export const isFreeMinutesProvider = (key: string): key is FreeMinutesProvider =>
@@ -84,6 +91,8 @@ export const FREE_MINUTES: Record<FreeMinutesProvider, number> = {
   groundbox: 3_000,
   // Counted in 2-vCPU minutes, like Blacksmith's. https://checklane.sh/docs/billing/free-minutes
   checklane: 3_000,
+  // Counted in 2-vCPU minutes too, while the account has credit. https://usejog.com/docs/runners/
+  jog: 5_000,
 };
 
 /** A step's minutes limit, if it's a provider that takes one and has one. */
@@ -171,6 +180,10 @@ export const RUNNER_EXAMPLES = byRunnerKey((key) =>
  */
 export const notProviderLabelText = (key: RunnerKey, labels: string[]) =>
   `takes a ${RUNNER_LABELS[key]} label such as ${RUNNER_EXAMPLES[key]}, not ${labels.join(", ")}`;
+
+/** Why a machine sat out a job routed by a relay's `jobs` input. */
+export const BATCH_RELAY_TEXT =
+  "machines don't take jobs from a relay that routes several jobs; give this job a relay of its own";
 
 /**
  * Why a step skipped a public repo's job: machines never run them, and some hosted providers

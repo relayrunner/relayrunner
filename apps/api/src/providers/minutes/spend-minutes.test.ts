@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from "vitest";
-import { checklaneMinutes } from "./checklane-minutes.ts";
+import { spendMinutes } from "./spend-minutes.ts";
 import { monthOf } from "../prices/provider-spend.ts";
 import { createDb, schema } from "../../db/index.ts";
 import type { Env } from "../../env.ts";
@@ -24,10 +24,10 @@ const spent = (installationId: number, provider: string, usd: number, at = now) 
     .insert(schema.providerSpendMonth)
     .values({ installationId, month: monthOf(at), provider, usdMicros: usd * 1_000_000, jobs: 1 });
 
-describe("checklaneMinutes", () => {
+describe("spendMinutes", () => {
   test("with no Checklane jobs, none of the 3,000 are used, and it's still counted", async () => {
     const { installationId, slug } = await installation();
-    expect(await checklaneMinutes(createDb(env.DB), installationId, now)).toMatchObject({
+    expect(await spendMinutes(createDb(env.DB), installationId, "checklane", now)).toMatchObject({
       status: "ok",
       reason: null,
       accountLogin: slug,
@@ -43,7 +43,16 @@ describe("checklaneMinutes", () => {
     // Last month's and another provider's don't count.
     await spent(installationId, "checklane", 5, Date.UTC(2026, 9, 20));
     await spent(installationId, "blacksmith", 7);
-    const minutes = await checklaneMinutes(createDb(env.DB), installationId, now);
+    const minutes = await spendMinutes(createDb(env.DB), installationId, "checklane", now);
     expect(minutes.usedMinutes).toBeCloseTo(1_500, 6);
+  });
+
+  test("counts Jog's 5,000 in 2-vCPU minutes ($0.0012 each)", async () => {
+    const { installationId } = await installation();
+    await spent(installationId, "jog", 1.2);
+    await spent(installationId, "checklane", 3);
+    const minutes = await spendMinutes(createDb(env.DB), installationId, "jog", now);
+    expect(minutes.quotaMinutes).toBe(5_000);
+    expect(minutes.usedMinutes).toBeCloseTo(1_000, 6);
   });
 });

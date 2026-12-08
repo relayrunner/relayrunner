@@ -64,7 +64,7 @@ Any input can say `auto` instead of a label. The Router then picks that provider
 | `latchkey`   | none    | One Latchkey label, such as `latchkey-small`. Organizations' repos only.                                                                                                                                     |
 | `berrybox`   | none    | One BerryBox label, such as `berrybox-2vcpu-ubuntu-2404`. Organizations' private repos only.                                                                                                                 |
 | `celesto`    | none    | One Celesto label, such as `celesto-standard`.                                                                                                                                                               |
-| `instabox`   | none    | One InstaBox label, such as `instabox-medium`.                                                                                                                                                               |
+| `instabox`   | none    | One InstaBox label, such as `instabox-medium` or `instabox-macos`.                                                                                                                                           |
 | `lizard`     | none    | One Lizard label, such as `lizard-medium-ubuntu-2404`. Organizations' repos only.                                                                                                                            |
 | `groundbox`  | none    | One Groundbox label, such as `groundbox-4vcpu`, `groundbox-4vcpu-arm`, `groundbox-windows-4vcpu` or `groundbox-macos`.                                                                                       |
 | `checklane`  | none    | One Checklane label, such as `checklane-4vcpu`.                                                                                                                                                              |
@@ -72,6 +72,7 @@ Any input can say `auto` instead of a label. The Router then picks that provider
 | `luxor`      | none    | One Luxor label, such as `luxor-ubuntu-medium-4c-8g` or `luxor-macos-26-small`.                                                                                                                              |
 | `flamewill`  | none    | One FlameWill label, such as `flamewill-4vcpu-16gb-ubuntu-2404`. Linux Arm only, organizations' repos only.                                                                                                  |
 | `homemade`   | none    | One Homemade label, such as `homemade-small`. Organizations' repos only.                                                                                                                                     |
+| `jog`        | none    | One Jog label, such as `jog-4vcpu` or `jog-max`. Private repos only.                                                                                                                                         |
 | `runs-on`    | none    | One RunsOn label, such as `runs-on=${{ github.run_id }}/runner=2cpu-linux-x64`.                                                                                                                              |
 
 ## Auto sizes
@@ -102,11 +103,47 @@ jobs:
 - A job shows under **Jobs** once it has run with the RelayRunner GitHub App installed.
 - Auto sizes are Linux x64 unless the relay sets `os` or `arch`.
 
+## Several jobs from one relay
+
+A workflow with many routed jobs can use one relay for all of them. List each job under `jobs`, with the inputs its own relay would take, or `auto` to use its size from the Router page. Each job reads its runner from the `runners` output by name.
+
+```yaml
+jobs:
+  relay:
+    uses: relayrunner/actions/.github/workflows/relay.yml@v1
+    with:
+      jobs: |
+        test: auto
+        e2e: { os: linux, cpus: 8 }
+        lint: { github: ubuntu-latest }
+        shard: { os: linux, cpus: 4, count: 4 }
+
+  test:
+    needs: relay
+    runs-on: ${{ fromJSON(needs.relay.outputs.runners).test }}
+
+  shard:
+    needs: relay
+    strategy:
+      matrix:
+        part: [1, 2, 3, 4]
+    runs-on: ${{ fromJSON(needs.relay.outputs.runners).shard[strategy.job-index] }}
+```
+
+- `count` gives a matrix job one runner per leg, as a list. Read a leg's runner with `strategy.job-index`.
+- Every job gets its runner when the relay runs, so put the relay where all of its jobs are about to start. A job that starts much later can get a runner your runner order wouldn't pick by then.
+- Self-hosted machines don't take these jobs. Give a job that should run on a machine a relay of its own.
+- If any job has no runner, the relay fails with each job's reason, and none of its jobs start.
+- Each job shows on the Router page as `relay-<job>`, where a relay of its own would be, so a size you set there applies either way.
+- Automatic retries skip jobs routed this way.
+- Needs relay 1.3.0 or later.
+
 ## Output
 
-| Output   | What it is                                    |
-| -------- | --------------------------------------------- |
-| `runner` | The label to put in the next job's `runs-on`. |
+| Output    | What it is                                                                                               |
+| --------- | -------------------------------------------------------------------------------------------------------- |
+| `runner`  | The label to put in the next job's `runs-on`.                                                            |
+| `runners` | With `jobs`: a JSON object of each job's label, or list of labels with `count`. Read it with `fromJSON`. |
 
 ## Requirements
 
@@ -119,6 +156,6 @@ jobs:
 
 ## Good to know
 
-- **One relay per job.** Jobs that share one relay's output won't all run. Give each job its own relay.
+- **One relay per job, or one for several with `jobs`.** Jobs that share one relay's `runner` output won't all run. Give each job its own relay, or list them under [`jobs`](#several-jobs-from-one-relay).
 - **It shows as `relay-<job> / RelayRunner`** in the workflow run, and finishes in about a second.
 - **No minutes.** The relay runs on `runs-on: relayrunner`, which needs no runner. Don't give any runner of your own the `relayrunner` label, or it may take relays instead.

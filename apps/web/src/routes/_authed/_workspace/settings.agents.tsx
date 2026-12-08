@@ -1,6 +1,6 @@
 import { SectionBoundary } from "@/components/error-boundary";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
-import { useState, type ReactNode } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import {
@@ -14,8 +14,17 @@ import {
 import { CopyCommand } from "@/components/add-runner";
 import { SKILLS_INSTALL } from "@/lib/route-repo";
 import { DOCS_URL } from "@/components/site-footer";
-import { disconnectAgent, listAgents, setAgentChanges, type ConnectedAgent } from "@/lib/agents";
+import { Field } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import {
+  disconnectAgent,
+  listAgents,
+  setAgentChanges,
+  trustAgentPlatform,
+  type ConnectedAgent,
+} from "@/lib/agents";
 import { errorText } from "@/lib/api";
+import { canManage } from "@/lib/roles";
 import { cn } from "@/lib/utils";
 import { formatDate } from "@/lib/time-zone";
 
@@ -26,6 +35,7 @@ export const Route = createFileRoute("/_authed/_workspace/settings/agents")({
 
 function AgentSettingsPage() {
   const { mcpUrl, agents } = Route.useLoaderData();
+  const { current } = Route.useRouteContext();
   return (
     <section>
       <PageHeader className="max-w-3xl" title="Agents">
@@ -44,6 +54,11 @@ function AgentSettingsPage() {
         <SectionBoundary>
           <SkillsCard />
         </SectionBoundary>
+        {canManage(current.role) && (
+          <SectionBoundary>
+            <TrustPlatformCard />
+          </SectionBoundary>
+        )}
         {agents.length === 0 ? (
           <p className="text-sm text-muted-foreground">
             You haven't connected an agent to this workspace.
@@ -164,6 +179,91 @@ function ConnectGuide({ mcpUrl }: { mcpUrl: string }) {
   );
 }
 
+// Agents that run on their own, such as on Claude Managed Agents, sign in with a short-lived grant
+// their platform signs (workload authorization grants). Trusting the platform's issuer lets them in
+// as the person who adds it, in this workspace.
+function TrustPlatformCard() {
+  const router = useRouter();
+  const [issuer, setIssuer] = useState("");
+  const [name, setName] = useState("");
+  const [agentIds, setAgentIds] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setPending(true);
+    setError(null);
+    try {
+      const ids = agentIds.split(/[\s,]+/).filter(Boolean);
+      await trustAgentPlatform({
+        issuer: issuer.trim(),
+        ...(name.trim() && { name: name.trim() }),
+        ...(ids.length > 0 && { agentIds: ids }),
+      });
+      setIssuer("");
+      setName("");
+      setAgentIds("");
+      await router.invalidate();
+    } catch (caught) {
+      setError(errorText(caught));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <Card className="py-4">
+      <CardHeader className="px-4">
+        <CardTitle className="text-sm">Trust an agent platform</CardTitle>
+        <CardDescription>
+          Let agents that run on their own, such as on Claude Managed Agents, sign in without you.
+          They read this workspace as you, and change settings only if you allow it below.{" "}
+          <a
+            href={`${DOCS_URL}/reference/mcp#agents-that-run-on-their-own`}
+            className="text-foreground underline underline-offset-2"
+          >
+            How it works
+          </a>
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="px-4">
+        <form className="grid gap-3" onSubmit={(event) => void submit(event)}>
+          <Field label="Issuer URL" hint="Copy it from your agent platform's settings.">
+            <Input
+              required
+              type="url"
+              placeholder="https://identity.anthropic.com/issuers/…"
+              value={issuer}
+              onChange={(e) => setIssuer(e.target.value)}
+            />
+          </Field>
+          <Field label="Name" hint="How it shows here and in Activity.">
+            <Input
+              placeholder="Claude Managed Agents"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </Field>
+          <Field label="Agent IDs" hint="Leave empty to let every agent from this issuer in.">
+            <Input
+              placeholder="agent_011…"
+              value={agentIds}
+              onChange={(e) => setAgentIds(e.target.value)}
+            />
+          </Field>
+          <div className="flex items-center gap-3">
+            <Button type="submit" size="sm" disabled={pending || !issuer.trim()}>
+              {pending ? "Adding…" : "Add platform"}
+            </Button>
+            {error && <p className="text-sm text-destructive">{error}</p>}
+          </div>
+        </form>
+      </CardContent>
+    </Card>
+  );
+}
+
 // The skills teach an agent the CLI, routing a repo's jobs and the MCP tools (skills/ at the repo root).
 function SkillsCard() {
   return (
@@ -210,8 +310,13 @@ function AgentCard({ agent }: { agent: ConnectedAgent }) {
       <CardHeader className="px-4">
         <CardTitle className="text-sm">{agent.clientName || "Unnamed agent"}</CardTitle>
         <CardDescription>
-          Connected {formatDate(agent.connectedAt)}
+          {agent.platform ? "Added" : "Connected"} {formatDate(agent.connectedAt)}
           {agent.clientUri && <> · {agent.clientUri}</>}
+          {agent.platform && (
+            <span className="block break-all">
+              {agent.platform.issuer} · ID {agent.platform.id}
+            </span>
+          )}
         </CardDescription>
         <CardAction>
           <Button variant="outline" size="sm" disabled={pending} onClick={() => void disconnect()}>

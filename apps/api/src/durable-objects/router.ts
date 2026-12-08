@@ -15,7 +15,7 @@ import {
   blacksmithMinutes,
   type BlacksmithMinutes,
 } from "../providers/minutes/blacksmith-minutes.ts";
-import { checklaneMinutes, type ChecklaneMinutes } from "../providers/minutes/checklane-minutes.ts";
+import { spendMinutes, type SpendMinutes } from "../providers/minutes/spend-minutes.ts";
 import { readBoatStarts, StartBudget } from "../providers/connections/boat-limits.ts";
 import {
   ACCOUNT_TTL_MS,
@@ -172,6 +172,10 @@ export interface PickedJob extends JobStarters, RelayInputs {
   // Only this kind of machine may take the job: set on a job that waits for (or is re-run on) a
   // Self-hosted step narrowed to personal or shared runners, so it keeps to that step's machines.
   machineRunners?: MachineRunners;
+  // One job of a relay that routes several (RouteRequest.batch), and a leg after its first, which
+  // doesn't count toward relay limits again (RouteRequest.uncounted).
+  batch?: true;
+  uncounted?: true;
 }
 
 const ROUTE_KEY = "route:";
@@ -257,7 +261,8 @@ export class Router extends DurableObject<Env> {
   private skipSetting = new Recent<string, boolean>();
   private spend = new Recent<string, { account: string; spentUsd: number }>();
   private freeMinutes = new Recent<string, BlacksmithMinutes>();
-  private checklaneMinutes = new Recent<number, ChecklaneMinutes>();
+  // Checklane's and Jog's free minutes, by `<installation>:<provider>`.
+  private spendMinutes = new Recent<string, SpendMinutes>();
   // Boat's job starts left, from the workspace's Boat connection (src/providers/connections/boat-limits.ts).
   private boatStarts = new StartBudget();
   // Groundbox's account (free minutes, holds), from the workspace's connection.
@@ -455,7 +460,8 @@ export class Router extends DurableObject<Env> {
       routingOrder(db, job.workspaceId, job.repositoryId),
       // Jobs already waiting get a free slot before this one can.
       this.drain(),
-      this.countRelay(db, job.workspaceId),
+      // A relay that routes several jobs counts once, on its first leg (RouteRequest.uncounted).
+      this.countRelay(db, job.workspaceId, job.uncounted ? 0 : 1),
     ]);
     const { order, scope } = resolved;
     const ordered = retryOrder(preferFirst(order, job.first), job.retry);
@@ -486,13 +492,14 @@ export class Router extends DurableObject<Env> {
           accountSpend(db, job.installationId, key),
         ),
       // Blacksmith's count only changes when the hourly sync lands; Groundbox's is read live.
-      // Checklane's is the job's own account's, from its spend, which a minute-old read covers.
+      // Checklane's and Jog's are the job's own account's, from its spend, which a minute-old read
+      // covers.
       async (key) =>
         key === "groundbox"
           ? groundboxMinutes(await groundboxAccount())
-          : key === "checklane"
-            ? this.checklaneMinutes.get(job.installationId, SPEND_TTL_MS, () =>
-                checklaneMinutes(db, job.installationId),
+          : key === "checklane" || key === "jog"
+            ? this.spendMinutes.get(`${job.installationId}:${key}`, SPEND_TTL_MS, () =>
+                spendMinutes(db, job.installationId, key),
               )
             : this.freeMinutes.get(job.workspaceId, SPEND_TTL_MS, () =>
                 blacksmithMinutes(db, job.workspaceId),
@@ -530,13 +537,13 @@ export class Router extends DurableObject<Env> {
    * day's first relay past a limit opens the workspace's usage health issue and pings operators;
    * the first relay of a later day within its limits clears it.
    */
-  private async countRelay(db: Db, workspaceId: string) {
+  private async countRelay(db: Db, workspaceId: string, by: number) {
     try {
       const [limits, previous] = await Promise.all([
         this.limits.get(workspaceId, LIMITS_TTL_MS, () => usageLimits(db, workspaceId)),
         this.usage(),
       ]);
-      const count = countRelay(previous ?? undefined, Date.now());
+      const count = countRelay(previous ?? undefined, Date.now(), by);
       const over = overLimit(count, limits);
       const told = count.limitedDay;
       if (over && told !== count.day) count.limitedDay = count.day;

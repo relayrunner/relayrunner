@@ -1,10 +1,13 @@
 /**
- * Tells operators when one workspace sends an outsized share of every job: OUTSIZED_SHARE or more of
- * the last 24 hours' finished jobs, and at least OUTSIZED_MIN_JOBS of them, so a quiet day doesn't
- * flag a small workspace. The 15-minute cron checks once an hour; each workspace is pinged at most once per UTC
- * day (the ping's key, operator-pings.ts). Our own workspaces and test accounts are left out.
+ * Tells operators when one workspace routes an outsized share of every routed job: OUTSIZED_SHARE
+ * or more of the last 24 hours' route decisions, and at least OUTSIZED_MIN_ROUTED of them, so a
+ * quiet day doesn't flag a small workspace. Jobs GitHub only tells us about (the workspace's other
+ * CI, on runners it picked itself) don't count: they cost a webhook and an hourly counter, and the
+ * ping shows them only for scale. The 15-minute cron checks once an hour; each workspace is pinged
+ * at most once per UTC day (the ping's key, operator-pings.ts). Our own workspaces and test
+ * accounts are left out.
  */
-import { and, count, gte, inArray, sql } from "drizzle-orm";
+import { and, gte, inArray, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { DAY_MS, utcDayKey } from "../time.ts";
@@ -12,58 +15,57 @@ import { loadExclusions, parseGithubIds } from "./operator-pings.ts";
 import { enqueueOperatorPing } from "./ping-queue.ts";
 
 export const OUTSIZED_SHARE = 0.25;
-export const OUTSIZED_MIN_JOBS = 5_000;
+export const OUTSIZED_MIN_ROUTED = 2_000;
 
-/** The workspaces past the share in the 24 hours before `at`, with their jobs and relays. */
+/** The workspaces past the share in the 24 hours before `at`, with their routed and seen jobs. */
 export async function outsizedWorkspaces(db: Db, at: Date, ignoredGithubIds: number[] = []) {
   const since = new Date(at.getTime() - DAY_MS);
-  const jobs = schema.jobCount;
-  const rows = (
-    await db
-      .select({
-        installationId: jobs.installationId,
-        jobs: sql<number>`sum(${jobs.success} + ${jobs.failed} + ${jobs.cancelled})`,
-      })
-      .from(jobs)
-      .where(gte(jobs.hour, since))
-      .groupBy(jobs.installationId)
-  ).map((row) => ({ installationId: row.installationId, jobs: Number(row.jobs) }));
-  const total = rows.reduce((sum, row) => sum + row.jobs, 0);
-  const heavy = new Map(
-    rows
-      .filter((row) => row.jobs >= OUTSIZED_MIN_JOBS && row.jobs >= total * OUTSIZED_SHARE)
-      .map((row) => [row.installationId, row.jobs]),
-  );
-  if (!heavy.size) return [];
-  const [workspaces, { ours }] = await Promise.all([
+  const decisions = schema.routeDecision;
+  const [rows, { ours }] = await Promise.all([
     db
-      .select({ id: schema.workspace.id, installationId: schema.workspace.installationId })
-      .from(schema.workspace)
-      .where(inArray(schema.workspace.installationId, [...heavy.keys()])),
+      .select({ workspaceId: decisions.workspaceId, routed: sql<number>`count(*)` })
+      .from(decisions)
+      .where(gte(decisions.createdAt, since))
+      .groupBy(decisions.workspaceId),
     loadExclusions(db, ignoredGithubIds),
   ]);
-  const theirs = workspaces.filter((workspace) => !ours.has(workspace.id));
-  if (!theirs.length) return [];
-  const decisions = schema.routeDecision;
-  const relayRows = await db
-    .select({ workspaceId: decisions.workspaceId, relays: count() })
-    .from(decisions)
+  const totalRouted = rows.reduce((sum, row) => sum + Number(row.routed), 0);
+  const heavy = new Map(
+    rows
+      .map((row) => [row.workspaceId, Number(row.routed)] as const)
+      .filter(
+        ([id, routed]) =>
+          !ours.has(id) && routed >= OUTSIZED_MIN_ROUTED && routed >= totalRouted * OUTSIZED_SHARE,
+      ),
+  );
+  if (!heavy.size) return [];
+  const workspaces = await db
+    .select({ id: schema.workspace.id, installationId: schema.workspace.installationId })
+    .from(schema.workspace)
+    .where(inArray(schema.workspace.id, [...heavy.keys()]));
+  const jobs = schema.jobCount;
+  const seenRows = await db
+    .select({
+      installationId: jobs.installationId,
+      jobs: sql<number>`sum(${jobs.success} + ${jobs.failed} + ${jobs.cancelled})`,
+    })
+    .from(jobs)
     .where(
       and(
         inArray(
-          decisions.workspaceId,
-          theirs.map((workspace) => workspace.id),
+          jobs.installationId,
+          workspaces.map((workspace) => workspace.installationId),
         ),
-        gte(decisions.createdAt, since),
+        gte(jobs.hour, since),
       ),
     )
-    .groupBy(decisions.workspaceId);
-  const relays = new Map(relayRows.map((row) => [row.workspaceId, row.relays]));
-  return theirs.map((workspace) => ({
+    .groupBy(jobs.installationId);
+  const seen = new Map(seenRows.map((row) => [row.installationId, Number(row.jobs)]));
+  return workspaces.map((workspace) => ({
     workspaceId: workspace.id,
-    jobs: heavy.get(workspace.installationId) ?? 0,
-    total,
-    relays: relays.get(workspace.id) ?? 0,
+    routed: heavy.get(workspace.id) ?? 0,
+    totalRouted,
+    jobs: seen.get(workspace.installationId) ?? 0,
   }));
 }
 

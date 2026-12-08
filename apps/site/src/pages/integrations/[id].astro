@@ -59,7 +59,7 @@ const shape = shapeExample(id);
 const also = alsoGoodAt(id);
 const limit = LIMITS[id];
 // A long plans note keeps its first two sentences; the rest is in the questions or on the provider's site.
-const planNote = plans.note?.match(/[^.]+\.(\s|$)/g)?.slice(0, 2).join("").trim();
+const planNote = plans.note?.match(/.+?\.(?:\s+|$)/g)?.slice(0, 2).join("").trim();
 // "Mac apps" keeps its capital; "Cost per build" becomes "cost per build".
 const alsoLabel =
   also && /^(Mac|Windows|Docker|Arm)\b/.test(also.label)

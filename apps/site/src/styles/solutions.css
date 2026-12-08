@@ -469,6 +469,8 @@ ol.sol-steps h3 {
   gap: 32px;
   align-items: flex-start;
   margin-top: 48px;
+  /* A `?for=` link scrolls here; clear the sticky header. */
+  scroll-margin-top: 88px;
 }
 .int-needs {
   position: sticky;

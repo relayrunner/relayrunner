@@ -75,6 +75,8 @@ jobs:
 
 The check keeps its name in GitHub, so required checks keep working. `os` is `linux` or `macos`. `arch: arm64` (Linux) or `arch: x64` (Intel macOS) appears only when the old label asked for it, and `cpus: 8` only when it asked for more than 2. Without `cpus`, the job's size is the one picked on the dashboard's Router page, so it can change without a commit. Which provider is tried first is the workspace's runner order, also on the Router page. A relay can instead name a provider's label (`github: ubuntu-latest`, `blacksmith: blacksmith-4vcpu-ubuntu-2404`), which pins the job to that label; see https://relayrunner.dev/docs/reference/relay-inputs.md.
 
+`init` writes one relay per job. If the user wants fewer relay jobs in a busy workflow, one relay can route several jobs that start together with its `jobs` input, and each job reads its label with `runs-on: ${{ fromJSON(needs.relay.outputs.runners).test }}`. Only offer it when asked: machines don't take jobs routed this way. See "Several jobs from one relay" in the relay inputs reference.
+
 ### Offer pull request checks
 
 If the repo has no `relayrunner.yml` (in `.github/` or the root), offer to add one with pull request checks in the same PR. They run on every pull request with no runner and no billed minute, in any repo, public ones included:

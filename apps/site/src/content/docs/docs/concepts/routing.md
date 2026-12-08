@@ -51,7 +51,7 @@ The self-hosted step takes a machine that is online, idle, not paused, has every
 
 - **Public repos never run on machines.** The self-hosted step is skipped for them.
 - **A provider missing from the runner order is never used**, even if the relay names it.
-- **One relay routes one job.** If two jobs or a matrix share one relay's output, only the first runs. Give each job its own relay.
+- **One relay routes one job.** If two jobs or a matrix share one relay's output, only the first runs. Give each job its own relay, or route several jobs from one relay with [`jobs`](/docs/reference/relay-inputs#several-jobs-from-one-relay).
 
 ## When a provider stops picking up jobs
 
