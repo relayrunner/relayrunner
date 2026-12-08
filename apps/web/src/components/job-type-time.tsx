@@ -92,8 +92,8 @@ export function JobTypes({ range, repository }: { range: TimeRange; repository: 
           <p className="max-w-[62ch] text-sm text-muted-foreground">
             A job named for its work, like lint or deploy, is sorted by its name.{" "}
             {report.ai
-              ? "The AI model sorts the rest by their steps, name and workflow, and reads new jobs every hour. Jobs it hasn't read yet, or wasn't sure about, count as Not sorted."
-              : "The AI model, which sorts the rest, is off for this workspace."}
+              ? "AI sorts the rest every hour. Jobs it hasn't sorted yet count as Not sorted."
+              : "AI, which sorts the rest, is off for this workspace."}
           </p>
         </>
       )}

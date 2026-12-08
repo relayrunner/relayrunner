@@ -393,12 +393,9 @@ export function Results({
       {(finished > 0 || blocked) && !preview && (
         <p className="max-w-3xl text-xs text-muted-foreground">
           Today is the median of the workflow's last {plural(report.baseline.runs, "passing run")}{" "}
-          {baselineWhere(report)} over 14 days, on whatever runners they used and at whatever commit
-          each ran. {name}'s runs ran back to back on one commit, so caches were warmer than on a
-          typical day. {hasWarm && `Warm is the median of ${warmRuns}. `}Costs are list prices: each
-          job's minutes, rounded up, at its runner's price per minute, with your own machines free.
-          Every runner is priced at what it charges per minute, even where GitHub's included minutes
-          or a public repo make it free today; plan fees and discounts aren't counted.
+          {baselineWhere(report)} over 14 days. {name}'s runs ran back to back on one commit, so
+          caches were warmer than usual. {hasWarm && `Warm is the median of ${warmRuns}. `}Costs are
+          list prices per minute, rounded up, with your own machines free.
         </p>
       )}
     </div>

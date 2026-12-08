@@ -159,10 +159,7 @@ function ProvidersPage() {
 
         <p className="max-w-3xl text-xs text-muted-foreground">
           Est. cost is at list prices before any included minutes (checked {overview.pricesChecked}
-          ), with GitHub's standard runners free in public repos. Plan is each runner cloud's
-          cheapest plan for real CI, leaving out trials and one-machine free tiers, and its page
-          lists them all. Per minute is past any included minutes. Your own machines and other
-          self-hosted runners stay on{" "}
+          ). Plan is each runner cloud's cheapest plan for real CI. Your own machines are on{" "}
           <Link to="/runners" className="underline">
             Runners
           </Link>

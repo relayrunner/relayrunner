@@ -26,7 +26,7 @@ export const NOTIFICATION_TYPES = {
     workspace: true,
     label: "Integration problems",
     description:
-      "When an integration in a workspace you own or admin stops working, like the GitHub App being paused or a provider rejecting its token.",
+      "When the GitHub App or a provider connection stops working in a workspace you own or admin.",
   },
   "runner-offline": {
     operator: false,

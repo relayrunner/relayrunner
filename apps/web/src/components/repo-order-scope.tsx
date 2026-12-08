@@ -1,4 +1,5 @@
 import { useRouter } from "@tanstack/react-router";
+import { RotateCcwIcon } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -8,18 +9,20 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { removeRepoOrder, type RepoRunnerOrder, saveRunnerOrder } from "@/lib/runner-order";
+import { removeRepoOrder, type RepoRunnerOrder } from "@/lib/runner-order";
 
 const ALL = "*";
 
 /**
- * Which order the editor shows: the workspace's, or one repo's (#709). A repo uses the workspace's
- * until someone gives it its own, a full copy that keeps its steps when the workspace's change.
+ * Which order the editor shows: the workspace's, or one repo's (#709). A repo follows the
+ * workspace's until its first saved change gives it its own, a full copy that keeps its steps when
+ * the workspace's change. One click puts it back.
  */
 export function RepoOrderScope({
   workspaceId,
   repos,
   ownOrders,
+  picked,
   repo,
   onPick,
 }: {
@@ -28,7 +31,9 @@ export function RepoOrderScope({
   repos: string[];
   /** The repos with their own order, by name. */
   ownOrders: Set<string>;
-  /** The repo picked, with its order; none for the workspace's. */
+  /** The repo picked, by name, as soon as it's picked; none for the workspace's. */
+  picked: string | undefined;
+  /** The picked repo's order once it's loaded. */
   repo: RepoRunnerOrder | null;
   onPick: (repository: string | undefined) => void;
 }) {
@@ -36,11 +41,11 @@ export function RepoOrderScope({
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
 
-  async function change(write: () => Promise<unknown>) {
+  async function reset(repository: string) {
     setBusy(true);
     setFailed(false);
     try {
-      await write();
+      await removeRepoOrder(workspaceId, repository);
       await router.invalidate();
     } catch {
       setFailed(true);
@@ -49,30 +54,28 @@ export function RepoOrderScope({
     }
   }
 
-  // A repo on the workspace's order copies it (the order it reads is the workspace's) to start its own.
-  const action =
-    repo &&
-    (repo.scope === "repository"
-      ? {
-          note: "Its own order. Caps still count across the workspace.",
-          label: "Use the workspace order",
-          write: () => removeRepoOrder(workspaceId, repo.repository),
-        }
-      : {
-          note: "Uses the workspace order.",
-          label: "Give it its own order",
-          write: () => saveRunnerOrder(workspaceId, repo.order, repo.repository),
-        });
+  // What the line says when there's nothing to reset: whose order this is, or which repos have their own.
+  let note: string | null = null;
+  if (repo) {
+    note = repo.canEdit
+      ? "Uses the workspace order."
+      : "Uses the workspace order. Owners, admins and people who can push to it can change it.";
+  } else if (!picked && ownOrders.size > 0) {
+    note =
+      ownOrders.size === 1
+        ? `${[...ownOrders][0]} has its own order.`
+        : `${ownOrders.size} repos have their own order.`;
+  }
 
   return (
-    <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
+    <div className="mb-2 flex min-h-8 flex-wrap items-center gap-x-3 gap-y-2 text-sm">
       <Select
-        value={repo?.repository ?? ALL}
+        value={picked ?? ALL}
         onValueChange={(value) => onPick(value === ALL ? undefined : value)}
       >
         <SelectTrigger size="sm" aria-label="Runner order for">
           {/* Just the name: the menu's "Own order" notes stay in the menu. */}
-          <SelectValue>{repo?.repository ?? "All repos"}</SelectValue>
+          <SelectValue>{picked ?? "All repos"}</SelectValue>
         </SelectTrigger>
         <SelectContent align="start">
           <SelectItem value={ALL}>All repos</SelectItem>
@@ -84,34 +87,28 @@ export function RepoOrderScope({
           ))}
         </SelectContent>
       </Select>
-      {repo && action ? (
+      {repo?.scope === "repository" ? (
         <>
-          <span className="text-muted-foreground">{action.note}</span>
-          {repo.canEdit ? (
+          <span className="text-muted-foreground">
+            Its own order. Caps still count across the workspace.
+          </span>
+          {repo.canEdit && (
             <Button
-              variant="outline"
+              variant="ghost"
               size="sm"
+              className="text-muted-foreground"
               disabled={busy}
-              onClick={() => void change(action.write)}
+              onClick={() => void reset(repo.repository)}
             >
-              {action.label}
+              <RotateCcwIcon aria-hidden />
+              Reset to workspace order
             </Button>
-          ) : (
-            <span className="text-muted-foreground">
-              Owners, admins and people who can push to it can change it.
-            </span>
           )}
         </>
       ) : (
-        ownOrders.size > 0 && (
-          <span className="text-muted-foreground">
-            {ownOrders.size === 1
-              ? `${[...ownOrders][0]} has its own order.`
-              : `${ownOrders.size} repos have their own order.`}
-          </span>
-        )
+        note && <span className="text-muted-foreground">{note}</span>
       )}
-      {failed && <span className="text-destructive">Couldn't save. Try again.</span>}
+      {failed && <span className="text-destructive">Couldn't reset. Try again.</span>}
     </div>
   );
 }

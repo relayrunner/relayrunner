@@ -347,11 +347,9 @@ button {
   padding-top: clamp(72px, 9vw, 112px);
 }
 .kicker {
-  color: var(--ink-2);
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  color: var(--ink);
+  font-size: 17px;
+  font-weight: 650;
 }
 .section h2 {
   margin-top: 18px;
