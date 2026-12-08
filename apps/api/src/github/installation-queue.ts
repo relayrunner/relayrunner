@@ -23,9 +23,20 @@ export type InstallationTask =
 // sendBatch takes at most 100 messages.
 const SEND_BATCH = 100;
 
-export async function enqueueInstallationTasks(env: Env, tasks: InstallationTask[]) {
-  for (let i = 0; i < tasks.length; i += SEND_BATCH)
-    await env.INSTALLATION_TASKS.sendBatch(
-      tasks.slice(i, i + SEND_BATCH).map((body) => ({ body })),
-    );
+/**
+ * Queues tasks. With `spreadSeconds`, their deliveries are spaced evenly over that many seconds
+ * instead of all landing at once, so a cron that fans out to every installation doesn't hit D1
+ * in one burst.
+ */
+export async function enqueueInstallationTasks(
+  env: Env,
+  tasks: InstallationTask[],
+  spreadSeconds = 0,
+) {
+  const messages = tasks.map((body, i) => {
+    const delaySeconds = Math.floor((i * spreadSeconds) / tasks.length);
+    return delaySeconds ? { body, delaySeconds } : { body };
+  });
+  for (let i = 0; i < messages.length; i += SEND_BATCH)
+    await env.INSTALLATION_TASKS.sendBatch(messages.slice(i, i + SEND_BATCH));
 }

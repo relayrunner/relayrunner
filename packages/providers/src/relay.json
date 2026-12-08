@@ -22,6 +22,7 @@
     "avrea": ["avrea-"],
     "luxor": ["luxor-", "tenki-"],
     "flamewill": ["flamewill-"],
-    "homemade": ["homemade-"]
+    "homemade": ["homemade-"],
+    "jog": ["jog-"]
   }
 }

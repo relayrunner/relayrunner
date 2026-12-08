@@ -64,7 +64,7 @@ Any input can say `auto` instead of a label. The Router then picks that provider
 | `latchkey`   | none    | One Latchkey label, such as `latchkey-small`. Organizations' repos only.                                                                                                                                     |
 | `berrybox`   | none    | One BerryBox label, such as `berrybox-2vcpu-ubuntu-2404`. Organizations' private repos only.                                                                                                                 |
 | `celesto`    | none    | One Celesto label, such as `celesto-standard`.                                                                                                                                                               |
-| `instabox`   | none    | One InstaBox label, such as `instabox-medium`.                                                                                                                                                               |
+| `instabox`   | none    | One InstaBox label, such as `instabox-medium` or `instabox-macos`.                                                                                                                                           |
 | `lizard`     | none    | One Lizard label, such as `lizard-medium-ubuntu-2404`. Organizations' repos only.                                                                                                                            |
 | `groundbox`  | none    | One Groundbox label, such as `groundbox-4vcpu`, `groundbox-4vcpu-arm`, `groundbox-windows-4vcpu` or `groundbox-macos`.                                                                                       |
 | `checklane`  | none    | One Checklane label, such as `checklane-4vcpu`.                                                                                                                                                              |
@@ -72,6 +72,7 @@ Any input can say `auto` instead of a label. The Router then picks that provider
 | `luxor`      | none    | One Luxor label, such as `luxor-ubuntu-medium-4c-8g` or `luxor-macos-26-small`.                                                                                                                              |
 | `flamewill`  | none    | One FlameWill label, such as `flamewill-4vcpu-16gb-ubuntu-2404`. Linux Arm only, organizations' repos only.                                                                                                  |
 | `homemade`   | none    | One Homemade label, such as `homemade-small`. Organizations' repos only.                                                                                                                                     |
+| `jog`        | none    | One Jog label, such as `jog-4vcpu` or `jog-max`. Private repos only.                                                                                                                                         |
 | `runs-on`    | none    | One RunsOn label, such as `runs-on=${{ github.run_id }}/runner=2cpu-linux-x64`.                                                                                                                              |
 
 ## Auto sizes

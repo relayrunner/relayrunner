@@ -422,6 +422,12 @@ export const ActivityEvent = z.discriminatedUnion("type", [
     type: z.literal("settings.agent_writes"),
     data: z.object({ ...changeData, client: z.string(), enabled: z.boolean() }),
   }),
+  // An owner or admin trusted an agent platform whose agents sign in without a person (Settings →
+  // Agents). `client` is the name it was given, `issuer` the URL its grants are signed by.
+  z.object({
+    type: z.literal("settings.agent_platform"),
+    data: z.object({ ...changeData, client: z.string(), issuer: z.string() }),
+  }),
   // An owner or admin deleted the answers AI saved (Settings → General).
   z.object({
     type: z.literal("settings.ai_answers_deleted"),

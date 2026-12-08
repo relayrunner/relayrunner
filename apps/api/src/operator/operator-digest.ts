@@ -9,7 +9,7 @@
  * digest is read from D1 when it's posted.
  */
 import { and, eq, gte, isNotNull, lt, sql } from "drizzle-orm";
-import { type Db, createDb, isMissingTable, schema } from "../db/index.ts";
+import { type Db, createReplicaDb, isMissingTable, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { log } from "../log.ts";
 import { currentProviders } from "../providers/catalog/provider-catalog.ts";
@@ -381,7 +381,7 @@ export async function sendOperatorDigests(
 ): Promise<number> {
   const url = env.OPERATOR_SLACK_WEBHOOK_URL;
   if (!url) return 0;
-  const db = createDb(env.DB);
+  const db = createReplicaDb(env.DB);
   const context = await digestContext(db, parseGithubIds(env.OPERATOR_PINGS_IGNORE_GITHUB_IDS));
   const { day, week } = digestPeriods(at);
   const digests = [buildDigest(db, "daily", day, context)];

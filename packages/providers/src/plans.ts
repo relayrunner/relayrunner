@@ -232,7 +232,7 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
         name: "Free",
         feeUsd: 0,
         included: "None",
-        limits: "1 machine, instabox-medium only",
+        limits: "1 machine, instabox-medium only, no macOS",
         trial: true,
       },
       {
@@ -256,11 +256,11 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
       { name: "Enterprise", feeUsd: null, included: "Custom", limits: "Custom" },
     ],
     limitsLabel: "At once",
-    note: "Usage is $0.004 per vCPU-hour plus $0.00225 per GiB-hour, billed per second, on top of the plan. Paid plans include a number of machine starts, and each CI job is one: Pro 30 a minute, 200 an hour and 500 a day (Builder 50, 700, 2,500; Team 100, 1,200, 6,000). Past the hour's or day's, jobs are blocked unless an admin allows extra starts at $0.05 each.",
-    platforms: ["x64"],
+    note: "Linux usage is $0.004 per vCPU-hour plus $0.00225 per GiB-hour, billed per second, on top of the plan. macOS jobs run on M6 Macs on paid plans at $0.04 a minute (instabox-macos) or $0.08 (instabox-macos-large, a whole Mac), billed per second with no minimum. Each CI job is one machine start: Free 3 a minute, 50 an hour and 100 a day; Pro 30, 200, 500; Builder 50, 700, 2,500; Team 100, 1,200, 6,000. A job over the minute or hour waits, and one over the day is refused, unless an admin on a paid plan allows extra starts at $0.05 each.",
+    platforms: ["x64", "mac"],
     connectUrl: "https://instabox.sh",
     source: "https://instabox.sh/docs/account/pricing",
-    checked: "2026-11-29",
+    checked: "2026-12-08",
   },
   lizard: {
     plans: [
@@ -382,6 +382,21 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     source: "https://docs.homemade.dev/pricing",
     checked: "2026-11-29",
   },
+  jog: {
+    plans: [
+      {
+        name: "Pay as you go",
+        feeUsd: 0,
+        included: "5,000 min a month",
+        limits: "Needs prepaid credit",
+      },
+    ],
+    note: "Minutes count in 2 vCPU minutes, so a 4 vCPU minute uses 2 and Jog Max uses twice its size, and they need credit loaded. Billed per second from prepaid credit; out of credit, jobs fail at start. Jog Max runs the same sizes on faster CPUs at twice the price. Linux x64 on Ubuntu 24.04 only, for organizations and personal accounts. New organizations may wait on a waitlist.",
+    platforms: ["x64"],
+    connectUrl: "https://usejog.com/account",
+    source: "https://usejog.com/pricing.md",
+    checked: "2026-12-08",
+  },
   github: {
     plans: [
       { name: "Free", included: "$12 a month, about 2,000 Linux min" },
@@ -426,6 +441,7 @@ const TWO_VCPU_LABEL: Partial<Record<ProviderId, string>> = {
   // FlameWill has no x64, so its 2 vCPU Arm runner stands in.
   flamewill: "flamewill-2vcpu-8gb-ubuntu-2404",
   homemade: "homemade-tiny",
+  jog: "jog-2vcpu",
 };
 
 /** USD for a 2 vCPU Linux minute at list price, or null when unknown. */

@@ -26,10 +26,16 @@ describe("labelRate", () => {
     ["boat", "boat", "boat", 4],
     ["boat", "boat-large/debug", "boat-large", 8],
     ["groundbox", "groundbox-macos", "macos", 12],
+    ["instabox", "instabox-macos", "instabox-macos", 6],
+    ["instabox", "instabox-macos-large", "instabox-macos-large", 12],
     ["groundbox", "groundbox-windows", "groundbox-windows-4vcpu", 4],
     ["groundbox", "groundbox-windows-16vcpu", "groundbox-windows-16vcpu", 16],
     ["groundbox", "groundbox-arm", "groundbox-4vcpu-arm", 4],
     ["groundbox", "groundbox-8vcpu-ubuntu-2404-arm", "groundbox-8vcpu-arm", 8],
+    ["jog", "jog", "jog-2vcpu", 2],
+    ["jog", "jog-8vcpu", "jog-8vcpu", 8],
+    ["jog", "jog-max", "jog-max-2vcpu", 2],
+    ["jog", "jog-max-32vcpu", "jog-max-32vcpu", 32],
   ] as const)("%s %s is priced at %s, %d vCPU", (provider, label, rate, vcpus) => {
     expect(labelRate(provider, label)).toEqual({ rate, vcpus });
   });
@@ -39,6 +45,7 @@ describe("labelRate", () => {
     expect(labelRate("runs-on", "2cpu-linux-x64")).toBeNull();
     expect(labelRate("ubicloud", "ubicloud-gpu")).toBeNull();
     expect(labelRate("groundbox", "groundbox")).toBeNull();
+    expect(labelRate("jog", "jog-64vcpu")).toBeNull();
   });
 });
 

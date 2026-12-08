@@ -126,6 +126,9 @@ const TOTAL = "total";
 const LATE_MS = 3 * 60 * 60_000;
 // Only installations that finished a job this recently get a run.
 const ACTIVE_MS = 2 * 60 * 60_000;
+// The hourly runs are spread over this many seconds, away from the top-of-hour purges: all at once
+// they overloaded D1 every hour (each run reads 30 days of an installation's runs).
+const SPREAD_SECONDS = 20 * 60;
 // A job waited for a runner once it was queued this long before one took it: the same minute the
 // History page marks as a long wait (LONG_WAIT_MS in the web app).
 const QUEUE_WAIT_MS = 60_000;
@@ -183,6 +186,7 @@ export async function enqueueSignalRollups(env: Env, now = Date.now()) {
   await enqueueInstallationTasks(
     env,
     installations.map(({ id }) => ({ kind: "signals", installationId: id })),
+    SPREAD_SECONDS,
   );
 }
 

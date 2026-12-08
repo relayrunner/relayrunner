@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "bdc6e841-b606-411d-b116-795038c8f674",
-  "prevId": "a91d2f5d-d728-46a7-b281-ba39631669bd",
+  "id": "d31e8d11-8bb7-4254-b5b1-5cf7a4ffa727",
+  "prevId": "bf4de330-2088-4f99-8dfd-d5b92b5ee3b9",
   "tables": {
     "account": {
       "name": "account",
@@ -776,6 +776,100 @@
           "name": "agent_grant_workspace_grant_id_workspace_id_pk"
         }
       },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "agent_issuer": {
+      "name": "agent_issuer",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "grant_id": {
+          "name": "grant_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "client_id": {
+          "name": "client_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "issuer": {
+          "name": "issuer",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "agent_ids": {
+          "name": "agent_ids",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "agent_issuer_grant_id_unique": {
+          "name": "agent_issuer_grant_id_unique",
+          "columns": [
+            "grant_id"
+          ],
+          "isUnique": true
+        },
+        "agent_issuer_issuer_idx": {
+          "name": "agent_issuer_issuer_idx",
+          "columns": [
+            "issuer"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "agent_issuer_grant_id_agent_grant_id_fk": {
+          "name": "agent_issuer_grant_id_agent_grant_id_fk",
+          "tableFrom": "agent_issuer",
+          "tableTo": "agent_grant",
+          "columnsFrom": [
+            "grant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "agent_issuer_client_id_oauth_client_client_id_fk": {
+          "name": "agent_issuer_client_id_oauth_client_client_id_fk",
+          "tableFrom": "agent_issuer",
+          "tableTo": "oauth_client",
+          "columnsFrom": [
+            "client_id"
+          ],
+          "columnsTo": [
+            "client_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}
     },

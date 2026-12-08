@@ -8,7 +8,8 @@ import type { AppEnv } from "../app.ts";
 
 /**
  * Who made a change and where: the signed-in user, through the dashboard or an agent. `agent` is
- * the agent's app as it registered itself, such as "Claude".
+ * the agent's app as it registered itself, such as "Claude", or for an agent that signed in with a workload
+ * grant, its name on its platform.
  */
 export interface ChangeActor {
   userId: string;
@@ -22,7 +23,7 @@ export async function changeActor(c: Context<AppEnv>): Promise<ChangeActor> {
   return {
     userId: user!.id,
     via: "agent",
-    agent: (await agentClientName(db, agent.clientId)) || "An agent",
+    agent: agent.name || (await agentClientName(db, agent.clientId)) || "An agent",
   };
 }
 
