@@ -1,0 +1,105 @@
+name: Staging
+
+# Deploys a branch to staging (https://staging.relayrunner.dev, docs/staging.md): the API, webhooks
+# and dashboard Workers, with the branch's D1 migrations applied to staging's own database.
+#
+# - Add the `deploy:staging` label to a PR: deploys it now and again on every push while the label
+#   stays. Staging runs one branch at a time, so this takes the label off any other PR that had it.
+# - Add the `staging:reset` label (with or without `deploy:staging`): wipes staging D1, rebuilds it
+#   from the branch's migrations, copies the operator tables from production, then deploys.
+# - Or run it by hand (Actions > Staging > Run workflow) with a branch and an optional reset.
+#
+# Needs the CLOUDFLARE_STAGING_API_TOKEN repo secret (docs/staging.md lists its permissions).
+on:
+  pull_request:
+    types: [labeled, synchronize, reopened]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch to deploy
+        required: true
+        default: main
+      reset:
+        description: Wipe staging D1 and copy the operator tables from production first
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+# One deploy at a time, and never cancel one midway: the last to start wins staging.
+concurrency:
+  group: staging
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to staging
+    # Same-repo PRs only (forks get no secrets), and only with one of the labels.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       (contains(github.event.pull_request.labels.*.name, 'deploy:staging') ||
+        contains(github.event.pull_request.labels.*.name, 'staging:reset')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      HUSKY: "0"
+      CI: "true"
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_STAGING_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      RESET: ${{ inputs.reset || contains(github.event.pull_request.labels.*.name, 'staging:reset') }}
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ inputs.ref || github.event.pull_request.head.sha }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ inputs.ref || github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Check the token is set
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::error::Add a CLOUDFLARE_STAGING_API_TOKEN secret (docs/staging.md)."
+            exit 1
+          fi
+      - name: Wipe staging D1
+        if: env.RESET == 'true'
+        run: pnpm --filter @relayrunner/api staging:sync --reset
+      - name: Apply migrations to staging D1
+        run: pnpm --filter @relayrunner/api db:migrate:staging
+      - name: Copy operator tables from production
+        if: env.RESET == 'true'
+        run: pnpm --filter @relayrunner/api staging:sync --tables
+      - name: Deploy the API
+        run: pnpm --filter @relayrunner/api deploy:staging
+      - name: Deploy webhooks
+        run: pnpm --filter @relayrunner/webhooks deploy:staging
+      - name: Deploy the dashboard
+        run: pnpm --filter @relayrunner/web deploy:staging
+      - name: Make production's operators operators on staging
+        run: pnpm --filter @relayrunner/api staging:sync --operators
+      - name: Hand staging to this PR
+        if: github.event_name == 'pull_request'
+        run: |
+          repo="$GITHUB_REPOSITORY"
+          footer=$'\n\n---\n_Posted by the Staging workflow._'
+          # Staging now runs this PR: take the label off any other open PR that had it.
+          for other in $(gh api "repos/$repo/issues?labels=deploy:staging&state=open&per_page=100" --jq '.[].number'); do
+            if [ "$other" != "$PR" ]; then
+              gh api -X DELETE "repos/$repo/issues/$other/labels/deploy:staging" >/dev/null || true
+              gh api "repos/$repo/issues/$other/comments" -f body="Staging now runs #$PR, so this PR's \`deploy:staging\` label was removed. Add it again to deploy this PR.$footer" >/dev/null
+            fi
+          done
+          gh api -X DELETE "repos/$repo/issues/$PR/labels/staging:reset" >/dev/null 2>&1 || true
+          note=""
+          if [ "$RESET" = "true" ]; then note=" Staging D1 was reset and the operator tables copied from production."; fi
+          gh api "repos/$repo/issues/$PR/comments" -f body="Deployed ${HEAD_SHA::7} to https://staging.relayrunner.dev.$note$footer" >/dev/null

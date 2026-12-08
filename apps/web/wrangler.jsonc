@@ -79,4 +79,23 @@
     { "pattern": "app.relayrunner.app", "custom_domain": true },
     { "pattern": "app.relayrunner.dev", "custom_domain": true },
   ],
+
+  // The staging dashboard, relayrunner-app-staging at https://staging.relayrunner.dev
+  // (docs/staging.md). It forwards /api/* to the staging API and webhooks Workers.
+  "env": {
+    "staging": {
+      "workers_dev": false,
+      "preview_urls": false,
+      "routes": [{ "pattern": "staging.relayrunner.dev", "custom_domain": true }],
+      "services": [
+        { "binding": "API", "service": "relayrunner-api-staging" },
+        { "binding": "WEBHOOKS", "service": "relayrunner-webhooks-staging" },
+      ],
+      // The "relayrunner staging admin" Access app's AUD (staging.relayrunner.dev/admin).
+      "vars": {
+        "ACCESS_TEAM_DOMAIN": "relayrunner.cloudflareaccess.com",
+        "ACCESS_AUD": "",
+      },
+    },
+  },
 }
