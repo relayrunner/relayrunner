@@ -6,7 +6,7 @@ import { matrixName, PICK } from "../reports/job-sql.ts";
 import { DAY_MS } from "../time.ts";
 import type { JobType } from "@relayrunner/api-types";
 import { and, eq, gte, sql } from "drizzle-orm";
-import { createDb, type Db, schema } from "../db/index.ts";
+import { createReplicaDb, type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { partOf, type Part, type StepTime } from "../reports/step-phases.ts";
 import { classify, defineClassifier } from "./classify.ts";
@@ -147,7 +147,7 @@ const readAnswers = (db: Db, workspaceId: string) =>
  * rate limit).
  */
 export async function classifyJobTypes(env: Env, installationId: number, now = Date.now()) {
-  const db = createDb(env.DB);
+  const db = createReplicaDb(env.DB);
   const [workspace] = await db
     .select({ id: schema.workspace.id })
     .from(schema.workspace)
