@@ -25,6 +25,11 @@ export const ERRORS = {
   UNAUTHENTICATED: { status: 401, message: "Sign in first." },
   INVALID_TOKEN: { status: 401, message: "The token is invalid, expired or revoked." },
   FORBIDDEN: { status: 403, message: "You don't have access to that." },
+  // The web app's own: Cloudflare Access sent an operator route's request to its sign-in page.
+  ACCESS_REQUIRED: {
+    status: 403,
+    message: "Your Cloudflare Access sign-in ended. Sign in again to open operator pages.",
+  },
   AGENT_NOT_ALLOWED: { status: 403, message: "Agent tokens can't call this route." },
   AGENT_CHANGES_OFF: {
     status: 403,

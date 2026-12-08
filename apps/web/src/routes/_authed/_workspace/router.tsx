@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { RotateCwIcon, Settings2Icon, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -12,7 +12,6 @@ import { RouteOutcomesCard } from "@/components/route-outcomes";
 import { UnroutableCard } from "@/components/unroutable-reasons";
 import { RouterJobs } from "@/components/router-jobs";
 import { RouteRepoSheet, type RouteStart, SetupCard } from "@/components/route-repo";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { getActionsUsage, type AccountUsage } from "@/lib/actions-usage";
@@ -49,28 +48,37 @@ import { cn } from "@/lib/utils";
 import { getRepoRunnerOrder, getRunnerOrder } from "@/lib/runner-order";
 import { textParam, useSetSearch } from "@/lib/search-params";
 import { allFreeMinutesQuery } from "@/lib/free-minutes";
-import { queryClient } from "@/lib/query";
+import { loadPage, pageQuery, queryClient } from "@/lib/query";
 import { formatTime } from "@/lib/time-zone";
 import { getProviderSpend } from "@/lib/provider-spend";
 
 // `?repo=owner/name` shows and edits that repo's order instead of the workspace's.
 type RouterSearch = { repo?: string };
 
+// A repo's order, its own or the workspace's it follows. A repo that isn't in the workspace (an old
+// link) answers null, and the page shows the workspace's order.
+const repoOrderQuery = (workspaceId: string, repo: string) =>
+  pageQuery(["runner-order", workspaceId, repo], () =>
+    getRepoRunnerOrder(workspaceId, repo).catch(() => null),
+  );
+
+const validateSearch = (search: Record<string, unknown>): RouterSearch => ({
+  repo: textParam(search.repo),
+});
+
 export const Route = createFileRoute("/_authed/_workspace/router")({
-  validateSearch: (search: Record<string, unknown>): RouterSearch => ({
-    repo: textParam(search.repo),
-  }),
-  loaderDeps: ({ search }) => ({ repo: search.repo }),
-  loader: async ({ context, deps }) => {
+  validateSearch,
+  loader: async ({ context, location }) => {
     // Runner status isn't awaited here: a runner added from GitHub reads its status from GitHub,
     // so the page loads first and the Self-hosted step's badge fills in after (RouterPage).
     // Free minutes aren't either: Groundbox's are read from its API, so they fill in after.
     void queryClient.prefetchQuery(allFreeMinutesQuery);
     const workspaceId = context.current.workspace.id;
-    const [workspaceOrder, repoOrder, accounts, spend] = await Promise.all([
+    const { repo } = validateSearch(location.search);
+    const [workspaceOrder, , accounts, spend] = await Promise.all([
       getRunnerOrder(workspaceId),
-      // A repo that isn't in the workspace (an old link) shows the workspace's order.
-      deps.repo ? getRepoRunnerOrder(workspaceId, deps.repo).catch(() => null) : null,
+      // Fills the cache for the first load: picking another repo reads its order in the page.
+      repo ? loadPage(repoOrderQuery(workspaceId, repo)) : null,
       // The minutes only explain the GitHub step's limit, so the page still loads without them.
       getActionsUsage()
         .then((usage) => usage.accounts)
@@ -80,12 +88,13 @@ export const Route = createFileRoute("/_authed/_workspace/router")({
     ]);
     return {
       workspaceOrder,
-      repoOrder,
       machines: null as Machine[] | null,
       accounts,
       spend,
     };
   },
+  // Picking a repo changes only the order and its jobs, so the rest of the page stays as it is.
+  shouldReload: ({ cause }) => cause !== "stay",
   component: RouterPage,
 });
 
@@ -97,14 +106,20 @@ function RouterPage() {
   const { current } = Route.useRouteContext();
   // Owners and admins change the order (#134); members read it. The API refuses a member's save.
   const editable = canManage(current.role);
-  // With `?repo=`, that repo's order: its own, which its pushers can change too, or the workspace's,
-  // shown read-only until someone gives the repo its own.
-  const { workspaceOrder, repoOrder } = loaded;
+  // With `?repo=`, that repo's order: its own or the workspace's it follows. Its pushers can change
+  // it too, and the first save gives it its own. Another repo's loads with the last one still up.
+  const { workspaceOrder } = loaded;
+  const { repo } = Route.useSearch();
+  const repoQuery = useQuery({
+    ...repoOrderQuery(current.workspace.id, repo ?? ""),
+    enabled: !!repo,
+    placeholderData: keepPreviousData,
+  });
+  const repoOrder = repo ? (repoQuery.data ?? null) : null;
+  const switching = !!repo && (repoQuery.isPlaceholderData || repoQuery.isPending);
   const setSearch = useSetSearch<RouterSearch>();
-  const pickRepo = (repo: string | undefined) => setSearch({ repo });
-  const orderEditable = repoOrder
-    ? repoOrder.scope === "repository" && !!repoOrder.canEdit
-    : editable;
+  const pickRepo = (next: string | undefined) => setSearch({ repo: next });
+  const orderEditable = repoOrder ? repoOrder.canEdit : editable;
   const ownOrders = new Set((workspaceOrder.ownOrders ?? []).map((own) => own.repository));
   // The order on show: the repo's, or the workspace's.
   const shown = repoOrder ?? workspaceOrder;
@@ -139,13 +154,14 @@ function RouterPage() {
     ...new Set(shown.order.steps.filter((step) => !step.skipped).map((step) => step.key)),
   ];
   const installed: RunnerKey[] = ["machine", "github", ...(installedApps ?? [])];
-  // A repo's order shows only its jobs: they're the ones it routes.
-  const inRepo = (id: number) => !repoOrder || id === repoOrder.repositoryId;
+  // A repo's order shows only its jobs: they're the ones it routes. By name, so they change as soon
+  // as the repo is picked.
+  const inRepo = (name: string) => !repo || name === repo;
   const repoNames = [
     ...new Set([
       ...(setup?.repos ?? []).map((repo) => repo.fullName),
       ...ownOrders,
-      ...(repoOrder ? [repoOrder.repository] : []),
+      ...(repo ? [repo] : []),
     ]),
   ].sort((a, b) => a.localeCompare(b));
 
@@ -156,7 +172,9 @@ function RouterPage() {
         title="Router"
         action={
           <div className="flex items-center gap-2">
-            {shown.isDefault && !repoOrder && <Badge variant="outline">Default</Badge>}
+            {shown.isDefault && !repoOrder && (
+              <span className="text-sm text-muted-foreground">Default</span>
+            )}
             <Button variant="outline" size="sm" onClick={() => setSettingsOpen(true)}>
               <Settings2Icon aria-hidden />
               Settings
@@ -174,9 +192,11 @@ function RouterPage() {
         <SectionBoundary>
           <RunnerOrderEditor
             // The page can first show cached data, then fresh: remount when the saved order changes.
-            key={`${repoOrder?.repository}:${shown.version}`}
+            key={`${repoOrder?.repository}:${repoOrder?.scope}:${shown.version}`}
             workspaceId={current.workspace.id}
-            repo={repoOrder?.scope === "repository" ? repoOrder.repository : undefined}
+            repo={repoOrder?.repository}
+            follows={repoOrder?.scope === "workspace"}
+            switching={switching}
             order={shown.order}
             isDefault={shown.isDefault}
             editable={orderEditable}
@@ -191,7 +211,8 @@ function RouterPage() {
                   workspaceId={current.workspace.id}
                   repos={repoNames}
                   ownOrders={ownOrders}
-                  repo={repoOrder}
+                  picked={repo}
+                  repo={switching ? null : repoOrder}
                   onPick={pickRepo}
                 />
               )
@@ -202,10 +223,10 @@ function RouterPage() {
                   setup={
                     setup && {
                       ...setup,
-                      workflows: setup.workflows.filter((w) => inRepo(w.repositoryId)),
+                      workflows: setup.workflows.filter((w) => inRepo(w.repository)),
                     }
                   }
-                  jobs={(auto.jobs?.jobs ?? []).filter((job) => inRepo(job.repositoryId))}
+                  jobs={(auto.jobs?.jobs ?? []).filter((job) => inRepo(job.repository))}
                   steps={steps}
                   installed={installed}
                   onChange={auto.setJob}

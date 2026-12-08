@@ -32,6 +32,7 @@ const ROUTING_REASONS: Record<SkipReason | "not_in_order", string> = {
   machine_unhealthy: "machine failing jobs in setup",
   github_rate_limited: "GitHub API limit reached",
   public_repo: "public repo",
+  batch_relay: "relay routes several jobs",
   personal_account: "personal account",
   not_configured: "not set on the relay",
   no_size: "no runner that size",
@@ -45,6 +46,7 @@ const ROUTING_REASONS: Record<SkipReason | "not_in_order", string> = {
   provider_held: "provider would hold it",
   provider_no_access: "provider can't see the repo",
   turned_off: "turned off in the runner order",
+  usage_limit: "past the workspace's relay limit",
   not_in_order: "not in the runner order",
 };
 
@@ -112,6 +114,7 @@ export function reasonFix(reason: ReasonKey): ReasonFix | null {
     case "not_configured":
     case "too_many_labels":
     case "not_provider_label":
+    case "batch_relay":
       return { label: "See relay inputs", href: RELAY_DOCS };
     case "no_size":
       return { label: "Pick a size it sells, or add a step that has it" };

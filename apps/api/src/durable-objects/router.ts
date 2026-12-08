@@ -26,7 +26,7 @@ import {
 } from "../providers/connections/groundbox-account.ts";
 import { DurableObject } from "cloudflare:workers";
 import { and, eq, isNotNull, isNull, or } from "drizzle-orm";
-import { createDb, schema } from "../db/index.ts";
+import { createDb, type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import type { QueueEntry } from "@relayrunner/machine-protocol";
 import { GitHubRateLimitError } from "../github/github-api.ts";
@@ -63,6 +63,16 @@ import {
 } from "../routing/machine-health.ts";
 import { recordOutcomes } from "../operator/health-issues.ts";
 import { ROUTING_PAUSED_TEXT, routingOrder } from "../operator/routing-pause.ts";
+import {
+  countRelay,
+  limitedOrder,
+  overLimit,
+  type UsageCount,
+  type UsageLimits,
+  usageLimits,
+} from "../routing/usage-limits.ts";
+import { usageLimitOutcome } from "../alerts/usage-issues.ts";
+import { enqueueOperatorPing } from "../operator/ping-queue.ts";
 import { machineIssue } from "../operator/machine-issues.ts";
 
 /** A machine the Router skips, as the Runners page shows it beside the machine's own name. */
@@ -167,6 +177,10 @@ export interface PickedJob extends JobStarters, RelayInputs {
   // Only this kind of machine may take the job: set on a job that waits for (or is re-run on) a
   // Self-hosted step narrowed to personal or shared runners, so it keeps to that step's machines.
   machineRunners?: MachineRunners;
+  // One job of a relay that routes several (RouteRequest.batch), and a leg after its first, which
+  // doesn't count toward relay limits again (RouteRequest.uncounted).
+  batch?: true;
+  uncounted?: true;
 }
 
 const ROUTE_KEY = "route:";
@@ -217,6 +231,9 @@ const GROUP_ACCESS_TTL_MS = 5 * 60_000;
 const OWNER_ACCESS_TTL_MS = 10 * 60_000;
 // How long a pick reuses an account's provider spend for spend limits.
 const SPEND_TTL_MS = 60_000;
+const LIMITS_TTL_MS = 60_000;
+// This object's relay count (UsageCount).
+const USAGE_KEY = "usage";
 // How long the dashboard reuses an org's (or repo's) runner list (status, busy, labels).
 const RUNNER_LIST_TTL_MS = 30_000;
 // How old a runner list a pick accepts, so a push that starts many runs at once asks GitHub once
@@ -257,6 +274,10 @@ export class Router extends DurableObject<Env> {
   // The hosted providers whose GitHub App is installed on an org, by installation id; null when
   // GitHub couldn't say.
   private providerApps = new Recent<number, HostedProviderId[] | null>(1_000);
+  // The workspace's relay limits (src/routing/usage-limits.ts), read at most once a minute, and
+  // its relay count, read from storage once per wake.
+  private limits = new Recent<string, UsageLimits>(1);
+  private count: UsageCount | undefined;
 
   /**
    * The installation's GitHub token, shared by every pick, takeover and machine job of the
@@ -427,7 +448,7 @@ export class Router extends DurableObject<Env> {
     // The full machines the Self-hosted steps found, if the walk got that far, to tell them when a
     // later step takes the job.
     const spilled: string[] = [];
-    const [[workspace], resolved] = await Promise.all([
+    const [[workspace], resolved, , over] = await Promise.all([
       db
         .select({
           skipUnhealthy: schema.workspace.skipUnhealthyRunners,
@@ -444,10 +465,13 @@ export class Router extends DurableObject<Env> {
       routingOrder(db, job.workspaceId, job.repositoryId),
       // Jobs already waiting get a free slot before this one can.
       this.drain(),
+      // A relay that routes several jobs counts once, on its first leg (RouteRequest.uncounted).
+      this.countRelay(db, job.workspaceId, job.uncounted ? 0 : 1),
     ]);
     const { order, scope } = resolved;
+    const ordered = retryOrder(preferFirst(order, job.first), job.retry);
     const walked = await decideRoute(
-      retryOrder(preferFirst(order, job.first), job.retry),
+      over ? limitedOrder(ordered, over) : ordered,
       // Some hosted providers only serve organizations (SKIPS_PERSONAL_ACCOUNTS).
       { ...job, personal: workspace?.accountType === "User" },
       // Off: machines that keep failing jobs in setup still take them.
@@ -528,6 +552,46 @@ export class Router extends DurableObject<Env> {
       skipped: [{ key: "machine", reason: "machine_full", full: [] }],
       notInOrder: [],
     });
+  }
+
+  /** The workspace's relays so far this minute and UTC day (src/routing/usage-limits.ts). */
+  async usage(): Promise<UsageCount | null> {
+    this.count ??= await this.ctx.storage.get<UsageCount>(USAGE_KEY);
+    return this.count ?? null;
+  }
+
+  /**
+   * Counts the relay against the workspace's limits and says which one it's past, or null. The
+   * day's first relay past a limit opens the workspace's usage health issue and pings operators;
+   * the first relay of a later day within its limits clears it.
+   */
+  private async countRelay(db: Db, workspaceId: string, by: number) {
+    try {
+      const [limits, previous] = await Promise.all([
+        this.limits.get(workspaceId, LIMITS_TTL_MS, () => usageLimits(db, workspaceId)),
+        this.usage(),
+      ]);
+      const count = countRelay(previous ?? undefined, Date.now(), by);
+      const over = overLimit(count, limits);
+      const told = count.limitedDay;
+      if (over && told !== count.day) count.limitedDay = count.day;
+      else if (!over && told && told !== count.day) delete count.limitedDay;
+      this.count = count;
+      await this.ctx.storage.put(USAGE_KEY, count);
+      if (count.limitedDay !== told) {
+        if (over) this.log.warn("router.usage_limited", "workspace passed its relay limit", over);
+        await Promise.all([
+          recordOutcomes(db, [usageLimitOutcome(workspaceId, over)]),
+          over &&
+            enqueueOperatorPing({ kind: "usage_limited", workspaceId, day: count.day, ...over }),
+        ]);
+      }
+      return over;
+    } catch (error) {
+      // A limit that can't be checked lets the relay through.
+      this.log.warn("router.usage_unchecked", "relay limit not checked", { error });
+      return null;
+    }
   }
 
   // Tells each full machine a job that fit it went elsewhere, so its app can say so.

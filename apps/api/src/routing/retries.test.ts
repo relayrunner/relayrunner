@@ -4,6 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { AI_DEFAULTS, saveAiSettings } from "../ai/settings.ts";
 import { createDb, schema } from "../db/index.ts";
+import { clearRepoFiles } from "../github/github-api.ts";
 import type { Env } from "../env.ts";
 import {
   classifyFailure,
@@ -255,6 +256,8 @@ describe("retryFailedRun", () => {
     rerun = 201,
     annotations = [],
   }: { config?: string | null; rerun?: number; annotations?: string[] } = {}) {
+    // A new stub is a new GitHub: forget the repo files read from the last one.
+    clearRepoFiles();
     const calls: string[] = [];
     vi.stubGlobal(
       "fetch",

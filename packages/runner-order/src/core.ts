@@ -172,6 +172,10 @@ export const RUNNER_EXAMPLES = byRunnerKey((key) =>
 export const notProviderLabelText = (key: RunnerKey, labels: string[]) =>
   `takes a ${RUNNER_LABELS[key]} label such as ${RUNNER_EXAMPLES[key]}, not ${labels.join(", ")}`;
 
+/** Why a machine sat out a job routed by a relay's `jobs` input. */
+export const BATCH_RELAY_TEXT =
+  "machines don't take jobs from a relay that routes several jobs; give this job a relay of its own";
+
 /**
  * Why a step skipped a public repo's job: machines never run them, and some hosted providers
  * (Boat) refuse them unless the account allows them.

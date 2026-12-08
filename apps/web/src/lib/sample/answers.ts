@@ -14,6 +14,13 @@ import type { RunJob } from "@/lib/runs";
 import { FILTER_KEYS, type SignalFilter, type SignalId } from "@/lib/signals";
 import { sampleActionsUsage } from "./actions-usage";
 import { sampleRoutingHealth } from "./admin-routing";
+import { sampleAdminWorkspaces, sampleRoutedJobs } from "./admin-workspaces";
+import {
+  sampleAdminWorkspace,
+  sampleWorkspaceJobs,
+  sampleWorkspaceRateLimit,
+} from "./admin-workspace";
+import type { WorkspaceRange } from "@/lib/admin-workspace";
 import {
   SAMPLE_HISTORY_WORKFLOWS,
   SAMPLE_WORKFLOWS,
@@ -174,6 +181,23 @@ const ANSWERS: [RegExp, Answer][] = [
     }),
   ],
   [/^\/admin\/providers$/, () => ({ providers: SAMPLE_CATALOG, workspaces: {} })],
+  [/^\/admin\/workspaces$/, () => sampleAdminWorkspaces()],
+  [
+    /^\/admin\/workspaces\/routed$/,
+    (_, q) => sampleRoutedJobs((q.get("range") ?? "7d") as WorkspaceRange),
+  ],
+  [
+    /^\/admin\/workspaces\/([^/]+)\/jobs$/,
+    (_, q) => sampleWorkspaceJobs(q.get("range") as WorkspaceRange),
+  ],
+  [/^\/admin\/workspaces\/([^/]+)\/rate-limit$/, () => sampleWorkspaceRateLimit()],
+  [/^\/admin\/workspaces\/([^/]+)$/, ([, id]) => sampleAdminWorkspace(id!)],
+  [
+    /^\/admin\/workspaces\/([^/]+)\/jobs$/,
+    (_, q) => sampleWorkspaceJobs((q.get("range") ?? "7d") as WorkspaceRange),
+  ],
+  [/^\/admin\/workspaces\/([^/]+)\/rate-limit$/, () => sampleWorkspaceRateLimit()],
+  [/^\/admin\/workspaces\/([^/]+)$/, ([, id]) => sampleAdminWorkspace(id!)],
   [/^\/admin\/routing$/, (_, q) => sampleRoutingHealth(q.get("range") as RoutingRange)],
   // `?sample=history`: a new installation whose run history is still being read.
   [

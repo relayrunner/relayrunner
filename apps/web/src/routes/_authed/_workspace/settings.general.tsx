@@ -3,7 +3,6 @@ import type { ReactNode } from "react";
 import { AiSwitchCard } from "@/components/ai-switch";
 import { PageHeader } from "@/components/page-header";
 import { WorkspaceMark } from "@/components/workspace-menu";
-import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { getWorkspaceAi } from "@/lib/ai";
 import { canManage } from "@/lib/roles";
@@ -42,9 +41,7 @@ function GeneralSettingsPage() {
               <span className="font-mono">{workspace.slug}</span>
             </Row>
             <Row label="Your role">
-              <Badge variant="idle" className="capitalize">
-                {role}
-              </Badge>
+              <span className="capitalize">{role}</span>
             </Row>
             <Row label="Created">{formatDate(workspace.createdAt)}</Row>
           </CardContent>

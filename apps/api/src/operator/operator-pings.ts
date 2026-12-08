@@ -9,16 +9,16 @@
  * renders the ping and posts it. A failed post retries with backoff. Each ping is keyed by what it's
  * about (operator_ping_sent), so a repeated message, or a second machine arriving, posts nothing.
  *
- * Two pings are about a stretch of time, so the 15-minute cron (wrangler.jsonc `triggers`) still
- * reads them from D1 for the window that just ended: runs that couldn't be routed, rolled up per
- * workspace, and a workspace that adopted the relay and then took it out (src/routing/stickiness.ts,
- * judged from default-branch runs).
+ * One ping is about a stretch of time, so the 15-minute cron (wrangler.jsonc `triggers`) still
+ * reads it from D1 for the window that just ended: runs that couldn't be routed, rolled up per
+ * workspace.
  *
  * Our own workspaces (internalWorkspaceIds) and operators' own signups are left out, so our own
  * testing stays quiet. So are test accounts that aren't operators, by GitHub user id
  * (OPERATOR_PINGS_IGNORE_GITHUB_IDS): their signups, their personal account's install, and
  * workspaces where everyone is a test account or an operator.
  */
+import { relaysPerWindow } from "@relayrunner/activity";
 import { HOSTED_PROVIDER_IDS, providerName } from "@relayrunner/providers";
 import { and, asc, desc, eq, gte, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import { type Db, createDb, isMissingTable, schema } from "../db/index.ts";
@@ -26,7 +26,6 @@ import type { Env } from "../env.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
 import { type OperatorPingMessage, enqueueOperatorPing } from "./ping-queue.ts";
 import { retryDelaySeconds } from "../queue-retry.ts";
-import { SETTLE_MS, workspaceStickiness } from "../routing/stickiness.ts";
 import { log } from "../log.ts";
 import { DAY_MS } from "../time.ts";
 
@@ -151,9 +150,23 @@ export function pingKey(message: OperatorPingMessage): string | null {
       return `first_cloud_run:${message.workspaceId}:${message.provider}`;
     case "evaluation":
       return `evaluation:${message.evaluationId}`;
+    case "usage_limited":
+    case "outsized":
+      return `${message.kind}:${message.workspaceId}:${message.day}`;
     case "text":
       return null;
   }
+}
+
+/** A workspace's name for a ping, or null when it's gone or one of ours. */
+async function workspaceName(db: Db, workspaceId: string, exclusions: () => Promise<Exclusions>) {
+  const [workspace] = await db
+    .select({ name: schema.workspace.name })
+    .from(schema.workspace)
+    .where(eq(schema.workspace.id, workspaceId))
+    .limit(1);
+  if (!workspace || (await exclusions()).ours.has(workspaceId)) return null;
+  return workspace.name;
 }
 
 /**
@@ -170,6 +183,22 @@ export async function renderOperatorPing(
   switch (message.kind) {
     case "text":
       return message.text;
+
+    case "usage_limited": {
+      const name = await workspaceName(db, message.workspaceId, exclusions);
+      if (!name) return null;
+      return `:no_entry: *${esc(name)}* passed its limit of ${relaysPerWindow(message)}: its jobs run on GitHub-hosted until the window resets`;
+    }
+
+    case "outsized": {
+      const name = await workspaceName(db, message.workspaceId, exclusions);
+      if (!name) return null;
+      // A ping queued before routed counts existed has nothing to compare.
+      if (message.routed === undefined) return null;
+      const share = Math.round((message.routed / message.totalRouted) * 100);
+      const n = (value: number) => value.toLocaleString("en-US");
+      return `:elephant: *${esc(name)}* routed ${share}% of all routed jobs in the last 24 hours (${n(message.routed)} of ${n(message.totalRouted)}; ${n(message.jobs)} jobs seen in all)`;
+    }
 
     case "signup": {
       const [user] = await db
@@ -477,8 +506,8 @@ export async function handleOperatorPingBatch(
 }
 
 /**
- * The cron's pings for what happened in [since, until), oldest first: runs that couldn't be routed
- * and workspaces that took the relay out. `ignoredGithubIds` are test accounts to leave out, like
+ * The cron's pings for what happened in [since, until), oldest first: runs that couldn't be routed.
+ * `ignoredGithubIds` are test accounts to leave out, like
  * our own.
  */
 export async function collectOperatorPings(
@@ -524,46 +553,6 @@ export async function collectOperatorPings(
       at: latest.occurredAt.getTime(),
       text: `:warning: *${esc(latest.workspace)}*: ${runs} couldn't be routed in the last 15 minutes${detail ? `. Latest ${detail}` : ""}`,
     });
-  }
-
-  // A workspace that adopted the relay and took it out, pinged in the window its state flipped.
-  // That is SETTLE_MS after the run that tipped it finished, so only worth reading every run when
-  // one changed lately (through workflow_run_updated_idx).
-  const [arrived] = await db
-    .select({ id: schema.workflowRun.id })
-    .from(schema.workflowRun)
-    .where(gte(schema.workflowRun.githubUpdatedAt, new Date(since.getTime() - 2 * SETTLE_MS)))
-    .limit(1);
-  const stickiness = arrived
-    ? await workspaceStickiness(db, until.getTime())
-    : new Map<string, never>();
-  const removed = [...stickiness].filter(([workspaceId, state]) => {
-    if (ours.has(workspaceId) || state.state !== "removed") return false;
-    const flipped = Date.parse(state.since);
-    return flipped >= since.getTime() && flipped < until.getTime();
-  });
-  if (removed.length) {
-    const rows = await db
-      .select({
-        id: schema.workspace.id,
-        name: schema.workspace.name,
-      })
-      .from(schema.workspace)
-      .where(
-        inArray(
-          schema.workspace.id,
-          removed.map(([id]) => id),
-        ),
-      );
-    const byId = new Map(rows.map((row) => [row.id, row]));
-    for (const [workspaceId, state] of removed) {
-      const workspace = byId.get(workspaceId);
-      const lastRelay = new Date(state.lastRelayAt).toUTCString();
-      pings.push({
-        at: Date.parse(state.since),
-        text: `:leftwards_arrow_with_hook: *${esc(workspace?.name ?? workspaceId)}* took the relay out: ${state.runsWithout} runs without it in ${githubLink(state.repository, state.repository)} since its last relay (${state.workflowPath ? githubLink(`${state.repository}/blob/HEAD/${state.workflowPath}`, state.workflow) : esc(state.workflow)}, ${lastRelay})`,
-      });
-    }
   }
 
   return pings.sort((a, b) => a.at - b.at).map((ping) => ping.text);

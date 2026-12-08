@@ -9,7 +9,6 @@ import { type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { DAY_MS } from "../time.ts";
 import { listDeadLetters } from "../ingest/dead-letters.ts";
-import { workspaceJobs } from "./admin-adoption.ts";
 import { routingReport } from "./admin-routing.ts";
 import { findIntegrationProblems } from "./integration-issues.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
@@ -111,7 +110,7 @@ export async function findWorkspaces(db: Db, query: string, now = new Date()) {
   if (matches.length === 0) return { workspaces: [] };
   const ids = matches.map((row) => row.workspace.id);
   const since = new Date(now.getTime() - DAY_MS);
-  const [members, machines, routed, jobs, internal, issues] = await Promise.all([
+  const [members, machines, routed, internal, issues] = await Promise.all([
     db
       .select({
         workspaceId: schema.workspaceMember.workspaceId,
@@ -138,7 +137,6 @@ export async function findWorkspaces(db: Db, query: string, now = new Date()) {
         ),
       )
       .groupBy(schema.routeDecision.workspaceId, schema.routeDecision.step),
-    workspaceJobs(db, now),
     internalWorkspaceIds(db),
     openHealthIssues(db, ids),
   ]);
@@ -165,7 +163,6 @@ export async function findWorkspaces(db: Db, query: string, now = new Date()) {
       routed24h: Object.fromEntries(
         (routedOf.get(workspace.id) ?? []).map((row) => [row.step ?? "unroutable", row.jobs]),
       ),
-      ...(jobs.get(workspace.id) ?? { jobs7d: 0, machineJobs7d: 0, lastJobAt: null }),
       healthIssues: issues.filter((issue) => issue.key.includes(workspace.id)),
     })),
   };

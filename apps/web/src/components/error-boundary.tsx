@@ -1,8 +1,9 @@
 import { CatchBoundary, Link, useRouter, type ErrorComponentProps } from "@tanstack/react-router";
 import { RotateCwIcon, TriangleAlert } from "lucide-react";
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { PageMessage } from "@/components/page-message";
+import { signInToAccess } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { AppError } from "@relayrunner/errors";
 
@@ -13,9 +14,12 @@ const isStaleBuild = (error: unknown) =>
     error.message,
   );
 
+const ACCESS_RETRY_KEY = "relayrunner:access-sign-in";
+
 function describe(error: unknown): string {
   if (isStaleBuild(error)) return "RelayRunner was updated. Reload to get the latest version.";
   if (error instanceof AppError) {
+    if (error.code === "ACCESS_REQUIRED") return error.message;
     if (error.status === 401) return "Your session ended. Sign in again to keep going.";
     if (error.status === 403) return "You don't have access to this.";
     if (error.status === 404) return "We couldn't find that.";
@@ -34,6 +38,17 @@ export function RouteError({ error, reset }: ErrorComponentProps) {
   const router = useRouter();
   const [retrying, setRetrying] = useState(false);
   const signedOut = error instanceof AppError && error.status === 401;
+  const accessEnded = error instanceof AppError && error.code === "ACCESS_REQUIRED";
+
+  // Go straight to Access's sign-in, the way loading an /admin page does. Only once a minute, so a
+  // sign-in that doesn't take leaves this message and its button rather than a redirect loop.
+  useEffect(() => {
+    if (!accessEnded) return;
+    const last = Number(sessionStorage.getItem(ACCESS_RETRY_KEY));
+    if (Date.now() - last < 60_000) return;
+    sessionStorage.setItem(ACCESS_RETRY_KEY, String(Date.now()));
+    signInToAccess();
+  }, [accessEnded]);
 
   async function retry() {
     if (isStaleBuild(error)) return window.location.reload();
@@ -51,7 +66,9 @@ export function RouteError({ error, reset }: ErrorComponentProps) {
       title="Something went wrong"
       body={describe(error)}
     >
-      {signedOut ? (
+      {accessEnded ? (
+        <Button onClick={signInToAccess}>Sign in to Cloudflare Access</Button>
+      ) : signedOut ? (
         <Button asChild>
           <Link to="/login" search={{ redirect: window.location.href }}>
             Sign in

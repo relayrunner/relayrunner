@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "b0b7e976-e82c-4a99-a239-2ef50ddf6559",
-  "prevId": "b3fbb03a-c8d0-4bd9-9f31-5418b18fc3c8",
+  "id": "bdc6e841-b606-411d-b116-795038c8f674",
+  "prevId": "a91d2f5d-d728-46a7-b281-ba39631669bd",
   "tables": {
     "account": {
       "name": "account",
@@ -8469,6 +8469,92 @@
         "workspace_routing_pause_operator_id_user_id_fk": {
           "name": "workspace_routing_pause_operator_id_user_id_fk",
           "tableFrom": "workspace_routing_pause",
+          "tableTo": "user",
+          "columnsFrom": [
+            "operator_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "workspace_usage_limit": {
+      "name": "workspace_usage_limit",
+      "columns": {
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "relays_per_minute": {
+          "name": "relays_per_minute",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "relays_per_day": {
+          "name": "relays_per_day",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "jobs_per_month": {
+          "name": "jobs_per_month",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "operator_id": {
+          "name": "operator_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "workspace_usage_limit_workspace_id_workspace_id_fk": {
+          "name": "workspace_usage_limit_workspace_id_workspace_id_fk",
+          "tableFrom": "workspace_usage_limit",
+          "tableTo": "workspace",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "workspace_usage_limit_operator_id_user_id_fk": {
+          "name": "workspace_usage_limit_operator_id_user_id_fk",
+          "tableFrom": "workspace_usage_limit",
           "tableTo": "user",
           "columnsFrom": [
             "operator_id"

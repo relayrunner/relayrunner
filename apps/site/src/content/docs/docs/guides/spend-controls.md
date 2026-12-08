@@ -17,7 +17,7 @@ On the **Router** page, set:
 
 Jobs use GitHub while the account is under 80% of its included minutes. Past that, they go to your machines. If no machine is free, the last step still sends them to GitHub, so nothing stalls.
 
-Drop step 3 if you'd rather a job fail than ever bill overage. A job that finds no free machine then fails fast with the reason.
+Drop step 3 if you'd rather a job fail than ever bill overage. A job that finds no free machine then fails fast with the reason. The same holds past your workspace's [relay limits](/docs/concepts/runner-order#relay-limits): RelayRunner never adds GitHub-hosted on its own.
 
 ## 2. Pick the cap
 

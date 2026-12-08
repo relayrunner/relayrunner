@@ -11,6 +11,7 @@ import { loadCatalog } from "./providers/catalog/provider-catalog.ts";
 import { sendOperatorDigests } from "./operator/operator-digest.ts";
 import { enqueueWeeklyDigests } from "./reports/weekly-digest.ts";
 import { handleOperatorPingBatch, sendOperatorPings } from "./operator/operator-pings.ts";
+import { pingOutsizedWorkspaces } from "./operator/outsized-workspaces.ts";
 import { OPERATOR_PINGS_QUEUE, type OperatorPingMessage } from "./operator/ping-queue.ts";
 import { sendProductEvents } from "./operator/product-events.ts";
 import { checkPrices } from "./providers/prices/price-check.ts";
@@ -115,6 +116,7 @@ export default {
           pollActionsUsage: pollActionsUsage(env, at),
           sweepPicks: sweepPicks(env),
           sendOperatorPings: sendOperatorPings(env, at),
+          pingOutsizedWorkspaces: pingOutsizedWorkspaces(env, db, at),
           sendProductEvents: sendProductEvents(env, at),
           sweepProviderHealth: sweepProviderHealth(env, at.getTime()),
         }

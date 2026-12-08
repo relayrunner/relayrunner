@@ -45,6 +45,9 @@ export const SKIP_REASONS = [
   "not_configured",
   // Machines never run a public repo's jobs, nor do hosted providers that refuse them (Boat, BerryBox).
   "public_repo",
+  // A machine and a relay that routes several jobs (its `jobs` input): it decides every job's
+  // runner up front, and a machine would sit held for jobs that start much later.
+  "batch_relay",
   // A hosted provider whose runners only serve organizations (StarSling, say) and a job from a
   // personal account's repo.
   "personal_account",
@@ -100,6 +103,9 @@ export const SKIP_REASONS = [
   "provider_no_access",
   // Someone turned the step off for now in the runner order; it keeps its place and caps.
   "turned_off",
+  // The workspace passed its relay limit for the minute or the UTC day (in the step's `usage`), so
+  // only a GitHub-hosted step in its runner order takes its jobs until the window resets.
+  "usage_limit",
 ] as const;
 export type SkipReason = (typeof SKIP_REASONS)[number];
 
@@ -112,6 +118,7 @@ export type MoveReason = "machines" | "limit" | "unhealthy";
 export const MOVE_REASONS: Record<SkipReason, MoveReason | null> = {
   not_configured: null,
   public_repo: null,
+  batch_relay: null,
   personal_account: null,
   no_machine: "machines",
   machine_paused: "machines",
@@ -130,6 +137,7 @@ export const MOVE_REASONS: Record<SkipReason, MoveReason | null> = {
   provider_held: "limit",
   provider_no_access: "unhealthy",
   turned_off: null,
+  usage_limit: "limit",
 };
 
 // Why RelayRunner retried a job: its runner failed it, not its own steps.
@@ -171,6 +179,12 @@ export const StartLimit = z.object({
   limit: z.number().nullable(),
 });
 export type StartLimit = z.infer<typeof StartLimit>;
+
+// usage_limit: the workspace's relay limit it passed, per minute or per UTC day.
+export const UsageWindow = z.enum(["minute", "day"]);
+export type UsageWindow = z.infer<typeof UsageWindow>;
+export const UsageOver = z.object({ window: UsageWindow, limit: z.number() });
+export type UsageOver = z.infer<typeof UsageOver>;
 
 // provider_held: why the provider would hold the job.
 // - account_held, account_suspended: the provider says the account is held or suspended.
@@ -271,6 +285,8 @@ export const RouteWalk = z.object({
       starts: StartLimit.optional(),
       // provider_held: why the provider would hold the job.
       held: ProviderHeld.optional(),
+      // usage_limit: the workspace's relay limit it passed.
+      usage: UsageOver.optional(),
       // provider_no_access: why the provider can't run the job's repo.
       access: ProviderAccess.optional(),
       // provider_unhealthy: how many jobs in a row weren't picked up, and when the next trial goes.

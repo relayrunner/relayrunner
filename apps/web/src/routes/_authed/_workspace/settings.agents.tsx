@@ -29,9 +29,8 @@ function AgentSettingsPage() {
   return (
     <section>
       <PageHeader className="max-w-3xl" title="Agents">
-        Connect an AI agent to RelayRunner's MCP server to ask about your runners, runs and usage.
-        Agents read the workspaces you pick when you connect them. They change settings only where
-        you allow it.{" "}
+        Ask an AI agent about your runners, runs and usage. It reads only the workspaces you pick,
+        and changes settings only where you allow it.{" "}
         <a
           href={`${DOCS_URL}/reference/mcp`}
           className="text-foreground underline underline-offset-2"
@@ -135,10 +134,7 @@ function ConnectGuide({ mcpUrl }: { mcpUrl: string }) {
     <Card className="py-4">
       <CardHeader className="px-4">
         <CardTitle className="text-sm">Connect an agent</CardTitle>
-        <CardDescription>
-          Pick your agent and follow the step. It opens this dashboard so you can sign in, choose
-          workspaces and approve it.
-        </CardDescription>
+        <CardDescription>Pick your agent and follow the step.</CardDescription>
       </CardHeader>
       <CardContent className="grid gap-3 px-4">
         <div role="tablist" aria-label="Agent" className="flex flex-wrap gap-1 border-b">

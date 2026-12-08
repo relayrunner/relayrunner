@@ -16,7 +16,6 @@ import {
   uninstallPingText,
 } from "./operator-pings.ts";
 import type { OperatorPingMessage } from "./ping-queue.ts";
-import { SETTLE_MS } from "../routing/stickiness.ts";
 import * as testing from "../testing.ts";
 
 let env: Env;
@@ -119,46 +118,6 @@ async function unroutable(workspaceId: string, occurredAt: Date, reason: string)
       walk: null,
     },
     occurredAt,
-  });
-}
-
-/** A first-attempt CI run on main, first seen at `seenAt`, with a pick when relayed. */
-async function ciRun(installationId: number, seenAt: Date, relayed: boolean, branch = "main") {
-  ids += 1;
-  const runId = 90_000 + ids;
-  const db = createDb(env.DB);
-  await db.insert(schema.workflowRun).values({
-    id: runId,
-    runAttempt: 1,
-    installationId,
-    repositoryId: 8_000,
-    repositoryFullName: "acme/dropped",
-    workflowName: "CI",
-    workflowPath: ".github/workflows/ci.yml",
-    defaultBranch: "main",
-    event: "push",
-    headBranch: branch,
-    headSha: "abc",
-    status: "completed",
-    conclusion: "success",
-    runStartedAt: seenAt,
-    githubUpdatedAt: seenAt,
-    createdAt: seenAt,
-  });
-  if (!relayed) return;
-  await db.insert(schema.workflowJob).values({
-    id: runId * 10,
-    installationId,
-    repositoryId: 8_000,
-    repositoryFullName: "acme/dropped",
-    runId,
-    runAttempt: 1,
-    kind: "pick",
-    name: "relay",
-    labels: ["relayrunner"],
-    headSha: "abc",
-    status: "completed",
-    githubCreatedAt: seenAt,
   });
 }
 
@@ -378,49 +337,6 @@ describe("operator pings", () => {
     expect(pings[0]).toMatch(
       /^:warning: \*Stuck Co\*: 2 runs couldn't be routed in the last 15 minutes\. Latest in <https:\/\/github\.com\/acme\/app\/actions\/runs\/\d+\|acme\/app>: "nothing fits: github not set"$/,
     );
-  });
-
-  test("pings once when a workspace that adopted the relay takes it out", async () => {
-    const { workspace: ws } = await workspace("Dropped Co");
-    const db = createDb(env.DB);
-    const [row] = await db
-      .select({ installationId: schema.workspace.installationId })
-      .from(schema.workspace)
-      .where(eq(schema.workspace.id, ws.id));
-    const installationId = row!.installationId;
-    const now = Date.now();
-    const hoursAgo = (hours: number) => new Date(now - hours * 3_600_000);
-    await ciRun(installationId, hoursAgo(5), true);
-    await ciRun(installationId, hoursAgo(4), false);
-    await ciRun(installationId, hoursAgo(3), false);
-    // The third run without the relay settles in this window.
-    await ciRun(installationId, new Date(now - SETTLE_MS - 1_000), false);
-    const { since, until } = window();
-    const pings = about(await collectOperatorPings(db, since, until), "Dropped Co");
-    expect(pings).toHaveLength(1);
-    expect(pings[0]).toMatch(
-      /^:leftwards_arrow_with_hook: \*Dropped Co\* took the relay out: 3 runs without it in <https:\/\/github\.com\/acme\/dropped\|acme\/dropped> since its last relay \(<https:\/\/github\.com\/acme\/dropped\/blob\/HEAD\/\.github\/workflows\/ci\.yml\|CI>, /,
-    );
-    const later = await collectOperatorPings(db, until, new Date(until.getTime() + PING_WINDOW_MS));
-    expect(about(later, "Dropped Co")).toEqual([]);
-  });
-
-  test("runs off the default branch without the relay don't say it was taken out", async () => {
-    // A gated relay skipped on a PR branch, or a branch that never had it: only main counts.
-    const { workspace: ws } = await workspace("Branch Co");
-    const db = createDb(env.DB);
-    const [row] = await db
-      .select({ installationId: schema.workspace.installationId })
-      .from(schema.workspace)
-      .where(eq(schema.workspace.id, ws.id));
-    const installationId = row!.installationId;
-    const now = Date.now();
-    await ciRun(installationId, new Date(now - 5 * 3_600_000), true);
-    await ciRun(installationId, new Date(now - 4 * 3_600_000), false, "docs-only");
-    await ciRun(installationId, new Date(now - 3 * 3_600_000), false, "docs-only");
-    await ciRun(installationId, new Date(now - SETTLE_MS - 1_000), false, "docs-only");
-    const { since, until } = window();
-    expect(about(await collectOperatorPings(db, since, until), "Branch Co")).toEqual([]);
   });
 
   test("writes an uninstall's ping before the workspace is forgotten", async () => {

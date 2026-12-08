@@ -1,0 +1,411 @@
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { ArrowLeftIcon } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
+import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts";
+import { Count } from "@/components/count";
+import { OptionPicker } from "@/components/range-picker";
+import { StatTile } from "@/components/stat-tile";
+import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
+import { ChartContainer, ChartTooltip } from "@/components/ui/chart";
+import { UserAvatar, WorkspaceMark } from "@/components/workspace-menu";
+import {
+  type AdminWorkspaceDetail,
+  getAdminWorkspace,
+  getWorkspaceJobs,
+  getWorkspaceRateLimit,
+  type JobsOverTime,
+  type RateBucket,
+  type WorkspaceRange,
+  type WorkspaceRateLimit,
+} from "@/lib/admin-workspace";
+import { timeAgo } from "@/lib/activity";
+import { shortDate, zoneFormat } from "@/lib/time-zone";
+import { cn, exact } from "@/lib/utils";
+
+// Operator admin, behind Cloudflare Access and an operator session (apps/api/src/routes/admin.ts).
+export const Route = createFileRoute("/_authed/_workspace/admin/workspaces_/$workspaceId")({
+  loader: async ({ params }) => {
+    const [workspace, jobs] = await Promise.all([
+      getAdminWorkspace(params.workspaceId),
+      getWorkspaceJobs(params.workspaceId, "7d"),
+    ]);
+    return { workspace, jobs };
+  },
+  component: WorkspacePage,
+});
+
+const ROUTED = { key: "routed", label: "Routed", color: "var(--rr-go)" } as const;
+const NOT_ROUTED = { key: "notRouted", label: "Not routed", color: "var(--rr-del)" } as const;
+
+function WorkspacePage() {
+  const { workspace, jobs: firstJobs } = Route.useLoaderData();
+  const [jobs, setJobs] = useState(firstJobs);
+  const [limits, setLimits] = useState<WorkspaceRateLimit | "loading" | "error">("loading");
+
+  useEffect(() => {
+    let live = true;
+    getWorkspaceRateLimit(workspace.id).then(
+      (next) => live && setLimits(next),
+      () => live && setLimits("error"),
+    );
+    return () => {
+      live = false;
+    };
+  }, [workspace.id]);
+
+  function chooseRange(range: WorkspaceRange) {
+    getWorkspaceJobs(workspace.id, range)
+      .then(setJobs)
+      .catch(() => undefined);
+  }
+
+  const online = workspace.machines.filter((m) => m.online).length;
+
+  return (
+    <section className="grid max-w-6xl grid-cols-[minmax(0,1fr)] gap-6">
+      <Header workspace={workspace} />
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatTile
+          label="Routed"
+          value={<Count value={jobs.totals.routed} />}
+          detail={rangeText(jobs.range)}
+        />
+        <StatTile
+          label="Not routed"
+          value={<Count value={jobs.totals.notRouted} />}
+          detail={share(jobs.totals.notRouted, jobs.totals.routed + jobs.totals.notRouted)}
+        />
+        <StatTile
+          label="Machines online"
+          value={`${online} of ${workspace.machines.length}`}
+          detail={`${workspace.members.length} members`}
+        />
+        <StatTile
+          label="GitHub API left"
+          value={typeof limits === "object" && limits.core ? exact(limits.core.remaining) : "–"}
+          detail={
+            typeof limits === "object" && limits.core
+              ? `of ${exact(limits.core.limit)} · ${resetsIn(limits.core.reset)}`
+              : "this hour"
+          }
+        />
+      </div>
+      <JobsCard jobs={jobs} onRange={chooseRange} />
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-2">
+        <MembersCard workspace={workspace} />
+        <RateLimitCard limits={limits} />
+      </div>
+      <MachinesCard workspace={workspace} />
+    </section>
+  );
+}
+
+function Header({ workspace }: { workspace: AdminWorkspaceDetail }) {
+  return (
+    <header className="grid gap-3">
+      <Link
+        to="/admin/workspaces"
+        className="flex w-fit items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+      >
+        <ArrowLeftIcon className="size-3.5" />
+        Workspaces
+      </Link>
+      <div className="flex flex-wrap items-center gap-3">
+        <WorkspaceMark name={workspace.name} logo={workspace.logo} className="size-9 text-base" />
+        <div className="min-w-0">
+          <h1 className="flex items-center gap-2 text-[21px] leading-tight font-bold tracking-[-0.01em]">
+            {workspace.name}
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            {workspace.githubAccount && (
+              <a
+                href={`https://github.com/${workspace.githubAccount}`}
+                className="hover:text-foreground hover:underline"
+              >
+                github.com/{workspace.githubAccount}
+              </a>
+            )}
+            {" · "}Created {shortDate(new Date(workspace.createdAt).getTime())}
+            {" · "}
+            <span className="font-mono text-xs">{workspace.id}</span>
+          </p>
+        </div>
+      </div>
+    </header>
+  );
+}
+
+function Section({
+  title,
+  action,
+  children,
+  className,
+}: {
+  title: string;
+  action?: ReactNode;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <Card className={cn("gap-4 px-5 py-5", className)}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="font-semibold">{title}</h2>
+        {action}
+      </div>
+      {children}
+    </Card>
+  );
+}
+
+const RANGE_OPTIONS = [
+  { value: "24h" as const, label: "24h" },
+  { value: "7d" as const, label: "7d" },
+  { value: "30d" as const, label: "30d" },
+];
+
+function JobsCard({
+  jobs,
+  onRange,
+}: {
+  jobs: JobsOverTime;
+  onRange: (range: WorkspaceRange) => void;
+}) {
+  const data = jobs.buckets.map((b) => ({ ...b }));
+  // One label a day on the 7-day chart, at the first bucket of each day.
+  const dayStarts =
+    jobs.range === "7d"
+      ? jobs.buckets
+          .filter((b, i) => i > 0 && shortDate(b.start) !== shortDate(jobs.buckets[i - 1]!.start))
+          .map((b) => b.start)
+      : undefined;
+  const tick = (start: number) =>
+    jobs.bucketMs >= 86_400_000 || jobs.range === "7d"
+      ? shortDate(start)
+      : zoneFormat({ hour: "numeric" }).format(start);
+  return (
+    <Section
+      title="Jobs"
+      action={
+        <div className="flex flex-wrap items-center gap-4">
+          <Legend />
+          <OptionPicker
+            label="Range"
+            options={RANGE_OPTIONS}
+            value={jobs.range}
+            onChange={onRange}
+          />
+        </div>
+      }
+    >
+      <ChartContainer
+        config={{ routed: { label: "Routed" }, notRouted: { label: "Not routed" } }}
+        className="aspect-auto h-56 w-full"
+      >
+        <AreaChart data={data} margin={{ top: 4, right: 4, left: -16, bottom: 0 }}>
+          <CartesianGrid vertical={false} strokeDasharray="3 3" />
+          <XAxis
+            dataKey="start"
+            tickLine={false}
+            axisLine={false}
+            tickFormatter={tick}
+            ticks={dayStarts}
+            minTickGap={24}
+            className="font-mono"
+          />
+          <YAxis tickLine={false} axisLine={false} allowDecimals={false} width={48} />
+          <ChartTooltip
+            content={({ active, payload }) => {
+              const row = active ? (payload?.[0]?.payload as JobsOverTime["buckets"][0]) : null;
+              if (!row) return null;
+              return (
+                <div className="grid min-w-40 gap-0.5 rounded-md border bg-popover px-2.5 py-1.5 text-xs shadow-md">
+                  <p className="font-medium">{bucketTitle(row.start, jobs)}</p>
+                  {[ROUTED, NOT_ROUTED].map((s) => (
+                    <p key={s.key} className="flex items-center gap-1.5 text-muted-foreground">
+                      <span className="size-2 rounded-sm" style={{ background: s.color }} />
+                      {s.label}
+                      <span className="ml-auto pl-3 font-medium text-foreground tabular-nums">
+                        {exact(row[s.key])}
+                      </span>
+                    </p>
+                  ))}
+                </div>
+              );
+            }}
+          />
+          <Area
+            type="monotone"
+            dataKey="routed"
+            stackId="jobs"
+            stroke="var(--rr-go)"
+            fill="var(--rr-go)"
+            fillOpacity={0.25}
+            strokeWidth={1.5}
+            isAnimationActive={false}
+          />
+          <Area
+            type="monotone"
+            dataKey="notRouted"
+            stackId="jobs"
+            stroke="none"
+            fill="var(--rr-del)"
+            fillOpacity={0.6}
+            isAnimationActive={false}
+          />
+        </AreaChart>
+      </ChartContainer>
+    </Section>
+  );
+}
+
+function Legend() {
+  return (
+    <div className="flex gap-3">
+      {[ROUTED, NOT_ROUTED].map((s) => (
+        <span key={s.key} className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <span className="size-2.5 rounded-sm" style={{ background: s.color }} />
+          {s.label}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function MembersCard({ workspace }: { workspace: AdminWorkspaceDetail }) {
+  return (
+    <Section title={`Members · ${workspace.members.length}`}>
+      <ul className="grid gap-3">
+        {workspace.members.map((m) => (
+          <li key={m.userId} className="flex min-w-0 items-center gap-3">
+            <UserAvatar user={m} />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium">{m.name}</p>
+              <p className="truncate text-xs text-muted-foreground">{m.email}</p>
+            </div>
+            <Badge variant="outline" className="capitalize">
+              {m.role}
+            </Badge>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
+function MachinesCard({ workspace }: { workspace: AdminWorkspaceDetail }) {
+  return (
+    <Section title={`Machines · ${workspace.machines.length}`}>
+      <div className="-mx-5 overflow-x-auto">
+        <table className="w-full min-w-[36rem] text-sm">
+          <thead className="text-left text-xs text-muted-foreground">
+            <tr className="border-b">
+              <th className="px-5 py-2 font-normal">Machine</th>
+              <th className="px-3 py-2 font-normal">Owner</th>
+              <th className="px-3 py-2 font-normal">Platform</th>
+              <th className="px-3 py-2 text-right font-normal">CPUs</th>
+              <th className="px-3 py-2 text-right font-normal">Jobs 7d</th>
+              <th className="px-5 py-2 font-normal">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {workspace.machines.map((m) => (
+              <tr key={m.id} className="border-b last:border-0">
+                <td className="px-5 py-2.5 font-medium">{m.name}</td>
+                <td className="px-3 py-2.5 text-muted-foreground">{m.owner ?? "–"}</td>
+                <td className="px-3 py-2.5 font-mono text-xs text-muted-foreground">
+                  {[m.os, m.arch].filter(Boolean).join(" ")}
+                </td>
+                <td className="px-3 py-2.5 text-right tabular-nums">{m.cpus ?? "–"}</td>
+                <td className="px-3 py-2.5 text-right tabular-nums">{exact(m.jobs7d)}</td>
+                <td className="px-5 py-2.5">
+                  <span className="flex items-center gap-2">
+                    <span
+                      className={cn(
+                        "size-2 rounded-full",
+                        m.online ? "bg-go" : "bg-muted-foreground/40",
+                      )}
+                    />
+                    {m.online
+                      ? "Online"
+                      : m.lastSeenAt
+                        ? `Seen ${timeAgo(m.lastSeenAt)}`
+                        : m.online === null
+                          ? "GitHub runner"
+                          : "Never seen"}
+                    {m.paused && <Badge variant="secondary">Paused</Badge>}
+                    {m.sharing === "only_me" && (
+                      <span className="text-xs text-muted-foreground">Only owner</span>
+                    )}
+                  </span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Section>
+  );
+}
+
+function RateLimitCard({ limits }: { limits: WorkspaceRateLimit | "loading" | "error" }) {
+  return (
+    <Section title="GitHub API">
+      {limits === "loading" ? (
+        <p className="text-sm text-muted-foreground">Reading…</p>
+      ) : limits === "error" ? (
+        <p className="text-sm text-muted-foreground">Couldn't read GitHub's rate limit.</p>
+      ) : (
+        <div className="grid gap-4">
+          {limits.core && <Meter label="REST (core)" bucket={limits.core} />}
+          {limits.actionsRunnerRegistration && (
+            <Meter label="Runner registrations" bucket={limits.actionsRunnerRegistration} />
+          )}
+          {limits.graphql && <Meter label="GraphQL" bucket={limits.graphql} />}
+        </div>
+      )}
+    </Section>
+  );
+}
+
+function Meter({ label, bucket }: { label: string; bucket: RateBucket }) {
+  const used = bucket.limit ? bucket.used / bucket.limit : 0;
+  return (
+    <div className="grid gap-1.5">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
+        <span>{label}</span>
+        <span className="font-mono text-xs tabular-nums">
+          {exact(bucket.remaining)} left of {exact(bucket.limit)}
+        </span>
+      </div>
+      <div className="h-1.5 overflow-hidden rounded-full bg-raised-2">
+        <div
+          className={cn(
+            "h-full rounded-full",
+            used >= 0.9 ? "bg-destructive" : used >= 0.8 ? "bg-run" : "bg-go",
+          )}
+          style={{ width: `${Math.max(used * 100, bucket.used ? 1 : 0)}%` }}
+        />
+      </div>
+      <p className="text-xs text-muted-foreground">{resetsIn(bucket.reset)}</p>
+    </div>
+  );
+}
+
+function bucketTitle(start: number, jobs: JobsOverTime) {
+  if (jobs.bucketMs >= 86_400_000) return shortDate(start);
+  const time = zoneFormat({ weekday: "short", hour: "numeric" });
+  return `${time.format(start)} – ${zoneFormat({ hour: "numeric" }).format(start + jobs.bucketMs)}`;
+}
+
+const rangeText = (range: WorkspaceRange) =>
+  ({ "24h": "last 24 hours", "7d": "last 7 days", "30d": "last 30 days" })[range];
+
+const share = (part: number, whole: number) =>
+  whole ? `${((part / whole) * 100).toFixed(1).replace(/\.0$/, "")}% of jobs` : "0% of jobs";
+
+function resetsIn(reset: string, now = Date.now()) {
+  const minutes = Math.ceil((new Date(reset).getTime() - now) / 60_000);
+  return minutes <= 0 ? "Resets now" : `Resets in ${minutes} min`;
+}

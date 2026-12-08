@@ -7,11 +7,26 @@ export function PagePending() {
         <div className="h-[26px] w-40 rounded-md bg-muted" />
         <div className="h-4 w-full max-w-[52ch] rounded bg-muted" />
       </div>
-      <div className="grid gap-3">
-        <div className="h-24 rounded-lg bg-muted" />
-        <div className="h-24 rounded-lg bg-muted" />
-        <div className="h-24 rounded-lg bg-muted/60" />
-      </div>
+      <ContentBlocks />
+    </div>
+  );
+}
+
+/** What a tab shows while its first report loads, under the page's header and tabs. */
+export function TabPending() {
+  return (
+    <div aria-busy aria-label="Loading" className="animate-pulse">
+      <ContentBlocks />
+    </div>
+  );
+}
+
+function ContentBlocks() {
+  return (
+    <div className="grid gap-3">
+      <div className="h-24 rounded-lg bg-muted" />
+      <div className="h-24 rounded-lg bg-muted" />
+      <div className="h-24 rounded-lg bg-muted/60" />
     </div>
   );
 }
