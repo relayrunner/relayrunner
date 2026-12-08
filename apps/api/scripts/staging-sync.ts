@@ -62,17 +62,42 @@ const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
 async function reset() {
   const tables = await write(
-    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'",
+    "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'",
   );
   if (tables.length === 0) return;
-  // One request, so deferring foreign keys covers every drop.
+  // SQLite can't drop a table whose foreign key points at a table that's already gone, so drop
+  // children before the tables they reference. One request, so deferring foreign keys covers
+  // every drop.
   await write(
     [
       "PRAGMA defer_foreign_keys = on",
-      ...tables.map(({ name }) => `DROP TABLE IF EXISTS ${quote(String(name))}`),
+      ...dropOrder(tables).map((name) => `DROP TABLE IF EXISTS ${quote(name)}`),
     ].join(";\n"),
   );
   console.log(`Dropped ${tables.length} tables from staging.`);
+}
+
+/** Table names ordered so every table comes before the tables its foreign keys reference. */
+function dropOrder(tables: Row[]): string[] {
+  const parents = new Map<string, Set<string>>();
+  for (const { name, sql } of tables) {
+    const refs = [...String(sql ?? "").matchAll(/REFERENCES\s+[`"[]?([^`"\]\s(]+)/gi)].map(
+      (match) => match[1]!,
+    );
+    parents.set(String(name), new Set(refs.filter((ref) => ref !== name)));
+  }
+  const order: string[] = [];
+  const remaining = new Set(parents.keys());
+  while (remaining.size > 0) {
+    // A table nobody left still references can go now; on a cycle, take any table.
+    const next =
+      [...remaining].find(
+        (name) => ![...remaining].some((other) => parents.get(other)!.has(name)),
+      ) ?? [...remaining][0]!;
+    order.push(next);
+    remaining.delete(next);
+  }
+  return order;
 }
 
 async function copyTables() {
