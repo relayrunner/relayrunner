@@ -9,6 +9,12 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { machineMilestones, workspaceJobs } from "../operator/admin-adoption.ts";
 import { routingReport } from "../operator/admin-routing.ts";
+import {
+  JobsQuery as WorkspaceJobsQuery,
+  workspaceDetail,
+  workspaceJobs as workspaceJobsOverTime,
+  workspaceRateLimit,
+} from "../operator/admin-workspace.ts";
 import { deleteUser, deleteWorkspaces } from "../operator/admin-delete.ts";
 import type { AppEnv } from "../app.ts";
 import { createDb, schema } from "../db/index.ts";
@@ -119,6 +125,37 @@ export const adminRoutes = new Hono<AppEnv>()
       workspace: deleted,
     });
     return c.json({ workspace: deleted });
+  })
+  // One workspace (src/operator/admin-workspace.ts): members and machines, then its jobs chart and
+  // GitHub rate limit, each read on its own so a slow one doesn't hold up the page.
+  .get("/workspaces/:id", async (c) => {
+    const detail = await workspaceDetail(c.env, createDb(c.env.DB), c.req.param("id"));
+    if (!detail) throw new AppError("NOT_FOUND");
+    return c.json(detail);
+  })
+  .get("/workspaces/:id/jobs", async (c) => {
+    const query = WorkspaceJobsQuery.safeParse(c.req.query());
+    if (!query.success) throw new AppError("INVALID_REQUEST");
+    return c.json(await workspaceJobsOverTime(createDb(c.env.DB), c.req.param("id"), query.data));
+  })
+  .get("/workspaces/:id/rate-limit", async (c) => {
+    const id = c.req.param("id");
+    const [workspace] = await createDb(c.env.DB)
+      .select({ installationId: schema.workspace.installationId })
+      .from(schema.workspace)
+      .where(eq(schema.workspace.id, id))
+      .limit(1);
+    if (!workspace) throw new AppError("NOT_FOUND");
+    try {
+      return c.json(await workspaceRateLimit(c.env, id, workspace.installationId));
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      log.error("github.rate_limit_read_failed", "github rate limit read failed", {
+        workspaceId: id,
+        error,
+      });
+      throw new AppError("GITHUB_UNAVAILABLE");
+    }
   })
   .get("/jobs", async (c) => {
     const query = JobsQuery.safeParse(c.req.query());

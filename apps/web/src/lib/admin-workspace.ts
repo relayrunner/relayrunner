@@ -1,0 +1,69 @@
+import { api } from "@/lib/api";
+
+// One workspace for operators (GET /api/admin/workspaces/:id), behind Cloudflare Access.
+export type WorkspaceRange = "24h" | "7d" | "30d";
+
+export type AdminWorkspaceDetail = {
+  id: string;
+  name: string;
+  logo: string | null;
+  githubAccount: string | null;
+  createdAt: string;
+  members: {
+    userId: string;
+    name: string;
+    email: string;
+    image: string | null;
+    role: string;
+  }[];
+  machines: {
+    id: string;
+    name: string;
+    source: string;
+    owner: string | null;
+    os: string | null;
+    arch: string | null;
+    cpus: number | null;
+    /** Null for a runner added from GitHub, whose status isn't read here. */
+    online: boolean | null;
+    lastSeenAt: string | null;
+    paused: boolean;
+    sharing: "only_me" | "anyone";
+    jobs7d: number;
+  }[];
+};
+
+export type JobsOverTime = {
+  range: WorkspaceRange;
+  bucketMs: number;
+  buckets: { start: number; routed: number; notRouted: number }[];
+  totals: { routed: number; notRouted: number };
+};
+
+export type RateBucket = { limit: number; used: number; remaining: number; reset: string };
+export type WorkspaceRateLimit = {
+  core: RateBucket | null;
+  graphql: RateBucket | null;
+  actionsRunnerRegistration: RateBucket | null;
+};
+
+export const getAdminWorkspace = (id: string) =>
+  api<AdminWorkspaceDetail>(`/admin/workspaces/${encodeURIComponent(id)}`);
+const BUCKET_MS: Record<WorkspaceRange, number> = {
+  "24h": 3_600_000,
+  "7d": 3 * 3_600_000,
+  "30d": 86_400_000,
+};
+
+/** Routed and unrouted jobs, in bars that start on the reader's hour (or midnight for days). */
+export function getWorkspaceJobs(id: string, range: WorkspaceRange, now = Date.now()) {
+  const from = new Date(now - { "24h": 1, "7d": 7, "30d": 30 }[range] * 86_400_000);
+  if (BUCKET_MS[range] >= 86_400_000) from.setHours(0, 0, 0, 0);
+  else from.setMinutes(0, 0, 0);
+  if (range === "7d") from.setHours(Math.floor(from.getHours() / 3) * 3);
+  return api<JobsOverTime>(
+    `/admin/workspaces/${encodeURIComponent(id)}/jobs?range=${range}&origin=${from.getTime()}`,
+  );
+}
+export const getWorkspaceRateLimit = (id: string) =>
+  api<WorkspaceRateLimit>(`/admin/workspaces/${encodeURIComponent(id)}/rate-limit`);

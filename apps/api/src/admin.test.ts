@@ -54,6 +54,71 @@ describe("/api/admin", () => {
     expect((await call("/routing?range=toString", op.cookie)).status).toBe(400);
   });
 
+  test("shows one workspace: members, machines, jobs over time", async () => {
+    const op = await operator();
+    const { workspace } = await testing.createWorkspace(env, op.cookie, "Hooli", "hooli-detail");
+    const now = Date.now();
+    await env.DB.prepare(
+      "insert into machine (id, user_id, name, os, arch, cpu_cores, created_at, updated_at) values ('detail-m', ?1, 'ada-mbp', 'macos', 'arm64', 16, ?2, ?2)",
+    )
+      .bind(op.user.id, now)
+      .run();
+    await env.DB.prepare(
+      "insert into machine_workspace (machine_id, workspace_id, created_at) values ('detail-m', ?1, ?2)",
+    )
+      .bind(workspace.id, now)
+      .run();
+    const insert = env.DB.prepare(
+      "insert into route_decision (workspace_id, repository_id, run_id, run_attempt, pick_job_id, step, skipped, not_in_order, machine, github, created_at) values (?1, 1, ?2, 1, ?3, ?4, '[]', '[]', '[]', '[]', ?5)",
+    );
+    await env.DB.batch([
+      insert.bind(workspace.id, 1, "a", "machine", now - 60_000),
+      insert.bind(workspace.id, 1, "b", "github", now - 2 * 3_600_000),
+      insert.bind(workspace.id, 2, "c", null, now - 60_000),
+      // Outside the 24-hour window.
+      insert.bind(workspace.id, 3, "d", null, now - 2 * 86_400_000),
+    ]);
+
+    const links = env.MACHINE_LINK;
+    env.MACHINE_LINK = {
+      getByName: () => ({ status: async () => ({ online: true }) }),
+    } as unknown as Env["MACHINE_LINK"];
+    const res = await call(`/workspaces/${workspace.id}`, op.cookie);
+    env.MACHINE_LINK = links;
+    const detail = (await res.json()) as {
+      name: string;
+      members: { userId: string; role: string }[];
+      machines: { id: string; owner: string; cpus: number; online: boolean; jobs7d: number }[];
+    };
+    expect(detail.name).toBe("Hooli");
+    expect(detail.members).toEqual([
+      expect.objectContaining({ userId: op.user.id, role: "owner" }),
+    ]);
+    expect(detail.machines).toEqual([
+      expect.objectContaining({
+        id: "detail-m",
+        owner: op.user.name,
+        cpus: 16,
+        online: true,
+        jobs7d: 0,
+      }),
+    ]);
+
+    const day = (await (
+      await call(`/workspaces/${workspace.id}/jobs?range=24h`, op.cookie)
+    ).json()) as { buckets: unknown[]; totals: { routed: number; notRouted: number } };
+    expect(day.totals).toEqual({ routed: 2, notRouted: 1 });
+    expect(day.buckets.length).toBeGreaterThanOrEqual(24);
+    const week = (await (await call(`/workspaces/${workspace.id}/jobs`, op.cookie)).json()) as {
+      range: string;
+      totals: { notRouted: number };
+    };
+    expect(week).toMatchObject({ range: "7d", totals: { notRouted: 2 } });
+    expect((await call(`/workspaces/${workspace.id}/jobs?range=1y`, op.cookie)).status).toBe(400);
+    expect((await call("/workspaces/nope", op.cookie)).status).toBe(404);
+    expect((await call("/workspaces/nope/rate-limit", op.cookie)).status).toBe(404);
+  });
+
   test("lists users and workspaces", async () => {
     const op = await operator();
     const { workspace } = await testing.createWorkspace(env, op.cookie, "Initech", "initech");

@@ -53,6 +53,7 @@ import { Route as AuthedWorkspaceSettingsMembersRouteImport } from './routes/_au
 import { Route as AuthedWorkspaceSettingsNotificationsRouteImport } from './routes/_authed/_workspace/settings.notifications'
 import { Route as AuthedWorkspaceSettingsProvidersRouteImport } from './routes/_authed/_workspace/settings.providers'
 import { Route as AuthedWorkspaceSettingsTelemetryRouteImport } from './routes/_authed/_workspace/settings.telemetry'
+import { Route as AuthedWorkspaceAdminWorkspacesWorkspaceIdRouteImport } from './routes/_authed/_workspace/admin.workspaces_.$workspaceId'
 import { Route as AuthedWorkspaceProviderProviderIndexRouteImport } from './routes/_authed/_workspace/provider.$provider.index'
 import { Route as AuthedWorkspaceProviderProviderListingRouteImport } from './routes/_authed/_workspace/provider.$provider.listing'
 import { Route as AuthedWorkspaceProviderProviderPricingRouteImport } from './routes/_authed/_workspace/provider.$provider.pricing'
@@ -301,6 +302,12 @@ const AuthedWorkspaceSettingsTelemetryRoute =
     path: '/settings/telemetry',
     getParentRoute: () => AuthedWorkspaceRoute,
   } as any)
+const AuthedWorkspaceAdminWorkspacesWorkspaceIdRoute =
+  AuthedWorkspaceAdminWorkspacesWorkspaceIdRouteImport.update({
+    id: '/admin/workspaces_/$workspaceId',
+    path: '/admin/workspaces/$workspaceId',
+    getParentRoute: () => AuthedWorkspaceRoute,
+  } as any)
 const AuthedWorkspaceProviderProviderIndexRoute =
   AuthedWorkspaceProviderProviderIndexRouteImport.update({
     id: '/',
@@ -369,6 +376,7 @@ export interface FileRoutesByFullPath {
   '/provider/': typeof AuthedWorkspaceProviderIndexRoute
   '/providers/': typeof AuthedWorkspaceProvidersIndexRoute
   '/settings/': typeof AuthedWorkspaceSettingsIndexRoute
+  '/admin/workspaces/$workspaceId': typeof AuthedWorkspaceAdminWorkspacesWorkspaceIdRoute
   '/provider/$provider/listing': typeof AuthedWorkspaceProviderProviderListingRoute
   '/provider/$provider/pricing': typeof AuthedWorkspaceProviderProviderPricingRoute
   '/providers/$provider/evaluate': typeof AuthedWorkspaceProvidersProviderEvaluateRoute
@@ -416,6 +424,7 @@ export interface FileRoutesByTo {
   '/provider': typeof AuthedWorkspaceProviderIndexRoute
   '/providers': typeof AuthedWorkspaceProvidersIndexRoute
   '/settings': typeof AuthedWorkspaceSettingsIndexRoute
+  '/admin/workspaces/$workspaceId': typeof AuthedWorkspaceAdminWorkspacesWorkspaceIdRoute
   '/provider/$provider/listing': typeof AuthedWorkspaceProviderProviderListingRoute
   '/provider/$provider/pricing': typeof AuthedWorkspaceProviderProviderPricingRoute
   '/providers/$provider/evaluate': typeof AuthedWorkspaceProvidersProviderEvaluateRoute
@@ -467,6 +476,7 @@ export interface FileRoutesById {
   '/_authed/_workspace/provider/': typeof AuthedWorkspaceProviderIndexRoute
   '/_authed/_workspace/providers/': typeof AuthedWorkspaceProvidersIndexRoute
   '/_authed/_workspace/settings/': typeof AuthedWorkspaceSettingsIndexRoute
+  '/_authed/_workspace/admin/workspaces_/$workspaceId': typeof AuthedWorkspaceAdminWorkspacesWorkspaceIdRoute
   '/_authed/_workspace/provider/$provider/listing': typeof AuthedWorkspaceProviderProviderListingRoute
   '/_authed/_workspace/provider/$provider/pricing': typeof AuthedWorkspaceProviderProviderPricingRoute
   '/_authed/_workspace/providers/$provider_/evaluate': typeof AuthedWorkspaceProvidersProviderEvaluateRoute
@@ -517,6 +527,7 @@ export interface FileRouteTypes {
     | '/provider/'
     | '/providers/'
     | '/settings/'
+    | '/admin/workspaces/$workspaceId'
     | '/provider/$provider/listing'
     | '/provider/$provider/pricing'
     | '/providers/$provider/evaluate'
@@ -564,6 +575,7 @@ export interface FileRouteTypes {
     | '/provider'
     | '/providers'
     | '/settings'
+    | '/admin/workspaces/$workspaceId'
     | '/provider/$provider/listing'
     | '/provider/$provider/pricing'
     | '/providers/$provider/evaluate'
@@ -614,6 +626,7 @@ export interface FileRouteTypes {
     | '/_authed/_workspace/provider/'
     | '/_authed/_workspace/providers/'
     | '/_authed/_workspace/settings/'
+    | '/_authed/_workspace/admin/workspaces_/$workspaceId'
     | '/_authed/_workspace/provider/$provider/listing'
     | '/_authed/_workspace/provider/$provider/pricing'
     | '/_authed/_workspace/providers/$provider_/evaluate'
@@ -941,6 +954,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedWorkspaceSettingsTelemetryRouteImport
       parentRoute: typeof AuthedWorkspaceRoute
     }
+    '/_authed/_workspace/admin/workspaces_/$workspaceId': {
+      id: '/_authed/_workspace/admin/workspaces_/$workspaceId'
+      path: '/admin/workspaces/$workspaceId'
+      fullPath: '/admin/workspaces/$workspaceId'
+      preLoaderRoute: typeof AuthedWorkspaceAdminWorkspacesWorkspaceIdRouteImport
+      parentRoute: typeof AuthedWorkspaceRoute
+    }
     '/_authed/_workspace/provider/$provider/': {
       id: '/_authed/_workspace/provider/$provider/'
       path: '/'
@@ -1028,6 +1048,7 @@ interface AuthedWorkspaceRouteChildren {
   AuthedWorkspaceProviderIndexRoute: typeof AuthedWorkspaceProviderIndexRoute
   AuthedWorkspaceProvidersIndexRoute: typeof AuthedWorkspaceProvidersIndexRoute
   AuthedWorkspaceSettingsIndexRoute: typeof AuthedWorkspaceSettingsIndexRoute
+  AuthedWorkspaceAdminWorkspacesWorkspaceIdRoute: typeof AuthedWorkspaceAdminWorkspacesWorkspaceIdRoute
   AuthedWorkspaceProvidersProviderEvaluateRoute: typeof AuthedWorkspaceProvidersProviderEvaluateRoute
 }
 
@@ -1069,6 +1090,8 @@ const AuthedWorkspaceRouteChildren: AuthedWorkspaceRouteChildren = {
   AuthedWorkspaceProviderIndexRoute: AuthedWorkspaceProviderIndexRoute,
   AuthedWorkspaceProvidersIndexRoute: AuthedWorkspaceProvidersIndexRoute,
   AuthedWorkspaceSettingsIndexRoute: AuthedWorkspaceSettingsIndexRoute,
+  AuthedWorkspaceAdminWorkspacesWorkspaceIdRoute:
+    AuthedWorkspaceAdminWorkspacesWorkspaceIdRoute,
   AuthedWorkspaceProvidersProviderEvaluateRoute:
     AuthedWorkspaceProvidersProviderEvaluateRoute,
 }

@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { Count } from "@/components/count";
 import { EllipsisIcon, Trash2Icon } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -146,7 +146,13 @@ const columns = column.columns([
           className="mt-0.5 size-6 text-xs"
         />
         <div className="min-w-0">
-          <div className="font-medium">{row.original.name}</div>
+          <Link
+            to="/admin/workspaces/$workspaceId"
+            params={{ workspaceId: row.original.id }}
+            className="font-medium hover:underline"
+          >
+            {row.original.name}
+          </Link>
           <div className="font-mono text-xs text-muted-foreground">{row.original.slug}</div>
         </div>
       </div>
