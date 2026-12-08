@@ -19,6 +19,8 @@ const SaveBody = z.object({
   // Blank keeps the saved secret.
   tokenSecret: z.string().trim().max(200).optional(),
   environment: z.string().trim().max(100).optional(),
+  // A Modal Image name or id (`im-…`) in the account, or a registry tag. Blank: GitHub's runner image.
+  image: z.string().trim().max(300).optional(),
   maxSandboxes: z.number().int().min(1).max(MAX_SANDBOXES_LIMIT),
 });
 
@@ -34,11 +36,12 @@ export const modalRoutes = new Hono<AppEnv>()
       throw new AppError("INVALID_REQUEST", {
         message: `Check the token id, and keep the sandbox limit between 1 and ${MAX_SANDBOXES_LIMIT}.`,
       });
-    const { tokenId, tokenSecret, environment, maxSandboxes } = parsed.data;
+    const { tokenId, tokenSecret, environment, image, maxSandboxes } = parsed.data;
     const result = await saveModalConnection(c.env, c.var.db, c.var.workspace.id, c.var.user!.id, {
       tokenId,
       tokenSecret: tokenSecret || null,
       environment: environment || null,
+      image: image || null,
       maxSandboxes,
     });
     if (!result.ok) throw new AppError(result.error, { message: result.message });

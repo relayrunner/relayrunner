@@ -13,6 +13,7 @@ RUN set -eu; \
   npm install --no-fund --no-audit --omit=dev "modal@${MODAL_VERSION}"; \
   npm cache clean --force
 COPY src/ ./src/
+COPY images/ ./images/
 USER node
 EXPOSE 8080
 CMD ["node", "src/server.ts"]

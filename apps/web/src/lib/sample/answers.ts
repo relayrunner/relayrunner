@@ -302,6 +302,7 @@ const ANSWERS: [RegExp, Answer][] = [
       tokenId: "ak-sample1234",
       secretHint: "9f3a",
       environment: null,
+      image: null,
       maxSandboxes: 5,
     }),
   ],

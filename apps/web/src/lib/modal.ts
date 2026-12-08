@@ -7,6 +7,8 @@ export type ModalConnection = {
   /** The token secret's last four characters. */
   secretHint: string | null;
   environment: string | null;
+  /** The base image jobs start from: a Modal Image name or id, or a registry tag. Null: GitHub's runner image. */
+  image: string | null;
   maxSandboxes: number;
 };
 
@@ -15,6 +17,8 @@ export type ModalSettings = {
   /** Blank keeps the saved secret. */
   tokenSecret?: string;
   environment?: string;
+  /** Blank: GitHub's runner image. */
+  image?: string;
   maxSandboxes: number;
 };
 

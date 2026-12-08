@@ -1823,6 +1823,10 @@ export const modalConnection = sqliteTable("modal_connection", {
   tokenSecret: text("token_secret").notNull(),
   // A Modal environment other than the account's default.
   environment: text("environment"),
+  // The image jobs start from: a Modal Image name or id (`im-…`) in the account, or a registry
+  // tag. Null: GitHub's runner image. Either way the launcher adds the runner setup on top
+  // (packages/modal-launcher/src/runner-image.ts).
+  image: text("image"),
   // The most sandboxes the workspace's jobs may run at once.
   maxSandboxes: integer("max_sandboxes").notNull(),
   connectedBy: text("connected_by").references(() => user.id, { onDelete: "set null" }),

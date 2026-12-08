@@ -19,6 +19,9 @@ export interface ModalConnectionView {
   // The secret's last four characters.
   secretHint: string | null;
   environment: string | null;
+  // The base image jobs start from (a Modal Image name or id, or a registry tag); null for
+  // GitHub's runner image.
+  image: string | null;
   maxSandboxes: number;
 }
 
@@ -26,6 +29,7 @@ export interface ModalSettings {
   tokenId: string;
   tokenSecret: string;
   environment: string | null;
+  image: string | null;
   maxSandboxes: number;
 }
 
@@ -52,6 +56,7 @@ export async function modalConnectionView(
       tokenId: null,
       secretHint: null,
       environment: null,
+      image: null,
       maxSandboxes: DEFAULT_MAX_SANDBOXES,
     };
   const secret = await openToken(env, workspaceId, PURPOSE, found.tokenSecret).catch(() => "");
@@ -60,16 +65,17 @@ export async function modalConnectionView(
     tokenId: found.tokenId,
     secretHint: secret ? tokenHint(secret) : null,
     environment: found.environment,
+    image: found.image,
     maxSandboxes: found.maxSandboxes,
   };
 }
 
-/** The workspace's Modal token and pool limit, or null when it hasn't connected Modal. */
+/** The workspace's Modal token, base image and pool limit, or null when it hasn't connected Modal. */
 export async function modalAccount(
   env: Pick<Env, "PROVIDER_TOKEN_KEY">,
   db: Db,
   workspaceId: string,
-): Promise<{ credentials: ModalCredentials; maxSandboxes: number } | null> {
+): Promise<{ credentials: ModalCredentials; image: string | null; maxSandboxes: number } | null> {
   const found = await row(db, workspaceId);
   if (!found) return null;
   return {
@@ -78,13 +84,18 @@ export async function modalAccount(
       tokenSecret: await openToken(env, workspaceId, PURPOSE, found.tokenSecret),
       ...(found.environment ? { environment: found.environment } : {}),
     },
+    image: found.image,
     maxSandboxes: found.maxSandboxes,
   };
 }
 
 export type SaveResult =
   | { ok: true; view: ModalConnectionView }
-  | { ok: false; error: "PROVIDER_TOKEN_REJECTED" | "PROVIDER_UNREACHABLE"; message: string };
+  | {
+      ok: false;
+      error: "PROVIDER_TOKEN_REJECTED" | "PROVIDER_UNREACHABLE" | "INVALID_REQUEST";
+      message: string;
+    };
 
 /**
  * Check the token with Modal (it finds or creates the `relayrunner` app), then save it. A blank
@@ -113,17 +124,24 @@ export async function saveModalConnection(
       tokenSecret,
       ...(settings.environment ? { environment: settings.environment } : {}),
     },
+    image: settings.image,
   });
   if (!checked.ok)
     return {
       ok: false,
-      error: checked.reason === "auth" ? "PROVIDER_TOKEN_REJECTED" : "PROVIDER_UNREACHABLE",
+      error:
+        checked.reason === "auth"
+          ? "PROVIDER_TOKEN_REJECTED"
+          : checked.reason === "image"
+            ? "INVALID_REQUEST"
+            : "PROVIDER_UNREACHABLE",
       message: checked.message,
     };
   const values = {
     tokenId: settings.tokenId,
     tokenSecret: await sealToken(env, workspaceId, PURPOSE, tokenSecret),
     environment: settings.environment,
+    image: settings.image,
     maxSandboxes: settings.maxSandboxes,
     connectedBy: userId,
     updatedAt: new Date(),

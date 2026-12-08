@@ -18,10 +18,15 @@ export interface ModalCredentials {
   environment?: string;
 }
 
-/** Check a token works: find or create the relayrunner app. */
+/**
+ * Check a token works: find or create the relayrunner app. With an image setting that names a Modal
+ * Image (by name or id), also check the account has it. A registry tag is only checked at the first
+ * job's build.
+ */
 export interface VerifyRequest {
   kind: "verify";
   credentials: ModalCredentials;
+  image?: string | null;
 }
 
 /** Start one sandbox that runs GitHub's runner with a one-job JIT config. */
@@ -31,8 +36,10 @@ export interface StartRequest {
   workspaceId: string;
   jobId: number;
   jitConfig: string;
-  // A registry tag, or an Image published under a name in the workspace's Modal account.
-  image: string | { name: string };
+  // A registry tag, an Image published under a name in the workspace's Modal account, or `runner`:
+  // the workspace's image setting (a Modal Image name or id, a registry tag, or null for GitHub's
+  // runner image) with the runner setup layered on top (src/runner-image.ts).
+  image: string | { name: string } | { runner: string | null };
   // Modal's VM runtime instead of gVisor.
   runtime?: "vm";
   // Modal's alpha Docker support on gVisor.
@@ -83,7 +90,11 @@ export type LauncherFailure = {
   message: string;
 };
 
-export type VerifyResponse = { ok: true; appId: string } | LauncherFailure;
+// image: the image setting names a Modal Image the account doesn't have.
+export type VerifyResponse =
+  | { ok: true; appId: string }
+  | LauncherFailure
+  | { ok: false; reason: "image"; message: string };
 export type StartResponse = { ok: true; sandboxId: string; running: number } | LauncherFailure;
 // exitCode is null while the sandbox runs.
 export type StatusResponse = { ok: true; exitCode: number | null } | LauncherFailure;

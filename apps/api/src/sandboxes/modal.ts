@@ -6,26 +6,27 @@
 import type { ModalCredentials } from "@relayrunner/modal-launcher/protocol";
 import { modalLauncher } from "../durable-objects/modal-launcher.ts";
 import { hasModalConnection, modalAccount } from "../providers/connections/modal-connection.ts";
-import { cacheVolumeV2Name, modalOptions, MODAL_RUNNER_IMAGE } from "../routing/modal-runner.ts";
+import { cacheVolumeV2Name, modalOptions } from "../routing/modal-runner.ts";
 import type { SandboxAdapter, SandboxSpec } from "./adapter.ts";
 
 interface ModalAccount {
   credentials: ModalCredentials;
+  // The workspace's base image setting; null for GitHub's runner image.
+  image: string | null;
   maxSandboxes: number;
 }
 
-// The image a routed job starts from: GitHub's runner with Docker and the cache hooks, published
-// into the workspace's Modal account by scripts/publish-image.ts (packages/modal-launcher).
-// Prototype: a connection option, or one image prepared on connect, later.
-const ROUTED_IMAGE = { name: "relayrunner-ci-docker" };
-
-/** The launcher's start fields for a spec. */
-export function modalStart(spec: SandboxSpec) {
+/**
+ * The launcher's start fields for a spec. A routed job starts from the workspace's base image (or
+ * GitHub's runner image) with Docker, the cache action's tools and the start script layered on, built
+ * in the workspace's own account on its first job (packages/modal-launcher/src/runner-image.ts).
+ */
+export function modalStart(spec: SandboxSpec, image: string | null = null) {
   // A workflow that names `relayrunner-modal` itself picks options with labels.
   if (spec.labels.some((label) => label.toLowerCase() === "relayrunner-modal"))
     return modalOptions(spec.labels, spec.repo);
   return {
-    image: spec.docker || spec.cache ? ROUTED_IMAGE : MODAL_RUNNER_IMAGE,
+    image: { runner: image },
     ...(spec.docker && { runtime: "vm" as const }),
     ...(spec.cache && {
       cacheVolume: { name: cacheVolumeV2Name(spec.cache.namespace), readOnly: !spec.cache.save },
@@ -47,7 +48,7 @@ export const modalAdapter: SandboxAdapter<ModalAccount> = {
       workspaceId: spec.workspaceId,
       jobId: spec.jobId,
       jitConfig: spec.jitConfig,
-      ...modalStart(spec),
+      ...modalStart(spec, account.image),
       cpu: spec.cpus,
       memoryMiB: spec.memoryMiB,
       timeoutMs: spec.timeoutMs,

@@ -22,13 +22,20 @@ let env: Env;
 // The Flagship binding with `provider-modal` on, or off.
 const flags = (on: boolean) => ({ getBooleanValue: async () => on }) as unknown as Flagship;
 
-// A stand-in Modal launcher: accepts the token secret "as-good", refuses any other.
+// A stand-in Modal launcher: accepts the token secret "as-good", refuses any other, and knows one
+// Image, "team-ci".
 function stubLauncher() {
   const calls: LauncherRequest[] = [];
   const run = vi.fn(async (request: LauncherRequest): Promise<LauncherResponse> => {
     calls.push(request);
     if (request.credentials.tokenSecret !== "as-good")
       return { ok: false, reason: "auth", message: "UNAUTHENTICATED: invalid token" };
+    if (request.kind === "verify" && request.image && request.image !== "team-ci")
+      return {
+        ok: false,
+        reason: "image",
+        message: `Your Modal account has no Image named ${request.image}.`,
+      };
     return { ok: true, appId: "ap-123" };
   });
   const namespace = { getByName: () => ({ run }) };
@@ -80,11 +87,13 @@ describe("Settings › Providers › Modal", () => {
       tokenId: "ak-1",
       secretHint: "good",
       environment: null,
+      image: null,
       maxSandboxes: 3,
     });
     expect(launcher.calls.at(-1)).toEqual({
       kind: "verify",
       credentials: { tokenId: "ak-1", tokenSecret: "as-good" },
+      image: null,
     });
 
     const db = createDb(env.DB);
@@ -95,7 +104,31 @@ describe("Settings › Providers › Modal", () => {
     expect(row!.tokenSecret).not.toContain("as-good");
     expect(await modalAccount(env, db, workspace.id)).toEqual({
       credentials: { tokenId: "ak-1", tokenSecret: "as-good" },
+      image: null,
       maxSandboxes: 3,
+    });
+  });
+
+  test("saves a base image the account has, and refuses one it doesn't", async () => {
+    const { cookie, workspace } = await owner();
+    const on = { ...env, FLAGS: flags(true), MODAL_LAUNCHER: stubLauncher().namespace };
+    const save = (image: string) =>
+      testing.call(
+        on,
+        "/modal",
+        cookie,
+        { tokenId: "ak-1", tokenSecret: "as-good", image, maxSandboxes: 5 },
+        "PUT",
+      );
+    const missing = await save("nope");
+    expect(missing.status).toBe(400);
+    expect(await missing.json()).toMatchObject({
+      error: { code: "INVALID_REQUEST", message: "Your Modal account has no Image named nope." },
+    });
+    const saved = await save("team-ci");
+    expect(await saved.json()).toMatchObject({ image: "team-ci" });
+    expect(await modalAccount(env, createDb(env.DB), workspace.id)).toMatchObject({
+      image: "team-ci",
     });
   });
 
@@ -121,6 +154,7 @@ describe("Settings › Providers › Modal", () => {
     expect(launcher.calls.at(-1)).toEqual({
       kind: "verify",
       credentials: { tokenId: "ak-1", tokenSecret: "as-good", environment: "ci" },
+      image: null,
     });
 
     const removed = await testing.call(on, "/modal", cookie, undefined, "DELETE");
@@ -169,7 +203,7 @@ describe("Modal runner decisions", () => {
     expect(mayRoutedJobSave(run("push", "main", "fork/app"), "main", "acme/app")).toBe(false);
   });
 
-  test("a routed job gets the VM runtime, Docker image and the repo's cache Volume", () => {
+  test("a routed job gets the VM runtime, the runner image on the workspace's base, and the repo's cache Volume", () => {
     const spec: SandboxSpec = {
       jitConfig: "jit",
       cpus: 4,
@@ -183,15 +217,16 @@ describe("Modal runner decisions", () => {
       labels: ["relayrunner-modal-4cpu-a1b2c3d4e5f6"],
     };
     expect(modalStart(spec)).toEqual({
-      image: { name: "relayrunner-ci-docker" },
+      image: { runner: null },
       runtime: "vm",
       cacheVolume: { name: "rr-cache-v2-acme--app", readOnly: true },
     });
     expect(modalStart({ ...spec, cache: { ...spec.cache!, save: true } })).toMatchObject({
       cacheVolume: { name: "rr-cache-v2-acme--app", readOnly: false },
     });
+    expect(modalStart(spec, "team-ci")).toMatchObject({ image: { runner: "team-ci" } });
     expect(modalStart({ ...spec, docker: false, cache: null })).toEqual({
-      image: MODAL_RUNNER_IMAGE,
+      image: { runner: null },
     });
     // A workflow that names relayrunner-modal itself still picks options with labels.
     expect(modalStart({ ...spec, labels: ["relayrunner-modal", "modal-vm"] })).toEqual({

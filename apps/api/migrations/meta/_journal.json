@@ -799,6 +799,13 @@
       "when": 1796693576698,
       "tag": "20261208013256_modal_connection",
       "breakpoints": true
+    },
+    {
+      "idx": 114,
+      "version": "6",
+      "when": 1796761780545,
+      "tag": "20261208202940_modal_connection_image",
+      "breakpoints": true
     }
   ]
 }

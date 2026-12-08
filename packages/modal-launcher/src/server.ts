@@ -8,7 +8,8 @@
 
 import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
-import { ModalClient, NotFoundError, type Sandbox } from "modal";
+import { type App, type Image, ModalClient, NotFoundError, type Sandbox, type Secret } from "modal";
+import { baseImage, isRegistryTag, runnerImage } from "./runner-image.ts";
 import {
   type LauncherRequest,
   type LauncherResponse,
@@ -74,12 +75,18 @@ async function running(modal: ModalClient, workspaceId: string) {
   return count;
 }
 
+// Starts take turns from the pool count to the create, so two jobs that arrive together can't both
+// see the last free slot. One launcher serves one workspace, so this covers its whole pool.
+let turn: Promise<unknown> = Promise.resolve();
+function oneAtATime<T>(work: () => Promise<T>): Promise<T> {
+  const result = turn.then(work, work);
+  turn = result.catch(() => undefined);
+  return result;
+}
+
 async function start(request: StartRequest) {
   const modal = client(request.credentials);
   try {
-    const live = await running(modal, request.workspaceId);
-    if (live >= request.maxSandboxes)
-      throw new LauncherError("full", `${live} of ${request.maxSandboxes} sandboxes are running`);
     const [modalApp, secret] = await Promise.all([
       app(modal, request.credentials),
       modal.secrets.fromObject({ RUNNER_JIT_CONFIG: request.jitConfig }),
@@ -87,65 +94,85 @@ async function start(request: StartRequest) {
     const environment = request.credentials.environment
       ? { environment: request.credentials.environment }
       : {};
+    // Built before taking a turn: the first build on a new base can take a minute or two.
     const image =
       typeof request.image === "string"
         ? modal.images.fromRegistry(request.image)
-        : await modal.images.fromName(request.image.name, environment);
-    const volumes = Object.fromEntries(
-      await Promise.all(
-        Object.entries(request.volumes ?? {}).map(
-          async ([path, name]) =>
-            [
-              path,
-              await modal.volumes.fromName(name, { createIfMissing: true, ...environment }),
-            ] as const,
-        ),
-      ),
-    );
-    if (request.cacheVolume) {
-      const volume = await modal.volumes.fromName(request.cacheVolume.name, {
-        createIfMissing: true,
-        version: 2,
-        ...environment,
-      });
-      volumes[CACHE_VOLUME_PATH] = volume.withMountOptions({
-        readOnly: request.cacheVolume.readOnly,
-      });
-    }
-    const sandbox = await modal.sandboxes.create(modalApp, image, {
-      command: ["/bin/bash", "-c", request.cacheVolume ? RUNNER_THEN_SYNC : RUNNER_COMMAND],
-      workdir: "/home/runner",
-      cpu: request.cpu,
-      memoryMiB: request.memoryMiB,
-      timeoutMs: request.timeoutMs,
-      secrets: [secret],
-      ...(request.runtime ? { runtime: request.runtime } : {}),
-      ...(request.docker ? { experimentalOptions: { enable_docker: true } } : {}),
-      ...(Object.keys(volumes).length ? { volumes } : {}),
-      // Modal runs a sandbox's command as root; GitHub's runner refuses that unless told.
-      env: {
-        RUNNER_ALLOW_RUNASROOT: "1",
-        ...(request.cacheSave ? { RELAYRUNNER_CACHE_SAVE: "1" } : {}),
-        ...(request.snapshotCache ? { RELAYRUNNER_CACHE_MODE: "snapshot" } : {}),
-        ...(request.cacheVolume
-          ? {
-              RELAYRUNNER_CACHE_MODE: "volume",
-              RELAYRUNNER_CACHE_DIR: CACHE_VOLUME_PATH,
-              ...(request.cacheVolume.readOnly ? {} : { RELAYRUNNER_CACHE_SAVE: "1" }),
-            }
-          : {}),
-      },
-      tags: { [WORKSPACE_TAG]: request.workspaceId, [JOB_TAG]: String(request.jobId) },
+        : "runner" in request.image
+          ? await runnerImage(modal, modalApp, request.image.runner, environment)
+          : await modal.images.fromName(request.image.name, environment);
+    return await oneAtATime(async () => {
+      const live = await running(modal, request.workspaceId);
+      if (live >= request.maxSandboxes)
+        throw new LauncherError("full", `${live} of ${request.maxSandboxes} sandboxes are running`);
+      return await create(modal, request, modalApp, secret, image, environment, live);
     });
-    if (request.cacheAgent) void runCacheAgent(request, sandbox.sandboxId);
-    if (request.snapshotCache) {
-      await mountSnapshot(modal, sandbox, request.snapshotCache.name, environment);
-      if (request.cacheSave) void saveSnapshotAfterJob(request, sandbox.sandboxId);
-    }
-    return { ok: true as const, sandboxId: sandbox.sandboxId, running: live + 1 };
   } finally {
     modal.close();
   }
+}
+
+async function create(
+  modal: ModalClient,
+  request: StartRequest,
+  modalApp: App,
+  secret: Secret,
+  image: Image,
+  environment: { environment?: string },
+  live: number,
+) {
+  const volumes = Object.fromEntries(
+    await Promise.all(
+      Object.entries(request.volumes ?? {}).map(
+        async ([path, name]) =>
+          [
+            path,
+            await modal.volumes.fromName(name, { createIfMissing: true, ...environment }),
+          ] as const,
+      ),
+    ),
+  );
+  if (request.cacheVolume) {
+    const volume = await modal.volumes.fromName(request.cacheVolume.name, {
+      createIfMissing: true,
+      version: 2,
+      ...environment,
+    });
+    volumes[CACHE_VOLUME_PATH] = volume.withMountOptions({
+      readOnly: request.cacheVolume.readOnly,
+    });
+  }
+  const sandbox = await modal.sandboxes.create(modalApp, image, {
+    command: ["/bin/bash", "-c", request.cacheVolume ? RUNNER_THEN_SYNC : RUNNER_COMMAND],
+    workdir: "/home/runner",
+    cpu: request.cpu,
+    memoryMiB: request.memoryMiB,
+    timeoutMs: request.timeoutMs,
+    secrets: [secret],
+    ...(request.runtime ? { runtime: request.runtime } : {}),
+    ...(request.docker ? { experimentalOptions: { enable_docker: true } } : {}),
+    ...(Object.keys(volumes).length ? { volumes } : {}),
+    // Modal runs a sandbox's command as root; GitHub's runner refuses that unless told.
+    env: {
+      RUNNER_ALLOW_RUNASROOT: "1",
+      ...(request.cacheSave ? { RELAYRUNNER_CACHE_SAVE: "1" } : {}),
+      ...(request.snapshotCache ? { RELAYRUNNER_CACHE_MODE: "snapshot" } : {}),
+      ...(request.cacheVolume
+        ? {
+            RELAYRUNNER_CACHE_MODE: "volume",
+            RELAYRUNNER_CACHE_DIR: CACHE_VOLUME_PATH,
+            ...(request.cacheVolume.readOnly ? {} : { RELAYRUNNER_CACHE_SAVE: "1" }),
+          }
+        : {}),
+    },
+    tags: { [WORKSPACE_TAG]: request.workspaceId, [JOB_TAG]: String(request.jobId) },
+  });
+  if (request.cacheAgent) void runCacheAgent(request, sandbox.sandboxId);
+  if (request.snapshotCache) {
+    await mountSnapshot(modal, sandbox, request.snapshotCache.name, environment);
+    if (request.cacheSave) void saveSnapshotAfterJob(request, sandbox.sandboxId);
+  }
+  return { ok: true as const, sandboxId: sandbox.sandboxId, running: live + 1 };
 }
 
 // Writes one of the snapshot-mode flag files in the sandbox.
@@ -438,6 +465,22 @@ async function handle(request: LauncherRequest): Promise<LauncherResponse> {
     const modal = client(request.credentials);
     try {
       const modalApp = await app(modal, request.credentials);
+      const image = request.image?.trim();
+      if (image && !isRegistryTag(image)) {
+        const environment = request.credentials.environment
+          ? { environment: request.credentials.environment }
+          : {};
+        try {
+          await baseImage(modal, image, environment);
+        } catch (error) {
+          if (!(error instanceof NotFoundError)) throw error;
+          return {
+            ok: false,
+            reason: "image",
+            message: `Your Modal account has no Image ${image.startsWith("im-") ? "with id" : "named"} ${image}.`,
+          };
+        }
+      }
       return { ok: true, appId: modalApp.appId };
     } finally {
       modal.close();

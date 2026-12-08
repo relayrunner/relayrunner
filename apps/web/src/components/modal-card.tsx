@@ -64,9 +64,15 @@ export function ModalCard({ manager }: { manager: boolean }) {
             Token <span className="font-mono">{connection.tokenId}</span> (secret ending{" "}
             <span className="font-mono">{connection.secretHint ?? "…"}</span>)
             {connection.environment ? ` in the ${connection.environment} environment` : ""}. Up to{" "}
-            {connection.maxSandboxes} sandboxes run at once. Jobs with{" "}
-            <span className="font-mono">runs-on: relayrunner-modal</span> start a sandbox in your
-            Modal account, in the <span className="font-mono">relayrunner</span> app.
+            {connection.maxSandboxes} sandboxes run at once, from{" "}
+            {connection.image ? (
+              <span className="font-mono">{connection.image}</span>
+            ) : (
+              "GitHub's runner image"
+            )}
+            . Jobs with <span className="font-mono">runs-on: relayrunner-modal</span> start a
+            sandbox in your Modal account, in the <span className="font-mono">relayrunner</span>{" "}
+            app.
           </p>
         ) : (
           <p className="text-muted-foreground">
@@ -123,12 +129,14 @@ function ModalForm({
     tokenId: string;
     tokenSecret?: string;
     environment?: string;
+    image?: string;
     maxSandboxes: number;
   }) => void;
 }) {
   const [tokenId, setTokenId] = useState(connection.tokenId ?? "");
   const [tokenSecret, setTokenSecret] = useState("");
   const [environment, setEnvironment] = useState(connection.environment ?? "");
+  const [image, setImage] = useState(connection.image ?? "");
   const [maxSandboxes, setMaxSandboxes] = useState(String(connection.maxSandboxes));
   // A saved connection keeps its secret when the field is left blank.
   const ready = tokenId.trim() && (connection.connected || tokenSecret.trim());
@@ -140,6 +148,7 @@ function ModalForm({
       tokenId: tokenId.trim(),
       ...(tokenSecret.trim() ? { tokenSecret: tokenSecret.trim() } : {}),
       ...(environment.trim() ? { environment: environment.trim() } : {}),
+      ...(image.trim() ? { image: image.trim() } : {}),
       maxSandboxes: Number(maxSandboxes) || 1,
     });
   }
@@ -177,6 +186,15 @@ function ModalForm({
             placeholder="Your account's default"
           />
         </Field>
+        <Field label="Image (optional)" className="min-w-0 flex-1 basis-48">
+          <Input
+            autoComplete="off"
+            spellCheck={false}
+            value={image}
+            onChange={(e) => setImage(e.target.value)}
+            placeholder="GitHub's runner image"
+          />
+        </Field>
         <Field label="Sandboxes at once" className="w-36">
           <Input
             type="number"
@@ -200,7 +218,9 @@ function ModalForm({
       <p className="text-xs text-muted-foreground">
         Make a token with <span className="font-mono">modal token new</span> or in Modal's settings.
         Saving checks it by creating a <span className="font-mono">relayrunner</span> app in your
-        account.{" "}
+        account. For the image, give a Modal Image name or id from your account, or a registry tag.
+        Build it from <span className="font-mono">ghcr.io/actions/actions-runner</span>; Docker and
+        the cache tools are added for you on the first job.{" "}
         <a
           href="https://modal.com/settings/tokens"
           target="_blank"
