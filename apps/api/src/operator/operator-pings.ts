@@ -195,9 +195,11 @@ export async function renderOperatorPing(
     case "outsized": {
       const name = await workspaceName(db, message.workspaceId, exclusions);
       if (!name) return null;
-      const share = Math.round((message.jobs / message.total) * 100);
+      // A ping queued before routed counts existed has nothing to compare.
+      if (message.routed === undefined) return null;
+      const share = Math.round((message.routed / message.totalRouted) * 100);
       const n = (value: number) => value.toLocaleString("en-US");
-      return `:elephant: *${esc(name)}* sent ${share}% of all jobs in the last 24 hours (${n(message.jobs)} of ${n(message.total)}, ${n(message.relays)} relays)`;
+      return `:elephant: *${esc(name)}* routed ${share}% of all routed jobs in the last 24 hours (${n(message.routed)} of ${n(message.totalRouted)}; ${n(message.jobs)} jobs seen in all)`;
     }
 
     case "signup": {
