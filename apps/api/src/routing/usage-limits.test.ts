@@ -27,22 +27,26 @@ describe("overLimit", () => {
   });
 
   test("is null at or under both limits", () => {
-    expect(overLimit(count(600, 10_000), { minute: 600, day: 10_000 })).toBeNull();
+    expect(
+      overLimit(count(600, 10_000), { minute: 600, day: 10_000, jobsPerMonth: null }),
+    ).toBeNull();
   });
 
   test("names the day first, then the minute", () => {
-    expect(overLimit(count(601, 10_001), { minute: 600, day: 10_000 })).toEqual({
-      window: "day",
-      limit: 10_000,
-    });
-    expect(overLimit(count(601, 5), { minute: 600, day: 10_000 })).toEqual({
+    expect(overLimit(count(601, 10_001), { minute: 600, day: 10_000, jobsPerMonth: null })).toEqual(
+      {
+        window: "day",
+        limit: 10_000,
+      },
+    );
+    expect(overLimit(count(601, 5), { minute: 600, day: 10_000, jobsPerMonth: null })).toEqual({
       window: "minute",
       limit: 600,
     });
   });
 
   test("a null limit never trips", () => {
-    expect(overLimit(count(1e6, 1e6), { minute: null, day: null })).toBeNull();
+    expect(overLimit(count(1e6, 1e6), { minute: null, day: null, jobsPerMonth: null })).toBeNull();
   });
 });
 

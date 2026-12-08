@@ -5,6 +5,9 @@
 // an operator can set a workspace's own limits, or none, with the set_usage_limits action
 // (operator/ops-actions.ts).
 //
+// A workspace can also have a monthly job cap, off by default: past it, its jobs are kept in a
+// lighter form (src/ingest/job-cap.ts).
+//
 // The Router counts relays in its own storage (one Router per workspace), so a relay costs no D1
 // write. The first relay past a limit in a UTC day opens a workspace health issue, which emails the
 // workspace's owners and admins (src/alerts/usage-issues.ts), and pings operators.
@@ -14,10 +17,14 @@ import { isMissingTable, schema, type Db } from "../db/index.ts";
 import { utcDayKey } from "../time.ts";
 import type { WalkOrder } from "./routing.ts";
 
-export type UsageLimits = Record<UsageWindow, number | null>;
+/**
+ * Relays per minute and per UTC day, and jobs kept in full per UTC month (src/ingest/job-cap.ts).
+ * Null is no limit.
+ */
+export type UsageLimits = Record<UsageWindow, number | null> & { jobsPerMonth: number | null };
 
-/** Each window's limit for a workspace without its own. */
-export const DEFAULT_USAGE_LIMITS: UsageLimits = { minute: 600, day: 10_000 };
+/** The limits of a workspace without its own. */
+export const DEFAULT_USAGE_LIMITS: UsageLimits = { minute: 600, day: 10_000, jobsPerMonth: null };
 
 const table = schema.workspaceUsageLimit;
 
@@ -25,7 +32,9 @@ const table = schema.workspaceUsageLimit;
 export async function usageLimits(db: Db, workspaceId: string): Promise<UsageLimits> {
   try {
     const [own] = await db.select().from(table).where(eq(table.workspaceId, workspaceId)).limit(1);
-    return own ? { minute: own.relaysPerMinute, day: own.relaysPerDay } : DEFAULT_USAGE_LIMITS;
+    return own
+      ? { minute: own.relaysPerMinute, day: own.relaysPerDay, jobsPerMonth: own.jobsPerMonth }
+      : DEFAULT_USAGE_LIMITS;
   } catch (error) {
     if (isMissingTable(error)) return DEFAULT_USAGE_LIMITS;
     throw error;
@@ -46,6 +55,7 @@ export async function setUsageLimits(
     workspaceId,
     relaysPerMinute: limits.minute,
     relaysPerDay: limits.day,
+    jobsPerMonth: limits.jobsPerMonth,
     operatorId: limits.operatorId,
     reason: limits.reason,
     updatedAt: new Date(),

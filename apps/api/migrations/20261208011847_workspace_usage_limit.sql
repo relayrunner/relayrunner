@@ -2,6 +2,7 @@ CREATE TABLE `workspace_usage_limit` (
 	`workspace_id` text PRIMARY KEY NOT NULL,
 	`relays_per_minute` integer,
 	`relays_per_day` integer,
+	`jobs_per_month` integer,
 	`operator_id` text,
 	`reason` text,
 	`updated_at` integer NOT NULL,

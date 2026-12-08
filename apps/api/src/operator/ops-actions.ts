@@ -184,12 +184,13 @@ export const OPS_ACTIONS = {
 
   set_usage_limits: action({
     // A number sets that window's limit, null takes the limit off; `defaults` goes back to
-    // DEFAULT_USAGE_LIMITS for both.
+    // DEFAULT_USAGE_LIMITS for all three.
     args: z.union([
       z.object({
         workspaceId: z.string().min(1),
         relaysPerMinute: z.number().int().positive().nullable(),
         relaysPerDay: z.number().int().positive().nullable(),
+        jobsPerMonth: z.number().int().positive().nullable(),
         reason: z.string().trim().max(500).optional(),
       }),
       z.object({ workspaceId: z.string().min(1), defaults: z.literal(true) }),
@@ -203,15 +204,23 @@ export const OPS_ACTIONS = {
       const next =
         "defaults" in args
           ? DEFAULT_USAGE_LIMITS
-          : { minute: args.relaysPerMinute, day: args.relaysPerDay };
+          : {
+              minute: args.relaysPerMinute,
+              day: args.relaysPerDay,
+              jobsPerMonth: args.jobsPerMonth,
+            };
       const today = count?.day === utcDayKey(Date.now()) ? count.dayCount : 0;
-      return `Set ${workspace.name}'s relay limits to ${limitsText(next)} (now ${limitsText(current)}; ${today.toLocaleString("en-US")} relays so far today, UTC). Past a limit, its jobs run on their GitHub-hosted label until the window resets. Takes effect within a minute.`;
+      return `Set ${workspace.name}'s relay limits to ${limitsText(next)} (now ${limitsText(current)}; ${today.toLocaleString("en-US")} relays so far today, UTC). Past a relay limit, its jobs run on their GitHub-hosted label until the window resets; past the job cap, only finished jobs and runs are stored for the rest of the month. Takes effect within a few minutes.`;
     },
     async apply({ db, operatorId }, args) {
       const limits =
         "defaults" in args
           ? DEFAULT_USAGE_LIMITS
-          : { minute: args.relaysPerMinute, day: args.relaysPerDay };
+          : {
+              minute: args.relaysPerMinute,
+              day: args.relaysPerDay,
+              jobsPerMonth: args.jobsPerMonth,
+            };
       await setUsageLimits(
         db,
         args.workspaceId,
@@ -341,8 +350,12 @@ function decodeToken(token: string) {
 
 function limitsText(limits: UsageLimits) {
   const one = (limit: number | null, per: string) =>
-    limit === null ? `no limit ${per}` : `${limit.toLocaleString("en-US")} ${per}`;
-  return `${one(limits.minute, "a minute")} and ${one(limits.day, "a day")}`;
+    limit === null ? `no relay limit ${per}` : `${limit.toLocaleString("en-US")} relays ${per}`;
+  const jobs =
+    limits.jobsPerMonth === null
+      ? "no job cap"
+      : `${limits.jobsPerMonth.toLocaleString("en-US")} jobs a month`;
+  return `${one(limits.minute, "a minute")}, ${one(limits.day, "a day")} and ${jobs}`;
 }
 
 /** The workspace's name, for a preview; NOT_FOUND when there's no such workspace. */

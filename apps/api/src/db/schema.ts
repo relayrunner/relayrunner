@@ -2179,6 +2179,8 @@ export const workspaceUsageLimit = sqliteTable("workspace_usage_limit", {
     .references(() => workspace.id, { onDelete: "cascade" }),
   relaysPerMinute: integer("relays_per_minute"),
   relaysPerDay: integer("relays_per_day"),
+  // Jobs kept in full per UTC month (src/ingest/job-cap.ts); past it, only finished jobs are stored.
+  jobsPerMonth: integer("jobs_per_month"),
   operatorId: text("operator_id").references(() => user.id, { onDelete: "set null" }),
   reason: text("reason"),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),

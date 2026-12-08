@@ -99,6 +99,7 @@ describe("Router: jobs wait for a full machine", () => {
     await setUsageLimits(createDb(env.DB), "w1", {
       minute: null,
       day: 1,
+      jobsPerMonth: null,
       operatorId: "u1",
       reason: null,
     });

@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "8c61bb60-9471-4671-8356-750d857c1f2b",
+  "id": "a91d2f5d-d728-46a7-b281-ba39631669bd",
   "prevId": "b3fbb03a-c8d0-4bd9-9f31-5418b18fc3c8",
   "tables": {
     "account": {
@@ -8483,6 +8483,13 @@
         },
         "relays_per_day": {
           "name": "relays_per_day",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "jobs_per_month": {
+          "name": "jobs_per_month",
           "type": "integer",
           "primaryKey": false,
           "notNull": false,
