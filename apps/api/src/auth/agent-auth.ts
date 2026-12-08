@@ -265,8 +265,14 @@ export function agentMayChooseEmail(
 }
 
 // Keeps verified signing keys per isolate (5 minutes, refetched on an unknown key id) instead of
-// reading the jwks table on every agent request.
-const JWKS_CACHE_KEY = {};
+// reading the jwks table on every agent request. One cache per database the keys live in, so an
+// isolate that serves more than one (tests do) never checks a token against another's keys.
+const jwksCacheKeys = new WeakMap<object, object>();
+function jwksCacheKey(env: Env) {
+  let key = jwksCacheKeys.get(env.DB);
+  if (!key) jwksCacheKeys.set(env.DB, (key = {}));
+  return key;
+}
 
 // An OAuth access token, as opposed to a Better Auth session token (bearer plugin), which is opaque.
 export function agentBearer(headers: Headers) {
@@ -322,7 +328,7 @@ export async function verifyAgentToken(env: Env, auth: Auth, token: string, audi
   try {
     return await verifyJwsAccessToken(token, {
       jwksFetch: () => auth.api.getJwks(),
-      jwksCacheKey: JWKS_CACHE_KEY,
+      jwksCacheKey: jwksCacheKey(env),
       verifyOptions: {
         issuer: agentIssuer(env),
         audience,
