@@ -86,7 +86,8 @@ import {
 } from "../routing/stranded-jobs.ts";
 import { log as baseLog, logDispatch, withLogContext } from "../log.ts";
 import { traced } from "../tracing.ts";
-import { providersOfAppSlugs, type HostedProviderId } from "@relayrunner/providers";
+import { providersOfAppSlugs, type HostedProviderId, sandboxLabel } from "@relayrunner/providers";
+import { sandboxAdapter } from "../sandboxes/index.ts";
 import { type ProviderAccess, unhealthyCauseText } from "@relayrunner/activity";
 import {
   APP_CHECKED,
@@ -511,6 +512,12 @@ export class Router extends DurableObject<Env> {
       async (key) => (key === "groundbox" ? groundboxHeld(await groundboxAccount()) : null),
       (key) =>
         this.checkAccess(key, job, workspace?.accountType ?? null, workspace?.accountLogin ?? null),
+      // A sandbox provider takes the job once the workspace connected it, on a label made for this
+      // job that carries the size, so the sandbox started for it fits (src/ingest/webhook-queue.ts).
+      async (key, cpus) =>
+        (await sandboxAdapter(key).connected(db, job.workspaceId))
+          ? sandboxLabel(key, cpus, newRouteId())
+          : null,
     );
     const decision: RouteDecision =
       "paused" in resolved && walked.runner === null

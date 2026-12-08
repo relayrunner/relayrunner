@@ -683,6 +683,59 @@ describe("decideRoute", () => {
     });
   });
 
+  describe("a sandbox provider step (Modal)", () => {
+    const order: RunnerOrder = { steps: [{ key: "modal" }, { key: "github" }] };
+    const auto = { ...both, modal: ["auto"] };
+    const sandbox = (connected: boolean) => async (_key: string, cpus: number) =>
+      connected ? `relayrunner-modal-${cpus}cpu-0123456789ab` : null;
+    const decide = (job: Parameters<typeof decideRoute>[1], connected = true) =>
+      decideRoute(
+        order,
+        job,
+        none,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        sandbox(connected),
+      );
+
+    test("takes the job on a label made for it, sized for the job", async () => {
+      expect(await decide({ ...auto, size: 4 })).toMatchObject({
+        runner: "relayrunner-modal-4cpu-0123456789ab",
+        step: "modal",
+        skipped: [],
+      });
+      expect((await decide(auto)).runner).toBe("relayrunner-modal-2cpu-0123456789ab");
+    });
+
+    test("passes a job on when not connected, public, too big, or not on Linux x64", async () => {
+      expect(await decide(auto, false)).toMatchObject({
+        step: "github",
+        skipped: [{ key: "modal", reason: "not_configured" }],
+      });
+      expect(await decide({ ...auto, private: false })).toMatchObject({
+        step: "github",
+        skipped: [{ key: "modal", reason: "public_repo" }],
+      });
+      expect(await decide({ ...auto, size: 32 })).toMatchObject({
+        step: "github",
+        skipped: [{ key: "modal", reason: "no_size" }],
+      });
+      expect(await decide({ ...auto, platform: "arm" })).toMatchObject({
+        step: "github",
+        skipped: [{ key: "modal", reason: "no_size" }],
+      });
+      expect(await decide(both)).toMatchObject({
+        step: "github",
+        skipped: [{ key: "modal", reason: "not_configured" }],
+      });
+    });
+  });
+
   test("machine first: no free machine falls to github", async () => {
     expect(await decideRoute(machineFirst, both, none)).toEqual({
       runner: "ubuntu-latest",

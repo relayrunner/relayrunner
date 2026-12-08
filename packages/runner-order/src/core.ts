@@ -1,7 +1,10 @@
 import {
   HOSTED_PROVIDER_IDS,
   hasListPrices,
+  isSandboxProvider,
   PROVIDERS,
+  SANDBOX_PROVIDER_IDS,
+  SANDBOX_PROVIDERS,
   SHAPE_PLATFORM_NAMES,
   type ShapeArch,
   type ShapeOs,
@@ -20,7 +23,14 @@ export type { MinutesLimit, RetrySettings, RunnerOrder, RunnerStep, SpendLimit }
 // GitHub-hosted, an optional minutes limit (#117).
 
 /** Every provider a step can name, in the order the dashboard offers them. */
-export const RUNNER_KEYS = ["machine", "github", ...HOSTED_PROVIDER_IDS] as const;
+export const RUNNER_KEYS = [
+  "machine",
+  "github",
+  ...HOSTED_PROVIDER_IDS,
+  // Sandbox providers: RelayRunner starts the runner in the workspace's own account
+  // (packages/providers/src/sandbox.ts).
+  ...SANDBOX_PROVIDER_IDS,
+] as const;
 export type RunnerKey = (typeof RUNNER_KEYS)[number];
 
 /** A record with an entry for every provider. */
@@ -91,7 +101,13 @@ export const minutesLimitOf = (step: RunnerStep) => ("limit" in step ? step.limi
 
 /** How the dashboard names each provider. */
 export const RUNNER_LABELS = byRunnerKey((key) =>
-  key === "machine" ? "Self-hosted" : key === "github" ? "GitHub-hosted" : PROVIDERS[key].name,
+  key === "machine"
+    ? "Self-hosted"
+    : key === "github"
+      ? "GitHub-hosted"
+      : isSandboxProvider(key)
+        ? SANDBOX_PROVIDERS[key].name
+        : PROVIDERS[key].name,
 );
 
 /**
@@ -162,7 +178,11 @@ export function stepText(step: RunnerStep) {
 
 /** A label each provider's relay input takes, such as `depot-ubuntu-24.04`. */
 export const RUNNER_EXAMPLES = byRunnerKey((key) =>
-  key === "machine" ? "self-hosted" : PROVIDERS[key].example!,
+  key === "machine"
+    ? "self-hosted"
+    : isSandboxProvider(key)
+      ? `relayrunner-${key}`
+      : PROVIDERS[key].example!,
 );
 
 /**

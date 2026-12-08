@@ -13,6 +13,9 @@ import { usesRelayRunner } from "./labels.ts";
 import {
   type HostedProviderId,
   isProviderLabel,
+  isSandboxProvider,
+  sandboxCpus,
+  type SandboxProviderId,
   SHAPE_ARCHES,
   SHAPE_OSES,
   type ShapeArch,
@@ -764,6 +767,9 @@ export type HeldCheck = (key: HostedProviderId) => Promise<ProviderHeld | null>;
 
 // Whether a hosted provider can run the job's repo (src/routing/provider-takeover.ts): null when it can or
 // that can't be told, or why it can't. Asking may let the job through as the repo's trial.
+// Whether a sandbox provider (packages/providers/src/sandbox.ts) can take the job: the label its
+// step answers, made for this job, or null when the workspace hasn't connected it.
+export type SandboxPick = (key: SandboxProviderId, cpus: number) => Promise<string | null>;
 export type AccessCheck = (key: HostedProviderId) => Promise<ProviderAccess | null>;
 
 // A provider's free minutes this month, from the workspace's connection, for its step's limit.
@@ -924,6 +930,7 @@ export async function decideRoute(
   starts: StartCheck = async () => null,
   held: HeldCheck = async () => null,
   access: AccessCheck = async () => null,
+  sandbox: SandboxPick = async () => null,
 ): Promise<RouteDecision> {
   const skipped: SkippedStep[] = [];
   let usage: Promise<AccountUsage | null> | undefined;
@@ -986,6 +993,20 @@ export async function decideRoute(
         }
         return { runner: job.github[0], step: key, skipped, notInOrder };
       }
+    } else if (isSandboxProvider(key)) {
+      // RelayRunner starts the runner itself, in the workspace's own account, on a label made for
+      // this job. Like machines, never for public repos: a fork's pull request would run in the
+      // workspace's account. A start that fails ends the job and re-runs the relay, which tries
+      // this step last (src/durable-objects/sandbox-runner.ts).
+      const cpus = sandboxCpus(key, job.cpus ?? job.size, job.platform);
+      if (job[key].length === 0) skipped.push({ key, reason: "not_configured" });
+      else if (!job.private) skipped.push({ key, reason: "public_repo" });
+      else if (cpus === null) skipped.push(noSize(key, job));
+      else {
+        const label = await sandbox(key, cpus);
+        if (label) return { runner: label, step: key, skipped, notInOrder };
+        skipped.push({ key, reason: "not_configured" });
+      }
     } else {
       // A hosted provider has no API to ask whether it can take a job, so its step takes any job
       // that names one of its labels; another label would queue forever.
@@ -1016,7 +1037,7 @@ export async function decideRoute(
             continue;
           }
         }
-        if (step.spendLimit) {
+        if ("spendLimit" in step && step.spendLimit) {
           const { account, spentUsd } = await spend(key);
           const limitUsd = step.spendLimit.usd;
           if (spentUsd >= limitUsd) {

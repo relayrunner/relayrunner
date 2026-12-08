@@ -10,8 +10,11 @@ import {
   MODAL_RUNNER_IMAGE,
   modalOptions,
   retryWhenFull,
-  usesModalRunner,
 } from "../../routing/modal-runner.ts";
+import { modalStart } from "../../sandboxes/modal.ts";
+import type { SandboxSpec } from "../../sandboxes/adapter.ts";
+import { mayRoutedJobSave } from "../../routing/sandbox-runner.ts";
+import { sandboxCpus, sandboxLabel, sandboxOfLabels } from "@relayrunner/providers";
 
 const KEY = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
 let env: Env;
@@ -127,10 +130,74 @@ describe("Settings › Providers › Modal", () => {
 });
 
 describe("Modal runner decisions", () => {
-  test("only jobs that ask for relayrunner-modal", () => {
-    expect(usesModalRunner(["relayrunner-modal"])).toBe(true);
-    expect(usesModalRunner(["RelayRunner-Modal"])).toBe(true);
-    expect(usesModalRunner(["relayrunner-container"])).toBe(false);
+  test("finds the sandbox provider a job's labels ask for, and the size the Router chose", () => {
+    expect(sandboxOfLabels(["relayrunner-modal"])).toEqual({
+      provider: "modal",
+      label: "relayrunner-modal",
+    });
+    expect(sandboxOfLabels(["RelayRunner-Modal"])?.provider).toBe("modal");
+    const label = sandboxLabel("modal", 4, "a1b2c3d4e5f6");
+    expect(label).toBe("relayrunner-modal-4cpu-a1b2c3d4e5f6");
+    expect(sandboxOfLabels([label])).toEqual({ provider: "modal", label, cpus: 4 });
+    expect(sandboxOfLabels(["relayrunner-container"])).toBeNull();
+    expect(sandboxOfLabels(["relayrunner-modal-anything"])).toBeNull();
+    expect(sandboxOfLabels(["relayrunner"])).toBeNull();
+  });
+
+  test("sizes a job within what the provider has, on Linux x64 only", () => {
+    expect(sandboxCpus("modal", undefined)).toBe(2);
+    expect(sandboxCpus("modal", 1)).toBe(2);
+    expect(sandboxCpus("modal", 8)).toBe(8);
+    expect(sandboxCpus("modal", 32)).toBeNull();
+    expect(sandboxCpus("modal", 2, "arm")).toBeNull();
+    expect(sandboxCpus("modal", 2, "macos")).toBeNull();
+  });
+
+  test("only a push, schedule or manual run on the default branch, from the repo, saves", () => {
+    const run = (event: string, branch: string, from = "acme/app") => ({
+      event,
+      head_branch: branch,
+      head_repository: { full_name: from },
+      repository: { default_branch: "main", full_name: "acme/app" },
+    });
+    expect(mayRoutedJobSave(run("push", "main"), "acme/app")).toBe(true);
+    expect(mayRoutedJobSave(run("schedule", "main"), "Acme/App")).toBe(true);
+    expect(mayRoutedJobSave(run("workflow_dispatch", "main"), "acme/app")).toBe(true);
+    expect(mayRoutedJobSave(run("push", "feature"), "acme/app")).toBe(false);
+    expect(mayRoutedJobSave(run("pull_request", "main"), "acme/app")).toBe(false);
+    expect(mayRoutedJobSave(run("pull_request_target", "main"), "acme/app")).toBe(false);
+    expect(mayRoutedJobSave(run("push", "main", "fork/app"), "acme/app")).toBe(false);
+  });
+
+  test("a routed job gets the VM runtime, Docker image and the cache agent", () => {
+    const spec: SandboxSpec = {
+      jitConfig: "jit",
+      cpus: 4,
+      memoryMiB: 8192,
+      timeoutMs: 1,
+      docker: true,
+      cache: { namespace: "relayrunner-cache-acme--app", save: false },
+      workspaceId: "w",
+      jobId: 1,
+      repo: "acme/app",
+      labels: ["relayrunner-modal-4cpu-a1b2c3d4e5f6"],
+    };
+    expect(modalStart(spec)).toEqual({
+      image: { name: "relayrunner-ci-docker" },
+      runtime: "vm",
+      cacheAgent: { prefix: "relayrunner-cache-acme--app" },
+    });
+    expect(modalStart({ ...spec, cache: { ...spec.cache!, save: true } })).toMatchObject({
+      cacheSave: true,
+    });
+    expect(modalStart({ ...spec, docker: false, cache: null })).toEqual({
+      image: MODAL_RUNNER_IMAGE,
+    });
+    // A workflow that names relayrunner-modal itself still picks options with labels.
+    expect(modalStart({ ...spec, labels: ["relayrunner-modal", "modal-vm"] })).toEqual({
+      image: MODAL_RUNNER_IMAGE,
+      runtime: "vm",
+    });
   });
 
   test("waits out a full pool for a while, then gives up", () => {

@@ -37,8 +37,7 @@ import { recordWorkflowJob, setJobMachine } from "./jobs.ts";
 import { pastJobCap } from "./job-cap.ts";
 import { noteMachineJob } from "./machine-outcomes.ts";
 import { containerRunnerAllowed, usesContainerRunner } from "../routing/container-runner.ts";
-import { usesModalRunner } from "../routing/modal-runner.ts";
-import { hasModalConnection } from "../providers/connections/modal-connection.ts";
+import { sandboxAdapter } from "../sandboxes/index.ts";
 import { recordPullRequest } from "./pull-requests.ts";
 import { updateFailingTestsComment } from "../checks/failing-tests-comment.ts";
 import { checkPullRequest } from "../checks/pull-request-checks.ts";
@@ -55,7 +54,7 @@ import { routingLabelFromLabels } from "../github/github-runners.ts";
 import { routeIdFromLabels, routeLabel } from "../routing/routing.ts";
 import { pickedLabel, routedStep } from "../routing/route-decisions.ts";
 import { strandedJobName } from "../routing/stranded-jobs.ts";
-import { hostedProviderOf } from "@relayrunner/providers";
+import { hostedProviderOf, sandboxOfLabels } from "@relayrunner/providers";
 import { takeoverName } from "../routing/provider-takeover.ts";
 import { exportJob, exportRun } from "../telemetry/export.ts";
 import { traced } from "../tracing.ts";
@@ -376,8 +375,10 @@ async function routeJob(
   if (routingLabel) return trackRunnerJob(env, message, routingLabel);
   // A job that runs in a container: boot one for it on `queued`.
   if (usesContainerRunner(message.job.labels)) return startContainerRunner(env, message);
-  // A job that runs in the workspace's own Modal account: start a sandbox for it on `queued`.
-  if (usesModalRunner(message.job.labels)) return startModalRunner(env, message, workspaceId);
+  // A job on a sandbox provider's label (Modal): start a sandbox for it in the workspace's own
+  // account on `queued`.
+  const sandbox = sandboxOfLabels(message.job.labels);
+  if (sandbox) return startSandboxRunner(env, message, workspaceId, sandbox);
   if (!isPick) return watchProviderJob(env, message, workspaceId);
   // On `queued`, wake a PickRunner for the job, which answers it with the Router's route.
   if (message.action === "queued" && message.installationId) {
@@ -626,24 +627,39 @@ async function startContainerRunner(
   return handled;
 }
 
-// Starts a ModalRunner for a queued `runs-on: relayrunner-modal` job from a workspace that connected
-// Modal (only possible behind the `provider-modal` flag).
-async function startModalRunner(
+// Starts a SandboxRunner (src/durable-objects/sandbox-runner.ts) for a queued job on a sandbox
+// provider's label, from a workspace that connected that provider. A label the Router answered
+// carries the size it chose; a workflow can also name `relayrunner-modal` itself (experiments).
+async function startSandboxRunner(
   env: Env,
   message: Extract<WebhookMessage, { event: "workflow_job" }>,
   workspaceId: string | null,
+  sandbox: NonNullable<ReturnType<typeof sandboxOfLabels>>,
 ): Promise<Fields> {
   const namespace = env.MODAL_RUNNER;
   const connected =
-    !!workspaceId && !!namespace && (await hasModalConnection(createDb(env.DB), workspaceId));
-  const handled = { handler: "modal_job", allowed: connected };
+    !!workspaceId &&
+    !!namespace &&
+    (await sandboxAdapter(sandbox.provider).connected(createDb(env.DB), workspaceId));
+  const handled = { handler: "sandbox_job", provider: sandbox.provider, allowed: connected };
   if (message.action !== "queued" || !message.installationId || !connected) return handled;
-  await namespace!.getByName(String(message.job.id)).start({
-    jobId: message.job.id,
+  const { job, repository } = message;
+  const queuedAt = Date.parse(job.createdAt);
+  await namespace!.getByName(String(job.id)).start({
+    provider: sandbox.provider,
+    label: sandbox.label,
+    labels: job.labels,
+    ...(sandbox.cpus !== undefined && { cpus: sandbox.cpus }),
+    jobId: job.id,
+    jobName: job.name,
+    workflow: job.workflowName,
     installationId: message.installationId,
-    repo: message.repository.fullName,
     workspaceId: workspaceId!,
-    labels: message.job.labels,
+    repo: repository.fullName,
+    repositoryId: repository.id,
+    runId: job.runId,
+    runAttempt: job.runAttempt,
+    queuedAt: Number.isFinite(queuedAt) ? queuedAt : Date.parse(message.receivedAt),
   });
   return handled;
 }

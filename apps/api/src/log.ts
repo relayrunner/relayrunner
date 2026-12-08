@@ -169,7 +169,7 @@ const API_EVENTS = [
   "lint.step",
   "container.step",
   "provider.modal_launcher_run",
-  "modal.step",
+  "sandbox.step",
   ...BILLING_EVENTS,
 ] as const;
 

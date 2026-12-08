@@ -547,3 +547,13 @@ export {
   startsAt,
   twoVcpuMinute,
 } from "./plans.ts";
+export {
+  isSandboxProvider,
+  SANDBOX_PROVIDER_IDS,
+  SANDBOX_PROVIDERS,
+  type SandboxCapabilities,
+  type SandboxProviderId,
+  sandboxCpus,
+  sandboxLabel,
+  sandboxOfLabels,
+} from "./sandbox.ts";

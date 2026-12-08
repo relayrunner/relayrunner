@@ -1,0 +1,281 @@
+import { DurableObject } from "cloudflare:workers";
+import { type SandboxProviderId, SANDBOX_PROVIDERS } from "@relayrunner/providers";
+import { type RunnerState, WATCH_INTERVAL_MS, watchStep } from "../routing/container-runner.ts";
+import { cacheVolumeName, FULL_RETRY_MS, retryWhenFull } from "../routing/modal-runner.ts";
+import {
+  memoryFor,
+  mayRoutedJobSave,
+  type RunTrust,
+  SANDBOX_TIMEOUT_MS,
+  sandboxRunnerName,
+} from "../routing/sandbox-runner.ts";
+import { takeoverName } from "../routing/provider-takeover.ts";
+import type { Env } from "../env.ts";
+import { errorMessage } from "../errors.ts";
+import { appInstallationToken } from "../github/github-app.ts";
+import { getJson } from "../github/github-api.ts";
+import { deleteRunner, runnerBusy, type RunnerScope } from "../github/runners-api.ts";
+import { createDb } from "../db/index.ts";
+import { installationRunnerScope } from "../github/installations.ts";
+import { mintRepoFirst } from "../routing/repo-runner.ts";
+import { sandboxAdapter } from "../sandboxes/index.ts";
+import type { SandboxSpec } from "../sandboxes/adapter.ts";
+import { log } from "../log.ts";
+
+// One queued job on a sandbox provider's label (packages/providers/src/sandbox.ts).
+export interface SandboxWork {
+  provider: SandboxProviderId;
+  // The label the job queued on: one the Router answered for this job, or the bare
+  // `relayrunner-<provider>` a workflow names itself.
+  label: string;
+  // The job's `runs-on` labels, which the runner registers with so GitHub hands it the job.
+  labels: string[];
+  // The size the Router chose; left out for a job that named the provider itself.
+  cpus?: number;
+  jobId: number;
+  jobName: string;
+  workflow: string | null;
+  installationId: number;
+  workspaceId: string;
+  repo: string;
+  repositoryId: number;
+  runId: number;
+  runAttempt: number;
+  queuedAt: number;
+}
+
+interface Waiting extends SandboxWork {
+  // When the first start was tried, for how long a full pool is waited out.
+  firstTriedAt?: number;
+}
+
+interface Launched extends SandboxWork {
+  runnerId: number;
+  sandboxId: string;
+  startedAt: number;
+  scope: RunnerScope;
+}
+
+// Installation tokens last an hour. One is reused across checks for a bit less than that.
+const TOKEN_REUSE_MS = 50 * 60_000;
+
+// One per queued sandbox-provider job, addressed by job id. Mints a one-job JIT runner on the
+// job's labels and has the provider's adapter (src/sandboxes) start a sandbox with it, in the
+// workspace's own account. While the workspace's pool is full it tries again every 30 seconds.
+// Once started, an alarm checks on the sandbox every minute, stops one that never got a job or ran
+// too long, and deletes the runner if it's still registered.
+//
+// A job the Router sent here that can't get a sandbox (the provider refused, failed, or stayed
+// full) is ended by a ProviderTakeover and its relay re-run, so the pick tries this provider last.
+//
+// The class is exported as ModalRunner too (src/index.ts): that's the name its Durable Object
+// binding has had since Modal was the only provider, and renaming it would need a migration.
+export class SandboxRunner extends DurableObject<Env> {
+  private cachedToken?: { value: string; at: number };
+
+  // Idempotent: a redelivered or retried `queued` webhook for the same job does nothing.
+  async start(work: SandboxWork): Promise<void> {
+    if (await this.ctx.storage.get("started")) return;
+    await this.ctx.storage.put({ started: true, work });
+    await this.ctx.storage.setAlarm(Date.now());
+  }
+
+  async alarm() {
+    const launched = await this.ctx.storage.get<Launched>("launched");
+    if (launched) return this.watch(launched);
+    const work = await this.ctx.storage.get<Waiting>("work");
+    if (work) await this.launch(work);
+  }
+
+  private async launch(work: Waiting) {
+    const startedAt = Date.now();
+    const db = createDb(this.env.DB);
+    const adapter = sandboxAdapter(work.provider);
+    const account = await adapter.account(this.env, db, work.workspaceId).catch(() => null);
+    if (!account) {
+      await this.ctx.storage.delete("work");
+      return this.failed(work, `${SANDBOX_PROVIDERS[work.provider].name} isn't connected`);
+    }
+    let jit: { runnerId: number; encodedJitConfig: string } | undefined;
+    let token: string | undefined;
+    let scope: RunnerScope | undefined;
+    try {
+      token = await this.token(work.installationId);
+      // On the job's repo like machine runners, so the org's runner groups never keep GitHub from
+      // handing it the job. Falls back to the org's default group.
+      const [minted, save] = await Promise.all([
+        mintRepoFirst(
+          token,
+          work.repo,
+          { name: sandboxRunnerName(work.provider, work.jobId), labels: work.labels },
+          {
+            fallbackScope: () => installationRunnerScope(db, work.installationId, work.repo),
+            log: { msg: "sandbox runner registered on the org", jobId: work.jobId },
+          },
+        ),
+        this.maySave(token, work),
+      ]);
+      scope = minted.scope;
+      jit = minted.jit;
+      const cpus = work.cpus ?? 2;
+      const spec: SandboxSpec = {
+        jitConfig: jit.encodedJitConfig,
+        cpus,
+        memoryMiB: memoryFor(cpus),
+        timeoutMs: SANDBOX_TIMEOUT_MS,
+        // Routed jobs get Docker and the cache wherever the provider has them, so a workflow
+        // that moves here from GitHub-hosted keeps working.
+        docker: SANDBOX_PROVIDERS[work.provider].capabilities.docker,
+        cache: SANDBOX_PROVIDERS[work.provider].capabilities.cache
+          ? { namespace: cacheVolumeName(work.repo), save }
+          : null,
+        workspaceId: work.workspaceId,
+        jobId: work.jobId,
+        repo: work.repo,
+        labels: work.labels,
+      };
+      const started = await adapter.start(this.env, account, spec);
+      if (!started.ok) {
+        // An unused runner never lingers: the next try mints a fresh one.
+        await deleteRunner(token, scope, jit.runnerId).catch(() => undefined);
+        if (started.reason === "full") {
+          const firstTriedAt = work.firstTriedAt ?? startedAt;
+          if (retryWhenFull(firstTriedAt, startedAt) === "retry") {
+            await this.ctx.storage.put("work", { ...work, firstTriedAt });
+            await this.ctx.storage.setAlarm(startedAt + FULL_RETRY_MS);
+            return logStep("full", work, { message: started.message });
+          }
+        }
+        await this.ctx.storage.delete("work");
+        return this.failed(work, started.message, { reason: started.reason });
+      }
+      const state: Launched = {
+        ...work,
+        runnerId: jit.runnerId,
+        sandboxId: started.sandboxId,
+        startedAt,
+        scope,
+      };
+      await this.ctx.storage.delete("work");
+      await this.ctx.storage.put("launched", state);
+      await this.ctx.storage.setAlarm(Date.now() + WATCH_INTERVAL_MS);
+      logStep("started", work, {
+        runnerId: jit.runnerId,
+        sandboxId: started.sandboxId,
+        running: started.running,
+        cpus,
+        cacheSave: save,
+        launchMs: Date.now() - startedAt,
+      });
+    } catch (error) {
+      if (token && scope && jit) await deleteRunner(token, scope, jit.runnerId).catch(() => {});
+      await this.ctx.storage.delete("work");
+      await this.failed(work, errorMessage(error));
+    }
+  }
+
+  // Whether the job may write the cache back, decided here rather than in the sandbox: only a
+  // push, schedule or manual run on the repo's default branch, from the repo itself. A workflow
+  // that names the provider directly can also opt in with `modal-cache-save` (experiments).
+  private async maySave(token: string, work: SandboxWork) {
+    if (work.labels.some((label) => label.toLowerCase() === "modal-cache-save")) return true;
+    try {
+      const run = await getJson<RunTrust>(token, `/repos/${work.repo}/actions/runs/${work.runId}`);
+      return mayRoutedJobSave(run, work.repo);
+    } catch (error) {
+      logStep("trust unavailable", work, { error: errorMessage(error) });
+      return false;
+    }
+  }
+
+  // A start that won't happen. A job the Router sent here is ended and its relay re-run, so the
+  // pick goes to the next runner in the order; one that named the provider itself just waits.
+  private async failed(work: SandboxWork, message: string, fields: Record<string, unknown> = {}) {
+    logStep("error", work, { error: message, ...fields });
+    if (work.cpus === undefined) return;
+    await this.env.PROVIDER_TAKEOVER.getByName(takeoverName(work.jobId)).start({
+      jobId: work.jobId,
+      jobName: work.jobName,
+      workflow: work.workflow,
+      installationId: work.installationId,
+      workspaceId: work.workspaceId,
+      repo: work.repo,
+      repositoryId: work.repositoryId,
+      runId: work.runId,
+      runAttempt: work.runAttempt,
+      key: work.provider,
+      label: work.label,
+      queuedAt: work.queuedAt,
+      failed: message,
+    });
+  }
+
+  private async token(installationId: number) {
+    const now = Date.now();
+    if (!this.cachedToken || now - this.cachedToken.at > TOKEN_REUSE_MS)
+      this.cachedToken = { value: await appInstallationToken(this.env, installationId), at: now };
+    return this.cachedToken.value;
+  }
+
+  private async watch(launched: Launched) {
+    const now = Date.now();
+    const lifetimeMs = now - launched.startedAt;
+    const adapter = sandboxAdapter(launched.provider);
+    const account = await adapter
+      .account(this.env, createDb(this.env.DB), launched.workspaceId)
+      .catch(() => null);
+    const sandbox = { workspaceId: launched.workspaceId, sandboxId: launched.sandboxId };
+    // Unknown counts as running, so a provider hiccup doesn't end a job early; the lifetime limit
+    // still applies.
+    let running = true;
+    if (account) {
+      const status = await adapter.status(this.env, account, sandbox).catch((error) => ({
+        ok: false as const,
+        message: errorMessage(error),
+      }));
+      if (status.ok) running = status.exitCode === null;
+      else logStep("status unavailable", launched, { error: status.message });
+    }
+    let token: string | undefined;
+    let runner: RunnerState = "idle";
+    try {
+      token = await this.token(launched.installationId);
+      if (running) {
+        const busy = await runnerBusy(token, launched.scope, launched.runnerId);
+        runner = busy === null ? "gone" : busy ? "busy" : "idle";
+      }
+    } catch (error) {
+      logStep("status unavailable", launched, { error: errorMessage(error) });
+    }
+    const step = watchStep({ running, runner, startedAt: launched.startedAt, now });
+    if (step === "wait") {
+      await this.ctx.storage.setAlarm(now + WATCH_INTERVAL_MS);
+      return;
+    }
+    if (step !== "done" && account)
+      await adapter.stop(this.env, account, sandbox).catch(() => undefined);
+    if (token && runner !== "gone")
+      await deleteRunner(token, launched.scope, launched.runnerId).catch(() => undefined);
+    // `started` stays, so a late redelivery of the `queued` webhook doesn't launch again.
+    await this.ctx.storage.delete("launched");
+    logStep("finished", launched, { result: step, runner, lifetimeMs });
+  }
+}
+
+function logStep(
+  step: "error" | "full" | "started" | "status unavailable" | "trust unavailable" | "finished",
+  work: SandboxWork,
+  fields: Record<string, unknown>,
+) {
+  const write =
+    step === "error" ? log.error : step === "started" || step === "finished" ? log.info : log.warn;
+  write("sandbox.step", `sandbox runner ${step}`, {
+    step: step.replaceAll(" ", "_"),
+    provider: work.provider,
+    routed: work.cpus !== undefined,
+    jobId: work.jobId,
+    repo: work.repo,
+    workspaceId: work.workspaceId,
+    ...fields,
+  });
+}
