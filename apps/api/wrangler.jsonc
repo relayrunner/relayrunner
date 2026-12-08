@@ -444,6 +444,8 @@
           { "name": "STRANDED_JOB", "class_name": "StrandedJob" },
           { "name": "PROVIDER_TAKEOVER", "class_name": "ProviderTakeover" },
           { "name": "BLACKSMITH_SYNCER", "class_name": "BlacksmithSyncer" },
+          { "name": "MODAL_LAUNCHER", "class_name": "ModalLauncher" },
+          { "name": "MODAL_RUNNER", "class_name": "ModalRunner" },
         ],
       },
       "workflows": [
@@ -471,6 +473,12 @@
           "class_name": "BlacksmithSyncer",
           "scheduling_policy": "durable_object",
           "images": { "blacksmith": { "dockerfile": "../../packages/blacksmith-cli/Dockerfile" } },
+          "observability": { "logs": { "enabled": true } },
+        },
+        {
+          "class_name": "ModalLauncher",
+          "scheduling_policy": "durable_object",
+          "images": { "modal": { "dockerfile": "../../packages/modal-launcher/Dockerfile" } },
           "observability": { "logs": { "enabled": true } },
         },
       ],
