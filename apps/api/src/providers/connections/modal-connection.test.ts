@@ -169,7 +169,7 @@ describe("Modal runner decisions", () => {
     expect(mayRoutedJobSave(run("push", "main", "fork/app"), "main", "acme/app")).toBe(false);
   });
 
-  test("a routed job gets the VM runtime, Docker image and the cache agent", () => {
+  test("a routed job gets the VM runtime, Docker image and the repo's cache Volume", () => {
     const spec: SandboxSpec = {
       jitConfig: "jit",
       cpus: 4,
@@ -185,10 +185,10 @@ describe("Modal runner decisions", () => {
     expect(modalStart(spec)).toEqual({
       image: { name: "relayrunner-ci-docker" },
       runtime: "vm",
-      cacheAgent: { prefix: "relayrunner-cache-acme--app" },
+      cacheVolume: { name: "rr-cache-v2-acme--app", readOnly: true },
     });
     expect(modalStart({ ...spec, cache: { ...spec.cache!, save: true } })).toMatchObject({
-      cacheSave: true,
+      cacheVolume: { name: "rr-cache-v2-acme--app", readOnly: false },
     });
     expect(modalStart({ ...spec, docker: false, cache: null })).toEqual({
       image: MODAL_RUNNER_IMAGE,

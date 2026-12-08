@@ -67,3 +67,9 @@ export function cacheVolumeName(repo: string) {
 export function retryWhenFull(firstTriedAt: number, now: number): "retry" | "give_up" {
   return now - firstTriedAt < FULL_WAIT_MS ? "retry" : "give_up";
 }
+
+// The repo's Volume for volume mode, from its cache namespace (cacheVolumeName). A name of its own,
+// because Volume v2 (which a `sync` inside the sandbox persists) can't reuse the earlier v1 Volumes.
+export function cacheVolumeV2Name(namespace: string) {
+  return `${namespace.replace(/^relayrunner-cache-/, "rr-cache-v2-")}`.slice(0, 64);
+}

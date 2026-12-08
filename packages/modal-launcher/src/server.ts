@@ -12,6 +12,7 @@ import { ModalClient, NotFoundError, type Sandbox } from "modal";
 import {
   type LauncherRequest,
   type LauncherResponse,
+  CACHE_VOLUME_PATH,
   MODAL_APP,
   MODAL_PORT,
   type ModalCredentials,
@@ -28,6 +29,9 @@ const JOB_TAG = "relayrunner_job";
 // exec'ing the runner the same way.
 const RUNNER_COMMAND =
   'if [ -x /opt/relayrunner/start.sh ]; then exec /opt/relayrunner/start.sh; fi; exec /home/runner/run.sh --jitconfig "$RUNNER_JIT_CONFIG"';
+// Volume mode keeps the shell around the runner, so once the job is over it can flush the cache
+// Volume's writes before the sandbox ends.
+const RUNNER_THEN_SYNC = `if [ -x /opt/relayrunner/start.sh ]; then /opt/relayrunner/start.sh; else /home/runner/run.sh --jitconfig "$RUNNER_JIT_CONFIG"; fi; code=$?; sync ${CACHE_VOLUME_PATH} 2>/dev/null || sync; exit $code`;
 
 // Snapshot mode (StartRequest.snapshotCache). The image's start script waits for `mounted` before it
 // starts Docker; its after-job hook writes `ready` ("save" or "skip") and waits for `saved`.
@@ -98,8 +102,18 @@ async function start(request: StartRequest) {
         ),
       ),
     );
+    if (request.cacheVolume) {
+      const volume = await modal.volumes.fromName(request.cacheVolume.name, {
+        createIfMissing: true,
+        version: 2,
+        ...environment,
+      });
+      volumes[CACHE_VOLUME_PATH] = volume.withMountOptions({
+        readOnly: request.cacheVolume.readOnly,
+      });
+    }
     const sandbox = await modal.sandboxes.create(modalApp, image, {
-      command: ["/bin/bash", "-c", RUNNER_COMMAND],
+      command: ["/bin/bash", "-c", request.cacheVolume ? RUNNER_THEN_SYNC : RUNNER_COMMAND],
       workdir: "/home/runner",
       cpu: request.cpu,
       memoryMiB: request.memoryMiB,
@@ -113,6 +127,13 @@ async function start(request: StartRequest) {
         RUNNER_ALLOW_RUNASROOT: "1",
         ...(request.cacheSave ? { RELAYRUNNER_CACHE_SAVE: "1" } : {}),
         ...(request.snapshotCache ? { RELAYRUNNER_CACHE_MODE: "snapshot" } : {}),
+        ...(request.cacheVolume
+          ? {
+              RELAYRUNNER_CACHE_MODE: "volume",
+              RELAYRUNNER_CACHE_DIR: CACHE_VOLUME_PATH,
+              ...(request.cacheVolume.readOnly ? {} : { RELAYRUNNER_CACHE_SAVE: "1" }),
+            }
+          : {}),
       },
       tags: { [WORKSPACE_TAG]: request.workspaceId, [JOB_TAG]: String(request.jobId) },
     });

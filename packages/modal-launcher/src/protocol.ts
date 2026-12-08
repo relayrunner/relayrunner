@@ -7,6 +7,9 @@ export const MODAL_PORT = 8080;
 // The Modal app, in the workspace's own Modal account, that every runner sandbox belongs to.
 export const MODAL_APP = "relayrunner";
 
+// Where volume mode mounts the repo's cache. Not /cache, where the ci-docker image's own hooks look.
+export const CACHE_VOLUME_PATH = "/relayrunner-cache";
+
 /** A Modal token, as `modal token new` makes it. */
 export interface ModalCredentials {
   tokenId: string;
@@ -42,6 +45,11 @@ export interface StartRequest {
   // Snapshot mode: mount the Image published under this name at /var/lib/docker before the job,
   // and with cacheSave, snapshot that directory after it and publish it under the same name.
   snapshotCache?: { name: string };
+  // Volume mode: mount the repo's cache Volume (Volume v2, created when missing) at CACHE_VOLUME_PATH,
+  // read-only unless the job may save. The cache action unpacks and packs tarballs on it inside the
+  // sandbox; after the runner exits the launcher's command syncs it, so writes land before the
+  // sandbox stops. Nothing runs outside the sandbox during the job.
+  cacheVolume?: { name: string; readOnly: boolean };
   // Run the cache agent for the job (see server.ts): mounts and snapshots that the cache action asks
   // for, under Image names that start with prefix (one per repo).
   cacheAgent?: { prefix: string };

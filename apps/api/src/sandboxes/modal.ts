@@ -1,11 +1,12 @@
 // The Modal adapter. Modal's SDK needs HTTP/2, which Workers can't speak, so every call goes
 // through the workspace's ModalLauncher (src/durable-objects/modal-launcher.ts), a Node container
 // that runs the SDK. Modal-specific choices live here: the VM runtime whenever the job needs Docker
-// (gVisor can't run it), the runner image, and directory snapshots as the cache.
+// (gVisor can't run it), the runner image, and a per-repo Volume as the cache. Directory snapshots
+// (the cache agent) stay reachable through experiment labels on a bare `relayrunner-modal` job.
 import type { ModalCredentials } from "@relayrunner/modal-launcher/protocol";
 import { modalLauncher } from "../durable-objects/modal-launcher.ts";
 import { hasModalConnection, modalAccount } from "../providers/connections/modal-connection.ts";
-import { modalOptions, MODAL_RUNNER_IMAGE } from "../routing/modal-runner.ts";
+import { cacheVolumeV2Name, modalOptions, MODAL_RUNNER_IMAGE } from "../routing/modal-runner.ts";
 import type { SandboxAdapter, SandboxSpec } from "./adapter.ts";
 
 interface ModalAccount {
@@ -27,8 +28,7 @@ export function modalStart(spec: SandboxSpec) {
     image: spec.docker || spec.cache ? ROUTED_IMAGE : MODAL_RUNNER_IMAGE,
     ...(spec.docker && { runtime: "vm" as const }),
     ...(spec.cache && {
-      cacheAgent: { prefix: spec.cache.namespace },
-      ...(spec.cache.save && { cacheSave: true as const }),
+      cacheVolume: { name: cacheVolumeV2Name(spec.cache.namespace), readOnly: !spec.cache.save },
     }),
   };
 }
