@@ -91,6 +91,10 @@ A GitHub-hosted step can have a monthly spend cap too. It uses what GitHub has b
 
 Put another step after a capped one, such as GitHub-hosted or your machines, so jobs past the cap still have somewhere to go.
 
+## Relay limits
+
+Each workspace can route up to 600 relays a minute and 10,000 a day. Past either, until the next minute or midnight UTC, only a GitHub-hosted step already in your order takes jobs. Every other step skips them as past the workspace's relay limit. RelayRunner never adds GitHub-hosted to an order that leaves it out or turns it off, so without one those jobs fail fast with the reason. Owners and admins get an [email](/docs/dashboard/alerts). If your workflows need more, ask with **Feedback** in the dashboard.
+
 ## Boat's job-start limits
 
 Boat's plans limit how many jobs can start in an hour and in a day. When a job goes over the limit, Boat pauses it, and someone has to re-run it by hand. Connect Boat under **Settings › Providers** with a Boat API key allowed only the `account.read` action. The Router then checks how many starts your plan has left before it sends a job to Boat, and sends the job to the next step when Boat has none left.

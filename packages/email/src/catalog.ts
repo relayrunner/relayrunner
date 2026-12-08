@@ -48,7 +48,8 @@ export const NOTIFICATION_TYPES = {
     on: true,
     workspace: true,
     label: "Jobs that can't be routed",
-    description: "When 3 or more jobs in an hour find no runner in your order they can use.",
+    description:
+      "When 3 or more jobs in an hour find no runner in your order they can use, or your workspace passes its relay limit.",
   },
   // To a workspace's owners and admins on Mondays (apps/api/src/reports/weekly-digest.ts).
   "weekly-digest": {
