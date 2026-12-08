@@ -642,6 +642,12 @@ async function startSandboxRunner(
     !!namespace &&
     (await sandboxAdapter(sandbox.provider).connected(createDb(env.DB), workspaceId));
   const handled = { handler: "sandbox_job", provider: sandbox.provider, allowed: connected };
+  // A routed job that's over frees its sandbox in the workspace's pool count right away, rather
+  // than at its runner's next check a minute later (Router.sandboxPick).
+  if (message.action === "completed" && workspaceId && sandbox.cpus !== undefined) {
+    await env.ROUTER.getByName(workspaceId).releaseSandbox(sandbox.label);
+    return handled;
+  }
   if (message.action !== "queued" || !message.installationId || !connected) return handled;
   const { job, repository } = message;
   const queuedAt = Date.parse(job.createdAt);
