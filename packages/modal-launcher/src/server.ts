@@ -324,7 +324,7 @@ async function runCacheAgent(request: StartRequest, sandboxId: string) {
           answer = await Promise.race([
             answerAgent(modal, sandbox, request, ask, environment),
             new Promise<never>((_, reject) =>
-              setTimeout(() => reject(new Error(`${ask.op} took over 150s`)), 150_000),
+              setTimeout(() => reject(new Error(`${ask.op} took over 60s`)), 60_000),
             ),
           ]);
         } catch (error) {
