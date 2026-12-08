@@ -12,7 +12,7 @@ let env: Env;
 let platforms = 0;
 
 beforeAll(async () => {
-  env = await testing.createTestEnv({ env: { FLAGS_ALL_ON: "on" } });
+  env = await testing.createTestEnv();
 });
 
 afterEach(() => {

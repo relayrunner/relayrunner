@@ -24,7 +24,6 @@ import {
   type ConnectedAgent,
 } from "@/lib/agents";
 import { errorText } from "@/lib/api";
-import { Flag } from "@/lib/flags";
 import { canManage } from "@/lib/roles";
 import { cn } from "@/lib/utils";
 import { formatDate } from "@/lib/time-zone";
@@ -56,11 +55,9 @@ function AgentSettingsPage() {
           <SkillsCard />
         </SectionBoundary>
         {canManage(current.role) && (
-          <Flag name="agent-platforms">
-            <SectionBoundary>
-              <TrustPlatformCard />
-            </SectionBoundary>
-          </Flag>
+          <SectionBoundary>
+            <TrustPlatformCard />
+          </SectionBoundary>
         )}
         {agents.length === 0 ? (
           <p className="text-sm text-muted-foreground">

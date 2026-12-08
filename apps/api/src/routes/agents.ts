@@ -5,7 +5,6 @@ import { z } from "zod";
 import { AGENT_READ_SCOPE, agentResourceUrls, pendingGrant } from "../auth/agent-auth.ts";
 import { requireManager } from "../auth/roles.ts";
 import { JWT_BEARER_GRANT, linkResources } from "../auth/workload-grant.ts";
-import { requireFlag } from "../flags.ts";
 import { approveDeviceCode, claimDeviceCode } from "../auth/device-codes.ts";
 import { normalizeUserCode } from "../machines/machines.ts";
 import type { AppEnv } from "../app.ts";
@@ -126,65 +125,58 @@ export const agentRoutes = new Hono<AppEnv>()
   // the owner or admin who added it, in this workspace. Adding the same issuer again in another
   // workspace adds that workspace to it. It lists below like any agent, with Allow changes and
   // disconnect; disconnecting it from its last workspace removes it.
-  .post(
-    "/platforms",
-    requireUser,
-    requireWorkspace,
-    requireFlag("agent-platforms"),
-    requireManager,
-    async (c) => {
-      const parsed = PlatformBody.safeParse(await c.req.json().catch(() => null));
-      if (!parsed.success) throw new AppError("INVALID_REQUEST");
-      const { issuer, agentIds } = parsed.data;
-      const name = parsed.data.name ?? new URL(issuer).hostname;
-      const { db, workspace } = c.var;
-      const userId = c.var.user!.id;
-      const [existing] = await db
-        .select({ id: schema.agentIssuer.id, grantId: schema.agentIssuer.grantId })
-        .from(schema.agentIssuer)
-        .innerJoin(schema.agentGrant, eq(schema.agentGrant.id, schema.agentIssuer.grantId))
-        .where(and(eq(schema.agentIssuer.issuer, issuer), eq(schema.agentGrant.userId, userId)))
-        .limit(1);
-      if (existing) {
-        await grantWorkspaces(db, existing.grantId, [workspace.id]).onConflictDoNothing();
-        return c.json({ id: existing.id, issuer });
-      }
-      const id = crypto.randomUUID();
-      const grantId = crypto.randomUUID();
-      const clientId = `wag_${crypto.randomUUID()}`;
-      const now = new Date();
-      await db.batch([
-        db.insert(schema.agentGrant).values({ id: grantId, userId }),
-        grantWorkspaces(db, grantId, [workspace.id]),
-        db.insert(schema.oauthClient).values({
-          id: crypto.randomUUID(),
-          clientId,
-          name,
-          userId,
-          redirectUris: [],
-          grantTypes: [JWT_BEARER_GRANT],
-          tokenEndpointAuthMethod: "none",
-          scopes: [AGENT_READ_SCOPE],
-          createdAt: now,
-          updatedAt: now,
-        }),
-        insertConsent(db, { clientId, userId, grantId, scopes: [AGENT_READ_SCOPE] }),
-        db.insert(schema.agentIssuer).values({
-          id,
-          grantId,
-          clientId,
-          issuer,
-          agentIds: agentIds?.length ? agentIds : null,
-        }),
-        linkResources(db, clientId, agentResourceUrls(c.env, c.env.AGENTS_MCP_URL)),
-      ]);
-      await recordChange(c, workspace.id, {
-        type: "settings.agent_platform",
-        data: { client: name, issuer },
-      });
-      return c.json({ id, issuer }, 201);
-    },
-  )
+  .post("/platforms", requireUser, requireWorkspace, requireManager, async (c) => {
+    const parsed = PlatformBody.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) throw new AppError("INVALID_REQUEST");
+    const { issuer, agentIds } = parsed.data;
+    const name = parsed.data.name ?? new URL(issuer).hostname;
+    const { db, workspace } = c.var;
+    const userId = c.var.user!.id;
+    const [existing] = await db
+      .select({ id: schema.agentIssuer.id, grantId: schema.agentIssuer.grantId })
+      .from(schema.agentIssuer)
+      .innerJoin(schema.agentGrant, eq(schema.agentGrant.id, schema.agentIssuer.grantId))
+      .where(and(eq(schema.agentIssuer.issuer, issuer), eq(schema.agentGrant.userId, userId)))
+      .limit(1);
+    if (existing) {
+      await grantWorkspaces(db, existing.grantId, [workspace.id]).onConflictDoNothing();
+      return c.json({ id: existing.id, issuer });
+    }
+    const id = crypto.randomUUID();
+    const grantId = crypto.randomUUID();
+    const clientId = `wag_${crypto.randomUUID()}`;
+    const now = new Date();
+    await db.batch([
+      db.insert(schema.agentGrant).values({ id: grantId, userId }),
+      grantWorkspaces(db, grantId, [workspace.id]),
+      db.insert(schema.oauthClient).values({
+        id: crypto.randomUUID(),
+        clientId,
+        name,
+        userId,
+        redirectUris: [],
+        grantTypes: [JWT_BEARER_GRANT],
+        tokenEndpointAuthMethod: "none",
+        scopes: [AGENT_READ_SCOPE],
+        createdAt: now,
+        updatedAt: now,
+      }),
+      insertConsent(db, { clientId, userId, grantId, scopes: [AGENT_READ_SCOPE] }),
+      db.insert(schema.agentIssuer).values({
+        id,
+        grantId,
+        clientId,
+        issuer,
+        agentIds: agentIds?.length ? agentIds : null,
+      }),
+      linkResources(db, clientId, agentResourceUrls(c.env, c.env.AGENTS_MCP_URL)),
+    ]);
+    await recordChange(c, workspace.id, {
+      type: "settings.agent_platform",
+      data: { client: name, issuer },
+    });
+    return c.json({ id, issuer }, 201);
+  })
   .get("/", requireUser, requireWorkspace, async (c) => {
     const rows = await c.var.db
       .select({
