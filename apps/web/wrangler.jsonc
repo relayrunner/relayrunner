@@ -94,7 +94,7 @@
       // The "relayrunner staging" Access app's AUD (the whole staging.relayrunner.dev host).
       "vars": {
         "ACCESS_TEAM_DOMAIN": "relayrunner.cloudflareaccess.com",
-        "ACCESS_AUD": "",
+        "ACCESS_AUD": "c36a902c1d33a36a6bf74165a8afc59314589c7adf6bbc63860252b480f0b96d",
       },
     },
   },

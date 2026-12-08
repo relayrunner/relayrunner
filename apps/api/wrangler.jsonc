@@ -383,7 +383,7 @@
         // The "relayrunner staging" Access app, on the whole staging.relayrunner.dev host. Its own
         // AUD, so a staging branch never holds a JWT production's admin API accepts.
         "ACCESS_TEAM_DOMAIN": "relayrunner.cloudflareaccess.com",
-        "ACCESS_AUD": "",
+        "ACCESS_AUD": "c36a902c1d33a36a6bf74165a8afc59314589c7adf6bbc63860252b480f0b96d",
         "DEAD_LETTER_ALERT_THRESHOLD": "10",
         "CONTAINER_RUNNER_ORGS": "relayrunner",
         "AI_GATEWAY_ID": "relayrunner-ai-gateway",
