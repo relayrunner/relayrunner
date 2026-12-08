@@ -40,6 +40,11 @@ import {
 } from "../routing/runner-protocol.ts";
 import { traced } from "../tracing.ts";
 import { log } from "../log.ts";
+import {
+  MAX_RATE_LIMIT_HOLDS,
+  rateLimitHoldDelayMs,
+  rateLimitWaitMs,
+} from "../github/rate-limit-wait.ts";
 
 export interface TakeoverWork {
   jobId: number;
@@ -99,20 +104,36 @@ export class ProviderTakeover extends DurableObject<Env> {
       );
       await this.ctx.storage.put("failures", 0);
     } catch (error) {
-      const failures = ((await this.ctx.storage.get<number>("failures")) ?? 0) + 1;
-      if (failures < MAX_FAILURES) {
-        result = "retrying";
-        await this.ctx.storage.put("failures", failures);
-        await this.ctx.storage.setAlarm(Date.now() + RETRY_MS);
-        log.warn("takeover.retrying", "takeover check failed; trying again", {
+      // GitHub refuses every call until its limit resets, so the 30 s retry is refused too and
+      // spends one of the phase's tries. Wait out the reset instead.
+      const wait = rateLimitWaitMs(error);
+      const holds = (await this.ctx.storage.get<number>("rateLimitHolds")) ?? 0;
+      if (wait !== null && holds < MAX_RATE_LIMIT_HOLDS) {
+        result = "held";
+        await this.ctx.storage.put("rateLimitHolds", holds + 1);
+        await this.ctx.storage.setAlarm(Date.now() + rateLimitHoldDelayMs(wait));
+        log.warn("takeover.rate_limited", "takeover held while GitHub's API limit resets", {
           phase,
           ...ids,
-          failures,
-          error: errorMessage(error),
+          holds: holds + 1,
+          waitMs: wait,
         });
       } else {
-        result = "error";
-        log.error("takeover.failed", "takeover failed", { phase, ...ids, error });
+        const failures = ((await this.ctx.storage.get<number>("failures")) ?? 0) + 1;
+        if (failures < MAX_FAILURES) {
+          result = "retrying";
+          await this.ctx.storage.put("failures", failures);
+          await this.ctx.storage.setAlarm(Date.now() + RETRY_MS);
+          log.warn("takeover.retrying", "takeover check failed; trying again", {
+            phase,
+            ...ids,
+            failures,
+            error: errorMessage(error),
+          });
+        } else {
+          result = "error";
+          log.error("takeover.failed", "takeover failed", { phase, ...ids, error });
+        }
       }
     }
     log.info("takeover.checked", "takeover checked", { phase, ...ids, result });

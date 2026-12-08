@@ -698,9 +698,11 @@ import {
   startLimitText,
   turnedOffText,
   unhealthyMachinesText,
+  usageLimitText,
   type SkipReason,
   type SpendUsage,
   type StartLimit,
+  type UsageOver,
 } from "@relayrunner/activity";
 
 export interface SkippedStep {
@@ -732,7 +734,17 @@ export interface SkippedStep {
   unhealthyMachines?: MachineUnhealthy[];
   // no_size: the job's size, in vCPUs.
   vcpus?: number;
+  // usage_limit: the workspace's relay limit it passed.
+  usage?: UsageOver;
 }
+
+/**
+ * The order a pick walks: a runner order whose steps may also be `limited`, set when the workspace
+ * passed its relay limit (src/routing/usage-limits.ts), so the step sits the job out.
+ */
+export type WalkOrder = Omit<RunnerOrder, "steps"> & {
+  steps: (RunnerOrder["steps"][number] & { limited?: UsageOver })[];
+};
 
 // What the job's GitHub account has spent on a hosted provider this month (src/providers/prices/provider-spend.ts).
 export type SpendCheck = (key: HostedProviderId) => Promise<{ account: string; spentUsd: number }>;
@@ -890,7 +902,7 @@ export function retryOrder(
  * once its step is about to take the job.
  */
 export async function decideRoute(
-  order: RunnerOrder,
+  order: WalkOrder,
   job: RouteRequest,
   // `ignoreHealth`: when nothing else can take the job, a machine skipped for failing jobs in setup
   // may still take it.
@@ -916,7 +928,8 @@ export async function decideRoute(
   const notInOrder = RUNNER_KEYS.filter((key) => !inOrder.has(key) && job[key].length > 0);
   for (const step of order.steps) {
     const { key } = step;
-    if (step.skipped) skipped.push({ key, reason: "turned_off" });
+    if (step.limited) skipped.push({ key, reason: "usage_limit", usage: step.limited });
+    else if (step.skipped) skipped.push({ key, reason: "turned_off" });
     else if (key === "machine") {
       const { runners } = step;
       const skip = (skip: Omit<SkippedStep, "key">) =>
@@ -1088,6 +1101,7 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
       access: cannot,
       vcpus,
       platform,
+      usage,
     }) => {
       switch (reason) {
         case "not_configured":
@@ -1138,6 +1152,8 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
           return noSizeText(key, vcpus, platform);
         case "turned_off":
           return turnedOffText(RUNNER_LABELS[key]);
+        case "usage_limit":
+          return usageLimitText(usage);
       }
     },
   );

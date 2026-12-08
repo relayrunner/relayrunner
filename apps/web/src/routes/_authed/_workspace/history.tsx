@@ -35,7 +35,8 @@ import { authDisabled } from "@/lib/auth-client";
 import { type BranchGroup, groupByBranch, pinDefaultBranch } from "@/lib/branch-groups";
 import { type Environment, plural } from "@/lib/job-times";
 import { useLiveRefresh } from "@/lib/live-refresh";
-import { loadPage, queryClient, usePageReport } from "@/lib/query";
+import { loadPage, queryClient, usePageReport, useTabReport } from "@/lib/query";
+import { TabPending } from "@/components/page-pending";
 import { dayHeading } from "@/lib/time-zone";
 import { useNow } from "@/lib/use-now";
 import {
@@ -112,10 +113,11 @@ export const Route = createFileRoute("/_authed/_workspace/history")({
       ...parseRunFilters(search),
     };
   },
-  loaderDeps: ({ search }) => ({ view: search.view ?? "workflows" }),
-  // Each view loads its first range here, and another range in the page.
-  loader: async ({ deps: { view }, location }): Promise<Loaded> => {
+  // The view the page opens on loads its first range here; another range, or the other tab, loads
+  // in the page, so switching tabs keeps the header and tabs up.
+  loader: async ({ location }): Promise<Loaded> => {
     const search = location.search as HistorySearch;
+    const view = search.view ?? "workflows";
     const range = ranges.rangeOf(search);
     const filters = parseRunFilters(search);
     if (view === "jobs") return { view, jobs: await loadPage(jobsQuery(range, filters)) };
@@ -149,19 +151,40 @@ function Panel({ runs, environments }: { runs?: Run[]; environments: Environment
 
 function HistoryPage() {
   const loaded = Route.useLoaderData();
+  const view = Route.useSearch({ select: (search) => search.view ?? "workflows" });
   return (
     <section>
       <PageHeader title="History">
         Every workflow run and job in your connected repos, newest first.
       </PageHeader>
-      <PageTabs tabs={TABS} value={loaded.view} />
-      {loaded.view === "jobs" ? (
-        <Jobs report={loaded.jobs} />
+      <PageTabs tabs={TABS} value={view} />
+      {view === "jobs" ? (
+        <JobsTab loaded={loaded.view === "jobs" ? loaded.jobs : undefined} />
       ) : (
-        <WorkflowRuns loaded={loaded.runs} />
+        <RunsTab loaded={loaded.view === "workflows" ? loaded.runs : undefined} />
       )}
     </section>
   );
+}
+
+/** The search's range and run filters, as the loader reads them. */
+function useRangeAndFilters() {
+  const search = Route.useSearch();
+  const range = ranges.rangeOf(search);
+  const filters = useMemo(() => parseRunFilters(search), [search]);
+  return { range, filters };
+}
+
+function JobsTab({ loaded }: { loaded?: JobsReport }) {
+  const { range, filters } = useRangeAndFilters();
+  const report = useTabReport(jobsQuery(range, filters), loaded);
+  return report ? <Jobs report={report} /> : <TabPending />;
+}
+
+function RunsTab({ loaded }: { loaded?: RunsReport }) {
+  const { range, filters } = useRangeAndFilters();
+  const report = useTabReport(runsQuery(range, filters), loaded);
+  return report ? <WorkflowRuns loaded={report} /> : <TabPending />;
 }
 
 function Jobs({ report }: { report: JobsReport }) {
@@ -186,8 +209,7 @@ const SORTS: Record<RunSort, ((run: Run) => number) | null> = {
 function WorkflowRuns({ loaded }: { loaded: RunsReport }) {
   const open = Route.useSearch({ select: (search) => search.run });
   const search = Route.useSearch();
-  const range = ranges.rangeOf(search);
-  const filters = useMemo(() => parseRunFilters(search), [search]);
+  const { range, filters } = useRangeAndFilters();
   const { report, refetch } = usePageReport(runsQuery(range, filters), loaded);
   const repository = search.repo ?? "all";
   const result = search.result ?? "all";

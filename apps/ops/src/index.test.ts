@@ -129,6 +129,7 @@ describe("ops MCP server", () => {
       "rerun_install_task",
       "set_operator",
       "pause_routing",
+      "set_usage_limits",
       "check_price_file",
     ]);
   });
