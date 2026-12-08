@@ -14,9 +14,10 @@
 // Every entry walks the runner order on its own when the relay runs. Machines are left out: a
 // machine is held for its job from the walk until the job queues, so a relay that routes a whole
 // run up front would hold machines for jobs that start much later.
-import { RUNNER_KEYS } from "@relayrunner/runner-order";
+import { AUTO, RUNNER_KEYS } from "@relayrunner/runner-order";
 import { parse } from "yaml";
-import { context, scalar } from "./pipeline-context.ts";
+import { errorMessage } from "../errors.ts";
+import { context, isRecord, scalar } from "./pipeline-context.ts";
 
 export const BATCH_INPUT = "jobs";
 
@@ -47,7 +48,7 @@ export function relayBatch(contextData: unknown): RelayBatch | null {
   try {
     doc = parse(raw);
   } catch (error) {
-    return { error: `\`jobs\` isn't valid YAML (${firstLine(error)})` };
+    return { error: `\`jobs\` isn't valid YAML (${errorMessage(error).split("\n")[0]})` };
   }
   if (!isMapping(doc) || Object.keys(doc).length === 0)
     return { error: "`jobs` should map each job's name to its inputs, such as `test: auto`" };
@@ -69,7 +70,7 @@ export function relayBatch(contextData: unknown): RelayBatch | null {
 
 function readEntry(name: string, value: unknown): BatchEntry | { error: string } {
   // `test: auto`, or `test:` with nothing: the job's size comes from the Router page.
-  if (value === null || (typeof value === "string" && value.trim().toLowerCase() === "auto"))
+  if (value === null || (typeof value === "string" && value.trim().toLowerCase() === AUTO))
     return { name, inputs: new Map() };
   if (!isMapping(value))
     return { error: `\`${name}\` in \`jobs\` should be \`auto\` or a map of relay inputs` };
@@ -114,7 +115,4 @@ export const legName = (name: string, leg: number | undefined) =>
   leg === undefined ? name : `${name} (${leg + 1})`;
 
 const isMapping = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-const firstLine = (error: unknown) =>
-  (error instanceof Error ? error.message : String(error)).split("\n")[0];
+  isRecord(value) && !Array.isArray(value);

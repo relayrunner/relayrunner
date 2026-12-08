@@ -418,13 +418,16 @@ export class PickRunner extends DurableObject<Env> {
                 pickJobId: job.message.jobId ? `${job.message.jobId}:${name}` : null,
               }));
           const db = createDb(this.env.DB);
-          for (const pick of picks)
-            await recordPick(db, pick).catch((error) =>
-              log.error("pick.not_recorded", "pick not recorded", {
-                jobId: work.jobId,
-                error,
-              }),
-            );
+          await Promise.all(
+            picks.map((pick) =>
+              recordPick(db, pick).catch((error) =>
+                log.error("pick.not_recorded", "pick not recorded", {
+                  jobId: work.jobId,
+                  error,
+                }),
+              ),
+            ),
+          );
         }
         outcome = {
           ...outcome,
