@@ -19,6 +19,7 @@
  * (OPERATOR_PINGS_IGNORE_GITHUB_IDS): their signups, their personal account's install, and
  * workspaces where everyone is a test account or an operator.
  */
+import { relaysPerWindow } from "@relayrunner/activity";
 import { HOSTED_PROVIDER_IDS, providerName } from "@relayrunner/providers";
 import { and, asc, desc, eq, gte, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import { type Db, createDb, isMissingTable, schema } from "../db/index.ts";
@@ -159,6 +160,17 @@ export function pingKey(message: OperatorPingMessage): string | null {
   }
 }
 
+/** A workspace's name for a ping, or null when it's gone or one of ours. */
+async function workspaceName(db: Db, workspaceId: string, exclusions: () => Promise<Exclusions>) {
+  const [workspace] = await db
+    .select({ name: schema.workspace.name })
+    .from(schema.workspace)
+    .where(eq(schema.workspace.id, workspaceId))
+    .limit(1);
+  if (!workspace || (await exclusions()).ours.has(workspaceId)) return null;
+  return workspace.name;
+}
+
 /**
  * The Slack text for a queued ping, or null when there's nothing to say: the row is gone, it's
  * ours or a test account's, or it isn't a first. `exclusions` is loaded only when needed.
@@ -174,21 +186,18 @@ export async function renderOperatorPing(
     case "text":
       return message.text;
 
-    case "usage_limited":
+    case "usage_limited": {
+      const name = await workspaceName(db, message.workspaceId, exclusions);
+      if (!name) return null;
+      return `:no_entry: *${esc(name)}* passed its limit of ${relaysPerWindow(message)}: its jobs run on GitHub-hosted until the window resets`;
+    }
+
     case "outsized": {
-      const [workspace] = await db
-        .select({ name: schema.workspace.name })
-        .from(schema.workspace)
-        .where(eq(schema.workspace.id, message.workspaceId))
-        .limit(1);
-      if (!workspace || (await exclusions()).ours.has(message.workspaceId)) return null;
-      const name = `*${esc(workspace.name)}*`;
-      if (message.kind === "outsized") {
-        const share = Math.round((message.jobs / message.total) * 100);
-        return `:elephant: ${name} sent ${share}% of all jobs in the last 24 hours (${message.jobs.toLocaleString("en-US")} of ${message.total.toLocaleString("en-US")}, ${message.relays.toLocaleString("en-US")} relays)`;
-      }
-      const per = message.window === "day" ? "a day" : "a minute";
-      return `:no_entry: ${name} passed its limit of ${message.limit.toLocaleString("en-US")} relays ${per}: its jobs run on GitHub-hosted until the window resets`;
+      const name = await workspaceName(db, message.workspaceId, exclusions);
+      if (!name) return null;
+      const share = Math.round((message.jobs / message.total) * 100);
+      const n = (value: number) => value.toLocaleString("en-US");
+      return `:elephant: *${esc(name)}* sent ${share}% of all jobs in the last 24 hours (${n(message.jobs)} of ${n(message.total)}, ${n(message.relays)} relays)`;
     }
 
     case "signup": {

@@ -11,6 +11,7 @@
 import type { UsageOver, UsageWindow } from "@relayrunner/activity";
 import { eq } from "drizzle-orm";
 import { isMissingTable, schema, type Db } from "../db/index.ts";
+import { utcDayKey } from "../time.ts";
 import type { WalkOrder } from "./routing.ts";
 
 export type UsageLimits = Record<UsageWindow, number | null>;
@@ -20,21 +21,15 @@ export const DEFAULT_USAGE_LIMITS: UsageLimits = { minute: 600, day: 10_000 };
 
 const table = schema.workspaceUsageLimit;
 
-/** The workspace's own limits, or null when it has the defaults (or the table isn't there yet). */
-export async function ownUsageLimits(db: Db, workspaceId: string) {
+/** The limits the workspace's relays count against: its own, or the defaults (also until the table's migration has run). */
+export async function usageLimits(db: Db, workspaceId: string): Promise<UsageLimits> {
   try {
-    const [row] = await db.select().from(table).where(eq(table.workspaceId, workspaceId)).limit(1);
-    return row ?? null;
+    const [own] = await db.select().from(table).where(eq(table.workspaceId, workspaceId)).limit(1);
+    return own ? { minute: own.relaysPerMinute, day: own.relaysPerDay } : DEFAULT_USAGE_LIMITS;
   } catch (error) {
-    if (isMissingTable(error)) return null;
+    if (isMissingTable(error)) return DEFAULT_USAGE_LIMITS;
     throw error;
   }
-}
-
-/** The limits the workspace's relays count against. */
-export async function usageLimits(db: Db, workspaceId: string): Promise<UsageLimits> {
-  const own = await ownUsageLimits(db, workspaceId);
-  return own ? { minute: own.relaysPerMinute, day: own.relaysPerDay } : DEFAULT_USAGE_LIMITS;
 }
 
 /** Sets the workspace's own limits (null for no limit in a window), or `null` to go back to the defaults. */
@@ -58,17 +53,24 @@ export async function setUsageLimits(
   await db.insert(table).values(row).onConflictDoUpdate({ target: table.workspaceId, set: row });
 }
 
-/** The UTC day `now` falls in, as YYYY-MM-DD. */
-export const utcDay = (now: number) => new Date(now).toISOString().slice(0, 10);
-
-/** A workspace's relays so far in the current minute and UTC day. */
-export type UsageCount = { minute: number; minuteCount: number; day: string; dayCount: number };
+/**
+ * A workspace's relays so far in the current minute and UTC day, and the UTC day it last passed a
+ * limit (so it's told once a day).
+ */
+export type UsageCount = {
+  minute: number;
+  minuteCount: number;
+  day: string;
+  dayCount: number;
+  limitedDay?: string;
+};
 
 /** The count with one more relay at `now`, starting a window over when it has moved on. */
 export function countRelay(count: UsageCount | undefined, now: number): UsageCount {
   const minute = Math.floor(now / 60_000);
-  const day = utcDay(now);
+  const day = utcDayKey(now);
   return {
+    ...count,
     minute,
     minuteCount: count?.minute === minute ? count.minuteCount + 1 : 1,
     day,

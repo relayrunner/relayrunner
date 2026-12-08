@@ -58,11 +58,12 @@ export function accessText(provider: string, access: ProviderAccess | undefined)
 export function usageLimitText(usage: UsageOver | undefined): string {
   if (!usage)
     return "this workspace passed its relay limit, so only GitHub-hosted runners take its jobs for now";
-  const limit = usage.limit.toLocaleString("en-US");
-  return usage.window === "day"
-    ? `this workspace passed its limit of ${limit} relays a day, so only GitHub-hosted runners take its jobs until midnight UTC`
-    : `this workspace passed its limit of ${limit} relays a minute, so only GitHub-hosted runners take its jobs for the rest of the minute`;
+  return `this workspace passed its limit of ${relaysPerWindow(usage)}, so only GitHub-hosted runners take its jobs until ${usage.window === "day" ? "midnight UTC" : "the next minute"}`;
 }
+
+/** "10,000 relays a day": a workspace's relay limit. */
+export const relaysPerWindow = ({ window, limit }: UsageOver) =>
+  `${limit.toLocaleString("en-US")} relays ${PER_WINDOW[window]}`;
 
 /** "Depot is turned off in the runner order", for a turned_off skip. */
 export const turnedOffText = (provider: string) => `${provider} is turned off in the runner order`;

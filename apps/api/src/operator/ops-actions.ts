@@ -14,6 +14,7 @@ import type { Env } from "../env.ts";
 import { enqueueInstallationTasks } from "../github/installation-queue.ts";
 import { checkPrices } from "../providers/prices/price-check.ts";
 import { log } from "../log.ts";
+import { utcDayKey } from "../time.ts";
 import { base64url, fromBase64url } from "../base64url.ts";
 import { canonicalJson } from "../canonical-json.ts";
 import { checkRoleChange, setUserRole } from "./user-role.ts";
@@ -159,15 +160,10 @@ export const OPS_ACTIONS = {
       reason: z.string().trim().max(500).optional(),
     }),
     async preview({ db }, { workspaceId, paused }) {
-      const [[workspace], pause] = await Promise.all([
-        db
-          .select({ name: schema.workspace.name })
-          .from(schema.workspace)
-          .where(eq(schema.workspace.id, workspaceId))
-          .limit(1),
+      const [workspace, pause] = await Promise.all([
+        namedWorkspace(db, workspaceId),
         routingPaused(db, workspaceId),
       ]);
-      if (!workspace) throw new AppError("NOT_FOUND", { message: "No such workspace." });
       if (Boolean(pause) === paused)
         throw new AppError("INVALID_REQUEST", {
           message: `Routing for ${workspace.name} is already ${paused ? "paused" : "on"}.`,
@@ -199,37 +195,29 @@ export const OPS_ACTIONS = {
       z.object({ workspaceId: z.string().min(1), defaults: z.literal(true) }),
     ]),
     async preview({ env, db }, args) {
-      const [[workspace], current, count] = await Promise.all([
-        db
-          .select({ name: schema.workspace.name })
-          .from(schema.workspace)
-          .where(eq(schema.workspace.id, args.workspaceId))
-          .limit(1),
+      const [workspace, current, count] = await Promise.all([
+        namedWorkspace(db, args.workspaceId),
         usageLimits(db, args.workspaceId),
         env.ROUTER.getByName(args.workspaceId).usage(),
       ]);
-      if (!workspace) throw new AppError("NOT_FOUND", { message: "No such workspace." });
       const next =
         "defaults" in args
           ? DEFAULT_USAGE_LIMITS
           : { minute: args.relaysPerMinute, day: args.relaysPerDay };
-      const today = count?.day === new Date().toISOString().slice(0, 10) ? count.dayCount : 0;
+      const today = count?.day === utcDayKey(Date.now()) ? count.dayCount : 0;
       return `Set ${workspace.name}'s relay limits to ${limitsText(next)} (now ${limitsText(current)}; ${today.toLocaleString("en-US")} relays so far today, UTC). Past a limit, its jobs run on their GitHub-hosted label until the window resets. Takes effect within a minute.`;
     },
     async apply({ db, operatorId }, args) {
+      const limits =
+        "defaults" in args
+          ? DEFAULT_USAGE_LIMITS
+          : { minute: args.relaysPerMinute, day: args.relaysPerDay };
       await setUsageLimits(
         db,
         args.workspaceId,
-        "defaults" in args
-          ? null
-          : {
-              minute: args.relaysPerMinute,
-              day: args.relaysPerDay,
-              operatorId,
-              reason: args.reason ?? null,
-            },
+        "defaults" in args ? null : { ...limits, operatorId, reason: args.reason ?? null },
       );
-      return { workspaceId: args.workspaceId, limits: await usageLimits(db, args.workspaceId) };
+      return { workspaceId: args.workspaceId, limits };
     },
   }),
 
@@ -355,4 +343,15 @@ function limitsText(limits: UsageLimits) {
   const one = (limit: number | null, per: string) =>
     limit === null ? `no limit ${per}` : `${limit.toLocaleString("en-US")} ${per}`;
   return `${one(limits.minute, "a minute")} and ${one(limits.day, "a day")}`;
+}
+
+/** The workspace's name, for a preview; NOT_FOUND when there's no such workspace. */
+async function namedWorkspace(db: Db, workspaceId: string) {
+  const [workspace] = await db
+    .select({ name: schema.workspace.name })
+    .from(schema.workspace)
+    .where(eq(schema.workspace.id, workspaceId))
+    .limit(1);
+  if (!workspace) throw new AppError("NOT_FOUND", { message: "No such workspace." });
+  return workspace;
 }
