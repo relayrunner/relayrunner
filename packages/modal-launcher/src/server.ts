@@ -339,14 +339,29 @@ async function runCacheAgent(request: StartRequest, sandboxId: string) {
         { stdout: "pipe", stderr: "ignore", timeoutMs: request.timeoutMs },
       );
       let buffered = "";
+      const reader = follow.stdout.getReader();
       try {
-        for await (const chunk of follow.stdout) {
-          buffered += chunk;
+        for (;;) {
+          // No output, not even a heartbeat, for 15s: the stream is dead (Docker resetting the
+          // sandbox's network can do this). Drop it and follow again from the last line handled.
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const next = await Promise.race([
+            reader.read(),
+            new Promise<"stalled">((resolve) => {
+              timer = setTimeout(() => resolve("stalled"), 15_000);
+            }),
+          ]).finally(() => clearTimeout(timer));
+          if (next === "stalled") {
+            console.log(`[cache-agent] job ${request.jobId} stream stalled, following again`);
+            reader.cancel().catch(() => {});
+            break;
+          }
+          if (next.done) break;
+          buffered += next.value;
           let newline;
           while ((newline = buffered.indexOf("\n")) >= 0) {
-            const raw = buffered.slice(0, newline);
+            const line = buffered.slice(0, newline).trim();
             buffered = buffered.slice(newline + 1);
-            const line = raw.trim();
             if (!line) continue; // heartbeat
             handled++;
             await handleAgentLine(modal, sandbox, request, line, environment);
