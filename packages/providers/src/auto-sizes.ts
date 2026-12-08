@@ -208,6 +208,11 @@ const OTHER_LABELS: Partial<Record<ShapePlatform, Partial<Record<ProviderId, Siz
       sizes: [2, 4],
       label: (n) => (n === 2 ? "luxor-macos-26-mini" : "luxor-macos-26-small"),
     },
+    // InstaBox's macOS runners need a paid plan; the Free plan leaves them queued.
+    instabox: {
+      sizes: [6, 12],
+      label: (n) => (n === 6 ? "instabox-macos" : "instabox-macos-large"),
+    },
     github: one(3, "macos-latest"),
   },
 };

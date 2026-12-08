@@ -232,7 +232,7 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
         name: "Free",
         feeUsd: 0,
         included: "None",
-        limits: "1 machine, instabox-medium only",
+        limits: "1 machine, instabox-medium only, no macOS",
         trial: true,
       },
       {
@@ -256,11 +256,11 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
       { name: "Enterprise", feeUsd: null, included: "Custom", limits: "Custom" },
     ],
     limitsLabel: "At once",
-    note: "Usage is $0.004 per vCPU-hour plus $0.00225 per GiB-hour, billed per second, on top of the plan. Paid plans include a number of machine starts, and each CI job is one: Pro 30 a minute, 200 an hour and 500 a day (Builder 50, 700, 2,500; Team 100, 1,200, 6,000). Past the hour's or day's, jobs are blocked unless an admin allows extra starts at $0.05 each.",
-    platforms: ["x64"],
+    note: "Linux usage is $0.004 per vCPU-hour plus $0.00225 per GiB-hour, billed per second, on top of the plan. macOS jobs run on M6 Macs on paid plans at $0.04 a minute (instabox-macos) or $0.08 (instabox-macos-large, a whole Mac), billed per second with no minimum. Each CI job is one machine start: Free 3 a minute, 50 an hour and 100 a day; Pro 30, 200, 500; Builder 50, 700, 2,500; Team 100, 1,200, 6,000. A job over the minute or hour waits, and one over the day is refused, unless an admin on a paid plan allows extra starts at $0.05 each.",
+    platforms: ["x64", "mac"],
     connectUrl: "https://instabox.sh",
     source: "https://instabox.sh/docs/account/pricing",
-    checked: "2026-11-29",
+    checked: "2026-12-08",
   },
   lizard: {
     plans: [
