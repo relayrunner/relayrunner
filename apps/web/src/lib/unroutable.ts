@@ -46,6 +46,7 @@ const ROUTING_REASONS: Record<SkipReason | "not_in_order", string> = {
   provider_held: "provider would hold it",
   provider_no_access: "provider can't see the repo",
   turned_off: "turned off in the runner order",
+  usage_limit: "past the workspace's relay limit",
   not_in_order: "not in the runner order",
 };
 

@@ -21,6 +21,7 @@ import { integrationAlerts } from "../operator/integration-issues.ts";
 import { machineAlerts } from "../operator/machine-issues.ts";
 import { unsubscribeUrl } from "../unsubscribe.ts";
 import { unroutableAlerts } from "./routing-issues.ts";
+import { usageLimitAlerts } from "./usage-issues.ts";
 import { runnerAlerts } from "./runner-issues.ts";
 
 /** The email setting each problem falls under. */
@@ -36,6 +37,7 @@ const PROBLEM_TYPES = {
   "runner-removed": "runner-problem",
   "machine-unhealthy": "runner-problem",
   "jobs-unroutable": "routing-problem",
+  "usage-limited": "routing-problem",
 } as const satisfies Record<WorkspaceProblem["kind"], NotificationType>;
 
 /** The health alert sweep's next step: tells each workspace what's due for it. */
@@ -45,6 +47,7 @@ export async function alertWorkspaces(env: Env, db: Db, alerts: HealthAlert[]) {
     machineAlerts(env, db, alerts),
     runnerAlerts(db, alerts),
     unroutableAlerts(alerts),
+    usageLimitAlerts(alerts),
   ]);
   await sendWorkspaceAlerts(env, db, due.flat());
 }

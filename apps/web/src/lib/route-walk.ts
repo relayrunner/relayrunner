@@ -11,6 +11,7 @@ import {
   startsPerWindow,
   turnedOffText,
   unhealthyMachinesText,
+  usageLimitText,
   type RouteWalk,
 } from "@relayrunner/activity";
 import {
@@ -108,6 +109,10 @@ function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
       return noSizeText(key, step.vcpus, step.platform);
     case "turned_off":
       return `${RUNNER_LABELS[key]} turned off`;
+    case "usage_limit":
+      return step.usage?.window === "minute"
+        ? "past the workspace's relays-a-minute limit"
+        : "past the workspace's relays-a-day limit";
     case "not_configured":
       // Leaving a provider out of the relay is a choice, not news.
       return null;
@@ -167,6 +172,8 @@ function longSkip(walk: RouteWalk, step: SkippedStep): string {
       return noSizeText(key, step.vcpus, step.platform);
     case "turned_off":
       return turnedOffText(RUNNER_LABELS[key]);
+    case "usage_limit":
+      return usageLimitText(step.usage);
     case "not_configured":
       return `the relay doesn't set ${key}`;
   }

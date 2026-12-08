@@ -34,6 +34,7 @@ import {
 import { type FinishedRun, recordJobTiming, withTimeout } from "./job-timings.ts";
 import { lintTarget, startLintChecks } from "../checks/lint-check.ts";
 import { recordWorkflowJob, setJobMachine } from "./jobs.ts";
+import { pastJobCap } from "./job-cap.ts";
 import { noteMachineJob } from "./machine-outcomes.ts";
 import { containerRunnerAllowed, usesContainerRunner } from "../routing/container-runner.ts";
 import { recordPullRequest } from "./pull-requests.ts";
@@ -269,9 +270,14 @@ export async function processWebhook(
       // together.
       // A finished job's spans go out alongside, for workspaces that export traces (Settings →
       // Telemetry). The export never throws.
+      // Past the workspace's monthly job cap, only a finished job's timing is stored (job-cap.ts).
+      const light =
+        message.action !== "completed" &&
+        message.installationId !== null &&
+        (await pastJobCap(db, message.installationId));
       const [, finished] = await Promise.all([
         recordWorkflowJob(db, message, isPick, lookup),
-        recordJobTiming(db, message, lookup),
+        light ? null : recordJobTiming(db, message, lookup),
         exportJob(env, db, message),
       ]);
       // A routed job's minutes, once, for the Relay overview dashboard's job minutes chart.
@@ -298,8 +304,13 @@ export async function processWebhook(
     case "workflow_run":
       // The run's title, trigger and status, for the Runs page.
       const db = createDb(env.DB);
+      // Past the workspace's monthly job cap, only a finished run is stored (job-cap.ts).
+      const light =
+        message.action !== "completed" &&
+        message.installationId !== null &&
+        (await pastJobCap(db, message.installationId));
       // And a finished run's root span, for workspaces that export traces.
-      await Promise.all([recordWorkflowRun(db, message), exportRun(env, db, message)]);
+      await Promise.all([light || recordWorkflowRun(db, message), exportRun(env, db, message)]);
       // A failed run whose runner failed one of its routed jobs gets one more go.
       // And its failing tests go in the pull request's comment, which never throws.
       await Promise.all([retryFailedRun(env, message), updateFailingTestsComment(env, message)]);
