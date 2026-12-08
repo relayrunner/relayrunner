@@ -12,14 +12,15 @@ case "${1:-}" in
     echo "[relayrunner] dockerd didn't start:"; tail -20 /tmp/dockerd.log; exit 1
     ;;
   stop)
+    # SIGTERM can leave dockerd hanging for 10s or more in a Modal VM, so this kills it outright.
+    # That's a crash as far as Docker is concerned: its metadata (BoltDB, json files written by
+    # rename) is crash-safe, and the page cache still holds every write, so the data dir is
+    # consistent to copy or snapshot afterwards. The next dockerd start recovers it as after a crash.
     pgrep -x dockerd >/dev/null || exit 0
-    # Stop running containers first so dockerd has nothing to wait on, then ask it to exit.
     ids=$(docker ps -q 2>/dev/null); [ -n "$ids" ] && docker kill $ids >/dev/null 2>&1
-    pkill -x dockerd
-    for _ in $(seq 1 100); do pgrep -x dockerd >/dev/null || break; sleep 0.1; done
-    pgrep -x dockerd >/dev/null && { echo "[relayrunner] dockerd slow to stop, killing it"; pkill -9 -x dockerd; }
-    pkill -x containerd 2>/dev/null
-    for _ in $(seq 1 30); do pgrep -x containerd >/dev/null || break; sleep 0.1; done
-    pkill -9 -x containerd 2>/dev/null; exit 0
+    pkill -9 -x dockerd; pkill -9 -x containerd; pkill -9 -f containerd-shim 2>/dev/null
+    for _ in $(seq 1 50); do pgrep -x dockerd >/dev/null || pgrep -x containerd >/dev/null || break; sleep 0.1; done
+    sync
+    exit 0
     ;;
 esac

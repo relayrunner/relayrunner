@@ -36,8 +36,12 @@ export interface StartRequest {
   docker?: boolean;
   // Mount path -> Volume name, created when missing.
   volumes?: Record<string, string>;
-  // Let the image's cache hook save from any branch (RELAYRUNNER_CACHE_SAVE=1).
+  // This job may save the repo's cache (a trusted ref). Sets RELAYRUNNER_CACHE_SAVE=1 for the
+  // image's hooks, and in snapshot mode lets the launcher take the snapshot.
   cacheSave?: boolean;
+  // Snapshot mode: mount the Image published under this name at /var/lib/docker before the job,
+  // and with cacheSave, snapshot that directory after it and publish it under the same name.
+  snapshotCache?: { name: string };
   cpu: number;
   memoryMiB: number;
   timeoutMs: number;

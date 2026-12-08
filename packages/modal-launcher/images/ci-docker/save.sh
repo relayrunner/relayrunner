@@ -14,9 +14,13 @@ if [ "${RELAYRUNNER_CACHE_SAVE:-}" != 1 ] && { [ -z "$default" ] || [ "${GITHUB_
   exit 0
 fi
 
-if [ -f /tmp/cache.fp ] && /opt/relayrunner/fingerprint.sh | cmp -s - /tmp/cache.fp; then
-  echo "[relayrunner] cache: unchanged, nothing to save (checked in $(since "$start")s)"
-  exit 0
+if [ -f /tmp/cache.fp ]; then
+  /opt/relayrunner/fingerprint.sh > /tmp/cache.fp.after
+  if cmp -s /tmp/cache.fp /tmp/cache.fp.after; then
+    echo "[relayrunner] cache: unchanged, nothing to save (checked in $(since "$start")s)"
+    exit 0
+  fi
+  echo "[relayrunner] cache: changed since restore ($(diff /tmp/cache.fp /tmp/cache.fp.after | grep -c '^[<>]') entries), saving"
 fi
 
 parts=""

@@ -7,7 +7,7 @@
 // syntax.
 
 import { createServer, type IncomingMessage } from "node:http";
-import { ModalClient } from "modal";
+import { ModalClient, NotFoundError, type Sandbox } from "modal";
 import {
   type LauncherRequest,
   type LauncherResponse,
@@ -27,6 +27,15 @@ const JOB_TAG = "relayrunner_job";
 // exec'ing the runner the same way.
 const RUNNER_COMMAND =
   'if [ -x /opt/relayrunner/start.sh ]; then exec /opt/relayrunner/start.sh; fi; exec /home/runner/run.sh --jitconfig "$RUNNER_JIT_CONFIG"';
+
+// Snapshot mode (StartRequest.snapshotCache). The image's start script waits for `mounted` before it
+// starts Docker; its after-job hook writes `ready` ("save" or "skip") and waits for `saved`.
+const SNAPSHOT_PATH = "/var/lib/docker";
+const SNAPSHOT_FLAGS = "/tmp/relayrunner-cache";
+// Each save renews it, so a repo's cache goes away a week after its last trusted job, as
+// Blacksmith's sticky disks do.
+const SNAPSHOT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const SNAPSHOT_TIMEOUT_MS = 120_000;
 
 class LauncherError extends Error {
   reason: "auth" | "full" | "error";
@@ -102,14 +111,102 @@ async function start(request: StartRequest) {
       env: {
         RUNNER_ALLOW_RUNASROOT: "1",
         ...(request.cacheSave ? { RELAYRUNNER_CACHE_SAVE: "1" } : {}),
+        ...(request.snapshotCache ? { RELAYRUNNER_CACHE_MODE: "snapshot" } : {}),
       },
       tags: { [WORKSPACE_TAG]: request.workspaceId, [JOB_TAG]: String(request.jobId) },
     });
+    if (request.snapshotCache) {
+      await mountSnapshot(modal, sandbox, request.snapshotCache.name, environment);
+      if (request.cacheSave) void saveSnapshotAfterJob(request, sandbox.sandboxId);
+    }
     return { ok: true as const, sandboxId: sandbox.sandboxId, running: live + 1 };
   } finally {
     modal.close();
   }
 }
+
+// Writes one of the snapshot-mode flag files in the sandbox.
+async function flag(sandbox: Sandbox, name: string, text: string) {
+  const proc = await sandbox.exec(
+    [
+      "bash",
+      "-c",
+      `mkdir -p ${SNAPSHOT_FLAGS} && printf '%s' "$0" > ${SNAPSHOT_FLAGS}/${name}`,
+      text,
+    ],
+    { stdout: "ignore", stderr: "ignore" },
+  );
+  await proc.wait();
+}
+
+// Mounts the repo's last snapshot before the job starts. A failure only costs the job its cache.
+async function mountSnapshot(
+  modal: ModalClient,
+  sandbox: Sandbox,
+  name: string,
+  environment: { environment?: string },
+) {
+  const started = Date.now();
+  let status: string;
+  try {
+    const image = await modal.images.fromName(name, environment);
+    await (await sandbox.exec(["mkdir", "-p", SNAPSHOT_PATH])).wait();
+    await sandbox.mountImage(SNAPSHOT_PATH, image);
+    status = `restored snapshot ${image.imageId} in ${seconds(started)}s`;
+  } catch (error) {
+    status =
+      error instanceof NotFoundError
+        ? "cold (no snapshot saved for this repo yet)"
+        : `couldn't mount the snapshot: ${error instanceof Error ? error.message : String(error)}`;
+  }
+  await flag(sandbox, "mounted", status).catch(() => {});
+  console.log(`[snapshot] ${name}: ${status}`);
+}
+
+// Runs in the background for the life of the job: once the after-job hook has stopped Docker and
+// asked for a save, snapshots /var/lib/docker and publishes it as the repo's cache. Only jobs the
+// API trusts to save get this, and it happens outside the sandbox, so a job can't save on its own.
+async function saveSnapshotAfterJob(request: StartRequest, sandboxId: string) {
+  const name = request.snapshotCache!.name;
+  const modal = client(request.credentials);
+  try {
+    const sandbox = await modal.sandboxes.fromId(sandboxId);
+    const waiting = await sandbox.exec(
+      [
+        "bash",
+        "-c",
+        `until [ -f ${SNAPSHOT_FLAGS}/ready ]; do sleep 0.2; done; cat ${SNAPSHOT_FLAGS}/ready`,
+      ],
+      { stdout: "pipe", stderr: "ignore", timeoutMs: request.timeoutMs },
+    );
+    const [answer] = await Promise.all([waiting.stdout.readText(), waiting.wait()]);
+    if (answer.trim() !== "save") return;
+    const started = Date.now();
+    let result: string;
+    try {
+      const image = await sandbox.snapshotDirectory(SNAPSHOT_PATH, {
+        ttlMs: SNAPSHOT_TTL_MS,
+        timeoutMs: SNAPSHOT_TIMEOUT_MS,
+      });
+      const snapshotted = seconds(started);
+      await image.publish(name);
+      result = `saved snapshot ${image.imageId} (snapshot ${snapshotted}s, publish ${seconds(started)}s total)`;
+    } catch (error) {
+      result = `snapshot failed: ${error instanceof Error ? error.message : String(error)}`;
+    }
+    console.log(`[snapshot] ${name}: ${result}`);
+    await flag(sandbox, "saved", result);
+  } catch (error) {
+    // The sandbox ended first (job cancelled, timed out), or Modal was unreachable.
+    console.log(
+      `[snapshot] ${name}: no save: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  } finally {
+    modal.close();
+  }
+}
+
+const seconds = (since: number) => ((Date.now() - since) / 1000).toFixed(1);
 
 async function handle(request: LauncherRequest): Promise<LauncherResponse> {
   if (request.kind === "verify") {

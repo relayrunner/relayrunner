@@ -11,7 +11,15 @@ const NAME = "relayrunner-ci-docker";
 const BASE = "ghcr.io/actions/actions-runner:2.338.2";
 const DOCKER = "27.5.1";
 const BUILDX = "0.21.2";
-const FILES = ["start.sh", "dockerd.sh", "restore.sh", "save.sh", "fingerprint.sh"];
+const FILES = [
+  "start.sh",
+  "dockerd.sh",
+  "restore.sh",
+  "save.sh",
+  "fingerprint.sh",
+  "snapshot-status.sh",
+  "snapshot-save.sh",
+];
 
 const dir = new URL("../images/ci-docker/", import.meta.url);
 const copy = FILES.map((file) => {

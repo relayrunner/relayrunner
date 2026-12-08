@@ -30,6 +30,8 @@ export const usesModalRunner = (labels: string[]) => hasLabels(labels, [MODAL_LA
 //   modal-vm            Modal's VM runtime instead of gVisor (what Modal recommends for Docker)
 //   modal-docker        Modal's alpha Docker support on gVisor
 //   modal-cache         mount a Modal Volume for the job's repo at /cache
+//   modal-cache-snapshot  keep the repo's Docker data dir as a Modal directory snapshot, mounted
+//                       before each job and re-taken after jobs that may save
 //   modal-cache-save    let this job save the cache from any branch (normally only the default
 //                       branch saves); for experiments on a feature branch
 const IMAGE_PREFIX = "modal-image-";
@@ -41,6 +43,7 @@ export interface ModalOptions {
   docker?: true;
   volumes?: Record<string, string>;
   cacheSave?: true;
+  snapshotCache?: { name: string };
 }
 
 /** The sandbox a job's labels ask for. Unknown labels are left for GitHub to match. */
@@ -53,6 +56,9 @@ export function modalOptions(labels: string[], repo: string): ModalOptions {
     ...(lower.includes("modal-docker") ? { docker: true as const } : {}),
     ...(lower.includes("modal-cache")
       ? { volumes: { [MODAL_CACHE_PATH]: cacheVolumeName(repo) } }
+      : {}),
+    ...(lower.includes("modal-cache-snapshot")
+      ? { snapshotCache: { name: cacheVolumeName(repo) } }
       : {}),
     ...(lower.includes("modal-cache-save") ? { cacheSave: true as const } : {}),
   };
