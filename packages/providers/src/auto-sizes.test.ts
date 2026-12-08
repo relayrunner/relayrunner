@@ -49,6 +49,10 @@ describe("labelForSize", () => {
     ["luxor", 8, null],
     ["flamewill", 2, null],
     ["homemade", 4, null],
+    ["jog", 2, "jog-2vcpu"],
+    ["jog", 6, "jog-8vcpu"],
+    ["jog", 32, "jog-32vcpu"],
+    ["jog", 64, null],
     ["github", 2, "ubuntu-latest"],
     ["github", 1, "ubuntu-slim"],
     ["github", 4, null],
@@ -171,6 +175,7 @@ describe("labelForShape", () => {
       "luxor",
       "flamewill",
       "homemade",
+      "jog",
     ] as const)
       for (const vcpus of [1, 2, 4, 8, 16, 32, 64]) {
         const label = labelForShape(provider, platform, vcpus, { runId: 1 });

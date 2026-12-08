@@ -28,8 +28,8 @@ export function FreeMinutesMeter({
 }) {
   const { usedMinutes: used, quotaMinutes: quota, burnRatePerHour } = minutes;
   const full = used >= quota;
-  // Blacksmith and Checklane count free minutes as 2-vCPU minutes, so a 4-vCPU minute uses two.
-  const unit = provider === "blacksmith" || provider === "checklane" ? "2-vCPU min" : "min";
+  // Blacksmith, Checklane and Jog count free minutes as 2-vCPU minutes, so a 4-vCPU minute uses two.
+  const unit = provider === "groundbox" ? "min" : "2-vCPU min";
   const pace = full
     ? `${count(used - quota)} ${unit} past free`
     : burnRatePerHour
