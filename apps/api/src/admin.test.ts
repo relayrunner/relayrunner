@@ -119,6 +119,47 @@ describe("/api/admin", () => {
     expect((await call("/workspaces/nope/rate-limit", op.cookie)).status).toBe(404);
   });
 
+  test("counts each workspace's relay jobs in a range from route_decision", async () => {
+    const op = await operator();
+    const { workspace } = await testing.createWorkspace(
+      env,
+      op.cookie,
+      "Initech",
+      "initech-routed",
+    );
+    const now = Date.now();
+    const insert = env.DB.prepare(
+      "insert into route_decision (workspace_id, repository_id, run_id, run_attempt, pick_job_id, step, skipped, not_in_order, machine, github, created_at) values (?1, 2, ?2, 1, ?3, ?4, '[]', '[]', '[]', '[]', ?5)",
+    );
+    await env.DB.batch([
+      insert.bind(workspace.id, 1, "a", "machine", now - 60_000),
+      insert.bind(workspace.id, 1, "b", "machine", now - 60_000),
+      insert.bind(workspace.id, 2, "c", "blacksmith", now - 3 * 86_400_000),
+      insert.bind(workspace.id, 3, "d", null, now - 60_000),
+      // Outside 7 days, inside 30.
+      insert.bind(workspace.id, 4, "e", "github", now - 10 * 86_400_000),
+    ]);
+    type Routed = { range: string; workspaces: Record<string, unknown> };
+    const week = (await (await call("/workspaces/routed", op.cookie)).json()) as Routed;
+    expect(week.range).toBe("7d");
+    expect(week.workspaces[workspace.id]).toEqual({ routed: 3, machine: 2, notRouted: 1 });
+    const day = (await (await call("/workspaces/routed?range=24h", op.cookie)).json()) as Routed;
+    expect(day.workspaces[workspace.id]).toEqual({ routed: 2, machine: 2, notRouted: 1 });
+    const month = (await (await call("/workspaces/routed?range=30d", op.cookie)).json()) as Routed;
+    expect(month.workspaces[workspace.id]).toEqual({ routed: 4, machine: 2, notRouted: 1 });
+    expect((await call("/workspaces/routed?range=1y", op.cookie)).status).toBe(400);
+
+    // Reads a range of route_decision_created_idx, not the whole table.
+    const plan = await env.DB.prepare(
+      "explain query plan select workspace_id, count(step), sum(step = 'machine'), sum(step is null) from route_decision where created_at >= ?1 and created_at < ?2 group by workspace_id",
+    )
+      .bind(now - 7 * 86_400_000, now)
+      .all<{ detail: string }>();
+    expect(plan.results.map((row) => row.detail).join("\n")).toContain(
+      "route_decision_created_idx (created_at>? AND created_at<?)",
+    );
+  });
+
   test("lists users and workspaces", async () => {
     const op = await operator();
     const { workspace } = await testing.createWorkspace(env, op.cookie, "Initech", "initech");

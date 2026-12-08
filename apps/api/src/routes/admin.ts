@@ -7,7 +7,7 @@
 import { count, desc, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
-import { machineMilestones } from "../operator/admin-adoption.ts";
+import { machineMilestones, routedJobs } from "../operator/admin-adoption.ts";
 import { routingReport } from "../operator/admin-routing.ts";
 import {
   JobsQuery as WorkspaceJobsQuery,
@@ -34,6 +34,7 @@ import { log } from "../log.ts";
 
 const RoleBody = z.object({ role: z.enum(USER_ROLES).nullable() });
 const DeleteBody = z.object({ uninstallGitHubApp: z.boolean().default(false) });
+const RoutedQuery = WorkspaceJobsQuery.pick({ range: true });
 const JobsQuery = z.object({
   days: z.coerce
     .number()
@@ -124,6 +125,15 @@ export const adminRoutes = new Hono<AppEnv>()
       workspace: deleted,
     });
     return c.json({ workspace: deleted });
+  })
+  // Each workspace's relay jobs in a range, for Admin › Workspaces' Routed columns. Read apart from
+  // the list so changing the range only re-runs this count. Before /workspaces/:id, which would
+  // otherwise take "routed" as an id.
+  .get("/workspaces/routed", async (c) => {
+    const query = RoutedQuery.safeParse(c.req.query());
+    if (!query.success) throw new AppError("INVALID_REQUEST");
+    const range = query.data.range;
+    return c.json({ range, workspaces: await routedJobs(createDb(c.env.DB), range) });
   })
   // One workspace (src/operator/admin-workspace.ts): members and machines, then its jobs chart and
   // GitHub rate limit, each read on its own so a slow one doesn't hold up the page.

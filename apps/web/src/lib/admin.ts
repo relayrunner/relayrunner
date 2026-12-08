@@ -5,6 +5,7 @@ import type {
 } from "@relayrunner/providers/catalog";
 import { api } from "@/lib/api";
 import type { Setup } from "@/lib/admin-setup";
+import type { WorkspaceRange } from "@/lib/admin-workspace";
 import type {
   AdminPriceRow,
   AdminRate,
@@ -58,6 +59,23 @@ export function setUserRole(id: string, role: UserRole) {
 
 export function listWorkspaces() {
   return api<{ workspaces: AdminWorkspace[] }>("/admin/workspaces");
+}
+
+/** A workspace's relay jobs in a range (GET /api/admin/workspaces/routed). */
+export type RoutedJobs = {
+  /** Jobs the Router picked a runner for. */
+  routed: number;
+  /** How many of those went to a machine. */
+  machine: number;
+  /** Relay jobs that found no runner, not counted in `routed`. */
+  notRouted: number;
+};
+
+/** Every workspace's relay jobs in `range`, by workspace id. Workspaces with none are left out. */
+export function listRoutedJobs(range: WorkspaceRange) {
+  return api<{ range: WorkspaceRange; workspaces: Record<string, RoutedJobs> }>(
+    `/admin/workspaces/routed?range=${range}`,
+  );
 }
 
 export function deleteWorkspace(id: string, uninstallGitHubApp: boolean) {

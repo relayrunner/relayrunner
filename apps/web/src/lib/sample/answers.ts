@@ -14,6 +14,7 @@ import type { RunJob } from "@/lib/runs";
 import { FILTER_KEYS, type SignalFilter, type SignalId } from "@/lib/signals";
 import { sampleActionsUsage } from "./actions-usage";
 import { sampleRoutingHealth } from "./admin-routing";
+import { sampleAdminWorkspaces, sampleRoutedJobs } from "./admin-workspaces";
 import {
   sampleAdminWorkspace,
   sampleWorkspaceJobs,
@@ -180,6 +181,11 @@ const ANSWERS: [RegExp, Answer][] = [
     }),
   ],
   [/^\/admin\/providers$/, () => ({ providers: SAMPLE_CATALOG, workspaces: {} })],
+  [/^\/admin\/workspaces$/, () => sampleAdminWorkspaces()],
+  [
+    /^\/admin\/workspaces\/routed$/,
+    (_, q) => sampleRoutedJobs((q.get("range") ?? "7d") as WorkspaceRange),
+  ],
   [
     /^\/admin\/workspaces\/([^/]+)\/jobs$/,
     (_, q) => sampleWorkspaceJobs(q.get("range") as WorkspaceRange),

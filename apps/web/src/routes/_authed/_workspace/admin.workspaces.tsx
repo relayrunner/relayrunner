@@ -1,11 +1,13 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { EllipsisIcon, Trash2Icon } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AdminDeleteDialog } from "@/components/admin-delete-dialog";
+import { Count } from "@/components/count";
 import { PageHeader } from "@/components/page-header";
+import { OptionPicker } from "@/components/range-picker";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { createCellContext, DataTable, dataTableColumns } from "@/components/ui/data-table";
+import { createCellContext, DataTable, dataTableColumns, NUM } from "@/components/ui/data-table";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -17,7 +19,15 @@ import { timeAgo } from "@/lib/activity";
 import { setupSteps, type SetupStep } from "@/lib/admin-setup";
 import { cn } from "@/lib/utils";
 import { WorkspaceMark } from "@/components/workspace-menu";
-import { deleteWorkspace, deletedNotice, listWorkspaces, type AdminWorkspace } from "@/lib/admin";
+import {
+  deleteWorkspace,
+  deletedNotice,
+  listRoutedJobs,
+  listWorkspaces,
+  type AdminWorkspace,
+  type RoutedJobs,
+} from "@/lib/admin";
+import type { WorkspaceRange } from "@/lib/admin-workspace";
 import { ROLE_LABELS, type Role } from "@/lib/roles";
 import { formatTime } from "@/lib/time-zone";
 
@@ -38,6 +48,24 @@ function WorkspacesPage() {
     [workspaces, showInternal],
   );
 
+  const [range, setRange] = useState<WorkspaceRange>("7d");
+  const [routed, setRouted] = useState<Record<string, RoutedJobs> | null>(null);
+  useEffect(() => {
+    let live = true;
+    listRoutedJobs(range).then(
+      (next) => live && setRouted(next.workspaces),
+      () => live && setRouted(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [range]);
+  const rows = useMemo(
+    () =>
+      shown.map((w): WorkspaceRow => ({ ...w, routed: routed ? (routed[w.id] ?? NONE) : null })),
+    [shown, routed],
+  );
+
   function startDelete(target: AdminWorkspace) {
     setNotice(null);
     setDeleting(target);
@@ -54,7 +82,8 @@ function WorkspacesPage() {
       <PageHeader title="Workspaces">
         Every workspace, newest first, with its members, connected GitHub accounts, and how far it
         got with setup. A setup step shows amber when it hasn't happened a day after the one before
-        it. Delete is for repeating sign-up and onboarding tests.
+        it. Routed counts the relay jobs the Router picked a runner for in the range. Delete is for
+        repeating sign-up and onboarding tests.
       </PageHeader>
 
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-sm text-muted-foreground">
@@ -69,6 +98,15 @@ function WorkspacesPage() {
             Show our own workspaces ({internalCount}), where every member is an operator
           </label>
         )}
+        <div className="ml-auto flex items-center gap-2">
+          Routed in
+          <OptionPicker
+            label="Routed range"
+            options={RANGE_OPTIONS}
+            value={range}
+            onChange={setRange}
+          />
+        </div>
       </div>
 
       {notice && (
@@ -81,7 +119,7 @@ function WorkspacesPage() {
         <TooltipProvider delayDuration={150}>
           <DataTable
             columns={columns}
-            data={shown}
+            data={rows}
             getRowId={(w) => w.id}
             initialSorting={[{ id: "createdAt", desc: true }]}
             empty="No workspaces yet."
@@ -112,7 +150,20 @@ const [WorkspaceActions, useWorkspaceActions] = createCellContext<{
 
 const TOP = { className: "py-3 align-top" };
 
-const column = dataTableColumns<AdminWorkspace>();
+/** A workspace with its relay jobs in the picked range: null while they load. */
+type WorkspaceRow = AdminWorkspace & { routed: RoutedJobs | null };
+
+const NONE: RoutedJobs = { routed: 0, machine: 0, notRouted: 0 };
+
+const RANGE_OPTIONS = [
+  { value: "24h" as const, label: "24h" },
+  { value: "7d" as const, label: "7d" },
+  { value: "30d" as const, label: "30d" },
+];
+
+const ROUTED_CELL = { ...NUM, className: `${NUM.className} py-3 align-top` };
+
+const column = dataTableColumns<WorkspaceRow>();
 const columns = column.columns([
   column.accessor("name", {
     header: "Workspace",
@@ -170,6 +221,30 @@ const columns = column.columns([
     meta: TOP,
     cell: ({ row }) => <SetupDots steps={setupSteps(row.original.setup)} />,
   }),
+  column.accessor((w) => w.routed?.routed ?? -1, {
+    id: "routed",
+    header: "Routed",
+    sortFn: "basic",
+    sortDescFirst: true,
+    meta: ROUTED_CELL,
+    cell: ({ row }) => <RoutedCount jobs={row.original.routed} />,
+  }),
+  column.accessor((w) => (w.routed?.routed ? w.routed.machine / w.routed.routed : -1), {
+    id: "onMachine",
+    header: "On machine",
+    sortFn: "basic",
+    sortDescFirst: true,
+    meta: ROUTED_CELL,
+    cell: ({ row }) => {
+      const jobs = row.original.routed;
+      if (!jobs?.routed) return <span className="text-muted-foreground">—</span>;
+      return (
+        <span title={`${jobs.machine} of ${jobs.routed} routed jobs ran on a machine`}>
+          {Math.round((jobs.machine / jobs.routed) * 100)}%
+        </span>
+      );
+    },
+  }),
   column.accessor("createdAt", {
     header: "Created",
     sortFn: "text",
@@ -201,6 +276,25 @@ function MoreActions({ workspace }: { workspace: AdminWorkspace }) {
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** Routed jobs, with the ones that found no runner noted on hover. */
+function RoutedCount({ jobs }: { jobs: RoutedJobs | null }) {
+  if (!jobs) return <span className="text-muted-foreground">…</span>;
+  if (!jobs.routed && !jobs.notRouted) return <span className="text-muted-foreground">0</span>;
+  return (
+    <span className="inline-flex items-baseline gap-1.5">
+      <Count value={jobs.routed} />
+      {jobs.notRouted > 0 && (
+        <span
+          className="text-xs text-destructive"
+          title={`${jobs.notRouted} more ${jobs.notRouted === 1 ? "job" : "jobs"} found no runner`}
+        >
+          +{jobs.notRouted} not routed
+        </span>
+      )}
+    </span>
   );
 }
 
