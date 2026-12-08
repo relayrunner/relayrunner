@@ -76,11 +76,31 @@ export async function runnerImage(
   const key = `${environment.environment ?? ""}|${ref?.trim() || DEFAULT_BASE}`;
   let id = built.get(key);
   if (!id) {
-    id = baseImage(modal, ref, environment)
-      .then((base) => base.dockerfileCommands(runnerLayer()).build(app))
-      .then((image) => image.imageId);
+    id = baseImage(modal, ref, environment).then(async (base) => {
+      try {
+        return (await base.dockerfileCommands(runnerLayer()).build(app)).imageId;
+      } catch (error) {
+        // Modal's build error leaves out the build's output, so say why when it's the usual reason.
+        if (!(await hasRunner(modal, app, base))) throw new Error(NO_RUNNER, { cause: error });
+        throw error;
+      }
+    });
     built.set(key, id);
     id.catch(() => built.delete(key));
   }
   return modal.images.fromId(await id);
+}
+
+// Whether the base has GitHub's runner, checked in a short sandbox. Counts as yes when the check
+// itself can't run, so the build's own error is reported instead.
+async function hasRunner(modal: ModalClient, app: App, base: Image) {
+  try {
+    const sandbox = await modal.sandboxes.create(app, base, {
+      command: ["test", "-x", "/home/runner/run.sh"],
+      timeoutMs: 60_000,
+    });
+    return (await sandbox.wait()) === 0;
+  } catch {
+    return true;
+  }
 }
