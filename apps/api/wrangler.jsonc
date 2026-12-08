@@ -419,7 +419,7 @@
         {
           "binding": "DB",
           "database_name": "relayrunner-staging",
-          "database_id": "00000000-0000-0000-0000-000000000000",
+          "database_id": "9665091a-6a8f-4a44-8b9e-1c23fd1f71c9",
           "migrations_dir": "migrations",
         },
       ],
