@@ -6,6 +6,7 @@
 // container. Node runs this file as TypeScript directly (type stripping), so it uses no TS-only
 // syntax.
 
+import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import { ModalClient, NotFoundError, type Sandbox } from "modal";
 import {
@@ -115,6 +116,7 @@ async function start(request: StartRequest) {
       },
       tags: { [WORKSPACE_TAG]: request.workspaceId, [JOB_TAG]: String(request.jobId) },
     });
+    if (request.cacheAgent) void runCacheAgent(request, sandbox.sandboxId);
     if (request.snapshotCache) {
       await mountSnapshot(modal, sandbox, request.snapshotCache.name, environment);
       if (request.cacheSave) void saveSnapshotAfterJob(request, sandbox.sandboxId);
@@ -200,6 +202,139 @@ async function saveSnapshotAfterJob(request: StartRequest, sandboxId: string) {
     // The sandbox ended first (job cancelled, timed out), or Modal was unreachable.
     console.log(
       `[snapshot] ${name}: no save: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  } finally {
+    modal.close();
+  }
+}
+
+// The cache agent (StartRequest.cacheAgent): for the life of the job, the launcher follows a request
+// file in the sandbox. The cache action appends one JSON line per request, and the agent answers each
+// in its own file:
+//   {"id":"1","op":"mount","key":"npm","path":"/root/.npm"}   mount the key's last snapshot (or an
+//                                                             empty directory) at path
+//   {"id":"2","op":"snapshot","key":"npm","path":"/root/.npm"} snapshot path and publish it as the
+//                                                             key's cache; only when the job may save
+// Snapshots are taken out here, with the workspace's token, so a job can ask but never save alone.
+const AGENT_DIR = "/tmp/relayrunner-cache";
+
+interface AgentRequest {
+  id: string;
+  op: "mount" | "snapshot";
+  key: string;
+  path: string;
+}
+
+// One published Image per repo and key. Modal names allow letters, digits, `-`, `_` and `.`.
+function cacheImageName(prefix: string, key: string) {
+  const hash = createHash("sha256").update(key).digest("hex").slice(0, 12);
+  const slug = key
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]/g, "-")
+    .slice(0, 16);
+  return `${prefix.slice(0, 64 - slug.length - hash.length - 2)}-${slug}-${hash}`;
+}
+
+async function writeAgentFile(sandbox: Sandbox, name: string, body: string) {
+  const proc = await sandbox.exec(
+    [
+      "bash",
+      "-c",
+      `mkdir -p ${AGENT_DIR} && printf '%s' "$0" | base64 -d > ${AGENT_DIR}/${name}.tmp && mv ${AGENT_DIR}/${name}.tmp ${AGENT_DIR}/${name}`,
+      Buffer.from(body).toString("base64"),
+    ],
+    { stdout: "ignore", stderr: "ignore" },
+  );
+  await proc.wait();
+}
+
+async function answerAgent(
+  modal: ModalClient,
+  sandbox: Sandbox,
+  request: StartRequest,
+  ask: AgentRequest,
+  environment: { environment?: string },
+) {
+  const name = cacheImageName(request.cacheAgent!.prefix, ask.key);
+  const started = Date.now();
+  if (ask.op === "mount") {
+    let image;
+    try {
+      image = await modal.images.fromName(name, environment);
+    } catch (error) {
+      if (!(error instanceof NotFoundError)) throw error;
+    }
+    await sandbox.mountImage(ask.path, image);
+    return {
+      ok: true,
+      state: image ? "warm" : "cold",
+      image: image?.imageId,
+      seconds: seconds(started),
+    };
+  }
+  if (!request.cacheSave)
+    return { ok: false, skipped: "this job can't save the cache (untrusted ref)" };
+  const image = await sandbox.snapshotDirectory(ask.path, {
+    ttlMs: SNAPSHOT_TTL_MS,
+    timeoutMs: SNAPSHOT_TIMEOUT_MS,
+  });
+  const snapshotted = seconds(started);
+  await image.publish(name);
+  return {
+    ok: true,
+    image: image.imageId,
+    snapshotSeconds: snapshotted,
+    seconds: seconds(started),
+  };
+}
+
+async function runCacheAgent(request: StartRequest, sandboxId: string) {
+  const modal = client(request.credentials);
+  const environment = request.credentials.environment
+    ? { environment: request.credentials.environment }
+    : {};
+  try {
+    const sandbox = await modal.sandboxes.fromId(sandboxId);
+    await writeAgentFile(sandbox, "agent", JSON.stringify({ save: !!request.cacheSave }));
+    const follow = await sandbox.exec(
+      [
+        "bash",
+        "-c",
+        `mkdir -p ${AGENT_DIR} && touch ${AGENT_DIR}/requests && exec tail -n +1 -F ${AGENT_DIR}/requests`,
+      ],
+      { stdout: "pipe", stderr: "ignore", timeoutMs: request.timeoutMs },
+    );
+    let buffered = "";
+    for await (const chunk of follow.stdout) {
+      buffered += chunk;
+      let newline;
+      while ((newline = buffered.indexOf("\n")) >= 0) {
+        const line = buffered.slice(0, newline).trim();
+        buffered = buffered.slice(newline + 1);
+        if (!line) continue;
+        let ask: AgentRequest;
+        try {
+          ask = JSON.parse(line) as AgentRequest;
+        } catch {
+          continue;
+        }
+        if (!/^[\w.-]{1,32}$/.test(ask.id) || !ask.path?.startsWith("/") || !ask.key) continue;
+        let answer: Record<string, unknown>;
+        try {
+          answer = await answerAgent(modal, sandbox, request, ask, environment);
+        } catch (error) {
+          answer = { ok: false, error: error instanceof Error ? error.message : String(error) };
+        }
+        console.log(
+          `[cache-agent] job ${request.jobId} ${ask.op} ${ask.key}: ${JSON.stringify(answer)}`,
+        );
+        await writeAgentFile(sandbox, `done-${ask.id}`, JSON.stringify(answer));
+      }
+    }
+  } catch (error) {
+    // The sandbox ended (the job finished, was cancelled or timed out), or Modal was unreachable.
+    console.log(
+      `[cache-agent] job ${request.jobId} ended: ${error instanceof Error ? error.message : String(error)}`,
     );
   } finally {
     modal.close();

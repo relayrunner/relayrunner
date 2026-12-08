@@ -42,6 +42,9 @@ export interface StartRequest {
   // Snapshot mode: mount the Image published under this name at /var/lib/docker before the job,
   // and with cacheSave, snapshot that directory after it and publish it under the same name.
   snapshotCache?: { name: string };
+  // Run the cache agent for the job (see server.ts): mounts and snapshots that the cache action asks
+  // for, under Image names that start with prefix (one per repo).
+  cacheAgent?: { prefix: string };
   cpu: number;
   memoryMiB: number;
   timeoutMs: number;
