@@ -91,7 +91,7 @@
         { "binding": "API", "service": "relayrunner-api-staging" },
         { "binding": "WEBHOOKS", "service": "relayrunner-webhooks-staging" },
       ],
-      // The "relayrunner staging admin" Access app's AUD (staging.relayrunner.dev/admin).
+      // The "relayrunner staging" Access app's AUD (the whole staging.relayrunner.dev host).
       "vars": {
         "ACCESS_TEAM_DOMAIN": "relayrunner.cloudflareaccess.com",
         "ACCESS_AUD": "",

@@ -380,8 +380,8 @@
         "GITHUB_APP_CLIENT_ID": "Iv23liZBbHJCvjgMWMom",
         "GITHUB_CHECKS_APP_ID": "",
         "GITHUB_SPEND_APP_ID": "",
-        // The "relayrunner staging admin" Access app (staging.relayrunner.dev/admin and /api/admin).
-        // Its own AUD, so a staging branch never holds a JWT production's admin API accepts.
+        // The "relayrunner staging" Access app, on the whole staging.relayrunner.dev host. Its own
+        // AUD, so a staging branch never holds a JWT production's admin API accepts.
         "ACCESS_TEAM_DOMAIN": "relayrunner.cloudflareaccess.com",
         "ACCESS_AUD": "",
         "DEAD_LETTER_ALERT_THRESHOLD": "10",

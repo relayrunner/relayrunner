@@ -1,6 +1,6 @@
 # Staging
 
-Staging is a second copy of the dashboard, API and webhooks Workers at https://staging.relayrunner.dev, with its own D1 database, queues and GitHub App. Use it to try a branch end to end (webhooks, routing, Durable Objects, containers, migrations) before it merges.
+Staging is a second copy of the dashboard, API and webhooks Workers at https://staging.relayrunner.dev, with its own D1 database, queues and GitHub App. Cloudflare Access lets only the RelayRunner team in, apart from the webhook and CLI paths. Use it to try a branch end to end (webhooks, routing, Durable Objects, containers, migrations) before it merges.
 
 ## Deploy a branch
 
@@ -66,5 +66,7 @@ The workflow's token needs, on the RelayRunner account: Workers Scripts Edit, Wo
 3. Store its private key and webhook secret in the Secrets Store under the names above, and set its client secret: `pnpm --filter @relayrunner/api exec wrangler secret put GITHUB_APP_CLIENT_SECRET --env staging`.
 4. Put the App's ID, client ID and slug into `env.staging.vars` in `apps/api/wrangler.jsonc`.
 5. Create the private repo `relayrunner/relayrunner-staging-ci-tests` and install only the staging App on it.
-6. Create a Cloudflare Access app, "relayrunner staging admin", on `staging.relayrunner.dev/admin` and `staging.relayrunner.dev/api/admin`, and put its AUD into `ACCESS_AUD` in `env.staging` of `apps/api/wrangler.jsonc` and `apps/web/wrangler.jsonc`. Keep it apart from the production admin app, so a staging branch never holds a JWT production's admin API accepts.
+6. Put staging behind Cloudflare Access, so only the team can reach it (Access controls › Applications › Add an application › Self-hosted):
+   - **relayrunner staging**, on the whole `staging.relayrunner.dev` host, with the reusable **RelayRunner team** and **RelayRunner agents** policies. Put its AUD into `ACCESS_AUD` in `env.staging` of `apps/api/wrangler.jsonc` and `apps/web/wrangler.jsonc`; the admin views accept it too. It's apart from production's Access apps, so a staging branch never holds a JWT production's admin API accepts.
+   - **relayrunner staging bypass**, on `staging.relayrunner.dev` with the paths `api/webhooks`, `api/machines`, `api/auth/device` and `api/auth/oauth2`, with a Bypass policy for everyone. GitHub's webhooks and the CLI can't pass Access, and each of these paths checks its own signature or token.
 7. Add the `CLOUDFLARE_STAGING_API_TOKEN` repo secret, then deploy `main` with a reset (Actions › Staging › Run workflow).
