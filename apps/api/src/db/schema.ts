@@ -3,9 +3,16 @@
 // Gateway tables (installations and their repos, then machines and routes) follow. After changing anything
 // here, run `pnpm db:generate` to write a new migration.
 import { JOB_LOG_CHOICES, type MachineSharing } from "@relayrunner/activity";
+import { EVALUATION_STATES } from "@relayrunner/api-types";
 import type { JobUsage } from "@relayrunner/machine-protocol";
 import type { HostedProviderId } from "@relayrunner/providers";
-import type { ProviderStatus } from "@relayrunner/providers/catalog";
+import type {
+  ProviderRegion,
+  ProviderStatus,
+  ProviderTrust,
+  Soc2Status,
+  ZeroDataRetention,
+} from "@relayrunner/providers/catalog";
 import type { RetryRunner } from "@relayrunner/runner-order";
 import type { StepTime } from "../reports/step-phases.ts";
 import { sql } from "drizzle-orm";
@@ -1694,6 +1701,24 @@ export const provider = sqliteTable("provider", {
   status: text("status").$type<ProviderStatus>().notNull().default("live"),
   /** Listed first on the Providers page. Null keeps the code's choice. */
   featured: integer("featured", { mode: "boolean" }),
+  // Compliance, from the provider console's Listing page. Null where the provider hasn't said.
+  dataPolicyUrl: text("data_policy_url"),
+  privacyPolicyUrl: text("privacy_policy_url"),
+  termsUrl: text("terms_url"),
+  /** yes | no (ZeroDataRetention in @relayrunner/providers/catalog). */
+  zeroDataRetention: text("zero_data_retention").$type<ZeroDataRetention>(),
+  /** type_2 | type_1 | in_progress | none (Soc2Status in @relayrunner/providers/catalog). */
+  soc2: text("soc2").$type<Soc2Status>(),
+  /** us | eu | other (ProviderRegion in @relayrunner/providers/catalog). */
+  region: text("region").$type<ProviderRegion>(),
+  /** The region in the provider's words, when region is other. */
+  regionOther: text("region_other"),
+  /** Free text, one subprocessor per line. */
+  subprocessors: text("subprocessors"),
+  /** The month the provider started operating, as YYYY-MM. */
+  operatingSince: text("operating_since"),
+  /** verified | community (ProviderTrust), set by operators only. Null shows neither. */
+  trust: text("trust").$type<ProviderTrust>(),
   updatedBy: text("updated_by").notNull(),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" })
     .notNull()
@@ -2079,9 +2104,7 @@ export const evaluation = sqliteTable(
     // dispatches again. With `headSha`, waiting is for the push run of that commit instead.
     // running: attempts going. done: every attempt finished. failed: an attempt
     // failed or GitHub refused (see `error`). cancelled: stopped from the dashboard.
-    state: text("state", {
-      enum: ["dispatching", "waiting", "running", "done", "failed", "cancelled"],
-    }).notNull(),
+    state: text("state", { enum: EVALUATION_STATES }).notNull(),
     error: text("error"),
     startedById: text("started_by_id").references(() => user.id, { onDelete: "set null" }),
     finishedAt: integer("finished_at", { mode: "timestamp_ms" }),
@@ -2093,7 +2116,7 @@ export const evaluation = sqliteTable(
   ],
 );
 
-// Stripe events the webhook (src/stripe/webhook.ts) has received, one row per event id. Stripe
+// Stripe events the webhook (@relayrunner/billing, stored by src/stripe-event-store.ts) has received, one row per event id. Stripe
 // delivers at least once and retries for days, so this is what makes handling an event happen once:
 // a redelivery of a processed event is acknowledged and skipped. Only what identifies the event is
 // kept; the payload stays in Stripe (Workbench › Events).
@@ -2116,3 +2139,49 @@ export const stripeEvent = sqliteTable(
   },
   (table) => [index("stripe_event_received_idx").on(table.receivedAt)],
 );
+
+// Every change an operator made through the operator MCP server (apps/ops, routes/ops.ts), one row
+// per applied action, read back by its audit_log tool. Previews aren't recorded.
+export const opsAudit = sqliteTable(
+  "ops_audit",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    operatorId: text("operator_id").references(() => user.id, { onDelete: "set null" }),
+    // The tool's name (operator/ops-actions.ts) and its arguments as JSON.
+    action: text("action").notNull(),
+    args: text("args").notNull(),
+    // What the preview said would change, kept so the log reads without the code.
+    summary: text("summary").notNull(),
+    at: integer("at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [index("ops_audit_at_idx").on(table.at)],
+);
+
+// A workspace whose routing an operator paused (operator/ops-actions.ts): while a row exists, the
+// Router sends each job to its GitHub-hosted label, or fails the relay with why when it has none.
+export const workspaceRoutingPause = sqliteTable("workspace_routing_pause", {
+  workspaceId: text("workspace_id")
+    .primaryKey()
+    .references(() => workspace.id, { onDelete: "cascade" }),
+  operatorId: text("operator_id").references(() => user.id, { onDelete: "set null" }),
+  reason: text("reason"),
+  pausedAt: integer("paused_at", { mode: "timestamp_ms" }).notNull(),
+});
+
+// An operator's relay limits for one workspace (routing/usage-limits.ts), in place of the defaults
+// (DEFAULT_USAGE_LIMITS). A null column means no limit for that window. Without a row the
+// defaults apply.
+export const workspaceUsageLimit = sqliteTable("workspace_usage_limit", {
+  workspaceId: text("workspace_id")
+    .primaryKey()
+    .references(() => workspace.id, { onDelete: "cascade" }),
+  relaysPerMinute: integer("relays_per_minute"),
+  relaysPerDay: integer("relays_per_day"),
+  // Jobs kept in full per UTC month (src/ingest/job-cap.ts); past it, only finished jobs are stored.
+  jobsPerMonth: integer("jobs_per_month"),
+  operatorId: text("operator_id").references(() => user.id, { onDelete: "set null" }),
+  reason: text("reason"),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+});

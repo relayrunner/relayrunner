@@ -1,23 +1,6 @@
 import { api } from "./api.ts";
-
-// The pull request checks each repo turns on in its relayrunner.yml (apps/api/src/checks/repo-checks.ts).
-export interface RepoChecks {
-  repository: string;
-  path: string;
-  // Why the file couldn't be read. When set, every check is off.
-  error: string | null;
-  prTitle: { types: string[] } | null;
-  prDescription: { minLength: number } | null;
-  lint: { tools: string[]; paths: string[] } | null;
-  failingTestsComment: boolean;
-}
-
-export interface RepoChecksView {
-  repositories: RepoChecks[];
-  checked: number;
-  total: number;
-  lintAvailable: boolean;
-}
+import type { RepoChecks, RepoChecksView } from "@relayrunner/api-types";
+export type { RepoChecks, RepoChecksView };
 
 /** GET /api/workspaces/:id/repo-checks: only repos that have a relayrunner.yml, by name. */
 export function getRepoChecks(workspaceId: string) {

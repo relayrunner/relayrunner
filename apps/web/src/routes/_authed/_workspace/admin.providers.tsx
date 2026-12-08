@@ -3,12 +3,14 @@ import {
   FIXED_STATUS,
   PROVIDER_STATUSES,
   type ProviderStatus,
+  type ProviderTrust,
 } from "@relayrunner/providers/catalog";
 import { PRICE_FILE_PATH } from "@relayrunner/providers";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { PencilIcon, PlusIcon, RotateCcwIcon, StarIcon, Trash2Icon } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { PageHeader } from "@/components/page-header";
+import { Seal } from "@/components/provider-trust";
 import { ProviderMark } from "@/components/providers";
 import { Button } from "@/components/ui/button";
 import { createCellContext, DataTable, dataTableColumns } from "@/components/ui/data-table";
@@ -38,6 +40,7 @@ import {
   listProviders,
   providerFields,
   type ProviderFields,
+  type ProviderFlags,
   type ProviderWorkspace,
   removeProvider,
   saveProvider,
@@ -78,6 +81,16 @@ const STATUS: Record<ProviderStatus, { label: string; hint: string; dot: string 
 
 type Filter = ProviderStatus | "all";
 
+// Verified or Community is an operator's call, never worked out from what a provider says.
+const TRUST: Record<ProviderTrust | "unset", { label: string; hint: string }> = {
+  unset: { label: "Not set", hint: "Shows neither label." },
+  verified: {
+    label: "Verified",
+    hint: "A seal beside its name in lists, and a Verified label on its pages.",
+  },
+  community: { label: "Community", hint: "A Community label on its pages; nothing in lists." },
+};
+
 // Off is only for added providers: code matches its own providers' labels in more places.
 const statusesFor = (provider: CatalogProvider | "new") =>
   provider !== "new" && provider.builtIn
@@ -107,10 +120,7 @@ function ProvidersAdminPage() {
     setNotice(message);
   }
 
-  async function setFlags(
-    provider: CatalogProvider,
-    flags: { status?: ProviderStatus; featured?: boolean },
-  ) {
+  async function setFlags(provider: CatalogProvider, flags: ProviderFlags) {
     setNotice(null);
     // Show it at once; the reload puts back what the API kept.
     setProviders((list) => list.map((p) => (p.id === provider.id ? { ...p, ...flags } : p)));
@@ -119,9 +129,11 @@ function ProvidersAdminPage() {
       await reload(
         flags.status
           ? `${provider.name} is ${STATUS[flags.status].label}.`
-          : flags.featured
-            ? `Featured ${provider.name}.`
-            : `${provider.name} is no longer featured.`,
+          : flags.trust !== undefined
+            ? `${provider.name} is ${TRUST[flags.trust ?? "unset"].label}.`
+            : flags.featured
+              ? `Featured ${provider.name}.`
+              : `${provider.name} is no longer featured.`,
       );
     } catch (caught) {
       await reload(errorText(caught));
@@ -141,8 +153,9 @@ function ProvidersAdminPage() {
       <PageHeader title="Providers">
         Every provider we know, and which ones users are offered. Live ones are listed on the
         Providers page, and Featured ones come first there. Hidden ones aren't offered, but jobs on
-        their labels still count as them. Changes show up right away. A provider you add starts
-        Hidden, counts jobs by its label prefixes, and you can give it a price on the{" "}
+        their labels still count as them. Trust marks a provider Verified or Community; Not set
+        shows neither. Changes show up right away. A provider you add starts Hidden, counts jobs by
+        its label prefixes, and you can give it a price on the{" "}
         <Link to="/admin/prices" className="underline">
           Prices
         </Link>{" "}
@@ -182,10 +195,7 @@ function ProvidersAdminPage() {
 const [ProviderActions, useProviderActions] = createCellContext<{
   edit: (provider: CatalogProvider) => void;
   remove: (provider: CatalogProvider) => Promise<void>;
-  setFlags: (
-    provider: CatalogProvider,
-    flags: { status?: ProviderStatus; featured?: boolean },
-  ) => Promise<void>;
+  setFlags: (provider: CatalogProvider, flags: ProviderFlags) => Promise<void>;
   workspaces: Record<string, ProviderWorkspace>;
 }>("Providers");
 
@@ -205,6 +215,13 @@ const columns = column.columns([
       PROVIDER_STATUSES.indexOf(a.original.status) - PROVIDER_STATUSES.indexOf(b.original.status),
     meta: { className: "py-2 align-top" },
     cell: ({ row }) => <StatusCell provider={row.original} />,
+  }),
+  column.accessor((provider) => provider.trust ?? "unset", {
+    id: "trust",
+    header: "Trust",
+    sortFn: "text",
+    meta: { className: "py-2 align-top" },
+    cell: ({ row }) => <TrustCell provider={row.original} />,
   }),
   column.accessor("featured", {
     header: () => <span className="sr-only">Featured</span>,
@@ -274,6 +291,39 @@ function StatusCell({ provider }: { provider: CatalogProvider }) {
           <SelectItem key={status} value={status}>
             <span aria-hidden className={cn("size-2 rounded-full", STATUS[status].dot)} />
             {STATUS[status].label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+function TrustCell({ provider }: { provider: CatalogProvider }) {
+  const { setFlags } = useProviderActions();
+  const value = provider.trust ?? "unset";
+  return (
+    <Select
+      value={value}
+      onValueChange={(next) =>
+        next !== value &&
+        setFlags(provider, { trust: next === "unset" ? null : (next as ProviderTrust) })
+      }
+    >
+      <SelectTrigger
+        size="sm"
+        aria-label={`Verified or Community for ${provider.name}`}
+        title={TRUST[value].hint}
+        className="w-[8.5rem]"
+      >
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {(["unset", "verified", "community"] as const).map((trust) => (
+          <SelectItem key={trust} value={trust}>
+            {trust === "verified" && <Seal className="size-3.5" />}
+            <span className={cn(trust === "unset" && "text-muted-foreground")}>
+              {TRUST[trust].label}
+            </span>
           </SelectItem>
         ))}
       </SelectContent>

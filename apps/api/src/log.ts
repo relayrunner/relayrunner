@@ -9,6 +9,7 @@
  * (once they're known), and every line inside carries them.
  */
 import { env } from "cloudflare:workers";
+import { BILLING_EVENTS } from "@relayrunner/billing/log";
 import { createLogger, type Level } from "@relayrunner/log";
 import type { Env } from "./env.ts";
 
@@ -31,6 +32,8 @@ const API_EVENTS = [
   "router.machine_skipped",
   "router.owner_access_unknown",
   "router.spillover_not_sent",
+  "router.usage_limited",
+  "router.usage_unchecked",
   "router.waiting_count_not_sent",
   "github.runners_unavailable",
   "github.apps_unavailable",
@@ -46,6 +49,7 @@ const API_EVENTS = [
   "account.deleted",
   "account.github_grant_revoke_failed",
   "admin.dead_letter_discarded",
+  "ops.action_applied",
   "admin.dead_letter_replayed",
   "admin.dead_letters_replayed",
   "admin.price_check_run",
@@ -98,6 +102,7 @@ const API_EVENTS = [
   "pick.blocked",
   "pick.check_saving_not_recorded",
   "pick.cleanup_failed",
+  "pick.rate_limited",
   "pick.evaluation",
   "pick.gave_up",
   "pick.not_recorded",
@@ -134,6 +139,7 @@ const API_EVENTS = [
   "takeover.checked",
   "takeover.cleanup_failed",
   "takeover.failed",
+  "takeover.rate_limited",
   "takeover.retrying",
   "telemetry.batch_failed",
   "telemetry.exports_unreadable",
@@ -162,9 +168,7 @@ const API_EVENTS = [
   "provider.blacksmith_cli_run",
   "lint.step",
   "container.step",
-  "stripe.event_received",
-  "stripe.event_failed",
-  "stripe.signature_invalid",
+  ...BILLING_EVENTS,
 ] as const;
 
 export type ApiEvent = (typeof API_EVENTS)[number];

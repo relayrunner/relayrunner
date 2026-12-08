@@ -51,10 +51,8 @@
 }
 .pp-kicker {
   color: var(--mute);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 .pp-price {
   margin-top: 6px;

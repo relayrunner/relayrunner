@@ -15,16 +15,15 @@ import {
   bucketOf,
   emptyBucket,
   type Environment,
-  type HistoryJob,
   historyJobOf,
   jobListQuery,
   machineWindowWhere,
   mergeInto,
   missedQuery,
-  type Stat,
   statOf,
 } from "./job-times.ts";
 import { inWorkspace as machineInWorkspace } from "../machines/machines.ts";
+import type { RunnerBucket, RunnerJob, RunnerReport } from "@relayrunner/api-types";
 
 const table = schema.jobTiming;
 const HOUR_MS = 3_600_000;
@@ -45,40 +44,6 @@ export function bucketFor(spanMs: number) {
   if (spanMs <= 6 * HOUR_MS) return 15 * 60_000;
   if (spanMs <= 2 * DAY_MS + HOUR_MS) return HOUR_MS;
   return DAY_MS;
-}
-
-export interface RunnerBucket {
-  /** Epoch ms the bar starts at; a day starts at the reader's local midnight. */
-  start: number;
-  jobs: number;
-  /** Jobs that failed or timed out. Cancelled jobs count in neither. */
-  failures: number;
-  /** Time spent running jobs, summed. */
-  busyMs: number;
-}
-
-/** A job the runner ran, with what it belongs to, for its row in the panel. */
-export type RunnerJob = HistoryJob;
-
-export interface RunnerReport {
-  /** The window, in epoch ms. */
-  from: number;
-  to: number;
-  /** How long each of `buckets` spans (see bucketFor). */
-  bucketMs: number;
-  environment: Environment;
-  stat: Stat;
-  /** Jobs sent here that no runner picked up (see missedQuery). */
-  missed: number;
-  /** Every bar in the window, oldest first, with zeros where there were no jobs. */
-  buckets: RunnerBucket[];
-  /** Newest first, at most RECENT_LIMIT. */
-  recent: RunnerJob[];
-  /**
-   * A connected machine's connections and disconnections in the window, oldest first. Null for any
-   * other runner, whose online history RelayRunner doesn't see.
-   */
-  connections: { at: number; online: boolean }[] | null;
 }
 
 interface BucketRow {

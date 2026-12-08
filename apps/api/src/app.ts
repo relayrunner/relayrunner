@@ -16,6 +16,7 @@ import { activityRoutes } from "./routes/activity.ts";
 import { agentRoutes } from "./routes/agents.ts";
 import { adminWebhookRoutes } from "./routes/admin-webhooks.ts";
 import { adminRoutes } from "./routes/admin.ts";
+import { opsRoutes } from "./routes/ops.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { feedbackRoutes } from "./routes/feedback.ts";
 import { flagRoutes } from "./routes/flags.ts";
@@ -29,6 +30,7 @@ import { unsubscribeRoutes } from "./unsubscribe.ts";
 import { jobTimesRoutes } from "./routes/job-times.ts";
 import { signalRoutes } from "./routes/signals.ts";
 import { statusRoutes } from "./routes/status.ts";
+import { providerTrustRoutes } from "./providers/routes/provider-trust.ts";
 import { stripeRoutes } from "./routes/stripe.ts";
 import { providerRoutes } from "./providers/routes/providers.ts";
 import { providerAccountRoutes } from "./providers/routes/provider-account.ts";
@@ -51,6 +53,8 @@ export interface AppEnv {
     role: string;
     // Set by requireAccess on /api/admin/*.
     accessIdentity: AccessIdentity;
+    // The operator calling /api/ops/* (requireOpsOperator).
+    operator: { id: string };
     // Set by attachSession when the request carries an agent access token (agent-auth.ts).
     agent?: AgentPrincipal;
     // Flag values already evaluated for this request (src/flags.ts).
@@ -74,12 +78,18 @@ app.use("*", (c, next) =>
 // Public routes. These never touch auth, and only the unsubscribe link touches D1.
 app.route("/health", healthRoutes);
 app.route("/status", statusRoutes);
+// Verified or Community for the site's /integrations pages: reads the cached provider list only.
+app.route("/provider-trust", providerTrustRoutes);
 // Signed unsubscribe links from emails: no session, only D1 when one is used.
 app.route("/unsubscribe", unsubscribeRoutes);
 // Operator admin: everything under /api/admin checks the Access JWT (docs/cloudflare-access.md).
 // Webhook dead letters need no session or D1, so they work while D1 is down.
 app.use("/admin/*", requireAccess);
 app.route("/admin/webhooks", adminWebhookRoutes);
+// The operator MCP server (apps/ops): an access token for its own resource and an operator, checked
+// on every call (middleware/ops.ts). Its tokens aren't the public server's, so it sits before
+// attachSession.
+app.route("/ops", opsRoutes);
 // Stripe's webhook: signed by Stripe, so no session; it opens D1 itself.
 app.route("/stripe", stripeRoutes);
 

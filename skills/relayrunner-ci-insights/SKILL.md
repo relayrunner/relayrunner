@@ -10,7 +10,7 @@ The RelayRunner MCP server reads a workspace's runners, runs, routing decisions 
 
 ## Connect it
 
-If no RelayRunner MCP tools are available, help the user add the remote server `https://agents.relayrunner.app/mcp` (streamable HTTP, OAuth sign-in in the browser, no key). In Claude Code: `claude mcp add --transport http relayrunner https://agents.relayrunner.app/mcp`, then `/mcp` to sign in. Steps for other agents: https://relayrunner.dev/docs/reference/mcp.md
+If no RelayRunner MCP tools are available, help the user add the remote server `https://agents.relayrunner.dev/mcp` (streamable HTTP, OAuth sign-in in the browser, no key). In Claude Code: `claude mcp add --transport http relayrunner https://agents.relayrunner.dev/mcp`, then `/mcp` to sign in. Steps for other agents: https://relayrunner.dev/docs/reference/mcp.md
 
 ## Tools
 
@@ -48,13 +48,13 @@ Every tool takes an optional `workspace` (id or name), needed only when the conn
 
 ## Common questions
 
-**"Why did my job run on GitHub instead of my Mac?"** Call `list_activity` with `repository` and a recent `since`, find the job, and read its route step and skipped reasons. Each skipped provider says why. Then say what would change it, such as starting `relayrunner connect`, `relayrunner resume`, or `relayrunner share anyone`. A `minutes_limit` or `spend_limit` skip means the account used up that step's monthly limit (the numbers are on the skip); an owner or admin can raise it on the dashboard's Router page. Pass `detail: true` only when you need the relay's label inputs or who started the run.
+**"Why did my job run on GitHub instead of my Mac?"** Call `list_activity` with `repository` and a recent `since`, find the job, and read its route step and skipped reasons. Each skipped provider says why. Then say what would change it, such as starting `relayrunner connect`, `relayrunner resume`, or `relayrunner share anyone`. A `minutes_limit` or `spend_limit` skip means the account used up that step's monthly limit (the numbers are on the skip); an owner or admin can raise it on the dashboard's Router page. A `usage_limit` skip means the workspace passed its relay limit for the minute or the UTC day (on the skip); only a GitHub-hosted step in the order takes jobs until it resets, and a higher limit is asked for with Feedback. Pass `detail: true` only when you need the relay's label inputs or who started the run.
 
 **"Are my runners OK?"** `list_runners`, then summarize each one: online or offline, idle or busy (and on which job), paused, and who it takes jobs from. Runners added from GitHub show `github.unreachable`, because the tool doesn't ask GitHub for their live status; point the user to the dashboard for those.
 
 **"Is my machine faster than GitHub?"** `get_job_times`, narrowed with `repository` and `workflow` to keep the answer small. Compare the same job's median (and p90 for the slow runs) across environments, and say how many runs each time is based on.
 
-**"Why is CI slow?" / "Where is our CI money going?"** `get_signals` (default 30 days, up to 90). Lead with the signals in the area asked about, the biggest first, and name the repos and workflows each one hits. Each signal points at its own fix: `concurrency` with `cancel-in-progress` for no-concurrency, one trigger for same-commit, path filters for docs-changes, a faster or different runner for queue-waits and runner-failures. Pass `breakdown: true` to say who or what used the minutes, including which folders pull requests changed (`path`). To dig into one of them, pass `person`, `repository` (with `workflow` or `path` for one workflow or folder), `branch` or `trigger`: the signals and totals narrow to those runs, and `trend` gives their minutes per day against the days before.
+**"Why is CI slow?" / "Where is our CI money going?"** `get_signals` (default 30 days, up to 90). Lead with the signals in the area asked about, the biggest first, and name the repos and workflows each one hits. Each signal points at its own fix: `concurrency` with `cancel-in-progress` for no-concurrency, one trigger for same-commit, path filters for docs-changes, a faster or different runner for queue-waits and runner-failures, a `parallel` group of steps for serial-setup, and a `background` step started early for service-waits. Pass `breakdown: true` to say who or what used the minutes, including which folders pull requests changed (`path`). To dig into one of them, pass `person`, `repository` (with `workflow` or `path` for one workflow or folder), `branch` or `trigger`: the signals and totals narrow to those runs, and `trend` gives their minutes per day against the days before.
 
 **"Which workflows still need routing?"** `list_workflows` (narrow with `repository`). Workflows with `routedRuns: 0` come first. To route one, use the `relayrunner-route-jobs` skill in that repo.
 

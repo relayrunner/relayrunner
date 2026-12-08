@@ -51,6 +51,24 @@ const get = (path: string, flags?: Flagship) =>
   flagged.request(path, { headers: { cookie } }, { ...env, FLAGS: flags });
 
 describe("requireFlag", () => {
+  test("lets the request through with no binding when FLAGS_ALL_ON is on (staging)", async () => {
+    const res = await flagged.request(
+      "/api/beta",
+      { headers: { cookie } },
+      { ...env, FLAGS: undefined, FLAGS_ALL_ON: "on" },
+    );
+    expect(res.status).toBe(200);
+  });
+
+  test("stays off with no binding and no FLAGS_ALL_ON", async () => {
+    const res = await flagged.request(
+      "/api/beta",
+      { headers: { cookie } },
+      { ...env, FLAGS: undefined },
+    );
+    expect(res.status).toBe(404);
+  });
+
   test("answers 404 while the flag is off", async () => {
     const res = await get("/api/beta", stubFlags());
     expect(res.status).toBe(404);

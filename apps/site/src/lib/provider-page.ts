@@ -352,4 +352,5 @@ export const NEEDS_FIRST: Partial<Record<IntegrationId, string>> = {
   homemade: "Needs a GitHub organization",
   heaven: "Needs a GitHub organization and funds in your Heaven balance",
   berrybox: "Needs a GitHub organization and a private repo",
+  jog: "Needs prepaid credit and a private repo",
 };

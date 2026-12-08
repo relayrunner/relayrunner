@@ -22,8 +22,11 @@
   // the TypeScript source.
   "observability": {
     "enabled": true,
-    "logs": { "enabled": true, "invocation_logs": true },
-    "traces": { "enabled": true },
+    // No invocation logs: each one is ~2.8 KB of request metadata for a delivery the API already
+    // logs as webhook.processed. The Worker's own lines (warns, errors) are still kept. Traces
+    // only cover signature check + queue send, so 1% is plenty (docs/observability.md).
+    "logs": { "enabled": true, "invocation_logs": false },
+    "traces": { "enabled": true, "head_sampling_rate": 0.01 },
     "issues": { "enabled": true },
   },
   "upload_source_maps": true,
@@ -57,4 +60,28 @@
       "secret_name": "GITHUB_SPEND_WEBHOOK_SECRET",
     },
   ],
+
+  // The staging copy, relayrunner-webhooks-staging (docs/staging.md). The staging dashboard
+  // forwards https://staging.relayrunner.dev/api/webhooks/github here over its service binding, so
+  // it needs no domain of its own. Only the staging App posts to it; the Checks and Spend Apps
+  // have no staging twins yet.
+  "env": {
+    "staging": {
+      "routes": [],
+      "workers_dev": false,
+      "preview_urls": false,
+      "queues": {
+        "producers": [
+          { "binding": "WEBHOOK_QUEUE", "queue": "relayrunner-staging-github-webhooks" },
+        ],
+      },
+      "secrets_store_secrets": [
+        {
+          "binding": "GITHUB_WEBHOOK_SECRET",
+          "store_id": "eac3493b9fef4234a832f5f3fdcc8a41",
+          "secret_name": "STAGING_GITHUB_WEBHOOK_SECRET",
+        },
+      ],
+    },
+  },
 }

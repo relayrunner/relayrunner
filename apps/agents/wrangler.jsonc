@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  // The MCP server agents connect to: https://agents.relayrunner.app/mcp. Stateless; read-only apart from
+  // The MCP server agents connect to: https://agents.relayrunner.dev/mcp (and the old .app host). Stateless; read-only apart from
   // send_feedback.
   // Each tool call is one or two GETs to relayrunner-api over the binding below, with the agent's
   // own access token; the API checks it and the workspace (apps/api/src/auth/agent-auth.ts).
@@ -10,11 +10,15 @@
   "compatibility_flags": ["nodejs_compat"],
   // The RelayRunner Cloudflare account (separate from Atticus's personal account).
   "account_id": "b233b6d6fd9eae9e093651bfb043c119",
-  // Only the custom domain: the OAuth tokens name https://agents.relayrunner.app/mcp as their
-  // audience, so no other hostname would work anyway.
+  // Only the custom domains: the OAuth tokens name https://agents.relayrunner.dev/mcp (or the same
+  // path on the old .app host, AGENTS_FALLBACK_ORIGIN in apps/api) as their audience, so no other
+  // hostname would work anyway.
   "workers_dev": false,
   "preview_urls": false,
-  "routes": [{ "pattern": "agents.relayrunner.app", "custom_domain": true }],
+  "routes": [
+    { "pattern": "agents.relayrunner.dev", "custom_domain": true },
+    { "pattern": "agents.relayrunner.app", "custom_domain": true },
+  ],
   "observability": {
     "enabled": true,
     "logs": { "enabled": true, "invocation_logs": true },
@@ -27,7 +31,8 @@
   "services": [{ "binding": "API", "service": "relayrunner-api" }],
   "vars": {
     // Must match AGENTS_MCP_URL in apps/api/wrangler.jsonc.
-    "MCP_URL": "https://agents.relayrunner.app/mcp",
+    // The server card names this URL; sign-in metadata names the host each request came in on.
+    "MCP_URL": "https://agents.relayrunner.dev/mcp",
     // The OAuth issuer agents sign in with: the dashboard's Better Auth.
     "AUTH_ISSUER": "https://app.relayrunner.dev/api/auth",
   },

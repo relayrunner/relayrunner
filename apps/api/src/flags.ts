@@ -11,7 +11,8 @@ import { log } from "./log.ts";
 // one. Every check goes through this file, so the dashboard and the API agree on a flag's value.
 //
 // A flag is off unless Flagship says it's on: with no binding (tests, or an env without one), for
-// a key the app doesn't have yet, or when evaluation fails. Each flag is evaluated once per
+// a key the app doesn't have yet, or when evaluation fails. The one exception is staging
+// (docs/staging.md), which has no binding and sets FLAGS_ALL_ON, so every flag is on there. Each flag is evaluated once per
 // request and the value kept on the context, as Flagship's best practices advise.
 
 /**
@@ -66,7 +67,7 @@ export function requireFlag(key: FlagKey) {
 
 async function evaluate(c: Context<AppEnv>, key: string) {
   const flags = c.env.FLAGS;
-  if (!flags) return false;
+  if (!flags) return c.env.FLAGS_ALL_ON === "on";
   try {
     return await flags.getBooleanValue(key, false, flagContext(c));
   } catch (error) {

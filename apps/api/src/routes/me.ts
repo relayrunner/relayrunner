@@ -7,10 +7,9 @@ import type { AppEnv } from "../app.ts";
 import { agentMayChooseEmail } from "../auth/agent-auth.ts";
 import { createDb, schema } from "../db/index.ts";
 import { requireUser } from "../middleware/session.ts";
+import { isNotificationType, NOTIFICATION_TYPES } from "@relayrunner/email/catalog";
 import {
-  isNotificationType,
   managesWorkspace,
-  NOTIFICATION_TYPES,
   notificationSettings,
   notificationTypesFor,
   setNotification,

@@ -15,25 +15,14 @@
  */
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import { log } from "../log.ts";
+import { DAY_MS } from "../time.ts";
+import type { DeadLetter, DeadLetterFilter, DeadLetterPage } from "@relayrunner/api-types";
 
 export const RETENTION_DAYS = 30;
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 200;
 // Custom metadata is capped at 2 KB per object; the full error is in the body.
 const METADATA_ERROR_CHARS = 300;
-
-export interface DeadLetter {
-  // `<YYYY-MM-DD>_<delivery-id>`: names the object without a slash, so it fits in a URL segment.
-  id: string;
-  deliveryId: string;
-  event: string;
-  action: string | null;
-  repository: string | null;
-  installationId: number | null;
-  attempts: number;
-  deadLetteredAt: string;
-  lastError: string | null;
-}
 
 export interface DeadLetterRecord extends DeadLetter {
   message: WebhookMessage;
@@ -167,17 +156,6 @@ async function listDay(bucket: R2Bucket, prefix: string): Promise<R2Object[]> {
   return objects;
 }
 
-export interface DeadLetterFilter {
-  event?: string;
-  repository?: string;
-}
-
-export interface DeadLetterPage {
-  deadLetters: DeadLetter[];
-  // The day (YYYY-MM-DD) the next page starts from, or null when there are no older days.
-  nextCursor: string | null;
-}
-
 function matches(letter: DeadLetter, filter: DeadLetterFilter) {
   if (filter.event && letter.event !== filter.event) return false;
   if (filter.repository && letter.repository?.toLowerCase() !== filter.repository.toLowerCase())
@@ -270,8 +248,6 @@ export async function countDeadLettersSince(
   }
   return count;
 }
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 function startOfDay(date: Date) {
   return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());

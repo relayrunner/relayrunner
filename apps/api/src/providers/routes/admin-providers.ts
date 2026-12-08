@@ -7,7 +7,9 @@
  */
 import { isProviderId } from "@relayrunner/providers";
 import {
+  NO_COMPLIANCE,
   PROVIDER_STATUSES,
+  PROVIDER_TRUST,
   prefixProblem,
   providerIdProblem,
 } from "@relayrunner/providers/catalog";
@@ -30,6 +32,7 @@ import { AppError } from "@relayrunner/errors";
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const status = z.enum(PROVIDER_STATUSES);
+const trust = z.enum(PROVIDER_TRUST).nullable();
 
 const ProviderBody = z.object({
   name: text(60),
@@ -55,10 +58,12 @@ const WorkspaceBody = z.object({ workspace: z.string().trim().toLowerCase().max(
 
 const NewProviderBody = ProviderBody.extend({ id: z.string().trim().toLowerCase() });
 
-// What the table changes in place.
+// What the table changes in place. Trust null clears it.
 const ProviderFlags = z
-  .object({ status: status.optional(), featured: z.boolean().optional() })
-  .refine((body) => body.status !== undefined || body.featured !== undefined);
+  .object({ status: status.optional(), featured: z.boolean().optional(), trust: trust.optional() })
+  .refine(
+    (body) => body.status !== undefined || body.featured !== undefined || body.trust !== undefined,
+  );
 
 // Saves a provider's row, replacing any it had, and logs who did it.
 async function save(c: Context<AppEnv>, id: string, fields: ProviderFields, msg: string) {
@@ -113,7 +118,12 @@ export const adminProviderRoutes = new Hono<AppEnv>()
     const catalog = await readCatalog(createDb(c.env.DB));
     const problem = providerIdProblem(catalog, id) ?? prefixProblem(catalog, id, fields.prefixes);
     if (problem) throw new AppError(problem);
-    await save(c, id, { ...fields, status, featured }, "provider added");
+    await save(
+      c,
+      id,
+      { ...fields, status, featured, trust: null, compliance: NO_COMPLIANCE },
+      "provider added",
+    );
     return c.json({ ok: true }, 201);
   })
   .put("/:id", async (c) => {
@@ -129,23 +139,34 @@ export const adminProviderRoutes = new Hono<AppEnv>()
     }
     const kept = fieldsOf(provider);
     const { status = kept.status, featured = kept.featured, ...fields } = parsed.data;
-    await save(c, id, { ...fields, status, featured }, "provider saved");
+    await save(c, id, { ...kept, ...fields, status, featured }, "provider saved");
     return c.json({ ok: true });
   })
-  // Status and Featured, from the table.
+  // Status, Featured and Verified or Community, from the table.
   .patch("/:id", async (c) => {
     const id = c.req.param("id");
     const parsed = ProviderFlags.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) throw new AppError("PROVIDER_INVALID");
     const provider = (await readCatalog(createDb(c.env.DB))).find((p) => p.id === id);
     if (!provider) throw new AppError("NOT_FOUND");
-    const { status, featured } = parsed.data;
+    const { status, featured, trust } = parsed.data;
     const fields = fieldsOf(provider);
     await save(
       c,
       id,
-      { ...fields, status: status ?? fields.status, featured: featured ?? fields.featured },
-      status ? `provider ${status}` : featured ? "provider featured" : "provider unfeatured",
+      {
+        ...fields,
+        status: status ?? fields.status,
+        featured: featured ?? fields.featured,
+        trust: trust === undefined ? fields.trust : trust,
+      },
+      status
+        ? `provider ${status}`
+        : trust !== undefined
+          ? `provider trust ${trust ?? "unset"}`
+          : featured
+            ? "provider featured"
+            : "provider unfeatured",
     );
     return c.json({ ok: true });
   })

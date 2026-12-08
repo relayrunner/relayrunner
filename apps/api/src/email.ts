@@ -22,7 +22,8 @@ import { providerName, rateText } from "@relayrunner/providers";
 import type { Env } from "./env.ts";
 import { createDb } from "./db/index.ts";
 import type { DistributiveOmit } from "./machines/machines.ts";
-import { isNotificationType, operatorRecipients, wantsEmail } from "./notifications.ts";
+import { isNotificationType } from "@relayrunner/email/catalog";
+import { operatorRecipients, wantsEmail } from "./notifications.ts";
 import { log } from "./log.ts";
 import type { WeeklyDigest } from "./reports/weekly-digest.ts";
 

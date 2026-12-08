@@ -1,7 +1,19 @@
-import type { Stickiness, StickinessState } from "@relayrunner/api-types";
-import type { CatalogProvider, ProviderStatus } from "@relayrunner/providers/catalog";
+import type {
+  CatalogProvider,
+  ProviderStatus,
+  ProviderTrust,
+} from "@relayrunner/providers/catalog";
 import { api } from "@/lib/api";
 import type { Setup } from "@/lib/admin-setup";
+import type { WorkspaceRange } from "@/lib/admin-workspace";
+import type {
+  AdminPriceRow,
+  AdminRate,
+  DeletedWorkspace,
+  PendingPrice,
+  PriceCheckStatus,
+} from "@relayrunner/api-types";
+export type { AdminRate, PendingPrice, PriceCheckStatus };
 
 /** Operator admin over users and workspaces (apps/api/src/routes/admin.ts). */
 export type UserRole = "operator" | null;
@@ -32,17 +44,7 @@ export type AdminWorkspace = {
   internal: boolean;
   /** When each setup step first happened, or null when it hasn't yet. */
   setup: Setup;
-  /** Jobs a runner ran in the past 7 days, picks left out. */
-  jobs7d: number;
-  /** How many of those ran on a machine. */
-  machineJobs7d: number;
-  /** The latest job, from the 62 days of jobs kept. */
-  lastJobAt: string | null;
-  /** Whether it stuck with the relay (apps/api/src/routing/stickiness.ts), or null when it never relayed. */
-  stickiness: Stickiness | null;
 };
-
-export type { Stickiness, StickinessState };
 
 export function listUsers() {
   return api<{ users: AdminUser[] }>("/admin/users");
@@ -59,15 +61,22 @@ export function listWorkspaces() {
   return api<{ workspaces: AdminWorkspace[] }>("/admin/workspaces");
 }
 
-/** What an operator delete removed (apps/api/src/operator/admin-delete.ts). */
-export type DeletedWorkspace = {
-  id: string;
-  name: string;
-  machines: number;
-  uninstalled: string[];
-  /** Still installed on GitHub; its next installation webhook makes the workspace again. */
-  forgotten: string[];
+/** A workspace's relay jobs in a range (GET /api/admin/workspaces/routed). */
+export type RoutedJobs = {
+  /** Jobs the Router picked a runner for. */
+  routed: number;
+  /** How many of those went to a machine. */
+  machine: number;
+  /** Relay jobs that found no runner, not counted in `routed`. */
+  notRouted: number;
 };
+
+/** Every workspace's relay jobs in `range`, by workspace id. Workspaces with none are left out. */
+export function listRoutedJobs(range: WorkspaceRange) {
+  return api<{ range: WorkspaceRange; workspaces: Record<string, RoutedJobs> }>(
+    `/admin/workspaces/routed?range=${range}`,
+  );
+}
 
 export function deleteWorkspace(id: string, uninstallGitHubApp: boolean) {
   return api<{ workspace: DeletedWorkspace }>(`/admin/workspaces/${encodeURIComponent(id)}`, {
@@ -94,39 +103,6 @@ export function deletedNotice(workspace: DeletedWorkspace) {
     parts.push(`${workspace.forgotten.join(", ")} forgotten but still installed`);
   return `${parts.join(", ")}.`;
 }
-
-/** A runner price row (apps/api/src/routes/admin-prices.ts). Base-list rows have no id. */
-export type AdminPriceRow = {
-  id: string | null;
-  usd: number;
-  from: string;
-  source: string | null;
-  createdBy: string | null;
-};
-
-export type AdminRate = {
-  provider: string;
-  rate: string;
-  per: "vcpu" | "runner";
-  current: number | null;
-  rows: AdminPriceRow[];
-};
-
-/** A price the daily check found, waiting for an operator. */
-export type PendingPrice = {
-  id: string;
-  provider: string;
-  rate: string;
-  per: "vcpu" | "runner";
-  usd: number;
-  from: string;
-  source: string | null;
-  /** What jobs are priced at on that day now. */
-  current: number | null;
-};
-
-/** The price check's last run on one provider's page. */
-export type PriceCheckStatus = { provider: string; checkedAt: string; error: string | null };
 
 export function listPrices() {
   return api<{ rates: AdminRate[]; pending: PendingPrice[]; checks: PriceCheckStatus[] }>(
@@ -234,10 +210,14 @@ export function saveProvider(id: string, provider: ProviderFields) {
 }
 
 /** Changes a provider's status or Featured from the table, keeping the rest. */
-export function setProviderFlags(
-  id: string,
-  flags: { status?: ProviderStatus; featured?: boolean },
-) {
+/** What the Admin › Providers table changes in place. Trust null clears it. */
+export type ProviderFlags = {
+  status?: ProviderStatus;
+  featured?: boolean;
+  trust?: ProviderTrust | null;
+};
+
+export function setProviderFlags(id: string, flags: ProviderFlags) {
   return api<{ ok: true }>(`/admin/providers/${encodeURIComponent(id)}`, {
     method: "PATCH",
     body: JSON.stringify(flags),

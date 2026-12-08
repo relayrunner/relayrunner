@@ -57,6 +57,7 @@ const LOGO_PROVIDERS = [
   "luxor",
   "flamewill",
   "homemade",
+  "jog",
   "heaven",
 ] as const satisfies readonly ProviderId[];
 

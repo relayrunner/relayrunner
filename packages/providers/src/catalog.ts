@@ -23,6 +23,57 @@ export type ProviderStatus = (typeof PROVIDER_STATUSES)[number];
 /** Providers whose status can't change: GitHub is the fallback and Other catches the rest. */
 export const FIXED_STATUS = new Set(["github", "other"]);
 
+/** Whether the provider keeps anything from the jobs it runs once they finish. */
+export const ZERO_DATA_RETENTION = ["yes", "no"] as const;
+export type ZeroDataRetention = (typeof ZERO_DATA_RETENTION)[number];
+
+/** How far along the provider's SOC 2 report is. */
+export const SOC2_STATUSES = ["type_2", "type_1", "in_progress", "none"] as const;
+export type Soc2Status = (typeof SOC2_STATUSES)[number];
+
+/** Where the provider runs jobs and keeps their data. Other comes with the provider's own words. */
+export const PROVIDER_REGIONS = ["us", "eu", "other"] as const;
+export type ProviderRegion = (typeof PROVIDER_REGIONS)[number];
+
+/**
+ * How much RelayRunner vouches for a provider, as an operator sets it. Verified: an established
+ * company we've checked. Community: listed, but run by a small team or one person. Null until an
+ * operator decides, and then nothing is shown.
+ */
+export const PROVIDER_TRUST = ["verified", "community"] as const;
+export type ProviderTrust = (typeof PROVIDER_TRUST)[number];
+
+/** A year and month, as YYYY-MM. */
+export const YEAR_MONTH = /^(19|20)\d\d-(0[1-9]|1[0-2])$/;
+
+/** What a provider says about its policies and audits. Null where it hasn't said. */
+export interface ProviderCompliance {
+  dataPolicyUrl: string | null;
+  privacyPolicyUrl: string | null;
+  termsUrl: string | null;
+  zeroDataRetention: ZeroDataRetention | null;
+  soc2: Soc2Status | null;
+  region: ProviderRegion | null;
+  /** The region in the provider's words, when it's Other. */
+  regionOther: string | null;
+  /** Written by hand, one per line. */
+  subprocessors: string | null;
+  /** The month the provider started operating, as YYYY-MM. */
+  operatingSince: string | null;
+}
+
+export const NO_COMPLIANCE: ProviderCompliance = {
+  dataPolicyUrl: null,
+  privacyPolicyUrl: null,
+  termsUrl: null,
+  zeroDataRetention: null,
+  soc2: null,
+  region: null,
+  regionOther: null,
+  subprocessors: null,
+  operatingSince: null,
+};
+
 export interface CatalogProvider extends ProviderInfo {
   id: string;
   /** Label prefixes that pick out its runners. Empty for ones code matches another way. */
@@ -31,11 +82,15 @@ export interface CatalogProvider extends ProviderInfo {
   logoUrl?: string;
   /** The price file the provider publishes, which the daily price check reads. */
   priceUrl?: string;
+  /** Its policies and audits, as its owners or operators set them. Left out before anyone has. */
+  compliance?: ProviderCompliance;
   /** In the code list. An operator can change its text but not remove it. */
   builtIn: boolean;
   status: ProviderStatus;
   /** Listed first on the Providers page, with the names people know. */
   featured: boolean;
+  /** Verified or Community, as an operator set it; null when none has. */
+  trust: ProviderTrust | null;
   /** Who last saved it in the admin, or null when it's as in code. */
   updatedBy: string | null;
   updatedAt: string | null;
@@ -58,6 +113,16 @@ export interface ProviderRow {
   status: ProviderStatus;
   /** Null keeps the code's choice. */
   featured: boolean | null;
+  dataPolicyUrl?: string | null;
+  privacyPolicyUrl?: string | null;
+  termsUrl?: string | null;
+  zeroDataRetention?: ZeroDataRetention | null;
+  soc2?: Soc2Status | null;
+  region?: ProviderRegion | null;
+  regionOther?: string | null;
+  subprocessors?: string | null;
+  operatingSince?: string | null;
+  trust?: ProviderTrust | null;
   updatedBy: string;
   updatedAt: string;
 }
@@ -72,6 +137,7 @@ const fromCode = (id: (typeof PROVIDER_IDS)[number]): CatalogProvider => ({
   builtIn: true,
   status: PROVIDERS[id].hidden ? "hidden" : "live",
   featured: PROVIDERS[id].featured ?? false,
+  trust: null,
   updatedBy: null,
   updatedAt: null,
 });
@@ -97,6 +163,17 @@ export function providerCatalog(rows: ProviderRow[]): CatalogProvider[] {
     docsUrl: optional(row.docsUrl),
     logoUrl: base ? undefined : optional(row.logoUrl),
     priceUrl: optional(row.priceUrl),
+    compliance: {
+      dataPolicyUrl: row.dataPolicyUrl ?? null,
+      privacyPolicyUrl: row.privacyPolicyUrl ?? null,
+      termsUrl: row.termsUrl ?? null,
+      zeroDataRetention: row.zeroDataRetention ?? null,
+      soc2: row.soc2 ?? null,
+      region: row.region ?? null,
+      regionOther: row.regionOther ?? null,
+      subprocessors: row.subprocessors ?? null,
+      operatingSince: row.operatingSince ?? null,
+    },
     // Kept from code: operators don't edit it.
     cache: base?.cache,
     prefixes: base ? base.prefixes : row.prefixes,
@@ -108,6 +185,7 @@ export function providerCatalog(rows: ProviderRow[]): CatalogProvider[] {
         ? "hidden"
         : row.status,
     featured: row.featured ?? base?.featured ?? false,
+    trust: row.trust ?? null,
     updatedBy: row.updatedBy,
     updatedAt: row.updatedAt,
   });

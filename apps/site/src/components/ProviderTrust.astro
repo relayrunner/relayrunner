@@ -1,0 +1,299 @@
+---
+/*
+ * Verified and Community runner clouds on /integrations, as operators label them in the dashboard's
+ * Admin › Providers. The site is static, so the labels come from the API at view time
+ * (GET /api/provider-trust): a seal beside verified names in the table (nothing for community ones),
+ * and a Verified or Community label beside the name on a provider's page. Hovering or focusing either
+ * lists what the provider told us in its console's Data & Compliance section. Elements opt in with
+ * `data-provider="<id>"`: a table row (`tr`, whose name is its `th b`) or the page's eyebrow.
+ * `?trust=sample` previews made-up labels in `astro dev`.
+ */
+---
+
+<style is:global>
+  .trust-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .int-table tbody th span.trust-name {
+    display: inline-flex;
+    flex-direction: row;
+  }
+  .trust-seal {
+    display: block;
+    width: 16px;
+    height: 16px;
+    flex: none;
+  }
+  .trust-hover {
+    display: inline-flex;
+    position: relative;
+    z-index: 2;
+    cursor: default;
+    border-radius: 999px;
+  }
+  .trust-hover:focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
+  }
+  .trust-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: 10px;
+    padding: 1px 8px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 18px;
+    color: var(--mute);
+    white-space: nowrap;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+  .trust-tag .trust-seal {
+    width: 13px;
+    height: 13px;
+  }
+  .trust-card {
+    position: absolute;
+    z-index: 60;
+    width: 300px;
+    max-width: calc(100vw - 24px);
+    box-sizing: border-box;
+    padding: 14px 16px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--raised);
+    box-shadow: var(--shadow-card);
+    color: var(--ink);
+    font-size: 13px;
+    font-weight: 400;
+    line-height: 1.4;
+    text-align: left;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+  .trust-card h4 {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .trust-card dl {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 6px 18px;
+    margin: 10px 0 0;
+  }
+  .trust-card dt {
+    color: var(--mute);
+  }
+  .trust-card dd {
+    margin: 0;
+  }
+  .trust-card a {
+    margin-right: 8px;
+    color: inherit;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+</style>
+
+<script>
+  type Trust = {
+    trust: "verified" | "community";
+    operatingSince: string | null;
+    soc2: string | null;
+    zeroDataRetention: string | null;
+    region: string | null;
+    regionOther: string | null;
+    privacyPolicyUrl: string | null;
+    termsUrl: string | null;
+    dataPolicyUrl: string | null;
+  };
+
+  const API = "https://app.relayrunner.dev/api/provider-trust";
+  const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+  const SOC2: Record<string, string> = {
+    type_2: "Type 2",
+    type_1: "Type 1",
+    in_progress: "In progress",
+    none: "None",
+  };
+
+  const SAMPLE: Record<string, Trust> = {
+    blacksmith: {
+      trust: "verified",
+      operatingSince: "2023-01",
+      soc2: "type_2",
+      zeroDataRetention: "yes",
+      region: "us",
+      regionOther: null,
+      privacyPolicyUrl: "https://example.com/privacy",
+      termsUrl: "https://example.com/terms",
+      dataPolicyUrl: null,
+    },
+    depot: { ...blank("verified"), operatingSince: "2022-06" },
+    github: blank("verified"),
+    ubicloud: blank("verified"),
+    latchkey: { ...blank("community"), operatingSince: "2026-08", region: "eu" },
+  };
+
+  function blank(trust: Trust["trust"]): Trust {
+    return {
+      trust,
+      operatingSince: null,
+      soc2: null,
+      zeroDataRetention: null,
+      region: null,
+      regionOther: null,
+      privacyPolicyUrl: null,
+      termsUrl: null,
+      dataPolicyUrl: null,
+    };
+  }
+
+  function seal() {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("class", "trust-seal");
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", "Verified");
+    svg.innerHTML =
+      '<path fill="#0ea5e9" d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76Z"/><path d="m9 12 2 2 4-4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>';
+    return svg;
+  }
+
+  function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text) node.textContent = text;
+    return node;
+  }
+
+  // What the provider told us, row by row; ones it hasn't answered are left out.
+  function facts(t: Trust): [string, string | Node][] {
+    const links = (
+      [
+        ["Privacy", t.privacyPolicyUrl],
+        ["Terms", t.termsUrl],
+        ["Data", t.dataPolicyUrl],
+      ] as const
+    ).filter(([, href]) => href?.startsWith("https://"));
+    let policies: Node | null = null;
+    if (links.length) {
+      policies = el("span");
+      for (const [label, href] of links) {
+        const a = el("a", undefined, label);
+        a.href = href!;
+        a.target = "_blank";
+        a.rel = "noreferrer";
+        policies.appendChild(a);
+      }
+    }
+    const since = t.operatingSince
+      ? `${MONTHS[Number(t.operatingSince.slice(5, 7)) - 1]} ${t.operatingSince.slice(0, 4)}`
+      : null;
+    const zdr = t.zeroDataRetention && (t.zeroDataRetention === "yes" ? "Yes" : "No");
+    const region = t.region === "other" ? t.regionOther : t.region?.toUpperCase();
+    const rows: [string, string | Node | null | undefined][] = [
+      ["Operating since", since],
+      ["SOC 2", t.soc2 && SOC2[t.soc2]],
+      ["Zero data retention", zdr],
+      ["Region", region],
+      ["Policies", policies],
+    ];
+    return rows.filter((row): row is [string, string | Node] => Boolean(row[1]));
+  }
+
+  // Wraps `trigger` so hovering or focusing it shows the provider's card under it.
+  function withCard(trigger: Element, t: Trust) {
+    const wrap = el("span", "trust-hover");
+    wrap.tabIndex = 0;
+    trigger.replaceWith(wrap);
+    wrap.append(trigger);
+    const card = el("div", "trust-card");
+    card.hidden = true;
+    const title = el("h4");
+    if (t.trust === "verified") title.append(seal(), "Verified by RelayRunner");
+    else title.append("Community runner cloud");
+    card.append(title);
+    const rows = facts(t);
+    if (rows.length) {
+      const dl = el("dl");
+      for (const [label, value] of rows) {
+        const dd = el("dd");
+        dd.append(value);
+        dl.append(el("dt", undefined, label), dd);
+      }
+      card.append(dl);
+    }
+    document.body.append(card);
+    let hideTimer = 0;
+    const show = () => {
+      clearTimeout(hideTimer);
+      const r = wrap.getBoundingClientRect();
+      const left = Math.min(r.left - 8, document.documentElement.clientWidth - card.offsetWidth - 12);
+      card.hidden = false;
+      card.style.left = `${Math.max(12, left) + scrollX}px`;
+      card.style.top = `${r.bottom + scrollY + 8}px`;
+    };
+    // A short wait, so the pointer can move onto the card to use its links.
+    const hide = () => (hideTimer = window.setTimeout(() => (card.hidden = true), 120));
+    for (const node of [wrap, card]) {
+      node.addEventListener("mouseenter", show);
+      node.addEventListener("mouseleave", hide);
+    }
+    wrap.addEventListener("focus", show);
+    wrap.addEventListener("blur", hide);
+    // The seal sits inside the row's link; a tap shows the card instead of following it.
+    wrap.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      show();
+    });
+  }
+
+  function tag(t: Trust) {
+    const node = el("span", "trust-tag");
+    if (t.trust === "verified") node.append(seal(), "Verified");
+    else node.append("Community");
+    return node;
+  }
+
+  function label(all: Record<string, Trust>) {
+    for (const node of document.querySelectorAll<HTMLElement>("[data-provider]")) {
+      const t = all[node.dataset.provider ?? ""];
+      if (!t) continue;
+      if (node.matches("tr")) {
+        // Lists show only the seal, and only for verified providers.
+        const name = node.querySelector("th b");
+        if (t.trust !== "verified" || !name) continue;
+        const row = el("span", "trust-name");
+        name.replaceWith(row);
+        const mark = seal();
+        row.append(name, mark);
+        withCard(mark, t);
+      } else {
+        const mark = tag(t);
+        node.append(mark);
+        withCard(mark, t);
+      }
+    }
+  }
+
+  if (document.querySelector("[data-provider]")) {
+    if (import.meta.env.DEV && new URLSearchParams(location.search).get("trust") === "sample")
+      label(SAMPLE);
+    else
+      fetch(API)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((body) => body?.providers && label(body.providers))
+        .catch(() => {});
+  }
+</script>

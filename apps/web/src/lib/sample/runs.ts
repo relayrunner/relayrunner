@@ -34,6 +34,10 @@ export function sampleJobFailure(jobId?: number): JobFailure {
   // The provider refusing a job in its own setup (sample evaluations' `:refused-<n>`).
   if (jobId === SAMPLE_FAILED_JOB + 1)
     return {
+      id: jobId,
+      name: "unit tests",
+      conclusion: "failure",
+      runner: "boat",
       failedStep: "2. Set up runner",
       runnerFailed: false,
       annotations: [
@@ -52,6 +56,10 @@ export function sampleJobFailure(jobId?: number): JobFailure {
       cause: { kind: "config", confidence: 0.9, passesOnRerun: 0.05, rerun: "fails" },
     };
   return {
+    id: jobId ?? SAMPLE_FAILED_JOB,
+    name: "check",
+    conclusion: "failure",
+    runner: "ubuntu-latest",
     failedStep: "6. Run pnpm check",
     runnerFailed: false,
     annotations: [],

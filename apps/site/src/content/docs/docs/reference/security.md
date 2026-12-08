@@ -45,6 +45,12 @@ Each machine signs in with its own token, which changes every time `connect` com
 
 Removing a machine in the dashboard revokes its token straight away.
 
+## The CLI's agent sign-in
+
+`relayrunner order` signs in as an agent, apart from the machine's token, and keeps its sign-in in `~/.relayrunner/agent.json`, readable only by you. It reads the workspaces you picked, and changes settings only while **Allow changes** is on for it in Settings › Agents. Every change it makes is in Activity, and disconnecting it there ends the sign-in.
+
+A job that runs on the machine itself can read that file too. On a Linux or Intel Mac runner, signing in says so. On a runner like that, leave Allow changes off, or sign in from another computer.
+
 ## The GitHub App
 
 The App can't read your code, apart from `relayrunner.yml`. It reads a job's log only to show you why a failed job failed, or to send it to your own endpoint or bucket when you turn on [job logs](/docs/dashboard/telemetry#job-logs) or a [log archive](/docs/dashboard/telemetry#log-archive), and never stores it. See [GitHub App](/docs/reference/github-app) for every permission and why.

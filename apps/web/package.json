@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit && tsc --noEmit -p worker",
-    "deploy": "vite build && wrangler deploy"
+    "deploy": "vite build && wrangler deploy",
+    "deploy:staging": "CLOUDFLARE_ENV=staging vite build && wrangler deploy"
   },
   "dependencies": {
     "@better-auth/oauth-provider": "catalog:",
@@ -21,6 +22,7 @@
     "@relayrunner/access": "workspace:*",
     "@relayrunner/activity": "workspace:*",
     "@relayrunner/api-types": "workspace:*",
+    "@relayrunner/email": "workspace:*",
     "@relayrunner/errors": "workspace:*",
     "@relayrunner/posthog-proxy": "workspace:*",
     "@relayrunner/providers": "workspace:*",

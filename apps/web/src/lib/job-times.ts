@@ -1,25 +1,30 @@
 import type {
+  RunStep,
+  JobRun,
   RunFilters,
   PerformanceReport,
   PerformanceWorkflow,
   Stat,
   JobType,
+  TypicalTime,
   WorkflowReport,
 } from "@relayrunner/api-types";
 import { api } from "@/lib/api";
 import { type RangeOptions, reportQuery, type TimeRange } from "./time-range.ts";
 import { count } from "@/lib/utils";
-import type { Part } from "./job-phases.ts";
 
 // GET /api/job-times: the Performance page's report. The dashboard calls each workflow row
 // a WorkflowRow and the report a JobTimesReport.
 export type {
+  RunStep,
   Confidence,
   Environment,
   EnvironmentSummary,
   JobRow,
+  JobRun,
   JobType,
   Stat,
+  TypicalTime,
   WorkflowReport,
   WorkflowRunner,
   WorkflowRunPoint,
@@ -47,20 +52,6 @@ export const JOB_TYPE_LABELS: Record<JobType, string> = {
   deploy: "Deploy",
   other: "Other",
 };
-
-export type JobRun = {
-  id: number;
-  runId: number;
-  runAttempt: number;
-  environment: string;
-  conclusion: string | null;
-  queuedAt: number | null;
-  startedAt: number;
-  completedAt: number;
-};
-
-/** A step of a job's average run; `cache` marks setup the job has a cache step for. */
-export type RunStep = { name: string; part: Part; ms: number; cache?: true };
 
 /**
  * The ranges a report from single jobs offers: as far back as the API keeps them (62 days), so
@@ -141,12 +132,6 @@ export function clock(ms: number | null) {
   const s = String(total % 60).padStart(2, "0");
   return h ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
 }
-
-/**
- * How long a job usually takes on the runner it runs on (GET /api/runs/live and a run's jobs): the
- * median and p90 of its newest successful runs there over 14 days, with 5 or more of them.
- */
-export type TypicalTime = { medianMs: number; p90Ms: number; samples: number };
 
 /**
  * How far past its median a job has to run before it counts as slow: at least this long and this

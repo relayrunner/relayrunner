@@ -29,6 +29,7 @@ import {
   notProviderLabelText,
   personalAccountText,
   publicRepoText,
+  BATCH_RELAY_TEXT,
   RUNNER_KEYS,
   RUNNER_LABELS,
   type RelayInputs,
@@ -49,9 +50,9 @@ import type {
   MachineUnhealthy,
   NotSharedMachine,
 } from "@relayrunner/activity";
-import type { AccountUsage } from "../providers/minutes/actions-billing.ts";
 import { minutesCheck, type MinutesSkip, type MinutesUsage } from "./minutes-rule.ts";
 import { context, dictionary, scalar } from "./pipeline-context.ts";
+import type { AccountUsage } from "@relayrunner/api-types";
 
 export const ROUTE_LABEL_PREFIX = "rr-";
 // 12 lowercase hex characters.
@@ -604,15 +605,19 @@ export function relayShape(inputs: Map<string, unknown> | null | undefined): Rel
 
 // Reads the job message's `contextData` (src/routing/pipeline-context.ts). Returns null when
 // `github.repository` or `github.run_id` is missing.
-// Missing `inputs` (a relay older than per-provider inputs) reads as no labels.
-export function jobContext(contextData: unknown): JobContext | null {
+// Missing `inputs` (a relay older than per-provider inputs) reads as no labels. `entryInputs`
+// stands in for `inputs` when one entry of a relay's `jobs` routes (src/routing/relay-batch.ts).
+export function jobContext(
+  contextData: unknown,
+  entryInputs?: Map<string, unknown>,
+): JobContext | null {
   const github = context(contextData, "github");
   if (!github) return null;
   const repo = scalar(github.get("repository"));
   const runId = Number(scalar(github.get("run_id")));
   if (typeof repo !== "string" || !repo.includes("/") || !Number.isSafeInteger(runId) || runId <= 0)
     return null;
-  const inputs = context(contextData, "inputs");
+  const inputs = entryInputs ?? context(contextData, "inputs");
   const shape = relayShape(inputs);
   const runAttempt = Number(scalar(github.get("run_attempt")));
   const workflow = scalar(github.get("workflow"));
@@ -686,8 +691,11 @@ export const sameLogin = (a: string, b: string) => a.toLowerCase() === b.toLower
 export type { SkipReason } from "@relayrunner/activity";
 import {
   accessText,
+  fullText,
   heldText,
+  minutesText,
   MOVE_REASONS,
+  notSharedText,
   type MoveReason,
   type ProviderAccess,
   type ProviderHeld,
@@ -695,9 +703,11 @@ import {
   startLimitText,
   turnedOffText,
   unhealthyMachinesText,
+  usageLimitText,
   type SkipReason,
   type SpendUsage,
   type StartLimit,
+  type UsageOver,
 } from "@relayrunner/activity";
 
 export interface SkippedStep {
@@ -729,7 +739,17 @@ export interface SkippedStep {
   unhealthyMachines?: MachineUnhealthy[];
   // no_size: the job's size, in vCPUs.
   vcpus?: number;
+  // usage_limit: the workspace's relay limit it passed.
+  usage?: UsageOver;
 }
+
+/**
+ * The order a pick walks: a runner order whose steps may also be `limited`, set when the workspace
+ * passed its relay limit (src/routing/usage-limits.ts), so the step sits the job out.
+ */
+export type WalkOrder = Omit<RunnerOrder, "steps"> & {
+  steps: (RunnerOrder["steps"][number] & { limited?: UsageOver })[];
+};
 
 // What the job's GitHub account has spent on a hosted provider this month (src/providers/prices/provider-spend.ts).
 export type SpendCheck = (key: HostedProviderId) => Promise<{ account: string; spentUsd: number }>;
@@ -802,6 +822,10 @@ export interface RouteRequest extends RelayInputs {
   platform?: ShapePlatform;
   // The relay's `cpus` input: a machine needs at least this many (MachineWant).
   cpus?: number;
+  // One entry of a relay that routes several jobs (src/routing/relay-batch.ts): machines sit it out.
+  batch?: true;
+  // A leg after the batch's first: it doesn't count toward the workspace's relay limits again.
+  uncounted?: true;
 }
 
 /**
@@ -887,7 +911,7 @@ export function retryOrder(
  * once its step is about to take the job.
  */
 export async function decideRoute(
-  order: RunnerOrder,
+  order: WalkOrder,
   job: RouteRequest,
   // `ignoreHealth`: when nothing else can take the job, a machine skipped for failing jobs in setup
   // may still take it.
@@ -913,12 +937,14 @@ export async function decideRoute(
   const notInOrder = RUNNER_KEYS.filter((key) => !inOrder.has(key) && job[key].length > 0);
   for (const step of order.steps) {
     const { key } = step;
-    if (step.skipped) skipped.push({ key, reason: "turned_off" });
+    if (step.limited) skipped.push({ key, reason: "usage_limit", usage: step.limited });
+    else if (step.skipped) skipped.push({ key, reason: "turned_off" });
     else if (key === "machine") {
       const { runners } = step;
       const skip = (skip: Omit<SkippedStep, "key">) =>
         skipped.push({ key, ...skip, ...(runners && { runners }) });
       if (job.machine.length === 0) skip({ reason: "not_configured" });
+      else if (job.batch) skip({ reason: "batch_relay" });
       else if (!job.private) skip({ reason: "public_repo" });
       else {
         const pick = await pickMachine(false, runners);
@@ -1085,12 +1111,15 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
       access: cannot,
       vcpus,
       platform,
+      usage,
     }) => {
       switch (reason) {
         case "not_configured":
           return `\`${key}\` isn't set on this relay`;
         case "public_repo":
           return publicRepoText(key);
+        case "batch_relay":
+          return BATCH_RELAY_TEXT;
         case "personal_account":
           return personalAccountText(key);
         case "no_machine": {
@@ -1135,6 +1164,8 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
           return noSizeText(key, vcpus, platform);
         case "turned_off":
           return turnedOffText(RUNNER_LABELS[key]);
+        case "usage_limit":
+          return usageLimitText(usage);
       }
     },
   );
@@ -1179,49 +1210,4 @@ export function noRunnerLead(reason: string) {
   const prefix = `${NO_RUNNER}: `;
   const text = reason.startsWith(prefix) ? reason.slice(prefix.length) : reason;
   return text.split("; ")[0].replace(/`/g, "").replace(/\.$/, "");
-}
-
-/** "atticus-mbp only runs Atticus's jobs", or for several, "a and b only run their owners' jobs". */
-export function notSharedText(machines: NotSharedMachine[]): string {
-  if (machines.length === 1) {
-    const [{ machine, owner }] = machines;
-    return `${machine} only runs ${owner ? `${owner}'s` : "its owner's"} jobs`;
-  }
-  const names = machines.map((m) => m.machine);
-  const list =
-    names.length === 2
-      ? names.join(" and ")
-      : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-  return `${list} only run their owners' jobs`;
-}
-
-/** "atticus-mbp is full (2 of 2 running)", or for several, "every machine that fits is full (…)". */
-export function fullText(machines: FullMachine[]): string {
-  if (machines.length === 1) {
-    const [{ machine, running, slots }] = machines;
-    return `${machine} is full (${running} of ${slots} running)`;
-  }
-  const each = machines.map((m) => `${m.machine} ${m.running} of ${m.slots}`).join(", ");
-  return `every machine that fits is full (${each} running)`;
-}
-
-const count = (n: number) => Math.round(n).toLocaleString("en-US");
-
-/**
- * "relayrunner has used 1,640 of its 2,000 included minutes (82%), past the 80% limit", or for
- * Blacksmith "relayrunner has used 2,450 of its 3,000 free Blacksmith minutes (82%), …".
- */
-export function minutesText(
-  reason: "minutes_limit" | "minutes_runway",
-  minutes: SkippedStep["minutes"],
-  key: RunnerKey = "github",
-): string {
-  if (!minutes) return `${RUNNER_LABELS[key]} is past its minutes limit`;
-  const { account, usedMinutes, quotaMinutes, percent, burnRatePerHour } = minutes;
-  const free = key !== "github";
-  const kind = free ? `free ${RUNNER_LABELS[key]} minutes` : "included minutes";
-  const used = `${account || "This workspace"} has used ${count(usedMinutes)} of its ${count(quotaMinutes)} ${kind} (${Math.floor((usedMinutes / quotaMinutes) * 100)}%)`;
-  return reason === "minutes_limit"
-    ? `${used}, past the ${percent}% limit`
-    : `${used}, and at ${count(burnRatePerHour ?? 0)} minutes an hour it could run out before ${free ? `${RUNNER_LABELS[key]}'s usage` : "GitHub's billing"} catches up`;
 }

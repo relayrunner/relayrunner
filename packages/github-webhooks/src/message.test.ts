@@ -469,6 +469,20 @@ describe("events nothing reads", () => {
     expect(toWebhookMessage("workflow_job", "d", ran)).not.toBeNull();
   });
 
+  test("a relay's in_progress is dropped; its queued and completed stay, as do other jobs'", () => {
+    const job = (action: string, labels: string[]) => ({
+      action,
+      repository: { id: 1, full_name: "a/b" },
+      workflow_job: { id: 9, run_id: 3, status: action, labels, runner_name: "relayrunner-pick-9" },
+    });
+    expect(toWebhookMessage("workflow_job", "d", job("in_progress", ["relayrunner"]))).toBeNull();
+    expect(toWebhookMessage("workflow_job", "d", job("in_progress", ["RelayRunner"]))).toBeNull();
+    expect(toWebhookMessage("workflow_job", "d", job("queued", ["relayrunner"]))).not.toBeNull();
+    expect(toWebhookMessage("workflow_job", "d", job("completed", ["relayrunner"]))).not.toBeNull();
+    for (const labels of [["rr-0123456789ab"], ["ubuntu-latest"], ["relayrunner-container"]])
+      expect(toWebhookMessage("workflow_job", "d", job("in_progress", labels))).not.toBeNull();
+  });
+
   test("a run's in_progress is dropped; its other actions stay", () => {
     const run = (action: string) => ({
       action,

@@ -1,15 +1,17 @@
 import {
   dollars,
   accessText,
+  fullText,
+  minutesText,
+  notSharedText,
+  usedPercent,
   heldText,
   spendText,
   startLimitText,
   startsPerWindow,
   turnedOffText,
   unhealthyMachinesText,
-  type FullMachine,
-  type MinutesUsage,
-  type NotSharedMachine,
+  usageLimitText,
   type RouteWalk,
 } from "@relayrunner/activity";
 import {
@@ -17,6 +19,7 @@ import {
   notProviderLabelText,
   personalAccountText,
   publicRepoText,
+  BATCH_RELAY_TEXT,
   RUNNER_LABELS,
   type RunnerKey,
 } from "@relayrunner/runner-order";
@@ -42,41 +45,13 @@ function pausedText(paused: string[] = []) {
   return paused.length ? `${paused.length} machines are paused` : "machines are paused";
 }
 
-// "atticus-mbp only runs Atticus's jobs"; for several, the short form counts them.
-function notSharedText(notShared: NotSharedMachine[] = [], short = false) {
-  const [only] = notShared;
-  if (notShared.length === 1 && only) {
-    const { machine, owner } = only;
-    return `${machine} only runs ${owner ? `${owner}'s` : "its owner's"} jobs`;
-  }
-  if (notShared.length === 0) return "no machine takes this job";
-  if (short || notShared.length > 3)
-    return `${notShared.length} machines only run their owners' jobs`;
-  const names = notShared.map((m) => m.machine);
-  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]} only run their owners' jobs`;
-}
-
-// "atticus-mbp is full (2 of 2 running)"; for several, the short form counts them.
-export function fullText(full: FullMachine[] = [], short = false) {
-  const [only] = full;
-  if (full.length === 1 && only)
-    return `${only.machine} is full (${only.running} of ${only.slots} running)`;
-  if (full.length === 0) return "machines are full";
-  if (short) return `${full.length} machines are full`;
-  const each = full.map((m) => `${m.machine} ${m.running} of ${m.slots}`).join(", ");
-  return `every machine that fits is full (${each} running)`;
-}
-
 type SkippedStep = RouteWalk["skipped"][number];
 
 // The label the relay asked a provider for, or the provider's name.
 const runnerOf = (walk: RouteWalk, key: RunnerKey) => walk[key][0] ?? RUNNER_LABELS[key];
 
-const count = (n: number) => Math.round(n).toLocaleString("en-US");
-const usedPercent = (m: MinutesUsage) => Math.floor((m.usedMinutes / m.quotaMinutes) * 100);
-
 function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
-  const { key, reason, paused, minutes, notShared, full } = step;
+  const { key, reason, paused, minutes, notShared = [], full = [] } = step;
   switch (reason) {
     case "minutes_limit": {
       const kind = key === "github" ? "GitHub minutes" : `free ${RUNNER_LABELS[key]} minutes`;
@@ -106,6 +81,8 @@ function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
     }
     case "public_repo":
       return "public repo";
+    case "batch_relay":
+      return "relay routes several jobs";
     case "personal_account":
       return "personal account";
     case "too_many_labels":
@@ -132,6 +109,10 @@ function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
       return noSizeText(key, step.vcpus, step.platform);
     case "turned_off":
       return `${RUNNER_LABELS[key]} turned off`;
+    case "usage_limit":
+      return step.usage?.window === "minute"
+        ? "past the workspace's relays-a-minute limit"
+        : "past the workspace's relays-a-day limit";
     case "not_configured":
       // Leaving a provider out of the relay is a choice, not news.
       return null;
@@ -139,17 +120,11 @@ function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
 }
 
 function longSkip(walk: RouteWalk, step: SkippedStep): string {
-  const { key, reason, paused = [], minutes, notShared, full } = step;
+  const { key, reason, paused = [], minutes, notShared = [], full = [] } = step;
   switch (reason) {
     case "minutes_limit":
-    case "minutes_runway": {
-      if (!minutes) return "past its minutes limit";
-      const kind = key === "github" ? "included minutes" : `free ${RUNNER_LABELS[key]} minutes`;
-      const used = `${minutes.account || "This workspace"} has used ${count(minutes.usedMinutes)} of ${count(minutes.quotaMinutes)} ${kind} (${usedPercent(minutes)}%)`;
-      return reason === "minutes_limit"
-        ? `${used}, past the ${minutes.percent}% limit`
-        : `${used}; at ${count(minutes.burnRatePerHour ?? 0)} min/hour it could run out before billing catches up`;
-    }
+    case "minutes_runway":
+      return minutesText(reason, minutes, key);
     case "machine_paused": {
       const labels = machineLabels(walk);
       const fits = labels ? `with ${labels}` : "that fits";
@@ -173,6 +148,8 @@ function longSkip(walk: RouteWalk, step: SkippedStep): string {
     }
     case "public_repo":
       return publicRepoText(key);
+    case "batch_relay":
+      return BATCH_RELAY_TEXT;
     case "personal_account":
       return personalAccountText(key);
     case "too_many_labels":
@@ -195,6 +172,8 @@ function longSkip(walk: RouteWalk, step: SkippedStep): string {
       return noSizeText(key, step.vcpus, step.platform);
     case "turned_off":
       return turnedOffText(RUNNER_LABELS[key]);
+    case "usage_limit":
+      return usageLimitText(step.usage);
     case "not_configured":
       return `the relay doesn't set ${key}`;
   }
@@ -213,7 +192,11 @@ export function walkSummary(walk: RouteWalk): { text: string; tone: WalkTone } |
   for (const step of walk.skipped) {
     const text = shortSkip(walk, step);
     if (text) parts.push(text);
-    if (!["not_configured", "public_repo", "personal_account", "turned_off"].includes(step.reason))
+    if (
+      !["not_configured", "public_repo", "batch_relay", "personal_account", "turned_off"].includes(
+        step.reason,
+      )
+    )
       tone = "fallback";
   }
   for (const key of walk.notInOrder) parts.push(`${key} is set but not in ${orderName(walk)}`);

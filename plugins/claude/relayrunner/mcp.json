@@ -3,7 +3,7 @@
   "mcpServers": {
     "relayrunner": {
       "type": "streamable-http",
-      "url": "https://agents.relayrunner.app/mcp"
+      "url": "https://agents.relayrunner.dev/mcp"
     }
   }
 }

@@ -1,0 +1,47 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // The operator MCP server: https://agents.relayrunner.dev/ops (and the old .app host), for RelayRunner operators only.
+  // Operators sign in with the same OAuth as the public server, for this server's own resource;
+  // this Worker forwards the token to relayrunner-api's /api/ops routes, which check it and the
+  // operator role on every call (apps/api/src/middleware/ops.ts). Stateless, no secrets.
+  "name": "relayrunner-ops",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-03",
+  "compatibility_flags": ["nodejs_compat"],
+  "account_id": "b233b6d6fd9eae9e093651bfb043c119",
+  "workers_dev": false,
+  "preview_urls": false,
+  // Zone routes on the public server's hosts. A route runs ahead of the Custom Domains
+  // relayrunner-agents holds there, so these paths reach this Worker and everything else still
+  // reaches the public server, which never holds operator code.
+  "routes": [
+    { "pattern": "agents.relayrunner.dev/ops*", "zone_name": "relayrunner.dev" },
+    {
+      "pattern": "agents.relayrunner.dev/.well-known/oauth-protected-resource/ops*",
+      "zone_name": "relayrunner.dev",
+    },
+    { "pattern": "agents.relayrunner.app/ops*", "zone_name": "relayrunner.app" },
+    {
+      "pattern": "agents.relayrunner.app/.well-known/oauth-protected-resource/ops*",
+      "zone_name": "relayrunner.app",
+    },
+  ],
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "invocation_logs": true },
+    "traces": { "enabled": true },
+    "issues": { "enabled": true },
+  },
+  "upload_source_maps": true,
+  "services": [{ "binding": "API", "service": "relayrunner-api" }],
+  "vars": {
+    // Must match OPS_MCP_URL in apps/api/wrangler.jsonc.
+    "MCP_URL": "https://agents.relayrunner.dev/ops",
+    // The OAuth issuer operators sign in with: the dashboard's Better Auth, as for apps/agents.
+    "AUTH_ISSUER": "https://app.relayrunner.dev/api/auth",
+  },
+  // Per operator: plenty for an agent, low enough that one can't hammer D1.
+  "ratelimits": [
+    { "name": "LIMITER", "namespace_id": "4110", "simple": { "limit": 60, "period": 60 } },
+  ],
+}

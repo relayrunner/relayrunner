@@ -148,6 +148,11 @@ const LABELS: Partial<Record<ProviderId, Sized>> = {
     sizes: [2],
     label: () => "homemade-tiny",
   },
+  // Plain Jog only: Jog Max costs twice as much, so it's a label people pin themselves.
+  jog: {
+    sizes: [2, 4, 8, 16, 32],
+    label: (n) => `jog-${n}vcpu`,
+  },
   // Heaven has one size.
   heaven: {
     sizes: [4],

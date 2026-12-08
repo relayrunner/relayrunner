@@ -382,6 +382,21 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     source: "https://docs.homemade.dev/pricing",
     checked: "2026-11-29",
   },
+  jog: {
+    plans: [
+      {
+        name: "Pay as you go",
+        feeUsd: 0,
+        included: "5,000 min a month",
+        limits: "Needs prepaid credit",
+      },
+    ],
+    note: "Minutes count in 2 vCPU minutes, so a 4 vCPU minute uses 2 and Jog Max uses twice its size, and they need credit loaded. Billed per second from prepaid credit; out of credit, jobs fail at start. Jog Max runs the same sizes on faster CPUs at twice the price. Linux x64 on Ubuntu 24.04 only, for organizations and personal accounts. New organizations may wait on a waitlist.",
+    platforms: ["x64"],
+    connectUrl: "https://usejog.com/account",
+    source: "https://usejog.com/pricing.md",
+    checked: "2026-12-08",
+  },
   heaven: {
     plans: [
       {
@@ -447,6 +462,7 @@ const TWO_VCPU_LABEL: Partial<Record<ProviderId, string>> = {
   // FlameWill has no x64, so its 2 vCPU Arm runner stands in.
   flamewill: "flamewill-2vcpu-8gb-ubuntu-2404",
   homemade: "homemade-tiny",
+  jog: "jog-2vcpu",
   // Heaven's one runner is 4 vCPU, so it stands in.
   heaven: "heaven-4vcpu-ubuntu-2404",
 };

@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { Count } from "@/components/count";
+import { TrustSeal } from "@/components/provider-trust";
 import { SectionBoundary } from "@/components/error-boundary";
 import { PageHeader } from "@/components/page-header";
 import { HostedRunnersTable } from "@/components/hosted-runners-table";
@@ -158,10 +159,7 @@ function ProvidersPage() {
 
         <p className="max-w-3xl text-xs text-muted-foreground">
           Est. cost is at list prices before any included minutes (checked {overview.pricesChecked}
-          ), with GitHub's standard runners free in public repos. Plan is each runner cloud's
-          cheapest plan for real CI, leaving out trials and one-machine free tiers, and its page
-          lists them all. Per minute is past any included minutes. Your own machines and other
-          self-hosted runners stay on{" "}
+          ). Plan is each runner cloud's cheapest plan for real CI. Your own machines are on{" "}
           <Link to="/runners" className="underline">
             Runners
           </Link>
@@ -265,6 +263,7 @@ const inUseColumns = column.columns([
       >
         <ProviderMark provider={row.original.provider} className="size-7 rounded-md" />
         {providerInfo(row.original.provider).name}
+        <TrustSeal provider={providerInfo(row.original.provider)} />
       </Link>
     ),
   }),

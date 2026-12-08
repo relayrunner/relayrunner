@@ -144,10 +144,8 @@ export function PullRequestUsage({
       )}
 
       <p className="max-w-[62ch] text-sm text-muted-foreground">
-        Minutes are the time each pull request's jobs ran, over every push and re-run in the range.
-        Pushes to a branch before its pull request opened count toward it. Typical is the median
-        pull request. Date is when it merged, or opened if it hasn't merged. Spend uses the same
-        per-minute estimates as the Overview, after GitHub rounds each job up to a whole minute.
+        Minutes count every push and re-run of a pull request's jobs. Typical is the median pull
+        request. Date is when it merged, or opened if it hasn't.
       </p>
     </div>
   );

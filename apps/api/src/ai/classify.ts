@@ -12,6 +12,7 @@
 //
 // Every call checks the switches and budgets (settings.ts), reuses a cached answer when it can,
 // and records usage. It never throws: callers keep their behavior without AI when it says no.
+import { canonicalJson } from "../canonical-json.ts";
 import { DAY_MS, utcDay } from "../time.ts";
 import { and, eq, gt, sql } from "drizzle-orm";
 import { createDb, type Db, schema } from "../db/index.ts";
@@ -204,17 +205,6 @@ function readAnswers<Qs extends Questions>(questions: Qs, value: unknown): Answe
  * should strip what makes equal questions look different, like timestamps and ids, before this.
  */
 export const aiCacheKey = (parts: unknown) => sha256Hex(canonicalJson(parts));
-
-function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  if (value && typeof value === "object") {
-    const entries = Object.entries(value)
-      .filter(([, v]) => v !== undefined)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
-  }
-  return JSON.stringify(value) ?? "null";
-}
 
 async function readCache(db: Db, key: string, now: number): Promise<unknown> {
   const [row] = await db

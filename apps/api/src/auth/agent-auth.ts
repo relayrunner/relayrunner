@@ -23,9 +23,10 @@ import { APIError } from "better-auth/api";
 import { verifyJwsAccessToken } from "better-auth/oauth2";
 import { decodeProtectedHeader } from "jose";
 import type { Auth, Session } from "./auth.ts";
+import { isOperator } from "./roles.ts";
 import { createDb, schema, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import { NOTIFICATION_TYPES, type NotificationType } from "../notifications.ts";
+import { NOTIFICATION_TYPES, type NotificationType } from "@relayrunner/email/catalog";
 import { and, desc, eq, gt } from "drizzle-orm";
 
 const AGENT_READ_SCOPE = "workspace:read";
@@ -47,11 +48,19 @@ export const AGENT_CONSENT_PAGE = "/agents/consent";
  */
 export function agentOAuth(env: Env) {
   const db = () => createDb(env.DB);
+  const [primary, ...fallback] = agentResourceUrls(env, env.AGENTS_MCP_URL);
+  const ops = opsResourceUrls(env);
   return mcp({
-    resource: env.AGENTS_MCP_URL,
+    resource: primary,
     loginPage: "/login",
     consentPage: AGENT_CONSENT_PAGE,
     scopes: ["openid", "profile", "email", "offline_access", AGENT_READ_SCOPE],
+    // Every server URL on both hosts is a resource linked to every client that registers, so a
+    // client can connect at either host. The operator MCP server (apps/ops) is one more resource of
+    // the same sign-in: only operators get a token for it (agentGrantClaim), and only /api/ops
+    // accepts one (middleware/ops.ts).
+    resources: [...fallback, ...ops],
+    clientRegistrationDefaultResources: [primary, ...fallback, ...ops],
     allowDynamicClientRegistration: true,
     allowUnauthenticatedClientRegistration: true,
     // Access tokens can't be revoked once issued, so keep them short; refresh re-checks membership.
@@ -83,13 +92,22 @@ export function agentOAuth(env: Env) {
  */
 export function agentGrantClaim(env: Env) {
   const db = () => createDb(env.DB);
+  const ops = opsResourceUrls(env);
   return {
     id: "agent-grant-claim",
     init(ctx) {
       extendOAuthProvider(ctx, {
         claims: {
-          accessToken: async ({ user, client, referenceId }) => {
+          accessToken: async ({ user, client, referenceId, resources }) => {
             if (!user) return {};
+            // A token for the operator MCP server names no grant: it reads across workspaces, and
+            // only an operator gets one. middleware/ops.ts checks the role again on every call.
+            if (resources?.some((resource) => ops.includes(resource))) {
+              if (!(await isOperatorId(db(), user.id))) {
+                throw new APIError("FORBIDDEN", { error: "not_an_operator" });
+              }
+              return {};
+            }
             const grantId = referenceId ?? (await consentGrant(db(), client.clientId, user.id));
             if (!grantId) throw new APIError("FORBIDDEN", { error: "no_agent_grant" });
             if ((await grantedWorkspaces(db(), grantId, user.id)).length === 0) {
@@ -101,6 +119,30 @@ export function agentGrantClaim(env: Env) {
       });
     },
   } satisfies BetterAuthPlugin;
+}
+
+/**
+ * A server URL and, when AGENTS_FALLBACK_ORIGIN is set, the same path on that host. Both are
+ * resources a token may be issued for, so either host works; the first is the one to advertise.
+ */
+export function agentResourceUrls(env: Env, url: string) {
+  if (!env.AGENTS_FALLBACK_ORIGIN) return [url];
+  return [url, new URL(new URL(url).pathname, env.AGENTS_FALLBACK_ORIGIN).href];
+}
+
+/** The operator MCP server's URLs, or none when it's off. */
+export function opsResourceUrls(env: Env) {
+  return env.OPS_MCP_URL ? agentResourceUrls(env, env.OPS_MCP_URL) : [];
+}
+
+/** Whether the user is an operator now (user.role), read from D1 rather than any token. */
+export async function isOperatorId(db: Db, userId: string) {
+  const [user] = await db
+    .select({ role: schema.user.role })
+    .from(schema.user)
+    .where(eq(schema.user.id, userId))
+    .limit(1);
+  return isOperator(user);
 }
 
 /** The grant a client's consent names for this user: how a device-grant token finds its grant. */
@@ -238,21 +280,13 @@ export function agentBearer(headers: Headers) {
  * belongs to. requireWorkspace picks the request's workspace from these (agentWorkspaceId).
  */
 export async function agentSession(env: Env, auth: Auth, token: string) {
-  let claims;
-  try {
-    claims = await verifyJwsAccessToken(token, {
-      jwksFetch: () => auth.api.getJwks(),
-      jwksCacheKey: JWKS_CACHE_KEY,
-      verifyOptions: {
-        issuer: agentIssuer(env),
-        audience: env.AGENTS_MCP_URL,
-        typ: "at+jwt",
-        requiredClaims: ["azp", "sub"],
-      },
-    });
-  } catch {
-    return null;
-  }
+  const claims = await verifyAgentToken(
+    env,
+    auth,
+    token,
+    agentResourceUrls(env, env.AGENTS_MCP_URL),
+  );
+  if (!claims) return null;
   const scopes = typeof claims.scope === "string" ? claims.scope.split(" ") : [];
   if (!scopes.includes(AGENT_READ_SCOPE)) return null;
   const db = createDb(env.DB);
@@ -268,6 +302,27 @@ export async function agentSession(env: Env, auth: Auth, token: string) {
     user: user as Session["user"],
     agent: { grantId, clientId: String(claims.azp), workspaces } satisfies AgentPrincipal,
   };
+}
+
+/**
+ * The claims of an access token this Worker's Better Auth issued for one of `audience`, or null
+ * when it's bad, expired or for another audience. Each MCP server's tokens only open its own routes.
+ */
+export async function verifyAgentToken(env: Env, auth: Auth, token: string, audience: string[]) {
+  try {
+    return await verifyJwsAccessToken(token, {
+      jwksFetch: () => auth.api.getJwks(),
+      jwksCacheKey: JWKS_CACHE_KEY,
+      verifyOptions: {
+        issuer: agentIssuer(env),
+        audience,
+        typ: "at+jwt",
+        requiredClaims: ["azp", "sub"],
+      },
+    });
+  } catch {
+    return null;
+  }
 }
 
 // The issuer Better Auth stamps on access tokens: its auth base URL.

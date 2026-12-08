@@ -41,7 +41,7 @@ export interface PriceCheckResult {
 }
 
 /** Who a price row from a provider's price file is recorded as created by. */
-const PRICE_FILE_AUTHOR = "price file";
+export const PRICE_FILE_AUTHOR = "price file";
 
 // How far a provider's own file can move a price before an operator has to look: catches a typo
 // like a missing zero, not a real price change.
@@ -56,6 +56,18 @@ async function read(source: PriceSource, fetcher: typeof fetch): Promise<FoundPr
   });
   if (!response.ok) throw new Error(`answered ${response.status}`);
   return source.parse(await response.text());
+}
+
+/**
+ * The prices that still say something. A file announces a change by listing the new price with its
+ * `from` day next to the current, undated one, and often keeps both once that day comes. From then
+ * on the undated price is out of date: read as today's price, it would put the old price back.
+ */
+function inEffect(prices: FoundPrice[], today: string): FoundPrice[] {
+  const started = new Set(
+    prices.filter((price) => price.from && price.from <= today).map((price) => price.rate),
+  );
+  return prices.filter((price) => price.from || !started.has(price.rate));
 }
 
 /** A price that differs from the book, with what jobs are priced at on its day now. */
@@ -159,7 +171,7 @@ export async function checkPrices(
       .map(async (source): Promise<PriceCheckResult> => {
         const { provider } = source;
         try {
-          const prices = await read(source, fetcher);
+          const prices = inEffect(await read(source, fetcher), today);
           const result: PriceCheckResult = { provider, error: null, found: [], applied: [] };
           for (const change of newFindings(source, prices, book, earlier, now)) {
             const auto = source.fromProvider && autoApplies(change, today);

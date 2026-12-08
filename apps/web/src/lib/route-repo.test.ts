@@ -21,6 +21,17 @@ test("lists repos left to route, busiest first, and counts the routed ones", () 
   expect([progress.routed, progress.active]).toEqual([2, 5]);
 });
 
+test("counts a repo as routed once any workflow routes, and still offers what's left", () => {
+  const setup = sampleRouterSetup();
+  // acme/api's CI goes through a relay; its Release stays on GitHub.
+  setup.workflows = setup.workflows.map((w) =>
+    w.repository === "acme/api" && w.workflow === "CI" ? { ...w, routedRuns: 400 } : w,
+  );
+  const progress = repoProgress(setup);
+  expect([progress.routed, progress.active]).toEqual([3, 5]);
+  expect(progress.left.find((repo) => repo.name === "acme/api")?.workflows).toHaveLength(1);
+});
+
 test("starts with jobs that ship something unchecked", () => {
   const [api] = repoProgress(sampleRouterSetup()).left;
   if (!api) throw new Error("no repo left");

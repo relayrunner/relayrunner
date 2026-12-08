@@ -11,7 +11,7 @@ The plugin is this one folder. `.claude-plugin/plugin.json` is the Claude Code m
 | `relayrunner` skill       | `/relayrunner:relayrunner`             | Set up machines with the CLI and run them day to day           |
 | `relayrunner-route-jobs`  | `/relayrunner:relayrunner-route-jobs`  | Route a repo's jobs, and explain the jobs it skips             |
 | `relayrunner-ci-insights` | `/relayrunner:relayrunner-ci-insights` | Answer questions about runners, runs and usage through the MCP |
-| RelayRunner MCP server    | (tools)                                | Hosted server at `https://agents.relayrunner.app/mcp`          |
+| RelayRunner MCP server    | (tools)                                | Hosted server at `https://agents.relayrunner.dev/mcp`          |
 
 ## Install
 
@@ -38,7 +38,7 @@ The MCP server opens RelayRunner's sign-in in your browser. Sign in with GitHub 
 
 ## Data and network access
 
-The plugin reaches `agents.relayrunner.app`, the hosted MCP server. It reads your workspace's runners, runs, routing and usage, and changes routing settings only where you allow it. The skills also tell your agent how to use the `relayrunner` CLI, which talks to `app.relayrunner.dev` when you run it. See the [privacy policy](https://relayrunner.dev/privacy) and [terms](https://relayrunner.dev/terms).
+The plugin reaches `agents.relayrunner.dev`, the hosted MCP server. It reads your workspace's runners, runs, routing and usage, and changes routing settings only where you allow it. The skills also tell your agent how to use the `relayrunner` CLI, which talks to `app.relayrunner.dev` when you run it. See the [privacy policy](https://relayrunner.dev/privacy) and [terms](https://relayrunner.dev/terms).
 
 ## Updating
 

@@ -276,6 +276,15 @@ const CATALOG: Partial<Record<ProviderId, Row[]>> = {
       })),
     },
   ],
+  // https://usejog.com/docs/runners/
+  jog: [
+    { platform: "linux", runners: sizes([2, 4, 8, 16, 32], (n) => `jog-${n}vcpu`) },
+    {
+      platform: "linux",
+      variant: "Jog Max",
+      runners: sizes([2, 4, 8, 16, 32], (n) => `jog-max-${n}vcpu`),
+    },
+  ],
   // https://heaven.dev/docs/github-actions-runners
   heaven: [{ platform: "linux", runners: [{ label: "heaven-4vcpu-ubuntu-2404" }] }],
 };

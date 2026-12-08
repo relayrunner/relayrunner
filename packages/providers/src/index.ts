@@ -27,6 +27,7 @@ export const PROVIDER_IDS = [
   "luxor",
   "flamewill",
   "homemade",
+  "jog",
   "heaven",
   "github",
   "cloudflare",
@@ -307,6 +308,22 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     docsUrl: "https://docs.homemade.dev/ci-runners",
     hidden: true,
   },
+  jog: {
+    name: "Jog",
+    summary:
+      "Linux x64 runners for GitHub Actions, a fresh Ubuntu 24.04 VM per job, billed per second from prepaid credit.",
+    labels: "jog, jog-2vcpu, -4vcpu, -8vcpu, -16vcpu, -32vcpu, jog-max[-<n>vcpu]",
+    example: "jog-4vcpu",
+    setup:
+      "Sign in to Jog, add your organization or personal account, install its GitHub App and load prepaid credits. New organizations may wait on Jog's waitlist; personal accounts start right away.",
+    dashboardUrl: "https://usejog.com/account",
+    docsUrl: "https://usejog.com/docs/runners/",
+    hidden: true,
+    cache: {
+      text: "On the runner's host first",
+      url: "https://usejog.com/docs/runners/",
+    },
+  },
   heaven: {
     name: "Heaven",
     summary:
@@ -377,6 +394,7 @@ export const HOSTED_PROVIDER_IDS = [
   "luxor",
   "flamewill",
   "homemade",
+  "jog",
   "heaven",
 ] as const satisfies readonly ProviderId[];
 
@@ -434,6 +452,7 @@ export const APP_SLUG_PATTERNS: Record<HostedProviderId, RegExp> = {
   luxor: /luxor|tenki/,
   flamewill: /flamewill/,
   homemade: /homemade/,
+  jog: /jog/,
   heaven: /heaven-runners/,
 };
 
@@ -441,9 +460,11 @@ export const APP_SLUG_PATTERNS: Record<HostedProviderId, RegExp> = {
  * Hosted providers that refuse public repos' jobs, so the Router skips them for public repos
  * instead of leaving the job queued. Boat until the account allows them
  * (https://docs.boat.dev/ci); BerryBox runs private repos only
- * (https://docs.berrybox.io/docs/getting-started/availability).
+ * (https://docs.berrybox.io/docs/getting-started/availability). Jog refuses a public repo's runs
+ * that someone without write access caused, such as fork pull requests, and never hands them back
+ * to GitHub's runners (https://usejog.com/docs/runners/#public-repositories).
  */
-export const SKIPS_PUBLIC_REPOS: readonly HostedProviderId[] = ["boat", "berrybox"];
+export const SKIPS_PUBLIC_REPOS: readonly HostedProviderId[] = ["boat", "berrybox", "jog"];
 
 /**
  * Hosted providers whose runners only serve GitHub organizations, so the Router skips them for a

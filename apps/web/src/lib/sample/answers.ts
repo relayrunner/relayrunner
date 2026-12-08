@@ -1,10 +1,10 @@
 // The dev preview's API (VITE_AUTH_DISABLED): what each GET answers with sample data instead of the
 // gateway. lib/api.ts imports this only in that mode, so none of it ships in the real dashboard.
-import { HOSTED_PROVIDER_IDS } from "@relayrunner/providers";
+import { BASE_BOOK, HOSTED_PROVIDER_IDS, ratePrices } from "@relayrunner/providers";
 import type { ActivityFilter, ActivityResult } from "@/lib/activity";
 import type { RoutingRange } from "@/lib/admin-routing";
 import { EVALUATION_RUNS } from "@/lib/evaluations";
-import { BASE_CATALOG } from "@relayrunner/providers/catalog";
+import { BASE_CATALOG, type CatalogProvider, NO_COMPLIANCE } from "@relayrunner/providers/catalog";
 import { DEFAULT_RETRY_SETTINGS, type FreeMinutesProvider } from "@relayrunner/runner-order";
 import { allFlags } from "@/lib/flags";
 import { DAY_MS } from "@/lib/job-times";
@@ -14,6 +14,13 @@ import type { RunJob } from "@/lib/runs";
 import { FILTER_KEYS, type SignalFilter, type SignalId } from "@/lib/signals";
 import { sampleActionsUsage } from "./actions-usage";
 import { sampleRoutingHealth } from "./admin-routing";
+import { sampleAdminWorkspaces, sampleRoutedJobs } from "./admin-workspaces";
+import {
+  sampleAdminWorkspace,
+  sampleWorkspaceJobs,
+  sampleWorkspaceRateLimit,
+} from "./admin-workspace";
+import type { WorkspaceRange } from "@/lib/admin-workspace";
 import {
   SAMPLE_HISTORY_WORKFLOWS,
   SAMPLE_WORKFLOWS,
@@ -58,6 +65,30 @@ import { sampleParam } from "./param";
 import { sampleRepoChecks } from "./repo-checks";
 import { sampleWorkflowReport } from "./workflow";
 
+// A few providers labelled the way operators would, so lists show seals and pages show labels.
+const SAMPLE_TRUST: Record<string, Pick<CatalogProvider, "trust" | "compliance">> = {
+  blacksmith: {
+    trust: "verified",
+    compliance: {
+      ...NO_COMPLIANCE,
+      operatingSince: "2023-01",
+      soc2: "type_2",
+      zeroDataRetention: "yes",
+      region: "us",
+      privacyPolicyUrl: "https://example.com/privacy",
+      termsUrl: "https://example.com/terms",
+    },
+  },
+  depot: { trust: "verified", compliance: { ...NO_COMPLIANCE, operatingSince: "2022-06" } },
+  github: { trust: "verified", compliance: NO_COMPLIANCE },
+  ubicloud: { trust: "verified", compliance: NO_COMPLIANCE },
+  latchkey: {
+    trust: "community",
+    compliance: { ...NO_COMPLIANCE, operatingSince: "2026-08", region: "eu" },
+  },
+};
+const SAMPLE_CATALOG = BASE_CATALOG.map((p) => ({ ...p, ...SAMPLE_TRUST[p.id] }));
+
 type Answer = (match: RegExpMatchArray, query: URLSearchParams) => unknown;
 
 // The window a report query asks for: `days` back from now, or `from` to `to`.
@@ -81,18 +112,36 @@ const ACME_ENTERPRISE = {
   avatar: "https://avatars.githubusercontent.com/b/999999999?v=4",
 };
 
-const ANSWERS: [RegExp, Answer][] = [
-  [
-    /^\/provider-account$/,
-    () => {
-      const provider = BASE_CATALOG.find((p) => p.id === "groundbox")!;
-      return {
-        provider: { ...provider, priceUrl: "https://groundbox.dev/.well-known/runner-prices.json" },
-        check: { checkedAt: new Date(Date.now() - 3 * 3_600_000).toISOString(), error: null },
-        waiting: [],
-      };
+// The provider console speaks for Groundbox, with a price file read 3 hours ago and one change held
+// for review.
+function sampleProviderAccount(fields: Record<string, unknown> = {}, id = "groundbox") {
+  const provider =
+    BASE_CATALOG.find((p) => p.id === id) ?? BASE_CATALOG.find((p) => p.id === "groundbox")!;
+  return {
+    provider: {
+      ...provider,
+      priceUrl: "https://groundbox.dev/.well-known/runner-prices.json",
+      compliance: {
+        dataPolicyUrl: "https://groundbox.dev/legal/data",
+        privacyPolicyUrl: "https://groundbox.dev/legal/privacy",
+        termsUrl: "https://groundbox.dev/legal/terms",
+        zeroDataRetention: "yes",
+        soc2: "in_progress",
+        region: "other",
+        regionOther: "US and EU",
+        subprocessors: "Amazon Web Services (compute, US)\nCloudflare (network)\nStripe (billing)",
+      },
+      ...fields,
     },
-  ],
+    check: { checkedAt: new Date(Date.now() - 3 * 3_600_000).toISOString(), error: null },
+    prices: ratePrices(BASE_BOOK, provider.id),
+    waiting: [{ rate: "groundbox-windows-4vcpu", usd: 0.024, from: "2026-12-15" }],
+  };
+}
+
+const ANSWERS: [RegExp, Answer][] = [
+  [/^\/provider-account$/, () => sampleProviderAccount()],
+  [/^\/admin\/provider-account\/([^/]+)$/, ([, id]) => sampleProviderAccount({}, id)],
   [
     /^\/me\/deletion$/,
     () => ({
@@ -131,6 +180,24 @@ const ANSWERS: [RegExp, Answer][] = [
       ],
     }),
   ],
+  [/^\/admin\/providers$/, () => ({ providers: SAMPLE_CATALOG, workspaces: {} })],
+  [/^\/admin\/workspaces$/, () => sampleAdminWorkspaces()],
+  [
+    /^\/admin\/workspaces\/routed$/,
+    (_, q) => sampleRoutedJobs((q.get("range") ?? "7d") as WorkspaceRange),
+  ],
+  [
+    /^\/admin\/workspaces\/([^/]+)\/jobs$/,
+    (_, q) => sampleWorkspaceJobs(q.get("range") as WorkspaceRange),
+  ],
+  [/^\/admin\/workspaces\/([^/]+)\/rate-limit$/, () => sampleWorkspaceRateLimit()],
+  [/^\/admin\/workspaces\/([^/]+)$/, ([, id]) => sampleAdminWorkspace(id!)],
+  [
+    /^\/admin\/workspaces\/([^/]+)\/jobs$/,
+    (_, q) => sampleWorkspaceJobs((q.get("range") ?? "7d") as WorkspaceRange),
+  ],
+  [/^\/admin\/workspaces\/([^/]+)\/rate-limit$/, () => sampleWorkspaceRateLimit()],
+  [/^\/admin\/workspaces\/([^/]+)$/, ([, id]) => sampleAdminWorkspace(id!)],
   [/^\/admin\/routing$/, (_, q) => sampleRoutingHealth(q.get("range") as RoutingRange)],
   // `?sample=history`: a new installation whose run history is still being read.
   [
@@ -153,11 +220,11 @@ const ANSWERS: [RegExp, Answer][] = [
     }),
   ],
   [/^\/evaluations\/([^/]+)$/, ([, id]) => sampleEvaluationById(decodeURIComponent(id!))],
-  [/^\/providers\/catalog$/, () => ({ providers: BASE_CATALOG })],
+  [/^\/providers\/catalog$/, () => ({ providers: SAMPLE_CATALOG })],
   [/^\/providers\/connections$/, () => sampleRouterConnections()],
   [/^\/providers\/spend$/, () => sampleProviderSpend()],
   [
-    /^\/providers\/(blacksmith|groundbox)\/minutes$/,
+    /^\/providers\/(blacksmith|groundbox|checklane|jog)\/minutes$/,
     ([, provider]) => sampleRouterFreeMinutes(provider as FreeMinutesProvider),
   ],
   [
@@ -190,7 +257,8 @@ const ANSWERS: [RegExp, Answer][] = [
   [/^\/job-times\/machines$/, (_, q) => ({ days: daysOf(q), machines: {} })],
   [/^\/job-times\/types$/, (_, q) => sampleJobTypeTimes(daysOf(q))],
   [/^\/job-times\/runner$/, (_, q) => sampleRunnerReport(q.get("key") ?? "", windowOf(q))],
-  [/^\/machines$/, () => ({ machines: SAMPLE_MACHINES, others: [] })],
+  // The site's screenshots leave out build-01, a one-slot GitHub runner.
+  [/^\/machines$/, () => ({ machines: siteMachines(), others: [] })],
   [/^\/machines\/mine$/, () => ({ machines: SAMPLE_MACHINES })],
   [/^\/workspaces\/current\/setup$/, () => ({ runners: SAMPLE_MACHINES.length > 0, routed: true })],
   [
@@ -293,6 +361,10 @@ const CHANGES: [RegExp, (body: Record<string, unknown>) => unknown][] = [
   [/\/planned-sizes$/, (body) => ({ planned: body.jobs })],
   // A new evaluation opens the running sample.
   [/^\/evaluations$/, (body) => ({ id: `sample:${body.provider}` })],
+  // A listing or price file edit comes back saved.
+  [/^\/provider-account$/, (body) => sampleProviderAccount(body)],
+  [/^\/provider-account\/check$/, () => sampleProviderAccount()],
+  [/^\/provider-account\/compliance$/, (body) => sampleProviderAccount({ compliance: body })],
 ];
 
 // An Evaluate page's `?id=sample:<provider>` runs 2 of 5; `sample:<provider>:waiting`, `:starting`,
@@ -422,4 +494,10 @@ function sampleBoatReadiness(sample: string | null) {
     unreachable: false,
     ready: runsCi && installed,
   };
+}
+
+function siteMachines() {
+  return sampleParam() === "site"
+    ? SAMPLE_MACHINES.filter((machine) => machine.name !== "build-01")
+    : SAMPLE_MACHINES;
 }

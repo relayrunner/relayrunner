@@ -7,27 +7,34 @@
 import { count, desc, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
-import { machineMilestones, workspaceJobs } from "../operator/admin-adoption.ts";
-import { ROUTING_RANGES, type RoutingRange, routingHealth } from "../operator/admin-routing.ts";
+import { machineMilestones, routedJobs } from "../operator/admin-adoption.ts";
+import { routingReport } from "../operator/admin-routing.ts";
+import {
+  JobsQuery as WorkspaceJobsQuery,
+  workspaceDetail,
+  workspaceJobs as workspaceJobsOverTime,
+  workspaceRateLimit,
+} from "../operator/admin-workspace.ts";
 import { deleteUser, deleteWorkspaces } from "../operator/admin-delete.ts";
 import type { AppEnv } from "../app.ts";
 import { createDb, schema } from "../db/index.ts";
 import { internalWorkspaceIds } from "../operator/internal-workspaces.ts";
-import { workspaceStickiness } from "../routing/stickiness.ts";
 import { JOB_COUNT_RANGES, jobCountReport } from "../ingest/job-counts.ts";
-import { parseGithubIds } from "../operator/operator-pings.ts";
 import { requireOperator, who } from "../middleware/admin.ts";
 import { requireUser } from "../middleware/session.ts";
 import { adminAiRoutes } from "./admin-ai.ts";
 import { adminPriceRoutes } from "./admin-prices.ts";
 import { adminProviderRoutes } from "../providers/routes/admin-providers.ts";
+import { adminProviderAccountRoutes } from "../providers/routes/provider-account.ts";
 import { adminStripeRoutes } from "./admin-stripe.ts";
 import { USER_ROLES } from "../auth/roles.ts";
+import { setUserRole } from "../operator/user-role.ts";
 import { AppError } from "@relayrunner/errors";
 import { log } from "../log.ts";
 
 const RoleBody = z.object({ role: z.enum(USER_ROLES).nullable() });
 const DeleteBody = z.object({ uninstallGitHubApp: z.boolean().default(false) });
+const RoutedQuery = WorkspaceJobsQuery.pick({ range: true });
 const JobsQuery = z.object({
   days: z.coerce
     .number()
@@ -49,17 +56,13 @@ export const adminRoutes = new Hono<AppEnv>()
   .route("/ai", adminAiRoutes)
   .route("/prices", adminPriceRoutes)
   .route("/providers", adminProviderRoutes)
+  // The provider console for any provider (provider-account.ts).
+  .route("/provider-account/:provider", adminProviderAccountRoutes)
   .route("/stripe", adminStripeRoutes)
   // Routing health across workspaces (src/operator/admin-routing.ts), over the last 24 hours or 7 days.
-  .get("/routing", async (c) => {
-    const range = (c.req.query("range") ?? "24h") as RoutingRange;
-    if (!Object.hasOwn(ROUTING_RANGES, range)) throw new AppError("INVALID_REQUEST");
-    return c.json(
-      await routingHealth(createDb(c.env.DB), range, {
-        ignoredGithubIds: parseGithubIds(c.env.OPERATOR_PINGS_IGNORE_GITHUB_IDS),
-      }),
-    );
-  })
+  .get("/routing", async (c) =>
+    c.json(await routingReport(c.env, createDb(c.env.DB), c.req.query("range"))),
+  )
   .get("/users", async (c) => {
     const db = createDb(c.env.DB);
     const users = await db
@@ -82,23 +85,12 @@ export const adminRoutes = new Hono<AppEnv>()
   .patch("/users/:id", async (c) => {
     const parsed = RoleBody.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) throw new AppError("INVALID_REQUEST");
-    const id = c.req.param("id");
-    // Keeps at least the caller an operator, so nobody locks the last one out by accident.
-    if (id === c.var.user!.id && parsed.data.role !== "operator") {
-      throw new AppError("CANNOT_DEMOTE_SELF");
-    }
-    const [updated] = await createDb(c.env.DB)
-      .update(schema.user)
-      .set({ role: parsed.data.role })
-      .where(eq(schema.user.id, id))
-      .returning({ id: schema.user.id, role: schema.user.role });
-    if (!updated) throw new AppError("NOT_FOUND");
-    log.info("admin.user_role_changed", "user role changed", {
-      byUserId: c.var.user!.id,
-      accessId: who(c.var.accessIdentity),
-      userId: id,
-      role: updated.role,
-    });
+    const updated = await setUserRole(
+      createDb(c.env.DB),
+      { userId: c.var.user!.id, accessId: who(c.var.accessIdentity) },
+      c.req.param("id"),
+      parsed.data.role,
+    );
     return c.json({ user: updated });
   })
   .delete("/users/:id", async (c) => {
@@ -133,6 +125,46 @@ export const adminRoutes = new Hono<AppEnv>()
       workspace: deleted,
     });
     return c.json({ workspace: deleted });
+  })
+  // Each workspace's relay jobs in a range, for Admin › Workspaces' Routed columns. Read apart from
+  // the list so changing the range only re-runs this count. Before /workspaces/:id, which would
+  // otherwise take "routed" as an id.
+  .get("/workspaces/routed", async (c) => {
+    const query = RoutedQuery.safeParse(c.req.query());
+    if (!query.success) throw new AppError("INVALID_REQUEST");
+    const range = query.data.range;
+    return c.json({ range, workspaces: await routedJobs(createDb(c.env.DB), range) });
+  })
+  // One workspace (src/operator/admin-workspace.ts): members and machines, then its jobs chart and
+  // GitHub rate limit, each read on its own so a slow one doesn't hold up the page.
+  .get("/workspaces/:id", async (c) => {
+    const detail = await workspaceDetail(c.env, createDb(c.env.DB), c.req.param("id"));
+    if (!detail) throw new AppError("NOT_FOUND");
+    return c.json(detail);
+  })
+  .get("/workspaces/:id/jobs", async (c) => {
+    const query = WorkspaceJobsQuery.safeParse(c.req.query());
+    if (!query.success) throw new AppError("INVALID_REQUEST");
+    return c.json(await workspaceJobsOverTime(createDb(c.env.DB), c.req.param("id"), query.data));
+  })
+  .get("/workspaces/:id/rate-limit", async (c) => {
+    const id = c.req.param("id");
+    const [workspace] = await createDb(c.env.DB)
+      .select({ installationId: schema.workspace.installationId })
+      .from(schema.workspace)
+      .where(eq(schema.workspace.id, id))
+      .limit(1);
+    if (!workspace) throw new AppError("NOT_FOUND");
+    try {
+      return c.json(await workspaceRateLimit(c.env, id, workspace.installationId));
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      log.error("github.rate_limit_read_failed", "github rate limit read failed", {
+        workspaceId: id,
+        error,
+      });
+      throw new AppError("GITHUB_UNAVAILABLE");
+    }
   })
   .get("/jobs", async (c) => {
     const query = JobsQuery.safeParse(c.req.query());
@@ -181,36 +213,33 @@ export const adminRoutes = new Hono<AppEnv>()
   })
   .get("/workspaces", async (c) => {
     const db = createDb(c.env.DB);
-    const [workspaces, members, installations, milestones, jobs, internal, stickiness] =
-      await Promise.all([
-        db.select().from(schema.workspace).orderBy(desc(schema.workspace.createdAt)),
-        db
-          .select({
-            workspaceId: schema.workspaceMember.workspaceId,
-            userId: schema.user.id,
-            name: schema.user.name,
-            email: schema.user.email,
-            role: schema.workspaceMember.role,
-            signedUpAt: schema.user.createdAt,
-          })
-          .from(schema.workspaceMember)
-          .innerJoin(schema.user, eq(schema.user.id, schema.workspaceMember.userId)),
-        db
-          .select({
-            workspaceId: schema.workspace.id,
-            accountLogin: schema.githubInstallation.accountLogin,
-            installedAt: schema.githubInstallation.createdAt,
-          })
-          .from(schema.githubInstallation)
-          .innerJoin(
-            schema.workspace,
-            eq(schema.workspace.installationId, schema.githubInstallation.id),
-          ),
-        machineMilestones(db),
-        workspaceJobs(db),
-        internalWorkspaceIds(db),
-        workspaceStickiness(db),
-      ]);
+    const [workspaces, members, installations, milestones, internal] = await Promise.all([
+      db.select().from(schema.workspace).orderBy(desc(schema.workspace.createdAt)),
+      db
+        .select({
+          workspaceId: schema.workspaceMember.workspaceId,
+          userId: schema.user.id,
+          name: schema.user.name,
+          email: schema.user.email,
+          role: schema.workspaceMember.role,
+          signedUpAt: schema.user.createdAt,
+        })
+        .from(schema.workspaceMember)
+        .innerJoin(schema.user, eq(schema.user.id, schema.workspaceMember.userId)),
+      db
+        .select({
+          workspaceId: schema.workspace.id,
+          accountLogin: schema.githubInstallation.accountLogin,
+          installedAt: schema.githubInstallation.createdAt,
+        })
+        .from(schema.githubInstallation)
+        .innerJoin(
+          schema.workspace,
+          eq(schema.workspace.installationId, schema.githubInstallation.id),
+        ),
+      machineMilestones(db),
+      internalWorkspaceIds(db),
+    ]);
     const membersOf = Map.groupBy(members, (member) => member.workspaceId);
     const accountsOf = Map.groupBy(installations, (installation) => installation.workspaceId);
     const earliest = (dates: Date[]) =>
@@ -240,8 +269,6 @@ export const adminRoutes = new Hono<AppEnv>()
             machineAt: milestones.machineAt.get(workspace.id) ?? null,
             firstMachineJobAt: milestones.firstMachineJobAt.get(workspace.id) ?? null,
           },
-          ...(jobs.get(workspace.id) ?? { jobs7d: 0, machineJobs7d: 0, lastJobAt: null }),
-          stickiness: stickiness.get(workspace.id) ?? null,
         };
       }),
     });
