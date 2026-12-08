@@ -321,7 +321,12 @@ async function runCacheAgent(request: StartRequest, sandboxId: string) {
         if (!/^[\w.-]{1,32}$/.test(ask.id) || !ask.path?.startsWith("/") || !ask.key) continue;
         let answer: Record<string, unknown>;
         try {
-          answer = await answerAgent(modal, sandbox, request, ask, environment);
+          answer = await Promise.race([
+            answerAgent(modal, sandbox, request, ask, environment),
+            new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error(`${ask.op} took over 150s`)), 150_000),
+            ),
+          ]);
         } catch (error) {
           answer = { ok: false, error: error instanceof Error ? error.message : String(error) };
         }

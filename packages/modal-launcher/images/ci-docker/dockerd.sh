@@ -4,6 +4,8 @@ set -u
 case "${1:-}" in
   start)
     docker info >/dev/null 2>&1 && exit 0
+    # A killed dockerd (see stop) leaves pid files that stop a new one from starting.
+    rm -f /var/run/docker.pid /var/run/docker/containerd/containerd.pid
     dockerd --data-root /var/lib/docker >>/tmp/dockerd.log 2>&1 &
     for _ in $(seq 1 200); do
       docker info >/dev/null 2>&1 && { echo "[relayrunner] dockerd up ($(docker info -f '{{.Driver}}') driver)"; exit 0; }
