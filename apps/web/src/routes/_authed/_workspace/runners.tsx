@@ -284,6 +284,8 @@ function RunnersPage() {
   );
 
   const empty = machinesLoaded !== null && rows.length === 0;
+  // A new workspace: no runners and no cloud jobs yet, so the page is only the ways to add one.
+  const brandNew = empty && cloud !== null && cloud.length === 0;
   const showFound = addable.length > 0 && !dismissed;
   // The user hasn't connected a computer with the CLI anywhere yet: the page shows the command.
   const [connectDismissed, setConnectDismissed] = useState(() => readFlag(CONNECT_DISMISSED_KEY));
@@ -411,11 +413,15 @@ function RunnersPage() {
           )
         }
       >
-        Personal, shared and cloud runners for your jobs.{" "}
-        <Link to="/settings/agents" className="text-foreground underline underline-offset-2">
-          Connect your agent
-        </Link>{" "}
-        to check on them without opening the dashboard.
+        {brandNew ? null : (
+          <>
+            Personal, shared and cloud runners for your jobs.{" "}
+            <Link to="/settings/agents" className="text-foreground underline underline-offset-2">
+              Connect your agent
+            </Link>{" "}
+            to check on them without opening the dashboard.
+          </>
+        )}
       </PageHeader>
       <TooltipProvider>
         <div className="grid max-w-5xl gap-8">
@@ -458,16 +464,14 @@ function RunnersPage() {
               <CardSkeletons count={3} />
             </RunnerGroup>
           ) : empty ? (
-            <RunnerGroup title="Personal runners" bare>
-              <SectionBoundary>
-                <ConnectLanding
-                  fallback={order ? fallbackAfterMachine(order.order.steps) : null}
-                  found={editable ? addable : []}
-                  onAddFound={addFound}
-                  onAddExisting={editable ? () => setGithubOpen(true) : undefined}
-                />
-              </SectionBoundary>
-            </RunnerGroup>
+            <SectionBoundary>
+              <ConnectLanding
+                fallback={order ? fallbackAfterMachine(order.order.steps) : null}
+                found={editable ? addable : []}
+                onAddFound={addFound}
+                onAddExisting={editable ? () => setGithubOpen(true) : undefined}
+              />
+            </SectionBoundary>
           ) : (
             <>
               {/* The filter, specs and view controls sit on the first section; the footnote on the last. */}
@@ -511,12 +515,12 @@ function RunnersPage() {
               )}
             </>
           )}
-          {!cloud && (
+          {!cloud && !brandNew && (
             <RunnerGroup title="Cloud-hosted">
               <CardSkeletons count={2} />
             </RunnerGroup>
           )}
-          {cloud && (
+          {cloud && !brandNew && (
             <RunnerGroup
               title="Cloud-hosted"
               action={

@@ -32,7 +32,8 @@ export function sampleRunnerOrder(repo: string | null): RunnerOrderResponse | Re
 
 function sampleWorkspaceOrder(): RunnerOrderResponse {
   const sample = sampleParam();
-  if (sample === "default") return { order: DEFAULT_RUNNER_ORDER, isDefault: true };
+  if (sample === "default" || sample === "new")
+    return { order: DEFAULT_RUNNER_ORDER, isDefault: true };
   if (sample === "site")
     return {
       order: {
