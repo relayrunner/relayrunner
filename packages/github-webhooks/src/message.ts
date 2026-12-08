@@ -233,7 +233,7 @@ export function toWebhookMessage(
       const labels = Array.isArray(job.labels)
         ? job.labels.filter((label): label is string => typeof label === "string")
         : [];
-      if (skippedElsewhere(job, labels)) return null;
+      if (skippedElsewhere(job, labels) || relayStarted(base.action, labels)) return null;
       return {
         ...base,
         event,
@@ -477,6 +477,16 @@ function skippedElsewhere(job: Record<string, any>, labels: string[]) {
     const lower = label.toLowerCase();
     return lower === "relayrunner" || lower.startsWith("relayrunner-") || lower.startsWith("rr-");
   });
+}
+
+// A relay's `in_progress`. RelayRunner's gateway is the runner that takes the relay, so it already
+// knows, and the `completed` that follows a second later carries the same start time and runner.
+// Relays are a quarter or more of a busy workspace's jobs, so this saves a message and two row
+// updates on each.
+function relayStarted(action: unknown, labels: string[]) {
+  return (
+    action === "in_progress" && labels.length === 1 && labels[0].toLowerCase() === "relayrunner"
+  );
 }
 
 function stringOrNull(value: unknown) {
