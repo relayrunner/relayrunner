@@ -4,7 +4,11 @@
 // once the feature is released for everyone.
 //
 // Each flag is a boolean in the Flagship app, and reads as off when Flagship can't answer.
-export const FLAG_KEYS = [] as const satisfies readonly string[];
+export const FLAG_KEYS = [
+  // Settings › Agents: trust an agent platform whose agents sign in without a person
+  // (apps/api/src/auth/workload-grant.ts).
+  "agent-platforms",
+] as const satisfies readonly string[];
 
 export type FlagKey = (typeof FLAG_KEYS)[number];
 

@@ -153,6 +153,8 @@ function settingsSentence(item: ActivityItem) {
       return item.data.enabled
         ? `let ${item.data.client} change settings`
         : `stopped ${item.data.client} changing settings`;
+    case "settings.agent_platform":
+      return `let agents from ${item.data.client} sign in`;
     case "settings.job_logs":
       return item.data.logs === "off"
         ? "stopped sending job logs"
@@ -228,6 +230,7 @@ const EVENT_ICONS = {
   "settings.ai_answers_deleted": Trash2,
   "settings.skip_unhealthy": SkipForward,
   "settings.agent_writes": Bot,
+  "settings.agent_platform": Bot,
   "settings.job_logs": ScrollText,
   "settings.log_bucket": Archive,
   "settings.log_destination": Archive,

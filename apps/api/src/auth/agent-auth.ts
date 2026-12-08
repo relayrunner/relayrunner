@@ -29,7 +29,9 @@ import type { Env } from "../env.ts";
 import { NOTIFICATION_TYPES, type NotificationType } from "@relayrunner/email/catalog";
 import { and, desc, eq, gt } from "drizzle-orm";
 
-const AGENT_READ_SCOPE = "workspace:read";
+export const AGENT_READ_SCOPE = "workspace:read";
+// The agent's name from its platform, in tokens from a workload grant (workload-grant.ts).
+export const AGENT_NAME_CLAIM = "agent_name";
 // The grant a token is for: the consent's reference id, copied into the access token.
 const GRANT_CLAIM = "grant_id";
 // Which of its workspaces an agent request reads. Optional when the grant has only one.
@@ -213,6 +215,9 @@ export interface AgentPrincipal {
   clientId: string;
   // canWrite: whether it may change settings there (AGENT_WRITE_ROUTES).
   workspaces: { id: string; name: string; canWrite: boolean }[];
+  // The agent's own name from its platform, for an agent that signed in with a workload grant
+  // (workload-grant.ts). Display only.
+  name?: string;
 }
 
 /**
@@ -300,7 +305,12 @@ export async function agentSession(env: Env, auth: Auth, token: string) {
   if (workspaces.length === 0 || !user) return null;
   return {
     user: user as Session["user"],
-    agent: { grantId, clientId: String(claims.azp), workspaces } satisfies AgentPrincipal,
+    agent: {
+      grantId,
+      clientId: String(claims.azp),
+      workspaces,
+      ...(typeof claims[AGENT_NAME_CLAIM] === "string" && { name: claims[AGENT_NAME_CLAIM] }),
+    } satisfies AgentPrincipal,
   };
 }
 

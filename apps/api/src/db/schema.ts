@@ -1586,6 +1586,32 @@ export const agentGrantWorkspace = sqliteTable(
   ],
 );
 
+// An agent platform an owner or admin trusts to sign in its agents without a person
+// (auth/workload-grant.ts): its agents present a workload authorization grant signed by `issuer`
+// and get tokens for `grant_id`, which belongs to the person who added it. `client_id` is the
+// OAuth client its tokens name, so it lists in Settings → Agents like any other agent. The id is
+// also the account identifier an agent may send as aud_tenant when the same issuer is trusted
+// more than once. agent_ids, when set, limits it to those agents.
+export const agentIssuer = sqliteTable(
+  "agent_issuer",
+  {
+    id: text("id").primaryKey(),
+    grantId: text("grant_id")
+      .notNull()
+      .unique()
+      .references(() => agentGrant.id, { onDelete: "cascade" }),
+    clientId: text("client_id")
+      .notNull()
+      .references(() => oauthClient.clientId, { onDelete: "cascade" }),
+    issuer: text("issuer").notNull(),
+    agentIds: text("agent_ids", { mode: "json" }).$type<string[]>(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (table) => [index("agent_issuer_issuer_idx").on(table.issuer)],
+);
+
 // Feedback from people (the dashboard's feedback popover) and agents (the MCP server's
 // send_feedback tool), both through routes/feedback.ts, already sanitized and with secrets redacted.
 // Also emailed to FEEDBACK_EMAIL. grant_id and client_id are set for agents only, as plain text so

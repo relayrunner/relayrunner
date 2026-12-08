@@ -2,7 +2,10 @@ import { recordChange } from "../auth/changes.ts";
 import { and, count, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
-import { pendingGrant } from "../auth/agent-auth.ts";
+import { AGENT_READ_SCOPE, agentResourceUrls, pendingGrant } from "../auth/agent-auth.ts";
+import { requireManager } from "../auth/roles.ts";
+import { JWT_BEARER_GRANT, linkResources } from "../auth/workload-grant.ts";
+import { requireFlag } from "../flags.ts";
 import { approveDeviceCode, claimDeviceCode } from "../auth/device-codes.ts";
 import { normalizeUserCode } from "../machines/machines.ts";
 import type { AppEnv } from "../app.ts";
@@ -18,6 +21,16 @@ const DeviceApproveBody = z.object({
   workspaceIds: WorkspaceIds,
 });
 const ChangesBody = z.object({ enabled: z.boolean() });
+const PlatformBody = z.object({
+  // The issuer's https URL, as the platform shows it.
+  issuer: z
+    .url({ protocol: /^https$/ })
+    .max(512)
+    .refine((value) => !/[?#]/.test(value), "No query or fragment"),
+  name: z.string().trim().min(1).max(64).optional(),
+  // Only these agents, by their id on the platform. All of the platform's agents when left out.
+  agentIds: z.array(z.string().trim().min(1).max(256)).max(50).optional(),
+});
 
 // The signed-in user's connected agents (MCP clients, agent-auth.ts). POST /grants is the
 // workspace picker's step in agent sign-in, and GET /grants/pending what the consent page names. The list, Allow changes and disconnect are Settings →
@@ -59,7 +72,6 @@ export const agentRoutes = new Hono<AppEnv>()
       eq(schema.oauthConsent.userId, userId),
     );
     const grantId = crypto.randomUUID();
-    const now = new Date();
     await db.batch([
       // The client's previous grant goes, consent and tokens included.
       db
@@ -80,14 +92,11 @@ export const agentRoutes = new Hono<AppEnv>()
       revokeRefreshTokens(db, userId, clientId),
       db.insert(schema.agentGrant).values({ id: grantId, userId }),
       grantWorkspaces(db, grantId, workspaceIds),
-      db.insert(schema.oauthConsent).values({
-        id: crypto.randomUUID(),
+      insertConsent(db, {
         clientId,
         userId,
-        referenceId: grantId,
+        grantId,
         scopes: code.scope?.split(" ").filter(Boolean) ?? [],
-        createdAt: now,
-        updatedAt: now,
       }),
     ]);
     try {
@@ -113,6 +122,69 @@ export const agentRoutes = new Hono<AppEnv>()
       .orderBy(schema.workspace.name);
     return c.json({ workspaces });
   })
+  // Trust an agent platform (workload-grant.ts): its agents sign in without a person and act as
+  // the owner or admin who added it, in this workspace. Adding the same issuer again in another
+  // workspace adds that workspace to it. It lists below like any agent, with Allow changes and
+  // disconnect; disconnecting it from its last workspace removes it.
+  .post(
+    "/platforms",
+    requireUser,
+    requireWorkspace,
+    requireFlag("agent-platforms"),
+    requireManager,
+    async (c) => {
+      const parsed = PlatformBody.safeParse(await c.req.json().catch(() => null));
+      if (!parsed.success) throw new AppError("INVALID_REQUEST");
+      const { issuer, agentIds } = parsed.data;
+      const name = parsed.data.name ?? new URL(issuer).hostname;
+      const { db, workspace } = c.var;
+      const userId = c.var.user!.id;
+      const [existing] = await db
+        .select({ id: schema.agentIssuer.id, grantId: schema.agentIssuer.grantId })
+        .from(schema.agentIssuer)
+        .innerJoin(schema.agentGrant, eq(schema.agentGrant.id, schema.agentIssuer.grantId))
+        .where(and(eq(schema.agentIssuer.issuer, issuer), eq(schema.agentGrant.userId, userId)))
+        .limit(1);
+      if (existing) {
+        await grantWorkspaces(db, existing.grantId, [workspace.id]).onConflictDoNothing();
+        return c.json({ id: existing.id, issuer });
+      }
+      const id = crypto.randomUUID();
+      const grantId = crypto.randomUUID();
+      const clientId = `wag_${crypto.randomUUID()}`;
+      const now = new Date();
+      await db.batch([
+        db.insert(schema.agentGrant).values({ id: grantId, userId }),
+        grantWorkspaces(db, grantId, [workspace.id]),
+        db.insert(schema.oauthClient).values({
+          id: crypto.randomUUID(),
+          clientId,
+          name,
+          userId,
+          redirectUris: [],
+          grantTypes: [JWT_BEARER_GRANT],
+          tokenEndpointAuthMethod: "none",
+          scopes: [AGENT_READ_SCOPE],
+          createdAt: now,
+          updatedAt: now,
+        }),
+        insertConsent(db, { clientId, userId, grantId, scopes: [AGENT_READ_SCOPE] }),
+        db.insert(schema.agentIssuer).values({
+          id,
+          grantId,
+          clientId,
+          issuer,
+          agentIds: agentIds?.length ? agentIds : null,
+        }),
+        linkResources(db, clientId, agentResourceUrls(c.env, c.env.AGENTS_MCP_URL)),
+      ]);
+      await recordChange(c, workspace.id, {
+        type: "settings.agent_platform",
+        data: { client: name, issuer },
+      });
+      return c.json({ id, issuer }, 201);
+    },
+  )
   .get("/", requireUser, requireWorkspace, async (c) => {
     const rows = await c.var.db
       .select({
@@ -121,6 +193,8 @@ export const agentRoutes = new Hono<AppEnv>()
         clientUri: schema.oauthClient.uri,
         connectedAt: schema.oauthConsent.createdAt,
         canWrite: schema.agentGrantWorkspace.canWrite,
+        // Set for a trusted agent platform: its issuer and the id its agents may send as aud_tenant.
+        platform: { id: schema.agentIssuer.id, issuer: schema.agentIssuer.issuer },
       })
       .from(schema.oauthConsent)
       .innerJoin(schema.oauthClient, eq(schema.oauthClient.clientId, schema.oauthConsent.clientId))
@@ -131,6 +205,7 @@ export const agentRoutes = new Hono<AppEnv>()
           eq(schema.agentGrantWorkspace.workspaceId, c.var.workspace.id),
         ),
       )
+      .leftJoin(schema.agentIssuer, eq(schema.agentIssuer.grantId, schema.oauthConsent.referenceId))
       .where(eq(schema.oauthConsent.userId, c.var.user!.id))
       .orderBy(desc(schema.oauthConsent.createdAt));
     return c.json({ mcpUrl: c.env.AGENTS_MCP_URL, agents: rows });
@@ -209,6 +284,19 @@ export const agentRoutes = new Hono<AppEnv>()
     if (left <= 1) {
       await db.batch([
         revokeRefreshTokens(db, userId, consent.clientId, grantId),
+        // A trusted platform's client is its own (POST /platforms): it goes first, with its
+        // agent_issuer row, before the grant's cascade takes that row.
+        db
+          .delete(schema.oauthClient)
+          .where(
+            inArray(
+              schema.oauthClient.clientId,
+              db
+                .select({ clientId: schema.agentIssuer.clientId })
+                .from(schema.agentIssuer)
+                .where(eq(schema.agentIssuer.grantId, grantId)),
+            ),
+          ),
         db.delete(schema.oauthConsent).where(mine),
         db.delete(schema.agentGrant).where(eq(schema.agentGrant.id, grantId)),
       ]);
@@ -230,6 +318,23 @@ async function memberOfAll(db: Db, userId: string, ids: string[]) {
     );
   if (memberships.length !== workspaceIds.length) throw new AppError("NOT_FOUND");
   return workspaceIds;
+}
+
+/** The consent that ties an agent's client to its grant, which its tokens find (agent-auth.ts). */
+function insertConsent(
+  db: Db,
+  consent: { clientId: string; userId: string; grantId: string; scopes: string[] },
+) {
+  const now = new Date();
+  return db.insert(schema.oauthConsent).values({
+    id: crypto.randomUUID(),
+    clientId: consent.clientId,
+    userId: consent.userId,
+    referenceId: consent.grantId,
+    scopes: consent.scopes,
+    createdAt: now,
+    updatedAt: now,
+  });
 }
 
 function grantWorkspaces(db: Db, grantId: string, workspaceIds: string[]) {
