@@ -36,6 +36,8 @@ export interface StartRequest {
   docker?: boolean;
   // Mount path -> Volume name, created when missing.
   volumes?: Record<string, string>;
+  // Let the image's cache hook save from any branch (RELAYRUNNER_CACHE_SAVE=1).
+  cacheSave?: boolean;
   cpu: number;
   memoryMiB: number;
   timeoutMs: number;

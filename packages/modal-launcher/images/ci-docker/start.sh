@@ -10,6 +10,10 @@ if [ -d /cache ]; then
   log "cache volume at /cache: restore and save hooks on"
 fi
 
-/opt/relayrunner/dockerd.sh start || log "Docker isn't available in this sandbox"
+# With a saved Docker cache, restore.sh unpacks it and starts dockerd itself: starting it here would
+# mean stopping it again before the unpack, and dockerd is slow to stop.
+if [ ! -f /cache/docker.tar.zst ]; then
+  /opt/relayrunner/dockerd.sh start || log "Docker isn't available in this sandbox"
+fi
 
 exec /home/runner/run.sh --jitconfig "$RUNNER_JIT_CONFIG"

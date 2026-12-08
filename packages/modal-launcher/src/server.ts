@@ -99,7 +99,10 @@ async function start(request: StartRequest) {
       ...(request.docker ? { experimentalOptions: { enable_docker: true } } : {}),
       ...(Object.keys(volumes).length ? { volumes } : {}),
       // Modal runs a sandbox's command as root; GitHub's runner refuses that unless told.
-      env: { RUNNER_ALLOW_RUNASROOT: "1" },
+      env: {
+        RUNNER_ALLOW_RUNASROOT: "1",
+        ...(request.cacheSave ? { RELAYRUNNER_CACHE_SAVE: "1" } : {}),
+      },
       tags: { [WORKSPACE_TAG]: request.workspaceId, [JOB_TAG]: String(request.jobId) },
     });
     return { ok: true as const, sandboxId: sandbox.sandboxId, running: live + 1 };
