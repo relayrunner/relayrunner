@@ -288,6 +288,35 @@ async function answerAgent(
   };
 }
 
+async function handleAgentLine(
+  modal: ModalClient,
+  sandbox: Sandbox,
+  request: StartRequest,
+  line: string,
+  environment: { environment?: string },
+) {
+  let ask: AgentRequest;
+  try {
+    ask = JSON.parse(line) as AgentRequest;
+  } catch {
+    return;
+  }
+  if (!/^[\w.-]{1,32}$/.test(ask.id) || !ask.path?.startsWith("/") || !ask.key) return;
+  let answer: Record<string, unknown>;
+  try {
+    answer = await Promise.race([
+      answerAgent(modal, sandbox, request, ask, environment),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error(`${ask.op} took over 60s`)), 60_000),
+      ),
+    ]);
+  } catch (error) {
+    answer = { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+  console.log(`[cache-agent] job ${request.jobId} ${ask.op} ${ask.key}: ${JSON.stringify(answer)}`);
+  await writeAgentFile(sandbox, `done-${ask.id}`, JSON.stringify(answer));
+}
+
 async function runCacheAgent(request: StartRequest, sandboxId: string) {
   const modal = client(request.credentials);
   const environment = request.credentials.environment
@@ -296,45 +325,39 @@ async function runCacheAgent(request: StartRequest, sandboxId: string) {
   try {
     const sandbox = await modal.sandboxes.fromId(sandboxId);
     await writeAgentFile(sandbox, "agent", JSON.stringify({ save: !!request.cacheSave }));
-    const follow = await sandbox.exec(
-      [
-        "bash",
-        "-c",
-        `mkdir -p ${AGENT_DIR} && touch ${AGENT_DIR}/requests && exec tail -n +1 -F ${AGENT_DIR}/requests`,
-      ],
-      { stdout: "pipe", stderr: "ignore", timeoutMs: request.timeoutMs },
-    );
-    let buffered = "";
-    for await (const chunk of follow.stdout) {
-      buffered += chunk;
-      let newline;
-      while ((newline = buffered.indexOf("\n")) >= 0) {
-        const line = buffered.slice(0, newline).trim();
-        buffered = buffered.slice(newline + 1);
-        if (!line) continue;
-        let ask: AgentRequest;
-        try {
-          ask = JSON.parse(line) as AgentRequest;
-        } catch {
-          continue;
+    // Follow the request file. A heartbeat line every 5s keeps the stream from looking idle, and if
+    // it drops anyway, it restarts after the last line handled, for as long as the sandbox runs.
+    let handled = 0;
+    while ((await sandbox.poll()) === null) {
+      const follow = await sandbox.exec(
+        [
+          "bash",
+          "-c",
+          `mkdir -p ${AGENT_DIR} && touch ${AGENT_DIR}/requests && (while sleep 5; do echo; done &) && exec tail -n +$0 -F ${AGENT_DIR}/requests`,
+          String(handled + 1),
+        ],
+        { stdout: "pipe", stderr: "ignore", timeoutMs: request.timeoutMs },
+      );
+      let buffered = "";
+      try {
+        for await (const chunk of follow.stdout) {
+          buffered += chunk;
+          let newline;
+          while ((newline = buffered.indexOf("\n")) >= 0) {
+            const raw = buffered.slice(0, newline);
+            buffered = buffered.slice(newline + 1);
+            const line = raw.trim();
+            if (!line) continue; // heartbeat
+            handled++;
+            await handleAgentLine(modal, sandbox, request, line, environment);
+          }
         }
-        if (!/^[\w.-]{1,32}$/.test(ask.id) || !ask.path?.startsWith("/") || !ask.key) continue;
-        let answer: Record<string, unknown>;
-        try {
-          answer = await Promise.race([
-            answerAgent(modal, sandbox, request, ask, environment),
-            new Promise<never>((_, reject) =>
-              setTimeout(() => reject(new Error(`${ask.op} took over 60s`)), 60_000),
-            ),
-          ]);
-        } catch (error) {
-          answer = { ok: false, error: error instanceof Error ? error.message : String(error) };
-        }
+      } catch (error) {
         console.log(
-          `[cache-agent] job ${request.jobId} ${ask.op} ${ask.key}: ${JSON.stringify(answer)}`,
+          `[cache-agent] job ${request.jobId} stream dropped: ${error instanceof Error ? error.message : String(error)}`,
         );
-        await writeAgentFile(sandbox, `done-${ask.id}`, JSON.stringify(answer));
       }
+      await new Promise((resolve) => setTimeout(resolve, 1000));
     }
   } catch (error) {
     // The sandbox ended (the job finished, was cancelled or timed out), or Modal was unreachable.
