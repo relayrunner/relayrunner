@@ -341,10 +341,16 @@ function within<T>(ms: number, what: string, work: Promise<T>): Promise<T> {
 // Reads the request lines after the first `handled` with one short exec.
 async function readRequests(sandbox: Sandbox, handled: number) {
   const proc = await sandbox.exec(
-    ["bash", "-c", `tail -n +$0 ${AGENT_DIR}/requests 2>/dev/null`, String(handled + 1)],
+    [
+      "bash",
+      "-c",
+      `[ -e ${AGENT_DIR}/requests ] || exit 0; tail -n +$0 ${AGENT_DIR}/requests`,
+      String(handled + 1),
+    ],
     { stdout: "pipe", stderr: "ignore", timeoutMs: 10_000 },
   );
-  const [out] = await Promise.all([proc.stdout.readText(), proc.wait()]);
+  const [out, code] = await Promise.all([proc.stdout.readText(), proc.wait()]);
+  if (code !== 0) throw new Error(`reading requests exited ${code}`);
   // Only whole lines: a line still being written waits for the next read.
   return out
     .slice(0, out.lastIndexOf("\n") + 1)
@@ -372,7 +378,7 @@ async function runCacheAgent(request: StartRequest, sandboxId: string) {
     let handled = 0;
     let rounds = 0;
     while (Date.now() < deadline) {
-      if (++rounds % 120 === 0)
+      if (++rounds % 20 === 0)
         console.log(`[cache-agent] job ${request.jobId} alive, ${handled} request(s) handled`);
       try {
         const exit = await within(15_000, "polling the sandbox", sandbox.poll());
