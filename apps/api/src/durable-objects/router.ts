@@ -26,7 +26,7 @@ import {
 } from "../providers/connections/groundbox-account.ts";
 import { DurableObject } from "cloudflare:workers";
 import { and, eq, isNotNull, isNull, or } from "drizzle-orm";
-import { createDb, schema } from "../db/index.ts";
+import { createDb, type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import type { QueueEntry } from "@relayrunner/machine-protocol";
 import { GitHubRateLimitError } from "../github/github-api.ts";
@@ -63,6 +63,16 @@ import {
 } from "../routing/machine-health.ts";
 import { recordOutcomes } from "../operator/health-issues.ts";
 import { ROUTING_PAUSED_TEXT, routingOrder } from "../operator/routing-pause.ts";
+import {
+  countRelay,
+  limitedOrder,
+  overLimit,
+  type UsageCount,
+  type UsageLimits,
+  usageLimits,
+} from "../routing/usage-limits.ts";
+import { usageLimitOutcome } from "../alerts/usage-issues.ts";
+import { enqueueOperatorPing } from "../operator/ping-queue.ts";
 import { machineIssue } from "../operator/machine-issues.ts";
 
 /** A machine the Router skips, as the Runners page shows it beside the machine's own name. */
@@ -212,6 +222,10 @@ const GROUP_ACCESS_TTL_MS = 5 * 60_000;
 const OWNER_ACCESS_TTL_MS = 10 * 60_000;
 // How long a pick reuses an account's provider spend for spend limits.
 const SPEND_TTL_MS = 60_000;
+const LIMITS_TTL_MS = 60_000;
+// This object's relay count (UsageCount), and the UTC day it last passed a limit.
+const USAGE_KEY = "usage";
+const LIMITED_DAY_KEY = "usage:limited-day";
 // How long the dashboard reuses an org's (or repo's) runner list (status, busy, labels).
 const RUNNER_LIST_TTL_MS = 30_000;
 // How old a runner list a pick accepts, so a push that starts many runs at once asks GitHub once
@@ -252,6 +266,8 @@ export class Router extends DurableObject<Env> {
   // The hosted providers whose GitHub App is installed on an org, by installation id; null when
   // GitHub couldn't say.
   private providerApps = new Recent<number, HostedProviderId[] | null>(1_000);
+  // The workspace's relay limits (src/routing/usage-limits.ts), read at most once a minute.
+  private limits = new Recent<string, UsageLimits>();
 
   /**
    * The installation's GitHub token, shared by every pick, takeover and machine job of the
@@ -440,8 +456,10 @@ export class Router extends DurableObject<Env> {
       this.drain(),
     ]);
     const { order, scope } = resolved;
+    const over = await this.countRelay(db, job.workspaceId);
+    const ordered = retryOrder(preferFirst(order, job.first), job.retry);
     const walked = await decideRoute(
-      retryOrder(preferFirst(order, job.first), job.retry),
+      over ? limitedOrder(ordered, over) : ordered,
       // Some hosted providers only serve organizations (SKIPS_PERSONAL_ACCOUNTS).
       { ...job, personal: workspace?.accountType === "User" },
       // Off: machines that keep failing jobs in setup still take them.
@@ -498,6 +516,45 @@ export class Router extends DurableObject<Env> {
     if (waitsForMachine(decision)) return this.wait(job, decision);
     if (decision.runner !== null && spilled.length > 0) await this.tellSpilled(spilled);
     return decision;
+  }
+
+  /**
+   * Counts the relay against the workspace's limits (src/routing/usage-limits.ts), in this object's
+   * storage, and says which limit it's past, or null. The day's first relay past a limit opens the
+   * workspace's usage health issue and pings operators; the first relay of a later day within its
+   * limits clears it.
+   */
+  async usage(): Promise<UsageCount | null> {
+    return (await this.ctx.storage.get<UsageCount>(USAGE_KEY)) ?? null;
+  }
+
+  private async countRelay(db: Db, workspaceId: string) {
+    try {
+      const limits = await this.limits.get(workspaceId, LIMITS_TTL_MS, () =>
+        usageLimits(db, workspaceId),
+      );
+      const now = Date.now();
+      const count = countRelay((await this.usage()) ?? undefined, now);
+      const over = overLimit(count, limits);
+      const limitedDay = await this.ctx.storage.get<string>(LIMITED_DAY_KEY);
+      await this.ctx.storage.put(USAGE_KEY, count);
+      if (over && limitedDay !== count.day) {
+        await this.ctx.storage.put(LIMITED_DAY_KEY, count.day);
+        this.log.warn("router.usage_limited", "workspace passed its relay limit", { ...over });
+        await Promise.all([
+          recordOutcomes(db, [usageLimitOutcome(workspaceId, over)]),
+          enqueueOperatorPing({ kind: "usage_limited", workspaceId, day: count.day, ...over }),
+        ]);
+      } else if (!over && limitedDay && limitedDay !== count.day) {
+        await this.ctx.storage.delete(LIMITED_DAY_KEY);
+        await recordOutcomes(db, [usageLimitOutcome(workspaceId, null)]);
+      }
+      return over;
+    } catch (error) {
+      // A limit that can't be checked lets the relay through.
+      this.log.warn("router.usage_unchecked", "relay limit not checked", { error });
+      return null;
+    }
   }
 
   // Tells each full machine a job that fit it went elsewhere, so its app can say so.

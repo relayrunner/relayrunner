@@ -4,6 +4,7 @@ import type {
   ProviderHeld,
   SpendUsage,
   StartLimit,
+  UsageOver,
 } from "./events.ts";
 
 /** "$1,250": whole dollars, as spend limits are set. */
@@ -48,6 +49,19 @@ export function accessText(provider: string, access: ProviderAccess | undefined)
   if (access?.cause === "not_installed")
     return `${provider}'s GitHub App isn't installed on this account`;
   return `${provider} didn't pick up this repo's last job, so its GitHub App may not have access to the repo`;
+}
+
+/**
+ * "this workspace passed its limit of 10,000 relays a day, so only GitHub-hosted runners take its
+ * jobs until midnight UTC", for a usage_limit skip.
+ */
+export function usageLimitText(usage: UsageOver | undefined): string {
+  if (!usage)
+    return "this workspace passed its relay limit, so only GitHub-hosted runners take its jobs for now";
+  const limit = usage.limit.toLocaleString("en-US");
+  return usage.window === "day"
+    ? `this workspace passed its limit of ${limit} relays a day, so only GitHub-hosted runners take its jobs until midnight UTC`
+    : `this workspace passed its limit of ${limit} relays a minute, so only GitHub-hosted runners take its jobs for the rest of the minute`;
 }
 
 /** "Depot is turned off in the runner order", for a turned_off skip. */

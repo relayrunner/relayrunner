@@ -151,6 +151,9 @@ export function pingKey(message: OperatorPingMessage): string | null {
       return `first_cloud_run:${message.workspaceId}:${message.provider}`;
     case "evaluation":
       return `evaluation:${message.evaluationId}`;
+    case "usage_limited":
+    case "outsized":
+      return `${message.kind}:${message.workspaceId}:${message.day}`;
     case "text":
       return null;
   }
@@ -170,6 +173,23 @@ export async function renderOperatorPing(
   switch (message.kind) {
     case "text":
       return message.text;
+
+    case "usage_limited":
+    case "outsized": {
+      const [workspace] = await db
+        .select({ name: schema.workspace.name })
+        .from(schema.workspace)
+        .where(eq(schema.workspace.id, message.workspaceId))
+        .limit(1);
+      if (!workspace || (await exclusions()).ours.has(message.workspaceId)) return null;
+      const name = `*${esc(workspace.name)}*`;
+      if (message.kind === "outsized") {
+        const share = Math.round((message.jobs / message.total) * 100);
+        return `:elephant: ${name} sent ${share}% of all jobs in the last 24 hours (${message.jobs.toLocaleString("en-US")} of ${message.total.toLocaleString("en-US")}, ${message.relays.toLocaleString("en-US")} relays)`;
+      }
+      const per = message.window === "day" ? "a day" : "a minute";
+      return `:no_entry: ${name} passed its limit of ${message.limit.toLocaleString("en-US")} relays ${per}: its jobs run on GitHub-hosted until the window resets`;
+    }
 
     case "signup": {
       const [user] = await db

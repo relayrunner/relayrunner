@@ -219,6 +219,18 @@ export function registerTools(server: McpServer, api: OpsApi) {
     },
     annotations: { destructiveHint: true },
   });
+  registerChange("set_usage_limits", {
+    title: "Set a workspace's relay limits",
+    description:
+      "Sets how many relays one workspace may route a minute and a UTC day. Pass both relays_per_minute and relays_per_day (a number, or null for no limit), or defaults: true to go back to the defaults (600 a minute, 10,000 a day). Past a limit, its jobs run on their GitHub-hosted label until the window resets, and its owners and admins get one email that day. The preview shows the current limits and today's relays.",
+    inputSchema: {
+      workspace_id: z.string(),
+      relays_per_minute: z.number().int().positive().nullable().optional(),
+      relays_per_day: z.number().int().positive().nullable().optional(),
+      defaults: z.literal(true).optional(),
+      reason: z.string().max(500).optional().describe("Why, for the audit log."),
+    },
+  });
   registerChange("check_price_file", {
     title: "Check a provider's prices now",
     description:

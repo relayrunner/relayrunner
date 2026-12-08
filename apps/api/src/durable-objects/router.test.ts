@@ -93,6 +93,34 @@ describe("Router: jobs wait for a full machine", () => {
     router = new Router(state.ctx as never, env);
   });
 
+  test("past the workspace's relay limit, a job runs on GitHub-hosted and says why", async () => {
+    const { setUsageLimits } = await import("../routing/usage-limits.ts");
+    const { createDb } = await import("../db/index.ts");
+    await setUsageLimits(createDb(env.DB), "w1", {
+      minute: null,
+      day: 1,
+      operatorId: "u1",
+      reason: null,
+    });
+    running = 0;
+    const both = {
+      ...job(1),
+      ...relayInputs({ machine: ["self-hosted"], github: ["ubuntu-latest"] }),
+    };
+    expect(await router.route(both)).toMatchObject({ step: "machine" });
+    expect(await router.route({ ...both, runId: 2 })).toEqual({
+      runner: "ubuntu-latest",
+      step: "github",
+      skipped: [{ key: "machine", reason: "usage_limit", usage: { window: "day", limit: 1 } }],
+      notInOrder: [],
+    });
+    expect(await router.usage()).toMatchObject({ dayCount: 2 });
+    const [issue] = await env.DB.prepare("select key, kind from health_issue")
+      .all()
+      .then((r) => r.results);
+    expect(issue).toEqual({ key: "usage-limit:w1", kind: "usage-limit" });
+  });
+
   test("the busy machine hears how many jobs wait for it, and when none do", async () => {
     const first = (await router.route(job(1))).runner!.slice(3);
     await router.route(job(2));
@@ -201,7 +229,9 @@ describe("Router: jobs wait for a full machine", () => {
     const decision = await router.route(job(1));
     expect(decision).toMatchObject({ step: "machine", skipped: [], notInOrder: [] });
     expect(decision.runner).toMatch(/^rr-[0-9a-f]{12}$/);
-    expect([...state.data.keys()]).toEqual([`wait:${decision.runner!.slice(3)}`]);
+    expect([...state.data.keys()].filter((key) => key !== "usage")).toEqual([
+      `wait:${decision.runner!.slice(3)}`,
+    ]);
     expect(state.alarm()).not.toBeNull();
   });
 

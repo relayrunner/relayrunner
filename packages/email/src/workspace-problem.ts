@@ -16,7 +16,8 @@ export type WorkspaceProblem =
   | { kind: "runner-offline"; machine: string; machineId: string; since: Date }
   | { kind: "runner-low-disk"; machine: string; machineId: string; freeGb: number }
   | { kind: "runner-removed"; machine: string; machineId: string }
-  | { kind: "jobs-unroutable"; count: number };
+  | { kind: "jobs-unroutable"; count: number }
+  | { kind: "usage-limited"; window: "minute" | "day"; limit: number };
 
 /**
  * A machine the Router stopped sending jobs to because they kept failing before they got going.
@@ -240,6 +241,17 @@ function copy(ctx: WorkspaceProblem & { workspace: string; dashboardUrl: string;
         url: page(ctx, "/router"),
         label: "Open the Router",
       };
+    case "usage-limited": {
+      const limit = ctx.limit.toLocaleString("en-US");
+      const per = ctx.window === "day" ? "a day" : "a minute";
+      const until = ctx.window === "day" ? "midnight UTC" : "the next minute";
+      return {
+        title: `Your workspace passed its limit of ${limit} relays ${per}`,
+        body: `Until ${until}, your relay jobs run on their GitHub-hosted label instead of your runner order. Run details show which jobs it affected. If your workflows need a higher limit, tell us with Feedback in the dashboard.`,
+        url: page(ctx, "/router"),
+        label: "Open the Router",
+      };
+    }
     case "log-bucket-paused":
       return {
         title: "Your log archive paused",
