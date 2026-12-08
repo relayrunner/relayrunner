@@ -172,6 +172,10 @@ export interface PickedJob extends JobStarters, RelayInputs {
   // Only this kind of machine may take the job: set on a job that waits for (or is re-run on) a
   // Self-hosted step narrowed to personal or shared runners, so it keeps to that step's machines.
   machineRunners?: MachineRunners;
+  // One job of a relay that routes several (RouteRequest.batch), and a leg after its first, which
+  // doesn't count toward relay limits again (RouteRequest.uncounted).
+  batch?: true;
+  uncounted?: true;
 }
 
 const ROUTE_KEY = "route:";
@@ -455,7 +459,8 @@ export class Router extends DurableObject<Env> {
       routingOrder(db, job.workspaceId, job.repositoryId),
       // Jobs already waiting get a free slot before this one can.
       this.drain(),
-      this.countRelay(db, job.workspaceId),
+      // A relay that routes several jobs counts once, on its first leg (RouteRequest.uncounted).
+      this.countRelay(db, job.workspaceId, job.uncounted ? 0 : 1),
     ]);
     const { order, scope } = resolved;
     const ordered = retryOrder(preferFirst(order, job.first), job.retry);
@@ -530,13 +535,13 @@ export class Router extends DurableObject<Env> {
    * day's first relay past a limit opens the workspace's usage health issue and pings operators;
    * the first relay of a later day within its limits clears it.
    */
-  private async countRelay(db: Db, workspaceId: string) {
+  private async countRelay(db: Db, workspaceId: string, by: number) {
     try {
       const [limits, previous] = await Promise.all([
         this.limits.get(workspaceId, LIMITS_TTL_MS, () => usageLimits(db, workspaceId)),
         this.usage(),
       ]);
-      const count = countRelay(previous ?? undefined, Date.now());
+      const count = countRelay(previous ?? undefined, Date.now(), by);
       const over = overLimit(count, limits);
       const told = count.limitedDay;
       if (over && told !== count.day) count.limitedDay = count.day;

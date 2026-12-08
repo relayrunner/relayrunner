@@ -357,4 +357,171 @@
       },
     ],
   },
+
+  // The staging copy of this Worker, relayrunner-api-staging (docs/staging.md). Deployed from a
+  // branch by .github/workflows/staging.yml with `pnpm deploy:staging`. Most keys don't inherit
+  // from the top level, so every binding is repeated here pointing at staging's own resources.
+  // A binding added above must be added here too, or left out on purpose with a note.
+  // Left out on purpose: the Checks and Spend Apps (no staging twins yet), Boat OAuth, Stripe,
+  // email, Workers AI, the CI archive pipelines, PostHog and the Flagship binding (FLAGS_ALL_ON
+  // turns every flag on instead).
+  "env": {
+    "staging": {
+      // Nothing routes here directly: the staging dashboard forwards /api/* over its binding.
+      "routes": [],
+      "workers_dev": false,
+      "preview_urls": false,
+      // Cloudflare's own logs only: staging stays out of Grafana.
+      "observability": {
+        "enabled": true,
+        "logs": { "enabled": true, "invocation_logs": true },
+        "traces": { "enabled": true, "head_sampling_rate": 0.05 },
+        "issues": { "enabled": true },
+      },
+      "vars": {
+        "BETTER_AUTH_URL": "https://staging.relayrunner.dev",
+        "DASHBOARD_URL": "https://staging.relayrunner.dev",
+        // No MCP servers on staging; agent tokens still need a resource URL.
+        "AGENTS_MCP_URL": "https://staging.relayrunner.dev/mcp",
+        "FEEDBACK_EMAIL": "feedback@relayrunner.app",
+        // The "RelayRunner Staging" GitHub App (docs/staging.md). Its client secret is the
+        // GITHUB_APP_CLIENT_SECRET Worker secret on relayrunner-api-staging.
+        "GITHUB_APP_SLUG": "relayrunner-staging",
+        "GITHUB_APP_ID": "6108474",
+        "GITHUB_APP_CLIENT_ID": "Iv23liZBbHJCvjgMWMom",
+        "GITHUB_CHECKS_APP_ID": "",
+        "GITHUB_SPEND_APP_ID": "",
+        // The "relayrunner staging" Access app, on the whole staging.relayrunner.dev host. Its own
+        // AUD, so a staging branch never holds a JWT production's admin API accepts.
+        "ACCESS_TEAM_DOMAIN": "relayrunner.cloudflareaccess.com",
+        "ACCESS_AUD": "c36a902c1d33a36a6bf74165a8afc59314589c7adf6bbc63860252b480f0b96d",
+        "DEAD_LETTER_ALERT_THRESHOLD": "10",
+        "CONTAINER_RUNNER_ORGS": "relayrunner",
+        "AI_GATEWAY_ID": "relayrunner-ai-gateway",
+        "FLAGS_ALL_ON": "on",
+      },
+      "ratelimits": [
+        {
+          "name": "AGENT_LIMITER",
+          "namespace_id": "5102",
+          "simple": { "limit": 300, "period": 60 },
+        },
+        { "name": "AI_LIMITER", "namespace_id": "5103", "simple": { "limit": 60, "period": 60 } },
+        { "name": "AUTH_LIMITER", "namespace_id": "5104", "simple": { "limit": 30, "period": 60 } },
+      ],
+      "r2_buckets": [
+        { "binding": "DEAD_LETTERS", "bucket_name": "relayrunner-staging-webhook-dead-letters" },
+      ],
+      // Staging names in the same Secrets Store. GITHUB_APP_PRIVATE_KEY is the staging App's key
+      // (PKCS#8, as above); PROVIDER_TOKEN_KEY is its own 32 random bytes.
+      "secrets_store_secrets": [
+        {
+          "binding": "GITHUB_APP_PRIVATE_KEY",
+          "store_id": "eac3493b9fef4234a832f5f3fdcc8a41",
+          "secret_name": "STAGING_GITHUB_APP_PRIVATE_KEY",
+        },
+        {
+          "binding": "PROVIDER_TOKEN_KEY",
+          "store_id": "eac3493b9fef4234a832f5f3fdcc8a41",
+          "secret_name": "STAGING_PROVIDER_TOKEN_KEY",
+        },
+      ],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "relayrunner-staging",
+          "database_id": "9665091a-6a8f-4a44-8b9e-1c23fd1f71c9",
+          "migrations_dir": "migrations",
+        },
+      ],
+      "durable_objects": {
+        "bindings": [
+          { "name": "PICK_RUNNER", "class_name": "PickRunner" },
+          { "name": "ROUTER", "class_name": "Router" },
+          { "name": "MACHINE_LINK", "class_name": "MachineLink" },
+          { "name": "CONTAINER_RUNNER", "class_name": "ContainerRunner" },
+          { "name": "LINT_RUNNER", "class_name": "LintRunner" },
+          { "name": "STRANDED_JOB", "class_name": "StrandedJob" },
+          { "name": "PROVIDER_TAKEOVER", "class_name": "ProviderTakeover" },
+          { "name": "BLACKSMITH_SYNCER", "class_name": "BlacksmithSyncer" },
+        ],
+      },
+      "workflows": [
+        {
+          "name": "relayrunner-staging-evaluations",
+          "binding": "EVALUATIONS",
+          "class_name": "EvaluationWorkflow",
+        },
+      ],
+      // The same images as production; scripts/deploy.ts swaps both copies of each dockerfile.
+      "containers": [
+        {
+          "class_name": "ContainerRunner",
+          "scheduling_policy": "durable_object",
+          "images": { "runner": { "dockerfile": "./container/Dockerfile" } },
+          "observability": { "logs": { "enabled": true } },
+        },
+        {
+          "class_name": "LintRunner",
+          "scheduling_policy": "durable_object",
+          "images": { "lint": { "dockerfile": "../../packages/lint-runner/Dockerfile" } },
+          "observability": { "logs": { "enabled": true } },
+        },
+        {
+          "class_name": "BlacksmithSyncer",
+          "scheduling_policy": "durable_object",
+          "images": { "blacksmith": { "dockerfile": "../../packages/blacksmith-cli/Dockerfile" } },
+          "observability": { "logs": { "enabled": true } },
+        },
+      ],
+      "queues": {
+        "producers": [
+          { "binding": "WEBHOOK_QUEUE", "queue": "relayrunner-staging-github-webhooks" },
+          { "binding": "INSTALLATION_TASKS", "queue": "relayrunner-staging-installation-tasks" },
+          { "binding": "TELEMETRY_QUEUE", "queue": "relayrunner-staging-telemetry" },
+          { "binding": "JOB_LOG_QUEUE", "queue": "relayrunner-staging-job-logs" },
+          { "binding": "OPERATOR_PINGS", "queue": "relayrunner-staging-operator-pings" },
+        ],
+        "consumers": [
+          {
+            "queue": "relayrunner-staging-github-webhooks",
+            "max_batch_size": 10,
+            "max_batch_timeout": 5,
+            "max_retries": 6,
+            "dead_letter_queue": "relayrunner-staging-github-webhooks-dlq",
+          },
+          {
+            "queue": "relayrunner-staging-installation-tasks",
+            "max_batch_size": 10,
+            "max_batch_timeout": 5,
+            "max_retries": 5,
+          },
+          {
+            "queue": "relayrunner-staging-telemetry",
+            "max_batch_size": 100,
+            "max_batch_timeout": 5,
+            "max_retries": 8,
+          },
+          {
+            "queue": "relayrunner-staging-job-logs",
+            "max_batch_size": 4,
+            "max_batch_timeout": 5,
+            "max_retries": 2,
+          },
+          {
+            "queue": "relayrunner-staging-operator-pings",
+            "max_batch_size": 10,
+            "max_batch_timeout": 2,
+            "max_retries": 6,
+          },
+          {
+            "queue": "relayrunner-staging-github-webhooks-dlq",
+            "max_batch_size": 10,
+            "max_batch_timeout": 5,
+            "max_retries": 10,
+          },
+        ],
+      },
+    },
+  },
 }

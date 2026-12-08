@@ -97,6 +97,9 @@ export interface Env extends AccessEnv {
   // Cloudflare Flagship, for feature flags (src/flags.ts). Optional so tests run without it; with
   // no binding every flag is off.
   FLAGS?: Flagship;
+  // "on" turns every flag on when there's no FLAGS binding: the staging env (docs/staging.md), so
+  // flagged work can be tried there before its flag is on anywhere in production.
+  FLAGS_ALL_ON?: string;
 
   // Cloudflare Email Sending (src/email.ts). Optional so local dev and tests run without it.
   EMAIL?: SendEmail;
