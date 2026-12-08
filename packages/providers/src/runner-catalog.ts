@@ -187,6 +187,11 @@ const CATALOG: Partial<Record<ProviderId, Row[]>> = {
         label: `instabox-${size}`,
       })),
     },
+    // https://instabox.sh/docs/use-cases/ci (paid plans only)
+    {
+      platform: "macos",
+      runners: ["instabox-macos", "instabox-macos-large"].map((label) => ({ label, note: "M6" })),
+    },
   ],
   lizard: [
     {

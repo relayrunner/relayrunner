@@ -107,6 +107,8 @@ Celesto's trial runs sizes up to `celesto-standard` (2 vCPU), which is where `au
 
 InstaBox's plan decides which sizes run, and the Free plan runs `instabox-medium` (4 vCPU) only. `auto` answers a 2 vCPU job with `instabox-medium` too.
 
+Paid plans also run macOS on M6 Macs: `instabox-macos` (6 vCPU, 8 GB) at $0.04 a minute and `instabox-macos-large` (a whole Mac, 12 vCPU, 16 GB) at $0.08, billed per second with no minimum. Both come with Xcode 26.6 and 27.2. `auto` picks `instabox-macos` for a macOS job, or `instabox-macos-large` for one that asks for more than 6 vCPU. On the Free plan macOS jobs are refused and sit queued.
+
 A label the account can't run sits queued on GitHub. After a few jobs on it go unanswered, the Router skips that label until a trial job starts.
 
 <Provider id="lizard" />
