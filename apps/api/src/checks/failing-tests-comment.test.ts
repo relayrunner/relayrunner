@@ -101,9 +101,10 @@ function stubGitHub({
       );
     if (path.endsWith("/logs")) return new Response("", { status: 404 });
     if (path.includes("/contents/")) return new Response("", { status: 404 });
+    if (path === "/graphql") return Response.json({ data: {} });
     if (path.includes("/comments"))
       return commentStatus < 300
-        ? Response.json({ id: 555 }, { status: commentStatus })
+        ? Response.json({ id: 555, node_id: "IC_555" }, { status: commentStatus })
         : Response.json(
             { message: "Resource not accessible by integration" },
             { status: commentStatus },
@@ -115,6 +116,13 @@ function stubGitHub({
 
 const commentCalls = (calls: ReturnType<typeof stubGitHub>) =>
   calls.filter((call) => call.path.includes("/comments"));
+const graphqlCalls = (calls: ReturnType<typeof stubGitHub>) =>
+  calls
+    .filter((call) => call.path === "/graphql")
+    .map((call) => {
+      const { query, variables } = JSON.parse(call.body);
+      return { id: variables.id, mutation: query };
+    });
 
 describe("updateFailingTestsComment", () => {
   test("finds a fork's pull request by its head branch and comments on it", async () => {
@@ -191,6 +199,10 @@ describe("updateFailingTestsComment", () => {
     expect(JSON.parse(commentCalls(calls)[0]!.body).body).toContain(
       "**All tests pass** as of ccc3333",
     );
+    // Everything passes, so the comment folds away as outdated.
+    expect(graphqlCalls(calls)).toEqual([
+      { id: "IC_555", mutation: expect.stringContaining("minimizeComment(") },
+    ]);
 
     // A late delivery of an older run changes nothing.
     calls = stubGitHub({ tests: ["test/a.spec.ts > one"] });
@@ -199,6 +211,16 @@ describe("updateFailingTestsComment", () => {
       runMessage({ id: 2, sha: "bbb2222", conclusion: "failure" }),
     );
     expect(calls).toEqual([]);
+
+    // A new failure opens it again.
+    calls = stubGitHub({ tests: ["test/a.spec.ts > three"] });
+    await updateFailingTestsComment(
+      env,
+      runMessage({ id: 4, sha: "ddd4444", conclusion: "failure" }),
+    );
+    expect(graphqlCalls(calls)).toEqual([
+      { id: "IC_555", mutation: expect.stringContaining("unminimizeComment(") },
+    ]);
   });
 
   test("stops asking an installation that hasn't granted the permission", async () => {

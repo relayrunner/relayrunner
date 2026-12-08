@@ -1,6 +1,7 @@
 // One comment on a pull request that lists its failing tests, posted by the main App once a run on
 // it fails a test and edited as later runs finish: new failures are added, fixed ones move to a
-// struck-through list, and it says when everything passes. Green pull requests never get one.
+// struck-through list, and it says when everything passes, hidden as outdated until a
+// test fails again. Green pull requests never get one.
 // It needs Pull requests write; installations that haven't granted it are skipped. A repo turns
 // it off with `comments: { failing-tests: false }` in relayrunner.yml.
 
@@ -11,13 +12,14 @@ import type { Env } from "../env.ts";
 import { attemptJobs, jobAnnotationList, jobLogTail } from "../github/actions-api.ts";
 import { GitHubAccessError } from "../github/github-api.ts";
 import { appInstallationToken, rateLimits } from "../github/github-app.ts";
-import { openPullRequestFrom, writeIssueComment } from "../github/repos-api.ts";
+import { openPullRequestFrom, setCommentOutdated, writeIssueComment } from "../github/repos-api.ts";
 import { FAILED_CONCLUSIONS } from "../ingest/job-counts.ts";
 import { log } from "../log.ts";
 import { jobUrl } from "../reports/run-job.ts";
 import {
   type FailingTest,
   type WorkflowFailures,
+  allTestsPass,
   failedTests,
   failingTestsComment,
   fixedTests,
@@ -168,24 +170,42 @@ async function update(
   const body = failingTestsComment(workflows);
   if (!body || body === comment?.body) return;
   const target = { installationId, repositoryId: repository.id, repo, pullRequest };
-  await writeComment(db, target, { token, commentId, body });
+  await writeComment(db, target, { token, commentId, body, previous: comment?.body ?? null });
 }
 
-/** Post the comment, or edit the one already there, and remember it. */
+/**
+ * Post the comment, or edit the one already there, and remember it. It's hidden as outdated while
+ * it says every test passes.
+ */
 async function writeComment(
   db: Db,
   target: { installationId: number; repositoryId: number; repo: string; pullRequest: number },
-  { token, commentId, body }: { token: string; commentId: number | null; body: string },
+  {
+    token,
+    commentId,
+    body,
+    previous,
+  }: { token: string; commentId: number | null; body: string; previous: string | null },
 ) {
   let values: Partial<typeof comments.$inferInsert>;
   try {
-    const id = await writeIssueComment(
+    const { id, nodeId } = await writeIssueComment(
       token,
       target.repo,
       commentId ? { commentId } : { issue: target.pullRequest },
       body,
     );
     values = { commentId: id, body, dismissedAt: null };
+    // Once every test passes it folds away as outdated, and opens again if one fails.
+    const outdated = allTestsPass(body);
+    if (outdated !== allTestsPass(previous))
+      await setCommentOutdated(token, nodeId, outdated).catch((error) =>
+        log.warn("checks.failing_tests_failed", "failing tests comment not hidden or shown", {
+          repo: target.repo,
+          pullRequest: target.pullRequest,
+          error: String(error),
+        }),
+      );
   } catch (error) {
     if (!(error instanceof GitHubAccessError)) throw error;
     if (error.status === 403) {
