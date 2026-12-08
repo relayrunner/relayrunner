@@ -176,6 +176,10 @@ export const notProviderLabelText = (key: RunnerKey, labels: string[]) =>
  * Why a step skipped a public repo's job: machines never run them, and some hosted providers
  * (Boat) refuse them unless the account allows them.
  */
+/** Why a machine sat out a job routed by a relay's `jobs` input. */
+export const BATCH_RELAY_TEXT =
+  "machines don't take jobs from a relay that routes several jobs; give this job a relay of its own";
+
 export const publicRepoText = (key: RunnerKey) =>
   key === "machine"
     ? "public repos never run on self-hosted machines"

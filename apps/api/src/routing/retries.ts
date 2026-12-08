@@ -240,7 +240,7 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
 
 /**
  * The relay job to re-run and where its pick sent the run's jobs. Null when there's nothing to
- * retry: no pick, or more than one (each would need its own retry).
+ * retry: no pick, more than one (each would need its own retry), or one that routed several jobs.
  */
 export async function routedRun(db: Db, repositoryId: number, runId: number, runAttempt: number) {
   const [relays, [decision]] = await Promise.all([
@@ -256,7 +256,11 @@ export async function routedRun(db: Db, repositoryId: number, runId: number, run
         ),
       ),
     db
-      .select({ step: schema.routeDecision.step, runner: schema.routeDecision.runner })
+      .select({
+        step: schema.routeDecision.step,
+        runner: schema.routeDecision.runner,
+        pickJobId: schema.routeDecision.pickJobId,
+      })
       .from(schema.routeDecision)
       .where(
         and(
@@ -273,6 +277,9 @@ export async function routedRun(db: Db, repositoryId: number, runId: number, run
   const newest = Math.max(...relays.map((job) => job.runAttempt));
   const latest = relays.filter((job) => job.runAttempt === newest);
   if (latest.length !== 1 || !decision?.runner) return null;
+  // A relay that routed several jobs (`jobs`, src/routing/relay-batch.ts): re-running it would re-run
+  // every job it routed, so its jobs aren't retried yet.
+  if (decision.pickJobId?.includes(":")) return null;
   return { relay: latest[0]!, step: decision.step, label: decision.runner };
 }
 

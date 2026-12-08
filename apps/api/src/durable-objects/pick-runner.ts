@@ -18,7 +18,14 @@ import {
 } from "../routing/runner-protocol.ts";
 import { RELAYRUNNER_LABEL } from "../routing/labels.ts";
 import { eq } from "drizzle-orm";
-import { createDb, schema } from "../db/index.ts";
+import { createDb, type Db, schema } from "../db/index.ts";
+import {
+  batchSize,
+  batchRunners,
+  type BatchEntry,
+  legName,
+  relayBatch,
+} from "../routing/relay-batch.ts";
 import { isOverloaded } from "../db/retry.ts";
 import { isTransient } from "../transient.ts";
 import { recordPick, type PickRecord } from "../routing/route-decisions.ts";
@@ -345,13 +352,19 @@ export class PickRunner extends DurableObject<Env> {
                 }),
             );
         } else {
-          const { record, ...pick } = await pickRunner(
+          const picked = await pickRunner(
             this.env,
             token,
             work.installationId,
             job.message.contextData,
             job.message.jobDisplayName,
           );
+          // A relay with `jobs` keeps a decision per job it routed (src/routing/relay-batch.ts).
+          const { record, records, ...pick } = {
+            record: undefined,
+            records: undefined,
+            ...picked,
+          };
           // Fail fast without a runner: the job that needs the relay doesn't start. Its log and the
           // run's summary say why, since no step of its own ran to print anything.
           let fix: FixLink | undefined;
@@ -364,7 +377,14 @@ export class PickRunner extends DurableObject<Env> {
           await client.complete(
             job,
             pick.runner ? "succeeded" : "failed",
-            pick.runner ? { outputs: { runner: pick.runner } } : { error: pick.reason },
+            pick.runner
+              ? {
+                  outputs:
+                    "runners" in pick && pick.runners
+                      ? { runners: pick.runners }
+                      : { runner: pick.runner },
+                }
+              : { error: pick.reason },
           );
           outcome = {
             result: pick.runner ? "routed" : "no_runner",
@@ -378,17 +398,28 @@ export class PickRunner extends DurableObject<Env> {
             this.ctx.waitUntil(
               updateRouteCheck(this.env, token, target, pick.runner === null ? pick : null, {
                 fix,
-                repositoryId: record?.repositoryId ?? null,
+                repositoryId: (record ?? records?.[0]?.record)?.repositoryId ?? null,
               }).catch((error) => logCleanupError("route check", work, error)),
             );
           // For the Activity page. The relay is already answered, so a failure here only loses the
           // explanation.
-          if (record)
-            await recordPick(createDb(this.env.DB), {
-              ...record,
-              jobName: job.message.jobDisplayName || null,
-              pickJobId: job.message.jobId || null,
-            }).catch((error) =>
+          const picks = record
+            ? [
+                {
+                  ...record,
+                  jobName: job.message.jobDisplayName || null,
+                  pickJobId: job.message.jobId || null,
+                },
+              ]
+            : (records ?? []).map(({ name, record }) => ({
+                ...record,
+                jobName: name,
+                // One decision per routed job, apart from each other and from a relay of its own.
+                pickJobId: job.message.jobId ? `${job.message.jobId}:${name}` : null,
+              }));
+          const db = createDb(this.env.DB);
+          for (const pick of picks)
+            await recordPick(db, pick).catch((error) =>
               log.error("pick.not_recorded", "pick not recorded", {
                 jobId: work.jobId,
                 error,
@@ -621,6 +652,23 @@ async function pickRunner(
       } satisfies PickInfo,
     };
   }
+  // A relay that routes several jobs (its `jobs` input) and can't be read fails with the reason.
+  const batch = relayBatch(contextData);
+  if (batch && "error" in batch) {
+    const reason = `${NO_RUNNER}: ${batch.error}.`;
+    return {
+      runner: null,
+      reason,
+      repo: context.repo,
+      record: {
+        workspaceId,
+        repositoryId: repo.id,
+        context,
+        decision: null,
+        reason,
+      } satisfies PickInfo,
+    };
+  }
   // An evaluation's run (src/reports/evaluations.ts) goes to the evaluated provider, whatever the runner
   // order says. It keeps no route decision, so it stays out of the Router's numbers and retries.
   const evaluation = await evaluationRunner(db, repo.id, context);
@@ -634,6 +682,12 @@ async function pickRunner(
     });
     return {
       runner: evaluation.label,
+      ...(batch && {
+        runners: batchRunners(
+          batch.entries,
+          Array.from({ length: batchSize(batch.entries) }, () => evaluation.label),
+        ),
+      }),
       step: evaluation.provider,
       skipped: [],
       notInOrder: [],
@@ -649,13 +703,52 @@ async function pickRunner(
   // it's a re-run of a run their owner started.
   const retry = await retryOf(db, repo.id, context.runId, context.runAttempt);
   if (retry) context = { ...context, triggeredBy: retry.triggeredBy };
-  // An auto relay's `auto` inputs become labels of the job's size, so the walk shows what it got.
+  const job = { env, db, workspaceId, installationId, repo, retry };
+  if (!batch) {
+    const { decision, context: routed } = await routeJob(job, context, relayJobOf(jobDisplayName));
+    return {
+      ...decision,
+      repo: routed.repo,
+      runId: routed.runId,
+      runAttempt: routed.runAttempt,
+      private: repo.private,
+      ...relayInputs(routed),
+      record: {
+        workspaceId,
+        repositoryId: repo.id,
+        context: routed,
+        decision,
+        reason: decision.runner === null ? decision.reason : null,
+      } satisfies PickInfo,
+    };
+  }
+  return routeBatch(job, context, contextData, batch.entries);
+}
+
+interface PickJob {
+  env: Env;
+  db: Db;
+  workspaceId: string;
+  installationId: number;
+  repo: { id: number; private: boolean };
+  retry: Awaited<ReturnType<typeof retryOf>>;
+}
+
+// Walks the runner order for one job: a relay's own, or one entry of its `jobs` (`batch`). An auto
+// relay's `auto` inputs become labels of the job's size first, so the walk shows what it got.
+// `legs` routes that many runners with one size lookup, for an entry's matrix legs.
+async function routeJob(
+  { env, db, workspaceId, installationId, repo, retry }: PickJob,
+  context: JobContext,
+  relayJob: string,
+  { batch = false, legs = 1 } = {},
+): Promise<{ decision: RouteDecision; decisions: RouteDecision[]; context: JobContext }> {
   const auto = isAutoRelay(context, context.shape)
     ? await autoPick(db, {
         workspaceId,
         repositoryId: repo.id,
         context,
-        relayJob: relayJobOf(jobDisplayName),
+        relayJob,
         private: repo.private,
       })
     : null;
@@ -668,7 +761,7 @@ async function pickRunner(
         workspaceId,
         repositoryId: repo.id,
         context,
-        relayJob: relayJobOf(jobDisplayName),
+        relayJob,
         inputs: relayInputs(context),
       }).catch((error: unknown) =>
         log.warn("pick.pinned_job", "couldn't list a pinned job", {
@@ -676,38 +769,102 @@ async function pickRunner(
           error: String(error),
         }),
       );
-  const decision: RouteDecision = await env.ROUTER.getByName(workspaceId).route({
-    workspaceId,
-    installationId,
-    repositoryId: repo.id,
-    repo: context.repo,
-    runId: context.runId,
-    ...relayInputs(context),
-    private: repo.private,
-    startedBy: context.startedBy,
-    triggeredBy: context.triggeredBy,
-    runAttempt: context.runAttempt,
-    retry,
-    size: auto?.size,
-    first: auto?.first,
-    platform: auto?.platform,
-    cpus: context.shape?.cpus,
-  });
+  const router = env.ROUTER.getByName(workspaceId);
+  const decisions: RouteDecision[] = [];
+  // One at a time, so each leg sees the slots and caps the one before it took.
+  for (let leg = 0; leg < legs; leg++)
+    decisions.push(
+      await router.route({
+        workspaceId,
+        installationId,
+        repositoryId: repo.id,
+        repo: context.repo,
+        runId: context.runId,
+        ...relayInputs(context),
+        private: repo.private,
+        startedBy: context.startedBy,
+        triggeredBy: context.triggeredBy,
+        runAttempt: context.runAttempt,
+        retry,
+        size: auto?.size,
+        first: auto?.first,
+        platform: auto?.platform,
+        cpus: context.shape?.cpus,
+        ...(batch && { batch: true as const }),
+      }),
+    );
   await pinned;
-  return {
-    ...decision,
+  return { decision: decisions[0]!, decisions, context };
+}
+
+// A relay with `jobs`: each entry walks the runner order like a relay of its own, under the name
+// `relay-<entry>` on the Router page, where `relayrunner init` would put its relay. The relay passes
+// with every runner in its `runners` output, or fails naming each entry that got none.
+async function routeBatch(
+  job: PickJob,
+  context: JobContext,
+  contextData: unknown,
+  entries: BatchEntry[],
+) {
+  const legs: { name: string; decision: RouteDecision; context: JobContext }[] = [];
+  for (const entry of entries) {
+    const own = jobContext(contextData, entry.inputs) ?? context;
+    const { decisions, context: routed } = await routeJob(
+      job,
+      { ...own, startedBy: context.startedBy, triggeredBy: context.triggeredBy },
+      `relay-${entry.name}`,
+      { batch: true, legs: entry.count ?? 1 },
+    );
+    decisions.forEach((decision, leg) =>
+      legs.push({
+        name: legName(entry.name, entry.count === undefined ? undefined : leg),
+        decision,
+        context: routed,
+      }),
+    );
+  }
+  const failed = legs.flatMap(({ name, decision }) =>
+    decision.runner === null ? [{ name, reason: decision.reason, skipped: decision.skipped }] : [],
+  );
+  const shared = {
+    batch: true as const,
     repo: context.repo,
     runId: context.runId,
     runAttempt: context.runAttempt,
-    private: repo.private,
-    ...relayInputs(context),
-    record: {
-      workspaceId,
-      repositoryId: repo.id,
-      context,
-      decision,
-      reason: decision.runner === null ? decision.reason : null,
-    } satisfies PickInfo,
+    private: job.repo.private,
+    jobs: legs.map(({ name, decision }) => ({
+      name,
+      step: decision.runner ? decision.step : null,
+    })),
+  };
+  const outcome = failed.length
+    ? {
+        runner: null,
+        reason: `${NO_RUNNER} for ${failed
+          .map(({ name, reason }) => `${name} (${reason.replace(`${NO_RUNNER}: `, "")})`)
+          .join("; ")}`,
+        skipped: failed.flatMap(({ skipped }) => skipped),
+      }
+    : {
+        runner: `${legs.length} runners`,
+        runners: batchRunners(
+          entries,
+          legs.map(({ decision }) => decision.runner!),
+        ),
+      };
+  return {
+    ...outcome,
+    ...shared,
+    records: legs.map(({ name, decision, context: routed }) => ({
+      name,
+      record: {
+        workspaceId: job.workspaceId,
+        repositoryId: job.repo.id,
+        context: routed,
+        decision,
+        reason: decision.runner === null ? decision.reason : null,
+      } satisfies PickInfo,
+    })),
   };
 }
 
