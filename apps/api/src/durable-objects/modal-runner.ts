@@ -1,10 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import {
-  containerRunnerGroupId,
-  type RunnerState,
-  WATCH_INTERVAL_MS,
-  watchStep,
-} from "../routing/container-runner.ts";
+import { type RunnerState, WATCH_INTERVAL_MS, watchStep } from "../routing/container-runner.ts";
 import {
   FULL_RETRY_MS,
   MODAL_CPU,
@@ -19,16 +14,10 @@ import type { Env } from "../env.ts";
 import { errorMessage } from "../errors.ts";
 import type { PickWork } from "./pick-runner.ts";
 import { appInstallationToken } from "../github/github-app.ts";
-import {
-  DEFAULT_RUNNER_GROUP_ID,
-  deleteRunner,
-  generateJitConfig,
-  listOrgRunnerGroups,
-  runnerBusy,
-  type RunnerScope,
-} from "../github/runners-api.ts";
+import { deleteRunner, runnerBusy, type RunnerScope } from "../github/runners-api.ts";
 import { createDb } from "../db/index.ts";
 import { installationRunnerScope } from "../github/installations.ts";
+import { mintRepoFirst } from "../routing/repo-runner.ts";
 import { modalAccount } from "../providers/connections/modal-connection.ts";
 import { modalLauncher } from "./modal-launcher.ts";
 import { log } from "../log.ts";
@@ -86,18 +75,19 @@ export class ModalRunner extends DurableObject<Env> {
     let scope: RunnerScope | undefined;
     try {
       token = await this.token(work.installationId);
-      scope = await installationRunnerScope(db, work.installationId, work.repo);
-      jit = await generateJitConfig(token, scope, {
-        name: modalRunnerName(work.jobId),
-        labels: [MODAL_LABEL],
-        runnerGroupId:
-          scope.kind === "org"
-            ? containerRunnerGroupId(
-                await listOrgRunnerGroups(token, scope.org),
-                DEFAULT_RUNNER_GROUP_ID,
-              )
-            : undefined,
-      });
+      // On the job's repo like machine runners, so the org's runner groups (which repos, public or
+      // not) never keep GitHub from handing it the job. Falls back to the org's default group.
+      const minted = await mintRepoFirst(
+        token,
+        work.repo,
+        { name: modalRunnerName(work.jobId), labels: [MODAL_LABEL] },
+        {
+          fallbackScope: () => installationRunnerScope(db, work.installationId, work.repo),
+          log: { msg: "modal runner registered on the org", jobId: work.jobId },
+        },
+      );
+      scope = minted.scope;
+      jit = minted.jit;
       const started = await launcher.run({
         kind: "start",
         credentials: account.credentials,
