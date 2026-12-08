@@ -14,11 +14,18 @@ import type { Env } from "../env.ts";
 import { enqueueInstallationTasks } from "../github/installation-queue.ts";
 import { checkPrices } from "../providers/prices/price-check.ts";
 import { log } from "../log.ts";
+import { utcDayKey } from "../time.ts";
 import { base64url, fromBase64url } from "../base64url.ts";
 import { canonicalJson } from "../canonical-json.ts";
 import { checkRoleChange, setUserRole } from "./user-role.ts";
 import { discardDeadLetter, getDeadLetter, replayDeadLetter } from "../ingest/dead-letters.ts";
 import { routingPaused, setRoutingPaused } from "./routing-pause.ts";
+import {
+  DEFAULT_USAGE_LIMITS,
+  setUsageLimits,
+  type UsageLimits,
+  usageLimits,
+} from "../routing/usage-limits.ts";
 
 const WINDOW_MS = 5 * 60_000;
 
@@ -153,15 +160,10 @@ export const OPS_ACTIONS = {
       reason: z.string().trim().max(500).optional(),
     }),
     async preview({ db }, { workspaceId, paused }) {
-      const [[workspace], pause] = await Promise.all([
-        db
-          .select({ name: schema.workspace.name })
-          .from(schema.workspace)
-          .where(eq(schema.workspace.id, workspaceId))
-          .limit(1),
+      const [workspace, pause] = await Promise.all([
+        namedWorkspace(db, workspaceId),
         routingPaused(db, workspaceId),
       ]);
-      if (!workspace) throw new AppError("NOT_FOUND", { message: "No such workspace." });
       if (Boolean(pause) === paused)
         throw new AppError("INVALID_REQUEST", {
           message: `Routing for ${workspace.name} is already ${paused ? "paused" : "on"}.`,
@@ -177,6 +179,54 @@ export const OPS_ACTIONS = {
         paused ? { operatorId, reason: reason ?? null } : null,
       );
       return { workspaceId, paused };
+    },
+  }),
+
+  set_usage_limits: action({
+    // A number sets that window's limit, null takes the limit off; `defaults` goes back to
+    // DEFAULT_USAGE_LIMITS for all three.
+    args: z.union([
+      z.object({
+        workspaceId: z.string().min(1),
+        relaysPerMinute: z.number().int().positive().nullable(),
+        relaysPerDay: z.number().int().positive().nullable(),
+        jobsPerMonth: z.number().int().positive().nullable(),
+        reason: z.string().trim().max(500).optional(),
+      }),
+      z.object({ workspaceId: z.string().min(1), defaults: z.literal(true) }),
+    ]),
+    async preview({ env, db }, args) {
+      const [workspace, current, count] = await Promise.all([
+        namedWorkspace(db, args.workspaceId),
+        usageLimits(db, args.workspaceId),
+        env.ROUTER.getByName(args.workspaceId).usage(),
+      ]);
+      const next =
+        "defaults" in args
+          ? DEFAULT_USAGE_LIMITS
+          : {
+              minute: args.relaysPerMinute,
+              day: args.relaysPerDay,
+              jobsPerMonth: args.jobsPerMonth,
+            };
+      const today = count?.day === utcDayKey(Date.now()) ? count.dayCount : 0;
+      return `Set ${workspace.name}'s relay limits to ${limitsText(next)} (now ${limitsText(current)}; ${today.toLocaleString("en-US")} relays so far today, UTC). Past a relay limit, its jobs run on their GitHub-hosted label until the window resets; past the job cap, only finished jobs and runs are stored for the rest of the month. Takes effect within a few minutes.`;
+    },
+    async apply({ db, operatorId }, args) {
+      const limits =
+        "defaults" in args
+          ? DEFAULT_USAGE_LIMITS
+          : {
+              minute: args.relaysPerMinute,
+              day: args.relaysPerDay,
+              jobsPerMonth: args.jobsPerMonth,
+            };
+      await setUsageLimits(
+        db,
+        args.workspaceId,
+        "defaults" in args ? null : { ...limits, operatorId, reason: args.reason ?? null },
+      );
+      return { workspaceId: args.workspaceId, limits };
     },
   }),
 
@@ -296,4 +346,25 @@ function decodeToken(token: string) {
   } catch {
     return null;
   }
+}
+
+function limitsText(limits: UsageLimits) {
+  const one = (limit: number | null, per: string) =>
+    limit === null ? `no relay limit ${per}` : `${limit.toLocaleString("en-US")} relays ${per}`;
+  const jobs =
+    limits.jobsPerMonth === null
+      ? "no job cap"
+      : `${limits.jobsPerMonth.toLocaleString("en-US")} jobs a month`;
+  return `${one(limits.minute, "a minute")}, ${one(limits.day, "a day")} and ${jobs}`;
+}
+
+/** The workspace's name, for a preview; NOT_FOUND when there's no such workspace. */
+async function namedWorkspace(db: Db, workspaceId: string) {
+  const [workspace] = await db
+    .select({ name: schema.workspace.name })
+    .from(schema.workspace)
+    .where(eq(schema.workspace.id, workspaceId))
+    .limit(1);
+  if (!workspace) throw new AppError("NOT_FOUND", { message: "No such workspace." });
+  return workspace;
 }

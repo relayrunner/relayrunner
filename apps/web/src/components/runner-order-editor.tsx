@@ -100,6 +100,8 @@ type SaveStatus =
 export function RunnerOrderEditor({
   workspaceId,
   repo,
+  follows = false,
+  switching = false,
   order,
   isDefault,
   editable,
@@ -113,8 +115,12 @@ export function RunnerOrderEditor({
   aside = null,
 }: {
   workspaceId: string;
-  /** The repo whose own order this is, or none for the workspace's. */
+  /** The repo whose order this is, or none for the workspace's. */
   repo?: string;
+  /** The repo follows the workspace's order: saving a change gives it its own. */
+  follows?: boolean;
+  /** Another repo's order is loading: this one stays up, dimmed. */
+  switching?: boolean;
   order: { steps: RunnerStep[] };
   isDefault: boolean;
   /** Owners and admins change the order (#134); members read it. The API refuses a member's save. */
@@ -233,7 +239,13 @@ export function RunnerOrderEditor({
               items={items.map((item) => item.id)}
               strategy={verticalListSortingStrategy}
             >
-              <div className="overflow-hidden rounded-lg border bg-card">
+              <div
+                aria-busy={switching}
+                className={cn(
+                  "overflow-hidden rounded-lg border bg-card transition-opacity",
+                  switching && "pointer-events-none opacity-60",
+                )}
+              >
                 <StepHeader />
                 <ol className="divide-y" aria-label="Runner order">
                   {items.map(({ id, step }, index) => (
@@ -340,6 +352,10 @@ export function RunnerOrderEditor({
               <span className="text-destructive">{status.message}</span>
             ) : status.kind === "saved" && !dirty ? (
               <span className="text-muted-foreground">Order saved.</span>
+            ) : follows ? (
+              <span className="text-muted-foreground">
+                These changes apply only to {repo}, and it stops using the workspace order.
+              </span>
             ) : (
               <span className="text-muted-foreground">You changed the runner order.</span>
             )}
@@ -350,7 +366,7 @@ export function RunnerOrderEditor({
                 Discard
               </Button>
               <Button size="sm" disabled={status.kind === "saving"} onClick={() => void save()}>
-                {status.kind === "saving" ? "Saving…" : "Save order"}
+                {status.kind === "saving" ? "Saving…" : follows ? "Apply" : "Save order"}
               </Button>
             </div>
           )}

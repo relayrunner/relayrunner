@@ -12,6 +12,7 @@ import {
 } from "@/lib/activity";
 import { authDisabled } from "@/lib/auth-client";
 import { useLiveRefresh } from "@/lib/live-refresh";
+import { cn } from "@/lib/utils";
 import { getCheckSavings, type FreeCheckSavings } from "@/lib/usage";
 import {
   type ActivitySearch,
@@ -38,32 +39,36 @@ import { Filters } from "@/features/activity/filters";
 // Fast enough that a push shows up within seconds, without a live connection.
 const POLL_MS = 5_000;
 
+// Drops the filters that don't fit the kind of event shown, so nothing hidden narrows the log.
+function validateSearch(search: Record<string, unknown>): ActivitySearch {
+  const type = oneOf(
+    TYPES.map((option) => option.value),
+    search.type,
+  );
+  const applies = appliesTo(type);
+  return {
+    type,
+    days: oneOf(
+      RANGES.map((range) => range.days),
+      search.days,
+    ),
+    repo: applies.repo ? text(search.repo) : undefined,
+    result: applies.result
+      ? oneOf(
+          RESULTS.map((result) => result.value),
+          search.result,
+        )
+      : undefined,
+    machine: applies.machine ? text(search.machine) : undefined,
+  };
+}
+
 export const Route = createFileRoute("/_authed/_workspace/activity")({
-  // Drops the filters that don't fit the kind of event shown, so nothing hidden narrows the log.
-  validateSearch: (search: Record<string, unknown>): ActivitySearch => {
-    const type = oneOf(
-      TYPES.map((option) => option.value),
-      search.type,
-    );
-    const applies = appliesTo(type);
-    return {
-      type,
-      days: oneOf(
-        RANGES.map((range) => range.days),
-        search.days,
-      ),
-      repo: applies.repo ? text(search.repo) : undefined,
-      result: applies.result
-        ? oneOf(
-            RESULTS.map((result) => result.value),
-            search.result,
-          )
-        : undefined,
-      machine: applies.machine ? text(search.machine) : undefined,
-    };
-  },
-  loaderDeps: ({ search }) => search,
-  loader: ({ deps }): Promise<ActivityPage> => getActivity(toQuery(deps)),
+  validateSearch,
+  // The first load's log. New filters load it in the page (Log), keeping the rest of the page up.
+  loader: ({ location }): Promise<ActivityPage> =>
+    getActivity(toQuery(validateSearch(location.search))),
+  shouldReload: ({ cause }) => cause !== "stay",
   component: ActivityRoute,
 });
 
@@ -106,7 +111,8 @@ function ActivityRoute() {
   );
 }
 
-// The log for the current filters. The loader fetches the newest page whenever they change.
+// The log for the current filters: the loader's first page, then the newest page for each new set of
+// filters, with the last list up (dimmed) until it's back.
 function Log({
   search,
   narrowed,
@@ -123,26 +129,45 @@ function Log({
   const [olderCursor, setOlderCursor] = useState<string | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  const [switching, setSwitching] = useState(false);
 
-  // New filters bring a new first page: start over from it.
-  useEffect(() => {
-    setLatest(first);
-    setOlder([]);
-    setOlderCursor(null);
-  }, [first]);
-
-  // Refresh the newest page while someone is looking (paused while the tab is hidden or idle, see
-  // lib/live-refresh.ts). Older pages don't change much, so they're left as loaded.
   const { type, days, repo, result, machine } = search;
   const filters = JSON.stringify({ type, days, repo, result, machine });
   const currentFilters = useRef(filters);
   currentFilters.current = filters;
+  // The newest page for these filters, or null when the filters changed before it came back.
+  const fetchLatest = () =>
+    getActivity(toQuery({ type, days, repo, result, machine })).then((page) =>
+      currentFilters.current === filters ? page : null,
+    );
+
+  // New filters bring a new first page: start over from it.
+  const loadedFor = useRef(filters);
+  useEffect(() => {
+    if (loadedFor.current === filters) return;
+    loadedFor.current = filters;
+    setSwitching(true);
+    fetchLatest()
+      .then((page) => {
+        if (!page) return;
+        setLatest(page);
+        setOlder([]);
+        setOlderCursor(null);
+      })
+      .catch(() => undefined) // Keep the last list; the live refresh below tries again.
+      .finally(() => currentFilters.current === filters && setSwitching(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the filters string stands for its parts
+  }, [filters]);
+
+  // Refresh the newest page while someone is looking (paused while the tab is hidden or idle, see
+  // lib/live-refresh.ts). Older pages don't change much, so they're left as loaded.
   useLiveRefresh(
     () => {
       setNow(Date.now());
-      getActivity(toQuery({ type, days, repo, result, machine }))
-        // A page for filters that changed meanwhile is dropped.
-        .then((page) => currentFilters.current === filters && setLatest(page))
+      // Not while new filters' first page loads: that's the newest page already.
+      if (switching) return;
+      fetchLatest()
+        .then((page) => page && setLatest(page))
         .catch(() => undefined); // Keep showing the last good page; the next tick retries.
     },
     { intervalMs: POLL_MS, enabled: !authDisabled },
@@ -166,7 +191,10 @@ function Log({
   const items = [...latest.items, ...older.filter((item) => !seen.has(item.id))];
 
   return (
-    <>
+    <div
+      aria-busy={switching}
+      className={cn("grid gap-3 transition-opacity", switching && "opacity-60")}
+    >
       {items.length === 0 ? (
         <p className="rounded-xl border bg-card px-4 py-6 text-sm text-muted-foreground">
           {narrowed ? (
@@ -222,6 +250,6 @@ function Log({
           {loadingOlder ? "Loading…" : "Show older"}
         </Button>
       )}
-    </>
+    </div>
   );
 }

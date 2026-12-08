@@ -20,7 +20,10 @@ export type RepoProgress = {
   left: RepoToRoute[];
   /** Repos the App sees with no runs in the window. `init` finds their jobs. */
   quiet: RepoToRoute[];
-  /** Repos whose recent workflows all went through a relay. */
+  /**
+   * Repos with a recent run through a relay. Release or deploy workflows often stay on GitHub on
+   * purpose, so a repo counts once any workflow routes.
+   */
   routed: number;
   /** Repos with recent runs. */
   active: number;
@@ -50,16 +53,12 @@ export function repoProgress(setup: RouterSetup | null): RepoProgress {
   const visibility = new Map((setup?.repos ?? []).map((repo) => [repo.id, repo.private]));
   const left: RepoToRoute[] = [];
   const routedIn = new Map<number, string[]>();
-  let routed = 0;
   for (const [id, workflows] of byRepo) {
     const through = workflows.filter((w) => w.routedRuns > 0).map((w) => w.workflow);
     if (through.length > 0) routedIn.set(id, through);
     const open = workflows.filter((w) => w.routedRuns === 0).sort((a, b) => b.runs - a.runs);
     const [busiest] = open;
-    if (!busiest) {
-      routed += 1;
-      continue;
-    }
+    if (!busiest) continue;
     left.push({
       id,
       name: busiest.repository,
@@ -78,7 +77,7 @@ export function repoProgress(setup: RouterSetup | null): RepoProgress {
   return {
     left: left.sort((a, b) => repoRuns(b) - repoRuns(a) || a.name.localeCompare(b.name)),
     quiet,
-    routed,
+    routed: routedIn.size,
     active: byRepo.size,
     routedIn,
   };
