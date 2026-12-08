@@ -12,8 +12,8 @@ case "${1:-}" in
     echo "[relayrunner] dockerd didn't start:"; tail -20 /tmp/dockerd.log; exit 1
     ;;
   stop)
-    pkill dockerd 2>/dev/null || exit 0
+    pkill -x dockerd 2>/dev/null || exit 0
     for _ in $(seq 1 60); do pgrep -x dockerd >/dev/null || exit 0; sleep 0.5; done
-    pkill -9 dockerd containerd 2>/dev/null; exit 0
+    pkill -9 -x dockerd; pkill -9 -x containerd 2>/dev/null; exit 0
     ;;
 esac
