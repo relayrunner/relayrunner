@@ -11,8 +11,6 @@ import type {
   DeletedWorkspace,
   PendingPrice,
   PriceCheckStatus,
-  Stickiness,
-  StickinessState,
 } from "@relayrunner/api-types";
 export type { AdminRate, PendingPrice, PriceCheckStatus };
 
@@ -45,17 +43,7 @@ export type AdminWorkspace = {
   internal: boolean;
   /** When each setup step first happened, or null when it hasn't yet. */
   setup: Setup;
-  /** Jobs a runner ran in the past 7 days, picks left out. */
-  jobs7d: number;
-  /** How many of those ran on a machine. */
-  machineJobs7d: number;
-  /** The latest job, from the 62 days of jobs kept. */
-  lastJobAt: string | null;
-  /** Whether it stuck with the relay (apps/api/src/routing/stickiness.ts), or null when it never relayed. */
-  stickiness: Stickiness | null;
 };
-
-export type { Stickiness, StickinessState };
 
 export function listUsers() {
   return api<{ users: AdminUser[] }>("/admin/users");

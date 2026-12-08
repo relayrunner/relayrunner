@@ -1,12 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Count } from "@/components/count";
 import { EllipsisIcon, Trash2Icon } from "lucide-react";
 import { useMemo, useState } from "react";
 import { AdminDeleteDialog } from "@/components/admin-delete-dialog";
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { createCellContext, DataTable, dataTableColumns, NUM } from "@/components/ui/data-table";
+import { createCellContext, DataTable, dataTableColumns } from "@/components/ui/data-table";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -18,16 +17,9 @@ import { timeAgo } from "@/lib/activity";
 import { setupSteps, type SetupStep } from "@/lib/admin-setup";
 import { cn } from "@/lib/utils";
 import { WorkspaceMark } from "@/components/workspace-menu";
-import {
-  deleteWorkspace,
-  deletedNotice,
-  listWorkspaces,
-  type AdminWorkspace,
-  type Stickiness,
-  type StickinessState,
-} from "@/lib/admin";
+import { deleteWorkspace, deletedNotice, listWorkspaces, type AdminWorkspace } from "@/lib/admin";
 import { ROLE_LABELS, type Role } from "@/lib/roles";
-import { formatTime, shortDate } from "@/lib/time-zone";
+import { formatTime } from "@/lib/time-zone";
 
 // Operator admin, behind Cloudflare Access and an operator session (apps/api/src/routes/admin.ts).
 export const Route = createFileRoute("/_authed/_workspace/admin/workspaces")({
@@ -45,10 +37,6 @@ function WorkspacesPage() {
     () => (showInternal ? workspaces : workspaces.filter((w) => !w.internal)),
     [workspaces, showInternal],
   );
-  const everAdopted = shown.filter(
-    (w) => w.stickiness?.state === "adopted" || w.stickiness?.state === "removed",
-  ).length;
-  const removed = shown.filter((w) => w.stickiness?.state === "removed").length;
 
   function startDelete(target: AdminWorkspace) {
     setNotice(null);
@@ -66,8 +54,7 @@ function WorkspacesPage() {
       <PageHeader title="Workspaces">
         Every workspace, newest first, with its members, connected GitHub accounts, and how far it
         got with setup. A setup step shows amber when it hasn't happened a day after the one before
-        it. Jobs count the past 7 days. Stickiness is whether it kept the relay once it tried it;
-        hover a value for why. Delete is for repeating sign-up and onboarding tests.
+        it. Delete is for repeating sign-up and onboarding tests.
       </PageHeader>
 
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-sm text-muted-foreground">
@@ -82,13 +69,6 @@ function WorkspacesPage() {
             Show our own workspaces ({internalCount}), where every member is an operator
           </label>
         )}
-        <span className="ml-auto">
-          Bounce rate{" "}
-          <span className="font-medium text-foreground">
-            {removed} of {everAdopted}
-          </span>{" "}
-          {everAdopted === 1 ? "workspace" : "workspaces"} that adopted the relay
-        </span>
       </div>
 
       {notice && (
@@ -184,52 +164,6 @@ const columns = column.columns([
     meta: TOP,
     cell: ({ row }) => <SetupDots steps={setupSteps(row.original.setup)} />,
   }),
-  column.accessor((w) => (w.stickiness ? STICKINESS_ORDER[w.stickiness.state] : 0), {
-    id: "stickiness",
-    header: "Stickiness",
-    sortFn: "basic",
-    sortDescFirst: true,
-    // As narrow as its label: the table spends spare width on other columns.
-    meta: { className: "w-px py-3 align-top whitespace-nowrap" },
-    cell: ({ row }) => <StickinessLabel stickiness={row.original.stickiness} />,
-  }),
-  column.accessor("jobs7d", {
-    header: "Jobs 7d",
-    sortFn: "basic",
-    sortDescFirst: true,
-    meta: { ...NUM, className: `${NUM.className} py-3 align-top` },
-    cell: ({ getValue }) => <Count value={getValue()} />,
-  }),
-  column.accessor((w) => (w.jobs7d ? w.machineJobs7d / w.jobs7d : -1), {
-    id: "onMachine",
-    header: "On machine",
-    sortFn: "basic",
-    sortDescFirst: true,
-    meta: { ...NUM, className: `${NUM.className} py-3 align-top` },
-    cell: ({ row }) =>
-      row.original.jobs7d ? (
-        <span
-          title={`${row.original.machineJobs7d} of ${row.original.jobs7d} jobs ran on a machine`}
-        >
-          {Math.round((row.original.machineJobs7d / row.original.jobs7d) * 100)}%
-        </span>
-      ) : (
-        "—"
-      ),
-  }),
-  column.accessor((w) => w.lastJobAt ?? "", {
-    id: "lastJob",
-    header: "Last job",
-    sortFn: "text",
-    sortDescFirst: true,
-    meta: { className: "py-3 align-top whitespace-nowrap" },
-    cell: ({ row }) =>
-      row.original.lastJobAt ? (
-        <span title={row.original.lastJobAt}>{timeAgo(row.original.lastJobAt, Date.now())}</span>
-      ) : (
-        <span className="text-muted-foreground">—</span>
-      ),
-  }),
   column.accessor("createdAt", {
     header: "Created",
     sortFn: "text",
@@ -262,63 +196,6 @@ function MoreActions({ workspace }: { workspace: AdminWorkspace }) {
       </DropdownMenuContent>
     </DropdownMenu>
   );
-}
-
-/** Sorts Adopted first, then Trying, Removed, Abandoned, and never relayed last. */
-const STICKINESS_ORDER: Record<StickinessState, number> = {
-  adopted: 4,
-  trying: 3,
-  removed: 2,
-  trial_abandoned: 1,
-};
-
-const STICKINESS: Record<
-  StickinessState,
-  { label: string; variant: "go" | "outline" | "run" | "idle" }
-> = {
-  trying: { label: "Trying", variant: "outline" },
-  adopted: { label: "Adopted", variant: "go" },
-  trial_abandoned: { label: "Abandoned", variant: "idle" },
-  removed: { label: "Removed", variant: "run" },
-};
-
-/** The state's label, with why in a tooltip. */
-function StickinessLabel({ stickiness }: { stickiness: Stickiness | null }) {
-  if (!stickiness) return <span className="text-muted-foreground">—</span>;
-  const { label, variant } = STICKINESS[stickiness.state];
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          type="button"
-          className="cursor-default rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-        >
-          <Badge variant={variant}>{label}</Badge>
-        </button>
-      </TooltipTrigger>
-      <TooltipContent className="max-w-72">
-        <div className="font-medium">{label}</div>
-        <div>{stickinessWhy(stickiness)}</div>
-      </TooltipContent>
-    </Tooltip>
-  );
-}
-
-function stickinessWhy(s: Stickiness) {
-  const where = `${s.workflow} in ${s.repository}`;
-  const lastRelay = dateTime(s.lastRelayAt);
-  switch (s.state) {
-    case "trying": {
-      const idleBy = shortDate(new Date(s.lastRelayAt).getTime() + 7 * 86_400_000);
-      return `The relay has only run on ${s.branch ?? "the branch that added it"} (${where}). Adopted once it runs on the default branch or another branch; Abandoned if it doesn't relay again by ${idleBy}.`;
-    }
-    case "adopted":
-      return `The relay runs on merged code (${where}). Last relayed ${lastRelay}.`;
-    case "trial_abandoned":
-      return `A trial that was never adopted: the relay only ran on ${s.branch ?? "the branch that added it"} (${where}) and hasn't run for 7 days. Last relayed ${lastRelay}.`;
-    case "removed":
-      return `${s.runsWithout} runs on merged code without the relay since it last relayed (${where}, ${lastRelay}). Back to Adopted if it relays again.`;
-  }
 }
 
 const dateTime = (at: string | number) =>
