@@ -370,9 +370,16 @@ async function runCacheAgent(request: StartRequest, sandboxId: string) {
       writeAgentFile(sandbox, "agent", JSON.stringify({ save: !!request.cacheSave })),
     );
     let handled = 0;
+    let rounds = 0;
     while (Date.now() < deadline) {
+      if (++rounds % 120 === 0)
+        console.log(`[cache-agent] job ${request.jobId} alive, ${handled} request(s) handled`);
       try {
-        if ((await within(15_000, "polling the sandbox", sandbox.poll())) !== null) break;
+        const exit = await within(15_000, "polling the sandbox", sandbox.poll());
+        if (exit !== null) {
+          console.log(`[cache-agent] job ${request.jobId} sandbox exited (${exit}), agent done`);
+          break;
+        }
         const lines = await within(15_000, "reading requests", readRequests(sandbox, handled));
         for (const line of lines) {
           handled++;
