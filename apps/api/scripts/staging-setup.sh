@@ -27,7 +27,7 @@ for queue in github-webhooks github-webhooks-dlq installation-tasks telemetry jo
   run wrangler queues create "relayrunner-staging-$queue"
 done
 
-run wrangler r2 bucket create relayrunner-staging-webhook-dead-letters
+run wrangler r2 bucket create relayrunner-staging-webhook-dead-letters --update-config=false
 run wrangler r2 bucket lifecycle add relayrunner-staging-webhook-dead-letters expire-30d --expire-days 30 --force
 
 # Secrets nobody has to know: generated here and never printed.
