@@ -376,8 +376,8 @@
         // The "RelayRunner Staging" GitHub App (docs/staging.md). Its client secret is the
         // GITHUB_APP_CLIENT_SECRET Worker secret on relayrunner-api-staging.
         "GITHUB_APP_SLUG": "relayrunner-staging",
-        "GITHUB_APP_ID": "",
-        "GITHUB_APP_CLIENT_ID": "",
+        "GITHUB_APP_ID": "6108474",
+        "GITHUB_APP_CLIENT_ID": "Iv23liZBbHJCvjgMWMom",
         "GITHUB_CHECKS_APP_ID": "",
         "GITHUB_SPEND_APP_ID": "",
         // The "relayrunner staging admin" Access app (staging.relayrunner.dev/admin and /api/admin).
