@@ -23,7 +23,10 @@ const MAX_BODY_BYTES = 65_536;
 const WORKSPACE_TAG = "relayrunner_workspace";
 const JOB_TAG = "relayrunner_job";
 // Where GitHub's runner image keeps the runner.
-const RUNNER_COMMAND = 'exec /home/runner/run.sh --jitconfig "$RUNNER_JIT_CONFIG"';
+// An image may bring its own start script (to start Docker or set runner hooks first); it ends by
+// exec'ing the runner the same way.
+const RUNNER_COMMAND =
+  'if [ -x /opt/relayrunner/start.sh ]; then exec /opt/relayrunner/start.sh; fi; exec /home/runner/run.sh --jitconfig "$RUNNER_JIT_CONFIG"';
 
 class LauncherError extends Error {
   reason: "auth" | "full" | "error";
@@ -67,7 +70,24 @@ async function start(request: StartRequest) {
       app(modal, request.credentials),
       modal.secrets.fromObject({ RUNNER_JIT_CONFIG: request.jitConfig }),
     ]);
-    const image = modal.images.fromRegistry(request.image);
+    const environment = request.credentials.environment
+      ? { environment: request.credentials.environment }
+      : {};
+    const image =
+      typeof request.image === "string"
+        ? modal.images.fromRegistry(request.image)
+        : await modal.images.fromName(request.image.name, environment);
+    const volumes = Object.fromEntries(
+      await Promise.all(
+        Object.entries(request.volumes ?? {}).map(
+          async ([path, name]) =>
+            [
+              path,
+              await modal.volumes.fromName(name, { createIfMissing: true, ...environment }),
+            ] as const,
+        ),
+      ),
+    );
     const sandbox = await modal.sandboxes.create(modalApp, image, {
       command: ["/bin/bash", "-c", RUNNER_COMMAND],
       workdir: "/home/runner",
@@ -75,6 +95,9 @@ async function start(request: StartRequest) {
       memoryMiB: request.memoryMiB,
       timeoutMs: request.timeoutMs,
       secrets: [secret],
+      ...(request.runtime ? { runtime: request.runtime } : {}),
+      ...(request.docker ? { experimentalOptions: { enable_docker: true } } : {}),
+      ...(Object.keys(volumes).length ? { volumes } : {}),
       // Modal runs a sandbox's command as root; GitHub's runner refuses that unless told.
       env: { RUNNER_ALLOW_RUNASROOT: "1" },
       tags: { [WORKSPACE_TAG]: request.workspaceId, [JOB_TAG]: String(request.jobId) },

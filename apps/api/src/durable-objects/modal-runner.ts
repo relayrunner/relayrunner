@@ -5,8 +5,8 @@ import {
   MODAL_CPU,
   MODAL_LABEL,
   MODAL_MEMORY_MIB,
-  MODAL_RUNNER_IMAGE,
   MODAL_TIMEOUT_MS,
+  modalOptions,
   modalRunnerName,
   retryWhenFull,
 } from "../routing/modal-runner.ts";
@@ -22,7 +22,9 @@ import { modalAccount } from "../providers/connections/modal-connection.ts";
 import { modalLauncher } from "./modal-launcher.ts";
 import { log } from "../log.ts";
 
-export type ModalWork = PickWork & { workspaceId: string };
+// labels: the job's `runs-on` labels, which pick the sandbox (modalOptions). Missing on work queued
+// before they were passed, which then gets the plain runner image.
+export type ModalWork = PickWork & { workspaceId: string; labels?: string[] };
 
 interface Waiting extends ModalWork {
   // When the first start was tried, for how long a full pool is waited out.
@@ -80,7 +82,7 @@ export class ModalRunner extends DurableObject<Env> {
       const minted = await mintRepoFirst(
         token,
         work.repo,
-        { name: modalRunnerName(work.jobId), labels: [MODAL_LABEL] },
+        { name: modalRunnerName(work.jobId), labels: work.labels ?? [MODAL_LABEL] },
         {
           fallbackScope: () => installationRunnerScope(db, work.installationId, work.repo),
           log: { msg: "modal runner registered on the org", jobId: work.jobId },
@@ -94,7 +96,7 @@ export class ModalRunner extends DurableObject<Env> {
         workspaceId: work.workspaceId,
         jobId: work.jobId,
         jitConfig: jit.encodedJitConfig,
-        image: MODAL_RUNNER_IMAGE,
+        ...modalOptions(work.labels ?? [], work.repo),
         cpu: MODAL_CPU,
         memoryMiB: MODAL_MEMORY_MIB,
         timeoutMs: MODAL_TIMEOUT_MS,

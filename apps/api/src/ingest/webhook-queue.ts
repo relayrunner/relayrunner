@@ -643,6 +643,7 @@ async function startModalRunner(
     installationId: message.installationId,
     repo: message.repository.fullName,
     workspaceId: workspaceId!,
+    labels: message.job.labels,
   });
   return handled;
 }

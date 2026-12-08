@@ -5,7 +5,13 @@ import { createDb, schema } from "../../db/index.ts";
 import type { Env } from "../../env.ts";
 import * as testing from "../../testing.ts";
 import { modalAccount } from "./modal-connection.ts";
-import { FULL_WAIT_MS, retryWhenFull, usesModalRunner } from "../../routing/modal-runner.ts";
+import {
+  FULL_WAIT_MS,
+  MODAL_RUNNER_IMAGE,
+  modalOptions,
+  retryWhenFull,
+  usesModalRunner,
+} from "../../routing/modal-runner.ts";
 
 const KEY = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
 let env: Env;
@@ -130,5 +136,20 @@ describe("Modal runner decisions", () => {
   test("waits out a full pool for a while, then gives up", () => {
     expect(retryWhenFull(0, 1_000)).toBe("retry");
     expect(retryWhenFull(0, FULL_WAIT_MS)).toBe("give_up");
+  });
+
+  test("labels pick the image, runtime, Docker and a cache volume per repo", () => {
+    expect(modalOptions(["relayrunner-modal"], "acme/app")).toEqual({ image: MODAL_RUNNER_IMAGE });
+    expect(
+      modalOptions(
+        ["relayrunner-modal", "modal-image-ci-docker", "modal-vm", "modal-docker", "modal-cache"],
+        "Acme/My.App",
+      ),
+    ).toEqual({
+      image: { name: "ci-docker" },
+      runtime: "vm",
+      docker: true,
+      volumes: { "/cache": "relayrunner-cache-acme--my.app" },
+    });
   });
 });

@@ -24,6 +24,45 @@ export const FULL_WAIT_MS = 30 * 60_000;
 
 export const usesModalRunner = (labels: string[]) => hasLabels(labels, [MODAL_LABEL]);
 
+// Experiment labels a `relayrunner-modal` job can add, so one workflow can try several setups side
+// by side. The runner registers with all of the job's labels, so GitHub still hands it the job.
+//   modal-image-<name>  start from an Image published under <name> in the workspace's Modal account
+//   modal-vm            Modal's VM runtime instead of gVisor (what Modal recommends for Docker)
+//   modal-docker        Modal's alpha Docker support on gVisor
+//   modal-cache         mount a Modal Volume for the job's repo at /cache
+const IMAGE_PREFIX = "modal-image-";
+const MODAL_CACHE_PATH = "/cache";
+
+export interface ModalOptions {
+  image: string | { name: string };
+  runtime?: "vm";
+  docker?: true;
+  volumes?: Record<string, string>;
+}
+
+/** The sandbox a job's labels ask for. Unknown labels are left for GitHub to match. */
+export function modalOptions(labels: string[], repo: string): ModalOptions {
+  const lower = labels.map((label) => label.toLowerCase());
+  const named = lower.find((label) => label.startsWith(IMAGE_PREFIX))?.slice(IMAGE_PREFIX.length);
+  return {
+    image: named ? { name: named } : MODAL_RUNNER_IMAGE,
+    ...(lower.includes("modal-vm") ? { runtime: "vm" as const } : {}),
+    ...(lower.includes("modal-docker") ? { docker: true as const } : {}),
+    ...(lower.includes("modal-cache")
+      ? { volumes: { [MODAL_CACHE_PATH]: cacheVolumeName(repo) } }
+      : {}),
+  };
+}
+
+// One Volume per repo. Modal names allow letters, digits, `-`, `_` and `.`, up to 64 characters.
+export function cacheVolumeName(repo: string) {
+  const slug = repo
+    .toLowerCase()
+    .replace(/\//g, "--")
+    .replace(/[^a-z0-9._-]/g, "-");
+  return `relayrunner-cache-${slug}`.slice(0, 64);
+}
+
 // Tags on the sandbox's GitHub runner name, so it shows which job it was for.
 export const modalRunnerName = (jobId: number) => `relayrunner-modal-${jobId}`;
 

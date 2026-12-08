@@ -28,7 +28,14 @@ export interface StartRequest {
   workspaceId: string;
   jobId: number;
   jitConfig: string;
-  image: string;
+  // A registry tag, or an Image published under a name in the workspace's Modal account.
+  image: string | { name: string };
+  // Modal's VM runtime instead of gVisor.
+  runtime?: "vm";
+  // Modal's alpha Docker support on gVisor.
+  docker?: boolean;
+  // Mount path -> Volume name, created when missing.
+  volumes?: Record<string, string>;
   cpu: number;
   memoryMiB: number;
   timeoutMs: number;

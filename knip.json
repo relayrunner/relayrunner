@@ -13,7 +13,7 @@
       "entry": ["src/server.ts"]
     },
     "packages/modal-launcher": {
-      "entry": ["src/server.ts"]
+      "entry": ["src/server.ts", "scripts/*.ts"]
     }
   }
 }
