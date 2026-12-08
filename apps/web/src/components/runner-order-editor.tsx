@@ -331,16 +331,6 @@ export function RunnerOrderEditor({
                   disabled={false}
                   onSelect={() => addStep("github")}
                 />
-                {connectedClouds.length > 0 && <DropdownMenuSeparator />}
-                {connectedClouds.map((id) => (
-                  <AddItem key={id} runner={id} disabled={false} onSelect={() => addStep(id)} />
-                ))}
-                {otherClouds.length > 0 && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <NotConnected clouds={otherClouds} onAdd={addStep} />
-                  </>
-                )}
                 {sandboxes.length > 0 && <DropdownMenuSeparator />}
                 {sandboxes.map((id) => (
                   <AddItem
@@ -351,6 +341,16 @@ export function RunnerOrderEditor({
                     onSelect={() => addStep(id)}
                   />
                 ))}
+                {connectedClouds.length > 0 && <DropdownMenuSeparator />}
+                {connectedClouds.map((id) => (
+                  <AddItem key={id} runner={id} disabled={false} onSelect={() => addStep(id)} />
+                ))}
+                {otherClouds.length > 0 && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <NotConnected clouds={otherClouds} onAdd={addStep} />
+                  </>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
           )}
