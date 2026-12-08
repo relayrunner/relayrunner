@@ -65,27 +65,54 @@ async function reset() {
     "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'",
   );
   if (tables.length === 0) return;
-  // SQLite can't drop a table whose foreign key points at a table that's already gone, so drop
-  // children before the tables they reference. One request, so deferring foreign keys covers
-  // every drop.
+  const parents = foreignKeys(tables);
+  // SQLite won't drop a table whose foreign key points at a missing table, and D1 doesn't run a
+  // multi-statement request as one transaction, so an earlier failed reset can leave such tables.
+  // Put back an empty stand-in for each missing parent, then drop children before parents.
+  const stubs = new Map<string, Set<string>>();
+  for (const refs of parents.values()) {
+    for (const [table, columns] of refs) {
+      if (parents.has(table)) continue;
+      const stub = stubs.get(table) ?? new Set<string>();
+      for (const column of columns) stub.add(column);
+      stubs.set(table, stub);
+    }
+  }
+  for (const [table, columns] of stubs) {
+    parents.set(table, new Map());
+    const list = columns.size > 0 ? [...columns] : ["id"];
+    await write(`CREATE TABLE IF NOT EXISTS ${quote(table)} (${list.map(quote).join(", ")})`);
+  }
   await write(
     [
       "PRAGMA defer_foreign_keys = on",
-      ...dropOrder(tables).map((name) => `DROP TABLE IF EXISTS ${quote(name)}`),
+      ...dropOrder(parents).map((name) => `DROP TABLE IF EXISTS ${quote(name)}`),
     ].join(";\n"),
   );
-  console.log(`Dropped ${tables.length} tables from staging.`);
+  console.log(`Dropped ${parents.size} tables from staging.`);
+}
+
+/** Each table's foreign keys: referenced table -> referenced columns. */
+function foreignKeys(tables: Row[]): Map<string, Map<string, string[]>> {
+  const result = new Map<string, Map<string, string[]>>();
+  const strip = (part: string) => part.trim().replace(/^[`"[]|[`"\]]$/g, "");
+  for (const { name, sql } of tables) {
+    const refs = new Map<string, string[]>();
+    for (const match of String(sql ?? "").matchAll(
+      /REFERENCES\s+([`"[]?[^`"\]\s(]+[`"\]]?)\s*(?:\(([^)]*)\))?/gi,
+    )) {
+      const table = strip(match[1]!);
+      if (table === name) continue;
+      const columns = (match[2] ?? "").split(",").map(strip).filter(Boolean);
+      refs.set(table, [...(refs.get(table) ?? []), ...columns]);
+    }
+    result.set(String(name), refs);
+  }
+  return result;
 }
 
 /** Table names ordered so every table comes before the tables its foreign keys reference. */
-function dropOrder(tables: Row[]): string[] {
-  const parents = new Map<string, Set<string>>();
-  for (const { name, sql } of tables) {
-    const refs = [...String(sql ?? "").matchAll(/REFERENCES\s+[`"[]?([^`"\]\s(]+)/gi)].map(
-      (match) => match[1]!,
-    );
-    parents.set(String(name), new Set(refs.filter((ref) => ref !== name)));
-  }
+function dropOrder(parents: Map<string, Map<string, string[]>>): string[] {
   const order: string[] = [];
   const remaining = new Set(parents.keys());
   while (remaining.size > 0) {
