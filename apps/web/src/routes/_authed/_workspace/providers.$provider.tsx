@@ -151,19 +151,6 @@ function ProviderView({ first, unused }: { first: ProviderReport; unused: boolea
               <TrustLabel provider={info} />
             </div>
             <p className="text-muted-foreground">{info.summary}</p>
-            {info.cache && (
-              <p className="text-sm text-muted-foreground">
-                Cache:{" "}
-                <a
-                  href={info.cache.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="underline underline-offset-2 hover:text-foreground"
-                >
-                  {info.cache.text}
-                </a>
-              </p>
-            )}
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
