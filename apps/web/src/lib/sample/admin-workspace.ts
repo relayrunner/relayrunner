@@ -12,29 +12,29 @@ export function sampleAdminWorkspace(id: string): AdminWorkspaceDetail {
   const ago = (h: number) => new Date(Date.now() - h * HOUR).toISOString();
   return {
     id,
-    name: "hobo-labs",
-    logo: "https://avatars.githubusercontent.com/u/9919?v=4",
-    githubAccount: "hobo-labs",
+    name: "acme-robotics",
+    logo: null,
+    githubAccount: "acme-robotics",
     createdAt: "2026-11-21T14:02:00Z",
     members: [
       {
         userId: "u1",
         name: "Ada Lovelace",
-        email: "ada@hobo-labs.dev",
+        email: "ada@acme-robotics.dev",
         image: "https://avatars.githubusercontent.com/u/583231?v=4",
         role: "owner",
       },
       {
         userId: "u2",
         name: "Grace Hopper",
-        email: "grace@hobo-labs.dev",
-        image: "https://avatars.githubusercontent.com/u/1?v=4",
+        email: "grace@acme-robotics.dev",
+        image: null,
         role: "member",
       },
       {
         userId: "u3",
         name: "Linus Pauling",
-        email: "linus@hobo-labs.dev",
+        email: "linus@acme-robotics.dev",
         image: null,
         role: "member",
       },
