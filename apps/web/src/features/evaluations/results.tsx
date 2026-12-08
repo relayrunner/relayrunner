@@ -50,23 +50,18 @@ export function RunMeta({ report }: { report: EvaluationReport }) {
       <span className="flex items-center gap-1.5">
         <WorkflowIcon aria-hidden className="size-4" />
         <span>
-          {report.repository} ·{" "}
-          {report.workflow ?? workflowFile(report.workflowPath)}
+          {report.repository} · {report.workflow ?? workflowFile(report.workflowPath)}
         </span>
       </span>
       <span className="flex items-center gap-1.5">
         <GitBranchIcon aria-hidden className="size-4" />
         {report.ref}
         {report.headSha && (
-          <span className="font-mono text-[13px]">
-            @ {report.headSha.slice(0, 7)}
-          </span>
+          <span className="font-mono text-[13px]">@ {report.headSha.slice(0, 7)}</span>
         )}
       </span>
       {report.provider === MACHINE ? (
-        report.machine?.cpuCores != null && (
-          <span>{report.machine.cpuCores} cores</span>
-        )
+        report.machine?.cpuCores != null && <span>{report.machine.cpuCores} cores</span>
       ) : (
         <span className="font-mono text-[13px]">{report.label}</span>
       )}
@@ -109,11 +104,7 @@ function costChange(from: number | null, to: number | null) {
   if (from === null || to === null) return null;
   if (from === 0) return to === 0 ? "Same as" : null;
   const pct = Math.round(((to - from) / from) * 100);
-  return pct === 0
-    ? "Same as"
-    : pct < 0
-      ? `${-pct}% less than`
-      : `${pct}% more than`;
+  return pct === 0 ? "Same as" : pct < 0 ? `${-pct}% less than` : `${pct}% more than`;
 }
 
 /** A job's cost against today's, as "41% cheaper", or null when either has no price. */
@@ -123,15 +114,7 @@ function priceChange(from: number | null, to: number | null) {
 }
 
 /** A change on one line, green when it's an improvement. */
-function Delta({
-  pct,
-  better,
-  worse,
-}: {
-  pct: number | null;
-  better: string;
-  worse: string;
-}) {
+function Delta({ pct, better, worse }: { pct: number | null; better: string; worse: string }) {
   if (pct === null) return <span className="text-muted-foreground">—</span>;
   if (pct === 0) return <span className="text-muted-foreground">Same</span>;
   return (
@@ -141,11 +124,7 @@ function Delta({
   );
 }
 
-function costDetail(
-  name: string,
-  runUsd: number | null,
-  todayUsd: number | null,
-) {
+function costDetail(name: string, runUsd: number | null, todayUsd: number | null) {
   if (runUsd === null) return `No list price for ${name}`;
   if (todayUsd === null) return "Today's runners have no list price";
   const vs = costChange(todayUsd, runUsd);
@@ -187,9 +166,7 @@ export function Results({
     (a) => a.status === "done" && a.conclusion === "success",
   ).length;
   // The run going now, or the one GitHub is about to start.
-  const current = active
-    ? report.attempts.find((a) => a.status !== "done")
-    : undefined;
+  const current = active ? report.attempts.find((a) => a.status !== "done") : undefined;
   const { bar } = providerStyle(report.provider);
   const onMachine = report.provider === MACHINE;
   const busyRuns = report.attempts.filter((a) => a.busy).length;
@@ -212,8 +189,8 @@ export function Results({
   const maxJob = Math.max(
     1,
     ...report.jobs.flatMap((j) =>
-      (j.onProvider ? [j.baseline, j.cold, j.warm] : [j.baseline]).flatMap(
-        (s) => (s ? total(s) : []),
+      (j.onProvider ? [j.baseline, j.cold, j.warm] : [j.baseline]).flatMap((s) =>
+        s ? total(s) : [],
       ),
     ),
   );
@@ -224,12 +201,7 @@ export function Results({
 
       {!active && <Dated report={report} />}
       {active && (
-        <Progress
-          report={report}
-          finished={finished}
-          editable={editable}
-          onChange={onChange}
-        />
+        <Progress report={report} finished={finished} editable={editable} onChange={onChange} />
       )}
       {stopped && (
         <div
@@ -239,15 +211,9 @@ export function Results({
           )}
         >
           {report.state === "failed" ? (
-            <TriangleAlertIcon
-              aria-hidden
-              className="mt-0.5 size-4 shrink-0 text-destructive"
-            />
+            <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-destructive" />
           ) : (
-            <SquareIcon
-              aria-hidden
-              className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-            />
+            <SquareIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
           )}
           <span>
             {report.state === "failed"
@@ -271,9 +237,7 @@ export function Results({
       )}
 
       <SectionBoundary>
-        {report.state === "failed" && (
-          <FailedJobs report={report} preview={preview} />
-        )}
+        {report.state === "failed" && <FailedJobs report={report} preview={preview} />}
       </SectionBoundary>
 
       {!empty && (
@@ -340,14 +304,10 @@ export function Results({
       )}
 
       <SectionBoundary>
-        {!empty && (
-          <RunsChart report={report} current={current?.attempt ?? null} />
-        )}
+        {!empty && <RunsChart report={report} current={current?.attempt ?? null} />}
       </SectionBoundary>
 
-      <SectionBoundary>
-        {current && <LiveRun report={report} attempt={current} />}
-      </SectionBoundary>
+      <SectionBoundary>{current && <LiveRun report={report} attempt={current} />}</SectionBoundary>
 
       {(finished > 0 || blocked) && (
         <div className="overflow-x-auto rounded-xl border bg-card">
@@ -360,12 +320,7 @@ export function Results({
               </span>
               <span className="flex items-center gap-1.5">
                 <span className="inline-block size-2.5 rounded-[3px] bg-ink-2" />
-                <span
-                  className={cn(
-                    "-ml-1 inline-block size-2.5 rounded-[3px]",
-                    bar,
-                  )}
-                />
+                <span className={cn("-ml-1 inline-block size-2.5 rounded-[3px]", bar)} />
                 Running
               </span>
             </span>
@@ -392,14 +347,9 @@ export function Results({
             <tbody>
               {report.jobs.map((job) => {
                 const ours = hasWarm ? job.warm : job.cold;
-                const delta = change(
-                  job.baseline && total(job.baseline),
-                  ours && total(ours),
-                );
+                const delta = change(job.baseline && total(job.baseline), ours && total(ours));
                 const oursUsd = hasWarm ? job.usd.warm : job.usd.cold;
-                const costDelta = job.onProvider
-                  ? priceChange(job.usd.baseline, oursUsd)
-                  : null;
+                const costDelta = job.onProvider ? priceChange(job.usd.baseline, oursUsd) : null;
                 return (
                   <tr key={job.name} className="border-b last:border-0">
                     <td className="px-4 py-3 font-medium whitespace-nowrap">
@@ -443,12 +393,9 @@ export function Results({
                     ) : (
                       // It kept its own runner during the evaluation, so its times say nothing
                       // about the provider and aren't compared.
-                      <td
-                        colSpan={showWarm ? 2 : 1}
-                        className="px-4 py-3 text-muted-foreground"
-                      >
-                        Ran on its own runner, so there's nothing to compare.
-                        Add a relay to this job to evaluate it on {name}.
+                      <td colSpan={showWarm ? 2 : 1} className="px-4 py-3 text-muted-foreground">
+                        Ran on its own runner, so there's nothing to compare. Add a relay to this
+                        job to evaluate it on {name}.
                       </td>
                     )}
                     <td className="px-4 py-3 text-right whitespace-nowrap tabular-nums">
@@ -462,11 +409,7 @@ export function Results({
                       {onMachine && job.onProvider ? (
                         <span className="text-go">Free</span>
                       ) : (
-                        <Delta
-                          pct={costDelta?.pct ?? null}
-                          better="cheaper"
-                          worse="more"
-                        />
+                        <Delta pct={costDelta?.pct ?? null} better="cheaper" worse="more" />
                       )}
                     </td>
                   </tr>
@@ -479,16 +422,13 @@ export function Results({
 
       {(finished > 0 || blocked) && !preview && (
         <p className="max-w-3xl text-xs text-muted-foreground">
-          Today is the median of the workflow's last{" "}
-          {plural(report.baseline.runs, "passing run")} {baselineWhere(report)}{" "}
-          over 14 days. {name}'s runs ran back to back on one commit, so caches
-          were warmer than usual.{" "}
-          {hasWarm && `Warm is the median of ${warmRuns}. `}
+          Today is the median of the workflow's last {plural(report.baseline.runs, "passing run")}{" "}
+          {baselineWhere(report)} over 14 days. {name}'s runs ran back to back on one commit, so
+          caches were warmer than usual. {hasWarm && `Warm is the median of ${warmRuns}. `}
           {onMachine &&
             busyRuns > 0 &&
             `${plural(busyRuns, "run")} shared ${name} with other jobs, which can make them slower than ${name} on its own. `}
-          Costs are list prices per minute, rounded up, with your own machines
-          free.
+          Costs are list prices per minute, rounded up, with your own machines free.
         </p>
       )}
     </div>
@@ -498,20 +438,16 @@ export function Results({
 // Results is in the dashboard's first load (the signed-out Evaluate page shares it), and only a
 // failed evaluation needs the failure reader, so it loads on demand.
 const JobFailureSection = lazy(() =>
-  import("@/components/job-failure").then((m) => ({
-    default: m.JobFailureSection,
-  })),
+  import("@/components/job-failure").then((m) => ({ default: m.JobFailureSection })),
 );
 
-const isFailedAttempt = (a: Attempt) =>
-  a.status === "done" && a.conclusion !== "success";
+const isFailedAttempt = (a: Attempt) => a.status === "done" && a.conclusion !== "success";
 
 const isFailedJob = (job: AttemptJob) =>
   job.conclusion === "failure" || job.conclusion === "timed_out";
 
 /** The run that ended a failed evaluation, or undefined when GitHub refused before one ran. */
-const failedAttempt = (report: EvaluationReport) =>
-  report.attempts.find(isFailedAttempt);
+const failedAttempt = (report: EvaluationReport) => report.attempts.find(isFailedAttempt);
 
 // GitHub's name for a self-hosted runner's job-started hook: the provider's own setup, which runs
 // before any of the workflow's steps.
@@ -539,13 +475,7 @@ function failedHeadline(report: EvaluationReport) {
  * GitHub to find it. A job the provider failed in its own setup says so: that's the provider
  * account, not the workflow.
  */
-function FailedJobs({
-  report,
-  preview,
-}: {
-  report: EvaluationReport;
-  preview?: boolean;
-}) {
+function FailedJobs({ report, preview }: { report: EvaluationReport; preview?: boolean }) {
   const attempt = failedAttempt(report);
   const jobs = attempt?.jobs.filter(isFailedJob) ?? [];
   if (!report.runId || jobs.length === 0) return null;
@@ -555,21 +485,14 @@ function FailedJobs({
       {jobs.map((job) => {
         const url = jobUrl(report, job.id);
         const refused =
-          job.onProvider &&
-          job.failedStep !== null &&
-          RUNNER_SETUP.test(job.failedStep);
+          job.onProvider && job.failedStep !== null && RUNNER_SETUP.test(job.failedStep);
         return (
-          <div
-            key={job.id}
-            className="grid gap-3 rounded-xl border bg-card px-4 py-3"
-          >
+          <div key={job.id} className="grid gap-3 rounded-xl border bg-card px-4 py-3">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <h3 className="font-semibold">
                 {job.name}
                 <span className="ml-2 text-sm font-normal text-muted-foreground">
-                  {job.onProvider
-                    ? `On ${name}`
-                    : "Not on " + name + ": no relay"}
+                  {job.onProvider ? `On ${name}` : "Not on " + name + ": no relay"}
                 </span>
               </h3>
               <a
@@ -584,23 +507,15 @@ function FailedJobs({
             </div>
             {refused && (
               <p className="text-sm">
-                {name} stopped this job in its own setup, before any of your
-                workflow's steps ran.
+                {name} stopped this job in its own setup, before any of your workflow's steps ran.
                 {report.provider === MACHINE
                   ? " The runner's output in relayrunner connect or the Mac app says why."
                   : ` That's usually something on your ${name} account, such as its plan, rather than your workflow.`}
               </p>
             )}
             {!preview && (
-              <Suspense
-                fallback={<div aria-busy className="h-32 rounded-lg border" />}
-              >
-                <JobFailureSection
-                  jobId={job.id}
-                  logUrl={url}
-                  hideCause={refused}
-                  compact
-                />
+              <Suspense fallback={<div aria-busy className="h-32 rounded-lg border" />}>
+                <JobFailureSection jobId={job.id} logUrl={url} hideCause={refused} compact />
               </Suspense>
             )}
           </div>
@@ -622,10 +537,7 @@ function Dated({ report }: { report: EvaluationReport }) {
   const routed = report.routedRuns ?? 0;
   return (
     <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-card px-4 py-3 text-sm">
-      <ClockIcon
-        aria-hidden
-        className="size-4 shrink-0 text-muted-foreground"
-      />
+      <ClockIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
       <span className="min-w-0 flex-1">
         {routed > 0
           ? `From ${weeks} weeks ago. ${name} has run this workflow ${plural(routed, "time")} since.`
@@ -635,10 +547,7 @@ function Dated({ report }: { report: EvaluationReport }) {
         <Button variant="outline" size="sm" asChild>
           <Link
             to="/performance/workflow"
-            search={{
-              repo: report.repositoryId,
-              workflow: report.workflow ?? undefined,
-            }}
+            search={{ repo: report.repositoryId, workflow: report.workflow ?? undefined }}
           >
             See it on Performance
             <ArrowRightIcon />
@@ -647,10 +556,7 @@ function Dated({ report }: { report: EvaluationReport }) {
       ) : report.provider === MACHINE ? (
         report.machine && (
           <Button variant="outline" size="sm" asChild>
-            <Link
-              to="/machines/$machineId/evaluate"
-              params={{ machineId: report.machine.id }}
-            >
+            <Link to="/machines/$machineId/evaluate" params={{ machineId: report.machine.id }}>
               <RotateCcwIcon />
               Benchmark again
             </Link>
@@ -658,10 +564,7 @@ function Dated({ report }: { report: EvaluationReport }) {
         )
       ) : (
         <Button variant="outline" size="sm" asChild>
-          <Link
-            to="/providers/$provider/evaluate"
-            params={{ provider: report.provider }}
-          >
+          <Link to="/providers/$provider/evaluate" params={{ provider: report.provider }}>
             <RotateCcwIcon />
             Evaluate again
           </Link>
@@ -698,9 +601,7 @@ function Progress({
           <ClockIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-run" />
           <div className="grid gap-0.5">
             <span className="font-medium">
-              {left !== null
-                ? `About ${about(left)} left`
-                : "Working out the time left"}
+              {left !== null ? `About ${about(left)} left` : "Working out the time left"}
               <span className="font-normal text-muted-foreground">
                 {" "}
                 · run {Math.min(finished + 1, report.runs)} of {report.runs}
@@ -748,22 +649,13 @@ function Progress({
 }
 
 /** The run going now: its jobs as they queue, run and finish. */
-function LiveRun({
-  report,
-  attempt,
-}: {
-  report: EvaluationReport;
-  attempt: Attempt;
-}) {
+function LiveRun({ report, attempt }: { report: EvaluationReport; attempt: Attempt }) {
   const url = report.runId ? runUrl(report, attempt.attempt) : null;
   return (
     <div className="rounded-xl border bg-card">
       <div className="flex flex-wrap items-baseline justify-between gap-2 px-4 pt-3 pb-2">
         <h3 className="flex items-center gap-2 font-semibold">
-          <LoaderCircleIcon
-            aria-hidden
-            className="size-4 animate-spin text-run"
-          />
+          <LoaderCircleIcon aria-hidden className="size-4 animate-spin text-run" />
           Run {attempt.attempt} now
           <span className="font-normal text-muted-foreground">
             {attempt.attempt === 1 ? "Cold cache" : "Warm"}
@@ -792,22 +684,13 @@ function LiveRun({
           {attempt.jobs.map((job) => (
             <li key={job.name} className="flex items-center gap-2">
               {job.status === "done" && (
-                <CheckIcon
-                  aria-hidden
-                  className="size-3.5 text-muted-foreground"
-                />
+                <CheckIcon aria-hidden className="size-3.5 text-muted-foreground" />
               )}
               {job.status === "running" && (
-                <LoaderCircleIcon
-                  aria-hidden
-                  className="size-3.5 animate-spin text-run"
-                />
+                <LoaderCircleIcon aria-hidden className="size-3.5 animate-spin text-run" />
               )}
               {job.status === "queued" && (
-                <CircleDashedIcon
-                  aria-hidden
-                  className="size-3.5 text-muted-foreground"
-                />
+                <CircleDashedIcon aria-hidden className="size-3.5 text-muted-foreground" />
               )}
               <span className="flex-1">{job.name}</span>
               <span className="text-muted-foreground tabular-nums">
@@ -840,8 +723,7 @@ function SplitCell({
   /** Shown instead of a dash while the number is still to come. */
   pending?: string;
 }) {
-  if (!split)
-    return <span className="text-muted-foreground">{pending ?? "—"}</span>;
+  if (!split) return <span className="text-muted-foreground">{pending ?? "—"}</span>;
   return (
     <div className="grid min-w-40 gap-1.5">
       <span className="flex items-baseline justify-between gap-2 tabular-nums">
@@ -856,10 +738,7 @@ function SplitCell({
         </span>
       </span>
       <span className="flex h-2 w-full overflow-hidden rounded-full bg-raised-2">
-        <span
-          className="h-full bg-run/60"
-          style={{ width: `${(split.waitMs / max) * 100}%` }}
-        />
+        <span className="h-full bg-run/60" style={{ width: `${(split.waitMs / max) * 100}%` }} />
         <span
           className={cn("h-full", barClass)}
           style={{ width: `${(split.runMs / max) * 100}%` }}
@@ -897,28 +776,14 @@ function silhouettes(report: EvaluationReport) {
   return heights;
 }
 
-function RunsChart({
-  report,
-  current,
-}: {
-  report: EvaluationReport;
-  current: number | null;
-}) {
-  const notRunLabel =
-    report.state === "cancelled" || report.state === "failed"
-      ? "Not run"
-      : null;
+function RunsChart({ report, current }: { report: EvaluationReport; current: number | null }) {
+  const notRunLabel = report.state === "cancelled" || report.state === "failed" ? "Not run" : null;
   const name = evaluatedName(report);
   const { bar } = providerStyle(report.provider);
   const baseline = report.baseline.medianMs;
   const heights = current !== null ? silhouettes(report) : [];
   const max =
-    Math.max(
-      baseline ?? 0,
-      ...report.attempts.map((a) => a.ms ?? 0),
-      ...heights,
-      1,
-    ) * 1.15;
+    Math.max(baseline ?? 0, ...report.attempts.map((a) => a.ms ?? 0), ...heights, 1) * 1.15;
   return (
     <div className="rounded-xl border bg-card p-4">
       <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
@@ -949,37 +814,25 @@ function RunsChart({
           </span>
         )}
         {report.attempts.map((a) => (
-          <div
-            key={a.attempt}
-            className="flex h-full flex-1 flex-col items-center justify-end"
-          >
+          <div key={a.attempt} className="flex h-full flex-1 flex-col items-center justify-end">
             {a.status !== "done" && current !== null ? (
               // A run still to come: a dashed silhouette about as tall as the run before it.
               <span
                 className={cn(
                   "flex w-full max-w-14 items-start justify-center rounded-t-md border-2 border-b-0 border-dashed pt-2",
-                  a.attempt === current
-                    ? "border-run/60 bg-run/10"
-                    : "border-ink-2/40 bg-raised",
+                  a.attempt === current ? "border-run/60 bg-run/10" : "border-ink-2/40 bg-raised",
                 )}
-                style={{
-                  height: `${((heights[a.attempt - 1] ?? 0) / max) * 100}%`,
-                }}
+                style={{ height: `${((heights[a.attempt - 1] ?? 0) / max) * 100}%` }}
               >
                 {a.attempt === current && (
-                  <LoaderCircleIcon
-                    aria-hidden
-                    className="size-4 animate-spin text-run"
-                  />
+                  <LoaderCircleIcon aria-hidden className="size-4 animate-spin text-run" />
                 )}
               </span>
             ) : (
               <span
                 className={cn(
                   "w-full max-w-14 rounded-t-md",
-                  isFailedAttempt(a)
-                    ? "bg-destructive/60"
-                    : [bar, a.attempt === 1 && "opacity-50"],
+                  isFailedAttempt(a) ? "bg-destructive/60" : [bar, a.attempt === 1 && "opacity-50"],
                 )}
                 style={{ height: `${((a.ms ?? 0) / max) * 100}%` }}
               />

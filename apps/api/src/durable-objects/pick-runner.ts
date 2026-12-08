@@ -2,21 +2,11 @@ import { DurableObject } from "cloudflare:workers";
 import { isAutoRelay, relayInputs } from "@relayrunner/runner-order";
 import { autoPick, relayJobOf, touchPinnedJob } from "../routing/auto-jobs.ts";
 import type { Env } from "../env.ts";
-import {
-  runAttemptTriggeringActor,
-  workflowJobStatus,
-} from "../github/actions-api.ts";
+import { runAttemptTriggeringActor, workflowJobStatus } from "../github/actions-api.ts";
 import { workspaceInstallationToken } from "../github/workspace-token.ts";
 import { createCheckRun } from "../github/repos-api.ts";
-import {
-  DEFAULT_RUNNER_GROUP_ID,
-  deleteRunner,
-  type RunnerScope,
-} from "../github/runners-api.ts";
-import {
-  fetchOneGroupAccess,
-  groupBlocksRepo,
-} from "../github/github-runners.ts";
+import { DEFAULT_RUNNER_GROUP_ID, deleteRunner, type RunnerScope } from "../github/runners-api.ts";
+import { fetchOneGroupAccess, groupBlocksRepo } from "../github/github-runners.ts";
 import { blockedReason, pickAccessCheckRun } from "../routing/pick-access.ts";
 import { mintRepoFirst } from "../routing/repo-runner.ts";
 import {
@@ -39,15 +29,8 @@ import {
 import { isOverloaded } from "../db/retry.ts";
 import { isTransient } from "../transient.ts";
 import { recordPick, type PickRecord } from "../routing/route-decisions.ts";
-import {
-  evaluationMachineLabels,
-  evaluationRunner,
-  MACHINE,
-} from "../reports/evaluations.ts";
-import {
-  findInstallationAndWorkspace,
-  installationRunnerScope,
-} from "../github/installations.ts";
+import { evaluationMachineLabels, evaluationRunner, MACHINE } from "../reports/evaluations.ts";
+import { findInstallationAndWorkspace, installationRunnerScope } from "../github/installations.ts";
 import { findRepo } from "../github/repositories.ts";
 import { retryOf } from "../routing/retries.ts";
 import { startedJobStatus } from "../ingest/jobs.ts";
@@ -67,11 +50,7 @@ import {
   type StepLog,
   uploadJobLogs,
 } from "../reports/job-logs.ts";
-import {
-  jobSteps,
-  nativeFreeCheck,
-  nativeVerdict,
-} from "../checks/native-checks.ts";
+import { jobSteps, nativeFreeCheck, nativeVerdict } from "../checks/native-checks.ts";
 import { recordRepoCheck } from "../checks/free-checks.ts";
 import { annotate, traced } from "../tracing.ts";
 import { dashboardUrl } from "../email.ts";
@@ -168,9 +147,7 @@ export class PickRunner extends DurableObject<Env> {
   async active(): Promise<boolean> {
     if (await this.ctx.storage.get("work")) return true;
     const runningSince = await this.ctx.storage.get<number>("runningSince");
-    return (
-      runningSince !== undefined && Date.now() - runningSince < RUN_STALE_MS
-    );
+    return runningSince !== undefined && Date.now() - runningSince < RUN_STALE_MS;
   }
 
   /**
@@ -191,11 +168,9 @@ export class PickRunner extends DurableObject<Env> {
     const work = await this.ctx.storage.get<PickWork>("work");
     if (!work) return;
     const attempt = (await this.ctx.storage.get<number>("attempt")) ?? 1;
-    const retries =
-      (await this.ctx.storage.get<number>("transientRetries")) ?? 0;
+    const retries = (await this.ctx.storage.get<number>("transientRetries")) ?? 0;
     // A pick held for GitHub's rate limit may have waited up to an hour: check its job first.
-    const held =
-      ((await this.ctx.storage.get<number>("rateLimitHolds")) ?? 0) > 0;
+    const held = ((await this.ctx.storage.get<number>("rateLimitHolds")) ?? 0) > 0;
     await this.ctx.storage.delete("work");
     await this.ctx.storage.put("runningSince", Date.now());
     try {
@@ -225,12 +200,7 @@ export class PickRunner extends DurableObject<Env> {
 
   // `retries` counts the earlier runners that failed on GitHub's side: they don't use up `attempt`.
   // `held` says an earlier run waited out GitHub's rate limit, so the job may have moved on since.
-  private async run(
-    work: PickWork,
-    attempt: number,
-    retries = 0,
-    held = false,
-  ) {
+  private async run(work: PickWork, attempt: number, retries = 0, held = false) {
     const startedAt = Date.now();
     let outcome: Record<string, unknown> = { result: "no-job" };
     let token: string | undefined;
@@ -242,23 +212,12 @@ export class PickRunner extends DurableObject<Env> {
     let rateLimitWait: number | null = null;
     try {
       [token, scope] = await Promise.all([
-        workspaceInstallationToken(
-          this.env,
-          work.workspaceId,
-          work.installationId,
-        ),
-        installationRunnerScope(
-          createDb(this.env.DB),
-          work.installationId,
-          work.repo,
-        ),
+        workspaceInstallationToken(this.env, work.workspaceId, work.installationId),
+        installationRunnerScope(createDb(this.env.DB), work.installationId, work.repo),
       ]);
       stage = "status";
       // A replacement runner first makes sure its job still needs one.
-      if (
-        (held || attempt + retries > 1) &&
-        (await this.jobStatus(token, work)) !== "queued"
-      ) {
+      if ((held || attempt + retries > 1) && (await this.jobStatus(token, work)) !== "queued") {
         log.info("pick.finished", "pick finished", {
           result: "not_needed",
           durationMs: Date.now() - startedAt,
@@ -289,11 +248,7 @@ export class PickRunner extends DurableObject<Env> {
           },
           beforeFallback: async () => {
             if (attempt !== 1) return;
-            const blocked = await blockedByRunnerGroup(
-              this.env,
-              token!,
-              work,
-            ).catch((error) => {
+            const blocked = await blockedByRunnerGroup(this.env, token!, work).catch((error) => {
               logCleanupError("check runner group", work, error);
               return null;
             });
@@ -334,36 +289,32 @@ export class PickRunner extends DurableObject<Env> {
         // What each step logged, for the job's step logs.
         let stepLines: string[] = [];
         const reports: { ok: boolean; lines: string[] }[] = [];
-        const native = await nativeVerdict(
-          job.message.steps,
-          job.message.contextData,
-          {
-            // A lint step runs in its own LintRunner, one per job.
-            // It reads the commit with the job's own token, which is passed along and never stored.
-            lint: async (target, tools, paths) => {
-              const {
-                result,
-                log: lint,
-                lines,
-              } = await this.env.LINT_RUNNER.getByName(
-                `job:${work.jobId}`,
-              ).lintJob(target, tools, paths, job.githubToken);
-              lintLog = lint;
-              stepLines = lines ?? [];
-              return result;
-            },
-            report: (step, result) => {
-              reports[step] = {
-                ok: result.ok,
-                lines: [
-                  ...stepLines,
-                  result.ok ? "Passed." : `##[error]${result.reason}`,
-                ],
-              };
-              stepLines = [];
-            },
+        const native = await nativeVerdict(job.message.steps, job.message.contextData, {
+          // A lint step runs in its own LintRunner, one per job.
+          // It reads the commit with the job's own token, which is passed along and never stored.
+          lint: async (target, tools, paths) => {
+            const {
+              result,
+              log: lint,
+              lines,
+            } = await this.env.LINT_RUNNER.getByName(`job:${work.jobId}`).lintJob(
+              target,
+              tools,
+              paths,
+              job.githubToken,
+            );
+            lintLog = lint;
+            stepLines = lines ?? [];
+            return result;
           },
-        );
+          report: (step, result) => {
+            reports[step] = {
+              ok: result.ok,
+              lines: [...stepLines, result.ok ? "Passed." : `##[error]${result.reason}`],
+            };
+            stepLines = [];
+          },
+        });
         if (native) {
           // A native check: answer it here instead of routing it. Nothing runs on a VM.
           const { result } = native;
@@ -391,25 +342,14 @@ export class PickRunner extends DurableObject<Env> {
           };
           // For the Usage and Activity savings: the job never took an Actions runner. The job is
           // already answered, so a failure here only loses the count.
-          const saving = nativeFreeCheck(
-            native.checks,
-            result.ok,
-            job.message.contextData,
-          );
+          const saving = nativeFreeCheck(native.checks, result.ok, job.message.contextData);
           if (saving)
-            await recordRepoCheck(
-              createDb(this.env.DB),
-              saving.repository,
-              saving.check,
-            ).catch((error) =>
-              log.error(
-                "pick.check_saving_not_recorded",
-                "native check saving not recorded",
-                {
+            await recordRepoCheck(createDb(this.env.DB), saving.repository, saving.check).catch(
+              (error) =>
+                log.error("pick.check_saving_not_recorded", "native check saving not recorded", {
                   jobId: work.jobId,
                   error,
-                },
-              ),
+                }),
             );
         } else {
           const picked = await pickRunner(
@@ -431,11 +371,7 @@ export class PickRunner extends DurableObject<Env> {
           let logs: string | undefined;
           if (pick.runner === null) {
             fix = fixPage(this.env, "skipped" in pick ? pick.skipped : []);
-            const steps = noRunnerLogs(
-              jobSteps(job.message.steps),
-              pick.reason,
-              fix,
-            );
+            const steps = noRunnerLogs(jobSteps(job.message.steps), pick.reason, fix);
             logs = await sendJobLogs(job, steps, startedAt);
           }
           await client.complete(
@@ -460,17 +396,10 @@ export class PickRunner extends DurableObject<Env> {
           const target = routeCheckTarget(job.message.contextData);
           if (target)
             this.ctx.waitUntil(
-              updateRouteCheck(
-                this.env,
-                token,
-                target,
-                pick.runner === null ? pick : null,
-                {
-                  fix,
-                  repositoryId:
-                    (record ?? records?.[0]?.record)?.repositoryId ?? null,
-                },
-              ).catch((error) => logCleanupError("route check", work, error)),
+              updateRouteCheck(this.env, token, target, pick.runner === null ? pick : null, {
+                fix,
+                repositoryId: (record ?? records?.[0]?.record)?.repositoryId ?? null,
+              }).catch((error) => logCleanupError("route check", work, error)),
             );
           // For the Activity page. The relay is already answered, so a failure here only loses the
           // explanation.
@@ -486,9 +415,7 @@ export class PickRunner extends DurableObject<Env> {
                 ...record,
                 jobName: name,
                 // One decision per routed job, apart from each other and from a relay of its own.
-                pickJobId: job.message.jobId
-                  ? `${job.message.jobId}:${name}`
-                  : null,
+                pickJobId: job.message.jobId ? `${job.message.jobId}:${name}` : null,
               }));
           const db = createDb(this.env.DB);
           await Promise.all(
@@ -520,9 +447,7 @@ export class PickRunner extends DurableObject<Env> {
         ...(isTransient(error) ? { transient: true } : {}),
       };
     } finally {
-      await client
-        ?.closeSession()
-        .catch((error) => logCleanupError("close session", work, error));
+      await client?.closeSession().catch((error) => logCleanupError("close session", work, error));
       // A runner left registered shows as idle on GitHub, and GitHub can hand it a job nobody will
       // take. Try twice; the sweep removes any that are still left.
       if (token && scope && runnerId !== undefined) {
@@ -536,17 +461,9 @@ export class PickRunner extends DurableObject<Env> {
     }
     annotate({
       "relayrunner.pick.result": String(outcome.result),
-      "relayrunner.runner":
-        typeof outcome.runner === "string" ? outcome.runner : undefined,
+      "relayrunner.runner": typeof outcome.runner === "string" ? outcome.runner : undefined,
     });
-    const next = await this.nextStep(
-      work,
-      attempt,
-      retries,
-      token,
-      outcome,
-      rateLimitWait,
-    );
+    const next = await this.nextStep(work, attempt, retries, token, outcome, rateLimitWait);
     // The pick's wide event: one per pick runner, with how it ended and whether a replacement
     // runner follows (`next`).
     // An error is only an error once nothing follows it. A replacement runner (`rearm`) tries the
@@ -559,8 +476,7 @@ export class PickRunner extends DurableObject<Env> {
       next === "held" ||
       next === "done" ||
       (next !== "give_up" && outcome.transient === true);
-    const level =
-      outcome.result !== "error" ? log.info : recovers ? log.warn : log.error;
+    const level = outcome.result !== "error" ? log.info : recovers ? log.warn : log.error;
     level("pick.finished", "pick finished", {
       ...outcome,
       next,
@@ -580,10 +496,7 @@ export class PickRunner extends DurableObject<Env> {
     outcome: Record<string, unknown>,
     rateLimitWait: number | null,
   ): Promise<"rearm" | "retry" | "held" | "done" | "give_up" | undefined> {
-    if (
-      rateLimitWait !== null &&
-      (await this.holdForRateLimit(work, attempt, rateLimitWait))
-    )
+    if (rateLimitWait !== null && (await this.holdForRateLimit(work, attempt, rateLimitWait)))
       return "held";
     if (outcome.transient === true && retries < MAX_TRANSIENT_RETRIES)
       return this.retryTransient(work, attempt, retries + 1);
@@ -603,11 +516,7 @@ export class PickRunner extends DurableObject<Env> {
 
   // Stores the relay for a later alarm at GitHub's reset, without touching its attempt: its runner
   // never claimed the job, so nothing was tried. False once the relay has been held its fill.
-  private async holdForRateLimit(
-    work: PickWork,
-    attempt: number,
-    waitMs: number,
-  ) {
+  private async holdForRateLimit(work: PickWork, attempt: number, waitMs: number) {
     const holds = (await this.ctx.storage.get<number>("rateLimitHolds")) ?? 0;
     if (holds >= MAX_RATE_LIMIT_HOLDS) return false;
     await this.ctx.storage.put({ work, attempt, rateLimitHolds: holds + 1 });
@@ -632,15 +541,9 @@ export class PickRunner extends DurableObject<Env> {
 
   // GitHub failed (a 5xx, during an incident) before a runner could wait for the job: try again
   // with backoff, on the same attempt. The next runner checks the job still needs one first.
-  private async retryTransient(
-    work: PickWork,
-    attempt: number,
-    retries: number,
-  ) {
+  private async retryTransient(work: PickWork, attempt: number, retries: number) {
     await this.ctx.storage.put({ work, attempt, transientRetries: retries });
-    await this.ctx.storage.setAlarm(
-      Date.now() + transientRetryDelayMs(retries),
-    );
+    await this.ctx.storage.setAlarm(Date.now() + transientRetryDelayMs(retries));
     return "retry" as const;
   }
 
@@ -668,9 +571,7 @@ export class PickRunner extends DurableObject<Env> {
     }
     // Null before the last attempt: no webhook has said it started yet.
     const next =
-      status === null && attempt < MAX_ATTEMPTS
-        ? "rearm"
-        : afterAttempt(status, attempt);
+      status === null && attempt < MAX_ATTEMPTS ? "rearm" : afterAttempt(status, attempt);
     if (next === "done") return next;
     if (next === "give_up") {
       log.warn("pick.gave_up", "pick gave up", {
@@ -689,9 +590,7 @@ export class PickRunner extends DurableObject<Env> {
 
 // How long the relay has been queued on GitHub, for time-to-claim and stuck-relay panels.
 function queuedFor(work: PickWork) {
-  return work.queuedAt
-    ? { queuedForMs: Math.max(0, Date.now() - work.queuedAt) }
-    : {};
+  return work.queuedAt ? { queuedForMs: Math.max(0, Date.now() - work.queuedAt) } : {};
 }
 
 function logCleanupError(step: string, work: PickWork, error: unknown) {
@@ -822,10 +721,7 @@ async function pickRunner(
       ...(batch && {
         runners: batchRunners(
           batch.entries,
-          Array.from(
-            { length: batchSize(batch.entries) },
-            () => evaluation.label,
-          ),
+          Array.from({ length: batchSize(batch.entries) }, () => evaluation.label),
         ),
       }),
       step: evaluation.provider,
@@ -845,11 +741,7 @@ async function pickRunner(
   if (retry) context = { ...context, triggeredBy: retry.triggeredBy };
   const job = { env, db, workspaceId, installationId, repo, retry };
   if (!batch) {
-    const { decision, context: routed } = await routeJob(
-      job,
-      context,
-      relayJobOf(jobDisplayName),
-    );
+    const { decision, context: routed } = await routeJob(job, context, relayJobOf(jobDisplayName));
     return {
       ...decision,
       repo: routed.repo,
@@ -886,11 +778,7 @@ async function routeJob(
   context: JobContext,
   relayJob: string,
   { batch = false, legs = 1, counted = true } = {},
-): Promise<{
-  decision: RouteDecision;
-  decisions: RouteDecision[];
-  context: JobContext;
-}> {
+): Promise<{ decision: RouteDecision; decisions: RouteDecision[]; context: JobContext }> {
   const auto = isAutoRelay(context, context.shape)
     ? await autoPick(db, {
         workspaceId,
@@ -958,17 +846,12 @@ async function routeBatch(
   contextData: unknown,
   entries: BatchEntry[],
 ) {
-  const legs: { name: string; decision: RouteDecision; context: JobContext }[] =
-    [];
+  const legs: { name: string; decision: RouteDecision; context: JobContext }[] = [];
   for (const [i, entry] of entries.entries()) {
     const own = jobContext(contextData, entry.inputs) ?? context;
     const { decisions, context: routed } = await routeJob(
       job,
-      {
-        ...own,
-        startedBy: context.startedBy,
-        triggeredBy: context.triggeredBy,
-      },
+      { ...own, startedBy: context.startedBy, triggeredBy: context.triggeredBy },
       `relay-${entry.name}`,
       { batch: true, legs: entry.count ?? 1, counted: i === 0 },
     );
@@ -981,9 +864,7 @@ async function routeBatch(
     );
   }
   const failed = legs.flatMap(({ name, decision }) =>
-    decision.runner === null
-      ? [{ name, reason: decision.reason, skipped: decision.skipped }]
-      : [],
+    decision.runner === null ? [{ name, reason: decision.reason, skipped: decision.skipped }] : [],
   );
   const shared = {
     batch: true as const,
@@ -1000,10 +881,7 @@ async function routeBatch(
     ? {
         runner: null,
         reason: `${NO_RUNNER} for ${failed
-          .map(
-            ({ name, reason }) =>
-              `${name} (${reason.replace(`${NO_RUNNER}: `, "")})`,
-          )
+          .map(({ name, reason }) => `${name} (${reason.replace(`${NO_RUNNER}: `, "")})`)
           .join("; ")}`,
         skipped: failed.flatMap(({ skipped }) => skipped),
       }
@@ -1035,10 +913,7 @@ async function routeBatch(
  * login. Costs one GitHub call, only on those re-runs. On a failure the id stays null, so the
  * attempt matches no member.
  */
-async function resolveTriggeredBy(
-  token: string,
-  context: JobContext,
-): Promise<JobContext> {
+async function resolveTriggeredBy(token: string, context: JobContext): Promise<JobContext> {
   const { triggeredBy } = context;
   if (!triggeredBy || triggeredBy.id !== null) return context;
   try {
@@ -1075,11 +950,7 @@ class PickBlocked extends Error {
 async function blockedByRunnerGroup(env: Env, token: string, work: PickWork) {
   const [repo, access] = await Promise.all([
     findRepo(createDb(env.DB), work.installationId, work.repo),
-    fetchOneGroupAccess(
-      token,
-      work.repo.split("/")[0],
-      DEFAULT_RUNNER_GROUP_ID,
-    ),
+    fetchOneGroupAccess(token, work.repo.split("/")[0], DEFAULT_RUNNER_GROUP_ID),
   ]);
   const block = repo && groupBlocksRepo(access, repo);
   return block ? blockedReason(block, access, work.repo) : null;
@@ -1089,12 +960,7 @@ async function blockedByRunnerGroup(env: Env, token: string, work: PickWork) {
  * Puts a blocked relay's reason where people look: the Activity page (as a run that couldn't run)
  * and a failed check run on the commit. Either can fail without the other; both are only logged.
  */
-async function reportBlocked(
-  env: Env,
-  token: string,
-  work: PickWork,
-  reason: string,
-) {
+async function reportBlocked(env: Env, token: string, work: PickWork, reason: string) {
   const db = createDb(env.DB);
   const [row] = await db
     .select({
@@ -1134,11 +1000,9 @@ async function reportBlocked(
         decision: null,
         reason: `${NO_RUNNER}: ${reason}`,
       }).catch((error) => logCleanupError("record blocked pick", work, error)),
-    createCheckRun(
-      token,
-      work.repo,
-      pickAccessCheckRun(row.headSha, runUrl, reason),
-    ).catch((error) => logCleanupError("post blocked check run", work, error)),
+    createCheckRun(token, work.repo, pickAccessCheckRun(row.headSha, runUrl, reason)).catch(
+      (error) => logCleanupError("post blocked check run", work, error),
+    ),
   ]);
 }
 
@@ -1150,12 +1014,7 @@ async function updateRouteCheck(
   failed: { reason: string } | null,
   { fix, repositoryId }: { fix?: FixLink; repositoryId: number | null },
 ) {
-  if (failed)
-    await createCheckRun(
-      token,
-      run.repo,
-      noRouteCheckRun(run, failed.reason, fix),
-    );
+  if (failed) await createCheckRun(token, run.repo, noRouteCheckRun(run, failed.reason, fix));
   else if (
     repositoryId !== null &&
     (await hadUnroutableAttempt(createDb(env.DB), { ...run, repositoryId }))
