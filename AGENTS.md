@@ -40,7 +40,7 @@ Ship unreleased user-facing work behind a Cloudflare Flagship flag, so it can me
 
 ## Staging
 
-To try a branch end to end before it merges (webhooks, Durable Objects, containers, migrations), add the `deploy:staging` label to its PR. The Staging workflow deploys it to https://staging.relayrunner.dev and comments when it's live; push to `relayrunner/staging-ci-tests` to run jobs through it. Add `staging:reset` to start from a fresh database. When you add a D1 table, list it in `apps/api/src/db/table-kinds.ts`; when you add a binding to a `wrangler.jsonc`, add it to that file's `env.staging` too, or note why staging leaves it out. See [docs/staging.md](docs/staging.md).
+To try a branch end to end before it merges (webhooks, Durable Objects, containers, migrations), add the `deploy:staging` label to its PR. The Staging workflow deploys it to https://staging.relayrunner.dev and comments when it's live; push to `relayrunner/relayrunner-staging-ci-tests` to run jobs through it. Add `staging:reset` to start from a fresh database. When you add a D1 table, list it in `apps/api/src/db/table-kinds.ts`; when you add a binding to a `wrangler.jsonc`, add it to that file's `env.staging` too, or note why staging leaves it out. See [docs/staging.md](docs/staging.md).
 
 ## Releasing the CLI
 

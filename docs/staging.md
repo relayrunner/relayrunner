@@ -14,7 +14,7 @@ Feature flags are all on in staging (`FLAGS_ALL_ON`), so flagged work shows up w
 
 ## Run jobs
 
-Only the RelayRunner Staging GitHub App answers jobs in a staging repo. Push to [relayrunner/staging-ci-tests](https://github.com/relayrunner/staging-ci-tests), the repo it's installed on. Don't install the staging App on a repo that has the production App: both would answer the same `runs-on: relayrunner` jobs.
+Only the RelayRunner Staging GitHub App answers jobs in a staging repo. Push to [relayrunner/relayrunner-staging-ci-tests](https://github.com/relayrunner/relayrunner-staging-ci-tests), the repo it's installed on. Don't install the staging App on a repo that has the production App: both would answer the same `runs-on: relayrunner` jobs.
 
 To connect a machine to staging:
 
@@ -65,6 +65,6 @@ The workflow's token needs, on the RelayRunner account: Workers Scripts Edit, Wo
    - Request user authorization (OAuth) during installation: on. Redirect on update: on.
 3. Store its private key and webhook secret in the Secrets Store under the names above, and set its client secret: `pnpm --filter @relayrunner/api exec wrangler secret put GITHUB_APP_CLIENT_SECRET --env staging`.
 4. Put the App's ID, client ID and slug into `env.staging.vars` in `apps/api/wrangler.jsonc`.
-5. Create the private repo `relayrunner/staging-ci-tests` and install only the staging App on it.
+5. Create the private repo `relayrunner/relayrunner-staging-ci-tests` and install only the staging App on it.
 6. Create a Cloudflare Access app, "relayrunner staging admin", on `staging.relayrunner.dev/admin` and `staging.relayrunner.dev/api/admin`, and put its AUD into `ACCESS_AUD` in `env.staging` of `apps/api/wrangler.jsonc` and `apps/web/wrangler.jsonc`. Keep it apart from the production admin app, so a staging branch never holds a JWT production's admin API accepts.
 7. Add the `CLOUDFLARE_STAGING_API_TOKEN` repo secret, then deploy `main` with a reset (Actions › Staging › Run workflow).
