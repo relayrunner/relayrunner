@@ -54,7 +54,7 @@ These are the only secrets staging needs.
 | `GITHUB_APP_CLIENT_SECRET`       | Worker secret on `relayrunner-api-staging` | The staging App's client secret                                                                    |
 | `CLOUDFLARE_API_TOKEN`           | GitHub repo secret (existing)              | The token D1 migrations already use, with the extra permissions below                              |
 
-The workflow reuses the existing `CLOUDFLARE_API_TOKEN` repo secret. That token needs, on the RelayRunner account: Workers Scripts Edit, Workers KV Storage Edit (static assets), D1 Edit, Queues Edit, Workers R2 Storage Edit, Containers Edit, Workflows Edit, Secrets Store Read, and Account Settings Read. On the relayrunner.dev zone it needs Workers Routes Edit for the custom domain. `CLOUDFLARE_ACCOUNT_ID` is already a repo secret. Staging's App IDs and Access AUDs are public, so they sit in `wrangler.jsonc`.
+The workflow reuses the existing `CLOUDFLARE_API_TOKEN` repo secret. That token needs, on the RelayRunner account: Workers Scripts Edit, Workers KV Storage Edit (static assets), D1 Edit, Queues Edit, Workers R2 Storage Edit, Containers Edit, Workflows Edit, Secrets Store Edit (binding a secret to a Worker needs Edit), and Account Settings Read. On the relayrunner.dev zone it needs Workers Routes Edit for the custom domain. `CLOUDFLARE_ACCOUNT_ID` is already a repo secret. Staging's App IDs and Access AUDs are public, so they sit in `wrangler.jsonc`.
 
 ## One-time setup
 
