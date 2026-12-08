@@ -13,12 +13,15 @@ export const memoryFor = (cpus: number) => cpus * MIB_PER_CPU;
 export const sandboxRunnerName = (provider: SandboxProviderId, jobId: number) =>
   `relayrunner-${provider}-${jobId}`;
 
-/** The fields of a workflow run that say whether its jobs may save a cache. */
+/**
+ * The fields of a workflow run that say whether its jobs may save a cache. A run's own `repository`
+ * leaves out the default branch, so it comes from the repo.
+ */
 export interface RunTrust {
   event: string;
   head_branch: string | null;
   head_repository?: { full_name: string } | null;
-  repository: { default_branch: string; full_name: string };
+  repository: { full_name: string };
 }
 
 // Events whose runs only ever run code already on a branch of the repo.
@@ -29,11 +32,11 @@ const SAVING_EVENTS = ["push", "schedule", "workflow_dispatch"];
  * default branch, from the repo itself. Anything else (a pull request, a fork, another branch)
  * reads the cache but never changes it, so it can't poison what the default branch builds with.
  */
-export function mayRoutedJobSave(run: RunTrust, repo: string) {
+export function mayRoutedJobSave(run: RunTrust, defaultBranch: string, repo: string) {
   const own = (run.head_repository?.full_name ?? run.repository.full_name).toLowerCase();
   return (
     SAVING_EVENTS.includes(run.event) &&
-    run.head_branch === run.repository.default_branch &&
+    run.head_branch === defaultBranch &&
     own === repo.toLowerCase()
   );
 }

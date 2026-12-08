@@ -158,15 +158,15 @@ describe("Modal runner decisions", () => {
       event,
       head_branch: branch,
       head_repository: { full_name: from },
-      repository: { default_branch: "main", full_name: "acme/app" },
+      repository: { full_name: "acme/app" },
     });
-    expect(mayRoutedJobSave(run("push", "main"), "acme/app")).toBe(true);
-    expect(mayRoutedJobSave(run("schedule", "main"), "Acme/App")).toBe(true);
-    expect(mayRoutedJobSave(run("workflow_dispatch", "main"), "acme/app")).toBe(true);
-    expect(mayRoutedJobSave(run("push", "feature"), "acme/app")).toBe(false);
-    expect(mayRoutedJobSave(run("pull_request", "main"), "acme/app")).toBe(false);
-    expect(mayRoutedJobSave(run("pull_request_target", "main"), "acme/app")).toBe(false);
-    expect(mayRoutedJobSave(run("push", "main", "fork/app"), "acme/app")).toBe(false);
+    expect(mayRoutedJobSave(run("push", "main"), "main", "acme/app")).toBe(true);
+    expect(mayRoutedJobSave(run("schedule", "main"), "main", "Acme/App")).toBe(true);
+    expect(mayRoutedJobSave(run("workflow_dispatch", "main"), "main", "acme/app")).toBe(true);
+    expect(mayRoutedJobSave(run("push", "feature"), "main", "acme/app")).toBe(false);
+    expect(mayRoutedJobSave(run("pull_request", "main"), "main", "acme/app")).toBe(false);
+    expect(mayRoutedJobSave(run("pull_request_target", "main"), "main", "acme/app")).toBe(false);
+    expect(mayRoutedJobSave(run("push", "main", "fork/app"), "main", "acme/app")).toBe(false);
   });
 
   test("a routed job gets the VM runtime, Docker image and the cache agent", () => {

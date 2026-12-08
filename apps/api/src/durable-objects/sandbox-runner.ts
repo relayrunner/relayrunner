@@ -180,8 +180,11 @@ export class SandboxRunner extends DurableObject<Env> {
   private async maySave(token: string, work: SandboxWork) {
     if (work.labels.some((label) => label.toLowerCase() === "modal-cache-save")) return true;
     try {
-      const run = await getJson<RunTrust>(token, `/repos/${work.repo}/actions/runs/${work.runId}`);
-      return mayRoutedJobSave(run, work.repo);
+      const [run, repo] = await Promise.all([
+        getJson<RunTrust>(token, `/repos/${work.repo}/actions/runs/${work.runId}`),
+        getJson<{ default_branch: string }>(token, `/repos/${work.repo}`),
+      ]);
+      return mayRoutedJobSave(run, repo.default_branch, work.repo);
     } catch (error) {
       logStep("trust unavailable", work, { error: errorMessage(error) });
       return false;
