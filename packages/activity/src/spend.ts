@@ -52,13 +52,13 @@ export function accessText(provider: string, access: ProviderAccess | undefined)
 }
 
 /**
- * "this workspace passed its limit of 10,000 relays a day, so only GitHub-hosted runners take its
- * jobs until midnight UTC", for a usage_limit skip.
+ * "this workspace passed its limit of 10,000 relays a day, so only a GitHub-hosted step in its
+ * runner order takes jobs until midnight UTC", for a usage_limit skip.
  */
 export function usageLimitText(usage: UsageOver | undefined): string {
   if (!usage)
-    return "this workspace passed its relay limit, so only GitHub-hosted runners take its jobs for now";
-  return `this workspace passed its limit of ${relaysPerWindow(usage)}, so only GitHub-hosted runners take its jobs until ${usage.window === "day" ? "midnight UTC" : "the next minute"}`;
+    return "this workspace passed its relay limit, so only a GitHub-hosted step in its runner order takes jobs for now";
+  return `this workspace passed its limit of ${relaysPerWindow(usage)}, so only a GitHub-hosted step in its runner order takes jobs until ${usage.window === "day" ? "midnight UTC" : "the next minute"}`;
 }
 
 /** "10,000 relays a day": a workspace's relay limit. */

@@ -247,7 +247,7 @@ function copy(ctx: WorkspaceProblem & { workspace: string; dashboardUrl: string;
       const until = ctx.window === "day" ? "midnight UTC" : "the next minute";
       return {
         title: `Your workspace passed its limit of ${limit} relays ${per}`,
-        body: `Until ${until}, your relay jobs run on their GitHub-hosted label instead of your runner order. Run details show which jobs it affected. If your workflows need a higher limit, tell us with Feedback in the dashboard.`,
+        body: `Until ${until}, only a GitHub-hosted step in your runner order takes your relay jobs. Without one, they can't be routed until then. Run details show which jobs it affected. If your workflows need a higher limit, tell us with Feedback in the dashboard.`,
         url: page(ctx, "/router"),
         label: "Open the Router",
       };

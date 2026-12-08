@@ -77,10 +77,20 @@ describe("limitedOrder", () => {
     });
   });
 
-  test("adds GitHub-hosted at the end of an order without it", async () => {
+  test("never adds GitHub-hosted to an order that leaves it out", async () => {
     const order: RunnerOrder = { steps: [{ key: "machine" }] };
     const decision = await decideRoute(limitedOrder(order, over), job, machine);
-    expect(decision).toMatchObject({ runner: "ubuntu-latest", step: "github" });
+    expect(decision).toMatchObject({
+      runner: null,
+      reason: expect.stringContaining("passed its limit of 10 relays a day"),
+      skipped: [{ key: "machine", reason: "usage_limit", usage: over }],
+    });
+  });
+
+  test("keeps GitHub-hosted turned off when someone turned it off", async () => {
+    const order: RunnerOrder = { steps: [{ key: "machine" }, { key: "github", skipped: true }] };
+    const decision = await decideRoute(limitedOrder(order, over), job, machine);
+    expect(decision).toMatchObject({ runner: null });
   });
 
   test("keeps a step someone turned off as turned off", async () => {

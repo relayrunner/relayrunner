@@ -1,7 +1,8 @@
 // Fair-use limits on how many relays a workspace routes: per minute and per UTC day. Past either,
-// the Router still answers every relay, but only GitHub-hosted runners take the job (as when an
-// operator pauses routing, operator/routing-pause.ts), and each other step says why in the run's
-// route walk (the `usage_limit` skip). The defaults sit well above what workspaces route today;
+// the Router still answers every relay, but only a GitHub-hosted step the workspace's own order
+// has (and hasn't turned off) takes the job, and each other step says why in the run's route walk
+// (the `usage_limit` skip). An order without one can't route the job until the window resets: we
+// never add GitHub-hosted, since a workspace may leave it out to avoid paying for its minutes. The defaults sit well above what workspaces route today;
 // an operator can set a workspace's own limits, or none, with the set_usage_limits action
 // (operator/ops-actions.ts).
 //
@@ -103,9 +104,10 @@ export function overLimit(count: UsageCount, limits: UsageLimits): UsageOver | n
  * `github` label. A GitHub step's own minutes limit still holds.
  */
 export function limitedOrder(order: WalkOrder, over: UsageOver): WalkOrder {
-  const steps = order.steps.map((step) =>
-    step.key === "github" || step.skipped ? step : { ...step, limited: over },
-  );
-  const hasGithub = order.steps.some((step) => step.key === "github" && !step.skipped);
-  return { ...order, steps: hasGithub ? steps : [...steps, { key: "github" }] };
+  return {
+    ...order,
+    steps: order.steps.map((step) =>
+      step.key === "github" || step.skipped ? step : { ...step, limited: over },
+    ),
+  };
 }

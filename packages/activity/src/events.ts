@@ -101,7 +101,7 @@ export const SKIP_REASONS = [
   // Someone turned the step off for now in the runner order; it keeps its place and caps.
   "turned_off",
   // The workspace passed its relay limit for the minute or the UTC day (in the step's `usage`), so
-  // only GitHub-hosted runners take its jobs until the window resets.
+  // only a GitHub-hosted step in its runner order takes its jobs until the window resets.
   "usage_limit",
 ] as const;
 export type SkipReason = (typeof SKIP_REASONS)[number];
