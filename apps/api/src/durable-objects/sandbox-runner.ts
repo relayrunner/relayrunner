@@ -196,6 +196,7 @@ export class SandboxRunner extends DurableObject<Env> {
   private async failed(work: SandboxWork, message: string, fields: Record<string, unknown> = {}) {
     logStep("error", work, { error: message, ...fields });
     if (work.cpus === undefined) return;
+    await this.releaseSlot(work);
     await this.env.PROVIDER_TAKEOVER.getByName(takeoverName(work.jobId)).start({
       jobId: work.jobId,
       jobName: work.jobName,
@@ -211,6 +212,17 @@ export class SandboxRunner extends DurableObject<Env> {
       queuedAt: work.queuedAt,
       failed: message,
     });
+  }
+
+  // Tells the workspace's Router the job is done with its sandbox, so its pool count frees the slot
+  // (Router.sandboxPick). Only jobs the Router sent here hold one.
+  private async releaseSlot(work: SandboxWork) {
+    if (work.cpus === undefined) return;
+    await this.env.ROUTER.getByName(work.workspaceId)
+      .releaseSandbox(work.label)
+      .catch((error: unknown) =>
+        logStep("status unavailable", work, { error: `slot not released: ${errorMessage(error)}` }),
+      );
   }
 
   private async token(installationId: number) {
@@ -261,6 +273,7 @@ export class SandboxRunner extends DurableObject<Env> {
       await deleteRunner(token, launched.scope, launched.runnerId).catch(() => undefined);
     // `started` stays, so a late redelivery of the `queued` webhook doesn't launch again.
     await this.ctx.storage.delete("launched");
+    await this.releaseSlot(launched);
     logStep("finished", launched, { result: step, runner, lifetimeMs });
   }
 }

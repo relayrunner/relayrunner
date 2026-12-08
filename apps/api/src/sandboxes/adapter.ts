@@ -45,6 +45,9 @@ export interface SandboxAdapter<Account = unknown> {
   id: SandboxProviderId;
   // Whether the workspace connected the provider, read cheaply for every pick.
   connected(db: Db, workspaceId: string): Promise<boolean>;
+  // The most sandboxes the workspace's jobs may run at once, or null when it hasn't connected the
+  // provider. Read cheaply for every pick, which skips a full pool when a later step can take the job.
+  limit(db: Db, workspaceId: string): Promise<number | null>;
   // The workspace's credentials and limits, or null when it hasn't connected the provider.
   account(env: Env, db: Db, workspaceId: string): Promise<Account | null>;
   start(env: Env, account: Account, spec: SandboxSpec): Promise<SandboxStart>;

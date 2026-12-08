@@ -86,7 +86,15 @@ import {
 } from "../routing/stranded-jobs.ts";
 import { log as baseLog, logDispatch, withLogContext } from "../log.ts";
 import { traced } from "../tracing.ts";
-import { providersOfAppSlugs, type HostedProviderId, sandboxLabel } from "@relayrunner/providers";
+import {
+  isSandboxProvider,
+  providersOfAppSlugs,
+  type HostedProviderId,
+  type SandboxProviderId,
+  sandboxLabel,
+} from "@relayrunner/providers";
+import { SANDBOX_TIMEOUT_MS } from "../routing/sandbox-runner.ts";
+import { FULL_WAIT_MS } from "../routing/modal-runner.ts";
 import { sandboxAdapter } from "../sandboxes/index.ts";
 import { type ProviderAccess, unhealthyCauseText } from "@relayrunner/activity";
 import {
@@ -230,6 +238,15 @@ const SPEND_TTL_MS = 60_000;
 const LIMITS_TTL_MS = 60_000;
 // This object's relay count (UsageCount).
 const USAGE_KEY = "usage";
+// A sandbox the Router sent a job to (Router.sandboxPick), by the job's label, until its runner
+// says it ended. Counts against the workspace's pool for at most the sandbox's own lifetime plus
+// how long a start waits for a full pool, plus a margin.
+const SANDBOX_KEY = "sandbox:";
+const SANDBOX_HOLD_MS = SANDBOX_TIMEOUT_MS + FULL_WAIT_MS + 5 * 60_000;
+interface SandboxHold {
+  provider: SandboxProviderId;
+  at: number;
+}
 // How long the dashboard reuses an org's (or repo's) runner list (status, busy, labels).
 const RUNNER_LIST_TTL_MS = 30_000;
 // How old a runner list a pick accepts, so a push that starts many runs at once asks GitHub once
@@ -516,10 +533,7 @@ export class Router extends DurableObject<Env> {
         this.checkAccess(key, job, workspace?.accountType ?? null, workspace?.accountLogin ?? null),
       // A sandbox provider takes the job once the workspace connected it, on a label made for this
       // job that carries the size, so the sandbox started for it fits (src/ingest/webhook-queue.ts).
-      async (key, cpus) =>
-        (await sandboxAdapter(key).connected(db, job.workspaceId))
-          ? sandboxLabel(key, cpus, newRouteId())
-          : null,
+      async (key, cpus) => this.sandboxPick(db, job.workspaceId, key, cpus),
     );
     const decision: RouteDecision =
       "paused" in resolved && walked.runner === null
@@ -528,6 +542,11 @@ export class Router extends DurableObject<Env> {
           ? { ...walked, ownOrder: true }
           : walked;
     if (decision.runner !== null && decision.step === "boat") this.boatStarts.took();
+    if (decision.runner !== null && decision.step !== null && isSandboxProvider(decision.step))
+      await this.ctx.storage.put(SANDBOX_KEY + decision.runner, {
+        provider: decision.step,
+        at: Date.now(),
+      } satisfies SandboxHold);
     if (waitsForMachine(decision)) return this.wait(job, decision);
     if (decision.runner !== null && spilled.length > 0) await this.tellSpilled(spilled);
     return decision;
@@ -1632,6 +1651,35 @@ export class Router extends DurableObject<Env> {
    * Stops a route holding its machine. MachineLink calls this when the machine reports in, and
    * gets back the job the route was claimed by.
    */
+  // A sandbox step's pick: a label made for the job, that label with the pool's count when the
+  // workspace's pool is full, or null when the workspace hasn't connected the provider.
+  private async sandboxPick(db: Db, workspaceId: string, key: SandboxProviderId, cpus: number) {
+    const max = await sandboxAdapter(key).limit(db, workspaceId);
+    if (max === null) return null;
+    const label = sandboxLabel(key, cpus, newRouteId());
+    const running = await this.sandboxesHeld(key);
+    return running >= max ? { label, full: { running, max } } : label;
+  }
+
+  // The sandboxes this workspace's picks have sent to a provider that haven't ended yet. A hold its
+  // runner never released (the job never queued) stops counting once no sandbox could still be
+  // waiting or running for it.
+  private async sandboxesHeld(key: SandboxProviderId) {
+    const now = Date.now();
+    const held = await this.ctx.storage.list<SandboxHold>({ prefix: SANDBOX_KEY });
+    const stale = [...held].filter(([, hold]) => now - hold.at > SANDBOX_HOLD_MS).map(([k]) => k);
+    for (let i = 0; i < stale.length; i += 128)
+      await this.ctx.storage.delete(stale.slice(i, i + 128));
+    return [...held.values()].filter(
+      (hold) => hold.provider === key && now - hold.at <= SANDBOX_HOLD_MS,
+    ).length;
+  }
+
+  /** A sandbox job's runner is done with its sandbox (it ended, or never started): frees its slot. */
+  async releaseSandbox(label: string): Promise<void> {
+    await this.ctx.storage.delete(SANDBOX_KEY + label);
+  }
+
   async release(routeId: string): Promise<number | undefined> {
     const route = await this.ctx.storage.get<Route>(ROUTE_KEY + routeId);
     if (route && route.state !== "done")

@@ -5,7 +5,11 @@
 // (the cache agent) stay reachable through experiment labels on a bare `relayrunner-modal` job.
 import type { ModalCredentials } from "@relayrunner/modal-launcher/protocol";
 import { modalLauncher } from "../durable-objects/modal-launcher.ts";
-import { hasModalConnection, modalAccount } from "../providers/connections/modal-connection.ts";
+import {
+  hasModalConnection,
+  modalAccount,
+  modalSandboxLimit,
+} from "../providers/connections/modal-connection.ts";
 import { cacheVolumeV2Name, modalOptions } from "../routing/modal-runner.ts";
 import type { SandboxAdapter, SandboxSpec } from "./adapter.ts";
 
@@ -37,6 +41,7 @@ export function modalStart(spec: SandboxSpec, image: string | null = null) {
 export const modalAdapter: SandboxAdapter<ModalAccount> = {
   id: "modal",
   connected: (db, workspaceId) => hasModalConnection(db, workspaceId),
+  limit: (db, workspaceId) => modalSandboxLimit(db, workspaceId),
   account: (env, db, workspaceId) => modalAccount(env, db, workspaceId),
   async start(env, account, spec) {
     const launcher = modalLauncher(env, spec.workspaceId);

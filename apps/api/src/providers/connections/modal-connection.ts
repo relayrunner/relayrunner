@@ -159,6 +159,11 @@ export async function removeModalConnection(db: Db, workspaceId: string) {
     .where(eq(schema.modalConnection.workspaceId, workspaceId));
 }
 
+/** The workspace's sandbox limit, or null when it hasn't connected Modal. */
+export async function modalSandboxLimit(db: Db, workspaceId: string) {
+  return (await row(db, workspaceId))?.maxSandboxes ?? null;
+}
+
 /** Whether the workspace connected Modal, without opening the token. */
 export async function hasModalConnection(db: Db, workspaceId: string) {
   return !!(await row(db, workspaceId));

@@ -734,6 +734,41 @@ describe("decideRoute", () => {
         skipped: [{ key: "modal", reason: "not_configured" }],
       });
     });
+    test("a full pool spills the job to a later step, and keeps it when nothing later can", async () => {
+      const full = async (_key: string, cpus: number) => ({
+        label: `relayrunner-modal-${cpus}cpu-0123456789ab`,
+        full: { running: 5, max: 5 },
+      });
+      const decideFull = (steps: RunnerOrder["steps"], job: Parameters<typeof decideRoute>[1]) =>
+        decideRoute(
+          { steps },
+          job,
+          none,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          full,
+        );
+      expect(await decideFull(order.steps, auto)).toMatchObject({
+        runner: "ubuntu-latest",
+        step: "github",
+        skipped: [{ key: "modal", reason: "sandbox_full", sandbox: { running: 5, max: 5 } }],
+      });
+      // GitHub-hosted isn't on the relay, so nothing after Modal can take it: it waits on Modal.
+      expect(await decideFull(order.steps, { ...auto, github: [] })).toMatchObject({
+        runner: "relayrunner-modal-2cpu-0123456789ab",
+        step: "modal",
+        skipped: [],
+      });
+      expect(await decideFull([{ key: "modal" }], auto)).toMatchObject({
+        runner: "relayrunner-modal-2cpu-0123456789ab",
+        step: "modal",
+      });
+    });
   });
 
   test("machine first: no free machine falls to github", async () => {
