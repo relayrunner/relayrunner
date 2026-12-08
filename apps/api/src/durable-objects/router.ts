@@ -15,8 +15,14 @@ import {
   blacksmithMinutes,
   type BlacksmithMinutes,
 } from "../providers/minutes/blacksmith-minutes.ts";
-import { checklaneMinutes, type ChecklaneMinutes } from "../providers/minutes/checklane-minutes.ts";
-import { readBoatStarts, StartBudget } from "../providers/connections/boat-limits.ts";
+import {
+  checklaneMinutes,
+  type ChecklaneMinutes,
+} from "../providers/minutes/checklane-minutes.ts";
+import {
+  readBoatStarts,
+  StartBudget,
+} from "../providers/connections/boat-limits.ts";
 import {
   ACCOUNT_TTL_MS,
   groundboxHeld,
@@ -37,7 +43,11 @@ import {
 } from "../github/github-app.ts";
 import type { SharedTokenAnswer } from "../github/workspace-token.ts";
 import { userCanReadRepo } from "../github/repos-api.ts";
-import { listRunners, type GitHubRunner, type RunnerScope } from "../github/runners-api.ts";
+import {
+  listRunners,
+  type GitHubRunner,
+  type RunnerScope,
+} from "../github/runners-api.ts";
 import { installationRunnerScope } from "../github/installations.ts";
 import { inWorkspace } from "../machines/machines.ts";
 import { runStartersForJobs } from "../ingest/job-starters.ts";
@@ -62,7 +72,10 @@ import {
   type MachineUnhealthy,
 } from "../routing/machine-health.ts";
 import { recordOutcomes } from "../operator/health-issues.ts";
-import { ROUTING_PAUSED_TEXT, routingOrder } from "../operator/routing-pause.ts";
+import {
+  ROUTING_PAUSED_TEXT,
+  routingOrder,
+} from "../operator/routing-pause.ts";
 import {
   countRelay,
   limitedOrder,
@@ -86,7 +99,10 @@ import {
 } from "../routing/stranded-jobs.ts";
 import { log as baseLog, logDispatch, withLogContext } from "../log.ts";
 import { traced } from "../tracing.ts";
-import { providersOfAppSlugs, type HostedProviderId } from "@relayrunner/providers";
+import {
+  providersOfAppSlugs,
+  type HostedProviderId,
+} from "@relayrunner/providers";
 import { type ProviderAccess, unhealthyCauseText } from "@relayrunner/activity";
 import {
   APP_CHECKED,
@@ -287,7 +303,10 @@ export class Router extends DurableObject<Env> {
    */
   async installationToken(installationId: number): Promise<SharedTokenAnswer> {
     try {
-      const { token, expiresAt } = await installationTokenWithExpiry(this.env, installationId);
+      const { token, expiresAt } = await installationTokenWithExpiry(
+        this.env,
+        installationId,
+      );
       return { token, expiresAt };
     } catch (error) {
       if (!(error instanceof GitHubRateLimitError)) throw error;
@@ -312,11 +331,15 @@ export class Router extends DurableObject<Env> {
     try {
       return await this.checkedRunnerList(maxAge, installationId, scope);
     } catch (error) {
-      this.log.warn("github.runners_unavailable", "github runners unavailable", {
-        installationId,
-        scope: scopeKey(scope),
-        error,
-      });
+      this.log.warn(
+        "github.runners_unavailable",
+        "github runners unavailable",
+        {
+          installationId,
+          scope: scopeKey(scope),
+          error,
+        },
+      );
       return null;
     }
   }
@@ -325,7 +348,11 @@ export class Router extends DurableObject<Env> {
    * The runner lists of several scopes, such as each of an account's private repos, for finding
    * runners to add. Reused for FOUND_LIST_TTL_MS unless `fresh`. Null for a list GitHub refused.
    */
-  githubRunnerLists(installationId: number, scopes: RunnerScope[], { fresh = false } = {}) {
+  githubRunnerLists(
+    installationId: number,
+    scopes: RunnerScope[],
+    { fresh = false } = {},
+  ) {
     const maxAge = fresh ? 0 : FOUND_LIST_TTL_MS;
     return Promise.all(
       scopes.map(async (scope) => {
@@ -341,14 +368,26 @@ export class Router extends DurableObject<Env> {
     installationId: number,
     scope: RunnerScope,
   ): Promise<RunnerList> {
-    return this.runnerLists.get(runnerListKey(installationId, scope), maxAge, async () => ({
-      runners: await listRunners(await appInstallationToken(this.env, installationId), scope),
-      checkedAt: Date.now(),
-    }));
+    return this.runnerLists.get(
+      runnerListKey(installationId, scope),
+      maxAge,
+      async () => ({
+        runners: await listRunners(
+          await appInstallationToken(this.env, installationId),
+          scope,
+        ),
+        checkedAt: Date.now(),
+      }),
+    );
   }
 
-  private async runnerList(maxAge: number, installationId: number, scope: RunnerScope) {
-    return (await this.checkedRunnerList(maxAge, installationId, scope)).runners;
+  private async runnerList(
+    maxAge: number,
+    installationId: number,
+    scope: RunnerScope,
+  ) {
+    return (await this.checkedRunnerList(maxAge, installationId, scope))
+      .runners;
   }
 
   /**
@@ -366,28 +405,39 @@ export class Router extends DurableObject<Env> {
     if (ownerGithubId !== null) {
       const key = `${job.installationId}:${job.repositoryId}:${ownerGithubId}`;
       try {
-        allowed = await this.ownerAccess.get(key, OWNER_ACCESS_TTL_MS, async () =>
-          userCanReadRepo(
-            await appInstallationToken(this.env, job.installationId),
-            job.repo,
-            ownerGithubId,
-          ),
+        allowed = await this.ownerAccess.get(
+          key,
+          OWNER_ACCESS_TTL_MS,
+          async () =>
+            userCanReadRepo(
+              await appInstallationToken(this.env, job.installationId),
+              job.repo,
+              ownerGithubId,
+            ),
         );
       } catch (error) {
-        this.log.warn("router.owner_access_unknown", "machine owner's repo access unknown", {
-          machineId,
-          repo: job.repo,
-          rateLimited: error instanceof GitHubRateLimitError,
-          error,
-        });
+        this.log.warn(
+          "router.owner_access_unknown",
+          "machine owner's repo access unknown",
+          {
+            machineId,
+            repo: job.repo,
+            rateLimited: error instanceof GitHubRateLimitError,
+            error,
+          },
+        );
         if (error instanceof GitHubRateLimitError) return "rate_limited";
       }
     }
     if (!allowed)
-      this.log.info("router.machine_skipped", "machine skipped: owner can't read repo", {
-        machineId,
-        repo: job.repo,
-      });
+      this.log.info(
+        "router.machine_skipped",
+        "machine skipped: owner can't read repo",
+        {
+          machineId,
+          repo: job.repo,
+        },
+      );
     return allowed;
   }
 
@@ -480,7 +530,12 @@ export class Router extends DurableObject<Env> {
           ignoreHealth: ignoreHealth || workspace?.skipUnhealthy === false,
           runners,
         });
-        if (pick && typeof pick === "object" && "full" in pick && pick.machineIds)
+        if (
+          pick &&
+          typeof pick === "object" &&
+          "full" in pick &&
+          pick.machineIds
+        )
           spilled.push(...pick.machineIds);
         return pick;
       },
@@ -511,12 +566,20 @@ export class Router extends DurableObject<Env> {
       // Only Boat's plans cap job starts, and only its connection can say how many are left.
       async (key) =>
         key === "boat"
-          ? this.boatStarts.check(() => readBoatStarts(this.env, db, job.workspaceId))
+          ? this.boatStarts.check(() =>
+              readBoatStarts(this.env, db, job.workspaceId),
+            )
           : null,
       // Only Groundbox's connection says when it would hold a job.
-      async (key) => (key === "groundbox" ? groundboxHeld(await groundboxAccount()) : null),
+      async (key) =>
+        key === "groundbox" ? groundboxHeld(await groundboxAccount()) : null,
       (key) =>
-        this.checkAccess(key, job, workspace?.accountType ?? null, workspace?.accountLogin ?? null),
+        this.checkAccess(
+          key,
+          job,
+          workspace?.accountType ?? null,
+          workspace?.accountLogin ?? null,
+        ),
     );
     const decision: RouteDecision =
       "paused" in resolved && walked.runner === null
@@ -524,9 +587,11 @@ export class Router extends DurableObject<Env> {
         : scope === "repository"
           ? { ...walked, ownOrder: true }
           : walked;
-    if (decision.runner !== null && decision.step === "boat") this.boatStarts.took();
+    if (decision.runner !== null && decision.step === "boat")
+      this.boatStarts.took();
     if (waitsForMachine(decision)) return this.wait(job, decision);
-    if (decision.runner !== null && spilled.length > 0) await this.tellSpilled(spilled);
+    if (decision.runner !== null && spilled.length > 0)
+      await this.tellSpilled(spilled);
     return decision;
   }
 
@@ -545,7 +610,8 @@ export class Router extends DurableObject<Env> {
         notInOrder: [],
       };
     const [pick] = await Promise.all([this.pickMachine(job), this.drain()]);
-    if (typeof pick === "string") return { runner: pick, step: "machine", ...none };
+    if (typeof pick === "string")
+      return { runner: pick, step: "machine", ...none };
     return this.wait(job, {
       runner: null,
       reason: `${NO_RUNNER}: the benchmarked machine has no free slot.`,
@@ -568,7 +634,9 @@ export class Router extends DurableObject<Env> {
   private async countRelay(db: Db, workspaceId: string, by: number) {
     try {
       const [limits, previous] = await Promise.all([
-        this.limits.get(workspaceId, LIMITS_TTL_MS, () => usageLimits(db, workspaceId)),
+        this.limits.get(workspaceId, LIMITS_TTL_MS, () =>
+          usageLimits(db, workspaceId),
+        ),
         this.usage(),
       ]);
       const count = countRelay(previous ?? undefined, Date.now(), by);
@@ -579,17 +647,29 @@ export class Router extends DurableObject<Env> {
       this.count = count;
       await this.ctx.storage.put(USAGE_KEY, count);
       if (count.limitedDay !== told) {
-        if (over) this.log.warn("router.usage_limited", "workspace passed its relay limit", over);
+        if (over)
+          this.log.warn(
+            "router.usage_limited",
+            "workspace passed its relay limit",
+            over,
+          );
         await Promise.all([
           recordOutcomes(db, [usageLimitOutcome(workspaceId, over)]),
           over &&
-            enqueueOperatorPing({ kind: "usage_limited", workspaceId, day: count.day, ...over }),
+            enqueueOperatorPing({
+              kind: "usage_limited",
+              workspaceId,
+              day: count.day,
+              ...over,
+            }),
         ]);
       }
       return over;
     } catch (error) {
       // A limit that can't be checked lets the relay through.
-      this.log.warn("router.usage_unchecked", "relay limit not checked", { error });
+      this.log.warn("router.usage_unchecked", "relay limit not checked", {
+        error,
+      });
       return null;
     }
   }
@@ -602,10 +682,14 @@ export class Router extends DurableObject<Env> {
         try {
           await this.env.MACHINE_LINK.getByName(id).spilled(at);
         } catch (error) {
-          this.log.warn("router.spillover_not_sent", "spillover not sent to machine", {
-            machineId: id,
-            error,
-          });
+          this.log.warn(
+            "router.spillover_not_sent",
+            "spillover not sent to machine",
+            {
+              machineId: id,
+              error,
+            },
+          );
         }
       }),
     );
@@ -620,7 +704,9 @@ export class Router extends DurableObject<Env> {
     decision: Extract<RouteDecision, { runner: null }>,
   ): Promise<RouteDecision> {
     // It waits for the machines of the step that found them full.
-    const runners = decision.skipped.find((step) => step.reason === "machine_full")?.runners;
+    const runners = decision.skipped.find(
+      (step) => step.reason === "machine_full",
+    )?.runners;
     const waiting: WaitingJob = {
       id: newRouteId(),
       queuedAt: Date.now(),
@@ -641,7 +727,9 @@ export class Router extends DurableObject<Env> {
    */
   async drain(): Promise<void> {
     const now = Date.now();
-    const stored = await this.ctx.storage.list<WaitingJob>({ prefix: WAIT_KEY });
+    const stored = await this.ctx.storage.list<WaitingJob>({
+      prefix: WAIT_KEY,
+    });
     if (stored.size === 0) return this.tellWaiting(new Map());
     const line = waitingLine([...stored.values()], now);
     if (line.length < stored.size) {
@@ -705,10 +793,12 @@ export class Router extends DurableObject<Env> {
     const startedAt = Date.now();
     try {
       await setJobMachine(createDb(this.env.DB), route.jobId, route.machineId);
-      const result = await this.env.MACHINE_LINK.getByName(route.machineId).run({
-        route,
-        workspaceId: entry.job.workspaceId,
-      });
+      const result = await this.env.MACHINE_LINK.getByName(route.machineId).run(
+        {
+          route,
+          workspaceId: entry.job.workspaceId,
+        },
+      );
       logDispatch({
         ...dispatch,
         result,
@@ -717,7 +807,12 @@ export class Router extends DurableObject<Env> {
       });
       if (result !== "offline") return true;
     } catch (error) {
-      logDispatch({ ...dispatch, result: "error", error, waitMs: Date.now() - entry.queuedAt });
+      logDispatch({
+        ...dispatch,
+        result: "error",
+        error,
+        waitMs: Date.now() - entry.queuedAt,
+      });
     }
     await this.backInLine(route, entry);
     return false;
@@ -731,8 +826,11 @@ export class Router extends DurableObject<Env> {
    */
   async requeue(routeId: string): Promise<void> {
     const queued = await this.ctx.blockConcurrencyWhile(async () => {
-      const route = await this.ctx.storage.get<StoredRoute>(ROUTE_KEY + routeId);
-      if (!route?.job || route.jobId === undefined || route.state === "done") return false;
+      const route = await this.ctx.storage.get<StoredRoute>(
+        ROUTE_KEY + routeId,
+      );
+      if (!route?.job || route.jobId === undefined || route.state === "done")
+        return false;
       await this.backInLine(route, waitingFrom(route, route.job));
       return true;
     });
@@ -751,41 +849,68 @@ export class Router extends DurableObject<Env> {
    * another on the same label. The machine it was sent to goes last. After MAX_REQUEUES the job
    * ends instead (StrandedJob).
    */
-  async requeueSent(routeId: string, jobId: number, machineId: string): Promise<void> {
+  async requeueSent(
+    routeId: string,
+    jobId: number,
+    machineId: string,
+  ): Promise<void> {
     const moved = await this.ctx.blockConcurrencyWhile(async () => {
-      const route = await this.ctx.storage.get<StoredRoute>(ROUTE_KEY + routeId);
-      if (!route?.job || route.jobId !== jobId || route.machineId !== machineId) return null;
+      const route = await this.ctx.storage.get<StoredRoute>(
+        ROUTE_KEY + routeId,
+      );
+      if (!route?.job || route.jobId !== jobId || route.machineId !== machineId)
+        return null;
       const requeues = (route.requeues ?? 0) + 1;
-      const entry: WaitingJob = { ...waitingFrom(route, route.job), requeues, avoid: machineId };
-      if (requeues > MAX_REQUEUES) await this.ctx.storage.delete(ROUTE_KEY + route.id);
+      const entry: WaitingJob = {
+        ...waitingFrom(route, route.job),
+        requeues,
+        avoid: machineId,
+      };
+      if (requeues > MAX_REQUEUES)
+        await this.ctx.storage.delete(ROUTE_KEY + route.id);
       else await this.backInLine(route, entry);
       return { entry, requeues };
     });
     if (!moved) return;
     await clearJobMachine(createDb(this.env.DB), jobId, machineId);
-    this.log.info("router.requeued", "job back in line: it never started on its machine", {
-      routeId,
-      machineId,
-      jobId,
-      reason: "not_started",
-      requeues: moved.requeues,
-    });
-    if (moved.requeues > MAX_REQUEUES) await this.end(moved.entry, "runner_failed");
+    this.log.info(
+      "router.requeued",
+      "job back in line: it never started on its machine",
+      {
+        routeId,
+        machineId,
+        jobId,
+        reason: "not_started",
+        requeues: moved.requeues,
+      },
+    );
+    if (moved.requeues > MAX_REQUEUES)
+      await this.end(moved.entry, "runner_failed");
     else await this.drain();
   }
 
   // Notes how long a queued waiting job has had no machine online that could take it, and ends it
   // once that's NO_MACHINE_GIVE_UP_MS, so it doesn't sit queued for 24 hours. A job whose machines
   // are only busy keeps waiting. True when the job ended.
-  private async noMachine(entry: WaitingJob, none: boolean, now: number): Promise<boolean> {
+  private async noMachine(
+    entry: WaitingJob,
+    none: boolean,
+    now: number,
+  ): Promise<boolean> {
     if (entry.jobId === undefined) return false;
     if (!none) {
       if (entry.noMachineSince !== undefined)
-        await this.ctx.storage.put(WAIT_KEY + entry.id, { ...entry, noMachineSince: undefined });
+        await this.ctx.storage.put(WAIT_KEY + entry.id, {
+          ...entry,
+          noMachineSince: undefined,
+        });
       return false;
     }
     if (entry.noMachineSince === undefined) {
-      await this.ctx.storage.put(WAIT_KEY + entry.id, { ...entry, noMachineSince: now });
+      await this.ctx.storage.put(WAIT_KEY + entry.id, {
+        ...entry,
+        noMachineSince: now,
+      });
       return false;
     }
     if (now - entry.noMachineSince < NO_MACHINE_GIVE_UP_MS) return false;
@@ -802,7 +927,9 @@ export class Router extends DurableObject<Env> {
   // Ends a queued job no machine can take, with the reason, so its run finishes (StrandedJob logs
   // how it went).
   private async end(entry: WaitingJob, reason: StrandedReason) {
-    await this.env.STRANDED_JOB.getByName(strandedJobName(entry.id, entry.jobId!)).start({
+    await this.env.STRANDED_JOB.getByName(
+      strandedJobName(entry.id, entry.jobId!),
+    ).start({
       routeId: entry.id,
       jobId: entry.jobId!,
       installationId: entry.job.installationId,
@@ -815,7 +942,10 @@ export class Router extends DurableObject<Env> {
   // id, giving back the machine's slot.
   private async backInLine(route: StoredRoute, entry: WaitingJob) {
     await this.ctx.storage.delete(ROUTE_KEY + route.id);
-    await this.ctx.storage.put(WAIT_KEY + route.id, { ...entry, jobId: route.jobId });
+    await this.ctx.storage.put(WAIT_KEY + route.id, {
+      ...entry,
+      jobId: route.jobId,
+    });
     await this.env.MACHINE_LINK.getByName(route.machineId).dropHold(route.id);
     await this.wakeIn(WAIT_POLL_MS);
   }
@@ -823,28 +953,45 @@ export class Router extends DurableObject<Env> {
   // Tells each machine which of this workspace's jobs wait on it, when that changed since it was
   // last told, including machines no job waits on any more. `workspaceId` is unknown when no job
   // is left, and then comes from the last time.
-  private async tellWaiting(waitingOn: Map<string, QueueEntry[]>, workspaceId?: string) {
+  private async tellWaiting(
+    waitingOn: Map<string, QueueEntry[]>,
+    workspaceId?: string,
+  ) {
     const told = await this.ctx.storage.get<WaitingTold>(WAITING_TOLD_KEY);
     const workspace = workspaceId ?? told?.workspaceId;
     const before = told?.machines ?? {};
     const ids = new Set([...Object.keys(before), ...waitingOn.keys()]);
     const said = (jobs: QueueEntry[] | number | undefined) =>
-      jobs === undefined || (Array.isArray(jobs) && jobs.length === 0) ? "" : JSON.stringify(jobs);
-    const changed = [...ids].filter((id) => said(waitingOn.get(id)) !== said(before[id]));
+      jobs === undefined || (Array.isArray(jobs) && jobs.length === 0)
+        ? ""
+        : JSON.stringify(jobs);
+    const changed = [...ids].filter(
+      (id) => said(waitingOn.get(id)) !== said(before[id]),
+    );
     if (!workspace || changed.length === 0) return;
     await Promise.all(
       changed.map(async (id) => {
         try {
-          await this.env.MACHINE_LINK.getByName(id).setWaiting(workspace, waitingOn.get(id) ?? []);
+          await this.env.MACHINE_LINK.getByName(id).setWaiting(
+            workspace,
+            waitingOn.get(id) ?? [],
+          );
         } catch (error) {
-          this.log.warn("router.waiting_count_not_sent", "waiting count not sent to machine", {
-            machineId: id,
-            error,
-          });
+          this.log.warn(
+            "router.waiting_count_not_sent",
+            "waiting count not sent to machine",
+            {
+              machineId: id,
+              error,
+            },
+          );
         }
       }),
     );
-    const next: WaitingTold = { workspaceId: workspace, machines: Object.fromEntries(waitingOn) };
+    const next: WaitingTold = {
+      workspaceId: workspace,
+      machines: Object.fromEntries(waitingOn),
+    };
     await this.ctx.storage.put(WAITING_TOLD_KEY, next);
   }
 
@@ -880,9 +1027,13 @@ export class Router extends DurableObject<Env> {
     if (gate === "ok") return null;
     if (gate === "trial") {
       await this.ctx.storage.put(HEALTH_KEY + id, { ...state, trialAt: now });
-      this.log.info("provider.health_trial", "trial job for an unhealthy runner type", {
-        runnerType: id,
-      });
+      this.log.info(
+        "provider.health_trial",
+        "trial job for an unhealthy runner type",
+        {
+          runnerType: id,
+        },
+      );
       return null;
     }
     return gate;
@@ -898,25 +1049,37 @@ export class Router extends DurableObject<Env> {
     accountType: string | null,
     accountLogin: string | null,
   ): Promise<ProviderAccess | null> {
-    if (accountType === "Organization" && accountLogin && APP_CHECKED.includes(key)) {
+    if (
+      accountType === "Organization" &&
+      accountLogin &&
+      APP_CHECKED.includes(key)
+    ) {
       const installed = await this.providerApps.get(
         job.installationId,
         APPS_TTL_MS,
         async () => {
           try {
-            const token = await appInstallationToken(this.env, job.installationId);
+            const token = await appInstallationToken(
+              this.env,
+              job.installationId,
+            );
             return providersOfAppSlugs(await orgAppSlugs(token, accountLogin));
           } catch (error) {
-            this.log.warn("github.apps_unavailable", "org's installed apps unavailable", {
-              installationId: job.installationId,
-              error,
-            });
+            this.log.warn(
+              "github.apps_unavailable",
+              "org's installed apps unavailable",
+              {
+                installationId: job.installationId,
+                error,
+              },
+            );
             return null;
           }
         },
         (apps) => apps !== null,
       );
-      if (installed && !installed.includes(key)) return { cause: "not_installed" };
+      if (installed && !installed.includes(key))
+        return { cause: "not_installed" };
     }
     const id = MISS_KEY + missId(key, job.repositoryId);
     const state = await this.ctx.storage.get<RepoMiss>(id);
@@ -925,17 +1088,24 @@ export class Router extends DurableObject<Env> {
     if (gate === "ok") return null;
     if (gate === "trial") {
       await this.ctx.storage.put(id, { ...state, trialAt: now });
-      this.log.info("provider.repo_trial", "trial job for a provider that missed the repo", {
-        provider: key,
-        repositoryId: job.repositoryId,
-      });
+      this.log.info(
+        "provider.repo_trial",
+        "trial job for a provider that missed the repo",
+        {
+          provider: key,
+          repositoryId: job.repositoryId,
+        },
+      );
       return null;
     }
     return gate;
   }
 
   /** A job of the repo waited on the provider with no runner and was taken over. */
-  async providerMissed(key: HostedProviderId, repositoryId: number): Promise<void> {
+  async providerMissed(
+    key: HostedProviderId,
+    repositoryId: number,
+  ): Promise<void> {
     const id = MISS_KEY + missId(key, repositoryId);
     const state = missed(await this.ctx.storage.get<RepoMiss>(id), Date.now());
     await this.ctx.storage.put(id, state);
@@ -949,25 +1119,42 @@ export class Router extends DurableObject<Env> {
   }
 
   /** A runner picked up a job of the repo on the provider: it can see the repo again. */
-  async providerPicked(key: HostedProviderId, repositoryId: number): Promise<void> {
-    await this.ctx.storage.put(SEEN_KEY + seenId(key, repositoryId), Date.now());
+  async providerPicked(
+    key: HostedProviderId,
+    repositoryId: number,
+  ): Promise<void> {
+    await this.ctx.storage.put(
+      SEEN_KEY + seenId(key, repositoryId),
+      Date.now(),
+    );
     const id = MISS_KEY + missId(key, repositoryId);
     if (await this.ctx.storage.delete(id))
-      this.log.info("provider.repo_recovered", "provider picked up a job of the repo again", {
-        provider: key,
-        repositoryId,
-      });
+      this.log.info(
+        "provider.repo_recovered",
+        "provider picked up a job of the repo again",
+        {
+          provider: key,
+          repositoryId,
+        },
+      );
   }
 
   /** Whether the provider picked up a job of the repo within SEEN_TTL_MS, so it can see it. */
-  async providerSeen(key: HostedProviderId, repositoryId: number): Promise<boolean> {
-    const at = await this.ctx.storage.get<number>(SEEN_KEY + seenId(key, repositoryId));
+  async providerSeen(
+    key: HostedProviderId,
+    repositoryId: number,
+  ): Promise<boolean> {
+    const at = await this.ctx.storage.get<number>(
+      SEEN_KEY + seenId(key, repositoryId),
+    );
     return at !== undefined && Date.now() - at < SEEN_TTL_MS;
   }
 
   /** The 15-minute sweep's recent jobs on hosted provider labels (sweepProviderHealth). */
   async updateHealth(jobs: JobSignal[], now: number): Promise<void> {
-    const stored = await this.ctx.storage.list<LabelHealth>({ prefix: HEALTH_KEY });
+    const stored = await this.ctx.storage.list<LabelHealth>({
+      prefix: HEALTH_KEY,
+    });
     const states = new Map(
       [...stored].map(([key, state]) => [key.slice(HEALTH_KEY.length), state]),
     );
@@ -982,8 +1169,14 @@ export class Router extends DurableObject<Env> {
       if ((state.trippedAt === null) !== (states.get(id)?.trippedAt == null))
         this.log.info(
           "provider.health_changed",
-          state.trippedAt === null ? "runner type recovered" : "runner type unhealthy",
-          { runnerType: id, healthy: state.trippedAt === null, misses: state.misses },
+          state.trippedAt === null
+            ? "runner type recovered"
+            : "runner type unhealthy",
+          {
+            runnerType: id,
+            healthy: state.trippedAt === null,
+            misses: state.misses,
+          },
         );
     }
     // put() and delete() take at most 128 keys at a time; a workspace has far fewer runner types.
@@ -993,17 +1186,25 @@ export class Router extends DurableObject<Env> {
 
   /** The runner types the Router skips now, for the Router page. */
   async unhealthy() {
-    const stored = await this.ctx.storage.list<LabelHealth>({ prefix: HEALTH_KEY });
+    const stored = await this.ctx.storage.list<LabelHealth>({
+      prefix: HEALTH_KEY,
+    });
     return [...stored.values()]
       .filter((state) => state.trippedAt !== null)
-      .map(({ key, label, misses, retryAt }) => ({ key, label, misses, retryAt }));
+      .map(({ key, label, misses, retryAt }) => ({
+        key,
+        label,
+        misses,
+        retryAt,
+      }));
   }
 
   /** "Try again now": clears a runner type, so jobs go to it again. */
   async clearHealth(key: string, label: string): Promise<void> {
     const id = HEALTH_KEY + healthId(key, label);
     const state = await this.ctx.storage.get<LabelHealth>(id);
-    if (state?.trippedAt != null) await this.ctx.storage.put(id, cleared(state, Date.now()));
+    if (state?.trippedAt != null)
+      await this.ctx.storage.put(id, cleared(state, Date.now()));
   }
 
   // Whether the workspace skips runners that aren't working (on unless turned off), read again
@@ -1021,9 +1222,14 @@ export class Router extends DurableObject<Env> {
 
   // Every machine failing jobs in setup or skipped for it, by machine id.
   private async machineHealth() {
-    const stored = await this.ctx.storage.list<MachineHealth>({ prefix: MACHINE_HEALTH_KEY });
+    const stored = await this.ctx.storage.list<MachineHealth>({
+      prefix: MACHINE_HEALTH_KEY,
+    });
     return new Map(
-      [...stored].map(([key, state]) => [key.slice(MACHINE_HEALTH_KEY.length), state]),
+      [...stored].map(([key, state]) => [
+        key.slice(MACHINE_HEALTH_KEY.length),
+        state,
+      ]),
     );
   }
 
@@ -1031,7 +1237,10 @@ export class Router extends DurableObject<Env> {
    * A job of this workspace finished on a machine: one that got past setup clears the machine, one
    * that failed in setup (or with a full disk) counts toward skipping it.
    */
-  async machineJobEnded(machineId: string, outcome: MachineOutcome): Promise<void> {
+  async machineJobEnded(
+    machineId: string,
+    outcome: MachineOutcome,
+  ): Promise<void> {
     const id = MACHINE_HEALTH_KEY + machineId;
     const state = await this.ctx.storage.get<MachineHealth>(id);
     if (!state && outcome.passed) return;
@@ -1042,7 +1251,9 @@ export class Router extends DurableObject<Env> {
     const healthy = next?.trippedAt == null;
     this.log.info(
       "machine.health_changed",
-      healthy ? "machine recovered" : "machine skipped for failing jobs in setup",
+      healthy
+        ? "machine recovered"
+        : "machine skipped for failing jobs in setup",
       { machineId, healthy, cause: next?.cause },
     );
     // Opens (or clears) the issue that emails the workspace's owners and admins
@@ -1050,14 +1261,21 @@ export class Router extends DurableObject<Env> {
     const workspaceId = this.ctx.id?.name;
     if (workspaceId)
       await recordOutcomes(createDb(this.env.DB), [
-        machineIssue(workspaceId, machineId, next ? unhealthyCauseText(next) : undefined),
+        machineIssue(
+          workspaceId,
+          machineId,
+          next ? unhealthyCauseText(next) : undefined,
+        ),
       ]);
   }
 
   /** The machines the Router skips now, by machine id, for the Runners page. */
   async unhealthyMachines(): Promise<Record<string, UnhealthyMachine>> {
     const skipped: Record<string, UnhealthyMachine> = {};
-    for (const [machineId, { trippedAt, cause, failures, retryAt }] of await this.machineHealth())
+    for (const [
+      machineId,
+      { trippedAt, cause, failures, retryAt },
+    ] of await this.machineHealth())
       if (trippedAt !== null) skipped[machineId] = { cause, failures, retryAt };
     return skipped;
   }
@@ -1070,7 +1288,11 @@ export class Router extends DurableObject<Env> {
     const id = MACHINE_HEALTH_KEY + machineId;
     const state = await this.ctx.storage.get<MachineHealth>(id);
     if (state?.trippedAt != null)
-      await this.ctx.storage.put(id, { ...state, retryAt: Date.now(), trialAt: null });
+      await this.ctx.storage.put(id, {
+        ...state,
+        retryAt: Date.now(),
+        trialAt: null,
+      });
   }
 
   // A route to a free machine with the job's labels whose sharing takes the job, else why none
@@ -1090,7 +1312,12 @@ export class Router extends DurableObject<Env> {
       waiting,
       ignoreHealth = false,
       runners: only = job.machineRunners,
-    }: { rerun?: Rerun; waiting?: Waiting; ignoreHealth?: boolean; runners?: MachineRunners } = {},
+    }: {
+      rerun?: Rerun;
+      waiting?: Waiting;
+      ignoreHealth?: boolean;
+      runners?: MachineRunners;
+    } = {},
   ): Promise<MachinePick> {
     const db = createDb(this.env.DB);
     // A benchmark of one machine runs there even while it's skipped for failing jobs in setup: its
@@ -1145,7 +1372,10 @@ export class Router extends DurableObject<Env> {
             : undefined,
           or(
             isNotNull(schema.machine.tokenHash),
-            and(eq(schema.machine.source, "github"), isNotNull(schema.machine.routingLabel)),
+            and(
+              eq(schema.machine.source, "github"),
+              isNotNull(schema.machine.routingLabel),
+            ),
           ),
         ),
       );
@@ -1157,7 +1387,9 @@ export class Router extends DurableObject<Env> {
     // runner carries.
     // A Self-hosted step narrowed to personal or shared runners sees only those.
     const fits = machines
-      .filter((machine) => !seen.has(machine.id) && Boolean(seen.add(machine.id)))
+      .filter(
+        (machine) => !seen.has(machine.id) && Boolean(seen.add(machine.id)),
+      )
       .filter((machine) => !only || machineRunnersOf(machine) === only)
       .filter(
         (machine) =>
@@ -1190,10 +1422,7 @@ export class Router extends DurableObject<Env> {
     const admitted = fits.filter(
       (machine) =>
         machine.pausedAt === null &&
-        admits(
-          pool.find((entry) => entry.id === machine.id)!,
-          job,
-        ),
+        admits(pool.find((entry) => entry.id === machine.id)!, job),
     );
     // A connected machine shared with anyone only takes the job if its owner can read the repo.
     // A runner added from GitHub is the org's own, already limited by its runner group. Only
@@ -1201,7 +1430,11 @@ export class Router extends DurableObject<Env> {
     const readable = await Promise.all(
       admitted.map((machine) => {
         const entry = pool.find((e) => e.id === machine.id)!;
-        if (machine.source === "github" || job.evaluationMachineId || !needsOwnerAccess(entry, job))
+        if (
+          machine.source === "github" ||
+          job.evaluationMachineId ||
+          !needsOwnerAccess(entry, job)
+        )
           return true;
         if (!fitsLabels(entry, machineWant(job))) return false;
         return this.ownerCanRead(machine.id, entry.ownerGithubId ?? null, job);
@@ -1219,13 +1452,18 @@ export class Router extends DurableObject<Env> {
       if (gate === "trial") trials.set(machine.id, state!);
       if (gate !== "skip") return true;
       const entry = pool.find((e) => e.id === machine.id)!;
-      if (fitsLabels(entry, machineWant(job))) unhealthy.push(unhealthyOf(state!, entry.name));
+      if (fitsLabels(entry, machineWant(job)))
+        unhealthy.push(unhealthyOf(state!, entry.name));
       return false;
     });
     const added = live.filter((machine) => machine.source === "github");
     const [orgRunners, repoRunners] = await Promise.all([
-      added.some((machine) => machine.githubRepositoryId === null) ? this.orgRunners(job) : null,
-      added.some((machine) => machine.githubRepositoryId !== null) ? this.repoRunners(job) : null,
+      added.some((machine) => machine.githubRepositoryId === null)
+        ? this.orgRunners(job)
+        : null,
+      added.some((machine) => machine.githubRepositoryId !== null)
+        ? this.repoRunners(job)
+        : null,
     ]);
     const runners = orgRunners === "rate_limited" ? null : orgRunners;
     const repoList = repoRunners === "rate_limited" ? null : repoRunners;
@@ -1237,13 +1475,18 @@ export class Router extends DurableObject<Env> {
       readable.includes("rate_limited");
     const candidates: Candidate[] = await Promise.all(
       live.map(async (machine): Promise<Candidate> => {
-        const { ownerName: _, ...base } = pool.find((entry) => entry.id === machine.id)!;
+        const { ownerName: _, ...base } = pool.find(
+          (entry) => entry.id === machine.id,
+        )!;
         if (machine.source !== "github")
-          return { ...base, ...(await this.env.MACHINE_LINK.getByName(machine.id).status()) };
+          return {
+            ...base,
+            ...(await this.env.MACHINE_LINK.getByName(machine.id).status()),
+          };
         // A repo runner has no runner group: it takes its own repo's jobs, which fits checked.
-        const runner = (machine.githubRepositoryId === null ? runners?.runners : repoList)?.find(
-          (r) => r.id === machine.githubRunnerId,
-        );
+        const runner = (
+          machine.githubRepositoryId === null ? runners?.runners : repoList
+        )?.find((r) => r.id === machine.githubRunnerId);
         return {
           ...base,
           ...runnerStatus(runner, runner && runners?.access.get(runner.id), {
@@ -1253,9 +1496,13 @@ export class Router extends DurableObject<Env> {
         };
       }),
     );
-    const routingLabels = new Map(fits.map((m) => [m.id, m.routingLabel ?? undefined]));
+    const routingLabels = new Map(
+      fits.map((m) => [m.id, m.routingLabel ?? undefined]),
+    );
     // The OS of each machine's two places, for the route to say where its job goes.
-    const places = new Map(fits.map((m) => [m.id, { host: m.os, vm: m.isolatedOs }]));
+    const places = new Map(
+      fits.map((m) => [m.id, { host: m.os, vm: m.isolatedOs }]),
+    );
     const reserved = await this.reserve(
       job,
       candidates,
@@ -1271,7 +1518,10 @@ export class Router extends DurableObject<Env> {
     // waits in line (Router.reroute) instead of being refused like a re-run nothing fits.
     if (
       rerun &&
-      pool.some((machine) => fitsLabels(machine, machineWant(job)) && admits(machine, job))
+      pool.some(
+        (machine) =>
+          fitsLabels(machine, machineWant(job)) && admits(machine, job),
+      )
     )
       return { offline: true };
     if (unhealthy.length > 0) return { unhealthy };
@@ -1311,7 +1561,9 @@ export class Router extends DurableObject<Env> {
       // A re-run tries the machine it ran on first, then any other that fits. So does a retry,
       // unless it's meant for another runner: then the machine it failed on goes last.
       const failedOn = job.retry?.failedMachineId;
-      const avoid = waitingNow?.avoid ?? (job.retry?.runner === "other" ? failedOn : undefined);
+      const avoid =
+        waitingNow?.avoid ??
+        (job.retry?.runner === "other" ? failedOn : undefined);
       const preferredId = prior?.machineId ?? (avoid ? undefined : failedOn);
       const preferred = candidates.filter((c) => c.id === preferredId);
       const others = candidates.filter((c) => c.id !== avoid);
@@ -1344,9 +1596,16 @@ export class Router extends DurableObject<Env> {
           }),
       );
       if (!machine) {
-        const full = fullMachines(candidates, withTaken(refused), machineWant(job), job);
+        const full = fullMachines(
+          candidates,
+          withTaken(refused),
+          machineWant(job),
+          job,
+        );
         if (!full) return null;
-        const machineIds = readyMachines(candidates, machineWant(job), job).map((m) => m.id);
+        const machineIds = readyMachines(candidates, machineWant(job), job).map(
+          (m) => m.id,
+        );
         return { full, machineIds };
       }
       const routingLabel = routingLabels.get(machine.id);
@@ -1376,10 +1635,17 @@ export class Router extends DurableObject<Env> {
       if (waiting) await this.ctx.storage.delete(WAIT_KEY + waiting.id);
       const trial = trials?.get(machine.id);
       if (trial) {
-        await this.ctx.storage.put(MACHINE_HEALTH_KEY + machine.id, { ...trial, trialAt: now });
-        this.log.info("machine.health_trial", "trial job for a machine failing jobs in setup", {
-          machineId: machine.id,
+        await this.ctx.storage.put(MACHINE_HEALTH_KEY + machine.id, {
+          ...trial,
+          trialAt: now,
         });
+        this.log.info(
+          "machine.health_trial",
+          "trial job for a machine failing jobs in setup",
+          {
+            machineId: machine.id,
+          },
+        );
       }
       return routingLabel ?? routeLabel(route.id);
     });
@@ -1391,7 +1657,9 @@ export class Router extends DurableObject<Env> {
   private async orgRunners(
     job: PickedJob,
   ): Promise<
-    { runners: GitHubRunner[]; access: Map<number, GroupAccess> } | null | "rate_limited"
+    | { runners: GitHubRunner[]; access: Map<number, GroupAccess> }
+    | null
+    | "rate_limited"
   > {
     const org = job.repo.split("/")[0];
     try {
@@ -1402,17 +1670,33 @@ export class Router extends DurableObject<Env> {
         job.repo,
       );
       if (scope.kind === "repo") return { runners: [], access: new Map() };
-      const runners = await this.runnerList(PICK_RUNNER_LIST_TTL_MS, job.installationId, {
-        kind: "org",
-        org,
-      });
+      const runners = await this.runnerList(
+        PICK_RUNNER_LIST_TTL_MS,
+        job.installationId,
+        {
+          kind: "org",
+          org,
+        },
+      );
       const readAccess = async () =>
-        fetchGroupAccess(await appInstallationToken(this.env, job.installationId), org, runners);
-      let access = await this.groupAccess.get(job.installationId, GROUP_ACCESS_TTL_MS, readAccess);
+        fetchGroupAccess(
+          await appInstallationToken(this.env, job.installationId),
+          org,
+          runners,
+        );
+      let access = await this.groupAccess.get(
+        job.installationId,
+        GROUP_ACCESS_TTL_MS,
+        readAccess,
+      );
       // A runner added since: read the groups again.
       if (!runners.every((runner) => access.has(runner.id))) {
         this.groupAccess.forget(job.installationId);
-        access = await this.groupAccess.get(job.installationId, GROUP_ACCESS_TTL_MS, readAccess);
+        access = await this.groupAccess.get(
+          job.installationId,
+          GROUP_ACCESS_TTL_MS,
+          readAccess,
+        );
       }
       return { runners, access };
     } catch (error) {
@@ -1422,12 +1706,18 @@ export class Router extends DurableObject<Env> {
 
   // The runners registered on the job's own repo, read within the last few seconds, or as
   // orgRunners when GitHub can't be reached.
-  private async repoRunners(job: PickedJob): Promise<GitHubRunner[] | null | "rate_limited"> {
+  private async repoRunners(
+    job: PickedJob,
+  ): Promise<GitHubRunner[] | null | "rate_limited"> {
     try {
-      return await this.runnerList(PICK_RUNNER_LIST_TTL_MS, job.installationId, {
-        kind: "repo",
-        repo: job.repo,
-      });
+      return await this.runnerList(
+        PICK_RUNNER_LIST_TTL_MS,
+        job.installationId,
+        {
+          kind: "repo",
+          repo: job.repo,
+        },
+      );
     } catch (error) {
       return runnersUnavailable(job, error);
     }
@@ -1442,7 +1732,9 @@ export class Router extends DurableObject<Env> {
   async claimRunner(machineId: string, job: QueuedJob): Promise<Route | null> {
     const now = Date.now();
     const routes = (await this.routes(now))
-      .filter((route) => route.machineId === machineId && route.state !== "done")
+      .filter(
+        (route) => route.machineId === machineId && route.state !== "done",
+      )
       .filter((route) => canClaim(route, job))
       // The job's own claim first (a redelivery), then the oldest open route.
       .sort(
@@ -1462,12 +1754,20 @@ export class Router extends DurableObject<Env> {
    * finished): the runner's own busy status covers it from then on. Returns the machine id when a
    * route matched, for the Activity page.
    */
-  async releaseRunnerJob(machineId: string, job: QueuedJob): Promise<string | null> {
+  async releaseRunnerJob(
+    machineId: string,
+    job: QueuedJob,
+  ): Promise<string | null> {
     const routes = await this.routes(Date.now());
-    const route = routes.find((r) => r.machineId === machineId && r.jobId === job.jobId);
+    const route = routes.find(
+      (r) => r.machineId === machineId && r.jobId === job.jobId,
+    );
     if (!route) return null;
     if (route.state !== "done")
-      await this.ctx.storage.put(ROUTE_KEY + route.id, { ...route, state: "done" });
+      await this.ctx.storage.put(ROUTE_KEY + route.id, {
+        ...route,
+        state: "done",
+      });
     return machineId;
   }
 
@@ -1476,7 +1776,10 @@ export class Router extends DurableObject<Env> {
    * belongs to another repo, run or job, or once the machine has taken the job. Claiming again with the same job returns the route again,
    * so a redelivered webhook can retry the hand-off.
    */
-  async claim(routeId: string, job: QueuedJob): Promise<Route | "waiting" | null> {
+  async claim(
+    routeId: string,
+    job: QueuedJob,
+  ): Promise<Route | "waiting" | null> {
     // A job still waiting for a machine: drain sends it once a machine takes it.
     const waited = await this.claimWaiting(routeId, job);
     if (waited === null) return null;
@@ -1485,7 +1788,11 @@ export class Router extends DurableObject<Env> {
       return waited;
     }
     const route = await this.ctx.storage.get<Route>(ROUTE_KEY + routeId);
-    if (!route || route.state === "done" || Date.now() - route.createdAt > ROUTE_TTL_MS)
+    if (
+      !route ||
+      route.state === "done" ||
+      Date.now() - route.createdAt > ROUTE_TTL_MS
+    )
       return null;
     // A route to an added GitHub runner is claimed by the runner's own label (claimRunner).
     if (route.routingLabel || !canClaim(route, job)) return null;
@@ -1505,12 +1812,20 @@ export class Router extends DurableObject<Env> {
   private async claimWaiting(routeId: string, job: QueuedJob) {
     if (!(await this.ctx.storage.get(WAIT_KEY + routeId))) return undefined;
     // Outside the lock: the name only labels the job in its machines' queue.
-    const named = await jobName(createDb(this.env.DB), job.jobId).catch(() => undefined);
+    const named = await jobName(createDb(this.env.DB), job.jobId).catch(
+      () => undefined,
+    );
     return this.ctx.blockConcurrencyWhile(async () => {
-      const waiting = await this.ctx.storage.get<WaitingJob>(WAIT_KEY + routeId);
+      const waiting = await this.ctx.storage.get<WaitingJob>(
+        WAIT_KEY + routeId,
+      );
       if (!waiting) return undefined;
       if (!canClaim(waiting, job)) return null;
-      await this.ctx.storage.put(WAIT_KEY + routeId, { ...waiting, ...named, jobId: job.jobId });
+      await this.ctx.storage.put(WAIT_KEY + routeId, {
+        ...waiting,
+        ...named,
+        jobId: job.jobId,
+      });
       return "waiting" as const;
     });
   }
@@ -1538,7 +1853,11 @@ export class Router extends DurableObject<Env> {
     const { runAttempt, installationId, repo: fullName } = queued;
     if (runAttempt <= 1) return null;
     const db = createDb(this.env.DB);
-    const key = { repositoryId: queued.repositoryId, runId: queued.runId, runAttempt };
+    const key = {
+      repositoryId: queued.repositoryId,
+      runId: queued.runId,
+      runAttempt,
+    };
     const [pick, repo, { order }] = await Promise.all([
       earlierPick(db, { ...key, label: routeLabel(routeId) }),
       findRepo(db, installationId, fullName),
@@ -1558,7 +1877,12 @@ export class Router extends DurableObject<Env> {
     // Sharing only needs who started the run, which the pick knows: `only_me` takes any re-run of
     // its owner's run, whoever re-ran it (admits). Who re-ran it is known only once this attempt's
     // workflow_run arrives, which can come after the `queued` webhook; until then it's null.
-    const starters = await runStartersForJobs(db, [key], new Map([[jobKey(key), pick]]), jobKey);
+    const starters = await runStartersForJobs(
+      db,
+      [key],
+      new Map([[jobKey(key), pick]]),
+      jobKey,
+    );
     const job: PickedJob = {
       workspaceId: queued.workspaceId,
       installationId,
@@ -1578,22 +1902,26 @@ export class Router extends DurableObject<Env> {
       ignoreHealth: !(await this.skipsUnhealthy(job.workspaceId)),
     });
     const logRerun = (result: "routed" | "waiting" | "no_runner") =>
-      baseLog[result === "no_runner" ? "warn" : "info"]("routing.decision", `re-run ${result}`, {
-        workspaceId: job.workspaceId,
-        installationId,
-        repo: fullName,
-        runId: queued.runId,
-        jobId: queued.jobId,
-        runAttempt,
-        rerun: true,
-        result,
-        step: "machine",
-        runnerKind: "machine",
-        routeId,
-        reason: result === "routed" ? undefined : "no_machine",
-        private: job.private,
-        decideMs: Date.now() - startedAt,
-      });
+      baseLog[result === "no_runner" ? "warn" : "info"](
+        "routing.decision",
+        `re-run ${result}`,
+        {
+          workspaceId: job.workspaceId,
+          installationId,
+          repo: fullName,
+          runId: queued.runId,
+          jobId: queued.jobId,
+          runAttempt,
+          rerun: true,
+          result,
+          step: "machine",
+          runnerKind: "machine",
+          routeId,
+          reason: result === "routed" ? undefined : "no_machine",
+          private: job.private,
+          decideMs: Date.now() - startedAt,
+        },
+      );
     // Every machine that fits is full, or offline or paused (one may be back soon: a deploy drops
     // every machine's socket for a moment): the re-run waits in line on its label, like a new
     // pick. drain ends it once no machine that fits has been online for NO_MACHINE_GIVE_UP_MS.
@@ -1614,7 +1942,9 @@ export class Router extends DurableObject<Env> {
       // Checked again under the lock: another job of this attempt may have taken the route since.
       const queuedNow = await this.ctx.blockConcurrencyWhile(async () => {
         const now = Date.now();
-        const prior = (await this.routes(now)).find((route) => route.id === routeId);
+        const prior = (await this.routes(now)).find(
+          (route) => route.id === routeId,
+        );
         if (!mayReroute(prior, rerun)) return false;
         await this.ctx.storage.put(WAIT_KEY + routeId, waiting);
         return true;
@@ -1639,7 +1969,12 @@ export class Router extends DurableObject<Env> {
    */
   async machineFor(routeId: string, job: QueuedJob): Promise<string | null> {
     const route = await this.ctx.storage.get<Route>(ROUTE_KEY + routeId);
-    if (!route || Date.now() - route.createdAt > ROUTE_TTL_MS || !canClaim(route, job)) return null;
+    if (
+      !route ||
+      Date.now() - route.createdAt > ROUTE_TTL_MS ||
+      !canClaim(route, job)
+    )
+      return null;
     return route.machineId;
   }
 
@@ -1654,7 +1989,12 @@ export class Router extends DurableObject<Env> {
       this.ctx.storage.get<WaitingJob>(WAIT_KEY + routeId),
       this.ctx.storage.get<Route>(ROUTE_KEY + routeId),
     ]);
-    if (waiting && now - waiting.queuedAt <= ROUTE_TTL_MS && canClaim(waiting, job)) return true;
+    if (
+      waiting &&
+      now - waiting.queuedAt <= ROUTE_TTL_MS &&
+      canClaim(waiting, job)
+    )
+      return true;
     return (
       !!route &&
       route.state !== "done" &&
@@ -1670,7 +2010,10 @@ export class Router extends DurableObject<Env> {
   async release(routeId: string): Promise<number | undefined> {
     const route = await this.ctx.storage.get<Route>(ROUTE_KEY + routeId);
     if (route && route.state !== "done")
-      await this.ctx.storage.put(ROUTE_KEY + routeId, { ...route, state: "done" });
+      await this.ctx.storage.put(ROUTE_KEY + routeId, {
+        ...route,
+        state: "done",
+      });
     // A job ending may free a slot for one that waits.
     if ((await this.ctx.storage.list({ prefix: WAIT_KEY, limit: 1 })).size > 0)
       await this.wakeIn(1_000);
@@ -1689,10 +2032,14 @@ export class Router extends DurableObject<Env> {
   // Every route still kept, after dropping the expired ones.
   private async routes(now: number) {
     const stored = await this.ctx.storage.list<Route>({ prefix: ROUTE_KEY });
-    const expired = [...stored].filter(([, r]) => now - r.createdAt > ROUTE_TTL_MS).map(([k]) => k);
+    const expired = [...stored]
+      .filter(([, r]) => now - r.createdAt > ROUTE_TTL_MS)
+      .map(([k]) => k);
     // delete() takes at most 128 keys at a time.
     if (expired.length) await this.ctx.storage.delete(expired.slice(0, 128));
-    return [...stored.values()].filter((r) => now - r.createdAt <= ROUTE_TTL_MS);
+    return [...stored.values()].filter(
+      (r) => now - r.createdAt <= ROUTE_TTL_MS,
+    );
   }
 }
 
@@ -1705,7 +2052,9 @@ function runnersUnavailable(job: PickedJob, error: unknown) {
     rateLimited: error instanceof GitHubRateLimitError,
     error,
   });
-  return error instanceof GitHubRateLimitError ? ("rate_limited" as const) : null;
+  return error instanceof GitHubRateLimitError
+    ? ("rate_limited" as const)
+    : null;
 }
 
 // The machines a live route still holds.
@@ -1749,7 +2098,11 @@ function waitingFrom(route: StoredRoute, job: PickedJob): WaitingJob {
  * or `no_runner`; `reason` is the skip that mattered most when it didn't route; `step` is the
  * runner order's step that took it.
  */
-function logDecision(job: PickedJob, decision: RouteDecision, decideMs: number) {
+function logDecision(
+  job: PickedJob,
+  decision: RouteDecision,
+  decideMs: number,
+) {
   const routed = decision.runner !== null;
   const result = !routed ? "no_runner" : decision.waited ? "waiting" : "routed";
   const step = routed ? decision.step : undefined;
@@ -1757,7 +2110,11 @@ function logDecision(job: PickedJob, decision: RouteDecision, decideMs: number) 
     result,
     step,
     runnerKind:
-      step === undefined ? undefined : step === "machine" || step === "github" ? step : "provider",
+      step === undefined
+        ? undefined
+        : step === "machine" || step === "github"
+          ? step
+          : "provider",
     // A machine route's label is per route; other runners' labels are worth grouping by.
     runner: routed && step !== "machine" ? decision.runner : undefined,
     routeId:
@@ -1779,6 +2136,7 @@ function logDecision(job: PickedJob, decision: RouteDecision, decideMs: number) 
     runAttempt: job.runAttempt,
     decideMs,
   };
-  if (result === "no_runner") baseLog.warn("routing.decision", "no runner for the job", fields);
+  if (result === "no_runner")
+    baseLog.warn("routing.decision", "no runner for the job", fields);
   else baseLog.info("routing.decision", `job ${result}`, fields);
 }
