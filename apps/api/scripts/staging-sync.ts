@@ -65,46 +65,56 @@ async function reset() {
     "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'",
   );
   if (tables.length === 0) return;
-  const parents = foreignKeys(tables);
-  // SQLite won't drop a table whose foreign key points at a missing table, and D1 doesn't run a
-  // multi-statement request as one transaction, so an earlier failed reset can leave such tables.
-  // Put back an empty stand-in for each missing parent, then drop children before parents.
-  const stubs = new Map<string, Set<string>>();
-  for (const refs of parents.values()) {
-    for (const [table, columns] of refs) {
-      if (parents.has(table)) continue;
-      const stub = stubs.get(table) ?? new Set<string>();
-      for (const column of columns) stub.add(column);
-      stubs.set(table, stub);
-    }
-  }
-  for (const [table, columns] of stubs) {
-    parents.set(table, new Map());
-    const list = columns.size > 0 ? [...columns] : ["id"];
-    await write(`CREATE TABLE IF NOT EXISTS ${quote(table)} (${list.map(quote).join(", ")})`);
-  }
-  await write(
-    [
-      "PRAGMA defer_foreign_keys = on",
-      ...dropOrder(parents).map((name) => `DROP TABLE IF EXISTS ${quote(name)}`),
-    ].join(";\n"),
-  );
-  console.log(`Dropped ${parents.size} tables from staging.`);
+  const statements = dropStatements(foreignKeys(tables));
+  // One request, so deferring foreign keys covers every drop.
+  await write(["PRAGMA defer_foreign_keys = on", ...statements].join(";\n"));
+  console.log(`Dropped ${tables.length} tables from staging.`);
 }
 
-/** Each table's foreign keys: referenced table -> referenced columns. */
-function foreignKeys(tables: Row[]): Map<string, Map<string, string[]>> {
-  const result = new Map<string, Map<string, string[]>>();
+/**
+ * SQLite won't drop a table whose foreign key points at a table that's already gone. So drop
+ * children before parents, and where that can't hold (a cycle such as workspace and
+ * github_installation, or a missing table left by an old schema), put back an empty stand-in
+ * for the missing parent first and drop the stand-ins last.
+ */
+function dropStatements(parents: Map<string, Map<string, string[][]>>): string[] {
+  const statements: string[] = [];
+  const existing = new Set(parents.keys());
+  const stubs = new Set<string>();
+  for (const table of dropOrder(parents)) {
+    for (const [parent, keys] of parents.get(table)!) {
+      if (existing.has(parent)) continue;
+      const columns = [...new Set(keys.flat())];
+      const unique = keys
+        .filter((key) => key.length > 0)
+        .map((key) => `UNIQUE (${key.map(quote).join(", ")})`);
+      const body = [...(columns.length > 0 ? columns : ["rowid_stub"]).map(quote), ...unique].join(
+        ", ",
+      );
+      statements.push(`CREATE TABLE ${quote(parent)} (${body})`);
+      existing.add(parent);
+      stubs.add(parent);
+    }
+    statements.push(`DROP TABLE IF EXISTS ${quote(table)}`);
+    existing.delete(table);
+  }
+  for (const stub of stubs) statements.push(`DROP TABLE IF EXISTS ${quote(stub)}`);
+  return statements;
+}
+
+/** Each table's foreign keys: referenced table -> the referenced column lists. */
+function foreignKeys(tables: Row[]): Map<string, Map<string, string[][]>> {
+  const result = new Map<string, Map<string, string[][]>>();
   const strip = (part: string) => part.trim().replace(/^[`"[]|[`"\]]$/g, "");
   for (const { name, sql } of tables) {
-    const refs = new Map<string, string[]>();
+    const refs = new Map<string, string[][]>();
     for (const match of String(sql ?? "").matchAll(
       /REFERENCES\s+([`"[]?[^`"\]\s(]+[`"\]]?)\s*(?:\(([^)]*)\))?/gi,
     )) {
       const table = strip(match[1]!);
       if (table === name) continue;
       const columns = (match[2] ?? "").split(",").map(strip).filter(Boolean);
-      refs.set(table, [...(refs.get(table) ?? []), ...columns]);
+      refs.set(table, [...(refs.get(table) ?? []), columns]);
     }
     result.set(String(name), refs);
   }
@@ -112,15 +122,17 @@ function foreignKeys(tables: Row[]): Map<string, Map<string, string[]>> {
 }
 
 /** Table names ordered so every table comes before the tables its foreign keys reference. */
-function dropOrder(parents: Map<string, Map<string, string[]>>): string[] {
+function dropOrder(parents: Map<string, Map<string, string[][]>>): string[] {
   const order: string[] = [];
   const remaining = new Set(parents.keys());
   while (remaining.size > 0) {
-    // A table nobody left still references can go now; on a cycle, take any table.
+    // A table nobody left still references can go now. On a cycle, take one that's in it (it
+    // still references a remaining table), so a plain parent such as user isn't dropped early.
+    const candidates = [...remaining];
     const next =
-      [...remaining].find(
-        (name) => ![...remaining].some((other) => parents.get(other)!.has(name)),
-      ) ?? [...remaining][0]!;
+      candidates.find((name) => !candidates.some((other) => parents.get(other)!.has(name))) ??
+      candidates.find((name) => candidates.some((other) => parents.get(name)!.has(other))) ??
+      candidates[0]!;
     order.push(next);
     remaining.delete(next);
   }
