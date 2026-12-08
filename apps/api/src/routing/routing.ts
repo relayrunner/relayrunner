@@ -824,6 +824,8 @@ export interface RouteRequest extends RelayInputs {
   cpus?: number;
   // One entry of a relay that routes several jobs (src/routing/relay-batch.ts): machines sit it out.
   batch?: true;
+  // A leg after the batch's first: it doesn't count toward the workspace's relay limits again.
+  uncounted?: true;
 }
 
 /**

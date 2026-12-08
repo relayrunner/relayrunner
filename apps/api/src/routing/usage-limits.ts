@@ -77,15 +77,15 @@ export type UsageCount = {
 };
 
 /** The count with one more relay at `now`, starting a window over when it has moved on. */
-export function countRelay(count: UsageCount | undefined, now: number): UsageCount {
+export function countRelay(count: UsageCount | undefined, now: number, by = 1): UsageCount {
   const minute = Math.floor(now / 60_000);
   const day = utcDayKey(now);
   return {
     ...count,
     minute,
-    minuteCount: count?.minute === minute ? count.minuteCount + 1 : 1,
+    minuteCount: (count?.minute === minute ? count.minuteCount : 0) + by,
     day,
-    dayCount: count?.day === day ? count.dayCount + 1 : 1,
+    dayCount: (count?.day === day ? count.dayCount : 0) + by,
   };
 }
 

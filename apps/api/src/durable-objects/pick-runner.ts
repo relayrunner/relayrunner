@@ -744,7 +744,7 @@ async function routeJob(
   { env, db, workspaceId, installationId, repo, retry }: PickJob,
   context: JobContext,
   relayJob: string,
-  { batch = false, legs = 1 } = {},
+  { batch = false, legs = 1, counted = true } = {},
 ): Promise<{ decision: RouteDecision; decisions: RouteDecision[]; context: JobContext }> {
   const auto = isAutoRelay(context, context.shape)
     ? await autoPick(db, {
@@ -775,7 +775,9 @@ async function routeJob(
   const router = env.ROUTER.getByName(workspaceId);
   const decisions: RouteDecision[] = [];
   // One at a time, so each leg sees the slots and caps the one before it took.
-  for (let leg = 0; leg < legs; leg++)
+  for (let leg = 0; leg < legs; leg++) {
+    // Only a relay's first leg counts toward the workspace's relay limits.
+    const counts = counted && leg === 0;
     decisions.push(
       await router.route({
         workspaceId,
@@ -794,8 +796,10 @@ async function routeJob(
         platform: auto?.platform,
         cpus: context.shape?.cpus,
         ...(batch && { batch: true as const }),
+        ...(!counts && { uncounted: true as const }),
       }),
     );
+  }
   await pinned;
   return { decision: decisions[0]!, decisions, context };
 }
@@ -810,13 +814,13 @@ async function routeBatch(
   entries: BatchEntry[],
 ) {
   const legs: { name: string; decision: RouteDecision; context: JobContext }[] = [];
-  for (const entry of entries) {
+  for (const [i, entry] of entries.entries()) {
     const own = jobContext(contextData, entry.inputs) ?? context;
     const { decisions, context: routed } = await routeJob(
       job,
       { ...own, startedBy: context.startedBy, triggeredBy: context.triggeredBy },
       `relay-${entry.name}`,
-      { batch: true, legs: entry.count ?? 1 },
+      { batch: true, legs: entry.count ?? 1, counted: i === 0 },
     );
     decisions.forEach((decision, leg) =>
       legs.push({

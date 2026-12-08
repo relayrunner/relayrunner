@@ -16,6 +16,12 @@ describe("countRelay", () => {
     const nextDay = countRelay(nextMinute, Date.UTC(2026, 11, 9, 0, 0, 1));
     expect(nextDay).toMatchObject({ minuteCount: 1, day: "2026-12-09", dayCount: 1 });
   });
+
+  test("a batch relay's later legs read the counts without adding to them", () => {
+    const first = countRelay(undefined, at);
+    expect(countRelay(first, at + 10_000, 0)).toMatchObject({ minuteCount: 1, dayCount: 1 });
+    expect(countRelay(first, at + 60_000, 0)).toMatchObject({ minuteCount: 0, dayCount: 1 });
+  });
 });
 
 describe("overLimit", () => {
