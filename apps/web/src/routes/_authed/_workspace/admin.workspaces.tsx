@@ -1,10 +1,11 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { EllipsisIcon, Trash2Icon } from "lucide-react";
+import { EllipsisIcon, SearchIcon, Trash2Icon } from "lucide-react";
 import { useMemo, useState } from "react";
 import { AdminDeleteDialog } from "@/components/admin-delete-dialog";
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { createCellContext, DataTable, dataTableColumns } from "@/components/ui/data-table";
 import {
   DropdownMenu,
@@ -32,11 +33,16 @@ function WorkspacesPage() {
   const [deleting, setDeleting] = useState<AdminWorkspace | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [showInternal, setShowInternal] = useState(false);
+  const [query, setQuery] = useState("");
   const internalCount = workspaces.filter((w) => w.internal).length;
-  const shown = useMemo(
-    () => (showInternal ? workspaces : workspaces.filter((w) => !w.internal)),
-    [workspaces, showInternal],
-  );
+  const shown = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return workspaces.filter(
+      (w) =>
+        (showInternal || !w.internal) &&
+        (!needle || w.name.toLowerCase().includes(needle) || w.slug.toLowerCase().includes(needle)),
+    );
+  }, [workspaces, showInternal, query]);
 
   function startDelete(target: AdminWorkspace) {
     setNotice(null);
@@ -58,6 +64,20 @@ function WorkspacesPage() {
       </PageHeader>
 
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-sm text-muted-foreground">
+        <label className="relative w-full sm:w-64">
+          <SearchIcon
+            aria-hidden
+            className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+          />
+          <Input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search workspaces by name"
+            aria-label="Search workspaces by name"
+            className="pl-8"
+          />
+        </label>
         {internalCount > 0 && (
           <label className="flex w-fit cursor-pointer items-center gap-2">
             <input
@@ -84,7 +104,7 @@ function WorkspacesPage() {
             data={shown}
             getRowId={(w) => w.id}
             initialSorting={[{ id: "createdAt", desc: true }]}
-            empty="No workspaces yet."
+            empty={query.trim() ? `No workspaces match “${query.trim()}”.` : "No workspaces yet."}
           />
         </TooltipProvider>
       </WorkspaceActions>
