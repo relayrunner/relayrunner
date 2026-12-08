@@ -1278,6 +1278,8 @@ mod tests {
             Some("luxor")
         );
         assert_eq!(hosted_provider_of("homemade-small"), Some("homemade"));
+        assert_eq!(hosted_provider_of("jog"), Some("jog"));
+        assert_eq!(hosted_provider_of("jog-max-8vcpu"), Some("jog"));
         assert_eq!(hosted_provider_of("boathouse"), None);
     }
 
@@ -1661,6 +1663,8 @@ jobs:
                 ("linux", Some("arm64"), Some(4)),
             ),
             ("homemade-small", "homemade", ("linux", None, None)),
+            ("jog-8vcpu", "jog", ("linux", None, Some(8))),
+            ("jog-max", "jog", ("linux", None, None)),
         ] {
             assert_eq!(shape(label, provider), want, "{label}");
         }

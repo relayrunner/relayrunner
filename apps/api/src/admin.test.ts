@@ -54,6 +54,112 @@ describe("/api/admin", () => {
     expect((await call("/routing?range=toString", op.cookie)).status).toBe(400);
   });
 
+  test("shows one workspace: members, machines, jobs over time", async () => {
+    const op = await operator();
+    const { workspace } = await testing.createWorkspace(env, op.cookie, "Hooli", "hooli-detail");
+    const now = Date.now();
+    await env.DB.prepare(
+      "insert into machine (id, user_id, name, os, arch, cpu_cores, created_at, updated_at) values ('detail-m', ?1, 'ada-mbp', 'macos', 'arm64', 16, ?2, ?2)",
+    )
+      .bind(op.user.id, now)
+      .run();
+    await env.DB.prepare(
+      "insert into machine_workspace (machine_id, workspace_id, created_at) values ('detail-m', ?1, ?2)",
+    )
+      .bind(workspace.id, now)
+      .run();
+    const insert = env.DB.prepare(
+      "insert into route_decision (workspace_id, repository_id, run_id, run_attempt, pick_job_id, step, skipped, not_in_order, machine, github, created_at) values (?1, 1, ?2, 1, ?3, ?4, '[]', '[]', '[]', '[]', ?5)",
+    );
+    await env.DB.batch([
+      insert.bind(workspace.id, 1, "a", "machine", now - 60_000),
+      insert.bind(workspace.id, 1, "b", "github", now - 2 * 3_600_000),
+      insert.bind(workspace.id, 2, "c", null, now - 60_000),
+      // Outside the 24-hour window.
+      insert.bind(workspace.id, 3, "d", null, now - 2 * 86_400_000),
+    ]);
+
+    const links = env.MACHINE_LINK;
+    env.MACHINE_LINK = {
+      getByName: () => ({ status: async () => ({ online: true }) }),
+    } as unknown as Env["MACHINE_LINK"];
+    const res = await call(`/workspaces/${workspace.id}`, op.cookie);
+    env.MACHINE_LINK = links;
+    const detail = (await res.json()) as {
+      name: string;
+      members: { userId: string; role: string }[];
+      machines: { id: string; owner: string; cpus: number; online: boolean; jobs7d: number }[];
+    };
+    expect(detail.name).toBe("Hooli");
+    expect(detail.members).toEqual([
+      expect.objectContaining({ userId: op.user.id, role: "owner" }),
+    ]);
+    expect(detail.machines).toEqual([
+      expect.objectContaining({
+        id: "detail-m",
+        owner: op.user.name,
+        cpus: 16,
+        online: true,
+        jobs7d: 0,
+      }),
+    ]);
+
+    const day = (await (
+      await call(`/workspaces/${workspace.id}/jobs?range=24h`, op.cookie)
+    ).json()) as { buckets: unknown[]; totals: { routed: number; notRouted: number } };
+    expect(day.totals).toEqual({ routed: 2, notRouted: 1 });
+    expect(day.buckets.length).toBeGreaterThanOrEqual(24);
+    const week = (await (await call(`/workspaces/${workspace.id}/jobs`, op.cookie)).json()) as {
+      range: string;
+      totals: { notRouted: number };
+    };
+    expect(week).toMatchObject({ range: "7d", totals: { notRouted: 2 } });
+    expect((await call(`/workspaces/${workspace.id}/jobs?range=1y`, op.cookie)).status).toBe(400);
+    expect((await call("/workspaces/nope", op.cookie)).status).toBe(404);
+    expect((await call("/workspaces/nope/rate-limit", op.cookie)).status).toBe(404);
+  });
+
+  test("counts each workspace's relay jobs in a range from route_decision", async () => {
+    const op = await operator();
+    const { workspace } = await testing.createWorkspace(
+      env,
+      op.cookie,
+      "Initech",
+      "initech-routed",
+    );
+    const now = Date.now();
+    const insert = env.DB.prepare(
+      "insert into route_decision (workspace_id, repository_id, run_id, run_attempt, pick_job_id, step, skipped, not_in_order, machine, github, created_at) values (?1, 2, ?2, 1, ?3, ?4, '[]', '[]', '[]', '[]', ?5)",
+    );
+    await env.DB.batch([
+      insert.bind(workspace.id, 1, "a", "machine", now - 60_000),
+      insert.bind(workspace.id, 1, "b", "machine", now - 60_000),
+      insert.bind(workspace.id, 2, "c", "blacksmith", now - 3 * 86_400_000),
+      insert.bind(workspace.id, 3, "d", null, now - 60_000),
+      // Outside 7 days, inside 30.
+      insert.bind(workspace.id, 4, "e", "github", now - 10 * 86_400_000),
+    ]);
+    type Routed = { range: string; workspaces: Record<string, unknown> };
+    const week = (await (await call("/workspaces/routed", op.cookie)).json()) as Routed;
+    expect(week.range).toBe("7d");
+    expect(week.workspaces[workspace.id]).toEqual({ routed: 3, machine: 2, notRouted: 1 });
+    const day = (await (await call("/workspaces/routed?range=24h", op.cookie)).json()) as Routed;
+    expect(day.workspaces[workspace.id]).toEqual({ routed: 2, machine: 2, notRouted: 1 });
+    const month = (await (await call("/workspaces/routed?range=30d", op.cookie)).json()) as Routed;
+    expect(month.workspaces[workspace.id]).toEqual({ routed: 4, machine: 2, notRouted: 1 });
+    expect((await call("/workspaces/routed?range=1y", op.cookie)).status).toBe(400);
+
+    // Reads a range of route_decision_created_idx, not the whole table.
+    const plan = await env.DB.prepare(
+      "explain query plan select workspace_id, count(step), sum(step = 'machine'), sum(step is null) from route_decision where created_at >= ?1 and created_at < ?2 group by workspace_id",
+    )
+      .bind(now - 7 * 86_400_000, now)
+      .all<{ detail: string }>();
+    expect(plan.results.map((row) => row.detail).join("\n")).toContain(
+      "route_decision_created_idx (created_at>? AND created_at<?)",
+    );
+  });
+
   test("lists users and workspaces", async () => {
     const op = await operator();
     const { workspace } = await testing.createWorkspace(env, op.cookie, "Initech", "initech");
@@ -74,7 +180,7 @@ describe("/api/admin", () => {
     ]);
   });
 
-  test("marks operators' own workspaces and reports each one's setup and jobs", async () => {
+  test("marks operators' own workspaces and reports each one's setup", async () => {
     const op = await operator();
     const ours = await testing.createWorkspace(env, op.cookie, "Ours", "ours-adoption");
     const customer = await testing.signIn(env);
@@ -86,22 +192,6 @@ describe("/api/admin", () => {
     );
     const now = Date.now();
     const hour = 60 * 60 * 1000;
-    const job = (id: number, completedAt: number, labels: string[], machineId: string | null) =>
-      env.DB.prepare(
-        `insert into job_timing (id, installation_id, repository_id, repository_full_name, run_id,
-          run_attempt, name, labels, runner_name, machine_id, started_at, completed_at, created_at,
-          updated_at) values (?, ?, 1, 'acme/app', ?, 1, 'test', ?, 'runner', ?, ?, ?, ?, ?)`,
-      ).bind(
-        id,
-        workspace.installationId,
-        id,
-        JSON.stringify(labels),
-        machineId,
-        completedAt - 1000,
-        completedAt,
-        now,
-        now,
-      );
     await env.DB.batch([
       env.DB.prepare(
         "insert into activity_event (workspace_id, type, data, occurred_at) values (?, 'machine.enrolled', '{}', ?)",
@@ -110,12 +200,6 @@ describe("/api/admin", () => {
         `insert into route_decision (workspace_id, repository_id, run_id, run_attempt, step, skipped,
           not_in_order, machine, github, created_at) values (?, 1, 1, 1, 'machine', '[]', '[]', '[]', '[]', ?)`,
       ).bind(workspace.id, now - 2 * hour),
-      job(880_000_001, now - hour, ["rr-1"], "m1"),
-      job(880_000_002, now - 2 * hour, ["ubuntu-latest"], null),
-      // A pick only routes its run, so it isn't counted.
-      job(880_000_003, now - 30_000, ["relayrunner"], null),
-      // Older than the week: only counts toward the last job.
-      job(880_000_004, now - 9 * 24 * hour, ["ubuntu-latest"], null),
     ]);
 
     const { workspaces } = (await (await call("/workspaces", op.cookie)).json()) as {
@@ -123,23 +207,15 @@ describe("/api/admin", () => {
         id: string;
         internal: boolean;
         setup: Record<string, string | null>;
-        jobs7d: number;
-        machineJobs7d: number;
-        lastJobAt: string | null;
       }[];
     };
     expect(workspaces.find((w) => w.id === ours.workspace.id)).toMatchObject({
       internal: true,
-      jobs7d: 0,
-      lastJobAt: null,
       setup: { machineAt: null, firstMachineJobAt: null },
     });
     const acme = workspaces.find((w) => w.id === workspace.id)!;
     expect(acme).toMatchObject({
       internal: false,
-      jobs7d: 2,
-      machineJobs7d: 1,
-      lastJobAt: new Date(now - hour).toISOString(),
       setup: {
         machineAt: new Date(now - 3 * hour).toISOString(),
         firstMachineJobAt: new Date(now - 2 * hour).toISOString(),

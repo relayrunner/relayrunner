@@ -806,6 +806,13 @@
       "when": 1796761780545,
       "tag": "20261208202940_modal_connection_image",
       "breakpoints": true
+    },
+    {
+      "idx": 115,
+      "version": "6",
+      "when": 1796762369987,
+      "tag": "20261208203929_agent_issuer",
+      "breakpoints": true
     }
   ]
 }

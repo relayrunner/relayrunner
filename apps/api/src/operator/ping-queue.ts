@@ -30,15 +30,16 @@ export type OperatorPingMessage =
       window: "minute" | "day";
       limit: number;
     }
-  // A workspace sent a large share of every job in the last 24 hours
-  // (src/operator/outsized-workspaces.ts): pinged once per UTC day.
+  // A workspace routed a large share of every routed job in the last 24 hours
+  // (src/operator/outsized-workspaces.ts): pinged once per UTC day. `jobs` counts every finished job
+  // GitHub told us about, routed or not.
   | {
       kind: "outsized";
       workspaceId: string;
       day: string;
+      routed: number;
+      totalRouted: number;
       jobs: number;
-      total: number;
-      relays: number;
     }
   // Already written, for an uninstall: its workspace is gone by the time the consumer runs.
   | { kind: "text"; text: string };

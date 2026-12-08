@@ -48,6 +48,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   oauth_client_assertion: "own",
   agent_grant: "own",
   agent_grant_workspace: "own",
+  agent_issuer: "own",
   stripe_event: "own",
 
   // Workspaces, installations and their people.

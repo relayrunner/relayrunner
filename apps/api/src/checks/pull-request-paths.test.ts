@@ -143,6 +143,22 @@ describe("syncPullRequestPaths", () => {
     expect(rows.find((row) => row.pullRequestNumber === 3)).toMatchObject({ areas: [] });
   });
 
+  test("looks past the last hours only at the installation's own hour of the day", async () => {
+    const id = await installation();
+    // The start of the installation's own hour today, and the hour after it.
+    const at = new Date();
+    at.setUTCHours(id % 24, 0, 0, 0);
+    const fullRead = at.getTime();
+    const nextHour = fullRead + 60 * 60_000;
+    // Updated 5 hours before the full read: past the hourly look-back, inside the 30 days.
+    await prRun(id, 1, "a", (Date.now() - (fullRead - 5 * 60 * 60_000)) / 60_000);
+    files.mockResolvedValue(listing("src/a.ts"));
+    const db = createDb(env.DB);
+
+    expect(await syncPullRequestPaths(env, db, id, nextHour)).toBe(0);
+    expect(await syncPullRequestPaths(env, db, id, fullRead)).toBe(1);
+  });
+
   test("stores a pull request with too many files to list without areas", async () => {
     const id = await installation();
     await prRun(id, 1, "a");

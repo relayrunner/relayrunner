@@ -83,6 +83,10 @@ A Checklane step can be capped at a share of Checklane's 3,000 free minutes a mo
 
 Once Checklane's free minutes and credit are both used, Checklane leaves new jobs queued, so put a step after a capped Checklane step for the jobs past it.
 
+## Jog's free minutes
+
+A Jog step can be capped at a share of Jog's 5,000 free minutes a month, counted the same way as Checklane's: from the Jog jobs RelayRunner sees finish, in 2-vCPU minutes, with nothing to connect. Jog's 8 vCPU and larger runners cost a little less per vCPU, so their minutes count a little short. Jog only gives free minutes while the account has credit, and a job that starts with no credit left fails instead of waiting, so keep auto top-up on in Jog.
+
 ## Spend limits
 
 A hosted provider's step, apart from Namespace and RunsOn, can be capped at a monthly spend, such as $200. It then takes a job only while the job's GitHub account has spent less than that on the provider this calendar month (UTC). Spend is worked out from each finished job's minutes and the provider's list price, so it can differ a little from your bill, and jobs still running count once they finish.
