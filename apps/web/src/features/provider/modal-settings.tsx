@@ -116,9 +116,7 @@ function Account({
               Connected
             </p>
             <p className="text-muted-foreground">
-              Token <span className="font-mono text-foreground">{connection.tokenId}</span> · secret
-              ending{" "}
-              <span className="font-mono text-foreground">{connection.secretHint ?? "…"}</span>
+              Token ID <span className="font-mono text-foreground">{connection.tokenId}</span>
             </p>
           </div>
           {manager && !replacing && (
