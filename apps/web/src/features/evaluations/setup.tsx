@@ -27,7 +27,6 @@ import {
 import { errorText } from "@/lib/api";
 import {
   ACTIVE_STATES,
-  type EvaluableMachine,
   type EvaluationWorkflow,
   evaluationSizes,
   EVALUATION_RUNS,
@@ -36,6 +35,7 @@ import {
   listEvaluations,
   startEvaluation,
 } from "@/lib/evaluations";
+import { type EvaluableMachine } from "@/lib/machine-evaluations";
 import { clock, plural } from "@/lib/job-times";
 import { providerInfo } from "@/lib/provider-catalog";
 import { getProviderApps } from "@/lib/provider-apps";

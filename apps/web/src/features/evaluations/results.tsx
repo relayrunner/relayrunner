@@ -25,13 +25,12 @@ import {
   type Attempt,
   type AttemptJob,
   cancelEvaluation,
-  evaluatedName,
   type EvaluationReport,
-  MACHINE,
   jobUrl,
   runUrl,
   type Split,
 } from "@/lib/evaluations";
+import { evaluatedName, MACHINE } from "@/lib/machine-evaluations";
 import { clock, plural } from "@/lib/job-times";
 import { cn } from "@/lib/utils";
 import { workflowFile, about } from "@/features/evaluations/shared";

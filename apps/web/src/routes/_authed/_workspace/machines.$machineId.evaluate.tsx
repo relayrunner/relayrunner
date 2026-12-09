@@ -6,7 +6,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowLeftIcon } from "lucide-react";
 import { PageNotFound } from "@/components/page-message";
 import { requireFlagRoute } from "@/lib/flags";
-import { getEvaluableMachines, MACHINE } from "@/lib/evaluations";
+import { getEvaluableMachines, MACHINE } from "@/lib/machine-evaluations";
 import { usePageTitle } from "@/lib/page-title";
 import { canManage } from "@/lib/roles";
 import { EvaluateHeader, EvaluationView } from "@/features/evaluations/evaluation-view";

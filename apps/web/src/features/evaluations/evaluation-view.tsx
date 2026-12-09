@@ -16,13 +16,12 @@ import {
   ACTIVE_STATES,
   cancelEvaluation,
   editUrl,
-  evaluatedName,
   type EvaluationReport,
   EVALUATION_RUNS,
-  MACHINE,
   getEvaluation,
   retryEvaluation,
 } from "@/lib/evaluations";
+import { evaluatedName, MACHINE } from "@/lib/machine-evaluations";
 import { providerInfo } from "@/lib/provider-catalog";
 import { cn } from "@/lib/utils";
 import { EVALUATE_STEP, EvaluateStepper } from "@/components/evaluate-stepper";
