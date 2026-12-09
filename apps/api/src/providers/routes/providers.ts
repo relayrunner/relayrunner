@@ -43,7 +43,7 @@ import {
   signInKey,
 } from "../connections/groundbox-oauth.ts";
 import { and, eq } from "drizzle-orm";
-import { connectionChanged, hasProviderConnection } from "./connection-activity.ts";
+import { connectionChanged } from "./connection-activity.ts";
 import { AppError } from "@relayrunner/errors";
 
 const ConnectBody = z.object({
@@ -197,9 +197,12 @@ export const providerRoutes = new Hono<AppEnv>()
       return c.redirect(landing(next, "failed"));
     try {
       const grant = await exchangeCode(c.env, { code, verifier });
-      const had = await hasProviderConnection(c.var.db, workspaceId, "boat");
-      await saveBoatGrant(c.env, c.var.db, { workspaceId, userId: c.var.user!.id, grant });
-      await connectionChanged(c, "boat", had ? "replaced" : "connected");
+      const change = await saveBoatGrant(c.env, c.var.db, {
+        workspaceId,
+        userId: c.var.user!.id,
+        grant,
+      });
+      await connectionChanged(c, "boat", change);
     } catch (error) {
       log.warn("provider.boat_connect_failed", "boat oauth connect failed", { workspaceId, error });
       return c.redirect(landing(next, "failed"));
@@ -247,7 +250,6 @@ export const providerRoutes = new Hono<AppEnv>()
       const key = await groundboxExchangeCode(c.env, { code, verifier });
       // A key an earlier "Connect with Groundbox" made, to end once the new one is saved.
       const previous = await signInKey(c.env, c.var.db, workspaceId);
-      const had = await hasProviderConnection(c.var.db, workspaceId, "groundbox");
       // Saved as a pasted key would be: one read proves it works, then the first sync is queued.
       const result = await connectProvider(c.env, c.var.db, {
         workspaceId,
@@ -266,7 +268,7 @@ export const providerRoutes = new Hono<AppEnv>()
             eq(schema.providerConnection.provider, "groundbox"),
           ),
         );
-      await connectionChanged(c, "groundbox", had ? "replaced" : "connected");
+      await connectionChanged(c, "groundbox", result.change);
       if (previous && previous !== key) await revokeKey(previous);
     } catch (error) {
       log.warn("provider.groundbox_connect_failed", "groundbox oauth connect failed", {
@@ -288,7 +290,6 @@ export const providerRoutes = new Hono<AppEnv>()
     const options = parseOptions(provider, parsed.data.options);
     if (!options)
       throw new AppError("INVALID_REQUEST", { message: "Choose one of the listed options." });
-    const had = await hasProviderConnection(c.var.db, c.var.workspace.id, provider);
     const result = await connectProvider(c.env, c.var.db, {
       workspaceId: c.var.workspace.id,
       provider,
@@ -298,7 +299,7 @@ export const providerRoutes = new Hono<AppEnv>()
     });
     // The provider's own words go in details; the message says what to do.
     if (!result.ok) throw new AppError(result.error, { details: { reason: result.message } });
-    await connectionChanged(c, provider, had ? "replaced" : "connected");
+    await connectionChanged(c, provider, result.change);
     return c.json(result.connection);
   })
   // Check the saved token still works.
@@ -315,10 +316,9 @@ export const providerRoutes = new Hono<AppEnv>()
     if (!isBillingProvider(provider)) throw new AppError("NOT_FOUND");
     // A key "Connect with Groundbox" made ends at Groundbox too; a pasted one is left alone.
     if (provider === "groundbox") await revokeSignInKey(c.env, c.var.db, c.var.workspace.id);
-    const had = await hasProviderConnection(c.var.db, c.var.workspace.id, provider);
-    const removed = await disconnectProvider(c.var.db, c.var.workspace.id, provider);
-    if (had) await connectionChanged(c, provider, "removed");
-    return c.json(removed);
+    const { view, removed } = await disconnectProvider(c.var.db, c.var.workspace.id, provider);
+    await connectionChanged(c, provider, removed ? "removed" : null);
+    return c.json(view);
   })
   .get("/", requireUser, requireWorkspace, async (c) => {
     const query = c.req.query();

@@ -6,9 +6,11 @@ import { eq } from "drizzle-orm";
 import { type Db, schema } from "../../db/index.ts";
 import type { Env } from "../../env.ts";
 import { modalLauncher } from "../../durable-objects/modal-launcher.ts";
+import type { ConnectionChange } from "./provider-connections.ts";
 import { openToken, sealToken, tokenHint, type TokenKeys } from "./provider-tokens.ts";
 
-const PURPOSE = "modal";
+/** The additional data its token secret is sealed with (provider-tokens.ts). */
+export const MODAL_PURPOSE = "modal";
 export const DEFAULT_MAX_SANDBOXES = 5;
 export const MAX_SANDBOXES_LIMIT = 50;
 
@@ -63,7 +65,9 @@ export async function modalConnectionView(
       imageSource: null,
       maxSandboxes: DEFAULT_MAX_SANDBOXES,
     };
-  const secret = await openToken(env, workspaceId, PURPOSE, found.tokenSecret).catch(() => "");
+  const secret = await openToken(env, workspaceId, MODAL_PURPOSE, found.tokenSecret).catch(
+    () => "",
+  );
   return {
     connected: true,
     tokenId: found.tokenId,
@@ -91,7 +95,7 @@ export async function modalAccount(
   return {
     credentials: {
       tokenId: found.tokenId,
-      tokenSecret: await openToken(env, workspaceId, PURPOSE, found.tokenSecret),
+      tokenSecret: await openToken(env, workspaceId, MODAL_PURPOSE, found.tokenSecret),
       ...(found.environment ? { environment: found.environment } : {}),
     },
     image: found.image,
@@ -101,7 +105,7 @@ export async function modalAccount(
 }
 
 export type SaveResult =
-  | { ok: true; view: ModalConnectionView }
+  | { ok: true; view: ModalConnectionView; change: ConnectionChange | null }
   | {
       ok: false;
       error: "PROVIDER_TOKEN_REJECTED" | "PROVIDER_UNREACHABLE" | "INVALID_REQUEST";
@@ -122,7 +126,7 @@ export async function saveModalConnection(
   const existing = await row(db, workspaceId);
   const tokenSecret =
     settings.tokenSecret ??
-    (existing ? await openToken(env, workspaceId, PURPOSE, existing.tokenSecret) : null);
+    (existing ? await openToken(env, workspaceId, MODAL_PURPOSE, existing.tokenSecret) : null);
   if (!tokenSecret)
     return { ok: false, error: "PROVIDER_TOKEN_REJECTED", message: "Paste the token secret." };
   const launcher = modalLauncher(env, workspaceId);
@@ -151,7 +155,7 @@ export async function saveModalConnection(
     };
   const values = {
     tokenId: settings.tokenId,
-    tokenSecret: await sealToken(env, workspaceId, PURPOSE, tokenSecret),
+    tokenSecret: await sealToken(env, workspaceId, MODAL_PURPOSE, tokenSecret),
     environment: settings.environment,
     image: settings.image,
     imageSource: settings.image ? settings.imageSource : null,
@@ -163,13 +167,21 @@ export async function saveModalConnection(
     .insert(schema.modalConnection)
     .values({ workspaceId, ...values })
     .onConflictDoUpdate({ target: schema.modalConnection.workspaceId, set: values });
-  return { ok: true, view: await modalConnectionView(env, db, workspaceId) };
+  return {
+    ok: true,
+    view: await modalConnectionView(env, db, workspaceId),
+    // Other settings changing isn't a token change.
+    change: !existing ? "connected" : settings.tokenSecret ? "replaced" : null,
+  };
 }
 
+/** Forget the workspace's Modal account. Whether there was one, for Activity. */
 export async function removeModalConnection(db: Db, workspaceId: string) {
-  await db
+  const deleted = await db
     .delete(schema.modalConnection)
-    .where(eq(schema.modalConnection.workspaceId, workspaceId));
+    .where(eq(schema.modalConnection.workspaceId, workspaceId))
+    .returning({ workspaceId: schema.modalConnection.workspaceId });
+  return deleted.length > 0;
 }
 
 /** The workspace's sandbox limit, or null when it hasn't connected Modal. */

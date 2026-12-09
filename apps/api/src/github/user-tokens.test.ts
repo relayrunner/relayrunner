@@ -1,4 +1,6 @@
+import { decryptOAuthToken, setTokenUtil } from "better-auth/oauth2";
 import { beforeAll, describe, expect, test, vi } from "vitest";
+import { createAuth } from "../auth/auth.ts";
 import { eq } from "drizzle-orm";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
@@ -121,6 +123,18 @@ describe("refreshGitHubToken", () => {
 });
 
 describe("GitHub token sealing", () => {
+  test("reads what Better Auth itself encrypts, so a Better Auth upgrade can't drift unnoticed", async () => {
+    // Better Auth's context type is generic over our options; these helpers take the plain one.
+    const context = (await createAuth(env).$context) as unknown as Parameters<
+      typeof setTokenUtil
+    >[1];
+    const stored = await setTokenUtil("ghu_from_better_auth", context);
+    expect(isSealedGitHubToken(stored!)).toBe(true);
+    expect(await openGitHubToken(env.BETTER_AUTH_SECRET, stored!)).toBe("ghu_from_better_auth");
+    const ours = await sealGitHubToken(env.BETTER_AUTH_SECRET, "ghu_ours");
+    expect(await decryptOAuthToken(ours, context)).toBe("ghu_ours");
+  });
+
   test("opens sealed tokens and passes plain ones from before encryption through", async () => {
     const sealed = await sealGitHubToken("a-secret", "ghu_abc");
     expect(isSealedGitHubToken(sealed)).toBe(true);

@@ -33,11 +33,18 @@ export class TokenKeyError extends AppError {
 const keys = new WeakMap<object, Promise<CryptoKey>>();
 
 /** The newest key version that's bound, or 0 when none is. */
-export function currentKeyVersion(env: TokenKeys): number {
+function currentKeyVersion(env: TokenKeys): number {
   for (let index = KEY_BINDINGS.length - 1; index >= 0; index--) {
     if (env[KEY_BINDINGS[index]!]) return index + 1;
   }
   return 0;
+}
+
+/** The newest key version that's bound, or TokenKeyError when none is. */
+export function requireKeyVersion(env: TokenKeys): number {
+  const version = currentKeyVersion(env);
+  if (!version) throw new TokenKeyError(`${KEY_BINDINGS[0]} isn't bound`);
+  return version;
 }
 
 /** The key version a sealed value starts with, or 0 when it isn't one. */
@@ -81,8 +88,7 @@ export async function sealToken(
   provider: string,
   token: string,
 ): Promise<string> {
-  const version = currentKeyVersion(env);
-  if (!version) throw new TokenKeyError("PROVIDER_TOKEN_KEY isn't bound");
+  const version = requireKeyVersion(env);
   const key = await importKey(env, version);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const sealed = await crypto.subtle.encrypt(
@@ -109,20 +115,6 @@ export async function openToken(
     fromBase64(data),
   );
   return new TextDecoder().decode(plain);
-}
-
-/**
- * `sealed` sealed again with the newest key, or null when it already is. For rotation: opening
- * needs the old key still bound.
- */
-export async function resealToken(
-  env: TokenKeys,
-  workspaceId: string,
-  purpose: string,
-  sealed: string,
-): Promise<string | null> {
-  if (sealedKeyVersion(sealed) === currentKeyVersion(env)) return null;
-  return sealToken(env, workspaceId, purpose, await openToken(env, workspaceId, purpose, sealed));
 }
 
 /** The last four characters, for the dashboard to show which token is saved. */

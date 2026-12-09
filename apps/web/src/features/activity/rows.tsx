@@ -182,15 +182,11 @@ function settingsSentence(item: ActivityItem) {
     }
     case "settings.provider_connection": {
       const name = providerInfo(item.data.provider).name;
-      switch (item.data.change) {
-        case "connected":
-          return `connected ${name}`;
-        case "replaced":
-          return `replaced ${name}'s token`;
-        case "removed":
-          return `disconnected ${name}`;
-      }
-      return "";
+      return {
+        connected: `connected ${name}`,
+        replaced: `replaced ${name}'s token`,
+        removed: `disconnected ${name}`,
+      }[item.data.change];
     }
     case "settings.log_destination": {
       const { target, change, name } = item.data;

@@ -18,25 +18,33 @@ import {
 } from "./billing/boat.ts";
 import { ProviderAuthError } from "./billing/types.ts";
 import { type BoatGrant, boatOAuthConfigured, connectionBearer } from "./boat-oauth.ts";
-import { workspaceLogin } from "./provider-connections.ts";
+import {
+  type ConnectionChange,
+  hasProviderConnection,
+  workspaceLogin,
+} from "./provider-connections.ts";
 import { byConnection, NO_FAILURE, syncTask } from "./provider-sync.ts";
 import { sealToken } from "./provider-tokens.ts";
 
-/** Save a fresh grant as the workspace's Boat connection, replacing a key or an older grant. */
+/**
+ * Save a fresh grant as the workspace's Boat connection, replacing a key or an older grant. Says
+ * which it did, for Activity.
+ */
 export async function saveBoatGrant(
   env: Env,
   db: Db,
   { workspaceId, userId, grant }: { workspaceId: string; userId: string; grant: BoatGrant },
   fetcher: typeof fetch = fetch,
-): Promise<void> {
-  const accountName = await boatAccountName({
-    token: grant.access,
-    options: {},
-    fetch: fetcher,
-  }).catch((error: unknown) => {
-    log.warn("provider.boat_me_unreadable", "boat /me unreadable", { workspaceId, error });
-    return null;
-  });
+): Promise<ConnectionChange> {
+  const [accountName, existed] = await Promise.all([
+    boatAccountName({ token: grant.access, options: {}, fetch: fetcher }).catch(
+      (error: unknown) => {
+        log.warn("provider.boat_me_unreadable", "boat /me unreadable", { workspaceId, error });
+        return null;
+      },
+    ),
+    hasProviderConnection(db, workspaceId, "boat"),
+  ]);
   const values = {
     token: await sealToken(env, workspaceId, "boat", JSON.stringify(grant)),
     // Shown where a pasted key shows its last characters.
@@ -59,6 +67,7 @@ export async function saveBoatGrant(
   await enqueueInstallationTasks(env, [syncTask(workspaceId, "boat")]).catch((error) =>
     log.warn("provider.sync_not_queued", "couldn't queue provider sync", { error }),
   );
+  return existed ? "replaced" : "connected";
 }
 
 export interface BoatReadiness {
