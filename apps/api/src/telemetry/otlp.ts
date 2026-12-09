@@ -207,7 +207,9 @@ export type SendResult = { ok: true } | { ok: false; retry: boolean; error: stri
 
 /**
  * POST an OTLP/HTTP JSON body, gzipped when it's bytes. 429, 5xx and network errors are worth
- * retrying; other refusals aren't.
+ * retrying; other refusals, redirects included, aren't. A redirect isn't followed, so the saved
+ * headers only ever go to the saved endpoint's host, and the error keeps none of their values in
+ * case the endpoint echoes a request back.
  */
 export async function postOtlp(
   url: string,
@@ -224,12 +226,22 @@ export async function postOtlp(
         ...(typeof body !== "string" && { "content-encoding": "gzip" }),
       },
       body,
+      redirect: "manual",
       signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     });
-    return await resultOf(response);
+    const sent = await resultOf(response);
+    return sent.ok ? sent : { ...sent, error: redact(sent.error, Object.values(headers)) };
   } catch (error) {
-    return { ok: false, retry: true, error: errorMessage(error) };
+    return { ok: false, retry: true, error: redact(errorMessage(error), Object.values(headers)) };
   }
+}
+
+/** `text` with every secret in it replaced by "[redacted]". */
+export function redact(text: string, secrets: string[]): string {
+  return secrets
+    .filter((secret) => secret.length >= 4)
+    .sort((a, b) => b.length - a.length)
+    .reduce((out, secret) => out.replaceAll(secret, "[redacted]"), text);
 }
 
 /**
@@ -238,12 +250,29 @@ export async function postOtlp(
  */
 export async function resultOf(response: Response): Promise<SendResult> {
   if (response.ok) return { ok: true };
+  if (response.status >= 300 && response.status < 400) {
+    const to = response.headers.get("location");
+    return {
+      ok: false,
+      retry: false,
+      error: `${response.status}: redirected${to ? ` to ${redirectHost(to, response.url)}` : ""}; save the URL it redirects to instead`,
+    };
+  }
   const text = (await response.text().catch(() => "")).trim().slice(0, 300);
   return {
     ok: false,
     retry: response.status === 429 || response.status >= 500,
     error: `${response.status} ${response.statusText}${text ? `: ${text}` : ""}`.trim(),
   };
+}
+
+/** Just the origin a redirect points at, so a token in its path or query never reaches an error. */
+function redirectHost(location: string, base: string): string {
+  try {
+    return new URL(location, base || undefined).origin;
+  } catch {
+    return "another URL";
+  }
 }
 
 export function openHeaders(env: Env, row: Pick<ExportRow, "workspaceId" | "headers">) {
