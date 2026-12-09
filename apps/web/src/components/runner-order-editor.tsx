@@ -73,16 +73,13 @@ import { hasQuota, unavailableText, type AccountUsage } from "@/lib/actions-usag
 import { capacity } from "@/lib/capacity";
 import { handoffText, unreachableText } from "@/lib/spend-caps";
 import {
-  allowanceName,
-  allowanceTotal,
   counted,
   type DirectMinutes,
   type FreeMinutes,
   type FreeMinutesByProvider,
-  includedUsd,
   noFreeMinutes,
-  planName,
 } from "@/lib/free-minutes";
+import { allowanceName, allowanceTotal, includedUsd, planName } from "@/lib/allowance";
 import { AppError } from "@relayrunner/errors";
 import type { Machine } from "@/lib/machines";
 import { providerInfo } from "@/lib/provider-catalog";

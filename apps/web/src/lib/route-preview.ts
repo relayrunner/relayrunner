@@ -16,12 +16,8 @@ import {
   type RunnerStep,
 } from "@relayrunner/runner-order";
 import { hasQuota, type AccountUsage } from "./actions-usage.ts";
-import {
-  allowanceName,
-  allowanceResets,
-  counted,
-  type FreeMinutesByProvider,
-} from "./free-minutes.ts";
+import { allowanceName, allowanceResets } from "./allowance.ts";
+import { counted, type FreeMinutesByProvider } from "./free-minutes.ts";
 import { capacity } from "./capacity.ts";
 import type { Machine } from "./machines.ts";
 import { capReached, spendCapReached } from "./spend-caps.ts";

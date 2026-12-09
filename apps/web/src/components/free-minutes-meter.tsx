@@ -1,12 +1,7 @@
 import { type FreeMinutesProvider, RUNNER_LABELS } from "@relayrunner/runner-order";
 import { QuotaMeter } from "@/components/quota-meter";
-import {
-  allowanceName,
-  allowanceResets,
-  allowanceTitle,
-  type FreeMinutes,
-  includedUsd,
-} from "@/lib/free-minutes";
+import { type FreeMinutes } from "@/lib/free-minutes";
+import { allowanceName, allowanceResets, allowanceTitle, includedUsd } from "@/lib/allowance";
 import { cn } from "@/lib/utils";
 
 // Blacksmith's and Groundbox's free minutes this month as a bar, like GitHub's included minutes,
