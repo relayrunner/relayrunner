@@ -16,8 +16,8 @@
 // The wallet read is the one the workspace's own GitHub account's jobs bill: Boat's CI app links
 // each install to an organization's wallet or the personal one (`GET /ci`).
 //
-// Without a connection, with a key Boat refuses, or when the read fails, the step takes the job as
-// it always has: a missing number shouldn't stall CI.
+// Without a connection (the provider page's Connection tab), with a key Boat refuses, or when the
+// read fails, the step takes the job as it always has: a missing number shouldn't stall CI.
 import type { ProviderHeld, StartLimit, StartWindow } from "@relayrunner/activity";
 import { BOAT_INCLUDED_MINUTE_USD, FREE_MINUTES } from "@relayrunner/runner-order";
 import { and, eq } from "drizzle-orm";
@@ -90,7 +90,7 @@ export async function readBoatAccount(
   } catch (error) {
     log.warn("provider.boat_limits_unreadable", "boat limits unreadable", { workspaceId, error });
     if (error instanceof ProviderAuthError) {
-      // Settings › Providers then says the connection stopped working.
+      // The provider page's Connection tab then says the connection stopped working.
       await db
         .update(connections)
         .set({

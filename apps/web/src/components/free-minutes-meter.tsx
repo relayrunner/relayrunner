@@ -1,21 +1,16 @@
 import { type FreeMinutesProvider, RUNNER_LABELS } from "@relayrunner/runner-order";
-import { Link } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
 import { QuotaMeter } from "@/components/quota-meter";
 import {
   allowanceName,
   allowanceResets,
   allowanceTitle,
-  counted,
   type FreeMinutes,
-  getFreeMinutes,
   includedUsd,
 } from "@/lib/free-minutes";
 import { cn } from "@/lib/utils";
 
 // Blacksmith's and Groundbox's free minutes this month as a bar, like GitHub's included minutes,
-// and Boat's included VM time in dollars: on their Settings › Providers cards and their provider
-// pages.
+// and Boat's included VM time in dollars: on their provider pages' Connection tab and on the Router.
 
 const count = (n: number) => Math.round(n).toLocaleString("en-US");
 
@@ -68,45 +63,6 @@ export function FreeMinutesMeter({
         used={used}
         quota={quota}
       />
-    </div>
-  );
-}
-
-/**
- * The free minutes section of Blacksmith's and Groundbox's provider pages, and the included VM
- * time section of Boat's. Loads after the page;
- * without a connection it says where to make one.
- */
-export function ProviderFreeMinutes({ provider }: { provider: FreeMinutesProvider }) {
-  const [minutes, setMinutes] = useState<FreeMinutes | null>(null);
-  useEffect(() => {
-    let live = true;
-    getFreeMinutes(provider).then(
-      (read) => live && setMinutes(read),
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-  }, [provider]);
-  if (!minutes) return null;
-  const label = RUNNER_LABELS[provider];
-  const connect = minutes.reason === "not_connected";
-  if (!counted(minutes) && !connect) return null;
-  return (
-    <div className="grid max-w-3xl gap-3">
-      <h2 className="font-semibold">{allowanceTitle(provider)}</h2>
-      {counted(minutes) ? (
-        <FreeMinutesMeter provider={provider} minutes={minutes} />
-      ) : (
-        <p className="text-sm text-muted-foreground">
-          <Link to="/settings/providers" className="text-go hover:text-go-hover">
-            Connect {label}
-          </Link>{" "}
-          to see how much of its {allowanceName(provider)} you've used this{" "}
-          {provider === "boat" ? "period" : "month"}.
-        </p>
-      )}
     </div>
   );
 }

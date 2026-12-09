@@ -230,7 +230,6 @@ const settingsNav = [
     label: "Connections",
     items: [
       { to: "/settings/github", label: "GitHub", icon: GithubIcon },
-      { to: "/settings/providers", label: "Providers", icon: CloudIcon },
       { to: "/settings/telemetry", label: "Telemetry", icon: RadioTowerIcon },
     ],
   },

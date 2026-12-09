@@ -79,7 +79,7 @@ const get = (path: string, cookie: string) =>
   ).then((response) => ({ response, location: response.headers.get("location") }));
 
 /** Goes through Connect with Groundbox and back, as the browser would. */
-async function connect(cookie: string, next = "/settings/providers") {
+async function connect(cookie: string, next = "/providers/groundbox?view=connection") {
   const start = await get(`/providers/groundbox/connect?next=${encodeURIComponent(next)}`, cookie);
   expect(start.response.status).toBe(302);
   const authorize = new URL(start.location!);
@@ -117,7 +117,7 @@ describe("Connect with Groundbox", () => {
     stubGroundbox(groundbox);
     const { cookie, workspace } = await owner();
     const { back } = await connect(cookie);
-    expect(back.location).toBe("/settings/providers?groundbox=connected");
+    expect(back.location).toBe("/providers/groundbox?view=connection&groundbox=connected");
     const exchange = groundbox.tokenCalls[0]!;
     expect(exchange.get("grant_type")).toBe("authorization_code");
     expect(exchange.get("code")).toBe("gbo_the-code");
@@ -161,7 +161,7 @@ describe("Connect with Groundbox", () => {
     const start = await get("/providers/groundbox/connect", cookie);
     const jar = testing.withSetCookies(cookie, start.response);
     const forged = await get("/providers/groundbox/callback?code=x&state=not-it", jar);
-    expect(forged.location).toBe("/settings/providers?groundbox=failed");
+    expect(forged.location).toBe("/providers/groundbox?view=connection&groundbox=failed");
 
     const again = await get("/providers/groundbox/connect", cookie);
     const jar2 = testing.withSetCookies(cookie, again.response);
@@ -170,11 +170,11 @@ describe("Connect with Groundbox", () => {
       `/providers/groundbox/callback?error=access_denied&state=${state}`,
       jar2,
     );
-    expect(cancelled.location).toBe("/settings/providers?groundbox=cancelled");
+    expect(cancelled.location).toBe("/providers/groundbox?view=connection&groundbox=cancelled");
 
     stubGroundbox(fakeGroundbox({ refuseCode: true }));
     const { back } = await connect(cookie);
-    expect(back.location).toBe("/settings/providers?groundbox=failed");
+    expect(back.location).toBe("/providers/groundbox?view=connection&groundbox=failed");
     expect(await connectionRow(workspace.id)).toBeNull();
   });
 
