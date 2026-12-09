@@ -176,11 +176,12 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
         Providers
       </Link>
 
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex min-w-0 items-center gap-3.5">
+      {/* The buttons keep their place on the title's row; a long name or summary wraps instead. */}
+      <header className="flex flex-wrap items-start justify-between gap-4 sm:flex-nowrap">
+        <div className="flex min-w-0 flex-1 items-center gap-3.5">
           <span className={cn(TILE, "size-12 rounded-[10px] [&_svg]:scale-150", tile)}>{icon}</span>
           <div className="grid min-w-0 gap-1">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-2xl leading-tight font-bold tracking-[-0.01em]">{info.name}</h1>
               <TrustLabel provider={info} />
               {status && <SetupChip status={status} />}
@@ -188,14 +189,10 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
             <p className="text-muted-foreground">{info.summary}</p>
           </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {/* Before its first job here, the way in is connecting it; after, its dashboard. */}
-          {notSetUp && connectUrl ? (
-            <ExternalLink href={connectUrl}>Connect</ExternalLink>
-          ) : (
-            info.dashboardUrl && (
-              <ExternalLink href={info.dashboardUrl}>Open dashboard</ExternalLink>
-            )
+        <div className="flex shrink-0 gap-2">
+          {/* Before its first job here, connecting it is in Set up; after, its dashboard. */}
+          {!(notSetUp && connectUrl) && info.dashboardUrl && (
+            <ExternalLink href={info.dashboardUrl}>Open dashboard</ExternalLink>
           )}
           {info.docsUrl && <ExternalLink href={info.docsUrl}>Docs</ExternalLink>}
         </div>
@@ -249,7 +246,7 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
         {view === "overview" && (
           <div className="grid gap-8">
             {notSetUp ? (
-              <SetUp provider={provider} os={relayOs(catalog)} />
+              <SetUp provider={provider} os={relayOs(catalog)} connectUrl={connectUrl} />
             ) : (
               <div className="grid gap-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -346,7 +343,15 @@ function RouterLink() {
 }
 
 /** For a provider no job has used yet: the steps to send it a first job. */
-function SetUp({ provider, os }: { provider: string; os: string }) {
+function SetUp({
+  provider,
+  os,
+  connectUrl,
+}: {
+  provider: string;
+  os: string;
+  connectUrl: string | undefined;
+}) {
   const { name, example, setup } = providerInfo(provider);
   if (!example) return null;
   return (
@@ -356,7 +361,18 @@ function SetUp({ provider, os }: { provider: string; os: string }) {
         No jobs in this workspace have run on {name} yet. To send it one:
       </p>
       <ol className="grid list-decimal gap-3 pl-5 text-sm marker:text-muted-foreground">
-        {setup && <li>{setup}</li>}
+        {(setup || connectUrl) && (
+          <li>
+            <div className="grid justify-items-start gap-2.5">
+              <span>{setup ?? `Install ${name}'s GitHub App on your organization.`}</span>
+              {connectUrl && (
+                <ExternalLink href={connectUrl} primary>
+                  {`Connect ${name}`}
+                </ExternalLink>
+              )}
+            </div>
+          </li>
+        )}
         <li>
           Add {name} to your runner order on the <RouterLink /> page.
         </li>
@@ -372,9 +388,18 @@ function SetUp({ provider, os }: { provider: string; os: string }) {
   );
 }
 
-function ExternalLink({ href, children }: { href: string; children: string }) {
+function ExternalLink({
+  href,
+  primary = false,
+  children,
+}: {
+  href: string;
+  /** The page's main step, in the green primary style. */
+  primary?: boolean;
+  children: string;
+}) {
   return (
-    <Button asChild variant="outline">
+    <Button asChild variant={primary ? "default" : "outline"}>
       <a href={href} target="_blank" rel="noreferrer">
         {children}
         <ArrowUpRightIcon aria-hidden className="size-3.5" />
