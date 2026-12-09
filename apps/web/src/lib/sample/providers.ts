@@ -134,6 +134,11 @@ export function sampleProvidersOverview(
     hourly ? "hour" : bucketMs > DAY_MS ? "week" : "day",
     now - (count - 1) * bucketMs,
   );
+  // The same made-up value in [0, 1) for a bucket and provider every time the page loads.
+  const noise = (i: number, rank: number) => {
+    const x = Math.sin((origin / bucketMs + i) * 12.9898 + rank * 78.233) * 43758.5453;
+    return x - Math.floor(x);
+  };
   const buckets = Array.from({ length: count }, (_, i) => {
     const at = count === 1 ? 1 : i / (count - 1);
     // Weekends, and nights, are quiet.
@@ -148,9 +153,14 @@ export function sampleProvidersOverview(
     return {
       start: origin + i * bucketMs,
       minutes: Object.fromEntries(
-        providers.map((p) => {
+        providers.map((p, rank) => {
           const drift = SAMPLE_DRIFT[p.provider] ?? 0;
-          const wobble = 0.85 + 0.3 * Math.abs(Math.sin((i + 1) * (p.jobs % 7)));
+          // Real CI comes in bursts: busy days, quiet days, and smaller providers that only take
+          // jobs now and then.
+          const roll = noise(i, rank);
+          const burst = noise(i + 101, rank) > 0.85 ? 2.4 : 1;
+          const idle = rank > 0 && noise(i + 211, rank) < 0.1 + rank * 0.06;
+          const wobble = idle ? 0 : (0.35 + 1.3 * roll) * burst;
           const share = (1 + drift * (at - 0.5)) * wobble * quiet;
           return [p.provider, Math.round((p.billedMinutes / count) * share * growth)];
         }),

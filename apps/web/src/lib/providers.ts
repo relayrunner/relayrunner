@@ -31,7 +31,8 @@ export type PriceView = (typeof PRICE_VIEWS)[number]["value"];
 export const PROVIDER_RANGES: RangeOptions = {
   presets: ["24h", "7d", "14d", "30d", "week", "lastweek", "month", "lastmonth"],
 };
-export const PROVIDER_DEFAULT_RANGE: TimeRange = "month";
+// Rolling, so early in a month the charts still hold 30 days.
+export const PROVIDER_DEFAULT_RANGE: TimeRange = "30d";
 
 export function getProviderReport(provider: string, range: TimeRange) {
   return api<ProviderReport>(`/providers/${provider}?${rangeQuery(range)}`);

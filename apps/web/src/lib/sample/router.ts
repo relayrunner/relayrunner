@@ -5,7 +5,8 @@
 // can't stop at the free minutes yet, `no-groundbox` the same for Groundbox,
 // `sponsored-groundbox` a Groundbox team on a plan without free minutes, `boat` (connected) or
 // `no-boat` an uncapped Boat step, `boat-limit` a connected Boat step stopping at 80% of its plan's
-// included VM time, and `site` the order the site's screenshots show.
+// included VM time, `boat-rejected` a Boat connection whose token Boat refused, and `site` the
+// order the site's screenshots show.
 import { DEFAULT_RUNNER_ORDER, type FreeMinutesProvider } from "@relayrunner/runner-order";
 import type { FreeMinutes } from "../free-minutes.ts";
 import { sampleFreeMinutes } from "./free-minutes.ts";
@@ -56,7 +57,7 @@ function sampleWorkspaceOrder(): RunnerOrderResponse {
       },
       isDefault: false,
     };
-  if (sample === "boat" || sample === "no-boat")
+  if (sample === "boat" || sample === "no-boat" || sample === "boat-rejected")
     return {
       order: { steps: [{ key: "machine" }, { key: "boat" }, { key: "github" }] },
       isDefault: false,
@@ -98,13 +99,34 @@ export function sampleRouterFreeMinutes(provider: FreeMinutesProvider): FreeMinu
   return sampleFreeMinutes(provider, sample !== `no-${provider}`);
 }
 
-/** Depot connected and synced, plus Boat with `?sample=boat`. Boat and Groundbox connect through their sign-ins. */
+/**
+ * Depot connected and synced, plus Boat with `?sample=boat`, or Boat with a refused token with
+ * `?sample=boat-rejected`. Boat and Groundbox connect through their sign-ins.
+ */
 export function sampleRouterConnections() {
   const { connections } = sampleConnections();
   const signIn = ["boat" as const, "groundbox" as const];
-  if (!boatConnected(sampleParam())) return { connections, signIn };
+  const sample = sampleParam();
+  if (!boatConnected(sample) && sample !== "boat-rejected") return { connections, signIn };
+  const rejected = sample === "boat-rejected";
+  const day = 24 * 60 * 60_000;
   return {
-    connections: connections.map((c) => (c.provider === "boat" ? { ...c, connected: true } : c)),
+    connections: connections.map((c) =>
+      c.provider !== "boat"
+        ? c
+        : {
+            ...c,
+            connected: true,
+            ...(rejected && {
+              accountName: "acme",
+              tokenHint: "Boat sign-in",
+              lastSyncedAt: new Date(Date.now() - day).toISOString(),
+              failure: "token_rejected" as const,
+              error: "401 Unauthorized",
+              failedAt: new Date(Date.now() - day / 2).toISOString(),
+            }),
+          },
+    ),
     signIn,
   };
 }
