@@ -39,6 +39,8 @@ pub const MOST_NETWORKS: u32 = 63;
 pub struct Isolation {
     /// On Linux, the sandbox Docker runs jobs in. None on a Mac.
     pub sandbox: Option<linux::Sandbox>,
+    /// In a sandbox, the name servers each job asks directly (linux::host_dns).
+    pub dns: Vec<String>,
     pub base: String,
     pub image: String,
     pub local_network: bool,
@@ -481,6 +483,11 @@ pub async fn prepare(options: Prepare<'_>) -> Result<Isolation, Error> {
         crate::sys::total_memory().await,
     );
     Ok(Isolation {
+        dns: if sandbox.is_some() {
+            linux::host_dns()
+        } else {
+            Vec::new()
+        },
         sandbox,
         base,
         image,
@@ -679,6 +686,8 @@ pub fn run_args(
                 "seccomp=unconfined",
                 "--shm-size",
                 "2g",
+                "-e",
+                &format!("RELAYRUNNER_DNS={}", isolation.dns.join(" ")),
             ]
             .map(String::from),
         ),
@@ -796,8 +805,8 @@ mod tests {
     fn tags_job_images_by_what_builds_them() {
         // A change to the Dockerfile or start script changes the tag, so the image is built again.
         let base = "ghcr.io/actions/actions-runner:2.330.0";
-        assert_eq!(job_image(base, true), "relayrunner-runner:88de6cc7de80");
-        assert_eq!(job_image(base, false), "relayrunner-runner:727f72f02946");
+        assert_eq!(job_image(base, true), "relayrunner-runner:1dd3ce40459b");
+        assert_eq!(job_image(base, false), "relayrunner-runner:12ed12ee42f6");
     }
 
     #[test]
@@ -856,6 +865,7 @@ mod tests {
         assert_eq!(container_name("RT_1.ab"), "relayrunner-rt-1-ab");
         let isolation = Isolation {
             sandbox: None,
+            dns: Vec::new(),
             base: "b".into(),
             image: "relayrunner-runner:x".into(),
             local_network: true,
@@ -876,11 +886,12 @@ mod tests {
         // On Linux, Docker runs the job under the sandbox's runtime.
         let sandboxed = Isolation {
             sandbox: Some(linux::Sandbox::Gvisor),
+            dns: vec!["10.0.0.2".into(), "1.1.1.1".into()],
             ..isolation.clone()
         };
         assert_eq!(
             run_args("rt_1", 1, &sandboxed, None).join(" "),
-            "run --rm --name relayrunner-rt-1 --cpus 4 --memory 8g -e RUNNER_JIT_CONFIG -e ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT=false --runtime relayrunner-gvisor --security-opt seccomp=unconfined --shm-size 2g --network relayrunner-slot-1 -e RELAYRUNNER_LOCAL_NETWORK=1 --user 0 --cap-add ALL relayrunner-runner:x /usr/local/bin/relayrunner-start"
+            "run --rm --name relayrunner-rt-1 --cpus 4 --memory 8g -e RUNNER_JIT_CONFIG -e ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT=false --runtime relayrunner-gvisor --security-opt seccomp=unconfined --shm-size 2g -e RELAYRUNNER_DNS=10.0.0.2 1.1.1.1 --network relayrunner-slot-1 -e RELAYRUNNER_LOCAL_NETWORK=1 --user 0 --cap-add ALL relayrunner-runner:x /usr/local/bin/relayrunner-start"
         );
         // A slot without a network of its own runs on Apple's default network.
         assert!(!run_args("rt_1", 2, &isolation, None).contains(&"--network".to_string()));

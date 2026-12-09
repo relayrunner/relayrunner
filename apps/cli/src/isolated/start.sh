@@ -1,5 +1,12 @@
 #!/bin/sh
 set -eu
+# Docker's resolver for a job's own network sits at 127.0.0.11 behind iptables rules that gVisor's
+# network never sees, so in a sandbox the job asks this machine's name servers directly.
+if [ -n "${RELAYRUNNER_DNS:-}" ] && grep -q '^nameserver 127\.0\.0\.11' /etc/resolv.conf; then
+  { grep -v '^nameserver' /etc/resolv.conf; for ns in $RELAYRUNNER_DNS; do echo "nameserver $ns"; done; } >/tmp/resolv.conf
+  cat /tmp/resolv.conf >/etc/resolv.conf
+  rm -f /tmp/resolv.conf
+fi
 drop=""
 if [ "${RELAYRUNNER_LOCAL_NETWORK:-}" != 1 ]; then
   drop="--bounding-set -net_admin,-net_raw"

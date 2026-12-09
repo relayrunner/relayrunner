@@ -268,6 +268,37 @@ pub fn firewall_command(state: Option<&str>) -> Result<(), crate::error::Error> 
     Ok(())
 }
 
+/// The name servers jobs in a sandbox use. Docker answers lookups on a job's own network from a
+/// resolver at 127.0.0.11 that it reaches with iptables rules gVisor's network never sees, so
+/// start.sh writes these into the job's resolv.conf instead. They're this machine's upstream
+/// servers, as Docker picks them for its default network: systemd-resolved's own list when it
+/// runs, never a loopback address, and Google's when nothing else is left.
+pub fn host_dns() -> Vec<String> {
+    let read = |path: &str| std::fs::read_to_string(path).unwrap_or_default();
+    upstream_dns(
+        &read("/run/systemd/resolve/resolv.conf"),
+        &read("/etc/resolv.conf"),
+    )
+}
+
+fn upstream_dns(resolved: &str, etc: &str) -> Vec<String> {
+    let servers = |conf: &str| -> Vec<String> {
+        conf.lines()
+            .filter_map(|l| l.trim().strip_prefix("nameserver"))
+            .map(str::trim)
+            .filter(|ip| {
+                ip.parse::<std::net::Ipv4Addr>()
+                    .is_ok_and(|ip| !ip.is_loopback())
+            })
+            .map(String::from)
+            .collect()
+    };
+    [servers(resolved), servers(etc)]
+        .into_iter()
+        .find(|s| !s.is_empty())
+        .unwrap_or_else(|| vec!["8.8.8.8".into(), "8.8.4.4".into()])
+}
+
 /// Whether Docker's config names our gVisor runtime, without asking Docker: for checks that can't
 /// wait on it.
 pub fn sandbox_registered() -> bool {
@@ -441,6 +472,19 @@ mod tests {
             "runsc install --runtime relayrunner-gvisor -- --net-raw --allow-packet-socket-write --allow-suid"
         ));
         assert!(setup_script(false).contains("sha512sum -c gvisor.tar.bz2.sha512"));
+    }
+
+    #[test]
+    fn finds_upstream_name_servers() {
+        let stub = "nameserver 127.0.0.53\noptions edns0\n";
+        let resolved =
+            "# managed\nnameserver 10.0.0.2\nnameserver 2001:db8::1\nnameserver 1.1.1.1\n";
+        assert_eq!(upstream_dns(resolved, stub), ["10.0.0.2", "1.1.1.1"]);
+        assert_eq!(
+            upstream_dns("", "nameserver 192.168.1.1\n"),
+            ["192.168.1.1"]
+        );
+        assert_eq!(upstream_dns("", stub), ["8.8.8.8", "8.8.4.4"]);
     }
 
     #[test]
