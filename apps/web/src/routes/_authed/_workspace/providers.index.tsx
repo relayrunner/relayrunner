@@ -141,7 +141,8 @@ function ProvidersPage() {
             <HostedRunnersTable
               connected={connected}
               status={
-                setup && ((id) => <SetupChip status={setupStatus(setup, id, ranOn.has(id))} />)
+                setup &&
+                ((id) => <SetupChip provider={id} status={setupStatus(setup, id, ranOn.has(id))} />)
               }
             />
           </SectionBoundary>

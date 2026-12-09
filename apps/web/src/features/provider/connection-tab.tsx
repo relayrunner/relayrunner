@@ -4,7 +4,7 @@ import { providerPlans } from "@relayrunner/providers";
 import type { RunnerStep } from "@relayrunner/runner-order";
 import { isFreeMinutesProvider } from "@relayrunner/runner-order";
 import { Link } from "@tanstack/react-router";
-import { ArrowUpRightIcon, CheckIcon, CircleDashedIcon } from "lucide-react";
+import { ArrowUpRightIcon, CheckIcon, CircleDashedIcon, TriangleAlertIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { IncludedMinutes } from "@/components/actions-minutes";
 import { SectionBoundary } from "@/components/error-boundary";
@@ -24,16 +24,30 @@ export function Mark({ done }: { done: boolean }) {
   );
 }
 
-/** "Connected", or how many of its setup steps are done, beside the provider's name. */
-export function SetupChip({ status }: { status: SetupStatus }) {
+const CHIP =
+  "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs whitespace-nowrap";
+
+/**
+ * "Connected", or how many of its setup steps are done, beside the provider's name. When the
+ * provider stopped accepting its token, "Reconnect" instead, linking to the Connection tab.
+ */
+export function SetupChip({ provider, status }: { provider: string; status: SetupStatus }) {
+  if (status.rejected)
+    return (
+      <Link
+        to="/providers/$provider"
+        params={{ provider }}
+        search={{ view: "connection" }}
+        className={cn(CHIP, "border-run/40 text-run hover:bg-run/10")}
+        title={`${providerInfo(provider).name} stopped accepting the token. Paste a new one or sign in again.`}
+      >
+        <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
+        Reconnect
+      </Link>
+    );
   const done = status.done === status.total;
   return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs whitespace-nowrap",
-        done ? "text-foreground" : "border-dashed text-muted-foreground",
-      )}
-    >
+    <span className={cn(CHIP, done ? "text-foreground" : "border-dashed text-muted-foreground")}>
       <Mark done={done} />
       {done ? "Connected" : `Set up ${status.done} of ${status.total}`}
     </span>

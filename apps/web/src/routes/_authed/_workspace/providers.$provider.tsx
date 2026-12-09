@@ -184,7 +184,7 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-2xl leading-tight font-bold tracking-[-0.01em]">{info.name}</h1>
               <TrustLabel provider={info} />
-              {status && <SetupChip status={status} />}
+              {status && <SetupChip provider={provider} status={status} />}
             </div>
             <p className="text-muted-foreground">{info.summary}</p>
           </div>

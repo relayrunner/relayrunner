@@ -108,6 +108,7 @@ export function RunnerOrderEditor({
   machines,
   accounts,
   freeMinutes = {},
+  rejectedTokens = [],
   installedApps = null,
   spend = null,
   above = null,
@@ -134,6 +135,8 @@ export function RunnerOrderEditor({
    * null when it couldn't be read.
    */
   freeMinutes?: FreeMinutesByProvider;
+  /** Providers whose account link's token they stopped accepting. */
+  rejectedTokens?: readonly string[];
   /** The providers whose GitHub App the org has installed, or null when we can't tell. */
   installedApps?: HostedProviderId[] | null;
   /**
@@ -267,6 +270,7 @@ export function RunnerOrderEditor({
                       limits={limits}
                       machines={machines}
                       freeMinutes={freeMinutes}
+                      tokenRejected={rejectedTokens.includes(step.key)}
                       spend={spend}
                       appMissing={appMissing(step.key, installedApps)}
                       onChange={(next) =>
@@ -582,6 +586,7 @@ function StepRow({
   limits,
   machines,
   freeMinutes,
+  tokenRejected,
   spend,
   appMissing,
   onChange,
@@ -606,6 +611,8 @@ function StepRow({
   limits: LimitAvailability;
   machines: Machine[] | null;
   freeMinutes: FreeMinutesByProvider;
+  /** The provider stopped accepting its account link's token. */
+  tokenRejected: boolean;
   spend: Partial<Record<HostedProviderId, number>> | null;
   /** A hosted provider whose GitHub App the org doesn't have, so its runners never start. */
   appMissing: boolean;
@@ -627,7 +634,8 @@ function StepRow({
   const skip = verdict?.skip ?? null;
   const limited = "limit" in step && !!step.limit;
   const warning =
-    limited && isFreeMinutesProvider(step.key) ? freeMinutesWarning(step.key, free) : null;
+    (limited && isFreeMinutesProvider(step.key) ? freeMinutesWarning(step.key, free) : null) ??
+    (tokenRejected ? rejectedTokenWarning(step.key) : null);
   const account = githubAccount(accounts);
   const unapplied =
     limited &&
@@ -1414,6 +1422,18 @@ function freeMinutesWarning(
       };
     }
   }
+}
+
+/** A step whose provider stopped accepting its token, whether or not the step has a limit. */
+function rejectedTokenWarning(key: RunnerKey): { text: string; setUp: string } {
+  const label = RUNNER_LABELS[key];
+  const lost =
+    key === "boat"
+      ? `so its start limits aren't read and the Router can't tell when ${label} runs out.`
+      : isFreeMinutesProvider(key)
+        ? "so its free minutes aren't counted."
+        : "so its usage isn't read.";
+  return { text: `${label} stopped accepting the token, ${lost}`, setUp: "Reconnect" };
 }
 
 /** "Groundbox's sponsored plan", or "Groundbox's plan" when the plan wasn't given. */
