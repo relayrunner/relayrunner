@@ -10,7 +10,7 @@ import { IncludedMinutes } from "@/components/actions-minutes";
 import { SectionBoundary } from "@/components/error-boundary";
 import { Button } from "@/components/ui/button";
 import { providerInfo } from "@/lib/provider-catalog";
-import type { ProviderConnection } from "@/lib/provider-connections";
+import { type ProviderConnection, signInConnectUrl } from "@/lib/provider-connections";
 import { cn } from "@/lib/utils";
 import { AccountConnection } from "./account";
 import { type ProviderSetup, type SetupStatus, setupStatus } from "./setup";
@@ -51,6 +51,64 @@ export function SetupChip({ provider, status }: { provider: string; status: Setu
       <Mark done={done} />
       {done ? "Connected" : `Set up ${status.done} of ${status.total}`}
     </span>
+  );
+}
+
+/**
+ * Across the top of a provider's Overview while the provider refuses its token, so nobody has to
+ * find the Connection tab to fix it. Null otherwise.
+ */
+export function ReconnectBanner({
+  provider,
+  status,
+  signIn,
+  manager,
+}: {
+  provider: string;
+  status: SetupStatus;
+  /** It connects through its own sign-in, so reconnecting is one trip there. */
+  signIn: boolean;
+  manager: boolean;
+}) {
+  if (!status.rejected || !status.account) return null;
+  const { name } = providerInfo(provider);
+  return (
+    <div
+      role="alert"
+      className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl border border-run/40 bg-run/10 px-4 py-3 text-sm"
+    >
+      {/* On a phone the button drops under the text rather than squeezing it. */}
+      <div className="flex min-w-64 flex-1 items-start gap-3">
+        <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-run" />
+        <div className="grid min-w-0 gap-0.5">
+          <p className="font-medium">{name} stopped accepting its token</p>
+          <p className="text-muted-foreground">
+            {manager
+              ? `Reconnect it so the Router can read ${name}'s usage and limits again.`
+              : `An owner or admin needs to reconnect it so the Router can read ${name}'s usage and limits again.`}
+          </p>
+        </div>
+      </div>
+      {manager &&
+        (signIn ? (
+          <Button asChild size="sm" className="shrink-0">
+            <a
+              href={signInConnectUrl(
+                status.account.provider,
+                `${window.location.pathname}?view=connection`,
+              )}
+            >
+              Reconnect {name}
+            </a>
+          </Button>
+        ) : (
+          <Button asChild size="sm" className="shrink-0">
+            <Link to="/providers/$provider" params={{ provider }} search={{ view: "connection" }}>
+              Paste a new token
+            </Link>
+          </Button>
+        ))}
+    </div>
   );
 }
 
