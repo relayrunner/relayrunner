@@ -239,6 +239,9 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
     if asked && let Some(reason) = isolated::unsupported_reason().await {
         return Err(Error::new("ISOLATED_UNSUPPORTED", reason));
     }
+    if args.macos && host_os != "macos" {
+        return Err(Error::new("USAGE", "--macos only works on a Mac."));
+    }
     let state = if asked || args.isolated == Some(false) {
         None
     } else {
@@ -359,11 +362,16 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
         })
         .await?;
         log(&format!(
-            "Each job runs in its own Linux VM with {} CPUs and {} GB of memory.",
-            isolation.cpus, isolation.memory_gb
+            "Each job runs in its own {} with {} CPUs and {} GB of memory.",
+            isolated::noun(&isolation),
+            isolation.cpus,
+            isolation.memory_gb
         ));
         if isolation.local_network {
-            log("Jobs can reach this Mac and your local network.");
+            log(&format!(
+                "Jobs can reach {} and your local network.",
+                isolated::this_machine()
+            ));
         }
         if isolation.cache.is_some() {
             log(&format!(
@@ -375,7 +383,7 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
             "If something goes wrong, {} has the details.",
             debug.path.display()
         ));
-        if !args.macos {
+        if !args.macos && host_os == "macos" {
             log(
                 "Jobs run in a Linux VM on this Mac. To take macOS jobs too, run `relayrunner connect --macos`.",
             );
@@ -396,7 +404,11 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
         let r = runners.clone();
         let runner = blocking(move || install::ensure(&r, &events::log)).await?;
         use_runner(&current, &runner, slots).await?;
-        if let Some(hint) = state.filter(|_| !use_vms).and_then(isolated::setup_hint) {
+        let reason = isolated::unsupported_reason().await;
+        if let Some(hint) = state
+            .filter(|_| !use_vms)
+            .and_then(|s| isolated::setup_hint(s, reason))
+        {
             crate::ui::warn(&hint);
         }
         if args.macos {

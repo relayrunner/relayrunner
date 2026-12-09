@@ -1,7 +1,9 @@
-//! Isolated jobs: each job runs in its own Linux VM with Apple's `container` tool, from GitHub's
-//! runner image. The only part of the Mac a VM sees is its repo's tool cache (cache.rs).
+//! Isolated jobs: each job runs from GitHub's runner image in a Linux VM of its own, with Apple's
+//! `container` tool on a Mac, or in a sandbox through Docker on Linux (linux.rs). The only part of
+//! the machine a job sees is its repo's tool cache (cache.rs).
 
 pub mod cache;
+pub mod linux;
 
 use crate::error::Error;
 use sha2::{Digest, Sha256};
@@ -35,6 +37,8 @@ pub const MOST_NETWORKS: u32 = 63;
 
 #[derive(Debug, Clone)]
 pub struct Isolation {
+    /// On Linux, the sandbox Docker runs jobs in. None on a Mac.
+    pub sandbox: Option<linux::Sandbox>,
     pub base: String,
     pub image: String,
     pub local_network: bool,
@@ -54,11 +58,35 @@ pub enum State {
     Stopped,
     Missing,
     Unsupported,
+    /// Linux: Docker runs, but this user can't reach it.
+    NoAccess,
+    /// Linux: Docker works, with no sandbox runtime for jobs.
+    NoSandbox,
 }
 
-/// Why jobs can't run in VMs here, or None. Apple's tool needs Apple silicon and macOS 26
-/// (Darwin 25).
+/// What each job runs in, for what `connect` says.
+pub fn noun(isolation: &Isolation) -> &'static str {
+    isolation
+        .sandbox
+        .as_ref()
+        .map_or("Linux VM", linux::Sandbox::noun)
+}
+
+/// This machine, as `connect` names it.
+pub fn this_machine() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "this Mac"
+    } else {
+        "this machine"
+    }
+}
+
+/// Why jobs can't run isolated here, or None. Apple's tool needs Apple silicon and macOS 26
+/// (Darwin 25). On Linux, whether Docker and a sandbox are set up is the state's business.
 pub async fn unsupported_reason() -> Option<&'static str> {
+    if cfg!(target_os = "linux") {
+        return None;
+    }
     if !cfg!(target_os = "macos") {
         return Some("Running jobs in VMs needs a Mac with Apple silicon and macOS 26 or later.");
     }
@@ -78,6 +106,9 @@ pub async fn unsupported_reason() -> Option<&'static str> {
 }
 
 pub async fn state() -> State {
+    if cfg!(target_os = "linux") {
+        return linux::detect().await.state();
+    }
     if unsupported_reason().await.is_some() {
         return State::Unsupported;
     }
@@ -88,14 +119,24 @@ pub async fn state() -> State {
     }
 }
 
-/// What `connect` says when jobs run on the Mac itself because VMs aren't set up.
-pub fn setup_hint(state: State) -> Option<String> {
+/// What `connect` says when jobs run on the machine itself because isolation isn't set up. Every
+/// state but Ready gets one, so jobs never run on the host without a warning.
+pub fn setup_hint(state: State, reason: Option<&str>) -> Option<String> {
+    if cfg!(target_os = "linux") {
+        return linux::setup_hint(state);
+    }
     let step = match state {
         State::Missing => format!(
             "install Apple's container tool from {RELEASES} and run `container system start`"
         ),
         State::Stopped => "run `container system start`".into(),
-        _ => return None,
+        State::Ready => return None,
+        _ => {
+            return Some(format!(
+                "Jobs run on this Mac itself, where they can read your files. Only take jobs from repos you trust.{}",
+                reason.map(|r| format!(" {r}")).unwrap_or_default()
+            ));
+        }
     };
     Some(format!(
         "Jobs run on this Mac itself, where they can read your files. To run each job in its own Linux VM, {step}."
@@ -155,7 +196,7 @@ pub fn dockerfile(base: &str, tools: bool) -> String {
   && echo "deb [arch=$(dpkg --print-architecture) signed-by={GH_KEYRING}] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list \
   && apt-get update && apt-get install -y --no-install-recommends {TOOLS} \
   && apt-get clean && rm -rf /var/lib/apt/lists/*
-RUN node=$(ls -d /home/runner/externals/node[0-9]* 2>/dev/null | sort -V | tail -n 1) \
+RUN node=$(ls -d /home/runner/externals/node[0-9]* 2>/dev/null | grep -v _alpine | sort -V | tail -n 1) \
   && {{ [ -z "$node" ] || {{ ln -sf "$node"/bin/* /usr/local/bin/ \
     && echo prefix=/usr/local > "$node"/lib/node_modules/npm/npmrc \
     && mkdir -p /usr/local/lib/node_modules \
@@ -286,8 +327,32 @@ pub async fn prepare(options: Prepare<'_>) -> Result<Isolation, Error> {
             format!("{message} Details are in {}.", options.debug.path.display()),
         )
     };
-    let (status, _) = call(&["system", "status"], debug, false).await;
-    call(&["--version"], debug, false).await;
+    let sandbox = if cfg!(target_os = "linux") {
+        call(&["--version"], debug, false).await;
+        match linux::detect().await {
+            linux::Docker::Ready(sandbox) => Some(sandbox),
+            other => {
+                let hint = linux::setup_hint(other.state()).unwrap_or_default();
+                return Err(Error::new(
+                    "ISOLATED_SETUP",
+                    hint.replace(
+                        "Jobs run on this machine itself, where they can read your files. To run each job in a sandbox of its own, ",
+                        "To run each job in a sandbox, ",
+                    ),
+                ));
+            }
+        }
+    } else {
+        None
+    };
+    let (status, _) = if sandbox.is_some() {
+        (Some(0), String::new())
+    } else {
+        call(&["system", "status"], debug, false).await
+    };
+    if sandbox.is_none() {
+        call(&["--version"], debug, false).await;
+    }
     match status {
         None => {
             return Err(Error::new(
@@ -330,15 +395,21 @@ pub async fn prepare(options: Prepare<'_>) -> Result<Isolation, Error> {
     let dns_check = format!(
         "for try in 1 2 3 4 5; do\n  RES_OPTIONS=\"timeout:1 attempts:1\" getent ahostsv4 github.com >/dev/null && exit 0\ndone\nexit {NO_DNS}"
     );
-    if call(
-        &["run", "--rm", &base, "sh", "-c", &dns_check],
-        debug,
-        false,
-    )
-    .await
-    .0 == Some(NO_DNS)
-    {
-        return Err(fail("ISOLATED_DNS", dns_message(&base)));
+    let mut check = vec!["run", "--rm"];
+    if let Some(sandbox) = &sandbox {
+        check.extend(["--runtime", sandbox.runtime()]);
+    }
+    check.extend([base.as_str(), "sh", "-c", &dns_check]);
+    if call(&check, debug, false).await.0 == Some(NO_DNS) {
+        let message = if sandbox.is_some() {
+            format!(
+                "Sandboxed containers on this machine can't look up hostnames, though the machine itself can. Check Docker's DNS settings, then run `relayrunner connect` again.\n\nTo check, this should print an address:\n  docker run --rm --runtime {} {base} getent ahostsv4 github.com",
+                sandbox.as_ref().map_or("", linux::Sandbox::runtime)
+            )
+        } else {
+            dns_message(&base)
+        };
+        return Err(fail("ISOLATED_DNS", message));
     }
     let tools = options.image.is_none();
     let image = job_image(&base, tools);
@@ -369,15 +440,17 @@ pub async fn prepare(options: Prepare<'_>) -> Result<Isolation, Error> {
         };
         let _ = std::fs::remove_dir_all(&context);
         // The build leaves Apple's builder VM behind; it comes back by itself when needed.
-        call(&["builder", "stop"], debug, false).await;
-        call(&["builder", "delete"], debug, false).await;
+        if sandbox.is_none() {
+            call(&["builder", "stop"], debug, false).await;
+            call(&["builder", "delete"], debug, false).await;
+        }
         if build.0 != Some(0) {
             let dns = [
                 "Temporary failure resolving",
                 "Could not resolve host",
                 "Name or service not known",
             ];
-            if dns.iter().any(|d| build.1.contains(d)) {
+            if sandbox.is_none() && dns.iter().any(|d| build.1.contains(d)) {
                 return Err(fail("ISOLATED_DNS", dns_message(&base)));
             }
             return Err(fail(
@@ -396,7 +469,7 @@ pub async fn prepare(options: Prepare<'_>) -> Result<Isolation, Error> {
         options.log,
     )
     .await;
-    let networks = slot_networks(options.slots, debug, options.log).await;
+    let networks = slot_networks(options.slots, sandbox.is_some(), debug, options.log).await;
     let cores = crate::sys::cpu_count();
     let (cpus, memory_gb) = vm_size(
         options.slots,
@@ -405,6 +478,7 @@ pub async fn prepare(options: Prepare<'_>) -> Result<Isolation, Error> {
         crate::sys::total_memory().await,
     );
     Ok(Isolation {
+        sandbox,
         base,
         image,
         local_network: options.local_network,
@@ -434,10 +508,16 @@ fn network_subnet_v6(slot: u32) -> String {
 /// as every job did before.
 async fn slot_networks(
     slots: u32,
+    docker: bool,
     debug: Option<&DebugLog>,
     log: &(dyn Fn(&str) + Sync),
 ) -> Vec<Option<String>> {
-    let (_, listed) = call(&["network", "list", "--quiet"], debug, false).await;
+    let list: &[&str] = if docker {
+        &["network", "ls", "--format", "{{.Name}}"]
+    } else {
+        &["network", "list", "--quiet"]
+    };
+    let (_, listed) = call(list, debug, false).await;
     let listed: Vec<&str> = listed.lines().map(str::trim).collect();
     for name in &listed {
         let extra = name
@@ -445,14 +525,15 @@ async fn slot_networks(
             .and_then(|n| n.parse::<u32>().ok())
             .is_some_and(|n| n > slots.min(MOST_NETWORKS));
         if extra {
-            call(&["network", "delete", name], debug, false).await;
+            let delete = if docker { "rm" } else { "delete" };
+            call(&["network", delete, name], debug, false).await;
         }
     }
     let mut networks = Vec::new();
     for slot in 1..=slots {
         let name = network_name(slot);
         let made = slot <= MOST_NETWORKS
-            && (listed.contains(&name.as_str()) || create_network(slot, debug).await);
+            && (listed.contains(&name.as_str()) || create_network(slot, docker, debug).await);
         networks.push(made.then_some(name));
     }
     let shared: Vec<String> = (1..=slots)
@@ -462,14 +543,22 @@ async fn slot_networks(
         .collect();
     if !shared.is_empty() {
         log(&format!(
-            "Couldn't give slot {} a network of its own, so jobs there share one with other VMs on this Mac.",
-            shared.join(", ")
+            "Couldn't give slot {} a network of its own, so jobs there share one with other jobs on {}.",
+            shared.join(", "),
+            this_machine()
         ));
     }
     networks
 }
 
-async fn create_network(slot: u32, debug: Option<&DebugLog>) -> bool {
+/// On Linux, Docker picks each network's addresses from its own pools, which it keeps clear of
+/// the machine's networks. Docker keeps its bridge networks apart, as Apple's tool does.
+async fn create_network(slot: u32, docker: bool, debug: Option<&DebugLog>) -> bool {
+    if docker {
+        let name = network_name(slot);
+        let args = ["network", "create", "--label", "app.relayrunner=1", &name];
+        return call(&args, debug, false).await.0 == Some(0);
+    }
     let args = [
         "network",
         "create",
@@ -493,6 +582,11 @@ async fn prune(
     debug: Option<&DebugLog>,
     log: &(dyn Fn(&str) + Sync),
 ) {
+    let delete = if cfg!(target_os = "linux") {
+        "rm"
+    } else {
+        "delete"
+    };
     let recorded: Vec<String> = std::fs::read_to_string(file)
         .ok()
         .and_then(|t| serde_json::from_str::<Vec<serde_json::Value>>(&t).ok())
@@ -504,7 +598,7 @@ async fn prune(
         .unwrap_or_default();
     for image in &recorded {
         if !in_use.contains(image)
-            && call(&["image", "delete", image], debug, false).await.0 == Some(0)
+            && call(&["image", delete, image], debug, false).await.0 == Some(0)
         {
             log(&format!("Removed the old image {image}."));
         }
@@ -551,8 +645,6 @@ pub fn run_args(
         &isolation.cpus.to_string(),
         "--memory",
         &format!("{}g", isolation.memory_gb),
-        "--progress",
-        "none",
         "-e",
         "RUNNER_JIT_CONFIG",
         "-e",
@@ -560,6 +652,22 @@ pub fn run_args(
     ]
     .map(String::from)
     .into();
+    match &isolation.sandbox {
+        // Docker's seccomp profile would block what Docker inside the job needs. In a sandbox it
+        // only filters calls to the sandbox's own kernel, never this machine's.
+        Some(sandbox) => args.extend(
+            [
+                "--runtime",
+                sandbox.runtime(),
+                "--security-opt",
+                "seccomp=unconfined",
+                "--shm-size",
+                "2g",
+            ]
+            .map(String::from),
+        ),
+        None => args.extend(["--progress".into(), "none".into()]),
+    }
     if let Some(Some(network)) = isolation.networks.get(slot as usize - 1) {
         args.extend(["--network".into(), network.clone()]);
     }
@@ -582,8 +690,10 @@ pub fn run_args(
             format!("RELAYRUNNER_CACHE={access}"),
         ]);
         // The start script loop-mounts it at /var/lib/docker. A colon would split the volume.
+        // gVisor can't mount disk images, so Docker there starts empty, as on GitHub's runners.
         if let Some(disk) = lease.docker.as_ref().map(|d| d.display().to_string())
             && !disk.contains(':')
+            && isolation.sandbox != Some(linux::Sandbox::Gvisor)
         {
             args.extend(["-v".into(), format!("{disk}:{DOCKER_DISK}")]);
         }
@@ -606,15 +716,27 @@ pub fn run_args(
 /// VM's processes are still being killed, so it gets a second try.
 pub async fn cleanup(route_id: &str, isolation: &Arc<Isolation>) {
     let name = container_name(route_id);
-    let args = ["delete", "--force", name.as_str()];
+    let delete = if isolation.sandbox.is_some() {
+        "rm"
+    } else {
+        "delete"
+    };
+    let args = [delete, "--force", name.as_str()];
     if call(&args, Some(&isolation.debug), false).await.0 != Some(0) {
         call(&args, Some(&isolation.debug), false).await;
     }
 }
 
-/// Apple's `container` CLI. Tests point RELAYRUNNER_CONTAINER at a stand-in.
+/// Apple's `container` CLI on a Mac, Docker's on Linux. Tests point RELAYRUNNER_CONTAINER at a
+/// stand-in.
 pub fn container_command() -> String {
-    std::env::var("RELAYRUNNER_CONTAINER").unwrap_or_else(|_| "container".into())
+    std::env::var("RELAYRUNNER_CONTAINER").unwrap_or_else(|_| {
+        if cfg!(target_os = "linux") {
+            "docker".into()
+        } else {
+            "container".into()
+        }
+    })
 }
 
 /// Runs a `container` command to the end and logs it. (exit code or None when it couldn't start,
@@ -658,8 +780,8 @@ mod tests {
     fn tags_job_images_by_what_builds_them() {
         // A change to the Dockerfile or start script changes the tag, so the image is built again.
         let base = "ghcr.io/actions/actions-runner:2.330.0";
-        assert_eq!(job_image(base, true), "relayrunner-runner:19cae825fde5");
-        assert_eq!(job_image(base, false), "relayrunner-runner:75bc012268f2");
+        assert_eq!(job_image(base, true), "relayrunner-runner:88de6cc7de80");
+        assert_eq!(job_image(base, false), "relayrunner-runner:727f72f02946");
     }
 
     #[test]
@@ -717,6 +839,7 @@ mod tests {
     fn names_containers_and_builds_run_args() {
         assert_eq!(container_name("RT_1.ab"), "relayrunner-rt-1-ab");
         let isolation = Isolation {
+            sandbox: None,
             base: "b".into(),
             image: "relayrunner-runner:x".into(),
             local_network: true,
@@ -732,7 +855,16 @@ mod tests {
         let args = run_args("rt_1", 1, &isolation, None).join(" ");
         assert_eq!(
             args,
-            "run --rm --name relayrunner-rt-1 --cpus 4 --memory 8g --progress none -e RUNNER_JIT_CONFIG -e ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT=false --network relayrunner-slot-1 -e RELAYRUNNER_LOCAL_NETWORK=1 --user 0 --cap-add ALL relayrunner-runner:x /usr/local/bin/relayrunner-start"
+            "run --rm --name relayrunner-rt-1 --cpus 4 --memory 8g -e RUNNER_JIT_CONFIG -e ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT=false --progress none --network relayrunner-slot-1 -e RELAYRUNNER_LOCAL_NETWORK=1 --user 0 --cap-add ALL relayrunner-runner:x /usr/local/bin/relayrunner-start"
+        );
+        // On Linux, Docker runs the job under the sandbox's runtime.
+        let sandboxed = Isolation {
+            sandbox: Some(linux::Sandbox::Gvisor),
+            ..isolation.clone()
+        };
+        assert_eq!(
+            run_args("rt_1", 1, &sandboxed, None).join(" "),
+            "run --rm --name relayrunner-rt-1 --cpus 4 --memory 8g -e RUNNER_JIT_CONFIG -e ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT=false --runtime relayrunner-gvisor --security-opt seccomp=unconfined --shm-size 2g --network relayrunner-slot-1 -e RELAYRUNNER_LOCAL_NETWORK=1 --user 0 --cap-add ALL relayrunner-runner:x /usr/local/bin/relayrunner-start"
         );
         // A slot without a network of its own runs on Apple's default network.
         assert!(!run_args("rt_1", 2, &isolation, None).contains(&"--network".to_string()));

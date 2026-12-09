@@ -1,5 +1,5 @@
 //! `relayrunner` in Rust: `connect` (with sign-in, runner install and updates, and VMs), `init`,
-//! `login`, `whoami`, `pause`, `resume`, `share`, `workspaces`, `firewall`, `history`, `jobs`,
+//! `login`, `whoami`, `pause`, `resume`, `share`, `workspaces`, `firewall`, `sandbox`, `history`, `jobs`,
 //! `benchmark` (once `eval`), `blacksmith` and `feedback`. It shares ~/.relayrunner with older (TypeScript) versions.
 
 mod agent_auth;
@@ -236,6 +236,12 @@ const COMMANDS: &[Command] = &[
         &[],
     ),
     (
+        "sandbox",
+        "Show whether jobs on this Linux machine run in a sandbox, or set gVisor up for them with sudo.",
+        "relayrunner sandbox [setup]",
+        &[],
+    ),
+    (
         "cache",
         "Show the tool caches that jobs in VMs keep for each repo, or clear one repo's or all of them.",
         "relayrunner cache [--json] | relayrunner cache clear [OWNER/NAME]",
@@ -460,6 +466,13 @@ async fn main() {
         "blacksmith" => plain(move || blacksmith::command(&signed_in()?, &rest)).await,
         "feedback" => plain(move || feedback::command(&signed_in()?, &rest)).await,
         "firewall" => match firewall::command(rest.first().map(String::as_str)).await {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("{e}");
+                1
+            }
+        },
+        "sandbox" => match isolated::linux::command(rest.first().map(String::as_str)).await {
             Ok(()) => 0,
             Err(e) => {
                 eprintln!("{e}");
