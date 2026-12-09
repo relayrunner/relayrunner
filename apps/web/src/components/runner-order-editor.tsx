@@ -336,7 +336,7 @@ export function RunnerOrderEditor({
                   <AddItem
                     key={id}
                     runner={id}
-                    note="Sandboxes in your own account, once connected in Settings › Providers"
+                    note="Sandboxes in your own Modal account"
                     disabled={steps.some((step) => step.key === id)}
                     onSelect={() => addStep(id)}
                   />

@@ -155,7 +155,7 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
   usePageTitle(info.name);
   const catalog = reportCatalog(report);
   // Nothing ran here in the widest range: lead with how to start instead of empty numbers.
-  const [notSetUp] = useState(unused && !!info.example);
+  const [notSetUp] = useState(unused && (!!info.example || isSandboxProvider(provider)));
   const { icon, tile } = providerStyle(provider);
   const connectUrl = providerPlans(provider)?.connectUrl;
   // Hosted providers with a label per size can run a workflow as an evaluation.
@@ -255,7 +255,13 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
 
         {view === "overview" && (
           <div className="grid gap-8">
-            {notSetUp ? (
+            {notSetUp && isSandboxProvider(provider) ? (
+              <SandboxSetUp
+                provider={provider}
+                os={relayOs(catalog)}
+                connected={setup?.modal?.connected ?? false}
+              />
+            ) : notSetUp ? (
               <SetUp provider={provider} os={relayOs(catalog)} connectUrl={connectUrl} />
             ) : (
               <div className="grid gap-3">
@@ -396,6 +402,77 @@ function SetUp({
             </div>
           </li>
           <li>Its jobs show up here, with their cost, a minute after they finish.</li>
+        </ol>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * For a sandbox provider no job has used yet: connect the account in its Connection tab first,
+ * then the same Router and relay steps as a runner cloud.
+ */
+function SandboxSetUp({
+  provider,
+  os,
+  connected,
+}: {
+  provider: string;
+  os: string;
+  connected: boolean;
+}) {
+  const { name } = providerInfo(provider);
+  return (
+    <div className="grid max-w-3xl gap-8">
+      {!connected && (
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-card p-4">
+          <div className="grid gap-0.5">
+            <span className="font-medium">Connect your {name} account</span>
+            <span className="text-sm text-muted-foreground">
+              Paste a {name} token, and each job the Router sends here starts a sandbox in your
+              account.
+            </span>
+          </div>
+          <Button asChild>
+            <Link to="." search={{ view: "connection" }}>
+              Connect {name}
+            </Link>
+          </Button>
+        </div>
+      )}
+      <div className="grid gap-3">
+        <h2 className="font-semibold">Set up</h2>
+        <p className="text-sm text-muted-foreground">
+          No jobs in this workspace have run on {name} yet. To send it one:
+        </p>
+        <ol className="grid list-decimal gap-3 pl-5 text-sm marker:text-muted-foreground">
+          <li className={cn(connected && "text-muted-foreground")}>
+            {connected ? (
+              `Your ${name} account is connected.`
+            ) : (
+              <>
+                Connect your {name} account on the{" "}
+                <Link
+                  to="."
+                  search={{ view: "connection" }}
+                  className="text-go hover:text-go-hover"
+                >
+                  Connection
+                </Link>{" "}
+                tab.
+              </>
+            )}
+          </li>
+          <li>
+            Add {name} to your runner order on the <RouterLink /> page.
+          </li>
+          <li>
+            <div className="grid gap-2.5">
+              <span>Add a relay job in front of the job, and run the job from its output.</span>
+              <RelayYaml os={os} />
+            </div>
+          </li>
+          <li>Its jobs show up here a minute after they finish.</li>
         </ol>
       </div>
     </div>

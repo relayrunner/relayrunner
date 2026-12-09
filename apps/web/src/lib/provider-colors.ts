@@ -11,6 +11,7 @@ const BRAND_COLORS: Record<string, string> = {
   checklane: "#d6f04a",
   groundbox: "#f0905a",
   luxor: "#f7c548",
+  modal: "#62de61",
   namespace: "#8ea2ff",
   runloft: "#ef7a46",
   ubicloud: "#ff7a3d",

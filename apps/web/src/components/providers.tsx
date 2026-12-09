@@ -1,4 +1,4 @@
-import { BoxIcon, CircleHelpIcon, CloudIcon, ZapIcon } from "lucide-react";
+import { CircleHelpIcon, CloudIcon, ZapIcon } from "lucide-react";
 import { type ProviderId, providerOfEnvironment, sizeText } from "@relayrunner/providers";
 import type { ReactNode } from "react";
 import {
@@ -155,10 +155,10 @@ const LOOKS: Record<ProviderId | "machine", ProviderLook> = {
   // Each job's label is a one-time `relayrunner-modal-<cpus>cpu-<id>`; its environment is named by
   // size instead (apps/api/src/reports/environments.ts).
   modal: {
-    icon: <BoxIcon aria-hidden className="size-4" />,
-    tile: "bg-raised-2 text-foreground",
-    tint: "",
-    bar: "bg-ink-2",
+    icon: <img src="/providers/modal.svg" alt="" className="w-[78%] object-contain" />,
+    tile: "bg-[#0b0b0b] text-white",
+    tint: "bg-[#62de61]/8",
+    bar: "bg-[#09af58]",
     detail: true,
   },
   machine: {
