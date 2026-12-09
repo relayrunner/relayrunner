@@ -1,0 +1,89 @@
+// Sandbox providers: compute services where RelayRunner starts the runner itself, in the
+// workspace's own account (bring your own key). Unlike a hosted runner service, which runs any job
+// queued on its labels through its own GitHub App, a sandbox provider knows nothing about GitHub:
+// RelayRunner mints a one-job runner for the job, asks the provider to start a sandbox with it, and
+// watches and stops the sandbox. Each one is a step in the runner order, named by its id, and an
+// adapter in the API (apps/api/src/sandboxes) that starts, checks and stops its sandboxes.
+
+import type { ShapePlatform } from "./auto-sizes.ts";
+
+// The ids live in sandbox-ids.ts, small enough for the dashboard's first load to carry.
+import { SANDBOX_PROVIDER_IDS, type SandboxProviderId } from "./sandbox-ids.ts";
+export { isSandboxProvider, SANDBOX_PROVIDER_IDS, type SandboxProviderId } from "./sandbox-ids.ts";
+
+/** What a provider's sandboxes can do, so the Router never sends a job one can't run. */
+export interface SandboxCapabilities {
+  // Whether a job can run Docker inside the sandbox.
+  docker: boolean;
+  platforms: readonly ShapePlatform[];
+  maxCpu: number;
+  maxMemoryMiB: number;
+  // How it can keep cached directories between jobs, if it can.
+  cache?: "volume";
+}
+
+export interface SandboxProvider {
+  name: string;
+  capabilities: SandboxCapabilities;
+}
+
+export const SANDBOX_PROVIDERS: Record<SandboxProviderId, SandboxProvider> = {
+  // VM runtime limits (https://modal.com/docs/guide/sandboxes); the default gVisor runtime is
+  // smaller and can't run Docker.
+  modal: {
+    name: "Modal",
+    capabilities: {
+      docker: true,
+      platforms: ["linux"],
+      maxCpu: 16,
+      maxMemoryMiB: 32_768,
+      cache: "volume",
+    },
+  },
+};
+
+// The label a sandbox provider's job queues on. The Router answers a fresh one per job,
+// `relayrunner-<provider>-<cpus>cpu-<id>`, so the one-job runner minted for it can only take that
+// job, and the sandbox started for it gets the size the pick chose. Only the Router sends jobs to
+// a sandbox provider: a workflow can't name one itself.
+const LABEL_PREFIX = "relayrunner-";
+const PICKED = /^(\d{1,3})cpu-[a-z0-9]{8,32}$/;
+
+/** The label the Router answers for one job it sent to a sandbox provider. */
+export const sandboxLabel = (provider: SandboxProviderId, cpus: number, pickId: string) =>
+  `${LABEL_PREFIX}${provider}-${cpus}cpu-${pickId}`;
+
+/**
+ * The sandbox provider and size of the per-job label the Router answered, if a job's labels hold
+ * one. Null otherwise.
+ */
+export function sandboxOfLabels(
+  labels: readonly string[],
+): { provider: SandboxProviderId; label: string; cpus: number } | null {
+  for (const label of labels) {
+    const lower = label.toLowerCase();
+    if (!lower.startsWith(LABEL_PREFIX)) continue;
+    const rest = lower.slice(LABEL_PREFIX.length);
+    for (const provider of SANDBOX_PROVIDER_IDS) {
+      const picked =
+        rest.startsWith(`${provider}-`) && PICKED.exec(rest.slice(provider.length + 1));
+      if (picked) return { provider, label, cpus: Number(picked[1]) };
+    }
+  }
+  return null;
+}
+
+/**
+ * The vCPUs a sandbox provider gives a job asking for `vcpus` on `platform`: the ask, at least 2,
+ * or null when it has no sandbox that big or none on the platform.
+ */
+export function sandboxCpus(
+  provider: SandboxProviderId,
+  vcpus: number | undefined,
+  platform: ShapePlatform = "linux",
+): number | null {
+  const { capabilities } = SANDBOX_PROVIDERS[provider];
+  if (!capabilities.platforms.includes(platform)) return null;
+  const cpus = Math.max(2, vcpus ?? 2);
+  return cpus <= capabilities.maxCpu ? cpus : null;
+}

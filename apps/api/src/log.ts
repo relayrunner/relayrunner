@@ -168,6 +168,8 @@ const API_EVENTS = [
   "provider.blacksmith_cli_run",
   "lint.step",
   "container.step",
+  "provider.modal_launcher_run",
+  "sandbox.step",
   ...BILLING_EVENTS,
 ] as const;
 

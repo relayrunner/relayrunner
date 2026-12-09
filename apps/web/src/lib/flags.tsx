@@ -3,15 +3,14 @@
 // token in it. The workspace layout loads them with the workspace (routes/_authed/_workspace.tsx),
 // so every page can check a flag synchronously:
 //
-//   const on = useFlag("my-feature");
+//   const on = useFlag("my-feature");   // lib/use-flag.tsx
 //   <Flag name="my-feature">…</Flag>
 //   beforeLoad: requireFlagRoute("my-feature"),
 //
 // A flag is only a way to hide UI: the API answers 404 on a flagged feature's own routes too.
-import { redirect, useRouteContext } from "@tanstack/react-router";
+import { redirect } from "@tanstack/react-router";
 import type { FlagKey, Flags } from "@relayrunner/api-types";
 import { FLAG_KEYS } from "@relayrunner/api-types";
-import type { ReactNode } from "react";
 import { api } from "@/lib/api";
 
 /** How old a copy can get before the next navigation reads it again, in the background. */
@@ -60,30 +59,6 @@ function read(workspaceId: string): Promise<Flags> {
 export function forgetFlags() {
   cached = undefined;
   loading = undefined;
-}
-
-/** Whether `key` is on for the signed-in user in the active workspace. Pages under the workspace layout only. */
-export function useFlag(key: FlagKey): boolean {
-  return useRouteContext({
-    from: "/_authed/_workspace",
-    select: (context) => context.flags[key] ?? false,
-  });
-}
-
-/**
- * Renders `children` only while flag `name` is on, else `fallback` (nothing by default).
- * @public
- */
-export function Flag({
-  name,
-  children,
-  fallback = null,
-}: {
-  name: FlagKey;
-  children: ReactNode;
-  fallback?: ReactNode;
-}) {
-  return useFlag(name) ? children : fallback;
 }
 
 /**

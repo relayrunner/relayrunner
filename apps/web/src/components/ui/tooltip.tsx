@@ -61,6 +61,8 @@ function TooltipTrigger({
       onClick={(event) => {
         onClick?.(event);
         if (!press.current.touch || !tap) return;
+        // A tap on a link navigates; cancelling it to show the tooltip would leave the user stuck.
+        if (event.currentTarget instanceof HTMLAnchorElement && event.currentTarget.href) return;
         // Radix closes the tooltip on every click; a tap toggles it instead.
         event.preventDefault();
         tap.setOpen(!press.current.wasOpen);

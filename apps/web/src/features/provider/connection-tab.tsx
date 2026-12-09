@@ -4,15 +4,18 @@ import { providerPlans } from "@relayrunner/providers";
 import type { RunnerStep } from "@relayrunner/runner-order";
 import { isFreeMinutesProvider } from "@relayrunner/runner-order";
 import { Link } from "@tanstack/react-router";
-import { ArrowUpRightIcon, CheckIcon, CircleDashedIcon } from "lucide-react";
+import { ArrowUpRightIcon, CheckIcon, CircleDashedIcon, TriangleAlertIcon } from "lucide-react";
 import type { ReactNode } from "react";
+import { Row } from "./row";
 import { IncludedMinutes } from "@/components/actions-minutes";
 import { SectionBoundary } from "@/components/error-boundary";
 import { Button } from "@/components/ui/button";
 import { providerInfo } from "@/lib/provider-catalog";
-import type { ProviderConnection } from "@/lib/provider-connections";
+import { type ProviderConnection, signInConnectUrl } from "@/lib/provider-connections";
 import { cn } from "@/lib/utils";
+import type { ModalConnection } from "@/lib/modal";
 import { AccountConnection } from "./account";
+import { ModalSettings } from "./modal-settings";
 import { type ProviderSetup, type SetupStatus, setupStatus } from "./setup";
 
 /** Done, or still to do. */
@@ -24,31 +27,91 @@ export function Mark({ done }: { done: boolean }) {
   );
 }
 
-/** "Connected", or how many of its setup steps are done, beside the provider's name. */
-export function SetupChip({ status }: { status: SetupStatus }) {
+const CHIP =
+  "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs whitespace-nowrap";
+
+/**
+ * "Connected", or how many of its setup steps are done, beside the provider's name. When the
+ * provider stopped accepting its token, "Reconnect" instead, linking to the Connection tab.
+ */
+export function SetupChip({ provider, status }: { provider: string; status: SetupStatus }) {
+  if (status.rejected)
+    return (
+      <Link
+        to="/providers/$provider"
+        params={{ provider }}
+        search={{ view: "connection" }}
+        className={cn(CHIP, "border-run/40 text-run hover:bg-run/10")}
+        title={`${providerInfo(provider).name} stopped accepting the token. Paste a new one or sign in again.`}
+      >
+        <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
+        Reconnect
+      </Link>
+    );
   const done = status.done === status.total;
   return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs whitespace-nowrap",
-        done ? "text-foreground" : "border-dashed text-muted-foreground",
-      )}
-    >
+    <span className={cn(CHIP, done ? "text-foreground" : "border-dashed text-muted-foreground")}>
       <Mark done={done} />
       {done ? "Connected" : `Set up ${status.done} of ${status.total}`}
     </span>
   );
 }
 
-function Row({ title, detail, children }: { title: string; detail: string; children: ReactNode }) {
+/**
+ * Across the top of a provider's Overview while the provider refuses its token, so nobody has to
+ * find the Connection tab to fix it. Null otherwise.
+ */
+export function ReconnectBanner({
+  provider,
+  status,
+  signIn,
+  manager,
+}: {
+  provider: string;
+  status: SetupStatus;
+  /** It connects through its own sign-in, so reconnecting is one trip there. */
+  signIn: boolean;
+  manager: boolean;
+}) {
+  if (!status.rejected || !status.account) return null;
+  const { name } = providerInfo(provider);
   return (
-    <section className="grid gap-4 border-b py-6 first:pt-2 last:border-b-0 md:grid-cols-[14rem_1fr]">
-      <div className="grid content-start gap-1">
-        <h2 className="text-sm font-semibold">{title}</h2>
-        <p className="text-xs text-muted-foreground">{detail}</p>
+    <div
+      role="alert"
+      className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl border border-run/40 bg-run/10 px-4 py-3 text-sm"
+    >
+      {/* On a phone the button drops under the text rather than squeezing it. */}
+      <div className="flex min-w-64 flex-1 items-start gap-3">
+        <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-run" />
+        <div className="grid min-w-0 gap-0.5">
+          <p className="font-medium">{name} stopped accepting its token</p>
+          <p className="text-muted-foreground">
+            {manager
+              ? `Reconnect it so the Router can read ${name}'s usage and limits again.`
+              : `An owner or admin needs to reconnect it so the Router can read ${name}'s usage and limits again.`}
+          </p>
+        </div>
       </div>
-      <div className="grid min-w-0 content-start gap-3">{children}</div>
-    </section>
+      {manager &&
+        (signIn ? (
+          <Button asChild size="sm" className="shrink-0">
+            <a
+              href={signInConnectUrl(
+                status.account.provider,
+                `${window.location.pathname}?view=connection`,
+              )}
+            >
+              Reconnect {name}
+            </a>
+          </Button>
+        ) : (
+          <Button asChild size="sm" className="shrink-0">
+            <Link to="/providers/$provider" params={{ provider }} search={{ view: "connection" }}>
+              Paste a new token
+            </Link>
+          </Button>
+        ))}
+    </div>
   );
 }
 
@@ -81,6 +144,7 @@ export function ConnectionTab({
   manager,
   organization,
   onConnection,
+  onModal,
 }: {
   provider: string;
   /** Undefined while it loads. */
@@ -91,6 +155,8 @@ export function ConnectionTab({
   /** The GitHub account this workspace is installed on. */
   organization: string | null;
   onConnection: (connection: ProviderConnection) => void;
+  /** After the Modal account changes. */
+  onModal: (connection: ModalConnection) => void;
 }) {
   const info = providerInfo(provider);
   const { name } = info;
@@ -99,7 +165,13 @@ export function ConnectionTab({
   const connectUrl = providerPlans(provider)?.connectUrl;
   return (
     <div className="grid max-w-4xl">
-      {provider !== "github" && (
+      {status.sandbox && (
+        <SectionBoundary>
+          <ModalSettings connection={setup.modal} manager={manager} onChange={onModal} />
+        </SectionBoundary>
+      )}
+
+      {provider !== "github" && !status.sandbox && (
         <Row title="GitHub App" detail={`Runs the jobs that ask for ${name}'s labels.`}>
           <p className="flex items-center gap-2 text-sm">
             <Mark done={status.app === true} />

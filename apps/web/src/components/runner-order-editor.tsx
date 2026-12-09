@@ -32,7 +32,13 @@ import {
   type RunnerKey,
   type RunnerStep,
 } from "@relayrunner/runner-order";
-import { HOSTED_PROVIDER_IDS, type HostedProviderId } from "@relayrunner/providers";
+import {
+  HOSTED_PROVIDER_IDS,
+  type HostedProviderId,
+  isSandboxProvider,
+  SANDBOX_PROVIDER_IDS,
+} from "@relayrunner/providers";
+import { useFlag } from "@/lib/use-flag";
 import { Link, useBlocker, useRouter } from "@tanstack/react-router";
 import {
   ArrowDownIcon,
@@ -108,6 +114,7 @@ export function RunnerOrderEditor({
   machines,
   accounts,
   freeMinutes = {},
+  rejectedTokens = [],
   installedApps = null,
   spend = null,
   above = null,
@@ -134,6 +141,8 @@ export function RunnerOrderEditor({
    * null when it couldn't be read.
    */
   freeMinutes?: FreeMinutesByProvider;
+  /** Providers whose account link's token they stopped accepting. */
+  rejectedTokens?: readonly string[];
   /** The providers whose GitHub App the org has installed, or null when we can't tell. */
   installedApps?: HostedProviderId[] | null;
   /**
@@ -227,6 +236,10 @@ export function RunnerOrderEditor({
     ? clouds.filter((id) => installedApps.includes(id))
     : clouds;
   const otherClouds = installedApps ? clouds.filter((id) => !installedApps.includes(id)) : [];
+  // Sandbox providers (Modal), where the runner starts in the workspace's own account. Prototype,
+  // behind `provider-modal`.
+  const sandboxOn = useFlag("provider-modal");
+  const sandboxes = sandboxOn ? SANDBOX_PROVIDER_IDS : [];
 
   return (
     <div className="grid gap-5">
@@ -267,6 +280,7 @@ export function RunnerOrderEditor({
                       limits={limits}
                       machines={machines}
                       freeMinutes={freeMinutes}
+                      tokenRejected={rejectedTokens.includes(step.key)}
                       spend={spend}
                       appMissing={appMissing(step.key, installedApps)}
                       onChange={(next) =>
@@ -321,6 +335,16 @@ export function RunnerOrderEditor({
                   disabled={false}
                   onSelect={() => addStep("github")}
                 />
+                {sandboxes.length > 0 && <DropdownMenuSeparator />}
+                {sandboxes.map((id) => (
+                  <AddItem
+                    key={id}
+                    runner={id}
+                    note="Sandboxes in your own Modal account"
+                    disabled={steps.some((step) => step.key === id)}
+                    onSelect={() => addStep(id)}
+                  />
+                ))}
                 {connectedClouds.length > 0 && <DropdownMenuSeparator />}
                 {connectedClouds.map((id) => (
                   <AddItem key={id} runner={id} disabled={false} onSelect={() => addStep(id)} />
@@ -582,6 +606,7 @@ function StepRow({
   limits,
   machines,
   freeMinutes,
+  tokenRejected,
   spend,
   appMissing,
   onChange,
@@ -606,6 +631,8 @@ function StepRow({
   limits: LimitAvailability;
   machines: Machine[] | null;
   freeMinutes: FreeMinutesByProvider;
+  /** The provider stopped accepting its account link's token. */
+  tokenRejected: boolean;
   spend: Partial<Record<HostedProviderId, number>> | null;
   /** A hosted provider whose GitHub App the org doesn't have, so its runners never start. */
   appMissing: boolean;
@@ -627,7 +654,8 @@ function StepRow({
   const skip = verdict?.skip ?? null;
   const limited = "limit" in step && !!step.limit;
   const warning =
-    limited && isFreeMinutesProvider(step.key) ? freeMinutesWarning(step.key, free) : null;
+    (limited && isFreeMinutesProvider(step.key) ? freeMinutesWarning(step.key, free) : null) ??
+    (tokenRejected ? rejectedTokenWarning(step.key) : null);
   const account = githubAccount(accounts);
   const unapplied =
     limited &&
@@ -826,7 +854,7 @@ function withoutSkipped(step: RunnerStep): RunnerStep {
 
 /** Whether a step is a hosted provider the org hasn't installed. False when we can't tell. */
 function appMissing(key: RunnerKey, installed: HostedProviderId[] | null) {
-  if (!installed || key === "machine" || key === "github") return false;
+  if (!installed || key === "machine" || key === "github" || isSandboxProvider(key)) return false;
   return !installed.includes(key);
 }
 
@@ -947,7 +975,7 @@ function UsageCell({
       return <MinutesBar used={account.usedMinutes} quota={quota} />;
     return <Spent spent={billed} included={quota} />;
   }
-  const spent = spend ? (spend[step.key] ?? 0) : null;
+  const spent = spend && !isSandboxProvider(step.key) ? (spend[step.key] ?? 0) : null;
   if (isFreeMinutesProvider(step.key)) {
     const reason = free?.reason;
     if (cap.kind === "usd")
@@ -1414,6 +1442,18 @@ function freeMinutesWarning(
       };
     }
   }
+}
+
+/** A step whose provider stopped accepting its token, whether or not the step has a limit. */
+function rejectedTokenWarning(key: RunnerKey): { text: string; setUp: string } {
+  const label = RUNNER_LABELS[key];
+  const lost =
+    key === "boat"
+      ? `so its start limits aren't read and the Router can't tell when ${label} runs out.`
+      : isFreeMinutesProvider(key)
+        ? "so its free minutes aren't counted."
+        : "so its usage isn't read.";
+  return { text: `${label} stopped accepting the token, ${lost}`, setUp: "Reconnect" };
 }
 
 /** "Groundbox's sponsored plan", or "Groundbox's plan" when the plan wasn't given. */

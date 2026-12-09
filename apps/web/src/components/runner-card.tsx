@@ -47,7 +47,7 @@ import {
 } from "@/lib/machines";
 import { lowDisk } from "@/lib/machine-disk";
 import { capacity } from "@/lib/capacity";
-import { useFlag } from "@/lib/flags";
+import { useFlag } from "@/lib/use-flag";
 import { runnerUpdate } from "@/lib/runner-update";
 import { formatTime, shortDate } from "@/lib/time-zone";
 import { unhealthyCauseText } from "@relayrunner/activity";

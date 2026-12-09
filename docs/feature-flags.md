@@ -49,7 +49,8 @@ Each flag is evaluated once per request.
 The workspace layout loads the flags with the workspace, so pages check them synchronously:
 
 ```tsx
-import { Flag, requireFlagRoute, useFlag } from "@/lib/flags";
+import { requireFlagRoute } from "@/lib/flags";
+import { Flag, useFlag } from "@/lib/use-flag";
 
 const on = useFlag("new-router");
 
