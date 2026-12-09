@@ -24,7 +24,7 @@ import { cn } from "@/lib/utils";
 import { PublicRepoMark } from "@/components/public-repo";
 
 /** "25m ago", "yesterday", "12 days ago". */
-const ago = (at: number) => {
+export const ago = (at: number) => {
   const days = Math.floor((Date.now() - at) / 86_400_000);
   return days < 1 ? timeAgo(at) : days === 1 ? "yesterday" : `${days} days ago`;
 };
@@ -53,7 +53,7 @@ function change(now: number | null, then: number | null, more: string, less: str
   return pct < 0 ? `${-pct}% ${less}` : `${pct}% ${more}`;
 }
 
-function outcome(e: RecentEvaluation) {
+export function outcome(e: RecentEvaluation) {
   const versus = [
     change(e.ms, e.baselineMs, "slower", "faster"),
     change(e.usd, e.baselineUsd, "more per run", "cheaper"),
@@ -72,7 +72,7 @@ function outcome(e: RecentEvaluation) {
   return result ?? `${e.runs} runs`;
 }
 
-function StateIcon({ state }: { state: RecentEvaluation["state"] }) {
+export function StateIcon({ state }: { state: RecentEvaluation["state"] }) {
   if (ACTIVE_STATES.includes(state))
     return <LoaderCircleIcon aria-label="Running" className="size-4 animate-spin text-run" />;
   if (state === "failed")

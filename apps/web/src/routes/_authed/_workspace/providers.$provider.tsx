@@ -61,6 +61,7 @@ import {
   type BTab,
   ConnectionStripA,
   ConnectionTabB,
+  EvaluationsTabB,
   protoVariant,
   RailC,
   StatusChipB,
@@ -147,7 +148,7 @@ function ProviderView({ first, unused }: { first: ProviderReport; unused: boolea
   // B: which sections each tab shows.
   const show = (section: "evals" | "usage" | "pricing" | "use") =>
     v !== "b" ||
-    (tab === "Overview" && section !== "pricing") ||
+    (tab === "Overview" && section !== "pricing" && section !== "evals") ||
     (tab === "Pricing" && section === "pricing");
 
   const page = (
@@ -173,7 +174,7 @@ function ProviderView({ first, unused }: { first: ProviderReport; unused: boolea
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          {evaluable && (
+          {evaluable && v !== "b" && (
             <Button asChild>
               <Link to="/providers/$provider/evaluate" params={{ provider }}>
                 <FlaskConicalIcon />
@@ -199,6 +200,7 @@ function ProviderView({ first, unused }: { first: ProviderReport; unused: boolea
       {v === "a" && <ConnectionStripA provider={provider} />}
       {v === "b" && <TabsB tab={tab} onTab={setTab} />}
       {v === "b" && tab === "Connection" && <ConnectionTabB provider={provider} />}
+      {v === "b" && tab === "Evaluations" && <EvaluationsTabB provider={provider} />}
 
       {show("evals") && (
         <SectionBoundary>

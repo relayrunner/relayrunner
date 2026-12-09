@@ -7,6 +7,7 @@ import {
   ChevronRightIcon,
   CircleDashedIcon,
   CopyIcon,
+  FlaskConicalIcon,
   KeyRoundIcon,
   RouteIcon,
   Settings2Icon,
@@ -14,6 +15,9 @@ import {
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { ProviderMark } from "@/components/providers";
+import { ago, StateIcon, useRecentEvaluations } from "@/components/recent-evaluations";
+import { DataTable, dataTableColumns, NUM } from "@/components/ui/data-table";
+import type { RecentEvaluation } from "@/lib/evaluations";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -293,7 +297,7 @@ function isDone(key: string, c: ProtoConnection) {
   return key === "app" ? c.app : key === "account" ? !!c.account : !!c.router;
 }
 
-function statusText(key: string, c: ProtoConnection, name: string) {
+function statusText(key: string, c: ProtoConnection, _name: string) {
   if (key === "app") return c.app ? "Installed" : "Not installed";
   if (key === "account")
     return c.account === undefined ? "Nothing to link" : c.account ? c.account.name : "Not linked";
@@ -387,7 +391,7 @@ export function ConnectionStripA({ provider }: { provider: string }) {
 
 // ---------- B · Tabs, with a Connection tab ----------
 
-export const B_TABS = ["Overview", "Pricing", "Connection"] as const;
+export const B_TABS = ["Overview", "Evaluations", "Pricing", "Connection"] as const;
 export type BTab = (typeof B_TABS)[number];
 
 export function TabsB({ tab, onTab }: { tab: BTab; onTab: (t: BTab) => void }) {
@@ -615,5 +619,181 @@ export function SetupCell({ provider }: { provider: string }) {
         {done === total ? "Ready" : `${done} of ${total}`}
       </span>
     </span>
+  );
+}
+
+// ---------- B · Evaluations tab ----------
+
+/** Older sample evaluations, so the dev preview shows a full history (prototype only). */
+function withHistory(list: RecentEvaluation[]): RecentEvaluation[] {
+  if (!import.meta.env.DEV || list.length === 0) return list;
+  const day = 86_400_000;
+  const base = list[list.length - 1]!;
+  const old = [
+    { days: 41, workflow: "CI", repository: "acme/web", vcpus: 2, ms: 402_000, usd: 0.21 },
+    { days: 58, workflow: "Test", repository: "acme/api", vcpus: 4, ms: 288_000, usd: 0.34 },
+    { days: 73, workflow: "Release", repository: "acme/cli", vcpus: 8, ms: 512_000, usd: 0.9 },
+    { days: 96, workflow: "CI", repository: "acme/web", vcpus: 4, ms: 365_000, usd: 0.33 },
+  ];
+  return [
+    ...list,
+    ...old.map((o, i) => ({
+      ...base,
+      id: `sample-old-${i}`,
+      state: (i === 2 ? "cancelled" : "done") as RecentEvaluation["state"],
+      workflow: o.workflow,
+      repository: o.repository,
+      vcpus: o.vcpus,
+      createdAt: Date.now() - o.days * day,
+      attempt: 5,
+      finished: i === 2 ? 3 : 5,
+      ms: o.ms,
+      usd: o.usd,
+      baselineMs: o.ms * 1.45,
+      baselineUsd: o.usd * 1.6,
+      routedRuns: i === 0 ? 212 : i === 3 ? 87 : 0,
+    })),
+  ];
+}
+
+const pctChange = (now: number | null, then: number | null) =>
+  now === null || then === null || then === 0 ? null : Math.round(((now - then) / then) * 100);
+
+function Versus({ now, change }: { now: string; change: number | null }) {
+  return (
+    <span className="grid justify-items-end">
+      <span>{now}</span>
+      {change !== null && (
+        <span className="text-xs text-muted-foreground">
+          {change < 0 ? `${-change}% less` : change > 0 ? `${change}% more` : "Same"} than before
+        </span>
+      )}
+    </span>
+  );
+}
+
+const evalColumn = dataTableColumns<RecentEvaluation>();
+const evalColumns = evalColumn.columns([
+  evalColumn.accessor((e) => e.workflow ?? e.workflowPath, {
+    id: "workflow",
+    header: "Workflow",
+    sortFn: "text",
+    cell: ({ row }) => {
+      const e = row.original;
+      return (
+        <span className="flex items-center gap-3">
+          <StateIcon state={e.state} />
+          <span className="grid">
+            <Link
+              to="/providers/$provider/evaluate"
+              params={{ provider: e.provider }}
+              search={{ id: e.id }}
+              className="font-medium hover:underline"
+            >
+              {e.workflow ?? e.workflowPath.split("/").pop()}
+            </Link>
+            <span className="text-xs text-muted-foreground">{e.repository}</span>
+          </span>
+        </span>
+      );
+    },
+  }),
+  evalColumn.accessor("vcpus", {
+    header: "Size",
+    sortFn: "basic",
+    meta: { ...NUM, hideOnPhone: true },
+    cell: ({ getValue }) => `${getValue()} vCPU`,
+  }),
+  evalColumn.accessor((e) => e.finished, {
+    id: "runs",
+    header: "Runs",
+    sortFn: "basic",
+    meta: { ...NUM, hideOnPhone: true },
+    cell: ({ row }) => `${row.original.finished} of ${row.original.runs}`,
+  }),
+  evalColumn.accessor((e) => e.ms ?? undefined, {
+    id: "time",
+    header: "Typical run",
+    sortFn: "basic",
+    meta: NUM,
+    cell: ({ row }) => {
+      const e = row.original;
+      if (e.ms === null) return "—";
+      const s = Math.round(e.ms / 1000);
+      return (
+        <Versus
+          now={`${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`}
+          change={pctChange(e.ms, e.baselineMs)}
+        />
+      );
+    },
+  }),
+  evalColumn.accessor((e) => e.usd ?? undefined, {
+    id: "cost",
+    header: "Cost a run",
+    sortFn: "basic",
+    meta: { ...NUM, hideOnPhone: true },
+    cell: ({ row }) => {
+      const e = row.original;
+      if (e.usd === null) return "—";
+      return <Versus now={`$${e.usd.toFixed(2)}`} change={pctChange(e.usd, e.baselineUsd)} />;
+    },
+  }),
+  evalColumn.accessor("routedRuns", {
+    header: "In CI since",
+    sortFn: "basic",
+    sortDescFirst: true,
+    meta: { ...NUM, hideOnPhone: true },
+    cell: ({ row }) =>
+      row.original.routedRuns > 0 ? (
+        <Link
+          to="/performance/workflow"
+          search={{ repo: row.original.repositoryId, workflow: row.original.workflow ?? undefined }}
+          className="hover:underline"
+        >
+          {row.original.routedRuns.toLocaleString()} runs
+        </Link>
+      ) : (
+        <span className="text-muted-foreground">—</span>
+      ),
+  }),
+  evalColumn.accessor("createdAt", {
+    header: "Started",
+    sortFn: "basic",
+    sortDescFirst: true,
+    meta: NUM,
+    cell: ({ getValue }) => <span className="text-muted-foreground">{ago(getValue())}</span>,
+  }),
+]);
+
+export function EvaluationsTabB({ provider }: { provider: string }) {
+  const recent = useRecentEvaluations(provider);
+  const { name } = providerInfo(provider);
+  const list = recent ? withHistory(recent) : undefined;
+  return (
+    <div className="grid gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="font-semibold">Evaluations</h2>
+        <Button asChild size="sm">
+          <Link to="/providers/$provider/evaluate" params={{ provider }}>
+            <FlaskConicalIcon />
+            New evaluation
+          </Link>
+        </Button>
+      </div>
+      {list === undefined ? null : list.length === 0 ? (
+        <p className="rounded-xl border border-dashed bg-card px-4 py-6 text-sm text-muted-foreground">
+          Run one of your workflows on {name} five times and compare it with its recent runs.
+        </p>
+      ) : (
+        <DataTable
+          columns={evalColumns}
+          data={list}
+          getRowId={(e) => e.id}
+          initialSorting={[{ id: "createdAt", desc: true }]}
+          rowHeight={57}
+        />
+      )}
+    </div>
   );
 }
