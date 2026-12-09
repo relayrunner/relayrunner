@@ -224,6 +224,8 @@
       { "name": "STRANDED_JOB", "class_name": "StrandedJob" },
       { "name": "PROVIDER_TAKEOVER", "class_name": "ProviderTakeover" },
       { "name": "BLACKSMITH_SYNCER", "class_name": "BlacksmithSyncer" },
+      { "name": "MODAL_LAUNCHER", "class_name": "ModalLauncher" },
+      { "name": "MODAL_RUNNER", "class_name": "ModalRunner" },
     ],
   },
   "migrations": [
@@ -233,6 +235,7 @@
     { "tag": "v4", "new_sqlite_classes": ["StrandedJob"] },
     { "tag": "v5", "new_sqlite_classes": ["BlacksmithSyncer"] },
     { "tag": "v6", "new_sqlite_classes": ["ProviderTakeover"] },
+    { "tag": "v7", "new_sqlite_classes": ["ModalLauncher", "ModalRunner"] },
   ],
   // GitHub's runner image for container runners (src/durable-objects/container-runner.ts), which
   // picks the instance size when it starts one. `pnpm run deploy` (scripts/deploy.ts) tags each
@@ -270,6 +273,14 @@
       "class_name": "BlacksmithSyncer",
       "scheduling_policy": "durable_object",
       "images": { "blacksmith": { "dockerfile": "../../packages/blacksmith-cli/Dockerfile" } },
+      "observability": { "logs": { "enabled": true } },
+    },
+    // Modal's SDK, to start runner sandboxes in a workspace's own Modal account
+    // (src/durable-objects/modal-launcher.ts). It needs internet access to reach Modal.
+    {
+      "class_name": "ModalLauncher",
+      "scheduling_policy": "durable_object",
+      "images": { "modal": { "dockerfile": "../../packages/modal-launcher/Dockerfile" } },
       "observability": { "logs": { "enabled": true } },
     },
   ],
@@ -433,6 +444,8 @@
           { "name": "STRANDED_JOB", "class_name": "StrandedJob" },
           { "name": "PROVIDER_TAKEOVER", "class_name": "ProviderTakeover" },
           { "name": "BLACKSMITH_SYNCER", "class_name": "BlacksmithSyncer" },
+          { "name": "MODAL_LAUNCHER", "class_name": "ModalLauncher" },
+          { "name": "MODAL_RUNNER", "class_name": "ModalRunner" },
         ],
       },
       "workflows": [
@@ -460,6 +473,12 @@
           "class_name": "BlacksmithSyncer",
           "scheduling_policy": "durable_object",
           "images": { "blacksmith": { "dockerfile": "../../packages/blacksmith-cli/Dockerfile" } },
+          "observability": { "logs": { "enabled": true } },
+        },
+        {
+          "class_name": "ModalLauncher",
+          "scheduling_policy": "durable_object",
+          "images": { "modal": { "dockerfile": "../../packages/modal-launcher/Dockerfile" } },
           "observability": { "logs": { "enabled": true } },
         },
       ],

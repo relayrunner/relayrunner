@@ -32,7 +32,13 @@ import {
   type RunnerKey,
   type RunnerStep,
 } from "@relayrunner/runner-order";
-import { HOSTED_PROVIDER_IDS, type HostedProviderId } from "@relayrunner/providers";
+import {
+  HOSTED_PROVIDER_IDS,
+  type HostedProviderId,
+  isSandboxProvider,
+  SANDBOX_PROVIDER_IDS,
+} from "@relayrunner/providers";
+import { useFlag } from "@/lib/use-flag";
 import { Link, useBlocker, useRouter } from "@tanstack/react-router";
 import {
   ArrowDownIcon,
@@ -230,6 +236,10 @@ export function RunnerOrderEditor({
     ? clouds.filter((id) => installedApps.includes(id))
     : clouds;
   const otherClouds = installedApps ? clouds.filter((id) => !installedApps.includes(id)) : [];
+  // Sandbox providers (Modal), where the runner starts in the workspace's own account. Prototype,
+  // behind `provider-modal`.
+  const sandboxOn = useFlag("provider-modal");
+  const sandboxes = sandboxOn ? SANDBOX_PROVIDER_IDS : [];
 
   return (
     <div className="grid gap-5">
@@ -325,6 +335,16 @@ export function RunnerOrderEditor({
                   disabled={false}
                   onSelect={() => addStep("github")}
                 />
+                {sandboxes.length > 0 && <DropdownMenuSeparator />}
+                {sandboxes.map((id) => (
+                  <AddItem
+                    key={id}
+                    runner={id}
+                    note="Sandboxes in your own Modal account"
+                    disabled={steps.some((step) => step.key === id)}
+                    onSelect={() => addStep(id)}
+                  />
+                ))}
                 {connectedClouds.length > 0 && <DropdownMenuSeparator />}
                 {connectedClouds.map((id) => (
                   <AddItem key={id} runner={id} disabled={false} onSelect={() => addStep(id)} />
@@ -834,7 +854,7 @@ function withoutSkipped(step: RunnerStep): RunnerStep {
 
 /** Whether a step is a hosted provider the org hasn't installed. False when we can't tell. */
 function appMissing(key: RunnerKey, installed: HostedProviderId[] | null) {
-  if (!installed || key === "machine" || key === "github") return false;
+  if (!installed || key === "machine" || key === "github" || isSandboxProvider(key)) return false;
   return !installed.includes(key);
 }
 
@@ -955,7 +975,7 @@ function UsageCell({
       return <MinutesBar used={account.usedMinutes} quota={quota} />;
     return <Spent spent={billed} included={quota} />;
   }
-  const spent = spend ? (spend[step.key] ?? 0) : null;
+  const spent = spend && !isSandboxProvider(step.key) ? (spend[step.key] ?? 0) : null;
   if (isFreeMinutesProvider(step.key)) {
     const reason = free?.reason;
     if (cap.kind === "usd")

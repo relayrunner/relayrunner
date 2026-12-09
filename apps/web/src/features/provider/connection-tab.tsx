@@ -6,13 +6,16 @@ import { isFreeMinutesProvider } from "@relayrunner/runner-order";
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRightIcon, CheckIcon, CircleDashedIcon, TriangleAlertIcon } from "lucide-react";
 import type { ReactNode } from "react";
+import { Row } from "./row";
 import { IncludedMinutes } from "@/components/actions-minutes";
 import { SectionBoundary } from "@/components/error-boundary";
 import { Button } from "@/components/ui/button";
 import { providerInfo } from "@/lib/provider-catalog";
 import { type ProviderConnection, signInConnectUrl } from "@/lib/provider-connections";
 import { cn } from "@/lib/utils";
+import type { ModalConnection } from "@/lib/modal";
 import { AccountConnection } from "./account";
+import { ModalSettings } from "./modal-settings";
 import { type ProviderSetup, type SetupStatus, setupStatus } from "./setup";
 
 /** Done, or still to do. */
@@ -112,18 +115,6 @@ export function ReconnectBanner({
   );
 }
 
-function Row({ title, detail, children }: { title: string; detail: string; children: ReactNode }) {
-  return (
-    <section className="grid gap-4 border-b py-6 first:pt-2 last:border-b-0 md:grid-cols-[14rem_1fr]">
-      <div className="grid content-start gap-1">
-        <h2 className="text-sm font-semibold">{title}</h2>
-        <p className="text-xs text-muted-foreground">{detail}</p>
-      </div>
-      <div className="grid min-w-0 content-start gap-3">{children}</div>
-    </section>
-  );
-}
-
 function ExternalButton({ href, children }: { href: string; children: ReactNode }) {
   return (
     <Button asChild size="sm" variant="outline" className="w-fit">
@@ -153,6 +144,7 @@ export function ConnectionTab({
   manager,
   organization,
   onConnection,
+  onModal,
 }: {
   provider: string;
   /** Undefined while it loads. */
@@ -163,6 +155,8 @@ export function ConnectionTab({
   /** The GitHub account this workspace is installed on. */
   organization: string | null;
   onConnection: (connection: ProviderConnection) => void;
+  /** After the Modal account changes. */
+  onModal: (connection: ModalConnection) => void;
 }) {
   const info = providerInfo(provider);
   const { name } = info;
@@ -171,7 +165,13 @@ export function ConnectionTab({
   const connectUrl = providerPlans(provider)?.connectUrl;
   return (
     <div className="grid max-w-4xl">
-      {provider !== "github" && (
+      {status.sandbox && (
+        <SectionBoundary>
+          <ModalSettings connection={setup.modal} manager={manager} onChange={onModal} />
+        </SectionBoundary>
+      )}
+
+      {provider !== "github" && !status.sandbox && (
         <Row title="GitHub App" detail={`Runs the jobs that ask for ${name}'s labels.`}>
           <p className="flex items-center gap-2 text-sm">
             <Mark done={status.app === true} />

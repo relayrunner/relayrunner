@@ -6,7 +6,7 @@ import {
   turnedOffText,
   usedPercent,
 } from "@relayrunner/activity";
-import type { HostedProviderId } from "@relayrunner/providers";
+import { type HostedProviderId, isSandboxProvider } from "@relayrunner/providers";
 import {
   isFreeMinutesProvider,
   MACHINE_RUNNER_NOUNS,
@@ -154,6 +154,7 @@ export function previewRoute(
   const appMissing = (step: RunnerStep) =>
     step.key !== "machine" &&
     step.key !== "github" &&
+    !isSandboxProvider(step.key) &&
     !!installedApps &&
     !installedApps.includes(step.key);
   // What sends jobs past a step whether or not one above takes them: turned off, its GitHub App
