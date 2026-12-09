@@ -683,6 +683,94 @@ describe("decideRoute", () => {
     });
   });
 
+  describe("a sandbox provider step (Modal)", () => {
+    const order: RunnerOrder = { steps: [{ key: "modal" }, { key: "github" }] };
+    const auto = { ...both, modal: ["auto"] };
+    const sandbox = (connected: boolean) => async (_key: string, cpus: number) =>
+      connected ? `relayrunner-modal-${cpus}cpu-0123456789ab` : null;
+    const decide = (job: Parameters<typeof decideRoute>[1], connected = true) =>
+      decideRoute(
+        order,
+        job,
+        none,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        sandbox(connected),
+      );
+
+    test("takes the job on a label made for it, sized for the job", async () => {
+      expect(await decide({ ...auto, size: 4 })).toMatchObject({
+        runner: "relayrunner-modal-4cpu-0123456789ab",
+        step: "modal",
+        skipped: [],
+      });
+      expect((await decide(auto)).runner).toBe("relayrunner-modal-2cpu-0123456789ab");
+    });
+
+    test("passes a job on when not connected, public, too big, or not on Linux x64", async () => {
+      expect(await decide(auto, false)).toMatchObject({
+        step: "github",
+        skipped: [{ key: "modal", reason: "not_configured" }],
+      });
+      expect(await decide({ ...auto, private: false })).toMatchObject({
+        step: "github",
+        skipped: [{ key: "modal", reason: "public_repo" }],
+      });
+      expect(await decide({ ...auto, size: 32 })).toMatchObject({
+        step: "github",
+        skipped: [{ key: "modal", reason: "no_size" }],
+      });
+      expect(await decide({ ...auto, platform: "arm" })).toMatchObject({
+        step: "github",
+        skipped: [{ key: "modal", reason: "no_size" }],
+      });
+      expect(await decide(both)).toMatchObject({
+        step: "github",
+        skipped: [{ key: "modal", reason: "not_configured" }],
+      });
+    });
+    test("a full pool spills the job to a later step, and keeps it when nothing later can", async () => {
+      const full = async (_key: string, cpus: number) => ({
+        label: `relayrunner-modal-${cpus}cpu-0123456789ab`,
+        full: { running: 5, max: 5 },
+      });
+      const decideFull = (steps: RunnerOrder["steps"], job: Parameters<typeof decideRoute>[1]) =>
+        decideRoute(
+          { steps },
+          job,
+          none,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          full,
+        );
+      expect(await decideFull(order.steps, auto)).toMatchObject({
+        runner: "ubuntu-latest",
+        step: "github",
+        skipped: [{ key: "modal", reason: "sandbox_full", sandbox: { running: 5, max: 5 } }],
+      });
+      // GitHub-hosted isn't on the relay, so nothing after Modal can take it: it waits on Modal.
+      expect(await decideFull(order.steps, { ...auto, github: [] })).toMatchObject({
+        runner: "relayrunner-modal-2cpu-0123456789ab",
+        step: "modal",
+        skipped: [],
+      });
+      expect(await decideFull([{ key: "modal" }], auto)).toMatchObject({
+        runner: "relayrunner-modal-2cpu-0123456789ab",
+        step: "modal",
+      });
+    });
+  });
+
   test("machine first: no free machine falls to github", async () => {
     expect(await decideRoute(machineFirst, both, none)).toEqual({
       runner: "ubuntu-latest",

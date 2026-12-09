@@ -1,4 +1,8 @@
-import { HOSTED_PROVIDER_IDS, type HostedProviderId } from "@relayrunner/providers";
+import {
+  HOSTED_PROVIDER_IDS,
+  type HostedProviderId,
+  SANDBOX_PROVIDER_IDS,
+} from "@relayrunner/providers";
 import { z } from "zod";
 import {
   DEFAULT_RETRY_SETTINGS,
@@ -85,6 +89,9 @@ export const runnerStepSchema = z.discriminatedUnion("key", [
     spendLimit: spendLimitSchema.optional(),
     skipped,
   }),
+  // A sandbox provider (Modal): RelayRunner starts the runner in the workspace's own account, once
+  // connected in Settings › Providers.
+  z.object({ key: z.enum(SANDBOX_PROVIDER_IDS), skipped }),
 ]);
 export type RunnerStep = z.infer<typeof runnerStepSchema>;
 

@@ -1,7 +1,8 @@
 import { recordEvent } from "../ingest/activity-log.ts";
 import { DurableObject } from "cloudflare:workers";
 import { eq } from "drizzle-orm";
-import type { HostedProviderId } from "@relayrunner/providers";
+import { type HostedProviderId } from "@relayrunner/providers";
+import { isSandboxProvider, type SandboxProviderId } from "@relayrunner/providers/sandbox";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { errorMessage } from "../errors.ts";
@@ -20,6 +21,7 @@ import {
   MAX_TAKEOVER_TRIES,
   RERUN_GIVE_UP_MS,
   RERUN_POLL_MS,
+  sandboxFailedMessage,
   SLOW_CHECK_MS,
   SLOW_START_MS,
   TAKEOVER_AFTER_MS,
@@ -56,10 +58,13 @@ export interface TakeoverWork {
   repositoryId: number;
   runId: number;
   runAttempt: number;
-  key: HostedProviderId;
+  key: HostedProviderId | SandboxProviderId;
   label: string;
   // When GitHub queued the job (epoch ms).
   queuedAt: number;
+  // A sandbox provider couldn't start the job's sandbox (src/durable-objects/sandbox-runner.ts):
+  // why. The job is ended right away and its relay re-run, without waiting for a slow start.
+  failed?: string;
 }
 
 type Phase = "takeover" | "rerun";
@@ -80,7 +85,9 @@ export class ProviderTakeover extends DurableObject<Env> {
   async start(work: TakeoverWork): Promise<boolean> {
     if (await this.ctx.storage.get("work")) return false;
     await this.ctx.storage.put({ work, phase: "takeover" satisfies Phase });
-    await this.ctx.storage.setAlarm(Math.max(Date.now(), work.queuedAt + TAKEOVER_AFTER_MS));
+    await this.ctx.storage.setAlarm(
+      work.failed ? Date.now() : Math.max(Date.now(), work.queuedAt + TAKEOVER_AFTER_MS),
+    );
     return true;
   }
 
@@ -156,12 +163,19 @@ export class ProviderTakeover extends DurableObject<Env> {
       if (job?.runnerName && isTakeoverRunner(job.runnerName)) return this.toRerun(work);
       // A runner took it, so the provider can see the repo. One cancelled while queued says
       // nothing either way.
-      if (job?.runnerName) await router.providerPicked(work.key, work.repositoryId);
+      if (job?.runnerName && !isSandboxProvider(work.key))
+        await router.providerPicked(work.key, work.repositoryId);
       return job ? "picked_up" : "gone";
     }
+    if (work.failed) {
+      const ended = await endJob(this.env, token, work, false);
+      return ended === "ended" ? this.toRerun(work) : ended;
+    }
+    // Only hosted providers get here: a sandbox provider's job is only taken over once it failed.
+    const key = work.key as HostedProviderId;
     // A provider that ran a job of this repo lately can see it: give it longer to start.
     const waited = Date.now() - work.queuedAt;
-    const slow = await router.providerSeen(work.key, work.repositoryId);
+    const slow = await router.providerSeen(key, work.repositoryId);
     if (slow && waited < SLOW_START_MS) {
       await this.ctx.storage.setAlarm(
         Math.min(Date.now() + SLOW_CHECK_MS, work.queuedAt + SLOW_START_MS),
@@ -180,7 +194,7 @@ export class ProviderTakeover extends DurableObject<Env> {
       return "took_other";
     }
     if (ended !== "ended") return ended;
-    await router.providerMissed(work.key, work.repositoryId);
+    await router.providerMissed(key, work.repositoryId);
     return this.toRerun(work);
   }
 
@@ -294,7 +308,10 @@ async function endJob(env: Env, token: string, work: TakeoverWork, slow: boolean
       await client.complete(job, "failed", { error: takenByMistakeMessage(work.key) });
       return "took_other";
     }
-    await client.complete(job, "failed", { error: takeoverMessage(work.key, slow) });
+    const error = work.failed
+      ? sandboxFailedMessage(work.key as SandboxProviderId, work.failed)
+      : takeoverMessage(work.key as HostedProviderId, slow);
+    await client.complete(job, "failed", { error });
     return "ended";
   } finally {
     await client.closeSession().catch((error) => logCleanup("close session", work, error));

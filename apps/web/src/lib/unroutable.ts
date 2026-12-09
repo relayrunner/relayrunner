@@ -27,6 +27,7 @@ export function getUnroutable(workspaceId: string, now = Date.now()) {
 const ROUTING_REASONS: Record<SkipReason | "not_in_order", string> = {
   no_machine: "no machine online and idle",
   machine_full: "every machine full",
+  sandbox_full: "every sandbox in use",
   machine_paused: "machine paused",
   machine_not_shared: "machine only runs its owner's jobs",
   machine_unhealthy: "machine failing jobs in setup",

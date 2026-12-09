@@ -88,7 +88,12 @@ const SAMPLE_TRUST: Record<string, Pick<CatalogProvider, "trust" | "compliance">
     compliance: { ...NO_COMPLIANCE, operatingSince: "2026-08", region: "eu" },
   },
 };
-const SAMPLE_CATALOG = BASE_CATALOG.map((p) => ({ ...p, ...SAMPLE_TRUST[p.id] }));
+const SAMPLE_CATALOG = BASE_CATALOG.map((p) => ({
+  ...p,
+  ...SAMPLE_TRUST[p.id],
+  // Modal is live in the sample workspace's catalog, as an operator sets it.
+  ...(p.id === "modal" ? { status: "live" as const } : {}),
+}));
 
 type Answer = (match: RegExpMatchArray, query: URLSearchParams) => unknown;
 
@@ -328,6 +333,37 @@ const ANSWERS: [RegExp, Answer][] = [
       ),
   ],
   [/^\/telemetry$/, () => sampleTelemetry()],
+  [
+    /^\/modal$/,
+    // `?sample=modal-connect`: no token saved yet.
+    () => ({
+      connected: sampleParam() !== "modal-connect",
+      tokenId: sampleParam() === "modal-connect" ? null : "ak-sample1234",
+      secretHint: sampleParam() === "modal-connect" ? null : "9f3a",
+      environment: null,
+      image: sampleParam() === "modal-connect" ? null : "acme-ci:v3",
+      imageSource: sampleParam() === "modal-connect" ? null : "modal",
+      maxSandboxes: 5,
+    }),
+  ],
+  [
+    /^\/modal\/environments$/,
+    () => ({
+      items: [
+        { name: "main", default: true },
+        { name: "ci", default: false },
+      ],
+    }),
+  ],
+  [
+    /^\/modal\/images$/,
+    () => ({
+      items: [
+        { name: "acme-ci:v3", updatedAt: Date.now() / 1000 - 3600 },
+        { name: "acme-ci:v2", updatedAt: Date.now() / 1000 - 9 * 86400 },
+      ],
+    }),
+  ],
   [/^\/log-bucket$/, () => sampleLogBucket()],
   [/^\/workspaces\/[^/]+\/runner-order$/, (_, q) => sampleRunnerOrder(q.get("repo"))],
   // Boat's Evaluate page: `?sample=boat-connect` not connected yet, `?sample=boat-trial` connected
@@ -375,6 +411,30 @@ const CHANGES: [RegExp, (body: Record<string, unknown>) => unknown][] = [
   [/^\/evaluations$/, (body) => ({ id: `sample:${body.provider}` })],
   // A listing or price file edit comes back saved.
   [/^\/provider-account$/, (body) => sampleProviderAccount(body)],
+  // Saving the Modal token or its sandbox settings comes back saved (never with the secret).
+  [
+    /^\/modal$/,
+    (body) =>
+      body.tokenId
+        ? {
+            connected: true,
+            tokenId: body.tokenId,
+            secretHint: null,
+            environment: body.environment ?? null,
+            image: body.image ?? null,
+            imageSource: body.imageSource ?? null,
+            maxSandboxes: body.maxSandboxes ?? 5,
+          }
+        : {
+            connected: false,
+            tokenId: null,
+            secretHint: null,
+            environment: null,
+            image: null,
+            imageSource: null,
+            maxSandboxes: 5,
+          },
+  ],
   [/^\/provider-account\/check$/, () => sampleProviderAccount()],
   [/^\/provider-account\/compliance$/, (body) => sampleProviderAccount({ compliance: body })],
 ];

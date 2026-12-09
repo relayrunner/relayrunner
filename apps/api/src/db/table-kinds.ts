@@ -68,6 +68,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   repo_runner_order: "own",
   provider_workspace: "own",
   provider_connection: "own",
+  modal_connection: "own",
   telemetry_export: "own",
   log_bucket: "own",
   feedback: "own",

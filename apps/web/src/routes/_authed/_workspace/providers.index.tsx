@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { SectionBoundary } from "@/components/error-boundary";
+import { useFlag } from "@/lib/use-flag";
 import { PageHeader } from "@/components/page-header";
 import { HostedRunnersTable } from "@/components/hosted-runners-table";
 import { OptionPicker, TimeRangePicker } from "@/components/range-picker";
@@ -84,6 +85,9 @@ export const Route = createFileRoute("/_authed/_workspace/providers/")({
   component: ProvidersPage,
 });
 
+// Modal starts runners in the workspace's own account, so there's no runner price to list.
+const MODAL_ROW = [{ id: "modal", why: "Runs in your own Modal account" }];
+
 function ProvidersPage() {
   const search = Route.useSearch();
   const range = rangeOf(search);
@@ -96,10 +100,17 @@ function ProvidersPage() {
   // Connected: the org installed the cloud's GitHub App, or a job ran on it in this range (GitHub
   // can't list a personal account's apps).
   const connected = useMemo(
-    () => new Set<string>([...(installed ?? []), ...overview.providers.map((p) => p.provider)]),
-    [installed, overview],
+    () =>
+      new Set<string>([
+        ...(installed ?? []),
+        ...overview.providers.map((p) => p.provider),
+        // Modal connects with a token, not a GitHub App.
+        ...(setup?.modal?.connected ? ["modal"] : []),
+      ]),
+    [installed, overview, setup],
   );
 
+  const modalOn = useFlag("provider-modal");
   const ranOn = useMemo(() => new Set(overview.providers.map((p) => p.provider)), [overview]);
 
   function chooseRange(next: TimeRange) {
@@ -140,6 +151,7 @@ function ProvidersPage() {
           <SectionBoundary>
             <HostedRunnersTable
               connected={connected}
+              extra={modalOn ? MODAL_ROW : undefined}
               status={
                 setup &&
                 ((id) => <SetupChip provider={id} status={setupStatus(setup, id, ranOn.has(id))} />)
