@@ -46,12 +46,12 @@ export function environmentFor(
   const sandbox = sandboxOfLabels(labels);
   if (sandbox) {
     const name = SANDBOX_PROVIDERS[sandbox.provider].name;
-    const cpus = sandbox.cpus;
+    const { cpus } = sandbox;
     return {
-      key: `${sandbox.provider}:${cpus ? `${cpus}cpu` : sandbox.label}`,
-      label: cpus ? `${name} ${cpus} vCPU` : sandbox.label,
+      key: `${sandbox.provider}:${cpus}cpu`,
+      label: `${name} ${cpus} vCPU`,
       detail: name,
-      ...(cpus && { size: { vcpus: cpus, memoryGb: cpus * 2 } }),
+      size: { vcpus: cpus, memoryGb: cpus * 2 },
     };
   }
   const lower = labels.map((label) => label.toLowerCase());

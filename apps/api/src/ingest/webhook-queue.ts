@@ -629,8 +629,8 @@ async function startContainerRunner(
 }
 
 // Starts a SandboxRunner (src/durable-objects/sandbox-runner.ts) for a queued job on a sandbox
-// provider's label, from a workspace that connected that provider. A label the Router answered
-// carries the size it chose; a workflow can also name `relayrunner-modal` itself (experiments).
+// provider's label (one the Router answered, carrying the size it chose), from a workspace that
+// connected that provider.
 async function startSandboxRunner(
   env: Env,
   message: Extract<WebhookMessage, { event: "workflow_job" }>,
@@ -645,7 +645,7 @@ async function startSandboxRunner(
   const handled = { handler: "sandbox_job", provider: sandbox.provider, allowed: connected };
   // A routed job that's over frees its sandbox in the workspace's pool count right away, rather
   // than at its runner's next check a minute later (Router.sandboxPick).
-  if (message.action === "completed" && workspaceId && sandbox.cpus !== undefined) {
+  if (message.action === "completed" && workspaceId) {
     await env.ROUTER.getByName(workspaceId).releaseSandbox(sandbox.label);
     return handled;
   }
@@ -656,7 +656,7 @@ async function startSandboxRunner(
     provider: sandbox.provider,
     label: sandbox.label,
     labels: job.labels,
-    ...(sandbox.cpus !== undefined && { cpus: sandbox.cpus }),
+    cpus: sandbox.cpus,
     jobId: job.id,
     jobName: job.name,
     workflow: job.workflowName,

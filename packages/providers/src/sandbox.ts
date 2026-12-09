@@ -19,7 +19,7 @@ export interface SandboxCapabilities {
   maxCpu: number;
   maxMemoryMiB: number;
   // How it can keep cached directories between jobs, if it can.
-  cache?: "snapshot" | "volume";
+  cache?: "volume";
 }
 
 export interface SandboxProvider {
@@ -44,8 +44,8 @@ export const SANDBOX_PROVIDERS: Record<SandboxProviderId, SandboxProvider> = {
 
 // The label a sandbox provider's job queues on. The Router answers a fresh one per job,
 // `relayrunner-<provider>-<cpus>cpu-<id>`, so the one-job runner minted for it can only take that
-// job, and the sandbox started for it gets the size the pick chose. The bare
-// `relayrunner-<provider>` runs a workflow on the provider directly, without the Router.
+// job, and the sandbox started for it gets the size the pick chose. Only the Router sends jobs to
+// a sandbox provider: a workflow can't name one itself.
 const LABEL_PREFIX = "relayrunner-";
 const PICKED = /^(\d{1,3})cpu-[a-z0-9]{8,32}$/;
 
@@ -54,18 +54,17 @@ export const sandboxLabel = (provider: SandboxProviderId, cpus: number, pickId: 
   `${LABEL_PREFIX}${provider}-${cpus}cpu-${pickId}`;
 
 /**
- * The sandbox provider a job's labels ask for, and whether the Router picked it (a per-job label)
- * or the workflow named the provider itself. Null when no label is a sandbox provider's.
+ * The sandbox provider and size of the per-job label the Router answered, if a job's labels hold
+ * one. Null otherwise.
  */
 export function sandboxOfLabels(
   labels: readonly string[],
-): { provider: SandboxProviderId; label: string; cpus?: number } | null {
+): { provider: SandboxProviderId; label: string; cpus: number } | null {
   for (const label of labels) {
     const lower = label.toLowerCase();
     if (!lower.startsWith(LABEL_PREFIX)) continue;
     const rest = lower.slice(LABEL_PREFIX.length);
     for (const provider of SANDBOX_PROVIDER_IDS) {
-      if (rest === provider) return { provider, label };
       const picked =
         rest.startsWith(`${provider}-`) && PICKED.exec(rest.slice(provider.length + 1));
       if (picked) return { provider, label, cpus: Number(picked[1]) };

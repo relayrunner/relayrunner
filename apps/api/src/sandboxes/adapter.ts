@@ -18,16 +18,13 @@ export interface SandboxSpec {
   timeoutMs: number;
   // The job can run Docker inside the sandbox.
   docker: boolean;
-  // Keep the directories the job's cache action names between jobs, under `namespace` (one per
-  // repo). `save`: this job may write the repo's cache back (the default branch, decided by the
-  // API). `branch`: the job's branch, set when it may write that branch's own cache instead.
-  cache: { namespace: string; save: boolean; branch: string | null } | null;
+  // Keep the directories the job's cache action names between jobs, per repo. `save`: this job may
+  // write the repo's cache back (the default branch, decided by the API). `branch`: the job's
+  // branch, set when it may write that branch's own cache instead.
+  cache: { save: boolean; branch: string | null } | null;
   workspaceId: string;
   jobId: number;
   repo: string;
-  // The job's `runs-on` labels. Only a workflow that names the provider directly (no Router) uses
-  // them, to try provider-specific options side by side (prototype experiments).
-  labels: string[];
 }
 
 export type SandboxFailure = {

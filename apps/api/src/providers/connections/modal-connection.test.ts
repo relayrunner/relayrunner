@@ -5,7 +5,12 @@ import { createDb, schema } from "../../db/index.ts";
 import type { Env } from "../../env.ts";
 import * as testing from "../../testing.ts";
 import { modalAccount } from "./modal-connection.ts";
-import { FULL_WAIT_MS, retryWhenFull } from "../../routing/modal-runner.ts";
+import {
+  branchCachesVolumeName,
+  FULL_WAIT_MS,
+  repoCacheVolumeName,
+  retryWhenFull,
+} from "../../routing/modal-runner.ts";
 import { modalStart } from "../../sandboxes/modal.ts";
 import type { SandboxSpec } from "../../sandboxes/adapter.ts";
 import { cacheSaveScope } from "../../routing/sandbox-runner.ts";
@@ -231,7 +236,7 @@ describe("Settings › Providers › Modal pickers", () => {
     expect(launcher.calls.at(-1)).toMatchObject({ image: "team-ci", imageSource: "modal" });
     const account = await modalAccount(env, createDb(env.DB), workspace.id);
     expect(account).toMatchObject({ image: "team-ci", imageSource: "modal" });
-    const spec = { labels: ["relayrunner-modal-2cpu-x"], repo: "acme/app" } as SandboxSpec;
+    const spec = { repo: "acme/app", docker: false, cache: null } as unknown as SandboxSpec;
     expect(modalStart(spec, account!.image, account!.imageSource).image).toEqual({
       runner: "team-ci",
       source: "modal",
@@ -252,11 +257,9 @@ describe("Settings › Providers › Modal pickers", () => {
 
 describe("Modal runner decisions", () => {
   test("finds the sandbox provider a job's labels ask for, and the size the Router chose", () => {
-    expect(sandboxOfLabels(["relayrunner-modal"])).toEqual({
-      provider: "modal",
-      label: "relayrunner-modal",
-    });
-    expect(sandboxOfLabels(["RelayRunner-Modal"])?.provider).toBe("modal");
+    // Only the Router sends jobs to a sandbox provider: a workflow can't name one itself.
+    expect(sandboxOfLabels(["relayrunner-modal"])).toBeNull();
+    expect(sandboxOfLabels(["ubuntu-latest", "RelayRunner-Modal-2cpu-A1B2C3D4"])?.cpus).toBe(2);
     const label = sandboxLabel("modal", 4, "a1b2c3d4e5f6");
     expect(label).toBe("relayrunner-modal-4cpu-a1b2c3d4e5f6");
     expect(sandboxOfLabels([label])).toEqual({ provider: "modal", label, cpus: 4 });
@@ -300,34 +303,45 @@ describe("Modal runner decisions", () => {
       memoryMiB: 8192,
       timeoutMs: 1,
       docker: true,
-      cache: { namespace: "relayrunner-cache-acme--app", save: false, branch: null },
+      cache: { save: false, branch: null },
       workspaceId: "w",
       jobId: 1,
       repo: "acme/app",
-      labels: ["relayrunner-modal-4cpu-a1b2c3d4e5f6"],
     };
     expect(modalStart(spec)).toEqual({
       image: { runner: null },
       runtime: "vm",
-      cacheVolume: { name: "rr-cache-v2-acme--app", readOnly: true },
+      cacheVolume: { name: "relayrunner-repo-cache-acme--app", readOnly: true },
     });
     expect(modalStart({ ...spec, cache: { ...spec.cache!, save: true } })).toMatchObject({
-      cacheVolume: { name: "rr-cache-v2-acme--app", readOnly: false },
+      cacheVolume: { name: "relayrunner-repo-cache-acme--app", readOnly: false },
     });
     // A branch job reads the repo's cache and writes its branch's own, on a Volume of their own.
     expect(modalStart({ ...spec, cache: { ...spec.cache!, branch: "feature/x" } })).toMatchObject({
       cacheVolume: {
-        name: "rr-cache-v2-acme--app",
+        name: "relayrunner-repo-cache-acme--app",
         readOnly: true,
-        branches: { name: "rr-cache-br-v2-acme--app", branch: "feature/x" },
+        branches: { name: "relayrunner-branch-caches-acme--app", branch: "feature/x" },
       },
     });
     expect(modalStart(spec, "team-ci")).toMatchObject({ image: { runner: "team-ci" } });
     expect(modalStart({ ...spec, docker: false, cache: null })).toEqual({
       image: { runner: null },
     });
-    // A workflow that names relayrunner-modal itself gets the same sandbox.
-    expect(modalStart({ ...spec, labels: ["relayrunner-modal"] })).toEqual(modalStart(spec));
+  });
+
+  test("names each repo's cache Volumes so a Modal account's owner can tell what they are", () => {
+    expect(repoCacheVolumeName("Acme/App")).toBe("relayrunner-repo-cache-acme--app");
+    expect(branchCachesVolumeName("acme/my_app.js")).toBe(
+      "relayrunner-branch-caches-acme--my_app.js",
+    );
+    // Modal allows 64 characters: long names are cut and end in a hash, so they stay apart.
+    const a = branchCachesVolumeName(`acme/${"x".repeat(60)}-one`);
+    const b = branchCachesVolumeName(`acme/${"x".repeat(60)}-two`);
+    expect(a).toHaveLength(64);
+    expect(a).toMatch(/^relayrunner-branch-caches-acme--x+-[0-9a-f]{8}$/);
+    expect(a).not.toBe(b);
+    expect(a).toBe(branchCachesVolumeName(`Acme/${"x".repeat(60)}-one`));
   });
 
   test("waits out a full pool for a while, then gives up", () => {

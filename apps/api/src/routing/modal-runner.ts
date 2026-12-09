@@ -1,32 +1,43 @@
-// Modal-specific pieces of the Modal sandbox provider (src/sandboxes/modal.ts): the cache's names
-// and how long a full pool is waited out. Kept free of Durable Object APIs so they can be tested on their own.
+// Modal-specific pieces of the Modal sandbox provider (src/sandboxes/modal.ts): the cache Volumes'
+// names and how long a full pool is waited out. Kept free of Durable Object APIs so they can be tested on their own.
 
 // While the workspace's pool is full, try again this often, for up to this long.
 export const FULL_RETRY_MS = 30_000;
 export const FULL_WAIT_MS = 30 * 60_000;
-
-// One Volume per repo. Modal names allow letters, digits, `-`, `_` and `.`, up to 64 characters.
-export function cacheVolumeName(repo: string) {
-  const slug = repo
-    .toLowerCase()
-    .replace(/\//g, "--")
-    .replace(/[^a-z0-9._-]/g, "-");
-  return `relayrunner-cache-${slug}`.slice(0, 64);
-}
 
 /** Whether a start that found the pool full should try again, or give up. */
 export function retryWhenFull(firstTriedAt: number, now: number): "retry" | "give_up" {
   return now - firstTriedAt < FULL_WAIT_MS ? "retry" : "give_up";
 }
 
-// The repo's Volume for volume mode, from its cache namespace (cacheVolumeName). A name of its own,
-// because Volume v2 (which a `sync` inside the sandbox persists) can't reuse the earlier v1 Volumes.
-export function cacheVolumeV2Name(namespace: string) {
-  return `${namespace.replace(/^relayrunner-cache-/, "rr-cache-v2-")}`.slice(0, 64);
+// The repo's cache Volumes in the workspace's Modal account, named so the account's owner can tell
+// what they are: `relayrunner-repo-cache-<owner>--<repo>` holds the default branch's cache, and
+// `relayrunner-branch-caches-<owner>--<repo>` a folder per branch. Modal names allow letters,
+// digits, `-`, `_` and `.`, up to 64 characters; a longer name is cut and ends in a hash of the
+// repo, so two long repo names can't share a Volume.
+export const repoCacheVolumeName = (repo: string) => volumeName("relayrunner-repo-cache-", repo);
+export const branchCachesVolumeName = (repo: string) =>
+  volumeName("relayrunner-branch-caches-", repo);
+
+const MAX_NAME = 64;
+
+function volumeName(prefix: string, repo: string) {
+  const slug = repo
+    .toLowerCase()
+    .replace(/\//g, "--")
+    .replace(/[^a-z0-9._-]/g, "-");
+  const name = prefix + slug;
+  if (name.length <= MAX_NAME) return name;
+  const hash = fnv1a(repo.toLowerCase());
+  return `${name.slice(0, MAX_NAME - hash.length - 1)}-${hash}`;
 }
 
-// The repo's branch caches (one folder per branch on one Volume), for jobs that save their branch's
-// own cache. Apart from the repo's Volume, which those jobs only get read-only.
-export function cacheBranchesVolumeName(namespace: string) {
-  return `${namespace.replace(/^relayrunner-cache-/, "rr-cache-br-v2-")}`.slice(0, 64);
+// 32-bit FNV-1a, as 8 hex digits: short, stable, and enough to keep long repo names apart.
+function fnv1a(text: string) {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
 }

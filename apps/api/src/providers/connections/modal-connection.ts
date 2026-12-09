@@ -1,6 +1,6 @@
-// A workspace's own Modal account (Settings › Providers, behind the `provider-modal` flag): save,
-// check and remove the Modal token that `runs-on: relayrunner-modal` jobs start sandboxes with
-// (src/routing/modal-runner.ts). The token secret goes in encrypted and never comes back out.
+// A workspace's own Modal account (the Modal provider page's Connection tab, behind the
+// `provider-modal` flag): save, check and remove the Modal token that the Router's Modal step starts
+// sandboxes with (src/sandboxes/modal.ts). The token secret goes in encrypted and never comes back out.
 import type { ImageSource, ModalCredentials } from "@relayrunner/modal-launcher/protocol";
 import { eq } from "drizzle-orm";
 import { type Db, schema } from "../../db/index.ts";

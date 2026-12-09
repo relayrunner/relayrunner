@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { type SandboxProviderId, SANDBOX_PROVIDERS } from "@relayrunner/providers/sandbox";
 import { type RunnerState, WATCH_INTERVAL_MS, watchStep } from "../routing/container-runner.ts";
-import { cacheVolumeName, FULL_RETRY_MS, retryWhenFull } from "../routing/modal-runner.ts";
+import { FULL_RETRY_MS, retryWhenFull } from "../routing/modal-runner.ts";
 import {
   memoryFor,
   cacheSaveScope,
@@ -25,13 +25,12 @@ import { log } from "../log.ts";
 // One queued job on a sandbox provider's label (packages/providers/src/sandbox.ts).
 export interface SandboxWork {
   provider: SandboxProviderId;
-  // The label the job queued on: one the Router answered for this job, or the bare
-  // `relayrunner-<provider>` a workflow names itself.
+  // The label the Router answered for this job.
   label: string;
   // The job's `runs-on` labels, which the runner registers with so GitHub hands it the job.
   labels: string[];
-  // The size the Router chose; left out for a job that named the provider itself.
-  cpus?: number;
+  // The size the Router chose.
+  cpus: number;
   jobId: number;
   jobName: string;
   workflow: string | null;
@@ -118,7 +117,7 @@ export class SandboxRunner extends DurableObject<Env> {
       const save = saves?.scope === "main";
       scope = minted.scope;
       jit = minted.jit;
-      const cpus = work.cpus ?? 2;
+      const cpus = work.cpus;
       const spec: SandboxSpec = {
         jitConfig: jit.encodedJitConfig,
         cpus,
@@ -129,7 +128,6 @@ export class SandboxRunner extends DurableObject<Env> {
         docker: SANDBOX_PROVIDERS[work.provider].capabilities.docker,
         cache: SANDBOX_PROVIDERS[work.provider].capabilities.cache
           ? {
-              namespace: cacheVolumeName(work.repo),
               save,
               branch: saves?.scope === "branch" ? saves.branch : null,
             }
@@ -137,7 +135,6 @@ export class SandboxRunner extends DurableObject<Env> {
         workspaceId: work.workspaceId,
         jobId: work.jobId,
         repo: work.repo,
-        labels: work.labels,
       };
       const started = await adapter.start(this.env, account, spec);
       if (!started.ok) {
@@ -195,11 +192,10 @@ export class SandboxRunner extends DurableObject<Env> {
     }
   }
 
-  // A start that won't happen. A job the Router sent here is ended and its relay re-run, so the
-  // pick goes to the next runner in the order; one that named the provider itself just waits.
+  // A start that won't happen: the job is ended and its relay re-run, so the pick goes to the next
+  // runner in the order.
   private async failed(work: SandboxWork, message: string, fields: Record<string, unknown> = {}) {
     logStep("error", work, { error: message, ...fields });
-    if (work.cpus === undefined) return;
     await this.releaseSlot(work);
     await this.env.PROVIDER_TAKEOVER.getByName(takeoverName(work.jobId)).start({
       jobId: work.jobId,
@@ -219,9 +215,8 @@ export class SandboxRunner extends DurableObject<Env> {
   }
 
   // Tells the workspace's Router the job is done with its sandbox, so its pool count frees the slot
-  // (Router.sandboxPick). Only jobs the Router sent here hold one.
+  // (Router.sandboxPick).
   private async releaseSlot(work: SandboxWork) {
-    if (work.cpus === undefined) return;
     await this.env.ROUTER.getByName(work.workspaceId)
       .releaseSandbox(work.label)
       .catch((error: unknown) =>
@@ -292,7 +287,6 @@ function logStep(
   write("sandbox.step", `sandbox runner ${step}`, {
     step: step.replaceAll(" ", "_"),
     provider: work.provider,
-    routed: work.cpus !== undefined,
     jobId: work.jobId,
     repo: work.repo,
     workspaceId: work.workspaceId,

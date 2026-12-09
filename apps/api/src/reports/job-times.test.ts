@@ -107,7 +107,6 @@ describe("environmentFor", () => {
     [["runs-on=123456", "family=m8"], "Default", null, "runs-on:custom", "custom"],
     // A Modal sandbox's one-time label is named by the size the Router chose.
     [["relayrunner-modal-4cpu-a1b2c3d4e5f6"], null, null, "modal:4cpu", "Modal 4 vCPU"],
-    [["relayrunner-modal"], null, null, "modal:relayrunner-modal", "relayrunner-modal"],
     // Labels nothing recognises are Other, wherever the runner sat.
     [["gpu-a10"], "Default", null, "other:gpu-a10", "gpu-a10"],
     [["mystery"], null, null, "other:mystery", "mystery"],

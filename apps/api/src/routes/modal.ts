@@ -33,8 +33,8 @@ function listed(result: Awaited<ReturnType<typeof listModal>>) {
   return { items: result.items };
 }
 
-// Settings › Providers › Modal: the workspace's own Modal account, for `runs-on: relayrunner-modal`
-// jobs. Behind the `provider-modal` flag. Any member can look; owners and admins change it.
+// The Modal provider page's Connection tab: the workspace's own Modal account, which the Router's
+// Modal step starts sandboxes in. Behind the `provider-modal` flag. Any member can look; owners and admins change it.
 export const modalRoutes = new Hono<AppEnv>()
   .use("*", requireUser, requireWorkspace, requireFlag("provider-modal"))
   .get("/", async (c) => c.json(await modalConnectionView(c.env, c.var.db, c.var.workspace.id)))
