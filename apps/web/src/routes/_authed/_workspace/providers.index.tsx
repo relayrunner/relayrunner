@@ -35,6 +35,13 @@ import {
 import { rangeDays, rangePhrase, resolveRange, type TimeRange } from "@/lib/time-range";
 import { startOfDay } from "@/lib/time-zone";
 import { ChartCard } from "@/components/chart-card";
+import {
+  ConnectionDots,
+  protoConnection,
+  protoVariant,
+  SetupCell,
+  StatusChipB,
+} from "@/features/provider-proto/proto";
 
 /** The overview, with where its range started, so its bars never meet another range's start. */
 type LoadedOverview = ProvidersOverview & { from: number };
@@ -99,10 +106,22 @@ function ProvidersPage() {
   const installed = useProviderApps(current.workspace.id);
   // Connected: the org installed the cloud's GitHub App, or a job ran on it in this range (GitHub
   // can't list a personal account's apps).
+  const v = protoVariant();
   const connected = useMemo(
-    () => new Set<string>([...(installed ?? []), ...overview.providers.map((p) => p.provider)]),
-    [installed, overview],
+    () =>
+      new Set<string>([
+        ...(v ? [] : (installed ?? [])),
+        ...overview.providers.map((p) => p.provider),
+        ...(v ? ["blacksmith", "depot", "ubicloud"] : []),
+      ]),
+    [installed, overview, v],
   );
+  const columns = (hasChange: boolean) => {
+    const base = hasChange ? inUseColumns : withoutChange;
+    if (v === "a") return [...base.slice(0, 1), connectionColumn, ...base.slice(1)];
+    if (v === "c") return [...base, setupColumn];
+    return base;
+  };
 
   // Last month reaches past what the API keeps for its trend.
   const hasChange = overview.providers.some((p) => p.priorBilledMinutes !== null);
@@ -136,22 +155,26 @@ function ProvidersPage() {
                   onPer={(next) => setSearch({ per: unlessDefault(next, "week") })}
                 />
               </SectionBoundary>
-              <SectionBoundary>
-                <DataTable
-                  columns={hasChange ? inUseColumns : withoutChange}
-                  data={overview.providers}
-                  getRowId={(row) => row.provider}
-                  initialSorting={[{ id: "jobs", desc: true }]}
-                  exportAs={{ name: "providers", columns: EXPORT_COLUMNS }}
-                  rowHeight={53}
-                />
-              </SectionBoundary>
+              {v === "b" ? (
+                <YourProviders providers={overview.providers} />
+              ) : (
+                <SectionBoundary>
+                  <DataTable
+                    columns={columns(hasChange)}
+                    data={overview.providers}
+                    getRowId={(row) => row.provider}
+                    initialSorting={[{ id: "jobs", desc: true }]}
+                    exportAs={{ name: "providers", columns: EXPORT_COLUMNS }}
+                    rowHeight={53}
+                  />
+                </SectionBoundary>
+              )}
             </>
           )}
         </div>
 
         <div className="grid gap-3">
-          <h2 className="font-semibold">Runner clouds</h2>
+          <h2 className="font-semibold">{v ? "Add a runner cloud" : "Runner clouds"}</h2>
           <SectionBoundary>
             <HostedRunnersTable connected={connected} />
           </SectionBoundary>
@@ -318,3 +341,63 @@ const inUseColumns = column.columns([
 
 // Last month has no trend: the month before it is past what the API keeps.
 const withoutChange = inUseColumns.filter((c) => c.id !== "change");
+
+// PROTOTYPE columns and cards (?v=a|b|c).
+const connectionColumn = column.display({
+  id: "connection",
+  header: "Connection",
+  meta: { hideOnPhone: true },
+  cell: ({ row }) => <ConnectionDots provider={row.original.provider} />,
+});
+const setupColumn = column.display({
+  id: "setup",
+  header: "Setup",
+  meta: { ...NUM, hideOnPhone: true },
+  cell: ({ row }) => <SetupCell provider={row.original.provider} />,
+});
+
+function YourProviders({ providers }: { providers: ProviderSummary[] }) {
+  return (
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      {providers
+        .filter((p) => p.provider !== "other")
+        .map((p) => {
+          const c = protoConnection(p.provider);
+          return (
+            <Link
+              key={p.provider}
+              to="/providers/$provider"
+              params={{ provider: p.provider }}
+              className="grid gap-3 rounded-xl border bg-card p-4 transition-colors hover:bg-muted/40"
+            >
+              <span className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-2.5 font-medium">
+                  <ProviderMark provider={p.provider} className="size-7 rounded-md" />
+                  {providerInfo(p.provider).name}
+                </span>
+                <StatusChipB provider={p.provider} />
+              </span>
+              <span className="grid grid-cols-3 gap-2 text-sm">
+                <span className="grid">
+                  <span className="text-xs text-muted-foreground">Jobs</span>
+                  <Count value={p.jobs} />
+                </span>
+                <span className="grid">
+                  <span className="text-xs text-muted-foreground">Typical</span>
+                  {medianText(p.stat)}
+                </span>
+                <span className="grid">
+                  <span className="text-xs text-muted-foreground">Est. cost</span>
+                  {costText(p)}
+                </span>
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {c.plan}
+                {c.router ? ` · Router step ${c.router.step}` : " · Not in Router"}
+              </span>
+            </Link>
+          );
+        })}
+    </div>
+  );
+}

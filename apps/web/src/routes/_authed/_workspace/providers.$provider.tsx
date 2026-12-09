@@ -57,6 +57,15 @@ import {
 } from "@/lib/search-params";
 import { rangePhrase, type TimeRange } from "@/lib/time-range";
 import { usePageTitle } from "@/lib/page-title";
+import {
+  type BTab,
+  ConnectionStripA,
+  ConnectionTabB,
+  protoVariant,
+  RailC,
+  StatusChipB,
+  TabsB,
+} from "@/features/provider-proto/proto";
 
 const rangeParams = rangeSearch(PROVIDER_RANGES, PROVIDER_DEFAULT_RANGE);
 const { rangeOf, toSearch } = rangeParams;
@@ -131,9 +140,18 @@ function ProviderView({ first, unused }: { first: ProviderReport; unused: boolea
   function chooseRange(next: TimeRange) {
     setSearch(toSearch(next));
   }
+  const v = protoVariant();
+  const [tab, setTab] = useState<BTab>(
+    (new URLSearchParams(window.location.search).get("tab") as BTab) ?? "Overview",
+  );
+  // B: which sections each tab shows.
+  const show = (section: "evals" | "usage" | "pricing" | "use") =>
+    v !== "b" ||
+    (tab === "Overview" && section !== "pricing") ||
+    (tab === "Pricing" && section === "pricing");
 
-  return (
-    <section className="grid max-w-5xl gap-8">
+  const page = (
+    <section className={cn("grid gap-8", v === "c" ? "min-w-0" : "max-w-5xl")}>
       <Link
         to="/providers"
         className="flex w-fit items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
@@ -149,6 +167,7 @@ function ProviderView({ first, unused }: { first: ProviderReport; unused: boolea
             <div className="flex items-center gap-2">
               <h1 className="text-2xl leading-tight font-bold tracking-[-0.01em]">{info.name}</h1>
               <TrustLabel provider={info} />
+              {v === "b" && <StatusChipB provider={provider} />}
             </div>
             <p className="text-muted-foreground">{info.summary}</p>
           </div>
@@ -163,20 +182,31 @@ function ProviderView({ first, unused }: { first: ProviderReport; unused: boolea
             </Button>
           )}
           {/* Before its first job here, the way in is connecting it; after, its dashboard. */}
-          {notSetUp && connectUrl ? (
+          {v ? null : notSetUp && connectUrl ? (
             <ExternalLink href={connectUrl}>Connect</ExternalLink>
           ) : (
             info.dashboardUrl && (
               <ExternalLink href={info.dashboardUrl}>Open dashboard</ExternalLink>
             )
           )}
-          {info.docsUrl && <ExternalLink href={info.docsUrl}>Docs</ExternalLink>}
+          {v !== "c" && info.docsUrl && <ExternalLink href={info.docsUrl}>Docs</ExternalLink>}
+          {v === "a" && info.dashboardUrl && (
+            <ExternalLink href={info.dashboardUrl}>Open dashboard</ExternalLink>
+          )}
         </div>
       </header>
 
-      <SectionBoundary>{evaluable && <ProviderEvaluations provider={provider} />}</SectionBoundary>
+      {v === "a" && <ConnectionStripA provider={provider} />}
+      {v === "b" && <TabsB tab={tab} onTab={setTab} />}
+      {v === "b" && tab === "Connection" && <ConnectionTabB provider={provider} />}
 
-      {notSetUp ? (
+      {show("evals") && (
+        <SectionBoundary>
+          {evaluable && <ProviderEvaluations provider={provider} />}
+        </SectionBoundary>
+      )}
+
+      {!show("usage") ? null : notSetUp ? (
         <SetUp provider={provider} os={relayOs(catalog)} />
       ) : (
         <div className="grid gap-3">
@@ -219,31 +249,37 @@ function ProviderView({ first, unused }: { first: ProviderReport; unused: boolea
         </div>
       )}
 
-      <SectionBoundary>{provider === "github" && <IncludedMinutes />}</SectionBoundary>
-      <SectionBoundary>
-        {isFreeMinutesProvider(provider) && <ProviderFreeMinutes provider={provider} />}
-      </SectionBoundary>
+      {!v && <SectionBoundary>{provider === "github" && <IncludedMinutes />}</SectionBoundary>}
+      {!v && (
+        <SectionBoundary>
+          {isFreeMinutesProvider(provider) && <ProviderFreeMinutes provider={provider} />}
+        </SectionBoundary>
+      )}
 
-      <SectionBoundary>
-        <ProviderPlans provider={provider} />
-      </SectionBoundary>
+      {show("pricing") && (
+        <SectionBoundary>
+          <ProviderPlans provider={provider} />
+        </SectionBoundary>
+      )}
 
-      <SectionBoundary>
-        {catalog.length ? (
-          <MachinePrices
-            provider={provider}
-            catalog={catalog}
-            runners={report.runners}
-            view={search.prices ?? "grid"}
-            onView={(view) => setSearch({ prices: unlessDefault(view, "grid") })}
-          />
-        ) : (
-          // Providers operators added have one price and no catalog.
-          <Prices prices={report.prices} />
-        )}
-      </SectionBoundary>
+      {show("pricing") && (
+        <SectionBoundary>
+          {catalog.length ? (
+            <MachinePrices
+              provider={provider}
+              catalog={catalog}
+              runners={report.runners}
+              view={search.prices ?? "grid"}
+              onView={(view) => setSearch({ prices: unlessDefault(view, "grid") })}
+            />
+          ) : (
+            // Providers operators added have one price and no catalog.
+            <Prices prices={report.prices} />
+          )}
+        </SectionBoundary>
+      )}
 
-      {!notSetUp && info.example && (
+      {show("use") && !notSetUp && info.example && (
         <div className="grid max-w-3xl gap-3">
           <h2 className="font-semibold">Use it</h2>
           <p className="text-sm text-muted-foreground">
@@ -255,10 +291,19 @@ function ProviderView({ first, unused }: { first: ProviderReport; unused: boolea
         </div>
       )}
 
-      <SectionBoundary>
-        <PriceChanges prices={report.prices} />
-      </SectionBoundary>
+      {show("pricing") && (
+        <SectionBoundary>
+          <PriceChanges prices={report.prices} />
+        </SectionBoundary>
+      )}
     </section>
+  );
+  if (v !== "c") return page;
+  return (
+    <div className="grid max-w-7xl items-start gap-8 lg:grid-cols-[minmax(0,1fr)_20rem]">
+      {page}
+      <RailC provider={provider} />
+    </div>
   );
 }
 
