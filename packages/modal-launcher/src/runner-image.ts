@@ -63,7 +63,9 @@ export async function baseImage(
 /** Whether an image setting is a registry tag rather than a Modal Image. */
 export const isRegistryTag = (value: string) => value.includes("/") || value.includes(":");
 
-// Built image ids by base, for as long as this container lives.
+// Built image ids by base, for as long as this container lives. A Modal Image name is keyed by the
+// version it resolves to now, so republishing under the same name builds the new one on the next
+// job rather than reusing the old layer.
 const built = new Map<string, Promise<string>>();
 
 /** The base with the runner layer, built in the workspace's app (fast once Modal has it). */
@@ -73,15 +75,19 @@ export async function runnerImage(
   ref: string | null | undefined,
   environment: { environment?: string },
 ): Promise<Image> {
-  const key = `${environment.environment ?? ""}|${ref?.trim() || DEFAULT_BASE}`;
+  const value = ref?.trim() || DEFAULT_BASE;
+  const named = !!ref?.trim() && !isRegistryTag(value) && !/^im-[A-Za-z0-9]+$/.test(value);
+  // Only a name can point somewhere new; resolving it is one quick lookup.
+  const base = named ? await baseImage(modal, ref, environment) : null;
+  const key = `${environment.environment ?? ""}|${base ? base.imageId : value}`;
   let id = built.get(key);
   if (!id) {
-    id = baseImage(modal, ref, environment).then(async (base) => {
+    id = (base ? Promise.resolve(base) : baseImage(modal, ref, environment)).then(async (image) => {
       try {
-        return (await base.dockerfileCommands(runnerLayer()).build(app)).imageId;
+        return (await image.dockerfileCommands(runnerLayer()).build(app)).imageId;
       } catch (error) {
         // Modal's build error leaves out the build's output, so say why when it's the usual reason.
-        if (!(await hasRunner(modal, app, base))) throw new Error(NO_RUNNER, { cause: error });
+        if (!(await hasRunner(modal, app, image))) throw new Error(NO_RUNNER, { cause: error });
         throw error;
       }
     });
