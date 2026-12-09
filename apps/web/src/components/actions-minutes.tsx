@@ -200,13 +200,13 @@ const planName = (plan: string) => plan.charAt(0).toUpperCase() + plan.slice(1).
  * Each connected account's included Actions minutes, for the GitHub provider page. Loads after the
  * page; nothing shows until GitHub billing has been read.
  */
-export function IncludedMinutes() {
+export function IncludedMinutes({ heading = true }: { heading?: boolean }) {
   const { usage, refresh, refreshing } = useActionsUsage();
   if (!usage || usage.accounts.length === 0) return null;
   const several = usage.accounts.length > 1;
   return (
     <div className="grid max-w-3xl gap-3">
-      <h2 className="font-semibold">Included minutes</h2>
+      {heading && <h2 className="font-semibold">Included minutes</h2>}
       <OverageBanner accounts={usage.accounts} />
       <ul className="grid gap-3">
         {usage.accounts.map((account) => (

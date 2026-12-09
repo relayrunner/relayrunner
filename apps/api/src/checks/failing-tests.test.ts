@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
   COMMENT_MARKER,
+  allTestsPass,
   failedTests,
   failingTestsComment,
   fixedTests,
@@ -171,6 +172,12 @@ describe("failingTestsComment", () => {
     const body = failingTestsComment([workflow({ fixed: ["a > one"] })])!;
     expect(body).toContain("**All tests pass** as of aaaaaaa.");
     expect(body).toContain("| Fixed test |\n| --- |\n| ~~`a > one`~~ |");
+  });
+
+  test("tells a comment that says every test passes from one that doesn't", () => {
+    expect(allTestsPass(failingTestsComment([workflow({ fixed: ["a > one"] })]))).toBe(true);
+    expect(allTestsPass(failingTestsComment([workflow({ failing: [test1] })]))).toBe(false);
+    expect(allTestsPass(null)).toBe(false);
   });
 
   test("has nothing to say before anything failed", () => {

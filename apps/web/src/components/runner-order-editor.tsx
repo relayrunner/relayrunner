@@ -777,7 +777,12 @@ function StepRow({
                 {warning?.setUp && (
                   <>
                     {" "}
-                    <Link to="/settings/providers" className="text-go hover:text-go-hover">
+                    <Link
+                      to="/providers/$provider"
+                      params={{ provider: step.key }}
+                      search={{ view: "connection" }}
+                      className="text-go hover:text-go-hover"
+                    >
                       {warning.setUp}
                     </Link>
                   </>
@@ -977,7 +982,9 @@ function UsageCell({
     if (reason === "not_connected")
       return (
         <Link
-          to="/settings/providers"
+          to="/providers/$provider"
+          params={{ provider: step.key }}
+          search={{ view: "connection" }}
           className="text-xs whitespace-nowrap text-go hover:text-go-hover"
         >
           Connect to count minutes
@@ -1144,7 +1151,8 @@ type CapOptions = {
   /** "included" for GitHub's plan minutes, "free" for a provider's free tier. */
   noun: "included" | "free" | null;
 };
-type SetUp = "/settings/github" | "/settings/providers";
+/** Where to set it up: GitHub settings, or the provider page's Connection tab. */
+type SetUp = "/settings/github" | "connection";
 
 function capOptions(
   step: HostedStep | Extract<RunnerStep, { key: "github" }>,
@@ -1180,7 +1188,7 @@ function capOptions(
               blocked: free
                 ? `Connect ${label} to count its free minutes.`
                 : `${label}'s free minutes couldn't be read.`,
-              setUp: free ? "/settings/providers" : null,
+              setUp: free ? "connection" : null,
             },
       // Until spend past the free minutes is counted on its own, a dollar amount here would count
       // the free minutes too. A plan without free minutes has nothing to mix in.
@@ -1322,10 +1330,21 @@ function CapMenu({
       {!options.zero.allowed && options.zero.blocked ? (
         <span className="text-xs text-muted-foreground">
           {options.zero.blocked}{" "}
-          {options.zero.setUp && (
-            <Link to={options.zero.setUp} className="text-go hover:text-go-hover">
+          {options.zero.setUp === "connection" ? (
+            <Link
+              to="/providers/$provider"
+              params={{ provider: step.key }}
+              search={{ view: "connection" }}
+              className="text-go hover:text-go-hover"
+            >
               Set up
             </Link>
+          ) : (
+            options.zero.setUp && (
+              <Link to={options.zero.setUp} className="text-go hover:text-go-hover">
+                Set up
+              </Link>
+            )
           )}
         </span>
       ) : null}

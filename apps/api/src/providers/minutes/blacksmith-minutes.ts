@@ -1,7 +1,7 @@
 // Blacksmith's free minutes, for the Blacksmith step's minutes limit: like the GitHub step's (#117,
 // src/routing/minutes-rule.ts), a step with `limit` takes a job only while the workspace has room left in
 // Blacksmith's free minutes this month. The count comes from the workspace's Blacksmith
-// connection (Settings › Providers), which syncs `blacksmith usage` hourly (src/providers/connections/provider-sync.ts),
+// connection (the provider page's Connection tab), which syncs `blacksmith usage` hourly (src/providers/connections/provider-sync.ts),
 // so without one, or before its first sync, the step never blocks: a missing number shouldn't
 // stall CI.
 //

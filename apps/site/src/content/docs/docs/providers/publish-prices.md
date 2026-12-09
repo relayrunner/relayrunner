@@ -12,9 +12,14 @@ If you run a runner service, you can publish your list prices in a small JSON fi
   "$schema": "https://relayrunner.dev/schemas/runner-prices.json",
   "version": 1,
   "prices": [
-    { "rate": "linux", "per": "vcpu", "usd_per_minute": "0.002" },
-    { "rate": "linux", "per": "vcpu", "usd_per_minute": "0.0025", "from": "2027-01-01" },
-    { "rate": "macos", "per": "vcpu", "usd_per_minute": "0.0133" }
+    { "rate": "example-4vcpu-ubuntu-2404", "per": "runner", "usd_per_minute": "0.006" },
+    {
+      "rate": "example-4vcpu-ubuntu-2404",
+      "per": "runner",
+      "usd_per_minute": "0.0075",
+      "from": "2027-01-01"
+    },
+    { "rate": "example-6vcpu-macos-15", "per": "runner", "usd_per_minute": "0.08" }
   ]
 }
 ```

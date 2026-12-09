@@ -25,6 +25,7 @@ import {
   SAMPLE_HISTORY_WORKFLOWS,
   SAMPLE_WORKFLOWS,
   sampleEvaluation,
+  sampleAllEvaluations,
   sampleEvaluations,
   sampleFailedEvaluation,
 } from "./evaluations";
@@ -216,7 +217,12 @@ const ANSWERS: [RegExp, Answer][] = [
     /^\/evaluations\/recent$/,
     (_, q) => ({
       evaluations:
-        sampleParam() === "none" ? [] : sampleEvaluations(q.get("provider") ?? "blacksmith"),
+        sampleParam() === "none"
+          ? []
+          : q.get("all")
+            ? sampleAllEvaluations(q.get("provider") ?? "blacksmith")
+            : sampleEvaluations(q.get("provider") ?? "blacksmith"),
+      more: false,
     }),
   ],
   [/^\/evaluations\/([^/]+)$/, ([, id]) => sampleEvaluationById(decodeURIComponent(id!))],
@@ -237,7 +243,10 @@ const ANSWERS: [RegExp, Answer][] = [
   [/^\/providers\/([^/]+)$/, ([, provider], q) => sampleProviderReport(provider!, daysOf(q))],
   [
     /^\/providers$/,
-    (_, q) => sampleProvidersOverview(daysOf(q), { per: (q.get("per") ?? "day") as ChartPer }),
+    (_, q) =>
+      sampleParam() === "new"
+        ? { ...sampleProvidersOverview(daysOf(q)), providers: [] }
+        : sampleProvidersOverview(daysOf(q), { per: (q.get("per") ?? "day") as ChartPer }),
   ],
   [/^\/job-times$/, (_, q) => sampleJobTimes(daysOf(q))],
   [
@@ -258,7 +267,7 @@ const ANSWERS: [RegExp, Answer][] = [
   [/^\/job-times\/types$/, (_, q) => sampleJobTypeTimes(daysOf(q))],
   [/^\/job-times\/runner$/, (_, q) => sampleRunnerReport(q.get("key") ?? "", windowOf(q))],
   // The site's screenshots leave out build-01, a one-slot GitHub runner.
-  [/^\/machines$/, () => ({ machines: siteMachines(), others: [] })],
+  [/^\/machines$/, () => ({ machines: sampleParam() === "new" ? [] : siteMachines(), others: [] })],
   [/^\/machines\/mine$/, () => ({ machines: SAMPLE_MACHINES })],
   [/^\/workspaces\/current\/setup$/, () => ({ runners: SAMPLE_MACHINES.length > 0, routed: true })],
   [
@@ -345,7 +354,10 @@ const ANSWERS: [RegExp, Answer][] = [
           ? []
           : sampleParam() === "personal"
             ? null
-            : [...HOSTED_PROVIDER_IDS],
+            : // A few left out, so the Providers page shows some runner clouds not connected.
+              HOSTED_PROVIDER_IDS.filter(
+                (id) => !["latchkey", "monkci", "starsling", "warpbuild", "celesto"].includes(id),
+              ),
     }),
   ],
   [/^\/workspaces\/[^/]+\/route-outcomes$/, () => sampleRouteOutcomes()],

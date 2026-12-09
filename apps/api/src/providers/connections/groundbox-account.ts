@@ -5,7 +5,7 @@
 // (`limit.percent`) passes jobs on once that share of the free minutes is used.
 //
 // Everything comes from Groundbox's own `GET /v1/account`, read with the workspace's Groundbox
-// connection (Settings › Providers) right before the step takes a job, and reused for a minute.
+// connection (the provider page's Connection tab) right before the step takes a job, and reused for a minute.
 // Without a connection, with a key Groundbox refuses, or when the read fails, the step takes the
 // job as it always has: a missing number shouldn't stall CI.
 import type { ProviderHeld } from "@relayrunner/activity";
@@ -59,7 +59,7 @@ export async function readGroundboxAccount(
       error,
     });
     if (error instanceof ProviderAuthError) {
-      // Settings › Providers then says the key stopped working.
+      // The provider page's Connection tab then says the key stopped working.
       await db
         .update(connections)
         .set({

@@ -78,7 +78,7 @@ export const reasonCode = (reason: ReasonKey) =>
 
 /** Where to fix a reason: a dashboard page, the docs, or only a hint when it's fixed on this page. */
 export type ReasonFix =
-  | { label: string; to: "/runners" | "/usage" | "/settings/github" | "/settings/providers" }
+  | { label: string; to: "/runners" | "/usage" | "/settings/github" }
   | { label: string; to: "/providers/$provider"; provider: string }
   | { label: string; href: string }
   | { label: string };
@@ -111,7 +111,7 @@ export function reasonFix(reason: ReasonKey): ReasonFix | null {
     case "provider_unhealthy":
       return { label: `See ${name}`, ...page };
     case "provider_no_access":
-      return { label: "Check provider connections", to: "/settings/providers" };
+      return { label: `Check the ${name} connection`, ...page };
     case "not_configured":
     case "too_many_labels":
     case "not_provider_label":
