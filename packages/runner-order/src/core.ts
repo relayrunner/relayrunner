@@ -65,7 +65,7 @@ export const hasSpendLimit = (key: RunnerKey) =>
 /**
  * The providers whose free minutes a step can stop at: GitHub's included minutes, the free
  * minutes of Blacksmith and Groundbox and the included VM time of Boat (which need the provider
- * connected in Settings › Providers to count), and Checklane's and Jog's (counted from the jobs
+ * connected on its Connection tab to count), and Checklane's and Jog's (counted from the jobs
  * RelayRunner sees, with nothing to connect).
  */
 export const MINUTES_LIMIT_PROVIDERS = [
