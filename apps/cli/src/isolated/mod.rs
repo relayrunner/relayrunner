@@ -805,8 +805,8 @@ mod tests {
     fn tags_job_images_by_what_builds_them() {
         // A change to the Dockerfile or start script changes the tag, so the image is built again.
         let base = "ghcr.io/actions/actions-runner:2.330.0";
-        assert_eq!(job_image(base, true), "relayrunner-runner:1dd3ce40459b");
-        assert_eq!(job_image(base, false), "relayrunner-runner:12ed12ee42f6");
+        assert_eq!(job_image(base, true), "relayrunner-runner:7813bfa64410");
+        assert_eq!(job_image(base, false), "relayrunner-runner:54801f160fea");
     }
 
     #[test]

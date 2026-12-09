@@ -113,7 +113,10 @@ if [ -n "${RELAYRUNNER_CACHE:-}" ] && [ -d /relayrunner/shared ]; then
   cache=/relayrunner/shared
   if [ "$RELAYRUNNER_CACHE" != save ]; then
     cache=/relayrunner/cache
-    mkdir -p /relayrunner/layer/up /relayrunner/layer/work "$cache"
+    mkdir -p /relayrunner/layer "$cache"
+    # gVisor's overlay needs tmpfs as its upper layer; it holds only what the job changes.
+    case $(uname -r) in *gvisor*) mount -t tmpfs tmpfs /relayrunner/layer ;; esac
+    mkdir -p /relayrunner/layer/up /relayrunner/layer/work
     mount -t overlay overlay -o lowerdir=/relayrunner/shared,upperdir=/relayrunner/layer/up,workdir=/relayrunner/layer/work "$cache" || cache=""
   fi
 fi
