@@ -1,8 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { type ReactNode, useMemo } from "react";
+import { useMemo } from "react";
 import { SectionBoundary } from "@/components/error-boundary";
-import { ProviderMark } from "@/components/providers";
-import { Flag } from "@/lib/flags";
+import { useFlag } from "@/lib/flags";
 import { PageHeader } from "@/components/page-header";
 import { HostedRunnersTable } from "@/components/hosted-runners-table";
 import { OptionPicker, TimeRangePicker } from "@/components/range-picker";
@@ -85,6 +84,9 @@ export const Route = createFileRoute("/_authed/_workspace/providers/")({
   component: ProvidersPage,
 });
 
+// Modal starts runners in the workspace's own account, so there's no runner price to list.
+const MODAL_ROW = [{ id: "modal", why: "Runs in your own Modal account" }];
+
 function ProvidersPage() {
   const search = Route.useSearch();
   const range = rangeOf(search);
@@ -97,10 +99,17 @@ function ProvidersPage() {
   // Connected: the org installed the cloud's GitHub App, or a job ran on it in this range (GitHub
   // can't list a personal account's apps).
   const connected = useMemo(
-    () => new Set<string>([...(installed ?? []), ...overview.providers.map((p) => p.provider)]),
-    [installed, overview],
+    () =>
+      new Set<string>([
+        ...(installed ?? []),
+        ...overview.providers.map((p) => p.provider),
+        // Modal connects with a token, not a GitHub App.
+        ...(setup?.modal?.connected ? ["modal"] : []),
+      ]),
+    [installed, overview, setup],
   );
 
+  const modalOn = useFlag("provider-modal");
   const ranOn = useMemo(() => new Set(overview.providers.map((p) => p.provider)), [overview]);
 
   function chooseRange(next: TimeRange) {
@@ -136,23 +145,12 @@ function ProvidersPage() {
           )}
         </div>
 
-        <Flag name="provider-modal">
-          <div className="grid gap-3">
-            <h2 className="font-semibold">Sandboxes in your account</h2>
-            <SandboxRow
-              provider="modal"
-              status={
-                setup && <SetupChip status={setupStatus(setup, "modal", ranOn.has("modal"))} />
-              }
-            />
-          </div>
-        </Flag>
-
         <div className="grid gap-3">
           <h2 className="font-semibold">Runner clouds</h2>
           <SectionBoundary>
             <HostedRunnersTable
               connected={connected}
+              extra={modalOn ? MODAL_ROW : undefined}
               status={
                 setup && ((id) => <SetupChip status={setupStatus(setup, id, ranOn.has(id))} />)
               }
@@ -170,28 +168,6 @@ function ProvidersPage() {
         </p>
       </div>
     </section>
-  );
-}
-
-/**
- * A sandbox provider, where RelayRunner starts each job's runner in the workspace's own account.
- * It has no runner prices of its own to compare, so it's listed apart from the runner clouds.
- */
-function SandboxRow({ provider, status }: { provider: string; status: ReactNode }) {
-  const info = providerInfo(provider);
-  return (
-    <Link
-      to="/providers/$provider"
-      params={{ provider }}
-      className="group flex items-center gap-3 rounded-xl border bg-card px-4 py-3"
-    >
-      <ProviderMark provider={provider} className="size-7 shrink-0 rounded-md" />
-      <span className="grid min-w-0 flex-1 leading-tight">
-        <span className="font-medium group-hover:underline">{info.name}</span>
-        <span className="text-sm text-muted-foreground">{info.summary}</span>
-      </span>
-      <span className="shrink-0">{status}</span>
-    </Link>
   );
 }
 

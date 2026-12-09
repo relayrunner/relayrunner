@@ -2,7 +2,7 @@
 // list price for one runner of the picked platform and size, with its cheapest plan. Here it splits
 // into the runner clouds this workspace connected, each with its setup status, and the rest, each
 // with a Connect button.
-import { providerPlans } from "@relayrunner/providers";
+import { isSandboxProvider, providerPlans } from "@relayrunner/providers";
 import {
   hourText,
   minuteText,
@@ -46,8 +46,11 @@ const listed = (id: string) => isKnownProvider(id) && providerInfo(id).status ==
 export function HostedRunnersTable({
   connected,
   status,
+  extra = [],
 }: {
   connected: ReadonlySet<string>;
+  /** More unpriced rows, such as Modal while it's behind its flag. */
+  extra?: readonly { id: string; why: string }[];
   /** What a connected runner cloud's last cell says, such as how far its setup got. */
   status?: (id: string) => ReactNode;
 }) {
@@ -61,7 +64,7 @@ export function HostedRunnersTable({
     size,
     sort,
   );
-  const unpriced = UNPRICED_TABLE_ROWS.filter((row) => listed(row.id));
+  const unpriced = [...UNPRICED_TABLE_ROWS, ...extra].filter((row) => listed(row.id));
   // GitHub's own runners need nothing.
   const isConnected = (id: string) => id === "github" || connected.has(id);
   const statusCell = (id: string) => (
@@ -227,6 +230,16 @@ function ConnectedMark() {
 
 function ConnectButton({ id }: { id: string }) {
   const url = providerPlans(id)?.connectUrl;
+  // A sandbox provider connects on its own page, with a token from the workspace's account.
+  if (!url && isSandboxProvider(id))
+    return (
+      <Button asChild size="sm" variant="outline">
+        <Link to="/providers/$provider" params={{ provider: id }} search={{ view: "connection" }}>
+          Connect
+          <span className="sr-only"> {providerInfo(id).name}</span>
+        </Link>
+      </Button>
+    );
   if (!url) return null;
   return (
     <Button asChild size="sm" variant="outline">
