@@ -399,7 +399,6 @@ export function RunnerOrderEditor({
         {aside}
       </div>
 
-      {proto() === "save" && <SaveConsequence />}
       {(dirty || status.kind !== "idle") && (
         <div
           className={cn(
