@@ -245,7 +245,7 @@ function InUseCards({
 }) {
   const sorted = providers.toSorted((a, b) => b.jobs - a.jobs);
   return (
-    <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+    <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,22rem),1fr))] gap-3">
       {sorted.map((p) => {
         const info = providerInfo(p.provider);
         const known = p.provider !== "other" && isKnownProvider(p.provider);
