@@ -17,6 +17,10 @@ pub const GVISOR: &str = "relayrunner-gvisor";
 /// What jobs need from gVisor: raw and packet sockets for Docker's networking inside the sandbox,
 /// and set-user-ID binaries for `sudo`.
 pub const GVISOR_FLAGS: [&str; 3] = ["--net-raw", "--allow-packet-socket-write", "--allow-suid"];
+/// Each slot's Docker network gets a bridge named rr-slot<n>, which the firewall matches.
+pub const BRIDGE_PREFIX: &str = "rr-slot";
+const FIREWALL_SCRIPT: &str = "/usr/local/libexec/relayrunner-firewall";
+const FIREWALL_UNIT: &str = "/etc/systemd/system/relayrunner-firewall.service";
 const DOCS: &str = "https://relayrunner.dev/docs/runners/linux-isolation";
 
 /// Which sandbox a machine's jobs run in. gVisor is the only one for now.
@@ -139,9 +143,69 @@ rm -rf \"$dir\"
 "
     };
     format!(
-        "set -e\n{install}runsc install --runtime {GVISOR} -- {}\nsystemctl reload docker 2>/dev/null || systemctl restart docker\n",
-        GVISOR_FLAGS.join(" ")
+        "set -e\n{install}runsc install --runtime {GVISOR} -- {}\nsystemctl reload docker 2>/dev/null || systemctl restart docker\n{}",
+        GVISOR_FLAGS.join(" "),
+        firewall_install()
     )
+}
+
+/// The firewall on this machine for sandboxed jobs, from outside the sandbox where no job can reach
+/// it. Each job also blocks the same addresses from inside its sandbox, but Docker in a job can
+/// lift those rules. Traffic from a job network (an rr-slot bridge) may answer connections and
+/// reach the internet and DNS, and nothing else: no private or link-local address, so not the
+/// cloud's metadata service, and not this machine itself. Docker evaluates DOCKER-USER before its own
+/// rules for everything it forwards. A service runs the rules at startup, after Docker, which
+/// keeps DOCKER-USER's rules across its restarts.
+pub fn firewall_rules() -> String {
+    let private = "10.0.0.0/8 100.64.0.0/10 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16";
+    format!(
+        r#"#!/bin/sh
+# Installed by `relayrunner sandbox setup`. Keeps sandboxed jobs off this machine and its network.
+set -e
+for ipt in iptables ip6tables; do
+  $ipt -N RELAYRUNNER 2>/dev/null || $ipt -F RELAYRUNNER
+  $ipt -A RELAYRUNNER -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+done
+# Name lookups go wherever this machine's resolvers are, often a private address in a cloud.
+iptables -A RELAYRUNNER -p udp --dport 53 -j RETURN
+iptables -A RELAYRUNNER -p tcp --dport 53 -j RETURN
+for net in {private}; do
+  iptables -A RELAYRUNNER -d "$net" -j DROP
+done
+iptables -A RELAYRUNNER -j RETURN
+ip6tables -A RELAYRUNNER -j DROP
+for ipt in iptables ip6tables; do
+  $ipt -N DOCKER-USER 2>/dev/null || true
+  $ipt -C DOCKER-USER -i {BRIDGE_PREFIX}+ -j RELAYRUNNER 2>/dev/null || $ipt -I DOCKER-USER -i {BRIDGE_PREFIX}+ -j RELAYRUNNER
+  $ipt -N RELAYRUNNER-HOST 2>/dev/null || $ipt -F RELAYRUNNER-HOST
+  $ipt -A RELAYRUNNER-HOST -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+  $ipt -A RELAYRUNNER-HOST -p udp --dport 53 -j ACCEPT
+  $ipt -A RELAYRUNNER-HOST -p tcp --dport 53 -j ACCEPT
+  $ipt -A RELAYRUNNER-HOST -j DROP
+  $ipt -C INPUT -i {BRIDGE_PREFIX}+ -j RELAYRUNNER-HOST 2>/dev/null || $ipt -I INPUT -i {BRIDGE_PREFIX}+ -j RELAYRUNNER-HOST
+done
+"#
+    )
+}
+
+fn firewall_unit() -> String {
+    format!(
+        "[Unit]\nDescription=RelayRunner firewall for sandboxed jobs\nAfter=docker.service\nWants=docker.service\n\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart={FIREWALL_SCRIPT}\n\n[Install]\nWantedBy=multi-user.target\n"
+    )
+}
+
+/// Writes the firewall and its service, and turns both on.
+fn firewall_install() -> String {
+    format!(
+        "mkdir -p \"$(dirname {FIREWALL_SCRIPT})\"\ncat > {FIREWALL_SCRIPT} <<'RELAYRUNNER_EOF'\n{}RELAYRUNNER_EOF\nchmod 755 {FIREWALL_SCRIPT}\ncat > {FIREWALL_UNIT} <<'RELAYRUNNER_EOF'\n{}RELAYRUNNER_EOF\nsystemctl daemon-reload\nsystemctl enable relayrunner-firewall.service >/dev/null 2>&1 || true\n{FIREWALL_SCRIPT}\n",
+        firewall_rules(),
+        firewall_unit()
+    )
+}
+
+/// Whether `relayrunner sandbox setup` installed the firewall.
+pub fn firewall_installed() -> bool {
+    std::path::Path::new(FIREWALL_SCRIPT).exists()
 }
 
 /// `relayrunner sandbox [setup]`: shows whether jobs on this machine run in a sandbox, or sets
@@ -160,6 +224,11 @@ pub async fn command(arg: Option<&str>) -> Result<(), crate::error::Error> {
                 "Jobs on this machine run in a {} each. `relayrunner connect` uses it.",
                 sandbox.noun()
             );
+            if !firewall_installed() {
+                println!(
+                    "The firewall that keeps jobs off this machine and your network isn't installed. Run `relayrunner sandbox setup` to add it."
+                );
+            }
             Ok(())
         }
         (None, other) => {
@@ -301,6 +370,17 @@ mod tests {
             "runsc install --runtime relayrunner-gvisor -- --net-raw --allow-packet-socket-write --allow-suid"
         ));
         assert!(setup_script(false).contains("sha512sum -c gvisor.tar.bz2.sha512"));
+    }
+
+    #[test]
+    fn firewalls_job_bridges() {
+        let rules = firewall_rules();
+        assert!(rules.contains("-I DOCKER-USER -i rr-slot+ -j RELAYRUNNER"));
+        assert!(rules.contains("-I INPUT -i rr-slot+ -j RELAYRUNNER-HOST"));
+        assert!(rules.contains("for net in 10.0.0.0/8 100.64.0.0/10 169.254.0.0/16"));
+        let script = setup_script(true);
+        assert!(script.contains("systemctl enable relayrunner-firewall.service"));
+        assert!(script.ends_with("/usr/local/libexec/relayrunner-firewall\n"));
     }
 
     #[test]

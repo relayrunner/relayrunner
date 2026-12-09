@@ -144,6 +144,9 @@ pub fn setup_hint(state: State, reason: Option<&str>) -> Option<String> {
 }
 
 pub fn firewall_installed() -> bool {
+    if cfg!(target_os = "linux") {
+        return linux::firewall_installed();
+    }
     [RULES_FILE, DAEMON_FILE]
         .iter()
         .all(|f| Path::new(f).exists())
@@ -555,8 +558,21 @@ async fn slot_networks(
 /// the machine's networks. Docker keeps its bridge networks apart, as Apple's tool does.
 async fn create_network(slot: u32, docker: bool, debug: Option<&DebugLog>) -> bool {
     if docker {
+        // The bridge's name is how the firewall `relayrunner sandbox setup` installs finds it.
         let name = network_name(slot);
-        let args = ["network", "create", "--label", "app.relayrunner=1", &name];
+        let bridge = format!(
+            "com.docker.network.bridge.name={}{slot}",
+            linux::BRIDGE_PREFIX
+        );
+        let args = [
+            "network",
+            "create",
+            "--label",
+            "app.relayrunner=1",
+            "--opt",
+            &bridge,
+            &name,
+        ];
         return call(&args, debug, false).await.0 == Some(0);
     }
     let args = [

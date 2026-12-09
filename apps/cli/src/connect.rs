@@ -320,7 +320,13 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
     let debug = use_vms.then(|| isolated::DebugLog::start(&home));
     let mut vm_size = None;
     if let Some(debug) = &debug {
-        if firewall {
+        if firewall && host_os == "linux" {
+            log(if args.local_network {
+                "The firewall on this machine is on, so --local-network has no effect."
+            } else {
+                "The firewall on this machine is on."
+            });
+        } else if firewall {
             log(if args.local_network {
                 "The firewall on this Mac is on, so --local-network has no effect. Turn it off with `relayrunner firewall off`."
             } else {
