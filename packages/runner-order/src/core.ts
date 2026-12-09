@@ -305,6 +305,36 @@ export function resolveAutoInputs(
 }
 
 /**
+ * What a relay asks of the Router, as the job's row records it for the Router page's dead-end
+ * check (apps/web/src/lib/dead-ends.ts): the providers it can go to, which of those get a label of
+ * the job's size from the Router (`auto`, or left out of a relay with a shape or with no inputs),
+ * and the platform it runs on.
+ */
+export interface RelayAsk {
+  keys: RunnerKey[];
+  sized: RunnerKey[];
+  platform: ShapePlatform;
+}
+
+/** The providers a relay can go to, and those the Router sizes (see resolveAutoInputs). */
+export function relayAsk(
+  inputs: RelayInputs,
+  shape: RelayShape | null | undefined,
+  platform: ShapePlatform,
+): RelayAsk {
+  const all = hasShape(shape) || noInputs(inputs);
+  const keys: RunnerKey[] = [];
+  const sized: RunnerKey[] = [];
+  for (const key of RUNNER_KEYS) {
+    const given = inputs[key];
+    const auto = isAutoInput(given) || (all && given.length === 0);
+    if (auto || given.length > 0) keys.push(key);
+    if (auto && key !== "machine") sized.push(key);
+  }
+  return { keys, sized, platform };
+}
+
+/**
  * The order with `first`'s first step moved to the top, the rest as they were. A provider that
  * comes back later (Blacksmith's free minutes, then GitHub, then paid Blacksmith) keeps its later
  * steps where they are, so trying it first doesn't jump its paid step ahead of the fallbacks. A

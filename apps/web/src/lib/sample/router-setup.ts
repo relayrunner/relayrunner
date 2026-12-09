@@ -1,6 +1,8 @@
 import type { AccountUsage } from "../actions-usage.ts";
 import type { AutoJob, AutoJobs } from "../auto-jobs.ts";
 import type { RouterSetup, RunnerGroupCheck } from "../router-setup.ts";
+import { RUNNER_KEYS } from "@relayrunner/runner-order";
+import { sampleParam } from "./param.ts";
 
 /** Example GitHub accounts for the Router page's `VITE_AUTH_DISABLED=true` dev preview and tests. */
 export function sampleRouterAccounts(
@@ -138,11 +140,45 @@ export function sampleAutoJobs(): AutoJobs {
     cpus: null,
     first: null,
     pinned: null,
+    // A relay with no inputs: every provider, sized by the Router, on Linux x64.
+    relay: {
+      keys: [...RUNNER_KEYS],
+      sized: RUNNER_KEYS.filter((key) => key !== "machine"),
+      platform: "linux",
+    },
+    deadEndLeft: false,
     updatedAt: null,
     lastSeenAt: now - 3_600_000,
     canEdit: true,
     ...fields,
   });
+  // `?sample=dead-ends`: jobs no step of the order can always take, for the dead-end check.
+  const deadEnds =
+    sampleParam() === "dead-ends"
+      ? [
+          job(8, "relay-deploy", {
+            workflowPath: ".github/workflows/release.yml",
+            workflow: "Release",
+            pinned: ["machine"],
+            relay: { keys: ["machine"], sized: [], platform: "linux" },
+          }),
+          job(9, "relay-build-intel", {
+            workflowPath: ".github/workflows/desktop.yml",
+            workflow: "Desktop",
+            relay: {
+              keys: [...RUNNER_KEYS],
+              sized: RUNNER_KEYS.filter((key) => key !== "machine"),
+              platform: "macos-intel",
+            },
+          }),
+          job(10, "relay-docs", {
+            workflowPath: ".github/workflows/docs.yml",
+            workflow: "Docs",
+            pinned: ["warpbuild"],
+            relay: { keys: ["warpbuild"], sized: [], platform: "linux" },
+          }),
+        ]
+      : [];
   return {
     size: 2,
     jobs: [
@@ -167,7 +203,9 @@ export function sampleAutoJobs(): AutoJobs {
         workflowPath: ".github/workflows/preview.yml",
         workflow: "Preview",
         pinned: ["blacksmith"],
+        relay: { keys: ["blacksmith"], sized: [], platform: "linux" },
       }),
+      ...deadEnds,
     ],
   };
 }

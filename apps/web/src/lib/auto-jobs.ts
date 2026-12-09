@@ -25,6 +25,14 @@ export async function setAutoJob(
   });
 }
 
+/** "Leave it" on the Router page's dead-end check, or false to put the job back on its list. */
+export async function setDeadEndLeft(workspaceId: string, id: number, left: boolean) {
+  await api(`${path(workspaceId)}/auto-jobs/${id}/dead-end`, {
+    method: "PUT",
+    body: JSON.stringify({ left }),
+  });
+}
+
 /** The job's name as people read it: `test` for the relay job `relay-test`. */
 export const autoJobName = (job: Pick<AutoJob, "relayJob">) =>
   job.relayJob.replace(/^relay[-_]/, "") || job.relayJob;

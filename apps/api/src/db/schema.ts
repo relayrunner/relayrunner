@@ -13,7 +13,7 @@ import type {
   Soc2Status,
   ZeroDataRetention,
 } from "@relayrunner/providers/catalog";
-import type { RetryRunner } from "@relayrunner/runner-order";
+import type { RelayAsk, RetryRunner } from "@relayrunner/runner-order";
 import type { StepTime } from "../reports/step-phases.ts";
 import { sql } from "drizzle-orm";
 import {
@@ -1120,6 +1120,13 @@ export const autoJob = sqliteTable(
     // The providers a relay that names labels instead of `auto` pins the job to, as of its last pick,
     // or null for an auto relay. A pinned job runs on its labels, so size and first don't apply.
     pinned: text("pinned", { mode: "json" }).$type<string[]>(),
+    // What the relay asks of the Router (RelayAsk: the providers it can go to, which of them the
+    // Router sizes, its platform), for the Router page's dead-end check. Kept like cpus and pinned,
+    // but filled on any branch while null, so rows from before it fill on their next pick.
+    relay: text("relay", { mode: "json" }).$type<RelayAsk>(),
+    // Someone chose "Leave it" for the job on the Router page's dead-end check: it stays off the
+    // check's list until they put it back.
+    deadEndLeft: integer("dead_end_left", { mode: "boolean" }).notNull().default(false),
     updatedBy: text("updated_by").references(() => user.id, { onDelete: "set null" }),
     updatedAt: integer("updated_at", { mode: "timestamp_ms" }),
     // The job's last pick. 0 for a size saved before the job's repo routed (planAutoJobs), which

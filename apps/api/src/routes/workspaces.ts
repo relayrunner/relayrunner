@@ -50,6 +50,7 @@ import {
   planAutoJobs,
   plannedSizesSchema,
   setAutoJob,
+  setDeadEndLeft,
 } from "../routing/auto-jobs.ts";
 import { log } from "../log.ts";
 import { workspaceEnterprises } from "../github/enterprise.ts";
@@ -309,6 +310,20 @@ export const workspaceRoutes = new Hono<AppEnv>()
       event: { type: "settings.job_size", data: { repository, workflow, job: relayJob, ...next } },
     });
     return c.json({ ...next, previous });
+  })
+  // "Leave it" on the Router page's dead-end check for one job, or false to put it back on the
+  // check's list. The same people who can change the job's size.
+  .put("/:id/auto-jobs/:jobId/dead-end", requireUser, requireMember, async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { left?: unknown } | null;
+    const jobId = Number(c.req.param("jobId"));
+    if (typeof body?.left !== "boolean" || !Number.isSafeInteger(jobId))
+      throw new AppError("INVALID_REQUEST");
+    const id = c.req.param("id");
+    const job = await getAutoJob(c.var.db, id, jobId);
+    if (!job) throw new AppError("NOT_FOUND");
+    await assertCanEditRepo(c, { id: job.repositoryId, fullName: job.repository }, "its jobs");
+    await setDeadEndLeft(c.var.db, id, jobId, body.left);
+    return c.json({ left: body.left });
   })
   // Which repos the org's Default runner group leaves out, for the "Route a repo" sheet
   // (src/github/runner-group-check.ts). Null for a personal account, and when GitHub can't be read: the

@@ -427,3 +427,68 @@ describe("shaped relays", () => {
     expect(picked.inputs.github).toEqual(["ubuntu-latest"]);
   });
 });
+
+test("a job's row records what its relay asks for, and Leave it is saved for the dead-end check", async () => {
+  const { cookie } = await testing.signIn(env);
+  const { workspace, cookie: jar } = await testing.createWorkspace(env, cookie, "Ask", "ask");
+  const db = createDb(env.DB);
+  const job = { workspaceId: workspace.id, repositoryId: 1, relayJob: "relay-deploy" };
+  type Listed = { id: number; relay: unknown; deadEndLeft: boolean };
+  const list = async () =>
+    (
+      (await (await testing.call(env, `/workspaces/${workspace.id}/auto-jobs`, jar)).json()) as {
+        jobs: Listed[];
+      }
+    ).jobs;
+
+  // A row from before the column, on a branch: the ask fills in anyway.
+  const { onDefaultBranch: _, ...onBranch } = context();
+  await touchPinnedJob(db, {
+    ...job,
+    context: onBranch,
+    inputs: relayInputs({ machine: ["self-hosted"] }),
+  });
+  await db.update(schema.autoJob).set({ relay: null });
+  await touchPinnedJob(db, {
+    ...job,
+    context: onBranch,
+    inputs: relayInputs({ machine: ["self-hosted"] }),
+  });
+  const [row] = await list();
+  expect(row).toMatchObject({
+    relay: { keys: ["machine"], sized: [], platform: "linux" },
+    deadEndLeft: false,
+  });
+
+  // Once filled, a branch doesn't change it; the default branch does.
+  await touchPinnedJob(db, {
+    ...job,
+    context: onBranch,
+    inputs: relayInputs({ machine: ["self-hosted"], github: ["ubuntu-latest"] }),
+  });
+  expect((await list())[0]!.relay).toMatchObject({ keys: ["machine"] });
+  await touchPinnedJob(db, {
+    ...job,
+    context: context(),
+    inputs: relayInputs({ machine: ["self-hosted"], github: ["ubuntu-latest"] }),
+  });
+  expect((await list())[0]!.relay).toMatchObject({ keys: ["machine", "github"] });
+
+  const leave = await testing.call(
+    env,
+    `/workspaces/${workspace.id}/auto-jobs/${row!.id}/dead-end`,
+    jar,
+    { left: true },
+    "PUT",
+  );
+  expect(leave.status).toBe(200);
+  expect((await list())[0]!.deadEndLeft).toBe(true);
+  const bad = await testing.call(
+    env,
+    `/workspaces/${workspace.id}/auto-jobs/${row!.id}/dead-end`,
+    jar,
+    { left: "yes" },
+    "PUT",
+  );
+  expect(bad.status).toBe(400);
+});

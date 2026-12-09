@@ -1,5 +1,5 @@
 // Auto jobs on the Router page (GET /api/workspaces/:id/auto-jobs, apps/api/src/routing/auto-jobs.ts).
-import type { RunnerKey } from "@relayrunner/runner-order";
+import type { RelayAsk, RunnerKey } from "@relayrunner/runner-order";
 
 /** A job whose relay hands its runner to the Router (`auto`), and what the Router page set for it. */
 export interface AutoJobRow {
@@ -20,6 +20,13 @@ export interface AutoJobRow {
   first: RunnerKey | null;
   /** The providers the relay names labels for, when it pins the job instead of using `auto`. */
   pinned: RunnerKey[] | null;
+  /**
+   * What the relay asks of the Router: the providers it can go to, which of them the Router sizes,
+   * and its platform. Null until the job's first pick after the field was added.
+   */
+  relay: RelayAsk | null;
+  /** Someone chose "Leave it" for the job on the Router page's dead-end check. */
+  deadEndLeft: boolean;
   updatedAt: number | null;
   lastSeenAt: number;
 }
