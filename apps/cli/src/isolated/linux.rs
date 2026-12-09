@@ -21,7 +21,7 @@ pub const GVISOR_FLAGS: [&str; 3] = ["--net-raw", "--allow-packet-socket-write",
 pub const BRIDGE_PREFIX: &str = "rr-slot";
 const FIREWALL_SCRIPT: &str = "/usr/local/libexec/relayrunner-firewall";
 const FIREWALL_UNIT: &str = "/etc/systemd/system/relayrunner-firewall.service";
-const DOCS: &str = "https://relayrunner.dev/docs/runners/linux-isolation";
+const DOCS: &str = "https://relayrunner.dev/docs/runners/self-hosted#isolated-jobs-on-linux";
 
 /// Which sandbox a machine's jobs run in. gVisor is the only one for now.
 #[derive(Debug, Clone, PartialEq)]
@@ -266,6 +266,12 @@ pub fn firewall_command(state: Option<&str>) -> Result<(), crate::error::Error> 
         }
     }
     Ok(())
+}
+
+/// Whether Docker's config names our gVisor runtime, without asking Docker: for checks that can't
+/// wait on it.
+pub fn sandbox_registered() -> bool {
+    std::fs::read_to_string("/etc/docker/daemon.json").is_ok_and(|c| c.contains(GVISOR))
 }
 
 /// Whether `relayrunner sandbox setup` installed the firewall.
