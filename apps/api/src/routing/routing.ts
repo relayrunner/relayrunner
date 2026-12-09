@@ -13,9 +13,6 @@ import { usesRelayRunner } from "./labels.ts";
 import {
   type HostedProviderId,
   isProviderLabel,
-  isSandboxProvider,
-  sandboxCpus,
-  type SandboxProviderId,
   SHAPE_ARCHES,
   SHAPE_OSES,
   type ShapeArch,
@@ -25,6 +22,11 @@ import {
   SKIPS_PUBLIC_REPOS,
   sellsPlatform,
 } from "@relayrunner/providers";
+import {
+  isSandboxProvider,
+  sandboxCpus,
+  type SandboxProviderId,
+} from "@relayrunner/providers/sandbox";
 import {
   AUTO,
   byRunnerKey,

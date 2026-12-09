@@ -2,7 +2,8 @@
 // a self-hosted group), worked out from its labels when a report reads it.
 import type { DeviceKind, Environment } from "@relayrunner/api-types";
 import { and, inArray } from "drizzle-orm";
-import { runnerSize, SANDBOX_PROVIDERS, sandboxOfLabels } from "@relayrunner/providers";
+import { runnerSize } from "@relayrunner/providers";
+import { SANDBOX_PROVIDERS, sandboxOfLabels } from "@relayrunner/providers/sandbox";
 import { INSTANCE, usesContainerRunner } from "../routing/container-runner.ts";
 import { type Db, schema } from "../db/index.ts";
 import { cloudProviderFor, isGitHubHostedLabel } from "../providers/catalog/cloud-providers.ts";

@@ -15,7 +15,8 @@
 // on the job's account at all (Router.checkAccess).
 
 import { RUNNER_LABELS } from "@relayrunner/runner-order";
-import type { HostedProviderId, SandboxProviderId } from "@relayrunner/providers";
+import type { HostedProviderId } from "@relayrunner/providers";
+import type { SandboxProviderId } from "@relayrunner/providers/sandbox";
 import type { ProviderAccess } from "@relayrunner/activity";
 import { FIRST_BACKOFF_MS, MAX_BACKOFF_MS, TRIAL_TIMEOUT_MS } from "./provider-health.ts";
 

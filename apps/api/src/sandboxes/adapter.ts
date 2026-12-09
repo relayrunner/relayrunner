@@ -4,7 +4,7 @@
 // watches the job and deletes the runner. An adapter only connects to the workspace's own account
 // and starts, checks and stops sandboxes there. Adding a provider means one adapter file and an
 // entry in SANDBOX_ADAPTERS (./index.ts).
-import type { SandboxProviderId } from "@relayrunner/providers";
+import type { SandboxProviderId } from "@relayrunner/providers/sandbox";
 import type { Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
 

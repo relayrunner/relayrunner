@@ -353,7 +353,6 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     summary:
       "Sandboxes in your own Modal account. RelayRunner starts one per job with its runner, and Modal bills you.",
     labels: "relayrunner-modal-<cpus>cpu-<id>, one per job",
-    setup: "Connect a Modal token on the Connection tab, then add Modal to your runner order.",
     dashboardUrl: "https://modal.com/apps",
     docsUrl: "https://modal.com/docs/guide/sandboxes",
     hidden: true,
@@ -583,13 +582,4 @@ export {
   startsAt,
   twoVcpuMinute,
 } from "./plans.ts";
-export {
-  isSandboxProvider,
-  SANDBOX_PROVIDER_IDS,
-  SANDBOX_PROVIDERS,
-  type SandboxCapabilities,
-  type SandboxProviderId,
-  sandboxCpus,
-  sandboxLabel,
-  sandboxOfLabels,
-} from "./sandbox.ts";
+export { isSandboxProvider, SANDBOX_PROVIDER_IDS, type SandboxProviderId } from "./sandbox-ids.ts";

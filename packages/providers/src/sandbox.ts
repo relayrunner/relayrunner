@@ -7,12 +7,9 @@
 
 import type { ShapePlatform } from "./auto-sizes.ts";
 
-/** The sandbox providers, in the order the dashboard offers them. */
-export const SANDBOX_PROVIDER_IDS = ["modal"] as const;
-export type SandboxProviderId = (typeof SANDBOX_PROVIDER_IDS)[number];
-
-export const isSandboxProvider = (key: string): key is SandboxProviderId =>
-  (SANDBOX_PROVIDER_IDS as readonly string[]).includes(key);
+// The ids live in sandbox-ids.ts, small enough for the dashboard's first load to carry.
+import { SANDBOX_PROVIDER_IDS, type SandboxProviderId } from "./sandbox-ids.ts";
+export { isSandboxProvider, SANDBOX_PROVIDER_IDS, type SandboxProviderId } from "./sandbox-ids.ts";
 
 /** What a provider's sandboxes can do, so the Router never sends a job one can't run. */
 export interface SandboxCapabilities {
@@ -40,7 +37,7 @@ export const SANDBOX_PROVIDERS: Record<SandboxProviderId, SandboxProvider> = {
       platforms: ["linux"],
       maxCpu: 16,
       maxMemoryMiB: 32_768,
-      cache: "snapshot",
+      cache: "volume",
     },
   },
 };
@@ -48,8 +45,7 @@ export const SANDBOX_PROVIDERS: Record<SandboxProviderId, SandboxProvider> = {
 // The label a sandbox provider's job queues on. The Router answers a fresh one per job,
 // `relayrunner-<provider>-<cpus>cpu-<id>`, so the one-job runner minted for it can only take that
 // job, and the sandbox started for it gets the size the pick chose. The bare
-// `relayrunner-<provider>` is for running a workflow on the provider directly, without the Router
-// (prototype experiments).
+// `relayrunner-<provider>` runs a workflow on the provider directly, without the Router.
 const LABEL_PREFIX = "relayrunner-";
 const PICKED = /^(\d{1,3})cpu-[a-z0-9]{8,32}$/;
 

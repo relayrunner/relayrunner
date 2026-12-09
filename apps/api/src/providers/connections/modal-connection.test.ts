@@ -9,7 +9,7 @@ import { FULL_WAIT_MS, retryWhenFull } from "../../routing/modal-runner.ts";
 import { modalStart } from "../../sandboxes/modal.ts";
 import type { SandboxSpec } from "../../sandboxes/adapter.ts";
 import { mayRoutedJobSave } from "../../routing/sandbox-runner.ts";
-import { sandboxCpus, sandboxLabel, sandboxOfLabels } from "@relayrunner/providers";
+import { sandboxCpus, sandboxLabel, sandboxOfLabels } from "@relayrunner/providers/sandbox";
 
 const KEY = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
 let env: Env;

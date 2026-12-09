@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { type SandboxProviderId, SANDBOX_PROVIDERS } from "@relayrunner/providers";
+import { type SandboxProviderId, SANDBOX_PROVIDERS } from "@relayrunner/providers/sandbox";
 import { type RunnerState, WATCH_INTERVAL_MS, watchStep } from "../routing/container-runner.ts";
 import { cacheVolumeName, FULL_RETRY_MS, retryWhenFull } from "../routing/modal-runner.ts";
 import {

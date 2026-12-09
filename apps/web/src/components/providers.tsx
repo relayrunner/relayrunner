@@ -155,9 +155,9 @@ const LOOKS: Record<ProviderId | "machine", ProviderLook> = {
   // Each job's label is a one-time `relayrunner-modal-<cpus>cpu-<id>`; its environment is named by
   // size instead (apps/api/src/reports/environments.ts).
   modal: {
-    icon: <img src="/providers/modal.svg" alt="" className="w-[78%] object-contain" />,
-    tile: "bg-[#0b0b0b] text-white",
-    tint: "bg-[#62de61]/8",
+    icon: <img src="/providers/modal.svg" alt="" className="w-3/4 object-contain" />,
+    tile: "bg-[#101010] text-white",
+    tint: "bg-foreground/4",
     bar: "bg-[#09af58]",
     detail: true,
   },

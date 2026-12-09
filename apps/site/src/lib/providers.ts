@@ -2,7 +2,6 @@
 // use), plus the logo tiles in public/providers/.
 import {
   BASE_BOOK,
-  isSandboxProvider,
   listRate,
   PRICES_CHECKED,
   PROVIDER_IDS,
@@ -10,6 +9,7 @@ import {
   rateText,
   type ProviderId,
 } from "@relayrunner/providers";
+import { isSandboxProvider } from "@relayrunner/providers/sandbox";
 
 export { isProviderId } from "@relayrunner/providers";
 export { PROVIDERS, type ProviderId };

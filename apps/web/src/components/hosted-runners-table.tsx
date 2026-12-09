@@ -2,7 +2,7 @@
 // list price for one runner of the picked platform and size, with its cheapest plan. Here it splits
 // into the runner clouds this workspace connected, each with its setup status, and the rest, each
 // with a Connect button.
-import { isSandboxProvider, providerPlans } from "@relayrunner/providers";
+import { providerPlans, isSandboxProvider } from "@relayrunner/providers";
 import {
   hourText,
   minuteText,

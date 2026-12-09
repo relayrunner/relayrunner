@@ -1,5 +1,5 @@
 // Every sandbox provider's adapter, by id (src/sandboxes/adapter.ts).
-import type { SandboxProviderId } from "@relayrunner/providers";
+import type { SandboxProviderId } from "@relayrunner/providers/sandbox";
 import type { SandboxAdapter } from "./adapter.ts";
 import { modalAdapter } from "./modal.ts";
 

@@ -1,6 +1,6 @@
 // Decisions for sandbox-provider jobs (src/durable-objects/sandbox-runner.ts), kept free of Durable
 // Object APIs so they can be tested on their own.
-import type { SandboxProviderId } from "@relayrunner/providers";
+import type { SandboxProviderId } from "@relayrunner/providers/sandbox";
 
 // The provider ends a sandbox after this long, job included.
 export const SANDBOX_TIMEOUT_MS = 60 * 60_000;

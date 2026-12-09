@@ -6,9 +6,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
 
-// 216 on the Modal prototype branch: Modal adds ~0.6 KB (sandbox providers in @relayrunner/providers,
-// the flags chunk). Look for that back before it ships.
-const BUDGET_KB = 216;
+const BUDGET_KB = 215;
 const dist = join(import.meta.dirname, "..", "apps", "web", "dist", "client");
 
 const html = readFileSync(join(dist, "index.html"), "utf8");

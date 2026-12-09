@@ -129,13 +129,7 @@ function Account({
               >
                 Replace token
               </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="text-destructive hover:text-destructive"
-                disabled={pending}
-                onClick={disconnect}
-              >
+              <Button size="sm" variant="outline" disabled={pending} onClick={disconnect}>
                 Disconnect
               </Button>
             </div>
@@ -475,7 +469,7 @@ function Sandboxes({
 
       {listError && <p className="pb-4 text-sm text-destructive">{listError}</p>}
       {manager && (dirty || notice) && (
-        <div className="sticky bottom-4 z-10 flex max-w-[calc(14rem+1rem+42rem)] flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3 shadow-md">
+        <div className="sticky bottom-4 z-10 flex max-w-4xl flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3 shadow-md">
           <p className={cn("text-sm", notice ? "text-destructive" : "text-muted-foreground")}>
             {notice?.text ??
               "You have unsaved changes. Jobs keep the saved settings until you save."}

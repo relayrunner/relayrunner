@@ -86,13 +86,12 @@ import {
 } from "../routing/stranded-jobs.ts";
 import { log as baseLog, logDispatch, withLogContext } from "../log.ts";
 import { traced } from "../tracing.ts";
+import { providersOfAppSlugs, type HostedProviderId } from "@relayrunner/providers";
 import {
   isSandboxProvider,
-  providersOfAppSlugs,
-  type HostedProviderId,
   type SandboxProviderId,
   sandboxLabel,
-} from "@relayrunner/providers";
+} from "@relayrunner/providers/sandbox";
 import { SANDBOX_TIMEOUT_MS } from "../routing/sandbox-runner.ts";
 import { FULL_WAIT_MS } from "../routing/modal-runner.ts";
 import { sandboxAdapter } from "../sandboxes/index.ts";

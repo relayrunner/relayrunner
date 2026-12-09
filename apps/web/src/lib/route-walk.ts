@@ -102,9 +102,7 @@ function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
     case "provider_held":
       return `${RUNNER_LABELS[key]} would hold it`;
     case "sandbox_full":
-      return step.sandbox
-        ? `all ${step.sandbox.max} ${RUNNER_LABELS[key]} sandboxes in use`
-        : `every ${RUNNER_LABELS[key]} sandbox in use`;
+      return `every ${RUNNER_LABELS[key]} sandbox in use`;
     case "provider_no_access":
       return step.access?.cause === "not_installed"
         ? `${RUNNER_LABELS[key]}'s app isn't installed`
@@ -171,9 +169,7 @@ function longSkip(walk: RouteWalk, step: SkippedStep): string {
     case "provider_held":
       return heldText(RUNNER_LABELS[key], step.held);
     case "sandbox_full":
-      return step.sandbox
-        ? `${RUNNER_LABELS[key]} was running all ${step.sandbox.max} of its sandboxes, so the job went to the next runner`
-        : `${RUNNER_LABELS[key]} was running all its sandboxes, so the job went to the next runner`;
+      return `${RUNNER_LABELS[key]} was running all ${step.sandbox?.max ?? "its"} sandboxes, so the job went to the next runner`;
     case "provider_no_access":
       return accessText(RUNNER_LABELS[key], step.access);
     case "no_size":

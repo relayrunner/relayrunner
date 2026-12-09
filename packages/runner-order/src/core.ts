@@ -4,7 +4,6 @@ import {
   isSandboxProvider,
   PROVIDERS,
   SANDBOX_PROVIDER_IDS,
-  SANDBOX_PROVIDERS,
   SHAPE_PLATFORM_NAMES,
   type ShapeArch,
   type ShapeOs,
@@ -110,13 +109,7 @@ export const minutesLimitOf = (step: RunnerStep) => ("limit" in step ? step.limi
 
 /** How the dashboard names each provider. */
 export const RUNNER_LABELS = byRunnerKey((key) =>
-  key === "machine"
-    ? "Self-hosted"
-    : key === "github"
-      ? "GitHub-hosted"
-      : isSandboxProvider(key)
-        ? SANDBOX_PROVIDERS[key].name
-        : PROVIDERS[key].name,
+  key === "machine" ? "Self-hosted" : key === "github" ? "GitHub-hosted" : PROVIDERS[key].name,
 );
 
 /**
