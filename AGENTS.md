@@ -36,7 +36,7 @@ The API answers every failure with a code from `@relayrunner/errors`: `throw new
 
 ## Feature flags
 
-Ship unreleased user-facing work behind a Cloudflare Flagship flag, so it can merge and deploy before anyone sees it. Add the key to `FLAG_KEYS` in `packages/api-types/src/flags.ts`, guard the API with `requireFlag` or `isFlagOn` (`apps/api/src/flags.ts`) and the dashboard with `useFlag`, `<Flag>` or `requireFlagRoute` (`apps/web/src/lib/flags.tsx`). Don't create or change flags in Flagship unless a maintainer asks. See [docs/feature-flags.md](docs/feature-flags.md).
+Use a Cloudflare Flagship flag when unreleased work changes what existing users see or how their CI behaves, or carries real risk, so it can merge and deploy before anyone sees it. Be judicious: low-risk additions that change nothing until someone opts in, such as a new setting, don't need one. To add one, add the key to `FLAG_KEYS` in `packages/api-types/src/flags.ts`, guard the API with `requireFlag` or `isFlagOn` (`apps/api/src/flags.ts`) and the dashboard with `useFlag`, `<Flag>` or `requireFlagRoute` (`apps/web/src/lib/flags.tsx`). Don't create or change flags in Flagship unless a maintainer asks. See [docs/feature-flags.md](docs/feature-flags.md).
 
 ## Staging
 

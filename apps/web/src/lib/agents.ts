@@ -8,6 +8,9 @@ export type ConnectedAgent = {
   connectedAt: string;
   // Whether it may change settings in this workspace (Allow changes).
   canWrite: boolean;
+  // A trusted agent platform (POST /agents/platforms): the issuer its agents' grants are signed by,
+  // and the id they send as aud_tenant when that issuer is trusted more than once.
+  platform: { id: string; issuer: string } | null;
 };
 
 export function listAgents() {
@@ -20,6 +23,14 @@ export function setAgentChanges(id: string, enabled: boolean) {
   return api<{ canWrite: boolean }>(`/agents/${encodeURIComponent(id)}/changes`, {
     method: "PUT",
     body: JSON.stringify({ enabled }),
+  });
+}
+
+/** Trusts an agent platform: its agents sign in without a person and act as you, here. */
+export function trustAgentPlatform(body: { issuer: string; name?: string; agentIds?: string[] }) {
+  return api<{ id: string; issuer: string }>("/agents/platforms", {
+    method: "POST",
+    body: JSON.stringify(body),
   });
 }
 

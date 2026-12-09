@@ -26,6 +26,8 @@ describe("labelRate", () => {
     ["boat", "boat", "boat", 4],
     ["boat", "boat-large/debug", "boat-large", 8],
     ["groundbox", "groundbox-macos", "macos", 12],
+    ["instabox", "instabox-macos", "instabox-macos", 6],
+    ["instabox", "instabox-macos-large", "instabox-macos-large", 12],
     ["groundbox", "groundbox-windows", "groundbox-windows-4vcpu", 4],
     ["groundbox", "groundbox-windows-16vcpu", "groundbox-windows-16vcpu", 16],
     ["groundbox", "groundbox-arm", "groundbox-4vcpu-arm", 4],

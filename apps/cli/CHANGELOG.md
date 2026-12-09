@@ -1,5 +1,15 @@
 # relayrunner
 
+## 0.30.0
+
+### Minor Changes
+
+- fbc332e: `relayrunner init` recognises Jog labels (`jog`, `jog-4vcpu`, `jog-max` and the like) and keeps them as a job's fallback.
+
+### Patch Changes
+
+- 7f4bfcb: `relayrunner init` now reads steps inside `parallel` groups, so a publish or cloud sign-in step there still marks the job as a deploy, and its warnings cover those steps too.
+
 ## 0.29.0
 
 ### Minor Changes

@@ -108,8 +108,18 @@ export function sampleWorkspaceJobs(range: WorkspaceRange = "7d"): JobsOverTime 
     // A burst of unroutable jobs, like a rate limit or offline machines.
     const burst = i > count * 0.62 && i < count * 0.7 ? 0.45 : 0.02;
     const notRouted = Math.round(routed * burst * (((i * 31) % 5) / 4 + 0.5));
-    return { start, routed, notRouted };
+    // Machines take most, GitHub the overflow, Blacksmith the Docker builds, Boat a trial.
+    const blacksmith = Math.round(routed * (0.18 + ((i * 13) % 7) / 70));
+    const github = Math.round(routed * (workday ? 0.14 : 0.3));
+    const boat = i > count * 0.4 ? Math.round(routed * 0.08) : 0;
+    const machine = Math.max(0, routed - blacksmith - github - boat);
+    const providers = { machine, github, blacksmith, boat };
+    return { start, routed, notRouted, providers };
   });
+  const totals = new Map<string, number>();
+  for (const b of buckets) {
+    for (const [p, n] of Object.entries(b.providers)) totals.set(p, (totals.get(p) ?? 0) + n);
+  }
   return {
     range,
     bucketMs,
@@ -118,6 +128,9 @@ export function sampleWorkspaceJobs(range: WorkspaceRange = "7d"): JobsOverTime 
       routed: buckets.reduce((s, b) => s + b.routed, 0),
       notRouted: buckets.reduce((s, b) => s + b.notRouted, 0),
     },
+    providers: [...totals]
+      .map(([provider, jobs]) => ({ provider, jobs }))
+      .sort((a, b) => b.jobs - a.jobs),
   };
 }
 
@@ -126,6 +139,11 @@ export function sampleWorkspaceRateLimit(): WorkspaceRateLimit {
   return {
     core: { limit: 5_000, used: 4_612, remaining: 388, reset },
     graphql: { limit: 5_000, used: 0, remaining: 5_000, reset },
-    actionsRunnerRegistration: { limit: 10_000, used: 1_377, remaining: 8_623, reset },
+    actionsRunnerRegistration: {
+      limit: 10_000,
+      used: 1_377,
+      remaining: 8_623,
+      reset,
+    },
   };
 }

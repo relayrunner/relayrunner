@@ -16,7 +16,7 @@ import type { Env } from "../env.ts";
 import { removeLeftoverRunnersIn } from "../routing/pick-sweep.ts";
 import { syncConnection } from "../providers/connections/provider-sync.ts";
 import type { InstallationTask } from "./installation-queue.ts";
-import { createDb } from "../db/index.ts";
+import { createDb, createReplicaDb } from "../db/index.ts";
 import { syncPullRequestPaths } from "../checks/pull-request-paths.ts";
 import { rollUpSignals } from "../reports/signals.ts";
 import { classifyJobTypes } from "../ai/job-type.ts";
@@ -45,7 +45,7 @@ export function runInstallationTask(env: Env, task: InstallationTask): Promise<v
 
 // Pull request files first, so the rollup sees them. Failing to read them never holds it back.
 async function signals(env: Env, installationId: number) {
-  const db = createDb(env.DB);
+  const db = createReplicaDb(env.DB);
   await syncPullRequestPaths(env, db, installationId).catch((error) =>
     log.warn("installation_task.pr_files_failed", "pull request files failed", {
       installationId,

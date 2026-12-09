@@ -1,0 +1,66 @@
+import { beforeAll, describe, expect, test } from "vitest";
+import { createDb, schema } from "../db/index.ts";
+import type { Env } from "../env.ts";
+import { workspaceJobs } from "./admin-workspace.ts";
+import * as testing from "../testing.ts";
+import { DAY_MS, HOUR_MS } from "../time.ts";
+
+let env: Env;
+
+beforeAll(async () => {
+  env = await testing.createTestEnv();
+});
+
+let runIds = 90_000;
+
+function decision(workspaceId: string, createdAt: number, step: string | null) {
+  runIds += 1;
+  return {
+    workspaceId,
+    repositoryId: 1,
+    runId: runIds,
+    runAttempt: 1,
+    step,
+    runner: step ? "rr-abc" : null,
+    skipped: [],
+    notInOrder: [],
+    machine: [],
+    github: [],
+    createdAt: new Date(createdAt),
+  };
+}
+
+describe("workspace jobs", () => {
+  test("splits routed jobs by provider, a bar at a time", async () => {
+    const { cookie } = await testing.signIn(env);
+    const { workspace } = await testing.createWorkspace(env, cookie, "Split", "split");
+    const db = createDb(env.DB);
+    const now = Math.floor(Date.now() / DAY_MS) * DAY_MS + 12 * HOUR_MS;
+    const id = workspace.id;
+    await db
+      .insert(schema.routeDecision)
+      .values([
+        decision(id, now - 3 * DAY_MS, "machine"),
+        decision(id, now - 3 * DAY_MS, "machine"),
+        decision(id, now - 3 * DAY_MS, "blacksmith"),
+        decision(id, now - 3 * DAY_MS, null),
+        decision(id, now - HOUR_MS, "github"),
+        decision(id, now - HOUR_MS, "machine"),
+      ]);
+
+    const jobs = await workspaceJobs(db, id, { range: "30d" }, now);
+    expect(jobs.totals).toEqual({ routed: 5, notRouted: 1 });
+    expect(jobs.providers).toEqual([
+      { provider: "machine", jobs: 3 },
+      { provider: "blacksmith", jobs: 1 },
+      { provider: "github", jobs: 1 },
+    ]);
+    const busy = jobs.buckets.filter((b) => b.routed + b.notRouted > 0);
+    expect(
+      busy.map(({ routed, notRouted, providers }) => ({ routed, notRouted, providers })),
+    ).toEqual([
+      { routed: 3, notRouted: 1, providers: { machine: 2, blacksmith: 1 } },
+      { routed: 2, notRouted: 0, providers: { github: 1, machine: 1 } },
+    ]);
+  });
+});

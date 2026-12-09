@@ -214,11 +214,13 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
   },
   instabox: {
     name: "InstaBox",
-    summary: "Linux runners for GitHub Actions on InstaBox's sandboxes.",
-    labels: "instabox-*",
+    summary:
+      "Linux runners for GitHub Actions on InstaBox's sandboxes, and M6 macOS runners on paid plans.",
+    labels:
+      "instabox-small, -medium, -large, -xlarge, -2xlarge, instabox-macos, instabox-macos-large",
     example: "instabox-medium",
     setup:
-      "Sign up for InstaBox and connect GitHub from the CI page of its dashboard. The Free plan runs instabox-medium only.",
+      "Sign up for InstaBox and connect GitHub from the CI page of its dashboard. The Free plan runs instabox-medium only, and macOS runners need a paid plan.",
     dashboardUrl: "https://instabox.sh",
     docsUrl: "https://instabox.sh/docs/use-cases/ci",
   },

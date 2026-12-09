@@ -201,6 +201,10 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
         q: "Which runners does InstaBox's free plan run?",
         a: "Only instabox-medium (4 vCPU). Other sizes need a paid plan, and InstaBox leaves jobs for them queued until you have one.",
       },
+      {
+        q: "Does InstaBox run macOS jobs?",
+        a: "Yes, on M6 Macs on every paid plan: instabox-macos (6 vCPU, 8 GB) at $0.04 a minute and instabox-macos-large (a whole Mac, 12 vCPU, 16 GB) at $0.08, billed per second with no minimum. The Free plan refuses macOS jobs and leaves them queued.",
+      },
     ],
   },
   jog: {

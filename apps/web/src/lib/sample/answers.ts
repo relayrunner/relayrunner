@@ -237,7 +237,10 @@ const ANSWERS: [RegExp, Answer][] = [
   [/^\/providers\/([^/]+)$/, ([, provider], q) => sampleProviderReport(provider!, daysOf(q))],
   [
     /^\/providers$/,
-    (_, q) => sampleProvidersOverview(daysOf(q), { per: (q.get("per") ?? "day") as ChartPer }),
+    (_, q) =>
+      sampleParam() === "new"
+        ? { ...sampleProvidersOverview(daysOf(q)), providers: [] }
+        : sampleProvidersOverview(daysOf(q), { per: (q.get("per") ?? "day") as ChartPer }),
   ],
   [/^\/job-times$/, (_, q) => sampleJobTimes(daysOf(q))],
   [
@@ -258,7 +261,7 @@ const ANSWERS: [RegExp, Answer][] = [
   [/^\/job-times\/types$/, (_, q) => sampleJobTypeTimes(daysOf(q))],
   [/^\/job-times\/runner$/, (_, q) => sampleRunnerReport(q.get("key") ?? "", windowOf(q))],
   // The site's screenshots leave out build-01, a one-slot GitHub runner.
-  [/^\/machines$/, () => ({ machines: siteMachines(), others: [] })],
+  [/^\/machines$/, () => ({ machines: sampleParam() === "new" ? [] : siteMachines(), others: [] })],
   [/^\/machines\/mine$/, () => ({ machines: SAMPLE_MACHINES })],
   [/^\/workspaces\/current\/setup$/, () => ({ runners: SAMPLE_MACHINES.length > 0, routed: true })],
   [
