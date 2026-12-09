@@ -231,7 +231,7 @@ const COMMANDS: &[Command] = &[
     ),
     (
         "firewall",
-        "Show or change the firewall on this Mac that keeps isolated jobs off the Mac and your local network.",
+        "Show or change the firewall that keeps isolated jobs off this machine and your local network.",
         "relayrunner firewall [on|off]",
         &[],
     ),

@@ -203,6 +203,71 @@ fn firewall_install() -> String {
     )
 }
 
+/// Takes the firewall's rules out and removes its service.
+fn firewall_remove() -> String {
+    format!(
+        r#"systemctl disable relayrunner-firewall.service >/dev/null 2>&1 || true
+for ipt in iptables ip6tables; do
+  while $ipt -D DOCKER-USER -i {BRIDGE_PREFIX}+ -j RELAYRUNNER 2>/dev/null; do :; done
+  while $ipt -D INPUT -i {BRIDGE_PREFIX}+ -j RELAYRUNNER-HOST 2>/dev/null; do :; done
+  for chain in RELAYRUNNER RELAYRUNNER-HOST; do
+    $ipt -F $chain 2>/dev/null || true
+    $ipt -X $chain 2>/dev/null || true
+  done
+done
+rm -f {FIREWALL_SCRIPT} {FIREWALL_UNIT}
+systemctl daemon-reload
+"#
+    )
+}
+
+/// `relayrunner firewall [on|off]` on Linux: the same firewall `sandbox setup` installs.
+pub fn firewall_command(state: Option<&str>) -> Result<(), crate::error::Error> {
+    use crate::error::Error;
+    let sudo = |script: &str| {
+        println!("This needs your password, to change this machine's firewall.");
+        std::process::Command::new("sudo")
+            .args(["/bin/sh", "-c", script])
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    match state {
+        None if firewall_installed() => println!(
+            "The firewall on this machine is on. Sandboxed jobs can reach the internet, not this machine or your local network.\nTurn it off with `relayrunner firewall off`."
+        ),
+        None => println!(
+            "The firewall on this machine is off. Sandboxed jobs rely on the rules inside each sandbox, which a job using Docker can remove.\nTurn it on with `relayrunner firewall on`."
+        ),
+        Some("on") => {
+            if !sudo(&firewall_install()) {
+                return Err(Error::new(
+                    "FIREWALL_FAILED",
+                    "Couldn't turn the firewall on.",
+                ));
+            }
+            println!(
+                "The firewall on this machine is on. Sandboxed jobs can reach the internet, not this machine or your local network."
+            );
+        }
+        Some("off") => {
+            if !sudo(&firewall_remove()) {
+                return Err(Error::new(
+                    "FIREWALL_FAILED",
+                    "Couldn't turn the firewall off.",
+                ));
+            }
+            println!("The firewall on this machine is off.");
+        }
+        Some(other) => {
+            return Err(Error::new(
+                "USAGE",
+                format!("Unknown firewall state `{other}`. Use `on` or `off`."),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Whether `relayrunner sandbox setup` installed the firewall.
 pub fn firewall_installed() -> bool {
     std::path::Path::new(FIREWALL_SCRIPT).exists()
@@ -370,6 +435,14 @@ mod tests {
             "runsc install --runtime relayrunner-gvisor -- --net-raw --allow-packet-socket-write --allow-suid"
         ));
         assert!(setup_script(false).contains("sha512sum -c gvisor.tar.bz2.sha512"));
+    }
+
+    #[test]
+    fn removes_the_firewall() {
+        let script = firewall_remove();
+        assert!(script.contains("-D DOCKER-USER -i rr-slot+ -j RELAYRUNNER"));
+        assert!(script.contains("-D INPUT -i rr-slot+ -j RELAYRUNNER-HOST"));
+        assert!(script.contains("rm -f /usr/local/libexec/relayrunner-firewall"));
     }
 
     #[test]
