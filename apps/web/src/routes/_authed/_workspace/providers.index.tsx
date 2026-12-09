@@ -1,22 +1,17 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { type ReactNode, useMemo } from "react";
-import { Count } from "@/components/count";
-import { TrustSeal } from "@/components/provider-trust";
+import { useMemo } from "react";
 import { SectionBoundary } from "@/components/error-boundary";
 import { PageHeader } from "@/components/page-header";
 import { HostedRunnersTable } from "@/components/hosted-runners-table";
-import { ProviderMark } from "@/components/providers";
-import { Change } from "@/components/change";
 import { OptionPicker, TimeRangePicker } from "@/components/range-picker";
 import { Legend, seriesColor, StackedBars, useSeriesPick } from "@/components/stacked-bars";
 import { useHistoryDrill } from "@/lib/history-link";
 import { loadPage, pageQuery, usePageReport } from "@/lib/query";
-import { DAY_MS, medianText } from "@/lib/job-times";
+import { DAY_MS } from "@/lib/job-times";
 import { useProviderApps } from "@/lib/provider-apps";
-import { isKnownProvider, providerInfo } from "@/lib/provider-catalog";
-import { cn } from "@/lib/utils";
+import { providerInfo } from "@/lib/provider-catalog";
 import { SetupChip } from "@/features/provider/connection-tab";
-import { type ProviderSetup, setupStatus, useProviderSetup } from "@/features/provider/setup";
+import { setupStatus, useProviderSetup } from "@/features/provider/setup";
 import {
   optionParam,
   type RangeSearch,
@@ -26,12 +21,10 @@ import {
 } from "@/lib/search-params";
 import {
   type ChartPer,
-  costText,
   getProvidersOverview,
   PROVIDER_DEFAULT_RANGE,
   PROVIDER_RANGES,
   type ProvidersOverview,
-  type ProviderSummary,
 } from "@/lib/providers";
 import { rangeDays, rangePhrase, resolveRange, type TimeRange } from "@/lib/time-range";
 import { startOfDay } from "@/lib/time-zone";
@@ -106,8 +99,7 @@ function ProvidersPage() {
     [installed, overview],
   );
 
-  // Last month reaches past what the API keeps for its trend.
-  const hasChange = overview.providers.some((p) => p.priorBilledMinutes !== null);
+  const ranOn = useMemo(() => new Set(overview.providers.map((p) => p.provider)), [overview]);
 
   function chooseRange(next: TimeRange) {
     setSearch(toSearch(next));
@@ -138,9 +130,6 @@ function ProvidersPage() {
                   onPer={(next) => setSearch({ per: unlessDefault(next, "week") })}
                 />
               </SectionBoundary>
-              <SectionBoundary>
-                <InUseCards providers={overview.providers} setup={setup} hasChange={hasChange} />
-              </SectionBoundary>
             </>
           )}
         </div>
@@ -148,13 +137,18 @@ function ProvidersPage() {
         <div className="grid gap-3">
           <h2 className="font-semibold">Runner clouds</h2>
           <SectionBoundary>
-            <HostedRunnersTable connected={connected} />
+            <HostedRunnersTable
+              connected={connected}
+              status={
+                setup && ((id) => <SetupChip status={setupStatus(setup, id, ranOn.has(id))} />)
+              }
+            />
           </SectionBoundary>
         </div>
 
         <p className="max-w-3xl text-xs text-muted-foreground">
-          Est. cost is at list prices before any included minutes (checked {overview.pricesChecked}
-          ). Plan is each runner cloud's cheapest plan for real CI. Your own machines are on{" "}
+          Prices are list prices, checked {overview.pricesChecked}. Plan is each runner cloud's
+          cheapest plan for real CI. Your own machines are on{" "}
           <Link to="/runners" className="underline">
             Runners
           </Link>
@@ -163,12 +157,6 @@ function ProvidersPage() {
       </div>
     </section>
   );
-}
-
-/** Billed minutes against the window before, in whole percent, or null when unknown or tiny. */
-function minutesChange({ billedMinutes, priorBilledMinutes: prior }: ProviderSummary) {
-  if (prior === null || prior < 1) return null;
-  return Math.round(((billedMinutes - prior) / prior) * 100);
 }
 
 /** What a bar of `bucketMs` covers, for the chart's title. */
@@ -230,84 +218,5 @@ function MinutesChart({
       />
       <Legend series={series} {...legend} />
     </ChartCard>
-  );
-}
-
-/** The providers jobs ran on in the range, busiest first, each with its setup status. */
-function InUseCards({
-  providers,
-  setup,
-  hasChange,
-}: {
-  providers: ProviderSummary[];
-  setup: ProviderSetup | undefined;
-  hasChange: boolean;
-}) {
-  const sorted = providers.toSorted((a, b) => b.jobs - a.jobs);
-  return (
-    <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,22rem),1fr))] gap-3">
-      {sorted.map((p) => {
-        const info = providerInfo(p.provider);
-        const known = p.provider !== "other" && isKnownProvider(p.provider);
-        const change = minutesChange(p);
-        const body = (
-          <>
-            <span className="flex items-center justify-between gap-2">
-              <span className="flex min-w-0 items-center gap-2.5 font-medium">
-                <ProviderMark provider={p.provider} className="size-7 rounded-md" />
-                <span className="truncate">{info.name}</span>
-                <TrustSeal provider={info} />
-              </span>
-              {known && setup && <SetupChip status={setupStatus(setup, p.provider, true)} />}
-            </span>
-            <span className="grid grid-cols-3 gap-2 text-sm">
-              <Figure label="Jobs" value={<Count value={p.jobs} />} />
-              <Figure
-                label="Billed minutes"
-                value={p.billedMinutes.toLocaleString()}
-                detail={
-                  !hasChange ? null : p.priorBilledMinutes === 0 && p.billedMinutes > 0 ? (
-                    "New"
-                  ) : (
-                    <Change value={change} />
-                  )
-                }
-              />
-              <Figure
-                label="Est. cost"
-                value={costText(p)}
-                detail={`${medianText(p.stat)} typical job`}
-              />
-            </span>
-          </>
-        );
-        const card = "grid gap-4 rounded-xl border bg-card p-4";
-        return (
-          <li key={p.provider} className="grid">
-            {known ? (
-              <Link
-                to="/providers/$provider"
-                params={{ provider: p.provider }}
-                className={cn(card, "transition-colors hover:bg-muted/40")}
-              >
-                {body}
-              </Link>
-            ) : (
-              <div className={card}>{body}</div>
-            )}
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-function Figure({ label, value, detail }: { label: string; value: ReactNode; detail?: ReactNode }) {
-  return (
-    <span className="grid content-start">
-      <span className="text-xs text-muted-foreground">{label}</span>
-      <span className="tabular-nums">{value}</span>
-      {detail && <span className="text-xs text-muted-foreground">{detail}</span>}
-    </span>
   );
 }

@@ -340,7 +340,10 @@ const ANSWERS: [RegExp, Answer][] = [
           ? []
           : sampleParam() === "personal"
             ? null
-            : [...HOSTED_PROVIDER_IDS],
+            : // A few left out, so the Providers page shows some runner clouds not connected.
+              HOSTED_PROVIDER_IDS.filter(
+                (id) => !["latchkey", "monkci", "starsling", "warpbuild", "celesto"].includes(id),
+              ),
     }),
   ],
   [/^\/workspaces\/[^/]+\/route-outcomes$/, () => sampleRouteOutcomes()],
