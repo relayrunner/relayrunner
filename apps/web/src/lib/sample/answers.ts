@@ -330,10 +330,11 @@ const ANSWERS: [RegExp, Answer][] = [
   [/^\/telemetry$/, () => sampleTelemetry()],
   [
     /^\/modal$/,
+    // `?sample=modal-connect`: no token saved yet.
     () => ({
-      connected: true,
-      tokenId: "ak-sample1234",
-      secretHint: "9f3a",
+      connected: sampleParam() !== "modal-connect",
+      tokenId: sampleParam() === "modal-connect" ? null : "ak-sample1234",
+      secretHint: sampleParam() === "modal-connect" ? null : "9f3a",
       environment: null,
       image: "acme-ci:v3",
       imageSource: "modal",

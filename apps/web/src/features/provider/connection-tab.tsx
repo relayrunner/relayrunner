@@ -6,15 +6,16 @@ import { isFreeMinutesProvider } from "@relayrunner/runner-order";
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRightIcon, CheckIcon, CircleDashedIcon } from "lucide-react";
 import type { ReactNode } from "react";
+import { Row } from "./row";
 import { IncludedMinutes } from "@/components/actions-minutes";
 import { SectionBoundary } from "@/components/error-boundary";
 import { Button } from "@/components/ui/button";
 import { providerInfo } from "@/lib/provider-catalog";
 import type { ProviderConnection } from "@/lib/provider-connections";
 import { cn } from "@/lib/utils";
-import { ModalCard } from "@/components/modal-card";
 import type { ModalConnection } from "@/lib/modal";
 import { AccountConnection } from "./account";
+import { ModalSettings } from "./modal-settings";
 import { type ProviderSetup, type SetupStatus, setupStatus } from "./setup";
 
 /** Done, or still to do. */
@@ -39,18 +40,6 @@ export function SetupChip({ status }: { status: SetupStatus }) {
       <Mark done={done} />
       {done ? "Connected" : `Set up ${status.done} of ${status.total}`}
     </span>
-  );
-}
-
-function Row({ title, detail, children }: { title: string; detail: string; children: ReactNode }) {
-  return (
-    <section className="grid gap-4 border-b py-6 first:pt-2 last:border-b-0 md:grid-cols-[14rem_1fr]">
-      <div className="grid content-start gap-1">
-        <h2 className="text-sm font-semibold">{title}</h2>
-        <p className="text-xs text-muted-foreground">{detail}</p>
-      </div>
-      <div className="grid min-w-0 content-start gap-3">{children}</div>
-    </section>
   );
 }
 
@@ -105,14 +94,9 @@ export function ConnectionTab({
   return (
     <div className="grid max-w-4xl">
       {status.sandbox && (
-        <Row
-          title="Account"
-          detail={`Your own ${name} account, where RelayRunner starts a sandbox for each job. ${name} bills you.`}
-        >
-          <SectionBoundary>
-            <ModalCard manager={manager} onChange={onModal} />
-          </SectionBoundary>
-        </Row>
+        <SectionBoundary>
+          <ModalSettings connection={setup.modal} manager={manager} onChange={onModal} />
+        </SectionBoundary>
       )}
 
       {provider !== "github" && !status.sandbox && (
