@@ -4,10 +4,11 @@ import { SectionBoundary } from "@/components/error-boundary";
 import { PageHeader } from "@/components/page-header";
 import { HostedRunnersTable } from "@/components/hosted-runners-table";
 import { OptionPicker, TimeRangePicker } from "@/components/range-picker";
-import { Legend, seriesColor, StackedBars, useSeriesPick } from "@/components/stacked-bars";
+import { Legend, StackedBars, useSeriesPick } from "@/components/stacked-bars";
 import { useHistoryDrill } from "@/lib/history-link";
 import { loadPage, pageQuery, usePageReport } from "@/lib/query";
 import { DAY_MS } from "@/lib/job-times";
+import { providerColors } from "@/lib/provider-colors";
 import { useProviderApps } from "@/lib/provider-apps";
 import { providerInfo } from "@/lib/provider-catalog";
 import { SetupChip } from "@/features/provider/connection-tab";
@@ -52,8 +53,8 @@ const PER_OPTIONS = [
 
 type ProvidersSearch = RangeSearch & { per?: ChartPer };
 
-// Weekly bars, so week over week shows, once a range holds two weeks to compare; hourly bars over
-// a day or two, where a bar a day would say little; daily in between.
+// Daily, with weekly to pick once a range holds two weeks to compare; hourly over a day or two,
+// where a point a day would say little.
 const offersWeeks = (range: TimeRange) => rangeDays(range) >= 14;
 const hourly = (range: TimeRange) => {
   const { from, to } = resolveRange(range);
@@ -61,15 +62,15 @@ const hourly = (range: TimeRange) => {
 };
 function perOf(search: ProvidersSearch): ChartPer {
   const range = rangeOf(search);
-  if (offersWeeks(range)) return search.per ?? "week";
+  if (offersWeeks(range)) return search.per ?? "day";
   return hourly(range) ? "hour" : "day";
 }
 
-// The range, and `?per=day` for daily bars over a range that offers weekly ones.
+// The range, and `?per=week` for weekly points over a range that offers them.
 const validateSearch = (search: Record<string, unknown>): ProvidersSearch => ({
   ...rangeParams.validateSearch(search),
-  // The default first: optionParam drops it, so the URL only ever holds `?per=day`.
-  per: optionParam(search.per, ["week", "day"] as const),
+  // The default first: optionParam drops it, so the URL only ever holds `?per=week`.
+  per: optionParam(search.per, ["day", "week"] as const),
 });
 
 export const Route = createFileRoute("/_authed/_workspace/providers/")({
@@ -127,7 +128,7 @@ function ProvidersPage() {
                 <MinutesChart
                   overview={overview}
                   per={offersWeeks(range) ? per : null}
-                  onPer={(next) => setSearch({ per: unlessDefault(next, "week") })}
+                  onPer={(next) => setSearch({ per: unlessDefault(next, "day") })}
                 />
               </SectionBoundary>
             </>
@@ -165,7 +166,7 @@ const perText = (bucketMs: number) =>
 
 /**
  * Each provider's billed minutes an hour, a day or a week at a time, stacked biggest first, so the
- * bars show the volume and how it splits. `per` is null when the range is too short for weeks.
+ * areas show the volume and how it splits. `per` is null when the range is too short for weeks.
  */
 function MinutesChart({
   overview,
@@ -177,18 +178,18 @@ function MinutesChart({
   per: ChartPer | null;
   onPer: (per: ChartPer) => void;
 }) {
-  const series = useMemo(
-    () =>
-      overview.providers
-        .filter((p) => p.billedMinutes > 0)
-        .toSorted((a, b) => b.billedMinutes - a.billedMinutes)
-        .map((p, i) => ({
-          key: p.provider,
-          label: providerInfo(p.provider).name,
-          color: seriesColor(i),
-        })),
-    [overview],
-  );
+  const series = useMemo(() => {
+    const keys = overview.providers
+      .filter((p) => p.billedMinutes > 0)
+      .toSorted((a, b) => b.billedMinutes - a.billedMinutes)
+      .map((p) => p.provider);
+    const colors = providerColors(keys);
+    return keys.map((key) => ({
+      key,
+      label: providerInfo(key).name,
+      color: colors.get(key)!,
+    }));
+  }, [overview]);
   const { shown, legend } = useSeriesPick(series);
   const select = useHistoryDrill(overview.bucketMs);
   // One bar says nothing a table row doesn't.
@@ -214,6 +215,7 @@ function MinutesChart({
         label={`${title} by provider`}
         totalText={(total) => `${total.toLocaleString()} min`}
         select={select}
+        areas
       />
       <Legend series={series} {...legend} />
     </ChartCard>
