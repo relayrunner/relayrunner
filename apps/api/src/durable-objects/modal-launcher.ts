@@ -1,5 +1,9 @@
 import { DurableObject } from "cloudflare:workers";
 import {
+  type EnvironmentsRequest,
+  type EnvironmentsResponse,
+  type ImagesRequest,
+  type ImagesResponse,
   type LauncherRequest,
   type LauncherResponse,
   MODAL_PORT,
@@ -99,6 +103,8 @@ function logRun(request: LauncherRequest, startedAt: number, fields: Record<stri
 /** Talks to a workspace's Modal launcher; undefined where the binding isn't set up (tests). */
 export interface ModalCalls {
   run(request: VerifyRequest): Promise<VerifyResponse>;
+  run(request: EnvironmentsRequest): Promise<EnvironmentsResponse>;
+  run(request: ImagesRequest): Promise<ImagesResponse>;
   run(request: StartRequest): Promise<StartResponse>;
   run(request: StatusRequest): Promise<StatusResponse>;
   run(request: StopRequest): Promise<StopResponse>;

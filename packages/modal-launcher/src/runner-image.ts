@@ -8,6 +8,7 @@
 // on the same base reuses it. scripts/publish-image.ts publishes the same layer for experiments.
 import { readFileSync } from "node:fs";
 import type { App, Image, ModalClient } from "modal";
+import type { ImageSource } from "./protocol.ts";
 
 export const DEFAULT_BASE = "ghcr.io/actions/actions-runner:2.338.2";
 const DOCKER = "27.5.1";
@@ -45,19 +46,29 @@ export function runnerLayer(): string[] {
 }
 
 /**
- * The base an image setting names: a Modal Image id (`im-…`), a registry tag (anything with a `/`
- * or `:`), or else a Modal Image name in the account.
+ * The base an image setting names: a Modal Image id (`im-…`), a registry tag, or a Modal Image name
+ * (`name` or `name:tag`) in the account. Without a source, anything with a `/` or `:` is a registry
+ * tag.
  */
 export async function baseImage(
   modal: ModalClient,
   ref: string | null | undefined,
   environment: { environment?: string },
+  source?: ImageSource | null,
 ): Promise<Image> {
   const value = ref?.trim();
   if (!value) return modal.images.fromRegistry(DEFAULT_BASE);
-  if (/^im-[A-Za-z0-9]+$/.test(value)) return modal.images.fromId(value);
-  if (isRegistryTag(value)) return modal.images.fromRegistry(value);
+  if (sourceOf(value, source) === "registry") return modal.images.fromRegistry(value);
+  if (isImageId(value)) return modal.images.fromId(value);
   return modal.images.fromName(value, environment);
+}
+
+const isImageId = (value: string) => /^im-[A-Za-z0-9]+$/.test(value);
+
+/** Where an image setting points, from its source or else its text. */
+export function sourceOf(value: string, source?: ImageSource | null): ImageSource {
+  if (source) return source;
+  return !isImageId(value) && isRegistryTag(value) ? "registry" : "modal";
 }
 
 /** Whether an image setting is a registry tag rather than a Modal Image. */
@@ -74,23 +85,26 @@ export async function runnerImage(
   app: App,
   ref: string | null | undefined,
   environment: { environment?: string },
+  source?: ImageSource | null,
 ): Promise<Image> {
   const value = ref?.trim() || DEFAULT_BASE;
-  const named = !!ref?.trim() && !isRegistryTag(value) && !/^im-[A-Za-z0-9]+$/.test(value);
+  const named = !!ref?.trim() && sourceOf(value, source) === "modal" && !isImageId(value);
   // Only a name can point somewhere new; resolving it is one quick lookup.
-  const base = named ? await baseImage(modal, ref, environment) : null;
-  const key = `${environment.environment ?? ""}|${base ? base.imageId : value}`;
+  const base = named ? await baseImage(modal, ref, environment, source) : null;
+  const key = `${environment.environment ?? ""}|${base ? base.imageId : `${sourceOf(value, source)}:${value}`}`;
   let id = built.get(key);
   if (!id) {
-    id = (base ? Promise.resolve(base) : baseImage(modal, ref, environment)).then(async (image) => {
-      try {
-        return (await image.dockerfileCommands(runnerLayer()).build(app)).imageId;
-      } catch (error) {
-        // Modal's build error leaves out the build's output, so say why when it's the usual reason.
-        if (!(await hasRunner(modal, app, image))) throw new Error(NO_RUNNER, { cause: error });
-        throw error;
-      }
-    });
+    id = (base ? Promise.resolve(base) : baseImage(modal, ref, environment, source)).then(
+      async (image) => {
+        try {
+          return (await image.dockerfileCommands(runnerLayer()).build(app)).imageId;
+        } catch (error) {
+          // Modal's build error leaves out the build's output, so say why when it's the usual reason.
+          if (!(await hasRunner(modal, app, image))) throw new Error(NO_RUNNER, { cause: error });
+          throw error;
+        }
+      },
+    );
     built.set(key, id);
     id.catch(() => built.delete(key));
   }

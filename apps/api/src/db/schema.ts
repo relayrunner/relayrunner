@@ -1853,6 +1853,9 @@ export const modalConnection = sqliteTable("modal_connection", {
   // tag. Null: GitHub's runner image. Either way the launcher adds the runner setup on top
   // (packages/modal-launcher/src/runner-image.ts).
   image: text("image"),
+  // Where `image` points: "modal" (an Image in the account, `name`, `name:tag` or `im-…`) or
+  // "registry". Null: read from the text, so a `/` or `:` means a registry tag.
+  imageSource: text("image_source", { enum: ["modal", "registry"] }),
   // The most sandboxes the workspace's jobs may run at once.
   maxSandboxes: integer("max_sandboxes").notNull(),
   connectedBy: text("connected_by").references(() => user.id, { onDelete: "set null" }),

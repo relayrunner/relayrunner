@@ -38,4 +38,21 @@ describe("runnerImage", () => {
     expect((await runnerImage(modal, app, "team-ci", env)).imageId).toBe("im-layer-on-im-base2");
     expect(builds).toEqual(["im-base1", "im-base2"]);
   });
+
+  it("reads a Modal name:tag as a Modal Image when the source says so", async () => {
+    const { modal, builds } = fakeModal();
+    const app = {} as App;
+    const env = { environment: "source-test" };
+    // Without a source the colon reads as a registry tag.
+    expect((await runnerImage(modal, app, "team-ci:v2", env)).imageId).toBe(
+      "im-layer-on-registry:team-ci:v2",
+    );
+    expect((await runnerImage(modal, app, "team-ci:v2", env, "modal")).imageId).toBe(
+      "im-layer-on-im-base1",
+    );
+    expect((await runnerImage(modal, app, "plain", env, "registry")).imageId).toBe(
+      "im-layer-on-registry:plain",
+    );
+    expect(builds).toEqual(["registry:team-ci:v2", "im-base1", "registry:plain"]);
+  });
 });

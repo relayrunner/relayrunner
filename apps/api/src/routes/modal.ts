@@ -7,6 +7,7 @@ import { requireWorkspace } from "../middleware/workspace.ts";
 import { requireManager } from "../auth/roles.ts";
 import { requireFlag } from "../flags.ts";
 import {
+  listModal,
   MAX_SANDBOXES_LIMIT,
   modalConnectionView,
   removeModalConnection,
@@ -21,8 +22,16 @@ const SaveBody = z.object({
   environment: z.string().trim().max(100).optional(),
   // A Modal Image name or id (`im-…`) in the account, or a registry tag. Blank: GitHub's runner image.
   image: z.string().trim().max(300).optional(),
+  // Where image points; left out, it's read from the text (a `/` or `:` means a registry tag).
+  imageSource: z.enum(["modal", "registry"]).optional(),
   maxSandboxes: z.number().int().min(1).max(MAX_SANDBOXES_LIMIT),
 });
+
+function listed(result: Awaited<ReturnType<typeof listModal>>) {
+  if (!result) throw new AppError("INVALID_REQUEST", { message: "Connect Modal first." });
+  if (!result.ok) throw new AppError(result.error, { message: result.message });
+  return { items: result.items };
+}
 
 // Settings › Providers › Modal: the workspace's own Modal account, for `runs-on: relayrunner-modal`
 // jobs. Behind the `provider-modal` flag. Any member can look; owners and admins change it.
@@ -30,18 +39,32 @@ export const modalRoutes = new Hono<AppEnv>()
   .use("*", requireUser, requireWorkspace, requireFlag("provider-modal"))
   .get("/", async (c) => c.json(await modalConnectionView(c.env, c.var.db, c.var.workspace.id)))
   .use("*", requireManager)
+  // What the saved token can see, to pick from: its environments, and the Images published under a
+  // name in an environment (?environment=, else the saved one). Managers only, since it reads the
+  // workspace's Modal account.
+  .get("/environments", async (c) =>
+    c.json(listed(await listModal(c.env, c.var.db, c.var.workspace.id, "environments"))),
+  )
+  .get("/images", async (c) =>
+    c.json(
+      listed(
+        await listModal(c.env, c.var.db, c.var.workspace.id, "images", c.req.query("environment")),
+      ),
+    ),
+  )
   .put("/", async (c) => {
     const parsed = SaveBody.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success)
       throw new AppError("INVALID_REQUEST", {
         message: `Check the token id, and keep the sandbox limit between 1 and ${MAX_SANDBOXES_LIMIT}.`,
       });
-    const { tokenId, tokenSecret, environment, image, maxSandboxes } = parsed.data;
+    const { tokenId, tokenSecret, environment, image, imageSource, maxSandboxes } = parsed.data;
     const result = await saveModalConnection(c.env, c.var.db, c.var.workspace.id, c.var.user!.id, {
       tokenId,
       tokenSecret: tokenSecret || null,
       environment: environment || null,
       image: image || null,
+      imageSource: imageSource ?? null,
       maxSandboxes,
     });
     if (!result.ok) throw new AppError(result.error, { message: result.message });

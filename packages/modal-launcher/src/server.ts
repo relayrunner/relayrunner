@@ -9,7 +9,7 @@
 import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import { type App, type Image, ModalClient, NotFoundError, type Sandbox, type Secret } from "modal";
-import { baseImage, isRegistryTag, runnerImage } from "./runner-image.ts";
+import { baseImage, runnerImage, sourceOf } from "./runner-image.ts";
 import {
   type LauncherRequest,
   type LauncherResponse,
@@ -17,6 +17,8 @@ import {
   MODAL_APP,
   MODAL_PORT,
   type ModalCredentials,
+  type ImagesRequest,
+  type ImagesResponse,
   type StartRequest,
 } from "./protocol.ts";
 
@@ -99,7 +101,13 @@ async function start(request: StartRequest) {
       typeof request.image === "string"
         ? modal.images.fromRegistry(request.image)
         : "runner" in request.image
-          ? await runnerImage(modal, modalApp, request.image.runner, environment)
+          ? await runnerImage(
+              modal,
+              modalApp,
+              request.image.runner,
+              environment,
+              request.image.source,
+            )
           : await modal.images.fromName(request.image.name, environment);
     return await oneAtATime(async () => {
       const live = await running(modal, request.workspaceId);
@@ -458,6 +466,32 @@ async function runCacheAgent(request: StartRequest, sandboxId: string) {
   }
 }
 
+// Enough to pick from; an account with more can still type the name.
+const MAX_IMAGES = 500;
+
+async function listImages(request: ImagesRequest): Promise<ImagesResponse> {
+  const modal = client(request.credentials);
+  try {
+    const images: { name: string; updatedAt: number }[] = [];
+    let pageToken = "";
+    do {
+      const page = await modal.cpClient.imageListTags({
+        environmentName: request.credentials.environment ?? "",
+        tagPrefix: "",
+        maxObjects: 100,
+        pageToken,
+        imageId: "",
+      });
+      for (const item of page.items) images.push({ name: item.tag, updatedAt: item.updatedAt });
+      pageToken = page.nextPageToken;
+    } while (pageToken && images.length < MAX_IMAGES);
+    images.sort((a, b) => b.updatedAt - a.updatedAt);
+    return { ok: true, images: images.slice(0, MAX_IMAGES) };
+  } finally {
+    modal.close();
+  }
+}
+
 const seconds = (since: number) => ((Date.now() - since) / 1000).toFixed(1);
 
 async function handle(request: LauncherRequest): Promise<LauncherResponse> {
@@ -466,12 +500,12 @@ async function handle(request: LauncherRequest): Promise<LauncherResponse> {
     try {
       const modalApp = await app(modal, request.credentials);
       const image = request.image?.trim();
-      if (image && !isRegistryTag(image)) {
+      if (image && sourceOf(image, request.imageSource) === "modal") {
         const environment = request.credentials.environment
           ? { environment: request.credentials.environment }
           : {};
         try {
-          await baseImage(modal, image, environment);
+          await baseImage(modal, image, environment, "modal");
         } catch (error) {
           if (!(error instanceof NotFoundError)) throw error;
           return {
@@ -486,6 +520,19 @@ async function handle(request: LauncherRequest): Promise<LauncherResponse> {
       modal.close();
     }
   }
+  if (request.kind === "environments") {
+    const modal = client(request.credentials);
+    try {
+      const { items } = await modal.cpClient.environmentList({});
+      return {
+        ok: true,
+        environments: items.map((item) => ({ name: item.name, default: item.default })),
+      };
+    } finally {
+      modal.close();
+    }
+  }
+  if (request.kind === "images") return listImages(request);
   if (request.kind === "start") return start(request);
   const modal = client(request.credentials);
   try {

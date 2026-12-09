@@ -36,6 +36,22 @@ function stubLauncher() {
         reason: "image",
         message: `Your Modal account has no Image named ${request.image}.`,
       };
+    if (request.kind === "environments")
+      return {
+        ok: true,
+        environments: [
+          { name: "main", default: true },
+          { name: "ci", default: false },
+        ],
+      };
+    if (request.kind === "images")
+      return {
+        ok: true,
+        images:
+          request.credentials.environment === "ci"
+            ? [{ name: "team-ci:v2", updatedAt: 1796700000 }]
+            : [],
+      };
     return { ok: true, appId: "ap-123" };
   });
   const namespace = { getByName: () => ({ run }) };
@@ -43,9 +59,7 @@ function stubLauncher() {
 }
 
 beforeAll(async () => {
-  env = await testing.createTestEnv({
-    env: { PROVIDER_TOKEN_KEY: { get: async () => KEY } },
-  });
+  env = await testing.createTestEnv({ env: { PROVIDER_TOKEN_KEY: { get: async () => KEY } } });
 });
 
 async function owner() {
@@ -88,12 +102,14 @@ describe("Settings › Providers › Modal", () => {
       secretHint: "good",
       environment: null,
       image: null,
+      imageSource: null,
       maxSandboxes: 3,
     });
     expect(launcher.calls.at(-1)).toEqual({
       kind: "verify",
       credentials: { tokenId: "ak-1", tokenSecret: "as-good" },
       image: null,
+      imageSource: null,
     });
 
     const db = createDb(env.DB);
@@ -105,6 +121,7 @@ describe("Settings › Providers › Modal", () => {
     expect(await modalAccount(env, db, workspace.id)).toEqual({
       credentials: { tokenId: "ak-1", tokenSecret: "as-good" },
       image: null,
+      imageSource: null,
       maxSandboxes: 3,
     });
   });
@@ -155,11 +172,86 @@ describe("Settings › Providers › Modal", () => {
       kind: "verify",
       credentials: { tokenId: "ak-1", tokenSecret: "as-good", environment: "ci" },
       image: null,
+      imageSource: null,
     });
 
     const removed = await testing.call(on, "/modal", cookie, undefined, "DELETE");
     expect(await removed.json()).toMatchObject({ connected: false });
     expect(await modalAccount(env, createDb(env.DB), workspace.id)).toBeNull();
+  });
+});
+
+describe("Settings › Providers › Modal pickers", () => {
+  test("lists the account's environments and the Images in one, with the saved token", async () => {
+    const { cookie } = await owner();
+    const launcher = stubLauncher();
+    const on = { ...env, FLAGS: flags(true), MODAL_LAUNCHER: launcher.namespace };
+    const before = await testing.call(on, "/modal/environments", cookie);
+    expect(before.status).toBe(400);
+
+    await testing.call(
+      on,
+      "/modal",
+      cookie,
+      { tokenId: "ak-1", tokenSecret: "as-good", environment: "ci", maxSandboxes: 5 },
+      "PUT",
+    );
+    const environments = await testing.call(on, "/modal/environments", cookie);
+    expect(await environments.json()).toEqual({
+      items: [
+        { name: "main", default: true },
+        { name: "ci", default: false },
+      ],
+    });
+    // The saved environment, unless another is asked for.
+    const saved = await testing.call(on, "/modal/images", cookie);
+    expect(await saved.json()).toEqual({ items: [{ name: "team-ci:v2", updatedAt: 1796700000 }] });
+    expect(launcher.calls.at(-1)).toEqual({
+      kind: "images",
+      credentials: { tokenId: "ak-1", tokenSecret: "as-good", environment: "ci" },
+    });
+    const other = await testing.call(on, "/modal/images?environment=main", cookie);
+    expect(await other.json()).toEqual({ items: [] });
+    expect(launcher.calls.at(-1)).toMatchObject({ credentials: { environment: "main" } });
+  });
+
+  test("saves where the image points, and starts jobs from it", async () => {
+    const { cookie, workspace } = await owner();
+    const launcher = stubLauncher();
+    const on = { ...env, FLAGS: flags(true), MODAL_LAUNCHER: launcher.namespace };
+    const saved = await testing.call(
+      on,
+      "/modal",
+      cookie,
+      {
+        tokenId: "ak-1",
+        tokenSecret: "as-good",
+        image: "team-ci",
+        imageSource: "modal",
+        maxSandboxes: 5,
+      },
+      "PUT",
+    );
+    expect(await saved.json()).toMatchObject({ image: "team-ci", imageSource: "modal" });
+    expect(launcher.calls.at(-1)).toMatchObject({ image: "team-ci", imageSource: "modal" });
+    const account = await modalAccount(env, createDb(env.DB), workspace.id);
+    expect(account).toMatchObject({ image: "team-ci", imageSource: "modal" });
+    const spec = { labels: ["relayrunner-modal-2cpu-x"], repo: "acme/app" } as SandboxSpec;
+    expect(modalStart(spec, account!.image, account!.imageSource).image).toEqual({
+      runner: "team-ci",
+      source: "modal",
+    });
+    expect(modalStart(spec, null, "modal").image).toEqual({ runner: null });
+
+    // No image: no source kept.
+    const cleared = await testing.call(
+      on,
+      "/modal",
+      cookie,
+      { tokenId: "ak-1", imageSource: "registry", maxSandboxes: 5 },
+      "PUT",
+    );
+    expect(await cleared.json()).toMatchObject({ image: null, imageSource: null });
   });
 });
 

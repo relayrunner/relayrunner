@@ -19,6 +19,12 @@ export interface ModalCredentials {
 }
 
 /**
+ * Where an image setting points: an Image in the workspace's Modal account (a name, `name:tag` or
+ * `im-…` id) or a registry tag. Left out, it's read from the text (a `/` or `:` means registry).
+ */
+export type ImageSource = "modal" | "registry";
+
+/**
  * Check a token works: find or create the relayrunner app. With an image setting that names a Modal
  * Image (by name or id), also check the account has it. A registry tag is only checked at the first
  * job's build.
@@ -27,6 +33,19 @@ export interface VerifyRequest {
   kind: "verify";
   credentials: ModalCredentials;
   image?: string | null;
+  imageSource?: ImageSource | null;
+}
+
+/** The token's Modal environments, to pick one from. */
+export interface EnvironmentsRequest {
+  kind: "environments";
+  credentials: ModalCredentials;
+}
+
+/** The Images published under a name in the credentials' environment, newest first. */
+export interface ImagesRequest {
+  kind: "images";
+  credentials: ModalCredentials;
 }
 
 /** Start one sandbox that runs GitHub's runner with a one-job JIT config. */
@@ -39,7 +58,7 @@ export interface StartRequest {
   // A registry tag, an Image published under a name in the workspace's Modal account, or `runner`:
   // the workspace's image setting (a Modal Image name or id, a registry tag, or null for GitHub's
   // runner image) with the runner setup layered on top (src/runner-image.ts).
-  image: string | { name: string } | { runner: string | null };
+  image: string | { name: string } | { runner: string | null; source?: ImageSource | null };
   // Modal's VM runtime instead of gVisor.
   runtime?: "vm";
   // Modal's alpha Docker support on gVisor.
@@ -81,7 +100,13 @@ export interface StopRequest {
   sandboxId: string;
 }
 
-export type LauncherRequest = VerifyRequest | StartRequest | StatusRequest | StopRequest;
+export type LauncherRequest =
+  | VerifyRequest
+  | EnvironmentsRequest
+  | ImagesRequest
+  | StartRequest
+  | StatusRequest
+  | StopRequest;
 
 export type LauncherFailure = {
   ok: false;
@@ -95,9 +120,22 @@ export type VerifyResponse =
   | { ok: true; appId: string }
   | LauncherFailure
   | { ok: false; reason: "image"; message: string };
+export type EnvironmentsResponse =
+  | { ok: true; environments: { name: string; default: boolean }[] }
+  | LauncherFailure;
+// name is the full `name:tag`; updatedAt is seconds since the epoch.
+export type ImagesResponse =
+  | { ok: true; images: { name: string; updatedAt: number }[] }
+  | LauncherFailure;
 export type StartResponse = { ok: true; sandboxId: string; running: number } | LauncherFailure;
 // exitCode is null while the sandbox runs.
 export type StatusResponse = { ok: true; exitCode: number | null } | LauncherFailure;
 export type StopResponse = { ok: true } | LauncherFailure;
 
-export type LauncherResponse = VerifyResponse | StartResponse | StatusResponse | StopResponse;
+export type LauncherResponse =
+  | VerifyResponse
+  | EnvironmentsResponse
+  | ImagesResponse
+  | StartResponse
+  | StatusResponse
+  | StopResponse;

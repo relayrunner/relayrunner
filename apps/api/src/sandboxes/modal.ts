@@ -3,7 +3,7 @@
 // that runs the SDK. Modal-specific choices live here: the VM runtime whenever the job needs Docker
 // (gVisor can't run it), the runner image, and a per-repo Volume as the cache. Directory snapshots
 // (the cache agent) stay reachable through experiment labels on a bare `relayrunner-modal` job.
-import type { ModalCredentials } from "@relayrunner/modal-launcher/protocol";
+import type { ImageSource, ModalCredentials } from "@relayrunner/modal-launcher/protocol";
 import { modalLauncher } from "../durable-objects/modal-launcher.ts";
 import {
   hasModalConnection,
@@ -17,6 +17,7 @@ interface ModalAccount {
   credentials: ModalCredentials;
   // The workspace's base image setting; null for GitHub's runner image.
   image: string | null;
+  imageSource: ImageSource | null;
   maxSandboxes: number;
 }
 
@@ -25,12 +26,16 @@ interface ModalAccount {
  * GitHub's runner image) with Docker, the cache action's tools and the start script layered on, built
  * in the workspace's own account on its first job (packages/modal-launcher/src/runner-image.ts).
  */
-export function modalStart(spec: SandboxSpec, image: string | null = null) {
+export function modalStart(
+  spec: SandboxSpec,
+  image: string | null = null,
+  source: ImageSource | null = null,
+) {
   // A workflow that names `relayrunner-modal` itself picks options with labels.
   if (spec.labels.some((label) => label.toLowerCase() === "relayrunner-modal"))
     return modalOptions(spec.labels, spec.repo);
   return {
-    image: { runner: image },
+    image: { runner: image, ...(image && source ? { source } : {}) },
     ...(spec.docker && { runtime: "vm" as const }),
     ...(spec.cache && {
       cacheVolume: { name: cacheVolumeV2Name(spec.cache.namespace), readOnly: !spec.cache.save },
@@ -53,7 +58,7 @@ export const modalAdapter: SandboxAdapter<ModalAccount> = {
       workspaceId: spec.workspaceId,
       jobId: spec.jobId,
       jitConfig: spec.jitConfig,
-      ...modalStart(spec, account.image),
+      ...modalStart(spec, account.image, account.imageSource),
       cpu: spec.cpus,
       memoryMiB: spec.memoryMiB,
       timeoutMs: spec.timeoutMs,

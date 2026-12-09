@@ -813,6 +813,13 @@
       "when": 1796762369987,
       "tag": "20261208203929_agent_issuer",
       "breakpoints": true
+    },
+    {
+      "idx": 116,
+      "version": "6",
+      "when": 1796798719492,
+      "tag": "20261209064519_modal_connection_image_source",
+      "breakpoints": true
     }
   ]
 }
