@@ -18,7 +18,7 @@ import { base64url } from "../../base64url.ts";
 import { type Db, schema } from "../../db/index.ts";
 import type { Env } from "../../env.ts";
 import { ProviderAuthError, ProviderApiError } from "./billing/types.ts";
-import { openToken, sealToken } from "./provider-tokens.ts";
+import { openToken, sealToken, type TokenKeys } from "./provider-tokens.ts";
 
 const AUTHORIZE_URL = "https://boat.dev/api/boat/oauth2/authorize";
 const TOKEN_URL = "https://boat.dev/api/boat/oauth2/token";
@@ -48,8 +48,9 @@ export interface BoatGrant {
 
 export type OAuthEnv = Pick<
   Env,
-  "BOAT_OAUTH_CLIENT_ID" | "BOAT_OAUTH_CLIENT_SECRET" | "BETTER_AUTH_URL" | "PROVIDER_TOKEN_KEY"
->;
+  "BOAT_OAUTH_CLIENT_ID" | "BOAT_OAUTH_CLIENT_SECRET" | "BETTER_AUTH_URL"
+> &
+  TokenKeys;
 
 /** Whether this deployment has a Boat OAuth app to send people to. */
 export const boatOAuthConfigured = (env: Pick<Env, "BOAT_OAUTH_CLIENT_ID">) =>

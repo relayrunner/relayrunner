@@ -1,10 +1,20 @@
+import { decryptOAuthToken, setTokenUtil } from "better-auth/oauth2";
 import { beforeAll, describe, expect, test, vi } from "vitest";
+import { createAuth } from "../auth/auth.ts";
 import { eq } from "drizzle-orm";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { processWebhook } from "../ingest/webhook-queue.ts";
 import * as testing from "../testing.ts";
-import { GitHubRefreshError, isExpired, refreshGitHubToken } from "./user-tokens.ts";
+import {
+  GitHubRefreshError,
+  isExpired,
+  isSealedGitHubToken,
+  openGitHubToken,
+  refreshGitHubToken,
+  renewingAccount,
+  sealGitHubToken,
+} from "./user-tokens.ts";
 
 let env: Env;
 
@@ -58,7 +68,14 @@ describe("refreshGitHubToken", () => {
         }) as unknown as ReturnType<typeof update>,
     );
 
-    await refreshGitHubToken({ ...options, db }, fetcher as typeof fetch)("ghr_mine");
+    const [{ id }] = (await db
+      .select({ id: schema.account.id })
+      .from(schema.account)
+      .where(mine)) as [{ id: string }];
+    const secret = env.BETTER_AUTH_SECRET;
+    await renewingAccount(id, () =>
+      refreshGitHubToken({ ...options, db, secret }, fetcher as typeof fetch)("ghr_mine"),
+    );
     expect(spy).toHaveBeenCalledTimes(2);
     const [account] = await db
       .select({
@@ -67,7 +84,21 @@ describe("refreshGitHubToken", () => {
       })
       .from(schema.account)
       .where(mine);
-    expect(account).toEqual({ accessToken: "ghu_renewed", refreshToken: "ghr_renewed" });
+    // Saved encrypted, as Better Auth itself would.
+    expect(isSealedGitHubToken(account!.accessToken!)).toBe(true);
+    expect(await openGitHubToken(secret, account!.accessToken!)).toBe("ghu_renewed");
+    expect(await openGitHubToken(secret, account!.refreshToken!)).toBe("ghr_renewed");
+
+    // A second save for the same old token finds it already replaced and leaves the row alone.
+    const before = account!.refreshToken;
+    await renewingAccount(id, () =>
+      refreshGitHubToken({ ...options, db, secret }, fetcher as typeof fetch)("ghr_mine"),
+    );
+    const [after] = await db
+      .select({ refreshToken: schema.account.refreshToken })
+      .from(schema.account)
+      .where(mine);
+    expect(after!.refreshToken).toBe(before);
   });
 
   test("throws GitHub's reason when it refuses the refresh with a 200", async () => {
@@ -88,6 +119,28 @@ describe("refreshGitHubToken", () => {
     await expect(
       refreshGitHubToken(options, fetcher as typeof fetch)("ghr_old"),
     ).rejects.toMatchObject({ reason: "http_500" });
+  });
+});
+
+describe("GitHub token sealing", () => {
+  test("reads what Better Auth itself encrypts, so a Better Auth upgrade can't drift unnoticed", async () => {
+    // Better Auth's context type is generic over our options; these helpers take the plain one.
+    const context = (await createAuth(env).$context) as unknown as Parameters<
+      typeof setTokenUtil
+    >[1];
+    const stored = await setTokenUtil("ghu_from_better_auth", context);
+    expect(isSealedGitHubToken(stored!)).toBe(true);
+    expect(await openGitHubToken(env.BETTER_AUTH_SECRET, stored!)).toBe("ghu_from_better_auth");
+    const ours = await sealGitHubToken(env.BETTER_AUTH_SECRET, "ghu_ours");
+    expect(await decryptOAuthToken(ours, context)).toBe("ghu_ours");
+  });
+
+  test("opens sealed tokens and passes plain ones from before encryption through", async () => {
+    const sealed = await sealGitHubToken("a-secret", "ghu_abc");
+    expect(isSealedGitHubToken(sealed)).toBe(true);
+    expect(isSealedGitHubToken("ghu_abc")).toBe(false);
+    expect(await openGitHubToken("a-secret", sealed)).toBe("ghu_abc");
+    expect(await openGitHubToken("a-secret", "ghu_abc")).toBe("ghu_abc");
   });
 });
 

@@ -473,6 +473,16 @@ export const ActivityEvent = z.discriminatedUnion("type", [
       change: z.enum(["listing", "compliance", "price_file", "price_file_removed", "hidden"]),
     }),
   }),
+  // An owner or admin connected a provider account (a pasted token or a sign-in), replaced its
+  // token, or removed it (Providers, Settings → Modal). The token itself is never recorded.
+  z.object({
+    type: z.literal("settings.provider_connection"),
+    data: z.object({
+      ...changeData,
+      provider: z.string(),
+      change: z.enum(["connected", "replaced", "removed"]),
+    }),
+  }),
   // Someone left the workspace (`left`): their GitHub sign-in can no longer see its installation
   // (#317). Actor: them. Older rows may also be an owner or admin removing them (`left: false`).
   z.object({

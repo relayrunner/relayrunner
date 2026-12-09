@@ -102,6 +102,8 @@ export function createAuth(
         analyticsOffAt: { type: "date", required: false, input: false },
       },
     },
+    // GitHub user tokens act as the person, so they're encrypted in D1 (src/github/user-tokens.ts).
+    account: { encryptOAuthTokens: true },
     socialProviders: {
       github: {
         clientId: env.GITHUB_APP_CLIENT_ID,
@@ -112,6 +114,7 @@ export function createAuth(
           clientId: env.GITHUB_APP_CLIENT_ID,
           clientSecret: env.GITHUB_APP_CLIENT_SECRET,
           db: createDb(env.DB),
+          secret: env.BETTER_AUTH_SECRET,
         }),
       },
     },
