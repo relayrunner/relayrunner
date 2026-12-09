@@ -1,8 +1,11 @@
-//! Isolated jobs on Linux: Docker runs each job's container under a sandbox runtime, so a job
-//! never runs on this machine's kernel. gVisor (`runsc`) puts a kernel of its own, in user space,
-//! between the job and the machine, and needs nothing but Docker. Kata Containers runs each
-//! container in a small VM, and needs KVM. A plain Docker container shares the kernel, and Docker
-//! inside it would need `--privileged`, so it never counts as isolated.
+//! Isolated jobs on Linux: Docker runs each job's container under gVisor (`runsc`), which puts a
+//! kernel of its own, in user space, between the job and this machine. It needs nothing but
+//! Docker, so it works on cloud VMs without KVM too. A plain Docker container shares the kernel,
+//! and Docker inside it would need `--privileged`, so it never counts as isolated.
+//!
+//! Kata Containers (a VM per container) was tried too: it needs KVM and a 1 GB install, Docker
+//! inside it couldn't use overlay storage on its shared filesystem, and builds ran 2 to 4 times
+//! slower than in gVisor on GitHub's (nested) runners.
 //!
 //! `relayrunner sandbox setup` registers gVisor with Docker as `relayrunner-gvisor`, with the
 //! flags jobs need, so a `runsc` someone set up for their own containers keeps its flags.
@@ -16,28 +19,20 @@ pub const GVISOR: &str = "relayrunner-gvisor";
 pub const GVISOR_FLAGS: [&str; 3] = ["--net-raw", "--allow-packet-socket-write", "--allow-suid"];
 const DOCS: &str = "https://relayrunner.dev/docs/runners/linux-isolation";
 
-/// Which sandbox a machine's jobs run in.
+/// Which sandbox a machine's jobs run in. gVisor is the only one for now.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Sandbox {
     Gvisor,
-    /// Kata Containers, under the Docker runtime name it's registered as.
-    Kata(String),
 }
 
 impl Sandbox {
     pub fn runtime(&self) -> &str {
-        match self {
-            Sandbox::Gvisor => GVISOR,
-            Sandbox::Kata(name) => name,
-        }
+        GVISOR
     }
 
     /// How `connect` names what each job runs in.
     pub fn noun(&self) -> &'static str {
-        match self {
-            Sandbox::Gvisor => "gVisor sandbox",
-            Sandbox::Kata(_) => "Kata Containers VM",
-        }
+        "gVisor sandbox"
     }
 }
 
@@ -67,8 +62,7 @@ impl Docker {
     }
 }
 
-/// Reads Docker's runtimes. Kata wins where both are set up and the machine has KVM, since a VM
-/// keeps jobs further from the machine and runs Docker inside at full speed.
+/// Reads Docker's runtimes.
 pub async fn detect() -> Docker {
     let command = super::container_command();
     let output = tokio::process::Command::new(&command)
@@ -83,16 +77,11 @@ pub async fn detect() -> Docker {
     };
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    from_info(
-        output.status.success(),
-        &stdout,
-        &stderr,
-        std::path::Path::new("/dev/kvm").exists(),
-    )
+    from_info(output.status.success(), &stdout, &stderr)
 }
 
 /// `detect` without running anything, for tests.
-pub fn from_info(ok: bool, stdout: &str, stderr: &str, kvm: bool) -> Docker {
+pub fn from_info(ok: bool, stdout: &str, stderr: &str) -> Docker {
     if !ok || stdout.trim().is_empty() || stdout.trim() == "null" {
         return if stderr.contains("permission denied") {
             Docker::NoAccess
@@ -102,16 +91,10 @@ pub fn from_info(ok: bool, stdout: &str, stderr: &str, kvm: bool) -> Docker {
     }
     let runtimes: serde_json::Map<String, serde_json::Value> =
         serde_json::from_str(stdout.trim()).unwrap_or_default();
-    let kata = runtimes.iter().find_map(|(name, runtime)| {
-        let path = runtime["path"].as_str().unwrap_or_default();
-        let kind = runtime["runtimeType"].as_str().unwrap_or_default();
-        (name.contains("kata") || path.contains("kata") || kind.contains("kata"))
-            .then(|| name.clone())
-    });
-    match kata {
-        Some(name) if kvm => Docker::Ready(Sandbox::Kata(name)),
-        _ if runtimes.contains_key(GVISOR) => Docker::Ready(Sandbox::Gvisor),
-        _ => Docker::NoSandbox,
+    if runtimes.contains_key(GVISOR) {
+        Docker::Ready(Sandbox::Gvisor)
+    } else {
+        Docker::NoSandbox
     }
 }
 
@@ -282,29 +265,16 @@ mod tests {
     #[test]
     fn reads_dockers_runtimes() {
         let runc = r#"{"io.containerd.runc.v2":{"path":"runc"},"runc":{"path":"runc"}}"#;
-        assert_eq!(from_info(true, runc, "", true), Docker::NoSandbox);
+        assert_eq!(from_info(true, runc, ""), Docker::NoSandbox);
         let gvisor = r#"{"runc":{"path":"runc"},"relayrunner-gvisor":{"path":"/usr/bin/runsc","runtimeArgs":["--net-raw"]}}"#;
-        assert_eq!(
-            from_info(true, gvisor, "", false),
-            Docker::Ready(Sandbox::Gvisor)
-        );
+        assert_eq!(from_info(true, gvisor, ""), Docker::Ready(Sandbox::Gvisor));
         // Someone's own runsc, without our flags, doesn't count.
         let theirs = r#"{"runsc":{"path":"/usr/bin/runsc"}}"#;
-        assert_eq!(from_info(true, theirs, "", false), Docker::NoSandbox);
-        let both = r#"{"relayrunner-gvisor":{"path":"/usr/bin/runsc"},"kata":{"runtimeType":"io.containerd.kata.v2"}}"#;
-        assert_eq!(
-            from_info(true, both, "", true),
-            Docker::Ready(Sandbox::Kata("kata".into()))
-        );
-        // Kata needs KVM.
-        assert_eq!(
-            from_info(true, both, "", false),
-            Docker::Ready(Sandbox::Gvisor)
-        );
+        assert_eq!(from_info(true, theirs, ""), Docker::NoSandbox);
         let denied = "permission denied while trying to connect to the docker API at unix:///var/run/docker.sock";
-        assert_eq!(from_info(false, "", denied, false), Docker::NoAccess);
+        assert_eq!(from_info(false, "", denied), Docker::NoAccess);
         assert_eq!(
-            from_info(false, "", "Cannot connect to the Docker daemon", false),
+            from_info(false, "", "Cannot connect to the Docker daemon"),
             Docker::Stopped
         );
     }
