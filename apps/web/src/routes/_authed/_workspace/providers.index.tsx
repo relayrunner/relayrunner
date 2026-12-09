@@ -198,7 +198,6 @@ function MinutesChart({
     <ChartCard
       heading="h3"
       title={title}
-      note="Stacked by provider."
       name="billed-minutes-by-provider"
       actions={
         per && <OptionPicker label="Bars" options={PER_OPTIONS} value={per} onChange={onPer} />
