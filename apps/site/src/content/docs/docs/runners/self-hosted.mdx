@@ -75,7 +75,7 @@ A machine runs up to 2 jobs at once when it has 8 or more CPU cores, otherwise 1
 
 On a Mac with Apple silicon, each job runs in its own Linux VM. The VM sees none of your files, can reach the internet but not your Mac or your local network, and is deleted when the job ends.
 
-You need macOS 26 and Apple's [container](https://github.com/apple/container/releases) tool, started once with `container system start`. Without it, `connect` still works: jobs run on the Mac itself, where they can read your files, and `connect` tells you so each time it starts.
+You need macOS 26 and Apple's [container](https://github.com/apple/container/releases) tool, started once with `container system start`. When `connect` finds it missing or stopped, it offers to open the download page or start it for you. Without it, `connect` still works: jobs run on the Mac itself, where they can read your files, and `connect` tells you so each time it starts.
 
 The first run takes a couple of minutes to prepare the image jobs start from. After that a VM starts in a few seconds.
 
@@ -147,7 +147,7 @@ You need Docker. Set the sandbox up once:
 npx relayrunner sandbox setup
 ```
 
-It asks for your password, installs gVisor, registers it with Docker and adds a firewall that keeps jobs off the machine and your network. `relayrunner sandbox` shows whether it's set up. Without it, `connect` still works: jobs run on the machine itself, where they can read your files, and `connect` tells you so each time it starts.
+It asks for your password, installs gVisor, registers it with Docker and adds a firewall that keeps jobs off the machine and your network. `connect` also offers to run it the first time it finds no sandbox. `relayrunner sandbox` shows whether it's set up. Without it, `connect` still works: jobs run on the machine itself, where they can read your files, and `connect` tells you so each time it starts.
 
 The first run takes a couple of minutes to prepare the image jobs start from. After that a sandbox starts in under a second.
 

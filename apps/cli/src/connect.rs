@@ -245,7 +245,7 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
     let state = if asked || args.isolated == Some(false) {
         None
     } else {
-        Some(isolated::state().await)
+        Some(isolated::offer_setup(isolated::state().await).await)
     };
     let use_vms = asked || state == Some(isolated::State::Ready);
     // Jobs in VMs run on Linux. With --macos the Mac offers both.

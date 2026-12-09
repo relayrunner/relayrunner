@@ -58,7 +58,7 @@ A new machine only runs jobs the user started. If they want teammates' jobs on i
 
 ## Isolated jobs on a Mac
 
-On a Mac with Apple silicon, macOS 26 and Apple's `container` tool (started once with `container system start`), each job runs in its own Linux VM that can't see the user's files or reach their Mac or local network. On Linux with Docker, `relayrunner sandbox setup` (asks for the user's password) installs gVisor and a firewall, and each job then runs in its own gVisor sandbox the same way; `relayrunner sandbox` shows whether it's set up. Docker inside a Linux sandbox starts empty for every job. Elsewhere jobs run on the machine itself, as the user who started `connect`. Flags:
+On a Mac with Apple silicon, macOS 26 and Apple's `container` tool (started once with `container system start`), each job runs in its own Linux VM that can't see the user's files or reach their Mac or local network. On Linux with Docker, recommend running `relayrunner sandbox setup` before `connect` (it asks for the user's password, so leave it to them); it installs gVisor and a firewall, and each job then runs in its own gVisor sandbox the same way; `relayrunner sandbox` shows whether it's set up. Docker inside a Linux sandbox starts empty for every job. Elsewhere jobs run on the machine itself, as the user who started `connect`. Flags:
 
 - `--cpus <n>` and `--memory <gb>`: a fixed size for every job's VM.
 - `--macos`: also take macOS jobs, which run on the Mac itself, not in a VM. Only for repos the user trusts.

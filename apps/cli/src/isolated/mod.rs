@@ -121,6 +121,56 @@ pub async fn state() -> State {
     }
 }
 
+/// When `connect` finds isolation not set up and someone is at the terminal, offers to set it up
+/// there and then. A "no" is remembered, so later runs only warn; `relayrunner sandbox setup` on
+/// Linux, or starting Apple's container tool on a Mac, still sets it up any time.
+pub async fn offer_setup(state: State) -> State {
+    let declined = crate::credentials::home().join("isolation-declined");
+    let linux = cfg!(target_os = "linux");
+    if !crate::ui::can_ask() || declined.exists() || unsupported_reason().await.is_some() {
+        return state;
+    }
+    let question = match state {
+        State::NoSandbox => {
+            "Run each job in a sandbox, away from your files? This installs gVisor and needs your password."
+        }
+        State::Stopped if !linux => {
+            "Start Apple's container tool, so each job runs in a VM of its own, away from your files?"
+        }
+        State::Missing if !linux => {
+            "Each job can run in a VM of its own, away from your files, with Apple's container tool. Open its download page?"
+        }
+        _ => return state,
+    };
+    match crate::ui::confirm(question, true) {
+        Some(true) => {}
+        Some(false) => {
+            let _ = std::fs::create_dir_all(crate::credentials::home());
+            let _ = std::fs::write(&declined, "");
+            return state;
+        }
+        None => return state,
+    }
+    match state {
+        State::NoSandbox => {
+            if let Err(e) = linux::command(Some("setup")).await {
+                crate::ui::warn(&e.message);
+            }
+        }
+        State::Stopped => {
+            let _ = std::process::Command::new("container")
+                .args(["system", "start"])
+                .status();
+        }
+        _ => {
+            let _ = std::process::Command::new("open").arg(RELEASES).status();
+            crate::ui::info("Install it, then run `relayrunner connect` again.");
+            return state;
+        }
+    }
+    self::state().await
+}
+
 /// What `connect` says when jobs run on the machine itself because isolation isn't set up. Every
 /// state but Ready gets one, so jobs never run on the host without a warning.
 pub fn setup_hint(state: State, reason: Option<&str>) -> Option<String> {
