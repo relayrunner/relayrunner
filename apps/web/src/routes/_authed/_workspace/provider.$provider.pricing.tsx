@@ -271,8 +271,8 @@ function WaitingSection({ account: { prices, waiting } }: { account: ProviderAcc
 }
 
 const SAMPLE_RATES = [
-  { rate: "linux", per: "runner", usd: "0.004" },
-  { rate: "arm", per: "runner", usd: "0.003" },
+  { rate: "example-4vcpu-ubuntu-2404", per: "runner", usd: "0.006" },
+  { rate: "example-4vcpu-ubuntu-2404-arm", per: "runner", usd: "0.005" },
 ] as const;
 
 /** The file's shape, filled with up to three of the provider's own rates and prices. */

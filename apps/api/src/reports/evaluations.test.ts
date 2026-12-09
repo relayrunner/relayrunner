@@ -12,6 +12,8 @@ import {
   evaluationRunner,
   evaluationWorkflows,
   isEvaluable,
+  allEvaluations,
+  ALL_PAGE,
   recentEvaluations,
   resumeWaitingEvaluations,
   startEvaluation,
@@ -417,6 +419,14 @@ test("recent evaluations: the last 30 days and any still going, with runs on the
   const recent = await recentEvaluations(db, "w1", "namespace", now);
   expect(recent.map((e) => e.id)).toEqual(["e1", "going"]);
   expect(recent[0]).toMatchObject({ finished: 1, ms: 60_000, routedRuns: 1, state: "done" });
+
+  // The full list keeps the old one too, newest first, a page at a time.
+  const all = await allEvaluations(db, "w1", "namespace");
+  expect(all.evaluations.map((e) => e.id)).toEqual(["e1", "old", "going"]);
+  expect(all.more).toBe(false);
+  const older = await allEvaluations(db, "w1", "namespace", now - 2 * day);
+  expect(older.evaluations.map((e) => e.id)).toEqual(["old", "going"]);
+  expect(ALL_PAGE).toBeGreaterThan(3);
 });
 
 test("median", () => {

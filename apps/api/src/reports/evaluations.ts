@@ -974,6 +974,43 @@ export async function recentEvaluations(
     )
     .orderBy(desc(table.createdAt))
     .limit(RECENT_LIMIT);
+  return headlines(db, workspaceId, rows);
+}
+
+/**
+ * Every evaluation of a provider, newest first, a page at a time: the ones started before `before`
+ * (ms), when given. `more` says whether an older page follows.
+ */
+export async function allEvaluations(
+  db: Db,
+  workspaceId: string,
+  provider: string,
+  before?: number,
+): Promise<{ evaluations: RecentEvaluation[]; more: boolean }> {
+  const rows = await db
+    .select({ id: table.id })
+    .from(table)
+    .where(
+      and(
+        eq(table.workspaceId, workspaceId),
+        eq(table.provider, provider),
+        before === undefined ? undefined : lt(table.createdAt, new Date(before)),
+      ),
+    )
+    .orderBy(desc(table.createdAt), desc(table.id))
+    .limit(ALL_PAGE + 1);
+  return {
+    evaluations: await headlines(db, workspaceId, rows.slice(0, ALL_PAGE)),
+    more: rows.length > ALL_PAGE,
+  };
+}
+
+/** Each evaluation's headline numbers, read from its report. */
+async function headlines(
+  db: Db,
+  workspaceId: string,
+  rows: { id: string }[],
+): Promise<RecentEvaluation[]> {
   const reports = await Promise.all(rows.map((row) => evaluationReport(db, workspaceId, row.id)));
   return reports.map((report) => {
     const finished = report.attempts.filter((attempt) => attempt.status === "done").length;
@@ -1005,6 +1042,8 @@ export async function recentEvaluations(
 
 /** Most evaluations recentEvaluations lists. */
 export const RECENT_LIMIT = 10;
+/** Evaluations a page of a provider's full list holds; each reads its report. */
+export const ALL_PAGE = 20;
 /** Most jobs routedRunsSince reads; past this the count is a floor, which is plenty to say "adopted". */
 const ROUTED_JOB_LIMIT = 2000;
 

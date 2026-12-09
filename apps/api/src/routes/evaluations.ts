@@ -9,6 +9,7 @@ import {
   isEvaluable,
   MACHINE,
   listEvaluations,
+  allEvaluations,
   recentEvaluations,
   retryEvaluation,
   startEvaluation,
@@ -105,9 +106,21 @@ export const evaluationHandlers = new Hono<AppEnv>()
     });
   })
   // A provider's evaluations from the last 30 days, with their headline numbers, for its page.
+  // `?all=1` lists every one instead, a page at a time (`&before=<ms>` for the next).
   .get("/recent", async (c) => {
     const provider = c.req.query("provider");
     if (!provider) throw new AppError("INVALID_REQUEST");
+    if (c.req.query("all")) {
+      const before = Number(c.req.query("before"));
+      return c.json(
+        await allEvaluations(
+          c.var.db,
+          c.var.workspace.id,
+          provider,
+          Number.isFinite(before) && before > 0 ? before : undefined,
+        ),
+      );
+    }
     return c.json({
       evaluations: await recentEvaluations(
         c.var.db,

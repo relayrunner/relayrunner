@@ -165,6 +165,11 @@ export function isNewerRun(
 
 // Marks the comment as the App's failing tests comment for anyone reading the raw Markdown.
 export const COMMENT_MARKER = "<!-- relayrunner:failing-tests -->";
+// How the comment opens once every test passes. Such a comment is hidden as outdated.
+const ALL_PASS = "**All tests pass**";
+/** Whether a comment body says every test passes now. */
+export const allTestsPass = (body: string | null | undefined) =>
+  !!body?.split("\n")[1]?.startsWith(ALL_PASS);
 // Rows the comment lists at most, past which it says how many more.
 const MAX_ROWS = 25;
 
@@ -196,7 +201,7 @@ export function failingTestsComment(workflows: WorkflowFailures[]): string | nul
     );
     if (failing.length > MAX_ROWS) lines.push("", `And ${failing.length - MAX_ROWS} more.`);
   } else {
-    lines.push(`**All tests pass** as of ${short(head)}.`);
+    lines.push(`${ALL_PASS} as of ${short(head)}.`);
   }
   if (fixed.length) {
     lines.push(

@@ -1,21 +1,17 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo } from "react";
-import { Count } from "@/components/count";
-import { TrustSeal } from "@/components/provider-trust";
 import { SectionBoundary } from "@/components/error-boundary";
 import { PageHeader } from "@/components/page-header";
 import { HostedRunnersTable } from "@/components/hosted-runners-table";
-import { ProviderMark } from "@/components/providers";
-import { Change } from "@/components/change";
 import { OptionPicker, TimeRangePicker } from "@/components/range-picker";
 import { Legend, seriesColor, StackedBars, useSeriesPick } from "@/components/stacked-bars";
 import { useHistoryDrill } from "@/lib/history-link";
-import { DataTable, dataTableColumns, NUM } from "@/components/ui/data-table";
-import { type ExportColumn, seconds } from "@/lib/table-export";
 import { loadPage, pageQuery, usePageReport } from "@/lib/query";
-import { DAY_MS, medianText, p90Text } from "@/lib/job-times";
+import { DAY_MS } from "@/lib/job-times";
 import { useProviderApps } from "@/lib/provider-apps";
 import { providerInfo } from "@/lib/provider-catalog";
+import { SetupChip } from "@/features/provider/connection-tab";
+import { setupStatus, useProviderSetup } from "@/features/provider/setup";
 import {
   optionParam,
   type RangeSearch,
@@ -25,12 +21,10 @@ import {
 } from "@/lib/search-params";
 import {
   type ChartPer,
-  costText,
   getProvidersOverview,
   PROVIDER_DEFAULT_RANGE,
   PROVIDER_RANGES,
   type ProvidersOverview,
-  type ProviderSummary,
 } from "@/lib/providers";
 import { rangeDays, rangePhrase, resolveRange, type TimeRange } from "@/lib/time-range";
 import { startOfDay } from "@/lib/time-zone";
@@ -97,6 +91,7 @@ function ProvidersPage() {
   const { report: overview } = usePageReport(overviewQuery(range, per), Route.useLoaderData());
   const { current } = Route.useRouteContext();
   const installed = useProviderApps(current.workspace.id);
+  const { setup } = useProviderSetup(current.workspace.id);
   // Connected: the org installed the cloud's GitHub App, or a job ran on it in this range (GitHub
   // can't list a personal account's apps).
   const connected = useMemo(
@@ -104,8 +99,7 @@ function ProvidersPage() {
     [installed, overview],
   );
 
-  // Last month reaches past what the API keeps for its trend.
-  const hasChange = overview.providers.some((p) => p.priorBilledMinutes !== null);
+  const ranOn = useMemo(() => new Set(overview.providers.map((p) => p.provider)), [overview]);
 
   function chooseRange(next: TimeRange) {
     setSearch(toSearch(next));
@@ -136,16 +130,6 @@ function ProvidersPage() {
                   onPer={(next) => setSearch({ per: unlessDefault(next, "week") })}
                 />
               </SectionBoundary>
-              <SectionBoundary>
-                <DataTable
-                  columns={hasChange ? inUseColumns : withoutChange}
-                  data={overview.providers}
-                  getRowId={(row) => row.provider}
-                  initialSorting={[{ id: "jobs", desc: true }]}
-                  exportAs={{ name: "providers", columns: EXPORT_COLUMNS }}
-                  rowHeight={53}
-                />
-              </SectionBoundary>
             </>
           )}
         </div>
@@ -153,13 +137,18 @@ function ProvidersPage() {
         <div className="grid gap-3">
           <h2 className="font-semibold">Runner clouds</h2>
           <SectionBoundary>
-            <HostedRunnersTable connected={connected} />
+            <HostedRunnersTable
+              connected={connected}
+              status={
+                setup && ((id) => <SetupChip status={setupStatus(setup, id, ranOn.has(id))} />)
+              }
+            />
           </SectionBoundary>
         </div>
 
         <p className="max-w-3xl text-xs text-muted-foreground">
-          Est. cost is at list prices before any included minutes (checked {overview.pricesChecked}
-          ). Plan is each runner cloud's cheapest plan for real CI. Your own machines are on{" "}
+          Prices are list prices, checked {overview.pricesChecked}. Plan is each runner cloud's
+          cheapest plan for real CI. Your own machines are on{" "}
           <Link to="/runners" className="underline">
             Runners
           </Link>
@@ -168,12 +157,6 @@ function ProvidersPage() {
       </div>
     </section>
   );
-}
-
-/** Billed minutes against the window before, in whole percent, or null when unknown or tiny. */
-function minutesChange({ billedMinutes, priorBilledMinutes: prior }: ProviderSummary) {
-  if (prior === null || prior < 1) return null;
-  return Math.round(((billedMinutes - prior) / prior) * 100);
 }
 
 /** What a bar of `bucketMs` covers, for the chart's title. */
@@ -215,7 +198,6 @@ function MinutesChart({
     <ChartCard
       heading="h3"
       title={title}
-      note="Stacked by provider."
       name="billed-minutes-by-provider"
       actions={
         per && <OptionPicker label="Bars" options={PER_OPTIONS} value={per} onChange={onPer} />
@@ -237,84 +219,3 @@ function MinutesChart({
     </ChartCard>
   );
 }
-
-// A provider's export: its jobs, billed minutes, typical job in seconds and cost in USD.
-const EXPORT_COLUMNS: ExportColumn<ProviderSummary>[] = [
-  { header: "Provider", value: (row) => providerInfo(row.provider).name },
-  { header: "Jobs", value: (row) => row.jobs },
-  { header: "Failed", value: (row) => row.failures },
-  { header: "Billed minutes", value: (row) => row.billedMinutes },
-  { header: "Billed minutes before", value: (row) => row.priorBilledMinutes },
-  { header: "Typical job (s)", value: (row) => seconds(row.stat.medianMs) },
-  { header: "Est. cost (USD)", value: (row) => row.cost },
-];
-
-const column = dataTableColumns<ProviderSummary>();
-const inUseColumns = column.columns([
-  column.accessor((row) => providerInfo(row.provider).name, {
-    id: "provider",
-    header: "Provider",
-    sortFn: "text",
-    cell: ({ row }) => (
-      <Link
-        to="/providers/$provider"
-        params={{ provider: row.original.provider }}
-        className="flex w-fit items-center gap-3 font-medium hover:underline"
-      >
-        <ProviderMark provider={row.original.provider} className="size-7 rounded-md" />
-        {providerInfo(row.original.provider).name}
-        <TrustSeal provider={providerInfo(row.original.provider)} />
-      </Link>
-    ),
-  }),
-  column.accessor("jobs", {
-    header: "Jobs",
-    sortFn: "basic",
-    sortDescFirst: true,
-    meta: NUM,
-    cell: ({ getValue }) => <Count value={getValue()} />,
-  }),
-  column.accessor("billedMinutes", {
-    header: "Billed minutes",
-    sortFn: "basic",
-    sortDescFirst: true,
-    meta: { ...NUM, hideOnPhone: true },
-    cell: ({ getValue }) => getValue().toLocaleString(),
-  }),
-  column.accessor((row) => minutesChange(row) ?? undefined, {
-    id: "change",
-    header: "Change",
-    sortFn: "basic",
-    sortDescFirst: true,
-    meta: {
-      ...NUM,
-      hideOnPhone: true,
-      info: "Billed minutes against as long a stretch just before, or the same days last week or month.",
-    },
-    cell: ({ row }) =>
-      row.original.priorBilledMinutes === 0 && row.original.billedMinutes > 0 ? (
-        "New"
-      ) : (
-        <Change value={minutesChange(row.original)} />
-      ),
-  }),
-  column.accessor((row) => row.stat.medianMs ?? undefined, {
-    id: "typical",
-    header: "Typical job",
-    sortFn: "basic",
-    meta: { ...NUM, hideOnPhone: true },
-    cell: ({ row }) => (
-      <span title={p90Text(row.original.stat)}>{medianText(row.original.stat)}</span>
-    ),
-  }),
-  column.accessor("cost", {
-    header: "Est. cost",
-    sortFn: "basic",
-    sortDescFirst: true,
-    meta: NUM,
-    cell: ({ row }) => costText(row.original),
-  }),
-]);
-
-// Last month has no trend: the month before it is past what the API keeps.
-const withoutChange = inUseColumns.filter((c) => c.id !== "change");

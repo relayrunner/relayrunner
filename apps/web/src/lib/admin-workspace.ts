@@ -36,11 +36,24 @@ export type AdminWorkspaceDetail = {
 export type JobsOverTime = {
   range: WorkspaceRange;
   bucketMs: number;
-  buckets: { start: number; routed: number; notRouted: number }[];
+  buckets: {
+    start: number;
+    routed: number;
+    notRouted: number;
+    /** Routed jobs by the provider that took them ('machine', 'github', 'blacksmith' and so on). */
+    providers: Record<string, number>;
+  }[];
   totals: { routed: number; notRouted: number };
+  /** The providers that took jobs in the range, most jobs first. */
+  providers: { provider: string; jobs: number }[];
 };
 
-export type RateBucket = { limit: number; used: number; remaining: number; reset: string };
+export type RateBucket = {
+  limit: number;
+  used: number;
+  remaining: number;
+  reset: string;
+};
 export type WorkspaceRateLimit = {
   core: RateBucket | null;
   graphql: RateBucket | null;

@@ -83,10 +83,15 @@ export const listEvaluations = (provider: string) =>
     `/evaluations?provider=${encodeURIComponent(provider)}`,
   ).then((r) => r.evaluations);
 
-export const getRecentEvaluations = (provider: string, machineId?: string) =>
-  api<{ evaluations: RecentEvaluation[] }>(
-    `/evaluations/recent?provider=${encodeURIComponent(provider)}${machineId ? `&machine=${encodeURIComponent(machineId)}` : ""}`,
-  ).then((r) => r.evaluations);
+/** Every evaluation of a provider, newest first, a page at a time: those started before `before`. */
+export const getAllEvaluations = (provider: string, before?: number) =>
+  api<{ evaluations: RecentEvaluation[]; more: boolean }>(
+    `/evaluations/recent?${new URLSearchParams({
+      provider,
+      all: "1",
+      ...(before ? { before: String(before) } : {}),
+    })}`,
+  );
 
 export const getEvaluation = (id: string) =>
   api<EvaluationReport>(`/evaluations/${encodeURIComponent(id)}`);

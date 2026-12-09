@@ -239,6 +239,71 @@ export function sampleEvaluations(provider: string): RecentEvaluation[] {
   ];
 }
 
+/** The Evaluations tab's full list: the recent ones, then older ones months back. */
+export function sampleAllEvaluations(provider: string): RecentEvaluation[] {
+  const now = Date.now();
+  const recent = sampleEvaluations(provider);
+  const older = [
+    {
+      days: 41,
+      workflow: "CI",
+      path: "ci.yml",
+      repository: "acme/web",
+      vcpus: 2,
+      ms: 402_000,
+      usd: 0.21,
+      routedRuns: 212,
+    },
+    {
+      days: 58,
+      workflow: "Test",
+      path: "test.yml",
+      repository: "acme/api",
+      vcpus: 4,
+      ms: 288_000,
+      usd: 0.34,
+      routedRuns: 0,
+    },
+    {
+      days: 73,
+      workflow: "Release",
+      path: "release.yml",
+      repository: "acme/cli",
+      vcpus: 8,
+      ms: 512_000,
+      usd: 0.9,
+      routedRuns: 0,
+    },
+    {
+      days: 96,
+      workflow: "CI",
+      path: "ci.yml",
+      repository: "acme/web",
+      vcpus: 4,
+      ms: 365_000,
+      usd: 0.33,
+      routedRuns: 87,
+    },
+  ];
+  return [
+    ...recent,
+    ...older.map((o, i) => ({
+      ...recent[1]!,
+      id: `sample:${provider}:older-${i}`,
+      workflow: o.workflow,
+      workflowPath: `.github/workflows/${o.path}`,
+      repository: o.repository,
+      vcpus: o.vcpus,
+      ms: o.ms,
+      usd: o.usd,
+      baselineMs: Math.round(o.ms * 1.45),
+      baselineUsd: o.usd * 1.6,
+      routedRuns: o.routedRuns,
+      createdAt: now - o.days * DAY,
+    })),
+  ];
+}
+
 /** The sample failed job's id; one more is the provider refusing it in its own setup. */
 export const SAMPLE_FAILED_JOB = 9900;
 
