@@ -28,15 +28,19 @@ export interface RunTrust {
 const SAVING_EVENTS = ["push", "schedule", "workflow_dispatch"];
 
 /**
- * Whether a run's jobs may write the cache back: a push, schedule or manual run on the repo's
- * default branch, from the repo itself. Anything else (a pull request, a fork, another branch)
- * reads the cache but never changes it, so it can't poison what the default branch builds with.
+ * Which cache a run's jobs may write back. `main`: a push, schedule or manual run on the repo's
+ * default branch, from the repo itself, saves the repo's cache, the one every job restores from.
+ * `branch`: the same kinds of run on another branch of the repo save that branch's own cache, which
+ * only that branch restores, so a branch never changes what the default branch builds with. Null:
+ * pull requests and forks read the caches but never change them.
  */
-export function mayRoutedJobSave(run: RunTrust, defaultBranch: string, repo: string) {
+export function cacheSaveScope(
+  run: RunTrust,
+  defaultBranch: string,
+  repo: string,
+): "main" | "branch" | null {
   const own = (run.head_repository?.full_name ?? run.repository.full_name).toLowerCase();
-  return (
-    SAVING_EVENTS.includes(run.event) &&
-    run.head_branch === defaultBranch &&
-    own === repo.toLowerCase()
-  );
+  if (!SAVING_EVENTS.includes(run.event) || own !== repo.toLowerCase() || !run.head_branch)
+    return null;
+  return run.head_branch === defaultBranch ? "main" : "branch";
 }

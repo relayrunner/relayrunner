@@ -9,7 +9,7 @@ import {
   modalAccount,
   modalSandboxLimit,
 } from "../providers/connections/modal-connection.ts";
-import { cacheVolumeV2Name } from "../routing/modal-runner.ts";
+import { cacheBranchesVolumeName, cacheVolumeV2Name } from "../routing/modal-runner.ts";
 import type { SandboxAdapter, SandboxSpec } from "./adapter.ts";
 
 interface ModalAccount {
@@ -34,7 +34,16 @@ export function modalStart(
     image: { runner: image, ...(image && source ? { source } : {}) },
     ...(spec.docker && { runtime: "vm" as const }),
     ...(spec.cache && {
-      cacheVolume: { name: cacheVolumeV2Name(spec.cache.namespace), readOnly: !spec.cache.save },
+      cacheVolume: {
+        name: cacheVolumeV2Name(spec.cache.namespace),
+        readOnly: !spec.cache.save,
+        ...(spec.cache.branch && {
+          branches: {
+            name: cacheBranchesVolumeName(spec.cache.namespace),
+            branch: spec.cache.branch,
+          },
+        }),
+      },
     }),
   };
 }

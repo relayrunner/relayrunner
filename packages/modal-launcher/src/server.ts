@@ -7,11 +7,12 @@
 // syntax.
 
 import { createServer, type IncomingMessage } from "node:http";
-import { type App, type Image, ModalClient, NotFoundError, type Secret } from "modal";
+import { type App, type Image, ModalClient, NotFoundError, type Secret, type Volume } from "modal";
 import { baseImage, runnerImage, sourceOf } from "./runner-image.ts";
 import {
   type LauncherRequest,
   type LauncherResponse,
+  CACHE_BRANCHES_PATH,
   CACHE_VOLUME_PATH,
   MODAL_APP,
   MODAL_PORT,
@@ -33,7 +34,7 @@ const RUNNER_COMMAND =
   'if [ -x /opt/relayrunner/start.sh ]; then exec /opt/relayrunner/start.sh; fi; exec /home/runner/run.sh --jitconfig "$RUNNER_JIT_CONFIG"';
 // Volume mode keeps the shell around the runner, so once the job is over it can flush the cache
 // Volume's writes before the sandbox ends.
-const RUNNER_THEN_SYNC = `if [ -x /opt/relayrunner/start.sh ]; then /opt/relayrunner/start.sh; else /home/runner/run.sh --jitconfig "$RUNNER_JIT_CONFIG"; fi; code=$?; sync ${CACHE_VOLUME_PATH} 2>/dev/null || sync; exit $code`;
+const RUNNER_THEN_SYNC = `if [ -x /opt/relayrunner/start.sh ]; then /opt/relayrunner/start.sh; else /home/runner/run.sh --jitconfig "$RUNNER_JIT_CONFIG"; fi; code=$?; sync ${CACHE_VOLUME_PATH} 2>/dev/null || sync; [ -d ${CACHE_BRANCHES_PATH} ] && sync ${CACHE_BRANCHES_PATH} 2>/dev/null; exit $code`;
 
 class LauncherError extends Error {
   reason: "auth" | "full" | "error";
@@ -114,15 +115,14 @@ async function create(
   environment: { environment?: string },
   live: number,
 ) {
-  const cache = request.cacheVolume
-    ? (
-        await modal.volumes.fromName(request.cacheVolume.name, {
-          createIfMissing: true,
-          version: 2,
-          ...environment,
-        })
-      ).withMountOptions({ readOnly: request.cacheVolume.readOnly })
-    : null;
+  const volumes: Record<string, Volume> = {};
+  if (request.cacheVolume) {
+    const { name, readOnly, branches } = request.cacheVolume;
+    const open = (volume: string) =>
+      modal.volumes.fromName(volume, { createIfMissing: true, version: 2, ...environment });
+    volumes[CACHE_VOLUME_PATH] = (await open(name)).withMountOptions({ readOnly });
+    if (branches) volumes[CACHE_BRANCHES_PATH] = await open(branches.name);
+  }
   const sandbox = await modal.sandboxes.create(modalApp, image, {
     command: ["/bin/bash", "-c", request.cacheVolume ? RUNNER_THEN_SYNC : RUNNER_COMMAND],
     workdir: "/home/runner",
@@ -131,7 +131,7 @@ async function create(
     timeoutMs: request.timeoutMs,
     secrets: [secret],
     ...(request.runtime ? { runtime: request.runtime } : {}),
-    ...(cache ? { volumes: { [CACHE_VOLUME_PATH]: cache } } : {}),
+    ...(Object.keys(volumes).length ? { volumes } : {}),
     // Modal runs a sandbox's command as root; GitHub's runner refuses that unless told.
     env: {
       RUNNER_ALLOW_RUNASROOT: "1",
@@ -140,6 +140,12 @@ async function create(
             RELAYRUNNER_CACHE_MODE: "volume",
             RELAYRUNNER_CACHE_DIR: CACHE_VOLUME_PATH,
             ...(request.cacheVolume.readOnly ? {} : { RELAYRUNNER_CACHE_SAVE: "1" }),
+            ...(request.cacheVolume.branches
+              ? {
+                  RELAYRUNNER_CACHE_BRANCHES_DIR: CACHE_BRANCHES_PATH,
+                  RELAYRUNNER_CACHE_BRANCH: request.cacheVolume.branches.branch,
+                }
+              : {}),
           }
         : {}),
     },

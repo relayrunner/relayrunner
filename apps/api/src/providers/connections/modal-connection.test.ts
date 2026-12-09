@@ -8,7 +8,7 @@ import { modalAccount } from "./modal-connection.ts";
 import { FULL_WAIT_MS, retryWhenFull } from "../../routing/modal-runner.ts";
 import { modalStart } from "../../sandboxes/modal.ts";
 import type { SandboxSpec } from "../../sandboxes/adapter.ts";
-import { mayRoutedJobSave } from "../../routing/sandbox-runner.ts";
+import { cacheSaveScope } from "../../routing/sandbox-runner.ts";
 import { sandboxCpus, sandboxLabel, sandboxOfLabels } from "@relayrunner/providers/sandbox";
 
 const KEY = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
@@ -274,20 +274,23 @@ describe("Modal runner decisions", () => {
     expect(sandboxCpus("modal", 2, "macos")).toBeNull();
   });
 
-  test("only a push, schedule or manual run on the default branch, from the repo, saves", () => {
-    const run = (event: string, branch: string, from = "acme/app") => ({
+  test("the default branch saves the repo's cache, other branches their own, PRs and forks nothing", () => {
+    const run = (event: string, branch: string | null, from = "acme/app") => ({
       event,
       head_branch: branch,
       head_repository: { full_name: from },
       repository: { full_name: "acme/app" },
     });
-    expect(mayRoutedJobSave(run("push", "main"), "main", "acme/app")).toBe(true);
-    expect(mayRoutedJobSave(run("schedule", "main"), "main", "Acme/App")).toBe(true);
-    expect(mayRoutedJobSave(run("workflow_dispatch", "main"), "main", "acme/app")).toBe(true);
-    expect(mayRoutedJobSave(run("push", "feature"), "main", "acme/app")).toBe(false);
-    expect(mayRoutedJobSave(run("pull_request", "main"), "main", "acme/app")).toBe(false);
-    expect(mayRoutedJobSave(run("pull_request_target", "main"), "main", "acme/app")).toBe(false);
-    expect(mayRoutedJobSave(run("push", "main", "fork/app"), "main", "acme/app")).toBe(false);
+    expect(cacheSaveScope(run("push", "main"), "main", "acme/app")).toBe("main");
+    expect(cacheSaveScope(run("schedule", "main"), "main", "Acme/App")).toBe("main");
+    expect(cacheSaveScope(run("workflow_dispatch", "main"), "main", "acme/app")).toBe("main");
+    expect(cacheSaveScope(run("push", "feature"), "main", "acme/app")).toBe("branch");
+    expect(cacheSaveScope(run("workflow_dispatch", "feature"), "main", "acme/app")).toBe("branch");
+    expect(cacheSaveScope(run("push", null), "main", "acme/app")).toBeNull();
+    expect(cacheSaveScope(run("pull_request", "main"), "main", "acme/app")).toBeNull();
+    expect(cacheSaveScope(run("pull_request", "feature"), "main", "acme/app")).toBeNull();
+    expect(cacheSaveScope(run("pull_request_target", "main"), "main", "acme/app")).toBeNull();
+    expect(cacheSaveScope(run("push", "main", "fork/app"), "main", "acme/app")).toBeNull();
   });
 
   test("a routed job gets the VM runtime, the runner image on the workspace's base, and the repo's cache Volume", () => {
@@ -297,7 +300,7 @@ describe("Modal runner decisions", () => {
       memoryMiB: 8192,
       timeoutMs: 1,
       docker: true,
-      cache: { namespace: "relayrunner-cache-acme--app", save: false },
+      cache: { namespace: "relayrunner-cache-acme--app", save: false, branch: null },
       workspaceId: "w",
       jobId: 1,
       repo: "acme/app",
@@ -310,6 +313,14 @@ describe("Modal runner decisions", () => {
     });
     expect(modalStart({ ...spec, cache: { ...spec.cache!, save: true } })).toMatchObject({
       cacheVolume: { name: "rr-cache-v2-acme--app", readOnly: false },
+    });
+    // A branch job reads the repo's cache and writes its branch's own, on a Volume of their own.
+    expect(modalStart({ ...spec, cache: { ...spec.cache!, branch: "feature/x" } })).toMatchObject({
+      cacheVolume: {
+        name: "rr-cache-v2-acme--app",
+        readOnly: true,
+        branches: { name: "rr-cache-br-v2-acme--app", branch: "feature/x" },
+      },
     });
     expect(modalStart(spec, "team-ci")).toMatchObject({ image: { runner: "team-ci" } });
     expect(modalStart({ ...spec, docker: false, cache: null })).toEqual({

@@ -4,7 +4,7 @@ import { type RunnerState, WATCH_INTERVAL_MS, watchStep } from "../routing/conta
 import { cacheVolumeName, FULL_RETRY_MS, retryWhenFull } from "../routing/modal-runner.ts";
 import {
   memoryFor,
-  mayRoutedJobSave,
+  cacheSaveScope,
   type RunTrust,
   SANDBOX_TIMEOUT_MS,
   sandboxRunnerName,
@@ -103,7 +103,7 @@ export class SandboxRunner extends DurableObject<Env> {
       token = await this.token(work.installationId);
       // On the job's repo like machine runners, so the org's runner groups never keep GitHub from
       // handing it the job. Falls back to the org's default group.
-      const [minted, save] = await Promise.all([
+      const [minted, saves] = await Promise.all([
         mintRepoFirst(
           token,
           work.repo,
@@ -113,8 +113,9 @@ export class SandboxRunner extends DurableObject<Env> {
             log: { msg: "sandbox runner registered on the org", jobId: work.jobId },
           },
         ),
-        this.maySave(token, work),
+        this.cacheScope(token, work),
       ]);
+      const save = saves?.scope === "main";
       scope = minted.scope;
       jit = minted.jit;
       const cpus = work.cpus ?? 2;
@@ -127,7 +128,11 @@ export class SandboxRunner extends DurableObject<Env> {
         // that moves here from GitHub-hosted keeps working.
         docker: SANDBOX_PROVIDERS[work.provider].capabilities.docker,
         cache: SANDBOX_PROVIDERS[work.provider].capabilities.cache
-          ? { namespace: cacheVolumeName(work.repo), save }
+          ? {
+              namespace: cacheVolumeName(work.repo),
+              save,
+              branch: saves?.scope === "branch" ? saves.branch : null,
+            }
           : null,
         workspaceId: work.workspaceId,
         jobId: work.jobId,
@@ -164,7 +169,7 @@ export class SandboxRunner extends DurableObject<Env> {
         sandboxId: started.sandboxId,
         running: started.running,
         cpus,
-        cacheSave: save,
+        cacheSave: saves?.scope ?? "none",
         launchMs: Date.now() - startedAt,
       });
     } catch (error) {
@@ -174,18 +179,19 @@ export class SandboxRunner extends DurableObject<Env> {
     }
   }
 
-  // Whether the job may write the cache back, decided here rather than in the sandbox: only a
-  // push, schedule or manual run on the repo's default branch, from the repo itself.
-  private async maySave(token: string, work: SandboxWork) {
+  // Which cache the job may write back, decided here rather than in the sandbox (cacheSaveScope):
+  // the repo's, its branch's own, or none.
+  private async cacheScope(token: string, work: SandboxWork) {
     try {
       const [run, repo] = await Promise.all([
         getJson<RunTrust>(token, `/repos/${work.repo}/actions/runs/${work.runId}`),
         getJson<{ default_branch: string }>(token, `/repos/${work.repo}`),
       ]);
-      return mayRoutedJobSave(run, repo.default_branch, work.repo);
+      const scope = cacheSaveScope(run, repo.default_branch, work.repo);
+      return scope ? { scope, branch: run.head_branch! } : null;
     } catch (error) {
       logStep("trust unavailable", work, { error: errorMessage(error) });
-      return false;
+      return null;
     }
   }
 

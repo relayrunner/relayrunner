@@ -19,8 +19,9 @@ export interface SandboxSpec {
   // The job can run Docker inside the sandbox.
   docker: boolean;
   // Keep the directories the job's cache action names between jobs, under `namespace` (one per
-  // repo). `save`: this job may write the cache back (a trusted ref, decided by the API).
-  cache: { namespace: string; save: boolean } | null;
+  // repo). `save`: this job may write the repo's cache back (the default branch, decided by the
+  // API). `branch`: the job's branch, set when it may write that branch's own cache instead.
+  cache: { namespace: string; save: boolean; branch: string | null } | null;
   workspaceId: string;
   jobId: number;
   repo: string;

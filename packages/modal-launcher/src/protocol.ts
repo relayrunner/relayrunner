@@ -9,6 +9,8 @@ export const MODAL_APP = "relayrunner";
 
 // Where volume mode mounts the repo's cache.
 export const CACHE_VOLUME_PATH = "/relayrunner-cache";
+// Where volume mode mounts the repo's branch caches, for a job that saves its branch's own.
+export const CACHE_BRANCHES_PATH = "/relayrunner-cache-branches";
 
 /** A Modal token, as `modal token new` makes it. */
 export interface ModalCredentials {
@@ -64,7 +66,9 @@ export interface StartRequest {
   // read-only unless the job may save. The cache action unpacks and packs tarballs on it inside the
   // sandbox; after the runner exits the launcher's command syncs it, so writes land before the
   // sandbox stops. Nothing runs outside the sandbox during the job.
-  cacheVolume?: { name: string; readOnly: boolean };
+  // `branches`: a job that may save its branch's own cache (not the repo's) also gets the repo's
+  // branch caches Volume, writable, at CACHE_BRANCHES_PATH; the cache action keeps `branch`'s there.
+  cacheVolume?: { name: string; readOnly: boolean; branches?: { name: string; branch: string } };
   cpu: number;
   memoryMiB: number;
   timeoutMs: number;

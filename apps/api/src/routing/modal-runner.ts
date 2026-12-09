@@ -24,3 +24,9 @@ export function retryWhenFull(firstTriedAt: number, now: number): "retry" | "giv
 export function cacheVolumeV2Name(namespace: string) {
   return `${namespace.replace(/^relayrunner-cache-/, "rr-cache-v2-")}`.slice(0, 64);
 }
+
+// The repo's branch caches (one folder per branch on one Volume), for jobs that save their branch's
+// own cache. Apart from the repo's Volume, which those jobs only get read-only.
+export function cacheBranchesVolumeName(namespace: string) {
+  return `${namespace.replace(/^relayrunner-cache-/, "rr-cache-br-v2-")}`.slice(0, 64);
+}
