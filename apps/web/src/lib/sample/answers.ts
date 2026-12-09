@@ -25,6 +25,7 @@ import {
   SAMPLE_HISTORY_WORKFLOWS,
   SAMPLE_WORKFLOWS,
   sampleEvaluation,
+  sampleAllEvaluations,
   sampleEvaluations,
   sampleFailedEvaluation,
 } from "./evaluations";
@@ -216,7 +217,12 @@ const ANSWERS: [RegExp, Answer][] = [
     /^\/evaluations\/recent$/,
     (_, q) => ({
       evaluations:
-        sampleParam() === "none" ? [] : sampleEvaluations(q.get("provider") ?? "blacksmith"),
+        sampleParam() === "none"
+          ? []
+          : q.get("all")
+            ? sampleAllEvaluations(q.get("provider") ?? "blacksmith")
+            : sampleEvaluations(q.get("provider") ?? "blacksmith"),
+      more: false,
     }),
   ],
   [/^\/evaluations\/([^/]+)$/, ([, id]) => sampleEvaluationById(decodeURIComponent(id!))],

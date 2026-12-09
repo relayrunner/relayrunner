@@ -67,10 +67,10 @@ const BoatOAuthCookie = z.object({
 });
 
 // "Connect with Groundbox" (src/providers/connections/groundbox-oauth.ts): the same trip as Boat's, with its own
-// cookie, landing on Settings › Providers by default.
+// cookie, landing on Groundbox's Connection tab by default.
 const GROUNDBOX_OAUTH_COOKIE = "rr_groundbox_oauth";
 const GROUNDBOX_OAUTH_PATH = "/api/providers/groundbox";
-const GROUNDBOX_LANDING = "/settings/providers";
+const GROUNDBOX_LANDING = "/providers/groundbox?view=connection";
 
 /** `next` with ?<provider>=<outcome> added, for the page to say what happened. */
 function landing(

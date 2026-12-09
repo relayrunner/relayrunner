@@ -1,5 +1,5 @@
 //! `relayrunner blacksmith connect`: connect a Blacksmith organization so the dashboard shows its
-//! real usage (Settings › Providers). Blacksmith has no usage API, so RelayRunner reads usage with
+//! real usage (its provider page's Connection tab). Blacksmith has no usage API, so RelayRunner reads usage with
 //! Blacksmith's own CLI and an org token. This command makes that token here, on the user's
 //! computer: it runs `blacksmith org-token create`, which the user approves in their browser as a
 //! Blacksmith org admin, and sends only the printed token to the gateway
@@ -434,7 +434,7 @@ pub fn command(credentials: &Credentials, rest: &[String]) -> Result<(), Error> 
         .as_str()
         .unwrap_or("your workspace");
     ui::success(&format!(
-        "Connected {organization} on Blacksmith to {name}. Its usage shows in Settings › Providers within the hour."
+        "Connected {organization} on Blacksmith to {name}. Its usage shows on its Connection tab in the dashboard within the hour."
     ));
     ui::outro(
         "Remove it there any time, then revoke the token with `blacksmith org-token revoke`.",

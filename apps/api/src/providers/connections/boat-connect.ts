@@ -55,7 +55,7 @@ export async function saveBoatGrant(
       target: [schema.providerConnection.workspaceId, schema.providerConnection.provider],
       set: values,
     });
-  // As a pasted key does: Settings › Providers shows the first numbers soon after, not next hour.
+  // As a pasted key does: the provider page's Connection tab shows the first numbers soon after, not next hour.
   await enqueueInstallationTasks(env, [syncTask(workspaceId, "boat")]).catch((error) =>
     log.warn("provider.sync_not_queued", "couldn't queue provider sync", { error }),
   );

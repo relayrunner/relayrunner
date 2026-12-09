@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMemo } from "react";
+import { type ReactNode, useMemo } from "react";
 import { Count } from "@/components/count";
 import { TrustSeal } from "@/components/provider-trust";
 import { SectionBoundary } from "@/components/error-boundary";
@@ -10,12 +10,13 @@ import { Change } from "@/components/change";
 import { OptionPicker, TimeRangePicker } from "@/components/range-picker";
 import { Legend, seriesColor, StackedBars, useSeriesPick } from "@/components/stacked-bars";
 import { useHistoryDrill } from "@/lib/history-link";
-import { DataTable, dataTableColumns, NUM } from "@/components/ui/data-table";
-import { type ExportColumn, seconds } from "@/lib/table-export";
 import { loadPage, pageQuery, usePageReport } from "@/lib/query";
-import { DAY_MS, medianText, p90Text } from "@/lib/job-times";
+import { DAY_MS, medianText } from "@/lib/job-times";
 import { useProviderApps } from "@/lib/provider-apps";
-import { providerInfo } from "@/lib/provider-catalog";
+import { isKnownProvider, providerInfo } from "@/lib/provider-catalog";
+import { cn } from "@/lib/utils";
+import { SetupChip } from "@/features/provider/connection-tab";
+import { type ProviderSetup, setupStatus, useProviderSetup } from "@/features/provider/setup";
 import {
   optionParam,
   type RangeSearch,
@@ -35,13 +36,6 @@ import {
 import { rangeDays, rangePhrase, resolveRange, type TimeRange } from "@/lib/time-range";
 import { startOfDay } from "@/lib/time-zone";
 import { ChartCard } from "@/components/chart-card";
-import {
-  ConnectionDots,
-  protoConnection,
-  protoVariant,
-  SetupCell,
-  StatusChipB,
-} from "@/features/provider-proto/proto";
 
 /** The overview, with where its range started, so its bars never meet another range's start. */
 type LoadedOverview = ProvidersOverview & { from: number };
@@ -104,24 +98,13 @@ function ProvidersPage() {
   const { report: overview } = usePageReport(overviewQuery(range, per), Route.useLoaderData());
   const { current } = Route.useRouteContext();
   const installed = useProviderApps(current.workspace.id);
+  const { setup } = useProviderSetup(current.workspace.id);
   // Connected: the org installed the cloud's GitHub App, or a job ran on it in this range (GitHub
   // can't list a personal account's apps).
-  const v = protoVariant();
   const connected = useMemo(
-    () =>
-      new Set<string>([
-        ...(v ? [] : (installed ?? [])),
-        ...overview.providers.map((p) => p.provider),
-        ...(v ? ["blacksmith", "depot", "ubicloud"] : []),
-      ]),
-    [installed, overview, v],
+    () => new Set<string>([...(installed ?? []), ...overview.providers.map((p) => p.provider)]),
+    [installed, overview],
   );
-  const columns = (hasChange: boolean) => {
-    const base = hasChange ? inUseColumns : withoutChange;
-    if (v === "a") return [...base.slice(0, 1), connectionColumn, ...base.slice(1)];
-    if (v === "c") return [...base, setupColumn];
-    return base;
-  };
 
   // Last month reaches past what the API keeps for its trend.
   const hasChange = overview.providers.some((p) => p.priorBilledMinutes !== null);
@@ -155,26 +138,15 @@ function ProvidersPage() {
                   onPer={(next) => setSearch({ per: unlessDefault(next, "week") })}
                 />
               </SectionBoundary>
-              {v === "b" ? (
-                <YourProviders providers={overview.providers} />
-              ) : (
-                <SectionBoundary>
-                  <DataTable
-                    columns={columns(hasChange)}
-                    data={overview.providers}
-                    getRowId={(row) => row.provider}
-                    initialSorting={[{ id: "jobs", desc: true }]}
-                    exportAs={{ name: "providers", columns: EXPORT_COLUMNS }}
-                    rowHeight={53}
-                  />
-                </SectionBoundary>
-              )}
+              <SectionBoundary>
+                <InUseCards providers={overview.providers} setup={setup} hasChange={hasChange} />
+              </SectionBoundary>
             </>
           )}
         </div>
 
         <div className="grid gap-3">
-          <h2 className="font-semibold">{v ? "Add a runner cloud" : "Runner clouds"}</h2>
+          <h2 className="font-semibold">Runner clouds</h2>
           <SectionBoundary>
             <HostedRunnersTable connected={connected} />
           </SectionBoundary>
@@ -261,143 +233,81 @@ function MinutesChart({
   );
 }
 
-// A provider's export: its jobs, billed minutes, typical job in seconds and cost in USD.
-const EXPORT_COLUMNS: ExportColumn<ProviderSummary>[] = [
-  { header: "Provider", value: (row) => providerInfo(row.provider).name },
-  { header: "Jobs", value: (row) => row.jobs },
-  { header: "Failed", value: (row) => row.failures },
-  { header: "Billed minutes", value: (row) => row.billedMinutes },
-  { header: "Billed minutes before", value: (row) => row.priorBilledMinutes },
-  { header: "Typical job (s)", value: (row) => seconds(row.stat.medianMs) },
-  { header: "Est. cost (USD)", value: (row) => row.cost },
-];
-
-const column = dataTableColumns<ProviderSummary>();
-const inUseColumns = column.columns([
-  column.accessor((row) => providerInfo(row.provider).name, {
-    id: "provider",
-    header: "Provider",
-    sortFn: "text",
-    cell: ({ row }) => (
-      <Link
-        to="/providers/$provider"
-        params={{ provider: row.original.provider }}
-        className="flex w-fit items-center gap-3 font-medium hover:underline"
-      >
-        <ProviderMark provider={row.original.provider} className="size-7 rounded-md" />
-        {providerInfo(row.original.provider).name}
-        <TrustSeal provider={providerInfo(row.original.provider)} />
-      </Link>
-    ),
-  }),
-  column.accessor("jobs", {
-    header: "Jobs",
-    sortFn: "basic",
-    sortDescFirst: true,
-    meta: NUM,
-    cell: ({ getValue }) => <Count value={getValue()} />,
-  }),
-  column.accessor("billedMinutes", {
-    header: "Billed minutes",
-    sortFn: "basic",
-    sortDescFirst: true,
-    meta: { ...NUM, hideOnPhone: true },
-    cell: ({ getValue }) => getValue().toLocaleString(),
-  }),
-  column.accessor((row) => minutesChange(row) ?? undefined, {
-    id: "change",
-    header: "Change",
-    sortFn: "basic",
-    sortDescFirst: true,
-    meta: {
-      ...NUM,
-      hideOnPhone: true,
-      info: "Billed minutes against as long a stretch just before, or the same days last week or month.",
-    },
-    cell: ({ row }) =>
-      row.original.priorBilledMinutes === 0 && row.original.billedMinutes > 0 ? (
-        "New"
-      ) : (
-        <Change value={minutesChange(row.original)} />
-      ),
-  }),
-  column.accessor((row) => row.stat.medianMs ?? undefined, {
-    id: "typical",
-    header: "Typical job",
-    sortFn: "basic",
-    meta: { ...NUM, hideOnPhone: true },
-    cell: ({ row }) => (
-      <span title={p90Text(row.original.stat)}>{medianText(row.original.stat)}</span>
-    ),
-  }),
-  column.accessor("cost", {
-    header: "Est. cost",
-    sortFn: "basic",
-    sortDescFirst: true,
-    meta: NUM,
-    cell: ({ row }) => costText(row.original),
-  }),
-]);
-
-// Last month has no trend: the month before it is past what the API keeps.
-const withoutChange = inUseColumns.filter((c) => c.id !== "change");
-
-// PROTOTYPE columns and cards (?v=a|b|c).
-const connectionColumn = column.display({
-  id: "connection",
-  header: "Connection",
-  meta: { hideOnPhone: true },
-  cell: ({ row }) => <ConnectionDots provider={row.original.provider} />,
-});
-const setupColumn = column.display({
-  id: "setup",
-  header: "Setup",
-  meta: { ...NUM, hideOnPhone: true },
-  cell: ({ row }) => <SetupCell provider={row.original.provider} />,
-});
-
-function YourProviders({ providers }: { providers: ProviderSummary[] }) {
+/** The providers jobs ran on in the range, busiest first, each with its setup status. */
+function InUseCards({
+  providers,
+  setup,
+  hasChange,
+}: {
+  providers: ProviderSummary[];
+  setup: ProviderSetup | undefined;
+  hasChange: boolean;
+}) {
+  const sorted = providers.toSorted((a, b) => b.jobs - a.jobs);
   return (
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-      {providers
-        .filter((p) => p.provider !== "other")
-        .map((p) => {
-          const c = protoConnection(p.provider);
-          return (
-            <Link
-              key={p.provider}
-              to="/providers/$provider"
-              params={{ provider: p.provider }}
-              className="grid gap-3 rounded-xl border bg-card p-4 transition-colors hover:bg-muted/40"
-            >
-              <span className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-2.5 font-medium">
-                  <ProviderMark provider={p.provider} className="size-7 rounded-md" />
-                  {providerInfo(p.provider).name}
-                </span>
-                <StatusChipB provider={p.provider} />
+    <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      {sorted.map((p) => {
+        const info = providerInfo(p.provider);
+        const known = p.provider !== "other" && isKnownProvider(p.provider);
+        const change = minutesChange(p);
+        const body = (
+          <>
+            <span className="flex items-center justify-between gap-2">
+              <span className="flex min-w-0 items-center gap-2.5 font-medium">
+                <ProviderMark provider={p.provider} className="size-7 rounded-md" />
+                <span className="truncate">{info.name}</span>
+                <TrustSeal provider={info} />
               </span>
-              <span className="grid grid-cols-3 gap-2 text-sm">
-                <span className="grid">
-                  <span className="text-xs text-muted-foreground">Jobs</span>
-                  <Count value={p.jobs} />
-                </span>
-                <span className="grid">
-                  <span className="text-xs text-muted-foreground">Typical</span>
-                  {medianText(p.stat)}
-                </span>
-                <span className="grid">
-                  <span className="text-xs text-muted-foreground">Est. cost</span>
-                  {costText(p)}
-                </span>
-              </span>
-              <span className="text-xs text-muted-foreground">
-                {c.plan}
-                {c.router ? ` · Router step ${c.router.step}` : " · Not in Router"}
-              </span>
-            </Link>
-          );
-        })}
-    </div>
+              {known && setup && <SetupChip status={setupStatus(setup, p.provider, true)} />}
+            </span>
+            <span className="grid grid-cols-3 gap-2 text-sm">
+              <Figure label="Jobs" value={<Count value={p.jobs} />} />
+              <Figure
+                label="Billed minutes"
+                value={p.billedMinutes.toLocaleString()}
+                detail={
+                  !hasChange ? null : p.priorBilledMinutes === 0 && p.billedMinutes > 0 ? (
+                    "New"
+                  ) : (
+                    <Change value={change} />
+                  )
+                }
+              />
+              <Figure
+                label="Est. cost"
+                value={costText(p)}
+                detail={`${medianText(p.stat)} typical job`}
+              />
+            </span>
+          </>
+        );
+        const card = "grid gap-4 rounded-xl border bg-card p-4";
+        return (
+          <li key={p.provider} className="grid">
+            {known ? (
+              <Link
+                to="/providers/$provider"
+                params={{ provider: p.provider }}
+                className={cn(card, "transition-colors hover:bg-muted/40")}
+              >
+                {body}
+              </Link>
+            ) : (
+              <div className={card}>{body}</div>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function Figure({ label, value, detail }: { label: string; value: ReactNode; detail?: ReactNode }) {
+  return (
+    <span className="grid content-start">
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <span className="tabular-nums">{value}</span>
+      {detail && <span className="text-xs text-muted-foreground">{detail}</span>}
+    </span>
   );
 }

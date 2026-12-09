@@ -1,12 +1,15 @@
-import { dayMs, priceAt, providerPlans, type RatePrices } from "@relayrunner/providers";
-import { isFreeMinutesProvider } from "@relayrunner/runner-order";
+import {
+  BILLING_PROVIDER_IDS,
+  dayMs,
+  priceAt,
+  providerPlans,
+  type RatePrices,
+} from "@relayrunner/providers";
 import { Count } from "@/components/count";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { TrustLabel } from "@/components/provider-trust";
-import { ArrowLeftIcon, ArrowUpRightIcon, FlaskConicalIcon } from "lucide-react";
+import { ArrowLeftIcon, ArrowUpRightIcon } from "lucide-react";
 import { useState } from "react";
-import { IncludedMinutes } from "@/components/actions-minutes";
-import { ProviderFreeMinutes } from "@/components/free-minutes-meter";
 import { CodeBlock } from "@/components/code-block";
 import { MachinePrices } from "@/components/machine-prices";
 import { ProviderPlans } from "@/components/provider-plans";
@@ -22,7 +25,6 @@ import { providerStyle, runnerName, runnerSpec, TILE } from "@/components/provid
 import { TimeRangePicker } from "@/components/range-picker";
 import { RunnerLink } from "@/components/runner-link";
 import { StatTile } from "@/components/stat-tile";
-import { RecentEvaluations, useRecentEvaluations } from "@/components/recent-evaluations";
 import { SectionBoundary } from "@/components/error-boundary";
 import { PageNotFound } from "@/components/page-message";
 import { Button } from "@/components/ui/button";
@@ -57,25 +59,37 @@ import {
 } from "@/lib/search-params";
 import { rangePhrase, type TimeRange } from "@/lib/time-range";
 import { usePageTitle } from "@/lib/page-title";
-import {
-  type BTab,
-  ConnectionStripA,
-  ConnectionTabB,
-  EvaluationsTabB,
-  protoVariant,
-  RailC,
-  StatusChipB,
-  TabsB,
-} from "@/features/provider-proto/proto";
+import { PageTabs, type Tab, viewOf } from "@/components/page-tabs";
+import { canManage } from "@/lib/roles";
+import { ConnectionTab, SetupChip } from "@/features/provider/connection-tab";
+import { EvaluationsTab } from "@/features/provider/evaluations-tab";
+import { setupStatus, useProviderSetup } from "@/features/provider/setup";
 
 const rangeParams = rangeSearch(PROVIDER_RANGES, PROVIDER_DEFAULT_RANGE);
 const { rangeOf, toSearch } = rangeParams;
 
-type ProviderSearch = RangeSearch & { prices?: PriceView; chart?: TrendMetric; p?: Percentile };
+type ProviderSearch = RangeSearch & {
+  view?: ProviderView;
+  prices?: PriceView;
+  chart?: TrendMetric;
+  p?: Percentile;
+  /** What "Connect with <provider>" came back with, as `?boat=connected`, for the Connection tab. */
+  [outcome: string]: unknown;
+};
 
-// The range, `?prices=chart` when Machine prices shows its chart, and the trend chart's metric and
-// percentile when they aren't queue wait at P50.
+// The page's tabs. Evaluations shows only for providers that can run one.
+const TABS = [
+  { value: "overview", label: "Overview" },
+  { value: "evaluations", label: "Evaluations" },
+  { value: "pricing", label: "Pricing" },
+  { value: "connection", label: "Connection" },
+] as const satisfies Tab<string>[];
+type ProviderView = (typeof TABS)[number]["value"];
+
+// The tab (`?view=`, Overview without), the range, `?prices=chart` when Machine prices shows its
+// chart, and the trend chart's metric and percentile when they aren't queue wait at P50.
 const validateSearch = (search: Record<string, unknown>): ProviderSearch => ({
+  view: viewOf(TABS, search.view),
   ...rangeParams.validateSearch(search),
   prices: optionParam(
     search.prices,
@@ -86,6 +100,11 @@ const validateSearch = (search: Record<string, unknown>): ProviderSearch => ({
     TREND_METRICS.map((metric) => metric.value),
   ),
   p: PERCENTILE_OPTIONS.slice(1).find((option) => option.value === Number(search.p))?.value,
+  ...Object.fromEntries(
+    BILLING_PROVIDER_IDS.flatMap((id) =>
+      typeof search[id] === "string" ? [[id, search[id]]] : [],
+    ),
+  ),
 });
 
 // The widest range the page offers, to tell a provider nobody has used from a quiet month.
@@ -119,10 +138,10 @@ function ProviderPage() {
   const loaded = Route.useLoaderData();
   if (!loaded) return <PageNotFound />;
   const { report, unused } = loaded;
-  return <ProviderView key={report.provider} first={report} unused={unused} />;
+  return <ProviderBody key={report.provider} first={report} unused={unused} />;
 }
 
-function ProviderView({ first, unused }: { first: ProviderReport; unused: boolean }) {
+function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolean }) {
   const { provider } = first;
   const search = Route.useSearch();
   const range = rangeOf(search);
@@ -137,22 +156,18 @@ function ProviderView({ first, unused }: { first: ProviderReport; unused: boolea
   const connectUrl = providerPlans(provider)?.connectUrl;
   // Hosted providers with a label per size can run a workflow as an evaluation.
   const evaluable = provider !== "github" && evaluationSizes(provider).length > 0;
+  const tabs = evaluable ? TABS : TABS.filter((tab) => tab.value !== "evaluations");
+  const view = tabs.find((tab) => tab.value === search.view)?.value ?? "overview";
+  const { current } = Route.useRouteContext();
+  const { setup, update } = useProviderSetup(current.workspace.id);
+  const status = setup && setupStatus(setup, provider, report.jobs > 0 || !unused);
 
   function chooseRange(next: TimeRange) {
     setSearch(toSearch(next));
   }
-  const v = protoVariant();
-  const [tab, setTab] = useState<BTab>(
-    (new URLSearchParams(window.location.search).get("tab") as BTab) ?? "Overview",
-  );
-  // B: which sections each tab shows.
-  const show = (section: "evals" | "usage" | "pricing" | "use") =>
-    v !== "b" ||
-    (tab === "Overview" && section !== "pricing" && section !== "evals") ||
-    (tab === "Pricing" && section === "pricing");
 
-  const page = (
-    <section className={cn("grid gap-8", v === "c" ? "min-w-0" : "max-w-5xl")}>
+  return (
+    <section className="grid max-w-5xl gap-8">
       <Link
         to="/providers"
         className="flex w-fit items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
@@ -168,144 +183,129 @@ function ProviderView({ first, unused }: { first: ProviderReport; unused: boolea
             <div className="flex items-center gap-2">
               <h1 className="text-2xl leading-tight font-bold tracking-[-0.01em]">{info.name}</h1>
               <TrustLabel provider={info} />
-              {v === "b" && <StatusChipB provider={provider} />}
+              {status && <SetupChip status={status} />}
             </div>
             <p className="text-muted-foreground">{info.summary}</p>
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          {evaluable && v !== "b" && (
-            <Button asChild>
-              <Link to="/providers/$provider/evaluate" params={{ provider }}>
-                <FlaskConicalIcon />
-                Evaluate
-              </Link>
-            </Button>
-          )}
           {/* Before its first job here, the way in is connecting it; after, its dashboard. */}
-          {v ? null : notSetUp && connectUrl ? (
+          {notSetUp && connectUrl ? (
             <ExternalLink href={connectUrl}>Connect</ExternalLink>
           ) : (
             info.dashboardUrl && (
               <ExternalLink href={info.dashboardUrl}>Open dashboard</ExternalLink>
             )
           )}
-          {v !== "c" && info.docsUrl && <ExternalLink href={info.docsUrl}>Docs</ExternalLink>}
-          {v === "a" && info.dashboardUrl && (
-            <ExternalLink href={info.dashboardUrl}>Open dashboard</ExternalLink>
-          )}
+          {info.docsUrl && <ExternalLink href={info.docsUrl}>Docs</ExternalLink>}
         </div>
       </header>
 
-      {v === "a" && <ConnectionStripA provider={provider} />}
-      {v === "b" && <TabsB tab={tab} onTab={setTab} />}
-      {v === "b" && tab === "Connection" && <ConnectionTabB provider={provider} />}
-      {v === "b" && tab === "Evaluations" && <EvaluationsTabB provider={provider} />}
+      <div>
+        <PageTabs tabs={tabs} value={view} />
 
-      {show("evals") && (
-        <SectionBoundary>
-          {evaluable && <ProviderEvaluations provider={provider} />}
-        </SectionBoundary>
-      )}
+        {view === "evaluations" && (
+          <SectionBoundary>
+            <EvaluationsTab provider={provider} canStart={canManage(current.role)} />
+          </SectionBoundary>
+        )}
 
-      {!show("usage") ? null : notSetUp ? (
-        <SetUp provider={provider} os={relayOs(catalog)} />
-      ) : (
-        <div className="grid gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="font-semibold">Your usage</h2>
-            <TimeRangePicker {...PROVIDER_RANGES} value={range} onChange={chooseRange} />
-          </div>
-          {report.jobs === 0 ? (
-            <p className="rounded-xl border border-dashed bg-card px-4 py-6 text-sm text-muted-foreground">
-              No jobs in this workspace ran on {info.name} in {rangePhrase(range)}. Once one does,
-              its numbers show up here.
-            </p>
-          ) : (
-            <>
-              <SectionBoundary>
-                <Totals report={report} />
-              </SectionBoundary>
-              <SectionBoundary>
-                <ProviderTrendsCard
+        {view === "connection" && (
+          <ConnectionTab
+            provider={provider}
+            setup={setup}
+            ran={report.jobs > 0 || !unused}
+            manager={canManage(current.role)}
+            organization={current.installations[0]?.accountLogin ?? null}
+            onConnection={update}
+          />
+        )}
+
+        {view === "pricing" && (
+          <div className="grid gap-8">
+            <SectionBoundary>
+              <ProviderPlans provider={provider} />
+            </SectionBoundary>
+            <SectionBoundary>
+              {catalog.length ? (
+                <MachinePrices
                   provider={provider}
-                  range={range}
-                  metric={search.chart ?? "wait"}
-                  percentile={search.p ?? 50}
-                  onMetric={(chart) => setSearch({ chart: unlessDefault(chart, "wait") })}
-                  onPercentile={(p) => setSearch({ p: unlessDefault(p, 50) })}
+                  catalog={catalog}
+                  runners={report.runners}
+                  view={search.prices ?? "grid"}
+                  onView={(prices) => setSearch({ prices: unlessDefault(prices, "grid") })}
                 />
-              </SectionBoundary>
-              <SectionBoundary>
-                <Runners report={report} />
-              </SectionBoundary>
-              <SectionBoundary>
-                <Workflows report={report} />
-              </SectionBoundary>
-              <p className="text-xs text-muted-foreground">
-                {costNote(report)} Costs are estimates at list prices (checked{" "}
-                {report.pricesChecked}), before plan allowances or discounts.
-              </p>
-            </>
-          )}
-        </div>
-      )}
+              ) : (
+                // Providers operators added have one price and no catalog.
+                <Prices prices={report.prices} />
+              )}
+            </SectionBoundary>
+            <SectionBoundary>
+              <PriceChanges prices={report.prices} />
+            </SectionBoundary>
+          </div>
+        )}
 
-      {!v && <SectionBoundary>{provider === "github" && <IncludedMinutes />}</SectionBoundary>}
-      {!v && (
-        <SectionBoundary>
-          {isFreeMinutesProvider(provider) && <ProviderFreeMinutes provider={provider} />}
-        </SectionBoundary>
-      )}
+        {view === "overview" && (
+          <div className="grid gap-8">
+            {notSetUp ? (
+              <SetUp provider={provider} os={relayOs(catalog)} />
+            ) : (
+              <div className="grid gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h2 className="font-semibold">Your usage</h2>
+                  <TimeRangePicker {...PROVIDER_RANGES} value={range} onChange={chooseRange} />
+                </div>
+                {report.jobs === 0 ? (
+                  <p className="rounded-xl border border-dashed bg-card px-4 py-6 text-sm text-muted-foreground">
+                    No jobs in this workspace ran on {info.name} in {rangePhrase(range)}. Once one
+                    does, its numbers show up here.
+                  </p>
+                ) : (
+                  <>
+                    <SectionBoundary>
+                      <Totals report={report} />
+                    </SectionBoundary>
+                    <SectionBoundary>
+                      <ProviderTrendsCard
+                        provider={provider}
+                        range={range}
+                        metric={search.chart ?? "wait"}
+                        percentile={search.p ?? 50}
+                        onMetric={(chart) => setSearch({ chart: unlessDefault(chart, "wait") })}
+                        onPercentile={(p) => setSearch({ p: unlessDefault(p, 50) })}
+                      />
+                    </SectionBoundary>
+                    <SectionBoundary>
+                      <Runners report={report} />
+                    </SectionBoundary>
+                    <SectionBoundary>
+                      <Workflows report={report} />
+                    </SectionBoundary>
+                    <p className="text-xs text-muted-foreground">
+                      {costNote(report)} Costs are estimates at list prices (checked{" "}
+                      {report.pricesChecked}), before plan allowances or discounts.
+                    </p>
+                  </>
+                )}
+              </div>
+            )}
 
-      {show("pricing") && (
-        <SectionBoundary>
-          <ProviderPlans provider={provider} />
-        </SectionBoundary>
-      )}
-
-      {show("pricing") && (
-        <SectionBoundary>
-          {catalog.length ? (
-            <MachinePrices
-              provider={provider}
-              catalog={catalog}
-              runners={report.runners}
-              view={search.prices ?? "grid"}
-              onView={(view) => setSearch({ prices: unlessDefault(view, "grid") })}
-            />
-          ) : (
-            // Providers operators added have one price and no catalog.
-            <Prices prices={report.prices} />
-          )}
-        </SectionBoundary>
-      )}
-
-      {show("use") && !notSetUp && info.example && (
-        <div className="grid max-w-3xl gap-3">
-          <h2 className="font-semibold">Use it</h2>
-          <p className="text-sm text-muted-foreground">
-            Add a relay job in front of a job, and the <RouterLink /> sends it to {info.name} when{" "}
-            {info.name} is next in your runner order. Its jobs show up here a minute after they
-            finish.
-          </p>
-          <RelayYaml os={relayOs(catalog)} />
-        </div>
-      )}
-
-      {show("pricing") && (
-        <SectionBoundary>
-          <PriceChanges prices={report.prices} />
-        </SectionBoundary>
-      )}
+            {!notSetUp && info.example && (
+              <div className="grid max-w-3xl gap-3">
+                <h2 className="font-semibold">Use it</h2>
+                <p className="text-sm text-muted-foreground">
+                  Add a relay job in front of a job, and the <RouterLink /> sends it to {info.name}{" "}
+                  when {info.name} is next in your runner order. Its jobs show up here a minute
+                  after they finish.
+                </p>
+                <RelayYaml os={relayOs(catalog)} />
+              </div>
+            )}
+          </div>
+        )}
+      </div>
     </section>
-  );
-  if (v !== "c") return page;
-  return (
-    <div className="grid max-w-7xl items-start gap-8 lg:grid-cols-[minmax(0,1fr)_20rem]">
-      {page}
-      <RailC provider={provider} />
-    </div>
   );
 }
 
@@ -563,11 +563,6 @@ function Runners({ report }: { report: ProviderReport }) {
 }
 
 /** The workflows that sent the most jobs here. */
-function ProviderEvaluations({ provider }: { provider: string }) {
-  const recent = useRecentEvaluations(provider);
-  return recent ? <RecentEvaluations provider={provider} evaluations={recent} /> : null;
-}
-
 function Workflows({ report }: { report: ProviderReport }) {
   if (report.workflows.length === 0) return null;
   return (
