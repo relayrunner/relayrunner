@@ -355,35 +355,39 @@ function SetUp({
   const { name, example, setup } = providerInfo(provider);
   if (!example) return null;
   return (
-    <div className="grid max-w-3xl gap-3">
-      <h2 className="font-semibold">Set up</h2>
-      <p className="text-sm text-muted-foreground">
-        No jobs in this workspace have run on {name} yet. To send it one:
-      </p>
-      <ol className="grid list-decimal gap-3 pl-5 text-sm marker:text-muted-foreground">
-        {(setup || connectUrl) && (
+    <div className="grid max-w-3xl gap-8">
+      {connectUrl && (
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-card p-4">
+          <div className="grid gap-0.5">
+            <span className="font-medium">Connect {name}</span>
+            <span className="text-sm text-muted-foreground">
+              Install its GitHub App on your organization to start sending it jobs.
+            </span>
+          </div>
+          <ExternalLink href={connectUrl} primary>
+            Connect
+          </ExternalLink>
+        </div>
+      )}
+      <div className="grid gap-3">
+        <h2 className="font-semibold">Set up</h2>
+        <p className="text-sm text-muted-foreground">
+          No jobs in this workspace have run on {name} yet. To send it one:
+        </p>
+        <ol className="grid list-decimal gap-3 pl-5 text-sm marker:text-muted-foreground">
+          {setup && <li>{setup}</li>}
           <li>
-            <div className="grid justify-items-start gap-2.5">
-              <span>{setup ?? `Install ${name}'s GitHub App on your organization.`}</span>
-              {connectUrl && (
-                <ExternalLink href={connectUrl} primary>
-                  {`Connect ${name}`}
-                </ExternalLink>
-              )}
+            Add {name} to your runner order on the <RouterLink /> page.
+          </li>
+          <li>
+            <div className="grid gap-2.5">
+              <span>Add a relay job in front of the job, and run the job from its output.</span>
+              <RelayYaml os={os} />
             </div>
           </li>
-        )}
-        <li>
-          Add {name} to your runner order on the <RouterLink /> page.
-        </li>
-        <li>
-          <div className="grid gap-2.5">
-            <span>Add a relay job in front of the job, and run the job from its output.</span>
-            <RelayYaml os={os} />
-          </div>
-        </li>
-        <li>Its jobs show up here, with their cost, a minute after they finish.</li>
-      </ol>
+          <li>Its jobs show up here, with their cost, a minute after they finish.</li>
+        </ol>
+      </div>
     </div>
   );
 }
