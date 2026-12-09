@@ -17,7 +17,7 @@ case "${1:-}" in
     # SIGTERM can leave dockerd hanging for 10s or more in a Modal VM, so this kills it outright.
     # That's a crash as far as Docker is concerned: its metadata (BoltDB, json files written by
     # rename) is crash-safe, and the page cache still holds every write, so the data dir is
-    # consistent to copy or snapshot afterwards. The next dockerd start recovers it as after a crash.
+    # consistent to copy afterwards. The next dockerd start recovers it as after a crash.
     pgrep -x dockerd >/dev/null || exit 0
     ids=$(docker ps -q 2>/dev/null); [ -n "$ids" ] && docker kill $ids >/dev/null 2>&1
     pkill -9 -x dockerd; pkill -9 -x containerd; pkill -9 -f containerd-shim 2>/dev/null

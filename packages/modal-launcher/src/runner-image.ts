@@ -5,7 +5,7 @@
 // (images/ci-docker), so a workspace never has to publish anything itself.
 //
 // Modal keys built layers by their definition, so after the first job builds it, every later start
-// on the same base reuses it. scripts/publish-image.ts publishes the same layer for experiments.
+// on the same base reuses it.
 import { readFileSync } from "node:fs";
 import type { App, Image, ModalClient } from "modal";
 import type { ImageSource } from "./protocol.ts";
@@ -13,15 +13,7 @@ import type { ImageSource } from "./protocol.ts";
 export const DEFAULT_BASE = "ghcr.io/actions/actions-runner:2.338.2";
 const DOCKER = "27.5.1";
 const BUILDX = "0.21.2";
-const FILES = [
-  "start.sh",
-  "dockerd.sh",
-  "restore.sh",
-  "save.sh",
-  "fingerprint.sh",
-  "snapshot-status.sh",
-  "snapshot-save.sh",
-];
+const FILES = ["start.sh", "dockerd.sh"];
 
 const NO_RUNNER =
   "The image has no GitHub runner at /home/runner/run.sh. Build it FROM ghcr.io/actions/actions-runner.";

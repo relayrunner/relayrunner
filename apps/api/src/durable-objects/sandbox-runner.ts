@@ -175,10 +175,8 @@ export class SandboxRunner extends DurableObject<Env> {
   }
 
   // Whether the job may write the cache back, decided here rather than in the sandbox: only a
-  // push, schedule or manual run on the repo's default branch, from the repo itself. A workflow
-  // that names the provider directly can also opt in with `modal-cache-save` (experiments).
+  // push, schedule or manual run on the repo's default branch, from the repo itself.
   private async maySave(token: string, work: SandboxWork) {
-    if (work.labels.some((label) => label.toLowerCase() === "modal-cache-save")) return true;
     try {
       const [run, repo] = await Promise.all([
         getJson<RunTrust>(token, `/repos/${work.repo}/actions/runs/${work.runId}`),

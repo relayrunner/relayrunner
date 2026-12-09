@@ -7,7 +7,7 @@ export const MODAL_PORT = 8080;
 // The Modal app, in the workspace's own Modal account, that every runner sandbox belongs to.
 export const MODAL_APP = "relayrunner";
 
-// Where volume mode mounts the repo's cache. Not /cache, where the ci-docker image's own hooks look.
+// Where volume mode mounts the repo's cache.
 export const CACHE_VOLUME_PATH = "/relayrunner-cache";
 
 /** A Modal token, as `modal token new` makes it. */
@@ -55,30 +55,16 @@ export interface StartRequest {
   workspaceId: string;
   jobId: number;
   jitConfig: string;
-  // A registry tag, an Image published under a name in the workspace's Modal account, or `runner`:
-  // the workspace's image setting (a Modal Image name or id, a registry tag, or null for GitHub's
+  // The workspace's image setting (a Modal Image name or id, a registry tag, or null for GitHub's
   // runner image) with the runner setup layered on top (src/runner-image.ts).
-  image: string | { name: string } | { runner: string | null; source?: ImageSource | null };
-  // Modal's VM runtime instead of gVisor.
+  image: { runner: string | null; source?: ImageSource | null };
+  // Modal's VM runtime instead of gVisor, for jobs that need Docker.
   runtime?: "vm";
-  // Modal's alpha Docker support on gVisor.
-  docker?: boolean;
-  // Mount path -> Volume name, created when missing.
-  volumes?: Record<string, string>;
-  // This job may save the repo's cache (a trusted ref). Sets RELAYRUNNER_CACHE_SAVE=1 for the
-  // image's hooks, and in snapshot mode lets the launcher take the snapshot.
-  cacheSave?: boolean;
-  // Snapshot mode: mount the Image published under this name at /var/lib/docker before the job,
-  // and with cacheSave, snapshot that directory after it and publish it under the same name.
-  snapshotCache?: { name: string };
   // Volume mode: mount the repo's cache Volume (Volume v2, created when missing) at CACHE_VOLUME_PATH,
   // read-only unless the job may save. The cache action unpacks and packs tarballs on it inside the
   // sandbox; after the runner exits the launcher's command syncs it, so writes land before the
   // sandbox stops. Nothing runs outside the sandbox during the job.
   cacheVolume?: { name: string; readOnly: boolean };
-  // Run the cache agent for the job (see server.ts): mounts and snapshots that the cache action asks
-  // for, under Image names that start with prefix (one per repo).
-  cacheAgent?: { prefix: string };
   cpu: number;
   memoryMiB: number;
   timeoutMs: number;

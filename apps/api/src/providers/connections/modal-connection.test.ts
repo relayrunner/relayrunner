@@ -5,12 +5,7 @@ import { createDb, schema } from "../../db/index.ts";
 import type { Env } from "../../env.ts";
 import * as testing from "../../testing.ts";
 import { modalAccount } from "./modal-connection.ts";
-import {
-  FULL_WAIT_MS,
-  MODAL_RUNNER_IMAGE,
-  modalOptions,
-  retryWhenFull,
-} from "../../routing/modal-runner.ts";
+import { FULL_WAIT_MS, retryWhenFull } from "../../routing/modal-runner.ts";
 import { modalStart } from "../../sandboxes/modal.ts";
 import type { SandboxSpec } from "../../sandboxes/adapter.ts";
 import { mayRoutedJobSave } from "../../routing/sandbox-runner.ts";
@@ -320,30 +315,12 @@ describe("Modal runner decisions", () => {
     expect(modalStart({ ...spec, docker: false, cache: null })).toEqual({
       image: { runner: null },
     });
-    // A workflow that names relayrunner-modal itself still picks options with labels.
-    expect(modalStart({ ...spec, labels: ["relayrunner-modal", "modal-vm"] })).toEqual({
-      image: MODAL_RUNNER_IMAGE,
-      runtime: "vm",
-    });
+    // A workflow that names relayrunner-modal itself gets the same sandbox.
+    expect(modalStart({ ...spec, labels: ["relayrunner-modal"] })).toEqual(modalStart(spec));
   });
 
   test("waits out a full pool for a while, then gives up", () => {
     expect(retryWhenFull(0, 1_000)).toBe("retry");
     expect(retryWhenFull(0, FULL_WAIT_MS)).toBe("give_up");
-  });
-
-  test("labels pick the image, runtime, Docker and a cache volume per repo", () => {
-    expect(modalOptions(["relayrunner-modal"], "acme/app")).toEqual({ image: MODAL_RUNNER_IMAGE });
-    expect(
-      modalOptions(
-        ["relayrunner-modal", "modal-image-ci-docker", "modal-vm", "modal-docker", "modal-cache"],
-        "Acme/My.App",
-      ),
-    ).toEqual({
-      image: { name: "ci-docker" },
-      runtime: "vm",
-      docker: true,
-      volumes: { "/cache": "relayrunner-cache-acme--my.app" },
-    });
   });
 });
