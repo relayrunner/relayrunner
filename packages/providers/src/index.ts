@@ -352,7 +352,7 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     name: "Modal",
     summary:
       "Sandboxes in your own Modal account. RelayRunner starts one per job with its runner, and Modal bills you.",
-    labels: "relayrunner-modal-<cpus>cpu-<id>, one per job",
+    labels: "relayrunner-modal-*",
     dashboardUrl: "https://modal.com/apps",
     docsUrl: "https://modal.com/docs/guide/sandboxes",
     hidden: true,

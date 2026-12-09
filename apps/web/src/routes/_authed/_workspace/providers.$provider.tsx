@@ -62,8 +62,8 @@ import { rangePhrase, type TimeRange } from "@/lib/time-range";
 import { usePageTitle } from "@/lib/page-title";
 import { PageTabs, type Tab, viewOf } from "@/components/page-tabs";
 import { canManage } from "@/lib/roles";
-import { useFlag } from "@/lib/flags";
-import { ConnectionTab, SetupChip } from "@/features/provider/connection-tab";
+import { useFlag } from "@/lib/use-flag";
+import { ConnectionTab, ReconnectBanner, SetupChip } from "@/features/provider/connection-tab";
 import { EvaluationsTab } from "@/features/provider/evaluations-tab";
 import { setupStatus, useProviderSetup } from "@/features/provider/setup";
 
@@ -160,16 +160,18 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
   const connectUrl = providerPlans(provider)?.connectUrl;
   // Hosted providers with a label per size can run a workflow as an evaluation.
   const evaluable = provider !== "github" && evaluationSizes(provider).length > 0;
+  const { current } = Route.useRouteContext();
+  const { setup, update, updateModal } = useProviderSetup(current.workspace.id);
+  const status = setup && setupStatus(setup, provider, report.jobs > 0 || !unused);
   // A sandbox provider bills by the second in the workspace's own account: no runner prices here.
   const tabs = TABS.filter(
     (tab) =>
       (evaluable || tab.value !== "evaluations") &&
       (!isSandboxProvider(provider) || tab.value !== "pricing"),
+  ).map((tab) =>
+    tab.value === "connection" && status?.rejected ? { ...tab, warning: true } : tab,
   );
   const view = tabs.find((tab) => tab.value === search.view)?.value ?? "overview";
-  const { current } = Route.useRouteContext();
-  const { setup, update, updateModal } = useProviderSetup(current.workspace.id);
-  const status = setup && setupStatus(setup, provider, report.jobs > 0 || !unused);
 
   function chooseRange(next: TimeRange) {
     setSearch(toSearch(next));
@@ -193,7 +195,7 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-2xl leading-tight font-bold tracking-[-0.01em]">{info.name}</h1>
               <TrustLabel provider={info} />
-              {status && <SetupChip status={status} />}
+              {status && <SetupChip provider={provider} status={status} />}
             </div>
             <p className="text-muted-foreground">{info.summary}</p>
           </div>
@@ -255,6 +257,14 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
 
         {view === "overview" && (
           <div className="grid gap-8">
+            {status && (
+              <ReconnectBanner
+                provider={provider}
+                status={status}
+                signIn={!!setup && (setup.signIn as string[]).includes(provider)}
+                manager={canManage(current.role)}
+              />
+            )}
             {notSetUp && isSandboxProvider(provider) ? (
               <SandboxSetUp
                 provider={provider}

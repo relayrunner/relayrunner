@@ -88,6 +88,8 @@ export type SetupStatus = {
   account: ProviderConnection | undefined;
   /** A sandbox provider's account (Modal's token), or undefined for every other provider. */
   sandbox: { connected: boolean } | undefined;
+  /** The provider stopped accepting the account link's token, so it needs reconnecting. */
+  rejected: boolean;
   /** Its steps in the runner order, 1-based, with the step itself. */
   steps: { position: number; step: RunnerStep }[];
   done: number;
@@ -105,12 +107,13 @@ export function setupStatus(setup: ProviderSetup, provider: string, ran: boolean
   const account = isBillingProvider(provider)
     ? setup.connections.find((c) => c.provider === provider)
     : undefined;
+  const rejected = account?.failure === "token_rejected";
   const steps = setup.steps.flatMap((step, i) =>
     step.key === provider ? [{ position: i + 1, step }] : [],
   );
   const parts = [
     ...(needsApp ? [app === true] : []),
-    ...(account ? [account.connected] : []),
+    ...(account ? [account.connected && !rejected] : []),
     ...(sandbox ? [sandbox.connected] : []),
     steps.length > 0,
   ];
@@ -118,6 +121,7 @@ export function setupStatus(setup: ProviderSetup, provider: string, ran: boolean
     app,
     account,
     sandbox,
+    rejected,
     steps,
     done: parts.filter(Boolean).length,
     total: parts.length,
