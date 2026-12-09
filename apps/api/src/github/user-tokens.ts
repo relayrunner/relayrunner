@@ -10,13 +10,38 @@
  * getAccessToken fails the way it means to (userGitHubToken reads that as "no token") and the log
  * says why GitHub refused.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { and, eq } from "drizzle-orm";
+import { symmetricDecrypt, symmetricEncrypt } from "better-auth/crypto";
 import { getOAuth2Tokens, refreshAccessTokenRequest, type OAuth2Tokens } from "better-auth/oauth2";
 import { type Db, schema } from "../db/index.ts";
 import { isRetryable } from "../db/retry.ts";
 import { log } from "../log.ts";
 
 const TOKEN_ENDPOINT = "https://github.com/login/oauth/access_token";
+
+/**
+ * The tokens are encrypted in D1 (Better Auth's encryptOAuthTokens, keyed by BETTER_AUTH_SECRET),
+ * so a copy of the database can't act as anyone. Rows from before that are still plain text until
+ * the next renewal or the operator reseal_secrets action; both functions read either.
+ */
+export const sealGitHubToken = (secret: string, token: string) =>
+  symmetricEncrypt({ key: secret, data: token });
+
+export async function openGitHubToken(secret: string, stored: string) {
+  return isSealedGitHubToken(stored) ? symmetricDecrypt({ key: secret, data: stored }) : stored;
+}
+
+/** Better Auth's own test (isLikelyEncrypted): GitHub's tokens have an underscore, so never pass. */
+export const isSealedGitHubToken = (stored: string) =>
+  stored.startsWith("$ba$") || (stored.length % 2 === 0 && /^[0-9a-f]+$/i.test(stored));
+
+/** The account whose tokens are being renewed, so saveRenewedTokens knows which row to write. */
+const renewing = new AsyncLocalStorage<string>();
+
+/** Run Better Auth's getAccessToken for `accountId`, so a renewal saves to that row first. */
+export const renewingAccount = <T>(accountId: string, run: () => Promise<T>) =>
+  renewing.run(accountId, run);
 
 /** GitHub refused to renew a user token. `reason` is GitHub's `error`, e.g. bad_refresh_token. */
 export class GitHubRefreshError extends Error {
@@ -31,7 +56,7 @@ export class GitHubRefreshError extends Error {
  * saves the new tokens itself before handing them back (saveRenewedTokens).
  */
 export function refreshGitHubToken(
-  options: { clientId: string; clientSecret: string; db?: Db },
+  options: { clientId: string; clientSecret: string; db?: Db; secret?: string },
   fetcher: typeof fetch = fetch,
 ) {
   return async (refreshToken: string): Promise<OAuth2Tokens> => {
@@ -57,7 +82,9 @@ export function refreshGitHubToken(
       throw new GitHubRefreshError(reason);
     }
     const tokens = getOAuth2Tokens(data);
-    if (options.db) await saveRenewedTokens(options.db, refreshToken, tokens);
+    const accountId = renewing.getStore();
+    if (options.db && options.secret && accountId)
+      await saveRenewedTokens(options.db, options.secret, accountId, refreshToken, tokens);
     return tokens;
   };
 }
@@ -68,30 +95,39 @@ const SAVE_RETRY_MS = [300, 1000, 3000];
  * GitHub retires a refresh token the moment it hands out the next one, so renewed tokens that
  * never reach D1 leave the person signed out until they sign in again. Better Auth saves them
  * once, with no retry, after this returns; this saves them first and retries a transient D1
- * failure. It's safe to repeat: it only matches the row still holding the old refresh token, so a
- * write D1 ran but reported as failed matches nothing the second time. Tokens are stored as
- * GitHub sends them (Better Auth's encryptOAuthTokens is off). A save that still fails is logged
- * and left to Better Auth's own write.
+ * failure. It's safe to repeat: it only writes while the row still holds the old refresh token, so
+ * a write D1 ran but reported as failed is left alone the second time. A save that still fails is
+ * logged and left to Better Auth's own write.
  */
-async function saveRenewedTokens(db: Db, oldRefreshToken: string, tokens: OAuth2Tokens) {
+async function saveRenewedTokens(
+  db: Db,
+  secret: string,
+  accountId: string,
+  oldRefreshToken: string,
+  tokens: OAuth2Tokens,
+) {
   for (let attempt = 0; ; attempt++) {
     try {
+      const [row] = await db
+        .select({ refreshToken: schema.account.refreshToken })
+        .from(schema.account)
+        .where(eq(schema.account.id, accountId))
+        .limit(1);
+      if (!row?.refreshToken) return;
+      if ((await openGitHubToken(secret, row.refreshToken)) !== oldRefreshToken) return;
       await db
         .update(schema.account)
         .set({
-          accessToken: tokens.accessToken,
+          accessToken: tokens.accessToken && (await sealGitHubToken(secret, tokens.accessToken)),
           accessTokenExpiresAt: tokens.accessTokenExpiresAt,
           ...(tokens.refreshToken && {
-            refreshToken: tokens.refreshToken,
+            refreshToken: await sealGitHubToken(secret, tokens.refreshToken),
             refreshTokenExpiresAt: tokens.refreshTokenExpiresAt,
           }),
           updatedAt: new Date(),
         })
         .where(
-          and(
-            eq(schema.account.providerId, "github"),
-            eq(schema.account.refreshToken, oldRefreshToken),
-          ),
+          and(eq(schema.account.id, accountId), eq(schema.account.refreshToken, row.refreshToken)),
         );
       return;
     } catch (error) {

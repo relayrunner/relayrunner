@@ -49,6 +49,7 @@ Each change takes two calls. The first only previews: it says what would change 
 | `set_operator`        | Grants or revokes a user's operator role (never your own)                             |
 | `pause_routing`       | Pauses a workspace's routing: its jobs run on their GitHub-hosted label until resumed |
 | `check_price_file`    | Runs the price check for one provider now                                             |
+| `reseal_secrets`      | Seals stored secrets again with the newest key, after a key rotation                  |
 
 All are D1 or R2 reads in `apps/api/src/operator/ops-lookups.ts`, sharing code with the Admin pages and the digest. None calls GitHub or the Router.
 
