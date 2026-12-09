@@ -92,6 +92,7 @@ import { Seal } from "@/components/provider-trust";
 import { previewRoute, type StepVerdict } from "@/lib/route-preview";
 import { saveRunnerOrder } from "@/lib/runner-order";
 import { cn } from "@/lib/utils";
+import { EndOfLine, SaveConsequence, proto } from "@/components/dead-end-proto";
 
 type SaveStatus =
   | { kind: "idle" }
@@ -298,6 +299,7 @@ export function RunnerOrderEditor({
               </div>
             </SortableContext>
           </DndContext>
+          {(proto() === "a" || proto() === "ok" || proto() === "save") && <EndOfLine ok={proto() === "ok"} />}
 
           {editable && (
             <DropdownMenu>
@@ -364,6 +366,7 @@ export function RunnerOrderEditor({
         {aside}
       </div>
 
+      {proto() === "save" && <SaveConsequence />}
       {(dirty || status.kind !== "idle") && (
         <div
           className={cn(
