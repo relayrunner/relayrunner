@@ -796,15 +796,36 @@
     {
       "idx": 113,
       "version": "6",
-      "when": 1796762369987,
-      "tag": "20261208203929_agent_issuer",
+      "when": 1796693576698,
+      "tag": "20261208013256_modal_connection",
       "breakpoints": true
     },
     {
       "idx": 114,
       "version": "6",
-      "when": 1796764900569,
-      "tag": "20261208212140_repo_activity",
+      "when": 1796761780545,
+      "tag": "20261208202940_modal_connection_image",
+      "breakpoints": true
+    },
+    {
+      "idx": 115,
+      "version": "6",
+      "when": 1796762369987,
+      "tag": "20261208203929_agent_issuer",
+      "breakpoints": true
+    },
+    {
+      "idx": 116,
+      "version": "6",
+      "when": 1796798719492,
+      "tag": "20261209064519_modal_connection_image_source",
+      "breakpoints": true
+    },
+    {
+      "idx": 117,
+      "version": "6",
+      "when": 1796850000000,
+      "tag": "20261209210000_repo_activity",
       "breakpoints": true
     }
   ]

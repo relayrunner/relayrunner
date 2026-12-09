@@ -43,6 +43,9 @@ import { wellKnown } from "./auth/well-known.ts";
 
 export { ContainerRunner } from "./durable-objects/container-runner.ts";
 export { BlacksmithSyncer } from "./durable-objects/blacksmith-syncer.ts";
+export { ModalLauncher } from "./durable-objects/modal-launcher.ts";
+// The Durable Object binding keeps the name it had when Modal was the only sandbox provider.
+export { SandboxRunner as ModalRunner } from "./durable-objects/sandbox-runner.ts";
 export { LintRunner } from "./durable-objects/lint-runner.ts";
 export { MachineLink } from "./durable-objects/machine-link.ts";
 export { PickRunner } from "./durable-objects/pick-runner.ts";

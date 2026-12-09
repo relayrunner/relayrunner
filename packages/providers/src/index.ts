@@ -30,6 +30,7 @@ export const PROVIDER_IDS = [
   "jog",
   "github",
   "cloudflare",
+  "modal",
   "other",
 ] as const;
 
@@ -345,6 +346,17 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     setup:
       "Container runners are in early access. Email feedback@relayrunner.app to turn them on for your organization.",
   },
+  // A sandbox provider (sandbox.ts): RelayRunner starts each job's runner in the workspace's own
+  // Modal account, with the token it connected. Hidden until it's released (`provider-modal`).
+  modal: {
+    name: "Modal",
+    summary:
+      "Sandboxes in your own Modal account. RelayRunner starts one per job with its runner, and Modal bills you.",
+    labels: "relayrunner-modal-*",
+    dashboardUrl: "https://modal.com/apps",
+    docsUrl: "https://modal.com/docs/guide/sandboxes",
+    hidden: true,
+  },
   other: {
     name: "Other",
     summary: "Labels RelayRunner doesn't recognise yet: another service, or a custom runner.",
@@ -570,3 +582,4 @@ export {
   startsAt,
   twoVcpuMinute,
 } from "./plans.ts";
+export { isSandboxProvider, SANDBOX_PROVIDER_IDS, type SandboxProviderId } from "./sandbox-ids.ts";

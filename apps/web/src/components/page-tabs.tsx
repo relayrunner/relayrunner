@@ -1,7 +1,13 @@
 import { Link } from "@tanstack/react-router";
+import { TriangleAlertIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-export type Tab<V extends string> = { value: V; label: string };
+export type Tab<V extends string> = {
+  value: V;
+  label: string;
+  /** Something on the tab needs fixing: a warning icon beside its label. */
+  warning?: boolean;
+};
 
 // The pages with tabs. The sidebar lists these under each page's name, so keep them here and not in
 // the route files, which load on their own.
@@ -48,13 +54,16 @@ export function PageTabs<V extends string>({ tabs, value }: { tabs: readonly Tab
             search={{ view: index === 0 ? undefined : tab.value } as never}
             aria-current={active ? "page" : undefined}
             className={cn(
-              "border-b-2 pb-2 text-sm whitespace-nowrap transition-colors",
+              "flex items-center gap-1.5 border-b-2 pb-2 text-sm whitespace-nowrap transition-colors",
               active
                 ? "border-foreground font-medium text-foreground"
                 : "border-transparent text-muted-foreground hover:text-foreground",
             )}
           >
             {tab.label}
+            {tab.warning && (
+              <TriangleAlertIcon aria-label="Needs attention" className="size-3.5 text-run" />
+            )}
           </Link>
         );
       })}

@@ -48,6 +48,7 @@ import { cn } from "@/lib/utils";
 import { getRepoRunnerOrder, getRunnerOrder } from "@/lib/runner-order";
 import { textParam, useSetSearch } from "@/lib/search-params";
 import { allFreeMinutesQuery } from "@/lib/free-minutes";
+import { rejectedTokensQuery } from "@/lib/provider-connections";
 import { loadPage, pageQuery, queryClient } from "@/lib/query";
 import { formatTime } from "@/lib/time-zone";
 import { getProviderSpend } from "@/lib/provider-spend";
@@ -103,6 +104,8 @@ function RouterPage() {
   const loaded = Route.useLoaderData();
   // Blacksmith's and Groundbox's free minutes, for their steps' limits.
   const freeMinutes = useQuery(allFreeMinutesQuery).data;
+  // Providers that stopped accepting their token, so their steps warn.
+  const rejectedTokens = useQuery(rejectedTokensQuery).data;
   const { current } = Route.useRouteContext();
   // Owners and admins change the order (#134); members read it. The API refuses a member's save.
   const editable = canManage(current.role);
@@ -203,6 +206,7 @@ function RouterPage() {
             machines={machines}
             accounts={loaded.accounts}
             freeMinutes={freeMinutes}
+            rejectedTokens={rejectedTokens}
             installedApps={installedApps}
             spend={loaded.spend}
             above={

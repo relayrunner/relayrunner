@@ -4,6 +4,8 @@ import type { ArchivedJob, ArchivedRun } from "./ingest/archive.ts";
 import type { AccessEnv } from "@relayrunner/access";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import type { BlacksmithSyncer } from "./durable-objects/blacksmith-syncer.ts";
+import type { ModalLauncher } from "./durable-objects/modal-launcher.ts";
+import type { SandboxRunner } from "./durable-objects/sandbox-runner.ts";
 import type { ContainerRunner } from "./durable-objects/container-runner.ts";
 import type { LintRunner } from "./durable-objects/lint-runner.ts";
 import type { MachineLink } from "./durable-objects/machine-link.ts";
@@ -70,6 +72,11 @@ export interface Env extends AccessEnv {
   // Blacksmith's CLI in a container, to read a workspace's Blacksmith usage
   // (src/durable-objects/blacksmith-syncer.ts). Optional so tests run without it.
   BLACKSMITH_SYNCER?: DurableObjectNamespace<BlacksmithSyncer>;
+  // Modal's SDK in a container, one per workspace, to start runner sandboxes in the workspace's own
+  // Modal account (src/durable-objects/modal-launcher.ts), and one SandboxRunner per job on a
+  // sandbox provider's label (src/durable-objects/sandbox-runner.ts). Optional so tests run without.
+  MODAL_LAUNCHER?: DurableObjectNamespace<ModalLauncher>;
+  MODAL_RUNNER?: DurableObjectNamespace<SandboxRunner>;
 
   // Per user and agent grant: caps agent-token requests (middleware/session.ts), from the MCP
   // server or a client calling the API directly. Optional so tests run without it.

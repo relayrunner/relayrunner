@@ -3,6 +3,7 @@
 import type { DeviceKind, Environment } from "@relayrunner/api-types";
 import { and, inArray } from "drizzle-orm";
 import { runnerSize } from "@relayrunner/providers";
+import { SANDBOX_PROVIDERS, sandboxOfLabels } from "@relayrunner/providers/sandbox";
 import { INSTANCE, usesContainerRunner } from "../routing/container-runner.ts";
 import { type Db, schema } from "../db/index.ts";
 import { cloudProviderFor, isGitHubHostedLabel } from "../providers/catalog/cloud-providers.ts";
@@ -40,6 +41,19 @@ export function environmentFor(
       "cloudflare",
       INSTANCE,
     );
+  // A sandbox provider's job (Modal): the Router answers a one-time label per job, so the
+  // environment is the provider and the size it chose, not the label.
+  const sandbox = sandboxOfLabels(labels);
+  if (sandbox) {
+    const name = SANDBOX_PROVIDERS[sandbox.provider].name;
+    const { cpus } = sandbox;
+    return {
+      key: `${sandbox.provider}:${cpus}cpu`,
+      label: `${name} ${cpus} vCPU`,
+      detail: name,
+      size: { vcpus: cpus, memoryGb: cpus * 2 },
+    };
+  }
   const lower = labels.map((label) => label.toLowerCase());
   // Including the ones operators added in the admin (loaded per request and per queue batch, provider-catalog.ts).
   const provider = cloudProviderFor(lower, currentProviders());

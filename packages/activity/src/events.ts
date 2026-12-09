@@ -103,6 +103,10 @@ export const SKIP_REASONS = [
   "provider_no_access",
   // Someone turned the step off for now in the runner order; it keeps its place and caps.
   "turned_off",
+  // A sandbox provider (Modal) whose workspace pool already runs as many sandboxes as its
+  // connection allows (in the step's `sandbox`). A later step takes the job; when none can, the
+  // job waits on this provider for a free sandbox instead.
+  "sandbox_full",
   // The workspace passed its relay limit for the minute or the UTC day (in the step's `usage`), so
   // only a GitHub-hosted step in its runner order takes its jobs until the window resets.
   "usage_limit",
@@ -138,6 +142,7 @@ export const MOVE_REASONS: Record<SkipReason, MoveReason | null> = {
   provider_no_access: "unhealthy",
   turned_off: null,
   usage_limit: "limit",
+  sandbox_full: "limit",
 };
 
 // Why RelayRunner retried a job: its runner failed it, not its own steps.
@@ -287,6 +292,8 @@ export const RouteWalk = z.object({
       held: ProviderHeld.optional(),
       // usage_limit: the workspace's relay limit it passed.
       usage: UsageOver.optional(),
+      // sandbox_full: the sandboxes the workspace's pool runs, and its limit.
+      sandbox: z.object({ running: z.number(), max: z.number() }).optional(),
       // provider_no_access: why the provider can't run the job's repo.
       access: ProviderAccess.optional(),
       // provider_unhealthy: how many jobs in a row weren't picked up, and when the next trial goes.
