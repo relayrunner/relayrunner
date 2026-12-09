@@ -1,6 +1,7 @@
 import {
   BILLING_PROVIDER_IDS,
   dayMs,
+  isSandboxProvider,
   priceAt,
   providerPlans,
   type RatePrices,
@@ -61,6 +62,7 @@ import { rangePhrase, type TimeRange } from "@/lib/time-range";
 import { usePageTitle } from "@/lib/page-title";
 import { PageTabs, type Tab, viewOf } from "@/components/page-tabs";
 import { canManage } from "@/lib/roles";
+import { useFlag } from "@/lib/flags";
 import { ConnectionTab, SetupChip } from "@/features/provider/connection-tab";
 import { EvaluationsTab } from "@/features/provider/evaluations-tab";
 import { setupStatus, useProviderSetup } from "@/features/provider/setup";
@@ -136,7 +138,9 @@ export const Route = createFileRoute("/_authed/_workspace/providers/$provider")(
 // Keyed by provider, so moving to another provider's page starts from its own loaded report.
 function ProviderPage() {
   const loaded = Route.useLoaderData();
-  if (!loaded) return <PageNotFound />;
+  // Modal isn't released: its page is there only behind its flag.
+  const modal = useFlag("provider-modal");
+  if (!loaded || (loaded.report.provider === "modal" && !modal)) return <PageNotFound />;
   const { report, unused } = loaded;
   return <ProviderBody key={report.provider} first={report} unused={unused} />;
 }
@@ -156,10 +160,15 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
   const connectUrl = providerPlans(provider)?.connectUrl;
   // Hosted providers with a label per size can run a workflow as an evaluation.
   const evaluable = provider !== "github" && evaluationSizes(provider).length > 0;
-  const tabs = evaluable ? TABS : TABS.filter((tab) => tab.value !== "evaluations");
+  // A sandbox provider bills by the second in the workspace's own account: no runner prices here.
+  const tabs = TABS.filter(
+    (tab) =>
+      (evaluable || tab.value !== "evaluations") &&
+      (!isSandboxProvider(provider) || tab.value !== "pricing"),
+  );
   const view = tabs.find((tab) => tab.value === search.view)?.value ?? "overview";
   const { current } = Route.useRouteContext();
-  const { setup, update } = useProviderSetup(current.workspace.id);
+  const { setup, update, updateModal } = useProviderSetup(current.workspace.id);
   const status = setup && setupStatus(setup, provider, report.jobs > 0 || !unused);
 
   function chooseRange(next: TimeRange) {
@@ -215,6 +224,7 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
             manager={canManage(current.role)}
             organization={current.installations[0]?.accountLogin ?? null}
             onConnection={update}
+            onModal={updateModal}
           />
         )}
 

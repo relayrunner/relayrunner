@@ -105,6 +105,9 @@ describe("environmentFor", () => {
       "2cpu-linux-x64",
     ],
     [["runs-on=123456", "family=m8"], "Default", null, "runs-on:custom", "custom"],
+    // A Modal sandbox's one-time label is named by the size the Router chose.
+    [["relayrunner-modal-4cpu-a1b2c3d4e5f6"], null, null, "modal:4cpu", "Modal 4 vCPU"],
+    [["relayrunner-modal"], null, null, "modal:relayrunner-modal", "relayrunner-modal"],
     // Labels nothing recognises are Other, wherever the runner sat.
     [["gpu-a10"], "Default", null, "other:gpu-a10", "gpu-a10"],
     [["mystery"], null, null, "other:mystery", "mystery"],
@@ -118,6 +121,7 @@ describe("environmentFor", () => {
     [["relayrunner-container"], "Default Public", { vcpus: 0.5, memoryGb: 4 }],
     [["blacksmith-4vcpu-ubuntu-2404"], null, { vcpus: 4 }],
     [["runs-on=123456/runner=2cpu-linux-x64/spot=false"], "Default", { vcpus: 2 }],
+    [["relayrunner-modal-4cpu-a1b2c3d4e5f6"], null, { vcpus: 4, memoryGb: 8 }],
     [["macos-15"], null, undefined],
     [["namespace-profile-integration-tests"], "Default", undefined],
     [["self-hosted", "linux"], null, undefined],

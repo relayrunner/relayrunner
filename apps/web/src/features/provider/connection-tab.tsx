@@ -12,6 +12,8 @@ import { Button } from "@/components/ui/button";
 import { providerInfo } from "@/lib/provider-catalog";
 import type { ProviderConnection } from "@/lib/provider-connections";
 import { cn } from "@/lib/utils";
+import { ModalCard } from "@/components/modal-card";
+import type { ModalConnection } from "@/lib/modal";
 import { AccountConnection } from "./account";
 import { type ProviderSetup, type SetupStatus, setupStatus } from "./setup";
 
@@ -81,6 +83,7 @@ export function ConnectionTab({
   manager,
   organization,
   onConnection,
+  onModal,
 }: {
   provider: string;
   /** Undefined while it loads. */
@@ -91,6 +94,8 @@ export function ConnectionTab({
   /** The GitHub account this workspace is installed on. */
   organization: string | null;
   onConnection: (connection: ProviderConnection) => void;
+  /** After the Modal account changes. */
+  onModal: (connection: ModalConnection) => void;
 }) {
   const info = providerInfo(provider);
   const { name } = info;
@@ -99,7 +104,18 @@ export function ConnectionTab({
   const connectUrl = providerPlans(provider)?.connectUrl;
   return (
     <div className="grid max-w-4xl">
-      {provider !== "github" && (
+      {status.sandbox && (
+        <Row
+          title="Account"
+          detail={`Your own ${name} account, where RelayRunner starts a sandbox for each job. ${name} bills you.`}
+        >
+          <SectionBoundary>
+            <ModalCard manager={manager} onChange={onModal} />
+          </SectionBoundary>
+        </Row>
+      )}
+
+      {provider !== "github" && !status.sandbox && (
         <Row title="GitHub App" detail={`Runs the jobs that ask for ${name}'s labels.`}>
           <p className="flex items-center gap-2 text-sm">
             <Mark done={status.app === true} />

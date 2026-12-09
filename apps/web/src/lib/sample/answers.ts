@@ -335,8 +335,27 @@ const ANSWERS: [RegExp, Answer][] = [
       tokenId: "ak-sample1234",
       secretHint: "9f3a",
       environment: null,
-      image: null,
+      image: "acme-ci:v3",
+      imageSource: "modal",
       maxSandboxes: 5,
+    }),
+  ],
+  [
+    /^\/modal\/environments$/,
+    () => ({
+      items: [
+        { name: "main", default: true },
+        { name: "ci", default: false },
+      ],
+    }),
+  ],
+  [
+    /^\/modal\/images$/,
+    () => ({
+      items: [
+        { name: "acme-ci:v3", updatedAt: Date.now() / 1000 - 3600 },
+        { name: "acme-ci:v2", updatedAt: Date.now() / 1000 - 9 * 86400 },
+      ],
     }),
   ],
   [/^\/log-bucket$/, () => sampleLogBucket()],

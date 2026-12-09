@@ -25,16 +25,27 @@ import {
   saveModalConnection,
 } from "@/lib/modal";
 
-// Settings › Providers › Modal (behind `provider-modal`): connect the workspace's own Modal account,
-// so jobs with `runs-on: relayrunner-modal` run in sandboxes there.
-export function ModalCard({ manager }: { manager: boolean }) {
-  const [connection, setConnection] = useState<ModalConnection | null>(null);
+// The Modal provider page's Connection tab (behind `provider-modal`): connect the workspace's own
+// Modal account, so the jobs the Router sends to Modal run in sandboxes there.
+export function ModalCard({
+  manager,
+  onChange,
+}: {
+  manager: boolean;
+  /** After a save or a removal. */
+  onChange?: (connection: ModalConnection) => void;
+}) {
+  const [connection, setShown] = useState<ModalConnection | null>(null);
+  const setConnection = (next: ModalConnection) => {
+    setShown(next);
+    onChange?.(next);
+  };
   const [editing, setEditing] = useState(false);
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
-    getModalConnection().then(setConnection, (caught) =>
+    getModalConnection().then(setShown, (caught) =>
       setNotice({ ok: false, text: errorText(caught) }),
     );
   }, []);
@@ -83,15 +94,13 @@ export function ModalCard({ manager }: { manager: boolean }) {
             ) : (
               "RelayRunner's runner image"
             )}
-            . Jobs with <span className="font-mono">runs-on: relayrunner-modal</span> start a
-            sandbox in your Modal account, in the <span className="font-mono">relayrunner</span>{" "}
-            app.
+            . Each job the Router sends to Modal starts a sandbox in your account, in the{" "}
+            <span className="font-mono">relayrunner</span> app.
           </p>
         ) : (
           <p className="text-muted-foreground">
-            Run jobs in your own Modal account. Each job with{" "}
-            <span className="font-mono">runs-on: relayrunner-modal</span> starts a sandbox there,
-            and Modal bills your account.
+            Run jobs in your own Modal account. Each job the Router sends to Modal starts a sandbox
+            there, and Modal bills your account.
           </p>
         )}
         {connection && manager && (!connected || editing) && (
@@ -263,7 +272,11 @@ function ModalForm({
               </SelectContent>
             </Select>
           </Field>
-          <Field label="Image" className="min-w-0 flex-1 basis-48">
+        </div>
+      )}
+      {connection.connected && (
+        <div className="flex flex-wrap items-end gap-3">
+          <Field label="Image" className="min-w-0 flex-1 basis-64">
             <Select value={choice} onValueChange={(value) => setChoice(value as ImageChoice)}>
               <SelectTrigger className="w-full" aria-label="Image">
                 <SelectValue />

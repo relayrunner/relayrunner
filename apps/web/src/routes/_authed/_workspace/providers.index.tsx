@@ -1,9 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMemo } from "react";
+import { type ReactNode, useMemo } from "react";
 import { SectionBoundary } from "@/components/error-boundary";
-import { ModalCard } from "@/components/modal-card";
+import { ProviderMark } from "@/components/providers";
 import { Flag } from "@/lib/flags";
-import { canManage } from "@/lib/roles";
 import { PageHeader } from "@/components/page-header";
 import { HostedRunnersTable } from "@/components/hosted-runners-table";
 import { OptionPicker, TimeRangePicker } from "@/components/range-picker";
@@ -137,14 +136,15 @@ function ProvidersPage() {
           )}
         </div>
 
-        {/* Until Modal gets its own provider page (Settings › Providers, where it was, moved to the
-            provider pages). */}
         <Flag name="provider-modal">
-          <div className="grid max-w-3xl gap-3">
+          <div className="grid gap-3">
             <h2 className="font-semibold">Sandboxes in your account</h2>
-            <SectionBoundary>
-              <ModalCard manager={canManage(current.role)} />
-            </SectionBoundary>
+            <SandboxRow
+              provider="modal"
+              status={
+                setup && <SetupChip status={setupStatus(setup, "modal", ranOn.has("modal"))} />
+              }
+            />
           </div>
         </Flag>
 
@@ -170,6 +170,28 @@ function ProvidersPage() {
         </p>
       </div>
     </section>
+  );
+}
+
+/**
+ * A sandbox provider, where RelayRunner starts each job's runner in the workspace's own account.
+ * It has no runner prices of its own to compare, so it's listed apart from the runner clouds.
+ */
+function SandboxRow({ provider, status }: { provider: string; status: ReactNode }) {
+  const info = providerInfo(provider);
+  return (
+    <Link
+      to="/providers/$provider"
+      params={{ provider }}
+      className="group flex items-center gap-3 rounded-xl border bg-card px-4 py-3"
+    >
+      <ProviderMark provider={provider} className="size-7 shrink-0 rounded-md" />
+      <span className="grid min-w-0 flex-1 leading-tight">
+        <span className="font-medium group-hover:underline">{info.name}</span>
+        <span className="text-sm text-muted-foreground">{info.summary}</span>
+      </span>
+      <span className="shrink-0">{status}</span>
+    </Link>
   );
 }
 

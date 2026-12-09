@@ -2,6 +2,7 @@
 // use), plus the logo tiles in public/providers/.
 import {
   BASE_BOOK,
+  isSandboxProvider,
   listRate,
   PRICES_CHECKED,
   PROVIDER_IDS,
@@ -13,8 +14,13 @@ import {
 export { isProviderId } from "@relayrunner/providers";
 export { PROVIDERS, type ProviderId };
 
-/** The providers a job can be sent to, in the package's order ("other" is a catch-all, not one). */
-export const KNOWN_PROVIDERS = PROVIDER_IDS.filter((id) => id !== "other");
+/**
+ * The providers a job can be sent to, in the package's order ("other" is a catch-all, not one).
+ * Sandbox providers (Modal) aren't released yet, so the site leaves them out.
+ */
+export const KNOWN_PROVIDERS = PROVIDER_IDS.filter(
+  (id) => id !== "other" && !isSandboxProvider(id),
+);
 
 // "November 2026": when the list prices were last checked.
 const pricesMonth = new Date(`${PRICES_CHECKED}T00:00:00Z`).toLocaleDateString("en-US", {
