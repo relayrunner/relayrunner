@@ -3,7 +3,7 @@ import type { Auth } from "../auth/auth.ts";
 import { type Db, schema } from "../db/index.ts";
 import type { GitHubInstallation } from "./github.ts";
 import { runnerScope } from "./runners-api.ts";
-import { isExpired } from "./user-tokens.ts";
+import { isExpired, renewingAccount } from "./user-tokens.ts";
 import { enqueueOperatorPing } from "../operator/ping-queue.ts";
 
 // Records what GitHub says about an installation: the account it's on, which repos it sees, and
@@ -166,9 +166,9 @@ export async function userGitHubToken(auth: Auth, db: Db, userId: string) {
     .limit(1);
   if (!account) return null;
   try {
-    const { accessToken, accessTokenExpiresAt } = await auth.api.getAccessToken({
-      body: { accountId: account.id, userId },
-    });
+    const { accessToken, accessTokenExpiresAt } = await renewingAccount(account.id, () =>
+      auth.api.getAccessToken({ body: { accountId: account.id, userId } }),
+    );
     // Still expired means the renewal didn't happen (src/github/user-tokens.ts): GitHub would
     // only answer 401. A forgotten token comes back empty.
     if (!accessToken || isExpired(accessTokenExpiresAt)) return null;

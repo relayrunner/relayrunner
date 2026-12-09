@@ -4,7 +4,15 @@ import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { processWebhook } from "../ingest/webhook-queue.ts";
 import * as testing from "../testing.ts";
-import { GitHubRefreshError, isExpired, refreshGitHubToken } from "./user-tokens.ts";
+import {
+  GitHubRefreshError,
+  isExpired,
+  isSealedGitHubToken,
+  openGitHubToken,
+  refreshGitHubToken,
+  renewingAccount,
+  sealGitHubToken,
+} from "./user-tokens.ts";
 
 let env: Env;
 
@@ -58,7 +66,14 @@ describe("refreshGitHubToken", () => {
         }) as unknown as ReturnType<typeof update>,
     );
 
-    await refreshGitHubToken({ ...options, db }, fetcher as typeof fetch)("ghr_mine");
+    const [{ id }] = (await db
+      .select({ id: schema.account.id })
+      .from(schema.account)
+      .where(mine)) as [{ id: string }];
+    const secret = env.BETTER_AUTH_SECRET;
+    await renewingAccount(id, () =>
+      refreshGitHubToken({ ...options, db, secret }, fetcher as typeof fetch)("ghr_mine"),
+    );
     expect(spy).toHaveBeenCalledTimes(2);
     const [account] = await db
       .select({
@@ -67,7 +82,21 @@ describe("refreshGitHubToken", () => {
       })
       .from(schema.account)
       .where(mine);
-    expect(account).toEqual({ accessToken: "ghu_renewed", refreshToken: "ghr_renewed" });
+    // Saved encrypted, as Better Auth itself would.
+    expect(isSealedGitHubToken(account!.accessToken!)).toBe(true);
+    expect(await openGitHubToken(secret, account!.accessToken!)).toBe("ghu_renewed");
+    expect(await openGitHubToken(secret, account!.refreshToken!)).toBe("ghr_renewed");
+
+    // A second save for the same old token finds it already replaced and leaves the row alone.
+    const before = account!.refreshToken;
+    await renewingAccount(id, () =>
+      refreshGitHubToken({ ...options, db, secret }, fetcher as typeof fetch)("ghr_mine"),
+    );
+    const [after] = await db
+      .select({ refreshToken: schema.account.refreshToken })
+      .from(schema.account)
+      .where(mine);
+    expect(after!.refreshToken).toBe(before);
   });
 
   test("throws GitHub's reason when it refuses the refresh with a 200", async () => {
@@ -88,6 +117,16 @@ describe("refreshGitHubToken", () => {
     await expect(
       refreshGitHubToken(options, fetcher as typeof fetch)("ghr_old"),
     ).rejects.toMatchObject({ reason: "http_500" });
+  });
+});
+
+describe("GitHub token sealing", () => {
+  test("opens sealed tokens and passes plain ones from before encryption through", async () => {
+    const sealed = await sealGitHubToken("a-secret", "ghu_abc");
+    expect(isSealedGitHubToken(sealed)).toBe(true);
+    expect(isSealedGitHubToken("ghu_abc")).toBe(false);
+    expect(await openGitHubToken("a-secret", sealed)).toBe("ghu_abc");
+    expect(await openGitHubToken("a-secret", "ghu_abc")).toBe("ghu_abc");
   });
 });
 

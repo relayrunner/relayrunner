@@ -149,6 +149,9 @@ export interface Env extends AccessEnv {
   // (src/providers/connections/provider-tokens.ts), from the Secrets Store. Optional so tests and local dev run without
   // it; connecting a provider fails until it's set.
   PROVIDER_TOKEN_KEY?: SecretsStoreSecret;
+  // The next key version, bound only while rotating (docs/secret-keys.md). When bound, new
+  // values are sealed with it and the operator reseal_secrets action moves old ones onto it.
+  PROVIDER_TOKEN_KEY_V2?: SecretsStoreSecret;
   // The "RelayRunner" OAuth app on Boat (src/providers/connections/boat-oauth.ts): connecting Boat in one click.
   // The client id is a var; the secret is in the Secrets Store. Without the id, Boat connects only
   // with a pasted API key, as before.

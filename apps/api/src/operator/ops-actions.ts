@@ -20,6 +20,7 @@ import { canonicalJson } from "../canonical-json.ts";
 import { checkRoleChange, setUserRole } from "./user-role.ts";
 import { discardDeadLetter, getDeadLetter, replayDeadLetter } from "../ingest/dead-letters.ts";
 import { routingPaused, setRoutingPaused } from "./routing-pause.ts";
+import { backlogText, resealBacklog, resealSecrets } from "./reseal-secrets.ts";
 import {
   DEFAULT_USAGE_LIMITS,
   setUsageLimits,
@@ -248,6 +249,23 @@ export const OPS_ACTIONS = {
       if (!result)
         throw new AppError("NOT_FOUND", { message: "That provider has no price page or file." });
       return result;
+    },
+  }),
+
+  // Key rotation and the GitHub token backfill (docs/secret-keys.md).
+  reseal_secrets: action({
+    args: z.object({}),
+    async preview({ env }) {
+      const backlog = backlogText(await resealBacklog(env));
+      if (backlog === "nothing")
+        throw new AppError("INVALID_REQUEST", {
+          message: "Every stored secret is already on the current keys.",
+        });
+      return `Seal ${backlog} again with the current keys (up to 200 of each per run).`;
+    },
+    async apply({ env }) {
+      const done = await resealSecrets(env);
+      return { resealed: backlogText(done), left: backlogText(await resealBacklog(env)) };
     },
   }),
 };

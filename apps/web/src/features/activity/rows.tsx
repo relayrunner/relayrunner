@@ -27,6 +27,7 @@ import {
   Zap,
   TriangleAlert,
   Store,
+  KeyRound,
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { GithubUser, shortSha } from "@/components/commit";
@@ -179,6 +180,18 @@ function settingsSentence(item: ActivityItem) {
       }
       return "";
     }
+    case "settings.provider_connection": {
+      const name = providerInfo(item.data.provider).name;
+      switch (item.data.change) {
+        case "connected":
+          return `connected ${name}`;
+        case "replaced":
+          return `replaced ${name}'s token`;
+        case "removed":
+          return `disconnected ${name}`;
+      }
+      return "";
+    }
     case "settings.log_destination": {
       const { target, change, name } = item.data;
       if (target === "bucket")
@@ -235,6 +248,7 @@ const EVENT_ICONS = {
   "settings.log_bucket": Archive,
   "settings.log_destination": Archive,
   "settings.provider_listing": Store,
+  "settings.provider_connection": KeyRound,
 } as const;
 
 const ICON = "size-3.5 shrink-0";

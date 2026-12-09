@@ -173,8 +173,8 @@
       "store_id": "eac3493b9fef4234a832f5f3fdcc8a41",
       "secret_name": "GITHUB_SPEND_APP_PRIVATE_KEY",
     },
-    // Encrypts the read-only provider tokens workspaces paste (src/providers/connections/provider-tokens.ts): 32 random
-    // bytes, base64. Create it once with
+    // Encrypts the secrets workspaces give us (src/providers/connections/provider-tokens.ts): 32 random
+    // bytes, base64. To rotate, bind PROVIDER_TOKEN_KEY_V2 beside it (docs/secret-keys.md). Create it once with
     //   cf secrets-store secrets create eac3493b9fef4234a832f5f3fdcc8a41 \
     //     --body "$(jq -n --arg v "$(openssl rand -base64 32)" '[{name: "PROVIDER_TOKEN_KEY", value: $v, scopes: ["workers"]}]')"
     {

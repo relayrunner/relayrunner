@@ -6,7 +6,7 @@ import { eq } from "drizzle-orm";
 import { type Db, schema } from "../../db/index.ts";
 import type { Env } from "../../env.ts";
 import { modalLauncher } from "../../durable-objects/modal-launcher.ts";
-import { openToken, sealToken, tokenHint } from "./provider-tokens.ts";
+import { openToken, sealToken, tokenHint, type TokenKeys } from "./provider-tokens.ts";
 
 const PURPOSE = "modal";
 export const DEFAULT_MAX_SANDBOXES = 5;
@@ -48,7 +48,7 @@ async function row(db: Db, workspaceId: string): Promise<Row | undefined> {
 }
 
 export async function modalConnectionView(
-  env: Pick<Env, "PROVIDER_TOKEN_KEY">,
+  env: TokenKeys,
   db: Db,
   workspaceId: string,
 ): Promise<ModalConnectionView> {
@@ -77,7 +77,7 @@ export async function modalConnectionView(
 
 /** The workspace's Modal token, base image and pool limit, or null when it hasn't connected Modal. */
 export async function modalAccount(
-  env: Pick<Env, "PROVIDER_TOKEN_KEY">,
+  env: TokenKeys,
   db: Db,
   workspaceId: string,
 ): Promise<{

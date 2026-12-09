@@ -239,4 +239,10 @@ export function registerTools(server: McpServer, api: OpsApi) {
     inputSchema: { provider: z.string() },
     annotations: { openWorldHint: true },
   });
+  registerChange("reseal_secrets", {
+    title: "Move stored secrets onto the current keys",
+    description:
+      "Seals stored secrets again with the newest key, after a key rotation (docs/secret-keys.md), and encrypts GitHub sign-in tokens saved before they were encrypted. Each run handles up to 200 of each kind; run it again until the preview says nothing is left.",
+    inputSchema: {},
+  });
 }

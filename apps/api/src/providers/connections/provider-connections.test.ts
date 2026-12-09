@@ -262,6 +262,27 @@ describe("connecting a provider", () => {
       expect(row).toBeNull();
     }
   });
+
+  test("connecting, replacing and removing a token each show in Activity, without the token", async () => {
+    stubDepot();
+    const { workspace, cookie } = await owner();
+    await connect(cookie, "depot", { token: "good-token-1234" });
+    await connect(cookie, "depot", { token: "good-token-1234" });
+    await testing.call(env, "/providers/depot/connection", cookie, {}, "DELETE");
+    // Removing again changes nothing, so it isn't noted.
+    await testing.call(env, "/providers/depot/connection", cookie, {}, "DELETE");
+    const { results } = await env.DB.prepare(
+      "select data from activity_event where workspace_id = ? and type = 'settings.provider_connection' order by rowid",
+    )
+      .bind(workspace.id)
+      .all<{ data: string }>();
+    expect(results.map((row) => JSON.parse(row.data))).toEqual([
+      expect.objectContaining({ provider: "depot", change: "connected" }),
+      expect.objectContaining({ provider: "depot", change: "replaced" }),
+      expect.objectContaining({ provider: "depot", change: "removed" }),
+    ]);
+    expect(results.some((row) => row.data.includes("good-token"))).toBe(false);
+  });
 });
 
 describe("Blacksmith", () => {

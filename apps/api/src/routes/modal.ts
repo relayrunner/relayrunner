@@ -6,7 +6,9 @@ import { requireUser } from "../middleware/session.ts";
 import { requireWorkspace } from "../middleware/workspace.ts";
 import { requireManager } from "../auth/roles.ts";
 import { requireFlag } from "../flags.ts";
+import { connectionChanged } from "../providers/routes/connection-activity.ts";
 import {
+  hasModalConnection,
   listModal,
   MAX_SANDBOXES_LIMIT,
   modalConnectionView,
@@ -59,6 +61,7 @@ export const modalRoutes = new Hono<AppEnv>()
         message: `Check the token id, and keep the sandbox limit between 1 and ${MAX_SANDBOXES_LIMIT}.`,
       });
     const { tokenId, tokenSecret, environment, image, imageSource, maxSandboxes } = parsed.data;
+    const had = await hasModalConnection(c.var.db, c.var.workspace.id);
     const result = await saveModalConnection(c.env, c.var.db, c.var.workspace.id, c.var.user!.id, {
       tokenId,
       tokenSecret: tokenSecret || null,
@@ -68,9 +71,13 @@ export const modalRoutes = new Hono<AppEnv>()
       maxSandboxes,
     });
     if (!result.ok) throw new AppError(result.error, { message: result.message });
+    if (!had) await connectionChanged(c, "modal", "connected");
+    else if (tokenSecret) await connectionChanged(c, "modal", "replaced");
     return c.json(result.view);
   })
   .delete("/", async (c) => {
+    const had = await hasModalConnection(c.var.db, c.var.workspace.id);
     await removeModalConnection(c.var.db, c.var.workspace.id);
+    if (had) await connectionChanged(c, "modal", "removed");
     return c.json(await modalConnectionView(c.env, c.var.db, c.var.workspace.id));
   });
