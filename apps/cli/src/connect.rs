@@ -380,8 +380,14 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
             ));
         }
         if isolation.cache.is_some() {
+            // gVisor's Docker keeps its images in memory, so they go with each sandbox.
+            let kept = if isolation.sandbox.is_some() {
+                "tool caches"
+            } else {
+                "tool caches and Docker images"
+            };
             log(&format!(
-                "Jobs keep tool caches and Docker images between runs in {}. Only default-branch jobs save to them. Turn them off with --no-cache.",
+                "Jobs keep {kept} between runs in {}. Only default-branch jobs save to them. Turn them off with --no-cache.",
                 isolated::cache::root(&home).display()
             ));
         }
