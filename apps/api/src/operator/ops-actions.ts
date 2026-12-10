@@ -5,6 +5,7 @@
  * operator, the action and its exact arguments, good for this five-minute window and the next, so
  * an agent can't apply something other than what the person saw.
  */
+import { PLAN_IDS, PLANS, type PlanId } from "@relayrunner/billing";
 import { isBillingProvider } from "@relayrunner/providers";
 import { AppError } from "@relayrunner/errors";
 import { and, desc, eq } from "drizzle-orm";
@@ -20,12 +21,14 @@ import { canonicalJson } from "../canonical-json.ts";
 import { checkRoleChange, setUserRole } from "./user-role.ts";
 import { discardDeadLetter, getDeadLetter, replayDeadLetter } from "../ingest/dead-letters.ts";
 import { routingPaused, setRoutingPaused } from "./routing-pause.ts";
+import { backlogText, resealBacklog, resealSecrets } from "./reseal-secrets.ts";
 import {
-  DEFAULT_USAGE_LIMITS,
+  limitsSource,
+  planUsageLimits,
   setUsageLimits,
   type UsageLimits,
-  usageLimits,
 } from "../routing/usage-limits.ts";
+import { setWorkspacePlan, workspacePlan } from "../workspace-plan.ts";
 
 const WINDOW_MS = 5 * 60_000;
 
@@ -183,8 +186,8 @@ export const OPS_ACTIONS = {
   }),
 
   set_usage_limits: action({
-    // A number sets that window's limit, null takes the limit off; `defaults` goes back to
-    // DEFAULT_USAGE_LIMITS for all three.
+    // A number sets that window's limit, null takes the limit off; `defaults` goes back to the
+    // limits of the workspace's plan for all three.
     args: z.union([
       z.object({
         workspaceId: z.string().min(1),
@@ -196,37 +199,77 @@ export const OPS_ACTIONS = {
       z.object({ workspaceId: z.string().min(1), defaults: z.literal(true) }),
     ]),
     async preview({ env, db }, args) {
-      const [workspace, current, count] = await Promise.all([
+      const [workspace, { own, plan }, count] = await Promise.all([
         namedWorkspace(db, args.workspaceId),
-        usageLimits(db, args.workspaceId),
+        limitsSource(db, args.workspaceId),
         env.ROUTER.getByName(args.workspaceId).usage(),
       ]);
-      const next =
-        "defaults" in args
-          ? DEFAULT_USAGE_LIMITS
-          : {
-              minute: args.relaysPerMinute,
-              day: args.relaysPerDay,
-              jobsPerMonth: args.jobsPerMonth,
-            };
+      const planLimits = planUsageLimits(plan.plan);
+      const next = "defaults" in args ? planLimits : argsLimits(args);
       const today = count?.day === utcDayKey(Date.now()) ? count.dayCount : 0;
-      return `Set ${workspace.name}'s relay limits to ${limitsText(next)} (now ${limitsText(current)}; ${today.toLocaleString("en-US")} relays so far today, UTC). Past a relay limit, its jobs run on their GitHub-hosted label until the window resets; past the job cap, only finished jobs and runs are stored for the rest of the month. Takes effect within a few minutes.`;
+      const whose = "defaults" in args ? ` (the ${PLANS[plan.plan].name} plan's)` : "";
+      return `Set ${workspace.name}'s relay limits to ${limitsText(next)}${whose} (now ${limitsText(own ?? planLimits)}; ${today.toLocaleString("en-US")} relays so far today, UTC). Past a relay limit, its jobs run on their GitHub-hosted label until the window resets; past the job cap, only finished jobs and runs are stored for the rest of the month. Takes effect within a few minutes.`;
     },
     async apply({ db, operatorId }, args) {
-      const limits =
-        "defaults" in args
-          ? DEFAULT_USAGE_LIMITS
-          : {
-              minute: args.relaysPerMinute,
-              day: args.relaysPerDay,
-              jobsPerMonth: args.jobsPerMonth,
-            };
-      await setUsageLimits(
-        db,
-        args.workspaceId,
-        "defaults" in args ? null : { ...limits, operatorId, reason: args.reason ?? null },
-      );
+      if ("defaults" in args) {
+        const [{ plan }] = await Promise.all([
+          workspacePlan(db, args.workspaceId),
+          setUsageLimits(db, args.workspaceId, null),
+        ]);
+        return { workspaceId: args.workspaceId, limits: planUsageLimits(plan) };
+      }
+      const limits = argsLimits(args);
+      await setUsageLimits(db, args.workspaceId, {
+        ...limits,
+        operatorId,
+        reason: args.reason ?? null,
+      });
       return { workspaceId: args.workspaceId, limits };
+    },
+  }),
+
+  set_plan: action({
+    args: z
+      .object({
+        workspaceId: z.string().min(1),
+        plan: z.enum(PLAN_IDS),
+        // When the plan ends (ISO 8601), for a trial. Left out, it doesn't end. Kept a string, so
+        // the confirm token and the audit log cover it (canonicalJson has no Dates).
+        endsAt: z.iso.datetime({ offset: true }).optional(),
+        reason: z.string().trim().max(500).optional(),
+      })
+      .refine((args) => !(args.plan === "free" && args.endsAt), "Free doesn't end."),
+    async preview({ db }, args) {
+      const [workspace, { own, plan: current }] = await Promise.all([
+        namedWorkspace(db, args.workspaceId),
+        limitsSource(db, args.workspaceId),
+      ]);
+      const endsAt = args.endsAt ? new Date(args.endsAt) : null;
+      if (endsAt && endsAt.getTime() <= Date.now())
+        throw new AppError("INVALID_REQUEST", { message: "endsAt is in the past." });
+      const name = (id: PlanId) => PLANS[id].name;
+      const until = endsAt ? ` until ${endsAt.toISOString()}, then Free` : "";
+      const now = current.endsAt
+        ? `${name(current.plan)} until ${current.endsAt.toISOString()}`
+        : name(current.plan);
+      const override = own
+        ? " An operator set its own relay limits, and those still apply until set_usage_limits goes back to defaults."
+        : "";
+      return `Move ${workspace.name} to ${name(args.plan)}${until} (now ${now}). Its limits become ${limitsText(planUsageLimits(args.plan))}.${override} Takes effect within a few minutes.`;
+    },
+    async apply({ db, operatorId }, args) {
+      const endsAt = args.endsAt ? new Date(args.endsAt) : null;
+      await setWorkspacePlan(db, args.workspaceId, {
+        plan: args.plan,
+        endsAt,
+        operatorId,
+        reason: args.reason ?? null,
+      });
+      return {
+        workspaceId: args.workspaceId,
+        plan: args.plan,
+        endsAt: endsAt?.toISOString() ?? null,
+      };
     },
   }),
 
@@ -248,6 +291,23 @@ export const OPS_ACTIONS = {
       if (!result)
         throw new AppError("NOT_FOUND", { message: "That provider has no price page or file." });
       return result;
+    },
+  }),
+
+  // Key rotation and the GitHub token backfill (docs/secret-keys.md).
+  reseal_secrets: action({
+    args: z.object({}),
+    async preview({ env }) {
+      const backlog = backlogText(await resealBacklog(env));
+      if (backlog === "nothing")
+        throw new AppError("INVALID_REQUEST", {
+          message: "Every stored secret is already on the current keys.",
+        });
+      return `Seal ${backlog} again with the current keys (up to 200 of each per run).`;
+    },
+    async apply({ env }) {
+      const done = await resealSecrets(env);
+      return { resealed: backlogText(done), left: backlogText(await resealBacklog(env)) };
     },
   }),
 };
@@ -346,6 +406,14 @@ function decodeToken(token: string) {
   } catch {
     return null;
   }
+}
+
+function argsLimits(args: {
+  relaysPerMinute: number | null;
+  relaysPerDay: number | null;
+  jobsPerMonth: number | null;
+}): UsageLimits {
+  return { minute: args.relaysPerMinute, day: args.relaysPerDay, jobsPerMonth: args.jobsPerMonth };
 }
 
 function limitsText(limits: UsageLimits) {

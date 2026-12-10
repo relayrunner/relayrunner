@@ -130,7 +130,9 @@ describe("ops MCP server", () => {
       "set_operator",
       "pause_routing",
       "set_usage_limits",
+      "set_plan",
       "check_price_file",
+      "reseal_secrets",
     ]);
   });
 

@@ -35,13 +35,12 @@ export async function recordWorkflowJob(
   db: Db,
   message: WorkflowJobMessage,
   isPick: boolean,
+  // Whether it's a pick or its run has one (runHasPick).
+  inRoutedRun: boolean,
   { installation }: InstallationLookup,
 ): Promise<boolean> {
   const { installationId, job, repository } = message;
-  if (!installationId || !installation) return false;
-  // Matched on run id alone, so a re-run of failed jobs (a new attempt that reuses the earlier
-  // attempt's pick output) still counts as routed.
-  if (!isPick && !(await runHasPick(db, job.runId))) return false;
+  if (!installationId || !installation || !inRoutedRun) return false;
 
   const row = {
     id: job.id,
@@ -202,7 +201,8 @@ export async function runningJobs(
   return jobs;
 }
 
-async function runHasPick(db: Db, runId: number) {
+/** Whether a run has a pick, in any attempt. */
+export async function runHasPick(db: Db, runId: number) {
   const [pick] = await db
     .select({ id: table.id })
     .from(table)
