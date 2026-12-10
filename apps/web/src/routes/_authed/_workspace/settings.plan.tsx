@@ -19,7 +19,7 @@ function PlanSettingsPage() {
   return (
     <section>
       <PageHeader className="max-w-3xl" title="Plan">
-        What your workspace can use, and how much it used this month.
+        Your workspace's plan, limits, and usage this month.
       </PageHeader>
       <div className="grid max-w-3xl gap-4">
         <Card className="py-4">
@@ -34,7 +34,7 @@ function PlanSettingsPage() {
           <CardHeader className="px-4">
             <CardTitle className="text-sm">{monthName(meter.month)}</CardTitle>
             <CardDescription>
-              Monthly counts start over on the 1st, and daily ones at midnight, both in UTC.
+              Monthly counts reset on the 1st and daily counts at midnight (UTC).
             </CardDescription>
           </CardHeader>
           <CardContent className="grid gap-3 px-4 text-sm">
@@ -42,7 +42,7 @@ function PlanSettingsPage() {
             <Meter label="Relays this month" used={meter.relays} limit={null} />
             <Meter
               label="Stored jobs"
-              hint="Every finished job, routed or not"
+              hint="All finished jobs"
               used={meter.storedJobs}
               limit={limits.jobsPerMonth}
             />
@@ -53,11 +53,11 @@ function PlanSettingsPage() {
               limit={null}
             />
             <div className="flex items-baseline justify-between gap-4">
-              <span className="text-muted-foreground">Relays a minute</span>
+              <span className="text-muted-foreground">Relay rate limit</span>
               <span>
                 {limits.relaysPerMinute === null
                   ? "No limit"
-                  : `Up to ${exact(limits.relaysPerMinute)}`}
+                  : `${exact(limits.relaysPerMinute)} per minute`}
               </span>
             </div>
           </CardContent>
@@ -69,10 +69,10 @@ function PlanSettingsPage() {
 
 function PlanNote({ usage }: { usage: PlanUsage }) {
   const parts: string[] = [];
-  if (usage.endsAt) parts.push(`Until ${formatDate(usage.endsAt)}, then Free.`);
-  if (usage.ownLimits) parts.push("Your workspace has its own limits, set by our team.");
+  if (usage.endsAt) parts.push(`Ends ${formatDate(usage.endsAt)}.`);
+  if (usage.ownLimits) parts.push("Custom limits apply to this workspace.");
   if (usage.plan === "free") {
-    parts.push("Advanced plans are coming soon. There will always be a free plan.");
+    parts.push("Paid plans are coming soon for high volume usage, in addition to the free plan.");
   }
   return parts.join(" ");
 }
