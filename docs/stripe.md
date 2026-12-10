@@ -12,6 +12,10 @@ The Stripe code lives in its own package, `packages/billing` (`@relayrunner/bill
   - Until the signing secret is set, the endpoint answers 503, so Stripe keeps retrying instead of dropping events.
 - **Admin check.** `GET /api/admin/stripe` (operators, behind Access) shows the key's mode, whether a call with it works, whether the signing secret is set, and the last 20 events the webhook recorded. Open `https://app.relayrunner.dev/api/admin/stripe` in a browser signed in to Access.
 
+## Plans
+
+Each workspace is on a plan, and the plan sets its relay limits and monthly job cap. The plans and their limits are in `packages/billing/src/plans.ts`. The `workspace_plan` table records which plan each workspace is on, and a workspace with no row is on free. For now only an operator sets a plan, with the `set_plan` action on the operator MCP server. Pass `ends_at` to give a trial that ends on its own. Limits an operator sets with `set_usage_limits` replace the plan's until they go back to defaults. Nothing connects plans to Stripe yet.
+
 ## Set up a Stripe sandbox
 
 1. In the Stripe dashboard, open the RelayRunner sandbox.

@@ -187,9 +187,9 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
         Providers
       </Link>
 
-      {/* The buttons keep their place on the title's row; a long name or summary wraps instead. */}
-      <header className="flex flex-wrap items-start justify-between gap-4 sm:flex-nowrap">
-        <div className="flex min-w-0 flex-1 items-center gap-3.5">
+      {/* The buttons share the title's row while it keeps 28rem; narrower, they wrap below it. */}
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex min-w-0 grow basis-md items-center gap-3.5">
           <span className={cn(TILE, "size-12 rounded-[10px] [&_svg]:scale-150", tile)}>{icon}</span>
           <div className="grid min-w-0 gap-1">
             <div className="flex flex-wrap items-center gap-2">
