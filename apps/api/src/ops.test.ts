@@ -303,7 +303,9 @@ describe("ops actions", () => {
 
   test("reads as free before the plan table's migration has run", async () => {
     const before = await testing.createTestEnv({ before: "20261210173000" });
-    expect(await workspacePlan(createDb(before.DB), "any")).toEqual({ plan: "free", endsAt: null });
+    const db = createDb(before.DB);
+    expect(await workspacePlan(db, "any")).toEqual({ plan: "free", endsAt: null });
+    expect(await usageLimits(db, "any")).toEqual({ minute: 600, day: 10_000, jobsPerMonth: null });
   });
 
   test("reads as not paused before the pause table's migration has run", async () => {

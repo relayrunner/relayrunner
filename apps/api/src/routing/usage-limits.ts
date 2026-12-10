@@ -14,11 +14,11 @@
 // write. The first relay past a limit in a UTC day opens a workspace health issue, which emails the
 // workspace's owners and admins (src/alerts/usage-issues.ts), and pings operators.
 import type { UsageOver, UsageWindow } from "@relayrunner/activity";
-import { type PlanLimits, PLANS } from "@relayrunner/billing";
+import { type PlanId, PLANS } from "@relayrunner/billing";
 import { eq } from "drizzle-orm";
 import { isMissingTable, schema, type Db } from "../db/index.ts";
 import { utcDayKey } from "../time.ts";
-import { workspacePlan } from "../workspace-plan.ts";
+import { activePlan, workspacePlan, type WorkspacePlan } from "../workspace-plan.ts";
 import type { WalkOrder } from "./routing.ts";
 
 /**
@@ -28,37 +28,72 @@ import type { WalkOrder } from "./routing.ts";
 export type UsageLimits = Record<UsageWindow, number | null> & { jobsPerMonth: number | null };
 
 /** A plan's limits, as the Router counts them. */
-export const planUsageLimits = (limits: PlanLimits): UsageLimits => ({
-  minute: limits.relaysPerMinute,
-  day: limits.relaysPerDay,
-  jobsPerMonth: limits.jobsPerMonth,
-});
+export function planUsageLimits(plan: PlanId): UsageLimits {
+  const limits = PLANS[plan].limits;
+  return {
+    minute: limits.relaysPerMinute,
+    day: limits.relaysPerDay,
+    jobsPerMonth: limits.jobsPerMonth,
+  };
+}
 
 const table = schema.workspaceUsageLimit;
 
-/** The workspace's own limits, set by an operator, or null (also until the table's migration has run). */
-async function ownLimits(db: Db, workspaceId: string): Promise<UsageLimits | null> {
+const ownOf = (row: {
+  relaysPerMinute: number | null;
+  relaysPerDay: number | null;
+  jobsPerMonth: number | null;
+}): UsageLimits => ({
+  minute: row.relaysPerMinute,
+  day: row.relaysPerDay,
+  jobsPerMonth: row.jobsPerMonth,
+});
+
+/**
+ * What decides the workspace's limits: its own, if an operator set them, and its plan. Reads both
+ * in one query, or one table at a time until both tables' migrations have run.
+ */
+export async function limitsSource(
+  db: Db,
+  workspaceId: string,
+  now = Date.now(),
+): Promise<{ own: UsageLimits | null; plan: WorkspacePlan }> {
+  const plans = schema.workspacePlan;
   try {
-    const [own] = await db.select().from(table).where(eq(table.workspaceId, workspaceId)).limit(1);
-    return own
-      ? { minute: own.relaysPerMinute, day: own.relaysPerDay, jobsPerMonth: own.jobsPerMonth }
-      : null;
+    const [row] = await db
+      .select({ own: table, plan: plans.plan, endsAt: plans.endsAt })
+      .from(schema.workspace)
+      .leftJoin(table, eq(table.workspaceId, schema.workspace.id))
+      .leftJoin(plans, eq(plans.workspaceId, schema.workspace.id))
+      .where(eq(schema.workspace.id, workspaceId))
+      .limit(1);
+    return { own: row?.own ? ownOf(row.own) : null, plan: activePlan(row, now) };
   } catch (error) {
-    if (isMissingTable(error)) return null;
-    throw error;
+    if (!isMissingTable(error)) throw error;
   }
+  const [own, plan] = await Promise.all([
+    db
+      .select()
+      .from(table)
+      .where(eq(table.workspaceId, workspaceId))
+      .limit(1)
+      .then(([row]) => (row ? ownOf(row) : null))
+      .catch((error: unknown) => {
+        if (isMissingTable(error)) return null;
+        throw error;
+      }),
+    workspacePlan(db, workspaceId, now),
+  ]);
+  return { own, plan };
 }
 
 /** The limits the workspace's relays count against: its own if an operator set them, otherwise its plan's. */
 export async function usageLimits(db: Db, workspaceId: string): Promise<UsageLimits> {
-  const [own, { plan }] = await Promise.all([
-    ownLimits(db, workspaceId),
-    workspacePlan(db, workspaceId),
-  ]);
-  return own ?? planUsageLimits(PLANS[plan].limits);
+  const { own, plan } = await limitsSource(db, workspaceId);
+  return own ?? planUsageLimits(plan.plan);
 }
 
-/** Sets the workspace's own limits (null for no limit in a window), or `null` to go back to the defaults. */
+/** Sets the workspace's own limits (null for no limit in a window), or `null` to go back to its plan's. */
 export async function setUsageLimits(
   db: Db,
   workspaceId: string,

@@ -23,10 +23,10 @@ import { discardDeadLetter, getDeadLetter, replayDeadLetter } from "../ingest/de
 import { routingPaused, setRoutingPaused } from "./routing-pause.ts";
 import { backlogText, resealBacklog, resealSecrets } from "./reseal-secrets.ts";
 import {
+  limitsSource,
   planUsageLimits,
   setUsageLimits,
   type UsageLimits,
-  usageLimits,
 } from "../routing/usage-limits.ts";
 import { setWorkspacePlan, workspacePlan } from "../workspace-plan.ts";
 
@@ -199,23 +199,26 @@ export const OPS_ACTIONS = {
       z.object({ workspaceId: z.string().min(1), defaults: z.literal(true) }),
     ]),
     async preview({ env, db }, args) {
-      const [workspace, current, count, { plan }] = await Promise.all([
+      const [workspace, { own, plan }, count] = await Promise.all([
         namedWorkspace(db, args.workspaceId),
-        usageLimits(db, args.workspaceId),
+        limitsSource(db, args.workspaceId),
         env.ROUTER.getByName(args.workspaceId).usage(),
-        workspacePlan(db, args.workspaceId),
       ]);
-      const next = "defaults" in args ? planUsageLimits(PLANS[plan].limits) : ownLimits(args);
+      const planLimits = planUsageLimits(plan.plan);
+      const next = "defaults" in args ? planLimits : argsLimits(args);
       const today = count?.day === utcDayKey(Date.now()) ? count.dayCount : 0;
-      const whose = "defaults" in args ? ` (the ${PLANS[plan].name} plan's)` : "";
-      return `Set ${workspace.name}'s relay limits to ${limitsText(next)}${whose} (now ${limitsText(current)}; ${today.toLocaleString("en-US")} relays so far today, UTC). Past a relay limit, its jobs run on their GitHub-hosted label until the window resets; past the job cap, only finished jobs and runs are stored for the rest of the month. Takes effect within a few minutes.`;
+      const whose = "defaults" in args ? ` (the ${PLANS[plan.plan].name} plan's)` : "";
+      return `Set ${workspace.name}'s relay limits to ${limitsText(next)}${whose} (now ${limitsText(own ?? planLimits)}; ${today.toLocaleString("en-US")} relays so far today, UTC). Past a relay limit, its jobs run on their GitHub-hosted label until the window resets; past the job cap, only finished jobs and runs are stored for the rest of the month. Takes effect within a few minutes.`;
     },
     async apply({ db, operatorId }, args) {
       if ("defaults" in args) {
-        await setUsageLimits(db, args.workspaceId, null);
-        return { workspaceId: args.workspaceId, limits: await usageLimits(db, args.workspaceId) };
+        const [{ plan }] = await Promise.all([
+          workspacePlan(db, args.workspaceId),
+          setUsageLimits(db, args.workspaceId, null),
+        ]);
+        return { workspaceId: args.workspaceId, limits: planUsageLimits(plan) };
       }
-      const limits = ownLimits(args);
+      const limits = argsLimits(args);
       await setUsageLimits(db, args.workspaceId, {
         ...limits,
         operatorId,
@@ -226,38 +229,33 @@ export const OPS_ACTIONS = {
   }),
 
   set_plan: action({
-    args: z.object({
-      workspaceId: z.string().min(1),
-      plan: z.enum(PLAN_IDS),
-      // When the plan ends (ISO 8601), for a trial. Left out, it doesn't end.
-      endsAt: z.iso.datetime({ offset: true }).optional(),
-      reason: z.string().trim().max(500).optional(),
-    }),
+    args: z
+      .object({
+        workspaceId: z.string().min(1),
+        plan: z.enum(PLAN_IDS),
+        // When the plan ends (ISO 8601), for a trial. Left out, it doesn't end. Kept a string, so
+        // the confirm token and the audit log cover it (canonicalJson has no Dates).
+        endsAt: z.iso.datetime({ offset: true }).optional(),
+        reason: z.string().trim().max(500).optional(),
+      })
+      .refine((args) => !(args.plan === "free" && args.endsAt), "Free doesn't end."),
     async preview({ db }, args) {
-      const [workspace, current, own] = await Promise.all([
+      const [workspace, { own, plan: current }] = await Promise.all([
         namedWorkspace(db, args.workspaceId),
-        workspacePlan(db, args.workspaceId),
-        db
-          .select({ id: schema.workspaceUsageLimit.workspaceId })
-          .from(schema.workspaceUsageLimit)
-          .where(eq(schema.workspaceUsageLimit.workspaceId, args.workspaceId))
-          .limit(1),
+        limitsSource(db, args.workspaceId),
       ]);
       const endsAt = args.endsAt ? new Date(args.endsAt) : null;
       if (endsAt && endsAt.getTime() <= Date.now())
         throw new AppError("INVALID_REQUEST", { message: "endsAt is in the past." });
-      if (args.plan === "free" && endsAt)
-        throw new AppError("INVALID_REQUEST", { message: "Free doesn't end." });
       const name = (id: PlanId) => PLANS[id].name;
       const until = endsAt ? ` until ${endsAt.toISOString()}, then Free` : "";
       const now = current.endsAt
         ? `${name(current.plan)} until ${current.endsAt.toISOString()}`
         : name(current.plan);
-      const override =
-        own.length > 0
-          ? " An operator set its own relay limits, and those still apply until set_usage_limits goes back to defaults."
-          : "";
-      return `Move ${workspace.name} to ${name(args.plan)}${until} (now ${now}). Its limits become ${limitsText(planUsageLimits(PLANS[args.plan].limits))}.${override} Takes effect within a few minutes.`;
+      const override = own
+        ? " An operator set its own relay limits, and those still apply until set_usage_limits goes back to defaults."
+        : "";
+      return `Move ${workspace.name} to ${name(args.plan)}${until} (now ${now}). Its limits become ${limitsText(planUsageLimits(args.plan))}.${override} Takes effect within a few minutes.`;
     },
     async apply({ db, operatorId }, args) {
       const endsAt = args.endsAt ? new Date(args.endsAt) : null;
@@ -410,7 +408,7 @@ function decodeToken(token: string) {
   }
 }
 
-function ownLimits(args: {
+function argsLimits(args: {
   relaysPerMinute: number | null;
   relaysPerDay: number | null;
   jobsPerMonth: number | null;

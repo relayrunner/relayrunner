@@ -1,8 +1,6 @@
 CREATE TABLE `workspace_plan` (
 	`workspace_id` text PRIMARY KEY NOT NULL,
 	`plan` text NOT NULL,
-	`source` text NOT NULL,
-	`stripe_customer_id` text,
 	`ends_at` integer,
 	`operator_id` text,
 	`reason` text,

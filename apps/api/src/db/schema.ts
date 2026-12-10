@@ -2239,17 +2239,14 @@ export const workspaceUsageLimit = sqliteTable("workspace_usage_limit", {
 });
 
 // The plan a workspace is on (@relayrunner/billing plans.ts, src/workspace-plan.ts). A workspace
-// with no row is on free. For now an operator sets it with the set_plan action; later a Stripe
-// subscription will set it, with source "stripe".
+// with no row is on free. For now an operator sets it with the set_plan action; Stripe
+// subscriptions will set it later.
 export const workspacePlan = sqliteTable("workspace_plan", {
   workspaceId: text("workspace_id")
     .primaryKey()
     .references(() => workspace.id, { onDelete: "cascade" }),
   // A PlanId. An unknown id reads as free.
   plan: text("plan").notNull(),
-  source: text("source", { enum: ["operator", "stripe"] }).notNull(),
-  // cus_..., once the workspace pays through Stripe.
-  stripeCustomerId: text("stripe_customer_id"),
   // When the plan ends: the end of a subscription's paid period, or of a trial an operator gave.
   // After it, the workspace is on free. Null means the plan doesn't end.
   endsAt: integer("ends_at", { mode: "timestamp_ms" }),
