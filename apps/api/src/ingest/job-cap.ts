@@ -1,8 +1,8 @@
 /**
  * A workspace's monthly job cap (UsageLimits.jobsPerMonth, src/routing/usage-limits.ts), off unless
  * an operator sets one. Past it, for the rest of the UTC month, the webhook queue keeps the
- * workspace's jobs and runs in a lighter form: only a finished job's timing and a finished run are
- * stored, so each costs one write instead of one per status change. Counts, spend and minutes stay
+ * workspace's jobs and runs in a lighter form (live-rows.ts): only a finished job's timing and a
+ * finished run are stored, so each costs one write instead of one per status change. Counts, spend and minutes stay
  * whole (they're taken from finished jobs), and routing is untouched. What's missing is live
  * status on the Runs page until each job or run finishes.
  *
