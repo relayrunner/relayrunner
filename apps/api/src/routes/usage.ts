@@ -20,6 +20,7 @@ import {
   parseRunFilters,
   PULL_REQUEST_MAX_PAGE,
   PULL_REQUEST_PAGE,
+  type PlanUsage,
   type UsageReport,
 } from "@relayrunner/api-types";
 import { AppError } from "@relayrunner/errors";
@@ -27,6 +28,8 @@ import { z } from "zod";
 import { breakdown } from "../reports/breakdown.ts";
 import { routedTotals } from "../reports/routed-jobs.ts";
 import { routerFlow } from "../reports/router-flow.ts";
+import { limitsSource } from "../routing/usage-limits.ts";
+import { usageMeter } from "../usage-meter.ts";
 
 const BreakdownQuery = z.object({
   by: z.enum(BREAKDOWN_BY),
@@ -53,7 +56,8 @@ const PullRequestQuery = z.object({
 // saved over the same range, for the Usage and Activity pages. /actions is each connected GitHub
 // account's Actions minutes this billing cycle, read from GitHub billing (#116). /pull-requests is
 // CI minutes per pull request (one ?repo=, in ?sort= order, a page at ?offset=&limit=). /flow is
-// where jobs went through the router, for the flow chart. /breakdown is every job's minutes cut one way (one ?repo= at most), for agents and share cards
+// where jobs went through the router, for the flow chart. /plan is the workspace's plan, limits and
+// this month's usage meter. /breakdown is every job's minutes cut one way (one ?repo= at most), for agents and share cards
 // (src/reports/breakdown.ts).
 // As far back as job_timing_daily and activity_event keep.
 const USAGE_RANGE = { maxDays: JOB_TIMING_RETENTION_DAYS, defaultDays: 30 };
@@ -103,6 +107,26 @@ export const usageRoutes = new Hono<AppEnv>()
         filters: parseRunFilters(query),
       }),
     );
+  })
+  // The workspace's plan, the limits its relays and jobs count against, and what it used this
+  // month (src/usage-meter.ts).
+  .get("/plan", requireUser, requireWorkspace, async (c) => {
+    const { workspace, db } = c.var;
+    const [{ limits, own, plan }, meter] = await Promise.all([
+      limitsSource(db, workspace.id),
+      usageMeter(c.env, db, workspace),
+    ]);
+    return c.json({
+      plan: plan.plan,
+      endsAt: plan.endsAt?.toISOString() ?? null,
+      ownLimits: own,
+      limits: {
+        relaysPerMinute: limits.minute,
+        relaysPerDay: limits.day,
+        jobsPerMonth: limits.jobsPerMonth,
+      },
+      meter,
+    } satisfies PlanUsage);
   })
   .get("/checks", requireUser, requireWorkspace, async (c) => {
     const window = requireWindow(c.req.query(), USAGE_RANGE);

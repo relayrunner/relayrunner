@@ -4,7 +4,7 @@
  * installation and hour (src/db/schema.ts). The report adds those up, so it never reads single jobs.
  */
 import { usesRelayRunner } from "../routing/labels.ts";
-import { and, gte, notInArray, sql } from "drizzle-orm";
+import { and, eq, gte, lt, notInArray, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 
 const { jobCount } = schema;
@@ -109,4 +109,21 @@ export async function jobCountReport(
     hours,
     installations: perInstallation.toSorted((a, b) => jobs(b) - jobs(a)),
   };
+}
+
+/** Jobs the installation finished from `from` up to `to` (no end when left out). */
+export async function finishedJobs(db: Db, installationId: number, from: Date, to?: Date) {
+  const [row] = await db
+    .select({
+      jobs: sql<number>`coalesce(sum(${jobCount.success} + ${jobCount.failed} + ${jobCount.cancelled}), 0)`,
+    })
+    .from(jobCount)
+    .where(
+      and(
+        eq(jobCount.installationId, installationId),
+        gte(jobCount.hour, from),
+        to ? lt(jobCount.hour, to) : undefined,
+      ),
+    );
+  return Number(row?.jobs ?? 0);
 }
