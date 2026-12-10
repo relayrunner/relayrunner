@@ -86,6 +86,7 @@ describe("Router: jobs wait for a full machine", () => {
           run,
           setWaiting,
           spilled,
+          dropHold: async () => {},
         }),
       },
     } as unknown as Env;
@@ -162,6 +163,18 @@ describe("Router: jobs wait for a full machine", () => {
     await second;
     expect(run).toHaveBeenCalledOnce();
     expect([...state.data.keys()].filter((key) => key.startsWith("wait:"))).toEqual([]);
+  });
+
+  test("a job whose machine went offline as it was sent waits for a machine afresh", async () => {
+    const waiting = (await router.route(job(1))).runner!.slice(3);
+    await router.claim(waiting, queued(1, 41));
+    // It waited a long time with no machine online before this one came back.
+    const key = `wait:${waiting}`;
+    state.data.set(key, { ...(state.data.get(key) as object), noMachineSince: 0 });
+    running = 0;
+    run.mockResolvedValueOnce("offline");
+    await router.alarm();
+    expect(state.data.get(key)).toMatchObject({ jobId: 41, noMachineSince: undefined });
   });
 
   test("the busy machine hears how many jobs wait for it, and when none do", async () => {
