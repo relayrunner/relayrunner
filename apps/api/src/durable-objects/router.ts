@@ -796,12 +796,11 @@ export class Router extends DurableObject<Env> {
   private async noMachine(entry: WaitingJob, none: boolean, now: number): Promise<boolean> {
     if (entry.jobId === undefined) return false;
     if (!none) {
-      if (entry.noMachineSince !== undefined)
-        await this.ctx.storage.put(WAIT_KEY + entry.id, { ...entry, noMachineSince: undefined });
+      if (entry.noMachineSince !== undefined) await this.noteNoMachine(entry, undefined);
       return false;
     }
     if (entry.noMachineSince === undefined) {
-      await this.ctx.storage.put(WAIT_KEY + entry.id, { ...entry, noMachineSince: now });
+      await this.noteNoMachine(entry, now);
       return false;
     }
     if (now - entry.noMachineSince < NO_MACHINE_GIVE_UP_MS) return false;
@@ -813,6 +812,15 @@ export class Router extends DurableObject<Env> {
     });
     if (ended) await this.end(entry, "no_machine");
     return ended;
+  }
+
+  // Another drain may have given the job a machine since this one read the line, so only a job
+  // still waiting gets the note, on its entry as stored now. Two storage calls in a row, so no other
+  // call runs between them.
+  private async noteNoMachine(entry: WaitingJob, since: number | undefined) {
+    const current = await this.ctx.storage.get<WaitingJob>(WAIT_KEY + entry.id);
+    if (current)
+      await this.ctx.storage.put(WAIT_KEY + entry.id, { ...current, noMachineSince: since });
   }
 
   // Ends a queued job no machine can take, with the reason, so its run finishes (StrandedJob logs

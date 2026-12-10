@@ -131,6 +131,39 @@ describe("Router: jobs wait for a full machine", () => {
     expect(await router.usage()).toMatchObject({ dayCount: 2, monthCount: 2, monthRouted: 2 });
   });
 
+  test("a waiting job one drain sent to its machine doesn't wait again in another", async () => {
+    const waiting = (await router.route(job(1))).runner!.slice(3);
+    expect(await router.claim(waiting, queued(1, 41))).toBe("waiting");
+    running = 0;
+    // The second drain reads the line, then waits on the machine's status until the first is done.
+    const link = env.MACHINE_LINK.getByName("m1");
+    let statuses = 0;
+    let firstDone!: () => void;
+    const done = new Promise<void>((resolve) => (firstDone = resolve));
+    const slow = new Router(
+      state.ctx as never,
+      {
+        ...env,
+        MACHINE_LINK: {
+          getByName: () => ({
+            ...link,
+            status: async () => {
+              if (++statuses === 2) await done;
+              return link.status();
+            },
+          }),
+        },
+      } as unknown as Env,
+    );
+    const first = slow.alarm();
+    const second = slow.alarm();
+    await first;
+    firstDone();
+    await second;
+    expect(run).toHaveBeenCalledOnce();
+    expect([...state.data.keys()].filter((key) => key.startsWith("wait:"))).toEqual([]);
+  });
+
   test("the busy machine hears how many jobs wait for it, and when none do", async () => {
     const first = (await router.route(job(1))).runner!.slice(3);
     await router.route(job(2));
