@@ -248,19 +248,22 @@ describe("usage report", () => {
     expect(row.cost).toBeCloseTo(3 * row.perMinute, 3);
   });
 
-  test("counts a job on the retry when its rollups fail to write", async () => {
+  test("counts a job's spend on the retry when it fails to write", async () => {
     const { installationId } = await connectedWorkspace();
-    const done = finished(installationId, 30);
-    await env.DB.exec("alter table job_count rename to job_count_off");
+    const done = finished(installationId, 30, {
+      labels: ["blacksmith-4vcpu-ubuntu-2404"],
+      runnerGroupName: null,
+    });
+    await env.DB.exec("alter table provider_spend_month rename to provider_spend_month_off");
     try {
       await expect(processWebhook(env, done)).rejects.toThrow();
     } finally {
-      await env.DB.exec("alter table job_count_off rename to job_count");
+      await env.DB.exec("alter table provider_spend_month_off rename to provider_spend_month");
     }
     // The queue redelivers the same message.
     await processWebhook(env, done);
     const counted = await env.DB.prepare(
-      "select sum(success) as n from job_count where installation_id = ?",
+      "select sum(jobs) as n from provider_spend_month where installation_id = ?",
     )
       .bind(installationId)
       .first<{ n: number }>();

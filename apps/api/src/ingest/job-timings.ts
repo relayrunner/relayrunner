@@ -1,6 +1,5 @@
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import { and, asc, eq, gte, isNotNull, isNull, lt, ne, not, sql } from "drizzle-orm";
-import type { BatchItem } from "drizzle-orm/batch";
 import {
   type Environment,
   USAGE_COUNTERS,
@@ -34,9 +33,9 @@ import { type Window, windowDays } from "../reports/report-window.ts";
 import { stepTimes } from "../reports/step-phases.ts";
 import { jobAnnotations } from "../github/actions-api.ts";
 import { appInstallationToken } from "../github/github-app.ts";
-import { countsAsJob, jobCountUpsert } from "./job-counts.ts";
+import { countsAsJob } from "./job-counts.ts";
 import { providerSpendUpsert } from "../providers/prices/provider-spend.ts";
-import { hostedRunner, runnerWaitUpsert } from "./runner-waits.ts";
+import { hostedRunner } from "./runner-waits.ts";
 import type { InstallationLookup } from "../github/installations.ts";
 import { parseDate } from "./jobs.ts";
 import { loadPriceBook } from "../providers/prices/prices.ts";
@@ -211,17 +210,14 @@ export async function recordJobTiming(
       ranSteps: job.ranSteps ?? null,
       conclusion: job.conclusion,
     };
+    // Job counts and runner waits are rebuilt from finished rows by the hourly cron
+    // (rebuildJobCounts, rebuildRunnerWaits). Spend is counted here, since spend limits read it
+    // as jobs finish.
     try {
       const spend = await providerSpendUpsert(db, finishedJob);
-      const wait = runnerWaitUpsert(db, finishedJob);
-      // One round trip for every rollup the job counts toward.
-      await db.batch([
-        jobCountUpsert(db, installationId, job.conclusion, completedAt),
-        ...(wait ? [wait] : []),
-        ...(spend ? [spend.upsert] : []),
-      ] as [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]]);
+      if (spend) await spend.upsert;
     } catch (error) {
-      // The row says the job is finished, so the queue's retry would skip the rollups and the job
+      // The row says the job is finished, so the queue's retry would skip the spend and the job
       // would never be counted. Reopen it so the retry writes it, and counts it, again.
       await db.update(table).set({ completedAt: null }).where(eq(table.id, job.id));
       throw error;

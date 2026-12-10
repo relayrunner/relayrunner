@@ -3,7 +3,7 @@ import { createDb, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { failedStep, recordJobTiming } from "./job-timings.ts";
 import { findInstallationAndWorkspace } from "../github/installations.ts";
-import { hostedRunner, waitBucket, waitKey } from "./runner-waits.ts";
+import { hostedRunner, rebuildRunnerWaits, waitBucket, waitKey } from "./runner-waits.ts";
 
 // runner_wait_day's key for a job's labels, or null when it isn't a hosted runner.
 function waitRunner(labels: string[], runnerGroupName: string | null) {
@@ -128,7 +128,7 @@ describe("runner waits", () => {
     expect(waitBucket(60 * 60_000)).toBe("over15m");
   });
 
-  test("counts each finished hosted job once, in its day and wait bucket", async () => {
+  test("counts each finished hosted job in its day and wait bucket, once a day", async () => {
     const { installationId } = await workspace();
     const day = Math.floor(Date.now() / DAY_MS) * DAY_MS - DAY_MS;
     const id = await deliver(installationId, { waitMs: 4_000, completedAt: day + 60_000 });
@@ -155,6 +155,12 @@ describe("runner waits", () => {
       completedAt: day,
     });
 
+    // Nothing until the day's rebuild, an hour into the next UTC day; a second one changes nothing.
+    const db = createDb(env.DB);
+    await rebuildRunnerWaits(db, day + DAY_MS + 30 * 60_000);
+    expect(await waitsFor(installationId)).toEqual([]);
+    await rebuildRunnerWaits(db, day + DAY_MS + 60 * 60_000);
+    await rebuildRunnerWaits(db, day + DAY_MS + 60 * 60_000);
     const rows = await waitsFor(installationId);
     expect(rows).toMatchObject([
       { provider: "blacksmith", platform: "linux", vcpus: 2, jobs: 1, under10s: 1 },
