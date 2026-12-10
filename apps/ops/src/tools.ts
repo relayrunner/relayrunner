@@ -222,13 +222,24 @@ export function registerTools(server: McpServer, api: OpsApi) {
   registerChange("set_usage_limits", {
     title: "Set a workspace's relay limits",
     description:
-      "Sets how many relays one workspace may route a minute and a UTC day. Pass relays_per_minute, relays_per_day and jobs_per_month (each a number, or null for no limit), or defaults: true to go back to the defaults (600 relays a minute, 10,000 a day, no job cap). Past a relay limit, its jobs run on their GitHub-hosted label until the window resets, and its owners and admins get one email that day. Past the monthly job cap, only finished jobs and runs are stored until the month ends. The preview shows the current limits and today's relays.",
+      "Sets how many relays one workspace may route a minute and a UTC day. Pass relays_per_minute, relays_per_day and jobs_per_month (each a number, or null for no limit), or defaults: true to go back to the limits of the workspace's plan (set_plan). Past a relay limit, its jobs run on their GitHub-hosted label until the window resets, and its owners and admins get one email that day. Past the monthly job cap, only finished jobs and runs are stored until the month ends. The preview shows the current limits and today's relays.",
     inputSchema: {
       workspace_id: z.string(),
       relays_per_minute: z.number().int().positive().nullable().optional(),
       relays_per_day: z.number().int().positive().nullable().optional(),
       jobs_per_month: z.number().int().positive().nullable().optional(),
       defaults: z.literal(true).optional(),
+      reason: z.string().max(500).optional().describe("Why, for the audit log."),
+    },
+  });
+  registerChange("set_plan", {
+    title: "Set a workspace's plan",
+    description:
+      "Puts one workspace on a plan, which sets its relay limits and monthly job cap. plan is free or paid. Pass ends_at (ISO 8601) for a trial: after it, the workspace is back on free. Limits an operator set with set_usage_limits still win until they go back to defaults. Nothing is charged: payments aren't connected yet. The preview shows the current plan and the new limits.",
+    inputSchema: {
+      workspace_id: z.string(),
+      plan: z.enum(["free", "paid"]),
+      ends_at: z.string().optional().describe("When the plan ends, ISO 8601."),
       reason: z.string().max(500).optional().describe("Why, for the audit log."),
     },
   });

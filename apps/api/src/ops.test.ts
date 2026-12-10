@@ -6,6 +6,8 @@ import { agentFlows } from "./testing-agent.ts";
 import { createDb } from "./db/index.ts";
 import { archiveDeadLetter, getDeadLetter } from "./ingest/dead-letters.ts";
 import { routingOrder, routingPaused } from "./operator/routing-pause.ts";
+import { usageLimits } from "./routing/usage-limits.ts";
+import { workspacePlan } from "./workspace-plan.ts";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 
 let env: Env;
@@ -262,6 +264,46 @@ describe("ops actions", () => {
     expect((await routingOrder(createDb(env.DB), op.workspace.id, 1)).order.steps).not.toEqual([
       { key: "github" },
     ]);
+  });
+
+  test("sets a workspace's plan, which sets its limits unless an operator set its own", async () => {
+    const op = await operator("Plan Co", "plan-co");
+    const db = createDb(env.DB);
+    const id = op.workspace.id;
+    expect(await workspacePlan(db, id)).toEqual({ plan: "free", endsAt: null });
+    expect(await usageLimits(db, id)).toEqual({ minute: 600, day: 10_000, jobsPerMonth: null });
+
+    await confirmAct(op.token, "set_plan", { workspaceId: id, plan: "paid", reason: "pilot" });
+    expect((await workspacePlan(db, id)).plan).toBe("paid");
+    expect(await usageLimits(db, id)).toEqual({ minute: null, day: null, jobsPerMonth: null });
+
+    // An operator's own limits win over the plan's, and defaults goes back to the plan's.
+    const router = {
+      ...env,
+      ROUTER: { getByName: () => ({ usage: async () => undefined }) },
+    } as unknown as Env;
+    const own = { workspaceId: id, relaysPerMinute: 10, relaysPerDay: 20, jobsPerMonth: 30 };
+    await confirmAct(op.token, "set_usage_limits", own, router);
+    expect(await usageLimits(db, id)).toEqual({ minute: 10, day: 20, jobsPerMonth: 30 });
+    await confirmAct(op.token, "set_usage_limits", { workspaceId: id, defaults: true }, router);
+    expect(await usageLimits(db, id)).toEqual({ minute: null, day: null, jobsPerMonth: null });
+
+    // A trial ends on its own.
+    const endsAt = new Date(Date.now() + 86_400_000).toISOString();
+    await confirmAct(op.token, "set_plan", { workspaceId: id, plan: "paid", endsAt });
+    expect((await workspacePlan(db, id, Date.now() + 2 * 86_400_000)).plan).toBe("free");
+    const past = new Date(Date.now() - 1000).toISOString();
+    expect(
+      (await act(op.token, "set_plan", { workspaceId: id, plan: "paid", endsAt: past })).status,
+    ).toBe(400);
+
+    await confirmAct(op.token, "set_plan", { workspaceId: id, plan: "free" });
+    expect(await workspacePlan(db, id)).toEqual({ plan: "free", endsAt: null });
+  });
+
+  test("reads as free before the plan table's migration has run", async () => {
+    const before = await testing.createTestEnv({ before: "20261210173000" });
+    expect(await workspacePlan(createDb(before.DB), "any")).toEqual({ plan: "free", endsAt: null });
   });
 
   test("reads as not paused before the pause table's migration has run", async () => {

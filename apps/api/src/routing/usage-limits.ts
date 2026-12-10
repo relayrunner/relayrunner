@@ -2,9 +2,10 @@
 // the Router still answers every relay, but only a GitHub-hosted step the workspace's own order
 // has (and hasn't turned off) takes the job, and each other step says why in the run's route walk
 // (the `usage_limit` skip). An order without one can't route the job until the window resets: we
-// never add GitHub-hosted, since a workspace may leave it out to avoid paying for its minutes. The defaults sit well above what workspaces route today;
-// an operator can set a workspace's own limits, or none, with the set_usage_limits action
-// (operator/ops-actions.ts).
+// never add GitHub-hosted, since a workspace may leave it out to avoid paying for its minutes. The
+// limits come from the workspace's plan (@relayrunner/billing, src/workspace-plan.ts), and free's
+// sit well above what workspaces route today. An operator can set a workspace's own limits, or none,
+// with the set_usage_limits action (operator/ops-actions.ts); those replace its plan's.
 //
 // A workspace can also have a monthly job cap, off by default: past it, its jobs are kept in a
 // lighter form (src/ingest/job-cap.ts).
@@ -13,9 +14,11 @@
 // write. The first relay past a limit in a UTC day opens a workspace health issue, which emails the
 // workspace's owners and admins (src/alerts/usage-issues.ts), and pings operators.
 import type { UsageOver, UsageWindow } from "@relayrunner/activity";
+import { type PlanLimits, PLANS } from "@relayrunner/billing";
 import { eq } from "drizzle-orm";
 import { isMissingTable, schema, type Db } from "../db/index.ts";
 import { utcDayKey } from "../time.ts";
+import { workspacePlan } from "../workspace-plan.ts";
 import type { WalkOrder } from "./routing.ts";
 
 /**
@@ -24,22 +27,35 @@ import type { WalkOrder } from "./routing.ts";
  */
 export type UsageLimits = Record<UsageWindow, number | null> & { jobsPerMonth: number | null };
 
-/** The limits of a workspace without its own. */
-export const DEFAULT_USAGE_LIMITS: UsageLimits = { minute: 600, day: 10_000, jobsPerMonth: null };
+/** A plan's limits, as the Router counts them. */
+export const planUsageLimits = (limits: PlanLimits): UsageLimits => ({
+  minute: limits.relaysPerMinute,
+  day: limits.relaysPerDay,
+  jobsPerMonth: limits.jobsPerMonth,
+});
 
 const table = schema.workspaceUsageLimit;
 
-/** The limits the workspace's relays count against: its own, or the defaults (also until the table's migration has run). */
-export async function usageLimits(db: Db, workspaceId: string): Promise<UsageLimits> {
+/** The workspace's own limits, set by an operator, or null (also until the table's migration has run). */
+async function ownLimits(db: Db, workspaceId: string): Promise<UsageLimits | null> {
   try {
     const [own] = await db.select().from(table).where(eq(table.workspaceId, workspaceId)).limit(1);
     return own
       ? { minute: own.relaysPerMinute, day: own.relaysPerDay, jobsPerMonth: own.jobsPerMonth }
-      : DEFAULT_USAGE_LIMITS;
+      : null;
   } catch (error) {
-    if (isMissingTable(error)) return DEFAULT_USAGE_LIMITS;
+    if (isMissingTable(error)) return null;
     throw error;
   }
+}
+
+/** The limits the workspace's relays count against: its own if an operator set them, otherwise its plan's. */
+export async function usageLimits(db: Db, workspaceId: string): Promise<UsageLimits> {
+  const [own, { plan }] = await Promise.all([
+    ownLimits(db, workspaceId),
+    workspacePlan(db, workspaceId),
+  ]);
+  return own ?? planUsageLimits(PLANS[plan].limits);
 }
 
 /** Sets the workspace's own limits (null for no limit in a window), or `null` to go back to the defaults. */
