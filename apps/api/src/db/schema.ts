@@ -2229,9 +2229,9 @@ export const workspaceRoutingPause = sqliteTable("workspace_routing_pause", {
   pausedAt: integer("paused_at", { mode: "timestamp_ms" }).notNull(),
 });
 
-// An operator's relay limits for one workspace (routing/usage-limits.ts), in place of the defaults
-// (DEFAULT_USAGE_LIMITS). A null column means no limit for that window. Without a row the
-// defaults apply.
+// An operator's relay limits for one workspace (routing/usage-limits.ts), in place of its plan's
+// (workspace_plan). A null column means no limit for that window. Without a row the plan's limits
+// apply.
 export const workspaceUsageLimit = sqliteTable("workspace_usage_limit", {
   workspaceId: text("workspace_id")
     .primaryKey()
@@ -2240,6 +2240,23 @@ export const workspaceUsageLimit = sqliteTable("workspace_usage_limit", {
   relaysPerDay: integer("relays_per_day"),
   // Jobs kept in full per UTC month (src/ingest/job-cap.ts); past it, only finished jobs are stored.
   jobsPerMonth: integer("jobs_per_month"),
+  operatorId: text("operator_id").references(() => user.id, { onDelete: "set null" }),
+  reason: text("reason"),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+});
+
+// The plan a workspace is on (@relayrunner/billing plans.ts, src/workspace-plan.ts). A workspace
+// with no row is on free. For now an operator sets it with the set_plan action; Stripe
+// subscriptions will set it later.
+export const workspacePlan = sqliteTable("workspace_plan", {
+  workspaceId: text("workspace_id")
+    .primaryKey()
+    .references(() => workspace.id, { onDelete: "cascade" }),
+  // A PlanId. An unknown id reads as free.
+  plan: text("plan").notNull(),
+  // When the plan ends: the end of a subscription's paid period, or of a trial an operator gave.
+  // After it, the workspace is on free. Null means the plan doesn't end.
+  endsAt: integer("ends_at", { mode: "timestamp_ms" }),
   operatorId: text("operator_id").references(() => user.id, { onDelete: "set null" }),
   reason: text("reason"),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
