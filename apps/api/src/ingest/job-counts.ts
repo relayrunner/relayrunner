@@ -5,7 +5,6 @@
  * job. The report, the monthly job cap and the outsized-workspace ping add those up, so they never
  * read single jobs.
  */
-import { usesRelayRunner } from "../routing/labels.ts";
 import { and, gte, notInArray, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { FAILED, OK, PICK } from "../reports/job-sql.ts";
@@ -20,14 +19,6 @@ type Counts = Record<Result, number>;
 
 /** GitHub's conclusions that count as failed, as History's isFailure (apps/web/src/lib/runs.ts). */
 export const FAILED_CONCLUSIONS = ["failure", "timed_out"];
-
-/**
- * Whether a finished job counts: skipped jobs never ran, and picks only route their run, so
- * neither does (like on the Usage page).
- */
-export function countsAsJob(conclusion: string | null, labels: string[]) {
-  return conclusion !== "skipped" && !usesRelayRunner(labels);
-}
 
 // Whole hours rebuilt on each run: the one that just ended and those before it, for a job whose
 // `completed` comes late (a queue retry, a replayed dead letter).

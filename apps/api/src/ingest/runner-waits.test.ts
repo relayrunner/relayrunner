@@ -155,9 +155,8 @@ describe("runner waits", () => {
       completedAt: day,
     });
 
-    // Nothing until the day's rebuild, an hour into the next UTC day; a second one changes nothing.
+    // Nothing until a rebuild; a second one changes nothing.
     const db = createDb(env.DB);
-    await rebuildRunnerWaits(db, day + DAY_MS + 30 * 60_000);
     expect(await waitsFor(installationId)).toEqual([]);
     await rebuildRunnerWaits(db, day + DAY_MS + 60 * 60_000);
     await rebuildRunnerWaits(db, day + DAY_MS + 60 * 60_000);

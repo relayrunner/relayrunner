@@ -666,8 +666,8 @@ export const routedJobDay = sqliteTable(
   (table) => [primaryKey({ columns: [table.installationId, table.day] })],
 );
 
-// How many jobs finished, by result, for Admin › Jobs (src/ingest/job-counts.ts). Each job is counted
-// once, when job_timing first sees it finish, into job_count (each installation per hour), so no
+// How many jobs finished, by result, for Admin › Jobs (src/ingest/job-counts.ts). The hourly cron
+// rebuilds the last few hours of job_count (each installation per hour) from job_timing, so no
 // read grows with jobs. Kept as long as job_timing_daily. job_count_hour and job_count_day are no
 // longer written (a third of the writes for the same numbers); they purge empty by March 2027.
 // TODO: drop them then.
@@ -714,7 +714,7 @@ export const jobCountDay = sqliteTable(
 );
 
 // How long jobs waited for a hosted runner to take them, per UTC day, runner and installation,
-// counted once when job_timing first records a job finished (src/ingest/runner-waits.ts). Kept past
+// rebuilt from job_timing for the last two days by the hourly cron (src/ingest/runner-waits.ts). Kept past
 // job_timing's raw retention so a public comparison of runners (#492) can later report medians
 // and the share started within a minute over any range, and only show a runner once enough
 // installations used it. Holds no repo, workflow or label text: a runner is its provider, platform

@@ -3,8 +3,8 @@
  * comparison of runners (#492) can later report each runner's median wait and the share of jobs
  * started within a minute, over any range and long after job_timing drops single jobs.
  *
- * The hourly cron rebuilds the last two UTC days from job_timing's finished jobs once a day
- * (rebuildRunnerWaits), so the rollup costs a write per runner and day rather than per job. Only
+ * A daily cron rebuilds the last two UTC days from job_timing's finished jobs (rebuildRunnerWaits),
+ * so the rollup costs a write per runner and day rather than per job. Only
  * GitHub-hosted runners and hosted providers count: a runner is kept as its provider, platform and
  * vCPUs, never its label, since labels can carry names people chose (Namespace profiles, larger
  * runners) or run ids (RunsOn). Self-hosted runners and machines aren't counted.
@@ -12,10 +12,10 @@
 import { environmentFor, environmentProvider } from "../reports/environments.ts";
 import { DAY_MS, utcDay } from "../time.ts";
 import { labelOfEnvironment, runnerPlatform, type RunnerSize } from "@relayrunner/providers";
-import { and, gte, isNotNull, lt, ne, not, sql } from "drizzle-orm";
+import { and, gte, isNotNull, lt, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { WAIT_BUCKETS } from "../db/schema.ts";
-import { PICK } from "../reports/job-sql.ts";
+import { RAN, RUNNER_FAILED, WAIT_MS } from "../reports/job-sql.ts";
 
 const table = schema.runnerWaitDay;
 
@@ -41,20 +41,6 @@ export function hostedRunner(
   return { provider, label: labelOfEnvironment(env.key), size: env.size };
 }
 
-/** A job that just finished, as the rollups in this file and src/providers/prices/provider-spend.ts read it. */
-export interface FinishedJob {
-  installationId: number;
-  runner: HostedRunner | null;
-  // Null when no runner ever took the job (cancelled while queued).
-  runnerName: string | null;
-  queuedAt: Date | null;
-  startedAt: Date | null;
-  completedAt: Date;
-  // False when the runner failed the job before any of its steps started.
-  ranSteps: boolean | null;
-  conclusion: string | null;
-}
-
 /** runner_wait_day's key for a hosted runner: never its label, which can be someone's own name. */
 export function waitKey({ provider, label, size }: HostedRunner) {
   return {
@@ -71,86 +57,85 @@ export function waitBucket(waitMs: number): keyof typeof WAIT_BUCKETS {
   return BUCKETS.find(([, under]) => waitMs < under)![0];
 }
 
-// The UTC hour the cron rebuilds the days before today, once the last late webhooks are in.
-const REBUILD_HOUR = 1;
 // Days before today rebuilt each time: yesterday, and the day before in case that run failed.
 const REBUILD_DAYS = 2;
-
-type WaitRow = typeof table.$inferInsert;
-
-/**
- * Rebuilds runner_wait_day for the REBUILD_DAYS whole UTC days before `now` from job_timing, at
- * REBUILD_HOUR only. A job counts when a hosted runner took it (picks and skipped jobs left out).
- * Rows that didn't change aren't written.
- */
-export async function rebuildRunnerWaits(db: Db, now = Date.now()) {
-  if (new Date(now).getUTCHours() !== REBUILD_HOUR) return;
-  const to = utcDay(now);
-  const t = schema.jobTiming;
-  const jobs = await db
-    .select({
-      installationId: t.installationId,
-      labels: t.labels,
-      runnerGroupName: t.runnerGroupName,
-      queuedAt: t.queuedAt,
-      startedAt: t.startedAt,
-      completedAt: t.completedAt,
-      ranSteps: t.ranSteps,
-      conclusion: t.conclusion,
-    })
-    .from(t)
-    .where(
-      and(
-        gte(t.completedAt, new Date(to - REBUILD_DAYS * DAY_MS)),
-        lt(t.completedAt, new Date(to)),
-        isNotNull(t.runnerName),
-        isNotNull(t.queuedAt),
-        isNotNull(t.startedAt),
-        ne(sql`coalesce(${t.conclusion}, '')`, "skipped"),
-        not(PICK),
-      ),
-    );
-  const rows = new Map<string, WaitRow>();
-  for (const job of jobs) {
-    const runner = hostedRunner(job.labels, job.runnerGroupName);
-    if (!runner) continue;
-    const day = utcDay(job.completedAt!.getTime());
-    const key = { day: new Date(day), ...waitKey(runner), installationId: job.installationId };
-    const id = `${day}:${key.provider}:${key.platform}:${key.vcpus}:${key.installationId}`;
-    const row = rows.get(id) ?? { ...key, jobs: 0, waitMs: 0, runnerFailures: 0 };
-    const waitMs = Math.max(0, job.startedAt!.getTime() - job.queuedAt!.getTime());
-    const bucket = waitBucket(waitMs);
-    row.jobs! += 1;
-    row.waitMs! += waitMs;
-    row[bucket] = (row[bucket] ?? 0) + 1;
-    if (job.ranSteps === false && job.conclusion === "failure") row.runnerFailures! += 1;
-    rows.set(id, row);
-  }
-  const upserts = [...rows.values()].map((row) =>
-    db
-      .insert(table)
-      .values(row)
-      .onConflictDoUpdate({
-        target: [table.day, table.provider, table.platform, table.vcpus, table.installationId],
-        set: Object.fromEntries(
-          COUNTERS.map((column) => [column, sql.raw(`excluded.${table[column].name}`)]),
-        ),
-        setWhere: sql.join(
-          COUNTERS.map(
-            (column) => sql`${table[column]} <> ${sql.raw(`excluded.${table[column].name}`)}`,
-          ),
-          sql` or `,
-        ),
-      }),
-  );
-  for (let at = 0; at < upserts.length; at += BATCH)
-    await db.batch(upserts.slice(at, at + BATCH) as [(typeof upserts)[number]]);
-}
-
+// The counters a rebuild sets, and the columns they live in.
 const COUNTERS = [
   "jobs",
   "waitMs",
   "runnerFailures",
   ...BUCKETS.map(([bucket]) => bucket),
 ] as const;
-const BATCH = 50;
+type Counter = (typeof COUNTERS)[number];
+
+/**
+ * Rebuilds runner_wait_day for the REBUILD_DAYS whole UTC days before `now` from job_timing, once
+ * a day. A job counts when a hosted runner took it (picks and skipped jobs left out). Jobs are
+ * summed per label set in SQL, and each label set is classified once. Rows that didn't change
+ * aren't written.
+ */
+export async function rebuildRunnerWaits(db: Db, now = Date.now()) {
+  const to = utcDay(now);
+  const t = schema.jobTiming;
+  // Each bucket's jobs: those that waited under its limit and at least the one before it.
+  const wait = sql`max(0, ${WAIT_MS})`;
+  const buckets = BUCKETS.map(([bucket, under], index) => {
+    const over = index ? BUCKETS[index - 1][1] : 0;
+    const below = Number.isFinite(under) ? sql` and ${wait} < ${under}` : sql``;
+    return [bucket, sql<number>`sum(case when ${wait} >= ${over}${below} then 1 else 0 end)`];
+  });
+  const groups = await db
+    .select({
+      installationId: t.installationId,
+      day: sql<number>`${t.completedAt} - ${t.completedAt} % ${sql.raw(String(DAY_MS))}`,
+      labels: t.labels,
+      runnerGroupName: t.runnerGroupName,
+      jobs: sql<number>`count(*)`,
+      waitMs: sql<number>`sum(${wait})`,
+      runnerFailures: sql<number>`sum(${RUNNER_FAILED})`,
+      ...Object.fromEntries(buckets),
+    })
+    .from(t)
+    .where(
+      and(
+        gte(t.completedAt, new Date(to - REBUILD_DAYS * DAY_MS)),
+        lt(t.completedAt, new Date(to)),
+        isNotNull(t.queuedAt),
+        RAN,
+      ),
+    )
+    .groupBy(sql`1, 2, 3, 4`);
+  const rows = new Map<string, typeof table.$inferInsert & Record<Counter, number>>();
+  for (const group of groups) {
+    const runner = hostedRunner(group.labels, group.runnerGroupName);
+    if (!runner) continue;
+    const key = {
+      day: new Date(group.day),
+      ...waitKey(runner),
+      installationId: group.installationId,
+    };
+    const id = Object.values(key).join(":");
+    const row =
+      rows.get(id) ??
+      ({ ...key, ...Object.fromEntries(COUNTERS.map((c) => [c, 0])) } as typeof table.$inferInsert &
+        Record<Counter, number>);
+    for (const counter of COUNTERS)
+      row[counter] += Number((group as Record<string, unknown>)[counter]);
+    rows.set(id, row);
+  }
+  const excluded = (counter: Counter) => sql.raw(`excluded.${table[counter].name}`);
+  const [first, ...rest] = [...rows.values()].map((row) =>
+    db
+      .insert(table)
+      .values(row)
+      .onConflictDoUpdate({
+        target: [table.day, table.provider, table.platform, table.vcpus, table.installationId],
+        set: Object.fromEntries(COUNTERS.map((counter) => [counter, excluded(counter)])),
+        setWhere: sql.join(
+          COUNTERS.map((counter) => sql`${table[counter]} <> ${excluded(counter)}`),
+          sql` or `,
+        ),
+      }),
+  );
+  if (first) await db.batch([first, ...rest]);
+}
