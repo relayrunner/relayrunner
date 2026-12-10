@@ -23,6 +23,7 @@ import {
   type PlanUsage,
   type UsageReport,
 } from "@relayrunner/api-types";
+import { PLANS } from "@relayrunner/billing";
 import { AppError } from "@relayrunner/errors";
 import { z } from "zod";
 import { breakdown } from "../reports/breakdown.ts";
@@ -118,6 +119,7 @@ export const usageRoutes = new Hono<AppEnv>()
     ]);
     return c.json({
       plan: plan.plan,
+      name: PLANS[plan.plan].name,
       endsAt: plan.endsAt?.toISOString() ?? null,
       ownLimits: own,
       limits: {
