@@ -36,12 +36,12 @@ export async function recordWorkflowJob(
   message: WorkflowJobMessage,
   isPick: boolean,
   { installation }: InstallationLookup,
+  // Whether the job is a pick or its run has one, when the caller already knows.
+  routed?: boolean,
 ): Promise<boolean> {
   const { installationId, job, repository } = message;
   if (!installationId || !installation) return false;
-  // Matched on run id alone, so a re-run of failed jobs (a new attempt that reuses the earlier
-  // attempt's pick output) still counts as routed.
-  if (!isPick && !(await runHasPick(db, job.runId))) return false;
+  if (!(routed ?? (isPick || (await runHasPick(db, job.runId))))) return false;
 
   const row = {
     id: job.id,
@@ -202,7 +202,11 @@ export async function runningJobs(
   return jobs;
 }
 
-async function runHasPick(db: Db, runId: number) {
+/**
+ * Whether a run has a pick. Matched on run id alone, so a re-run of failed jobs (a new attempt that
+ * reuses the earlier attempt's pick output) still counts as routed.
+ */
+export async function runHasPick(db: Db, runId: number) {
   const [pick] = await db
     .select({ id: table.id })
     .from(table)

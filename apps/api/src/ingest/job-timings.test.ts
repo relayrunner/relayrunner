@@ -106,6 +106,27 @@ function step(name: string, started: string | null, completed: string | null) {
 }
 
 // A finished job that ran for `seconds`, ending an hour ago.
+// A relay in the job's run, so the job is stored while it runs too (live-rows.ts).
+async function routeRun(message: WebhookMessage) {
+  if (message.event !== "workflow_job") throw new Error("expected a job");
+  await createDb(env.DB)
+    .insert(schema.workflowJob)
+    .values({
+      id: -message.job.id,
+      installationId: message.installationId!,
+      repositoryId: message.repository.id,
+      repositoryFullName: message.repository.fullName,
+      runId: message.job.runId,
+      runAttempt: 1,
+      kind: "pick",
+      name: "relay",
+      labels: ["relayrunner"],
+      headSha: "abc",
+      status: "completed",
+      githubCreatedAt: new Date(),
+    });
+}
+
 function finished(
   installationId: number,
   seconds: number,
@@ -257,6 +278,7 @@ describe("usage report", () => {
       ],
     });
     if (done.event !== "workflow_job") throw new Error("expected a job");
+    await routeRun(done);
     const timingOf = async () => {
       const [row] = await createDb(env.DB)
         .select()
@@ -310,6 +332,32 @@ describe("usage report", () => {
       ["Run pnpm test", 8],
     ]);
     expect((await usage(cookie)).totals).toMatchObject({ jobs: 1, shortJobs: 1 });
+  });
+
+  test("stores a job in a run with no relay once it finishes", async () => {
+    const { installationId } = await connectedWorkspace();
+    const done = finished(installationId, 10);
+    if (done.event !== "workflow_job") throw new Error("expected a job");
+    const timingOf = async () => {
+      const [row] = await createDb(env.DB)
+        .select()
+        .from(schema.jobTiming)
+        .where(eq(schema.jobTiming.id, done.job.id));
+      return row;
+    };
+    for (const action of ["queued", "in_progress"])
+      await processWebhook(env, {
+        ...done,
+        action,
+        job: { ...done.job, status: action, conclusion: null, completedAt: null },
+      });
+    expect(await timingOf()).toBeUndefined();
+    await processWebhook(env, done);
+    expect(await timingOf()).toMatchObject({
+      runnerName: "GitHub Actions 1",
+      conclusion: "success",
+      queuedAt: new Date(done.job.createdAt),
+    });
   });
 
   test("stores a cancelled job that ran out of time as timed out", async () => {
@@ -480,6 +528,7 @@ describe("usage report", () => {
     const fresh = finished(installationId, 10);
     for (const message of [stuck, fresh]) {
       if (message.event !== "workflow_job") throw new Error("expected a job");
+      await routeRun(message);
       await processWebhook(env, {
         ...message,
         action: "in_progress",

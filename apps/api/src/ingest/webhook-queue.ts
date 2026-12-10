@@ -33,7 +33,8 @@ import {
 } from "../github/installations.ts";
 import { type FinishedRun, recordJobTiming, withTimeout } from "./job-timings.ts";
 import { lintTarget, startLintChecks } from "../checks/lint-check.ts";
-import { recordWorkflowJob, setJobMachine } from "./jobs.ts";
+import { recordWorkflowJob, runHasPick, setJobMachine } from "./jobs.ts";
+import { storesLiveJob, storesRun } from "./live-rows.ts";
 import { pastJobCap } from "./job-cap.ts";
 import { noteMachineJob } from "./machine-outcomes.ts";
 import { containerRunnerAllowed, usesContainerRunner } from "../routing/container-runner.ts";
@@ -267,18 +268,20 @@ export async function processWebhook(
       // A job that hit its timeout-minutes comes as cancelled: stored as timed out, it reads as the
       // failure it is everywhere the job shows.
       message = await withTimeout(env, db, message, lookup);
-      // Every job's timing, ours or not, goes to job_timing too: the Runs page shows it while it
-      // runs, and the usage report once it finishes. The writes touch separate tables, so they run
-      // together.
+      const inRoutedRun = isPick || (await runHasPick(db, message.job.runId));
+      // Every job's timing, ours or not, goes to job_timing too, for the usage report and every
+      // other report once it finishes. The writes touch separate tables, so they run together.
       // A finished job's spans go out alongside, for workspaces that export traces (Settings →
       // Telemetry). The export never throws.
-      // Past the workspace's monthly job cap, only a finished job's timing is stored (job-cap.ts).
+      // Only a finished job's timing is stored for a job in a run with no relay (live-rows.ts), or
+      // past the workspace's monthly job cap (job-cap.ts).
       const light =
         message.action !== "completed" &&
         message.installationId !== null &&
-        (await pastJobCap(db, message.installationId));
+        (!(await storesLiveJob(db, message, inRoutedRun)) ||
+          (await pastJobCap(db, message.installationId)));
       const [, finished] = await Promise.all([
-        recordWorkflowJob(db, message, isPick, lookup),
+        recordWorkflowJob(db, message, isPick, lookup, inRoutedRun),
         light ? null : recordJobTiming(db, message, lookup),
         exportJob(env, db, message),
       ]);
@@ -306,13 +309,13 @@ export async function processWebhook(
     case "workflow_run":
       // The run's title, trigger and status, for the Runs page.
       const db = createDb(env.DB);
-      // Past the workspace's monthly job cap, only a finished run is stored (job-cap.ts).
-      const light =
-        message.action !== "completed" &&
-        message.installationId !== null &&
-        (await pastJobCap(db, message.installationId));
+      // A run of a workflow that hasn't routed lately is stored once it finishes (live-rows.ts), and
+      // past the workspace's monthly job cap only a finished run is (job-cap.ts).
+      const stored =
+        (await storesRun(db, message)) &&
+        (message.action === "completed" || !(await pastJobCap(db, message.installationId!)));
       // And a finished run's root span, for workspaces that export traces.
-      await Promise.all([light || recordWorkflowRun(db, message), exportRun(env, db, message)]);
+      await Promise.all([stored && recordWorkflowRun(db, message), exportRun(env, db, message)]);
       // A failed run whose runner failed one of its routed jobs gets one more go.
       // And its failing tests go in the pull request's comment, which never throws.
       await Promise.all([retryFailedRun(env, message), updateFailingTestsComment(env, message)]);
