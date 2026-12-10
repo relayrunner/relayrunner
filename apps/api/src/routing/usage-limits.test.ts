@@ -1,7 +1,13 @@
 import { relayInputs, type RunnerOrder } from "@relayrunner/runner-order";
 import { describe, expect, test } from "vitest";
 import { decideRoute } from "./routing.ts";
-import { countRelay, limitedOrder, overLimit, type UsageCount } from "./usage-limits.ts";
+import {
+  countRelay,
+  countRouted,
+  limitedOrder,
+  overLimit,
+  type UsageCount,
+} from "./usage-limits.ts";
 
 const at = Date.UTC(2026, 11, 8, 12, 0, 30);
 
@@ -15,6 +21,21 @@ describe("countRelay", () => {
     expect(nextMinute).toMatchObject({ minuteCount: 1, dayCount: 3 });
     const nextDay = countRelay(nextMinute, Date.UTC(2026, 11, 9, 0, 0, 1));
     expect(nextDay).toMatchObject({ minuteCount: 1, day: "2026-12-09", dayCount: 1 });
+  });
+
+  test("counts the UTC month and keeps the month before's total when it moves on", () => {
+    const first = countRouted(countRelay(countRelay(undefined, at), at + 1000), at + 1000);
+    expect(first).toMatchObject({ month: "2026-12", monthCount: 2, monthRouted: 1 });
+    const nextMonth = countRelay(first, Date.UTC(2027, 0, 1, 0, 0, 1));
+    expect(nextMonth).toMatchObject({
+      month: "2027-01",
+      monthCount: 1,
+      monthRouted: 0,
+      lastMonth: { month: "2026-12", count: 2, routed: 1 },
+    });
+    // A count saved before the month fields existed starts its month at this relay.
+    const { month: _month, monthCount: _count, ...old } = first;
+    expect(countRelay(old, at + 2000)).toMatchObject({ month: "2026-12", monthCount: 1 });
   });
 
   test("a batch relay's later legs read the counts without adding to them", () => {
