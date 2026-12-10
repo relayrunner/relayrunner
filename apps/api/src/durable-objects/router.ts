@@ -65,6 +65,7 @@ import { recordOutcomes } from "../operator/health-issues.ts";
 import { ROUTING_PAUSED_TEXT, routingOrder } from "../operator/routing-pause.ts";
 import {
   countRelay,
+  countRouted,
   limitedOrder,
   overLimit,
   type UsageCount,
@@ -435,6 +436,7 @@ export class Router extends DurableObject<Env> {
           const startedAt = Date.now();
           const decision = await this.decide(job);
           logDecision(job, decision, Date.now() - startedAt);
+          if (decision.runner !== null) await this.countRouted();
           span.setAttributes({
             "relayrunner.skipped": decision.skipped.length,
             "relayrunner.own_order": Boolean(decision.ownOrder),
@@ -618,6 +620,17 @@ export class Router extends DurableObject<Env> {
       // A limit that can't be checked lets the relay through.
       this.log.warn("router.usage_unchecked", "relay limit not checked", { error });
       return null;
+    }
+  }
+
+  /** Counts a job the Router sent to a runner, for the usage meter (src/usage-meter.ts). */
+  private async countRouted() {
+    try {
+      const count = countRouted((await this.usage()) ?? undefined, Date.now());
+      this.count = count;
+      await this.ctx.storage.put(USAGE_KEY, count);
+    } catch (error) {
+      this.log.warn("router.routed_uncounted", "routed job not counted", { error });
     }
   }
 
