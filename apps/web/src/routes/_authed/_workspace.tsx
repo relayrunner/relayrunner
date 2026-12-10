@@ -248,6 +248,7 @@ const settingsNav = [
 const providerNav = [
   { to: "/provider/$provider/listing", label: "Listing", icon: SquarePenIcon },
   { to: "/provider/$provider/pricing", label: "Pricing", icon: ReceiptTextIcon },
+  { to: "/provider/$provider/api", label: "API", icon: WebhookIcon },
 ] as const satisfies NavItem[];
 
 const navLink =
@@ -689,9 +690,8 @@ function ProviderNav({ provider }: { provider: string }) {
             <span>{label}</span>
           </Link>
         ))}
-        {/* Payouts and starting runners from a webhook aren't built yet. */}
+        {/* Payouts aren't built yet. */}
         <ComingSoonNavItem icon={WalletIcon} label="Payouts" />
-        <ComingSoonNavItem icon={WebhookIcon} label="Webhooks" />
       </nav>
     </div>
   );
