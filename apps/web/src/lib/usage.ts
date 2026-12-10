@@ -28,8 +28,3 @@ export function money(usd: number) {
 export function minutes(value: number) {
   return Math.round(value).toLocaleString();
 }
-
-/** The workspace's plan, its limits and what it used this month. */
-export function getPlanUsage() {
-  return api<PlanUsage>("/usage/plan");
-}

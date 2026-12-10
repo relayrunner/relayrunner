@@ -2,11 +2,13 @@ import { createFileRoute } from "@tanstack/react-router";
 import { PageHeader } from "@/components/page-header";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDate } from "@/lib/time-zone";
-import { getPlanUsage, type PlanUsage } from "@/lib/usage";
+import { api } from "@/lib/api";
+import type { PlanUsage } from "@/lib/usage";
 import { cn, count, exact } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authed/_workspace/settings/plan")({
-  loader: () => getPlanUsage(),
+  // Through api() here, not lib/usage: a route's loader is part of the first load.
+  loader: () => api<PlanUsage>("/usage/plan"),
   component: PlanSettingsPage,
 });
 
