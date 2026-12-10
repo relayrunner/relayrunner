@@ -187,9 +187,9 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
         Providers
       </Link>
 
-      {/* Narrow screens stack the buttons under the title; wide ones keep them on the title's row. */}
-      <header className="grid gap-4 lg:flex lg:items-start lg:justify-between">
-        <div className="flex min-w-0 items-start gap-3.5 lg:flex-1 lg:items-center">
+      {/* The buttons share the title's row while it keeps 28rem; narrower, they wrap below it. */}
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex min-w-0 grow basis-md items-center gap-3.5">
           <span className={cn(TILE, "size-12 rounded-[10px] [&_svg]:scale-150", tile)}>{icon}</span>
           <div className="grid min-w-0 gap-1">
             <div className="flex flex-wrap items-center gap-2">
