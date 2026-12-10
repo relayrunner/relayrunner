@@ -794,33 +794,29 @@ export class Router extends DurableObject<Env> {
   // once that's NO_MACHINE_GIVE_UP_MS, so it doesn't sit queued for 24 hours. A job whose machines
   // are only busy keeps waiting. True when the job ended.
   private async noMachine(entry: WaitingJob, none: boolean, now: number): Promise<boolean> {
-    if (entry.jobId === undefined) return false;
+    // Read again: another drain may have given the job a machine, or noted it, since this one read
+    // the line. The read and the write are storage calls in a row, so no other call runs between.
+    const current = await this.ctx.storage.get<WaitingJob>(WAIT_KEY + entry.id);
+    if (current?.jobId === undefined) return false;
+    const note = (since: number | undefined) =>
+      this.ctx.storage.put(WAIT_KEY + entry.id, { ...current, noMachineSince: since });
     if (!none) {
-      if (entry.noMachineSince !== undefined) await this.noteNoMachine(entry, undefined);
+      if (current.noMachineSince !== undefined) await note(undefined);
       return false;
     }
-    if (entry.noMachineSince === undefined) {
-      await this.noteNoMachine(entry, now);
+    if (current.noMachineSince === undefined) {
+      await note(now);
       return false;
     }
-    if (now - entry.noMachineSince < NO_MACHINE_GIVE_UP_MS) return false;
+    if (now - current.noMachineSince < NO_MACHINE_GIVE_UP_MS) return false;
     // Read again under the lock: a machine may have taken it meanwhile.
     const ended = await this.ctx.blockConcurrencyWhile(async () => {
       if (!(await this.ctx.storage.get(WAIT_KEY + entry.id))) return false;
       await this.ctx.storage.delete(WAIT_KEY + entry.id);
       return true;
     });
-    if (ended) await this.end(entry, "no_machine");
+    if (ended) await this.end(current, "no_machine");
     return ended;
-  }
-
-  // Another drain may have given the job a machine since this one read the line, so only a job
-  // still waiting gets the note, on its entry as stored now. Two storage calls in a row, so no other
-  // call runs between them.
-  private async noteNoMachine(entry: WaitingJob, since: number | undefined) {
-    const current = await this.ctx.storage.get<WaitingJob>(WAIT_KEY + entry.id);
-    if (current)
-      await this.ctx.storage.put(WAIT_KEY + entry.id, { ...current, noMachineSince: since });
   }
 
   // Ends a queued job no machine can take, with the reason, so its run finishes (StrandedJob logs

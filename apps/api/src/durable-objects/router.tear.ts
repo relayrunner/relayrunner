@@ -8,7 +8,7 @@
 import "./tear-preload.ts";
 import { relayInputs } from "@relayrunner/runner-order";
 import { choice, expect, host, test, type Choice } from "@anomaly/tear/mbt";
-import { slowD1 } from "./tear-workerd.ts";
+import { slowD1, turn } from "./tear-workerd.ts";
 
 const { Router } = await import("./router.ts");
 const { createTestEnv } = await import("../testing.ts");
@@ -25,8 +25,6 @@ interface State {
   relays: number;
   routed: number;
 }
-
-const turn = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 type App = { router: InstanceType<typeof Router>; reopen: () => void };
 
@@ -60,7 +58,7 @@ const router = host<App, Act, Reply, Snap>({
       "insert into workspace (id, installation_id, name, slug, created_at) values ('w1', 7, 'W', 'w', ?1)",
     ])
       await env.DB.prepare(sql).bind(now).run();
-    const live = { ...env, DB: slowD1(env.DB, turn) };
+    const live = { ...env, DB: slowD1(env.DB) };
     const state = memoryState();
     const app: App = {
       router: new Router(state.ctx as never, live),

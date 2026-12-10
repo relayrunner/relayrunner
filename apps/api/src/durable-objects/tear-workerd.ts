@@ -6,7 +6,8 @@
 // shut until its callback ends, so nothing outside it runs meanwhile.
 import { AsyncLocalStorage } from "node:async_hooks";
 
-const turn = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+/** One turn of the event loop. */
+export const turn = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 export function inputGate() {
   const inside = new AsyncLocalStorage<true>();
@@ -37,8 +38,8 @@ export function inputGate() {
   };
 }
 
-/** D1 whose every query takes one `io()`, so other calls can run while it's out. */
-export function slowD1(db: D1Database, io: () => Promise<void>): D1Database {
+/** D1 whose every query takes one `io()` (a turn by default), so other calls can run while it's out. */
+export function slowD1(db: D1Database, io: () => Promise<void> = turn): D1Database {
   const statement = (s: D1PreparedStatement): D1PreparedStatement =>
     new Proxy(s, {
       get(target, key) {

@@ -12,7 +12,7 @@ const { memoryState } = await import("./test-state.ts");
 
 type Act =
   | { op: "relay" }
-  | { op: "queued"; route: number }
+  | { op: "queued"; runId: number }
   | { op: "started" }
   | { op: "finish" }
   | { op: "alarm" };
@@ -46,9 +46,10 @@ type App = {
   ended: number[];
   data: Map<string, unknown>;
   gate: ReturnType<typeof inputGate>;
+  link: ReturnType<typeof machineLink>;
   runId: number;
-  // Route ids by the order their relays were answered: ids are random, so actions name the index.
-  routeIds: string[];
+  // Route ids by run: ids are random, so actions name the run.
+  routeIds: Map<number, string>;
 };
 
 const owner = { id: 500, login: "dev" };
@@ -75,7 +76,7 @@ function machineLink(machine: Machine, io: () => Promise<void>) {
     machine.starting.push(route.id);
     return "sent";
   };
-  const link = {
+  return {
     status: async () => {
       await io();
       const running = machine.running.size;
@@ -104,7 +105,6 @@ function machineLink(machine: Machine, io: () => Promise<void>) {
     setWaiting: async () => io(),
     spilled: async () => io(),
   };
-  return { link, send };
 }
 
 async function act(app: App, a: Act): Promise<Reply> {
@@ -113,21 +113,17 @@ async function act(app: App, a: Act): Promise<Reply> {
     const runId = ++app.runId;
     const decision = await app.router.route(job(runId));
     if (!decision.runner?.startsWith("rr-")) return null;
-    app.routeIds[runId - 1] = decision.runner.slice(3);
+    app.routeIds.set(runId, decision.runner.slice(3));
     return { runId };
   }
   if (a.op === "queued") {
-    const runId = a.route + 1;
-    const claimed = await app.router.claim(app.routeIds[a.route]!, {
-      jobId: jobIdOf(runId),
+    const claimed = await app.router.claim(app.routeIds.get(a.runId)!, {
+      jobId: jobIdOf(a.runId),
       repositoryId: 1,
-      runId,
+      runId: a.runId,
     });
     // A route a machine already holds: the webhook sends the job to it (src/ingest).
-    if (claimed && claimed !== "waiting") {
-      await app.gate.io();
-      dispatch.get(app)!(claimed);
-    }
+    if (claimed && claimed !== "waiting") await app.link.run({ route: claimed });
     return null;
   }
   // The machine says a sent job started (MachineLink), which ends its route's hold.
@@ -145,8 +141,6 @@ async function act(app: App, a: Act): Promise<Reply> {
   return null;
 }
 
-const dispatch = new WeakMap<App, (route: { id: string; jobId?: number }) => void>();
-
 const router = host<App, Act, Reply, Snap>({
   async open() {
     const env = await createTestEnv();
@@ -161,7 +155,7 @@ const router = host<App, Act, Reply, Snap>({
       await env.DB.prepare(sql).bind(now).run();
     const gate = inputGate();
     const machine: Machine = { running: new Set(), starting: [], holds: new Set(), sent: [] };
-    const { link, send } = machineLink(machine, gate.io);
+    const link = machineLink(machine, gate.io);
     const ended: number[] = [];
     const state = memoryState();
     const ctx = { ...state.ctx, blockConcurrencyWhile: gate.blockConcurrencyWhile };
@@ -186,10 +180,10 @@ const router = host<App, Act, Reply, Snap>({
       ended,
       data: state.data,
       gate,
+      link,
       runId: 0,
-      routeIds: [],
+      routeIds: new Map(),
     };
-    dispatch.set(app, (route) => send(route));
     return app;
   },
   act,
@@ -230,7 +224,7 @@ export default test<Act, State, { router: typeof router }>({
     return [
       choice<Act>({ op: "relay" }, 3),
       ...w.state.routes.flatMap((r) =>
-        r.queued ? [] : [choice<Act>({ op: "queued", route: r.runId - 1 }, 2)],
+        r.queued ? [] : [choice<Act>({ op: "queued", runId: r.runId }, 2)],
       ),
       choice<Act>({ op: "started" }),
       choice<Act>({ op: "finish" }),
@@ -238,7 +232,7 @@ export default test<Act, State, { router: typeof router }>({
     ];
   },
   act(w, a) {
-    if (a.op === "queued") w.state.routes.find((r) => r.runId === a.route + 1)!.queued = true;
+    if (a.op === "queued") w.state.routes.find((r) => r.runId === a.runId)!.queued = true;
     w.hosts.router.send(a);
   },
   reply(w, _sent, reply) {
