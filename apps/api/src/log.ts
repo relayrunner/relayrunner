@@ -141,6 +141,7 @@ const API_EVENTS = [
   "takeover.checked",
   "takeover.cleanup_failed",
   "takeover.failed",
+  "takeover.mistaken_unwatched",
   "takeover.rate_limited",
   "takeover.retrying",
   "telemetry.batch_failed",

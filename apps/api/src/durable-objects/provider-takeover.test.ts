@@ -8,6 +8,7 @@ const github = vi.hoisted(() => ({
   workflowJobRunner: vi.fn(),
   runAttemptStatus: vi.fn(),
   rerunJob: vi.fn(),
+  attemptJobs: vi.fn(),
   deleteRunner: vi.fn(),
 }));
 vi.mock("../github/github-app.ts", async (importOriginal) => ({
@@ -20,6 +21,7 @@ vi.mock("../github/actions-api.ts", async (importOriginal) => ({
   workflowJobRunner: github.workflowJobRunner,
   runAttemptStatus: github.runAttemptStatus,
   rerunJob: github.rerunJob,
+  attemptJobs: github.attemptJobs,
 }));
 vi.mock("../github/runners-api.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../github/runners-api.ts")>()),
@@ -72,6 +74,7 @@ describe("ProviderTakeover", () => {
   const providerMissed = vi.fn();
   const providerPicked = vi.fn();
   const providerSeen = vi.fn();
+  const startTakeover = vi.fn();
 
   beforeEach(async () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
@@ -81,6 +84,7 @@ describe("ProviderTakeover", () => {
       providerMissed,
       providerPicked,
       providerSeen,
+      startTakeover,
     ])
       fn.mockReset();
     runner.request = {};
@@ -99,6 +103,9 @@ describe("ProviderTakeover", () => {
     env = {
       ...testEnv,
       ROUTER: { getByName: () => ({ providerMissed, providerPicked, providerSeen }) },
+      PROVIDER_TAKEOVER: {
+        getByName: (name: string) => ({ start: (w: unknown) => startTakeover(name, w) }),
+      },
     } as unknown as Env;
     state = memoryState();
     takeover = new ProviderTakeover(state.ctx as never, env);
@@ -223,6 +230,41 @@ describe("ProviderTakeover", () => {
     expect(runner.complete).toHaveBeenCalledTimes(3);
     expect(state.alarm()).toBe(last);
     expect(state.data.get("phase")).toBe("takeover");
+  });
+
+  test("a job ended by mistake gets re-run, even with no takeover of its own", async () => {
+    runner.message = offered(10, "lint");
+    github.attemptJobs.mockResolvedValue([
+      { id: 76, name: "build", runner_name: "gbx-1" },
+      { id: 77, name: "lint", runner_name: "relayrunner-move-42" },
+    ]);
+    await takeover.start(work);
+    github.workflowJobRunner.mockResolvedValue({ status: "queued", runnerName: null });
+    await takeover.alarm();
+    expect(startTakeover).toHaveBeenCalledWith(
+      "takeover:77",
+      expect.objectContaining({ jobId: 77, jobName: "lint", runId: 10, mistaken: true }),
+    );
+
+    // That takeover re-runs the job itself once its run finishes, with no relay to re-run.
+    const mistaken = new ProviderTakeover(memoryState().ctx as never, env);
+    const [[, ended]] = startTakeover.mock.calls;
+    expect(await mistaken.start(ended)).toBe(true);
+    github.runAttemptStatus.mockResolvedValue("completed");
+    github.rerunJob.mockResolvedValue(null);
+    await mistaken.alarm();
+    expect(github.rerunJob).toHaveBeenCalledWith("ghs_test", "acme/app", 77);
+    expect(await env.DB.prepare("select * from job_retry").first()).toBeNull();
+  });
+
+  test("a routed job's own takeover replaces one started for it as a mistake", async () => {
+    const mistaken = { ...work, mistaken: true as const };
+    expect(await takeover.start(mistaken)).toBe(true);
+    expect(state.data.get("phase")).toBe("rerun");
+    expect(await takeover.start(mistaken)).toBe(false);
+    expect(await takeover.start(work)).toBe(true);
+    expect(state.data.get("phase")).toBe("takeover");
+    expect(await takeover.start(mistaken)).toBe(false);
   });
 
   test("a slow start that gets another job offered stops there", async () => {
