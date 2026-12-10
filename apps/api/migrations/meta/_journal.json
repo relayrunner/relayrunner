@@ -831,8 +831,15 @@
     {
       "idx": 118,
       "version": "6",
-      "when": 1796925558668,
-      "tag": "20261210175918_repo_activity",
+      "when": 1796925600000,
+      "tag": "20261210180000_workspace_usage_month",
+      "breakpoints": true
+    },
+    {
+      "idx": 119,
+      "version": "6",
+      "when": 1796926752622,
+      "tag": "20261210181912_repo_activity",
       "breakpoints": true
     }
   ]

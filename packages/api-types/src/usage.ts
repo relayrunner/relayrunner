@@ -189,3 +189,32 @@ export interface DirectMinutes {
     minutes: number;
   }[];
 }
+
+/** What a workspace used so far this UTC month (apps/api/src/usage-meter.ts). */
+export interface UsageMeter {
+  /** "YYYY-MM". */
+  month: string;
+  /** Relays the Router answered this month and this UTC day. */
+  relays: number;
+  relaysToday: number;
+  /** Jobs the Router sent to a runner. */
+  routedJobs: number;
+  /** Finished jobs stored, routed or not. */
+  storedJobs: number;
+}
+
+/** GET /api/usage/plan: the workspace's plan, the limits it counts against, and its meter. */
+export interface PlanUsage {
+  plan: string;
+  /** When the plan ends (ISO), or null. */
+  endsAt: string | null;
+  /** Whether an operator set the workspace's own limits in place of its plan's. */
+  ownLimits: boolean;
+  /** Null is no limit. */
+  limits: {
+    relaysPerMinute: number | null;
+    relaysPerDay: number | null;
+    jobsPerMonth: number | null;
+  };
+  meter: UsageMeter;
+}

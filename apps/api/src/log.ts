@@ -29,6 +29,7 @@ const API_EVENTS = [
   "webhook.dead_letter_not_archived",
   // The Router (src/durable-objects/router.ts).
   "router.requeued",
+  "router.routed_uncounted",
   "router.machine_skipped",
   "router.owner_access_unknown",
   "router.spillover_not_sent",
@@ -82,6 +83,7 @@ const API_EVENTS = [
   "installation_task.job_types_failed",
   "installation_task.pr_files_failed",
   "installation_task.retrying",
+  "installation_task.usage_month_failed",
   "machine.connection_taken_over",
   "machine.job",
   "machine.mac_app_first_use_not_saved",
