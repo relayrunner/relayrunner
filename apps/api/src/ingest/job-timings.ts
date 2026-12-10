@@ -1,6 +1,5 @@
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import { and, asc, eq, gte, isNotNull, isNull, lt, ne, not, sql } from "drizzle-orm";
-import type { BatchItem } from "drizzle-orm/batch";
 import {
   type Environment,
   USAGE_COUNTERS,
@@ -16,7 +15,7 @@ import { BILLED_MINUTES, DURATION_MS, PICK } from "../reports/job-sql.ts";
 import { environmentFor, nameMachines } from "../reports/environments.ts";
 import { jobPerMinute } from "../reports/provider-report.ts";
 import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
-import { RELAYRUNNER_LABEL } from "../routing/labels.ts";
+import { RELAYRUNNER_LABEL, usesRelayRunner } from "../routing/labels.ts";
 import { jobFilterSql } from "../reports/run-filters.ts";
 import { hasRunFilters, type RunFilters } from "@relayrunner/api-types";
 import {
@@ -34,9 +33,8 @@ import { type Window, windowDays } from "../reports/report-window.ts";
 import { stepTimes } from "../reports/step-phases.ts";
 import { jobAnnotations } from "../github/actions-api.ts";
 import { appInstallationToken } from "../github/github-app.ts";
-import { countsAsJob, jobCountUpsert } from "./job-counts.ts";
-import { providerSpendUpsert } from "../providers/prices/provider-spend.ts";
-import { hostedRunner, runnerWaitUpsert } from "./runner-waits.ts";
+import { addProviderSpend } from "../providers/prices/provider-spend.ts";
+import { hostedRunner } from "./runner-waits.ts";
 import type { InstallationLookup } from "../github/installations.ts";
 import { parseDate } from "./jobs.ts";
 import { loadPriceBook } from "../providers/prices/prices.ts";
@@ -165,7 +163,7 @@ export async function recordJobTiming(
     await db.delete(table).where(and(eq(table.id, message.job.id), isNull(table.completedAt)));
     return null;
   }
-  const { job, completedAt, queuedAt, startedAt, values } = jobTimingValues(
+  const { job, completedAt, startedAt, values } = jobTimingValues(
     installationId,
     repository,
     message.job,
@@ -198,30 +196,20 @@ export async function recordJobTiming(
       setWhere: sql`${table.completedAt} is null`,
     })
     // A row comes back only when this delivery wrote it, so a redelivered `completed` returns
-    // nothing and the job is counted once.
+    // nothing and the job's spend is counted once. Job counts and runner waits are rebuilt from
+    // finished rows by the crons (rebuildJobCounts, rebuildRunnerWaits); spend is added here,
+    // since spend limits read it as jobs finish. Picks only route their run, so they don't count.
     .returning({ id: table.id });
-  if (written && completedAt && countsAsJob(job.conclusion, job.labels)) {
-    const finishedJob = {
-      installationId,
-      runner: hostedRunner(job.labels, job.runnerGroupName ?? null),
-      runnerName: job.runnerName,
-      queuedAt,
-      startedAt,
-      completedAt,
-      ranSteps: job.ranSteps ?? null,
-      conclusion: job.conclusion,
-    };
+  if (written && completedAt && !usesRelayRunner(job.labels)) {
     try {
-      const spend = await providerSpendUpsert(db, finishedJob);
-      const wait = runnerWaitUpsert(db, finishedJob);
-      // One round trip for every rollup the job counts toward.
-      await db.batch([
-        jobCountUpsert(db, installationId, job.conclusion, completedAt),
-        ...(wait ? [wait] : []),
-        ...(spend ? [spend.upsert] : []),
-      ] as [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]]);
+      await addProviderSpend(db, {
+        installationId,
+        runner: hostedRunner(job.labels, job.runnerGroupName ?? null),
+        startedAt,
+        completedAt,
+      });
     } catch (error) {
-      // The row says the job is finished, so the queue's retry would skip the rollups and the job
+      // The row says the job is finished, so the queue's retry would skip the spend and the job
       // would never be counted. Reopen it so the retry writes it, and counts it, again.
       await db.update(table).set({ completedAt: null }).where(eq(table.id, job.id));
       throw error;

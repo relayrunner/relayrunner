@@ -2,7 +2,8 @@ import { beforeAll, describe, expect, test } from "vitest";
 import { app } from "../app.ts";
 import { createDb, schema, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import { jobCountReport, jobCountUpsert } from "./job-counts.ts";
+import { jobCountReport, rebuildJobCounts } from "./job-counts.ts";
+import { sql } from "drizzle-orm";
 import { recordJobTiming } from "./job-timings.ts";
 import { findInstallationAndWorkspace } from "../github/installations.ts";
 import * as testing from "../testing.ts";
@@ -95,6 +96,9 @@ describe("job counts", () => {
     await deliver(installationId, { conclusion: "skipped", completedAt: hour });
     await deliver(installationId, { labels: ["RelayRunner"], completedAt: hour });
 
+    // The hourly rebuild counts them, and running it again changes nothing.
+    await rebuildJobCounts(createDb(env.DB), hour + 3 * HOUR_MS);
+    await rebuildJobCounts(createDb(env.DB), hour + 3 * HOUR_MS);
     expect(await countsFor(installationId)).toEqual([
       { hour: new Date(hour), installationId, success: 1, failed: 2, cancelled: 0 },
       { hour: new Date(hour + HOUR_MS), installationId, success: 0, failed: 0, cancelled: 1 },
@@ -114,9 +118,21 @@ describe("job counts", () => {
       })),
     );
     const at = (hoursAgo: number) => Date.UTC(2026, 10, 13, 12) - hoursAgo * HOUR_MS;
-    async function count(installationId: number, conclusion: string, hoursAgo: number, times = 1) {
-      for (let i = 0; i < times; i += 1)
-        await jobCountUpsert(db, installationId, conclusion, new Date(at(hoursAgo) + 60_000));
+    const columns = { success: "success", failure: "failed", cancelled: "cancelled" } as const;
+    async function count(
+      installationId: number,
+      conclusion: keyof typeof columns,
+      hoursAgo: number,
+      times = 1,
+    ) {
+      const column = columns[conclusion];
+      await db
+        .insert(schema.jobCount)
+        .values({ installationId, hour: new Date(at(hoursAgo)), [column]: times })
+        .onConflictDoUpdate({
+          target: [schema.jobCount.installationId, schema.jobCount.hour],
+          set: { [column]: sql`${schema.jobCount[column]} + ${times}` },
+        });
     }
     await count(1, "success", 0, 3);
     await count(1, "failure", 4);
@@ -193,6 +209,8 @@ describe("/api/admin/jobs", () => {
     const ours = await workspace(true);
     await deliver(theirs.installationId, { conclusion: "failure" });
     await deliver(ours.installationId);
+    // Rebuilt through the hour they finished in.
+    await rebuildJobCounts(createDb(env.DB), Date.now() + HOUR_MS);
 
     type Body = {
       days: number;

@@ -51,6 +51,7 @@ import { Route as AuthedWorkspaceSettingsGeneralRouteImport } from './routes/_au
 import { Route as AuthedWorkspaceSettingsGithubRouteImport } from './routes/_authed/_workspace/settings.github'
 import { Route as AuthedWorkspaceSettingsMembersRouteImport } from './routes/_authed/_workspace/settings.members'
 import { Route as AuthedWorkspaceSettingsNotificationsRouteImport } from './routes/_authed/_workspace/settings.notifications'
+import { Route as AuthedWorkspaceSettingsPlanRouteImport } from './routes/_authed/_workspace/settings.plan'
 import { Route as AuthedWorkspaceSettingsProvidersRouteImport } from './routes/_authed/_workspace/settings.providers'
 import { Route as AuthedWorkspaceSettingsTelemetryRouteImport } from './routes/_authed/_workspace/settings.telemetry'
 import { Route as AuthedWorkspaceAdminWorkspacesWorkspaceIdRouteImport } from './routes/_authed/_workspace/admin.workspaces_.$workspaceId'
@@ -291,6 +292,12 @@ const AuthedWorkspaceSettingsNotificationsRoute =
     path: '/settings/notifications',
     getParentRoute: () => AuthedWorkspaceRoute,
   } as any)
+const AuthedWorkspaceSettingsPlanRoute =
+  AuthedWorkspaceSettingsPlanRouteImport.update({
+    id: '/settings/plan',
+    path: '/settings/plan',
+    getParentRoute: () => AuthedWorkspaceRoute,
+  } as any)
 const AuthedWorkspaceSettingsProvidersRoute =
   AuthedWorkspaceSettingsProvidersRouteImport.update({
     id: '/settings/providers',
@@ -377,6 +384,7 @@ export interface FileRoutesByFullPath {
   '/settings/github': typeof AuthedWorkspaceSettingsGithubRoute
   '/settings/members': typeof AuthedWorkspaceSettingsMembersRoute
   '/settings/notifications': typeof AuthedWorkspaceSettingsNotificationsRoute
+  '/settings/plan': typeof AuthedWorkspaceSettingsPlanRoute
   '/settings/providers': typeof AuthedWorkspaceSettingsProvidersRoute
   '/settings/telemetry': typeof AuthedWorkspaceSettingsTelemetryRoute
   '/admin/': typeof AuthedWorkspaceAdminIndexRoute
@@ -426,6 +434,7 @@ export interface FileRoutesByTo {
   '/settings/github': typeof AuthedWorkspaceSettingsGithubRoute
   '/settings/members': typeof AuthedWorkspaceSettingsMembersRoute
   '/settings/notifications': typeof AuthedWorkspaceSettingsNotificationsRoute
+  '/settings/plan': typeof AuthedWorkspaceSettingsPlanRoute
   '/settings/providers': typeof AuthedWorkspaceSettingsProvidersRoute
   '/settings/telemetry': typeof AuthedWorkspaceSettingsTelemetryRoute
   '/admin': typeof AuthedWorkspaceAdminIndexRoute
@@ -479,6 +488,7 @@ export interface FileRoutesById {
   '/_authed/_workspace/settings/github': typeof AuthedWorkspaceSettingsGithubRoute
   '/_authed/_workspace/settings/members': typeof AuthedWorkspaceSettingsMembersRoute
   '/_authed/_workspace/settings/notifications': typeof AuthedWorkspaceSettingsNotificationsRoute
+  '/_authed/_workspace/settings/plan': typeof AuthedWorkspaceSettingsPlanRoute
   '/_authed/_workspace/settings/providers': typeof AuthedWorkspaceSettingsProvidersRoute
   '/_authed/_workspace/settings/telemetry': typeof AuthedWorkspaceSettingsTelemetryRoute
   '/_authed/_workspace/admin/': typeof AuthedWorkspaceAdminIndexRoute
@@ -531,6 +541,7 @@ export interface FileRouteTypes {
     | '/settings/github'
     | '/settings/members'
     | '/settings/notifications'
+    | '/settings/plan'
     | '/settings/providers'
     | '/settings/telemetry'
     | '/admin/'
@@ -580,6 +591,7 @@ export interface FileRouteTypes {
     | '/settings/github'
     | '/settings/members'
     | '/settings/notifications'
+    | '/settings/plan'
     | '/settings/providers'
     | '/settings/telemetry'
     | '/admin'
@@ -632,6 +644,7 @@ export interface FileRouteTypes {
     | '/_authed/_workspace/settings/github'
     | '/_authed/_workspace/settings/members'
     | '/_authed/_workspace/settings/notifications'
+    | '/_authed/_workspace/settings/plan'
     | '/_authed/_workspace/settings/providers'
     | '/_authed/_workspace/settings/telemetry'
     | '/_authed/_workspace/admin/'
@@ -953,6 +966,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedWorkspaceSettingsNotificationsRouteImport
       parentRoute: typeof AuthedWorkspaceRoute
     }
+    '/_authed/_workspace/settings/plan': {
+      id: '/_authed/_workspace/settings/plan'
+      path: '/settings/plan'
+      fullPath: '/settings/plan'
+      preLoaderRoute: typeof AuthedWorkspaceSettingsPlanRouteImport
+      parentRoute: typeof AuthedWorkspaceRoute
+    }
     '/_authed/_workspace/settings/providers': {
       id: '/_authed/_workspace/settings/providers'
       path: '/settings/providers'
@@ -1062,6 +1082,7 @@ interface AuthedWorkspaceRouteChildren {
   AuthedWorkspaceSettingsGithubRoute: typeof AuthedWorkspaceSettingsGithubRoute
   AuthedWorkspaceSettingsMembersRoute: typeof AuthedWorkspaceSettingsMembersRoute
   AuthedWorkspaceSettingsNotificationsRoute: typeof AuthedWorkspaceSettingsNotificationsRoute
+  AuthedWorkspaceSettingsPlanRoute: typeof AuthedWorkspaceSettingsPlanRoute
   AuthedWorkspaceSettingsProvidersRoute: typeof AuthedWorkspaceSettingsProvidersRoute
   AuthedWorkspaceSettingsTelemetryRoute: typeof AuthedWorkspaceSettingsTelemetryRoute
   AuthedWorkspaceAdminIndexRoute: typeof AuthedWorkspaceAdminIndexRoute
@@ -1105,6 +1126,7 @@ const AuthedWorkspaceRouteChildren: AuthedWorkspaceRouteChildren = {
   AuthedWorkspaceSettingsMembersRoute: AuthedWorkspaceSettingsMembersRoute,
   AuthedWorkspaceSettingsNotificationsRoute:
     AuthedWorkspaceSettingsNotificationsRoute,
+  AuthedWorkspaceSettingsPlanRoute: AuthedWorkspaceSettingsPlanRoute,
   AuthedWorkspaceSettingsProvidersRoute: AuthedWorkspaceSettingsProvidersRoute,
   AuthedWorkspaceSettingsTelemetryRoute: AuthedWorkspaceSettingsTelemetryRoute,
   AuthedWorkspaceAdminIndexRoute: AuthedWorkspaceAdminIndexRoute,
