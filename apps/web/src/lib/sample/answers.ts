@@ -198,6 +198,7 @@ const ANSWERS: [RegExp, Answer][] = [
     (_, q) => sampleWorkspaceJobs(q.get("range") as WorkspaceRange),
   ],
   [/^\/admin\/workspaces\/([^/]+)\/rate-limit$/, () => sampleWorkspaceRateLimit()],
+  [/^\/admin\/workspaces\/([^/]+)\/plan$/, () => samplePlanUsage()],
   [/^\/admin\/workspaces\/([^/]+)$/, ([, id]) => sampleAdminWorkspace(id!)],
   [
     /^\/admin\/workspaces\/([^/]+)\/jobs$/,
