@@ -199,16 +199,15 @@ export const OPS_ACTIONS = {
       z.object({ workspaceId: z.string().min(1), defaults: z.literal(true) }),
     ]),
     async preview({ env, db }, args) {
-      const [workspace, { own, plan }, count] = await Promise.all([
+      const [workspace, { limits: current, plan }, count] = await Promise.all([
         namedWorkspace(db, args.workspaceId),
         limitsSource(db, args.workspaceId),
         env.ROUTER.getByName(args.workspaceId).usage(),
       ]);
-      const planLimits = planUsageLimits(plan.plan);
-      const next = "defaults" in args ? planLimits : argsLimits(args);
+      const next = "defaults" in args ? planUsageLimits(plan.plan) : argsLimits(args);
       const today = count?.day === utcDayKey(Date.now()) ? count.dayCount : 0;
       const whose = "defaults" in args ? ` (the ${PLANS[plan.plan].name} plan's)` : "";
-      return `Set ${workspace.name}'s relay limits to ${limitsText(next)}${whose} (now ${limitsText(own ?? planLimits)}; ${today.toLocaleString("en-US")} relays so far today, UTC). Past a relay limit, its jobs run on their GitHub-hosted label until the window resets; past the job cap, only finished jobs and runs are stored for the rest of the month. Takes effect within a few minutes.`;
+      return `Set ${workspace.name}'s relay limits to ${limitsText(next)}${whose} (now ${limitsText(current)}; ${today.toLocaleString("en-US")} relays so far today, UTC). Past a relay limit, its jobs run on their GitHub-hosted label until the window resets; past the job cap, only finished jobs and runs are stored for the rest of the month. Takes effect within a few minutes.`;
     },
     async apply({ db, operatorId }, args) {
       if ("defaults" in args) {

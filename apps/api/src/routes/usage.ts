@@ -28,7 +28,7 @@ import { z } from "zod";
 import { breakdown } from "../reports/breakdown.ts";
 import { routedTotals } from "../reports/routed-jobs.ts";
 import { routerFlow } from "../reports/router-flow.ts";
-import { limitsSource, planUsageLimits } from "../routing/usage-limits.ts";
+import { limitsSource } from "../routing/usage-limits.ts";
 import { usageMeter } from "../usage-meter.ts";
 
 const BreakdownQuery = z.object({
@@ -112,15 +112,14 @@ export const usageRoutes = new Hono<AppEnv>()
   // month (src/usage-meter.ts).
   .get("/plan", requireUser, requireWorkspace, async (c) => {
     const { workspace, db } = c.var;
-    const [{ own, plan }, meter] = await Promise.all([
+    const [{ limits, own, plan }, meter] = await Promise.all([
       limitsSource(db, workspace.id),
       usageMeter(c.env, db, workspace),
     ]);
-    const limits = own ?? planUsageLimits(plan.plan);
     return c.json({
       plan: plan.plan,
       endsAt: plan.endsAt?.toISOString() ?? null,
-      ownLimits: own !== null,
+      ownLimits: own,
       limits: {
         relaysPerMinute: limits.minute,
         relaysPerDay: limits.day,

@@ -17,7 +17,7 @@ import type { UsageOver, UsageWindow } from "@relayrunner/activity";
 import { type PlanId, PLANS } from "@relayrunner/billing";
 import { eq } from "drizzle-orm";
 import { isMissingTable, schema, type Db } from "../db/index.ts";
-import { utcDayKey, utcMonthKey } from "../time.ts";
+import { utcDayKey } from "../time.ts";
 import { activePlan, workspacePlan, type WorkspacePlan } from "../workspace-plan.ts";
 import type { WalkOrder } from "./routing.ts";
 
@@ -50,14 +50,14 @@ const ownOf = (row: {
 });
 
 /**
- * What decides the workspace's limits: its own, if an operator set them, and its plan. Reads both
+ * The workspace's limits, whether an operator set them (`own`) or they're its plan's. Reads both
  * in one query, or one table at a time until both tables' migrations have run.
  */
 export async function limitsSource(
   db: Db,
   workspaceId: string,
   now = Date.now(),
-): Promise<{ own: UsageLimits | null; plan: WorkspacePlan }> {
+): Promise<{ limits: UsageLimits; own: boolean; plan: WorkspacePlan }> {
   const plans = schema.workspacePlan;
   try {
     const [row] = await db
@@ -67,7 +67,7 @@ export async function limitsSource(
       .leftJoin(plans, eq(plans.workspaceId, schema.workspace.id))
       .where(eq(schema.workspace.id, workspaceId))
       .limit(1);
-    return { own: row?.own ? ownOf(row.own) : null, plan: activePlan(row, now) };
+    return resolved(row?.own ? ownOf(row.own) : null, activePlan(row, now));
   } catch (error) {
     if (!isMissingTable(error)) throw error;
   }
@@ -84,13 +84,19 @@ export async function limitsSource(
       }),
     workspacePlan(db, workspaceId, now),
   ]);
-  return { own, plan };
+  return resolved(own, plan);
 }
+
+/** An operator's own limits win over the plan's. */
+const resolved = (own: UsageLimits | null, plan: WorkspacePlan) => ({
+  limits: own ?? planUsageLimits(plan.plan),
+  own: own !== null,
+  plan,
+});
 
 /** The limits the workspace's relays count against: its own if an operator set them, otherwise its plan's. */
 export async function usageLimits(db: Db, workspaceId: string): Promise<UsageLimits> {
-  const { own, plan } = await limitsSource(db, workspaceId);
-  return own ?? planUsageLimits(plan.plan);
+  return (await limitsSource(db, workspaceId)).limits;
 }
 
 /** Sets the workspace's own limits (null for no limit in a window), or `null` to go back to its plan's. */
@@ -116,9 +122,10 @@ export async function setUsageLimits(
 }
 
 /**
- * A workspace's relays so far in the current minute, UTC day and UTC month, the month before's
- * total, and the UTC day it last passed a limit (so it's told once a day). The month fields are
- * missing on counts saved before the usage meter (src/usage-meter.ts).
+ * A workspace's relays so far in the current minute, UTC day and UTC month, the jobs it routed to a
+ * runner this month, the month before's totals, and the UTC day it last passed a limit (so it's told
+ * once a day). The month fields are missing on counts saved before the usage meter
+ * (src/usage-meter.ts).
  */
 export type UsageCount = {
   minute: number;
@@ -127,7 +134,8 @@ export type UsageCount = {
   dayCount: number;
   month?: string;
   monthCount?: number;
-  lastMonth?: { month: string; count: number };
+  monthRouted?: number;
+  lastMonth?: { month: string; count: number; routed: number };
   limitedDay?: string;
 };
 
@@ -135,10 +143,12 @@ export type UsageCount = {
 export function countRelay(count: UsageCount | undefined, now: number, by = 1): UsageCount {
   const minute = Math.floor(now / 60_000);
   const day = utcDayKey(now);
-  const month = utcMonthKey(now);
+  const month = day.slice(0, 7);
   const sameMonth = count?.month === month;
   const lastMonth =
-    !sameMonth && count?.month ? { month: count.month, count: count.monthCount ?? 0 } : undefined;
+    !sameMonth && count?.month
+      ? { month: count.month, count: count.monthCount ?? 0, routed: count.monthRouted ?? 0 }
+      : undefined;
   return {
     ...count,
     minute,
@@ -147,8 +157,15 @@ export function countRelay(count: UsageCount | undefined, now: number, by = 1): 
     dayCount: (count?.day === day ? count.dayCount : 0) + by,
     month,
     monthCount: (sameMonth ? (count.monthCount ?? 0) : 0) + by,
+    monthRouted: sameMonth ? (count.monthRouted ?? 0) : 0,
     ...(lastMonth && { lastMonth }),
   };
+}
+
+/** The count with one more job routed to a runner at `now`. */
+export function countRouted(count: UsageCount | undefined, now: number): UsageCount {
+  const next = countRelay(count, now, 0);
+  return { ...next, monthRouted: (next.monthRouted ?? 0) + 1 };
 }
 
 /** The limit `count` is past, the day's first, or null when it's within both. */

@@ -2238,10 +2238,7 @@ export const workspaceUsageLimit = sqliteTable("workspace_usage_limit", {
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
 });
 
-// Each workspace's usage meter per UTC month (src/usage-meter.ts): relays, routed jobs and stored
-// jobs. A snapshot of the totals, written once a day by the hourly signals task, plus the month
-// before's final totals on the 1st, so it lasts past the rows it's counted from. The live numbers
-// come from usageMeter.
+// Daily snapshots of each workspace's usage meter, one row per UTC month (src/usage-meter.ts).
 export const workspaceUsageMonth = sqliteTable(
   "workspace_usage_month",
   {

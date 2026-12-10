@@ -19,10 +19,10 @@ Each workspace is on a plan, and the plan sets its relay limits and monthly job 
 Each workspace also has a usage meter for the current UTC month (`apps/api/src/usage-meter.ts`). It tracks three numbers:
 
 - **Relays.** The Router counts these as it answers them.
-- **Routed jobs.** Picks the Router sent to a runner.
+- **Routed jobs.** The Router counts the picks it sent to a runner.
 - **Stored jobs.** Every finished job, routed or not.
 
-`GET /api/usage/plan` answers the workspace's plan, the limits it counts against, and the meter. The hourly signals task saves each month's totals in `workspace_usage_month` once a day, and on the 1st it saves the month before's final totals.
+`GET /api/usage/plan` answers the workspace's plan, the limits it counts against, and the meter. The hourly signals task saves the month's totals in `workspace_usage_month` once a day, along with the month before's final totals.
 
 ## Set up a Stripe sandbox
 

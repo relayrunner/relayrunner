@@ -56,7 +56,7 @@ async function signals(env: Env, installationId: number) {
   await rollUpSignals(db, installationId);
   // Once a day, the usage meter's month so far, never holding the signals back.
   if (usageMonthHour(installationId))
-    await recordUsageMonth(env, createDb(env.DB), installationId).catch((error) =>
+    await recordUsageMonth(env, db, createDb(env.DB), installationId).catch((error) =>
       log.warn("installation_task.usage_month_failed", "usage month not saved", {
         installationId,
         error,

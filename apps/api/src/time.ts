@@ -6,6 +6,11 @@ export const DAY_MS = 24 * HOUR_MS;
 export const utcDayKey = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 /** The UTC month `ms` falls in, as "YYYY-MM". */
 export const utcMonthKey = (ms: number) => new Date(ms).toISOString().slice(0, 7);
+/** The first of a "YYYY-MM" UTC month, and of the month after. */
+export function utcMonthBounds(month: string) {
+  const [year, index] = month.split("-").map(Number) as [number, number];
+  return { from: new Date(Date.UTC(year, index - 1, 1)), to: new Date(Date.UTC(year, index, 1)) };
+}
 
 /** The UTC midnight starting the day `ms` falls on. */
 export function utcDay(ms: number) {

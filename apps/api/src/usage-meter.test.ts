@@ -19,35 +19,10 @@ const lastMonth = Date.UTC(2030, 3, 20, 12);
 const withCount = (count: UsageCount | null) =>
   ({ ...env, ROUTER: { getByName: () => ({ usage: async () => count }) } }) as unknown as Env;
 
-let repositoryId = 0;
-
 async function seed(slug: string) {
-  repositoryId += 1;
   const { cookie } = await testing.signIn(env);
   const { workspace } = await testing.createWorkspace(env, cookie, slug, slug);
   const db = createDb(env.DB);
-  const decision = (runId: number, runner: string | null, at: number) => ({
-    workspaceId: workspace.id,
-    repositoryId,
-    runId,
-    runAttempt: 1,
-    pickJobId: String(runId),
-    step: runner ? "github" : null,
-    runner,
-    skipped: [],
-    notInOrder: [],
-    machine: [],
-    github: [],
-    createdAt: new Date(at),
-  });
-  await db
-    .insert(schema.routeDecision)
-    .values([
-      decision(1, "ubuntu-latest", now - 3_600_000),
-      decision(2, "ubuntu-latest", now - 3_600_000),
-      decision(3, null, now - 3_600_000),
-      decision(4, "ubuntu-latest", lastMonth),
-    ]);
   await db.insert(schema.jobCount).values([
     {
       installationId: workspace.installationId,
@@ -67,11 +42,12 @@ const count: UsageCount = {
   dayCount: 3,
   month: "2030-05",
   monthCount: 3,
-  lastMonth: { month: "2030-04", count: 25 },
+  monthRouted: 2,
+  lastMonth: { month: "2030-04", count: 25, routed: 1 },
 };
 
 describe("usageMeter", () => {
-  test("counts this month's relays, routed jobs and stored jobs", async () => {
+  test("counts this month's relays and routed jobs from the Router, and stored jobs", async () => {
     const { workspace, db } = await seed("meter-live");
     expect(await usageMeter(withCount(count), db, workspace, now)).toEqual({
       month: "2030-05",
@@ -88,14 +64,15 @@ describe("usageMeter", () => {
     expect(await usageMeter(withCount(stale), db, workspace, now)).toMatchObject({
       relays: 0,
       relaysToday: 0,
+      routedJobs: 0,
     });
   });
 });
 
 describe("recordUsageMonth", () => {
-  test("on the 1st, saves the month so far and the month before's totals", async () => {
+  test("saves the month so far and the month before's totals the Router holds", async () => {
     const { workspace, db } = await seed("meter-record");
-    await recordUsageMonth(withCount(count), db, workspace.installationId, now);
+    await recordUsageMonth(withCount(count), db, db, workspace.installationId, now);
     const rows = await db
       .select({
         month: schema.workspaceUsageMonth.month,
@@ -116,7 +93,7 @@ describe("recordUsageMonth", () => {
     const { cookie } = await testing.signIn(env);
     const { workspace } = await testing.createWorkspace(env, cookie, "meter-idle", "meter-idle");
     const db = createDb(env.DB);
-    await recordUsageMonth(withCount(null), db, workspace.installationId, now + 86_400_000);
+    await recordUsageMonth(withCount(null), db, db, workspace.installationId, now);
     const rows = await db.select().from(schema.workspaceUsageMonth);
     expect(rows.filter((row) => row.workspaceId === workspace.id)).toEqual([]);
   });
