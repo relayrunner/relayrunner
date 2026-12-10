@@ -8,11 +8,6 @@
 //
 // Database cost per auto pick: one upsert on auto_job's identity index (returning the job's
 // setting) and one workspace read by primary key, run together.
-
-// The relay's ask (RelayAsk) on the row: replaced on a default-branch run like cpus and pinned,
-// and filled on any branch while it's still null, so a row from before the column fills on its
-// next pick instead of waiting for a default-branch run.
-const keepRelay = sql.raw('coalesce("relay", excluded."relay")');
 import {
   AUTO_SIZE_MESSAGE,
   DEFAULT_AUTO_SIZE,
@@ -24,9 +19,7 @@ import {
 import {
   hasShape,
   RUNNER_KEYS,
-  relayAsk,
   relayJobFor,
-  relayInputs,
   resolveAutoInputs,
   type RelayInputs,
   type RunnerKey,
@@ -79,8 +72,6 @@ export async function autoPick(
   const { context } = job;
   const shape = hasShape(context.shape) ? context.shape : null;
   const cpus = shape?.cpus ?? null;
-  const platform = shapePlatform(shape?.os, shape?.arch);
-  const relay = relayAsk(relayInputs(context), shape, platform);
   const [[setting], [workspace]] = await Promise.all([
     db
       .insert(table)
@@ -93,7 +84,6 @@ export async function autoPick(
         relayJob: job.relayJob,
         cpus,
         pinned: null,
-        relay,
         lastSeenAt: new Date(now),
       })
       .onConflictDoUpdate({
@@ -101,7 +91,6 @@ export async function autoPick(
         set: {
           repository: context.repo,
           workflow: context.workflow,
-          relay: context.onDefaultBranch ? relay : keepRelay,
           ...(context.onDefaultBranch && { cpus, pinned: null }),
           lastSeenAt: new Date(now),
         },
@@ -115,6 +104,7 @@ export async function autoPick(
   ]);
   const size = cpus ?? setting?.size ?? workspace?.autoSize ?? DEFAULT_AUTO_SIZE;
   const first = RUNNER_KEYS.find((key) => key === setting?.first) ?? null;
+  const platform = shapePlatform(shape?.os, shape?.arch);
   const label = (key: string) =>
     labelForShape(key, platform, size, {
       runId: context.runId,
@@ -146,9 +136,7 @@ export async function touchPinnedJob(
 ) {
   const { context } = job;
   const pinned = RUNNER_KEYS.filter((key) => job.inputs[key].length > 0);
-  const shape = hasShape(context.shape) ? context.shape : null;
-  const cpus = shape?.cpus ?? null;
-  const relay = relayAsk(job.inputs, shape, shapePlatform(shape?.os, shape?.arch));
+  const cpus = hasShape(context.shape) ? (context.shape.cpus ?? null) : null;
   await db
     .insert(table)
     .values({
@@ -160,7 +148,6 @@ export async function touchPinnedJob(
       relayJob: job.relayJob,
       cpus,
       pinned,
-      relay,
       lastSeenAt: new Date(now),
     })
     .onConflictDoUpdate({
@@ -168,7 +155,6 @@ export async function touchPinnedJob(
       set: {
         repository: context.repo,
         workflow: context.workflow,
-        relay: context.onDefaultBranch ? relay : keepRelay,
         ...(context.onDefaultBranch && { cpus, pinned }),
         lastSeenAt: new Date(now),
       },
@@ -210,8 +196,6 @@ export async function listAutoJobs(db: Db, workspaceId: string, now = Date.now()
     cpus: row.cpus,
     first: RUNNER_KEYS.find((key) => key === row.first) ?? null,
     pinned: row.pinned ? RUNNER_KEYS.filter((key) => row.pinned!.includes(key)) : null,
-    relay: row.relay,
-    deadEndLeft: row.deadEndLeft,
     updatedAt: row.updatedAt?.getTime() ?? null,
     lastSeenAt: row.lastSeenAt.getTime(),
   }));
@@ -232,17 +216,6 @@ export async function getAutoJob(db: Db, workspaceId: string, id: number) {
     .where(and(eq(table.id, id), eq(table.workspaceId, workspaceId)))
     .limit(1);
   return job ? { ...job, first: RUNNER_KEYS.find((key) => key === job.first) ?? null } : null;
-}
-
-/**
- * "Leave it" on the Router page's dead-end check, or false to put the job back on the check's
- * list. One update by primary key.
- */
-export async function setDeadEndLeft(db: Db, workspaceId: string, id: number, left: boolean) {
-  await db
-    .update(table)
-    .set({ deadEndLeft: left })
-    .where(and(eq(table.id, id), eq(table.workspaceId, workspaceId)));
 }
 
 /** Sets a job's size and first provider. */

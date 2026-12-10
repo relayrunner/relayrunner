@@ -15,14 +15,7 @@ import { RouteRepoSheet, type RouteStart, SetupCard } from "@/components/route-r
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { getActionsUsage, type AccountUsage } from "@/lib/actions-usage";
-import {
-  type AutoJob,
-  type AutoJobs,
-  getAutoJobs,
-  setAutoJob,
-  setAutoSize,
-  setDeadEndLeft,
-} from "@/lib/auto-jobs";
+import { type AutoJob, type AutoJobs, getAutoJobs, setAutoJob, setAutoSize } from "@/lib/auto-jobs";
 import { AUTO_SIZES } from "@relayrunner/providers";
 import type { RunnerKey } from "@relayrunner/runner-order";
 import {
@@ -167,12 +160,6 @@ function RouterPage() {
   // A repo's order shows only its jobs: they're the ones it routes. By name, so they change as soon
   // as the repo is picked.
   const inRepo = (name: string) => !repo || name === repo;
-  // The dead-end check's jobs: those that walk the order on show. A repo's order is its own jobs';
-  // the workspace's is every job whose repo has no order of its own.
-  const orderJobs = (auto.jobs?.jobs ?? []).filter((job) =>
-    repoOrder ? job.repository === repoOrder.repository : !ownOrders.has(job.repository),
-  );
-  const privateRepos = new Map((setup?.repos ?? []).map((each) => [each.fullName, each.private]));
   const repoNames = [
     ...new Set([
       ...(setup?.repos ?? []).map((repo) => repo.fullName),
@@ -222,16 +209,6 @@ function RouterPage() {
             rejectedTokens={rejectedTokens}
             installedApps={installedApps}
             spend={loaded.spend}
-            deadEnds={
-              auto.jobs && !switching
-                ? {
-                    jobs: orderJobs,
-                    defaultSize: auto.jobs.size,
-                    isPrivate: (name) => privateRepos.get(name) ?? true,
-                    onLeave: (deadEnd, left) => void auto.setLeft(deadEnd.job, left),
-                  }
-                : null
-            }
             above={
               repoNames.length > 0 && (
                 <RepoOrderScope
@@ -501,21 +478,7 @@ function useAutoJobs(workspaceId: string) {
   }, [workspaceId]);
 
   async function setJob(job: AutoJob, setting: Pick<AutoJob, "size" | "first">) {
-    await change(job, setting, () => setAutoJob(workspaceId, job.id, setting));
-  }
-
-  // "Leave it" on the dead-end check, or putting a job back on its list.
-  async function setLeft(job: AutoJob, left: boolean) {
-    await change(job, { deadEndLeft: left }, () => setDeadEndLeft(workspaceId, job.id, left));
-  }
-
-  // Shows a job's change at once, and puts it back if the save fails.
-  async function change<K extends keyof AutoJob>(
-    job: AutoJob,
-    setting: Pick<AutoJob, K>,
-    save: () => Promise<void>,
-  ) {
-    const update = (value: Partial<AutoJob>) =>
+    const update = (value: Pick<AutoJob, "size" | "first">) =>
       setJobs(
         (j) =>
           j && {
@@ -525,7 +488,7 @@ function useAutoJobs(workspaceId: string) {
       );
     update(setting);
     try {
-      await save();
+      await setAutoJob(workspaceId, job.id, setting);
     } catch {
       update(job);
     }
@@ -536,7 +499,7 @@ function useAutoJobs(workspaceId: string) {
     setJobs((j) => j && { ...j, size });
   }
 
-  return { jobs, setJob, setLeft, setSize };
+  return { jobs, setJob, setSize };
 }
 
 // The size auto jobs get when nobody picked one for the job. Saves on change.

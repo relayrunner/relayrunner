@@ -77,7 +77,7 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/h
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { hasQuota, unavailableText, type AccountUsage } from "@/lib/actions-usage";
 import { capacity } from "@/lib/capacity";
-import { handoffText, unreachableText } from "@/lib/spend-caps";
+import { handoffText, nowhereToSpill, unreachableText } from "@/lib/spend-caps";
 import {
   counted,
   type DirectMinutes,
@@ -92,9 +92,6 @@ import { Seal } from "@/components/provider-trust";
 import { previewRoute, type StepVerdict } from "@/lib/route-preview";
 import { saveRunnerOrder } from "@/lib/runner-order";
 import { cn } from "@/lib/utils";
-import { DeadEndCheck, type DeadEndFix } from "@/components/dead-end-check";
-import { checkDeadEnds, type DeadEnd } from "@/lib/dead-ends";
-import type { AutoJob } from "@/lib/auto-jobs";
 
 type SaveStatus =
   | { kind: "idle" }
@@ -120,7 +117,6 @@ export function RunnerOrderEditor({
   rejectedTokens = [],
   installedApps = null,
   spend = null,
-  deadEnds = null,
   above = null,
   below = null,
   aside = null,
@@ -154,16 +150,6 @@ export function RunnerOrderEditor({
    * prices, or null when it couldn't be read (those steps then show no spend).
    */
   spend?: Partial<Record<HostedProviderId, number>> | null;
-  /**
-   * The jobs that walk this order, for the dead-end check at its end, or null while they load.
-   * `isPrivate` says whether a repo is private; `onLeave` saves "Leave it".
-   */
-  deadEnds?: {
-    jobs: AutoJob[];
-    defaultSize: number;
-    isPrivate: (repository: string) => boolean;
-    onLeave: (deadEnd: DeadEnd, left: boolean) => void;
-  } | null;
   /** Over the order and the aside: which order it is. */
   above?: ReactNode;
   /** Under the order, in its column: the page's jobs. */
@@ -177,6 +163,9 @@ export function RunnerOrderEditor({
   const [items, setItems] = useState(() => withIds(order.steps));
   const steps = items.map((item) => item.step);
   const [status, setStatus] = useState<SaveStatus>({ kind: "idle" });
+  // "Add runner", opened from its button or from "Add a fallback" when nothing takes jobs after
+  // the caps. Picking a runner adds it at the end, past the last cap.
+  const [addOpen, setAddOpen] = useState(false);
   const dirty = JSON.stringify(steps) !== JSON.stringify(saved.steps);
   // Leaving with unsaved changes asks first: a reload or closed tab gets the browser's own prompt,
   // a link in the app gets ours. Picking another repo's order is a navigation too.
@@ -190,11 +179,9 @@ export function RunnerOrderEditor({
     installedApps,
   });
   const limits = limitAvailability(accounts);
-  // The dead-end check of the order as edited, and of the saved one, so the save bar can say when
-  // a change leaves more jobs with nowhere to run. Worked out here from loaded data; no reads.
-  const check = deadEnds && checkDeadEnds(steps, deadEnds.jobs, deadEnds);
-  const savedCheck = deadEnds && dirty ? checkDeadEnds(saved.steps, deadEnds.jobs, deadEnds) : null;
-  const strands = check && savedCheck ? check.open.length - savedCheck.open.length : 0;
+  // Every cloud step has a cap, so jobs past the last one have nowhere to go. Read from the order
+  // as edited, so the row comes and goes as caps and steps change.
+  const spill = nowhereToSpill(steps);
 
   function change(next: StepItem[]) {
     setItems(next);
@@ -245,14 +232,6 @@ export function RunnerOrderEditor({
     add(step);
   }
   const add = (step: RunnerStep) => change([...items, ...withIds([step])]);
-  // A dead-end fix: adds the provider, or turns its first step back on.
-  function fixDeadEnd(fix: DeadEndFix) {
-    if (fix.kind === "add") return addStep(fix.key);
-    const at = items.findIndex((item) => item.step.key === fix.key && item.step.skipped);
-    if (at < 0) return;
-    const { skipped: _, ...on } = items[at]!.step;
-    change(items.map((item, i) => (i === at ? { id: item.id, step: on as RunnerStep } : item)));
-  }
   // Only providers operators made Live (Admin › Providers); a Hidden one already in the order keeps
   // its step. Ones whose GitHub app the org has installed come first; the rest wait in a submenu,
   // still addable to try out an order. While we can't tell, they all stay at the top.
@@ -322,20 +301,29 @@ export function RunnerOrderEditor({
                     />
                   ))}
                 </ol>
+                {spill && (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t bg-muted/40 py-1.5 pr-3 pl-[3.25rem] text-[11.5px]">
+                    <ArrowDownIcon aria-hidden className="size-3 text-run" />
+                    <p className="min-w-0 flex-1">
+                      <span className="text-run">{spill.after}, jobs have nowhere to go.</span>{" "}
+                      <span className="text-muted-foreground">
+                        They fail with "no eligible runner"
+                        {spill.machine ? " unless one of your machines is free" : ""}.
+                      </span>
+                    </p>
+                    {editable && (
+                      <Button size="xs" variant="outline" onClick={() => setAddOpen(true)}>
+                        Add a fallback
+                      </Button>
+                    )}
+                  </div>
+                )}
               </div>
             </SortableContext>
           </DndContext>
-          {check && (
-            <DeadEndCheck
-              check={check}
-              editable={editable}
-              onFix={fixDeadEnd}
-              onLeave={deadEnds.onLeave}
-            />
-          )}
 
           {editable && (
-            <DropdownMenu>
+            <DropdownMenu open={addOpen} onOpenChange={setAddOpen}>
               <DropdownMenuTrigger asChild>
                 <Button
                   variant="ghost"
@@ -403,23 +391,12 @@ export function RunnerOrderEditor({
         <div
           className={cn(
             "sticky bottom-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-secondary px-4 py-2.5 shadow-lg",
-            dirty ? (strands > 0 ? "border-run" : "border-go-edge") : "border-border",
+            dirty ? "border-go-edge" : "border-border",
           )}
         >
           <span role="status" className="text-sm">
             {status.kind === "error" ? (
               <span className="text-destructive">{status.message}</span>
-            ) : dirty && strands > 0 ? (
-              <span className="flex items-center gap-2">
-                <TriangleAlertIcon aria-hidden className="size-4 shrink-0 text-run" />
-                <span>
-                  This change leaves{" "}
-                  <span className="font-medium">
-                    {strands === 1 ? "1 more job" : `${strands} more jobs`}
-                  </span>{" "}
-                  with nowhere to run.
-                </span>
-              </span>
             ) : status.kind === "saved" && !dirty ? (
               <span className="text-muted-foreground">Order saved.</span>
             ) : follows ? (
@@ -436,13 +413,7 @@ export function RunnerOrderEditor({
                 Discard
               </Button>
               <Button size="sm" disabled={status.kind === "saving"} onClick={() => void save()}>
-                {status.kind === "saving"
-                  ? "Saving…"
-                  : strands > 0
-                    ? "Save anyway"
-                    : follows
-                      ? "Apply"
-                      : "Save order"}
+                {status.kind === "saving" ? "Saving…" : follows ? "Apply" : "Save order"}
               </Button>
             </div>
           )}

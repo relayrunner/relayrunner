@@ -9,7 +9,6 @@ import {
   readRunnerOrder,
   rejectUnsupportedStepFields,
   relayInputs,
-  relayAsk,
   resolveAutoInputs,
   type RunnerOrder,
   runnerOrderSchema,
@@ -290,34 +289,5 @@ describe("auto relays", () => {
       { key: "github" },
       { key: "blacksmith" },
     ]);
-  });
-});
-
-describe("relayAsk", () => {
-  test("a relay with no inputs can go anywhere, sized by the Router", () => {
-    const ask = relayAsk(relayInputs({}), null, "linux");
-    expect(ask.keys).toContain("machine");
-    expect(ask.keys).toContain("github");
-    expect(ask.sized).toContain("github");
-    expect(ask.sized).not.toContain("machine");
-  });
-
-  test("a relay that names labels goes only to those providers, unsized", () => {
-    const ask = relayAsk(relayInputs({ machine: ["self-hosted"] }), null, "linux");
-    expect(ask).toEqual({ keys: ["machine"], sized: [], platform: "linux" });
-  });
-
-  test("only `auto` providers are sized, and a shape sizes the ones it leaves out", () => {
-    const named = relayAsk(
-      relayInputs({ blacksmith: ["auto"], github: ["ubuntu-latest"] }),
-      null,
-      "linux",
-    );
-    expect(named.keys).toEqual(["github", "blacksmith"]);
-    expect(named.sized).toEqual(["blacksmith"]);
-    const shaped = relayAsk(relayInputs({ github: ["macos-13"] }), { os: "macos" }, "macos");
-    expect(shaped.sized).not.toContain("github");
-    expect(shaped.sized).toContain("blacksmith");
-    expect(shaped.platform).toBe("macos");
   });
 });
