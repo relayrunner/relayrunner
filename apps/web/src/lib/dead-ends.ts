@@ -204,3 +204,64 @@ function sentence(parts: string[]) {
   const text = parts.length <= 3 ? parts.join("; ") : `${parts.slice(0, 3).join("; ")}; and more`;
   return `${text[0]!.toUpperCase()}${text.slice(1)}.`;
 }
+
+/** Jobs stuck for the same reason, so the check shows one row and one fix for all of them. */
+export type DeadEndGroup = {
+  id: string;
+  /** "3 jobs only run on your machines". */
+  title: string;
+  /** The reason, as a sentence after the title. */
+  why: string;
+  fix: DeadEnd["fix"];
+  items: DeadEnd[];
+};
+
+/**
+ * Groups dead ends by what would fix them: the same fix, a relay that only names machines, or a
+ * platform and size no step has. Groups keep the order their first job came in.
+ */
+export function groupDeadEnds(items: DeadEnd[]): DeadEndGroup[] {
+  const groups = new Map<string, DeadEndGroup>();
+  for (const item of items) {
+    const relay = item.job.relay!;
+    let id: string;
+    let text: (jobs: string, many: boolean) => { title: string; why: string };
+    if (item.fix) {
+      const { kind, key } = item.fix;
+      const label = RUNNER_LABELS[key];
+      id = `${kind}:${key}`;
+      // A relay that names one runner needs that one; one the Router sizes could use several.
+      const named = relay.keys.length === 1;
+      text = (jobs, many) => ({
+        title: named
+          ? `${jobs} only ${many ? "use" : "uses"} ${label}`
+          : `${jobs} ${many ? "fit" : "fits"} no step in this order`,
+        why:
+          kind === "add"
+            ? `${named ? `${label} isn't in this order` : `Adding ${label} would take ${many ? "them" : "it"}`}.`
+            : `${label} is turned off here.`,
+      });
+    } else if (relay.keys.every((key) => key === "machine")) {
+      id = "machine";
+      text = (jobs, many) => ({
+        title: `${jobs} only ${many ? "run" : "runs"} on your machines`,
+        why: `${many ? "They fail" : "It fails"} whenever none of your machines is online.`,
+      });
+    } else {
+      const ask = shapeAsk(item);
+      id = `shape:${ask}`;
+      text = (jobs, many) => ({
+        title: `${jobs} ${many ? "need" : "needs"} ${ask}`,
+        why: item.machineOnly
+          ? `No runner in this order has one, so only your machines can take ${many ? "them" : "it"}.`
+          : "No runner in this order has one.",
+      });
+    }
+    const group = groups.get(id) ?? { id, title: "", why: "", fix: item.fix, items: [] };
+    group.items.push(item);
+    const many = group.items.length > 1;
+    Object.assign(group, text(`${group.items.length} ${many ? "jobs" : "job"}`, many));
+    groups.set(id, group);
+  }
+  return [...groups.values()];
+}

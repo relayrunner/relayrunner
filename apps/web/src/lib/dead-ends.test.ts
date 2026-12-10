@@ -2,7 +2,7 @@ import type { RunnerStep } from "@relayrunner/runner-order";
 import { RUNNER_KEYS } from "@relayrunner/runner-order";
 import { describe, expect, test } from "vitest";
 import type { AutoJob } from "./auto-jobs.ts";
-import { checkDeadEnds, deadEndText } from "./dead-ends.ts";
+import { checkDeadEnds, deadEndText, groupDeadEnds } from "./dead-ends.ts";
 
 const now = Date.UTC(2026, 11, 9);
 const ALL = [...RUNNER_KEYS];
@@ -90,5 +90,53 @@ describe("checkDeadEnds", () => {
     const jobs = [job(1, { keys: ["github"], sized: [], platform: "linux" })];
     expect(check(order, jobs).open).toHaveLength(0);
     expect(check([{ key: "machine" }], jobs).open).toHaveLength(1);
+  });
+});
+
+describe("groupDeadEnds", () => {
+  test("jobs stuck for the same reason share one group and one fix", () => {
+    const machine = { keys: ["machine" as const], sized: [], platform: "linux" as const };
+    const warp = { keys: ["warpbuild" as const], sized: [], platform: "linux" as const };
+    const intel = { keys: ALL, sized: SIZED, platform: "macos-intel" as const };
+    const { open } = check(order, [
+      job(1, machine),
+      job(2, warp),
+      job(3, machine),
+      job(4, intel),
+      job(5, warp),
+    ]);
+    const groups = groupDeadEnds(open);
+    expect(groups.map((group) => [group.title, group.why, group.fix, group.items.length])).toEqual([
+      [
+        "2 jobs only run on your machines",
+        "They fail whenever none of your machines is online.",
+        null,
+        2,
+      ],
+      [
+        "2 jobs only use WarpBuild",
+        "WarpBuild isn't in this order.",
+        { kind: "add", key: "warpbuild" },
+        2,
+      ],
+      [
+        "1 job needs an Intel macOS runner",
+        "No runner in this order has one, so only your machines can take it.",
+        null,
+        1,
+      ],
+    ]);
+  });
+
+  test("a job the Router sizes names the runner that would take it", () => {
+    const { open } = check(
+      [{ key: "machine" }, { key: "github", skipped: true }],
+      [job(1, { keys: ALL, sized: SIZED, platform: "linux" })],
+    );
+    expect(groupDeadEnds(open)[0]).toMatchObject({
+      title: "1 job fits no step in this order",
+      fix: { kind: "turn_on", key: "github" },
+      why: "GitHub-hosted is turned off here.",
+    });
   });
 });

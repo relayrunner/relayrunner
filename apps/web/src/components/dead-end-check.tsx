@@ -1,16 +1,24 @@
 // The Router page's dead-end check, at the end of the order under "When no step can take a job":
-// the recent jobs no step could ever take (lib/dead-ends.ts), each with a fix when one change to
-// the order would do and "Leave it" for the ones someone means to keep as they are.
-import { CircleCheckIcon, TriangleAlertIcon } from "lucide-react";
-import { useState } from "react";
+// one line saying how many recent jobs no step could ever take (lib/dead-ends.ts). Review opens
+// them grouped by reason, each group with a fix when one change to the order would do, and each
+// job with "Leave it" for the ones someone means to keep as they are.
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  CircleCheckIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
+import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { autoJobName } from "@/lib/auto-jobs";
 import {
   DEAD_END_DAYS,
   type DeadEnd,
   type DeadEndCheck as Check,
+  type DeadEndGroup,
   deadEndShape,
   deadEndText,
+  groupDeadEnds,
 } from "@/lib/dead-ends";
 import { plural } from "@/lib/job-times";
 import { cn } from "@/lib/utils";
@@ -32,7 +40,9 @@ export function DeadEndCheck({
   onLeave: (deadEnd: DeadEnd, left: boolean) => void;
 }) {
   const [showLeft, setShowLeft] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const { open, left } = check;
+  const groups = useMemo(() => groupDeadEnds(open), [open]);
   if (check.checked === 0) return null;
   const leftToggle = left.length > 0 && (
     <button
@@ -46,7 +56,7 @@ export function DeadEndCheck({
 
   return (
     <div className="grid">
-      <div className="flex min-h-7 items-stretch gap-2.5 pl-[19px]">
+      <div className="flex min-h-8 items-stretch gap-2.5 pl-5">
         <span aria-hidden className="w-px shrink-0 bg-border" />
         <span className="flex items-center py-1 text-xs text-muted-foreground">
           When no step can take a job
@@ -71,28 +81,103 @@ export function DeadEndCheck({
           )}
         </div>
       ) : (
-        <div className="grid gap-3 rounded-lg border border-dashed border-run px-4 py-3.5 text-sm">
-          <div className="flex items-start gap-3">
-            <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-run" />
+        <div className="grid gap-3 rounded-lg border border-dashed border-run px-4 py-2.5 text-sm">
+          <div className="flex items-center gap-2.5">
+            <TriangleAlertIcon aria-hidden className="size-4 shrink-0 text-run" />
             <p className="min-w-0 flex-1">
               <span className="font-medium">
-                {plural(open.length, "job")} {open.length === 1 ? "has" : "have"} nowhere to run.
+                {plural(open.length, "job")} {open.length === 1 ? "has" : "have"} nowhere to run
               </span>{" "}
-              <span className="text-muted-foreground">
+              <span className="text-muted-foreground">· {fixCount(groups)}</span>
+            </p>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-expanded={expanded}
+              onClick={() => setExpanded(!expanded)}
+            >
+              {expanded ? "Hide" : "Review"}
+              {expanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
+            </Button>
+          </div>
+          {expanded && (
+            <>
+              <p className="text-xs text-muted-foreground">
                 No step in this order can always take {open.length === 1 ? "it" : "them"}, so{" "}
                 {open.length === 1 ? "it fails" : "they fail"} with "no eligible runner". Going by
                 the last {DEAD_END_DAYS} days of runs.
-              </span>
-            </p>
-          </div>
-          <DeadEndList items={open} editable={editable} onFix={onFix} onLeave={onLeave} />
-          {leftToggle}
-          {showLeft && (
-            <DeadEndList items={left} editable={false} onFix={onFix} onLeave={onLeave} />
+              </p>
+              <ul className="grid divide-y">
+                {groups.map((group) => (
+                  <DeadEndGroupRow
+                    key={group.id}
+                    group={group}
+                    editable={editable}
+                    onFix={onFix}
+                    onLeave={onLeave}
+                  />
+                ))}
+              </ul>
+              {leftToggle}
+              {showLeft && (
+                <DeadEndList items={left} editable={false} onFix={onFix} onLeave={onLeave} />
+              )}
+            </>
           )}
         </div>
       )}
     </div>
+  );
+}
+
+// One reason jobs are stuck: its fix, and the jobs behind an arrow with "Leave it" for each.
+function DeadEndGroupRow({
+  group,
+  editable,
+  onFix,
+  onLeave,
+}: {
+  group: DeadEndGroup;
+  editable: boolean;
+  onFix: (fix: DeadEndFix) => void;
+  onLeave: (deadEnd: DeadEnd, left: boolean) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
+  return (
+    <li className="grid gap-2 py-2.5 first:pt-0 last:pb-0">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <button
+          type="button"
+          aria-expanded={open}
+          className="flex min-w-0 flex-1 basis-64 items-start gap-1.5 text-left"
+          onClick={() => setOpen(!open)}
+        >
+          <Chevron aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+          <span className="grid min-w-0 gap-0.5">
+            <span className="text-[13px]">
+              <span className="font-medium">{group.title}.</span>{" "}
+              <span className="text-muted-foreground">{group.why}</span>
+            </span>
+            {!open && (
+              <span className="truncate text-xs text-muted-foreground">
+                {group.items.map((item) => autoJobName(item.job)).join(", ")}
+              </span>
+            )}
+          </span>
+        </button>
+        {editable && group.fix && (
+          <Button size="sm" variant="outline" onClick={() => onFix(group.fix!)}>
+            {fixLabel(group.fix.kind, group.fix.key)}
+          </Button>
+        )}
+      </div>
+      {open && (
+        <div className="pl-5">
+          <DeadEndList items={group.items} editable={false} onFix={onFix} onLeave={onLeave} />
+        </div>
+      )}
+    </li>
   );
 }
 
@@ -154,3 +239,8 @@ function DeadEndList({
 
 const fixLabel = (kind: DeadEndFix["kind"], key: RunnerKey) =>
   kind === "add" ? `Add ${RUNNER_LABELS[key]}` : `Turn on ${RUNNER_LABELS[key]}`;
+
+function fixCount(groups: DeadEndGroup[]) {
+  const n = groups.filter((group) => group.fix).length;
+  return n === 0 ? "no quick fix" : `${n} quick ${n === 1 ? "fix" : "fixes"}`;
+}
