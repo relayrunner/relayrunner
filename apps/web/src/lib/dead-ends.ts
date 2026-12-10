@@ -1,7 +1,6 @@
 import {
   isSandboxProvider,
   labelForShape,
-  sellsPlatform,
   SHAPE_PLATFORM_NAMES,
   SKIPS_PUBLIC_REPOS,
   type HostedProviderId,
@@ -89,10 +88,15 @@ function blockOf(
   return null;
 }
 
+// Whether a provider has runners of a platform at all. Same answer as sellsPlatform, without pulling
+// it into the dashboard's shared first-load chunk.
+const sells = (key: string, platform: ShapePlatform) =>
+  labelForShape(key, platform, 0, { runId: 0 }) !== null;
+
 // Like the Router's no_size reason: the size only when the provider has the platform at all.
 function sizeText(key: RunnerKey, vcpus: number, platform: ShapePlatform) {
   if (platform === "linux") return noSizeText(key, vcpus);
-  return noSizeText(key, sellsPlatform(key, platform) ? vcpus : undefined, platform);
+  return noSizeText(key, sells(key, platform) ? vcpus : undefined, platform);
 }
 
 /**
@@ -185,7 +189,7 @@ export function deadEndText(deadEnd: DeadEnd): string {
 function shapeAsk({ job, vcpus }: DeadEnd) {
   const platform = SHAPE_PLATFORM_NAMES[job.relay!.platform];
   const article = /^[AEIOU]/i.test(platform) ? "an" : "a";
-  const sized = job.relay!.sized.some((key) => sellsPlatform(key, job.relay!.platform));
+  const sized = job.relay!.sized.some((key) => sells(key, job.relay!.platform));
   return `${article} ${platform} runner${sized ? ` with ${vcpus} vCPU` : ""}`;
 }
 
