@@ -122,6 +122,15 @@ describe("Router: jobs wait for a full machine", () => {
     expect(issue).toEqual({ key: "usage-limit:w1", kind: "usage-limit" });
   });
 
+  test("relays that arrive together each count", async () => {
+    const hosted = (runId: number) => ({
+      ...job(runId),
+      ...relayInputs({ github: ["ubuntu-latest"] }),
+    });
+    await Promise.all([router.route(hosted(1)), router.route(hosted(2))]);
+    expect(await router.usage()).toMatchObject({ dayCount: 2, monthCount: 2, monthRouted: 2 });
+  });
+
   test("the busy machine hears how many jobs wait for it, and when none do", async () => {
     const first = (await router.route(job(1))).runner!.slice(3);
     await router.route(job(2));
