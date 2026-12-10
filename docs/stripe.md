@@ -16,6 +16,14 @@ The Stripe code lives in its own package, `packages/billing` (`@relayrunner/bill
 
 Each workspace is on a plan, and the plan sets its relay limits and monthly job cap. The plans and their limits are in `packages/billing/src/plans.ts`. The `workspace_plan` table records which plan each workspace is on, and a workspace with no row is on free. For now only an operator sets a plan, with the `set_plan` action on the operator MCP server. Pass `ends_at` to give a trial that ends on its own. Limits an operator sets with `set_usage_limits` replace the plan's until they go back to defaults. Nothing connects plans to Stripe yet.
 
+Each workspace also has a usage meter for the current UTC month (`apps/api/src/usage-meter.ts`). It tracks three numbers:
+
+- **Relays.** The Router counts these as it answers them.
+- **Routed jobs.** Picks the Router sent to a runner.
+- **Stored jobs.** Every finished job, routed or not.
+
+`GET /api/usage/plan` answers the workspace's plan, the limits it counts against, and the meter. The hourly signals task saves each month's totals in `workspace_usage_month` once a day, and on the 1st it saves the month before's final totals.
+
 ## Set up a Stripe sandbox
 
 1. In the Stripe dashboard, open the RelayRunner sandbox.

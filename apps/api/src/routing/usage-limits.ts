@@ -17,7 +17,7 @@ import type { UsageOver, UsageWindow } from "@relayrunner/activity";
 import { type PlanId, PLANS } from "@relayrunner/billing";
 import { eq } from "drizzle-orm";
 import { isMissingTable, schema, type Db } from "../db/index.ts";
-import { utcDayKey } from "../time.ts";
+import { utcDayKey, utcMonthKey } from "../time.ts";
 import { activePlan, workspacePlan, type WorkspacePlan } from "../workspace-plan.ts";
 import type { WalkOrder } from "./routing.ts";
 
@@ -116,14 +116,18 @@ export async function setUsageLimits(
 }
 
 /**
- * A workspace's relays so far in the current minute and UTC day, and the UTC day it last passed a
- * limit (so it's told once a day).
+ * A workspace's relays so far in the current minute, UTC day and UTC month, the month before's
+ * total, and the UTC day it last passed a limit (so it's told once a day). The month fields are
+ * missing on counts saved before the usage meter (src/usage-meter.ts).
  */
 export type UsageCount = {
   minute: number;
   minuteCount: number;
   day: string;
   dayCount: number;
+  month?: string;
+  monthCount?: number;
+  lastMonth?: { month: string; count: number };
   limitedDay?: string;
 };
 
@@ -131,12 +135,19 @@ export type UsageCount = {
 export function countRelay(count: UsageCount | undefined, now: number, by = 1): UsageCount {
   const minute = Math.floor(now / 60_000);
   const day = utcDayKey(now);
+  const month = utcMonthKey(now);
+  const sameMonth = count?.month === month;
+  const lastMonth =
+    !sameMonth && count?.month ? { month: count.month, count: count.monthCount ?? 0 } : undefined;
   return {
     ...count,
     minute,
     minuteCount: (count?.minute === minute ? count.minuteCount : 0) + by,
     day,
     dayCount: (count?.day === day ? count.dayCount : 0) + by,
+    month,
+    monthCount: (sameMonth ? (count.monthCount ?? 0) : 0) + by,
+    ...(lastMonth && { lastMonth }),
   };
 }
 

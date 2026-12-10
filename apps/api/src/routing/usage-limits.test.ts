@@ -17,6 +17,20 @@ describe("countRelay", () => {
     expect(nextDay).toMatchObject({ minuteCount: 1, day: "2026-12-09", dayCount: 1 });
   });
 
+  test("counts the UTC month and keeps the month before's total when it moves on", () => {
+    const first = countRelay(countRelay(undefined, at), at + 1000);
+    expect(first).toMatchObject({ month: "2026-12", monthCount: 2 });
+    const nextMonth = countRelay(first, Date.UTC(2027, 0, 1, 0, 0, 1));
+    expect(nextMonth).toMatchObject({
+      month: "2027-01",
+      monthCount: 1,
+      lastMonth: { month: "2026-12", count: 2 },
+    });
+    // A count saved before the month fields existed starts its month at this relay.
+    const { month: _month, monthCount: _count, ...old } = first;
+    expect(countRelay(old, at + 2000)).toMatchObject({ month: "2026-12", monthCount: 1 });
+  });
+
   test("a batch relay's later legs read the counts without adding to them", () => {
     const first = countRelay(undefined, at);
     expect(countRelay(first, at + 10_000, 0)).toMatchObject({ minuteCount: 1, dayCount: 1 });

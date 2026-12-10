@@ -2238,6 +2238,26 @@ export const workspaceUsageLimit = sqliteTable("workspace_usage_limit", {
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
 });
 
+// Each workspace's usage meter per UTC month (src/usage-meter.ts): relays, routed jobs and stored
+// jobs. A snapshot of the totals, written once a day by the hourly signals task, plus the month
+// before's final totals on the 1st, so it lasts past the rows it's counted from. The live numbers
+// come from usageMeter.
+export const workspaceUsageMonth = sqliteTable(
+  "workspace_usage_month",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id, { onDelete: "cascade" }),
+    // "YYYY-MM".
+    month: text("month").notNull(),
+    relays: integer("relays").notNull(),
+    routedJobs: integer("routed_jobs").notNull(),
+    storedJobs: integer("stored_jobs").notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.workspaceId, table.month] })],
+);
+
 // The plan a workspace is on (@relayrunner/billing plans.ts, src/workspace-plan.ts). A workspace
 // with no row is on free. For now an operator sets it with the set_plan action; Stripe
 // subscriptions will set it later.

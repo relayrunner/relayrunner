@@ -4,6 +4,8 @@ export const DAY_MS = 24 * HOUR_MS;
 
 /** The UTC day `ms` falls on, as YYYY-MM-DD. */
 export const utcDayKey = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+/** The UTC month `ms` falls in, as "YYYY-MM". */
+export const utcMonthKey = (ms: number) => new Date(ms).toISOString().slice(0, 7);
 
 /** The UTC midnight starting the day `ms` falls on. */
 export function utcDay(ms: number) {
