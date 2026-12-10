@@ -4,6 +4,7 @@
   "license": "Apache-2.0",
   "packageManager": "pnpm@11.28.9",
   "devDependencies": {
+    "@anomaly/tear": "^0.3.0",
     "@changesets/cli": "^2.31.1",
     "@types/node": "catalog:",
     "everystate": "0.4.3",
@@ -26,6 +27,7 @@
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "test": "vitest run",
+    "test:tear": "tear test apps/api/src/durable-objects/router.tear.ts --runs 300",
     "prepare": "husky",
     "check": "pnpm lint && pnpm knip && pnpm format:check && pnpm typecheck && pnpm test",
     "test:watch": "vitest watch",

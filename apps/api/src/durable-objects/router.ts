@@ -555,7 +555,11 @@ export class Router extends DurableObject<Env> {
 
   /** The workspace's relays so far this minute and UTC day (src/routing/usage-limits.ts). */
   async usage(): Promise<UsageCount | null> {
-    this.count ??= await this.ctx.storage.get<UsageCount>(USAGE_KEY);
+    // Another relay may have counted while storage answered: keep its count over the stored one.
+    if (this.count === undefined) {
+      const stored = await this.ctx.storage.get<UsageCount>(USAGE_KEY);
+      this.count ??= stored;
+    }
     return this.count ?? null;
   }
 
@@ -566,11 +570,12 @@ export class Router extends DurableObject<Env> {
    */
   private async countRelay(db: Db, workspaceId: string, by: number) {
     try {
-      const [limits, previous] = await Promise.all([
+      const [limits] = await Promise.all([
         this.limits.get(workspaceId, LIMITS_TTL_MS, () => usageLimits(db, workspaceId)),
         this.usage(),
       ]);
-      const count = countRelay(previous ?? undefined, Date.now(), by);
+      // Read the count after the limits arrive: other relays may have counted while D1 answered.
+      const count = countRelay(this.count, Date.now(), by);
       const over = overLimit(count, limits);
       const told = count.limitedDay;
       if (over && told !== count.day) count.limitedDay = count.day;
@@ -596,7 +601,8 @@ export class Router extends DurableObject<Env> {
   /** Counts a job the Router sent to a runner, for the usage meter (src/usage-meter.ts). */
   private async countRouted() {
     try {
-      const count = countRouted((await this.usage()) ?? undefined, Date.now());
+      await this.usage();
+      const count = countRouted(this.count, Date.now());
       this.count = count;
       await this.ctx.storage.put(USAGE_KEY, count);
     } catch (error) {
