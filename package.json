@@ -27,7 +27,7 @@
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "test": "vitest run",
-    "test:tear": "tear test apps/api/src/durable-objects/router.tear.ts --runs 300",
+    "test:tear": "tear test apps/api/src/durable-objects/router.tear.ts --runs 300 && tear test apps/api/src/durable-objects/router-waiting.tear.ts --runs 300",
     "prepare": "husky",
     "check": "pnpm lint && pnpm knip && pnpm format:check && pnpm typecheck && pnpm test",
     "test:watch": "vitest watch",

@@ -5,28 +5,10 @@
 // Workerd delivers a second call to a Durable Object only while the first waits on I/O that isn't
 // its own storage, so a round starts its first relay, lets D1 take a turn, then starts the next.
 // D1 answers after a macrotask, like a real round trip; storage stays in memory, like the DO's.
+import "./tear-preload.ts";
 import { relayInputs } from "@relayrunner/runner-order";
 import { choice, expect, host, test, type Choice } from "@anomaly/tear/mbt";
-
-// Tear runs this file in Bun, where only workerd's `cloudflare:workers` is missing: give it the
-// same stand-in Vitest uses (vitest.config.ts).
-declare const Bun: {
-  plugin(plugin: {
-    name: string;
-    setup(build: {
-      module(id: string, load: () => Promise<{ exports: object; loader: "object" }>): void;
-    }): void;
-  }): void;
-};
-Bun.plugin({
-  name: "cloudflare-workers",
-  setup(build) {
-    build.module("cloudflare:workers", async () => ({
-      exports: await import("../../../../tests/cloudflare-workers.ts"),
-      loader: "object",
-    }));
-  },
-});
+import { slowD1, turn } from "./tear-workerd.ts";
 
 const { Router } = await import("./router.ts");
 const { createTestEnv } = await import("../testing.ts");
@@ -42,37 +24,6 @@ interface Snap {
 interface State {
   relays: number;
   routed: number;
-}
-
-const turn = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
-
-// D1 that answers after a macrotask, so other calls can run while a query is out.
-function slowD1(db: D1Database): D1Database {
-  const statement = (s: D1PreparedStatement): D1PreparedStatement =>
-    new Proxy(s, {
-      get(target, key) {
-        const value = Reflect.get(target, key);
-        if (key === "bind")
-          return (...args: unknown[]) => statement((value as Function).apply(target, args));
-        if (typeof value !== "function") return value;
-        return async (...args: unknown[]) => {
-          await turn();
-          return (value as Function).apply(target, args);
-        };
-      },
-    });
-  return new Proxy(db, {
-    get(target, key) {
-      const value = Reflect.get(target, key);
-      if (key === "prepare") return (sql: string) => statement(target.prepare(sql));
-      if (key === "batch")
-        return async (list: D1PreparedStatement[]) => {
-          await turn();
-          return target.batch(list);
-        };
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  });
 }
 
 type App = { router: InstanceType<typeof Router>; reopen: () => void };
