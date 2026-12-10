@@ -832,10 +832,14 @@ export class Router extends DurableObject<Env> {
   }
 
   // Ends a route whose job didn't reach its machine and puts the job back in line under the same
-  // id, giving back the machine's slot.
+  // id, giving back the machine's slot. A machine took it just now, so its wait for one starts over.
   private async backInLine(route: StoredRoute, entry: WaitingJob) {
     await this.ctx.storage.delete(ROUTE_KEY + route.id);
-    await this.ctx.storage.put(WAIT_KEY + route.id, { ...entry, jobId: route.jobId });
+    await this.ctx.storage.put(WAIT_KEY + route.id, {
+      ...entry,
+      jobId: route.jobId,
+      noMachineSince: undefined,
+    });
     await this.env.MACHINE_LINK.getByName(route.machineId).dropHold(route.id);
     await this.wakeIn(WAIT_POLL_MS);
   }
