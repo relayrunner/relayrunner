@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, describe, expect, test } from "vitest";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import { createDb, type Db, schema } from "../db/index.ts";
-import { forgetLiveRows, storesLiveJob, storesRun } from "./live-rows.ts";
+import { forgetLiveRows, storesJob, storesRun } from "./live-rows.ts";
 import * as testing from "../testing.ts";
 
 type JobMessage = Extract<WebhookMessage, { event: "workflow_job" }>;
@@ -81,6 +81,7 @@ function run(
   action = "requested",
   conclusion: string | null = null,
   id = 3,
+  runAttempt = 1,
 ): RunMessage {
   return {
     event: "workflow_run",
@@ -91,7 +92,7 @@ function run(
     repository: { id: REPO, fullName: "acme/app" },
     run: {
       id,
-      runAttempt: 1,
+      runAttempt,
       workflowName,
       workflowId: 1,
       workflowPath: ".github/workflows/ci.yml",
@@ -114,27 +115,32 @@ function run(
   };
 }
 
-describe("storesLiveJob", () => {
+describe("storesJob", () => {
   test("keeps picks and jobs in a run with one", async () => {
-    expect(await storesLiveJob(db, job(["ubuntu-latest"]), true)).toBe(true);
+    expect(await storesJob(db, job(["ubuntu-latest"]), true)).toBe(true);
   });
 
   test("keeps jobs on RelayRunner's own labels", async () => {
-    expect(await storesLiveJob(db, job(["rr-0123456789ab"]), false)).toBe(true);
-    expect(await storesLiveJob(db, job(["self-hosted", "rr-runner-0a1b2c3d"]), false)).toBe(true);
+    expect(await storesJob(db, job(["rr-0123456789ab"]), false)).toBe(true);
+    expect(await storesJob(db, job(["self-hosted", "rr-runner-0a1b2c3d"]), false)).toBe(true);
   });
 
   test("keeps a job a runner added from GitHub took", async () => {
     const running = job(["self-hosted"], { name: "mini", group: "Default" });
-    expect(await storesLiveJob(db, running, false)).toBe(true);
+    expect(await storesJob(db, running, false)).toBe(true);
+  });
+
+  test("always stores a finished job", async () => {
+    const done = job(["ubuntu-latest"]);
+    expect(await storesJob(db, { ...done, action: "completed" }, false)).toBe(true);
   });
 
   test("leaves other runners' jobs in runs with no relay for completed", async () => {
-    expect(await storesLiveJob(db, job(["ubuntu-latest"]), false)).toBe(false);
+    expect(await storesJob(db, job(["ubuntu-latest"]), false)).toBe(false);
     const hosted = job(["ubuntu-latest"], { name: "GitHub Actions 12", group: "GitHub Actions" });
-    expect(await storesLiveJob(db, hosted, false)).toBe(false);
+    expect(await storesJob(db, hosted, false)).toBe(false);
     const other = job(["self-hosted"], { name: "someone-else", group: "Default" });
-    expect(await storesLiveJob(db, other, false)).toBe(false);
+    expect(await storesJob(db, other, false)).toBe(false);
   });
 });
 
@@ -144,7 +150,7 @@ describe("storesRun", () => {
     expect(await storesRun(db, run("Nightly"), now)).toBe(false);
     expect(await storesRun(db, run("Lint"), now)).toBe(false);
     // A re-run of a run that routed, whatever its workflow.
-    expect(await storesRun(db, run("Nightly", "requested", null, 940_002), now)).toBe(true);
+    expect(await storesRun(db, run("Nightly", "requested", null, 940_002, 2), now)).toBe(true);
   });
 
   test("always stores a finished run, but a skipped one only when its row is there", async () => {

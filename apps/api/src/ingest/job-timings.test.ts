@@ -105,15 +105,13 @@ function step(name: string, started: string | null, completed: string | null) {
   };
 }
 
-// A finished job that ran for `seconds`, ending an hour ago.
 // A relay in the job's run, so the job is stored while it runs too (live-rows.ts).
-async function routeRun(message: WebhookMessage) {
-  if (message.event !== "workflow_job") throw new Error("expected a job");
+async function routeRun(message: Extract<WebhookMessage, { event: "workflow_job" }>) {
   await createDb(env.DB)
     .insert(schema.workflowJob)
     .values({
       id: -message.job.id,
-      installationId: message.installationId!,
+      installationId: message.installationId ?? 0,
       repositoryId: message.repository.id,
       repositoryFullName: message.repository.fullName,
       runId: message.job.runId,
@@ -127,6 +125,7 @@ async function routeRun(message: WebhookMessage) {
     });
 }
 
+// A finished job that ran for `seconds`, ending an hour ago.
 function finished(
   installationId: number,
   seconds: number,

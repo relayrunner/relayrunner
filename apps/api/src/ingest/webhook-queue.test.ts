@@ -144,8 +144,8 @@ describe("webhook queue consumer", () => {
       expect.anything(),
       expect.anything(),
       false,
-      { installation: null, workspaceId: null },
       false,
+      { installation: null, workspaceId: null },
     );
     // Its run has no relay, so its timing waits for `completed`, which carries the whole job, for
     // the usage report and the rest.
