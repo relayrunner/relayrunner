@@ -13,7 +13,11 @@ export interface Agent {
   trailers: readonly RegExp[];
   /** Branch names it creates start with one of these. */
   branchPrefixes: readonly string[];
+  /** The picture GitHub shows for it: its GitHub App's, or its organization's when it has no app. */
+  avatar: string;
 }
+
+const appAvatar = (appId: number) => `https://avatars.githubusercontent.com/in/${appId}?s=64&v=4`;
 
 const coAuthor = (name: string) => new RegExp(`^co-authored-by:\\s*${name}\\b`, "im");
 
@@ -24,6 +28,7 @@ export const AGENTS: readonly Agent[] = [
     logins: ["claude[bot]"],
     trailers: [coAuthor("claude"), /generated with \[?claude code/i],
     branchPrefixes: ["claude/"],
+    avatar: appAvatar(1236702),
   },
   {
     id: "codex",
@@ -31,6 +36,7 @@ export const AGENTS: readonly Agent[] = [
     logins: ["chatgpt-codex-connector[bot]"],
     trailers: [coAuthor("codex")],
     branchPrefixes: ["codex/"],
+    avatar: appAvatar(1144995),
   },
   {
     id: "copilot",
@@ -38,6 +44,7 @@ export const AGENTS: readonly Agent[] = [
     logins: ["copilot", "copilot-swe-agent[bot]"],
     trailers: [coAuthor("copilot")],
     branchPrefixes: ["copilot/"],
+    avatar: appAvatar(1143301),
   },
   {
     id: "cursor",
@@ -45,6 +52,7 @@ export const AGENTS: readonly Agent[] = [
     logins: ["cursor[bot]", "cursor-agent[bot]"],
     trailers: [coAuthor("cursor")],
     branchPrefixes: ["cursor/"],
+    avatar: appAvatar(1210556),
   },
   {
     id: "devin",
@@ -52,6 +60,7 @@ export const AGENTS: readonly Agent[] = [
     logins: ["devin-ai-integration[bot]"],
     trailers: [coAuthor("devin")],
     branchPrefixes: ["devin/"],
+    avatar: appAvatar(811515),
   },
   {
     id: "jules",
@@ -59,6 +68,7 @@ export const AGENTS: readonly Agent[] = [
     logins: ["google-labs-jules[bot]"],
     trailers: [coAuthor("jules")],
     branchPrefixes: [],
+    avatar: appAvatar(842251),
   },
   {
     id: "aider",
@@ -66,6 +76,7 @@ export const AGENTS: readonly Agent[] = [
     logins: [],
     trailers: [coAuthor("aider"), /^aider:/im],
     branchPrefixes: [],
+    avatar: "https://avatars.githubusercontent.com/u/172139148?s=64&v=4",
   },
 ];
 
