@@ -24,6 +24,8 @@ export type OperatorPingMessage =
   | { kind: "evaluation"; evaluationId: string }
   // Feedback a person, an agent or a machine sent (src/routes/feedback.ts).
   | { kind: "feedback"; feedbackId: string }
+  // The same feedback, handed to the Claude Code routine that triages it (feedback-routine.ts).
+  | { kind: "feedback_triage"; feedbackId: string }
   // A workspace passed its relay limit (src/routing/usage-limits.ts): pinged once per UTC day.
   | {
       kind: "usage_limited";

@@ -55,6 +55,18 @@ Each change takes two calls. The first only previews: it says what would change 
 
 All are D1 or R2 reads in `apps/api/src/operator/ops-lookups.ts` and the modules it names, sharing code with the Admin pages and the digest. None calls GitHub or the Router.
 
+## New feedback
+
+Claude clients don't take pushes from a remote MCP server yet, so an agent hears about new feedback through a Claude Code routine instead. Each new piece of feedback from someone who isn't an operator or a test account starts a run of the routine. The operator-pings queue posts the feedback's id, source, category, workspace and words to the routine's API trigger, keyed per feedback so a retry can't start a second run (`apps/api/src/operator/feedback-routine.ts`). The sender's email stays out of the run, so the session reads it with `list_feedback` if it needs it.
+
+To turn it on:
+
+1. At claude.ai/code/routines, create a routine with this repo and the ops MCP connector. Give it a prompt such as: "A new piece of RelayRunner feedback is below. Read it with list_feedback, look into it with job_trace and the code, and post what you found and what you'd change. Don't contact the sender, and don't call set_feedback_status without a person's OK."
+2. Under **Select a trigger**, add an **API** trigger and click **Generate token**. The token is shown once.
+3. Set both values as secrets on `relayrunner-api`: `FEEDBACK_ROUTINE_URL` (the fire URL the trigger shows) and `FEEDBACK_ROUTINE_TOKEN`. Use `cf workers secrets update`.
+
+With either secret unset, nothing is sent. A routine takes up to 30 runs an hour, so a burst past that retries with backoff. To change the routine's prompt, edit it on claude.ai. Generating a new token revokes the old one, so update the secret after you do.
+
 ## Setup
 
 Add a Workers Builds trigger for `relayrunner-ops`, like the other Workers. Deploy the API first, so the auth server knows the ops resource.

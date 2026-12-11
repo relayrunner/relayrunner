@@ -25,6 +25,7 @@ import { HOSTED_PROVIDER_IDS, providerName } from "@relayrunner/providers";
 import { and, asc, desc, eq, gte, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import { type Db, createDb, isMissingTable, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import { fireRoutine, triageText } from "./feedback-routine.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
 import { type OperatorPingMessage, enqueueOperatorPing } from "./ping-queue.ts";
 import { retryDelaySeconds } from "../queue-retry.ts";
@@ -155,7 +156,8 @@ export function pingKey(message: OperatorPingMessage): string | null {
     case "evaluation":
       return `evaluation:${message.evaluationId}`;
     case "feedback":
-      return `feedback:${message.feedbackId}`;
+    case "feedback_triage":
+      return `${message.kind}:${message.feedbackId}`;
     case "usage_limited":
     case "outsized":
       return `${message.kind}:${message.workspaceId}:${message.day}`;
@@ -444,52 +446,57 @@ export async function renderOperatorPing(
     // the Mac app's crash reports). Already cleaned and redacted when it was saved. Quiet for
     // operators and test accounts.
     case "feedback": {
-      const [row] = await db
-        .select({
-          source: schema.feedback.source,
-          category: schema.feedback.category,
-          summary: schema.feedback.summary,
-          details: schema.feedback.details,
-          tool: schema.feedback.tool,
-          page: schema.feedback.page,
-          userId: schema.feedback.userId,
-          person: schema.user.name,
-          email: schema.user.email,
-          role: schema.user.role,
-          workspace: schema.workspace.name,
-          agent: schema.oauthClient.name,
-          machine: schema.machine.name,
-        })
-        .from(schema.feedback)
-        .leftJoin(schema.user, eq(schema.user.id, schema.feedback.userId))
-        .leftJoin(schema.workspace, eq(schema.workspace.id, schema.feedback.workspaceId))
-        .leftJoin(schema.oauthClient, eq(schema.oauthClient.clientId, schema.feedback.clientId))
-        .leftJoin(schema.machine, eq(schema.machine.id, schema.feedback.machineId))
-        .where(eq(schema.feedback.id, message.feedbackId))
-        .limit(1);
-      if (!row || row.role === "operator") return null;
-      if (row.userId && (await exclusions()).testUsers.has(row.userId)) return null;
-      return feedbackText(row);
+      const row = await feedbackRow(db, message.feedbackId, exclusions);
+      return row && feedbackText(row);
+    }
+
+    // Plain text for the triage routine, not Slack's mrkdwn.
+    case "feedback_triage": {
+      const row = await feedbackRow(db, message.feedbackId, exclusions);
+      return row && triageText(message.feedbackId, row);
     }
   }
 }
 
+/**
+ * A piece of feedback with who sent it and from where, or null when it's gone or an operator's or
+ * a test account's.
+ */
+async function feedbackRow(db: Db, feedbackId: string, exclusions: () => Promise<Exclusions>) {
+  const [row] = await db
+    .select({
+      source: schema.feedback.source,
+      category: schema.feedback.category,
+      summary: schema.feedback.summary,
+      details: schema.feedback.details,
+      tool: schema.feedback.tool,
+      page: schema.feedback.page,
+      userId: schema.feedback.userId,
+      person: schema.user.name,
+      email: schema.user.email,
+      role: schema.user.role,
+      workspace: schema.workspace.name,
+      agent: schema.oauthClient.name,
+      machine: schema.machine.name,
+    })
+    .from(schema.feedback)
+    .leftJoin(schema.user, eq(schema.user.id, schema.feedback.userId))
+    .leftJoin(schema.workspace, eq(schema.workspace.id, schema.feedback.workspaceId))
+    .leftJoin(schema.oauthClient, eq(schema.oauthClient.clientId, schema.feedback.clientId))
+    .leftJoin(schema.machine, eq(schema.machine.id, schema.feedback.machineId))
+    .where(eq(schema.feedback.id, feedbackId))
+    .limit(1);
+  if (!row || row.role === "operator") return null;
+  if (row.userId && (await exclusions()).testUsers.has(row.userId)) return null;
+  return row;
+}
+
+type FeedbackRow = NonNullable<Awaited<ReturnType<typeof feedbackRow>>>;
+
 // Enough of a long message (a crash report's stack) to read in the channel; the email has it all.
 const FEEDBACK_PING_CHARS = 1500;
 
-function feedbackText(row: {
-  source: "agent" | "dashboard" | "machine";
-  category: string;
-  summary: string;
-  details: string | null;
-  tool: string | null;
-  page: string | null;
-  person: string | null;
-  email: string | null;
-  workspace: string | null;
-  agent: string | null;
-  machine: string | null;
-}) {
+function feedbackText(row: FeedbackRow) {
   const from = row.person
     ? `*${esc(row.person)}*${row.email ? ` (${esc(row.email)})` : ""}`
     : "someone anonymous";
@@ -523,7 +530,8 @@ function feedbackText(row: {
  * The operator-pings queue's consumer: renders each message and posts it to Slack. A ping with a
  * key is claimed in operator_ping_sent before it's posted, so a repeat posts nothing; a failed post
  * gives the claim back and retries with backoff, until the queue's max_retries drops it. Without
- * OPERATOR_SLACK_WEBHOOK_URL, messages are dropped.
+ * OPERATOR_SLACK_WEBHOOK_URL, messages are dropped. `feedback_triage` goes to the feedback triage
+ * routine instead (feedback-routine.ts), and is dropped unless that's set up.
  */
 export async function handleOperatorPingBatch(
   batch: MessageBatch<OperatorPingMessage>,
@@ -531,14 +539,27 @@ export async function handleOperatorPingBatch(
   now = Date.now(),
   fetcher: typeof fetch = fetch,
 ) {
-  const url = env.OPERATOR_SLACK_WEBHOOK_URL;
-  if (!url) return batch.ackAll();
+  const slack = env.OPERATOR_SLACK_WEBHOOK_URL;
+  const routine =
+    env.FEEDBACK_ROUTINE_URL && env.FEEDBACK_ROUTINE_TOKEN
+      ? { url: env.FEEDBACK_ROUTINE_URL, token: env.FEEDBACK_ROUTINE_TOKEN }
+      : null;
+  // Where a message goes: the triage routine for `feedback_triage`, Slack for the rest.
+  const deliver = (message: OperatorPingMessage) =>
+    message.kind === "feedback_triage"
+      ? routine && ((text: string) => fireRoutine(routine.url, routine.token, text, fetcher))
+      : slack && ((text: string) => postToWebhook(slack, text, fetcher));
   const db = createDb(env.DB);
   let loaded: Promise<Exclusions> | undefined;
   const exclusions = () =>
     (loaded ??= loadExclusions(db, parseGithubIds(env.OPERATOR_PINGS_IGNORE_GITHUB_IDS)));
   const sent = schema.operatorPingSent;
   for (const message of batch.messages) {
+    const send = deliver(message.body);
+    if (!send) {
+      message.ack();
+      continue;
+    }
     const key = pingKey(message.body);
     let claimed = false;
     try {
@@ -570,7 +591,7 @@ export async function handleOperatorPingBatch(
         }
         claimed = true;
       }
-      await postToWebhook(url, text, fetcher);
+      await send(text);
       message.ack();
     } catch (error) {
       if (claimed && key)

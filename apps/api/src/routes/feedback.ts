@@ -190,7 +190,12 @@ export async function saveFeedback(
   };
   await inBackground(
     c,
-    Promise.all([emailFeedback(), enqueueOperatorPing({ kind: "feedback", feedbackId: id })]),
+    Promise.all([
+      emailFeedback(),
+      enqueueOperatorPing({ kind: "feedback", feedbackId: id }),
+      c.env.FEEDBACK_ROUTINE_URL &&
+        enqueueOperatorPing({ kind: "feedback_triage", feedbackId: id }),
+    ]),
   );
   return id;
 }

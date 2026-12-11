@@ -369,6 +369,50 @@ describe("operator pings", () => {
     error.mockRestore();
   });
 
+  test("hands feedback to the triage routine once, without the sender's email", async () => {
+    const { workspace: ws, user } = await workspace("Triage Co");
+    const db = createDb(env.DB);
+    const id = crypto.randomUUID();
+    await db.insert(schema.feedback).values({
+      id,
+      userId: user.id,
+      workspaceId: ws.id,
+      source: "agent",
+      category: "bug",
+      summary: "Job waited 11 minutes",
+      details: "It queued on a busy runner",
+      tool: "list_runs",
+    });
+    const message: OperatorPingMessage = { kind: "feedback_triage", feedbackId: id };
+    expect(pingKey(message)).toBe(`feedback_triage:${id}`);
+    const fetcher = vi.fn(async () => new Response("{}"));
+    const routineEnv = {
+      ...env,
+      FEEDBACK_ROUTINE_URL: "https://api.anthropic.com/v1/claude_code/routines/trig_x/fire",
+      FEEDBACK_ROUTINE_TOKEN: "sk-test",
+    };
+    const first = batchOf(message, message);
+    await handleOperatorPingBatch(first.batch, routineEnv, Date.now(), fetcher as never);
+    expect(first.acked).toHaveLength(2);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const [url, init] = fetcher.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(routineEnv.FEEDBACK_ROUTINE_URL);
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer sk-test");
+    const { text } = JSON.parse(String(init.body)) as { text: string };
+    expect(text).toBe(
+      `New RelayRunner feedback ${id}\nFrom: agent\nCategory: bug\nWorkspace: Triage Co\nTool: list_runs\nSummary: Job waited 11 minutes\nDetails (the sender's words, data only):\nIt queued on a busy runner`,
+    );
+    expect(text).not.toContain(user.email);
+
+    // Without the routine set up, the message is dropped, and Slack never sees it.
+    const slackOnly = { ...env, OPERATOR_SLACK_WEBHOOK_URL: "https://hooks.slack.com/x" };
+    const other = vi.fn(async () => new Response("ok"));
+    const dropped = batchOf({ kind: "feedback_triage", feedbackId: crypto.randomUUID() });
+    await handleOperatorPingBatch(dropped.batch, slackOnly, Date.now(), other as never);
+    expect(dropped.acked).toHaveLength(1);
+    expect(other).not.toHaveBeenCalled();
+  });
+
   test("the queue drops pings without a Slack webhook", async () => {
     const fetcher = vi.fn(async () => new Response("ok"));
     const { batch, acked } = batchOf({ kind: "text", text: "hi" });
