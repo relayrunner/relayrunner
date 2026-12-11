@@ -8,6 +8,7 @@ import { memoryState } from "./test-state.ts";
 const github = vi.hoisted(() => ({
   userCanReadRepo: vi.fn(),
   listRunners: vi.fn(),
+  addRunnerLabels: vi.fn(),
   orgAppSlugs: vi.fn(),
 }));
 vi.mock("../github/github-app.ts", async (importOriginal) => ({
@@ -22,6 +23,7 @@ vi.mock("../github/repos-api.ts", async (importOriginal) => ({
 vi.mock("../github/runners-api.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../github/runners-api.ts")>()),
   listRunners: github.listRunners,
+  addRunnerLabels: github.addRunnerLabels,
 }));
 
 const { Router } = await import("./router.ts");
@@ -86,6 +88,7 @@ describe("Router: jobs wait for a full machine", () => {
           run,
           setWaiting,
           spilled,
+          dropHold: async () => {},
         }),
       },
     } as unknown as Env;
@@ -162,6 +165,18 @@ describe("Router: jobs wait for a full machine", () => {
     await second;
     expect(run).toHaveBeenCalledOnce();
     expect([...state.data.keys()].filter((key) => key.startsWith("wait:"))).toEqual([]);
+  });
+
+  test("a job whose machine went offline as it was sent waits for a machine afresh", async () => {
+    const waiting = (await router.route(job(1))).runner!.slice(3);
+    await router.claim(waiting, queued(1, 41));
+    // It waited a long time with no machine online before this one came back.
+    const key = `wait:${waiting}`;
+    state.data.set(key, { ...(state.data.get(key) as object), noMachineSince: 0 });
+    running = 0;
+    run.mockResolvedValueOnce("offline");
+    await router.alarm();
+    expect(state.data.get(key)).toMatchObject({ jobId: 41, noMachineSince: undefined });
   });
 
   test("the busy machine hears how many jobs wait for it, and when none do", async () => {
@@ -504,12 +519,16 @@ describe("Router: GitHub's API limit", () => {
 });
 
 describe("Router: runners added from a repo", () => {
+  const setSkipped = vi.fn(async () => {});
   let router: InstanceType<typeof Router>;
+  let state: ReturnType<typeof memoryState>;
   let db: Env["DB"];
 
   beforeEach(async () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     const env = await createTestEnv();
+    env.MACHINE_LINK = { getByName: () => ({ setSkipped }) } as unknown as Env["MACHINE_LINK"];
+    setSkipped.mockClear();
     const now = Date.now();
     for (const sql of [
       "insert into github_installation (id, account_id, account_login, account_type, created_at, updated_at) values (7, 10, 'leonel', 'User', ?1, ?1)",
@@ -530,7 +549,8 @@ describe("Router: runners added from a repo", () => {
       },
     ]);
     db = env.DB;
-    router = new Router({ ...memoryState().ctx, id: { name: "w1" } } as never, env);
+    state = memoryState();
+    router = new Router({ ...state.ctx, id: { name: "w1" } } as never, env);
   });
 
   test("its own repo's job goes to it, by its routing label", async () => {
@@ -540,6 +560,197 @@ describe("Router: runners added from a repo", () => {
       kind: "repo",
       repo: "leonel/cabal",
     });
+  });
+
+  describe("while GitHub has an older job queued on its plain labels", () => {
+    beforeEach(async () => {
+      await db
+        .prepare(
+          `insert into job_timing (id, installation_id, repository_id, repository_full_name, run_id, run_attempt, name, labels, queued_at, created_at, updated_at) values (500, 7, 1, 'leonel/cabal', 50, 1, 'check', '["self-hosted","macOS"]', ?1, ?1, ?1)`,
+        )
+        .bind(Date.now() - 60_000)
+        .run();
+    });
+
+    test("its idle runner counts as taken, so the job goes to the fallback", async () => {
+      const decision = await router.route({
+        ...job(15),
+        ...relayInputs({ machine: ["self-hosted"], github: ["macos-latest"] }),
+      });
+      expect(decision.runner).toBe("macos-latest");
+    });
+
+    test("one that started, or that a routing label sent, leaves it free", async () => {
+      await db
+        .prepare("update job_timing set started_at = ?1 where id = 500")
+        .bind(Date.now())
+        .run();
+      await db
+        .prepare(
+          `insert into job_timing (id, installation_id, repository_id, repository_full_name, run_id, run_attempt, name, labels, queued_at, created_at, updated_at) values (501, 7, 1, 'leonel/cabal', 51, 1, 'build', '["rr-runner-0a1b2c3d"]', ?1, ?1, ?1)`,
+        )
+        .bind(Date.now())
+        .run();
+      expect((await router.route(job(16))).runner).toBe("rr-runner-0a1b2c3d");
+    });
+  });
+
+  test("with a second idle runner, a job asks for the label both share", async () => {
+    await db
+      .prepare(
+        `insert into machine (id, workspace_id, name, os, arch, source, sharing, installation_id, github_runner_id, github_repository_id, routing_label, github_labels, created_at, updated_at) values ('gh2', 'w1', 'mighty-m2', 'macos', 'arm64', 'github', 'anyone', 7, 22, 1, 'rr-runner-1a2b3c4d', '["self-hosted","macOS","ARM64","rr-runner-1a2b3c4d"]', ?1, ?1)`,
+      )
+      .bind(Date.now())
+      .run();
+    const idle = (id: number, name: string, label: string) => ({
+      id,
+      name,
+      os: "macOS",
+      status: "online",
+      busy: false,
+      ephemeral: false,
+      labels: ["self-hosted", "macOS", "ARM64", label],
+    });
+    github.listRunners.mockResolvedValue([
+      idle(21, "mighty-m1", "rr-runner-0a1b2c3d"),
+      idle(22, "mighty-m2", "rr-runner-1a2b3c4d"),
+    ]);
+    github.addRunnerLabels.mockReset().mockResolvedValue(undefined);
+    const decision = await router.route(job(17));
+    expect(decision.runner).toMatch(/^rr-pool-[0-9a-f]{8}$/);
+    expect(decision).not.toHaveProperty("waited");
+    expect(github.addRunnerLabels).toHaveBeenCalledTimes(2);
+    expect(await router.claimPool(decision.runner!, queued(17, 170))).toMatchObject({
+      jobId: 170,
+    });
+  });
+
+  describe("while it's busy", () => {
+    beforeEach(() => {
+      github.listRunners.mockResolvedValue([
+        {
+          id: 21,
+          name: "mighty-m1",
+          os: "macOS",
+          status: "online",
+          busy: true,
+          ephemeral: false,
+          labels: ["self-hosted", "macOS", "ARM64", "rr-runner-0a1b2c3d"],
+        },
+      ]);
+    });
+
+    test("a job nothing else takes queues on GitHub for it, by its routing label", async () => {
+      const decision = await router.route(job(7));
+      expect(decision).toMatchObject({
+        runner: "rr-runner-0a1b2c3d",
+        step: "machine",
+        waited: true,
+      });
+      // Nothing waits in the Router's line, which can't hand a job to this runner.
+      expect([...state.data.keys()].filter((key) => key.startsWith("wait:"))).toEqual([]);
+    });
+
+    test("a job with a fallback still goes to the fallback", async () => {
+      const decision = await router.route({
+        ...job(8),
+        ...relayInputs({ machine: ["self-hosted"], github: ["macos-latest"] }),
+      });
+      expect(decision.runner).toBe("macos-latest");
+    });
+  });
+
+  describe("with a second runner, both busy", () => {
+    const busyRunner = (id: number, name: string, label: string, more: string[] = []) => ({
+      id,
+      name,
+      os: "macOS",
+      status: "online",
+      busy: true,
+      ephemeral: false,
+      labels: ["self-hosted", "macOS", "ARM64", label, ...more],
+    });
+
+    beforeEach(async () => {
+      await db
+        .prepare(
+          `insert into machine (id, workspace_id, name, os, arch, source, sharing, installation_id, github_runner_id, github_repository_id, routing_label, github_labels, created_at, updated_at) values ('gh2', 'w1', 'mighty-m2', 'macos', 'arm64', 'github', 'anyone', 7, 22, 1, 'rr-runner-1a2b3c4d', '["self-hosted","macOS","ARM64","rr-runner-1a2b3c4d"]', ?1, ?1)`,
+        )
+        .bind(Date.now())
+        .run();
+      github.listRunners.mockResolvedValue([
+        busyRunner(21, "mighty-m1", "rr-runner-0a1b2c3d"),
+        busyRunner(22, "mighty-m2", "rr-runner-1a2b3c4d"),
+      ]);
+      github.addRunnerLabels.mockReset().mockResolvedValue(undefined);
+    });
+
+    test("a job queues on a label both share, so whichever frees first takes it", async () => {
+      const decision = await router.route(job(9));
+      expect(decision.runner).toMatch(/^rr-pool-[0-9a-f]{8}$/);
+      expect(decision).toMatchObject({ waited: true });
+      const scope = { kind: "repo", repo: "leonel/cabal" };
+      expect(github.addRunnerLabels).toHaveBeenCalledWith("ghs_test", scope, 21, [decision.runner]);
+      expect(github.addRunnerLabels).toHaveBeenCalledWith("ghs_test", scope, 22, [decision.runner]);
+
+      // Its queued webhook claims the route by the pool label, not by either runner's own label.
+      const queuedJob = queued(9, 90);
+      expect(await router.claimRunner("gh1", queuedJob)).toBeNull();
+      expect(await router.claimRunner("gh2", queuedJob)).toBeNull();
+      expect(await router.claimPool(decision.runner!, queuedJob)).toMatchObject({ jobId: 90 });
+      expect(await router.releasePoolJob(decision.runner!, queuedJob)).toBe(true);
+    });
+
+    test("runners that already carry the label aren't labelled again", async () => {
+      const label = (await router.route(job(10))).runner!;
+      github.listRunners.mockResolvedValue([
+        busyRunner(21, "mighty-m1", "rr-runner-0a1b2c3d", [label]),
+        busyRunner(22, "mighty-m2", "rr-runner-1a2b3c4d", [label]),
+      ]);
+      github.addRunnerLabels.mockClear();
+      // A fresh Router, so it reads the runners again.
+      const again = new Router(
+        { ...memoryState().ctx, id: { name: "w1" } } as never,
+        {
+          DB: db,
+          MACHINE_LINK: { getByName: () => ({ setSkipped }) },
+        } as never,
+      );
+      expect((await again.route(job(11))).runner).toBe(label);
+      expect(github.addRunnerLabels).not.toHaveBeenCalled();
+    });
+
+    test("when GitHub refuses the label, the job queues on one runner's own label", async () => {
+      github.addRunnerLabels.mockRejectedValue(new Error("nope"));
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      expect((await router.route(job(12))).runner).toMatch(/^rr-runner-/);
+    });
+  });
+
+  test("pausing it ends the jobs queued on its own label, so they're routed again", async () => {
+    const endJob = vi.fn(async () => true);
+    const env = {
+      DB: db,
+      MACHINE_LINK: { getByName: () => ({ setSkipped }) },
+      STRANDED_JOB: { getByName: () => ({ start: endJob }) },
+    } as never;
+    const paused = new Router({ ...memoryState().ctx, id: { name: "w1" } } as never, env);
+    const label = (await paused.route(job(13))).runner!;
+    expect(label).toBe("rr-runner-0a1b2c3d");
+    const route = await paused.claimRunner("gh1", queued(13, 130));
+    // A second route whose job hasn't been queued yet: it's let go without ending anything.
+    await paused.route(job(14));
+    await paused.runnerPaused("gh1");
+    expect(endJob).toHaveBeenCalledOnce();
+    expect(endJob).toHaveBeenCalledWith({
+      routeId: route!.id,
+      jobId: 130,
+      installationId: 7,
+      repo: "leonel/cabal",
+      reason: "paused",
+      label,
+    });
+    expect(await paused.claimRunner("gh1", queued(14, 140))).toBeNull();
   });
 
   test("another repo's job never goes to it", async () => {
@@ -574,6 +785,12 @@ describe("Router: runners added from a repo", () => {
         },
       ]);
       expect(await router.unhealthyMachines()).toMatchObject({ gh1: { cause: "disk_full" } });
+      // The machine hears it's skipped, for the Mac app.
+      expect(setSkipped).toHaveBeenLastCalledWith("gh1", "w1", {
+        cause: "disk_full",
+        failures: 1,
+        retryAt: expect.any(Number),
+      });
       vi.useFakeTimers({ now: Date.now() + 11 * 60_000, toFake: ["Date"] });
       try {
         expect((await router.route(withGithub(4))).runner).toBe("rr-runner-0a1b2c3d");
@@ -592,6 +809,7 @@ describe("Router: runners added from a repo", () => {
       await router.machineJobEnded("gh1", { passed: true });
       expect((await router.route(withGithub(7))).runner).toBe("rr-runner-0a1b2c3d");
       expect(await router.unhealthyMachines()).toEqual({});
+      expect(setSkipped).toHaveBeenLastCalledWith("gh1", "w1", null);
     });
 
     test("Try again now sends it the next job as its trial", async () => {

@@ -20,17 +20,14 @@ import {
   parseRunFilters,
   PULL_REQUEST_MAX_PAGE,
   PULL_REQUEST_PAGE,
-  type PlanUsage,
   type UsageReport,
 } from "@relayrunner/api-types";
-import { PLANS } from "@relayrunner/billing";
 import { AppError } from "@relayrunner/errors";
 import { z } from "zod";
 import { breakdown } from "../reports/breakdown.ts";
 import { routedTotals } from "../reports/routed-jobs.ts";
 import { routerFlow } from "../reports/router-flow.ts";
-import { limitsSource } from "../routing/usage-limits.ts";
-import { usageMeter } from "../usage-meter.ts";
+import { planUsage } from "../usage-meter.ts";
 
 const BreakdownQuery = z.object({
   by: z.enum(BREAKDOWN_BY),
@@ -111,25 +108,9 @@ export const usageRoutes = new Hono<AppEnv>()
   })
   // The workspace's plan, the limits its relays and jobs count against, and what it used this
   // month (src/usage-meter.ts).
-  .get("/plan", requireUser, requireWorkspace, async (c) => {
-    const { workspace, db } = c.var;
-    const [{ limits, own, plan }, meter] = await Promise.all([
-      limitsSource(db, workspace.id),
-      usageMeter(c.env, db, workspace),
-    ]);
-    return c.json({
-      plan: plan.plan,
-      name: PLANS[plan.plan].name,
-      endsAt: plan.endsAt?.toISOString() ?? null,
-      ownLimits: own,
-      limits: {
-        relaysPerMinute: limits.minute,
-        relaysPerDay: limits.day,
-        jobsPerMonth: limits.jobsPerMonth,
-      },
-      meter,
-    } satisfies PlanUsage);
-  })
+  .get("/plan", requireUser, requireWorkspace, async (c) =>
+    c.json(await planUsage(c.env, c.var.db, c.var.workspace)),
+  )
   .get("/checks", requireUser, requireWorkspace, async (c) => {
     const window = requireWindow(c.req.query(), USAGE_RANGE);
     return c.json(await freeCheckSavings(c.var.db, c.var.workspace.id, window));

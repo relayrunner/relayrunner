@@ -219,6 +219,20 @@ fn describe(server: &str, identity: &Value, notice: Option<&str>) -> String {
         ("Enrolled", enrolled.join(" ")),
         ("Status", status),
     ];
+    // Workspaces whose Router skips the machine because its jobs keep failing in setup.
+    for skip in identity["skipped"].as_array().into_iter().flatten() {
+        let why = match skip["cause"].as_str() {
+            Some("disk_full") => "its disk filled up".to_string(),
+            _ => format!(
+                "{} jobs in a row failed in setup",
+                skip["failures"].as_u64().unwrap_or(0)
+            ),
+        };
+        rows.push((
+            "Skipped",
+            format!("by {}, since {why}", text(&skip["workspace"])),
+        ));
+    }
     if let Some(share) = machine["sharing"].as_str().and_then(Share::from_sharing) {
         rows.push(("Sharing", share.summary(&scope(&workspaces))));
     }
@@ -315,5 +329,20 @@ mod tests {
             "  Sharing     anyone (shared runner): runs any job in Acme, including teammates' and bots'\n"
         ));
         assert!(text.ends_with("  Gateway     https://app.example"));
+    }
+
+    #[test]
+    fn says_which_workspaces_skip_it() {
+        let identity = json!({
+            "machine": { "id": "m_1", "name": "box", "status": { "online": true } },
+            "workspaces": [{ "id": "ws_1", "name": "Acme" }],
+            "skipped": [
+                { "workspace": "Acme", "cause": "disk_full", "failures": 1, "retryAt": 0 },
+                { "workspace": "Side", "cause": "setup_failed", "failures": 3, "retryAt": 0 },
+            ],
+        });
+        let text = describe("https://app.example", &identity, None);
+        assert!(text.contains("  Skipped     by Acme, since its disk filled up\n"));
+        assert!(text.contains("  Skipped     by Side, since 3 jobs in a row failed in setup\n"));
     }
 }

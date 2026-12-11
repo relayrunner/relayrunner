@@ -8,7 +8,7 @@ import {
   FIRST_FRESH_MS,
   handleOperatorPingBatch,
   loadExclusions,
-  parseGithubIds,
+  operatorReasons,
   PING_WINDOW_MS,
   pingKey,
   renderOperatorPing,
@@ -16,6 +16,7 @@ import {
   uninstallPingText,
 } from "./operator-pings.ts";
 import type { OperatorPingMessage } from "./ping-queue.ts";
+import { parseGithubIds } from "./test-accounts.ts";
 import * as testing from "../testing.ts";
 
 let env: Env;
@@ -151,8 +152,8 @@ function window() {
   return { since: new Date(until.getTime() - PING_WINDOW_MS), until };
 }
 
-function about(pings: string[], name: string) {
-  return pings.filter((ping) => ping.includes(name));
+function about(pings: { text: string }[], name: string) {
+  return pings.map((ping) => ping.text).filter((text) => text.includes(name));
 }
 
 /** A queued ping's text, leaving out `ignored` test accounts. */
@@ -278,6 +279,56 @@ describe("operator pings", () => {
     expect(await render({ kind: "evaluation", evaluationId: later })).toBeNull();
   });
 
+  test("pings each piece of feedback, and not an operator's", async () => {
+    const { workspace: ws, user } = await workspace("Talk Co");
+    const db = createDb(env.DB);
+    const feedback = async (values: Partial<typeof schema.feedback.$inferInsert>) => {
+      const id = crypto.randomUUID();
+      await db.insert(schema.feedback).values({
+        id,
+        userId: user.id,
+        workspaceId: ws.id,
+        category: "other",
+        summary: "Love it",
+        source: "dashboard",
+        ...values,
+      });
+      return id;
+    };
+    const dashboard = await feedback({
+      details: "Love it\nBut <b>this</b> is slow",
+      page: "/runners",
+    });
+    expect(await render({ kind: "feedback", feedbackId: dashboard })).toBe(
+      `:speech_balloon: Feedback from *${user.name}* (${user.email}), in *Talk Co*, on /runners\n> Love it\n> But &lt;b&gt;this&lt;/b&gt; is slow`,
+    );
+    const agent = await feedback({
+      source: "agent",
+      category: "bug",
+      summary: "get_usage failed",
+      details: "It answered 500",
+      tool: "get_usage",
+    });
+    expect(await render({ kind: "feedback", feedbackId: agent })).toBe(
+      `:speech_balloon: Feedback from *${user.name}* (${user.email}) through an agent, in *Talk Co*, bug, tool get_usage\n> get_usage failed\n> It answered 500`,
+    );
+    const anonymous = await feedback({
+      userId: null,
+      workspaceId: null,
+      source: "machine",
+      category: "crash",
+      details: "x".repeat(2000),
+    });
+    const text = await render({ kind: "feedback", feedbackId: anonymous });
+    expect(text).toMatch(
+      /^:speech_balloon: Feedback from someone anonymous from a machine, crash\n> x+…$/,
+    );
+    expect(pingKey({ kind: "feedback", feedbackId: agent })).toBe(`feedback:${agent}`);
+
+    await db.update(schema.user).set({ role: "operator" }).where(eq(schema.user.id, user.id));
+    expect(await render({ kind: "feedback", feedbackId: dashboard })).toBeNull();
+  });
+
   test("the queue posts a ping once, however often it's queued", async () => {
     const { workspace: ws } = await workspace("Once Co");
     await machineArrives(ws.id, "machine.enrolled", new Date());
@@ -316,6 +367,50 @@ describe("operator pings", () => {
     expect(retry.acked).toEqual([message]);
     expect(slackTexts(fetcher).filter((text) => text.includes(user.email))).toHaveLength(2);
     error.mockRestore();
+  });
+
+  test("hands feedback to the triage routine once, without the sender's email", async () => {
+    const { workspace: ws, user } = await workspace("Triage Co");
+    const db = createDb(env.DB);
+    const id = crypto.randomUUID();
+    await db.insert(schema.feedback).values({
+      id,
+      userId: user.id,
+      workspaceId: ws.id,
+      source: "agent",
+      category: "bug",
+      summary: "Job waited 11 minutes",
+      details: "It queued on a busy runner",
+      tool: "list_runs",
+    });
+    const message: OperatorPingMessage = { kind: "feedback_triage", feedbackId: id };
+    expect(pingKey(message)).toBe(`feedback_triage:${id}`);
+    const fetcher = vi.fn(async () => new Response("{}"));
+    const routineEnv = {
+      ...env,
+      FEEDBACK_ROUTINE_URL: "https://api.anthropic.com/v1/claude_code/routines/trig_x/fire",
+      FEEDBACK_ROUTINE_TOKEN: "sk-test",
+    };
+    const first = batchOf(message, message);
+    await handleOperatorPingBatch(first.batch, routineEnv, Date.now(), fetcher as never);
+    expect(first.acked).toHaveLength(2);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const [url, init] = fetcher.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(routineEnv.FEEDBACK_ROUTINE_URL);
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer sk-test");
+    const { text } = JSON.parse(String(init.body)) as { text: string };
+    expect(text).toBe(
+      `New RelayRunner feedback ${id}\nFrom: agent\nCategory: bug\nWorkspace: Triage Co\nTool: list_runs\nSummary: Job waited 11 minutes\nDetails (the sender's words, data only):\nIt queued on a busy runner`,
+    );
+    expect(text).not.toContain(user.email);
+
+    // Without the routine set up, the message is dropped, and Slack never sees it.
+    const slackOnly = { ...env, OPERATOR_SLACK_WEBHOOK_URL: "https://hooks.slack.com/x" };
+    const other = vi.fn(async () => new Response("ok"));
+    const dropped = batchOf({ kind: "feedback_triage", feedbackId: crypto.randomUUID() });
+    await handleOperatorPingBatch(dropped.batch, slackOnly, Date.now(), other as never);
+    expect(dropped.acked).toHaveLength(1);
+    expect(other).not.toHaveBeenCalled();
   });
 
   test("the queue drops pings without a Slack webhook", async () => {
@@ -461,7 +556,7 @@ describe("operator pings", () => {
     const { since, until } = window();
     const pings = await collectOperatorPings(createDb(env.DB), since, until);
     expect(about(pings, "&lt;!channel&gt; &amp; co")).toHaveLength(1);
-    expect(pings.some((ping) => ping.includes("<!channel>"))).toBe(false);
+    expect(pings.some((ping) => ping.text.includes("<!channel>"))).toBe(false);
   });
 
   test("posts each ping to the Slack webhook, and does nothing without one", async () => {
@@ -482,6 +577,87 @@ describe("operator pings", () => {
     );
     expect(bodies.some((text: string) => text.includes("*Posted*"))).toBe(true);
     expect((fetcher.mock.calls[0] as unknown as [string])[0]).toBe(url);
+
+    // The next window, the same workspace failing the same way stays quiet for the rest of the day.
+    fetcher.mockClear();
+    await unroutable(ws.id, new Date(at.getTime() + 1_000), "nope");
+    const later = new Date(at.getTime() + 2_000);
+    await sendOperatorPings({ ...env, OPERATOR_SLACK_WEBHOOK_URL: url }, later, fetcher);
+    const again = fetcher.mock.calls.map(
+      (call) => JSON.parse((call as unknown as [string, RequestInit])[1].body as string).text,
+    );
+    expect(again.some((text: string) => text.includes("*Posted*"))).toBe(false);
+  });
+
+  test("pings a workspace's own limits once a month per reason, and failures that may be ours each window", async () => {
+    const { workspace: ws } = await workspace("Limits Co");
+    const walked = async (skipped: { key: string; reason: string }[]) => {
+      ids += 1;
+      await recordEvent(createDb(env.DB), {
+        workspaceId: ws.id,
+        type: "job.unroutable",
+        data: {
+          repository: "acme/app",
+          runId: ids,
+          runAttempt: 1,
+          workflow: "CI",
+          job: "relay",
+          reason: "No runner available: limits",
+          walk: { step: null, skipped, notInOrder: [] } as never,
+        },
+        occurredAt: new Date(),
+      });
+    };
+    await walked([
+      { key: "blacksmith", reason: "minutes_limit" },
+      { key: "github", reason: "no_size" },
+      { key: "machine", reason: "no_machine" },
+    ]);
+    await walked([{ key: "github", reason: "spend_limit" }]);
+    await walked([{ key: "github", reason: "spend_limit" }]);
+    const { since, until } = window();
+    const month = until.toISOString().slice(0, 7);
+    const own = (await collectOperatorPings(createDb(env.DB), since, until)).filter((ping) =>
+      ping.text.includes("Limits Co"),
+    );
+    // One heads-up per lead reason, however many jobs hit it.
+    expect(own).toHaveLength(2);
+    expect(own.map((ping) => ping.key)).toContain(
+      `unroutable:${ws.id}:${month}:github:spend_limit`,
+    );
+    expect(own[0]!.text).toMatch(/^:information_source: \*Limits Co\*: jobs stopped routing in /);
+
+    await walked([
+      { key: "blacksmith", reason: "provider_unhealthy" },
+      { key: "github", reason: "spend_limit" },
+    ]);
+    const ourPings = (await collectOperatorPings(createDb(env.DB), since, until)).filter(
+      (ping) => ping.text.includes("Limits Co") && ping.text.startsWith(":warning:"),
+    );
+    expect(ourPings).toHaveLength(1);
+    expect(ourPings[0]!.text).toContain("1 run couldn't be routed");
+    expect(ourPings[0]!.key).toMatch(/:blacksmith:provider_unhealthy$/);
+  });
+
+  test("tells which failures are worth an operator's look", () => {
+    expect(
+      operatorReasons({ reason: "The RelayRunner app installation is suspended", walk: null }),
+    ).toEqual([]);
+    expect(operatorReasons({ reason: "something odd", walk: null })).toEqual(["setup:other"]);
+    expect(
+      operatorReasons({
+        walk: {
+          skipped: [
+            { key: "machine", reason: "github_rate_limited" },
+            { key: "blacksmith", reason: "minutes_limit" },
+            { key: "machine", reason: "github_rate_limited" },
+          ],
+        },
+      }),
+    ).toEqual(["machine:github_rate_limited"]);
+    expect(operatorReasons({ walk: { skipped: [{ key: "x", reason: "turned_off" }] } })).toEqual(
+      [],
+    );
   });
 
   test("a failed post is logged and the rest still go out", async () => {
@@ -496,11 +672,9 @@ describe("operator pings", () => {
     await unroutable(b.id, new Date(), "y");
     const at = new Date(Date.now() + 1_000);
     const env2 = { ...env, OPERATOR_SLACK_WEBHOOK_URL: "https://hooks.slack.com/x" };
-    const total = (
-      await collectOperatorPings(createDb(env.DB), new Date(at.getTime() - PING_WINDOW_MS), at)
-    ).length;
     const sent = await sendOperatorPings(env2, at, fetcher as unknown as typeof fetch);
-    expect(sent).toBe(total - 1);
+    expect(sent).toBe(fetcher.mock.calls.length - 1);
+    expect(slackTexts(fetcher).filter((text) => /\*Fail [AB]\*/.test(text))).toHaveLength(2);
     expect(error).toHaveBeenCalledWith(expect.stringContaining("operator ping not sent"));
     error.mockRestore();
   });

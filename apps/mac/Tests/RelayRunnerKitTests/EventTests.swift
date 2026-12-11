@@ -65,10 +65,12 @@ final class EventTests: XCTestCase {
       .other(type: "connected"),
       .state(.init(link: .online, paused: false, jobs: [], slots: 2)),
       .other(type: "waiting"),
+      .other(type: "skipped"),
       .state(
         .init(
           link: .online, paused: true, jobs: ["r1"], waiting: 1, spilled: [1_763_481_000_000],
-          slots: 2)),
+          slots: 2,
+          skipped: [.init(workspace: "Acme", cause: "disk_full", failures: 1, retryAt: 1_763_482_200_000)])),
       .other(type: "paused"),
       .run(routeId: "r1", slot: 1, job: job),
       .run(routeId: "r2", slot: 2, job: nil),

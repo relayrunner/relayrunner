@@ -4,14 +4,16 @@
  * Most pings go out as they happen, through the operator-pings queue (src/operator/ping-queue.ts):
  * a new signup, an App install, a workspace's first machine and its first run on a machine, its
  * first run on each cloud provider other than GitHub,
- * someone's first use of the Mac app, a provider evaluation started, and an uninstall. The code
+ * someone's first use of the Mac app, a provider evaluation started, feedback sent, and an uninstall. The code
  * that writes the row queues a message naming it; handleOperatorPingBatch reads the row back,
  * renders the ping and posts it. A failed post retries with backoff. Each ping is keyed by what it's
  * about (operator_ping_sent), so a repeated message, or a second machine arriving, posts nothing.
  *
  * One ping is about a stretch of time, so the 15-minute cron (wrangler.jsonc `triggers`) still
- * reads it from D1 for the window that just ended: runs that couldn't be routed, rolled up per
- * workspace.
+ * reads it from D1 for the window that just ended: runs that couldn't be routed. A reason that may
+ * be ours (a provider outage, GitHub rate limits, a pick that failed oddly) is rolled up per
+ * workspace and told once a day; the workspace's own limits or setup get one heads-up the first
+ * time each reason stops its jobs in a month.
  *
  * Our own workspaces (internalWorkspaceIds) and operators' own signups are left out, so our own
  * testing stays quiet. So are test accounts that aren't operators, by GitHub user id
@@ -23,9 +25,15 @@ import { HOSTED_PROVIDER_IDS, providerName } from "@relayrunner/providers";
 import { and, asc, desc, eq, gte, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import { type Db, createDb, isMissingTable, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import { clip } from "./feedback.ts";
+import { parseGithubIds, testUserIds } from "./test-accounts.ts";
+import { deliverWebhookEvents } from "./event-webhooks.ts";
+import { feedbackRoutine, fireRoutine, triageText } from "./feedback-routine.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
 import { type OperatorPingMessage, enqueueOperatorPing } from "./ping-queue.ts";
 import { retryDelaySeconds } from "../queue-retry.ts";
+import { leadReason, setupReason } from "../reports/unroutable.ts";
+import { noRunnerLead } from "../routing/routing.ts";
 import { log } from "../log.ts";
 import { DAY_MS } from "../time.ts";
 
@@ -57,14 +65,6 @@ export async function postToWebhook(url: string, text: string, fetcher: typeof f
   if (!response.ok) throw new Error(`webhook answered ${response.status}`);
 }
 
-/** GitHub user ids from a comma-separated list, ignoring anything that isn't one. */
-export function parseGithubIds(value: string | undefined): number[] {
-  return (value ?? "")
-    .split(",")
-    .map((part) => Number(part.trim()))
-    .filter((id) => Number.isInteger(id) && id > 0);
-}
-
 /**
  * The test accounts' users, and the workspaces that are only theirs: everyone in it is a test
  * account or an operator, it's a test account's personal install, or, before members sync, a test
@@ -72,12 +72,7 @@ export function parseGithubIds(value: string | undefined): number[] {
  */
 export async function testAccounts(db: Db, githubIds: number[]) {
   if (githubIds.length === 0) return { users: new Set<string>(), workspaces: new Set<string>() };
-  const ids = githubIds.map(String);
-  const accounts = await db
-    .select({ userId: schema.account.userId })
-    .from(schema.account)
-    .where(and(eq(schema.account.providerId, "github"), inArray(schema.account.accountId, ids)));
-  const users = new Set(accounts.map((row) => row.userId));
+  const users = await testUserIds(db, githubIds);
   const [members, installs] = await Promise.all([
     db
       .select({
@@ -150,10 +145,14 @@ export function pingKey(message: OperatorPingMessage): string | null {
       return `first_cloud_run:${message.workspaceId}:${message.provider}`;
     case "evaluation":
       return `evaluation:${message.evaluationId}`;
+    case "feedback":
+    case "feedback_triage":
+      return `${message.kind}:${message.feedbackId}`;
     case "usage_limited":
     case "outsized":
       return `${message.kind}:${message.workspaceId}:${message.day}`;
     case "text":
+    case "event_delivery":
       return null;
   }
 }
@@ -183,6 +182,10 @@ export async function renderOperatorPing(
   switch (message.kind) {
     case "text":
       return message.text;
+
+    // Not a ping: handleOperatorPingBatch delivers it to the webhook before rendering.
+    case "event_delivery":
+      return null;
 
     case "usage_limited": {
       const name = await workspaceName(db, message.workspaceId, exclusions);
@@ -433,14 +436,95 @@ export async function renderOperatorPing(
       const who = evaluation.person ? `, started by ${esc(evaluation.person)}` : "";
       return `:test_tube: *${esc(evaluation.workspace)}* started evaluating *${esc(providerName(evaluation.provider))}* (${evaluation.vcpus} vCPU, ${evaluation.runs} runs) on ${workflow}${who}`;
     }
+
+    // Feedback from the dashboard, an agent (send_feedback) or a machine (`relayrunner feedback`,
+    // the Mac app's crash reports). Already cleaned and redacted when it was saved. Quiet for
+    // operators and test accounts.
+    case "feedback": {
+      const row = await feedbackRow(db, message.feedbackId, exclusions);
+      return row && feedbackText(row);
+    }
+
+    // Plain text for the triage routine, not Slack's mrkdwn.
+    case "feedback_triage": {
+      const row = await feedbackRow(db, message.feedbackId, exclusions);
+      return row && triageText(message.feedbackId, row);
+    }
   }
+}
+
+/**
+ * A piece of feedback with who sent it and from where, or null when it's gone or an operator's or
+ * a test account's.
+ */
+async function feedbackRow(db: Db, feedbackId: string, exclusions: () => Promise<Exclusions>) {
+  const [row] = await db
+    .select({
+      source: schema.feedback.source,
+      category: schema.feedback.category,
+      summary: schema.feedback.summary,
+      details: schema.feedback.details,
+      tool: schema.feedback.tool,
+      page: schema.feedback.page,
+      userId: schema.feedback.userId,
+      person: schema.user.name,
+      email: schema.user.email,
+      role: schema.user.role,
+      workspace: schema.workspace.name,
+      agent: schema.oauthClient.name,
+      machine: schema.machine.name,
+    })
+    .from(schema.feedback)
+    .leftJoin(schema.user, eq(schema.user.id, schema.feedback.userId))
+    .leftJoin(schema.workspace, eq(schema.workspace.id, schema.feedback.workspaceId))
+    .leftJoin(schema.oauthClient, eq(schema.oauthClient.clientId, schema.feedback.clientId))
+    .leftJoin(schema.machine, eq(schema.machine.id, schema.feedback.machineId))
+    .where(eq(schema.feedback.id, feedbackId))
+    .limit(1);
+  if (!row || row.role === "operator") return null;
+  if (row.userId && (await exclusions()).testUsers.has(row.userId)) return null;
+  return row;
+}
+
+export type FeedbackRow = NonNullable<Awaited<ReturnType<typeof feedbackRow>>>;
+
+// Enough of a long message (a crash report's stack) to read in the channel; the email has it all.
+const FEEDBACK_PING_CHARS = 1500;
+
+function feedbackText(row: FeedbackRow) {
+  const from = row.person
+    ? `*${esc(row.person)}*${row.email ? ` (${esc(row.email)})` : ""}`
+    : "someone anonymous";
+  const via =
+    row.source === "agent"
+      ? ` through ${row.agent ? `*${esc(row.agent)}*` : "an agent"}`
+      : row.source === "machine"
+        ? ` from ${row.machine ? `the machine ${esc(row.machine)}` : "a machine"}`
+        : "";
+  const about = [
+    row.workspace && `in *${esc(row.workspace)}*`,
+    row.page && `on ${esc(row.page)}`,
+    row.source !== "dashboard" && row.category !== "other" && esc(row.category),
+    row.tool && `tool ${esc(row.tool)}`,
+  ].filter(Boolean);
+  // A person's message is all in details (its first line is the summary); an agent's summary is its own line.
+  const body =
+    row.source === "agent" && row.details
+      ? `${row.summary}\n${row.details}`
+      : (row.details ?? row.summary);
+  const quote = esc(clip(body, FEEDBACK_PING_CHARS))
+    .split("\n")
+    .map((line) => `> ${line}`)
+    .join("\n");
+  return `:speech_balloon: Feedback from ${from}${via}${about.length ? `, ${about.join(", ")}` : ""}\n${quote}`;
 }
 
 /**
  * The operator-pings queue's consumer: renders each message and posts it to Slack. A ping with a
  * key is claimed in operator_ping_sent before it's posted, so a repeat posts nothing; a failed post
  * gives the claim back and retries with backoff, until the queue's max_retries drops it. Without
- * OPERATOR_SLACK_WEBHOOK_URL, messages are dropped.
+ * OPERATOR_SLACK_WEBHOOK_URL, messages are dropped. `feedback_triage` goes to the feedback triage
+ * routine instead (feedback-routine.ts), and is dropped unless that's set up.
  */
 export async function handleOperatorPingBatch(
   batch: MessageBatch<OperatorPingMessage>,
@@ -448,14 +532,42 @@ export async function handleOperatorPingBatch(
   now = Date.now(),
   fetcher: typeof fetch = fetch,
 ) {
-  const url = env.OPERATOR_SLACK_WEBHOOK_URL;
-  if (!url) return batch.ackAll();
+  const slack = env.OPERATOR_SLACK_WEBHOOK_URL;
+  const routine = feedbackRoutine(env);
+  // Where a message goes: the triage routine for `feedback_triage`, Slack for the rest. Null when
+  // that destination isn't set up.
+  const deliver = (message: OperatorPingMessage) => {
+    if (message.kind === "feedback_triage")
+      return routine ? (text: string) => fireRoutine(routine, text, fetcher) : null;
+    return slack ? (text: string) => postToWebhook(slack, text, fetcher) : null;
+  };
   const db = createDb(env.DB);
   let loaded: Promise<Exclusions> | undefined;
   const exclusions = () =>
     (loaded ??= loadExclusions(db, parseGithubIds(env.OPERATOR_PINGS_IGNORE_GITHUB_IDS)));
   const sent = schema.operatorPingSent;
   for (const message of batch.messages) {
+    if (message.body.kind === "event_delivery") {
+      const outcome = await deliverWebhookEvents(
+        env,
+        db,
+        message.body.subscriptionId,
+        message.attempts,
+        fetcher,
+        now,
+      ).catch((error: unknown) => {
+        log.error("operator.event_webhook_failed", "event webhook delivery failed", { error });
+        return "retry" as const;
+      });
+      if (outcome === "retry") message.retry({ delaySeconds: retryDelaySeconds(message.attempts) });
+      else message.ack();
+      continue;
+    }
+    const send = deliver(message.body);
+    if (!send) {
+      message.ack();
+      continue;
+    }
     const key = pingKey(message.body);
     let claimed = false;
     try {
@@ -487,7 +599,7 @@ export async function handleOperatorPingBatch(
         }
         claimed = true;
       }
-      await postToWebhook(url, text, fetcher);
+      await send(text);
       message.ack();
     } catch (error) {
       if (claimed && key)
@@ -505,23 +617,53 @@ export async function handleOperatorPingBatch(
   }
 }
 
+// Skip reasons that point at a provider's outage or at GitHub, not at the workspace's own setup or
+// limits. Free minutes used up, spend caps, steps turned off, no idle machine and the like are the
+// workspace's to fix: they reach its admins (src/alerts/routing-issues.ts), and operators hear once.
+const OUR_SKIPS = new Set<string>(["provider_unhealthy", "github_rate_limited"]);
+// Picks that stopped before the runner order for a reason we don't recognise, or because the job
+// couldn't be read: worth a look. A suspended App, missing repo access or a runner group is theirs.
+const OUR_SETUP = new Set<string>(["unreadable_job", "other"]);
+
+type Walk = { skipped?: { key: string; reason: string }[] } | null;
+
+/**
+ * The reasons a failed relay is worth an operator's look, such as `blacksmith:provider_unhealthy`,
+ * or none when the workspace's own setup or limits explain it.
+ */
+export function operatorReasons(data: Record<string, unknown>): string[] {
+  const walk = (data.walk ?? null) as Walk;
+  if (!walk) {
+    const reason = setupReason(typeof data.reason === "string" ? data.reason : "");
+    return OUR_SETUP.has(reason) ? [`setup:${reason}`] : [];
+  }
+  const reasons = (walk.skipped ?? [])
+    .filter((step) => OUR_SKIPS.has(step.reason))
+    .map((step) => `${step.key}:${step.reason}`);
+  return [...new Set(reasons)].sort();
+}
+
+/** A cron ping, with the operator_ping_sent key that keeps it from repeating. */
+export type WindowPing = { key: string; text: string };
+
 /**
  * The cron's pings for what happened in [since, until), oldest first: runs that couldn't be routed.
- * `ignoredGithubIds` are test accounts to leave out, like
- * our own.
+ * Each is keyed (operator_ping_sent) so it isn't told every 15 minutes: a reason that may be ours
+ * (operatorReasons) once a day per workspace, the workspace's own limits or setup once a month per
+ * workspace and lead reason. `ignoredGithubIds` are test accounts to leave out, like our own.
  */
 export async function collectOperatorPings(
   db: Db,
   since: Date,
   until: Date,
   ignoredGithubIds: number[] = [],
-): Promise<string[]> {
+): Promise<WindowPing[]> {
   const { ours } = await loadExclusions(db, ignoredGithubIds);
-  const pings: { at: number; text: string }[] = [];
+  const pings: (WindowPing & { at: number })[] = [];
   const events = schema.activityEvent;
   const inWindow = and(gte(events.occurredAt, since), lt(events.occurredAt, until));
+  const day = until.toISOString().slice(0, 10);
 
-  // Runs that couldn't be routed, one ping per workspace for the window.
   const unroutable = await db
     .select({
       workspaceId: events.workspaceId,
@@ -533,29 +675,56 @@ export async function collectOperatorPings(
     .innerJoin(schema.workspace, eq(schema.workspace.id, events.workspaceId))
     .where(and(eq(events.type, "job.unroutable"), inWindow))
     .orderBy(desc(events.id));
-  const byWorkspace = Map.groupBy(
-    unroutable.filter((row) => !ours.has(row.workspaceId)),
-    (row) => row.workspaceId,
-  );
-  for (const rows of byWorkspace.values()) {
-    const latest = rows[0]!;
-    const repository = typeof latest.data.repository === "string" ? latest.data.repository : null;
-    const reason = typeof latest.data.reason === "string" ? latest.data.reason : null;
-    const runId = typeof latest.data.runId === "number" ? latest.data.runId : null;
-    const runs = rows.length === 1 ? "1 run" : `${rows.length} runs`;
-    const where =
+  const theirs = unroutable
+    .filter((row) => !ours.has(row.workspaceId))
+    .map((row) => ({ ...row, reasons: operatorReasons(row.data) }));
+  const runLink = (data: Record<string, unknown>) => {
+    const repository = typeof data.repository === "string" ? data.repository : null;
+    const runId = typeof data.runId === "number" ? data.runId : null;
+    return (
       repository &&
-      (runId ? githubLink(`${repository}/actions/runs/${runId}`, repository) : esc(repository));
+      (runId ? githubLink(`${repository}/actions/runs/${runId}`, repository) : esc(repository))
+    );
+  };
+
+  // Failures that may be ours: every window's count, once a day per workspace and reasons.
+  const maybeOurs = theirs.filter((row) => row.reasons.length > 0);
+  for (const [workspaceId, rows] of Map.groupBy(maybeOurs, (row) => row.workspaceId)) {
+    const latest = rows[0]!;
+    const reasons = [...new Set(rows.flatMap((row) => row.reasons))].sort();
+    const reason = typeof latest.data.reason === "string" ? latest.data.reason : null;
+    const runs = rows.length === 1 ? "1 run" : `${rows.length} runs`;
+    const where = runLink(latest.data);
     const detail = [where && `in ${where}`, reason && `"${esc(reason)}"`]
       .filter(Boolean)
       .join(": ");
     pings.push({
       at: latest.occurredAt.getTime(),
+      key: `unroutable:${workspaceId}:${day}:${reasons.join(",")}`,
       text: `:warning: *${esc(latest.workspace)}*: ${runs} couldn't be routed in the last 15 minutes${detail ? `. Latest ${detail}` : ""}`,
     });
   }
 
-  return pings.sort((a, b) => a.at - b.at).map((ping) => ping.text);
+  // The workspace's own limits or setup: one heads-up the first time each lead reason (such as
+  // Blacksmith's free minutes) stops its jobs in a calendar month, the cycle most limits reset on.
+  const theirOwn = theirs.flatMap((row) => {
+    if (row.reasons.length > 0) return [];
+    const lead = leadReason(row.data);
+    return lead ? [{ ...row, lead: `${lead.provider ?? lead.kind}:${lead.reason}` }] : [];
+  });
+  const month = day.slice(0, 7);
+  for (const rows of Map.groupBy(theirOwn, (row) => `${row.workspaceId}:${row.lead}`).values()) {
+    const first = rows.at(-1)!;
+    const reason = typeof first.data.reason === "string" ? noRunnerLead(first.data.reason) : null;
+    const where = runLink(first.data);
+    pings.push({
+      at: first.occurredAt.getTime(),
+      key: `unroutable:${first.workspaceId}:${month}:${first.lead}`,
+      text: `:information_source: *${esc(first.workspace)}*: jobs stopped routing${where ? ` in ${where}` : ""}${reason ? `: "${esc(reason)}"` : ""}. No more pings for this reason this month`,
+    });
+  }
+
+  return pings.sort((a, b) => a.at - b.at).map(({ key, text }) => ({ key, text }));
 }
 
 /** An installation about to be forgotten (the `installation.deleted` webhook), read once for every consumer. */
@@ -638,8 +807,9 @@ export async function pingUninstall(env: Env, uninstall: Uninstall) {
 }
 
 /**
- * The cron's entry: posts the pings for the 15 minutes before `at`. Does nothing without
- * OPERATOR_SLACK_WEBHOOK_URL. A failed post is logged and the rest still go out.
+ * The cron's entry: posts the pings for the 15 minutes before `at` that weren't already told today
+ * (operator_ping_sent). Does nothing without OPERATOR_SLACK_WEBHOOK_URL. A failed post is logged,
+ * gives its claim back so the next window can try again, and the rest still go out.
  */
 export async function sendOperatorPings(
   env: Env,
@@ -650,18 +820,33 @@ export async function sendOperatorPings(
   if (!url) return 0;
   const until = new Date(at.getTime());
   const since = new Date(until.getTime() - PING_WINDOW_MS);
+  const db = createDb(env.DB);
   const pings = await collectOperatorPings(
-    createDb(env.DB),
+    db,
     since,
     until,
     parseGithubIds(env.OPERATOR_PINGS_IGNORE_GITHUB_IDS),
   );
+  const sentTable = schema.operatorPingSent;
   let sent = 0;
-  for (const text of pings) {
+  for (const { key, text } of pings) {
+    let claimed = false;
     try {
+      const [claim] = await db
+        .insert(sentTable)
+        .values({ key, sentAt: at })
+        .onConflictDoNothing()
+        .returning({ key: sentTable.key });
+      if (!claim) continue;
+      claimed = true;
       await postToWebhook(url, text, fetcher);
       sent += 1;
     } catch (error) {
+      if (claimed)
+        await db
+          .delete(sentTable)
+          .where(eq(sentTable.key, key))
+          .catch(() => {});
       log.error("operator.ping_not_sent", "operator ping not sent", { error });
     }
   }

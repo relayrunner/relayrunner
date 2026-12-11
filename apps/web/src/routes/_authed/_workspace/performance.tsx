@@ -125,6 +125,7 @@ function linkedDetail(workflows: WorkflowRow[], search: Search): Detail | null {
 
 function PerformancePage() {
   const search = Route.useSearch();
+  const workspaceId = Route.useRouteContext().current.workspace.id;
   const view = search.view ?? "workflows";
   const range = ranges.rangeOf(search);
   const repository = search.repos ?? "all";
@@ -215,7 +216,7 @@ function PerformancePage() {
           ) : (
             <SectionBoundary>
               {view === "types" ? (
-                <JobTypes range={range} repository={repository} />
+                <JobTypes range={range} repository={repository} workspaceId={workspaceId} />
               ) : view === "runners" ? (
                 <Environments report={report} grouped={grouped} />
               ) : (

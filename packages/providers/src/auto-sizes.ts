@@ -124,14 +124,16 @@ const LABELS: Partial<Record<ProviderId, Sized>> = {
     sizes: [2, 4, 8],
     label: (n) => `lizard-${{ 2: "small", 4: "medium" }[n] ?? "large"}-ubuntu-2404`,
   },
+  // Pinned to Ubuntu 24.04, like the rest: a label with no version can be a newer image.
   groundbox: {
     sizes: [2, 4, 8, 16],
-    label: (n) => `groundbox-${n}vcpu`,
+    label: (n) => `groundbox-${n}vcpu-ubuntu-2404`,
   },
-  // Always a sized label: a bare `checklane` is whatever default the org picked.
+  // Always a sized label: a bare `checklane` is whatever default the org picked. Pinned to Ubuntu
+  // 24.04, since a plain size label is 26.04, which tools such as Playwright before 1.61 refuse.
   checklane: {
     sizes: [2, 4, 8, 16],
-    label: (n) => `checklane-${n}vcpu`,
+    label: (n) => `checklane-${n}vcpu-ubuntu-2404`,
   },
   // Pinned to Ubuntu 24.04: avrea-ubuntu-latest is moving to 26.04 org by org.
   avrea: {
@@ -153,10 +155,12 @@ const LABELS: Partial<Record<ProviderId, Sized>> = {
     sizes: [2, 4, 8, 16, 32],
     label: (n) => `jog-${n}vcpu`,
   },
-  // GitHub's standard runners. Bigger ones are larger runners each org names itself.
+  // GitHub's standard runners. Bigger ones are larger runners each org names itself. Pinned to
+  // Ubuntu 24.04 like the other providers: ubuntu-latest moved to 26.04 in November 2026, and a job
+  // shouldn't change image when it moves between providers.
   github: {
     sizes: [1, 2],
-    label: (n) => (n === 1 ? "ubuntu-slim" : "ubuntu-latest"),
+    label: (n) => (n === 1 ? "ubuntu-slim" : "ubuntu-24.04"),
   },
 };
 
@@ -219,7 +223,7 @@ const OTHER_LABELS: Partial<Record<ShapePlatform, Partial<Record<ProviderId, Siz
 
 // GitHub gives public repos bigger standard runners: 4 vCPU on Linux, Linux Arm and Windows.
 const GITHUB_PUBLIC: Partial<Record<ShapePlatform, Sized>> = {
-  linux: { sizes: [1, 4], label: (n) => (n === 1 ? "ubuntu-slim" : "ubuntu-latest") },
+  linux: { sizes: [1, 4], label: (n) => (n === 1 ? "ubuntu-slim" : "ubuntu-24.04") },
   arm: one(4, "ubuntu-24.04-arm"),
   windows: one(4, "windows-latest"),
 };

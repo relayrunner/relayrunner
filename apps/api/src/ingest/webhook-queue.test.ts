@@ -229,6 +229,8 @@ describe("webhook queue consumer", () => {
     const run = vi.fn(async () => "sent");
     const claimRunner = vi.fn();
     const releaseRunnerJob = vi.fn();
+    const claimPool = vi.fn();
+    const releasePoolJob = vi.fn();
     const machineJobEnded = vi.fn();
     const reroute = vi.fn();
     const dropWaiting = vi.fn();
@@ -246,6 +248,8 @@ describe("webhook queue consumer", () => {
             machineFor,
             claimRunner,
             releaseRunnerJob,
+            claimPool,
+            releasePoolJob,
             machineJobEnded,
             reroute,
             dropWaiting,
@@ -345,6 +349,48 @@ describe("webhook queue consumer", () => {
         machineId: "gh1",
       });
       log.mockRestore();
+    });
+
+    test("a job queued on a paused added runner's label ends, so it's routed again", async () => {
+      await db.prepare("update machine set paused_at = ? where id = 'gh1'").bind(Date.now()).run();
+      try {
+        endJob.mockClear();
+        claimRunner.mockClear();
+        const ended = await consumer.processWebhook(
+          routeEnv(),
+          workflowJob(["rr-runner-0a1b2c3d"]),
+        );
+        expect(ended).toMatchObject({ result: "ended", reason: "paused", machineId: "gh1" });
+        expect(strandedName).toHaveBeenLastCalledWith("paused-42:42");
+        expect(endJob).toHaveBeenCalledWith({
+          routeId: "paused-42",
+          jobId: 42,
+          installationId: 7,
+          repo: "relayrunner/relayrunner",
+          reason: "paused",
+          label: "rr-runner-0a1b2c3d",
+        });
+        expect(claimRunner).not.toHaveBeenCalled();
+      } finally {
+        await db.prepare("update machine set paused_at = null where id = 'gh1'").run();
+      }
+    });
+
+    test("a job on a pool label claims the pool's route, and ends it once it starts", async () => {
+      claimPool.mockResolvedValueOnce({ id: "0123456789ab", machineId: "gh1" });
+      run.mockClear();
+      const env = routeEnv();
+      const job = { jobId: 42, repositoryId: 1, runId: 9 };
+      expect(await consumer.processWebhook(env, workflowJob(["RR-POOL-0a1b2c3d"]))).toMatchObject({
+        handler: "pool_job",
+        result: "tracked",
+      });
+      expect(claimPool).toHaveBeenCalledWith("rr-pool-0a1b2c3d", job);
+      expect(claimRunner).not.toHaveBeenCalledWith(expect.anything(), job);
+      expect(run).not.toHaveBeenCalled();
+      releasePoolJob.mockResolvedValueOnce(true);
+      await consumer.processWebhook(env, workflowJob(["rr-pool-0a1b2c3d"], "in_progress"));
+      expect(releasePoolJob).toHaveBeenCalledWith("rr-pool-0a1b2c3d", job);
     });
 
     test("a finished job on an added runner tells the Router how its machine did", async () => {

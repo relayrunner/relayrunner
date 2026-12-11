@@ -74,7 +74,9 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   telemetry_export: "own",
   log_bucket: "own",
   feedback: "own",
+  feedback_review: "own",
   ops_audit: "own",
+  ops_event_subscription: "own",
 
   // Machines.
   machine: "own",
@@ -90,6 +92,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   job_count_day: "own",
   job_retry: "own",
   job_type: "own",
+  job_type_setting: "own",
   auto_job: "own",
   route_decision: "own",
   routed_job_day: "own",

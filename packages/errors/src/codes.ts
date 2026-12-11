@@ -54,6 +54,15 @@ export const ERRORS = {
     message:
       "The confirmation token is invalid or expired. Call again without it for a fresh preview.",
   },
+  EVENT_WEBHOOK_UNREACHABLE: {
+    status: 422,
+    message:
+      "The webhook URL didn't answer the verification challenge. It must be public HTTPS and echo the challenge in a 2xx response.",
+  },
+  EVENT_SUBSCRIPTION_LIMIT: {
+    status: 409,
+    message: "You have as many event subscriptions as allowed. Unsubscribe one first.",
+  },
   CANNOT_DEMOTE_SELF: { status: 400, message: "You can't remove your own operator role." },
   CANNOT_DELETE_SELF: { status: 400, message: "You can't delete your own account here." },
   ACCOUNT_LAST_MEMBER: {

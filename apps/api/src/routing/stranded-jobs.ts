@@ -25,7 +25,14 @@ export const NO_MACHINE_GIVE_UP_MS = 5 * 60_000;
 // nothing would ever take it (src/ingest/webhook-queue.ts dispatchRoute).
 // `orphaned`: a job still queued on its run's own `rr-<id>` label that the Router no longer has in
 // hand, so nothing would ever take it (src/routing/orphaned-jobs.ts, the */15 sweep).
-export type StrandedReason = "no_machine" | "runner_failed" | "not_routable" | "orphaned";
+// `paused`: a job queued on a runner added from GitHub (its own `rr-runner-` label) when someone
+// paused the runner, before it started there (Router.runnerPaused, webhook-queue.ts trackRunnerJob).
+export type StrandedReason =
+  | "no_machine"
+  | "runner_failed"
+  | "not_routable"
+  | "orphaned"
+  | "paused";
 
 // The error the ended job shows on its run. Retries read it back (strandedJob) as a runner failure:
 // a retry re-runs the run's relay, which picks a runner again, so it doesn't hit the same dead end.
@@ -35,14 +42,16 @@ const RECOVER =
   'To recover, use "Re-run all jobs" so the relay picks a new runner. "Re-run failed jobs" can hit the same problem.';
 
 export const STRANDED_MESSAGES: Record<StrandedReason, string> = {
-  no_machine: `No machine could take this job. The machine it was sent to went offline before the job started. ${RECOVER}`,
+  no_machine: `No machine that can take this job was online for 5 minutes, so it stopped waiting. ${RECOVER}`,
   runner_failed: `This job's runner failed to start on the machines it was sent to. ${RECOVER}`,
   not_routable: `RelayRunner couldn't route this job again. ${RECOVER}`,
   orphaned: `RelayRunner lost track of this job before a runner took it. ${RECOVER}`,
+  paused: `The runner this job was sent to was paused before the job started. ${RECOVER}`,
 };
 
 // Messages earlier versions wrote, so retries still recognize jobs ended before the wording changed.
 const EARLIER_MESSAGES = [
+  `No machine could take this job. The machine it was sent to went offline before the job started. ${RECOVER}`,
   "No machine could take this job. The machine it was sent to went offline before the job started.",
   "This job's runner failed to start on the machines it was sent to.",
   "RelayRunner couldn't route this job again. Re-run all jobs so the relay picks a runner.",

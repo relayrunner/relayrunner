@@ -1,5 +1,29 @@
 # relayrunner
 
+## 0.31.0
+
+### Minor Changes
+
+- a8f579e: On Linux, `relayrunner sandbox setup` installs gVisor and a firewall, and `connect` then runs each job in its own sandbox through Docker, away from your files and local network. Until then, `connect` warns that jobs run on the machine itself.
+
+## 0.30.3
+
+### Patch Changes
+
+- 0f5203a: `relayrunner init` now skips a job on a bare `groundbox-windows` label as a Windows job, instead of treating it as a Linux job.
+
+## 0.30.2
+
+### Patch Changes
+
+- b7f8c8d: `relayrunner connect` says when a workspace stops sending jobs to the machine after one ran out of disk or several failed in setup, and when jobs come again. `relayrunner whoami` lists those workspaces too, and `--json` lists them under `skipped`.
+
+## 0.30.1
+
+### Patch Changes
+
+- 6c9a6ee: `relayrunner blacksmith connect` now points you to the Connection tab on Blacksmith's provider page, where its usage shows, instead of Settings › Providers.
+
 ## 0.30.0
 
 ### Minor Changes

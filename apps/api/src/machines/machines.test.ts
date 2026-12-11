@@ -27,6 +27,7 @@ const links = new Map<string, ReturnType<typeof fakeLink>>();
 function fakeLink() {
   return {
     status: vi.fn(async () => ({ online: false, state: null, connectedAt: null })),
+    skipped: vi.fn(async (_machineId: string): Promise<unknown[]> => []),
     revoke: vi.fn(async () => {}),
     notifyPaused: vi.fn(async (_paused: boolean, _by: string | null) => {}),
     fetch: vi.fn(async (_request: Request) => new Response("upgraded")),
@@ -1548,6 +1549,17 @@ describe("a machine looking itself up", () => {
       memberCount: 1,
     });
     expect(body.enrolledBy).toMatchObject({ name: expect.any(String), email: expect.any(String) });
+  });
+
+  test("says which workspaces skip the machine, as its link has them", async () => {
+    const { token, machine } = await enroll("me-skipped", "full-disk");
+    const skip = { workspace: "me-skipped", cause: "disk_full", failures: 1, retryAt: 42 };
+    link(machine.id).skipped.mockResolvedValue([skip]);
+    const body = (await (await me({ authorization: `Bearer ${token}` })).json()) as {
+      skipped: unknown[];
+    };
+    expect(body.skipped).toEqual([skip]);
+    expect(link(machine.id).skipped).toHaveBeenCalledWith(machine.id);
   });
 
   test("rejects a missing, unknown, user or revoked token", async () => {

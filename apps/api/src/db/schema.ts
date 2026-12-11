@@ -1642,6 +1642,57 @@ export const feedback = sqliteTable(
   (table) => [
     index("feedback_user_id_created_at_idx").on(table.userId, table.createdAt),
     index("feedback_machine_id_created_at_idx").on(table.machineId, table.createdAt),
+    index("feedback_created_at_idx").on(table.createdAt),
+    index("feedback_workspace_id_created_at_idx").on(table.workspaceId, table.createdAt),
+  ],
+);
+
+// Operators' own record of where a piece of feedback stands (the operator MCP server's
+// list_feedback and set_feedback_status). Internal only: the sender is never told. Feedback without
+// a row is open; marking it open again deletes the row.
+export const feedbackReview = sqliteTable("feedback_review", {
+  feedbackId: text("feedback_id")
+    .primaryKey()
+    .references(() => feedback.id, { onDelete: "cascade" }),
+  status: text("status", { enum: ["open", "addressed", "wont_fix"] }).notNull(),
+  note: text("note"),
+  operatorId: text("operator_id").references(() => user.id, { onDelete: "set null" }),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+});
+
+// Webhook subscriptions to the operator MCP server's events (MCP Events extension, webhook mode;
+// src/operator/event-webhooks.ts). The id is derived from (operator, url, name, arguments), so
+// subscribing again refreshes the same row. The signing secret is sealed like provider tokens.
+// Rows past refresh_before are ignored and swept.
+export const opsEventSubscription = sqliteTable(
+  "ops_event_subscription",
+  {
+    id: text("id").primaryKey(),
+    operatorId: text("operator_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    // Canonical JSON of the subscription's arguments.
+    arguments: text("arguments").notNull(),
+    url: text("url").notNull(),
+    // The client's whsec_ signing secret, sealed (sealToken, bound to the operator and the id).
+    secret: text("secret").notNull(),
+    // The feedback-events cursor delivered through: every event up to it was acknowledged by the
+    // endpoint or given up on.
+    cursor: text("cursor").notNull(),
+    refreshBefore: integer("refresh_before", { mode: "timestamp_ms" }).notNull(),
+    // When the endpoint echoed the verification challenge.
+    verifiedAt: integer("verified_at", { mode: "timestamp_ms" }),
+    lastDeliveryAt: integer("last_delivery_at", { mode: "timestamp_ms" }),
+    // A category (connection_refused, timeout, http_4xx, http_5xx), never the endpoint's answer.
+    lastError: text("last_error"),
+    // Set when delivery gave up retrying and paused; the client's next refresh resumes it.
+    failedSince: integer("failed_since", { mode: "timestamp_ms" }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("ops_event_subscription_name_idx").on(table.name, table.refreshBefore),
+    index("ops_event_subscription_operator_idx").on(table.operatorId, table.url),
   ],
 );
 
@@ -2082,13 +2133,42 @@ export const jobType = sqliteTable(
     workflow: text("workflow").notNull(),
     // The job's name, without a matrix leg's "(…)".
     job: text("job").notNull(),
-    // A JOB_TYPES id (src/ai/job-type.ts).
+    // A JOB_TYPES id (@relayrunner/api-types).
     kind: text("kind").notNull(),
     confidence: real("confidence").notNull(),
     classifiedAt: integer("classified_at", { mode: "timestamp_ms" }).notNull(),
   },
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.repositoryId, table.workflow, table.job] }),
+  ],
+);
+
+// A job type someone set themselves, which wins over the name rules and the model
+// (src/ai/job-type-settings.ts). `repo` rows mirror the `job-types` map in the repo's
+// relayrunner.yml, refreshed hourly; `dashboard` rows come from Performance › Job types. The
+// repo file wins where both name a job.
+export const jobTypeSetting = sqliteTable(
+  "job_type_setting",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id, { onDelete: "cascade" }),
+    repositoryId: integer("repository_id").notNull(),
+    // "repo" or "dashboard".
+    source: text("source").notNull(),
+    // The workflow's stable name (stableWorkflowName), or "*" for a job of any workflow.
+    workflow: text("workflow").notNull(),
+    // The job's name without a matrix leg's "(…)". In repo rows it may hold `*` wildcards.
+    job: text("job").notNull(),
+    // A job type id.
+    type: text("type").notNull(),
+    setBy: text("set_by").references(() => user.id, { onDelete: "set null" }),
+    setAt: integer("set_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.repositoryId, table.source, table.workflow, table.job],
+    }),
   ],
 );
 

@@ -205,7 +205,7 @@ const CATALOG: Partial<Record<ProviderId, Row[]>> = {
   // https://groundbox.dev/docs/ci/arm64, https://groundbox.dev/windows-ci and
   // https://groundbox.dev/macos-ci
   groundbox: [
-    { platform: "linux", runners: sizes([2, 4, 8, 16], (n) => `groundbox-${n}vcpu`) },
+    { platform: "linux", runners: sizes([2, 4, 8, 16], (n) => `groundbox-${n}vcpu-ubuntu-2404`) },
     {
       platform: "linux",
       variant: "Flex",
@@ -216,7 +216,9 @@ const CATALOG: Partial<Record<ProviderId, Row[]>> = {
     { platform: "macos", runners: [{ label: "groundbox-macos", note: "M6" }] },
   ],
   // https://checklane.sh/docs/runners
-  checklane: [{ platform: "linux", runners: sizes([2, 4, 8, 16], (n) => `checklane-${n}vcpu`) }],
+  checklane: [
+    { platform: "linux", runners: sizes([2, 4, 8, 16], (n) => `checklane-${n}vcpu-ubuntu-2404`) },
+  ],
   // https://docs.avrea.com/runners/ and https://avrea.com/pricing
   avrea: [
     {

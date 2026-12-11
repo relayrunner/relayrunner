@@ -29,6 +29,7 @@ import {
   type UsageLimits,
 } from "../routing/usage-limits.ts";
 import { setWorkspacePlan, workspacePlan } from "../workspace-plan.ts";
+import { FEEDBACK_STATUSES, feedbackStatuses, setFeedbackStatus } from "./feedback-review.ts";
 
 const WINDOW_MS = 5 * 60_000;
 
@@ -290,6 +291,39 @@ export const OPS_ACTIONS = {
       if (!result)
         throw new AppError("NOT_FOUND", { message: "That provider has no price page or file." });
       return result;
+    },
+  }),
+
+  // Our own record of where feedback stands. The sender is never told.
+  set_feedback_status: action({
+    args: z.object({
+      ids: z
+        .array(z.string().min(1).max(100))
+        .min(1)
+        .max(50)
+        .transform((ids) => [...new Set(ids)]),
+      status: z.enum(FEEDBACK_STATUSES),
+      note: z.string().trim().max(1000).optional(),
+    }),
+    async preview({ db }, { ids, status, note }) {
+      const found = await feedbackStatuses(db, ids);
+      const have = new Set(found.map((row) => row.id));
+      const missing = ids.filter((id) => !have.has(id));
+      if (missing.length)
+        throw new AppError("NOT_FOUND", { message: `No feedback ${missing.join(", ")}.` });
+      const label =
+        status === "open"
+          ? "open again (clearing its note)"
+          : status.replace("wont_fix", "won't fix");
+      const items = found
+        .map((row) => `${row.id} (${row.status}): ${row.summary.slice(0, 80)}`)
+        .join("; ");
+      const why = note && status !== "open" ? ` with the note "${note}"` : "";
+      return `Mark ${found.length} piece${found.length === 1 ? "" : "s"} of feedback ${label}${why}, for our own records only (the sender isn't told): ${items}.`;
+    },
+    async apply({ db, operatorId }, { ids, status, note }) {
+      await setFeedbackStatus(db, ids, { status, note: note ?? null, operatorId });
+      return { ids, status };
     },
   }),
 

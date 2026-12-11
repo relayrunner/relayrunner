@@ -192,6 +192,65 @@ describe("MachineLink: jobs waiting for a slot", () => {
   });
 });
 
+describe("MachineLink: workspaces that skip the machine", () => {
+  const socket = (hearsSkipped?: boolean) => ({
+    readyState: WebSocket.OPEN,
+    send: vi.fn(),
+    deserializeAttachment: () => ({
+      machineId: "m1",
+      connectedAt: Date.now(),
+      lastHeardAt: Date.now(),
+      hello: { os: "macos", arch: "arm64", runnerVersion: "2.330.0", hearsSkipped },
+    }),
+  });
+
+  async function linkWith(ws: ReturnType<typeof socket>) {
+    const env = await createTestEnv();
+    const now = Date.now();
+    for (const sql of [
+      "insert into github_installation (id, account_id, account_login, account_type, created_at, updated_at) values (7, 10, 'acme', 'Organization', ?1, ?1)",
+      "insert into workspace (id, installation_id, name, slug, created_at) values ('w1', 7, 'Acme', 'acme', ?1)",
+      "insert into workspace (id, name, slug, created_at) values ('w2', 'Left', 'left', ?1)",
+      "insert into user (id, name, email, email_verified, created_at, updated_at) values ('u1', 'Pat', 'p@example.com', 1, ?1, ?1)",
+      "insert into machine (id, user_id, name, os, arch, source, sharing, created_at, updated_at) values ('m1', 'u1', 'studio', 'macos', 'arm64', 'connect', 'only_me', ?1, ?1)",
+      "insert into machine_workspace (machine_id, workspace_id, created_at) values ('m1', 'w1', ?1)",
+    ])
+      await env.DB.prepare(sql).bind(now).run();
+    const state = memoryCtx();
+    const ctx = { ...state.ctx, getWebSockets: () => [ws] };
+    return { state, link: new MachineLink(ctx as never, env as never) };
+  }
+
+  const frames = (ws: ReturnType<typeof socket>) =>
+    ws.send.mock.calls.map(([frame]) => JSON.parse(frame as string));
+  const diskFull = { cause: "disk_full" as const, failures: 1, retryAt: 42 };
+
+  test("the CLI hears each workspace by name, down to none", async () => {
+    const ws = socket(true);
+    const { link } = await linkWith(ws);
+    await link.setSkipped("m1", "w1", diskFull);
+    await link.setSkipped("m1", "w1", null);
+    expect(frames(ws)).toEqual([
+      { v: 1, type: "skipped", skipped: [{ workspace: "Acme", ...diskFull }] },
+      { v: 1, type: "skipped", skipped: [] },
+    ]);
+  });
+
+  test("a workspace the machine left doesn't count", async () => {
+    const { link } = await linkWith(socket(true));
+    await link.setSkipped("m1", "w2", diskFull);
+    expect(await link.skipped("m1")).toEqual([]);
+  });
+
+  test("a CLI that doesn't read skipped isn't told", async () => {
+    const ws = socket();
+    const { link } = await linkWith(ws);
+    await link.setSkipped("m1", "w1", diskFull);
+    expect(ws.send).not.toHaveBeenCalled();
+    expect(await link.skipped("m1")).toEqual([{ workspace: "Acme", ...diskFull }]);
+  });
+});
+
 describe("MachineLink: sockets the gateway closed", () => {
   // A socket whose machine never answers a close: it stays listed, as Cloudflare keeps it.
   function socket(lastHeardAt: number) {
