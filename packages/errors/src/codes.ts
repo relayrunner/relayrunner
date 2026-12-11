@@ -222,6 +222,14 @@ export const ERRORS = {
   },
   GITHUB_APP_NOT_CONFIGURED: { status: 500, message: "The GitHub App isn't set up." },
 
+  // Feature flags, read and changed by the operator MCP server (apps/api/src/operator/flag-admin.ts)
+  FLAGS_NOT_CONFIGURED: {
+    status: 503,
+    message:
+      "Flag changes aren't set up: the API has no FLAGSHIP_API_TOKEN (docs/feature-flags.md).",
+  },
+  FLAGSHIP_UNAVAILABLE: { status: 502, message: "Cloudflare Flagship didn't answer." },
+
   // Stripe
   STRIPE_NOT_CONFIGURED: { status: 503, message: "Payments aren't set up yet." },
   STRIPE_SIGNATURE_INVALID: {

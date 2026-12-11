@@ -30,6 +30,7 @@ import {
 } from "../routing/usage-limits.ts";
 import { setWorkspacePlan, workspacePlan } from "../workspace-plan.ts";
 import { FEEDBACK_STATUSES, feedbackStatuses, setFeedbackStatus } from "./feedback-review.ts";
+import { planFlagChange, SetFlagArgs, writeFlag } from "./flag-admin.ts";
 
 const WINDOW_MS = 5 * 60_000;
 
@@ -324,6 +325,17 @@ export const OPS_ACTIONS = {
     async apply({ db, operatorId }, { ids, status, note }) {
       await setFeedbackStatus(db, ids, { status, note: note ?? null, operatorId });
       return { ids, status };
+    },
+  }),
+
+  // A feature flag in Flagship, for one workspace, user, the operators or everyone.
+  set_flag: action({
+    args: SetFlagArgs,
+    preview: async ({ env, db }, args) => (await planFlagChange(env, db, args)).preview,
+    async apply({ env, db }, args) {
+      const plan = await planFlagChange(env, db, args);
+      await writeFlag(env, plan);
+      return { key: args.key, created: plan.create };
     },
   }),
 
