@@ -124,6 +124,7 @@ import {
   decideRoute,
   fits as fitsLabels,
   fullMachines,
+  queueTarget,
   readyMachines,
   retryOrder,
   heldSlots,
@@ -637,6 +638,14 @@ export class Router extends DurableObject<Env> {
   ): Promise<RouteDecision> {
     // It waits for the machines of the step that found them full.
     const runners = decision.skipped.find((step) => step.reason === "machine_full")?.runners;
+    // The line can only hand a job to a connected machine. When every full machine is a runner
+    // added from GitHub, the job queues on GitHub for one of them instead, by its own label.
+    const queued = await this.pickMachine(job, {
+      ignoreHealth: !(await this.skipsUnhealthy(job.workspaceId)),
+      runners,
+      queue: true,
+    });
+    if (typeof queued === "string") return waitingDecision(decision, queued);
     const waiting: WaitingJob = {
       id: newRouteId(),
       queuedAt: Date.now(),
@@ -1134,7 +1143,15 @@ export class Router extends DurableObject<Env> {
       waiting,
       ignoreHealth = false,
       runners: only = job.machineRunners,
-    }: { rerun?: Rerun; waiting?: Waiting; ignoreHealth?: boolean; runners?: MachineRunners } = {},
+      queue = false,
+    }: {
+      rerun?: Rerun;
+      waiting?: Waiting;
+      ignoreHealth?: boolean;
+      runners?: MachineRunners;
+      // Every machine was full: queue the job on a busy runner added from GitHub (queueTarget).
+      queue?: boolean;
+    } = {},
   ): Promise<MachinePick> {
     const db = createDb(this.env.DB);
     const health = ignoreHealth ? new Map<string, MachineHealth>() : await this.machineHealth();
@@ -1294,6 +1311,7 @@ export class Router extends DurableObject<Env> {
       rerun,
       waiting,
       trials,
+      queue,
     );
     if (reserved) return reserved;
     if (rateLimited) return { rateLimited: true };
@@ -1320,6 +1338,7 @@ export class Router extends DurableObject<Env> {
     waiting?: Waiting,
     // Machines due a trial job: the one chosen is marked as having its trial out.
     trials?: Map<string, MachineHealth>,
+    queue = false,
   ): Promise<MachinePick | null> {
     return this.ctx.blockConcurrencyWhile(async () => {
       const now = Date.now();
@@ -1357,7 +1376,7 @@ export class Router extends DurableObject<Env> {
       // for this route too, counting every workspace's holds: if the others took the last slot,
       // try the next machine. A runner added from GitHub belongs to one installation, so to this
       // workspace alone, and the lock here is enough.
-      const machine = await chooseAndHold(
+      let machine = await chooseAndHold(
         (taken) => {
           refused = taken;
           return (
@@ -1376,8 +1395,10 @@ export class Router extends DurableObject<Env> {
       if (!machine) {
         const full = fullMachines(candidates, withTaken(refused), machineWant(job), job);
         if (!full) return null;
-        const machineIds = readyMachines(candidates, machineWant(job), job).map((m) => m.id);
-        return { full, machineIds };
+        const ready = readyMachines(candidates, machineWant(job), job);
+        const added = (m: Candidate) => routingLabels.get(m.id) !== undefined;
+        machine = queue ? queueTarget(ready, added, held, picked) : null;
+        if (!machine) return { full, machineIds: ready.map((m) => m.id) };
       }
       const routingLabel = routingLabels.get(machine.id);
       const isolated = runsIsolated(machine, machineWant(job), job.github);

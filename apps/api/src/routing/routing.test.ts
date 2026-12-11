@@ -32,6 +32,7 @@ import {
   takeHold,
   type MachineHold,
   fullMachines,
+  queueTarget,
   heldSlots,
   unavailableMachines,
   type Route,
@@ -68,6 +69,43 @@ describe("route labels", () => {
   test("ignores case, and anything that isn't a route label, including rr-test", () => {
     expect(routeIdFromLabels(["RR-0123456789AB"])).toBe("0123456789ab");
     expect(routeIdFromLabels(["rr-test", "relayrunner", "ubuntu-latest", "rr-0123"])).toBeNull();
+  });
+});
+
+describe("queueTarget", () => {
+  const busy = (id: string) => ({ id, name: id, online: true, state: "busy" as const, labels: [] });
+  const added = (machine: { id: string }) => machine.id !== "connected";
+
+  test("queues on the added runner with the fewest held routes, then the least recently picked", () => {
+    const ready = [busy("a"), busy("b"), busy("c")];
+    expect(
+      queueTarget(
+        ready,
+        added,
+        new Map([["a", 1]]),
+        new Map([
+          ["b", 5],
+          ["c", 9],
+        ]),
+      )?.id,
+    ).toBe("b");
+    expect(
+      queueTarget(
+        ready,
+        added,
+        new Map([
+          ["a", 2],
+          ["b", 1],
+          ["c", 1],
+        ]),
+        new Map(),
+      )?.id,
+    ).toBe("b");
+  });
+
+  test("leaves the job to the waiting line when a connected machine fits too", () => {
+    expect(queueTarget([busy("a"), busy("connected")], added, new Map(), new Map())).toBeNull();
+    expect(queueTarget([], added, new Map(), new Map())).toBeNull();
   });
 });
 
