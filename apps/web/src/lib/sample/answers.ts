@@ -563,6 +563,7 @@ function sampleBoatReadiness(sample: string | null) {
             { fullName: "acme/api", private: true, status: "ok" },
             { fullName: "acme/web", private: true, status: "ok" },
           ],
+          allowPublicRepos: false,
         }
       : null,
     unreachable: false,

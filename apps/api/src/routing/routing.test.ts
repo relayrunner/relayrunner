@@ -1233,8 +1233,32 @@ describe("decideRoute", () => {
       });
       const alone = await decideRoute(order("boat"), { ...job, github: [], private: false }, free);
       expect(alone.runner === null && alone.reason).toBe(
-        "No runner available: Boat doesn't run public repos.",
+        "No runner available: Boat's account doesn't allow this public repo's run.",
       );
+    });
+
+    test("Boat takes a public repo's job when its account allows it", async () => {
+      const job = { ...both, machine: [], boat: ["boat-large"], private: false };
+      const decide = (allowed: boolean) =>
+        decideRoute(
+          order("boat", "github"),
+          job,
+          free,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          async (key) => key === "boat" && allowed,
+        );
+      expect(await decide(true)).toMatchObject({ runner: "boat-large", step: "boat" });
+      expect(await decide(false)).toMatchObject({
+        step: "github",
+        skipped: [{ key: "boat", reason: "public_repo" }],
+      });
     });
 
     test("BerryBox skips public repos too", async () => {

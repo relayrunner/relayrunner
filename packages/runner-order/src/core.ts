@@ -205,7 +205,9 @@ export const BATCH_RELAY_TEXT =
 export const publicRepoText = (key: RunnerKey) =>
   key === "machine"
     ? "public repos never run on self-hosted machines"
-    : `${RUNNER_LABELS[key]} doesn't run public repos`;
+    : key === "boat"
+      ? "Boat's account doesn't allow this public repo's run"
+      : `${RUNNER_LABELS[key]} doesn't run public repos`;
 
 /** Why a hosted provider's step skipped a personal account's job: it only serves organizations. */
 export const personalAccountText = (key: RunnerKey) =>

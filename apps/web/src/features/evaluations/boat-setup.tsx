@@ -84,7 +84,10 @@ function repoNote(readiness: BoatReadiness, repository: string): ReactNode {
   const repo = readiness.install?.repositories.find(
     (r) => r.fullName.toLowerCase() === repository.toLowerCase(),
   );
-  if (repo && (repo.status === "public-blocked" || !repo.private))
+  if (
+    repo &&
+    (repo.status === "public-blocked" || (!repo.private && !readiness.install?.allowPublicRepos))
+  )
     return (
       <>
         <span className="font-medium">Boat doesn't run jobs from public repositories.</span>

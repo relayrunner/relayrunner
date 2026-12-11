@@ -18,6 +18,11 @@ import {
 import { spendMinutes, type SpendMinutes } from "../providers/minutes/spend-minutes.ts";
 import { readBoatStarts, StartBudget } from "../providers/connections/boat-limits.ts";
 import {
+  type BoatPublicRepos,
+  boatTakesPublicRun,
+  readBoatPublicRepos,
+} from "../providers/connections/boat-public-repos.ts";
+import {
   ACCOUNT_TTL_MS,
   groundboxHeld,
   groundboxMinutes,
@@ -300,6 +305,8 @@ export class Router extends DurableObject<Env> {
   private spendMinutes = new Recent<string, SpendMinutes>();
   // Boat's job starts left, from the workspace's Boat connection (src/providers/connections/boat-limits.ts).
   private boatStarts = new StartBudget();
+  // Each workspace's Boat public-repo setting, per GitHub account.
+  private boatPublic = new Recent<string, BoatPublicRepos | null>(1_000);
   // Groundbox's account (free minutes, holds), from the workspace's connection.
   private groundbox = new Recent<string, GroundboxReading>(1_000);
   // The hosted providers whose GitHub App is installed on an org, by installation id; null when
@@ -552,6 +559,17 @@ export class Router extends DurableObject<Env> {
       // A sandbox provider takes the job once the workspace connected it, on a label made for this
       // job that carries the size, so the sandbox started for it fits (src/ingest/webhook-queue.ts).
       async (key, cpus) => this.sandboxPick(db, job.workspaceId, key, cpus),
+      // Only Boat's account can allow public repos, and only its connection can say it does.
+      async (key) => {
+        if (key !== "boat") return false;
+        const account = job.repo.split("/")[0];
+        const setting = await this.boatPublic.get(
+          `${job.workspaceId}:${account}`,
+          SPEND_TTL_MS,
+          () => readBoatPublicRepos(this.env, db, job.workspaceId, account),
+        );
+        return boatTakesPublicRun(setting, job);
+      },
     );
     const decision: RouteDecision =
       "paused" in resolved && walked.runner === null
