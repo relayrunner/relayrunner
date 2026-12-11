@@ -479,6 +479,28 @@ export function fullMachines(
 }
 
 /**
+ * Of full machines that fit a job, the runner added from GitHub to queue it on, when every one is
+ * such a runner: the one with the fewest routes held, then the least recently picked. GitHub then
+ * gives it the job once its current one ends. Null when any is a connected machine: the job waits
+ * in the Router's line, which only a connected machine's minted runner can take jobs from.
+ */
+export function queueTarget<C extends Candidate>(
+  ready: C[],
+  added: (machine: C) => boolean,
+  held: HeldSlots,
+  picked: Map<string, number>,
+): C | null {
+  if (ready.length === 0 || !ready.every(added)) return null;
+  const rank = (machine: C) =>
+    [held.get(machine.id) ?? 0, picked.get(machine.id) ?? -Infinity] as const;
+  return ready.reduce((best, machine) => {
+    const [heldBy, at] = rank(machine);
+    const [bestHeld, bestAt] = rank(best);
+    return heldBy < bestHeld || (heldBy === bestHeld && at < bestAt) ? machine : best;
+  });
+}
+
+/**
  * When every machine with the wanted labels is paused, their names; otherwise empty. A mix of
  * paused and busy or offline machines isn't "paused": unpausing wouldn't be enough on its own.
  */

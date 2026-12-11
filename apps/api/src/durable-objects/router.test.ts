@@ -519,6 +519,7 @@ describe("Router: GitHub's API limit", () => {
 describe("Router: runners added from a repo", () => {
   const setSkipped = vi.fn(async () => {});
   let router: InstanceType<typeof Router>;
+  let state: ReturnType<typeof memoryState>;
   let db: Env["DB"];
 
   beforeEach(async () => {
@@ -546,7 +547,8 @@ describe("Router: runners added from a repo", () => {
       },
     ]);
     db = env.DB;
-    router = new Router({ ...memoryState().ctx, id: { name: "w1" } } as never, env);
+    state = memoryState();
+    router = new Router({ ...state.ctx, id: { name: "w1" } } as never, env);
   });
 
   test("its own repo's job goes to it, by its routing label", async () => {
@@ -555,6 +557,41 @@ describe("Router: runners added from a repo", () => {
     expect(github.listRunners).toHaveBeenCalledWith("ghs_test", {
       kind: "repo",
       repo: "leonel/cabal",
+    });
+  });
+
+  describe("while it's busy", () => {
+    beforeEach(() => {
+      github.listRunners.mockResolvedValue([
+        {
+          id: 21,
+          name: "mighty-m1",
+          os: "macOS",
+          status: "online",
+          busy: true,
+          ephemeral: false,
+          labels: ["self-hosted", "macOS", "ARM64", "rr-runner-0a1b2c3d"],
+        },
+      ]);
+    });
+
+    test("a job nothing else takes queues on GitHub for it, by its routing label", async () => {
+      const decision = await router.route(job(7));
+      expect(decision).toMatchObject({
+        runner: "rr-runner-0a1b2c3d",
+        step: "machine",
+        waited: true,
+      });
+      // Nothing waits in the Router's line, which can't hand a job to this runner.
+      expect([...state.data.keys()].filter((key) => key.startsWith("wait:"))).toEqual([]);
+    });
+
+    test("a job with a fallback still goes to the fallback", async () => {
+      const decision = await router.route({
+        ...job(8),
+        ...relayInputs({ machine: ["self-hosted"], github: ["macos-latest"] }),
+      });
+      expect(decision.runner).toBe("macos-latest");
     });
   });
 
