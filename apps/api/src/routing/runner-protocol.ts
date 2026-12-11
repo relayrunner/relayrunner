@@ -349,14 +349,27 @@ export class RunnerClient {
 const POLL_TIMEOUT_MS = 60_000;
 
 /** Long-polls until GitHub offers the runner a job, or `waitMs` passes (null). */
-export async function waitForJob(client: RunnerClient, waitMs: number) {
+export async function waitForJob(
+  client: Pick<RunnerClient, "poll">,
+  waitMs: number,
+  pollTimeoutMs = POLL_TIMEOUT_MS,
+) {
   const deadline = Date.now() + waitMs;
   while (Date.now() < deadline) {
+    // Not AbortSignal.timeout: its timer can't be cancelled, so after a poll that returns early it
+    // keeps the Durable Object awake, and billed, for the rest of the minute.
+    const controller = new AbortController();
+    const timer = setTimeout(
+      () => controller.abort(new DOMException("The poll timed out.", "TimeoutError")),
+      pollTimeoutMs,
+    );
     try {
-      const request = await client.poll(AbortSignal.timeout(POLL_TIMEOUT_MS));
+      const request = await client.poll(controller.signal);
       if (request) return request;
     } catch (error) {
       if (!(error instanceof Error && error.name === "TimeoutError")) throw error;
+    } finally {
+      clearTimeout(timer);
     }
   }
   return null;
