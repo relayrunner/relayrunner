@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { Db } from "../../db/index.ts";
 import type { Env } from "../../env.ts";
 import {
+  leavePools,
   pausedByName,
   presentMachine,
   setMachinePaused,
@@ -27,6 +28,7 @@ export async function pauseResponse(
   const by = await pausedByName(db, result.machine);
   const link = env.MACHINE_LINK.getByName(machineId);
   if (result.changed) await link.notifyPaused(paused, by);
+  if (result.changed && paused) await leavePools(env, db, result.machine);
   return Response.json({
     machine: { ...presentMachine(result.machine, by), status: await link.status() },
   });
