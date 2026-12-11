@@ -236,7 +236,8 @@ export async function cancelRunner(
     body: { reason },
     timeoutMs: READ_TIMEOUT_MS,
   });
-  return status === 200 || status === 404;
+  // 404: the provider has no such runner, which may only mean a start it hasn't finished yet.
+  return status === 200 ? "cancelled" : status === 404 ? "unknown" : false;
 }
 
 export async function runnerUsage(

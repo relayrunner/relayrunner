@@ -63,7 +63,7 @@ describe("ProviderRunner", () => {
       key: "k",
       customer: "c",
     });
-    api.cancelRunner.mockResolvedValue(true);
+    api.cancelRunner.mockResolvedValue("cancelled");
     api.runnerUsage.mockResolvedValue({ status: "final", rate: "r", billed_seconds: 60 });
     takeover.mockReset().mockResolvedValue(true);
     env = {
@@ -154,7 +154,7 @@ describe("ProviderRunner", () => {
     await runner.alarm();
     expect(state.alarm()).toBe(now + ONLINE_DEADLINE_MS + cancelRetryMs(1));
 
-    api.cancelRunner.mockResolvedValue(true);
+    api.cancelRunner.mockResolvedValue("cancelled");
     at(now + ONLINE_DEADLINE_MS + cancelRetryMs(1));
     await runner.alarm();
     expect(api.cancelRunner).toHaveBeenCalledTimes(2);
@@ -169,6 +169,17 @@ describe("ProviderRunner", () => {
     expect(api.cancelRunner).toHaveBeenCalledWith(expect.anything(), "req_1", "job_cancelled");
     expect(takeover).not.toHaveBeenCalled();
     expect(await row()).toMatchObject({ state: "cancelled", cancelReason: "job_cancelled" });
+  });
+
+  test("a start the provider never answered isn't settled by a 404 until it can no longer land", async () => {
+    const unanswered = new ProviderRunner(memoryState().ctx as never, env);
+    api.cancelRunner.mockResolvedValue("unknown");
+    await unanswered.cancelUnanswered({ ...job, provider: "mock", requestId: "req_1", label });
+    await unanswered.alarm();
+    at(now + 11 * 60_000);
+    await unanswered.alarm();
+    expect(api.cancelRunner).toHaveBeenCalledTimes(2);
+    expect((await row())?.cancelledAt).not.toBeNull();
   });
 
   test("a late webhook after the runner is done changes nothing", async () => {

@@ -172,10 +172,10 @@ describe("reads and cancel", () => {
     expect(await runnerStatus(account, "req_1", fetcher)).toBe("unknown");
   });
 
-  it("cancels with a reason; 200 and 404 both end it", async () => {
+  it("cancels with a reason, and tells a cancel from a runner it has no record of", async () => {
     const { calls, fetcher } = fake(json(200, {}), json(404, {}), json(500, {}));
-    expect(await cancelRunner(account, "req_1", "not_online", fetcher)).toBe(true);
-    expect(await cancelRunner(account, "req_1", "job_taken", fetcher)).toBe(true);
+    expect(await cancelRunner(account, "req_1", "not_online", fetcher)).toBe("cancelled");
+    expect(await cancelRunner(account, "req_1", "job_taken", fetcher)).toBe("unknown");
     expect(await cancelRunner(account, "req_1", "job_taken", fetcher)).toBe(false);
     expect(calls[0].init.method).toBe("DELETE");
     expect(JSON.parse(String(calls[0].init.body))).toEqual({ reason: "not_online" });

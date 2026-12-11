@@ -22,6 +22,9 @@ export const ONLINE_DEADLINE_MS = 3 * 60_000;
 const CANCEL_FIRST_RETRY_MS = 30_000;
 const CANCEL_MAX_RETRY_MS = 60 * 60_000;
 const CANCEL_FOR_MS = 24 * 60 * 60_000;
+// A cancel for a start the provider never answered treats "no such runner" as final only after
+// this long: past the JIT config's 5-minute expiry, so a slow start can't still land.
+const UNANSWERED_SETTLES_MS = 10 * 60_000;
 // Usage is read 30 s after the runner is done, every 5 minutes for an hour, then hourly for a day,
 // until the provider says it's final.
 const USAGE_FIRST_MS = 30_000;
@@ -208,9 +211,15 @@ export class ProviderRunner extends DurableObject<Env> {
   private async tryCancel(watched: Watched, now: number): Promise<Watched> {
     const cancel = watched.cancel!;
     const account = await this.account(watched);
-    const done = account
-      ? await cancelRunner(account, watched.requestId, cancel.reason).catch(() => false)
+    const answer = account
+      ? await cancelRunner(account, watched.requestId, cancel.reason).catch(() => false as const)
       : false;
+    // A runner the provider never answered for may still be starting there: a 404 only settles it
+    // once the start could no longer happen (its JIT config expired).
+    const done =
+      answer === "cancelled" ||
+      (answer === "unknown" &&
+        (watched.runnerId !== undefined || now - cancel.firstAt >= UNANSWERED_SETTLES_MS));
     const tries = cancel.tries + 1;
     if (done) {
       await updateRequest(createDb(this.env.DB), watched.requestId, {
