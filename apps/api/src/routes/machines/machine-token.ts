@@ -92,17 +92,22 @@ export const machineTokenRoutes = new Hono<MachineEnv>()
   .get("/me", async (c) => {
     const { machine, machineDb: db } = c.var;
 
-    const [{ workspace, workspaces }, [enrolledBy], status] = await Promise.all([
+    const link = c.env.MACHINE_LINK.getByName(machine.id);
+    const [{ workspace, workspaces }, [enrolledBy], status, skipped, paused] = await Promise.all([
       presentMachineWorkspaces(db, machine),
       machineOwner(db, machine),
-      c.env.MACHINE_LINK.getByName(machine.id).status(),
+      link.status(),
+      // Workspaces whose Router stopped sending it jobs (MachineLink.setSkipped).
+      link.skipped(machine.id),
+      pausedByName(db, machine),
     ]);
     return c.json({
-      machine: { ...presentMachine(machine, await pausedByName(db, machine)), status },
+      machine: { ...presentMachine(machine, paused), status },
       // As in the claim: one workspace for CLI 0.5.0, and the full list.
       workspace,
       workspaces,
       enrolledBy: enrolledBy ?? null,
+      skipped,
     });
   })
   // `relayrunner feedback`, which RelayRunner for Mac uses to send a crash report the person saw and

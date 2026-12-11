@@ -508,15 +508,21 @@ extension Note where Action == EmptyView {
 /// A job's result as a coloured symbol.
 private struct OutcomeIcon: View {
   let outcome: JobOutcome
+  /// Stopped by its `timeout-minutes`, which counts as failed.
+  var timedOut = false
+
+  private var look: (symbol: String, color: Color, label: String) {
+    if timedOut { return ("timer", .red, "Timed out") }
+    return switch outcome {
+    case .succeeded: ("checkmark.circle.fill", .green, "Succeeded")
+    case .failed: ("xmark.circle.fill", .red, "Failed")
+    case .canceled: ("minus.circle.fill", .gray, "Canceled")
+    case .other: ("circle.fill", .gray, "Done")
+    }
+  }
 
   var body: some View {
-    let (symbol, color, label): (String, Color, String) =
-      switch outcome {
-      case .succeeded: ("checkmark.circle.fill", .green, "Succeeded")
-      case .failed: ("xmark.circle.fill", .red, "Failed")
-      case .canceled: ("minus.circle.fill", .gray, "Canceled")
-      case .other: ("circle.fill", .gray, "Done")
-      }
+    let (symbol, color, label) = look
     Image(systemName: symbol)
       .foregroundStyle(color)
       .frame(width: 18)
@@ -534,7 +540,7 @@ private struct JobIcon: View {
     } else if job.isActive {
       Image(systemName: "play.circle.fill").foregroundStyle(.blue).help("Running")
     } else {
-      OutcomeIcon(outcome: job.outcome)
+      OutcomeIcon(outcome: job.outcome, timedOut: job.timedOut)
     }
   }
 }

@@ -38,6 +38,9 @@ public struct GatewayJob: Equatable, Codable, Identifiable {
   }
 
   public var outcome: JobOutcome { JobConclusion.outcome(conclusion) }
+  /// Stopped by its `timeout-minutes`. It counts as failed; the gateway tells it apart from a
+  /// cancel, which GitHub doesn't.
+  public var timedOut: Bool { conclusion == "timed_out" }
 
   /// Running or waiting to start: it hasn't finished.
   public var isActive: Bool { completedAt == nil }

@@ -1062,6 +1062,8 @@ export class Router extends DurableObject<Env> {
     const next = afterJob(state, outcome, Date.now());
     if (next) await this.ctx.storage.put(id, next);
     else await this.ctx.storage.delete(id);
+    if (state?.trippedAt != null || next?.trippedAt != null)
+      await this.tellMachine(machineId, next);
     if ((next?.trippedAt == null) === (state?.trippedAt == null)) return;
     const healthy = next?.trippedAt == null;
     this.log.info(
@@ -1093,8 +1095,26 @@ export class Router extends DurableObject<Env> {
   async clearMachineHealth(machineId: string): Promise<void> {
     const id = MACHINE_HEALTH_KEY + machineId;
     const state = await this.ctx.storage.get<MachineHealth>(id);
-    if (state?.trippedAt != null)
-      await this.ctx.storage.put(id, { ...state, retryAt: Date.now(), trialAt: null });
+    if (state?.trippedAt == null) return;
+    const next = { ...state, retryAt: Date.now(), trialAt: null };
+    await this.ctx.storage.put(id, next);
+    await this.tellMachine(machineId, next);
+  }
+
+  // Tells the machine whether this workspace skips it and until when, so RelayRunner for Mac can
+  // say jobs won't come (MachineLink.setSkipped). Routing goes on if it can't be told.
+  private async tellMachine(machineId: string, state: MachineHealth | null) {
+    const workspaceId = this.ctx.id?.name;
+    if (!workspaceId) return;
+    const skip =
+      state?.trippedAt != null
+        ? { cause: state.cause, failures: state.failures, retryAt: state.retryAt }
+        : null;
+    try {
+      await this.env.MACHINE_LINK.getByName(machineId).setSkipped(machineId, workspaceId, skip);
+    } catch (error) {
+      this.log.warn("router.skip_not_sent", "skip not sent to machine", { machineId, error });
+    }
   }
 
   // A route to a free machine with the job's labels whose sharing takes the job, else why none
