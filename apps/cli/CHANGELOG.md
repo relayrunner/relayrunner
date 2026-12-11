@@ -1,5 +1,11 @@
 # relayrunner
 
+## 0.31.0
+
+### Minor Changes
+
+- a8f579e: On Linux, `relayrunner sandbox setup` installs gVisor and a firewall, and `connect` then runs each job in its own sandbox through Docker, away from your files and local network. Until then, `connect` warns that jobs run on the machine itself.
+
 ## 0.30.3
 
 ### Patch Changes

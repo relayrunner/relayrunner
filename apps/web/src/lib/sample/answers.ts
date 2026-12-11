@@ -148,6 +148,15 @@ function sampleProviderAccount(fields: Record<string, unknown> = {}, id = "groun
 const ANSWERS: [RegExp, Answer][] = [
   [/^\/provider-account$/, () => sampleProviderAccount()],
   [/^\/admin\/provider-account\/([^/]+)$/, ([, id]) => sampleProviderAccount({}, id)],
+  // The Provider API connection: a saved URL, and which key (never the key itself).
+  [
+    /^(\/admin)?\/provider-account(\/[^/]+)?\/api$/,
+    () => ({
+      baseUrl: "https://api.example.com/v1/partners/relayrunner",
+      keyHint: "3f9a",
+      updatedAt: Date.now() - 2 * 86_400_000,
+    }),
+  ],
   [
     /^\/me\/deletion$/,
     () => ({
@@ -455,6 +464,14 @@ const CHANGES: [RegExp, (body: Record<string, unknown>) => unknown][] = [
           },
   ],
   [/^\/provider-account\/check$/, () => sampleProviderAccount()],
+  [
+    /^(\/admin)?\/provider-account(\/[^/]+)?\/api$/,
+    (body) => ({
+      baseUrl: String(body.baseUrl).replace(/\/+$/, ""),
+      keyHint: body.apiKey ? String(body.apiKey).slice(-4) : "3f9a",
+      updatedAt: Date.now(),
+    }),
+  ],
   [/^\/provider-account\/compliance$/, (body) => sampleProviderAccount({ compliance: body })],
 ];
 

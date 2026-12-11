@@ -81,6 +81,10 @@ export interface Env extends AccessEnv {
   // sandbox provider's label (src/durable-objects/sandbox-runner.ts). Optional so tests run without.
   MODAL_LAUNCHER?: DurableObjectNamespace<ModalLauncher>;
   MODAL_RUNNER?: DurableObjectNamespace<SandboxRunner>;
+  // The mock Provider API provider (src/sandboxes/provider-api.ts, relayrunner/mock-provider): its
+  // HTTPS base URL (a var) and the key it issued RelayRunner (a secret). Unset turns it off.
+  MOCK_PROVIDER_API_URL?: string;
+  MOCK_PROVIDER_API_KEY?: string;
 
   // Per user and agent grant: caps agent-token requests (middleware/session.ts), from the MCP
   // server or a client calling the API directly. Optional so tests run without it.

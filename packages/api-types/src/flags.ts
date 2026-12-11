@@ -6,6 +6,7 @@
 // Each flag is a boolean in the Flagship app, and reads as off when Flagship can't answer.
 export const FLAG_KEYS = [
   "provider-modal",
+  "provider-api",
   // Benchmark one of your own machines like a provider (apps/api/src/reports/evaluations.ts, MACHINE).
   "machine-benchmarks",
 ] as const satisfies readonly string[];

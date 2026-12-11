@@ -119,7 +119,7 @@ Lizard runs Linux x64 in three sizes: `lizard-small-ubuntu-2404` (2 vCPU), `liza
 
 <Provider id="groundbox" />
 
-Groundbox runs Linux x64 in four sizes: `groundbox-2vcpu`, `groundbox-4vcpu`, `groundbox-8vcpu` and `groundbox-16vcpu`, each of which can end in `-ubuntu-2404`. The bare `groundbox` label lets Groundbox pick a size for each job from its earlier runs, so the dashboard can't tell its size or price. `groundbox-flex` (4 vCPU) and `groundbox-flex-2vcpu` through `-16vcpu` cost half as much but only run in spare room, so jobs on them may wait.
+Groundbox runs Linux x64 in four sizes: `groundbox-2vcpu`, `groundbox-4vcpu`, `groundbox-8vcpu` and `groundbox-16vcpu`, each of which can end in `-ubuntu-2404`. `auto` adds `-ubuntu-2404`. The bare `groundbox` label lets Groundbox pick a size for each job from its earlier runs, so the dashboard can't tell its size or price. `groundbox-flex` (4 vCPU) and `groundbox-flex-2vcpu` through `-16vcpu` cost half as much but only run in spare room, so jobs on them may wait.
 
 Linux arm64 (Ubuntu 24.04 on Google Axion) runs on `groundbox-2vcpu-arm`, `groundbox-4vcpu-arm`, `groundbox-8vcpu-arm` and `groundbox-16vcpu-arm`, billed per second. The bare `groundbox-arm` is 4 vCPU, and each label can have `-ubuntu-2404` before `-arm`. Arm64 jobs run at the size their label names: the bare `groundbox` label and flex runners are x64 only.
 
@@ -129,11 +129,11 @@ Windows Server 2025 (x64) runs on `groundbox-windows-2vcpu`, `-4vcpu`, `-8vcpu` 
 
 <Provider id="checklane" />
 
-Checklane runs Linux x64 on Ubuntu 26.04 in four sizes: `checklane-2vcpu`, `checklane-4vcpu`, `checklane-8vcpu` and `checklane-16vcpu`, with 4 GB of memory a vCPU, priced per vCPU. Add `-ubuntu-2404` after the size for the older image. A bare `checklane` is the default size your organization picked in Checklane (4 vCPU until changed), so `auto` always asks for a size. Each month comes with 3,000 free minutes counted on 2 vCPU, so a 4 vCPU minute uses 2. Past them, jobs run on prepaid credit, and with neither left, Checklane leaves new jobs queued. An organization runs up to 64 vCPUs at once.
+Checklane runs Linux x64 on Ubuntu 26.04 in four sizes: `checklane-2vcpu`, `checklane-4vcpu`, `checklane-8vcpu` and `checklane-16vcpu`, with 4 GB of memory a vCPU, priced per vCPU. Add `-ubuntu-2404` after the size for Ubuntu 24.04, which `auto` does, like every other provider's auto size. A bare `checklane` is the default size your organization picked in Checklane (4 vCPU until changed), so `auto` always asks for a size. Each month comes with 3,000 free minutes counted on 2 vCPU, so a 4 vCPU minute uses 2. Past them, jobs run on prepaid credit, and with neither left, Checklane leaves new jobs queued. An organization runs up to 64 vCPUs at once.
 
 <Provider id="avrea" />
 
-Avrea runs Linux x64 as `avrea-ubuntu-24.04-<n>-vcpu` from 1 to 32 vCPU with 4 GB a vCPU, and `-4-vcpu-8gb` and `-8-vcpu-16gb` with half the memory for less. Linux Arm on Apple M5 Max is `avrea-ubuntu-24.04-arm-<n>-vcpu` (1 to 16), Windows `avrea-windows-2025-<n>-vcpu` (2 to 16), and macOS `avrea-macos-26-8-vcpu` or `-16-vcpu`. `auto` pins Ubuntu 24.04, since `avrea-ubuntu-latest` is moving to 26.04. Each month comes with $12 of credit, then usage is billed per second. It works on personal accounts through Avrea's Repository App.
+Avrea runs Linux x64 as `avrea-ubuntu-24.04-<n>-vcpu` from 1 to 32 vCPU with 4 GB a vCPU, and `-4-vcpu-8gb` and `-8-vcpu-16gb` with half the memory for less. Linux Arm on Apple M5 Max is `avrea-ubuntu-24.04-arm-<n>-vcpu` (1 to 16), Windows `avrea-windows-2025-<n>-vcpu` (2 to 16), and macOS `avrea-macos-26-8-vcpu` or `-16-vcpu`. `auto` pins Ubuntu 24.04, like every other provider's auto size, since `avrea-ubuntu-latest` is moving to 26.04. Each month comes with $12 of credit, then usage is billed per second. It works on personal accounts through Avrea's Repository App.
 
 <Provider id="luxor" />
 
