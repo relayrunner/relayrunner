@@ -29,6 +29,24 @@ export function handoffText(prev: RunnerStep): string {
 }
 
 /**
+ * When every cloud step that's on has a cap, what sends jobs past the last of them ("Once $10 is
+ * spent on Boat"), since nothing after it takes them: they fail with "no eligible runner". Null
+ * when an uncapped step can take them. Self-hosted doesn't count as a way out, since machines go
+ * offline; `machine` says whether one is in the order to take them while it's free.
+ */
+export function nowhereToSpill(steps: RunnerStep[]): { after: string; machine: boolean } | null {
+  const on = steps.filter((step) => !step.skipped);
+  const cloud = on.filter((step) => step.key !== "machine");
+  const capped = (step: RunnerStep) =>
+    ("limit" in step && !!step.limit) || ("spendLimit" in step && !!step.spendLimit);
+  if (cloud.length === 0 || !cloud.every(capped)) return null;
+  return {
+    after: handoffText(cloud.at(-1)!),
+    machine: on.some((step) => step.key === "machine"),
+  };
+}
+
+/**
  * Why a step can never take a job, or null when it can: the same provider earlier in the order
  * with the same kind of cap set at least as high has already passed on every job this one would
  * see ("Blacksmith to 90%, then Blacksmith to 50%"). A step turned off above doesn't

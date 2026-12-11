@@ -5,7 +5,8 @@
 // can't stop at the free minutes yet, `no-groundbox` the same for Groundbox,
 // `sponsored-groundbox` a Groundbox team on a plan without free minutes, `boat` (connected) or
 // `no-boat` an uncapped Boat step, `boat-limit` a connected Boat step stopping at 80% of its plan's
-// included VM time, `boat-rejected` a Boat connection whose token Boat refused, and `site` the
+// included VM time, `boat-rejected` a Boat connection whose token Boat refused, `capped` an order
+// where every step has a spend cap, so jobs have nowhere to go after the last one, and `site` the
 // order the site's screenshots show.
 import { DEFAULT_RUNNER_ORDER, type FreeMinutesProvider } from "@relayrunner/runner-order";
 import type { FreeMinutes } from "../free-minutes.ts";
@@ -60,6 +61,17 @@ function sampleWorkspaceOrder(): RunnerOrderResponse {
   if (sample === "boat" || sample === "no-boat" || sample === "boat-rejected")
     return {
       order: { steps: [{ key: "machine" }, { key: "boat" }, { key: "github" }] },
+      isDefault: false,
+    };
+  if (sample === "capped")
+    return {
+      order: {
+        steps: [
+          { key: "machine" },
+          { key: "github", spendLimit: { usd: 10 } },
+          { key: "boat", spendLimit: { usd: 50 } },
+        ],
+      },
       isDefault: false,
     };
   if (sample === "enterprise" || sample === "personal")

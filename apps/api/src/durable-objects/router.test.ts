@@ -562,6 +562,69 @@ describe("Router: runners added from a repo", () => {
     });
   });
 
+  describe("while GitHub has an older job queued on its plain labels", () => {
+    beforeEach(async () => {
+      await db
+        .prepare(
+          `insert into job_timing (id, installation_id, repository_id, repository_full_name, run_id, run_attempt, name, labels, queued_at, created_at, updated_at) values (500, 7, 1, 'leonel/cabal', 50, 1, 'check', '["self-hosted","macOS"]', ?1, ?1, ?1)`,
+        )
+        .bind(Date.now() - 60_000)
+        .run();
+    });
+
+    test("its idle runner counts as taken, so the job goes to the fallback", async () => {
+      const decision = await router.route({
+        ...job(15),
+        ...relayInputs({ machine: ["self-hosted"], github: ["macos-latest"] }),
+      });
+      expect(decision.runner).toBe("macos-latest");
+    });
+
+    test("one that started, or that a routing label sent, leaves it free", async () => {
+      await db
+        .prepare("update job_timing set started_at = ?1 where id = 500")
+        .bind(Date.now())
+        .run();
+      await db
+        .prepare(
+          `insert into job_timing (id, installation_id, repository_id, repository_full_name, run_id, run_attempt, name, labels, queued_at, created_at, updated_at) values (501, 7, 1, 'leonel/cabal', 51, 1, 'build', '["rr-runner-0a1b2c3d"]', ?1, ?1, ?1)`,
+        )
+        .bind(Date.now())
+        .run();
+      expect((await router.route(job(16))).runner).toBe("rr-runner-0a1b2c3d");
+    });
+  });
+
+  test("with a second idle runner, a job asks for the label both share", async () => {
+    await db
+      .prepare(
+        `insert into machine (id, workspace_id, name, os, arch, source, sharing, installation_id, github_runner_id, github_repository_id, routing_label, github_labels, created_at, updated_at) values ('gh2', 'w1', 'mighty-m2', 'macos', 'arm64', 'github', 'anyone', 7, 22, 1, 'rr-runner-1a2b3c4d', '["self-hosted","macOS","ARM64","rr-runner-1a2b3c4d"]', ?1, ?1)`,
+      )
+      .bind(Date.now())
+      .run();
+    const idle = (id: number, name: string, label: string) => ({
+      id,
+      name,
+      os: "macOS",
+      status: "online",
+      busy: false,
+      ephemeral: false,
+      labels: ["self-hosted", "macOS", "ARM64", label],
+    });
+    github.listRunners.mockResolvedValue([
+      idle(21, "mighty-m1", "rr-runner-0a1b2c3d"),
+      idle(22, "mighty-m2", "rr-runner-1a2b3c4d"),
+    ]);
+    github.addRunnerLabels.mockReset().mockResolvedValue(undefined);
+    const decision = await router.route(job(17));
+    expect(decision.runner).toMatch(/^rr-pool-[0-9a-f]{8}$/);
+    expect(decision).not.toHaveProperty("waited");
+    expect(github.addRunnerLabels).toHaveBeenCalledTimes(2);
+    expect(await router.claimPool(decision.runner!, queued(17, 170))).toMatchObject({
+      jobId: 170,
+    });
+  });
+
   describe("while it's busy", () => {
     beforeEach(() => {
       github.listRunners.mockResolvedValue([

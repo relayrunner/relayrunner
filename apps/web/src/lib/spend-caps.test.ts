@@ -2,7 +2,7 @@ import type { RunnerStep } from "@relayrunner/runner-order";
 import { describe, expect, test } from "vitest";
 import type { AccountUsage } from "./actions-usage";
 import { sampleFreeMinutes } from "./sample/free-minutes.ts";
-import { capReached, handoffText, unreachableText } from "./spend-caps";
+import { capReached, handoffText, nowhereToSpill, unreachableText } from "./spend-caps";
 
 const account: AccountUsage = {
   installationId: 1,
@@ -120,5 +120,33 @@ describe("handoffText", () => {
     expect(handoffText({ key: "boat", spendLimit: { usd: 50 } })).toBe("Once $50 is spent on Boat");
     expect(handoffText({ key: "depot" })).toBe("When Depot can't start the job");
     expect(handoffText({ key: "depot", skipped: true })).toBe("It's turned off, so jobs go on");
+  });
+});
+
+describe("nowhereToSpill", () => {
+  test("every cloud step capped leaves jobs nowhere to go after the last cap", () => {
+    const steps: RunnerStep[] = [
+      { key: "github", spendLimit: { usd: 10 } },
+      { key: "boat", spendLimit: { usd: 10 } },
+    ];
+    expect(nowhereToSpill(steps)).toEqual({ after: "Once $10 is spent on Boat", machine: false });
+  });
+
+  test("a machine in the order doesn't count as somewhere to go, but is named", () => {
+    const steps: RunnerStep[] = [{ key: "machine" }, { key: "github", limit: { percent: 100 } }];
+    expect(nowhereToSpill(steps)).toEqual({
+      after: "Once GitHub-hosted's included minutes are used",
+      machine: true,
+    });
+  });
+
+  test("an uncapped step that's on is somewhere to go; one turned off isn't", () => {
+    const capped: RunnerStep = { key: "boat", spendLimit: { usd: 50 } };
+    expect(nowhereToSpill([capped, { key: "github" }])).toBeNull();
+    expect(nowhereToSpill([capped, { key: "github", skipped: true }])).not.toBeNull();
+  });
+
+  test("an order with only machines isn't about caps", () => {
+    expect(nowhereToSpill([{ key: "machine" }])).toBeNull();
   });
 });

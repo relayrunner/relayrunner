@@ -848,6 +848,13 @@
       "when": 1797001200000,
       "tag": "20261211150000_job_type_setting",
       "breakpoints": true
+    },
+    {
+      "idx": 121,
+      "version": "6",
+      "when": 1797008400000,
+      "tag": "20261211170000_ops_event_subscription",
+      "breakpoints": true
     }
   ]
 }

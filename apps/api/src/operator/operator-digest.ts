@@ -17,7 +17,8 @@ import { DURATION_MS, RAN } from "../reports/job-sql.ts";
 import { DAY_MS, HOUR_MS } from "../time.ts";
 import { machineMilestones } from "./admin-adoption.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
-import { esc, parseGithubIds, postToWebhook, testAccounts } from "./operator-pings.ts";
+import { esc, postToWebhook, testAccounts } from "./operator-pings.ts";
+import { parseGithubIds } from "./test-accounts.ts";
 
 export const DIGEST_ZONE = "America/New_York";
 // How many names a line lists before "and N more".

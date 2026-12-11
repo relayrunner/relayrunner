@@ -77,7 +77,7 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/h
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { hasQuota, unavailableText, type AccountUsage } from "@/lib/actions-usage";
 import { capacity } from "@/lib/capacity";
-import { handoffText, unreachableText } from "@/lib/spend-caps";
+import { handoffText, nowhereToSpill, unreachableText } from "@/lib/spend-caps";
 import {
   counted,
   type DirectMinutes,
@@ -164,6 +164,9 @@ export function RunnerOrderEditor({
   const [items, setItems] = useState(() => withIds(order.steps));
   const steps = items.map((item) => item.step);
   const [status, setStatus] = useState<SaveStatus>({ kind: "idle" });
+  // "Add runner", opened from its button or from "Add a fallback" when nothing takes jobs after
+  // the caps. Picking a runner adds it at the end, past the last cap.
+  const [addOpen, setAddOpen] = useState(false);
   const dirty = JSON.stringify(steps) !== JSON.stringify(saved.steps);
   // Leaving with unsaved changes asks first: a reload or closed tab gets the browser's own prompt,
   // a link in the app gets ours. Picking another repo's order is a navigation too.
@@ -177,6 +180,9 @@ export function RunnerOrderEditor({
     installedApps,
   });
   const limits = limitAvailability(accounts);
+  // Every cloud step has a cap, so jobs past the last one have nowhere to go. Read from the order
+  // as edited, so the row comes and goes as caps and steps change.
+  const spill = nowhereToSpill(steps);
 
   function change(next: StepItem[]) {
     setItems(next);
@@ -296,12 +302,29 @@ export function RunnerOrderEditor({
                     />
                   ))}
                 </ol>
+                {spill && (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t bg-muted/40 py-1.5 pr-3 pl-[3.25rem] text-[11.5px]">
+                    <ArrowDownIcon aria-hidden className="size-3 text-run" />
+                    <p className="min-w-0 flex-1">
+                      <span className="text-run">{spill.after}, jobs have nowhere to go.</span>{" "}
+                      <span className="text-muted-foreground">
+                        They fail with "no eligible runner"
+                        {spill.machine ? " unless one of your machines is free" : ""}.
+                      </span>
+                    </p>
+                    {editable && (
+                      <Button size="xs" variant="outline" onClick={() => setAddOpen(true)}>
+                        Add a fallback
+                      </Button>
+                    )}
+                  </div>
+                )}
               </div>
             </SortableContext>
           </DndContext>
 
           {editable && (
-            <DropdownMenu>
+            <DropdownMenu open={addOpen} onOpenChange={setAddOpen}>
               <DropdownMenuTrigger asChild>
                 <Button
                   variant="ghost"
