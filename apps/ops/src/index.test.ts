@@ -27,9 +27,10 @@ function fakeEnv(answers: Record<string, unknown> = {}, { limited = false } = {}
         }
         if (url.pathname === "/api/ops/me") return Response.json({ userId: "u1" });
         const found = answers[url.pathname];
-        return found === undefined
-          ? Response.json(new AppError("INVALID_REQUEST"), { status: 400 })
-          : Response.json(found);
+        if (found === undefined)
+          return Response.json(new AppError("INVALID_REQUEST"), { status: 400 });
+        if (found instanceof AppError) return Response.json(found, { status: found.status });
+        return Response.json(found);
       },
     },
   } as unknown as Env;
@@ -282,5 +283,56 @@ describe("feedback events", () => {
     expect(text).toContain("notifications/events/active");
     expect(text).toContain('"io.modelcontextprotocol/subscriptionId":7');
     expect(text).toContain('"eventId":"f1"');
+  });
+
+  const delivery = { mode: "webhook", url: "https://hooks.example.com/x", secret: "whsec_abc" };
+
+  test("subscribes and unsubscribes a webhook through the API", async () => {
+    const granted = { id: "sub_1", refreshBefore: "2026-12-11T16:00:00.000Z", cursor: "c1" };
+    const { env, asked, bodies } = fakeEnv({
+      "/api/ops/events/subscribe": granted,
+      "/api/ops/events/unsubscribe": {},
+    });
+    const subscribed = await modern(env, "events/subscribe", {
+      name: "feedback.received",
+      delivery,
+      ttlMs: 60_000,
+    });
+    expect(await subscribed.text()).toContain('"id":"sub_1"');
+    expect(bodies.at(-1)).toEqual({
+      name: "feedback.received",
+      arguments: {},
+      url: delivery.url,
+      secret: delivery.secret,
+      cursor: null,
+      ttlMs: 60_000,
+    });
+    const gone = await modern(env, "events/unsubscribe", {
+      name: "feedback.received",
+      delivery: { url: delivery.url },
+    });
+    expect(gone.status).toBe(200);
+    expect(asked.at(-1)).toBe("/api/ops/events/unsubscribe");
+  });
+
+  test("answers webhook failures with the extension's error codes", async () => {
+    const unreachable = fakeEnv({
+      "/api/ops/events/subscribe": new AppError("EVENT_WEBHOOK_UNREACHABLE", {
+        details: { reason: "challenge_failed" },
+      }),
+    });
+    const text = await (
+      await modern(unreachable.env, "events/subscribe", { name: "feedback.received", delivery })
+    ).text();
+    expect(text).toContain("-32027");
+    expect(text).toContain('"reason":"challenge_failed"');
+    const full = fakeEnv({
+      "/api/ops/events/subscribe": new AppError("EVENT_SUBSCRIPTION_LIMIT"),
+    });
+    expect(
+      await (
+        await modern(full.env, "events/subscribe", { name: "feedback.received", delivery })
+      ).text(),
+    ).toContain("-32025");
   });
 });

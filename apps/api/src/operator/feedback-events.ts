@@ -8,7 +8,7 @@ import { and, asc, desc, eq, gt, gte, isNull, ne, notInArray, or } from "drizzle
 import { base64url, fromBase64url } from "../base64url.ts";
 import { schema, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import { parseGithubIds, testUserIds } from "./operator-pings.ts";
+import { parseGithubIds, testUserIds } from "./test-accounts.ts";
 
 interface Position {
   at: number;
@@ -42,28 +42,46 @@ export interface FeedbackEventsQuery {
 }
 
 /**
+ * Where reading starts. A null `after` starts from now: the latest feedback, so nothing is
+ * replayed. Otherwise `after`, or now - maxAgeMs when that's later (`truncated`).
+ */
+export async function feedbackStart(
+  db: Db,
+  after: Position | null,
+  maxAgeMs?: number,
+  now = Date.now(),
+): Promise<{ position: Position; truncated: boolean }> {
+  if (!after) {
+    const fb = schema.feedback;
+    const [latest] = await db
+      .select({ at: fb.createdAt, id: fb.id })
+      .from(fb)
+      .orderBy(desc(fb.createdAt), desc(fb.id))
+      .limit(1);
+    return {
+      position: latest ? { at: latest.at.getTime(), id: latest.id } : { at: now, id: "" },
+      truncated: false,
+    };
+  }
+  if (maxAgeMs !== undefined && after.at < now - maxAgeMs)
+    return { position: { at: now - maxAgeMs, id: "" }, truncated: true };
+  return { position: after, truncated: false };
+}
+
+/**
  * Feedback sent after the cursor, oldest first, with the cursor after the last one returned.
  * `truncated` when maxAgeMs moved the start later than the cursor; `hasMore` when a full page came
  * back and more is waiting.
  */
 export async function feedbackEvents(env: Env, db: Db, query: FeedbackEventsQuery) {
   const { feedback: fb, user } = schema;
-  const now = query.now ?? Date.now();
-  if (!query.after) {
-    const [latest] = await db
-      .select({ at: fb.createdAt, id: fb.id })
-      .from(fb)
-      .orderBy(desc(fb.createdAt), desc(fb.id))
-      .limit(1);
-    const position = latest ? { at: latest.at.getTime(), id: latest.id } : { at: now, id: "" };
-    return { events: [], cursor: feedbackCursor(position), truncated: false, hasMore: false };
-  }
-  let after = query.after;
-  let truncated = false;
-  if (query.maxAgeMs !== undefined && after.at < now - query.maxAgeMs) {
-    after = { at: now - query.maxAgeMs, id: "" };
-    truncated = true;
-  }
+  const { position: after, truncated } = await feedbackStart(
+    db,
+    query.after,
+    query.maxAgeMs,
+    query.now,
+  );
+  if (!query.after) return { events: [], cursor: feedbackCursor(after), truncated, hasMore: false };
   const testUsers = [
     ...(await testUserIds(db, parseGithubIds(env.OPERATOR_PINGS_IGNORE_GITHUB_IDS))),
   ];

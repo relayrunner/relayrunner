@@ -23,6 +23,11 @@ import { listDeadLetters } from "../ingest/dead-letters.ts";
 import { isOpsAction, opsAuditLog, runOpsAction } from "../operator/ops-actions.ts";
 import { FEEDBACK_STATUSES, listFeedback } from "../operator/feedback-review.ts";
 import { feedbackEvents, parseFeedbackCursor } from "../operator/feedback-events.ts";
+import {
+  FEEDBACK_EVENT,
+  subscribeWebhook,
+  unsubscribeWebhook,
+} from "../operator/event-webhooks.ts";
 
 const Search = z.object({ q: z.string().trim().min(2).max(200) });
 const Trace = z.object({
@@ -55,6 +60,20 @@ const Feedback = z.object({
   status: z.enum(FEEDBACK_STATUSES).optional(),
   operators: z.stringbool().default(false),
   limit: z.coerce.number().int().min(1).max(100).default(30),
+});
+const Subscription = z.object({
+  name: z.literal(FEEDBACK_EVENT),
+  arguments: z
+    .object({ source: z.enum(schema.feedback.source.enumValues).optional() })
+    .strict()
+    .default({}),
+  url: z.string().min(1).max(2000),
+});
+const Subscribe = Subscription.extend({
+  secret: z.string().min(1).max(200),
+  cursor: z.string().min(1).max(200).nullable().default(null),
+  maxAgeMs: z.number().int().min(0).optional(),
+  ttlMs: z.number().int().min(0).nullable().optional(),
 });
 const FeedbackEvents = z.object({
   after: z.string().min(1).max(200).optional(),
@@ -118,6 +137,15 @@ export const opsRoutes = new Hono<AppEnv>()
         limit: query.limit,
       }),
     );
+  })
+  .post("/events/subscribe", async (c) => {
+    const input = parse(Subscribe, await c.req.json().catch(() => null));
+    return c.json(await subscribeWebhook(c.env, c.var.db, c.var.operator.id, input));
+  })
+  .post("/events/unsubscribe", async (c) => {
+    const input = parse(Subscription, await c.req.json().catch(() => null));
+    await unsubscribeWebhook(c.var.db, c.var.operator.id, input);
+    return c.json({});
   })
   .get("/audit", async (c) =>
     c.json(await opsAuditLog(c.var.db, parse(Audit, c.req.query()).limit)),

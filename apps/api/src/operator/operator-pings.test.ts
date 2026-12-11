@@ -9,7 +9,6 @@ import {
   handleOperatorPingBatch,
   loadExclusions,
   operatorReasons,
-  parseGithubIds,
   PING_WINDOW_MS,
   pingKey,
   renderOperatorPing,
@@ -17,6 +16,7 @@ import {
   uninstallPingText,
 } from "./operator-pings.ts";
 import type { OperatorPingMessage } from "./ping-queue.ts";
+import { parseGithubIds } from "./test-accounts.ts";
 import * as testing from "../testing.ts";
 
 let env: Env;

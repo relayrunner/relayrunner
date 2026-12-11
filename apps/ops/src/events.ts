@@ -1,8 +1,8 @@
 /**
  * The MCP Events extension (SEP-3415, `io.modelcontextprotocol/events`) for this server: clients
  * that support it hear about new feedback without an agent polling list_feedback. One event type,
- * `feedback.received`, by poll (events/poll) or push (events/stream). Webhook delivery isn't
- * offered.
+ * `feedback.received`, by poll (events/poll), push (events/stream) or webhook (events/subscribe).
+ * The API keeps webhook subscriptions and delivers to them (apps/api/src/operator/event-webhooks.ts).
  *
  * The cursor is the API's (apps/api/src/operator/feedback-events.ts): opaque here, and the same
  * for both modes, so a client can switch between them.
@@ -22,6 +22,8 @@ const FEEDBACK_EVENT = "feedback.received";
 
 // Errors the extension defines.
 const NOT_FOUND = -32023;
+const RESOURCE_EXHAUSTED = -32025;
+const CALLBACK_ENDPOINT_ERROR = -32027;
 
 // A poll more often than this finds nothing new: feedback arrives a few times a day.
 const POLL_MS = 60_000;
@@ -40,7 +42,7 @@ const FEEDBACK_EVENT_TYPE = {
   title: "New feedback",
   description:
     "Someone sent feedback from the dashboard, an agent sent it with send_feedback, or a Mac sent a crash report. Operators' and test accounts' feedback is left out. Read the whole message, the sender and its review status with list_feedback.",
-  delivery: ["poll", "push"],
+  delivery: ["poll", "push", "webhook"],
   inputSchema: {
     type: "object",
     properties: {
@@ -104,7 +106,7 @@ function occurrence({ cursor: _cursor, at, ...data }: FeedbackEvent) {
   return { eventId: data.id, name: FEEDBACK_EVENT, timestamp: at, data };
 }
 
-/** Adds events/list, events/poll and events/stream, and declares the extension. */
+/** Adds the events/* methods and declares the extension. */
 export function registerEvents(server: McpServer, api: OpsApi) {
   const low = server.server;
 
@@ -213,6 +215,64 @@ export function registerEvents(server: McpServer, api: OpsApi) {
         await sleep(Math.min(checkAt, lastSent + heartbeatMs) - Date.now(), signal);
       }
       return { _meta: meta };
+    },
+  );
+
+  const Webhook = Subscription.pick({ name: true, arguments: true, _meta: true });
+
+  // The API's answer, or its error as the extension's error codes.
+  async function webhookCall<T>(path: string, body: unknown) {
+    try {
+      return await api<T>(path, {}, body);
+    } catch (error) {
+      if (!(error instanceof AppError)) throw error;
+      if (error.code === "EVENT_WEBHOOK_UNREACHABLE")
+        throw new ProtocolError(CALLBACK_ENDPOINT_ERROR, error.message, error.details);
+      if (error.code === "EVENT_SUBSCRIPTION_LIMIT")
+        throw new ProtocolError(RESOURCE_EXHAUSTED, error.message);
+      if (error.status === 400)
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, error.message);
+      throw error;
+    }
+  }
+
+  low.setRequestHandler(
+    "events/subscribe",
+    {
+      params: Webhook.extend({
+        delivery: z.object({ mode: z.literal("webhook"), url: z.string(), secret: z.string() }),
+        cursor: z.string().nullable().optional(),
+        maxAgeMs: z.number().int().min(0).optional(),
+        ttlMs: z.number().int().min(0).nullable().optional(),
+      }),
+    },
+    async (params) => {
+      if (params.name !== FEEDBACK_EVENT)
+        throw new ProtocolError(NOT_FOUND, `No event named ${params.name}.`, { kind: "event" });
+      return webhookCall<Record<string, unknown>>("/events/subscribe", {
+        name: params.name,
+        arguments: params.arguments ?? {},
+        url: params.delivery.url,
+        secret: params.delivery.secret,
+        cursor: params.cursor ?? null,
+        maxAgeMs: params.maxAgeMs,
+        ttlMs: params.ttlMs,
+      });
+    },
+  );
+
+  low.setRequestHandler(
+    "events/unsubscribe",
+    { params: Webhook.extend({ delivery: z.object({ url: z.string() }).passthrough() }) },
+    async (params) => {
+      if (params.name !== FEEDBACK_EVENT)
+        throw new ProtocolError(NOT_FOUND, `No event named ${params.name}.`, { kind: "event" });
+      await webhookCall("/events/unsubscribe", {
+        name: params.name,
+        arguments: params.arguments ?? {},
+        url: params.delivery.url,
+      });
+      return {};
     },
   );
 

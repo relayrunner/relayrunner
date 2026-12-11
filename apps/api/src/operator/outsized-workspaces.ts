@@ -11,7 +11,8 @@ import { and, gte, inArray, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { DAY_MS, utcDayKey } from "../time.ts";
-import { loadExclusions, parseGithubIds } from "./operator-pings.ts";
+import { loadExclusions } from "./operator-pings.ts";
+import { parseGithubIds } from "./test-accounts.ts";
 import { enqueueOperatorPing } from "./ping-queue.ts";
 
 export const OUTSIZED_SHARE = 0.25;
