@@ -243,7 +243,10 @@ export function providerApiAdapter(id: SandboxProviderId): SandboxAdapter<Provid
       return { provider: id, ...config, customer: await customerId(id, workspaceId) };
     },
     async start(_env, account, spec) {
-      const { requestId, outcome } = await startRunner(account, spec);
+      const { requestId, answer, outcome } = await startRunner(account, spec);
+      // No answer in time: the provider may still have started it, so tell it to stop.
+      if (!outcome.ok && answer === null)
+        await cancelRunner(account, requestId, "not_online").catch(() => undefined);
       if (!outcome.ok) return outcome;
       return { ok: true, sandboxId: requestId, rate: outcome.rate };
     },
