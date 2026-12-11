@@ -271,7 +271,7 @@ describe("templates", () => {
     id: "acme",
     url: "https://acme.example/.well-known/runner-prices.json",
     error: "answered 404",
-    lastRead: "2026-12-10T06:30:00.000Z",
+    lastRead: "2026-12-10 06:30 UTC",
     consoleUrl: "https://app.example/provider/acme/pricing",
   };
 

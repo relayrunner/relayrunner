@@ -30,7 +30,7 @@ import { parseGithubIds, testUserIds } from "./test-accounts.ts";
 import { deliverWebhookEvents } from "./event-webhooks.ts";
 import { feedbackRoutine, fireRoutine, triageText } from "./feedback-routine.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
-import { esc, opsSlack, type OperatorNotice, postToWebhook } from "./notify.ts";
+import { esc, opsSlack, type OperatorNotice, postToWebhook, slackLink } from "./notify.ts";
 import { type OperatorPingMessage, enqueueOperatorPing } from "./ping-queue.ts";
 import { retryDelaySeconds } from "../queue-retry.ts";
 import { leadReason, setupReason } from "../reports/unroutable.ts";
@@ -48,7 +48,7 @@ export const FIRST_FRESH_MS = 2 * 60 * 60 * 1000;
 
 /** A Slack mrkdwn link on GitHub, for a path such as `owner/repo/actions/runs/1`. */
 export function githubLink(path: string, text: string) {
-  return `<https://github.com/${encodeURI(path).replace(/[|>]/g, encodeURIComponent)}|${esc(text)}>`;
+  return slackLink(`https://github.com/${encodeURI(path)}`, text);
 }
 
 /**

@@ -7,7 +7,7 @@
 import { countDeadLettersSince } from "./dead-letters.ts";
 import { dashboardUrl } from "../email.ts";
 import type { Env } from "../env.ts";
-import { notifyOperators } from "../operator/notify.ts";
+import { notifyOperators, slackLink } from "../operator/notify.ts";
 import { log } from "../log.ts";
 
 export const DEFAULT_ALERT_THRESHOLD = 10;
@@ -36,7 +36,7 @@ export async function checkDeadLetterGrowth(
   await notifyOperators(
     env,
     {
-      slack: `:rotating_light: ${count} GitHub webhook deliveries were dead-lettered in the past hour (alert at ${threshold}). <${page}|Inspect and replay them>.`,
+      slack: `:rotating_light: ${count} GitHub webhook deliveries were dead-lettered in the past hour (alert at ${threshold}). ${slackLink(page, "Inspect and replay them")}.`,
       email: { template: "dead-letter-alert", context: { count, threshold } },
     },
     fetcher,

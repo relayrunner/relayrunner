@@ -37,6 +37,11 @@ export function esc(text: string) {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
+/** A Slack mrkdwn link, with `|` and `>` in the URL encoded so they can't end it early. */
+export function slackLink(url: string, text: string) {
+  return `<${url.replace(/[|>]/g, encodeURIComponent)}|${esc(text)}>`;
+}
+
 /** Posts `text` to a Slack (`text`) or Discord (`content`) incoming webhook. Throws on a non-2xx. */
 export async function postToWebhook(url: string, text: string, fetcher: typeof fetch = fetch) {
   const response = await fetcher(url, {

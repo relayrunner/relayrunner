@@ -15,6 +15,7 @@ import {
   renderWeeklyDigestEmail,
   renderWorkspaceProblemEmail,
   type ConnectionPlace,
+  type PriceFailure,
   type RenderedEmail,
   type WorkspaceProblemEmailInput,
 } from "@relayrunner/email";
@@ -32,8 +33,6 @@ export const DEFAULT_FROM = "noreply@send.relayrunner.app";
 
 /** A price the daily price check found, as the price-check email lists it. */
 type PriceChange = { provider: string; rate: string; usd: number; from: string };
-/** A price page or file the check couldn't read; `lastRead` is null when it never has. */
-type PriceFailure = { provider: string; url: string; error: string; lastRead: Date | null };
 
 export type EmailArgs = (
   | { to: string; template: "welcome"; context: { name?: string } }
@@ -134,14 +133,7 @@ function render(env: Env, args: EmailArgs): RenderedEmail {
       return renderPriceCheckEmail({
         changes: args.context.changes.map(change),
         applied: args.context.applied.map(change),
-        failures: args.context.failures.map(({ provider, url, error, lastRead }) => ({
-          name: providerName(provider),
-          id: provider,
-          url,
-          error,
-          lastRead: lastRead?.toISOString() ?? null,
-          consoleUrl: `${dashboard}/provider/${encodeURIComponent(provider)}/pricing`,
-        })),
+        failures: args.context.failures,
         pricesUrl: `${dashboard}/admin/prices`,
       });
     }

@@ -10,16 +10,13 @@ export type PriceFailure = {
   /** What the check read. */
   url: string;
   error: string;
-  /** ISO time of the last read that worked, or null when it never read. */
-  lastRead: string | null;
+  /** When the last read that worked was, as shown, such as "2026-12-10 06:30 UTC". */
+  lastRead: string;
   /** The provider's Pricing page in the console, where Check now reads it again. */
   consoleUrl: string;
 };
 
 const changeLine = ({ name, price, from }: Change) => `${name}: ${price} from ${from}`;
-
-const when = (iso: string | null) =>
-  iso ? `${iso.slice(0, 16).replace("T", " ")} UTC` : "never (first check)";
 
 /** A failure as text lines, and as the same lines in HTML. */
 function failureLines(failure: PriceFailure): { text: string[]; html: string[] } {
@@ -28,13 +25,13 @@ function failureLines(failure: PriceFailure): { text: string[]; html: string[] }
     text: [
       `${name} (${id}) couldn't be read: ${error}`,
       `Checked: ${url}`,
-      `Last read: ${when(lastRead)}`,
+      `Last read: ${lastRead}`,
       `Open its Pricing page: ${consoleUrl}`,
     ],
     html: [
       `${strong(name)} (${code(id)}) couldn't be read: ${escapeHtml(error)}`,
       `Checked: ${link(url, url)}`,
-      `Last read: ${escapeHtml(when(lastRead))}`,
+      `Last read: ${escapeHtml(lastRead)}`,
       link(consoleUrl, "Open its Pricing page"),
     ],
   };
