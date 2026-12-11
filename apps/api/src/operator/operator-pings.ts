@@ -4,7 +4,7 @@
  * Most pings go out as they happen, through the operator-pings queue (src/operator/ping-queue.ts):
  * a new signup, an App install, a workspace's first machine and its first run on a machine, its
  * first run on each cloud provider other than GitHub,
- * someone's first use of the Mac app, a provider evaluation started, and an uninstall. The code
+ * someone's first use of the Mac app, a provider evaluation started, feedback sent, and an uninstall. The code
  * that writes the row queues a message naming it; handleOperatorPingBatch reads the row back,
  * renders the ping and posts it. A failed post retries with backoff. Each ping is keyed by what it's
  * about (operator_ping_sent), so a repeated message, or a second machine arriving, posts nothing.
@@ -154,6 +154,8 @@ export function pingKey(message: OperatorPingMessage): string | null {
       return `first_cloud_run:${message.workspaceId}:${message.provider}`;
     case "evaluation":
       return `evaluation:${message.evaluationId}`;
+    case "feedback":
+      return `feedback:${message.feedbackId}`;
     case "usage_limited":
     case "outsized":
       return `${message.kind}:${message.workspaceId}:${message.day}`;
@@ -437,7 +439,84 @@ export async function renderOperatorPing(
       const who = evaluation.person ? `, started by ${esc(evaluation.person)}` : "";
       return `:test_tube: *${esc(evaluation.workspace)}* started evaluating *${esc(providerName(evaluation.provider))}* (${evaluation.vcpus} vCPU, ${evaluation.runs} runs) on ${workflow}${who}`;
     }
+
+    // Feedback from the dashboard, an agent (send_feedback) or a machine (`relayrunner feedback`,
+    // the Mac app's crash reports). Already cleaned and redacted when it was saved. Quiet for
+    // operators and test accounts.
+    case "feedback": {
+      const [row] = await db
+        .select({
+          source: schema.feedback.source,
+          category: schema.feedback.category,
+          summary: schema.feedback.summary,
+          details: schema.feedback.details,
+          tool: schema.feedback.tool,
+          page: schema.feedback.page,
+          userId: schema.feedback.userId,
+          person: schema.user.name,
+          email: schema.user.email,
+          role: schema.user.role,
+          workspace: schema.workspace.name,
+          agent: schema.oauthClient.name,
+          machine: schema.machine.name,
+        })
+        .from(schema.feedback)
+        .leftJoin(schema.user, eq(schema.user.id, schema.feedback.userId))
+        .leftJoin(schema.workspace, eq(schema.workspace.id, schema.feedback.workspaceId))
+        .leftJoin(schema.oauthClient, eq(schema.oauthClient.clientId, schema.feedback.clientId))
+        .leftJoin(schema.machine, eq(schema.machine.id, schema.feedback.machineId))
+        .where(eq(schema.feedback.id, message.feedbackId))
+        .limit(1);
+      if (!row || row.role === "operator") return null;
+      if (row.userId && (await exclusions()).testUsers.has(row.userId)) return null;
+      return feedbackText(row);
+    }
   }
+}
+
+// Enough of a long message (a crash report's stack) to read in the channel; the email has it all.
+const FEEDBACK_PING_CHARS = 1500;
+
+function feedbackText(row: {
+  source: "agent" | "dashboard" | "machine";
+  category: string;
+  summary: string;
+  details: string | null;
+  tool: string | null;
+  page: string | null;
+  person: string | null;
+  email: string | null;
+  workspace: string | null;
+  agent: string | null;
+  machine: string | null;
+}) {
+  const from = row.person
+    ? `*${esc(row.person)}*${row.email ? ` (${esc(row.email)})` : ""}`
+    : "someone anonymous";
+  const via =
+    row.source === "agent"
+      ? ` through ${row.agent ? `*${esc(row.agent)}*` : "an agent"}`
+      : row.source === "machine"
+        ? ` from ${row.machine ? `the machine ${esc(row.machine)}` : "a machine"}`
+        : "";
+  const about = [
+    row.workspace && `in *${esc(row.workspace)}*`,
+    row.page && `on ${esc(row.page)}`,
+    row.source !== "dashboard" && row.category !== "other" && esc(row.category),
+    row.tool && `tool ${esc(row.tool)}`,
+  ].filter(Boolean);
+  // A person's message is all in details (its first line is the summary); an agent's summary is its own line.
+  const body =
+    row.source === "agent" && row.details
+      ? `${row.summary}\n${row.details}`
+      : (row.details ?? row.summary);
+  const cut =
+    body.length > FEEDBACK_PING_CHARS ? `${body.slice(0, FEEDBACK_PING_CHARS).trimEnd()}…` : body;
+  const quote = esc(cut)
+    .split("\n")
+    .map((line) => `> ${line}`)
+    .join("\n");
+  return `:speech_balloon: Feedback from ${from}${via}${about.length ? `, ${about.join(", ")}` : ""}\n${quote}`;
 }
 
 /**

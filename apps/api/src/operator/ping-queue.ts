@@ -22,6 +22,8 @@ export type OperatorPingMessage =
   | { kind: "first_cloud_run"; workspaceId: string; provider: string }
   | { kind: "mac_app"; userId: string }
   | { kind: "evaluation"; evaluationId: string }
+  // Feedback a person, an agent or a machine sent (src/routes/feedback.ts).
+  | { kind: "feedback"; feedbackId: string }
   // A workspace passed its relay limit (src/routing/usage-limits.ts): pinged once per UTC day.
   | {
       kind: "usage_limited";

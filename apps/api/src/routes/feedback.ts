@@ -8,6 +8,7 @@ import { createDb, type Db, schema } from "../db/index.ts";
 import { emailOperators } from "../email.ts";
 import { FEEDBACK_CATEGORIES, FEEDBACK_LIMITS } from "@relayrunner/activity";
 import { FEEDBACK_RATE, sanitizeFeedback, sanitizeMessage } from "../operator/feedback.ts";
+import { enqueueOperatorPing } from "../operator/ping-queue.ts";
 import { inBackground, requireUser } from "../middleware/session.ts";
 import { membership } from "../middleware/workspace.ts";
 import { AppError } from "@relayrunner/errors";
@@ -69,7 +70,8 @@ export type Entry = {
 
 // Feedback from a person in the dashboard (the feedback popover) or from an agent (the MCP server's
 // send_feedback tool). Either way it's stored for the signed-in user, with the workspace it's
-// about, and emailed to FEEDBACK_EMAIL (and operators who opted in) with a reply-to of the person. An agent's records which
+// about, emailed to FEEDBACK_EMAIL (and operators who opted in) with a reply-to of the person, and
+// posted to the operators' Slack. An agent's records which
 // agent sent it, and its workspace is the one the request names; a person's records the page and
 // their active workspace. The answer never repeats what was sent, so a secret the redaction missed
 // isn't echoed back.
@@ -186,7 +188,10 @@ export async function saveFeedback(
       },
     });
   };
-  await inBackground(c, emailFeedback());
+  await inBackground(
+    c,
+    Promise.all([emailFeedback(), enqueueOperatorPing({ kind: "feedback", feedbackId: id })]),
+  );
   return id;
 }
 
