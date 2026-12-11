@@ -73,6 +73,7 @@ import { isOperator } from "@/lib/roles";
 import { textParam } from "@/lib/search-params";
 import { rangeOrDaysParam, type TimeRange, timeRangeParam } from "@/lib/time-range";
 import { readChoice, readFlag, saveChoice, saveFlag } from "@/lib/stored-flag";
+import { useFlag } from "@/lib/use-flag";
 import { cn } from "@/lib/utils";
 import {
   awaitingOwner,
@@ -661,6 +662,9 @@ function SettingsNav({ workspace }: { workspace: { name: string; logo: string | 
 }
 
 function ProviderNav({ provider }: { provider: string }) {
+  // The API page is for the Provider API, still behind its flag.
+  const apiOn = useFlag("provider-api");
+  const items = providerNav.filter((item) => apiOn || item.label !== "API");
   return (
     <div className="grid gap-5 px-1">
       <Link
@@ -678,7 +682,7 @@ function ProviderNav({ provider }: { provider: string }) {
         </span>
       </div>
       <nav aria-label="Provider" className="flex flex-col gap-0.5">
-        {providerNav.map(({ to, label, icon: Icon }) => (
+        {items.map(({ to, label, icon: Icon }) => (
           <Link
             key={to}
             to={to}
