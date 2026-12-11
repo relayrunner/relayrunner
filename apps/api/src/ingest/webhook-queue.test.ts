@@ -351,6 +351,31 @@ describe("webhook queue consumer", () => {
       log.mockRestore();
     });
 
+    test("a job queued on a paused added runner's label ends, so it's routed again", async () => {
+      await db.prepare("update machine set paused_at = ? where id = 'gh1'").bind(Date.now()).run();
+      try {
+        endJob.mockClear();
+        claimRunner.mockClear();
+        const ended = await consumer.processWebhook(
+          routeEnv(),
+          workflowJob(["rr-runner-0a1b2c3d"]),
+        );
+        expect(ended).toMatchObject({ result: "ended", reason: "paused", machineId: "gh1" });
+        expect(strandedName).toHaveBeenLastCalledWith("paused-42:42");
+        expect(endJob).toHaveBeenCalledWith({
+          routeId: "paused-42",
+          jobId: 42,
+          installationId: 7,
+          repo: "relayrunner/relayrunner",
+          reason: "paused",
+          label: "rr-runner-0a1b2c3d",
+        });
+        expect(claimRunner).not.toHaveBeenCalled();
+      } finally {
+        await db.prepare("update machine set paused_at = null where id = 'gh1'").run();
+      }
+    });
+
     test("a job on a pool label claims the pool's route, and ends it once it starts", async () => {
       claimPool.mockResolvedValueOnce({ id: "0123456789ab", machineId: "gh1" });
       run.mockClear();

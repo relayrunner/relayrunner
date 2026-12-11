@@ -76,6 +76,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   feedback: "own",
   feedback_review: "own",
   ops_audit: "own",
+  ops_event_subscription: "own",
 
   // Machines.
   machine: "own",

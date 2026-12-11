@@ -20,6 +20,8 @@ export interface BoatReadiness {
   install: {
     manageUrl: string | null;
     repositories: { fullName: string; private: boolean; status: string }[];
+    /** Whether the account lets its public repos' jobs run on Boat. */
+    allowPublicRepos: boolean;
   } | null;
   unreachable: boolean;
   ready: boolean;

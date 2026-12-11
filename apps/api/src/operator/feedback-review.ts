@@ -8,7 +8,7 @@ import type { SQLiteSelect } from "drizzle-orm/sqlite-core";
 import { isMissingTable, schema, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { iso } from "./ops-lookups.ts";
-import { parseGithubIds, testAccounts } from "./operator-pings.ts";
+import { parseGithubIds, testUserIds } from "./test-accounts.ts";
 
 export const FEEDBACK_STATUSES = schema.feedbackReview.status.enumValues;
 export type FeedbackStatus = (typeof FEEDBACK_STATUSES)[number];
@@ -36,7 +36,7 @@ export async function listFeedback(env: Env, db: Db, filter: FeedbackFilter) {
   const { feedback: fb, feedbackReview: review, user } = schema;
   const testUsers = filter.operators
     ? []
-    : [...(await testAccounts(db, parseGithubIds(env.OPERATOR_PINGS_IGNORE_GITHUB_IDS))).users];
+    : [...(await testUserIds(db, parseGithubIds(env.OPERATOR_PINGS_IGNORE_GITHUB_IDS)))];
   const conditions = [
     filter.since && gte(fb.createdAt, filter.since),
     filter.until && lt(fb.createdAt, filter.until),

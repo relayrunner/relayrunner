@@ -457,8 +457,9 @@ export const APP_SLUG_PATTERNS: Record<HostedProviderId, RegExp> = {
 
 /**
  * Hosted providers that refuse public repos' jobs, so the Router skips them for public repos
- * instead of leaving the job queued. Boat until the account allows them
- * (https://docs.boat.dev/ci); BerryBox runs private repos only
+ * instead of leaving the job queued. Boat unless the GitHub account allows them and lists whoever
+ * started the run, which the Router reads from the workspace's Boat connection
+ * (https://docs.boat.dev/ci#public-repositories, apps/api/src/providers/connections/boat-public-repos.ts); BerryBox runs private repos only
  * (https://docs.berrybox.io/docs/getting-started/availability). Jog refuses a public repo's runs
  * that someone without write access caused, such as fork pull requests, and never hands them back
  * to GitHub's runners (https://usejog.com/docs/runners/#public-repositories).
