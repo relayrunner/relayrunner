@@ -61,7 +61,11 @@ export function cleanText(value: string, max: number, singleLine = false) {
   text = singleLine
     ? text.replace(/\s+/g, " ")
     : text.replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n");
-  text = text.trim();
+  return clip(text.trim(), max);
+}
+
+/** `text` cut to at most `max` characters, ending in "…" when it was cut. */
+export function clip(text: string, max: number) {
   return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
 }
 

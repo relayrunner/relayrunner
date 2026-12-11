@@ -533,12 +533,30 @@ async function trackRunnerJob(
   const handled = { handler: "runner_job", routingLabel };
   const db = createDb(env.DB);
   const [machine] = await db
-    .select({ id: schema.machine.id, workspaceId: schema.machine.workspaceId })
+    .select({
+      id: schema.machine.id,
+      workspaceId: schema.machine.workspaceId,
+      pausedAt: schema.machine.pausedAt,
+    })
     .from(schema.machine)
     .where(and(eq(schema.machine.routingLabel, routingLabel), isNull(schema.machine.revokedAt)))
     .limit(1);
   // Only adopted GitHub runners carry a routing label, and each belongs to one workspace.
   if (!machine?.workspaceId) return { ...handled, result: "no_machine" };
+  // Pausing took the label off the runner, so nothing would take a job queued on it now: end it,
+  // so automatic retries route it again (Router.runnerPaused ends the ones queued before).
+  if (message.action === "queued" && machine.pausedAt && message.installationId) {
+    const routeId = `paused-${message.job.id}`;
+    await env.STRANDED_JOB.getByName(strandedJobName(routeId, message.job.id)).start({
+      routeId,
+      jobId: message.job.id,
+      installationId: message.installationId,
+      repo: message.repository.fullName,
+      reason: "paused",
+      label: routingLabel,
+    });
+    return { ...handled, result: "ended", reason: "paused", machineId: machine.id };
+  }
   const job = {
     jobId: message.job.id,
     repositoryId: message.repository.id,

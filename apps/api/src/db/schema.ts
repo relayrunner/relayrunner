@@ -1660,6 +1660,42 @@ export const feedbackReview = sqliteTable("feedback_review", {
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
 });
 
+// Webhook subscriptions to the operator MCP server's events (MCP Events extension, webhook mode;
+// src/operator/event-webhooks.ts). The id is derived from (operator, url, name, arguments), so
+// subscribing again refreshes the same row. The signing secret is sealed like provider tokens.
+// Rows past refresh_before are ignored and swept.
+export const opsEventSubscription = sqliteTable(
+  "ops_event_subscription",
+  {
+    id: text("id").primaryKey(),
+    operatorId: text("operator_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    // Canonical JSON of the subscription's arguments.
+    arguments: text("arguments").notNull(),
+    url: text("url").notNull(),
+    // The client's whsec_ signing secret, sealed (sealToken, bound to the operator and the id).
+    secret: text("secret").notNull(),
+    // The feedback-events cursor delivered through: every event up to it was acknowledged by the
+    // endpoint or given up on.
+    cursor: text("cursor").notNull(),
+    refreshBefore: integer("refresh_before", { mode: "timestamp_ms" }).notNull(),
+    // When the endpoint echoed the verification challenge.
+    verifiedAt: integer("verified_at", { mode: "timestamp_ms" }),
+    lastDeliveryAt: integer("last_delivery_at", { mode: "timestamp_ms" }),
+    // A category (connection_refused, timeout, http_4xx, http_5xx), never the endpoint's answer.
+    lastError: text("last_error"),
+    // Set when delivery gave up retrying and paused; the client's next refresh resumes it.
+    failedSince: integer("failed_since", { mode: "timestamp_ms" }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("ops_event_subscription_name_idx").on(table.name, table.refreshBefore),
+    index("ops_event_subscription_operator_idx").on(table.operatorId, table.url),
+  ],
+);
+
 // Runner prices operators record, on top of the base list in @relayrunner/providers
 // (BASE_PRICES): USD for a minute of one provider rate from a UTC day (YYYY-MM-DD), until the same
 // rate's next row. Global, not per workspace. A wrong row is deleted and added again; a real

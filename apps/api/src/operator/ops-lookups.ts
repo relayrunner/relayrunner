@@ -19,7 +19,7 @@ import {
   type Period,
   zoneMidnight,
 } from "./operator-digest.ts";
-import { parseGithubIds } from "./operator-pings.ts";
+import { parseGithubIds } from "./test-accounts.ts";
 
 /** The most matches a search answers. */
 const MAX_MATCHES = 10;

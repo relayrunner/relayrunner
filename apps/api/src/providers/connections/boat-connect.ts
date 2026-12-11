@@ -83,7 +83,12 @@ export interface BoatReadiness {
   /** The plan of the wallet the workspace's CI jobs bill. Null until connected and read. */
   plan: BoatPlan | null;
   /** Boat's CI app on githubAccount: null when it isn't installed there (or unread). */
-  install: { manageUrl: string | null; repositories: BoatCiRepository[] } | null;
+  install: {
+    manageUrl: string | null;
+    repositories: BoatCiRepository[];
+    /** Whether the account lets its public repos' jobs run on Boat. */
+    allowPublicRepos: boolean;
+  } | null;
   /** Boat couldn't be read just now; the rest is what's known. */
   unreachable: boolean;
   /** Connected, on a plan that runs CI, with the app on the workspace's account. */
@@ -133,7 +138,11 @@ export async function boatReadiness(
     return {
       ...base,
       plan,
-      install: install && { manageUrl: install.manageUrl, repositories: install.repositories },
+      install: install && {
+        manageUrl: install.manageUrl,
+        repositories: install.repositories,
+        allowPublicRepos: install.allowPublicRepos,
+      },
       ready: plan.runsCi && !!install,
     };
   } catch (error) {

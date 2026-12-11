@@ -10,7 +10,8 @@
 import { and, eq, gte } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
-import { parseGithubIds, testAccounts } from "./operator-pings.ts";
+import { testAccounts } from "./operator-pings.ts";
+import { parseGithubIds } from "./test-accounts.ts";
 import type { Env } from "../env.ts";
 import { AppError } from "@relayrunner/errors";
 import { ROUTE_LABEL_PREFIX, ROUTE_TTL_MS } from "../routing/routing.ts";
