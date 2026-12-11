@@ -26,7 +26,7 @@ const PERIOD_END = Math.floor(Date.UTC(2027, 0, 15) / 1000);
 function subscription(
   workspaceId: string,
   status = "active",
-  lookupKey: string | null = "paid",
+  plan: string | undefined = "paid",
   customer = "cus_1",
 ) {
   return {
@@ -41,7 +41,8 @@ function subscription(
         {
           id: "si_1",
           current_period_end: PERIOD_END,
-          price: { id: "price_1", lookup_key: lookupKey },
+          // The lookup key may have moved to a newer price: the plan comes from metadata.
+          price: { id: "price_1", lookup_key: null, metadata: plan ? { plan } : {} },
         },
       ],
     },
@@ -176,7 +177,7 @@ describe("subscription webhooks", () => {
     expect(await planRow(workspace.id)).toMatchObject({ plan: "paid" });
   });
 
-  test("ignores a price whose lookup key isn't a plan", async () => {
+  test("ignores a price whose metadata names no plan", async () => {
     const { workspace } = await workspaceWithCustomer("sub-unknown", "cus_unknown");
     const sub = subscription(workspace.id, "active", "something_else", "cus_unknown");
     stubStripe({ "/v1/subscriptions/sub_1": sub });
@@ -193,7 +194,7 @@ describe("POST /api/billing", () => {
       "/v1/customers": { id: "cus_new", object: "customer" },
       "/v1/prices": {
         object: "list",
-        data: [{ id: "price_paid", lookup_key: "paid" }],
+        data: [{ id: "price_paid", lookup_key: "paid", metadata: { plan: "paid" } }],
         has_more: false,
       },
       "/v1/checkout/sessions": { id: "cs_new", url: "https://checkout.stripe.com/c/cs_new" },
@@ -218,6 +219,21 @@ describe("POST /api/billing", () => {
     const opened = await testing.call(env, "/billing/portal", active, {});
     expect(await opened.json()).toEqual({ url: "https://billing.stripe.com/p/session/1" });
     expect(portal[0]?.body).toContain("customer=cus_new");
+  });
+
+  test("checkout refuses a price whose metadata doesn't name the plan", async () => {
+    const { cookie } = await testing.signIn(env);
+    const { cookie: active } = await testing.createWorkspace(env, cookie, "nometa", "nometa");
+    stubStripe({
+      "/v1/customers": { id: "cus_nometa", object: "customer" },
+      "/v1/prices": {
+        object: "list",
+        data: [{ id: "price_paid", lookup_key: "paid", metadata: {} }],
+        has_more: false,
+      },
+    });
+    const res = await testing.call(env, "/billing/checkout", active, { plan: "paid" });
+    expect(await res.json()).toMatchObject({ error: { code: "STRIPE_PRICE_MISSING" } });
   });
 
   test("refuses free, members, and workspaces without the flag", async () => {

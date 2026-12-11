@@ -28,7 +28,7 @@ Each workspace also has a usage meter for the current UTC month (`apps/api/src/u
 
 Behind the `billing` feature flag, owners and admins see **Upgrade** and **Manage billing** on Settings › Plan.
 
-- **Prices.** Stripe owns prices; the code owns limits. Each paid plan's price has a lookup key equal to its plan id in `plans.ts` (`paid`). To change a price, create a new one and move the lookup key to it (`transfer_lookup_key`); existing subscribers keep their old price until moved.
+- **Prices.** Stripe owns prices; the code owns limits. Each paid plan's price carries its plan id from `plans.ts` (`paid`) twice. The lookup key tells Checkout which price new subscribers get, and `metadata.plan` tells the webhook which plan a subscription pays for. Checkout refuses a price whose metadata doesn't match. To change a price, create a new one with the same `metadata.plan` and move the lookup key to it (`transfer_lookup_key`). Existing subscribers keep their old price, and its metadata keeps them on the plan.
 - **Customers.** `POST /api/billing/checkout` creates one Stripe customer per workspace on first use (saved in `workspace_billing`) and answers a Checkout Session URL. `POST /api/billing/portal` answers a customer portal URL. Both return to `/settings/plan`.
 - **Webhooks.** `checkout.session.completed` and `customer.subscription.created`, `updated` and `deleted` re-read the subscription from Stripe (events arrive out of order) and write `workspace_plan` with reason `stripe`. Active, trialing and past-due subscriptions keep the plan until the period ends plus 3 days, so a missed renewal event lets the plan lapse instead of lasting forever. Any other status removes the `stripe` row, and an operator's own plan row is never touched. The workspace comes from the subscription's `workspace_id` metadata, then from its customer.
 
@@ -54,12 +54,12 @@ Before live mode, the terms need a payments section.
 
    Or add them in the Cloudflare dashboard under Secrets Store, with the Workers scope. Create them before this PR deploys: a Worker that binds a Secrets Store secret that doesn't exist may fail to deploy.
 
-5. Create the Paid product with a monthly recurring price whose lookup key is `paid`, and save a customer portal configuration (Settings › Billing › Customer portal):
+5. Create the Paid product with a monthly recurring price whose lookup key and `metadata.plan` are both `paid`, and save a customer portal configuration (Settings › Billing › Customer portal):
 
    ```sh
    stripe products create --name Paid
    stripe prices create --product prod_... --currency usd --unit-amount <cents> \
-     -d "recurring[interval]=month" --lookup-key paid
+     -d "recurring[interval]=month" -d "metadata[plan]=paid" --lookup-key paid
    ```
 
 6. Open `/api/admin/stripe`. It should show `mode: "test"` and `keyWorks: true`. Send a test event from the endpoint's page in Stripe and reload: it shows up under `recentEvents`.
