@@ -182,6 +182,7 @@ const API_EVENTS = [
   "container.step",
   "provider.modal_launcher_run",
   "sandbox.step",
+  "provider_api.usage",
   ...BILLING_EVENTS,
 ] as const;
 

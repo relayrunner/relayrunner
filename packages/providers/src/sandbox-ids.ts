@@ -2,7 +2,7 @@
 // provider's key apart doesn't bring the rest of sandbox.ts into the dashboard's first load.
 
 /** The sandbox providers, in the order the dashboard offers them. */
-export const SANDBOX_PROVIDER_IDS = ["modal"] as const;
+export const SANDBOX_PROVIDER_IDS = ["modal", "mock"] as const;
 export type SandboxProviderId = (typeof SANDBOX_PROVIDER_IDS)[number];
 
 export const isSandboxProvider = (key: string): key is SandboxProviderId =>
