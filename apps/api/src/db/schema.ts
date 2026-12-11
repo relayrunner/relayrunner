@@ -2404,9 +2404,22 @@ export const workspaceUsageMonth = sqliteTable(
   (table) => [primaryKey({ columns: [table.workspaceId, table.month] })],
 );
 
+// The Stripe customer a workspace pays through and its subscription (src/billing.ts). Outlives the
+// workspace_plan row, so a workspace that comes back to a paid plan keeps its customer.
+export const workspaceBilling = sqliteTable("workspace_billing", {
+  workspaceId: text("workspace_id")
+    .primaryKey()
+    .references(() => workspace.id, { onDelete: "cascade" }),
+  stripeCustomerId: text("stripe_customer_id").notNull().unique(),
+  stripeSubscriptionId: text("stripe_subscription_id"),
+  // Stripe's subscription status, such as active, past_due or canceled.
+  subscriptionStatus: text("subscription_status"),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+});
+
 // The plan a workspace is on (@relayrunner/billing plans.ts, src/workspace-plan.ts). A workspace
-// with no row is on free. For now an operator sets it with the set_plan action; Stripe
-// subscriptions will set it later.
+// with no row is on free. An operator sets it with the set_plan action; a Stripe subscription sets it
+// with reason "stripe" (src/billing.ts).
 export const workspacePlan = sqliteTable("workspace_plan", {
   workspaceId: text("workspace_id")
     .primaryKey()

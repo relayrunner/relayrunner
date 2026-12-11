@@ -75,6 +75,10 @@
     "SESSION_COOKIE_DOMAIN": "relayrun.workers.dev",
     // The GitHub App's slug, as in https://github.com/apps/<slug>.
     "GITHUB_APP_SLUG": "relayrunner",
+    // The Flagship app below and its account, for the operator MCP server's flag tools
+    // (src/operator/flag-admin.ts). They also need the FLAGSHIP_API_TOKEN Worker secret.
+    "CLOUDFLARE_ACCOUNT_ID": "b233b6d6fd9eae9e093651bfb043c119",
+    "FLAGSHIP_APP_ID": "95c8465d-fccc-4ab0-aca0-228994c84e52",
     // The GitHub App's numeric ID, the `iss` of the App JWTs that mint installation tokens.
     "GITHUB_APP_ID": "5605512",
     // The RelayRunner Checks App's numeric ID: the separate, opt-in App that runs lint check runs.
@@ -366,7 +370,7 @@
   // A binding added above must be added here too, or left out on purpose with a note.
   // Left out on purpose: the Checks and Spend Apps (no staging twins yet), Boat OAuth, Stripe,
   // email, Workers AI, the CI archive pipelines, PostHog and the Flagship binding (FLAGS_ALL_ON
-  // turns every flag on instead).
+  // turns every flag on instead) and the operator flag tools' Flagship vars.
   "env": {
     "staging": {
       // Nothing routes here directly: the staging dashboard forwards /api/* over its binding.

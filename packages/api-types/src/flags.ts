@@ -4,7 +4,11 @@
 // once the feature is released for everyone.
 //
 // Each flag is a boolean in the Flagship app, and reads as off when Flagship can't answer.
-export const FLAG_KEYS = ["provider-modal", "provider-api"] as const satisfies readonly string[];
+export const FLAG_KEYS = [
+  "provider-modal",
+  "provider-api",
+  "billing",
+] as const satisfies readonly string[];
 
 export type FlagKey = (typeof FLAG_KEYS)[number];
 

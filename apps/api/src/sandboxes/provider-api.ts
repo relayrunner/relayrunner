@@ -141,6 +141,28 @@ async function call(
   path: string,
   options: { body?: unknown; idempotencyKey?: string; timeoutMs: number },
 ) {
+  // Not AbortSignal.timeout: its timer can't be cancelled, so after an answer it would keep the
+  // calling Durable Object (Router, ProviderRunner) awake, and billed, until it fired.
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () => controller.abort(new DOMException("The call timed out.", "TimeoutError")),
+    options.timeoutMs,
+  );
+  try {
+    return await send(fetcher, account, method, path, options, controller.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function send(
+  fetcher: Fetch,
+  account: Pick<ProviderApiAccount, "baseUrl" | "key">,
+  method: string,
+  path: string,
+  options: { body?: unknown; idempotencyKey?: string },
+  signal: AbortSignal,
+) {
   const response = await fetcher(`${account.baseUrl}${path}`, {
     method,
     headers: {
@@ -150,7 +172,7 @@ async function call(
       ...(options.idempotencyKey && { "idempotency-key": options.idempotencyKey }),
     },
     ...(options.body !== undefined && { body: JSON.stringify(options.body) }),
-    signal: AbortSignal.timeout(options.timeoutMs),
+    signal,
   });
   const text = await response.text();
   let body: unknown = null;
