@@ -845,8 +845,15 @@
     {
       "idx": 120,
       "version": "6",
-      "when": 1796997365271,
-      "tag": "20261211140100_repo_activity",
+      "when": 1797001200000,
+      "tag": "20261211150000_job_type_setting",
+      "breakpoints": true
+    },
+    {
+      "idx": 121,
+      "version": "6",
+      "when": 1797000574862,
+      "tag": "20261211150100_repo_activity",
       "breakpoints": true
     }
   ]

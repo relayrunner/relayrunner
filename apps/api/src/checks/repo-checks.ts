@@ -7,13 +7,12 @@ import { schema, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { appInstallationToken } from "../github/github-app.ts";
 import { containerRunnerAllowed } from "../routing/container-runner.ts";
-import { loadRepoConfig, type ConfigResult } from "./repo-config.ts";
+import { type ConfigResult, loadRepoConfigs } from "./repo-config.ts";
 import type { RepoChecks, RepoChecksView } from "@relayrunner/api-types";
 
 // Each repo costs up to two GitHub reads, so a big "All repositories" install reads only the
-// first ones by name, a few at a time.
+// first ones by name.
 const MAX_REPOS = 100;
-const BATCH = 10;
 // One view per workspace is reused for this long per isolate, so reloading the page doesn't
 // read every repo again.
 const CACHE_MS = 60_000;
@@ -39,12 +38,8 @@ export async function repoChecks(
     .orderBy(asc(repo.fullName));
   const names = rows.slice(0, MAX_REPOS).map((row) => row.fullName);
   const token = names.length ? await appInstallationToken(env, installation.id) : "";
-  const configs: [string, ConfigResult][] = [];
-  for (let i = 0; i < names.length; i += BATCH) {
-    const batch = names.slice(i, i + BATCH);
-    const loaded = await Promise.all(batch.map((name) => loadRepoConfig(token, name)));
-    batch.forEach((name, index) => configs.push([name, loaded[index]]));
-  }
+  const loaded = await loadRepoConfigs(token, names);
+  const configs = names.map((name, index) => [name, loaded[index]!] as const);
 
   const view: RepoChecksView = {
     repositories: configs.flatMap(([repository, config]) => {

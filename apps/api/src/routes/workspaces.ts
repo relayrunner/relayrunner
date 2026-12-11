@@ -1,5 +1,11 @@
 import { recordEvent } from "../ingest/activity-log.ts";
-import { inWorkspace as installedIn } from "../reports/job-sql.ts";
+import {
+  dashboardJobType,
+  jobTypeSettingSchema,
+  setDashboardJobType,
+} from "../ai/job-type-settings.ts";
+import { stableWorkflowName } from "../ai/job-type.ts";
+import { inWorkspace as installedIn, matrixName } from "../reports/job-sql.ts";
 import {
   readRetrySettings,
   rejectUnsupportedStepFields,
@@ -322,6 +328,45 @@ export const workspaceRoutes = new Hono<AppEnv>()
       event: { type: "settings.job_size", data: { repository, workflow, job: relayJob, ...next } },
     });
     return c.json({ ...next, previous });
+  })
+  // One job's type on Performance › Job types: a built-in type or any other name, or null to go
+  // back to its name or AI (src/ai/job-type-settings.ts). Same people as one job's size. A type
+  // the repo's relayrunner.yml sets still wins.
+  .put("/:id/job-types", requireUser, requireMember, async (c) => {
+    const parsed = jobTypeSettingSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) throw new AppError("INVALID_REQUEST");
+    const id = c.req.param("id");
+    const { repositoryId, workflow, job: name, type } = parsed.data;
+    const repo = schema.githubRepository;
+    const [found] = await c.var.db
+      .select({ id: repo.id, fullName: repo.fullName })
+      .from(repo)
+      .where(
+        and(
+          eq(repo.id, repositoryId),
+          isNull(repo.removedAt),
+          installedIn(id, repo.installationId),
+        ),
+      )
+      .limit(1);
+    if (!found) throw new AppError("NOT_FOUND");
+    await assertCanEditRepo(c, found, "its job types");
+    const job = {
+      repositoryId,
+      workflow: stableWorkflowName(workflow),
+      job: matrixName(name) ?? name,
+    };
+    const { db, user } = c.var;
+    await changeSetting(c, id, {
+      previous: await dashboardJobType(db, id, job),
+      next: type,
+      write: () => setDashboardJobType(db, id, job, type, user!.id),
+      event: {
+        type: "settings.job_type",
+        data: { repository: found.fullName, workflow, job: job.job, jobType: type },
+      },
+    });
+    return c.json({ type });
   })
   // Which repos the org's Default runner group leaves out, for the "Route a repo" sheet
   // (src/github/runner-group-check.ts). Null for a personal account, and when GitHub can't be read: the

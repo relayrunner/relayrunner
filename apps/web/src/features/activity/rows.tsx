@@ -28,6 +28,7 @@ import {
   TriangleAlert,
   Store,
   KeyRound,
+  Tags,
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { GithubUser, shortSha } from "@/components/commit";
@@ -49,6 +50,7 @@ import {
   type ActivityStarters,
 } from "@/lib/activity";
 import { minutes, money, type FreeCheckSavings } from "@/lib/usage";
+import { typeLabel } from "@/lib/job-types";
 import { failureText, jobNames, walkSummary } from "@/lib/route-walk";
 import { formatDateTime } from "@/lib/time-zone";
 
@@ -137,6 +139,12 @@ function settingsSentence(item: ActivityItem) {
         ...(first ? [`trying ${RUNNER_LABELS[first]} first`] : []),
       ];
       return `set ${name} to ${parts.join(", ")}`;
+    }
+    case "settings.job_type": {
+      const { job, repository, jobType } = item.data;
+      return jobType === null
+        ? `cleared the job type of ${repository} › ${job}`
+        : `set the job type of ${repository} › ${job} to ${typeLabel(jobType).toLowerCase()}`;
     }
     case "settings.retries":
       return item.data.enabled
@@ -234,6 +242,7 @@ const EVENT_ICONS = {
   "settings.runner_order_removed": ListOrdered,
   "settings.auto_size": Cpu,
   "settings.job_size": Cpu,
+  "settings.job_type": Tags,
   "settings.retries": RotateCw,
   "settings.ai": Sparkles,
   "settings.ai_answers_deleted": Trash2,

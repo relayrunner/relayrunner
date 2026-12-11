@@ -229,6 +229,8 @@ describe("webhook queue consumer", () => {
     const run = vi.fn(async () => "sent");
     const claimRunner = vi.fn();
     const releaseRunnerJob = vi.fn();
+    const claimPool = vi.fn();
+    const releasePoolJob = vi.fn();
     const machineJobEnded = vi.fn();
     const reroute = vi.fn();
     const dropWaiting = vi.fn();
@@ -246,6 +248,8 @@ describe("webhook queue consumer", () => {
             machineFor,
             claimRunner,
             releaseRunnerJob,
+            claimPool,
+            releasePoolJob,
             machineJobEnded,
             reroute,
             dropWaiting,
@@ -345,6 +349,23 @@ describe("webhook queue consumer", () => {
         machineId: "gh1",
       });
       log.mockRestore();
+    });
+
+    test("a job on a pool label claims the pool's route, and ends it once it starts", async () => {
+      claimPool.mockResolvedValueOnce({ id: "0123456789ab", machineId: "gh1" });
+      run.mockClear();
+      const env = routeEnv();
+      const job = { jobId: 42, repositoryId: 1, runId: 9 };
+      expect(await consumer.processWebhook(env, workflowJob(["RR-POOL-0a1b2c3d"]))).toMatchObject({
+        handler: "pool_job",
+        result: "tracked",
+      });
+      expect(claimPool).toHaveBeenCalledWith("rr-pool-0a1b2c3d", job);
+      expect(claimRunner).not.toHaveBeenCalledWith(expect.anything(), job);
+      expect(run).not.toHaveBeenCalled();
+      releasePoolJob.mockResolvedValueOnce(true);
+      await consumer.processWebhook(env, workflowJob(["rr-pool-0a1b2c3d"], "in_progress"));
+      expect(releasePoolJob).toHaveBeenCalledWith("rr-pool-0a1b2c3d", job);
     });
 
     test("a finished job on an added runner tells the Router how its machine did", async () => {

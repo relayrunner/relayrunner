@@ -13,9 +13,12 @@ import { useHistoryDrill } from "@/lib/history-link";
 import { TypeInside } from "@/components/job-phases";
 import { WorkflowLink } from "@/components/workflow-link";
 import { DAY_MS, minutesText, plural } from "@/lib/job-times";
+import { JobTypePicker } from "@/components/job-type-picker";
 import {
   change,
   getJobTypeTimes,
+  isBuiltIn,
+  setJobType,
   type JobTypeTime,
   type JobTypeTimes,
   summarize,
@@ -29,6 +32,7 @@ import { rangePhrase, type TimeRange, trendPhrase } from "@/lib/time-range";
 import { cn, percent } from "@/lib/utils";
 import { PublicRepoMark } from "@/components/public-repo";
 import { ChartCard } from "@/components/chart-card";
+import { DOCS_URL } from "@/components/site-footer";
 
 const share = (ms: number, total: number) => percent(total ? ms / total : 0);
 
@@ -51,9 +55,19 @@ const NUMBER = "px-2 text-right tabular-nums";
 const PHONE_HIDDEN = "hidden sm:table-cell";
 const HEAD = "px-2 py-1.5 text-right font-medium";
 
-export function JobTypes({ range, repository }: { range: TimeRange; repository: string }) {
+export function JobTypes({
+  range,
+  repository,
+  workspaceId,
+}: {
+  range: TimeRange;
+  repository: string;
+  workspaceId: string;
+}) {
   const [report, setReport] = useState<JobTypeTimes | null>(null);
   const [failed, setFailed] = useState(false);
+  // Bumped after a job's type changes, to read the report again.
+  const [version, setVersion] = useState(0);
   useEffect(() => {
     let live = true;
     setFailed(false);
@@ -63,8 +77,35 @@ export function JobTypes({ range, repository }: { range: TimeRange; repository: 
     return () => {
       live = false;
     };
-  }, [range]);
+  }, [range, version]);
   const summary = useMemo(() => report && summarize(report, repository), [report, repository]);
+  const custom = useMemo(
+    () =>
+      [
+        ...new Set(
+          report?.jobs.flatMap((job) => (job.type && !isBuiltIn(job.type) ? [job.type] : [])),
+        ),
+      ].sort((a, b) => a.localeCompare(b)),
+    [report],
+  );
+  const pick = async (job: JobTypeTime, type: string | null) => {
+    await setJobType(workspaceId, job, type);
+    // A cleared type goes back to the name or AI, which only the report knows.
+    if (type === null) return setVersion((value) => value + 1);
+    const same = (other: JobTypeTime) =>
+      other.repositoryId === job.repositoryId &&
+      other.workflow === job.workflow &&
+      other.job === job.job;
+    setReport(
+      (current) =>
+        current && {
+          ...current,
+          jobs: current.jobs.map((each) =>
+            same(each) ? { ...each, type, typeBy: "dashboard" } : each,
+          ),
+        },
+    );
+  };
 
   if (failed) return <Empty>Job types didn't load. Try again in a moment.</Empty>;
   if (!report || !summary)
@@ -86,14 +127,28 @@ export function JobTypes({ range, repository }: { range: TimeRange; repository: 
         </Empty>
       ) : (
         <>
-          <Shares summary={summary} range={range} compare={report.compare} />
+          <Shares
+            summary={summary}
+            range={range}
+            compare={report.compare}
+            custom={custom}
+            onPick={pick}
+          />
           {report.days > 1 && <Daily summary={summary} repository={repository} />}
           <TypeInside summary={summary} />
           <p className="max-w-[62ch] text-sm text-muted-foreground">
             A job named for its work, like lint or deploy, is sorted by its name.{" "}
             {report.ai
               ? "AI sorts the rest every hour. Jobs it hasn't sorted yet count as Not sorted."
-              : "AI, which sorts the rest, is off for this workspace."}
+              : "AI, which sorts the rest, is off for this workspace."}{" "}
+            To set a job's type yourself, open its type and pick one, or{" "}
+            <a
+              href={`${DOCS_URL}/dashboard/job-types`}
+              className="text-foreground underline underline-offset-4"
+            >
+              set types in relayrunner.yml
+            </a>
+            .
           </p>
         </>
       )}
@@ -107,14 +162,20 @@ function Empty({ children }: { children: React.ReactNode }) {
   );
 }
 
+type OnPick = (job: JobTypeTime, type: string | null) => Promise<void>;
+
 function Shares({
   summary,
   range,
   compare,
+  custom,
+  onPick,
 }: {
   summary: TypeSummary;
   range: TimeRange;
   compare: boolean;
+  custom: string[];
+  onPick: OnPick;
 }) {
   const [open, setOpen] = useState<TypeKey | null>(null);
   // The type under the pointer, in the bar or the table, lit in both.
@@ -223,7 +284,15 @@ function Shares({
                     </td>
                   )}
                 </tr>
-                {expanded && <TopJobs type={type} total={summary.ms} compare={compare} />}
+                {expanded && (
+                  <TopJobs
+                    type={type}
+                    total={summary.ms}
+                    compare={compare}
+                    custom={custom}
+                    onPick={onPick}
+                  />
+                )}
               </Fragment>
             );
           })}
@@ -236,15 +305,31 @@ function Shares({
 // The jobs that take the most of a type's time.
 const TOP_JOBS = 5;
 
-function TopJobs({ type, total, compare }: { type: TypeTotal; total: number; compare: boolean }) {
-  const shown = type.jobs.slice(0, TOP_JOBS);
+function TopJobs({
+  type,
+  total,
+  compare,
+  custom,
+  onPick,
+}: {
+  type: TypeTotal;
+  total: number;
+  compare: boolean;
+  custom: string[];
+  onPick: OnPick;
+}) {
+  const [all, setAll] = useState(false);
+  const shown = all ? type.jobs : type.jobs.slice(0, TOP_JOBS);
   const rest = type.jobs.length - shown.length;
   return (
     <>
       {shown.map((job) => (
-        <tr key={`${job.repository}\0${job.workflow}\0${job.job}`} className="text-ink-2">
+        <tr key={`${job.repository}\0${job.workflow}\0${job.job}`} className="group text-ink-2">
           <td className="py-1 pl-[22px]">
-            <JobName job={job} />
+            <span className="flex items-center gap-1">
+              <JobName job={job} />
+              <JobTypePicker job={job} custom={custom} onPick={(next) => onPick(job, next)} />
+            </span>
           </td>
           <td className={cn(NUMBER, "py-1")}>{minutesText(job.ms)}</td>
           <td className={cn(NUMBER, "py-1")}>{share(job.ms, total)}</td>
@@ -257,7 +342,15 @@ function TopJobs({ type, total, compare }: { type: TypeTotal; total: number; com
       ))}
       <tr className="border-b last:border-0">
         <td colSpan={6} className="pt-0.5 pb-2 pl-[22px] text-xs text-muted-foreground">
-          {rest > 0 ? `And ${plural(rest, "job")} more` : ""}
+          {rest > 0 && (
+            <button
+              type="button"
+              onClick={() => setAll(true)}
+              className="underline-offset-4 hover:text-foreground hover:underline"
+            >
+              Show {plural(rest, "more job")}
+            </button>
+          )}
         </td>
       </tr>
     </>

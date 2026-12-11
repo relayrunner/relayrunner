@@ -65,6 +65,7 @@ export const SIDEBAR = [
       "docs/dashboard/activity",
       "docs/dashboard/signals",
       "docs/dashboard/performance",
+      "docs/dashboard/job-types",
       "docs/dashboard/usage",
       "docs/dashboard/telemetry",
       "docs/dashboard/alerts",

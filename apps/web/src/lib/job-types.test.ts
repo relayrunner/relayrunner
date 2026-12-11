@@ -16,7 +16,9 @@ const report: JobTypeTimes = {
   compare: true,
   jobs: [
     {
+      repositoryId: 1,
       repository: "acme/app",
+      typeBy: null,
       workflow: "CI",
       job: "test",
       type: "test",
@@ -29,7 +31,9 @@ const report: JobTypeTimes = {
       cached: ["packages"],
     },
     {
+      repositoryId: 1,
       repository: "acme/api",
+      typeBy: null,
       workflow: "CI",
       job: "build",
       type: "build",
@@ -42,7 +46,9 @@ const report: JobTypeTimes = {
       cached: [],
     },
     {
+      repositoryId: 1,
       repository: "acme/app",
+      typeBy: null,
       workflow: null,
       job: "misc",
       type: null,
@@ -56,7 +62,9 @@ const report: JobTypeTimes = {
     },
     // Only in the window before: counts toward its type's change, not its jobs.
     {
+      repositoryId: 1,
       repository: "acme/app",
+      typeBy: null,
       workflow: "CI",
       job: "old",
       type: "test",

@@ -4,7 +4,8 @@
 import { matrixName, windowWhere } from "./job-sql.ts";
 import { DAY_MS } from "../time.ts";
 import { sql } from "drizzle-orm";
-import { jobTypeKey, readJobTypes } from "../ai/job-type.ts";
+import { jobTypeKey, readJobTypeSources } from "../ai/job-type.ts";
+import { builtInType } from "../ai/job-type-names.ts";
 import { aiAccess } from "../ai/settings.ts";
 import { type Db, schema } from "../db/index.ts";
 import { hasTrend, type ReportWindow } from "./report-window.ts";
@@ -75,7 +76,7 @@ export async function jobTypeTimes(
       from ${table}, json_each(${table.steps}) as step
       where ${windowWhere(workspaceId, new Date(start), window.to)}
       group by ${table.repositoryId}, ${table.workflowName}, ${table.name}, step.value ->> 0`),
-    readJobTypes(db, workspaceId),
+    readJobTypeSources(db, workspaceId),
     aiAccess(db, workspaceId, "job_type", now),
   ]);
 
@@ -84,11 +85,14 @@ export async function jobTypeTimes(
     const key = jobTypeKey(row.repository_id, row.workflow_name, row.name);
     let job = jobs.get(key);
     if (!job) {
+      const { type, by } = types(row.repository_id, row.workflow_name, row.name);
       job = {
+        repositoryId: row.repository_id,
         repository: row.repository,
         workflow: row.workflow_name,
         job: matrixName(row.name) ?? row.name,
-        type: types(row.repository_id, row.workflow_name, row.name),
+        type,
+        typeBy: by,
         runs: 0,
         ms: 0,
         priorMs: compare ? 0 : null,
@@ -121,7 +125,7 @@ export async function jobTypeTimes(
     if (!job) continue;
     const { parts, cached } = sortSteps(
       rows.map((row) => row.step),
-      job.type,
+      builtInType(job.type),
     );
     for (const row of rows) {
       const part = parts.get(row.step)!;

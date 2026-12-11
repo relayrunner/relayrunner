@@ -91,6 +91,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   job_count_day: "own",
   job_retry: "own",
   job_type: "own",
+  job_type_setting: "own",
   auto_job: "own",
   route_decision: "own",
   routed_job_day: "own",
