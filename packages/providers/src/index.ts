@@ -31,6 +31,7 @@ export const PROVIDER_IDS = [
   "github",
   "cloudflare",
   "modal",
+  "mock",
   "other",
 ] as const;
 
@@ -355,6 +356,15 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     labels: "relayrunner-modal-*",
     dashboardUrl: "https://modal.com/apps",
     docsUrl: "https://modal.com/docs/guide/sandboxes",
+    hidden: true,
+  },
+  // A Provider API provider (apps/api/src/sandboxes/provider-api.ts) for testing the API end to end.
+  // Hidden until it's released (`provider-api`).
+  mock: {
+    name: "Mock provider",
+    summary:
+      "A test runner cloud that implements RelayRunner's Provider API, with a Cloudflare Container per job.",
+    labels: "relayrunner-mock-*",
     hidden: true,
   },
   other: {

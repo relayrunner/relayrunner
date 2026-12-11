@@ -1,8 +1,11 @@
 import type { CatalogProvider } from "@relayrunner/providers/catalog";
+import type { SandboxProviderId } from "@relayrunner/providers/sandbox";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { app } from "../../app.ts";
 import { createDb } from "../../db/index.ts";
 import type { Env } from "../../env.ts";
+import { providerApiSettings } from "../../sandboxes/provider-api.ts";
+import { providerApiCredentials } from "../connections/provider-api-config.ts";
 import { findIntegrationProblems } from "../../operator/integration-issues.ts";
 import * as testing from "../../testing.ts";
 import { accessEnv, accessJwt } from "../../testing-access.ts";
@@ -10,7 +13,12 @@ import { accessEnv, accessJwt } from "../../testing-access.ts";
 let env: Env;
 
 beforeAll(async () => {
-  env = { ...(await testing.createTestEnv()), ...accessEnv };
+  env = {
+    ...(await testing.createTestEnv()),
+    ...accessEnv,
+    // Seals the Provider API key; 32 bytes, base64.
+    PROVIDER_TOKEN_KEY: { get: async () => btoa("k".repeat(32)) },
+  } as Env;
 });
 
 afterEach(() => vi.unstubAllGlobals());
@@ -279,5 +287,52 @@ describe("/api/provider-account", () => {
       );
       expect(res.status).toBe(403);
     });
+  });
+
+  test("owners save the API base URL and key; and the key never comes back", async () => {
+    const { workspace, cookie } = await providerWorkspace("ubicloud");
+    const empty = await account(cookie, undefined, "GET", "/api");
+    expect(await empty.json()).toEqual({ baseUrl: null, keyHint: null, updatedAt: null });
+    // The first save needs a key, and only https.
+    const url = "https://api.ubicloud.example/v1/relayrunner/";
+    expect((await account(cookie, { baseUrl: url }, "PUT", "/api")).status).toBe(400);
+    expect(
+      (await account(cookie, { baseUrl: "http://plain", apiKey: "sk_1" }, "PUT", "/api")).status,
+    ).toBe(400);
+    const res = await account(cookie, { baseUrl: url, apiKey: "sk_test_abcd1234" }, "PUT", "/api");
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toMatchObject({
+      baseUrl: "https://api.ubicloud.example/v1/relayrunner",
+      keyHint: "1234",
+    });
+    expect(JSON.stringify(body)).not.toContain("sk_test");
+    const db = createDb(env.DB);
+    expect(await providerApiCredentials(db, env, "ubicloud")).toEqual({
+      baseUrl: "https://api.ubicloud.example/v1/relayrunner",
+      key: "sk_test_abcd1234",
+    });
+    // Runner starts read it from here, ahead of any Worker secret.
+    expect(await providerApiSettings(env, db, "ubicloud" as SandboxProviderId)).toEqual({
+      baseUrl: "https://api.ubicloud.example/v1/relayrunner",
+      key: "sk_test_abcd1234",
+    });
+    // A blank key keeps the saved one.
+    await account(cookie, { baseUrl: "https://other.example" }, "PUT", "/api");
+    expect(await providerApiCredentials(db, env, "ubicloud")).toEqual({
+      baseUrl: "https://other.example",
+      key: "sk_test_abcd1234",
+    });
+    const events = await env.DB.prepare(
+      "select data from activity_event where workspace_id = ? and type = 'settings.provider_listing'",
+    )
+      .bind(workspace.id)
+      .all<{ data: string }>();
+    expect(events.results.map((row) => JSON.parse(row.data).change)).toEqual(["api", "api"]);
+    const member = await testing.joinWorkspace(env, workspace.id, "member");
+    expect((await account(member.cookie, undefined, "GET", "/api")).status).toBe(200);
+    expect(
+      (await account(member.cookie, { baseUrl: url, apiKey: "x" }, "PUT", "/api")).status,
+    ).toBe(403);
   });
 });
