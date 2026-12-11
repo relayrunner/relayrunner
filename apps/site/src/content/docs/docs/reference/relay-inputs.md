@@ -102,6 +102,7 @@ jobs:
 - A job whose relay names its labels shows under **Jobs** as set in its workflow file. Its size and runner stay in the file.
 - A job shows under **Jobs** once it has run with the RelayRunner GitHub App installed.
 - Auto sizes are Linux x64 unless the relay sets `os` or `arch`.
+- **Linux jobs run Ubuntu 24.04** on every provider, GitHub included (`ubuntu-24.04`, not `ubuntu-latest`, which is 26.04), so a job gets the same image wherever it lands. For 26.04, name the label in the relay.
 
 ## Several jobs from one relay
 
