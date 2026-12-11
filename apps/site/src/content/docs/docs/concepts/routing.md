@@ -47,6 +47,8 @@ If your machines are busy and nothing else fits, the job waits for one. See [Whe
 
 The self-hosted step takes a machine that is online, idle, not paused, has every `machine` label, and is shared with whoever started the job. Your own machines come first for your jobs. A machine takes jobs while it has a free slot (see [Jobs at once](/docs/runners/self-hosted#jobs-at-once)).
 
+A runner you added from GitHub also takes jobs whose `runs-on` names its labels directly. When GitHub already has such a job queued for an idle runner, the Router counts that runner as busy, since GitHub is about to give it the older job. When two or more added runners fit a job, the job asks for a shared `rr-pool-` label on all of them, so whichever is free first takes it.
+
 ## Rules that always apply
 
 - **Public repos never run on machines.** The self-hosted step is skipped for them.
