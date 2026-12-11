@@ -11,17 +11,16 @@ final class HealthWatch {
 
   private(set) var health = MachineHealth()
 
-  @ObservationIgnored private var timer: Timer?
+  @ObservationIgnored private var afterJob: DispatchWorkItem?
   @ObservationIgnored private var askedAt: Date?
   @ObservationIgnored private var asking = false
 
   /// Checks every few minutes from launch. Each check does nothing while the Mac is off.
   func start() {
-    let timer = Timer(timeInterval: 5 * 60, repeats: true) { [weak self] _ in
-      MainActor.assumeIsolated { self?.check() }
+    let timer = Timer(timeInterval: 5 * 60, repeats: true) { _ in
+      MainActor.assumeIsolated { HealthWatch.shared.check() }
     }
     RunLoop.main.add(timer, forMode: .common)
-    self.timer = timer
   }
 
   /// Checks the disk now, and asks the gateway unless it did in the last minute. `force` asks
@@ -31,7 +30,8 @@ final class HealthWatch {
       set(MachineHealth())
       return
     }
-    set(MachineHealth(skips: health.skips, freeDiskMB: Self.freeDiskMB()))
+    let freeDiskMB = Self.freeDiskMB()
+    set(MachineHealth(skips: health.skips, freeDiskMB: freeDiskMB))
     guard !asking, force || askedAt.map({ Date().timeIntervalSince($0) >= 60 }) ?? true else { return }
     asking = true
     askedAt = Date()
@@ -42,14 +42,18 @@ final class HealthWatch {
         let skips = MachineHealth.skips(whoami: output.stdout),
         Connection.shared.isOn
       else { return }
-      set(MachineHealth(skips: skips, freeDiskMB: Self.freeDiskMB()))
+      set(MachineHealth(skips: skips, freeDiskMB: freeDiskMB))
     }
   }
 
-  /// After a job ends, since that's what makes a workspace skip this Mac or take it back. The
-  /// gateway hears from GitHub a little after the job ends here.
+  /// After jobs end, since that's what makes a workspace skip this Mac or take it back. The
+  /// gateway hears from GitHub a little after a job ends here, and jobs that end close together
+  /// make one check.
   func checkAfterJob() {
-    DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in self?.check(force: true) }
+    afterJob?.cancel()
+    let work = DispatchWorkItem { HealthWatch.shared.check(force: true) }
+    afterJob = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: work)
   }
 
   private func set(_ next: MachineHealth) {

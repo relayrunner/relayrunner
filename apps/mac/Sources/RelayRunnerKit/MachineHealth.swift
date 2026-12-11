@@ -23,15 +23,15 @@ public struct MachineHealth: Equatable {
 
   /// Under this much free disk, in MB, jobs start to fail. The dashboard warns at the same mark
   /// (LOW_DISK_MB in packages/api-types).
-  public static let lowDiskMB: Int64 = 5 * 1024
+  public static let warnBelowMB: Int64 = 5 * 1024
 
   public var skips: [Skip] = []
-  /// Free disk in MB where jobs run, when it's under `lowDiskMB`.
+  /// Free disk in MB where jobs run, when it's under `warnBelowMB`.
   public var lowDiskMB: Int64?
 
   public init(skips: [Skip] = [], freeDiskMB: Int64? = nil) {
     self.skips = skips
-    lowDiskMB = freeDiskMB.flatMap { $0 < Self.lowDiskMB ? $0 : nil }
+    lowDiskMB = freeDiskMB.flatMap { $0 < Self.warnBelowMB ? $0 : nil }
   }
 
   public var isEmpty: Bool { skips.isEmpty && lowDiskMB == nil }

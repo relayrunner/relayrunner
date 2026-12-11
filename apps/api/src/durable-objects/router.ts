@@ -1086,6 +1086,14 @@ export class Router extends DurableObject<Env> {
     return skipped;
   }
 
+  /** Whether this Router skips one machine now, for that machine's own `whoami`. */
+  async machineSkip(machineId: string): Promise<UnhealthyMachine | null> {
+    const state = await this.ctx.storage.get<MachineHealth>(MACHINE_HEALTH_KEY + machineId);
+    if (state?.trippedAt == null) return null;
+    const { cause, failures, retryAt } = state;
+    return { cause, failures, retryAt };
+  }
+
   /**
    * "Try again now": the machine's next job goes as its trial, without waiting for the timer. It
    * stays listed until a job gets past setup there.

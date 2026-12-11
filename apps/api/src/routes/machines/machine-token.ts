@@ -93,14 +93,13 @@ export const machineTokenRoutes = new Hono<MachineEnv>()
   .get("/me", async (c) => {
     const { machine, machineDb: db } = c.var;
 
-    const [{ workspace, workspaces }, [enrolledBy], status] = await Promise.all([
-      presentMachineWorkspaces(db, machine),
+    const loadingWorkspaces = presentMachineWorkspaces(db, machine);
+    const [{ workspace, workspaces }, skipped, [enrolledBy], status, paused] = await Promise.all([
+      loadingWorkspaces,
+      loadingWorkspaces.then(({ workspaces }) => skippedIn(c.env, machine.id, workspaces)),
       machineOwner(db, machine),
       c.env.MACHINE_LINK.getByName(machine.id).status(),
-    ]);
-    const [paused, skipped] = await Promise.all([
       pausedByName(db, machine),
-      skippedIn(c.env, machine.id, workspaces),
     ]);
     return c.json({
       machine: { ...presentMachine(machine, paused), status },
@@ -304,7 +303,7 @@ async function skippedIn(env: Env, machineId: string, workspaces: { id: string; 
   const found = await Promise.all(
     workspaces.map(async ({ id, name }) => {
       try {
-        const health = (await env.ROUTER.getByName(id).unhealthyMachines())[machineId];
+        const health = await env.ROUTER.getByName(id).machineSkip(machineId);
         return health ? { workspaceId: id, workspace: name, ...health } : null;
       } catch {
         return null;

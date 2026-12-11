@@ -587,6 +587,7 @@ describe("Router: runners added from a repo", () => {
         },
       ]);
       expect(await router.unhealthyMachines()).toMatchObject({ gh1: { cause: "disk_full" } });
+      expect(await router.machineSkip("gh1")).toMatchObject({ cause: "disk_full", failures: 1 });
       vi.useFakeTimers({ now: Date.now() + 11 * 60_000, toFake: ["Date"] });
       try {
         expect((await router.route(withGithub(4))).runner).toBe("rr-runner-0a1b2c3d");
@@ -605,6 +606,7 @@ describe("Router: runners added from a repo", () => {
       await router.machineJobEnded("gh1", { passed: true });
       expect((await router.route(withGithub(7))).runner).toBe("rr-runner-0a1b2c3d");
       expect(await router.unhealthyMachines()).toEqual({});
+      expect(await router.machineSkip("gh1")).toBeNull();
     });
 
     test("Try again now sends it the next job as its trial", async () => {

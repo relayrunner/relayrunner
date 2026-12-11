@@ -1552,13 +1552,12 @@ describe("a machine looking itself up", () => {
 
   test("says which workspaces skip the machine for failing jobs in setup", async () => {
     const { token, machine, workspaceId } = await enroll("me-skipped", "full-disk");
-    const unhealthyMachines = vi.fn(async () => ({
-      [machine.id]: { cause: "disk_full" as const, failures: 1, retryAt: 42 },
-      "some-other-machine": { cause: "setup_failed" as const, failures: 3, retryAt: 7 },
-    }));
+    const machineSkip = vi.fn(async (id: string) =>
+      id === machine.id ? { cause: "disk_full" as const, failures: 1, retryAt: 42 } : null,
+    );
     const skipping = {
       ...env,
-      ROUTER: { getByName: () => ({ unhealthyMachines }) } as unknown as Env["ROUTER"],
+      ROUTER: { getByName: () => ({ machineSkip }) } as unknown as Env["ROUTER"],
     };
     const headers = { authorization: `Bearer ${token}` };
     const body = (await (await app.request("/api/machines/me", { headers }, skipping)).json()) as {
