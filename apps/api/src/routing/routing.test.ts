@@ -1233,7 +1233,7 @@ describe("decideRoute", () => {
       });
       const alone = await decideRoute(order("boat"), { ...job, github: [], private: false }, free);
       expect(alone.runner === null && alone.reason).toBe(
-        "No runner available: Boat's account doesn't allow this public repo's run.",
+        "No runner available: Boat runs a public repo's jobs only when its connection shows the account allows them.",
       );
     });
 

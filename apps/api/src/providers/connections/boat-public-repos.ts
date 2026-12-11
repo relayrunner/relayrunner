@@ -7,16 +7,14 @@
 // connection. Without one, or when the read fails, the step skips the job as before, since Boat
 // would refuse it and the job would sit queued.
 import type { Db } from "../../db/index.ts";
-import { boatCiInstalls } from "./billing/boat.ts";
+import type { RunStarters } from "../../ingest/job-starters.ts";
+import { sameLogin } from "../../routing/routing.ts";
+import { type BoatCiInstall, boatCiInstalls } from "./billing/boat.ts";
 import { readWithBoat } from "./boat-limits.ts";
 import type { OAuthEnv } from "./boat-oauth.ts";
 
 /** A GitHub account's public-repo setting on Boat. */
-export interface BoatPublicRepos {
-  allow: boolean;
-  /** The GitHub users whose runs may use Boat; empty means anyone. */
-  users: string[];
-}
+export type BoatPublicRepos = Pick<BoatCiInstall, "allowPublicRepos" | "publicRepoUsers">;
 
 /** `account`'s public-repo setting on the workspace's Boat, or null when it can't be read. */
 export async function readBoatPublicRepos(
@@ -34,23 +32,20 @@ export async function readBoatPublicRepos(
     (ctx) => boatCiInstalls(ctx, account),
     fetcher,
   );
-  const install = installs?.[0];
-  return install ? { allow: install.allowPublicRepos, users: install.publicRepoUsers } : null;
+  return installs?.[0] ?? null;
 }
 
-type Starter = { login: string } | null;
-
-/** Whether Boat would run a public repo's job, by the account's setting and who started it. */
+/**
+ * Whether Boat would run a public repo's job, by the account's setting and who started the run
+ * (`github.actor`) and this attempt (`github.triggering_actor`, the run's own on a first attempt).
+ */
 export function boatTakesPublicRun(
   setting: BoatPublicRepos | null,
-  // Who started the run (`github.actor`) and this attempt (`github.triggering_actor`).
-  { startedBy, triggeredBy }: { startedBy: Starter; triggeredBy: Starter },
+  { startedBy, triggeredBy }: RunStarters,
 ): boolean {
-  if (!setting?.allow) return false;
-  if (setting.users.length === 0) return true;
-  const listed = (login: string) =>
-    setting.users.some((user) => user.toLowerCase() === login.toLowerCase());
-  // A first attempt's triggering actor is the run's own.
-  const starter = triggeredBy ?? startedBy;
-  return !!startedBy && !!starter && listed(startedBy.login) && listed(starter.login);
+  if (!setting?.allowPublicRepos) return false;
+  const users = setting.publicRepoUsers;
+  if (users.length === 0) return true;
+  const listed = (login: string) => users.some((user) => sameLogin(user, login));
+  return !!startedBy && listed(startedBy.login) && listed((triggeredBy ?? startedBy).login);
 }

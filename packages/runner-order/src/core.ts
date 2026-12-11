@@ -206,7 +206,7 @@ export const publicRepoText = (key: RunnerKey) =>
   key === "machine"
     ? "public repos never run on self-hosted machines"
     : key === "boat"
-      ? "Boat's account doesn't allow this public repo's run"
+      ? "Boat runs a public repo's jobs only when its connection shows the account allows them"
       : `${RUNNER_LABELS[key]} doesn't run public repos`;
 
 /** Why a hosted provider's step skipped a personal account's job: it only serves organizations. */
