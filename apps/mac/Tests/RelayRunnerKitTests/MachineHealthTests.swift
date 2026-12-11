@@ -3,20 +3,6 @@ import RelayRunnerKit
 import XCTest
 
 final class MachineHealthTests: XCTestCase {
-  func testReadsSkipsFromWhoami() {
-    let json = #"""
-      {"status":"ok","machine":{"id":"m_1"},"skipped":[
-        {"workspaceId":"ws_1","workspace":"Acme","cause":"disk_full","failures":1,"retryAt":42}
-      ]}
-      """#
-    let skips = MachineHealth.skips(whoami: Data(json.utf8))
-    XCTAssertEqual(skips, [MachineHealth.Skip(workspace: "Acme", cause: "disk_full", failures: 1, retryAt: 42)])
-    // A gateway older than `skipped`.
-    XCTAssertEqual(MachineHealth.skips(whoami: Data(#"{"status":"ok"}"#.utf8)), [])
-    XCTAssertNil(MachineHealth.skips(whoami: Data(#"{"status":"unverified","reason":"offline"}"#.utf8)))
-    XCTAssertNil(MachineHealth.skips(whoami: Data("nope".utf8)))
-  }
-
   func testWarnsOnlyUnderLowDisk() {
     XCTAssertTrue(MachineHealth(freeDiskMB: 6 * 1024).isEmpty)
     XCTAssertTrue(MachineHealth(freeDiskMB: nil).isEmpty)

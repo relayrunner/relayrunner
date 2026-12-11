@@ -89,7 +89,7 @@ extension Connection {
   /// while it's on but jobs won't come or can fail (HealthWatch).
   var menuBarImage: NSImage {
     RobotHead.menuBarImage(
-      faded: phase != .online || paused, busy: !jobs.isEmpty, warning: isOn && !HealthWatch.shared.health.isEmpty)
+      faded: phase != .online || paused, busy: !jobs.isEmpty, warning: !HealthWatch.shared.health.isEmpty)
   }
 
   /// The line beside the switch.

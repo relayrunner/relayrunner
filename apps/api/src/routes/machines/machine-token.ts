@@ -37,7 +37,6 @@ import { feedbackBodyLimit, invalid, MachineFeedbackBody, saveFeedback } from ".
 import { type MachineEnv, requireMachine } from "../../middleware/machine.ts";
 import { machineEvaluationRoutes } from "./machine-evaluations.ts";
 import { recordEvent } from "../../ingest/activity-log.ts";
-import type { Env } from "../../env.ts";
 
 // Routes a machine calls as itself, with its token: `Authorization: Bearer rrm_…`. A missing,
 // unknown or revoked token gets a 401 (requireMachine), before /connect's WebSocket upgrade too.
@@ -93,12 +92,13 @@ export const machineTokenRoutes = new Hono<MachineEnv>()
   .get("/me", async (c) => {
     const { machine, machineDb: db } = c.var;
 
-    const loadingWorkspaces = presentMachineWorkspaces(db, machine);
-    const [{ workspace, workspaces }, skipped, [enrolledBy], status, paused] = await Promise.all([
-      loadingWorkspaces,
-      loadingWorkspaces.then(({ workspaces }) => skippedIn(c.env, machine.id, workspaces)),
+    const link = c.env.MACHINE_LINK.getByName(machine.id);
+    const [{ workspace, workspaces }, [enrolledBy], status, skipped, paused] = await Promise.all([
+      presentMachineWorkspaces(db, machine),
       machineOwner(db, machine),
-      c.env.MACHINE_LINK.getByName(machine.id).status(),
+      link.status(),
+      // Workspaces whose Router stopped sending it jobs (MachineLink.setSkipped).
+      link.skipped(machine.id),
       pausedByName(db, machine),
     ]);
     return c.json({
@@ -292,23 +292,4 @@ async function presentWorkspaceChoice(
     workspaces: mine.filter((workspace) => listed.has(workspace.id)),
     others: mine.filter((workspace) => !listed.has(workspace.id)),
   };
-}
-
-/**
- * The workspaces whose Router skips this machine because its jobs keep failing in setup
- * (src/routing/machine-health.ts), for `whoami` and RelayRunner for Mac, which warns that jobs
- * won't come. A Router that can't be asked counts as not skipping.
- */
-async function skippedIn(env: Env, machineId: string, workspaces: { id: string; name: string }[]) {
-  const found = await Promise.all(
-    workspaces.map(async ({ id, name }) => {
-      try {
-        const health = await env.ROUTER.getByName(id).machineSkip(machineId);
-        return health ? { workspaceId: id, workspace: name, ...health } : null;
-      } catch {
-        return null;
-      }
-    }),
-  );
-  return found.filter((skip) => skip !== null);
 }

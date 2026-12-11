@@ -74,7 +74,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
   func menuWillOpen(_ menu: NSMenu) {
     isOpen = true
     connection.refreshStats()
-    HealthWatch.shared.check()
+    HealthWatch.shared.checkDisk()
     fitHeader()
   }
 

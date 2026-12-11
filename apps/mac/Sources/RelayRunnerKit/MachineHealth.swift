@@ -1,10 +1,10 @@
 import Foundation
 
 /// Why this Mac is on but jobs won't come or won't finish: a workspace's Router skips it after its
-/// jobs kept failing in setup (`skipped` in `relayrunner whoami --json`), or its disk is nearly
-/// full. The menu bar icon shows a warning while there is any.
+/// jobs kept failing in setup (`skipped` in `connect`'s state, which the gateway sends as it
+/// changes), or its disk is nearly full. The menu bar icon shows a warning while there is any.
 public struct MachineHealth: Equatable {
-  /// A workspace whose Router skips this Mac (apps/api/src/routing/machine-health.ts).
+  /// A workspace whose Router skips this Mac (SkippedMessage in packages/machine-protocol).
   public struct Skip: Equatable, Decodable {
     public var workspace: String
     /// "disk_full", or "setup_failed" after `failures` jobs in a row failed in "Set up job".
@@ -35,19 +35,6 @@ public struct MachineHealth: Equatable {
   }
 
   public var isEmpty: Bool { skips.isEmpty && lowDiskMB == nil }
-
-  /// The skips in `relayrunner whoami --json`. Nil when whoami couldn't ask the gateway; empty
-  /// when nothing skips this Mac, or the gateway is older than the field.
-  public static func skips(whoami data: Data) -> [Skip]? {
-    struct Whoami: Decodable {
-      var status: String
-      var skipped: [Skip]?
-    }
-    guard let whoami = try? JSONDecoder().decode(Whoami.self, from: data), whoami.status == "ok" else {
-      return nil
-    }
-    return whoami.skipped ?? []
-  }
 
   /// What the menu says, one line each, worst first. `time` formats a trial's time.
   public func lines(now: Date = Date(), time: (Date) -> String) -> [String] {

@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { DisconnectReason } from "@relayrunner/activity";
 import { recordMachineEvent } from "../reports/activity.ts";
 import { createDb, schema } from "../db/index.ts";
@@ -9,6 +9,7 @@ import {
   PROTOCOL_VERSION,
   type JobMessage,
   type QueueEntry,
+  type Skip,
 } from "@relayrunner/machine-protocol";
 import { workspaceInstallationToken } from "../github/workspace-token.ts";
 import { deleteRunner, runnerOnline, type RunnerScope } from "../github/runners-api.ts";
@@ -56,6 +57,9 @@ export type RunResult = "sent" | "already_sent" | "offline" | "wrong_place";
 
 // What MachineLink keeps for a route it handed to the machine, until the machine says the job is
 // over. Its presence stops a redelivered webhook from minting a second runner.
+// What a workspace's Router says when it skips this machine; the name is read when sent.
+export type StoredSkip = Omit<Skip, "workspace">;
+
 interface SentRoute {
   workspaceId: string;
   // The job it was sent for. A re-run routed again on the same route is another job.
@@ -86,6 +90,8 @@ const WAITING_KEY = "waiting:";
 // When jobs that fit here went elsewhere because every slot was busy (spilled), for an hour.
 const SPILLED_KEY = "spilled";
 const SPILLED_FOR_MS = 60 * 60_000;
+// Each workspace whose Router skips this machine (setSkipped), by workspace id.
+const SKIPPED_KEY = "skipped:";
 // How many waiting jobs the CLI hears about by name (WaitingMessage.queue).
 const QUEUE_SHOWN = 5;
 
@@ -155,6 +161,10 @@ export class MachineLink extends DurableObject<Env> {
       });
       const machine = await saveHello(db, session.machineId, outcome.state.hello);
       if (machine?.pausedAt) ws.send(pausedFrame(true, await pausedByName(db, machine)));
+      if (outcome.state.hello.hearsSkipped) {
+        const skipped = await this.skipped(session.machineId);
+        if (skipped.length > 0 && ws.readyState === WebSocket.OPEN) ws.send(skippedFrame(skipped));
+      }
       if (outcome.state.hello.hearsWaiting) {
         const waiting = await this.waiting();
         if ((waiting.jobs > 0 || waiting.spilled.length > 0) && ws.readyState === WebSocket.OPEN)
@@ -512,6 +522,42 @@ export class MachineLink extends DurableObject<Env> {
     return { jobs, queue: queue.slice(0, QUEUE_SHOWN), spilled: recent(spilled ?? [], Date.now()) };
   }
 
+  /**
+   * Notes whether a workspace's Router skips this machine for failing jobs in setup
+   * (Router.machineJobEnded), and tells the machine's CLI, if it's online and reads `skipped`.
+   */
+  async setSkipped(machineId: string, workspaceId: string, skip: StoredSkip | null): Promise<void> {
+    if (skip) await this.ctx.storage.put(SKIPPED_KEY + workspaceId, skip);
+    else await this.ctx.storage.delete(SKIPPED_KEY + workspaceId);
+    const ws = this.onlineSocket();
+    if (ws && attachment(ws)?.hello?.hearsSkipped)
+      ws.send(skippedFrame(await this.skipped(machineId)));
+  }
+
+  /**
+   * Every workspace that skips this machine now, by name, for its CLI and `whoami`. Only the
+   * workspaces it's still in: one it left sends it no trial job that would clear the skip.
+   */
+  async skipped(machineId: string): Promise<Skip[]> {
+    const stored = await this.ctx.storage.list<StoredSkip>({ prefix: SKIPPED_KEY });
+    if (stored.size === 0) return [];
+    const ids = [...stored.keys()].map((key) => key.slice(SKIPPED_KEY.length));
+    const inWorkspaces = await createDb(this.env.DB)
+      .select({ id: schema.workspace.id, name: schema.workspace.name })
+      .from(schema.machineWorkspace)
+      .innerJoin(schema.workspace, eq(schema.workspace.id, schema.machineWorkspace.workspaceId))
+      .where(
+        and(
+          eq(schema.machineWorkspace.machineId, machineId),
+          inArray(schema.machineWorkspace.workspaceId, ids),
+        ),
+      );
+    return inWorkspaces.map(({ id, name }) => ({
+      workspace: name,
+      ...stored.get(SKIPPED_KEY + id)!,
+    }));
+  }
+
   /** Closes the machine's socket for good. DELETE /api/machines/:id calls this on revoke. */
   async revoke(): Promise<void> {
     for (const ws of this.ctx.getWebSockets().filter(isOpen)) {
@@ -614,6 +660,10 @@ export class MachineLink extends DurableObject<Env> {
       .set({ lastSeenAt: new Date() })
       .where(eq(schema.machine.id, machineId));
   }
+}
+
+function skippedFrame(skipped: Skip[]): string {
+  return encodeMessage({ v: PROTOCOL_VERSION, type: "skipped", skipped });
 }
 
 function waitingFrame(waiting: { jobs: number; queue: QueueEntry[]; spilled: number[] }): string {

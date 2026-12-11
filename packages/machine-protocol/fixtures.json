@@ -21,6 +21,7 @@
       },
       "rotatesToken": true,
       "hearsWaiting": true,
+      "hearsSkipped": true,
       "slots": 2,
       "isolated": { "os": "linux", "arch": "arm64" },
       "vm": { "cpus": 4, "memoryGb": 8, "cacheGb": 10, "dockerCacheGb": 10 }
@@ -96,6 +97,14 @@
       "spilled": [1763481000000]
     },
     "waitingCountOnly": { "v": 1, "type": "waiting", "jobs": 1 },
+    "skipped": {
+      "v": 1,
+      "type": "skipped",
+      "skipped": [
+        { "workspace": "Acme", "cause": "disk_full", "failures": 1, "retryAt": 1763482200000 }
+      ]
+    },
+    "skippedNone": { "v": 1, "type": "skipped", "skipped": [] },
     "error": {
       "v": 1,
       "type": "error",

@@ -5,7 +5,7 @@ use crate::credentials::{self, Credentials};
 use crate::events::{self, Event, State};
 use crate::protocol::{
     Disk, GatewayMessage, Hello, JobState, JobUpdate, MachineMessage, QueueEntry,
-    RunJob as JobInfo, parse_gateway,
+    RunJob as JobInfo, Skip, parse_gateway,
 };
 use futures_util::{SinkExt, StreamExt};
 use std::collections::BTreeSet;
@@ -83,6 +83,9 @@ struct Live {
     queue: Vec<QueueEntry>,
     /// When jobs in the last hour went elsewhere because every slot was busy, in ms since the epoch.
     spilled: Vec<u64>,
+    /// Workspaces that stopped sending jobs here, as the gateway last said. None while not
+    /// connected: it says again after hello.
+    skipped: Vec<Skip>,
 }
 
 struct Conn {
@@ -101,6 +104,13 @@ struct Conn {
 impl Conn {
     fn emit(&mut self, event: Event) {
         say(&event, self.slotted());
+        if let Event::Skipped { skipped } = &event
+            && skipped.is_empty()
+            && !self.live.skipped.is_empty()
+        {
+            let at = crate::events::local_time();
+            crate::ui::success(&format!("{at} Jobs come here again."));
+        }
         let mut next = self.live.clone();
         match event {
             Event::Connecting { .. } if next.link == "online" => next.link = "reconnecting",
@@ -109,7 +119,9 @@ impl Conn {
                 next.link = "reconnecting";
                 next.waiting = 0;
                 next.queue.clear();
+                next.skipped.clear();
             }
+            Event::Skipped { ref skipped } => next.skipped.clone_from(skipped),
             Event::Waiting {
                 jobs,
                 queue,
@@ -139,6 +151,7 @@ impl Conn {
                 queue: self.live.queue.clone(),
                 spilled: self.live.spilled.clone(),
                 slots: self.options.hello.slots,
+                skipped: self.live.skipped.clone(),
             }),
             false,
         );
@@ -297,6 +310,11 @@ fn say(event: &Event, slotted: bool) {
                 ui::success(&format!("{at} Resumed{by}. Waiting for jobs."));
             }
         }
+        Event::Skipped { skipped } => {
+            for skip in skipped {
+                ui::warn(&format!("{at} {}", skip.describe()));
+            }
+        }
         Event::TokenNotSaved { message } => ui::warn(&format!(
             "{at} Couldn't save the machine's new token ({message}). Keeping the old one."
         )),
@@ -367,6 +385,7 @@ pub async fn run(options: Options) -> End {
             waiting: 0,
             queue: Vec::new(),
             spilled: Vec::new(),
+            skipped: Vec::new(),
         },
         jobs_tx,
         gateway_error: String::new(),
@@ -521,6 +540,10 @@ async fn session(
                     }
                     Ok(GatewayMessage::Waiting { jobs, queue, spilled }) => {
                         conn.emit(Event::Waiting { jobs, queue, spilled });
+                        None
+                    }
+                    Ok(GatewayMessage::Skipped { skipped }) => {
+                        conn.emit(Event::Skipped { skipped });
                         None
                     }
                     Ok(GatewayMessage::Paused { paused, by }) => {

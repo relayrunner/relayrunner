@@ -27,6 +27,7 @@ const links = new Map<string, ReturnType<typeof fakeLink>>();
 function fakeLink() {
   return {
     status: vi.fn(async () => ({ online: false, state: null, connectedAt: null })),
+    skipped: vi.fn(async (_machineId: string): Promise<unknown[]> => []),
     revoke: vi.fn(async () => {}),
     notifyPaused: vi.fn(async (_paused: boolean, _by: string | null) => {}),
     fetch: vi.fn(async (_request: Request) => new Response("upgraded")),
@@ -1550,24 +1551,15 @@ describe("a machine looking itself up", () => {
     expect(body.enrolledBy).toMatchObject({ name: expect.any(String), email: expect.any(String) });
   });
 
-  test("says which workspaces skip the machine for failing jobs in setup", async () => {
-    const { token, machine, workspaceId } = await enroll("me-skipped", "full-disk");
-    const machineSkip = vi.fn(async (id: string) =>
-      id === machine.id ? { cause: "disk_full" as const, failures: 1, retryAt: 42 } : null,
-    );
-    const skipping = {
-      ...env,
-      ROUTER: { getByName: () => ({ machineSkip }) } as unknown as Env["ROUTER"],
-    };
-    const headers = { authorization: `Bearer ${token}` };
-    const body = (await (await app.request("/api/machines/me", { headers }, skipping)).json()) as {
+  test("says which workspaces skip the machine, as its link has them", async () => {
+    const { token, machine } = await enroll("me-skipped", "full-disk");
+    const skip = { workspace: "me-skipped", cause: "disk_full", failures: 1, retryAt: 42 };
+    link(machine.id).skipped.mockResolvedValue([skip]);
+    const body = (await (await me({ authorization: `Bearer ${token}` })).json()) as {
       skipped: unknown[];
     };
-    expect(body.skipped).toEqual([
-      { workspaceId, workspace: "me-skipped", cause: "disk_full", failures: 1, retryAt: 42 },
-    ]);
-    // Without a Router to ask (as in this test env) the machine counts as not skipped.
-    expect(((await (await me(headers)).json()) as { skipped: unknown[] }).skipped).toEqual([]);
+    expect(body.skipped).toEqual([skip]);
+    expect(link(machine.id).skipped).toHaveBeenCalledWith(machine.id);
   });
 
   test("rejects a missing, unknown, user or revoked token", async () => {

@@ -30,6 +30,8 @@ final class Connection {
   private(set) var spilled: [Double] = []
   /// How many jobs this Mac runs at once, once `connect` says.
   private(set) var slots: Int?
+  /// Workspaces that stopped sending jobs to this Mac, as the gateway last said.
+  private(set) var skipped: [MachineHealth.Skip] = []
   private(set) var repos: [String: String] = [:]
   private(set) var running: [String: Running] = [:]
   /// When a timed pause ends. Nil when it isn't paused for a while.
@@ -201,7 +203,6 @@ final class Connection {
       self.server = server
       signIn = nil
     case .state(let state):
-      let wasOnline = phase == .online
       if phase != .stopping {
         switch state.link {
         case .connecting: phase = .connecting
@@ -214,6 +215,7 @@ final class Connection {
       waiting = state.waiting
       spilled = state.spilled
       if let count = state.slots { slots = count }
+      if state.skipped != skipped { skipped = state.skipped }
       repos = repos.filter { state.jobs.contains($0.key) }
       running = running.filter { state.jobs.contains($0.key) }
       // Resumed from the dashboard or the CLI: the timed pause is over too.
@@ -222,14 +224,12 @@ final class Connection {
       quitIfIdle()
       restartIfIdle()
       finishAllowing(state)
-      if !wasOnline && phase == .online { HealthWatch.shared.check(force: true) }
     case .run(let routeId, _, let job):
       running[routeId] = Running(job: job, startedAt: Date())
       if let job { repos[routeId] = job.repo }
     case .jobRepo(let routeId, let repo):
       if running[routeId]?.job == nil { repos[routeId] = repo }
     case .jobResult(let routeId, let job, let result):
-      HealthWatch.shared.checkAfterJob()
       if result == "Failed" {
         let known = running[routeId]?.job
         Notifications.shared.jobFailed(job: known?.name ?? job, repo: repos[routeId], url: known?.url, server: server)
@@ -256,7 +256,7 @@ final class Connection {
     repos = [:]
     running = [:]
     signIn = nil
-    HealthWatch.shared.check()
+    skipped = []
     quitIfIdle()
     if raise == .restarting {
       raise = .starting
