@@ -682,7 +682,7 @@ async function startSandboxRunner(
   const connected =
     !!workspaceId &&
     !!namespace &&
-    (await sandboxAdapter(sandbox.provider).connected(createDb(env.DB), workspaceId));
+    (await sandboxAdapter(sandbox.provider).connected(createDb(env.DB), workspaceId, env));
   const handled = { handler: "sandbox_job", provider: sandbox.provider, allowed: connected };
   // A routed job that's over frees its sandbox in the workspace's pool count right away, rather
   // than at its runner's next check a minute later (Router.sandboxPick).
