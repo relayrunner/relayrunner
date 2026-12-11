@@ -43,6 +43,10 @@ export interface Env extends AccessEnv {
   // Test accounts that aren't operators, left out of operator pings: GitHub user ids,
   // comma-separated (wrangler.jsonc vars).
   OPERATOR_PINGS_IGNORE_GITHUB_IDS?: string;
+  // Optional: a Claude Code routine's API trigger (fire URL and its token, Worker secrets) that each new
+  // piece of feedback starts a triage session on (src/operator/feedback-routine.ts). Unset, nothing is sent.
+  FEEDBACK_ROUTINE_URL?: string;
+  FEEDBACK_ROUTINE_TOKEN?: string;
   // PostHog project token for the server-side product events (src/operator/product-events.ts). Public, so
   // it's a wrangler.jsonc var; unset, no events are sent.
   POSTHOG_TOKEN?: string;

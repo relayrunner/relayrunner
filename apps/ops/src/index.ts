@@ -18,6 +18,7 @@ import {
 import { AppError } from "@relayrunner/errors";
 import { opsApi } from "./api.ts";
 import type { Env } from "./env.ts";
+import { registerEvents } from "./events.ts";
 import { registerTools } from "./tools.ts";
 
 const RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource";
@@ -64,6 +65,7 @@ export default {
         { instructions: INSTRUCTIONS },
       );
       registerTools(server, api);
+      registerEvents(server, api);
       return server;
     };
     // 2025-era clients: the stateless JSON transport, as apps/agents does.

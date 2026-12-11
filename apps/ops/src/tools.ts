@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { AppError, describeError } from "@relayrunner/errors";
 import { z } from "zod";
 import type { OpsApi } from "./api.ts";
+import { FEEDBACK_SOURCES } from "./events.ts";
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const;
 
@@ -147,7 +148,7 @@ export function registerTools(server: McpServer, api: OpsApi) {
       inputSchema: z.object({
         since: z.string().optional().describe("ISO 8601: only feedback sent at or after this."),
         until: z.string().optional().describe("ISO 8601: only feedback sent before this."),
-        source: z.enum(["agent", "dashboard", "machine"]).optional(),
+        source: z.enum(FEEDBACK_SOURCES).optional(),
         workspace_id: z.string().optional(),
         status: feedbackStatus.optional(),
         include_operators: z.boolean().default(false),

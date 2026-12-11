@@ -170,3 +170,117 @@ describe("ops MCP server", () => {
     ]);
   });
 });
+
+// A 2026-07-28 request: the protocol version in a header and in the request's _meta envelope.
+function modern(
+  env: Env,
+  method: string,
+  params: Record<string, unknown> = {},
+  signal?: AbortSignal,
+) {
+  return worker.fetch(
+    new Request(MCP_URL, {
+      method: "POST",
+      signal,
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        "mcp-protocol-version": "2026-07-28",
+        "mcp-method": method,
+        ...(typeof params.name === "string" && { "mcp-name": params.name }),
+        authorization: "Bearer good",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 7,
+        method,
+        params: {
+          ...params,
+          _meta: {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" },
+            "io.modelcontextprotocol/clientCapabilities": {
+              extensions: { "io.modelcontextprotocol/events": {} },
+            },
+          },
+        },
+      }),
+    }),
+    env,
+  );
+}
+
+describe("feedback events", () => {
+  const event = (id: string, cursor: string) => ({
+    cursor,
+    id,
+    at: "2026-12-11T15:00:00.000Z",
+    source: "agent",
+    category: "bug",
+    summary: `summary ${id}`,
+  });
+
+  test("advertises the events extension and the feedback event", async () => {
+    const { env } = fakeEnv();
+    const discover = await modern(env, "server/discover");
+    const text = await discover.text();
+    expect(text).toContain('"io.modelcontextprotocol/events":{}');
+    const listed = await modern(env, "events/list");
+    expect(await listed.text()).toContain('"name":"feedback.received"');
+  });
+
+  test("polls new feedback after the cursor", async () => {
+    const { env, asked } = fakeEnv({
+      "/api/ops/feedback/events": {
+        events: [event("f1", "c1")],
+        cursor: "c1",
+        truncated: false,
+        hasMore: false,
+      },
+    });
+    const response = await modern(env, "events/poll", {
+      name: "feedback.received",
+      arguments: { source: "agent" },
+      cursor: "c0",
+    });
+    const text = await response.text();
+    expect(text).toContain('"eventId":"f1"');
+    expect(text).toContain('"cursor":"c1"');
+    expect(text).toContain('"nextPollMs":60000');
+    expect(asked.at(-1)).toBe("/api/ops/feedback/events?after=c0&source=agent&limit=50");
+
+    const unknown = await modern(env, "events/poll", { name: "nope" });
+    expect(await unknown.text()).toContain("-32023");
+  });
+
+  test("pushes feedback on a stream until the client hangs up", async () => {
+    const { env } = fakeEnv({
+      "/api/ops/feedback/events": {
+        events: [event("f1", "c1")],
+        cursor: "c1",
+        truncated: false,
+        hasMore: false,
+      },
+    });
+    const abort = new AbortController();
+    const response = await modern(
+      env,
+      "events/stream",
+      { name: "feedback.received", cursor: "c0" },
+      abort.signal,
+    );
+    expect(response.headers.get("content-type")).toContain("text/event-stream");
+    const reader = response.body!.getReader();
+    let text = "";
+    while (!text.includes("notifications/events/event")) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      text += new TextDecoder().decode(value);
+    }
+    abort.abort();
+    await reader.cancel();
+    expect(text).toContain("notifications/events/active");
+    expect(text).toContain('"io.modelcontextprotocol/subscriptionId":7');
+    expect(text).toContain('"eventId":"f1"');
+  });
+});

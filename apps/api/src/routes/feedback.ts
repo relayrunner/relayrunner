@@ -9,6 +9,7 @@ import { emailOperators } from "../email.ts";
 import { FEEDBACK_CATEGORIES, FEEDBACK_LIMITS } from "@relayrunner/activity";
 import { FEEDBACK_RATE, sanitizeFeedback, sanitizeMessage } from "../operator/feedback.ts";
 import { enqueueOperatorPing } from "../operator/ping-queue.ts";
+import { feedbackRoutine } from "../operator/feedback-routine.ts";
 import { inBackground, requireUser } from "../middleware/session.ts";
 import { membership } from "../middleware/workspace.ts";
 import { AppError } from "@relayrunner/errors";
@@ -190,7 +191,11 @@ export async function saveFeedback(
   };
   await inBackground(
     c,
-    Promise.all([emailFeedback(), enqueueOperatorPing({ kind: "feedback", feedbackId: id })]),
+    Promise.all([
+      emailFeedback(),
+      enqueueOperatorPing({ kind: "feedback", feedbackId: id }),
+      feedbackRoutine(c.env) && enqueueOperatorPing({ kind: "feedback_triage", feedbackId: id }),
+    ]),
   );
   return id;
 }
