@@ -10,9 +10,10 @@
  * about (operator_ping_sent), so a repeated message, or a second machine arriving, posts nothing.
  *
  * One ping is about a stretch of time, so the 15-minute cron (wrangler.jsonc `triggers`) still
- * reads it from D1 for the window that just ended: runs that couldn't be routed for a reason that
- * may be ours (a provider outage, GitHub rate limits, a pick that failed oddly), rolled up per
- * workspace and told once a day per workspace and reasons.
+ * reads it from D1 for the window that just ended: runs that couldn't be routed. A reason that may
+ * be ours (a provider outage, GitHub rate limits, a pick that failed oddly) is rolled up per
+ * workspace and told once a day; the workspace's own limits or setup get one heads-up the first
+ * time each reason stops its jobs in a month.
  *
  * Our own workspaces (internalWorkspaceIds) and operators' own signups are left out, so our own
  * testing stays quiet. So are test accounts that aren't operators, by GitHub user id
@@ -27,7 +28,8 @@ import type { Env } from "../env.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
 import { type OperatorPingMessage, enqueueOperatorPing } from "./ping-queue.ts";
 import { retryDelaySeconds } from "../queue-retry.ts";
-import { setupReason } from "../reports/unroutable.ts";
+import { leadReason, setupReason } from "../reports/unroutable.ts";
+import { noRunnerLead } from "../routing/routing.ts";
 import { log } from "../log.ts";
 import { DAY_MS } from "../time.ts";
 
@@ -509,8 +511,7 @@ export async function handleOperatorPingBatch(
 
 // Skip reasons that point at a provider's outage or at GitHub, not at the workspace's own setup or
 // limits. Free minutes used up, spend caps, steps turned off, no idle machine and the like are the
-// workspace's to fix: they reach its admins (src/alerts/routing-issues.ts) and the daily digest's
-// "Couldn't route" count, not this channel.
+// workspace's to fix: they reach its admins (src/alerts/routing-issues.ts), and operators hear once.
 const OUR_SKIPS = new Set<string>(["provider_unhealthy", "github_rate_limited"]);
 // Picks that stopped before the runner order for a reason we don't recognise, or because the job
 // couldn't be read: worth a look. A suspended App, missing repo access or a runner group is theirs.
@@ -538,10 +539,10 @@ export function operatorReasons(data: Record<string, unknown>): string[] {
 export type WindowPing = { key: string; text: string };
 
 /**
- * The cron's pings for what happened in [since, until), oldest first: runs that couldn't be routed
- * for a reason that may be ours (operatorReasons), one ping per workspace. Each is keyed by the
- * workspace, its reasons and the UTC day, so the same failure is told once a day, not every 15
- * minutes. `ignoredGithubIds` are test accounts to leave out, like our own.
+ * The cron's pings for what happened in [since, until), oldest first: runs that couldn't be routed.
+ * Each is keyed (operator_ping_sent) so it isn't told every 15 minutes: a reason that may be ours
+ * (operatorReasons) once a day per workspace, the workspace's own limits or setup once a month per
+ * workspace and lead reason. `ignoredGithubIds` are test accounts to leave out, like our own.
  */
 export async function collectOperatorPings(
   db: Db,
@@ -566,20 +567,26 @@ export async function collectOperatorPings(
     .innerJoin(schema.workspace, eq(schema.workspace.id, events.workspaceId))
     .where(and(eq(events.type, "job.unroutable"), inWindow))
     .orderBy(desc(events.id));
-  const worthTelling = unroutable
+  const theirs = unroutable
     .filter((row) => !ours.has(row.workspaceId))
-    .map((row) => ({ ...row, reasons: operatorReasons(row.data) }))
-    .filter((row) => row.reasons.length > 0);
-  for (const [workspaceId, rows] of Map.groupBy(worthTelling, (row) => row.workspaceId)) {
+    .map((row) => ({ ...row, reasons: operatorReasons(row.data) }));
+  const runLink = (data: Record<string, unknown>) => {
+    const repository = typeof data.repository === "string" ? data.repository : null;
+    const runId = typeof data.runId === "number" ? data.runId : null;
+    return (
+      repository &&
+      (runId ? githubLink(`${repository}/actions/runs/${runId}`, repository) : esc(repository))
+    );
+  };
+
+  // Failures that may be ours: every window's count, once a day per workspace and reasons.
+  const maybeOurs = theirs.filter((row) => row.reasons.length > 0);
+  for (const [workspaceId, rows] of Map.groupBy(maybeOurs, (row) => row.workspaceId)) {
     const latest = rows[0]!;
     const reasons = [...new Set(rows.flatMap((row) => row.reasons))].sort();
-    const repository = typeof latest.data.repository === "string" ? latest.data.repository : null;
     const reason = typeof latest.data.reason === "string" ? latest.data.reason : null;
-    const runId = typeof latest.data.runId === "number" ? latest.data.runId : null;
     const runs = rows.length === 1 ? "1 run" : `${rows.length} runs`;
-    const where =
-      repository &&
-      (runId ? githubLink(`${repository}/actions/runs/${runId}`, repository) : esc(repository));
+    const where = runLink(latest.data);
     const detail = [where && `in ${where}`, reason && `"${esc(reason)}"`]
       .filter(Boolean)
       .join(": ");
@@ -587,6 +594,25 @@ export async function collectOperatorPings(
       at: latest.occurredAt.getTime(),
       key: `unroutable:${workspaceId}:${day}:${reasons.join(",")}`,
       text: `:warning: *${esc(latest.workspace)}*: ${runs} couldn't be routed in the last 15 minutes${detail ? `. Latest ${detail}` : ""}`,
+    });
+  }
+
+  // The workspace's own limits or setup: one heads-up the first time each lead reason (such as
+  // Blacksmith's free minutes) stops its jobs in a calendar month, the cycle most limits reset on.
+  const theirOwn = theirs.flatMap((row) => {
+    if (row.reasons.length > 0) return [];
+    const lead = leadReason(row.data);
+    return lead ? [{ ...row, lead: `${lead.provider ?? lead.kind}:${lead.reason}` }] : [];
+  });
+  const month = day.slice(0, 7);
+  for (const rows of Map.groupBy(theirOwn, (row) => `${row.workspaceId}:${row.lead}`).values()) {
+    const first = rows.at(-1)!;
+    const reason = typeof first.data.reason === "string" ? noRunnerLead(first.data.reason) : null;
+    const where = runLink(first.data);
+    pings.push({
+      at: first.occurredAt.getTime(),
+      key: `unroutable:${first.workspaceId}:${month}:${first.lead}`,
+      text: `:information_source: *${esc(first.workspace)}*: jobs stopped routing${where ? ` in ${where}` : ""}${reason ? `: "${esc(reason)}"` : ""}. No more pings for this reason this month`,
     });
   }
 

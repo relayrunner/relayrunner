@@ -495,7 +495,7 @@ describe("operator pings", () => {
     expect(again.some((text: string) => text.includes("*Posted*"))).toBe(false);
   });
 
-  test("only pings for failures that may be ours, not a workspace's own limits or setup", async () => {
+  test("pings a workspace's own limits once a month per reason, and failures that may be ours each window", async () => {
     const { workspace: ws } = await workspace("Limits Co");
     const walked = async (skipped: { key: string; reason: string }[]) => {
       ids += 1;
@@ -520,21 +520,29 @@ describe("operator pings", () => {
       { key: "machine", reason: "no_machine" },
     ]);
     await walked([{ key: "github", reason: "spend_limit" }]);
+    await walked([{ key: "github", reason: "spend_limit" }]);
     const { since, until } = window();
-    expect(about(await collectOperatorPings(createDb(env.DB), since, until), "Limits Co")).toEqual(
-      [],
+    const month = until.toISOString().slice(0, 7);
+    const own = (await collectOperatorPings(createDb(env.DB), since, until)).filter((ping) =>
+      ping.text.includes("Limits Co"),
     );
+    // One heads-up per lead reason, however many jobs hit it.
+    expect(own).toHaveLength(2);
+    expect(own.map((ping) => ping.key)).toContain(
+      `unroutable:${ws.id}:${month}:github:spend_limit`,
+    );
+    expect(own[0]!.text).toMatch(/^:information_source: \*Limits Co\*: jobs stopped routing in /);
 
     await walked([
       { key: "blacksmith", reason: "provider_unhealthy" },
       { key: "github", reason: "spend_limit" },
     ]);
-    const pings = (await collectOperatorPings(createDb(env.DB), since, until)).filter((ping) =>
-      ping.text.includes("Limits Co"),
+    const ourPings = (await collectOperatorPings(createDb(env.DB), since, until)).filter(
+      (ping) => ping.text.includes("Limits Co") && ping.text.startsWith(":warning:"),
     );
-    expect(pings).toHaveLength(1);
-    expect(pings[0]!.text).toContain("1 run couldn't be routed");
-    expect(pings[0]!.key).toMatch(/:blacksmith:provider_unhealthy$/);
+    expect(ourPings).toHaveLength(1);
+    expect(ourPings[0]!.text).toContain("1 run couldn't be routed");
+    expect(ourPings[0]!.key).toMatch(/:blacksmith:provider_unhealthy$/);
   });
 
   test("tells which failures are worth an operator's look", () => {
