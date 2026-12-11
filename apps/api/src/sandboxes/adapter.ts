@@ -68,11 +68,4 @@ export interface SandboxAdapter<Account = unknown> {
     account: Account,
     sandbox: { workspaceId: string; sandboxId: string; reason?: StopReason },
   ): Promise<void>;
-  // What the runner used, as the provider reports it, for providers that bill RelayRunner per
-  // runner (src/sandboxes/provider-api.ts). Null while it can't be read.
-  usage?(
-    env: Env,
-    account: Account,
-    sandbox: { workspaceId: string; sandboxId: string },
-  ): Promise<unknown>;
 }

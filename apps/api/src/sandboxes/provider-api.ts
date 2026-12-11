@@ -5,8 +5,9 @@
 // inside it.
 //
 // The provider's base URL and key come from its console (provider_api); for `mock` alone, Worker
-// vars stand in until the console has them. No ledger yet: usage is read once the runner finishes
-// and logged next to GitHub's timing.
+// vars stand in until the console has them. The Router asks for the runner during the pick
+// (src/routing/api-provider-pick.ts) and a ProviderRunner watches it after
+// (src/durable-objects/provider-runner.ts). No ledger yet: usage is saved on runner_request.
 import type { SandboxProviderId } from "@relayrunner/providers/sandbox";
 import type { Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
@@ -23,8 +24,6 @@ export const START_BUDGET_MS = 10_000;
 const READ_TIMEOUT_MS = 10_000;
 // How long the provider may wait before starting the runner: a JIT config is only good for a bit.
 const EXPIRES_MS = 5 * 60_000;
-// The most runners one workspace's jobs may have on the provider at once in the spike.
-const MAX_RUNNERS = 5;
 
 export interface ProviderApiAccount {
   provider: SandboxProviderId;
@@ -261,8 +260,12 @@ export function providerApiAdapter(id: SandboxProviderId): SandboxAdapter<Provid
     // what opts it in (the dashboard offers it behind `provider-api`).
     connected: async (db, _workspaceId, env) =>
       providerApiConfig(env, id) !== null || (await hasProviderApi(db, id)),
+    // No local cap: the Router asks the provider at the pick, and it says full with a 429
+    // (src/routing/api-provider-pick.ts).
     limit: async (db, workspaceId, env) =>
-      (await providerApiAdapter(id).connected(db, workspaceId, env)) ? MAX_RUNNERS : null,
+      (await providerApiAdapter(id).connected(db, workspaceId, env))
+        ? Number.POSITIVE_INFINITY
+        : null,
     account: async (env, db, workspaceId) => {
       const config = await providerApiSettings(env, db, id);
       if (!config) return null;
@@ -288,6 +291,5 @@ export function providerApiAdapter(id: SandboxProviderId): SandboxAdapter<Provid
     async stop(_env, account, { sandboxId, reason }) {
       await cancelRunner(account, sandboxId, reason ?? "job_taken");
     },
-    usage: (_env, account, { sandboxId }) => runnerUsage(account, sandboxId),
   };
 }

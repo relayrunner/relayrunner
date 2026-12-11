@@ -6,6 +6,7 @@ import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import type { BlacksmithSyncer } from "./durable-objects/blacksmith-syncer.ts";
 import type { ModalLauncher } from "./durable-objects/modal-launcher.ts";
 import type { SandboxRunner } from "./durable-objects/sandbox-runner.ts";
+import type { ProviderRunner } from "./durable-objects/provider-runner.ts";
 import type { ContainerRunner } from "./durable-objects/container-runner.ts";
 import type { LintRunner } from "./durable-objects/lint-runner.ts";
 import type { MachineLink } from "./durable-objects/machine-link.ts";
@@ -81,6 +82,9 @@ export interface Env extends AccessEnv {
   // sandbox provider's label (src/durable-objects/sandbox-runner.ts). Optional so tests run without.
   MODAL_LAUNCHER?: DurableObjectNamespace<ModalLauncher>;
   MODAL_RUNNER?: DurableObjectNamespace<SandboxRunner>;
+  // One per runner a Provider API provider accepted, by its label: the online deadline, cancel
+  // retries and usage reads (src/durable-objects/provider-runner.ts). Optional so tests run without.
+  PROVIDER_RUNNER?: DurableObjectNamespace<ProviderRunner>;
   // The mock Provider API provider (src/sandboxes/provider-api.ts, relayrunner/mock-provider): its
   // HTTPS base URL (a var) and the key it issued RelayRunner (a secret). Unset turns it off.
   MOCK_PROVIDER_API_URL?: string;
