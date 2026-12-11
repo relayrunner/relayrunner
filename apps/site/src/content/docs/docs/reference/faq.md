@@ -63,7 +63,7 @@ Not yet. It works with organizations and personal accounts on github.com.
 
 ## Can I route a matrix job?
 
-Yes, on hosted runners. List the job under the relay's [`jobs`](/docs/reference/relay-inputs#several-jobs-from-one-relay) input with a `count`, and each leg gets its own runner. Self-hosted machines don't take matrix legs yet, so give a job that should run on a machine a relay of its own.
+Yes, on hosted runners. List the job under the relay's [`jobs`](/docs/reference/relay-inputs#several-jobs-from-one-relay) input with a `count`, and each leg gets its own runner. Self-hosted machines don't take matrix legs yet. For a matrix job that only runs on your own runners, put their labels straight in `runs-on`, and GitHub hands each leg to the first free runner.
 
 ## Can my teammates' jobs run on my laptop?
 
