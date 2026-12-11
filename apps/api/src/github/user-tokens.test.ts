@@ -1,10 +1,11 @@
 import { decryptOAuthToken, setTokenUtil } from "better-auth/oauth2";
-import { beforeAll, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { createAuth } from "../auth/auth.ts";
 import { eq } from "drizzle-orm";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { processWebhook } from "../ingest/webhook-queue.ts";
+import { userGitHubToken } from "./installations.ts";
 import * as testing from "../testing.ts";
 import {
   GitHubRefreshError,
@@ -210,5 +211,78 @@ describe("a revoked authorization", () => {
         { userId: "keeper", accessToken: "ghu_b", refreshToken: "ghr_b" },
       ]),
     );
+  });
+});
+
+describe("userGitHubToken", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  test("requests that renew the same token at once all get the new one", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const db = createDb(env.DB);
+    await db
+      .insert(schema.user)
+      .values({ id: "racer", name: "Racer", email: "racer@example.com", emailVerified: true });
+    await db.insert(schema.account).values({
+      id: "acct-racer",
+      userId: "racer",
+      providerId: "github",
+      accountId: "5101",
+      accessToken: await sealGitHubToken(env.BETTER_AUTH_SECRET, "ghu_expired"),
+      refreshToken: await sealGitHubToken(env.BETTER_AUTH_SECRET, "ghr_once"),
+      accessTokenExpiresAt: new Date(Date.now() - 60_000),
+    });
+    // GitHub renews a refresh token once and refuses every later use of it.
+    let renewals = 0;
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (!url.startsWith("https://github.com/login/oauth/access_token"))
+        return realFetch(input, init);
+      renewals += 1;
+      if (renewals > 1)
+        return Response.json({ error: "bad_refresh_token", error_description: "used" });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return Response.json({
+        access_token: "ghu_fresh",
+        refresh_token: "ghr_next",
+        expires_in: 28800,
+        refresh_token_expires_in: 15897600,
+        token_type: "bearer",
+      });
+    });
+
+    const auth = createAuth(env);
+    const tokens = await Promise.all([1, 2, 3].map(() => userGitHubToken(auth, db, "racer")));
+    expect(renewals).toBe(3);
+    expect(tokens).toEqual(["ghu_fresh", "ghu_fresh", "ghu_fresh"]);
+  });
+
+  test("is null when GitHub refuses the renewal and nothing else renewed it", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const db = createDb(env.DB);
+    await db
+      .insert(schema.user)
+      .values({ id: "lapsed", name: "Lapsed", email: "lapsed@example.com", emailVerified: true });
+    await db.insert(schema.account).values({
+      id: "acct-lapsed",
+      userId: "lapsed",
+      providerId: "github",
+      accountId: "5102",
+      accessToken: "ghu_expired",
+      refreshToken: await sealGitHubToken(env.BETTER_AUTH_SECRET, "ghr_dead"),
+      accessTokenExpiresAt: new Date(Date.now() - 60_000),
+    });
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (!url.startsWith("https://github.com/login/oauth/access_token"))
+        return realFetch(input, init);
+      return Response.json({ error: "bad_refresh_token", error_description: "revoked" });
+    });
+    // It waits about 2.5 seconds for another request's renewal before giving up.
+    expect(await userGitHubToken(createAuth(env), db, "lapsed")).toBeNull();
   });
 });
