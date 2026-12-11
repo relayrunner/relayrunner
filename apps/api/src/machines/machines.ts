@@ -5,8 +5,13 @@ import type { Db } from "../db/index.ts";
 import { schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { appInstallationToken } from "../github/github-app.ts";
-import { removeRunnerLabel, type RunnerScope } from "../github/runners-api.ts";
-import { addedRunnerScope, matchLabels, parseStoredLabels } from "../github/github-runners.ts";
+import { removeRunnerLabel, runnerLabels, type RunnerScope } from "../github/runners-api.ts";
+import {
+  addedRunnerScope,
+  isPoolLabel,
+  matchLabels,
+  parseStoredLabels,
+} from "../github/github-runners.ts";
 import { type Device, isNewerVersion } from "@relayrunner/machine-protocol";
 // The CLI on main is the one npm has: the Release workflow publishes it when its version lands.
 import cliPackage from "../../../cli/package.json" with { type: "json" };
@@ -727,19 +732,56 @@ export async function addedMachineScope(db: Db, machine: Machine): Promise<Runne
   return addedRunnerScope(machine, installation.org, repo?.fullName);
 }
 
-// Takes RelayRunner's label off a removed GitHub runner, so jobs can't reach it through the label.
+// Takes RelayRunner's labels off a removed GitHub runner, so jobs can't reach it through them.
 // Best effort: the machine row is already revoked, so routing never picks it again either way.
 export async function removeRoutingLabel(env: Env, db: Db, machine: Machine) {
-  if (!machine.installationId || !machine.githubRunnerId || !machine.routingLabel) return;
+  const label = machine.routingLabel;
+  if (!label) return;
+  await withAddedRunner(env, db, machine, (token, scope, runnerId) =>
+    Promise.all([
+      removeRunnerLabel(token, scope, runnerId, label),
+      removePoolLabels(token, scope, runnerId),
+    ]),
+  );
+}
+
+/**
+ * Takes the pool labels (Router.poolRunners) off a paused GitHub runner, so jobs already queued for
+ * its pool go to the others. Best effort, like removeRoutingLabel.
+ */
+export async function leavePools(env: Env, db: Db, machine: Machine) {
+  if (machine.source !== "github") return;
+  await withAddedRunner(env, db, machine, removePoolLabels);
+}
+
+// Calls `change` with a token for where a runner added from GitHub is registered, logging rather
+// than throwing when GitHub refuses.
+async function withAddedRunner(
+  env: Env,
+  db: Db,
+  machine: Machine,
+  change: (token: string, scope: RunnerScope, runnerId: number) => Promise<unknown>,
+) {
+  if (!machine.installationId || !machine.githubRunnerId) return;
   try {
     const scope = await addedMachineScope(db, machine);
     if (!scope) return;
-    const token = await appInstallationToken(env, machine.installationId);
-    await removeRunnerLabel(token, scope, machine.githubRunnerId, machine.routingLabel);
+    await change(
+      await appInstallationToken(env, machine.installationId),
+      scope,
+      machine.githubRunnerId,
+    );
   } catch (error) {
-    log.warn("machine.routing_label_not_removed", "routing label not removed", {
+    log.warn("machine.routing_label_not_removed", "runner labels not removed", {
       machineId: machine.id,
       error,
     });
   }
+}
+
+async function removePoolLabels(token: string, scope: RunnerScope, runnerId: number) {
+  const labels = await runnerLabels(token, scope, runnerId);
+  await Promise.all(
+    labels.filter(isPoolLabel).map((label) => removeRunnerLabel(token, scope, runnerId, label)),
+  );
 }
