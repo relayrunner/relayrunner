@@ -73,8 +73,8 @@ function PickWorkspaces({
         <CardHeader>
           <CardTitle>No workspace yet</CardTitle>
           <CardDescription>
-            An agent reads your workspaces, and installing the RelayRunner GitHub App on an account
-            or org makes one. Install it, then connect the agent again.
+            Install the RelayRunner GitHub App on an account or org to make one, then connect the
+            agent again.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -92,8 +92,8 @@ function PickWorkspaces({
       <CardHeader>
         <CardTitle>Connect an agent</CardTitle>
         <CardDescription>
-          Choose the workspaces this agent can see. It can read those only, and change settings only
-          once you allow it in Settings. Ones you join later need a new connection.
+          Choose the workspaces this agent can read. It changes settings only once you allow it in
+          Settings.
         </CardDescription>
       </CardHeader>
       <CardContent>

@@ -469,6 +469,8 @@ ol.sol-steps h3 {
   gap: 32px;
   align-items: flex-start;
   margin-top: 48px;
+  /* A `?for=` link scrolls here; clear the sticky header. */
+  scroll-margin-top: 88px;
 }
 .int-needs {
   position: sticky;
@@ -885,13 +887,6 @@ ol.sol-steps h3 {
     width: 100%;
     margin-left: 0;
   }
-}
-/* The index's group labels are headings that look like kickers. */
-.int-index h2.kicker {
-  margin-top: 0;
-  font-size: 13px;
-  line-height: inherit;
-  letter-spacing: 0.08em;
 }
 .int-suggest {
   margin-top: 28px;

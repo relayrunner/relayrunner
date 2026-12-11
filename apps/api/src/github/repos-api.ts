@@ -1,6 +1,7 @@
 // A repo on GitHub: check runs, pull request files, its contents, and who can read or push to it.
 
 import {
+  getFileText,
   getJson,
   GitHubAccessError,
   githubFetch,
@@ -151,7 +152,10 @@ export async function repoTarball(token: string, repo: string, sha: string) {
   return response.body;
 }
 
-/** A file's text from the repo's default branch (or `ref`), or null when it doesn't exist. */
+/**
+ * A file's text from the repo's default branch (or `ref`), or null when it doesn't exist. A file
+ * read before is re-read with its ETag, so an unchanged one costs no rate limit.
+ */
 export async function repoFile(
   token: string,
   repo: string,
@@ -159,11 +163,11 @@ export async function repoFile(
   ref?: string,
 ): Promise<string | null> {
   const query = ref ? `?ref=${encodeURIComponent(ref)}` : "";
-  const response = await githubFetch(token, `/repos/${repo}/contents/${path}${query}`, {
-    accept: "application/vnd.github.raw+json",
-    allow: [404],
-  });
-  return response.status === 404 ? null : response.text();
+  return getFileText(
+    token,
+    `/repos/${repo}/contents/${path}${query}`,
+    "application/vnd.github.raw+json",
+  );
 }
 
 /** The repo's default branch (Metadata read). */
@@ -213,20 +217,35 @@ export async function writeIssueComment(
   repo: string,
   target: { issue: number } | { commentId: number },
   body: string,
-): Promise<number> {
-  const { id } =
+): Promise<{ id: number; nodeId: string }> {
+  const { id, node_id } =
     "issue" in target
-      ? await sendJson<{ id: number }>(
+      ? await sendJson<{ id: number; node_id: string }>(
           token,
           "POST",
           `/repos/${repo}/issues/${target.issue}/comments`,
           { body },
         )
-      : await sendJson<{ id: number }>(
+      : await sendJson<{ id: number; node_id: string }>(
           token,
           "PATCH",
           `/repos/${repo}/issues/comments/${target.commentId}`,
           { body },
         );
-  return id;
+  return { id, nodeId: node_id };
+}
+
+/**
+ * Hide a comment as outdated, or show it again. GitHub offers this only through GraphQL; an App
+ * may do it to its own comments with Pull requests write.
+ */
+export async function setCommentOutdated(token: string, nodeId: string, outdated: boolean) {
+  const query = outdated
+    ? "mutation($id: ID!) { minimizeComment(input: { subjectId: $id, classifier: OUTDATED }) { clientMutationId } }"
+    : "mutation($id: ID!) { unminimizeComment(input: { subjectId: $id }) { clientMutationId } }";
+  const result = await sendJson<{ errors?: { message: string }[] }>(token, "POST", "/graphql", {
+    query,
+    variables: { id: nodeId },
+  });
+  if (result.errors?.length) throw new Error(result.errors.map((e) => e.message).join("; "));
 }

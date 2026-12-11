@@ -125,6 +125,7 @@ function linkedDetail(workflows: WorkflowRow[], search: Search): Detail | null {
 
 function PerformancePage() {
   const search = Route.useSearch();
+  const workspaceId = Route.useRouteContext().current.workspace.id;
   const view = search.view ?? "workflows";
   const range = ranges.rangeOf(search);
   const repository = search.repos ?? "all";
@@ -201,9 +202,8 @@ function PerformancePage() {
     <TooltipProvider>
       <section>
         <PageHeader title="Performance">
-          How long each workflow takes and what it costs, on every runner it has used. Open one to
-          compare its runners. Times come from successful runs, so failures that stop early don't
-          skew them.
+          How long each workflow takes and what it costs on each runner it has used. Times come from
+          successful runs.
         </PageHeader>
         <PageTabs tabs={TABS} value={view} />
         <div className="grid gap-6">
@@ -216,7 +216,7 @@ function PerformancePage() {
           ) : (
             <SectionBoundary>
               {view === "types" ? (
-                <JobTypes range={range} repository={repository} />
+                <JobTypes range={range} repository={repository} workspaceId={workspaceId} />
               ) : view === "runners" ? (
                 <Environments report={report} grouped={grouped} />
               ) : (

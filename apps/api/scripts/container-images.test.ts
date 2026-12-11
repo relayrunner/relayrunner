@@ -58,7 +58,12 @@ describe("dockerfileImages", () => {
 
   it("finds every image in the real wrangler.jsonc", () => {
     const images = dockerfileImages(readFileSync(join(apiDir, "wrangler.jsonc"), "utf8"), apiDir);
-    expect(images.map((image) => image.imageName)).toEqual(["runner", "lint", "blacksmith"]);
+    expect(images.map((image) => image.imageName)).toEqual([
+      "runner",
+      "lint",
+      "blacksmith",
+      "modal",
+    ]);
   });
 
   it("rejects build_context, which wrangler containers build can't take", () => {
@@ -107,6 +112,15 @@ describe("withRegistryImages", () => {
     expect(out).toContain(`"image": "${ref("relayrunner-api-lintrunner-lint")}"`);
     expect(out).toContain("// trailing comment");
     expect(dockerfileImages(out, "/repo/apps/api")).toEqual([]);
+  });
+
+  it("swaps every copy of an entry, so an env block deploys the same image", () => {
+    const [image] = dockerfileImages(config, "/repo/apps/api");
+    const entry = `"dockerfile": ${JSON.stringify(image!.dockerfile)}`;
+    const withEnv = `${config}\n// env.staging repeats it: ${entry}\n`;
+    const out = withRegistryImages(withEnv, [{ image: image!, ref: "registry/x@sha256:1" }]);
+    expect(out).not.toContain(entry);
+    expect(out.split('"image": "registry/x@sha256:1"').length - 1).toBe(2);
   });
 
   it("throws when an entry isn't written the expected way", () => {

@@ -23,12 +23,18 @@ import {
   sellsPlatform,
 } from "@relayrunner/providers";
 import {
+  isSandboxProvider,
+  sandboxCpus,
+  type SandboxProviderId,
+} from "@relayrunner/providers/sandbox";
+import {
   AUTO,
   byRunnerKey,
   noSizeText,
   notProviderLabelText,
   personalAccountText,
   publicRepoText,
+  BATCH_RELAY_TEXT,
   RUNNER_KEYS,
   RUNNER_LABELS,
   type RelayInputs,
@@ -473,6 +479,28 @@ export function fullMachines(
 }
 
 /**
+ * Of full machines that fit a job, the runner added from GitHub to queue it on, when every one is
+ * such a runner: the one with the fewest routes held, then the least recently picked. GitHub then
+ * gives it the job once its current one ends. Null when any is a connected machine: the job waits
+ * in the Router's line, which only a connected machine's minted runner can take jobs from.
+ */
+export function queueTarget<C extends Candidate>(
+  ready: C[],
+  added: (machine: C) => boolean,
+  held: HeldSlots,
+  picked: Map<string, number>,
+): C | null {
+  if (ready.length === 0 || !ready.every(added)) return null;
+  const rank = (machine: C) =>
+    [held.get(machine.id) ?? 0, picked.get(machine.id) ?? -Infinity] as const;
+  return ready.reduce((best, machine) => {
+    const [heldBy, at] = rank(machine);
+    const [bestHeld, bestAt] = rank(best);
+    return heldBy < bestHeld || (heldBy === bestHeld && at < bestAt) ? machine : best;
+  });
+}
+
+/**
  * When every machine with the wanted labels is paused, their names; otherwise empty. A mix of
  * paused and busy or offline machines isn't "paused": unpausing wouldn't be enough on its own.
  */
@@ -604,15 +632,19 @@ export function relayShape(inputs: Map<string, unknown> | null | undefined): Rel
 
 // Reads the job message's `contextData` (src/routing/pipeline-context.ts). Returns null when
 // `github.repository` or `github.run_id` is missing.
-// Missing `inputs` (a relay older than per-provider inputs) reads as no labels.
-export function jobContext(contextData: unknown): JobContext | null {
+// Missing `inputs` (a relay older than per-provider inputs) reads as no labels. `entryInputs`
+// stands in for `inputs` when one entry of a relay's `jobs` routes (src/routing/relay-batch.ts).
+export function jobContext(
+  contextData: unknown,
+  entryInputs?: Map<string, unknown>,
+): JobContext | null {
   const github = context(contextData, "github");
   if (!github) return null;
   const repo = scalar(github.get("repository"));
   const runId = Number(scalar(github.get("run_id")));
   if (typeof repo !== "string" || !repo.includes("/") || !Number.isSafeInteger(runId) || runId <= 0)
     return null;
-  const inputs = context(contextData, "inputs");
+  const inputs = entryInputs ?? context(contextData, "inputs");
   const shape = relayShape(inputs);
   const runAttempt = Number(scalar(github.get("run_attempt")));
   const workflow = scalar(github.get("workflow"));
@@ -698,9 +730,11 @@ import {
   startLimitText,
   turnedOffText,
   unhealthyMachinesText,
+  usageLimitText,
   type SkipReason,
   type SpendUsage,
   type StartLimit,
+  type UsageOver,
 } from "@relayrunner/activity";
 
 export interface SkippedStep {
@@ -727,12 +761,24 @@ export interface SkippedStep {
   held?: ProviderHeld;
   // provider_no_access: why the provider can't run the job's repo.
   access?: ProviderAccess;
+  // sandbox_full: the sandboxes the workspace's pool runs, and its limit.
+  sandbox?: { running: number; max: number };
   unhealthy?: Unhealthy;
   // machine_unhealthy: the machines that fit but keep failing jobs in setup.
   unhealthyMachines?: MachineUnhealthy[];
   // no_size: the job's size, in vCPUs.
   vcpus?: number;
+  // usage_limit: the workspace's relay limit it passed.
+  usage?: UsageOver;
 }
+
+/**
+ * The order a pick walks: a runner order whose steps may also be `limited`, set when the workspace
+ * passed its relay limit (src/routing/usage-limits.ts), so the step sits the job out.
+ */
+export type WalkOrder = Omit<RunnerOrder, "steps"> & {
+  steps: (RunnerOrder["steps"][number] & { limited?: UsageOver })[];
+};
 
 // What the job's GitHub account has spent on a hosted provider this month (src/providers/prices/provider-spend.ts).
 export type SpendCheck = (key: HostedProviderId) => Promise<{ account: string; spentUsd: number }>;
@@ -747,6 +793,13 @@ export type HeldCheck = (key: HostedProviderId) => Promise<ProviderHeld | null>;
 
 // Whether a hosted provider can run the job's repo (src/routing/provider-takeover.ts): null when it can or
 // that can't be told, or why it can't. Asking may let the job through as the repo's trial.
+// Whether a sandbox provider (packages/providers/src/sandbox.ts) can take the job: the label its
+// step answers, made for this job; that label with the pool's count when the workspace's pool is
+// full; or null when the workspace hasn't connected it.
+export type SandboxPick = (
+  key: SandboxProviderId,
+  cpus: number,
+) => Promise<string | { label: string; full: { running: number; max: number } } | null>;
 export type AccessCheck = (key: HostedProviderId) => Promise<ProviderAccess | null>;
 
 // A provider's free minutes this month, from the workspace's connection, for its step's limit.
@@ -805,6 +858,10 @@ export interface RouteRequest extends RelayInputs {
   platform?: ShapePlatform;
   // The relay's `cpus` input: a machine needs at least this many (MachineWant).
   cpus?: number;
+  // One entry of a relay that routes several jobs (src/routing/relay-batch.ts): machines sit it out.
+  batch?: true;
+  // A leg after the batch's first: it doesn't count toward the workspace's relay limits again.
+  uncounted?: true;
 }
 
 /**
@@ -890,7 +947,7 @@ export function retryOrder(
  * once its step is about to take the job.
  */
 export async function decideRoute(
-  order: RunnerOrder,
+  order: WalkOrder,
   job: RouteRequest,
   // `ignoreHealth`: when nothing else can take the job, a machine skipped for failing jobs in setup
   // may still take it.
@@ -903,6 +960,7 @@ export async function decideRoute(
   starts: StartCheck = async () => null,
   held: HeldCheck = async () => null,
   access: AccessCheck = async () => null,
+  sandbox: SandboxPick = async () => null,
 ): Promise<RouteDecision> {
   const skipped: SkippedStep[] = [];
   let usage: Promise<AccountUsage | null> | undefined;
@@ -912,16 +970,20 @@ export async function decideRoute(
     if (!freeMinutes.has(key)) freeMinutes.set(key, providerMinutes(key));
     return freeMinutes.get(key)!;
   };
+  // The first sandbox step that was full, to wait on when no later step takes the job.
+  let waitOn: { key: SandboxProviderId; label: string; at: number } | undefined;
   const inOrder = new Set(order.steps.map((step) => step.key));
   const notInOrder = RUNNER_KEYS.filter((key) => !inOrder.has(key) && job[key].length > 0);
   for (const step of order.steps) {
     const { key } = step;
-    if (step.skipped) skipped.push({ key, reason: "turned_off" });
+    if (step.limited) skipped.push({ key, reason: "usage_limit", usage: step.limited });
+    else if (step.skipped) skipped.push({ key, reason: "turned_off" });
     else if (key === "machine") {
       const { runners } = step;
       const skip = (skip: Omit<SkippedStep, "key">) =>
         skipped.push({ key, ...skip, ...(runners && { runners }) });
       if (job.machine.length === 0) skip({ reason: "not_configured" });
+      else if (job.batch) skip({ reason: "batch_relay" });
       else if (!job.private) skip({ reason: "public_repo" });
       else {
         const pick = await pickMachine(false, runners);
@@ -963,6 +1025,24 @@ export async function decideRoute(
         }
         return { runner: job.github[0], step: key, skipped, notInOrder };
       }
+    } else if (isSandboxProvider(key)) {
+      // RelayRunner starts the runner itself, in the workspace's own account, on a label made for
+      // this job. Like machines, never for public repos: a fork's pull request would run in the
+      // workspace's account. A start that fails ends the job and re-runs the relay, which tries
+      // this step last (src/durable-objects/sandbox-runner.ts).
+      const cpus = sandboxCpus(key, job.cpus ?? job.size, job.platform);
+      if (job[key].length === 0) skipped.push({ key, reason: "not_configured" });
+      else if (!job.private) skipped.push({ key, reason: "public_repo" });
+      else if (cpus === null) skipped.push(noSize(key, job));
+      else {
+        const pick = await sandbox(key, cpus);
+        if (typeof pick === "string") return { runner: pick, step: key, skipped, notInOrder };
+        if (pick) {
+          // A full pool spills the job to a later step. When none takes it, it waits here (below).
+          skipped.push({ key, reason: "sandbox_full", sandbox: pick.full });
+          waitOn ??= { key, label: pick.label, at: skipped.length - 1 };
+        } else skipped.push({ key, reason: "not_configured" });
+      }
     } else {
       // A hosted provider has no API to ask whether it can take a job, so its step takes any job
       // that names one of its labels; another label would queue forever.
@@ -993,7 +1073,7 @@ export async function decideRoute(
             continue;
           }
         }
-        if (step.spendLimit) {
+        if ("spendLimit" in step && step.spendLimit) {
           const { account, spentUsd } = await spend(key);
           const limitUsd = step.spendLimit.usd;
           if (spentUsd >= limitUsd) {
@@ -1023,6 +1103,15 @@ export async function decideRoute(
       }
     }
   }
+  // Nothing later took a job a full sandbox pool passed on: it waits for a free sandbox there, as
+  // the provider's runner retries the start until one frees up (src/durable-objects/sandbox-runner.ts).
+  if (waitOn)
+    return {
+      runner: waitOn.label,
+      step: waitOn.key,
+      skipped: skipped.slice(0, waitOn.at),
+      notInOrder,
+    };
   // Nothing fits: a step skipped only for how it's been going (slow pickups, jobs failing in setup
   // on a machine, a recent miss in this repo) still beats failing the relay. A provider's takeover
   // moves the job on if it misses again; a machine's job is its trial.
@@ -1088,12 +1177,15 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
       access: cannot,
       vcpus,
       platform,
+      usage,
     }) => {
       switch (reason) {
         case "not_configured":
           return `\`${key}\` isn't set on this relay`;
         case "public_repo":
           return publicRepoText(key);
+        case "batch_relay":
+          return BATCH_RELAY_TEXT;
         case "personal_account":
           return personalAccountText(key);
         case "no_machine": {
@@ -1138,6 +1230,11 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
           return noSizeText(key, vcpus, platform);
         case "turned_off":
           return turnedOffText(RUNNER_LABELS[key]);
+        case "usage_limit":
+          return usageLimitText(usage);
+        // Never the reason nothing fit: a full pool takes the job when no other step can.
+        case "sandbox_full":
+          return `${RUNNER_LABELS[key]} is running all its sandboxes`;
       }
     },
   );

@@ -20,6 +20,7 @@ import { opsRoutes } from "./routes/ops.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { feedbackRoutes } from "./routes/feedback.ts";
 import { flagRoutes } from "./routes/flags.ts";
+import { modalRoutes } from "./routes/modal.ts";
 import { telemetryRoutes } from "./routes/telemetry.ts";
 import { logBucketRoutes } from "./routes/log-bucket.ts";
 import { githubRoutes } from "./routes/github.ts";
@@ -30,6 +31,7 @@ import { unsubscribeRoutes } from "./unsubscribe.ts";
 import { jobTimesRoutes } from "./routes/job-times.ts";
 import { signalRoutes } from "./routes/signals.ts";
 import { statusRoutes } from "./routes/status.ts";
+import { providerTrustRoutes } from "./providers/routes/provider-trust.ts";
 import { stripeRoutes } from "./routes/stripe.ts";
 import { providerRoutes } from "./providers/routes/providers.ts";
 import { providerAccountRoutes } from "./providers/routes/provider-account.ts";
@@ -77,6 +79,8 @@ app.use("*", (c, next) =>
 // Public routes. These never touch auth, and only the unsubscribe link touches D1.
 app.route("/health", healthRoutes);
 app.route("/status", statusRoutes);
+// Verified or Community for the site's /integrations pages: reads the cached provider list only.
+app.route("/provider-trust", providerTrustRoutes);
 // Signed unsubscribe links from emails: no session, only D1 when one is used.
 app.route("/unsubscribe", unsubscribeRoutes);
 // Operator admin: everything under /api/admin checks the Access JWT (docs/cloudflare-access.md).
@@ -110,6 +114,7 @@ app.route("/machines", machineRoutes);
 app.route("/agents", agentRoutes);
 app.route("/feedback", feedbackRoutes);
 app.route("/telemetry", telemetryRoutes);
+app.route("/modal", modalRoutes);
 app.route("/log-bucket", logBucketRoutes);
 // Operator admin over D1 (users, workspaces, runner prices): Access (above) and an operator
 // session.

@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, test } from "vitest";
 import { app } from "../../app.ts";
 import { createDb } from "../../db/index.ts";
 import type { Env } from "../../env.ts";
-import { loadCatalog } from "../catalog/provider-catalog.ts";
+import { forgetCatalog, loadCatalog } from "../catalog/provider-catalog.ts";
 import * as testing from "../../testing.ts";
 import { accessEnv, accessJwt } from "../../testing-access.ts";
 
@@ -195,5 +195,38 @@ describe("/api/admin/providers", () => {
     expect((await send(op.cookie, "PATCH", "/sengi", { status: "off" })).status).toBe(200);
     await loadCatalog(createDb(env.DB));
     expect(environmentFor(["sengi-basic-2-ubuntu-2404"], null, null).key).not.toMatch(/^sengi:/);
+  });
+
+  test("operators label a provider Verified or Community, and the site reads it", async () => {
+    const op = await operator();
+    const find = async (id: string) => (await providers(op.cookie)).find((p) => p.id === id)!;
+    const trustOf = async () => {
+      const res = await app.request("/api/provider-trust", {}, env);
+      expect(res.headers.get("access-control-allow-origin")).toBe("*");
+      return ((await res.json()) as { providers: Record<string, { trust: string }> }).providers;
+    };
+    forgetCatalog();
+    // Nothing is labelled until an operator says so.
+    expect((await find("depot")).trust).toBeNull();
+    expect((await trustOf()).depot).toBeUndefined();
+
+    expect((await send(op.cookie, "PATCH", "/depot", { trust: "verified" })).status).toBe(200);
+    expect(await find("depot")).toMatchObject({ trust: "verified", status: "live" });
+    expect((await trustOf()).depot).toMatchObject({ trust: "verified", operatingSince: null });
+    // Saving the listing keeps it.
+    const depot = await find("depot");
+    expect((await send(op.cookie, "PUT", "/depot", { ...depot, status: undefined })).status).toBe(
+      200,
+    );
+    expect((await find("depot")).trust).toBe("verified");
+
+    expect((await send(op.cookie, "PATCH", "/depot", { trust: "community" })).status).toBe(200);
+    expect((await find("depot")).trust).toBe("community");
+    // Hidden providers aren't on the site.
+    expect((await send(op.cookie, "PATCH", "/depot", { status: "hidden" })).status).toBe(200);
+    expect((await trustOf()).depot).toBeUndefined();
+    expect((await send(op.cookie, "PATCH", "/depot", { trust: null })).status).toBe(200);
+    expect((await find("depot")).trust).toBeNull();
+    expect((await send(op.cookie, "PATCH", "/depot", { trust: "official" })).status).toBe(400);
   });
 });

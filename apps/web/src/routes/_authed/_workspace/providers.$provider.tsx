@@ -1,11 +1,16 @@
-import { dayMs, priceAt, providerPlans, type RatePrices } from "@relayrunner/providers";
-import { isFreeMinutesProvider } from "@relayrunner/runner-order";
+import {
+  BILLING_PROVIDER_IDS,
+  dayMs,
+  priceAt,
+  providerPlans,
+  type RatePrices,
+  isSandboxProvider,
+} from "@relayrunner/providers";
 import { Count } from "@/components/count";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowLeftIcon, ArrowUpRightIcon, FlaskConicalIcon } from "lucide-react";
+import { TrustLabel } from "@/components/provider-trust";
+import { ArrowLeftIcon, ArrowUpRightIcon } from "lucide-react";
 import { useState } from "react";
-import { IncludedMinutes } from "@/components/actions-minutes";
-import { ProviderFreeMinutes } from "@/components/free-minutes-meter";
 import { CodeBlock } from "@/components/code-block";
 import { MachinePrices } from "@/components/machine-prices";
 import { ProviderPlans } from "@/components/provider-plans";
@@ -21,7 +26,6 @@ import { providerStyle, runnerName, runnerSpec, TILE } from "@/components/provid
 import { TimeRangePicker } from "@/components/range-picker";
 import { RunnerLink } from "@/components/runner-link";
 import { StatTile } from "@/components/stat-tile";
-import { RecentEvaluations, useRecentEvaluations } from "@/components/recent-evaluations";
 import { SectionBoundary } from "@/components/error-boundary";
 import { PageNotFound } from "@/components/page-message";
 import { Button } from "@/components/ui/button";
@@ -56,15 +60,38 @@ import {
 } from "@/lib/search-params";
 import { rangePhrase, type TimeRange } from "@/lib/time-range";
 import { usePageTitle } from "@/lib/page-title";
+import { PageTabs, type Tab, viewOf } from "@/components/page-tabs";
+import { canManage } from "@/lib/roles";
+import { useFlag } from "@/lib/use-flag";
+import { ConnectionTab, ReconnectBanner, SetupChip } from "@/features/provider/connection-tab";
+import { EvaluationsTab } from "@/features/provider/evaluations-tab";
+import { setupStatus, useProviderSetup } from "@/features/provider/setup";
 
 const rangeParams = rangeSearch(PROVIDER_RANGES, PROVIDER_DEFAULT_RANGE);
 const { rangeOf, toSearch } = rangeParams;
 
-type ProviderSearch = RangeSearch & { prices?: PriceView; chart?: TrendMetric; p?: Percentile };
+type ProviderSearch = RangeSearch & {
+  view?: ProviderView;
+  prices?: PriceView;
+  chart?: TrendMetric;
+  p?: Percentile;
+  /** What "Connect with <provider>" came back with, as `?boat=connected`, for the Connection tab. */
+  [outcome: string]: unknown;
+};
 
-// The range, `?prices=chart` when Machine prices shows its chart, and the trend chart's metric and
-// percentile when they aren't queue wait at P50.
+// The page's tabs. Evaluations shows only for providers that can run one.
+const TABS = [
+  { value: "overview", label: "Overview" },
+  { value: "evaluations", label: "Evaluations" },
+  { value: "pricing", label: "Pricing" },
+  { value: "connection", label: "Connection" },
+] as const satisfies Tab<string>[];
+type ProviderView = (typeof TABS)[number]["value"];
+
+// The tab (`?view=`, Overview without), the range, `?prices=chart` when Machine prices shows its
+// chart, and the trend chart's metric and percentile when they aren't queue wait at P50.
 const validateSearch = (search: Record<string, unknown>): ProviderSearch => ({
+  view: viewOf(TABS, search.view),
   ...rangeParams.validateSearch(search),
   prices: optionParam(
     search.prices,
@@ -75,6 +102,11 @@ const validateSearch = (search: Record<string, unknown>): ProviderSearch => ({
     TREND_METRICS.map((metric) => metric.value),
   ),
   p: PERCENTILE_OPTIONS.slice(1).find((option) => option.value === Number(search.p))?.value,
+  ...Object.fromEntries(
+    BILLING_PROVIDER_IDS.flatMap((id) =>
+      typeof search[id] === "string" ? [[id, search[id]]] : [],
+    ),
+  ),
 });
 
 // The widest range the page offers, to tell a provider nobody has used from a quiet month.
@@ -106,12 +138,14 @@ export const Route = createFileRoute("/_authed/_workspace/providers/$provider")(
 // Keyed by provider, so moving to another provider's page starts from its own loaded report.
 function ProviderPage() {
   const loaded = Route.useLoaderData();
-  if (!loaded) return <PageNotFound />;
+  // Modal isn't released: its page is there only behind its flag.
+  const modal = useFlag("provider-modal");
+  if (!loaded || (loaded.report.provider === "modal" && !modal)) return <PageNotFound />;
   const { report, unused } = loaded;
-  return <ProviderView key={report.provider} first={report} unused={unused} />;
+  return <ProviderBody key={report.provider} first={report} unused={unused} />;
 }
 
-function ProviderView({ first, unused }: { first: ProviderReport; unused: boolean }) {
+function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolean }) {
   const { provider } = first;
   const search = Route.useSearch();
   const range = rangeOf(search);
@@ -121,11 +155,23 @@ function ProviderView({ first, unused }: { first: ProviderReport; unused: boolea
   usePageTitle(info.name);
   const catalog = reportCatalog(report);
   // Nothing ran here in the widest range: lead with how to start instead of empty numbers.
-  const [notSetUp] = useState(unused && !!info.example);
+  const [notSetUp] = useState(unused && (!!info.example || isSandboxProvider(provider)));
   const { icon, tile } = providerStyle(provider);
   const connectUrl = providerPlans(provider)?.connectUrl;
   // Hosted providers with a label per size can run a workflow as an evaluation.
   const evaluable = provider !== "github" && evaluationSizes(provider).length > 0;
+  const { current } = Route.useRouteContext();
+  const { setup, update, updateModal } = useProviderSetup(current.workspace.id);
+  const status = setup && setupStatus(setup, provider, report.jobs > 0 || !unused);
+  // A sandbox provider bills by the second in the workspace's own account: no runner prices here.
+  const tabs = TABS.filter(
+    (tab) =>
+      (evaluable || tab.value !== "evaluations") &&
+      (!isSandboxProvider(provider) || tab.value !== "pricing"),
+  ).map((tab) =>
+    tab.value === "connection" && status?.rejected ? { ...tab, warning: true } : tab,
+  );
+  const view = tabs.find((tab) => tab.value === search.view)?.value ?? "overview";
 
   function chooseRange(next: TimeRange) {
     setSearch(toSearch(next));
@@ -141,133 +187,147 @@ function ProviderView({ first, unused }: { first: ProviderReport; unused: boolea
         Providers
       </Link>
 
+      {/* The buttons share the title's row while it keeps 28rem; narrower, they wrap below it. */}
       <header className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex min-w-0 items-center gap-3.5">
+        <div className="flex min-w-0 grow basis-md items-center gap-3.5">
           <span className={cn(TILE, "size-12 rounded-[10px] [&_svg]:scale-150", tile)}>{icon}</span>
           <div className="grid min-w-0 gap-1">
-            <h1 className="text-2xl leading-tight font-bold tracking-[-0.01em]">{info.name}</h1>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-2xl leading-tight font-bold tracking-[-0.01em]">{info.name}</h1>
+              <TrustLabel provider={info} />
+              {status && <SetupChip provider={provider} status={status} />}
+            </div>
             <p className="text-muted-foreground">{info.summary}</p>
-            {info.cache && (
-              <p className="text-sm text-muted-foreground">
-                Cache:{" "}
-                <a
-                  href={info.cache.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="underline underline-offset-2 hover:text-foreground"
-                >
-                  {info.cache.text}
-                </a>
-              </p>
-            )}
           </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {evaluable && (
-            <Button asChild>
-              <Link to="/providers/$provider/evaluate" params={{ provider }}>
-                <FlaskConicalIcon />
-                Evaluate
-              </Link>
-            </Button>
-          )}
-          {/* Before its first job here, the way in is connecting it; after, its dashboard. */}
-          {notSetUp && connectUrl ? (
-            <ExternalLink href={connectUrl}>Connect</ExternalLink>
-          ) : (
-            info.dashboardUrl && (
-              <ExternalLink href={info.dashboardUrl}>Open dashboard</ExternalLink>
-            )
+        <div className="flex shrink-0 gap-2">
+          {/* Before its first job here, connecting it is in Set up; after, its dashboard. */}
+          {!(notSetUp && connectUrl) && info.dashboardUrl && (
+            <ExternalLink href={info.dashboardUrl}>Open dashboard</ExternalLink>
           )}
           {info.docsUrl && <ExternalLink href={info.docsUrl}>Docs</ExternalLink>}
         </div>
       </header>
 
-      <SectionBoundary>{evaluable && <ProviderEvaluations provider={provider} />}</SectionBoundary>
+      <div>
+        <PageTabs tabs={tabs} value={view} />
 
-      {notSetUp ? (
-        <SetUp provider={provider} os={relayOs(catalog)} />
-      ) : (
-        <div className="grid gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="font-semibold">Your usage</h2>
-            <TimeRangePicker {...PROVIDER_RANGES} value={range} onChange={chooseRange} />
-          </div>
-          {report.jobs === 0 ? (
-            <p className="rounded-xl border border-dashed bg-card px-4 py-6 text-sm text-muted-foreground">
-              No jobs in this workspace ran on {info.name} in {rangePhrase(range)}. Once one does,
-              its numbers show up here.
-            </p>
-          ) : (
-            <>
-              <SectionBoundary>
-                <Totals report={report} />
-              </SectionBoundary>
-              <SectionBoundary>
-                <ProviderTrendsCard
-                  provider={provider}
-                  range={range}
-                  metric={search.chart ?? "wait"}
-                  percentile={search.p ?? 50}
-                  onMetric={(chart) => setSearch({ chart: unlessDefault(chart, "wait") })}
-                  onPercentile={(p) => setSearch({ p: unlessDefault(p, 50) })}
-                />
-              </SectionBoundary>
-              <SectionBoundary>
-                <Runners report={report} />
-              </SectionBoundary>
-              <SectionBoundary>
-                <Workflows report={report} />
-              </SectionBoundary>
-              <p className="text-xs text-muted-foreground">
-                {costNote(report)} RelayRunner reads job timings from GitHub and never sees your
-                bill, so costs are estimates at list prices (checked {report.pricesChecked}), before
-                any plan allowance or discount.
-              </p>
-            </>
-          )}
-        </div>
-      )}
-
-      <SectionBoundary>{provider === "github" && <IncludedMinutes />}</SectionBoundary>
-      <SectionBoundary>
-        {isFreeMinutesProvider(provider) && <ProviderFreeMinutes provider={provider} />}
-      </SectionBoundary>
-
-      <SectionBoundary>
-        <ProviderPlans provider={provider} />
-      </SectionBoundary>
-
-      <SectionBoundary>
-        {catalog.length ? (
-          <MachinePrices
-            provider={provider}
-            catalog={catalog}
-            runners={report.runners}
-            view={search.prices ?? "grid"}
-            onView={(view) => setSearch({ prices: unlessDefault(view, "grid") })}
-          />
-        ) : (
-          // Providers operators added have one price and no catalog.
-          <Prices prices={report.prices} />
+        {view === "evaluations" && (
+          <SectionBoundary>
+            <EvaluationsTab provider={provider} canStart={canManage(current.role)} />
+          </SectionBoundary>
         )}
-      </SectionBoundary>
 
-      {!notSetUp && info.example && (
-        <div className="grid max-w-3xl gap-3">
-          <h2 className="font-semibold">Use it</h2>
-          <p className="text-sm text-muted-foreground">
-            Add a relay job in front of a job, and the <RouterLink /> sends it to {info.name} when{" "}
-            {info.name} is next in your runner order. Its jobs show up here a minute after they
-            finish.
-          </p>
-          <RelayYaml os={relayOs(catalog)} />
-        </div>
-      )}
+        {view === "connection" && (
+          <ConnectionTab
+            provider={provider}
+            setup={setup}
+            ran={report.jobs > 0 || !unused}
+            manager={canManage(current.role)}
+            organization={current.installations[0]?.accountLogin ?? null}
+            onConnection={update}
+            onModal={updateModal}
+          />
+        )}
 
-      <SectionBoundary>
-        <PriceChanges prices={report.prices} />
-      </SectionBoundary>
+        {view === "pricing" && (
+          <div className="grid gap-8">
+            <SectionBoundary>
+              <ProviderPlans provider={provider} />
+            </SectionBoundary>
+            <SectionBoundary>
+              {catalog.length ? (
+                <MachinePrices
+                  provider={provider}
+                  catalog={catalog}
+                  runners={report.runners}
+                  view={search.prices ?? "grid"}
+                  onView={(prices) => setSearch({ prices: unlessDefault(prices, "grid") })}
+                />
+              ) : (
+                // Providers operators added have one price and no catalog.
+                <Prices prices={report.prices} />
+              )}
+            </SectionBoundary>
+            <SectionBoundary>
+              <PriceChanges prices={report.prices} />
+            </SectionBoundary>
+          </div>
+        )}
+
+        {view === "overview" && (
+          <div className="grid gap-8">
+            {status && (
+              <ReconnectBanner
+                provider={provider}
+                status={status}
+                signIn={!!setup && (setup.signIn as string[]).includes(provider)}
+                manager={canManage(current.role)}
+              />
+            )}
+            {notSetUp && isSandboxProvider(provider) ? (
+              <SandboxSetUp
+                provider={provider}
+                os={relayOs(catalog)}
+                connected={setup?.modal?.connected ?? false}
+              />
+            ) : notSetUp ? (
+              <SetUp provider={provider} os={relayOs(catalog)} connectUrl={connectUrl} />
+            ) : (
+              <div className="grid gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h2 className="font-semibold">Your usage</h2>
+                  <TimeRangePicker {...PROVIDER_RANGES} value={range} onChange={chooseRange} />
+                </div>
+                {report.jobs === 0 ? (
+                  <p className="rounded-xl border border-dashed bg-card px-4 py-6 text-sm text-muted-foreground">
+                    No jobs in this workspace ran on {info.name} in {rangePhrase(range)}. Once one
+                    does, its numbers show up here.
+                  </p>
+                ) : (
+                  <>
+                    <SectionBoundary>
+                      <Totals report={report} />
+                    </SectionBoundary>
+                    <SectionBoundary>
+                      <ProviderTrendsCard
+                        provider={provider}
+                        range={range}
+                        metric={search.chart ?? "wait"}
+                        percentile={search.p ?? 50}
+                        onMetric={(chart) => setSearch({ chart: unlessDefault(chart, "wait") })}
+                        onPercentile={(p) => setSearch({ p: unlessDefault(p, 50) })}
+                      />
+                    </SectionBoundary>
+                    <SectionBoundary>
+                      <Runners report={report} />
+                    </SectionBoundary>
+                    <SectionBoundary>
+                      <Workflows report={report} />
+                    </SectionBoundary>
+                    <p className="text-xs text-muted-foreground">
+                      {costNote(report)} Costs are estimates at list prices (checked{" "}
+                      {report.pricesChecked}), before plan allowances or discounts.
+                    </p>
+                  </>
+                )}
+              </div>
+            )}
+
+            {!notSetUp && info.example && (
+              <div className="grid max-w-3xl gap-3">
+                <h2 className="font-semibold">Use it</h2>
+                <p className="text-sm text-muted-foreground">
+                  Add a relay job in front of a job, and the <RouterLink /> sends it to {info.name}{" "}
+                  when {info.name} is next in your runner order. Its jobs show up here a minute
+                  after they finish.
+                </p>
+                <RelayYaml os={relayOs(catalog)} />
+              </div>
+            )}
+          </div>
+        )}
+      </div>
     </section>
   );
 }
@@ -309,35 +369,138 @@ function RouterLink() {
 }
 
 /** For a provider no job has used yet: the steps to send it a first job. */
-function SetUp({ provider, os }: { provider: string; os: string }) {
+function SetUp({
+  provider,
+  os,
+  connectUrl,
+}: {
+  provider: string;
+  os: string;
+  connectUrl: string | undefined;
+}) {
   const { name, example, setup } = providerInfo(provider);
   if (!example) return null;
   return (
-    <div className="grid max-w-3xl gap-3">
-      <h2 className="font-semibold">Set up</h2>
-      <p className="text-sm text-muted-foreground">
-        No jobs in this workspace have run on {name} yet. To send it one:
-      </p>
-      <ol className="grid list-decimal gap-3 pl-5 text-sm marker:text-muted-foreground">
-        {setup && <li>{setup}</li>}
-        <li>
-          Add {name} to your runner order on the <RouterLink /> page.
-        </li>
-        <li>
-          <div className="grid gap-2.5">
-            <span>Add a relay job in front of the job, and run the job from its output.</span>
-            <RelayYaml os={os} />
+    <div className="grid max-w-3xl gap-8">
+      {connectUrl && (
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-card p-4">
+          <div className="grid gap-0.5">
+            <span className="font-medium">Connect {name}</span>
+            <span className="text-sm text-muted-foreground">
+              Install its GitHub App on your organization to start sending it jobs.
+            </span>
           </div>
-        </li>
-        <li>Its jobs show up here, with their cost, a minute after they finish.</li>
-      </ol>
+          <ExternalLink href={connectUrl} primary>
+            Connect
+          </ExternalLink>
+        </div>
+      )}
+      <div className="grid gap-3">
+        <h2 className="font-semibold">Set up</h2>
+        <p className="text-sm text-muted-foreground">
+          No jobs in this workspace have run on {name} yet. To send it one:
+        </p>
+        <ol className="grid list-decimal gap-3 pl-5 text-sm marker:text-muted-foreground">
+          {setup && <li>{setup}</li>}
+          <li>
+            Add {name} to your runner order on the <RouterLink /> page.
+          </li>
+          <li>
+            <div className="grid gap-2.5">
+              <span>Add a relay job in front of the job, and run the job from its output.</span>
+              <RelayYaml os={os} />
+            </div>
+          </li>
+          <li>Its jobs show up here, with their cost, a minute after they finish.</li>
+        </ol>
+      </div>
     </div>
   );
 }
 
-function ExternalLink({ href, children }: { href: string; children: string }) {
+/**
+ * For a sandbox provider no job has used yet: connect the account in its Connection tab first,
+ * then the same Router and relay steps as a runner cloud.
+ */
+function SandboxSetUp({
+  provider,
+  os,
+  connected,
+}: {
+  provider: string;
+  os: string;
+  connected: boolean;
+}) {
+  const { name } = providerInfo(provider);
   return (
-    <Button asChild variant="outline">
+    <div className="grid max-w-3xl gap-8">
+      {!connected && (
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-card p-4">
+          <div className="grid gap-0.5">
+            <span className="font-medium">Connect your {name} account</span>
+            <span className="text-sm text-muted-foreground">
+              Paste a {name} token, and each job the Router sends here starts a sandbox in your
+              account.
+            </span>
+          </div>
+          <Button asChild>
+            <Link to="." search={{ view: "connection" }}>
+              Connect {name}
+            </Link>
+          </Button>
+        </div>
+      )}
+      <div className="grid gap-3">
+        <h2 className="font-semibold">Set up</h2>
+        <p className="text-sm text-muted-foreground">
+          No jobs in this workspace have run on {name} yet. To send it one:
+        </p>
+        <ol className="grid list-decimal gap-3 pl-5 text-sm marker:text-muted-foreground">
+          <li className={cn(connected && "text-muted-foreground")}>
+            {connected ? (
+              `Your ${name} account is connected.`
+            ) : (
+              <>
+                Connect your {name} account on the{" "}
+                <Link
+                  to="."
+                  search={{ view: "connection" }}
+                  className="text-go hover:text-go-hover"
+                >
+                  Connection
+                </Link>{" "}
+                tab.
+              </>
+            )}
+          </li>
+          <li>
+            Add {name} to your runner order on the <RouterLink /> page.
+          </li>
+          <li>
+            <div className="grid gap-2.5">
+              <span>Add a relay job in front of the job, and run the job from its output.</span>
+              <RelayYaml os={os} />
+            </div>
+          </li>
+          <li>Its jobs show up here a minute after they finish.</li>
+        </ol>
+      </div>
+    </div>
+  );
+}
+
+function ExternalLink({
+  href,
+  primary = false,
+  children,
+}: {
+  href: string;
+  /** The page's main step, in the green primary style. */
+  primary?: boolean;
+  children: string;
+}) {
+  return (
+    <Button asChild variant={primary ? "default" : "outline"}>
       <a href={href} target="_blank" rel="noreferrer">
         {children}
         <ArrowUpRightIcon aria-hidden className="size-3.5" />
@@ -526,11 +689,6 @@ function Runners({ report }: { report: ProviderReport }) {
 }
 
 /** The workflows that sent the most jobs here. */
-function ProviderEvaluations({ provider }: { provider: string }) {
-  const recent = useRecentEvaluations(provider);
-  return recent ? <RecentEvaluations provider={provider} evaluations={recent} /> : null;
-}
-
 function Workflows({ report }: { report: ProviderReport }) {
   if (report.workflows.length === 0) return null;
   return (

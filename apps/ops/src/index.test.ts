@@ -123,13 +123,18 @@ describe("ops MCP server", () => {
       "job_trace",
       "digest",
       "dead_letters",
+      "list_feedback",
       "audit_log",
       "replay_dead_letter",
       "discard_dead_letter",
       "rerun_install_task",
       "set_operator",
       "pause_routing",
+      "set_usage_limits",
+      "set_plan",
       "check_price_file",
+      "set_feedback_status",
+      "reseal_secrets",
     ]);
   });
 

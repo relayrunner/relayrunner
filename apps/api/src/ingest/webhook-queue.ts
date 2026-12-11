@@ -17,6 +17,7 @@
 import { sendUninstallEvent } from "../operator/product-events.ts";
 import { usesRelayRunner } from "../routing/labels.ts";
 import { retryDelaySeconds } from "../queue-retry.ts";
+import { rateLimitWaitMs } from "../github/rate-limit-wait.ts";
 import { WEBHOOK_DLQ, type WebhookMessage } from "@relayrunner/github-webhooks";
 import { and, eq, isNull } from "drizzle-orm";
 import { archiveDeadLetter, recordLastError } from "./dead-letters.ts";
@@ -32,9 +33,11 @@ import {
 } from "../github/installations.ts";
 import { type FinishedRun, recordJobTiming, withTimeout } from "./job-timings.ts";
 import { lintTarget, startLintChecks } from "../checks/lint-check.ts";
-import { recordWorkflowJob, setJobMachine } from "./jobs.ts";
+import { recordWorkflowJob, runHasPick, setJobMachine } from "./jobs.ts";
+import { storesJob, storesRun } from "./live-rows.ts";
 import { noteMachineJob } from "./machine-outcomes.ts";
 import { containerRunnerAllowed, usesContainerRunner } from "../routing/container-runner.ts";
+import { sandboxAdapter } from "../sandboxes/index.ts";
 import { recordPullRequest } from "./pull-requests.ts";
 import { updateFailingTestsComment } from "../checks/failing-tests-comment.ts";
 import { checkPullRequest } from "../checks/pull-request-checks.ts";
@@ -47,11 +50,12 @@ import { recordInstaller } from "../github/memberships.ts";
 import { recordSpendInstallation } from "../github/spend-app.ts";
 import { recordWorkflowRun } from "../reports/runs.ts";
 import { retryFailedRun } from "../routing/retries.ts";
-import { routingLabelFromLabels } from "../github/github-runners.ts";
+import { poolLabelFromLabels, routingLabelFromLabels } from "../github/github-runners.ts";
 import { routeIdFromLabels, routeLabel } from "../routing/routing.ts";
 import { pickedLabel, routedStep } from "../routing/route-decisions.ts";
 import { strandedJobName } from "../routing/stranded-jobs.ts";
 import { hostedProviderOf } from "@relayrunner/providers";
+import { sandboxOfLabels } from "@relayrunner/providers/sandbox";
 import { takeoverName } from "../routing/provider-takeover.ts";
 import { exportJob, exportRun } from "../telemetry/export.ts";
 import { traced } from "../tracing.ts";
@@ -128,7 +132,10 @@ function processMessage(env: Env, msg: Message<WebhookMessage>) {
         durationMs: Date.now() - startedAt,
       });
     } catch (error) {
-      const delaySeconds = retryDelaySeconds(msg.attempts);
+      // A delivery whose own call GitHub refused for the rate limit is refused again until the
+      // reset, so the retry waits at least that long instead of spending attempts on refusals.
+      const resetSeconds = Math.ceil((rateLimitWaitMs(error) ?? 0) / 1000);
+      const delaySeconds = Math.max(retryDelaySeconds(msg.attempts), resetSeconds);
       log.warn("webhook.processed", "webhook processing failed; retrying", {
         ...fields,
         status: "retrying",
@@ -260,14 +267,19 @@ export async function processWebhook(
       // A job that hit its timeout-minutes comes as cancelled: stored as timed out, it reads as the
       // failure it is everywhere the job shows.
       message = await withTimeout(env, db, message, lookup);
-      // Every job's timing, ours or not, goes to job_timing too: the Runs page shows it while it
-      // runs, and the usage report once it finishes. The writes touch separate tables, so they run
-      // together.
+      // A pick, or a job in a run with one. Matched on run id alone, so a re-run of failed jobs (a
+      // new attempt that reuses the earlier attempt's pick output) still counts as routed.
+      const inRoutedRun =
+        lookup.installation !== null && (isPick || (await runHasPick(db, message.job.runId)));
+      // Every job's timing, ours or not, goes to job_timing too, for the usage report and every
+      // other report once it finishes; before then only when live-rows.ts says so. The writes touch
+      // separate tables, so they run together.
       // A finished job's spans go out alongside, for workspaces that export traces (Settings →
       // Telemetry). The export never throws.
+      const stored = await storesJob(db, message, inRoutedRun);
       const [, finished] = await Promise.all([
-        recordWorkflowJob(db, message, isPick, lookup),
-        recordJobTiming(db, message, lookup),
+        recordWorkflowJob(db, message, isPick, inRoutedRun, lookup),
+        stored ? recordJobTiming(db, message, lookup) : null,
         exportJob(env, db, message),
       ]);
       // A routed job's minutes, once, for the Relay overview dashboard's job minutes chart.
@@ -294,8 +306,10 @@ export async function processWebhook(
     case "workflow_run":
       // The run's title, trigger and status, for the Runs page.
       const db = createDb(env.DB);
+      // Before it finishes, only a run live-rows.ts says to keep live.
+      const stored = await storesRun(db, message);
       // And a finished run's root span, for workspaces that export traces.
-      await Promise.all([recordWorkflowRun(db, message), exportRun(env, db, message)]);
+      await Promise.all([stored && recordWorkflowRun(db, message), exportRun(env, db, message)]);
       // A failed run whose runner failed one of its routed jobs gets one more go.
       // And its failing tests go in the pull request's comment, which never throws.
       await Promise.all([retryFailedRun(env, message), updateFailingTestsComment(env, message)]);
@@ -357,8 +371,15 @@ async function routeJob(
   // A job on an added runner's label: the pick may have chosen that runner for it.
   const routingLabel = routingLabelFromLabels(message.job.labels);
   if (routingLabel) return trackRunnerJob(env, message, routingLabel);
+  // A job on a label several added runners share: it queued for whichever frees first.
+  const pool = poolLabelFromLabels(message.job.labels);
+  if (pool) return trackPoolJob(env, message, pool, workspaceId);
   // A job that runs in a container: boot one for it on `queued`.
   if (usesContainerRunner(message.job.labels)) return startContainerRunner(env, message);
+  // A job on a sandbox provider's label (Modal): start a sandbox for it in the workspace's own
+  // account on `queued`.
+  const sandbox = sandboxOfLabels(message.job.labels);
+  if (sandbox) return startSandboxRunner(env, message, workspaceId, sandbox);
   if (!isPick) return watchProviderJob(env, message, workspaceId);
   // On `queued`, wake a PickRunner for the job, which answers it with the Router's route.
   if (message.action === "queued" && message.installationId) {
@@ -532,6 +553,29 @@ async function trackRunnerJob(
   return { ...handled, result: route ? "tracked" : "no_route", machineId: machine.id };
 }
 
+// Follows a job on a pool label, as trackRunnerJob does for one runner's label. Which runner took it
+// comes from the job's runner name (job-timings.ts addedRunner).
+async function trackPoolJob(
+  env: Env,
+  message: Extract<WebhookMessage, { event: "workflow_job" }>,
+  label: string,
+  workspaceId: string | null,
+): Promise<Fields> {
+  const handled = { handler: "pool_job", poolLabel: label };
+  if (!workspaceId) return { ...handled, result: "no_workspace" };
+  const job = {
+    jobId: message.job.id,
+    repositoryId: message.repository.id,
+    runId: message.job.runId,
+  };
+  const router = env.ROUTER.getByName(workspaceId);
+  const tracked =
+    message.action === "queued"
+      ? Boolean(await router.claimPool(label, job))
+      : await router.releasePoolJob(label, job);
+  return { ...handled, result: tracked ? "tracked" : "no_route" };
+}
+
 // Keeps github_installation, its workspace, and the repos it can see in step with GitHub so the
 // dashboard shows each org's real status. Every action carries the installation's current state,
 // so a repeat is harmless, and upsertInstallation drops anything older than what the row holds
@@ -603,6 +647,49 @@ async function startContainerRunner(
     jobId: message.job.id,
     installationId: message.installationId,
     repo: message.repository.fullName,
+  });
+  return handled;
+}
+
+// Starts a SandboxRunner (src/durable-objects/sandbox-runner.ts) for a queued job on a sandbox
+// provider's label (one the Router answered, carrying the size it chose), from a workspace that
+// connected that provider.
+async function startSandboxRunner(
+  env: Env,
+  message: Extract<WebhookMessage, { event: "workflow_job" }>,
+  workspaceId: string | null,
+  sandbox: NonNullable<ReturnType<typeof sandboxOfLabels>>,
+): Promise<Fields> {
+  const namespace = env.MODAL_RUNNER;
+  const connected =
+    !!workspaceId &&
+    !!namespace &&
+    (await sandboxAdapter(sandbox.provider).connected(createDb(env.DB), workspaceId));
+  const handled = { handler: "sandbox_job", provider: sandbox.provider, allowed: connected };
+  // A routed job that's over frees its sandbox in the workspace's pool count right away, rather
+  // than at its runner's next check a minute later (Router.sandboxPick).
+  if (message.action === "completed" && workspaceId) {
+    await env.ROUTER.getByName(workspaceId).releaseSandbox(sandbox.label);
+    return handled;
+  }
+  if (message.action !== "queued" || !message.installationId || !connected) return handled;
+  const { job, repository } = message;
+  const queuedAt = Date.parse(job.createdAt);
+  await namespace!.getByName(String(job.id)).start({
+    provider: sandbox.provider,
+    label: sandbox.label,
+    labels: job.labels,
+    cpus: sandbox.cpus,
+    jobId: job.id,
+    jobName: job.name,
+    workflow: job.workflowName,
+    installationId: message.installationId,
+    workspaceId: workspaceId!,
+    repo: repository.fullName,
+    repositoryId: repository.id,
+    runId: job.runId,
+    runAttempt: job.runAttempt,
+    queuedAt: Number.isFinite(queuedAt) ? queuedAt : Date.parse(message.receivedAt),
   });
   return handled;
 }

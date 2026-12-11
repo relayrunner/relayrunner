@@ -6,7 +6,6 @@ import { ActionsMinutes, OverageBanner, useActionsUsage } from "@/components/act
 import { PageHeader } from "@/components/page-header";
 import { PublicRepoMark } from "@/components/public-repo";
 import { DOCS_URL } from "@/components/site-footer";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -52,8 +51,7 @@ function GitHubSettingsPage() {
   return (
     <section>
       <PageHeader className="max-w-3xl" title="GitHub">
-        {workspace.name} is the RelayRunner GitHub App installed on this account. Its repos' jobs
-        are what this workspace routes.
+        Where the RelayRunner GitHub App is installed, and the checks it runs on pull requests.
       </PageHeader>
       <div className="grid max-w-3xl gap-4">
         {github && <GitHubNotice outcome={github} />}
@@ -150,10 +148,11 @@ function ConnectedOrg({
           </span>
         </OrgName>
         <div className="flex items-center gap-2">
-          {suspendedAt ? (
-            <Badge variant="run">Suspended</Badge>
-          ) : (
-            <Badge variant="go">Active</Badge>
+          {suspendedAt && (
+            <span className="flex items-center gap-1.5 text-run">
+              <TriangleAlert aria-hidden className="size-3.5 shrink-0" />
+              Suspended
+            </span>
           )}
           <Button asChild variant="outline" size="xs">
             <a
@@ -224,9 +223,9 @@ function PullRequestChecks({ workspaceId }: { workspaceId: string }) {
       <CardHeader className="px-4">
         <CardTitle className="text-sm">Pull request checks</CardTitle>
         <CardDescription>
-          Each repo turns on its checks in <code>relayrunner.yml</code> on its default branch. To
-          change them, edit that file. The comment listing a pull request's failing tests is on for
-          every repo until its file sets <code>comments: {"{ failing-tests: false }"}</code>.{" "}
+          Each repo sets its checks in <code>relayrunner.yml</code> on its default branch. The
+          failing tests comment is on unless that file sets{" "}
+          <code>comments: {"{ failing-tests: false }"}</code>.{" "}
           <a
             className="text-foreground underline underline-offset-2"
             href={`${DOCS_URL}/concepts/optimized-checks`}
@@ -472,7 +471,9 @@ function OrgName({ installation, children }: { installation: Installation; child
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
       <span className="truncate font-mono">{installation.accountLogin}</span>
-      <Badge variant="idle">{installation.accountType === "User" ? "Personal" : "Org"}</Badge>
+      <span className="text-muted-foreground">
+        {installation.accountType === "User" ? "Personal" : "Org"}
+      </span>
       {children}
     </div>
   );

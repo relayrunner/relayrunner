@@ -1,11 +1,14 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { Env } from "../env.ts";
 import { createTestEnv } from "../testing.ts";
+import { GitHubRateLimitError } from "../github/github-api.ts";
+import { memoryState } from "./test-state.ts";
 
 const github = vi.hoisted(() => ({
   workflowJobRunner: vi.fn(),
   runAttemptStatus: vi.fn(),
   rerunJob: vi.fn(),
+  attemptJobs: vi.fn(),
   deleteRunner: vi.fn(),
 }));
 vi.mock("../github/github-app.ts", async (importOriginal) => ({
@@ -18,6 +21,7 @@ vi.mock("../github/actions-api.ts", async (importOriginal) => ({
   workflowJobRunner: github.workflowJobRunner,
   runAttemptStatus: github.runAttemptStatus,
   rerunJob: github.rerunJob,
+  attemptJobs: github.attemptJobs,
 }));
 vi.mock("../github/runners-api.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../github/runners-api.ts")>()),
@@ -48,22 +52,6 @@ vi.mock("../routing/runner-protocol.ts", () => ({
 
 const { ProviderTakeover } = await import("./provider-takeover.ts");
 
-function memoryState() {
-  const data = new Map<string, unknown>();
-  let alarm: number | null = null;
-  const storage = {
-    get: async (key: string) => data.get(key),
-    put: async (key: string | Record<string, unknown>, value?: unknown) => {
-      if (typeof key === "string") data.set(key, value);
-      else for (const [k, v] of Object.entries(key)) data.set(k, v);
-    },
-    setAlarm: async (at: number) => {
-      alarm = at;
-    },
-  };
-  return { data, alarm: () => alarm, ctx: { storage } };
-}
-
 const work = {
   jobId: 42,
   jobName: "test",
@@ -86,6 +74,7 @@ describe("ProviderTakeover", () => {
   const providerMissed = vi.fn();
   const providerPicked = vi.fn();
   const providerSeen = vi.fn();
+  const startTakeover = vi.fn();
 
   beforeEach(async () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
@@ -95,6 +84,7 @@ describe("ProviderTakeover", () => {
       providerMissed,
       providerPicked,
       providerSeen,
+      startTakeover,
     ])
       fn.mockReset();
     runner.request = {};
@@ -113,6 +103,9 @@ describe("ProviderTakeover", () => {
     env = {
       ...testEnv,
       ROUTER: { getByName: () => ({ providerMissed, providerPicked, providerSeen }) },
+      PROVIDER_TAKEOVER: {
+        getByName: (name: string) => ({ start: (w: unknown) => startTakeover(name, w) }),
+      },
     } as unknown as Env;
     state = memoryState();
     takeover = new ProviderTakeover(state.ctx as never, env);
@@ -239,6 +232,41 @@ describe("ProviderTakeover", () => {
     expect(state.data.get("phase")).toBe("takeover");
   });
 
+  test("a job ended by mistake gets re-run, even with no takeover of its own", async () => {
+    runner.message = offered(10, "lint");
+    github.attemptJobs.mockResolvedValue([
+      { id: 76, name: "build", runner_name: "gbx-1" },
+      { id: 77, name: "lint", runner_name: "relayrunner-move-42" },
+    ]);
+    await takeover.start(work);
+    github.workflowJobRunner.mockResolvedValue({ status: "queued", runnerName: null });
+    await takeover.alarm();
+    expect(startTakeover).toHaveBeenCalledWith(
+      "takeover:77",
+      expect.objectContaining({ jobId: 77, jobName: "lint", runId: 10, mistaken: true }),
+    );
+
+    // That takeover re-runs the job itself once its run finishes, with no relay to re-run.
+    const mistaken = new ProviderTakeover(memoryState().ctx as never, env);
+    const [[, ended]] = startTakeover.mock.calls;
+    expect(await mistaken.start(ended)).toBe(true);
+    github.runAttemptStatus.mockResolvedValue("completed");
+    github.rerunJob.mockResolvedValue(null);
+    await mistaken.alarm();
+    expect(github.rerunJob).toHaveBeenCalledWith("ghs_test", "acme/app", 77);
+    expect(await env.DB.prepare("select * from job_retry").first()).toBeNull();
+  });
+
+  test("a routed job's own takeover replaces one started for it as a mistake", async () => {
+    const mistaken = { ...work, mistaken: true as const };
+    expect(await takeover.start(mistaken)).toBe(true);
+    expect(state.data.get("phase")).toBe("rerun");
+    expect(await takeover.start(mistaken)).toBe(false);
+    expect(await takeover.start(work)).toBe(true);
+    expect(state.data.get("phase")).toBe("takeover");
+    expect(await takeover.start(mistaken)).toBe(false);
+  });
+
   test("a slow start that gets another job offered stops there", async () => {
     providerSeen.mockResolvedValue(true);
     runner.message = offered(9, "lint");
@@ -284,5 +312,22 @@ describe("ProviderTakeover", () => {
     await takeover.alarm();
     expect(state.data.get("failures")).toBe(2);
     expect(state.alarm()).toBe(lastRetry);
+  });
+
+  test("a check GitHub refused for its rate limit waits for the reset instead", async () => {
+    await takeover.start(work);
+    github.workflowJobRunner.mockRejectedValue(
+      new GitHubRateLimitError("API rate limit exceeded for installation ID 7", undefined, 600),
+    );
+
+    const before = Date.now();
+    await takeover.alarm();
+
+    expect(state.data.get("failures")).toBeUndefined();
+    expect(state.data.get("rateLimitHolds")).toBe(1);
+    expect(state.data.get("phase")).toBe("takeover");
+    const alarm = state.alarm()!;
+    expect(alarm).toBeGreaterThanOrEqual(before + 600_000);
+    expect(alarm).toBeLessThan(before + 631_000);
   });
 });

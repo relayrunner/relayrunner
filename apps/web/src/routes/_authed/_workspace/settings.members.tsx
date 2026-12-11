@@ -1,7 +1,6 @@
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { PageHeader } from "@/components/page-header";
-import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Select,
@@ -49,8 +48,8 @@ function MembersPage() {
               <span className="font-normal text-muted-foreground">{data.members.length}</span>
             </CardTitle>
             <CardDescription>
-              Membership comes from GitHub: anyone who can see {workspace.name}'s installation joins
-              when they sign in, and leaves when GitHub stops showing it to them.
+              Membership comes from GitHub: anyone with access to {workspace.name} there joins when
+              they sign in.
               {manager && " Change who's an admin or owner here."}
             </CardDescription>
           </CardHeader>
@@ -148,7 +147,7 @@ function MemberRow({
             </SelectContent>
           </Select>
         ) : (
-          <Badge variant={member.role === "member" ? "idle" : "outline"}>{roleLabel}</Badge>
+          <span className="text-muted-foreground">{roleLabel}</span>
         )}
       </div>
     </li>

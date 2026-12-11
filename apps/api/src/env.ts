@@ -4,6 +4,8 @@ import type { ArchivedJob, ArchivedRun } from "./ingest/archive.ts";
 import type { AccessEnv } from "@relayrunner/access";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import type { BlacksmithSyncer } from "./durable-objects/blacksmith-syncer.ts";
+import type { ModalLauncher } from "./durable-objects/modal-launcher.ts";
+import type { SandboxRunner } from "./durable-objects/sandbox-runner.ts";
 import type { ContainerRunner } from "./durable-objects/container-runner.ts";
 import type { LintRunner } from "./durable-objects/lint-runner.ts";
 import type { MachineLink } from "./durable-objects/machine-link.ts";
@@ -70,6 +72,11 @@ export interface Env extends AccessEnv {
   // Blacksmith's CLI in a container, to read a workspace's Blacksmith usage
   // (src/durable-objects/blacksmith-syncer.ts). Optional so tests run without it.
   BLACKSMITH_SYNCER?: DurableObjectNamespace<BlacksmithSyncer>;
+  // Modal's SDK in a container, one per workspace, to start runner sandboxes in the workspace's own
+  // Modal account (src/durable-objects/modal-launcher.ts), and one SandboxRunner per job on a
+  // sandbox provider's label (src/durable-objects/sandbox-runner.ts). Optional so tests run without.
+  MODAL_LAUNCHER?: DurableObjectNamespace<ModalLauncher>;
+  MODAL_RUNNER?: DurableObjectNamespace<SandboxRunner>;
 
   // Per user and agent grant: caps agent-token requests (middleware/session.ts), from the MCP
   // server or a client calling the API directly. Optional so tests run without it.
@@ -90,6 +97,9 @@ export interface Env extends AccessEnv {
   // Cloudflare Flagship, for feature flags (src/flags.ts). Optional so tests run without it; with
   // no binding every flag is off.
   FLAGS?: Flagship;
+  // "on" turns every flag on when there's no FLAGS binding: the staging env (docs/staging.md), so
+  // flagged work can be tried there before its flag is on anywhere in production.
+  FLAGS_ALL_ON?: string;
 
   // Cloudflare Email Sending (src/email.ts). Optional so local dev and tests run without it.
   EMAIL?: SendEmail;
@@ -139,6 +149,9 @@ export interface Env extends AccessEnv {
   // (src/providers/connections/provider-tokens.ts), from the Secrets Store. Optional so tests and local dev run without
   // it; connecting a provider fails until it's set.
   PROVIDER_TOKEN_KEY?: SecretsStoreSecret;
+  // The next key version, bound only while rotating (docs/secret-keys.md). When bound, new
+  // values are sealed with it and the operator reseal_secrets action moves old ones onto it.
+  PROVIDER_TOKEN_KEY_V2?: SecretsStoreSecret;
   // The "RelayRunner" OAuth app on Boat (src/providers/connections/boat-oauth.ts): connecting Boat in one click.
   // The client id is a var; the secret is in the Secrets Store. Without the id, Boat connects only
   // with a pasted API key, as before.

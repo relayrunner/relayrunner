@@ -57,6 +57,7 @@ const LOGO_PROVIDERS = [
   "luxor",
   "flamewill",
   "homemade",
+  "jog",
 ] as const satisfies readonly ProviderId[];
 
 // A runner cloud's logo, served from public/providers, on a plain tile.
@@ -149,6 +150,15 @@ const LOOKS: Record<ProviderId | "machine", ProviderLook> = {
     tint: "bg-cloudflare/8",
     bar: "bg-cloudflare",
     prefix: /^Cloudflare /,
+    detail: true,
+  },
+  // Each job's label is a one-time `relayrunner-modal-<cpus>cpu-<id>`; its environment is named by
+  // size instead (apps/api/src/reports/environments.ts).
+  modal: {
+    icon: <img src="/providers/modal.svg" alt="" className="w-3/4 object-contain" />,
+    tile: "bg-[#101010] text-white",
+    tint: "bg-foreground/4",
+    bar: "bg-[#09af58]",
     detail: true,
   },
   machine: {

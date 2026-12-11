@@ -16,6 +16,7 @@
 
 import { RUNNER_LABELS } from "@relayrunner/runner-order";
 import type { HostedProviderId } from "@relayrunner/providers";
+import type { SandboxProviderId } from "@relayrunner/providers/sandbox";
 import type { ProviderAccess } from "@relayrunner/activity";
 import { FIRST_BACKOFF_MS, MAX_BACKOFF_MS, TRIAL_TIMEOUT_MS } from "./provider-health.ts";
 
@@ -54,11 +55,16 @@ export function takeoverMessage(key: HostedProviderId, slow = false): string {
 }
 
 /**
- * The error on a job a takeover's runner was offered in place of the one it came for. That job's
- * own takeover re-runs its relay once the run finishes.
+ * The error on a job a takeover's runner was offered in place of the one it came for. It's re-run
+ * once the run finishes: a routed job by its relay, any other by itself.
  */
-export function takenByMistakeMessage(key: HostedProviderId): string {
+export function takenByMistakeMessage(key: HostedProviderId | SandboxProviderId): string {
   return `RelayRunner took this job by mistake while moving a stuck job off ${RUNNER_LABELS[key]}, and re-runs it once the run finishes.`;
+}
+
+/** The error on a job whose sandbox provider couldn't start a sandbox for it. */
+export function sandboxFailedMessage(key: SandboxProviderId, reason: string): string {
+  return `${RUNNER_LABELS[key]} couldn't start a sandbox for this job (${reason}), so RelayRunner ended it and is re-running the relay to pick another runner.`;
 }
 
 /** The ProviderTakeover for a job. One per job, so a redelivered webhook can't take it twice. */

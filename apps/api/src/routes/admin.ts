@@ -7,13 +7,18 @@
 import { count, desc, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
-import { machineMilestones, workspaceJobs } from "../operator/admin-adoption.ts";
+import { machineMilestones, routedJobs } from "../operator/admin-adoption.ts";
 import { routingReport } from "../operator/admin-routing.ts";
+import {
+  JobsQuery as WorkspaceJobsQuery,
+  workspaceDetail,
+  workspaceJobs as workspaceJobsOverTime,
+  workspaceRateLimit,
+} from "../operator/admin-workspace.ts";
 import { deleteUser, deleteWorkspaces } from "../operator/admin-delete.ts";
 import type { AppEnv } from "../app.ts";
 import { createDb, schema } from "../db/index.ts";
 import { internalWorkspaceIds } from "../operator/internal-workspaces.ts";
-import { workspaceStickiness } from "../routing/stickiness.ts";
 import { JOB_COUNT_RANGES, jobCountReport } from "../ingest/job-counts.ts";
 import { requireOperator, who } from "../middleware/admin.ts";
 import { requireUser } from "../middleware/session.ts";
@@ -26,9 +31,11 @@ import { USER_ROLES } from "../auth/roles.ts";
 import { setUserRole } from "../operator/user-role.ts";
 import { AppError } from "@relayrunner/errors";
 import { log } from "../log.ts";
+import { planUsage } from "../usage-meter.ts";
 
 const RoleBody = z.object({ role: z.enum(USER_ROLES).nullable() });
 const DeleteBody = z.object({ uninstallGitHubApp: z.boolean().default(false) });
+const RoutedQuery = WorkspaceJobsQuery.pick({ range: true });
 const JobsQuery = z.object({
   days: z.coerce
     .number()
@@ -120,6 +127,57 @@ export const adminRoutes = new Hono<AppEnv>()
     });
     return c.json({ workspace: deleted });
   })
+  // Each workspace's relay jobs in a range, for Admin › Workspaces' Routed columns. Read apart from
+  // the list so changing the range only re-runs this count. Before /workspaces/:id, which would
+  // otherwise take "routed" as an id.
+  .get("/workspaces/routed", async (c) => {
+    const query = RoutedQuery.safeParse(c.req.query());
+    if (!query.success) throw new AppError("INVALID_REQUEST");
+    const range = query.data.range;
+    return c.json({ range, workspaces: await routedJobs(createDb(c.env.DB), range) });
+  })
+  // One workspace (src/operator/admin-workspace.ts): members and machines, then its jobs chart and
+  // GitHub rate limit, each read on its own so a slow one doesn't hold up the page.
+  .get("/workspaces/:id", async (c) => {
+    const detail = await workspaceDetail(c.env, createDb(c.env.DB), c.req.param("id"));
+    if (!detail) throw new AppError("NOT_FOUND");
+    return c.json(detail);
+  })
+  .get("/workspaces/:id/jobs", async (c) => {
+    const query = WorkspaceJobsQuery.safeParse(c.req.query());
+    if (!query.success) throw new AppError("INVALID_REQUEST");
+    return c.json(await workspaceJobsOverTime(createDb(c.env.DB), c.req.param("id"), query.data));
+  })
+  // Its plan, limits and this month's usage, as the workspace's own Settings › Plan shows them.
+  .get("/workspaces/:id/plan", async (c) => {
+    const db = createDb(c.env.DB);
+    const [workspace] = await db
+      .select({ id: schema.workspace.id, installationId: schema.workspace.installationId })
+      .from(schema.workspace)
+      .where(eq(schema.workspace.id, c.req.param("id")))
+      .limit(1);
+    if (!workspace) throw new AppError("NOT_FOUND");
+    return c.json(await planUsage(c.env, db, workspace));
+  })
+  .get("/workspaces/:id/rate-limit", async (c) => {
+    const id = c.req.param("id");
+    const [workspace] = await createDb(c.env.DB)
+      .select({ installationId: schema.workspace.installationId })
+      .from(schema.workspace)
+      .where(eq(schema.workspace.id, id))
+      .limit(1);
+    if (!workspace) throw new AppError("NOT_FOUND");
+    try {
+      return c.json(await workspaceRateLimit(c.env, id, workspace.installationId));
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      log.error("github.rate_limit_read_failed", "github rate limit read failed", {
+        workspaceId: id,
+        error,
+      });
+      throw new AppError("GITHUB_UNAVAILABLE");
+    }
+  })
   .get("/jobs", async (c) => {
     const query = JobsQuery.safeParse(c.req.query());
     if (!query.success) throw new AppError("INVALID_REQUEST");
@@ -167,36 +225,33 @@ export const adminRoutes = new Hono<AppEnv>()
   })
   .get("/workspaces", async (c) => {
     const db = createDb(c.env.DB);
-    const [workspaces, members, installations, milestones, jobs, internal, stickiness] =
-      await Promise.all([
-        db.select().from(schema.workspace).orderBy(desc(schema.workspace.createdAt)),
-        db
-          .select({
-            workspaceId: schema.workspaceMember.workspaceId,
-            userId: schema.user.id,
-            name: schema.user.name,
-            email: schema.user.email,
-            role: schema.workspaceMember.role,
-            signedUpAt: schema.user.createdAt,
-          })
-          .from(schema.workspaceMember)
-          .innerJoin(schema.user, eq(schema.user.id, schema.workspaceMember.userId)),
-        db
-          .select({
-            workspaceId: schema.workspace.id,
-            accountLogin: schema.githubInstallation.accountLogin,
-            installedAt: schema.githubInstallation.createdAt,
-          })
-          .from(schema.githubInstallation)
-          .innerJoin(
-            schema.workspace,
-            eq(schema.workspace.installationId, schema.githubInstallation.id),
-          ),
-        machineMilestones(db),
-        workspaceJobs(db),
-        internalWorkspaceIds(db),
-        workspaceStickiness(db),
-      ]);
+    const [workspaces, members, installations, milestones, internal] = await Promise.all([
+      db.select().from(schema.workspace).orderBy(desc(schema.workspace.createdAt)),
+      db
+        .select({
+          workspaceId: schema.workspaceMember.workspaceId,
+          userId: schema.user.id,
+          name: schema.user.name,
+          email: schema.user.email,
+          role: schema.workspaceMember.role,
+          signedUpAt: schema.user.createdAt,
+        })
+        .from(schema.workspaceMember)
+        .innerJoin(schema.user, eq(schema.user.id, schema.workspaceMember.userId)),
+      db
+        .select({
+          workspaceId: schema.workspace.id,
+          accountLogin: schema.githubInstallation.accountLogin,
+          installedAt: schema.githubInstallation.createdAt,
+        })
+        .from(schema.githubInstallation)
+        .innerJoin(
+          schema.workspace,
+          eq(schema.workspace.installationId, schema.githubInstallation.id),
+        ),
+      machineMilestones(db),
+      internalWorkspaceIds(db),
+    ]);
     const membersOf = Map.groupBy(members, (member) => member.workspaceId);
     const accountsOf = Map.groupBy(installations, (installation) => installation.workspaceId);
     const earliest = (dates: Date[]) =>
@@ -226,8 +281,6 @@ export const adminRoutes = new Hono<AppEnv>()
             machineAt: milestones.machineAt.get(workspace.id) ?? null,
             firstMachineJobAt: milestones.firstMachineJobAt.get(workspace.id) ?? null,
           },
-          ...(jobs.get(workspace.id) ?? { jobs7d: 0, machineJobs7d: 0, lastJobAt: null }),
-          stickiness: stickiness.get(workspace.id) ?? null,
         };
       }),
     });

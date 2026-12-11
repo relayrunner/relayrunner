@@ -8,13 +8,12 @@ import type { Env } from "../env.ts";
 import { appInstallationToken } from "../github/github-app.ts";
 import { findRepo } from "../github/repositories.ts";
 import { containerRunnerAllowed } from "../routing/container-runner.ts";
-import { loadRepoConfig, type ConfigResult } from "./repo-config.ts";
+import { type ConfigResult, loadRepoConfig, loadRepoConfigs } from "./repo-config.ts";
 import type { RepoChecks, RepoChecksView, RepoLookup } from "@relayrunner/api-types";
 
-// Each repo costs up to two GitHub reads, so only the most recently active ones are read, a few
-// at a time. Any other repo can be looked up by name (`?repo=`).
+// Each repo costs up to two GitHub reads, so only the most recently active ones are read. Any
+// other repo can be looked up by name (`?repo=`).
 const MAX_REPOS = 30;
-const BATCH = 10;
 // A repo counts as active when it had a run, a pull request, or a push this recently.
 const ACTIVE_MS = 90 * 24 * 60 * 60 * 1000;
 // One view per workspace is reused for this long per isolate, so reloading the page doesn't
@@ -37,12 +36,8 @@ export async function repoChecks(
   const rows = await repoActivity(db, installation.id);
   const names = activeRepos(rows, now);
   const token = names.length ? await appInstallationToken(env, installation.id) : "";
-  const configs: [string, ConfigResult][] = [];
-  for (let i = 0; i < names.length; i += BATCH) {
-    const batch = names.slice(i, i + BATCH);
-    const loaded = await Promise.all(batch.map((name) => loadRepoConfig(token, name)));
-    batch.forEach((name, index) => configs.push([name, loaded[index]]));
-  }
+  const loaded = await loadRepoConfigs(token, names);
+  const configs = names.map((name, index) => [name, loaded[index]!] as const);
 
   const view: RepoChecksView = {
     repositories: configs.flatMap(([repository, config]) => {

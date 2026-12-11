@@ -117,7 +117,8 @@ export function contentTag(image: DockerfileImage): string {
 
 /**
  * Swaps each image's `"dockerfile": "…"` for `"image": "…"`, keeping the rest of the file (and its
- * comments) as written. Throws if an entry isn't written the expected way.
+ * comments) as written. Every copy of an entry is swapped, so the same container in an `env`
+ * block (env.staging) deploys the same image. Throws if an entry isn't written the expected way.
  */
 export function withRegistryImages(
   configText: string,
@@ -127,10 +128,10 @@ export function withRegistryImages(
   for (const { image, ref } of refs) {
     const entry = `"dockerfile": ${JSON.stringify(image.dockerfile)}`;
     const count = text.split(entry).length - 1;
-    if (count !== 1) {
-      throw new Error(`Expected ${entry} once in wrangler.jsonc, found it ${count} times.`);
+    if (count === 0) {
+      throw new Error(`Expected ${entry} in wrangler.jsonc, found it 0 times.`);
     }
-    text = text.replace(entry, `"image": ${JSON.stringify(ref)}`);
+    text = text.replaceAll(entry, `"image": ${JSON.stringify(ref)}`);
   }
   return text;
 }

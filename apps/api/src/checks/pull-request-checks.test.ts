@@ -132,6 +132,7 @@ describe("parseRepoConfig", () => {
       lint: null,
       retry: null,
       failingTestsComment: true,
+      jobTypes: {},
     });
     expect(parseRepoConfig("p", "")).toEqual({
       kind: "config",
@@ -141,6 +142,7 @@ describe("parseRepoConfig", () => {
       lint: null,
       retry: null,
       failingTestsComment: true,
+      jobTypes: {},
     });
     expect(parseRepoConfig("p", "checks:\n  pr-title:\n    types: feat, fix\n")).toEqual({
       kind: "config",
@@ -150,6 +152,7 @@ describe("parseRepoConfig", () => {
       lint: null,
       retry: null,
       failingTestsComment: true,
+      jobTypes: {},
     });
   });
 
@@ -175,6 +178,11 @@ describe("parseRepoConfig", () => {
     });
     expect(parseRepoConfig("p", "comments: {}\n")).toMatchObject({ failingTestsComment: true });
     expect(parseRepoConfig("p", "comments:\n  failing: false\n").kind).toBe("invalid");
+    expect(
+      parseRepoConfig("p", "job-types:\n  plan: Plan\n  'smoke-*': End-to-end\n"),
+    ).toMatchObject({ jobTypes: { plan: "Plan", "smoke-*": "e2e" } });
+    expect(parseRepoConfig("p", "retry: true\n")).toMatchObject({ jobTypes: {} });
+    expect(parseRepoConfig("p", "job-types:\n  plan: ''\n").kind).toBe("invalid");
   });
 
   test("reads retry as on, off, or with settings", () => {

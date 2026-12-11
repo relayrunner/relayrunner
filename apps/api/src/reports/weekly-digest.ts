@@ -20,7 +20,7 @@ import type {
 import { isUnreadReason } from "@relayrunner/email";
 import { providerName, providerOfEnvironment } from "@relayrunner/providers";
 import { and, eq, gte, isNull, lt, sql } from "drizzle-orm";
-import { type Db, createDb, schema } from "../db/index.ts";
+import { type Db, createDb, createReplicaDb, schema } from "../db/index.ts";
 import { workspaceRecipients } from "../notifications.ts";
 import { sendEmail } from "../email.ts";
 import type { Env } from "../env.ts";
@@ -28,7 +28,7 @@ import { enqueueInstallationTasks } from "../github/installation-queue.ts";
 import { workspaceActionsUsage } from "../providers/minutes/actions-billing.ts";
 import { blacksmithMinutes } from "../providers/minutes/blacksmith-minutes.ts";
 import { workspacesLimitingGitHubMinutes } from "../routing/runner-orders.ts";
-import { checklaneMinutes } from "../providers/minutes/checklane-minutes.ts";
+import { spendMinutes } from "../providers/minutes/spend-minutes.ts";
 import {
   type GroundboxReading,
   groundboxMinutesView,
@@ -101,7 +101,7 @@ export async function enqueueWeeklyDigests(env: Env, at: Date) {
 
 /** Reads one workspace's week and emails it to the owners and admins who want it. */
 export async function sendWeeklyDigest(env: Env, workspaceId: string, from: number) {
-  const db = createDb(env.DB);
+  const db = createReplicaDb(env.DB);
   const [workspace] = await db
     .select({ name: schema.workspace.name, slug: schema.workspace.slug })
     .from(schema.workspace)
@@ -272,7 +272,7 @@ async function unreadGitHubMinutes(
 
 /**
  * Each provider's included minutes this month so far, where we can count them: GitHub's per
- * account from the billing poll, and the free minutes of Blacksmith, Groundbox and Checklane from
+ * account from the billing poll, and the free minutes of Blacksmith, Groundbox, Checklane and Jog from
  * the workspace's connections. Providers it hasn't used this month are left out. A read that fails
  * leaves its provider out, since this is context, not the week's numbers.
  */
@@ -299,9 +299,13 @@ async function includedMinutes(
     [
       blacksmithMinutes(db, workspaceId, now).then((usage) => ["blacksmith", usage] as const),
       readGroundbox().then((reading) => ["groundbox", groundboxMinutesView(reading, now)] as const),
-      installation?.id
-        ? checklaneMinutes(db, installation.id, now).then((usage) => ["checklane", usage] as const)
-        : null,
+      ...(["checklane", "jog"] as const).map((provider) =>
+        installation?.id
+          ? spendMinutes(db, installation.id, provider, now).then(
+              (usage) => [provider, usage] as const,
+            )
+          : null,
+      ),
     ].map((read) => read?.catch(() => null) ?? null),
   );
   for (const read of others) {

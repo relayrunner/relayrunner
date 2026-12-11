@@ -1,4 +1,5 @@
 import type { BillingProviderId } from "@relayrunner/providers";
+import { queryOptions } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 /** One provider on Settings → Providers (GET /api/providers/connections). Never the token. */
 export type ProviderConnection = {
@@ -28,6 +29,18 @@ export function listConnections() {
     signIn?: BillingProviderId[];
   }>("/providers/connections");
 }
+
+/** The providers whose token was refused, for the Router's steps; empty when it can't be read. */
+export const rejectedTokensQuery = queryOptions({
+  queryKey: ["provider-connections", "rejected"],
+  queryFn: () =>
+    listConnections()
+      .then(({ connections }) =>
+        connections.filter((c) => c.failure === "token_rejected").map((c) => c.provider),
+      )
+      .catch((): BillingProviderId[] => []),
+  staleTime: 30_000,
+});
 
 /** The full-page trip to a provider's own sign-in ("Connect with Boat"), coming back to `next`. */
 export const signInConnectUrl = (provider: BillingProviderId, next: string) =>

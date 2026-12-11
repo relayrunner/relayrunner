@@ -7,18 +7,23 @@ import type { JobType } from "@relayrunner/api-types";
 const RULES: [JobType, RegExp][] = [
   [
     "lint",
-    /\b(lint|linters?|linting|eslint|oxlint|biome|prettier|oxfmt|fmt|format|formatting|type ?check|typecheck|typescript|types|tsc|mypy|pyright|ruff|clippy|rustfmt|stylelint|golangci|phpstan|php cs fixer|rubocop|shellcheck|actionlint|zizmor|codeql|knip|secretlint|gitleaks|secrets? scan|commitlint)\b/,
+    /\b(lint|linters?|linting|eslint|oxlint|biome|prettier|oxfmt|fmt|format|formatting|type ?check|typecheck|typescript|types|tsc|mypy|pyright|ruff|clippy|rustfmt|stylelint|golangci|phpstan|php cs fixer|rubocop|shellcheck|actionlint|zizmor|codeql|knip|secretlint|gitleaks|secrets? scan|commitlint|validate|tflint|tfsec|checkov|terrascan|trivy|kics|conftest|yamllint|kubeconform|kubeval)\b/,
   ],
   ["e2e", /\b(e2e|end to end|playwright|cypress|selenium|webdriver|browsers?|headless|headful)\b/],
   [
     "test",
-    /\b(tests?|testing|unit|integration|specs?|jest|vitest|pytest|rspec|mocha|phpunit|junit)\b/,
+    /\b(tests?|testing|unit|integration|specs?|jest|vitest|pytest|rspec|mocha|phpunit|junit|terratest|molecule)\b/,
   ],
   [
     "build",
     /\b(builds?|building|compil(e|ing)|bundle|bake|images?|docker|wheels?)\b|\b(x86 64|aarch64|i686|arm)( unknown)? (linux|apple|pc)\b/,
   ],
-  ["deploy", /\b(deploy(s|ing|ment)?|releases?|publish(ing)?|rollout|rollback)\b/],
+  [
+    "deploy",
+    // Infrastructure: Terraform, OpenTofu, Terragrunt or Pulumi applies, Ansible playbooks, Flux
+    // reconciles. A bare "apply" can mean labels, so it needs a tool's name or a plan before it.
+    /\b(deploy(s|ing|ment)?|releases?|publish(ing)?|rollout|rollback|provision(s|ing)?|playbooks?|reconcile|pulumi up|helm (upgrade|install)|argo ?cd sync)\b|\b(terraform|tofu|opentofu|terragrunt|tf|pulumi|plan( and)?) apply\b/,
+  ],
   [
     "other",
     /\b(dependabot|notify|notification|labels?|labeler|stale|welcome|automerge|auto merge|cleanup|triage|changes|changed (paths|files)|paths filter|summary|reports?)\b/,

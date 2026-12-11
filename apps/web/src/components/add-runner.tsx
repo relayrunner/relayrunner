@@ -10,7 +10,6 @@ import {
   ServerIcon,
 } from "lucide-react";
 import { GithubIcon } from "@/components/provider-logos";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -98,9 +97,7 @@ export function AddRunner({
           <DropdownMenuItem disabled>
             <ServerIcon />
             Remote machine
-            <Badge variant="idle" className="ml-auto px-1.5 text-[10px] tracking-wider">
-              SOON
-            </Badge>
+            <span className="ml-auto text-xs text-muted-foreground">Soon</span>
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -525,7 +522,7 @@ function LocalMachineDialog({
           <Step n={3} title="Keep it running">
             <p className="text-muted-foreground">
               The machine shows up on this page as online and picks up jobs. Turn the app off, or
-              press Ctrl-C in the terminal, to take it offline. Later runs reuse the saved sign-in.
+              press Ctrl-C in the terminal, to take it offline.
             </p>
           </Step>
         </ol>

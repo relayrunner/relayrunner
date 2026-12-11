@@ -12,12 +12,15 @@
 //   retry: true                 # or { runner: other, max: 2 }, or false to turn it off here
 //   comments:
 //     failing-tests: false      # no pull request comment listing failing tests (on by default)
+//   job-types:                  # a job's type on Performance › Job types, by job name
+//     plan: plan                #   any name works; `*` matches any text ("deploy-*": deploy)
 
 import { parse } from "yaml";
 import { z } from "zod";
 import { LINT_TOOLS, type LintTool } from "@relayrunner/lint-runner/protocol";
 import { retrySettingsSchema, type RetrySettings } from "@relayrunner/runner-order";
 import { repoFile } from "../github/repos-api.ts";
+import { jobTypeNameSchema } from "../ai/job-type-names.ts";
 
 // The first one found wins.
 export const CONFIG_PATHS = [".github/relayrunner.yml", "relayrunner.yml"] as const;
@@ -58,6 +61,7 @@ const schema = z
       .union([z.boolean(), retrySettingsSchema.omit({ enabled: true }).partial().strict()])
       .optional(),
     comments: z.object({ "failing-tests": z.boolean().optional() }).strict().optional(),
+    "job-types": z.record(z.string().trim().min(1).max(200), jobTypeNameSchema).optional(),
   })
   .strict()
   .nullable();
@@ -82,6 +86,8 @@ export type ConfigResult =
       retry: Partial<RetrySettings> | false | null;
       // The pull request comment listing failing tests. On unless the file turns it off.
       failingTestsComment: boolean;
+      // Job name (or `*` pattern) to job type, built-in id or custom name.
+      jobTypes: Record<string, string>;
     }
   | { kind: "invalid"; path: string; error: string };
 
@@ -120,11 +126,25 @@ export function parseRepoConfig(path: string, text: string): ConfigResult {
         : { tools: dedupe(lint.tools), paths: lint.paths ?? [] },
     retry: retry === true ? {} : (retry ?? null),
     failingTestsComment: result.data?.comments?.["failing-tests"] !== false,
+    jobTypes: result.data?.["job-types"] ?? {},
   };
 }
 
 function dedupe<T>(values: T[]) {
   return [...new Set(values)];
+}
+
+// Repos read at once by loadRepoConfigs: each costs up to two GitHub reads.
+const BATCH = 10;
+
+/** Each repo's config from its default branch, a few repos at a time, in the order given. */
+export async function loadRepoConfigs(token: string, repos: string[]): Promise<ConfigResult[]> {
+  const configs: ConfigResult[] = [];
+  for (let i = 0; i < repos.length; i += BATCH)
+    configs.push(
+      ...(await Promise.all(repos.slice(i, i + BATCH).map((repo) => loadRepoConfig(token, repo)))),
+    );
+  return configs;
 }
 
 /** The repo's config from its default branch. */

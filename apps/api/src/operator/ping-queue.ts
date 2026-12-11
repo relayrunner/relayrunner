@@ -22,6 +22,27 @@ export type OperatorPingMessage =
   | { kind: "first_cloud_run"; workspaceId: string; provider: string }
   | { kind: "mac_app"; userId: string }
   | { kind: "evaluation"; evaluationId: string }
+  // Feedback a person, an agent or a machine sent (src/routes/feedback.ts).
+  | { kind: "feedback"; feedbackId: string }
+  // A workspace passed its relay limit (src/routing/usage-limits.ts): pinged once per UTC day.
+  | {
+      kind: "usage_limited";
+      workspaceId: string;
+      day: string;
+      window: "minute" | "day";
+      limit: number;
+    }
+  // A workspace routed a large share of every routed job in the last 24 hours
+  // (src/operator/outsized-workspaces.ts): pinged once per UTC day. `jobs` counts every finished job
+  // GitHub told us about, routed or not.
+  | {
+      kind: "outsized";
+      workspaceId: string;
+      day: string;
+      routed: number;
+      totalRouted: number;
+      jobs: number;
+    }
   // Already written, for an uninstall: its workspace is gone by the time the consumer runs.
   | { kind: "text"; text: string };
 

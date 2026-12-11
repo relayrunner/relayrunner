@@ -9,6 +9,7 @@ import type { HostedProviderId } from "@relayrunner/providers";
 import type {
   ProviderRegion,
   ProviderStatus,
+  ProviderTrust,
   Soc2Status,
   ZeroDataRetention,
 } from "@relayrunner/providers/catalog";
@@ -674,8 +675,8 @@ export const routedJobDay = sqliteTable(
   (table) => [primaryKey({ columns: [table.installationId, table.day] })],
 );
 
-// How many jobs finished, by result, for Admin › Jobs (src/ingest/job-counts.ts). Each job is counted
-// once, when job_timing first sees it finish, into job_count (each installation per hour), so no
+// How many jobs finished, by result, for Admin › Jobs (src/ingest/job-counts.ts). The hourly cron
+// rebuilds the last few hours of job_count (each installation per hour) from job_timing, so no
 // read grows with jobs. Kept as long as job_timing_daily. job_count_hour and job_count_day are no
 // longer written (a third of the writes for the same numbers); they purge empty by March 2027.
 // TODO: drop them then.
@@ -722,7 +723,7 @@ export const jobCountDay = sqliteTable(
 );
 
 // How long jobs waited for a hosted runner to take them, per UTC day, runner and installation,
-// counted once when job_timing first records a job finished (src/ingest/runner-waits.ts). Kept past
+// rebuilt from job_timing for the last two days by the hourly cron (src/ingest/runner-waits.ts). Kept past
 // job_timing's raw retention so a public comparison of runners (#492) can later report medians
 // and the share started within a minute over any range, and only show a runner once enough
 // installations used it. Holds no repo, workflow or label text: a runner is its provider, platform
@@ -1594,6 +1595,32 @@ export const agentGrantWorkspace = sqliteTable(
   ],
 );
 
+// An agent platform an owner or admin trusts to sign in its agents without a person
+// (auth/workload-grant.ts): its agents present a workload authorization grant signed by `issuer`
+// and get tokens for `grant_id`, which belongs to the person who added it. `client_id` is the
+// OAuth client its tokens name, so it lists in Settings → Agents like any other agent. The id is
+// also the account identifier an agent may send as aud_tenant when the same issuer is trusted
+// more than once. agent_ids, when set, limits it to those agents.
+export const agentIssuer = sqliteTable(
+  "agent_issuer",
+  {
+    id: text("id").primaryKey(),
+    grantId: text("grant_id")
+      .notNull()
+      .unique()
+      .references(() => agentGrant.id, { onDelete: "cascade" }),
+    clientId: text("client_id")
+      .notNull()
+      .references(() => oauthClient.clientId, { onDelete: "cascade" }),
+    issuer: text("issuer").notNull(),
+    agentIds: text("agent_ids", { mode: "json" }).$type<string[]>(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (table) => [index("agent_issuer_issuer_idx").on(table.issuer)],
+);
+
 // Feedback from people (the dashboard's feedback popover) and agents (the MCP server's
 // send_feedback tool), both through routes/feedback.ts, already sanitized and with secrets redacted.
 // Also emailed to FEEDBACK_EMAIL. grant_id and client_id are set for agents only, as plain text so
@@ -1624,8 +1651,23 @@ export const feedback = sqliteTable(
   (table) => [
     index("feedback_user_id_created_at_idx").on(table.userId, table.createdAt),
     index("feedback_machine_id_created_at_idx").on(table.machineId, table.createdAt),
+    index("feedback_created_at_idx").on(table.createdAt),
+    index("feedback_workspace_id_created_at_idx").on(table.workspaceId, table.createdAt),
   ],
 );
+
+// Operators' own record of where a piece of feedback stands (the operator MCP server's
+// list_feedback and set_feedback_status). Internal only: the sender is never told. Feedback without
+// a row is open; marking it open again deletes the row.
+export const feedbackReview = sqliteTable("feedback_review", {
+  feedbackId: text("feedback_id")
+    .primaryKey()
+    .references(() => feedback.id, { onDelete: "cascade" }),
+  status: text("status", { enum: ["open", "addressed", "wont_fix"] }).notNull(),
+  note: text("note"),
+  operatorId: text("operator_id").references(() => user.id, { onDelete: "set null" }),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+});
 
 // Runner prices operators record, on top of the base list in @relayrunner/providers
 // (BASE_PRICES): USD for a minute of one provider rate from a UTC day (YYYY-MM-DD), until the same
@@ -1723,6 +1765,10 @@ export const provider = sqliteTable("provider", {
   regionOther: text("region_other"),
   /** Free text, one subprocessor per line. */
   subprocessors: text("subprocessors"),
+  /** The month the provider started operating, as YYYY-MM. */
+  operatingSince: text("operating_since"),
+  /** verified | community (ProviderTrust), set by operators only. Null shows neither. */
+  trust: text("trust").$type<ProviderTrust>(),
   updatedBy: text("updated_by").notNull(),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" })
     .notNull()
@@ -1813,6 +1859,32 @@ export const providerConnection = sqliteTable(
   },
   (table) => [primaryKey({ columns: [table.workspaceId, table.provider] })],
 );
+
+// A workspace's own Modal account, for running jobs in Modal sandboxes (src/routing/modal-runner.ts,
+// behind the `provider-modal` flag). One per workspace. The token secret goes in encrypted
+// (src/providers/connections/provider-tokens.ts) and never comes back out.
+export const modalConnection = sqliteTable("modal_connection", {
+  workspaceId: text("workspace_id")
+    .primaryKey()
+    .references(() => workspace.id, { onDelete: "cascade" }),
+  // Modal token ids aren't secret; they name the token in Modal's dashboard.
+  tokenId: text("token_id").notNull(),
+  // "v<key version>.<iv>.<ciphertext>", base64url. Bound to this workspace and "modal".
+  tokenSecret: text("token_secret").notNull(),
+  // A Modal environment other than the account's default.
+  environment: text("environment"),
+  // The image jobs start from: a Modal Image name or id (`im-…`) in the account, or a registry
+  // tag. Null: GitHub's runner image. Either way the launcher adds the runner setup on top
+  // (packages/modal-launcher/src/runner-image.ts).
+  image: text("image"),
+  // Where `image` points: "modal" (an Image in the account, `name`, `name:tag` or `im-…`) or
+  // "registry". Null: read from the text, so a `/` or `:` means a registry tag.
+  imageSource: text("image_source", { enum: ["modal", "registry"] }),
+  // The most sandboxes the workspace's jobs may run at once.
+  maxSandboxes: integer("max_sandboxes").notNull(),
+  connectedBy: text("connected_by").references(() => user.id, { onDelete: "set null" }),
+  ...timestamps,
+});
 
 // One job a connected provider ran, as its API reports it, keyed by GitHub's job id so it lines up
 // with job_timing. Replaced on every sync that sees the job again, and purged after 90 days.
@@ -2034,13 +2106,42 @@ export const jobType = sqliteTable(
     workflow: text("workflow").notNull(),
     // The job's name, without a matrix leg's "(…)".
     job: text("job").notNull(),
-    // A JOB_TYPES id (src/ai/job-type.ts).
+    // A JOB_TYPES id (@relayrunner/api-types).
     kind: text("kind").notNull(),
     confidence: real("confidence").notNull(),
     classifiedAt: integer("classified_at", { mode: "timestamp_ms" }).notNull(),
   },
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.repositoryId, table.workflow, table.job] }),
+  ],
+);
+
+// A job type someone set themselves, which wins over the name rules and the model
+// (src/ai/job-type-settings.ts). `repo` rows mirror the `job-types` map in the repo's
+// relayrunner.yml, refreshed hourly; `dashboard` rows come from Performance › Job types. The
+// repo file wins where both name a job.
+export const jobTypeSetting = sqliteTable(
+  "job_type_setting",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id, { onDelete: "cascade" }),
+    repositoryId: integer("repository_id").notNull(),
+    // "repo" or "dashboard".
+    source: text("source").notNull(),
+    // The workflow's stable name (stableWorkflowName), or "*" for a job of any workflow.
+    workflow: text("workflow").notNull(),
+    // The job's name without a matrix leg's "(…)". In repo rows it may hold `*` wildcards.
+    job: text("job").notNull(),
+    // A job type id.
+    type: text("type").notNull(),
+    setBy: text("set_by").references(() => user.id, { onDelete: "set null" }),
+    setAt: integer("set_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.repositoryId, table.source, table.workflow, table.job],
+    }),
   ],
 );
 
@@ -2172,4 +2273,54 @@ export const workspaceRoutingPause = sqliteTable("workspace_routing_pause", {
   operatorId: text("operator_id").references(() => user.id, { onDelete: "set null" }),
   reason: text("reason"),
   pausedAt: integer("paused_at", { mode: "timestamp_ms" }).notNull(),
+});
+
+// An operator's relay limits for one workspace (routing/usage-limits.ts), in place of its plan's
+// (workspace_plan). A null column means no limit for that window. Without a row the plan's limits
+// apply.
+export const workspaceUsageLimit = sqliteTable("workspace_usage_limit", {
+  workspaceId: text("workspace_id")
+    .primaryKey()
+    .references(() => workspace.id, { onDelete: "cascade" }),
+  relaysPerMinute: integer("relays_per_minute"),
+  relaysPerDay: integer("relays_per_day"),
+  // Jobs kept in full per UTC month (src/ingest/job-cap.ts); past it, only finished jobs are stored.
+  jobsPerMonth: integer("jobs_per_month"),
+  operatorId: text("operator_id").references(() => user.id, { onDelete: "set null" }),
+  reason: text("reason"),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+});
+
+// Daily snapshots of each workspace's usage meter, one row per UTC month (src/usage-meter.ts).
+export const workspaceUsageMonth = sqliteTable(
+  "workspace_usage_month",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id, { onDelete: "cascade" }),
+    // "YYYY-MM".
+    month: text("month").notNull(),
+    relays: integer("relays").notNull(),
+    routedJobs: integer("routed_jobs").notNull(),
+    storedJobs: integer("stored_jobs").notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.workspaceId, table.month] })],
+);
+
+// The plan a workspace is on (@relayrunner/billing plans.ts, src/workspace-plan.ts). A workspace
+// with no row is on free. For now an operator sets it with the set_plan action; Stripe
+// subscriptions will set it later.
+export const workspacePlan = sqliteTable("workspace_plan", {
+  workspaceId: text("workspace_id")
+    .primaryKey()
+    .references(() => workspace.id, { onDelete: "cascade" }),
+  // A PlanId. An unknown id reads as free.
+  plan: text("plan").notNull(),
+  // When the plan ends: the end of a subscription's paid period, or of a trial an operator gave.
+  // After it, the workspace is on free. Null means the plan doesn't end.
+  endsAt: integer("ends_at", { mode: "timestamp_ms" }),
+  operatorId: text("operator_id").references(() => user.id, { onDelete: "set null" }),
+  reason: text("reason"),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
 });

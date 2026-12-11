@@ -40,6 +40,7 @@ import {
   SquarePenIcon,
   TagIcon,
   UsersIcon,
+  WalletIcon,
   WaypointsIcon,
   WebhookIcon,
 } from "lucide-react";
@@ -141,7 +142,12 @@ export const Route = createFileRoute("/_authed/_workspace")({
   },
   beforeLoad: async ({ context, location }) => {
     if (authDisabled || !context.session) {
-      return { current: devWorkspace, flags: await loadFlags(devWorkspace.workspace.id) };
+      // The dev preview's sample catalog labels some providers Verified or Community.
+      const [flags] = await Promise.all([
+        loadFlags(devWorkspace.workspace.id),
+        loadProviderCatalog(),
+      ]);
+      return { current: devWorkspace, flags };
     }
     // A link naming a workspace switches to it first, so it opens where it was made.
     const named = textParam((location.search as { workspace?: unknown }).workspace);
@@ -218,13 +224,13 @@ const settingsNav = [
     items: [
       { to: "/settings/general", label: "General", icon: SlidersHorizontalIcon },
       { to: "/settings/members", label: "Members", icon: UsersIcon },
+      { to: "/settings/plan", label: "Plan", icon: GaugeIcon },
     ],
   },
   {
     label: "Connections",
     items: [
       { to: "/settings/github", label: "GitHub", icon: GithubIcon },
-      { to: "/settings/providers", label: "Providers", icon: CloudIcon },
       { to: "/settings/telemetry", label: "Telemetry", icon: RadioTowerIcon },
     ],
   },
@@ -683,21 +689,25 @@ function ProviderNav({ provider }: { provider: string }) {
             <span>{label}</span>
           </Link>
         ))}
-        {/* Starting runners from a webhook isn't built yet. */}
-        <span
-          aria-disabled
-          className={cn(
-            navLink,
-            navItem,
-            "cursor-default opacity-50 hover:text-sidebar-foreground",
-          )}
-        >
-          <WebhookIcon aria-hidden className="size-4 shrink-0" />
-          <span className="flex-1">Webhooks</span>
-          <span className="rounded-md bg-accent px-1.5 text-[11px]">Coming soon</span>
-        </span>
+        {/* Payouts and starting runners from a webhook aren't built yet. */}
+        <ComingSoonNavItem icon={WalletIcon} label="Payouts" />
+        <ComingSoonNavItem icon={WebhookIcon} label="Webhooks" />
       </nav>
     </div>
+  );
+}
+
+/** A disabled sidebar entry for a page that isn't built yet. */
+function ComingSoonNavItem({ icon: Icon, label }: { icon: LucideIcon; label: string }) {
+  return (
+    <span
+      aria-disabled
+      className={cn(navLink, navItem, "cursor-default opacity-50 hover:text-sidebar-foreground")}
+    >
+      <Icon aria-hidden className="size-4 shrink-0" />
+      <span className="flex-1">{label}</span>
+      <span className="rounded-md bg-accent px-1.5 text-[11px]">Coming soon</span>
+    </span>
   );
 }
 

@@ -11,6 +11,7 @@ import {
   startsPerWindow,
   turnedOffText,
   unhealthyMachinesText,
+  usageLimitText,
   type RouteWalk,
 } from "@relayrunner/activity";
 import {
@@ -18,6 +19,7 @@ import {
   notProviderLabelText,
   personalAccountText,
   publicRepoText,
+  BATCH_RELAY_TEXT,
   RUNNER_LABELS,
   type RunnerKey,
 } from "@relayrunner/runner-order";
@@ -79,6 +81,8 @@ function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
     }
     case "public_repo":
       return "public repo";
+    case "batch_relay":
+      return "relay routes several jobs";
     case "personal_account":
       return "personal account";
     case "too_many_labels":
@@ -97,6 +101,8 @@ function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
         : `out of ${RUNNER_LABELS[key]} job starts`;
     case "provider_held":
       return `${RUNNER_LABELS[key]} would hold it`;
+    case "sandbox_full":
+      return `every ${RUNNER_LABELS[key]} sandbox in use`;
     case "provider_no_access":
       return step.access?.cause === "not_installed"
         ? `${RUNNER_LABELS[key]}'s app isn't installed`
@@ -105,6 +111,10 @@ function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
       return noSizeText(key, step.vcpus, step.platform);
     case "turned_off":
       return `${RUNNER_LABELS[key]} turned off`;
+    case "usage_limit":
+      return step.usage?.window === "minute"
+        ? "past the workspace's relays-a-minute limit"
+        : "past the workspace's relays-a-day limit";
     case "not_configured":
       // Leaving a provider out of the relay is a choice, not news.
       return null;
@@ -140,6 +150,8 @@ function longSkip(walk: RouteWalk, step: SkippedStep): string {
     }
     case "public_repo":
       return publicRepoText(key);
+    case "batch_relay":
+      return BATCH_RELAY_TEXT;
     case "personal_account":
       return personalAccountText(key);
     case "too_many_labels":
@@ -156,12 +168,16 @@ function longSkip(walk: RouteWalk, step: SkippedStep): string {
       return startLimitText(RUNNER_LABELS[key], step.starts);
     case "provider_held":
       return heldText(RUNNER_LABELS[key], step.held);
+    case "sandbox_full":
+      return `${RUNNER_LABELS[key]} was running all ${step.sandbox?.max ?? "its"} sandboxes, so the job went to the next runner`;
     case "provider_no_access":
       return accessText(RUNNER_LABELS[key], step.access);
     case "no_size":
       return noSizeText(key, step.vcpus, step.platform);
     case "turned_off":
       return turnedOffText(RUNNER_LABELS[key]);
+    case "usage_limit":
+      return usageLimitText(step.usage);
     case "not_configured":
       return `the relay doesn't set ${key}`;
   }
@@ -180,7 +196,11 @@ export function walkSummary(walk: RouteWalk): { text: string; tone: WalkTone } |
   for (const step of walk.skipped) {
     const text = shortSkip(walk, step);
     if (text) parts.push(text);
-    if (!["not_configured", "public_repo", "personal_account", "turned_off"].includes(step.reason))
+    if (
+      !["not_configured", "public_repo", "batch_relay", "personal_account", "turned_off"].includes(
+        step.reason,
+      )
+    )
       tone = "fallback";
   }
   for (const key of walk.notInOrder) parts.push(`${key} is set but not in ${orderName(walk)}`);

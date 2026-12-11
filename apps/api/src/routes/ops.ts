@@ -8,6 +8,7 @@ import { AppError } from "@relayrunner/errors";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../app.ts";
+import { schema } from "../db/index.ts";
 import { requireOpsOperator } from "../middleware/ops.ts";
 import { routingReport } from "../operator/admin-routing.ts";
 import {
@@ -20,6 +21,7 @@ import {
 } from "../operator/ops-lookups.ts";
 import { listDeadLetters } from "../ingest/dead-letters.ts";
 import { isOpsAction, opsAuditLog, runOpsAction } from "../operator/ops-actions.ts";
+import { FEEDBACK_STATUSES, listFeedback } from "../operator/feedback-review.ts";
 
 const Search = z.object({ q: z.string().trim().min(2).max(200) });
 const Trace = z.object({
@@ -39,6 +41,19 @@ const DeadLetters = z.object({
   repository: z.string().min(1).max(200).optional(),
   cursor: z.string().max(20).optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+const isoDate = z.iso
+  .datetime({ offset: true })
+  .transform((value) => new Date(value))
+  .optional();
+const Feedback = z.object({
+  since: isoDate,
+  until: isoDate,
+  source: z.enum(schema.feedback.source.enumValues).optional(),
+  workspace: z.string().min(1).max(100).optional(),
+  status: z.enum(FEEDBACK_STATUSES).optional(),
+  operators: z.stringbool().default(false),
+  limit: z.coerce.number().int().min(1).max(100).default(30),
 });
 const Audit = z.object({ limit: z.coerce.number().int().min(1).max(100).default(20) });
 const ActionBody = z.object({
@@ -79,6 +94,9 @@ export const opsRoutes = new Hono<AppEnv>()
       await listDeadLetters(c.env.DEAD_LETTERS, { cursor, limit, filter: { event, repository } }),
     );
   })
+  .get("/feedback", async (c) =>
+    c.json(await listFeedback(c.env, c.var.db, parse(Feedback, c.req.query()))),
+  )
   .get("/audit", async (c) =>
     c.json(await opsAuditLog(c.var.db, parse(Audit, c.req.query()).limit)),
   )

@@ -6,6 +6,11 @@ RelayRunner account (app id `95c8465d-fccc-4ab0-aca0-228994c84e52`). You turn a 
 yourself, for a workspace, for a percentage of people or for everyone in the Cloudflare dashboard,
 and the change reaches every Worker within about 30 seconds without a deploy.
 
+Use a flag for work that changes what existing users see or how their CI behaves, or that carries
+real risk, such as a new routing behavior. Skip it for low-risk additions that change nothing until
+someone opts in, such as a new setting or page section. Every flag is one more thing to create,
+turn on and retire later.
+
 Only the API evaluates flags, through the `FLAGS` binding in `apps/api/wrangler.jsonc`. The
 dashboard reads them from `GET /api/flags`, because reading Flagship from the browser would need a
 Cloudflare API token in the page.
@@ -44,7 +49,8 @@ Each flag is evaluated once per request.
 The workspace layout loads the flags with the workspace, so pages check them synchronously:
 
 ```tsx
-import { Flag, requireFlagRoute, useFlag } from "@/lib/flags";
+import { requireFlagRoute } from "@/lib/flags";
+import { Flag, useFlag } from "@/lib/use-flag";
 
 const on = useFlag("new-router");
 

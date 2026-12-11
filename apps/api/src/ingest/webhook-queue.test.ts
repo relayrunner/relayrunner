@@ -10,6 +10,7 @@ import * as consumer from "./webhook-queue.ts";
 // Storage is covered against a real D1 in jobs.test.ts and job-timings.test.ts.
 vi.mock("./jobs.ts", () => ({
   recordWorkflowJob: vi.fn(async () => true),
+  runHasPick: vi.fn(async () => false),
   setJobMachine: vi.fn(async () => {}),
 }));
 vi.mock("./job-timings.ts", () => ({
@@ -139,15 +140,18 @@ describe("webhook queue consumer", () => {
     vi.mocked(recordWorkflowJob).mockClear();
     vi.mocked(recordJobTiming).mockClear();
     await consumer.processWebhook(env, workflowJob(["ubuntu-latest"]));
-    expect(recordWorkflowJob).toHaveBeenCalledWith(expect.anything(), expect.anything(), false, {
-      installation: null,
-      workspaceId: null,
-    });
-    // Its timing is kept from the start, for the Runs page while it runs and the usage report once
-    // it finishes, even though RelayRunner didn't route it.
-    expect(recordJobTiming).toHaveBeenCalledOnce();
+    expect(recordWorkflowJob).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      false,
+      false,
+      { installation: null, workspaceId: null },
+    );
+    // Its run has no relay, so its timing waits for `completed`, which carries the whole job, for
+    // the usage report and the rest.
+    expect(recordJobTiming).not.toHaveBeenCalled();
     await consumer.processWebhook(env, workflowJob(["ubuntu-latest"], "completed"));
-    expect(recordJobTiming).toHaveBeenCalledTimes(2);
+    expect(recordJobTiming).toHaveBeenCalledOnce();
     expect(log).not.toHaveBeenCalled();
     expect(start).not.toHaveBeenCalled();
     log.mockRestore();
@@ -225,6 +229,8 @@ describe("webhook queue consumer", () => {
     const run = vi.fn(async () => "sent");
     const claimRunner = vi.fn();
     const releaseRunnerJob = vi.fn();
+    const claimPool = vi.fn();
+    const releasePoolJob = vi.fn();
     const machineJobEnded = vi.fn();
     const reroute = vi.fn();
     const dropWaiting = vi.fn();
@@ -242,6 +248,8 @@ describe("webhook queue consumer", () => {
             machineFor,
             claimRunner,
             releaseRunnerJob,
+            claimPool,
+            releasePoolJob,
             machineJobEnded,
             reroute,
             dropWaiting,
@@ -341,6 +349,23 @@ describe("webhook queue consumer", () => {
         machineId: "gh1",
       });
       log.mockRestore();
+    });
+
+    test("a job on a pool label claims the pool's route, and ends it once it starts", async () => {
+      claimPool.mockResolvedValueOnce({ id: "0123456789ab", machineId: "gh1" });
+      run.mockClear();
+      const env = routeEnv();
+      const job = { jobId: 42, repositoryId: 1, runId: 9 };
+      expect(await consumer.processWebhook(env, workflowJob(["RR-POOL-0a1b2c3d"]))).toMatchObject({
+        handler: "pool_job",
+        result: "tracked",
+      });
+      expect(claimPool).toHaveBeenCalledWith("rr-pool-0a1b2c3d", job);
+      expect(claimRunner).not.toHaveBeenCalledWith(expect.anything(), job);
+      expect(run).not.toHaveBeenCalled();
+      releasePoolJob.mockResolvedValueOnce(true);
+      await consumer.processWebhook(env, workflowJob(["rr-pool-0a1b2c3d"], "in_progress"));
+      expect(releasePoolJob).toHaveBeenCalledWith("rr-pool-0a1b2c3d", job);
     });
 
     test("a finished job on an added runner tells the Router how its machine did", async () => {

@@ -51,7 +51,7 @@ The self-hosted step takes a machine that is online, idle, not paused, has every
 
 - **Public repos never run on machines.** The self-hosted step is skipped for them.
 - **A provider missing from the runner order is never used**, even if the relay names it.
-- **One relay routes one job.** If two jobs or a matrix share one relay's output, only the first runs. Give each job its own relay.
+- **One relay routes one job.** If two jobs or a matrix share one relay's output, only the first runs. Give each job its own relay, or route several jobs from one relay with [`jobs`](/docs/reference/relay-inputs#several-jobs-from-one-relay), where `count` gives each matrix leg its own hosted runner.
 
 ## When a provider stops picking up jobs
 
@@ -96,6 +96,8 @@ If every machine that fits is busy and no later step in your runner order can ta
 A waiting job runs as soon as a slot frees, on whichever fitting machine frees first. Cancelling the run takes it out of line, and GitHub cancels a job that waits more than 24 hours.
 
 If the machine a job was sent to goes offline before the job starts, or its runner fails to start, the job goes back in line. A machine that stays offline for a minute counts as gone.
+
+When every machine that fits is a runner you added from GitHub, GitHub holds the job instead. The Router adds a shared `rr-pool-` label to those runners and queues the job on it, so whichever runner finishes first takes the job. Pausing or removing a runner takes the label off it.
 
 If no machine that fits comes back within 5 minutes, or the job's runner fails to start three times, the job fails with the reason instead of waiting 24 hours. With [automatic retries](#automatic-retries) on, the Router re-runs it and routes it again.
 

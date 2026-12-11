@@ -123,6 +123,7 @@ describe("/api/provider-account", () => {
       region: "other",
       regionOther: "Asia Pacific",
       subprocessors: "  AWS\nCloudflare  ",
+      operatingSince: "2023-01",
     };
     const res = await account(cookie, compliance, "PUT", "/compliance");
     expect(res.status).toBe(200);
@@ -153,12 +154,22 @@ describe("/api/provider-account", () => {
     expect((await bad({ termsUrl: "http://plain" })).status).toBe(400);
     expect((await bad({ region: "mars" })).status).toBe(400);
     expect((await bad({ regionOther: "" })).status).toBe(400);
+    expect((await bad({ operatingSince: "2023-13" })).status).toBe(400);
+    expect((await bad({ operatingSince: "Jan 2023" })).status).toBe(400);
     // Only Other keeps its name.
     const us = await account(cookie, { ...compliance, region: "us" }, "PUT", "/compliance");
     expect(((await us.json()) as Account).provider.compliance).toMatchObject({
       region: "us",
       regionOther: null,
     });
+    // Owners can't make their provider Verified: only operators set that.
+    const trusted = await account(
+      cookie,
+      { ...compliance, trust: "verified" },
+      "PUT",
+      "/compliance",
+    );
+    expect(((await trusted.json()) as Account).provider.trust).toBeNull();
     const member = await testing.joinWorkspace(env, workspace.id, "member");
     expect((await account(member.cookie, compliance, "PUT", "/compliance")).status).toBe(403);
   });

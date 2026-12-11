@@ -7,7 +7,7 @@
 // at a full hour or day window it pauses the job instead.
 //
 // The count comes from Boat's own `GET /api/v1/limits`, read with the workspace's Boat connection
-// (Settings › Providers). Without one, with a key Boat refuses, or when the read fails, the step
+// (the provider page's Connection tab). Without one, with a key Boat refuses, or when the read fails, the step
 // takes the job as it always has: a missing number shouldn't stall CI.
 import type { StartLimit, StartWindow } from "@relayrunner/activity";
 import { and, eq } from "drizzle-orm";
@@ -44,7 +44,7 @@ export async function readBoatStarts(
   } catch (error) {
     log.warn("provider.boat_limits_unreadable", "boat limits unreadable", { workspaceId, error });
     if (error instanceof ProviderAuthError)
-      // Settings › Providers then says the key stopped working.
+      // The provider page's Connection tab then says the key stopped working.
       await db
         .update(connections)
         .set({

@@ -1,5 +1,15 @@
 # @relayrunner/mac
 
+## 0.11.0
+
+### Minor Changes
+
+- b7f8c8d: The menu bar icon gets an orange badge while your Mac is on but can't finish jobs: its disk has less than 5 GB free, or a workspace stopped sending it jobs after one ran out of disk or several failed in setup. The menu says which, and when the workspace sends a test job to try again. The Jobs window shows a job stopped by its `timeout-minutes` as timed out, with a timer icon, instead of as failed.
+
+### Patch Changes
+
+- e9374f2: The Settings and Jobs windows open where you last left them, after you close them or quit the app, instead of in the middle of the screen.
+
 ## 0.10.0
 
 ### Minor Changes

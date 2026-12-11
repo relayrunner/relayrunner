@@ -95,6 +95,7 @@ const empty: DigestCounts = {
   activeWorkspaces: 0,
   routed: [],
   unroutable: 0,
+  mostUnroutable: [],
   machines: 0,
   machineJobs: 0,
   machineMinutes: 0,
@@ -178,6 +179,7 @@ describe("collectDigest", () => {
         { step: "machine", jobs: 2 },
       ],
       unroutable: 1,
+      mostUnroutable: [{ name: "Other Org", jobs: 1 }],
       machines: 1,
       machineJobs: 2,
       machineMinutes: 20,
@@ -243,6 +245,7 @@ describe("formatDigest", () => {
           { step: "github", jobs: 800 },
         ],
         unroutable: 4,
+        mostUnroutable: [{ name: "Other Org", jobs: 4 }],
         machines: 11,
         machineJobs: 1_150,
         machineMinutes: 6_240,
@@ -282,6 +285,7 @@ describe("formatDigest", () => {
         "• Installs: *example-org*, *someone*",
         "• First run on a machine: *Example Org*",
         "• Busiest: Example Org 1.4K · Other Org 600",
+        "• Couldn't route most: Other Org 4",
       ].join("\n"),
     );
     const rows = (blocks[1] as { rows: { text: string }[][] }).rows;

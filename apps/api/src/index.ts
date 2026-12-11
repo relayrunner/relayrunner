@@ -7,10 +7,13 @@ import { checkDeadLetterGrowth } from "./ingest/dead-letter-alert.ts";
 import { createDb, type Db } from "./db/index.ts";
 import type { Env } from "./env.ts";
 import { purgeOldJobTimings } from "./ingest/job-timings.ts";
+import { rebuildJobCounts } from "./ingest/job-counts.ts";
+import { rebuildRunnerWaits } from "./ingest/runner-waits.ts";
 import { loadCatalog } from "./providers/catalog/provider-catalog.ts";
 import { sendOperatorDigests } from "./operator/operator-digest.ts";
 import { enqueueWeeklyDigests } from "./reports/weekly-digest.ts";
 import { handleOperatorPingBatch, sendOperatorPings } from "./operator/operator-pings.ts";
+import { pingOutsizedWorkspaces } from "./operator/outsized-workspaces.ts";
 import { OPERATOR_PINGS_QUEUE, type OperatorPingMessage } from "./operator/ping-queue.ts";
 import { sendProductEvents } from "./operator/product-events.ts";
 import { checkPrices } from "./providers/prices/price-check.ts";
@@ -42,6 +45,9 @@ import { wellKnown } from "./auth/well-known.ts";
 
 export { ContainerRunner } from "./durable-objects/container-runner.ts";
 export { BlacksmithSyncer } from "./durable-objects/blacksmith-syncer.ts";
+export { ModalLauncher } from "./durable-objects/modal-launcher.ts";
+// The Durable Object binding keeps the name it had when Modal was the only sandbox provider.
+export { SandboxRunner as ModalRunner } from "./durable-objects/sandbox-runner.ts";
 export { LintRunner } from "./durable-objects/lint-runner.ts";
 export { MachineLink } from "./durable-objects/machine-link.ts";
 export { PickRunner } from "./durable-objects/pick-runner.ts";
@@ -115,6 +121,7 @@ export default {
           pollActionsUsage: pollActionsUsage(env, at),
           sweepPicks: sweepPicks(env),
           sendOperatorPings: sendOperatorPings(env, at),
+          pingOutsizedWorkspaces: pingOutsizedWorkspaces(env, db, at),
           sendProductEvents: sendProductEvents(env, at),
           sweepProviderHealth: sweepProviderHealth(env, at.getTime()),
         }
@@ -128,6 +135,8 @@ export default {
           : {
               checkDeadLetterGrowth: checkDeadLetterGrowth(env),
               purgeOldJobTimings: purgeOldJobTimings(db, at.getTime(), archive),
+              rebuildJobCounts: rebuildJobCounts(db, at.getTime()),
+              rebuildRunnerWaits: rebuildRunnerWaits(db, at.getTime()),
               purgeOldWorkflowRuns: purgeOldWorkflowRuns(db, at.getTime(), archive),
               purgeOldActivity: purgeOldActivity(db),
               syncSpendInstallations: syncSpendInstallations(env, at),

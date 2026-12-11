@@ -61,9 +61,9 @@ Not yet. Machines can be macOS or Linux, on x64 or ARM64.
 
 Not yet. It works with organizations and personal accounts on github.com.
 
-## Can a job run on several machines at once, like a matrix?
+## Can I route a matrix job?
 
-Not through one relay. Each relay routes one job, so matrix jobs aren't routed. Give separate jobs their own relays.
+Yes, on hosted runners. List the job under the relay's [`jobs`](/docs/reference/relay-inputs#several-jobs-from-one-relay) input with a `count`, and each leg gets its own runner. Self-hosted machines don't take matrix legs yet, so give a job that should run on a machine a relay of its own.
 
 ## Can my teammates' jobs run on my laptop?
 

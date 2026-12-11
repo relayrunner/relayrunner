@@ -6,10 +6,16 @@
     ".": {
       "entry": ["scripts/*.mjs", "tests/*.ts"]
     },
+    "apps/api": {
+      "entry": ["src/**/*.tear.ts"]
+    },
     "packages/blacksmith-cli": {
       "entry": ["src/server.ts"]
     },
     "packages/lint-runner": {
+      "entry": ["src/server.ts"]
+    },
+    "packages/modal-launcher": {
       "entry": ["src/server.ts"]
     }
   }

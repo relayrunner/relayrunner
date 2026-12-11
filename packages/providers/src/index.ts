@@ -27,8 +27,10 @@ export const PROVIDER_IDS = [
   "luxor",
   "flamewill",
   "homemade",
+  "jog",
   "github",
   "cloudflare",
+  "modal",
   "other",
 ] as const;
 
@@ -213,11 +215,13 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
   },
   instabox: {
     name: "InstaBox",
-    summary: "Linux runners for GitHub Actions on InstaBox's sandboxes.",
-    labels: "instabox-*",
+    summary:
+      "Linux runners for GitHub Actions on InstaBox's sandboxes, and M6 macOS runners on paid plans.",
+    labels:
+      "instabox-small, -medium, -large, -xlarge, -2xlarge, instabox-macos, instabox-macos-large",
     example: "instabox-medium",
     setup:
-      "Sign up for InstaBox and connect GitHub from the CI page of its dashboard. The Free plan runs instabox-medium only.",
+      "Sign up for InstaBox and connect GitHub from the CI page of its dashboard. The Free plan runs instabox-medium only, and macOS runners need a paid plan.",
     dashboardUrl: "https://instabox.sh",
     docsUrl: "https://instabox.sh/docs/use-cases/ci",
   },
@@ -306,6 +310,22 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     docsUrl: "https://docs.homemade.dev/ci-runners",
     hidden: true,
   },
+  jog: {
+    name: "Jog",
+    summary:
+      "Linux x64 runners for GitHub Actions, a fresh Ubuntu 24.04 VM per job, billed per second from prepaid credit.",
+    labels: "jog, jog-2vcpu, -4vcpu, -8vcpu, -16vcpu, -32vcpu, jog-max[-<n>vcpu]",
+    example: "jog-4vcpu",
+    setup:
+      "Sign in to Jog, add your organization or personal account, install its GitHub App and load prepaid credits. New organizations may wait on Jog's waitlist; personal accounts start right away.",
+    dashboardUrl: "https://usejog.com/account",
+    docsUrl: "https://usejog.com/docs/runners/",
+    hidden: true,
+    cache: {
+      text: "On the runner's host first",
+      url: "https://usejog.com/docs/runners/",
+    },
+  },
   github: {
     name: "GitHub",
     summary: "GitHub's own hosted runners, billed per minute in private repos.",
@@ -325,6 +345,17 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     example: "relayrunner-container",
     setup:
       "Container runners are in early access. Email feedback@relayrunner.app to turn them on for your organization.",
+  },
+  // A sandbox provider (sandbox.ts): RelayRunner starts each job's runner in the workspace's own
+  // Modal account, with the token it connected. Hidden until it's released (`provider-modal`).
+  modal: {
+    name: "Modal",
+    summary:
+      "Sandboxes in your own Modal account. RelayRunner starts one per job with its runner, and Modal bills you.",
+    labels: "relayrunner-modal-*",
+    dashboardUrl: "https://modal.com/apps",
+    docsUrl: "https://modal.com/docs/guide/sandboxes",
+    hidden: true,
   },
   other: {
     name: "Other",
@@ -364,6 +395,7 @@ export const HOSTED_PROVIDER_IDS = [
   "luxor",
   "flamewill",
   "homemade",
+  "jog",
 ] as const satisfies readonly ProviderId[];
 
 export type HostedProviderId = (typeof HOSTED_PROVIDER_IDS)[number];
@@ -420,15 +452,18 @@ export const APP_SLUG_PATTERNS: Record<HostedProviderId, RegExp> = {
   luxor: /luxor|tenki/,
   flamewill: /flamewill/,
   homemade: /homemade/,
+  jog: /jog/,
 };
 
 /**
  * Hosted providers that refuse public repos' jobs, so the Router skips them for public repos
  * instead of leaving the job queued. Boat until the account allows them
  * (https://docs.boat.dev/ci); BerryBox runs private repos only
- * (https://docs.berrybox.io/docs/getting-started/availability).
+ * (https://docs.berrybox.io/docs/getting-started/availability). Jog refuses a public repo's runs
+ * that someone without write access caused, such as fork pull requests, and never hands them back
+ * to GitHub's runners (https://usejog.com/docs/runners/#public-repositories).
  */
-export const SKIPS_PUBLIC_REPOS: readonly HostedProviderId[] = ["boat", "berrybox"];
+export const SKIPS_PUBLIC_REPOS: readonly HostedProviderId[] = ["boat", "berrybox", "jog"];
 
 /**
  * Hosted providers whose runners only serve GitHub organizations, so the Router skips them for a
@@ -547,3 +582,4 @@ export {
   startsAt,
   twoVcpuMinute,
 } from "./plans.ts";
+export { isSandboxProvider, SANDBOX_PROVIDER_IDS, type SandboxProviderId } from "./sandbox-ids.ts";

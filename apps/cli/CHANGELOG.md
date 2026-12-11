@@ -1,5 +1,27 @@
 # relayrunner
 
+## 0.30.2
+
+### Patch Changes
+
+- b7f8c8d: `relayrunner connect` says when a workspace stops sending jobs to the machine after one ran out of disk or several failed in setup, and when jobs come again. `relayrunner whoami` lists those workspaces too, and `--json` lists them under `skipped`.
+
+## 0.30.1
+
+### Patch Changes
+
+- 6c9a6ee: `relayrunner blacksmith connect` now points you to the Connection tab on Blacksmith's provider page, where its usage shows, instead of Settings › Providers.
+
+## 0.30.0
+
+### Minor Changes
+
+- fbc332e: `relayrunner init` recognises Jog labels (`jog`, `jog-4vcpu`, `jog-max` and the like) and keeps them as a job's fallback.
+
+### Patch Changes
+
+- 7f4bfcb: `relayrunner init` now reads steps inside `parallel` groups, so a publish or cloud sign-in step there still marks the job as a deploy, and its warnings cover those steps too.
+
 ## 0.29.0
 
 ### Minor Changes

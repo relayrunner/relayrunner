@@ -1,14 +1,18 @@
-// What the Runners page shows before a workspace has a machine: how to connect one.
-import { RUNNER_LABELS, type RunnerKey, type RunnerStep } from "@relayrunner/runner-order";
-import { CheckIcon, CirclePlayIcon, CloudIcon, CopyIcon, LaptopIcon, XIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+// What the Runners page shows before a workspace has a machine: the ways to add one.
+import { FIXED_STATUS } from "@relayrunner/providers/catalog";
+import { type RunnerKey, type RunnerStep } from "@relayrunner/runner-order";
+import { Link } from "@tanstack/react-router";
+import { ArrowRightIcon, LaptopIcon, XIcon } from "lucide-react";
+import { type ReactNode } from "react";
 import { CONNECT_COMMAND, CopyCommand } from "@/components/add-runner";
 import { MacAppButton, MacAppLink, ON_MAC } from "@/components/mac-app";
 import { DOCS_URL } from "@/components/site-footer";
 import { GithubIcon } from "@/components/provider-logos";
+import { ProviderMark } from "@/components/providers";
 import { FOUND_PREVIEW, FoundRunnerRows } from "@/components/runner-card";
 import { Button } from "@/components/ui/button";
 import { type AddableRunner } from "@/lib/machines";
+import { catalogProviders } from "@/lib/provider-catalog";
 import { cn } from "@/lib/utils";
 
 // Where a job goes when no self-hosted runner can take it: the first step after self-hosted.
@@ -17,7 +21,8 @@ export function fallbackAfterMachine(steps: RunnerStep[]): RunnerKey | null {
   return steps.slice(at + 1).find((step) => step.key !== "machine" && !step.skipped)?.key ?? null;
 }
 
-// No self-hosted runners yet: the section says what connecting does, then hands over the one command.
+// No self-hosted runners yet: one line on where jobs run today, then a card for each way to add a
+// runner: this computer, a runner cloud, or a self-hosted runner already on GitHub.
 export function ConnectLanding({
   fallback,
   found,
@@ -31,134 +36,126 @@ export function ConnectLanding({
   /** Missing for members, who can't add runners from GitHub. */
   onAddExisting?: () => void;
 }) {
-  const [copied, setCopied] = useState(false);
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(CONNECT_COMMAND);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // Clipboard can be blocked; the command is still there to select.
-    }
-  }
-  const elsewhere =
-    fallback === "github"
-      ? {
-          icon: <GithubIcon className="size-5" />,
-          name: "GitHub-hosted",
-          when: "when it's closed, asleep or busy",
-        }
-      : fallback
-        ? {
-            icon: <CloudIcon aria-hidden className="size-5" />,
-            name: RUNNER_LABELS[fallback],
-            when: "when it's closed, asleep or busy",
-          }
-        : {
-            icon: <CloudIcon aria-hidden className="size-5" />,
-            name: "Nowhere",
-            when: "jobs that need it stop early",
-          };
-
+  const clouds = catalogProviders().filter(
+    (provider) => provider.status === "live" && !FIXED_STATUS.has(provider.id),
+  );
+  const shown = [...clouds].sort((a, b) => Number(b.featured) - Number(a.featured)).slice(0, 3);
+  const more = clouds.length - shown.length;
   return (
-    <div className="grid gap-10 rounded-xl border border-dashed px-5 py-8 sm:px-10 sm:py-12">
-      <figure
-        aria-label="Where a private repo job runs"
-        className="m-0 grid w-fit gap-4 justify-self-center sm:flex sm:items-center sm:gap-0"
-      >
-        <span className="flex items-center gap-2 justify-self-start rounded-full border bg-card px-4 py-2.5 text-sm whitespace-nowrap text-ink-2">
-          <CirclePlayIcon aria-hidden className="size-[18px]" />
-          Private repo job
-        </span>
-        {/* Wide screens: the job forks to the right. */}
-        <svg
-          aria-hidden
-          viewBox="0 0 110 190"
-          className="hidden h-[190px] w-[110px] shrink-0 sm:block"
-        >
-          <path d="M0 95 C55 95 55 38 110 38" fill="none" className="stroke-go" strokeWidth="2" />
-          <path
-            d="M0 95 C55 95 55 152 110 152"
-            fill="none"
-            className="stroke-idle"
-            strokeWidth="2"
-            strokeDasharray="4 5"
-          />
-        </svg>
-        <div className="relative grid gap-4 pl-11 sm:gap-16 sm:pl-0">
-          {/* Phones: the job drops down from the pill, to the laptop first and then on down. */}
-          <span
-            aria-hidden
-            className="absolute top-[-16px] bottom-[22px] left-[24px] w-5 rounded-bl-lg border-b-2 border-l-2 border-dashed border-idle sm:hidden"
-          />
-          <div className="relative">
-            <span
-              aria-hidden
-              className="absolute top-[-16px] bottom-1/2 left-[-20px] w-5 rounded-bl-lg border-b-2 border-l-2 border-go sm:hidden"
-            />
-            <RouteEnd
-              on
-              icon={<LaptopIcon aria-hidden className="size-5" />}
-              name="Your laptop"
-              when={<>while it's connected</>}
-            />
-          </div>
-          <RouteEnd icon={elsewhere.icon} name={elsewhere.name} when={elsewhere.when} />
-        </div>
-      </figure>
-
-      <div className="grid justify-items-center gap-3">
-        {ON_MAC && (
-          <>
-            <MacAppButton size="default" />
-            <p className="text-center text-sm text-muted-foreground">Or run this in a terminal:</p>
-          </>
-        )}
-        <div className="flex w-full max-w-md items-center justify-between gap-3 rounded-md border bg-card py-2 pr-2 pl-4 font-mono text-sm">
-          <span className="truncate">
-            <span aria-hidden className="text-muted-foreground select-none">
-              ${" "}
-            </span>
-            {CONNECT_COMMAND}
+    <div className="grid gap-3">
+      {fallback === "github" && (
+        <p className="flex items-center gap-2 text-sm text-muted-foreground">
+          <GithubIcon className="size-4 text-foreground" />
+          <span>
+            <span className="font-medium text-foreground">GitHub runners</span> run your jobs until
+            you add a runner.
           </span>
-          <Button size="sm" className="font-sans" onClick={() => void copy()}>
-            {copied ? <CheckIcon aria-hidden /> : <CopyIcon aria-hidden />}
-            {copied ? "Copied" : "Copy"}
+        </p>
+      )}
+      <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,19rem),1fr))] gap-3">
+        <LandingCard
+          icon={
+            <Tile on>
+              <LaptopIcon aria-hidden className="size-4" />
+            </Tile>
+          }
+          title="Your computer"
+          footer={
+            !ON_MAC && (
+              <>
+                On a Mac? <MacAppLink />
+              </>
+            )
+          }
+        >
+          {ON_MAC && <MacAppButton />}
+          <CopyCommand command={CONNECT_COMMAND} />
+        </LandingCard>
+        <LandingCard
+          icon={
+            <span className="flex -space-x-1.5">
+              {shown.map((provider) => (
+                <ProviderMark
+                  key={provider.id}
+                  provider={provider.id}
+                  className="ring-2 ring-card"
+                />
+              ))}
+            </span>
+          }
+          title="Runner cloud"
+          footer={`${shown.map((provider) => provider.name).join(", ")}${more > 0 ? ` +${more}` : ""}`}
+        >
+          <Button asChild variant="outline" size="sm" className="justify-self-start">
+            <Link to="/providers">
+              Browse providers
+              <ArrowRightIcon aria-hidden />
+            </Link>
           </Button>
-        </div>
-        {!ON_MAC && (
-          <p className="text-center text-sm text-muted-foreground">
-            Run it in a terminal on the computer you want CI on. On a Mac? <MacAppLink />
-          </p>
+        </LandingCard>
+        {onAddExisting && (
+          <LandingCard
+            icon={
+              <Tile>
+                <GithubIcon className="size-4" />
+              </Tile>
+            }
+            title="Self-hosted on GitHub"
+          >
+            {found.length > 0 && <FoundRunnerRows runners={found} onAdd={onAddFound} />}
+            <Button
+              variant="outline"
+              size="sm"
+              className="justify-self-start"
+              onClick={onAddExisting}
+            >
+              {found.length > FOUND_PREVIEW ? `See all ${found.length}` : "Add existing runner"}
+            </Button>
+          </LandingCard>
         )}
-        {onAddExisting && found.length > 0 && (
-          <div className="mt-3 grid w-full max-w-md gap-1">
-            <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
-              <GithubIcon className="size-4" />
-              Or add {found.length === 1 ? "the runner" : `the ${found.length} runners`} already on
-              GitHub
-            </p>
-            <FoundRunnerRows runners={found} onAdd={onAddFound} />
-            {found.length > FOUND_PREVIEW && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="justify-self-start"
-                onClick={onAddExisting}
-              >
-                See all {found.length}
-              </Button>
-            )}
-          </div>
-        )}
-        {onAddExisting && found.length === 0 && (
-          <Button variant="ghost" size="sm" className="mt-1" onClick={onAddExisting}>
-            <GithubIcon />
-            Already have a self-hosted runner? Add it
-          </Button>
-        )}
-      </div>
+      </ul>
     </div>
+  );
+}
+
+// One way to add a runner, the same size as a machine card.
+function LandingCard({
+  icon,
+  title,
+  children,
+  footer,
+}: {
+  icon: ReactNode;
+  title: string;
+  children: ReactNode;
+  footer?: ReactNode;
+}) {
+  return (
+    <li className="flex min-w-0 flex-col rounded-xl border bg-card">
+      <div className="grid gap-3 p-4">
+        <div className="flex min-h-8 items-center gap-2.5">
+          {icon}
+          <h3 className="text-sm font-medium">{title}</h3>
+        </div>
+        {children}
+      </div>
+      {footer && (
+        <div className="mt-auto border-t px-4 py-2 text-xs text-muted-foreground">{footer}</div>
+      )}
+    </li>
+  );
+}
+
+function Tile({ on = false, children }: { on?: boolean; children: ReactNode }) {
+  return (
+    <span
+      className={cn(
+        "flex size-8 shrink-0 items-center justify-center rounded-md border",
+        on ? "border-go-edge bg-go-soft text-go" : "bg-card text-ink-2",
+      )}
+    >
+      {children}
+    </span>
   );
 }
 
@@ -209,35 +206,5 @@ export function ConnectCard({ onDismiss }: { onDismiss: () => void }) {
         </a>
       </div>
     </article>
-  );
-}
-
-// One end of the route diagram: where the job lands, and when.
-function RouteEnd({
-  on = false,
-  icon,
-  name,
-  when,
-}: {
-  on?: boolean;
-  icon: ReactNode;
-  name: string;
-  when: ReactNode;
-}) {
-  return (
-    <div className="flex items-center gap-3.5">
-      <span
-        className={cn(
-          "flex size-11 shrink-0 items-center justify-center rounded-[10px] border",
-          on ? "border-go-edge bg-go-soft text-go" : "bg-card text-ink-2",
-        )}
-      >
-        {icon}
-      </span>
-      <span className="grid">
-        <span className="text-[15px] font-semibold">{name}</span>
-        <span className="text-sm text-muted-foreground">{when}</span>
-      </span>
-    </div>
   );
 }

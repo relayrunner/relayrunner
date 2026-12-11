@@ -21,6 +21,7 @@ import { type Db, schema } from "./db/index.ts";
 import type { Env } from "./env.ts";
 import { githubFetch } from "./github/github-api.ts";
 import { userGitHubId } from "./github/memberships.ts";
+import { openGitHubToken } from "./github/user-tokens.ts";
 import { log } from "./log.ts";
 import { deleteWorkspaces, removeUser } from "./operator/admin-delete.ts";
 
@@ -101,11 +102,14 @@ async function revokeGitHubGrant(env: Env, db: Db, userId: string) {
     .from(schema.account)
     .where(and(eq(schema.account.userId, userId), eq(schema.account.providerId, "github")))
     .limit(1);
-  if (!account?.accessToken) return;
+  const token =
+    account?.accessToken &&
+    (await openGitHubToken(env.BETTER_AUTH_SECRET, account.accessToken).catch(() => null));
+  if (!token) return;
   await githubFetch(
     { basic: [env.GITHUB_APP_CLIENT_ID, env.GITHUB_APP_CLIENT_SECRET] },
     `/applications/${env.GITHUB_APP_CLIENT_ID}/grant`,
-    { method: "DELETE", body: { access_token: account.accessToken }, allow: [404, 422] },
+    { method: "DELETE", body: { access_token: token }, allow: [404, 422] },
   ).catch((error: unknown) =>
     log.warn("account.github_grant_revoke_failed", "couldn't revoke the GitHub grant", { error }),
   );

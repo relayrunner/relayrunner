@@ -216,7 +216,7 @@ export async function connectProvider(
     options: Record<string, string>;
     userId: string;
   },
-): Promise<Failed | { ok: true; connection: ProviderConnectionView }> {
+): Promise<Failed | { ok: true; connection: ProviderConnectionView; change: ConnectionChange }> {
   // A provider on a GitHub organization connects for the workspace's own: a token made for
   // another organization is refused, before and after it's read with.
   const login = BILLING_PROVIDERS[provider].githubOrganization
@@ -227,7 +227,10 @@ export async function connectProvider(
       return organizationMismatch(options.organization, login);
     options = { ...options, organization: login };
   }
-  const verified = await verifyToken(provider, token, options, adapterTools(env, workspaceId));
+  const [verified, existed] = await Promise.all([
+    verifyToken(provider, token, options, adapterTools(env, workspaceId)),
+    hasProviderConnection(db, workspaceId, provider),
+  ]);
   if (!verified.ok) return verified;
   if (login && verified.accountName && !sameLogin(verified.accountName, login))
     return organizationMismatch(verified.accountName, login);
@@ -252,7 +255,11 @@ export async function connectProvider(
   await enqueueInstallationTasks(env, [syncTask(workspaceId, provider)]).catch((error) =>
     log.warn("provider.sync_not_queued", "couldn't queue provider sync", { error }),
   );
-  return { ok: true, connection: await connectionView(db, workspaceId, provider) };
+  return {
+    ok: true,
+    connection: await connectionView(db, workspaceId, provider),
+    change: existed ? "replaced" : "connected",
+  };
 }
 
 /**
@@ -279,12 +286,29 @@ export async function testConnection(
   return { ...verified, connection: await connectionView(db, workspaceId, provider) };
 }
 
-/** Forget a provider's token and everything synced with it. */
+/** How a save or removal changed a workspace's provider account, for Activity. */
+export type ConnectionChange = "connected" | "replaced" | "removed";
+
+/** Whether the workspace has a saved token for `provider`. */
+export async function hasProviderConnection(db: Db, workspaceId: string, provider: string) {
+  const [row] = await db
+    .select({ provider: schema.providerConnection.provider })
+    .from(schema.providerConnection)
+    .where(byConnection(schema.providerConnection, workspaceId, provider))
+    .limit(1);
+  return !!row;
+}
+
+/**
+ * Forget a provider's token and everything synced with it. `removed` says whether there was one,
+ * for Activity.
+ */
 export async function disconnectProvider(db: Db, workspaceId: string, provider: BillingProviderId) {
-  await db.batch([
+  const [deleted] = await db.batch([
     db
       .delete(schema.providerConnection)
-      .where(byConnection(schema.providerConnection, workspaceId, provider)),
+      .where(byConnection(schema.providerConnection, workspaceId, provider))
+      .returning({ provider: schema.providerConnection.provider }),
     db
       .delete(schema.providerJobUsage)
       .where(byConnection(schema.providerJobUsage, workspaceId, provider)),
@@ -292,7 +316,10 @@ export async function disconnectProvider(db: Db, workspaceId: string, provider: 
       .delete(schema.providerDailyUsage)
       .where(byConnection(schema.providerDailyUsage, workspaceId, provider)),
   ]);
-  return present(provider, undefined, { jobs: 0, billableMinutes: 0, costUsd: null });
+  return {
+    view: present(provider, undefined, { jobs: 0, billableMinutes: 0, costUsd: null }),
+    removed: deleted.length > 0,
+  };
 }
 
 /** A workspace its user owns or administers, with the GitHub account it's installed on. */
