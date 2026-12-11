@@ -30,10 +30,12 @@ public enum Event: Equatable {
     public var spilled: [Double]
     /// How many jobs this Mac runs at once. Nil from a CLI that doesn't say.
     public var slots: Int?
+    /// Workspaces that stopped sending jobs to this Mac, as the gateway last said.
+    public var skipped: [MachineHealth.Skip]
 
     public init(
       link: Link, paused: Bool, jobs: [String], waiting: Int = 0, spilled: [Double] = [],
-      slots: Int? = nil
+      slots: Int? = nil, skipped: [MachineHealth.Skip] = []
     ) {
       self.link = link
       self.paused = paused
@@ -41,9 +43,10 @@ public enum Event: Equatable {
       self.waiting = waiting
       self.spilled = spilled
       self.slots = slots
+      self.skipped = skipped
     }
 
-    private enum CodingKeys: String, CodingKey { case link, paused, jobs, waiting, spilled, slots }
+    private enum CodingKeys: String, CodingKey { case link, paused, jobs, waiting, spilled, slots, skipped }
 
     public init(from decoder: Decoder) throws {
       let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -54,6 +57,7 @@ public enum Event: Equatable {
       // What an older CLI doesn't say, or says in a way this app can't read, is nothing.
       spilled = (try? c.decodeIfPresent([Double].self, forKey: .spilled)) ?? []
       slots = try c.decodeIfPresent(Int.self, forKey: .slots)
+      skipped = (try? c.decodeIfPresent([MachineHealth.Skip].self, forKey: .skipped)) ?? []
     }
   }
 

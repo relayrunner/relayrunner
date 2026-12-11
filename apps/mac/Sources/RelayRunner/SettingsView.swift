@@ -12,6 +12,7 @@ struct SettingsView: View {
       AboutView().tabItem { Label("About", systemImage: "info.circle") }
     }
     .frame(width: 460)
+    .remembersPlacement("Settings")
     .onAppear { AppWindows.opened() }
     .onDisappear { AppWindows.closed() }
   }

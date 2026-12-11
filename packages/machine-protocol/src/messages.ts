@@ -67,6 +67,9 @@ export const HelloMessage = z.object({
   // True when this CLI reads `waiting` messages. The gateway only sends them to a machine that
   // says so, since an older CLI would report each one as a message it can't read.
   hearsWaiting: z.boolean().optional(),
+  // True when this CLI reads `skipped` messages. The gateway only sends them to a machine that says
+  // so, for the same reason.
+  hearsSkipped: z.boolean().optional(),
   // How many jobs the machine runs at once (`connect --concurrency`). Missing from CLIs older than
   // concurrency, which run one.
   slots: z.number().int().positive().max(1_000).optional(),
@@ -244,12 +247,31 @@ export const WaitingMessage = z.object({
   spilled: z.array(z.number().int().nonnegative()).optional(),
 });
 
+// A workspace whose Router stopped sending jobs to this machine after one ran out of disk
+// (`disk_full`) or `failures` in a row failed in GitHub's "Set up job" (`setup_failed`). `retryAt`
+// is when it lets a trial job through, in ms since the epoch.
+export const Skip = z.object({
+  workspace: z.string(),
+  cause: z.enum(["disk_full", "setup_failed"]),
+  failures: z.number().int().nonnegative(),
+  retryAt: z.number().int().nonnegative(),
+});
+
+// Every workspace that skips this machine now, empty once none does. Sent when that changes, and
+// after hello when one does. Only to a CLI whose hello set `hearsSkipped`.
+export const SkippedMessage = z.object({
+  v: version,
+  type: z.literal("skipped"),
+  skipped: z.array(Skip),
+});
+
 export const GatewayMessage = z.discriminatedUnion("type", [
   RunMessage,
   ErrorMessage,
   PausedMessage,
   TokenMessage,
   WaitingMessage,
+  SkippedMessage,
 ]);
 
 export type DeviceKind = z.infer<typeof DeviceKind>;
@@ -267,6 +289,8 @@ export type PausedMessage = z.infer<typeof PausedMessage>;
 export type TokenMessage = z.infer<typeof TokenMessage>;
 export type WaitingMessage = z.infer<typeof WaitingMessage>;
 export type QueueEntry = z.infer<typeof QueueEntry>;
+export type Skip = z.infer<typeof Skip>;
+export type SkippedMessage = z.infer<typeof SkippedMessage>;
 export type GatewayMessage = z.infer<typeof GatewayMessage>;
 
 export type ParseResult<T> =

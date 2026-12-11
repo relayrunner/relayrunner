@@ -1642,8 +1642,23 @@ export const feedback = sqliteTable(
   (table) => [
     index("feedback_user_id_created_at_idx").on(table.userId, table.createdAt),
     index("feedback_machine_id_created_at_idx").on(table.machineId, table.createdAt),
+    index("feedback_created_at_idx").on(table.createdAt),
+    index("feedback_workspace_id_created_at_idx").on(table.workspaceId, table.createdAt),
   ],
 );
+
+// Operators' own record of where a piece of feedback stands (the operator MCP server's
+// list_feedback and set_feedback_status). Internal only: the sender is never told. Feedback without
+// a row is open; marking it open again deletes the row.
+export const feedbackReview = sqliteTable("feedback_review", {
+  feedbackId: text("feedback_id")
+    .primaryKey()
+    .references(() => feedback.id, { onDelete: "cascade" }),
+  status: text("status", { enum: ["open", "addressed", "wont_fix"] }).notNull(),
+  note: text("note"),
+  operatorId: text("operator_id").references(() => user.id, { onDelete: "set null" }),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+});
 
 // Runner prices operators record, on top of the base list in @relayrunner/providers
 // (BASE_PRICES): USD for a minute of one provider rate from a UTC day (YYYY-MM-DD), until the same

@@ -17,6 +17,7 @@ async function answer(read: () => Promise<unknown>) {
 }
 
 const query = z.string().min(2).max(200);
+const feedbackStatus = z.enum(["open", "addressed", "wont_fix"]);
 
 // Changes take two calls: the first only previews (operator/ops-actions.ts in the API).
 const CHANGE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false } as const;
@@ -138,6 +139,29 @@ export function registerTools(server: McpServer, api: OpsApi) {
   );
 
   server.registerTool(
+    "list_feedback",
+    {
+      title: "User feedback",
+      description:
+        "Feedback people sent from the dashboard, agents sent with send_feedback, and Mac crash reports (source dashboard, agent or machine), newest first, with the sender, workspace, agent or machine, and our review status (open, addressed or wont_fix) and note. Long details are cut to 600 characters. Operators' and test accounts' feedback is left out unless include_operators is true. Holds people's emails and their words: keep both out of public issues, PRs and commits.",
+      inputSchema: z.object({
+        since: z.string().optional().describe("ISO 8601: only feedback sent at or after this."),
+        until: z.string().optional().describe("ISO 8601: only feedback sent before this."),
+        source: z.enum(["agent", "dashboard", "machine"]).optional(),
+        workspace_id: z.string().optional(),
+        status: feedbackStatus.optional(),
+        include_operators: z.boolean().default(false),
+        limit: z.number().int().min(1).max(100).default(30),
+      }),
+      annotations: READ_ONLY,
+    },
+    ({ workspace_id, include_operators, ...args }) =>
+      answer(() =>
+        api("/feedback", { ...args, workspace: workspace_id, operators: include_operators }),
+      ),
+  );
+
+  server.registerTool(
     "audit_log",
     {
       title: "Audit log",
@@ -249,6 +273,16 @@ export function registerTools(server: McpServer, api: OpsApi) {
       "Runs the daily price check for one provider now. Changes from its own price file apply; others wait in Admin › Prices.",
     inputSchema: { provider: z.string() },
     annotations: { openWorldHint: true },
+  });
+  registerChange("set_feedback_status", {
+    title: "Mark feedback addressed",
+    description:
+      "Records where pieces of feedback (ids from list_feedback, up to 50) stand: open, addressed or wont_fix, with an optional note such as the PR that fixed it. Marking it open again clears the note. For our own records only: nothing is sent to the people who sent it.",
+    inputSchema: {
+      ids: z.array(z.string()).min(1).max(50),
+      status: feedbackStatus,
+      note: z.string().max(1000).optional(),
+    },
   });
   registerChange("reseal_secrets", {
     title: "Move stored secrets onto the current keys",

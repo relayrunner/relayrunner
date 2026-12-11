@@ -517,12 +517,15 @@ describe("Router: GitHub's API limit", () => {
 });
 
 describe("Router: runners added from a repo", () => {
+  const setSkipped = vi.fn(async () => {});
   let router: InstanceType<typeof Router>;
   let db: Env["DB"];
 
   beforeEach(async () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     const env = await createTestEnv();
+    env.MACHINE_LINK = { getByName: () => ({ setSkipped }) } as unknown as Env["MACHINE_LINK"];
+    setSkipped.mockClear();
     const now = Date.now();
     for (const sql of [
       "insert into github_installation (id, account_id, account_login, account_type, created_at, updated_at) values (7, 10, 'leonel', 'User', ?1, ?1)",
@@ -587,6 +590,12 @@ describe("Router: runners added from a repo", () => {
         },
       ]);
       expect(await router.unhealthyMachines()).toMatchObject({ gh1: { cause: "disk_full" } });
+      // The machine hears it's skipped, for the Mac app.
+      expect(setSkipped).toHaveBeenLastCalledWith("gh1", "w1", {
+        cause: "disk_full",
+        failures: 1,
+        retryAt: expect.any(Number),
+      });
       vi.useFakeTimers({ now: Date.now() + 11 * 60_000, toFake: ["Date"] });
       try {
         expect((await router.route(withGithub(4))).runner).toBe("rr-runner-0a1b2c3d");
@@ -605,6 +614,7 @@ describe("Router: runners added from a repo", () => {
       await router.machineJobEnded("gh1", { passed: true });
       expect((await router.route(withGithub(7))).runner).toBe("rr-runner-0a1b2c3d");
       expect(await router.unhealthyMachines()).toEqual({});
+      expect(setSkipped).toHaveBeenLastCalledWith("gh1", "w1", null);
     });
 
     test("Try again now sends it the next job as its trial", async () => {

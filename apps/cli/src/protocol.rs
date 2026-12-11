@@ -57,6 +57,8 @@ pub struct Hello {
     pub rotates_token: bool,
     /// Always true: this CLI reads `waiting` messages.
     pub hears_waiting: bool,
+    /// Always true: this CLI reads `skipped` messages.
+    pub hears_skipped: bool,
     pub slots: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub isolated: Option<Place>,
@@ -196,6 +198,34 @@ pub enum GatewayMessage {
         #[serde(default)]
         spilled: Vec<u64>,
     },
+    /// Every workspace that stopped sending jobs to this machine, empty once none does.
+    Skipped {
+        skipped: Vec<Skip>,
+    },
+}
+
+/// A workspace that stopped sending jobs here after one ran out of disk (`disk_full`) or
+/// `failures` in a row failed in setup (`setup_failed`), and when it sends a trial job, in ms since
+/// the epoch.
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Skip {
+    pub workspace: String,
+    pub cause: String,
+    pub failures: u32,
+    pub retry_at: u64,
+}
+
+impl Skip {
+    /// "Acme stopped sending jobs here after a job ran out of disk."
+    pub fn describe(&self) -> String {
+        let why = if self.cause == "disk_full" {
+            "a job ran out of disk".to_string()
+        } else {
+            format!("{} jobs in a row failed in setup", self.failures)
+        };
+        format!("{} stopped sending jobs here after {why}.", self.workspace)
+    }
 }
 
 /// A job waiting for a slot: its repo, since when in ms since the epoch, and its name and workflow
@@ -275,6 +305,7 @@ mod tests {
                 },
                 rotates_token: true,
                 hears_waiting: true,
+                hears_skipped: true,
                 slots: 2,
                 isolated: Some(Place {
                     os: "linux",
@@ -383,6 +414,28 @@ mod tests {
             panic!("an older gateway's waiting should parse");
         };
         assert!(queue.is_empty() && spilled.is_empty());
+    }
+
+    #[test]
+    fn reads_which_workspaces_skip_the_machine() {
+        let Ok(GatewayMessage::Skipped { skipped }) =
+            parse_gateway(&fixtures()["gateway"]["skipped"].to_string())
+        else {
+            panic!("skipped should parse");
+        };
+        assert_eq!(
+            skipped,
+            vec![Skip {
+                workspace: "Acme".into(),
+                cause: "disk_full".into(),
+                failures: 1,
+                retry_at: 1_763_482_200_000,
+            }]
+        );
+        assert_eq!(
+            skipped[0].describe(),
+            "Acme stopped sending jobs here after a job ran out of disk."
+        );
     }
 
     #[test]
