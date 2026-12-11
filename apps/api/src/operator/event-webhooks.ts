@@ -20,12 +20,14 @@
  */
 import { AppError } from "@relayrunner/errors";
 import { and, count, eq, gte, isNotNull, isNull, lt } from "drizzle-orm";
+import { base64, fromBase64 } from "../base64url.ts";
 import { canonicalJson } from "../canonical-json.ts";
 import { type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { sha256Hex } from "../machines/machines.ts";
 import { openToken, sealToken } from "../providers/connections/provider-tokens.ts";
 import { endpointProblem } from "../telemetry/settings.ts";
+import { hmacKey, hmacSign, timingSafeEqual } from "../hmac.ts";
 import { log } from "../log.ts";
 import {
   feedbackCursor,
@@ -74,7 +76,7 @@ export function secretBytes(secret: string) {
   const match = /^whsec_([A-Za-z0-9+/]+={0,2})$/.exec(secret);
   if (!match) return null;
   try {
-    const bytes = Uint8Array.from(atob(match[1]!), (char) => char.charCodeAt(0));
+    const bytes = fromBase64(match[1]!);
     return bytes.length >= 24 && bytes.length <= 64 ? bytes : null;
   } catch {
     return null;
@@ -91,40 +93,19 @@ export async function subscriptionId(
   return `sub_${(await sha256Hex(canonicalJson([operatorId, url, name, args]))).slice(0, 24)}`;
 }
 
-/** Standard Webhooks `v1,` signature over `id.timestamp.body`. */
-export async function signWebhook(secret: Uint8Array, id: string, timestamp: number, body: string) {
-  const key = await crypto.subtle.importKey(
-    "raw",
-    secret,
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const mac = await crypto.subtle.sign(
-    "HMAC",
-    key,
-    new TextEncoder().encode(`${id}.${timestamp}.${body}`),
-  );
-  return `v1,${btoa(String.fromCharCode(...new Uint8Array(mac)))}`;
+/** Standard Webhooks `v1,` signature over `id.timestamp.body`, with hmacKey(secret bytes). */
+export async function signWebhook(key: CryptoKey, id: string, timestamp: number, body: string) {
+  return `v1,${base64(await hmacSign(key, `${id}.${timestamp}.${body}`))}`;
 }
 
+// `purpose` for sealing a subscription's secret, and the prefix of its webhook-ids' HMAC input.
+const scope = (subscription: string) => `ops-event:${subscription}`;
+
 // The webhook-id for one event on one subscription: the same on every retry, and unguessable from
-// the event's id.
-async function messageId(env: Env, subscription: string, feedbackId: string) {
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(env.BETTER_AUTH_SECRET),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const mac = await crypto.subtle.sign(
-    "HMAC",
-    key,
-    new TextEncoder().encode(`ops-event:${subscription}:${feedbackId}`),
-  );
-  const hex = [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("");
-  return `msg_${hex.slice(0, 32)}`;
+// the event's id. `key` is hmacKey(BETTER_AUTH_SECRET).
+async function messageId(key: CryptoKey, subscription: string, feedbackId: string) {
+  const mac = await hmacSign(key, `${scope(subscription)}:${feedbackId}`);
+  return `msg_${Array.from(mac.slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("")}`;
 }
 
 const controlId = (type: string) => `msg_${type}_${crypto.randomUUID().replaceAll("-", "")}`;
@@ -136,7 +117,7 @@ type Posted =
 /** POSTs a signed body. `final` failures (410, 413) aren't worth retrying. */
 async function postSigned(
   url: string,
-  secret: Uint8Array,
+  key: CryptoKey,
   subscription: string,
   id: string,
   body: string,
@@ -153,7 +134,7 @@ async function postSigned(
         "content-type": "application/json",
         "webhook-id": id,
         "webhook-timestamp": String(timestamp),
-        "webhook-signature": await signWebhook(secret, id, timestamp, body),
+        "webhook-signature": await signWebhook(key, id, timestamp, body),
         "x-mcp-subscription-id": subscription,
       },
       body,
@@ -176,37 +157,37 @@ async function postSigned(
   };
 }
 
-function timingSafeEqual(a: string, b: string) {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
-}
-
-/** Sends the verification envelope; null when the endpoint echoed the challenge. */
-async function verify(
+/**
+ * Sends the verification envelope, and answers when the endpoint echoed the challenge. Throws
+ * EVENT_WEBHOOK_UNREACHABLE, with the failure's category, when it didn't.
+ */
+async function verifyOrThrow(
   url: string,
-  secret: Uint8Array,
+  key: CryptoKey,
   subscription: string,
   fetcher: typeof fetch,
-): Promise<DeliveryError | null> {
+  now: number,
+) {
   const challenge = crypto.randomUUID();
   const posted = await postSigned(
     url,
-    secret,
+    key,
     subscription,
     controlId("verification"),
     JSON.stringify({ type: "verification", challenge }),
     fetcher,
   );
-  if (!posted.ok) return posted.error;
-  const echoed = (await posted.response.json().catch(() => null)) as { challenge?: unknown } | null;
-  return typeof echoed?.challenge === "string" && timingSafeEqual(echoed.challenge, challenge)
-    ? null
-    : "challenge_failed";
+  let reason: DeliveryError | null = posted.ok ? null : posted.error;
+  if (posted.ok) {
+    const echoed = (await posted.response.json().catch(() => null)) as {
+      challenge?: unknown;
+    } | null;
+    if (typeof echoed?.challenge !== "string" || !timingSafeEqual(echoed.challenge, challenge))
+      reason = "challenge_failed";
+  }
+  if (reason) throw new AppError("EVENT_WEBHOOK_UNREACHABLE", { details: { reason } });
+  return new Date(now);
 }
-
-const purpose = (id: string) => `ops-event:${id}`;
 
 /**
  * Creates or refreshes an operator's webhook subscription (events/subscribe). Returns the id, the
@@ -242,30 +223,31 @@ export async function subscribeWebhook(
   }
 
   // One handshake per (operator, url), whatever the arguments.
-  let verifiedAt = existing?.verifiedAt ?? null;
-  if (!verifiedAt) {
-    const [other] = await db
-      .select({ at: sub.verifiedAt })
-      .from(sub)
-      .where(and(eq(sub.operatorId, operatorId), eq(sub.url, input.url), isNotNull(sub.verifiedAt)))
-      .limit(1);
-    verifiedAt = other?.at ?? null;
-  }
-  if (!verifiedAt) {
-    const failed = await verify(input.url, secret, id, fetcher);
-    if (failed) throw new AppError("EVENT_WEBHOOK_UNREACHABLE", { details: { reason: failed } });
-    verifiedAt = new Date(now);
-  }
+  const verifiedAt =
+    existing?.verifiedAt ??
+    (
+      await db
+        .select({ at: sub.verifiedAt })
+        .from(sub)
+        .where(
+          and(eq(sub.operatorId, operatorId), eq(sub.url, input.url), isNotNull(sub.verifiedAt)),
+        )
+        .limit(1)
+    )[0]?.at ??
+    (await verifyOrThrow(input.url, await hmacKey(secret), id, fetcher, now));
 
   // A live subscription keeps delivering from where it is. A new one, or one that paused after
   // failures, starts from the client's cursor.
   const resume = !existing || existing.failedSince !== null;
   const start = resume ? await feedbackStart(db, after, input.maxAgeMs, now) : null;
   const cursor = start ? feedbackCursor(start.position) : existing!.cursor;
-  const ttl = Math.min(Math.max(input.ttlMs ?? TTL.default, TTL.min), TTL.max);
-  const refreshBefore = new Date(now + (input.ttlMs === null ? TTL.max : ttl));
+  const ttl =
+    input.ttlMs === null
+      ? TTL.max
+      : Math.min(Math.max(input.ttlMs ?? TTL.default, TTL.min), TTL.max);
+  const refreshBefore = new Date(now + ttl);
   const values = {
-    secret: await sealToken(env, operatorId, purpose(id), input.secret),
+    secret: await sealToken(env, operatorId, scope(id), input.secret),
     cursor,
     refreshBefore,
     verifiedAt,
@@ -352,19 +334,23 @@ export async function deliverWebhookEvents(
   now = Date.now(),
 ): Promise<"done" | "retry"> {
   const sub = schema.opsEventSubscription;
-  const [row] = await db.select().from(sub).where(eq(sub.id, subscription)).limit(1);
-  if (!row || row.refreshBefore.getTime() < now || row.failedSince) return "done";
-  const secret = secretBytes(await openToken(env, row.operatorId, purpose(row.id), row.secret))!;
-
-  const [operator] = await db
-    .select({ role: schema.user.role })
-    .from(schema.user)
-    .where(eq(schema.user.id, row.operatorId))
+  const [found] = await db
+    .select({ row: sub, role: schema.user.role })
+    .from(sub)
+    .innerJoin(schema.user, eq(schema.user.id, sub.operatorId))
+    .where(eq(sub.id, subscription))
     .limit(1);
-  if (operator?.role !== "operator") {
+  if (!found) return "done";
+  const { row, role } = found;
+  if (row.refreshBefore.getTime() < now || row.failedSince) return "done";
+  const key = await hmacKey(
+    secretBytes(await openToken(env, row.operatorId, scope(row.id), row.secret))!,
+  );
+
+  if (role !== "operator") {
     await postSigned(
       row.url,
-      secret,
+      key,
       row.id,
       controlId("terminated"),
       JSON.stringify({
@@ -378,6 +364,7 @@ export async function deliverWebhookEvents(
   }
 
   const args = JSON.parse(row.arguments) as Arguments;
+  const idKey = await hmacKey(env.BETTER_AUTH_SECRET);
   let cursor = row.cursor;
   for (;;) {
     const page = await feedbackEvents(env, db, {
@@ -398,24 +385,26 @@ export async function deliverWebhookEvents(
       });
       const posted = await postSigned(
         row.url,
-        secret,
+        key,
         row.id,
-        await messageId(env, row.id, id),
+        await messageId(idKey, row.id, id),
         body,
         fetcher,
       );
       if (!posted.ok && !posted.final) {
-        const pause = attempts >= MAX_ATTEMPTS;
+        if (attempts < MAX_ATTEMPTS) {
+          await db.update(sub).set({ lastError: posted.error }).where(eq(sub.id, row.id));
+          return "retry";
+        }
         await db
           .update(sub)
-          .set({ lastError: posted.error, ...(pause && { failedSince: new Date(now) }) })
+          .set({ lastError: posted.error, failedSince: new Date(now) })
           .where(eq(sub.id, row.id));
-        if (pause)
-          log.warn("operator.event_webhook_paused", "event webhook delivery paused", {
-            subscription: row.id,
-            error: posted.error,
-          });
-        return pause ? "done" : "retry";
+        log.warn("operator.event_webhook_paused", "event webhook delivery paused", {
+          subscription: row.id,
+          error: posted.error,
+        });
+        return "done";
       }
       // Moves only from where this run read it: another run that got further wins.
       const moved = await db

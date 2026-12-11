@@ -12,6 +12,7 @@ import {
   unsubscribeWebhook,
 } from "./event-webhooks.ts";
 import { feedbackCursor } from "./feedback-events.ts";
+import { hmacKey } from "../hmac.ts";
 
 let env: Env;
 beforeAll(async () => {
@@ -123,7 +124,7 @@ describe("feedback event webhooks", () => {
     expect(id).toMatch(/^msg_[0-9a-f]{32}$/);
     const timestamp = Number(first!.headers.get("webhook-timestamp"));
     expect(first!.headers.get("webhook-signature")).toBe(
-      await signWebhook(SECRET_BYTES, id, timestamp, first!.raw),
+      await signWebhook(await hmacKey(SECRET_BYTES), id, timestamp, first!.raw),
     );
 
     // Nothing new, nothing sent.

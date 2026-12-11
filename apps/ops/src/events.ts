@@ -106,6 +106,28 @@ function occurrence({ cursor: _cursor, at, ...data }: FeedbackEvent) {
   return { eventId: data.id, name: FEEDBACK_EVENT, timestamp: at, data };
 }
 
+/** Throws the extension's NOT_FOUND for an event this server doesn't have. */
+function requireEvent(name: string) {
+  if (name !== FEEDBACK_EVENT)
+    throw new ProtocolError(NOT_FOUND, `No event named ${name}.`, { kind: "event" });
+}
+
+/** Calls the API, answering its errors with the extension's codes where one fits. */
+async function call<T>(request: () => Promise<T>) {
+  try {
+    return await request();
+  } catch (error) {
+    if (!(error instanceof AppError)) throw error;
+    if (error.code === "EVENT_WEBHOOK_UNREACHABLE")
+      throw new ProtocolError(CALLBACK_ENDPOINT_ERROR, error.message, error.details);
+    if (error.code === "EVENT_SUBSCRIPTION_LIMIT")
+      throw new ProtocolError(RESOURCE_EXHAUSTED, error.message);
+    if (error.status === 400)
+      throw new ProtocolError(ProtocolErrorCode.InvalidParams, error.message);
+    throw error;
+  }
+}
+
 /** Adds the events/* methods and declares the extension. */
 export function registerEvents(server: McpServer, api: OpsApi) {
   const low = server.server;
@@ -115,21 +137,15 @@ export function registerEvents(server: McpServer, api: OpsApi) {
     cursor: string | null | undefined,
     limit: number,
   ): Promise<FeedbackPage> {
-    if (params.name !== FEEDBACK_EVENT) {
-      throw new ProtocolError(NOT_FOUND, `No event named ${params.name}.`, { kind: "event" });
-    }
-    try {
-      return await api<FeedbackPage>("/feedback/events", {
+    requireEvent(params.name);
+    return call(() =>
+      api<FeedbackPage>("/feedback/events", {
         after: cursor ?? undefined,
         max_age_ms: cursor ? params.maxAgeMs : undefined,
         source: params.arguments?.source,
         limit,
-      });
-    } catch (error) {
-      if (error instanceof AppError && error.status === 400)
-        throw new ProtocolError(ProtocolErrorCode.InvalidParams, error.message);
-      throw error;
-    }
+      }),
+    );
   }
 
   low.setRequestHandler(
@@ -220,21 +236,11 @@ export function registerEvents(server: McpServer, api: OpsApi) {
 
   const Webhook = Subscription.pick({ name: true, arguments: true, _meta: true });
 
-  // The API's answer, or its error as the extension's error codes.
-  async function webhookCall<T>(path: string, body: unknown) {
-    try {
-      return await api<T>(path, {}, body);
-    } catch (error) {
-      if (!(error instanceof AppError)) throw error;
-      if (error.code === "EVENT_WEBHOOK_UNREACHABLE")
-        throw new ProtocolError(CALLBACK_ENDPOINT_ERROR, error.message, error.details);
-      if (error.code === "EVENT_SUBSCRIPTION_LIMIT")
-        throw new ProtocolError(RESOURCE_EXHAUSTED, error.message);
-      if (error.status === 400)
-        throw new ProtocolError(ProtocolErrorCode.InvalidParams, error.message);
-      throw error;
-    }
-  }
+  // The subscription key the API derives the id from, less the operator it knows already.
+  const target = (params: z.infer<typeof Webhook> & { delivery: { url: string } }) => {
+    requireEvent(params.name);
+    return { name: params.name, arguments: params.arguments ?? {}, url: params.delivery.url };
+  };
 
   low.setRequestHandler(
     "events/subscribe",
@@ -246,32 +252,27 @@ export function registerEvents(server: McpServer, api: OpsApi) {
         ttlMs: z.number().int().min(0).nullable().optional(),
       }),
     },
-    async (params) => {
-      if (params.name !== FEEDBACK_EVENT)
-        throw new ProtocolError(NOT_FOUND, `No event named ${params.name}.`, { kind: "event" });
-      return webhookCall<Record<string, unknown>>("/events/subscribe", {
-        name: params.name,
-        arguments: params.arguments ?? {},
-        url: params.delivery.url,
-        secret: params.delivery.secret,
-        cursor: params.cursor ?? null,
-        maxAgeMs: params.maxAgeMs,
-        ttlMs: params.ttlMs,
-      });
-    },
+    async (params) =>
+      call(() =>
+        api<Record<string, unknown>>(
+          "/events/subscribe",
+          {},
+          {
+            ...target(params),
+            secret: params.delivery.secret,
+            cursor: params.cursor ?? null,
+            maxAgeMs: params.maxAgeMs,
+            ttlMs: params.ttlMs,
+          },
+        ),
+      ),
   );
 
   low.setRequestHandler(
     "events/unsubscribe",
     { params: Webhook.extend({ delivery: z.object({ url: z.string() }).passthrough() }) },
     async (params) => {
-      if (params.name !== FEEDBACK_EVENT)
-        throw new ProtocolError(NOT_FOUND, `No event named ${params.name}.`, { kind: "event" });
-      await webhookCall("/events/unsubscribe", {
-        name: params.name,
-        arguments: params.arguments ?? {},
-        url: params.delivery.url,
-      });
+      await call(() => api("/events/unsubscribe", {}, target(params)));
       return {};
     },
   );
