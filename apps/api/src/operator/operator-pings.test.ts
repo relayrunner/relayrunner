@@ -8,6 +8,7 @@ import {
   FIRST_FRESH_MS,
   handleOperatorPingBatch,
   loadExclusions,
+  operatorReasons,
   parseGithubIds,
   PING_WINDOW_MS,
   pingKey,
@@ -151,8 +152,8 @@ function window() {
   return { since: new Date(until.getTime() - PING_WINDOW_MS), until };
 }
 
-function about(pings: string[], name: string) {
-  return pings.filter((ping) => ping.includes(name));
+function about(pings: { text: string }[], name: string) {
+  return pings.map((ping) => ping.text).filter((text) => text.includes(name));
 }
 
 /** A queued ping's text, leaving out `ignored` test accounts. */
@@ -461,7 +462,7 @@ describe("operator pings", () => {
     const { since, until } = window();
     const pings = await collectOperatorPings(createDb(env.DB), since, until);
     expect(about(pings, "&lt;!channel&gt; &amp; co")).toHaveLength(1);
-    expect(pings.some((ping) => ping.includes("<!channel>"))).toBe(false);
+    expect(pings.some((ping) => ping.text.includes("<!channel>"))).toBe(false);
   });
 
   test("posts each ping to the Slack webhook, and does nothing without one", async () => {
@@ -482,6 +483,79 @@ describe("operator pings", () => {
     );
     expect(bodies.some((text: string) => text.includes("*Posted*"))).toBe(true);
     expect((fetcher.mock.calls[0] as unknown as [string])[0]).toBe(url);
+
+    // The next window, the same workspace failing the same way stays quiet for the rest of the day.
+    fetcher.mockClear();
+    await unroutable(ws.id, new Date(at.getTime() + 1_000), "nope");
+    const later = new Date(at.getTime() + 2_000);
+    await sendOperatorPings({ ...env, OPERATOR_SLACK_WEBHOOK_URL: url }, later, fetcher);
+    const again = fetcher.mock.calls.map(
+      (call) => JSON.parse((call as unknown as [string, RequestInit])[1].body as string).text,
+    );
+    expect(again.some((text: string) => text.includes("*Posted*"))).toBe(false);
+  });
+
+  test("only pings for failures that may be ours, not a workspace's own limits or setup", async () => {
+    const { workspace: ws } = await workspace("Limits Co");
+    const walked = async (skipped: { key: string; reason: string }[]) => {
+      ids += 1;
+      await recordEvent(createDb(env.DB), {
+        workspaceId: ws.id,
+        type: "job.unroutable",
+        data: {
+          repository: "acme/app",
+          runId: ids,
+          runAttempt: 1,
+          workflow: "CI",
+          job: "relay",
+          reason: "No runner available: limits",
+          walk: { step: null, skipped, notInOrder: [] } as never,
+        },
+        occurredAt: new Date(),
+      });
+    };
+    await walked([
+      { key: "blacksmith", reason: "minutes_limit" },
+      { key: "github", reason: "no_size" },
+      { key: "machine", reason: "no_machine" },
+    ]);
+    await walked([{ key: "github", reason: "spend_limit" }]);
+    const { since, until } = window();
+    expect(about(await collectOperatorPings(createDb(env.DB), since, until), "Limits Co")).toEqual(
+      [],
+    );
+
+    await walked([
+      { key: "blacksmith", reason: "provider_unhealthy" },
+      { key: "github", reason: "spend_limit" },
+    ]);
+    const pings = (await collectOperatorPings(createDb(env.DB), since, until)).filter((ping) =>
+      ping.text.includes("Limits Co"),
+    );
+    expect(pings).toHaveLength(1);
+    expect(pings[0]!.text).toContain("1 run couldn't be routed");
+    expect(pings[0]!.key).toMatch(/:blacksmith:provider_unhealthy$/);
+  });
+
+  test("tells which failures are worth an operator's look", () => {
+    expect(
+      operatorReasons({ reason: "The RelayRunner app installation is suspended", walk: null }),
+    ).toEqual([]);
+    expect(operatorReasons({ reason: "something odd", walk: null })).toEqual(["setup:other"]);
+    expect(
+      operatorReasons({
+        walk: {
+          skipped: [
+            { key: "machine", reason: "github_rate_limited" },
+            { key: "blacksmith", reason: "minutes_limit" },
+            { key: "machine", reason: "github_rate_limited" },
+          ],
+        },
+      }),
+    ).toEqual(["machine:github_rate_limited"]);
+    expect(operatorReasons({ walk: { skipped: [{ key: "x", reason: "turned_off" }] } })).toEqual(
+      [],
+    );
   });
 
   test("a failed post is logged and the rest still go out", async () => {
@@ -496,11 +570,9 @@ describe("operator pings", () => {
     await unroutable(b.id, new Date(), "y");
     const at = new Date(Date.now() + 1_000);
     const env2 = { ...env, OPERATOR_SLACK_WEBHOOK_URL: "https://hooks.slack.com/x" };
-    const total = (
-      await collectOperatorPings(createDb(env.DB), new Date(at.getTime() - PING_WINDOW_MS), at)
-    ).length;
     const sent = await sendOperatorPings(env2, at, fetcher as unknown as typeof fetch);
-    expect(sent).toBe(total - 1);
+    expect(sent).toBe(fetcher.mock.calls.length - 1);
+    expect(slackTexts(fetcher).filter((text) => /\*Fail [AB]\*/.test(text))).toHaveLength(2);
     expect(error).toHaveBeenCalledWith(expect.stringContaining("operator ping not sent"));
     error.mockRestore();
   });

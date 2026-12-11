@@ -10,8 +10,9 @@
  * about (operator_ping_sent), so a repeated message, or a second machine arriving, posts nothing.
  *
  * One ping is about a stretch of time, so the 15-minute cron (wrangler.jsonc `triggers`) still
- * reads it from D1 for the window that just ended: runs that couldn't be routed, rolled up per
- * workspace.
+ * reads it from D1 for the window that just ended: runs that couldn't be routed for a reason that
+ * may be ours (a provider outage, GitHub rate limits, a pick that failed oddly), rolled up per
+ * workspace and told once a day per workspace and reasons.
  *
  * Our own workspaces (internalWorkspaceIds) and operators' own signups are left out, so our own
  * testing stays quiet. So are test accounts that aren't operators, by GitHub user id
@@ -26,6 +27,7 @@ import type { Env } from "../env.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
 import { type OperatorPingMessage, enqueueOperatorPing } from "./ping-queue.ts";
 import { retryDelaySeconds } from "../queue-retry.ts";
+import { setupReason } from "../reports/unroutable.ts";
 import { log } from "../log.ts";
 import { DAY_MS } from "../time.ts";
 
@@ -505,23 +507,54 @@ export async function handleOperatorPingBatch(
   }
 }
 
+// Skip reasons that point at a provider's outage or at GitHub, not at the workspace's own setup or
+// limits. Free minutes used up, spend caps, steps turned off, no idle machine and the like are the
+// workspace's to fix: they reach its admins (src/alerts/routing-issues.ts) and the daily digest's
+// "Couldn't route" count, not this channel.
+const OUR_SKIPS = new Set<string>(["provider_unhealthy", "github_rate_limited"]);
+// Picks that stopped before the runner order for a reason we don't recognise, or because the job
+// couldn't be read: worth a look. A suspended App, missing repo access or a runner group is theirs.
+const OUR_SETUP = new Set<string>(["unreadable_job", "other"]);
+
+type Walk = { skipped?: { key: string; reason: string }[] } | null;
+
 /**
- * The cron's pings for what happened in [since, until), oldest first: runs that couldn't be routed.
- * `ignoredGithubIds` are test accounts to leave out, like
- * our own.
+ * The reasons a failed relay is worth an operator's look, such as `blacksmith:provider_unhealthy`,
+ * or none when the workspace's own setup or limits explain it.
+ */
+export function operatorReasons(data: Record<string, unknown>): string[] {
+  const walk = (data.walk ?? null) as Walk;
+  if (!walk) {
+    const reason = setupReason(typeof data.reason === "string" ? data.reason : "");
+    return OUR_SETUP.has(reason) ? [`setup:${reason}`] : [];
+  }
+  const reasons = (walk.skipped ?? [])
+    .filter((step) => OUR_SKIPS.has(step.reason))
+    .map((step) => `${step.key}:${step.reason}`);
+  return [...new Set(reasons)].sort();
+}
+
+/** A cron ping, with the operator_ping_sent key that keeps it from repeating. */
+export type WindowPing = { key: string; text: string };
+
+/**
+ * The cron's pings for what happened in [since, until), oldest first: runs that couldn't be routed
+ * for a reason that may be ours (operatorReasons), one ping per workspace. Each is keyed by the
+ * workspace, its reasons and the UTC day, so the same failure is told once a day, not every 15
+ * minutes. `ignoredGithubIds` are test accounts to leave out, like our own.
  */
 export async function collectOperatorPings(
   db: Db,
   since: Date,
   until: Date,
   ignoredGithubIds: number[] = [],
-): Promise<string[]> {
+): Promise<WindowPing[]> {
   const { ours } = await loadExclusions(db, ignoredGithubIds);
-  const pings: { at: number; text: string }[] = [];
+  const pings: (WindowPing & { at: number })[] = [];
   const events = schema.activityEvent;
   const inWindow = and(gte(events.occurredAt, since), lt(events.occurredAt, until));
+  const day = until.toISOString().slice(0, 10);
 
-  // Runs that couldn't be routed, one ping per workspace for the window.
   const unroutable = await db
     .select({
       workspaceId: events.workspaceId,
@@ -533,12 +566,13 @@ export async function collectOperatorPings(
     .innerJoin(schema.workspace, eq(schema.workspace.id, events.workspaceId))
     .where(and(eq(events.type, "job.unroutable"), inWindow))
     .orderBy(desc(events.id));
-  const byWorkspace = Map.groupBy(
-    unroutable.filter((row) => !ours.has(row.workspaceId)),
-    (row) => row.workspaceId,
-  );
-  for (const rows of byWorkspace.values()) {
+  const worthTelling = unroutable
+    .filter((row) => !ours.has(row.workspaceId))
+    .map((row) => ({ ...row, reasons: operatorReasons(row.data) }))
+    .filter((row) => row.reasons.length > 0);
+  for (const [workspaceId, rows] of Map.groupBy(worthTelling, (row) => row.workspaceId)) {
     const latest = rows[0]!;
+    const reasons = [...new Set(rows.flatMap((row) => row.reasons))].sort();
     const repository = typeof latest.data.repository === "string" ? latest.data.repository : null;
     const reason = typeof latest.data.reason === "string" ? latest.data.reason : null;
     const runId = typeof latest.data.runId === "number" ? latest.data.runId : null;
@@ -551,11 +585,12 @@ export async function collectOperatorPings(
       .join(": ");
     pings.push({
       at: latest.occurredAt.getTime(),
+      key: `unroutable:${workspaceId}:${day}:${reasons.join(",")}`,
       text: `:warning: *${esc(latest.workspace)}*: ${runs} couldn't be routed in the last 15 minutes${detail ? `. Latest ${detail}` : ""}`,
     });
   }
 
-  return pings.sort((a, b) => a.at - b.at).map((ping) => ping.text);
+  return pings.sort((a, b) => a.at - b.at).map(({ key, text }) => ({ key, text }));
 }
 
 /** An installation about to be forgotten (the `installation.deleted` webhook), read once for every consumer. */
@@ -638,8 +673,9 @@ export async function pingUninstall(env: Env, uninstall: Uninstall) {
 }
 
 /**
- * The cron's entry: posts the pings for the 15 minutes before `at`. Does nothing without
- * OPERATOR_SLACK_WEBHOOK_URL. A failed post is logged and the rest still go out.
+ * The cron's entry: posts the pings for the 15 minutes before `at` that weren't already told today
+ * (operator_ping_sent). Does nothing without OPERATOR_SLACK_WEBHOOK_URL. A failed post is logged,
+ * gives its claim back so the next window can try again, and the rest still go out.
  */
 export async function sendOperatorPings(
   env: Env,
@@ -650,18 +686,33 @@ export async function sendOperatorPings(
   if (!url) return 0;
   const until = new Date(at.getTime());
   const since = new Date(until.getTime() - PING_WINDOW_MS);
+  const db = createDb(env.DB);
   const pings = await collectOperatorPings(
-    createDb(env.DB),
+    db,
     since,
     until,
     parseGithubIds(env.OPERATOR_PINGS_IGNORE_GITHUB_IDS),
   );
+  const sentTable = schema.operatorPingSent;
   let sent = 0;
-  for (const text of pings) {
+  for (const { key, text } of pings) {
+    let claimed = false;
     try {
+      const [claim] = await db
+        .insert(sentTable)
+        .values({ key, sentAt: at })
+        .onConflictDoNothing()
+        .returning({ key: sentTable.key });
+      if (!claim) continue;
+      claimed = true;
       await postToWebhook(url, text, fetcher);
       sent += 1;
     } catch (error) {
+      if (claimed)
+        await db
+          .delete(sentTable)
+          .where(eq(sentTable.key, key))
+          .catch(() => {});
       log.error("operator.ping_not_sent", "operator ping not sent", { error });
     }
   }
