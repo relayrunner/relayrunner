@@ -55,13 +55,21 @@ export interface UsageReport {
   routed: RoutedTotals;
 }
 
+/** Where a job's type came from: the repo's relayrunner.yml, the dashboard, its name, or AI. */
+export type JobTypeSource = "repo" | "dashboard" | "name" | "ai";
+
 export type JobTypeTime = {
+  repositoryId: number;
   repository: string;
   workflow: string | null;
   /** The job's name; a matrix job's legs are added up under their shared name. */
   job: string;
-  /** Null until the model has read the job, or when it wasn't sure. */
-  type: JobType | null;
+  /**
+   * A built-in type, or a custom type's name when someone set one. Null until the model has read
+   * the job, or when it wasn't sure.
+   */
+  type: JobType | (string & {}) | null;
+  typeBy: JobTypeSource | null;
   runs: number;
   /** Run time, from a runner taking the job to it finishing. */
   ms: number;

@@ -50,7 +50,7 @@ import { recordInstaller } from "../github/memberships.ts";
 import { recordSpendInstallation } from "../github/spend-app.ts";
 import { recordWorkflowRun } from "../reports/runs.ts";
 import { retryFailedRun } from "../routing/retries.ts";
-import { routingLabelFromLabels } from "../github/github-runners.ts";
+import { poolLabelFromLabels, routingLabelFromLabels } from "../github/github-runners.ts";
 import { routeIdFromLabels, routeLabel } from "../routing/routing.ts";
 import { pickedLabel, routedStep } from "../routing/route-decisions.ts";
 import { strandedJobName } from "../routing/stranded-jobs.ts";
@@ -371,6 +371,9 @@ async function routeJob(
   // A job on an added runner's label: the pick may have chosen that runner for it.
   const routingLabel = routingLabelFromLabels(message.job.labels);
   if (routingLabel) return trackRunnerJob(env, message, routingLabel);
+  // A job on a label several added runners share: it queued for whichever frees first.
+  const pool = poolLabelFromLabels(message.job.labels);
+  if (pool) return trackPoolJob(env, message, pool, workspaceId);
   // A job that runs in a container: boot one for it on `queued`.
   if (usesContainerRunner(message.job.labels)) return startContainerRunner(env, message);
   // A job on a sandbox provider's label (Modal): start a sandbox for it in the workspace's own
@@ -548,6 +551,29 @@ async function trackRunnerJob(
       : await router.releaseRunnerJob(machine.id, job);
   if (route) await setJobMachine(db, message.job.id, machine.id);
   return { ...handled, result: route ? "tracked" : "no_route", machineId: machine.id };
+}
+
+// Follows a job on a pool label, as trackRunnerJob does for one runner's label. Which runner took it
+// comes from the job's runner name (job-timings.ts addedRunner).
+async function trackPoolJob(
+  env: Env,
+  message: Extract<WebhookMessage, { event: "workflow_job" }>,
+  label: string,
+  workspaceId: string | null,
+): Promise<Fields> {
+  const handled = { handler: "pool_job", poolLabel: label };
+  if (!workspaceId) return { ...handled, result: "no_workspace" };
+  const job = {
+    jobId: message.job.id,
+    repositoryId: message.repository.id,
+    runId: message.job.runId,
+  };
+  const router = env.ROUTER.getByName(workspaceId);
+  const tracked =
+    message.action === "queued"
+      ? Boolean(await router.claimPool(label, job))
+      : await router.releasePoolJob(label, job);
+  return { ...handled, result: tracked ? "tracked" : "no_route" };
 }
 
 // Keeps github_installation, its workspace, and the repos it can see in step with GitHub so the

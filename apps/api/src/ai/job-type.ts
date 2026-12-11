@@ -4,22 +4,25 @@
 // while AI is on for it (classifyJobTypes); job-times.ts adds the answer to each job's row.
 import { matrixName, PICK } from "../reports/job-sql.ts";
 import { DAY_MS } from "../time.ts";
-import type { JobType } from "@relayrunner/api-types";
+import type { JobType, JobTypeSource } from "@relayrunner/api-types";
 import { and, eq, gte, sql } from "drizzle-orm";
 import { createReplicaDb, type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { partOf, type Part, type StepTime } from "../reports/step-phases.ts";
 import { classify, defineClassifier } from "./classify.ts";
 import { nameType } from "./job-type-rules.ts";
+import { builtInType } from "./job-type-names.ts";
+import { readJobTypeSettings, settingLookup } from "./job-type-settings.ts";
 import { aiAccess, aiTurnedOff } from "./settings.ts";
 
-export const JOB_TYPES = {
-  lint: "Static checks that don't run the code: lint, format, type checks, or security, secret and dependency scans",
+export const JOB_TYPE_CRITERIA = {
+  lint: "Static checks that don't run the code: lint, format, type checks, config validation, or security, secret and dependency scans",
   test: "Runs the project's unit or integration tests",
   e2e: "Runs the app and drives it from outside: end-to-end, browser, smoke or visual tests",
   build:
     "Compiles, bundles or packages code, or builds container or machine images, without shipping them",
-  deploy: "Ships something: deploys, publishes packages, cuts releases or uploads to an app store",
+  deploy:
+    "Ships something: deploys, publishes packages, cuts releases, uploads to an app store, or applies infrastructure changes",
   other:
     "Anything else, such as labeling, notifications, bots, triage, reports, policy checks on a PR, deciding which jobs run, or cleanup",
 } as const satisfies Record<JobType, string>;
@@ -34,7 +37,7 @@ const jobType = defineClassifier({
       type: "choice",
       instructions:
         "What does this CI job mostly do? Judge by the job's name and its steps first. The workflow's name is only a hint, since one workflow often holds several kinds of jobs. When a job does several things, pick the main one.",
-      criteria: JOB_TYPES,
+      criteria: JOB_TYPE_CRITERIA,
     },
     // Not used yet: a second, narrow question to calibrate against. After a week of answers
     // (kept in ai_cache), check whether unsure kinds are mostly jobs that do several kinds of
@@ -97,14 +100,17 @@ const SHOWN = 0.5;
 const SURE = 0.7;
 
 /**
- * The workspace's job types as a lookup: the name's own type first (job-type-rules.ts), else the
- * model's, else null. The model's answers stay hidden while the workspace has AI turned off. Reports
- * call it once per row, so each job's answer is worked out once.
+ * The workspace's job types as a lookup, with where each came from: a type someone set (the
+ * repo's relayrunner.yml, then the dashboard; job-type-settings.ts), else the name's own type
+ * (job-type-rules.ts), else the model's, else null. Set types may be custom names. The model's
+ * answers stay hidden while the workspace has AI turned off. Reports call it once per row, so
+ * each job's answer is worked out once.
  */
-export async function readJobTypes(db: Db, workspaceId: string) {
-  const [off, rows] = await Promise.all([
+export async function readJobTypeSources(db: Db, workspaceId: string) {
+  const [off, rows, settings] = await Promise.all([
     aiTurnedOff(db, workspaceId),
     readAnswers(db, workspaceId),
+    readJobTypeSettings(db, workspaceId),
   ]);
   const answers = new Map(
     (off ? [] : rows).map((row) => [
@@ -112,19 +118,36 @@ export async function readJobTypes(db: Db, workspaceId: string) {
       row.confidence >= SHOWN ? (row.kind as JobType) : null,
     ]),
   );
-  const seen = new Map<string, JobType | null>();
-  return (repositoryId: number, workflow: string | null, job: string): JobType | null => {
+  const set = settingLookup(settings);
+  const seen = new Map<string, { type: string | null; by: JobTypeSource | null }>();
+  return (repositoryId: number, workflow: string | null, job: string) => {
     const raw = `${repositoryId}\0${workflow ?? ""}\0${job}`;
-    let type = seen.get(raw);
-    if (type === undefined) {
-      type =
-        nameType(matrixName(job) ?? job) ??
-        answers.get(jobTypeKey(repositoryId, workflow, job)) ??
-        null;
-      seen.set(raw, type);
+    let found = seen.get(raw);
+    if (found === undefined) {
+      const name = matrixName(job) ?? job;
+      const named = nameType(name);
+      const answer = answers.get(jobTypeKey(repositoryId, workflow, job));
+      found =
+        set(repositoryId, stableWorkflowName(workflow), name) ??
+        (named
+          ? { type: named, by: "name" }
+          : answer
+            ? { type: answer, by: "ai" }
+            : { type: null, by: null });
+      seen.set(raw, found);
     }
-    return type;
+    return found;
   };
+}
+
+/**
+ * The workspace's job types as built-in types, for advice that needs one: custom types count as
+ * `other`.
+ */
+export async function readJobTypes(db: Db, workspaceId: string) {
+  const read = await readJobTypeSources(db, workspaceId);
+  return (repositoryId: number, workflow: string | null, job: string) =>
+    builtInType(read(repositoryId, workflow, job).type);
 }
 
 const readAnswers = (db: Db, workspaceId: string) =>
@@ -155,7 +178,7 @@ export async function classifyJobTypes(env: Env, installationId: number, now = D
   if (!workspace || !(await aiAccess(db, workspace.id, "job_type", now))) return 0;
 
   const timing = schema.jobTiming;
-  const [seen, answers] = await Promise.all([
+  const [seen, answers, settings] = await Promise.all([
     // Each job's latest run, for its labels and steps (SQLite takes the bare columns from the
     // row max() picks).
     db
@@ -178,7 +201,9 @@ export async function classifyJobTypes(env: Env, installationId: number, now = D
       )
       .groupBy(timing.repositoryId, timing.workflowName, timing.name),
     readAnswers(db, workspace.id),
+    readJobTypeSettings(db, workspace.id),
   ]);
+  const set = settingLookup(settings);
   const known = new Map(
     answers.map((row) => [jobTypeKey(row.repositoryId, row.workflow, row.job), row]),
   );
@@ -187,7 +212,12 @@ export async function classifyJobTypes(env: Env, installationId: number, now = D
   for (const row of seen) {
     const key = jobTypeKey(row.repositoryId, row.workflow, row.name);
     const job = matrixName(row.name) ?? row.name;
-    if (todo.has(key) || nameType(job)) continue;
+    if (
+      todo.has(key) ||
+      nameType(job) ||
+      set(row.repositoryId, stableWorkflowName(row.workflow), job)
+    )
+      continue;
     const answer = known.get(key);
     if (
       answer &&

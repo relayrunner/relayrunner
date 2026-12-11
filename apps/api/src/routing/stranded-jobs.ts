@@ -35,7 +35,7 @@ const RECOVER =
   'To recover, use "Re-run all jobs" so the relay picks a new runner. "Re-run failed jobs" can hit the same problem.';
 
 export const STRANDED_MESSAGES: Record<StrandedReason, string> = {
-  no_machine: `No machine could take this job. The machine it was sent to went offline before the job started. ${RECOVER}`,
+  no_machine: `No machine that can take this job was online for 5 minutes, so it stopped waiting. ${RECOVER}`,
   runner_failed: `This job's runner failed to start on the machines it was sent to. ${RECOVER}`,
   not_routable: `RelayRunner couldn't route this job again. ${RECOVER}`,
   orphaned: `RelayRunner lost track of this job before a runner took it. ${RECOVER}`,
@@ -43,6 +43,7 @@ export const STRANDED_MESSAGES: Record<StrandedReason, string> = {
 
 // Messages earlier versions wrote, so retries still recognize jobs ended before the wording changed.
 const EARLIER_MESSAGES = [
+  `No machine could take this job. The machine it was sent to went offline before the job started. ${RECOVER}`,
   "No machine could take this job. The machine it was sent to went offline before the job started.",
   "This job's runner failed to start on the machines it was sent to.",
   "RelayRunner couldn't route this job again. Re-run all jobs so the relay picks a runner.",

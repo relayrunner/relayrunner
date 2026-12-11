@@ -2097,13 +2097,42 @@ export const jobType = sqliteTable(
     workflow: text("workflow").notNull(),
     // The job's name, without a matrix leg's "(…)".
     job: text("job").notNull(),
-    // A JOB_TYPES id (src/ai/job-type.ts).
+    // A JOB_TYPES id (@relayrunner/api-types).
     kind: text("kind").notNull(),
     confidence: real("confidence").notNull(),
     classifiedAt: integer("classified_at", { mode: "timestamp_ms" }).notNull(),
   },
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.repositoryId, table.workflow, table.job] }),
+  ],
+);
+
+// A job type someone set themselves, which wins over the name rules and the model
+// (src/ai/job-type-settings.ts). `repo` rows mirror the `job-types` map in the repo's
+// relayrunner.yml, refreshed hourly; `dashboard` rows come from Performance › Job types. The
+// repo file wins where both name a job.
+export const jobTypeSetting = sqliteTable(
+  "job_type_setting",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id, { onDelete: "cascade" }),
+    repositoryId: integer("repository_id").notNull(),
+    // "repo" or "dashboard".
+    source: text("source").notNull(),
+    // The workflow's stable name (stableWorkflowName), or "*" for a job of any workflow.
+    workflow: text("workflow").notNull(),
+    // The job's name without a matrix leg's "(…)". In repo rows it may hold `*` wildcards.
+    job: text("job").notNull(),
+    // A job type id.
+    type: text("type").notNull(),
+    setBy: text("set_by").references(() => user.id, { onDelete: "set null" }),
+    setAt: integer("set_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.repositoryId, table.source, table.workflow, table.job],
+    }),
   ],
 );
 

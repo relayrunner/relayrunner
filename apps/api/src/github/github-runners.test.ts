@@ -10,6 +10,8 @@ import {
   isHiddenRunner,
   isOwnRunner,
   matchLabels,
+  poolLabel,
+  poolLabelFromLabels,
   routingLabelFromLabels,
   runnerArch,
   runnerOs,
@@ -67,11 +69,20 @@ describe("github runner helpers", () => {
     expect(runnerArch({ labels: ["self-hosted"] })).toBeNull();
   });
 
-  test("matches jobs on GitHub's labels, not the routing label", () => {
-    expect(matchLabels(["self-hosted", "macOS", "rr-runner-0a1b2c3d"])).toEqual([
-      "self-hosted",
-      "macOS",
-    ]);
+  test("matches jobs on GitHub's labels, not the routing or pool label", () => {
+    expect(matchLabels(["self-hosted", "macOS", "rr-runner-0a1b2c3d", "rr-pool-0a1b2c3d"])).toEqual(
+      ["self-hosted", "macOS"],
+    );
+  });
+
+  test("gives the same set of runners the same pool label, in any order", async () => {
+    const label = await poolLabel(7, ["gh1", "gh2"]);
+    expect(label).toMatch(/^rr-pool-[0-9a-f]{8}$/);
+    expect(await poolLabel(7, ["gh2", "gh1"])).toBe(label);
+    expect(await poolLabel(7, ["gh1", "gh3"])).not.toBe(label);
+    expect(await poolLabel(8, ["gh1", "gh2"])).not.toBe(label);
+    expect(poolLabelFromLabels(["self-hosted", label.toUpperCase()])).toBe(label);
+    expect(poolLabelFromLabels(["rr-runner-0a1b2c3d"])).toBeNull();
   });
 
   test("checks the runner group before a repo's job can go there", () => {

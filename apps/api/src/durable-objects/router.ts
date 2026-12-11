@@ -37,7 +37,12 @@ import {
 } from "../github/github-app.ts";
 import type { SharedTokenAnswer } from "../github/workspace-token.ts";
 import { userCanReadRepo } from "../github/repos-api.ts";
-import { listRunners, type GitHubRunner, type RunnerScope } from "../github/runners-api.ts";
+import {
+  addRunnerLabels,
+  listRunners,
+  type GitHubRunner,
+  type RunnerScope,
+} from "../github/runners-api.ts";
 import { installationRunnerScope } from "../github/installations.ts";
 import { inWorkspace } from "../machines/machines.ts";
 import { runStartersForJobs } from "../ingest/job-starters.ts";
@@ -108,8 +113,11 @@ import {
   type RepoMiss,
 } from "../routing/provider-takeover.ts";
 import {
+  addedRunnerScope,
   fetchGroupAccess,
+  isPoolLabel,
   matchLabels,
+  poolLabel,
   parseStoredLabels,
   runnerStatus,
   runnerListKey,
@@ -123,7 +131,9 @@ import {
   chooseMachine,
   decideRoute,
   fits as fitsLabels,
+  hasLabels,
   fullMachines,
+  queueTarget,
   readyMachines,
   retryOrder,
   heldSlots,
@@ -260,6 +270,13 @@ const PICK_RUNNER_LIST_TTL_MS = 5_000;
 // How long the scan of an account's private repos for runners to add is reused. The Runners page
 // and the Add runners dialog share it; the dialog's Rescan reads it fresh.
 const FOUND_LIST_TTL_MS = 10 * 60_000;
+
+// A route to a pool label (poolRunners) rather than one runner's own label.
+const onPool = (route: Route) =>
+  route.routingLabel !== undefined && isPoolLabel(route.routingLabel);
+
+/** An added runner as GitHub listed it, and where it's registered. */
+type ListedRunner = { runner: GitHubRunner; scope: RunnerScope };
 
 /** A runner list as GitHub answered it, and when (epoch ms). */
 export type RunnerList = { runners: GitHubRunner[]; checkedAt: number };
@@ -667,6 +684,14 @@ export class Router extends DurableObject<Env> {
   ): Promise<RouteDecision> {
     // It waits for the machines of the step that found them full.
     const runners = decision.skipped.find((step) => step.reason === "machine_full")?.runners;
+    // The line can only hand a job to a connected machine. When every full machine is a runner
+    // added from GitHub, the job queues on GitHub for one of them instead, by its own label.
+    const queued = await this.pickMachine(job, {
+      ignoreHealth: !(await this.skipsUnhealthy(job.workspaceId)),
+      runners,
+      queue: true,
+    });
+    if (typeof queued === "string") return waitingDecision(decision, queued);
     const waiting: WaitingJob = {
       id: newRouteId(),
       queuedAt: Date.now(),
@@ -1164,7 +1189,15 @@ export class Router extends DurableObject<Env> {
       waiting,
       ignoreHealth = false,
       runners: only = job.machineRunners,
-    }: { rerun?: Rerun; waiting?: Waiting; ignoreHealth?: boolean; runners?: MachineRunners } = {},
+      queue = false,
+    }: {
+      rerun?: Rerun;
+      waiting?: Waiting;
+      ignoreHealth?: boolean;
+      runners?: MachineRunners;
+      // Every machine was full: queue the job on a busy runner added from GitHub (queueTarget).
+      queue?: boolean;
+    } = {},
   ): Promise<MachinePick> {
     const db = createDb(this.env.DB);
     // A benchmark of one machine runs there even while it's skipped for failing jobs in setup: its
@@ -1309,6 +1342,8 @@ export class Router extends DurableObject<Env> {
       orgRunners === "rate_limited" ||
       repoRunners === "rate_limited" ||
       readable.includes("rate_limited");
+    // Each added runner GitHub listed, and where it's registered, for a pool label (poolRunners).
+    const listed = new Map<string, ListedRunner>();
     const candidates: Candidate[] = await Promise.all(
       live.map(async (machine): Promise<Candidate> => {
         const { ownerName: _, ...base } = pool.find((entry) => entry.id === machine.id)!;
@@ -1318,6 +1353,11 @@ export class Router extends DurableObject<Env> {
         const runner = (machine.githubRepositoryId === null ? runners?.runners : repoList)?.find(
           (r) => r.id === machine.githubRunnerId,
         );
+        if (runner)
+          listed.set(machine.id, {
+            runner,
+            scope: addedRunnerScope(machine, job.repo.split("/")[0], job.repo)!,
+          });
         return {
           ...base,
           ...runnerStatus(runner, runner && runners?.access.get(runner.id), {
@@ -1330,6 +1370,7 @@ export class Router extends DurableObject<Env> {
     const routingLabels = new Map(fits.map((m) => [m.id, m.routingLabel ?? undefined]));
     // The OS of each machine's two places, for the route to say where its job goes.
     const places = new Map(fits.map((m) => [m.id, { host: m.os, vm: m.isolatedOs }]));
+    const shared = queue ? await this.poolRunners(job, candidates, listed) : undefined;
     const reserved = await this.reserve(
       job,
       candidates,
@@ -1338,6 +1379,8 @@ export class Router extends DurableObject<Env> {
       rerun,
       waiting,
       trials,
+      queue,
+      shared,
     );
     if (reserved) return reserved;
     if (rateLimited) return { rateLimited: true };
@@ -1352,6 +1395,44 @@ export class Router extends DurableObject<Env> {
     return unavailableMachines(pool, machineWant(job), job);
   }
 
+  // When every machine that fits a job is a busy runner added from GitHub, puts one label on all of
+  // them (poolLabel) for the job to queue on. The relay answers only after this, so the runners
+  // carry the label before the job asks for it. A runner GitHub refused the label sits this job
+  // out; when none took it, undefined, and the job queues on one runner's own label instead.
+  private async poolRunners(
+    job: PickedJob,
+    candidates: Candidate[],
+    listed: Map<string, ListedRunner>,
+  ): Promise<string | undefined> {
+    const ready = readyMachines(candidates, machineWant(job), job);
+    if (ready.length < 2 || !ready.every((machine) => listed.has(machine.id))) return undefined;
+    const label = await poolLabel(
+      job.installationId,
+      ready.map((machine) => machine.id),
+    );
+    let token: Promise<string> | undefined;
+    const labelled = await Promise.all(
+      ready.map(async (machine) => {
+        const { runner, scope } = listed.get(machine.id)!;
+        if (hasLabels(runner.labels, [label])) return true;
+        try {
+          token ??= appInstallationToken(this.env, job.installationId);
+          await addRunnerLabels(await token, scope, runner.id, [label]);
+          // The cached list shows it from now on, so the next queued job doesn't add it again.
+          runner.labels.push(label);
+          return true;
+        } catch (error) {
+          this.log.warn("router.pool_label_not_added", "pool label not added to runner", {
+            machineId: machine.id,
+            error,
+          });
+          return false;
+        }
+      }),
+    );
+    return labelled.some(Boolean) ? label : undefined;
+  }
+
   // Chooses among the candidates and stores the route that holds the chosen machine, one pick at a
   // time. The only I/O is storage and the chosen machine's MachineLink hold, so the lock is held
   // for milliseconds. When none has a free slot, the full ones that fit (fullMachines), else null.
@@ -1364,6 +1445,9 @@ export class Router extends DurableObject<Env> {
     waiting?: Waiting,
     // Machines due a trial job: the one chosen is marked as having its trial out.
     trials?: Map<string, MachineHealth>,
+    queue = false,
+    // The pool label the runners a queued job waits for share (poolRunners).
+    shared?: string,
   ): Promise<MachinePick | null> {
     return this.ctx.blockConcurrencyWhile(async () => {
       const now = Date.now();
@@ -1401,7 +1485,9 @@ export class Router extends DurableObject<Env> {
       // for this route too, counting every workspace's holds: if the others took the last slot,
       // try the next machine. A runner added from GitHub belongs to one installation, so to this
       // workspace alone, and the lock here is enough.
-      const machine = await chooseAndHold(
+      // The pool label of a job queued on busy runners (poolRunners).
+      let pooled: string | undefined;
+      let machine = await chooseAndHold(
         (taken) => {
           refused = taken;
           return (
@@ -1420,10 +1506,15 @@ export class Router extends DurableObject<Env> {
       if (!machine) {
         const full = fullMachines(candidates, withTaken(refused), machineWant(job), job);
         if (!full) return null;
-        const machineIds = readyMachines(candidates, machineWant(job), job).map((m) => m.id);
-        return { full, machineIds };
+        const ready = readyMachines(candidates, machineWant(job), job);
+        const added = (m: Candidate) => routingLabels.get(m.id) !== undefined;
+        machine = queue ? queueTarget(ready, added, held, picked) : null;
+        if (!machine) return { full, machineIds: ready.map((m) => m.id) };
+        pooled = shared;
       }
-      const routingLabel = routingLabels.get(machine.id);
+      // A queued job asks for its runners' pool label, so GitHub hands it to whichever frees
+      // first. The route still holds one of them, to spread queued jobs across the pool.
+      const routingLabel = pooled ?? routingLabels.get(machine.id);
       const isolated = runsIsolated(machine, machineWant(job), job.github);
       const os = places.get(machine.id)?.[isolated ? "vm" : "host"];
       const route: StoredRoute = {
@@ -1514,9 +1605,18 @@ export class Router extends DurableObject<Env> {
    * hand, or the route expired). A redelivery returns the same route.
    */
   async claimRunner(machineId: string, job: QueuedJob): Promise<Route | null> {
+    return this.claimAdded((route) => route.machineId === machineId && !onPool(route), job);
+  }
+
+  /** As claimRunner, for a job queued on a pool label several added runners share. */
+  async claimPool(label: string, job: QueuedJob): Promise<Route | null> {
+    return this.claimAdded((route) => route.routingLabel === label, job);
+  }
+
+  private async claimAdded(matches: (route: Route) => boolean, job: QueuedJob) {
     const now = Date.now();
     const routes = (await this.routes(now))
-      .filter((route) => route.machineId === machineId && route.state !== "done")
+      .filter((route) => matches(route) && route.state !== "done")
       .filter((route) => canClaim(route, job))
       // The job's own claim first (a redelivery), then the oldest open route.
       .sort(
@@ -1537,12 +1637,21 @@ export class Router extends DurableObject<Env> {
    * route matched, for the Activity page.
    */
   async releaseRunnerJob(machineId: string, job: QueuedJob): Promise<string | null> {
+    const route = await this.releaseAdded((r) => r.machineId === machineId && !onPool(r), job);
+    return route ? machineId : null;
+  }
+
+  /** As releaseRunnerJob, for a job on a pool label. True when a route matched. */
+  async releasePoolJob(label: string, job: QueuedJob): Promise<boolean> {
+    return Boolean(await this.releaseAdded((r) => r.routingLabel === label, job));
+  }
+
+  private async releaseAdded(matches: (route: Route) => boolean, job: QueuedJob) {
     const routes = await this.routes(Date.now());
-    const route = routes.find((r) => r.machineId === machineId && r.jobId === job.jobId);
-    if (!route) return null;
-    if (route.state !== "done")
+    const route = routes.find((r) => matches(r) && r.jobId === job.jobId);
+    if (route && route.state !== "done")
       await this.ctx.storage.put(ROUTE_KEY + route.id, { ...route, state: "done" });
-    return machineId;
+    return route;
   }
 
   /**

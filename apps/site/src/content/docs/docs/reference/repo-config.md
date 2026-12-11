@@ -1,6 +1,6 @@
 ---
 title: Repo config
-description: The relayrunner.yml file, which sets a repo's checks, retries and pull request comments.
+description: The relayrunner.yml file, which sets a repo's checks, retries, pull request comments and job types.
 ---
 
 `relayrunner.yml` turns on [optimized checks](/docs/concepts/optimized-checks) for every pull request in a repo, with no workflow. Put it at `.github/relayrunner.yml` or the repo root.
@@ -71,6 +71,18 @@ Test names come from your test reporter's annotations, or from the log for Vites
 comments:
   failing-tests: false
 ```
+
+## `job-types`
+
+Sets the [type](/docs/dashboard/job-types) of the repo's jobs on Performance › Job types, by job name. A type is one of `test`, `build`, `lint`, `e2e`, `deploy` and `other`, or any other name for a custom type. `*` matches any text:
+
+```yaml
+job-types:
+  plan: plan
+  "deploy-*": deploy
+```
+
+The dashboard reads this every few hours, and it wins over a type picked in the dashboard.
 
 ## Mistakes
 
