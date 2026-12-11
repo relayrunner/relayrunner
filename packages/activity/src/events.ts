@@ -481,7 +481,14 @@ export const ActivityEvent = z.discriminatedUnion("type", [
     data: z.object({
       ...changeData,
       provider: z.string(),
-      change: z.enum(["listing", "compliance", "price_file", "price_file_removed", "hidden"]),
+      change: z.enum([
+        "listing",
+        "compliance",
+        "price_file",
+        "price_file_removed",
+        "hidden",
+        "api",
+      ]),
     }),
   }),
   // An owner or admin connected a provider account (a pasted token or a sign-in), replaced its

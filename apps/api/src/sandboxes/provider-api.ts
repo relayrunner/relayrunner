@@ -4,10 +4,16 @@
 // account is RelayRunner's own rather than the workspace's: each workspace is an opaque `customer`
 // inside it.
 //
-// This is the spike: one provider (`mock`, relayrunner/mock-provider), configured by Worker vars,
-// no ledger. Usage is read once the runner finishes and logged next to GitHub's timing.
+// The provider's base URL and key come from its console (provider_api); for `mock` alone, Worker
+// vars stand in until the console has them. No ledger yet: usage is read once the runner finishes
+// and logged next to GitHub's timing.
 import type { SandboxProviderId } from "@relayrunner/providers/sandbox";
+import type { Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import {
+  hasProviderApi,
+  providerApiCredentials,
+} from "../providers/connections/provider-api-config.ts";
 import { errorMessage } from "../errors.ts";
 import type { SandboxAdapter, SandboxFailure, SandboxSpec } from "./adapter.ts";
 
@@ -32,7 +38,25 @@ export interface ProviderApiConfig {
   key: string;
 }
 
-/** The provider's base URL and key from the Worker's vars and secrets, or null when unset. */
+/** A base URL RelayRunner will call: HTTPS, without a trailing slash. */
+export const normalizeBaseUrl = (url: string) => {
+  const trimmed = url.trim().replace(/\/+$/, "");
+  return trimmed.startsWith("https://") ? trimmed : null;
+};
+
+/** The provider's base URL and key from its console, else (mock only) the Worker's vars. */
+export async function providerApiSettings(
+  env: Env,
+  db: Db,
+  provider: SandboxProviderId,
+): Promise<ProviderApiConfig | null> {
+  const saved = await providerApiCredentials(db, env, provider).catch(() => null);
+  const baseUrl = saved && normalizeBaseUrl(saved.baseUrl);
+  if (saved && baseUrl) return { baseUrl, key: saved.key };
+  return providerApiConfig(env, provider);
+}
+
+/** The mock's base URL and key from the Worker's vars and secrets, or null when unset. */
 export function providerApiConfig(env: Env, provider: SandboxProviderId): ProviderApiConfig | null {
   if (provider !== "mock") return null;
   const baseUrl = env.MOCK_PROVIDER_API_URL?.replace(/\/+$/, "");
@@ -235,10 +259,12 @@ export function providerApiAdapter(id: SandboxProviderId): SandboxAdapter<Provid
     // Every workspace can use it once the provider is configured: RelayRunner's partner account
     // pays, so there's nothing for the workspace to connect. Adding the step to the runner order is
     // what opts it in (the dashboard offers it behind `provider-api`).
-    connected: async (_db, _workspaceId, env) => providerApiConfig(env, id) !== null,
-    limit: async (_db, _workspaceId, env) => (providerApiConfig(env, id) ? MAX_RUNNERS : null),
-    account: async (env, _db, workspaceId) => {
-      const config = providerApiConfig(env, id);
+    connected: async (db, _workspaceId, env) =>
+      providerApiConfig(env, id) !== null || (await hasProviderApi(db, id)),
+    limit: async (db, workspaceId, env) =>
+      (await providerApiAdapter(id).connected(db, workspaceId, env)) ? MAX_RUNNERS : null,
+    account: async (env, db, workspaceId) => {
+      const config = await providerApiSettings(env, db, id);
       if (!config) return null;
       return { provider: id, ...config, customer: await customerId(id, workspaceId) };
     },
