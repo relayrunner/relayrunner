@@ -20,6 +20,7 @@ import { createDb, createReplicaDb } from "../db/index.ts";
 import { syncPullRequestPaths } from "../checks/pull-request-paths.ts";
 import { rollUpSignals } from "../reports/signals.ts";
 import { classifyJobTypes } from "../ai/job-type.ts";
+import { repoJobTypesHour, syncRepoJobTypes } from "../ai/job-type-settings.ts";
 import { type Outcome, recordOutcomes } from "../operator/health-issues.ts";
 import { importRunHistory } from "../ingest/run-history.ts";
 import { log } from "../log.ts";
@@ -58,6 +59,15 @@ async function signals(env: Env, installationId: number) {
   if (usageMonthHour(installationId))
     await recordUsageMonth(env, db, createDb(env.DB), installationId).catch((error) =>
       log.warn("installation_task.usage_month_failed", "usage month not saved", {
+        installationId,
+        error,
+      }),
+    );
+  // Job types repos set in their relayrunner.yml, every few hours, before the model is asked
+  // about the rest.
+  if (repoJobTypesHour(installationId))
+    await syncRepoJobTypes(env, installationId).catch((error) =>
+      log.warn("installation_task.repo_job_types_failed", "repo job types not read", {
         installationId,
         error,
       }),

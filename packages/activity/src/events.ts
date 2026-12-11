@@ -410,6 +410,17 @@ export const ActivityEvent = z.discriminatedUnion("type", [
       first: z.enum(RUNNER_KEYS).nullable(),
     }),
   }),
+  // One job's type on Performance › Job types; null is back to its name or AI.
+  z.object({
+    type: z.literal("settings.job_type"),
+    data: z.object({
+      ...changeData,
+      repository: z.string(),
+      workflow: z.string().nullable(),
+      job: z.string(),
+      jobType: z.string().nullable(),
+    }),
+  }),
   z.object({
     type: z.literal("settings.retries"),
     data: z.object({ ...changeData, ...retrySettingsSchema.shape }),
