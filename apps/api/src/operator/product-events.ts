@@ -19,12 +19,8 @@ import type { ActivityEvent } from "@relayrunner/activity";
 import { and, eq, gte, inArray, isNotNull, like, lt, or, sql } from "drizzle-orm";
 import { type Db, createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import {
-  loadExclusions,
-  PING_WINDOW_MS,
-  parseGithubIds,
-  type Uninstall,
-} from "./operator-pings.ts";
+import { loadExclusions, PING_WINDOW_MS, type Uninstall } from "./operator-pings.ts";
+import { parseGithubIds } from "./test-accounts.ts";
 import { log } from "../log.ts";
 
 const POSTHOG_BATCH_URL = "https://us.i.posthog.com/batch/";

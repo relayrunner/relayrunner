@@ -1,6 +1,7 @@
 // Talking to GitHub on behalf of a signed-in user, and the signed `state` that carries a
 // workspace through the GitHub App install page.
 
+import { hmacKey, hmacSign, timingSafeEqual } from "../hmac.ts";
 import { listAll } from "./github-api.ts";
 import { base64url, fromBase64url } from "../base64url.ts";
 
@@ -133,22 +134,5 @@ export async function verifyInstallState(
 }
 
 async function hmac(secret: string, data: string) {
-  const encoder = new TextEncoder();
-  const key = await crypto.subtle.importKey(
-    "raw",
-    encoder.encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  return new Uint8Array(
-    await crypto.subtle.sign("HMAC", key, encoder.encode(`github-install-state:${data}`)),
-  );
-}
-
-function timingSafeEqual(a: string, b: string) {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
+  return hmacSign(await hmacKey(secret), `github-install-state:${data}`);
 }

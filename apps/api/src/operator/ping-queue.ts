@@ -2,7 +2,8 @@
  * The operator-pings queue's messages, and how the code that writes a ping's row hands it over. A
  * message names only what happened; the consumer (handleOperatorPingBatch in operator-pings.ts)
  * reads the row back, leaves out our own and test accounts, and posts to Slack (or, for
- * `feedback_triage`, starts the triage routine). Its own module so
+ * `feedback_triage`, starts the triage routine; `event_delivery` POSTs to an operator's webhook).
+ * Its own module so
  * the write sites (activity log, picks, installs, evaluations) don't import the pings' queries.
  */
 import { env } from "cloudflare:workers";
@@ -27,6 +28,9 @@ export type OperatorPingMessage =
   | { kind: "feedback"; feedbackId: string }
   // The same feedback, handed to the Claude Code routine that triages it (feedback-routine.ts).
   | { kind: "feedback_triage"; feedbackId: string }
+  // An operator's webhook subscription to the ops MCP server's events has something to deliver
+  // (event-webhooks.ts): new feedback, or a replay after it subscribed.
+  | { kind: "event_delivery"; subscriptionId: string }
   // A workspace passed its relay limit (src/routing/usage-limits.ts): pinged once per UTC day.
   | {
       kind: "usage_limited";

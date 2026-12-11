@@ -26,6 +26,8 @@ import { and, asc, desc, eq, gte, inArray, isNull, lt, ne, sql } from "drizzle-o
 import { type Db, createDb, isMissingTable, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { clip } from "./feedback.ts";
+import { parseGithubIds, testUserIds } from "./test-accounts.ts";
+import { deliverWebhookEvents } from "./event-webhooks.ts";
 import { feedbackRoutine, fireRoutine, triageText } from "./feedback-routine.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
 import { type OperatorPingMessage, enqueueOperatorPing } from "./ping-queue.ts";
@@ -61,29 +63,6 @@ export async function postToWebhook(url: string, text: string, fetcher: typeof f
     body: JSON.stringify({ text, content: text }),
   });
   if (!response.ok) throw new Error(`webhook answered ${response.status}`);
-}
-
-/** GitHub user ids from a comma-separated list, ignoring anything that isn't one. */
-export function parseGithubIds(value: string | undefined): number[] {
-  return (value ?? "")
-    .split(",")
-    .map((part) => Number(part.trim()))
-    .filter((id) => Number.isInteger(id) && id > 0);
-}
-
-/** The test accounts' users, by their GitHub user ids. */
-export async function testUserIds(db: Db, githubIds: number[]) {
-  if (githubIds.length === 0) return new Set<string>();
-  const accounts = await db
-    .select({ userId: schema.account.userId })
-    .from(schema.account)
-    .where(
-      and(
-        eq(schema.account.providerId, "github"),
-        inArray(schema.account.accountId, githubIds.map(String)),
-      ),
-    );
-  return new Set(accounts.map((row) => row.userId));
 }
 
 /**
@@ -173,6 +152,7 @@ export function pingKey(message: OperatorPingMessage): string | null {
     case "outsized":
       return `${message.kind}:${message.workspaceId}:${message.day}`;
     case "text":
+    case "event_delivery":
       return null;
   }
 }
@@ -202,6 +182,10 @@ export async function renderOperatorPing(
   switch (message.kind) {
     case "text":
       return message.text;
+
+    // Not a ping: handleOperatorPingBatch delivers it to the webhook before rendering.
+    case "event_delivery":
+      return null;
 
     case "usage_limited": {
       const name = await workspaceName(db, message.workspaceId, exclusions);
@@ -563,6 +547,22 @@ export async function handleOperatorPingBatch(
     (loaded ??= loadExclusions(db, parseGithubIds(env.OPERATOR_PINGS_IGNORE_GITHUB_IDS)));
   const sent = schema.operatorPingSent;
   for (const message of batch.messages) {
+    if (message.body.kind === "event_delivery") {
+      const outcome = await deliverWebhookEvents(
+        env,
+        db,
+        message.body.subscriptionId,
+        message.attempts,
+        fetcher,
+        now,
+      ).catch((error: unknown) => {
+        log.error("operator.event_webhook_failed", "event webhook delivery failed", { error });
+        return "retry" as const;
+      });
+      if (outcome === "retry") message.retry({ delaySeconds: retryDelaySeconds(message.attempts) });
+      else message.ack();
+      continue;
+    }
     const send = deliver(message.body);
     if (!send) {
       message.ack();
