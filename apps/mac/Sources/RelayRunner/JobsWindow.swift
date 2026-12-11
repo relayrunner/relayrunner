@@ -10,6 +10,8 @@ import SwiftUI
 final class JobsWindow: NSObject, NSWindowDelegate {
   static let shared = JobsWindow()
 
+  /// Kept after closing, so reopening shows the same window where it was left. A second window
+  /// couldn't take the "Jobs" autosave name while the first one was still around.
   private var window: NSWindow?
 
   /// Opens the window, on job `id` when given (`url` is its GitHub link, for a job the gateway no
@@ -17,7 +19,11 @@ final class JobsWindow: NSObject, NSWindowDelegate {
   func show(job id: Int? = nil, url: URL? = nil) {
     if let id { JobsStore.shared.select(id, url: url) }
     if let window {
-      NSApp.activate(ignoringOtherApps: true)
+      if window.isVisible {
+        NSApp.activate(ignoringOtherApps: true)
+      } else {
+        AppWindows.opened()
+      }
       window.makeKeyAndOrderFront(nil)
       return
     }
@@ -59,7 +65,6 @@ final class JobsWindow: NSObject, NSWindowDelegate {
   var isVisible: Bool { window?.occlusionState.contains(.visible) ?? false }
 
   func windowWillClose(_ notification: Notification) {
-    window = nil
     AppWindows.closed()
   }
 
