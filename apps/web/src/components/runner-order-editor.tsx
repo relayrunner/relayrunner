@@ -305,8 +305,10 @@ export function RunnerOrderEditor({
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t bg-muted/40 py-1.5 pr-3 pl-[3.25rem] text-[11.5px]">
                     <ArrowDownIcon aria-hidden className="size-3 text-run" />
                     <p className="min-w-0 flex-1">
-                      <span className="text-run">{spill.after}, jobs have nowhere to go.</span>{" "}
-                      <span className="text-muted-foreground">
+                      <span className="block text-run">
+                        {spill.after}, jobs have nowhere to go.
+                      </span>
+                      <span className="block text-muted-foreground">
                         They fail with "no eligible runner"
                         {spill.machine ? " unless one of your machines is free" : ""}.
                       </span>
