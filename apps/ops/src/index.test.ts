@@ -125,6 +125,7 @@ describe("ops MCP server", () => {
       "digest",
       "dead_letters",
       "list_feedback",
+      "list_flags",
       "audit_log",
       "replay_dead_letter",
       "discard_dead_letter",
@@ -135,6 +136,7 @@ describe("ops MCP server", () => {
       "set_plan",
       "check_price_file",
       "set_feedback_status",
+      "set_flag",
       "reseal_secrets",
     ]);
   });
