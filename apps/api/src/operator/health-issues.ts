@@ -2,8 +2,8 @@
  * Tells operators when something keeps failing in the background, which logs alone don't: a cron
  * task that fails run after run, an installation's queued task that fails on every try, or a
  * workspace integration that broke (src/operator/integration-issues.ts). Each failure is counted on a
- * health_issue row and the next success clears it. The 15-minute cron posts to
- * OPERATOR_SLACK_WEBHOOK_URL and emails OPERATOR_ALERT_EMAIL when an issue passes its kind's
+ * health_issue row and the next success clears it. The 15-minute cron tells
+ * operators (notify.ts: the ops Slack and the operator inbox) when an issue passes its kind's
  * threshold, reminds twice over the next week (REMINDER_GAPS_MS) while it stays open, then goes
  * quiet until it clears and breaks again. A workspace's owners and admins get the same schedule
  * for its integrations (src/operator/integration-issues.ts) and machines (src/operator/machine-issues.ts).
@@ -11,10 +11,9 @@
 import type { WorkspaceProblem } from "@relayrunner/email";
 import { and, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { type Db, createDb, schema } from "../db/index.ts";
-import { emailOperators } from "../email.ts";
 import type { Env } from "../env.ts";
 import { errorMessage } from "../errors.ts";
-import { esc, postToWebhook } from "./operator-pings.ts";
+import { esc, notifyOperators } from "./notify.ts";
 import { DAY_MS } from "../time.ts";
 import { log } from "../log.ts";
 
@@ -291,13 +290,14 @@ export async function sendHealthAlerts(env: Env, now = new Date(), fetcher: type
   if (!ours.length) return alerts;
   log.error("operator.health_alerts", "health alerts", { alerts: ours });
   const lines = ours.map(alertLine);
-  if (env.OPERATOR_SLACK_WEBHOOK_URL) {
-    const text = lines.map((line) => esc(line)).join("\n");
-    await postToWebhook(env.OPERATOR_SLACK_WEBHOOK_URL, text, fetcher).catch((error) =>
-      log.error("operator.health_alert_not_posted", "health alert not posted", { error }),
-    );
-  }
   const failing = ours.filter((alert) => alert.state === "failing").length;
-  await emailOperators(env, { template: "health-alert", context: { failing, lines } });
+  await notifyOperators(
+    env,
+    {
+      slack: lines.map((line) => esc(line)).join("\n"),
+      email: { template: "health-alert", context: { failing, lines } },
+    },
+    fetcher,
+  );
   return alerts;
 }

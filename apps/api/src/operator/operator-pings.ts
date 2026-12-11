@@ -30,6 +30,7 @@ import { parseGithubIds, testUserIds } from "./test-accounts.ts";
 import { deliverWebhookEvents } from "./event-webhooks.ts";
 import { feedbackRoutine, fireRoutine, triageText } from "./feedback-routine.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
+import { esc, opsSlack, type OperatorNotice, postToWebhook, slackLink } from "./notify.ts";
 import { type OperatorPingMessage, enqueueOperatorPing } from "./ping-queue.ts";
 import { retryDelaySeconds } from "../queue-retry.ts";
 import { leadReason, setupReason } from "../reports/unroutable.ts";
@@ -45,24 +46,9 @@ const MACHINE_ARRIVALS = ["machine.enrolled", "machine.connected"];
 // machine reconnecting or a sign-in re-saving an old workspace doesn't announce it again.
 export const FIRST_FRESH_MS = 2 * 60 * 60 * 1000;
 
-/** Escapes text for Slack's mrkdwn, so a name can't add formatting or links. */
-export function esc(text: string) {
-  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
 /** A Slack mrkdwn link on GitHub, for a path such as `owner/repo/actions/runs/1`. */
 export function githubLink(path: string, text: string) {
-  return `<https://github.com/${encodeURI(path).replace(/[|>]/g, encodeURIComponent)}|${esc(text)}>`;
-}
-
-/** Posts `text` to a Slack (`text`) or Discord (`content`) incoming webhook. Throws on a non-2xx. */
-export async function postToWebhook(url: string, text: string, fetcher: typeof fetch = fetch) {
-  const response = await fetcher(url, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ text, content: text }),
-  });
-  if (!response.ok) throw new Error(`webhook answered ${response.status}`);
+  return slackLink(`https://github.com/${encodeURI(path)}`, text);
 }
 
 /**
@@ -129,6 +115,22 @@ export async function loadExclusions(db: Db, ignoredGithubIds: number[]): Promis
     ours: new Set([...(await internalWorkspaceIds(db)), ...tests.workspaces]),
     testUsers: tests.users,
   };
+}
+
+/** Which kind of operator notice a queued ping is, for where it goes (notify.ts). */
+function noticeKind(
+  message: Exclude<OperatorPingMessage, { kind: "event_delivery" | "feedback_triage" }>,
+): OperatorNotice {
+  switch (message.kind) {
+    case "feedback":
+      return "feedback";
+    case "usage_limited":
+      return "usage-limit";
+    case "outsized":
+      return "outsized";
+    default:
+      return "milestone";
+  }
 }
 
 /** The operator_ping_sent key for a queued ping, or null for one that isn't deduplicated. */
@@ -523,7 +525,7 @@ function feedbackText(row: FeedbackRow) {
  * The operator-pings queue's consumer: renders each message and posts it to Slack. A ping with a
  * key is claimed in operator_ping_sent before it's posted, so a repeat posts nothing; a failed post
  * gives the claim back and retries with backoff, until the queue's max_retries drops it. Without
- * OPERATOR_SLACK_WEBHOOK_URL, messages are dropped. `feedback_triage` goes to the feedback triage
+ * an ops Slack for their kind (notify.ts), messages are dropped. `feedback_triage` goes to the feedback triage
  * routine instead (feedback-routine.ts), and is dropped unless that's set up.
  */
 export async function handleOperatorPingBatch(
@@ -532,13 +534,13 @@ export async function handleOperatorPingBatch(
   now = Date.now(),
   fetcher: typeof fetch = fetch,
 ) {
-  const slack = env.OPERATOR_SLACK_WEBHOOK_URL;
   const routine = feedbackRoutine(env);
-  // Where a message goes: the triage routine for `feedback_triage`, Slack for the rest. Null when
-  // that destination isn't set up.
-  const deliver = (message: OperatorPingMessage) => {
+  // Where a message goes: the triage routine for `feedback_triage`, the ops Slack for the rest when
+  // their kind goes there (notify.ts). Null when that destination isn't set up.
+  const deliver = (message: Exclude<OperatorPingMessage, { kind: "event_delivery" }>) => {
     if (message.kind === "feedback_triage")
       return routine ? (text: string) => fireRoutine(routine, text, fetcher) : null;
+    const slack = opsSlack(env, noticeKind(message));
     return slack ? (text: string) => postToWebhook(slack, text, fetcher) : null;
   };
   const db = createDb(env.DB);
@@ -796,7 +798,7 @@ function uninstallText({ login, accountType, days }: Uninstall) {
  * still goes through.
  */
 export async function pingUninstall(env: Env, uninstall: Uninstall) {
-  if (!env.OPERATOR_SLACK_WEBHOOK_URL) return false;
+  if (!opsSlack(env, "milestone")) return false;
   try {
     await enqueueOperatorPing({ kind: "text", text: uninstallText(uninstall) });
     return true;
@@ -816,7 +818,7 @@ export async function sendOperatorPings(
   at = new Date(),
   fetcher: typeof fetch = fetch,
 ): Promise<number> {
-  const url = env.OPERATOR_SLACK_WEBHOOK_URL;
+  const url = opsSlack(env, "unroutable");
   if (!url) return 0;
   const until = new Date(at.getTime());
   const since = new Date(until.getTime() - PING_WINDOW_MS);
