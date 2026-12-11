@@ -32,6 +32,8 @@ type Finding = typeof schema.priceFinding.$inferSelect;
 
 export interface PriceCheckResult {
   provider: string;
+  /** The page or price file read. */
+  url: string;
   /** Why the page couldn't be read, or null. */
   error: string | null;
   /** New findings saved this run. */
@@ -169,17 +171,17 @@ export async function checkPrices(
     priceSources(catalog)
       .filter((source) => !only || source.provider === only)
       .map(async (source): Promise<PriceCheckResult> => {
-        const { provider } = source;
+        const { provider, url } = source;
         try {
           const prices = inEffect(await read(source, fetcher), today);
-          const result: PriceCheckResult = { provider, error: null, found: [], applied: [] };
+          const result: PriceCheckResult = { provider, url, error: null, found: [], applied: [] };
           for (const change of newFindings(source, prices, book, earlier, now)) {
             const auto = source.fromProvider && autoApplies(change, today);
             (auto ? result.applied : result.found).push(change.finding);
           }
           return result;
         } catch (error) {
-          return { provider, error: errorMessage(error), found: [], applied: [] };
+          return { provider, url, error: errorMessage(error), found: [], applied: [] };
         }
       }),
   );
@@ -217,12 +219,16 @@ export async function checkPrices(
   await db.batch([first!, ...rest]);
   if (applied.length) forgetPriceBook();
 
-  // A page that stops reading is news once; it shows on the admin page until it reads again.
-  const failures = results.filter(
-    (result): result is PriceCheckResult & { error: string } =>
-      result.error !== null &&
-      !lastChecks.some((check) => check.provider === result.provider && check.error),
-  );
+  // A page that stops reading is news once; it shows on the admin page until it reads again. A
+  // hidden provider (a test cloud, or one still being set up) shows it only in its console.
+  const hidden = new Set(catalog.filter((p) => p.status === "hidden").map((p) => p.id));
+  const failures = results.flatMap(({ provider, url, error }) => {
+    if (error === null || hidden.has(provider)) return [];
+    const last = lastChecks.find((check) => check.provider === provider);
+    if (last?.error) return [];
+    // Only a page that read last time is news, so the last check is when it last read.
+    return [{ provider, url, error, lastRead: last?.checkedAt ?? null }];
+  });
   log.info("provider.price_check", "price check", {
     found: found.length,
     applied: applied.map(({ provider, rate, usd, from }) => ({ provider, rate, usd, from })),
