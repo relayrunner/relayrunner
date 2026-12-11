@@ -186,6 +186,10 @@ export function createAuth(
       ? { crossSubDomainCookies: { enabled: true, domain: cookieDomain } }
       : undefined,
     session: {
+      // A sign-in lasts 30 days from the last visit (renewed at most once a day), like most
+      // dashboards. Losing GitHub access still ends it sooner (requireCurrentMemberships).
+      expiresIn: 30 * 24 * 60 * 60,
+      updateAge: 24 * 60 * 60,
       // Keep a signed copy of the session in a cookie so most getSession calls skip D1.
       cookieCache: { enabled: true, maxAge: 5 * 60 },
     },
