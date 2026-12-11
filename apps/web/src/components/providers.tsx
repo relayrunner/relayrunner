@@ -161,6 +161,14 @@ const LOOKS: Record<ProviderId | "machine", ProviderLook> = {
     bar: "bg-[#09af58]",
     detail: true,
   },
+  // RelayRunner's mock Provider API provider, for testing; a plain tile until it has a logo.
+  mock: {
+    icon: <span className="font-mono text-[10px] font-semibold">M</span>,
+    tile: "bg-raised-2 text-foreground",
+    tint: "",
+    bar: "bg-ink-2",
+    detail: true,
+  },
   machine: {
     icon: <SelfHostedIcon aria-hidden className="size-4" />,
     tile: "bg-raised-2 text-foreground",

@@ -55,3 +55,20 @@ export function hideListing(base: string) {
 export function checkPriceFile(base: string) {
   return account(`${base}/check`, { method: "POST" });
 }
+
+/** GET <console>/api: where RelayRunner calls the provider's API, and which key is saved. */
+export type ProviderApiSettings = {
+  baseUrl: string | null;
+  /** The saved key's last four characters. The key itself never comes back. */
+  keyHint: string | null;
+  updatedAt: number | null;
+};
+
+export function getProviderApi(base: string) {
+  return api<ProviderApiSettings>(`${base}/api`);
+}
+
+/** Saves the base URL, and the key when one is given; a blank key keeps the saved one. */
+export function saveProviderApi(base: string, input: { baseUrl: string; apiKey?: string }) {
+  return api<ProviderApiSettings>(`${base}/api`, { method: "PUT", body: JSON.stringify(input) });
+}

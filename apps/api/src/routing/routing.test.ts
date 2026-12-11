@@ -1117,7 +1117,7 @@ describe("decideRoute", () => {
     const label = "blacksmith-2vcpu-ubuntu-2404";
     const all = { ...both, blacksmith: [label] };
     const order = (...keys: RunnerKey[]): RunnerOrder => ({
-      steps: keys.map((key) => ({ key })),
+      steps: keys.map((key) => ({ key }) as RunnerOrder["steps"][number]),
     });
 
     test("answers the job's Blacksmith label, public repo or not", async () => {
@@ -1186,7 +1186,7 @@ describe("decideRoute", () => {
 
   describe("other hosted providers", () => {
     const order = (...keys: RunnerKey[]): RunnerOrder => ({
-      steps: keys.map((key) => ({ key })),
+      steps: keys.map((key) => ({ key }) as RunnerOrder["steps"][number]),
     });
 
     test("each answers its own label, in order", async () => {

@@ -110,6 +110,9 @@ fn sudo(script: &str) -> bool {
 }
 
 pub async fn command(state: Option<&str>) -> Result<(), Error> {
+    if cfg!(target_os = "linux") {
+        return crate::isolated::linux::firewall_command(state);
+    }
     if let Some(reason) = crate::isolated::unsupported_reason().await {
         return Err(Error::new(
             "ISOLATED_UNSUPPORTED",

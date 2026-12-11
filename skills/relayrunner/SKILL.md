@@ -1,6 +1,6 @@
 ---
 name: relayrunner
-description: Set up and run RelayRunner from the command line. Use when the user wants to run their GitHub Actions jobs on their own Mac or Linux computer, sign a machine in, put it online or take it offline, pause it, share it with teammates, change its workspaces or runner order, size or isolate jobs on a Mac, turn on the Mac firewall, set up relayrunner.yml checks, or fix a machine that isn't taking jobs. Covers the `relayrunner` CLI (`npx relayrunner`).
+description: Set up and run RelayRunner from the command line. Use when the user wants to run their GitHub Actions jobs on their own Mac or Linux computer, sign a machine in, put it online or take it offline, pause it, share it with teammates, change its workspaces or runner order, size or isolate jobs on a Mac or Linux, set up the Linux sandbox, turn on the firewall, set up relayrunner.yml checks, or fix a machine that isn't taking jobs. Covers the `relayrunner` CLI (`npx relayrunner`).
 license: Apache-2.0
 ---
 
@@ -58,15 +58,15 @@ A new machine only runs jobs the user started. If they want teammates' jobs on i
 
 ## Isolated jobs on a Mac
 
-On a Mac with Apple silicon, macOS 26 and Apple's `container` tool (started once with `container system start`), each job runs in its own Linux VM that can't see the user's files or reach their Mac or local network. Elsewhere jobs run on the machine itself, as the user who started `connect`. Flags:
+On a Mac with Apple silicon, macOS 26 and Apple's `container` tool (started once with `container system start`), each job runs in its own Linux VM that can't see the user's files or reach their Mac or local network. On Linux with Docker, recommend running `relayrunner sandbox setup` before `connect` (it asks for the user's password, so leave it to them); it installs gVisor and a firewall, and each job then runs in its own gVisor sandbox the same way; `relayrunner sandbox` shows whether it's set up. Docker inside a Linux sandbox starts empty for every job. Elsewhere jobs run on the machine itself, as the user who started `connect`. Flags:
 
 - `--cpus <n>` and `--memory <gb>`: a fixed size for every job's VM.
 - `--macos`: also take macOS jobs, which run on the Mac itself, not in a VM. Only for repos the user trusts.
 - `--local-network`: let job VMs reach the Mac and local network.
 - `--no-cache`: start each VM with no tool caches. By default each repo keeps npm, pip, Cargo and other caches in `~/.relayrunner/cache`; only default-branch jobs save to them, other jobs read them. Each repo also keeps its Docker images on a disk of its own; `--no-docker-cache` turns that off, `--docker-cache-gb` sizes it (10). Limits: `--cache-gb` (10 per repo), `--cache-total-gb` (30, Docker included), `--cache-days` (7 unused). `relayrunner cache` lists them, `relayrunner cache clear [owner/name]` clears them.
 - `--image <image>`: start VMs from the user's own runner image.
-- `--no-isolated`: run jobs on the Mac itself, where they can read the user's files.
-- `--isolated`: fail instead of falling back when VMs aren't available.
+- `--no-isolated`: run jobs on the machine itself, where they can read the user's files.
+- `--isolated`: fail instead of falling back when VMs or the sandbox aren't available.
 
 `relayrunner firewall on` adds a block no job can remove (it asks for the user's password; `firewall off` removes it). Docs: https://relayrunner.dev/docs/runners/self-hosted.md
 
@@ -98,7 +98,7 @@ relayrunner order set github:80% groundbox:80%:skip github --repo acme/web --wor
 relayrunner order reset --repo acme/web --workspace ws_123
 ```
 
-The first `order` command signs the CLI in with a code the user approves in their browser, where they pick the workspaces it may use. This sign-in is separate from the machine's: it shows in Settings › Agents, where the user can disconnect it. Changing an order also needs Allow changes turned on for it there. Leave both steps to the user. The sign-in is kept in `~/.relayrunner/agent.json` and refreshes itself. On a Linux or Intel Mac runner, where jobs use the host, sign-in warns that those jobs can use it once Allow changes is on.
+The first `order` command signs the CLI in with a code the user approves in their browser, where they pick the workspaces it may use. This sign-in is separate from the machine's: it shows in Settings › Agents, where the user can disconnect it. Changing an order also needs Allow changes turned on for it there. Leave both steps to the user. The sign-in is kept in `~/.relayrunner/agent.json` and refreshes itself. On an Intel Mac or a Linux machine without the sandbox, where jobs use the host, sign-in warns that those jobs can use it once Allow changes is on.
 
 `order` shows the steps from top to bottom, their caps, whether each is skipped, the order's version and whether a repository inherits the workspace's order. `--json` prints the API's full answer. `--workspace` takes an id and defaults to the only workspace the sign-in covers; name it when there are several.
 
@@ -135,4 +135,4 @@ The same file's `retry: true` (or `false`) turns automatic retries on or off for
 
 ## When something's wrong
 
-Fetch https://relayrunner.dev/docs/reference/troubleshooting.md and match the error. For why one job ran where it did, use `relayrunner-ci-insights` or the job's **Show why** on the dashboard's Activity page. On a Mac, `~/.relayrunner/isolated.log` has VM details with no job output or credentials.
+Fetch https://relayrunner.dev/docs/reference/troubleshooting.md and match the error. For why one job ran where it did, use `relayrunner-ci-insights` or the job's **Show why** on the dashboard's Activity page. `~/.relayrunner/isolated.log` has VM or sandbox details with no job output or credentials.
