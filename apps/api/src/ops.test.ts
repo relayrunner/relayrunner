@@ -8,6 +8,7 @@ import { archiveDeadLetter, getDeadLetter } from "./ingest/dead-letters.ts";
 import { routingOrder, routingPaused } from "./operator/routing-pause.ts";
 import { usageLimits } from "./routing/usage-limits.ts";
 import { workspacePlan } from "./workspace-plan.ts";
+import { listFeedback } from "./operator/feedback-review.ts";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 
 let env: Env;
@@ -352,5 +353,100 @@ describe("ops actions", () => {
     });
     expect(response.status).toBe(404);
     expect((await act(op.token, "no_such_action", {})).status).toBe(404);
+  });
+});
+
+describe("ops feedback", () => {
+  async function addFeedback(
+    id: string,
+    {
+      userId,
+      workspaceId,
+      source = "dashboard",
+      at,
+    }: {
+      userId: string;
+      workspaceId?: string;
+      source?: string;
+      at: number;
+    },
+  ) {
+    await env.DB.prepare(
+      `insert into feedback (id, user_id, workspace_id, category, summary, source, created_at)
+       values (?, ?, ?, 'idea', ?, ?, ?)`,
+    )
+      .bind(id, userId, workspaceId ?? null, `summary ${id}`, source, at)
+      .run();
+  }
+
+  test("lists feedback with filters, and marks it addressed for our own records", async () => {
+    const op = await operator("Feedback Co", "feedback-co");
+    const person = await testing.signIn(env);
+    const t = Date.parse("2026-12-10T12:00:00Z");
+    await addFeedback("fb-1", { userId: person.user.id, workspaceId: op.workspace.id, at: t });
+    await addFeedback("fb-2", { userId: person.user.id, source: "agent", at: t + 1000 });
+    await addFeedback("fb-op", { userId: op.user.id, at: t + 2000 });
+
+    type List = { feedback: { id: string; status: string; note: string | null }[] };
+    const ids = (list: List) => list.feedback.map((row) => row.id);
+    const since = "since=2026-12-10T00:00:00Z";
+    expect(ids(await json<List>(`/ops/feedback?${since}`, op.token))).toEqual(["fb-2", "fb-1"]);
+    expect(ids(await json<List>(`/ops/feedback?${since}&operators=true`, op.token))).toEqual([
+      "fb-op",
+      "fb-2",
+      "fb-1",
+    ]);
+    expect(ids(await json<List>(`/ops/feedback?${since}&source=agent`, op.token))).toEqual([
+      "fb-2",
+    ]);
+    expect(
+      ids(await json<List>(`/ops/feedback?${since}&workspace=${op.workspace.id}`, op.token)),
+    ).toEqual(["fb-1"]);
+    expect((await call("/ops/feedback?status=done", op.token)).status).toBe(400);
+
+    const { applied } = await confirmAct(op.token, "set_feedback_status", {
+      ids: ["fb-1"],
+      status: "addressed",
+      note: "fixed in a release",
+    });
+    expect(applied).toContain("the sender isn't told");
+    const addressed = await json<List>(`/ops/feedback?${since}&status=addressed`, op.token);
+    expect(addressed.feedback).toEqual([
+      expect.objectContaining({ id: "fb-1", status: "addressed", note: "fixed in a release" }),
+    ]);
+    expect(ids(await json<List>(`/ops/feedback?${since}&status=open`, op.token))).toEqual(["fb-2"]);
+
+    // Marking it again updates the same record.
+    await confirmAct(op.token, "set_feedback_status", { ids: ["fb-1"], status: "wont_fix" });
+    const again = await json<List>(`/ops/feedback?${since}&status=wont_fix`, op.token);
+    expect(again.feedback).toEqual([expect.objectContaining({ id: "fb-1", note: null })]);
+
+    // Open again drops the record.
+    await confirmAct(op.token, "set_feedback_status", { ids: ["fb-1"], status: "open" });
+    expect(ids(await json<List>(`/ops/feedback?${since}&status=open`, op.token))).toEqual([
+      "fb-2",
+      "fb-1",
+    ]);
+
+    expect(
+      (await act(op.token, "set_feedback_status", { ids: ["nope"], status: "addressed" })).status,
+    ).toBe(404);
+  });
+
+  test("reads feedback as open before the feedback_review migration", async () => {
+    const before = await testing.createTestEnv({ before: "20261211140000_feedback_review.sql" });
+    const person = await testing.signIn(before);
+    await before.DB.prepare(
+      `insert into feedback (id, user_id, category, summary, source, created_at)
+       values ('old', ?, 'bug', 'old', 'dashboard', ?)`,
+    )
+      .bind(person.user.id, Date.now())
+      .run();
+    const db = createDb(before.DB);
+    expect((await listFeedback(before, db, { operators: false, limit: 10 })).feedback).toEqual([
+      expect.objectContaining({ id: "old", status: "open", note: null }),
+    ]);
+    const addressed = { status: "addressed" as const, operators: false, limit: 10 };
+    expect((await listFeedback(before, db, addressed)).feedback).toEqual([]);
   });
 });

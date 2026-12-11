@@ -28,7 +28,7 @@ const MAX_MATCHES = 10;
 const contains = (column: Parameters<typeof sql>[1], query: string) =>
   sql`instr(lower(${column}), ${query.toLowerCase()}) > 0`;
 
-const iso = (date: Date | null) => date?.toISOString() ?? null;
+export const iso = (date: Date | null) => date?.toISOString() ?? null;
 
 // Rows grouped by workspace don't need to repeat it.
 function omitWorkspaceId<T extends { workspaceId: string }>(row: T): Omit<T, "workspaceId"> {
