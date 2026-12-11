@@ -48,6 +48,10 @@
   --job-deploy: #e87ba4;
   --job-other: #6250d6;
   --job-none: #a3abb5;
+  /* Custom job types someone set themselves, in the order they first show. */
+  --job-custom-1: #0f8fa0;
+  --job-custom-2: #9c6b30;
+  --job-custom-3: #c9394a;
 
   /* Setup inside a job (lib/job-phases.ts): hatched gray, solid when a cache step covers it.
      Work takes the job type colors. */
@@ -125,6 +129,9 @@
   --job-deploy: #d55181;
   --job-other: #9085e9;
   --job-none: #4a515c;
+  --job-custom-1: #2bb0c2;
+  --job-custom-2: #c08a4a;
+  --job-custom-3: #e0606f;
   --setup-stripe: #5d6570;
   --setup-ground: #2a2f37;
   --setup-cached: #464d57;

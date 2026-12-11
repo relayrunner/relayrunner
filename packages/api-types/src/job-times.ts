@@ -62,8 +62,14 @@ export type EnvironmentSummary = Environment & {
   versus: { ratio: number; sharedJobs: number } | null;
 };
 
-/** What a job does, from the AI model (apps/api/src/ai/job-type.ts). */
-export type JobType = "lint" | "test" | "e2e" | "build" | "deploy" | "other";
+/** The built-in job types, in the order they stack and list in. */
+export const JOB_TYPES = ["test", "build", "lint", "e2e", "deploy", "other"] as const;
+
+/** What a job does (apps/api/src/ai/job-type.ts). */
+export type JobType = (typeof JOB_TYPES)[number];
+
+/** The longest custom job type name. */
+export const MAX_JOB_TYPE_LENGTH = 40;
 
 export type JobRow = {
   name: string;

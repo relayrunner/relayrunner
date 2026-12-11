@@ -1,9 +1,9 @@
 import { api } from "@/lib/api";
 import { addInside, addParts, emptyInside, type Inside } from "./job-phases.ts";
-import { DAY_MS, JOB_TYPE_LABELS, type JobType } from "./job-times.ts";
+import { DAY_MS, JOB_TYPE_LABELS } from "./job-times.ts";
 import { zoneOffset } from "./time-zone.ts";
 import { reportQuery, type TimeRange } from "./time-range.ts";
-import type { JobTypeTime, JobTypeTimes } from "@relayrunner/api-types";
+import { JOB_TYPES, type JobTypeTime, type JobTypeTimes } from "@relayrunner/api-types";
 export type { JobTypeTime, JobTypeTimes };
 
 export function getJobTypeTimes(range: TimeRange) {
@@ -11,25 +11,36 @@ export function getJobTypeTimes(range: TimeRange) {
   return api<JobTypeTimes>(`/job-times/types?${query}`);
 }
 
-/** A type, or "none" for jobs not sorted yet. */
-export type TypeKey = JobType | "none";
+/** A built-in type, a custom type's name, or "none" for jobs not sorted yet. */
+export type TypeKey = string;
 
-// Every type's label, in the order types stack and list in, which their colors were checked for.
-const TYPE_LABELS = {
-  test: JOB_TYPE_LABELS.test,
-  build: JOB_TYPE_LABELS.build,
-  lint: JOB_TYPE_LABELS.lint,
-  e2e: JOB_TYPE_LABELS.e2e,
-  deploy: JOB_TYPE_LABELS.deploy,
-  other: JOB_TYPE_LABELS.other,
-  none: "Not sorted",
-} satisfies Record<TypeKey, string>;
+const NOT_SORTED = "none";
 
-export const TYPE_ORDER = Object.keys(TYPE_LABELS) as TypeKey[];
+const LABELS: Record<string, string> = { ...JOB_TYPE_LABELS, [NOT_SORTED]: "Not sorted" };
 
-export const typeLabel = (key: TypeKey) => TYPE_LABELS[key];
+/** Whether a type is built in, Not sorted included, rather than a custom name. */
+export const isBuiltIn = (key: TypeKey) => key in LABELS;
 
-export const typeColor = (key: TypeKey) => `var(--job-${key})`;
+export const typeLabel = (key: TypeKey) => LABELS[key] ?? key;
+
+// Custom types share these colors, picked by a hash of the name so a type keeps its color.
+const CUSTOM_COLORS = 3;
+
+export const typeColor = (key: TypeKey) => {
+  if (isBuiltIn(key)) return `var(--job-${key})`;
+  let hash = 0;
+  for (const char of key) hash = (hash * 31 + char.charCodeAt(0)) | 0;
+  return `var(--job-custom-${(Math.abs(hash) % CUSTOM_COLORS) + 1})`;
+};
+
+/**
+ * Types in the order they stack and list in, which the built-in colors were checked for: the
+ * built-in types, custom ones by name, then Other and Not sorted.
+ */
+function typeOrder(keys: Iterable<TypeKey>) {
+  const custom = [...keys].filter((key) => !isBuiltIn(key)).sort((a, b) => a.localeCompare(b));
+  return [...JOB_TYPES.filter((type) => type !== "other"), ...custom, "other", NOT_SORTED];
+}
 
 export type TypeTotal = {
   key: TypeKey;
@@ -48,7 +59,7 @@ export type TypeSummary = {
   runs: number;
   stepped: number;
   inside: Inside;
-  /** Types with time in the window, in TYPE_ORDER. */
+  /** Types with time in the window, in typeOrder. */
   types: TypeTotal[];
   /** Each day's local midnight, its run time by type and in all. */
   days: { start: number; ms: Partial<Record<TypeKey, number>>; total: number }[];
@@ -64,7 +75,7 @@ export function summarize(report: JobTypeTimes, repository = "all"): TypeSummary
   }));
   for (const job of report.jobs) {
     if (repository !== "all" && job.repository !== repository) continue;
-    const key = job.type ?? "none";
+    const key = job.type ?? NOT_SORTED;
     let total = totals.get(key);
     if (!total) {
       total = {
@@ -91,7 +102,7 @@ export function summarize(report: JobTypeTimes, repository = "all"): TypeSummary
       day.total += ms;
     });
   }
-  const types = TYPE_ORDER.flatMap((key) => {
+  const types = typeOrder(totals.keys()).flatMap((key) => {
     const total = totals.get(key);
     return total && total.ms > 0 ? [total] : [];
   });
@@ -109,4 +120,19 @@ export function summarize(report: JobTypeTimes, repository = "all"): TypeSummary
 export function change(total: TypeTotal) {
   if (total.priorMs === null || total.priorMs < 60_000) return null;
   return Math.round(((total.ms - total.priorMs) / total.priorMs) * 100);
+}
+
+/**
+ * Sets one job's type: a built-in type or any other name, or null to go back to its name or AI.
+ * Owners, admins and people who can push to its repo.
+ */
+export async function setJobType(
+  workspaceId: string,
+  job: Pick<JobTypeTime, "repositoryId" | "workflow" | "job">,
+  type: string | null,
+) {
+  await api(`/workspaces/${encodeURIComponent(workspaceId)}/job-types`, {
+    method: "PUT",
+    body: JSON.stringify({ ...job, type }),
+  });
 }
