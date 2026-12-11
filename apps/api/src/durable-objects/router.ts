@@ -1602,6 +1602,42 @@ export class Router extends DurableObject<Env> {
     return Boolean(await this.releaseAdded((r) => r.routingLabel === label, job));
   }
 
+  /**
+   * Someone paused a runner added from GitHub: the jobs queued on its own label that it hasn't
+   * started end with the reason, so automatic retries route them again elsewhere. Its label is
+   * already off the runner (machines.ts pauseAddedRunner), so it can't take them meanwhile. A job
+   * whose queued webhook comes later is ended when it does (webhook-queue.ts trackRunnerJob).
+   */
+  async runnerPaused(machineId: string): Promise<void> {
+    const routes = (await this.routes(Date.now())).filter(
+      (route) =>
+        route.machineId === machineId &&
+        route.state !== "done" &&
+        route.routingLabel !== undefined &&
+        !onPool(route),
+    );
+    if (routes.length === 0) return;
+    await this.ctx.storage.put(
+      Object.fromEntries(routes.map((r) => [ROUTE_KEY + r.id, { ...r, state: "done" }])),
+    );
+    await Promise.all(
+      routes.flatMap(({ id, jobId, installationId, repo, routingLabel }) =>
+        jobId === undefined
+          ? []
+          : [
+              this.env.STRANDED_JOB.getByName(strandedJobName(id, jobId)).start({
+                routeId: id,
+                jobId,
+                installationId,
+                repo,
+                reason: "paused",
+                label: routingLabel,
+              }),
+            ],
+      ),
+    );
+  }
+
   private async releaseAdded(matches: (route: Route) => boolean, job: QueuedJob) {
     const routes = await this.routes(Date.now());
     const route = routes.find((r) => matches(r) && r.jobId === job.jobId);

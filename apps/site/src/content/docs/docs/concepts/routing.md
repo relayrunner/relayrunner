@@ -97,7 +97,7 @@ A waiting job runs as soon as a slot frees, on whichever fitting machine frees f
 
 If the machine a job was sent to goes offline before the job starts, or its runner fails to start, the job goes back in line. A machine that stays offline for a minute counts as gone.
 
-When every machine that fits is a runner you added from GitHub, GitHub holds the job instead. The Router adds a shared `rr-pool-` label to those runners and queues the job on it, so whichever runner finishes first takes the job. Pausing or removing a runner takes the label off it.
+When every machine that fits is a runner you added from GitHub, GitHub holds the job instead. The Router adds a shared `rr-pool-` label to those runners and queues the job on it, so whichever runner finishes first takes the job. Pausing or removing a runner takes the label off it, so the job goes to one of the others.
 
 If no machine that fits comes back within 5 minutes, or the job's runner fails to start three times, the job fails with the reason instead of waiting 24 hours. With [automatic retries](#automatic-retries) on, the Router re-runs it and routes it again.
 
