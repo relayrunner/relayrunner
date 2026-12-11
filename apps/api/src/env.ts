@@ -35,10 +35,8 @@ export interface Env extends AccessEnv {
   OPERATOR_PINGS: Queue<OperatorPingMessage>;
   // Alert when more than this many messages are dead-lettered in an hour (src/ingest/dead-letter-alert.ts).
   DEAD_LETTER_ALERT_THRESHOLD?: string;
-  // Optional: also POST the alert here (a Slack or Discord incoming webhook), a Worker secret.
-  DEAD_LETTER_ALERT_WEBHOOK_URL?: string;
-  // Optional: a Slack incoming webhook for operator pings (src/operator/operator-pings.ts): signups, installs,
-  // first machines, first machine runs and unroutable runs. A Worker secret.
+  // Optional: the ops Slack, an incoming webhook for operator notices; src/operator/notify.ts says
+  // which kinds go here. A Worker secret.
   OPERATOR_SLACK_WEBHOOK_URL?: string;
   // Test accounts that aren't operators, left out of operator pings: GitHub user ids,
   // comma-separated (wrangler.jsonc vars).
@@ -119,8 +117,8 @@ export interface Env extends AccessEnv {
   EMAIL?: SendEmail;
   // Sender address on send.relayrunner.app; must be in the binding's allowed_sender_addresses.
   EMAIL_FROM?: string;
-  // Optional: the team inbox for operator alerts (dead letters, price checks). Operators can also
-  // get their own copy (src/notifications.ts).
+  // Optional: the team inbox for operator alerts; src/operator/notify.ts says which kinds go here.
+  // Operators can also get their own copy (src/notifications.ts).
   OPERATOR_ALERT_EMAIL?: string;
   // Optional: the team inbox for feedback (routes/feedback.ts). Operators can also get their own copy.
   FEEDBACK_EMAIL?: string;

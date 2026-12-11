@@ -4,8 +4,8 @@
  * operator set one in Admin › Providers, and finds each price that differs from the one jobs are
  * priced at. A change from a provider's own file applies at once when it passes autoApplies; any
  * other change is saved as a price_finding, for an operator to approve into provider_price or
- * dismiss in Admin → Prices. Emails OPERATOR_ALERT_EMAIL and operators who opted in when it finds a
- * change or a page stops reading.
+ * dismiss in Admin → Prices. Tells operators (src/operator/notify.ts) when it finds a change or a
+ * page stops reading.
  */
 import {
   dayMs,
@@ -16,10 +16,13 @@ import {
   type PriceBook,
   priceFileSource,
   type PriceSource,
+  providerName,
+  rateText,
 } from "@relayrunner/providers";
 import { eq } from "drizzle-orm";
 import { createDb, schema } from "../../db/index.ts";
-import { emailOperators } from "../../email.ts";
+import { dashboardUrl } from "../../email.ts";
+import { esc, notifyOperators } from "../../operator/notify.ts";
 import type { Env } from "../../env.ts";
 import { forgetPriceBook, readPriceBook } from "./prices.ts";
 import { loadCatalog } from "../catalog/provider-catalog.ts";
@@ -235,10 +238,38 @@ export async function checkPrices(
     failed: results.filter((r) => r.error).map(({ provider, error }) => ({ provider, error })),
   });
   if (found.length || applied.length || failures.length) {
-    await emailOperators(env, {
-      template: "price-check",
-      context: { changes: found, applied, failures },
+    await notifyOperators(env, {
+      slack: priceCheckSlack(dashboardUrl(env), found, applied, failures),
+      email: { template: "price-check", context: { changes: found, applied, failures } },
     });
   }
   return results;
+}
+
+/** The price check's news as one Slack message, with the same links as its email. */
+function priceCheckSlack(
+  dashboard: string,
+  found: Finding[],
+  applied: Finding[],
+  failures: { provider: string; url: string; error: string; lastRead: Date | null }[],
+) {
+  const change = ({ provider, rate, usd, from }: Finding) =>
+    `• ${esc(providerName(provider))} ${esc(rate)}: ${rateText(usd)} from ${from}`;
+  const lines: string[] = [];
+  if (found.length)
+    lines.push(
+      `:label: Prices waiting for approval (<${dashboard}/admin/prices|review them>):`,
+      ...found.map(change),
+    );
+  if (applied.length)
+    lines.push(":label: Applied from the providers' own price files:", ...applied.map(change));
+  for (const { provider, url, error, lastRead } of failures) {
+    const last = lastRead
+      ? lastRead.toISOString().slice(0, 16).replace("T", " ") + " UTC"
+      : "never";
+    lines.push(
+      `:warning: *${esc(providerName(provider))}* (\`${esc(provider)}\`) prices stopped reading: ${esc(error)}. Checked <${url}|${esc(url)}>, last read ${last}. <${dashboard}/provider/${encodeURIComponent(provider)}/pricing|Open its Pricing page>`,
+    );
+  }
+  return lines.join("\n");
 }

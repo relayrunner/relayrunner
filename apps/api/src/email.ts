@@ -21,9 +21,8 @@ import {
 import { providerName, rateText } from "@relayrunner/providers";
 import type { Env } from "./env.ts";
 import { createDb } from "./db/index.ts";
-import type { DistributiveOmit } from "./machines/machines.ts";
 import { isNotificationType } from "@relayrunner/email/catalog";
-import { operatorRecipients, wantsEmail } from "./notifications.ts";
+import { wantsEmail } from "./notifications.ts";
 import { log } from "./log.ts";
 import type { WeeklyDigest } from "./reports/weekly-digest.ts";
 
@@ -206,29 +205,8 @@ function message(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
-type OperatorEmail = Extract<
+/** The emails operator alerts use; src/operator/notify.ts sends them. */
+export type OperatorEmail = Extract<
   EmailArgs,
   { template: "feedback" | "dead-letter-alert" | "health-alert" | "price-check" }
 >;
-
-/**
- * Sends an operator alert to the team inbox (FEEDBACK_EMAIL for feedback, else
- * OPERATOR_ALERT_EMAIL) and to each operator who asked for their own copy. Never throws.
- */
-export async function emailOperators(env: Env, args: DistributiveOmit<OperatorEmail, "to">) {
-  if (!env.EMAIL) {
-    log.warn("email.no_binding", "email not sent: no EMAIL binding", { template: args.template });
-    return;
-  }
-  const inbox = args.template === "feedback" ? env.FEEDBACK_EMAIL : env.OPERATOR_ALERT_EMAIL;
-  const recipients = new Set(inbox ? [inbox] : []);
-  try {
-    for (const to of await operatorRecipients(createDb(env.DB), args.template)) recipients.add(to);
-  } catch (error) {
-    log.error("email.operators_not_read", "operators not read", {
-      template: args.template,
-      error: message(error),
-    });
-  }
-  await Promise.all([...recipients].map((to) => sendEmail(env, { ...args, to } as EmailArgs)));
-}
