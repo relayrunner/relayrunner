@@ -279,6 +279,56 @@ describe("operator pings", () => {
     expect(await render({ kind: "evaluation", evaluationId: later })).toBeNull();
   });
 
+  test("pings each piece of feedback, and not an operator's", async () => {
+    const { workspace: ws, user } = await workspace("Talk Co");
+    const db = createDb(env.DB);
+    const feedback = async (values: Partial<typeof schema.feedback.$inferInsert>) => {
+      const id = crypto.randomUUID();
+      await db.insert(schema.feedback).values({
+        id,
+        userId: user.id,
+        workspaceId: ws.id,
+        category: "other",
+        summary: "Love it",
+        source: "dashboard",
+        ...values,
+      });
+      return id;
+    };
+    const dashboard = await feedback({
+      details: "Love it\nBut <b>this</b> is slow",
+      page: "/runners",
+    });
+    expect(await render({ kind: "feedback", feedbackId: dashboard })).toBe(
+      `:speech_balloon: Feedback from *${user.name}* (${user.email}), in *Talk Co*, on /runners\n> Love it\n> But &lt;b&gt;this&lt;/b&gt; is slow`,
+    );
+    const agent = await feedback({
+      source: "agent",
+      category: "bug",
+      summary: "get_usage failed",
+      details: "It answered 500",
+      tool: "get_usage",
+    });
+    expect(await render({ kind: "feedback", feedbackId: agent })).toBe(
+      `:speech_balloon: Feedback from *${user.name}* (${user.email}) through an agent, in *Talk Co*, bug, tool get_usage\n> get_usage failed\n> It answered 500`,
+    );
+    const anonymous = await feedback({
+      userId: null,
+      workspaceId: null,
+      source: "machine",
+      category: "crash",
+      details: "x".repeat(2000),
+    });
+    const text = await render({ kind: "feedback", feedbackId: anonymous });
+    expect(text).toMatch(
+      /^:speech_balloon: Feedback from someone anonymous from a machine, crash\n> x+…$/,
+    );
+    expect(pingKey({ kind: "feedback", feedbackId: agent })).toBe(`feedback:${agent}`);
+
+    await db.update(schema.user).set({ role: "operator" }).where(eq(schema.user.id, user.id));
+    expect(await render({ kind: "feedback", feedbackId: dashboard })).toBeNull();
+  });
+
   test("the queue posts a ping once, however often it's queued", async () => {
     const { workspace: ws } = await workspace("Once Co");
     await machineArrives(ws.id, "machine.enrolled", new Date());
