@@ -104,6 +104,7 @@ import {
   sandboxLabel,
 } from "@relayrunner/providers/sandbox";
 import { SANDBOX_TIMEOUT_MS } from "../routing/sandbox-runner.ts";
+import { claimedByQueued, type IdleAdded, queuedJobs } from "../routing/queued-jobs.ts";
 import { FULL_WAIT_MS } from "../routing/modal-runner.ts";
 import { sandboxAdapter } from "../sandboxes/index.ts";
 import { type ProviderAccess, unhealthyCauseText } from "@relayrunner/activity";
@@ -1341,10 +1342,11 @@ export class Router extends DurableObject<Env> {
         };
       }),
     );
+    await this.markClaimedByQueued(db, job, candidates, live, runners);
     const routingLabels = new Map(fits.map((m) => [m.id, m.routingLabel ?? undefined]));
     // The OS of each machine's two places, for the route to say where its job goes.
     const places = new Map(fits.map((m) => [m.id, { host: m.os, vm: m.isolatedOs }]));
-    const shared = queue ? await this.poolRunners(job, candidates, listed) : undefined;
+    const shared = await this.poolRunners(job, candidates, listed);
     const reserved = await this.reserve(
       job,
       candidates,
@@ -1369,10 +1371,56 @@ export class Router extends DurableObject<Env> {
     return unavailableMachines(pool, machineWant(job), job);
   }
 
-  // When every machine that fits a job is a busy runner added from GitHub, puts one label on all of
-  // them (poolLabel) for the job to queue on. The relay answers only after this, so the runners
-  // carry the label before the job asks for it. A runner GitHub refused the label sits this job
-  // out; when none took it, undefined, and the job queues on one runner's own label instead.
+  // An idle runner added from GitHub takes any job queued on its labels, not only routed ones, so
+  // one GitHub is about to give an older queued job counts as busy here (claimedByQueued). Without
+  // this, a runner that just went idle gets picked and the routed job waits behind that job.
+  private async markClaimedByQueued(
+    db: Db,
+    job: PickedJob,
+    candidates: Candidate[],
+    live: {
+      id: string;
+      source: string;
+      githubRunnerId: number | null;
+      githubRepositoryId: number | null;
+    }[],
+    runners: { access: Map<number, GroupAccess | null> } | null | undefined,
+  ) {
+    const idle: IdleAdded[] = live.flatMap((machine) => {
+      const candidate = candidates.find((c) => c.id === machine.id)!;
+      if (machine.source !== "github" || !candidate.online || candidate.state !== "idle") return [];
+      return [
+        {
+          machine: candidate,
+          repositoryId: machine.githubRepositoryId,
+          access:
+            machine.githubRunnerId === null ? null : runners?.access.get(machine.githubRunnerId),
+        },
+      ];
+    });
+    if (idle.length === 0) return;
+    const queued = await queuedJobs(db, job.installationId, Date.now()).catch((error) => {
+      this.log.warn("router.queued_jobs_unread", "queued jobs not read", { error });
+      return [];
+    });
+    const claimed = claimedByQueued(idle, queued, (machine) =>
+      fitsLabels(machine, machineWant(job)),
+    );
+    for (const candidate of candidates) if (claimed.has(candidate.id)) candidate.state = "busy";
+    if (claimed.size > 0)
+      this.log.info(
+        "router.claimed_by_queued",
+        "idle runners GitHub is about to give queued jobs",
+        {
+          machineIds: [...claimed],
+        },
+      );
+  }
+
+  // When every machine that fits a job is a runner added from GitHub, puts one label on all of
+  // them (poolLabel) for the job to ask for, so whichever is free first takes it. The relay answers
+  // only after this, so the runners carry the label before the job asks for it. When GitHub
+  // refuses the label on any of them, undefined, and the job goes to one runner's own label.
   private async poolRunners(
     job: PickedJob,
     candidates: Candidate[],
@@ -1404,7 +1452,7 @@ export class Router extends DurableObject<Env> {
         }
       }),
     );
-    return labelled.some(Boolean) ? label : undefined;
+    return labelled.every(Boolean) ? label : undefined;
   }
 
   // Chooses among the candidates and stores the route that holds the chosen machine, one pick at a
@@ -1420,7 +1468,7 @@ export class Router extends DurableObject<Env> {
     // Machines due a trial job: the one chosen is marked as having its trial out.
     trials?: Map<string, MachineHealth>,
     queue = false,
-    // The pool label the runners a queued job waits for share (poolRunners).
+    // The pool label the added runners that fit the job share (poolRunners).
     shared?: string,
   ): Promise<MachinePick | null> {
     return this.ctx.blockConcurrencyWhile(async () => {
@@ -1459,8 +1507,6 @@ export class Router extends DurableObject<Env> {
       // for this route too, counting every workspace's holds: if the others took the last slot,
       // try the next machine. A runner added from GitHub belongs to one installation, so to this
       // workspace alone, and the lock here is enough.
-      // The pool label of a job queued on busy runners (poolRunners).
-      let pooled: string | undefined;
       let machine = await chooseAndHold(
         (taken) => {
           refused = taken;
@@ -1484,11 +1530,12 @@ export class Router extends DurableObject<Env> {
         const added = (m: Candidate) => routingLabels.get(m.id) !== undefined;
         machine = queue ? queueTarget(ready, added, held, picked) : null;
         if (!machine) return { full, machineIds: ready.map((m) => m.id) };
-        pooled = shared;
       }
-      // A queued job asks for its runners' pool label, so GitHub hands it to whichever frees
-      // first. The route still holds one of them, to spread queued jobs across the pool.
-      const routingLabel = pooled ?? routingLabels.get(machine.id);
+      // A job for runners added from GitHub asks for their pool label, idle or busy, so GitHub
+      // hands it to whichever is free first: an idle runner can still go to a job queued on its
+      // plain labels first. The route holds the one chosen, to spread jobs across the pool.
+      const own = routingLabels.get(machine.id);
+      const routingLabel = own && (shared ?? own);
       const isolated = runsIsolated(machine, machineWant(job), job.github);
       const os = places.get(machine.id)?.[isolated ? "vm" : "host"];
       const route: StoredRoute = {

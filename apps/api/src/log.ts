@@ -33,6 +33,8 @@ const API_EVENTS = [
   "router.machine_skipped",
   "router.owner_access_unknown",
   "router.pool_label_not_added",
+  "router.claimed_by_queued",
+  "router.queued_jobs_unread",
   "router.skip_not_sent",
   "router.spillover_not_sent",
   "router.usage_limited",
