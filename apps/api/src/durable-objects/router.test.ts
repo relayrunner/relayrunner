@@ -664,6 +664,32 @@ describe("Router: runners added from a repo", () => {
     });
   });
 
+  test("pausing it ends the jobs queued on its own label, so they're routed again", async () => {
+    const endJob = vi.fn(async () => true);
+    const env = {
+      DB: db,
+      MACHINE_LINK: { getByName: () => ({ setSkipped }) },
+      STRANDED_JOB: { getByName: () => ({ start: endJob }) },
+    } as never;
+    const paused = new Router({ ...memoryState().ctx, id: { name: "w1" } } as never, env);
+    const label = (await paused.route(job(13))).runner!;
+    expect(label).toBe("rr-runner-0a1b2c3d");
+    const route = await paused.claimRunner("gh1", queued(13, 130));
+    // A second route whose job hasn't been queued yet: it's let go without ending anything.
+    await paused.route(job(14));
+    await paused.runnerPaused("gh1");
+    expect(endJob).toHaveBeenCalledOnce();
+    expect(endJob).toHaveBeenCalledWith({
+      routeId: route!.id,
+      jobId: 130,
+      installationId: 7,
+      repo: "leonel/cabal",
+      reason: "paused",
+      label,
+    });
+    expect(await paused.claimRunner("gh1", queued(14, 140))).toBeNull();
+  });
+
   test("another repo's job never goes to it", async () => {
     const decision = await router.route({ ...job(2), repositoryId: 2, repo: "leonel/other" });
     expect(decision.runner).toBeNull();

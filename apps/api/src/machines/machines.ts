@@ -5,7 +5,12 @@ import type { Db } from "../db/index.ts";
 import { schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { appInstallationToken } from "../github/github-app.ts";
-import { removeRunnerLabel, runnerLabels, type RunnerScope } from "../github/runners-api.ts";
+import {
+  addRunnerLabels,
+  removeRunnerLabel,
+  runnerLabels,
+  type RunnerScope,
+} from "../github/runners-api.ts";
 import {
   addedRunnerScope,
   isPoolLabel,
@@ -738,20 +743,31 @@ export async function removeRoutingLabel(env: Env, db: Db, machine: Machine) {
   const label = machine.routingLabel;
   if (!label) return;
   await withAddedRunner(env, db, machine, (token, scope, runnerId) =>
-    Promise.all([
-      removeRunnerLabel(token, scope, runnerId, label),
-      removePoolLabels(token, scope, runnerId),
-    ]),
+    removeRelayLabels(token, scope, runnerId, label),
   );
 }
 
 /**
- * Takes the pool labels (Router.poolRunners) off a paused GitHub runner, so jobs already queued for
- * its pool go to the others. Best effort, like removeRoutingLabel.
+ * Pausing a runner added from GitHub takes RelayRunner's labels off it, its own and its pools'
+ * (Router.poolRunners), so GitHub stops handing it jobs queued on them, and its pools' jobs go to
+ * the others. Resuming puts its own label back. Best effort, like removeRoutingLabel.
  */
-export async function leavePools(env: Env, db: Db, machine: Machine) {
-  if (machine.source !== "github") return;
-  await withAddedRunner(env, db, machine, removePoolLabels);
+export async function pauseAddedRunner(env: Env, db: Db, machine: Machine, paused: boolean) {
+  const label = machine.routingLabel;
+  if (machine.source !== "github" || !label) return;
+  await withAddedRunner(env, db, machine, (token, scope, runnerId) =>
+    paused
+      ? removeRelayLabels(token, scope, runnerId, label)
+      : addRunnerLabels(token, scope, runnerId, [label]),
+  );
+}
+
+// A runner's own routing label and its pool labels.
+function removeRelayLabels(token: string, scope: RunnerScope, runnerId: number, label: string) {
+  return Promise.all([
+    removeRunnerLabel(token, scope, runnerId, label),
+    removePoolLabels(token, scope, runnerId),
+  ]);
 }
 
 // Calls `change` with a token for where a runner added from GitHub is registered, logging rather
@@ -772,7 +788,7 @@ async function withAddedRunner(
       machine.githubRunnerId,
     );
   } catch (error) {
-    log.warn("machine.routing_label_not_removed", "runner labels not removed", {
+    log.warn("machine.routing_label_not_removed", "runner labels not changed", {
       machineId: machine.id,
       error,
     });

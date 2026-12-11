@@ -148,6 +148,8 @@ A runner registered on a repo only takes that repo's jobs. The list checks up to
 
 Added runners are shared runners. They share the self-hosted step with personal runners, and are picked the same way: online, idle, and with every label in the relay's `machine` input. Removing one from RelayRunner leaves it registered on GitHub.
 
+Pausing an added runner also takes RelayRunner's labels off it on GitHub, so it gets no new jobs. A job already queued for it that hasn't started fails with the reason, and with [automatic retries](/docs/concepts/routing#automatic-retries) on, the Router routes it again. Resuming puts the label back.
+
 ## Public repos
 
 Machines never run a public repo's jobs. See [Principles](/docs/concepts/principles).
