@@ -37,6 +37,7 @@ import { feedbackBodyLimit, invalid, MachineFeedbackBody, saveFeedback } from ".
 import { type MachineEnv, requireMachine } from "../../middleware/machine.ts";
 import { machineEvaluationRoutes } from "./machine-evaluations.ts";
 import { recordEvent } from "../../ingest/activity-log.ts";
+import type { Env } from "../../env.ts";
 
 // Routes a machine calls as itself, with its token: `Authorization: Bearer rrm_…`. A missing,
 // unknown or revoked token gets a 401 (requireMachine), before /connect's WebSocket upgrade too.
@@ -97,12 +98,17 @@ export const machineTokenRoutes = new Hono<MachineEnv>()
       machineOwner(db, machine),
       c.env.MACHINE_LINK.getByName(machine.id).status(),
     ]);
+    const [paused, skipped] = await Promise.all([
+      pausedByName(db, machine),
+      skippedIn(c.env, machine.id, workspaces),
+    ]);
     return c.json({
-      machine: { ...presentMachine(machine, await pausedByName(db, machine)), status },
+      machine: { ...presentMachine(machine, paused), status },
       // As in the claim: one workspace for CLI 0.5.0, and the full list.
       workspace,
       workspaces,
       enrolledBy: enrolledBy ?? null,
+      skipped,
     });
   })
   // `relayrunner feedback`, which RelayRunner for Mac uses to send a crash report the person saw and
@@ -287,4 +293,23 @@ async function presentWorkspaceChoice(
     workspaces: mine.filter((workspace) => listed.has(workspace.id)),
     others: mine.filter((workspace) => !listed.has(workspace.id)),
   };
+}
+
+/**
+ * The workspaces whose Router skips this machine because its jobs keep failing in setup
+ * (src/routing/machine-health.ts), for `whoami` and RelayRunner for Mac, which warns that jobs
+ * won't come. A Router that can't be asked counts as not skipping.
+ */
+async function skippedIn(env: Env, machineId: string, workspaces: { id: string; name: string }[]) {
+  const found = await Promise.all(
+    workspaces.map(async ({ id, name }) => {
+      try {
+        const health = (await env.ROUTER.getByName(id).unhealthyMachines())[machineId];
+        return health ? { workspaceId: id, workspace: name, ...health } : null;
+      } catch {
+        return null;
+      }
+    }),
+  );
+  return found.filter((skip) => skip !== null);
 }

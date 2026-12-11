@@ -201,6 +201,7 @@ final class Connection {
       self.server = server
       signIn = nil
     case .state(let state):
+      let wasOnline = phase == .online
       if phase != .stopping {
         switch state.link {
         case .connecting: phase = .connecting
@@ -221,12 +222,14 @@ final class Connection {
       quitIfIdle()
       restartIfIdle()
       finishAllowing(state)
+      if !wasOnline && phase == .online { HealthWatch.shared.check(force: true) }
     case .run(let routeId, _, let job):
       running[routeId] = Running(job: job, startedAt: Date())
       if let job { repos[routeId] = job.repo }
     case .jobRepo(let routeId, let repo):
       if running[routeId]?.job == nil { repos[routeId] = repo }
     case .jobResult(let routeId, let job, let result):
+      HealthWatch.shared.checkAfterJob()
       if result == "Failed" {
         let known = running[routeId]?.job
         Notifications.shared.jobFailed(job: known?.name ?? job, repo: repos[routeId], url: known?.url, server: server)
@@ -253,6 +256,7 @@ final class Connection {
     repos = [:]
     running = [:]
     signIn = nil
+    HealthWatch.shared.check()
     quitIfIdle()
     if raise == .restarting {
       raise = .starting

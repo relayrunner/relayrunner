@@ -533,6 +533,12 @@ private struct JobIcon: View {
       Image(systemName: "clock").foregroundStyle(.secondary).help("Waiting to start")
     } else if job.isActive {
       Image(systemName: "play.circle.fill").foregroundStyle(.blue).help("Running")
+    } else if job.timedOut {
+      Image(systemName: "timer")
+        .foregroundStyle(.red)
+        .frame(width: 18)
+        .help("Timed out")
+        .accessibilityLabel("Timed out")
     } else {
       OutcomeIcon(outcome: job.outcome)
     }

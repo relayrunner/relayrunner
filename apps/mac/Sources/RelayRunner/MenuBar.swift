@@ -54,7 +54,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
       item.button?.image = connection.menuBarImage
       _ = (
         connection.status, connection.signIn, connection.jobs, connection.repos, connection.running, connection.problem,
-        connection.stats
+        connection.stats, HealthWatch.shared.health
       )
     } onChange: { [weak self] in
       Task { @MainActor in self?.watch() }
@@ -74,6 +74,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
   func menuWillOpen(_ menu: NSMenu) {
     isOpen = true
     connection.refreshStats()
+    HealthWatch.shared.check()
     fitHeader()
   }
 
@@ -150,6 +151,7 @@ struct MenuHeader: View {
         SignInBox(signIn: signIn)
       } else if connection.isOn {
         details
+        HealthNote(health: HealthWatch.shared.health, dashboard: connection.server, closeMenu: closeMenu)
       }
       if let stats = connection.stats {
         Text(stats.summary())
@@ -228,6 +230,40 @@ struct MenuHeader: View {
     case .alertFirstButtonReturn: return .onlyMe
     case .alertSecondButtonReturn: return .anyone
     default: return nil
+    }
+  }
+}
+
+/// Why jobs won't come to this Mac or can fail, while it's on: a workspace stopped sending them,
+/// or the disk is nearly full. Nothing when all is well.
+private struct HealthNote: View {
+  let health: MachineHealth
+  let dashboard: URL
+  let closeMenu: () -> Void
+
+  var body: some View {
+    let lines = health.lines { $0.formatted(date: .omitted, time: .shortened) }
+    if !lines.isEmpty {
+      VStack(alignment: .leading, spacing: 8) {
+        ForEach(lines, id: \.self) { line in
+          Label {
+            Text(line).fixedSize(horizontal: false, vertical: true)
+          } icon: {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+          }
+          .font(.subheadline)
+        }
+        if !health.skips.isEmpty {
+          Button("Open Runners Page") {
+            closeMenu()
+            NSWorkspace.shared.open(dashboard.appendingPathComponent("runners"))
+          }
+          .controlSize(.small)
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.horizontal, 8)
+      .padding(.bottom, 6)
     }
   }
 }
