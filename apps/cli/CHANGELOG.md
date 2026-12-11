@@ -1,5 +1,11 @@
 # relayrunner
 
+## 0.30.1
+
+### Patch Changes
+
+- 6c9a6ee: `relayrunner blacksmith connect` now points you to the Connection tab on Blacksmith's provider page, where its usage shows, instead of Settings › Providers.
+
 ## 0.30.0
 
 ### Minor Changes
