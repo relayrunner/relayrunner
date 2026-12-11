@@ -115,6 +115,7 @@ describe("GET /api/usage/plan", () => {
       name: "Free",
       endsAt: null,
       ownLimits: false,
+      billingAccount: false,
       limits: { relaysPerMinute: 600, relaysPerDay: 10_000, jobsPerMonth: null },
       meter: { relays: 0, routedJobs: 0, storedJobs: 0 },
     });

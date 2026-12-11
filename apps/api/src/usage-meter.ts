@@ -13,6 +13,7 @@ import { sql } from "drizzle-orm";
 import { PLANS } from "@relayrunner/billing";
 import type { PlanUsage, UsageMeter } from "@relayrunner/api-types";
 import { isMissingTable, schema, type Db } from "./db/index.ts";
+import { stripeCustomerId } from "./billing.ts";
 import type { Env } from "./env.ts";
 import { workspaceIdForInstallation } from "./github/installations.ts";
 import { finishedJobs } from "./ingest/job-counts.ts";
@@ -40,15 +41,17 @@ export async function planUsage(
   db: Db,
   workspace: { id: string; installationId: number },
 ): Promise<PlanUsage> {
-  const [{ limits, own, plan }, meter] = await Promise.all([
+  const [{ limits, own, plan }, meter, customerId] = await Promise.all([
     limitsSource(db, workspace.id),
     usageMeter(env, db, workspace),
+    stripeCustomerId(db, workspace.id),
   ]);
   return {
     plan: plan.plan,
     name: PLANS[plan.plan].name,
     endsAt: plan.endsAt?.toISOString() ?? null,
     ownLimits: own,
+    billingAccount: customerId !== null,
     limits: {
       relaysPerMinute: limits.minute,
       relaysPerDay: limits.day,

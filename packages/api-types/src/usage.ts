@@ -220,6 +220,8 @@ export interface PlanUsage {
   endsAt: string | null;
   /** Whether an operator set the workspace's own limits in place of its plan's. */
   ownLimits: boolean;
+  /** Whether the workspace has a Stripe customer, so the billing portal can open. */
+  billingAccount: boolean;
   /** Null is no limit. */
   limits: {
     relaysPerMinute: number | null;
