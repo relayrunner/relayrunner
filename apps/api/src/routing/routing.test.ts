@@ -3,7 +3,6 @@ import {
   relayInputs,
   type RunnerKey,
   type RunnerOrder,
-  type RunnerStep,
   runnerOrderSchema,
 } from "@relayrunner/runner-order";
 import type { MinutesUsage } from "./minutes-rule.ts";
@@ -1118,8 +1117,7 @@ describe("decideRoute", () => {
     const label = "blacksmith-2vcpu-ubuntu-2404";
     const all = { ...both, blacksmith: [label] };
     const order = (...keys: RunnerKey[]): RunnerOrder => ({
-      // A cast: with more than 25 keys TypeScript doesn't check `{ key }` against each step type.
-      steps: keys.map((key) => ({ key }) as RunnerStep),
+      steps: keys.map((key) => ({ key }) as RunnerOrder["steps"][number]),
     });
 
     test("answers the job's Blacksmith label, public repo or not", async () => {
@@ -1188,8 +1186,7 @@ describe("decideRoute", () => {
 
   describe("other hosted providers", () => {
     const order = (...keys: RunnerKey[]): RunnerOrder => ({
-      // A cast: with more than 25 keys TypeScript doesn't check `{ key }` against each step type.
-      steps: keys.map((key) => ({ key }) as RunnerStep),
+      steps: keys.map((key) => ({ key }) as RunnerOrder["steps"][number]),
     });
 
     test("each answers its own label, in order", async () => {

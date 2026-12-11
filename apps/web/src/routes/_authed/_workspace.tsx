@@ -73,6 +73,7 @@ import { isOperator } from "@/lib/roles";
 import { textParam } from "@/lib/search-params";
 import { rangeOrDaysParam, type TimeRange, timeRangeParam } from "@/lib/time-range";
 import { readChoice, readFlag, saveChoice, saveFlag } from "@/lib/stored-flag";
+import { useFlag } from "@/lib/use-flag";
 import { cn } from "@/lib/utils";
 import {
   awaitingOwner,
@@ -248,6 +249,7 @@ const settingsNav = [
 const providerNav = [
   { to: "/provider/$provider/listing", label: "Listing", icon: SquarePenIcon },
   { to: "/provider/$provider/pricing", label: "Pricing", icon: ReceiptTextIcon },
+  { to: "/provider/$provider/api", label: "API", icon: WebhookIcon },
 ] as const satisfies NavItem[];
 
 const navLink =
@@ -660,6 +662,8 @@ function SettingsNav({ workspace }: { workspace: { name: string; logo: string | 
 }
 
 function ProviderNav({ provider }: { provider: string }) {
+  // The API page is for the Provider API, still behind its flag; until then it shows as coming soon.
+  const apiOn = useFlag("provider-api");
   return (
     <div className="grid gap-5 px-1">
       <Link
@@ -677,21 +681,24 @@ function ProviderNav({ provider }: { provider: string }) {
         </span>
       </div>
       <nav aria-label="Provider" className="flex flex-col gap-0.5">
-        {providerNav.map(({ to, label, icon: Icon }) => (
-          <Link
-            key={to}
-            to={to}
-            params={{ provider }}
-            className={cn(navLink, navItem)}
-            activeProps={navActive}
-          >
-            <Icon aria-hidden className="size-4 shrink-0" />
-            <span>{label}</span>
-          </Link>
-        ))}
-        {/* Payouts and starting runners from a webhook aren't built yet. */}
+        {providerNav.map(({ to, label, icon: Icon }) =>
+          label === "API" && !apiOn ? (
+            <ComingSoonNavItem key={to} icon={Icon} label={label} />
+          ) : (
+            <Link
+              key={to}
+              to={to}
+              params={{ provider }}
+              className={cn(navLink, navItem)}
+              activeProps={navActive}
+            >
+              <Icon aria-hidden className="size-4 shrink-0" />
+              <span>{label}</span>
+            </Link>
+          ),
+        )}
+        {/* Payouts aren't built yet. */}
         <ComingSoonNavItem icon={WalletIcon} label="Payouts" />
-        <ComingSoonNavItem icon={WebhookIcon} label="Webhooks" />
       </nav>
     </div>
   );

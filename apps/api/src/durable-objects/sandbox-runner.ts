@@ -53,6 +53,10 @@ interface Launched extends SandboxWork {
   sandboxId: string;
   startedAt: number;
   scope: RunnerScope;
+  // The rate a Provider API provider said it bills the runner at.
+  rate?: string;
+  // When GitHub first listed the runner busy with the job, for the usage log.
+  busyAt?: number;
 }
 
 // Installation tokens last an hour. One is reused across checks for a bit less than that.
@@ -80,6 +84,11 @@ export class SandboxRunner extends DurableObject<Env> {
   }
 
   async alarm() {
+    const usage = await this.ctx.storage.get<{ at: number; tries: number }>("usage");
+    if (usage) {
+      await this.readUsage(usage);
+      return;
+    }
     const launched = await this.ctx.storage.get<Launched>("launched");
     if (launched) return this.watch(launched);
     const work = await this.ctx.storage.get<Waiting>("work");
@@ -135,6 +144,8 @@ export class SandboxRunner extends DurableObject<Env> {
         workspaceId: work.workspaceId,
         jobId: work.jobId,
         repo: work.repo,
+        runId: work.runId,
+        runAttempt: work.runAttempt,
       };
       const started = await adapter.start(this.env, account, spec);
       if (!started.ok) {
@@ -157,6 +168,7 @@ export class SandboxRunner extends DurableObject<Env> {
         sandboxId: started.sandboxId,
         startedAt,
         scope,
+        ...(started.rate && { rate: started.rate }),
       };
       await this.ctx.storage.delete("work");
       await this.ctx.storage.put("launched", state);
@@ -165,6 +177,7 @@ export class SandboxRunner extends DurableObject<Env> {
         runnerId: jit.runnerId,
         sandboxId: started.sandboxId,
         running: started.running,
+        rate: started.rate,
         cpus,
         cacheSave: saves?.scope ?? "none",
         launchMs: Date.now() - startedAt,
@@ -231,6 +244,51 @@ export class SandboxRunner extends DurableObject<Env> {
     return this.cachedToken.value;
   }
 
+  // Reads a Provider API runner's usage until it's final, then logs it beside RelayRunner's timing.
+  private async readUsage(state: { at: number; tries: number }) {
+    const finished = await this.ctx.storage.get<Launched & { endedAt: number; result: string }>(
+      "finished",
+    );
+    if (!finished) {
+      await this.ctx.storage.delete("usage");
+      return;
+    }
+    const adapter = sandboxAdapter(finished.provider);
+    const account = await adapter
+      .account(this.env, createDb(this.env.DB), finished.workspaceId)
+      .catch(() => null);
+    const usage = (await adapter
+      .usage?.(this.env, account, {
+        workspaceId: finished.workspaceId,
+        sandboxId: finished.sandboxId,
+      })
+      .catch((error: unknown) => {
+        logStep("status unavailable", finished, { error: errorMessage(error) });
+        return null;
+      })) as { status?: string } | null | undefined;
+    const tries = state.tries + 1;
+    if (usage?.status !== "final" && tries < USAGE_READ_TRIES) {
+      await this.ctx.storage.put("usage", { ...state, tries });
+      await this.ctx.storage.setAlarm(Date.now() + USAGE_READ_EVERY_MS);
+      return;
+    }
+    await this.ctx.storage.delete("usage");
+    log.info("provider_api.usage", "provider runner usage", {
+      provider: finished.provider,
+      jobId: finished.jobId,
+      workspaceId: finished.workspaceId,
+      requestId: finished.sandboxId,
+      quotedRate: finished.rate,
+      usage,
+      final: usage?.status === "final",
+      tries,
+      // RelayRunner's own view: from the start call to the end, and from busy to the end.
+      lifetimeSeconds: Math.round((finished.endedAt - finished.startedAt) / 1000),
+      busySeconds: finished.busyAt ? Math.round((finished.endedAt - finished.busyAt) / 1000) : null,
+      result: finished.result,
+    });
+  }
+
   private async watch(launched: Launched) {
     const now = Date.now();
     const lifetimeMs = now - launched.startedAt;
@@ -263,19 +321,39 @@ export class SandboxRunner extends DurableObject<Env> {
     }
     const step = watchStep({ running, runner, startedAt: launched.startedAt, now });
     if (step === "wait") {
+      if (runner === "busy" && !launched.busyAt)
+        await this.ctx.storage.put("launched", { ...launched, busyAt: now });
       await this.ctx.storage.setAlarm(now + WATCH_INTERVAL_MS);
       return;
     }
     if (step !== "done" && account)
-      await adapter.stop(this.env, account, sandbox).catch(() => undefined);
+      await adapter
+        .stop(this.env, account, {
+          ...sandbox,
+          reason: step === "stop_idle" && !launched.busyAt ? "not_online" : "job_taken",
+        })
+        .catch(() => undefined);
     if (token && runner !== "gone")
       await deleteRunner(token, launched.scope, launched.runnerId).catch(() => undefined);
     // `started` stays, so a late redelivery of the `queued` webhook doesn't launch again.
     await this.ctx.storage.delete("launched");
     await this.releaseSlot(launched);
     logStep("finished", launched, { result: step, runner, lifetimeMs });
+    // A provider that bills RelayRunner per runner: read what it says the runner used, next to how
+    // long RelayRunner saw it, so the two can be compared before any money depends on them.
+    if (account && adapter.usage)
+      await this.ctx.storage
+        .put("usage", { at: now, tries: 0 })
+        .then(() => this.ctx.storage.setAlarm(now + USAGE_READ_DELAY_MS));
+    await this.ctx.storage.put("finished", { ...launched, endedAt: now, result: step });
   }
 }
+
+// How long after a runner ends its usage is first read, how often after that, and how many times.
+// The guide gives providers 24 hours to make it final; the spike only waits an hour.
+const USAGE_READ_DELAY_MS = 30_000;
+const USAGE_READ_EVERY_MS = 5 * 60_000;
+const USAGE_READ_TRIES = 12;
 
 function logStep(
   step: "error" | "full" | "started" | "status unavailable" | "trust unavailable" | "finished",

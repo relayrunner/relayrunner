@@ -1910,7 +1910,7 @@ export class Router extends DurableObject<Env> {
   // A sandbox step's pick: a label made for the job, that label with the pool's count when the
   // workspace's pool is full, or null when the workspace hasn't connected the provider.
   private async sandboxPick(db: Db, workspaceId: string, key: SandboxProviderId, cpus: number) {
-    const max = await sandboxAdapter(key).limit(db, workspaceId);
+    const max = await sandboxAdapter(key).limit(db, workspaceId, this.env);
     if (max === null) return null;
     const label = sandboxLabel(key, cpus, newRouteId());
     const running = await this.sandboxesHeld(key);

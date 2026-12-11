@@ -227,12 +227,10 @@ export function RunnerOrderEditor({
   function addStep(key: RunnerKey) {
     // A provider already in the order comes back capped, ready to be the next tier.
     const again = steps.some((step) => step.key === key);
-    // `{ key }` is a valid step for every runner key, but with more than 25 keys TypeScript no
-    // longer checks an object with a union key against each member of RunnerStep, so say so.
-    const step: RunnerStep =
-      again && hasMinutesLimit(key)
-        ? { key, limit: { percent: DEFAULT_LIMIT_PERCENT } }
-        : ({ key } as RunnerStep);
+    // Cast: with more than 25 keys, TypeScript no longer checks `{ key }` against each step kind.
+    const step = (
+      again && hasMinutesLimit(key) ? { key, limit: { percent: DEFAULT_LIMIT_PERCENT } } : { key }
+    ) as RunnerStep;
     add(step);
   }
   const add = (step: RunnerStep) => change([...items, ...withIds([step])]);
@@ -246,10 +244,11 @@ export function RunnerOrderEditor({
     ? clouds.filter((id) => installedApps.includes(id))
     : clouds;
   const otherClouds = installedApps ? clouds.filter((id) => !installedApps.includes(id)) : [];
-  // Sandbox providers (Modal), where the runner starts in the workspace's own account. Prototype,
-  // behind `provider-modal`.
-  const sandboxOn = useFlag("provider-modal");
-  const sandboxes = sandboxOn ? SANDBOX_PROVIDER_IDS : [];
+  // Sandbox providers, where RelayRunner starts the runner: Modal in the workspace's own account,
+  // behind `provider-modal`, and Provider API providers (the mock) on RelayRunner's partner
+  // account, behind `provider-api`. Both prototypes.
+  const sandboxOn = { modal: useFlag("provider-modal"), mock: useFlag("provider-api") };
+  const sandboxes = SANDBOX_PROVIDER_IDS.filter((id) => sandboxOn[id]);
 
   return (
     <div className="grid gap-5">

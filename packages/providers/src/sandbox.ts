@@ -40,6 +40,12 @@ export const SANDBOX_PROVIDERS: Record<SandboxProviderId, SandboxProvider> = {
       cache: "volume",
     },
   },
+  // RelayRunner's mock Provider API provider (relayrunner/mock-provider): a Cloudflare Container per
+  // runner, on RelayRunner's own partner account rather than the workspace's.
+  mock: {
+    name: "Mock provider",
+    capabilities: { docker: false, platforms: ["linux"], maxCpu: 4, maxMemoryMiB: 12_288 },
+  },
 };
 
 // The label a sandbox provider's job queues on. The Router answers a fresh one per job,
