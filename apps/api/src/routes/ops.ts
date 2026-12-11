@@ -22,6 +22,7 @@ import {
 import { listDeadLetters } from "../ingest/dead-letters.ts";
 import { isOpsAction, opsAuditLog, runOpsAction } from "../operator/ops-actions.ts";
 import { FEEDBACK_STATUSES, listFeedback } from "../operator/feedback-review.ts";
+import { feedbackEvents, parseFeedbackCursor } from "../operator/feedback-events.ts";
 
 const Search = z.object({ q: z.string().trim().min(2).max(200) });
 const Trace = z.object({
@@ -54,6 +55,12 @@ const Feedback = z.object({
   status: z.enum(FEEDBACK_STATUSES).optional(),
   operators: z.stringbool().default(false),
   limit: z.coerce.number().int().min(1).max(100).default(30),
+});
+const FeedbackEvents = z.object({
+  after: z.string().min(1).max(200).optional(),
+  max_age_ms: z.coerce.number().int().min(0).optional(),
+  source: z.enum(schema.feedback.source.enumValues).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
 });
 const Audit = z.object({ limit: z.coerce.number().int().min(1).max(100).default(20) });
 const ActionBody = z.object({
@@ -97,6 +104,21 @@ export const opsRoutes = new Hono<AppEnv>()
   .get("/feedback", async (c) =>
     c.json(await listFeedback(c.env, c.var.db, parse(Feedback, c.req.query()))),
   )
+  // New feedback after a cursor, for the operator server's `feedback.received` event.
+  .get("/feedback/events", async (c) => {
+    const query = parse(FeedbackEvents, c.req.query());
+    const after = query.after ? parseFeedbackCursor(query.after) : null;
+    if (query.after && !after)
+      throw new AppError("INVALID_REQUEST", { message: "That cursor isn't valid." });
+    return c.json(
+      await feedbackEvents(c.env, c.var.db, {
+        after,
+        maxAgeMs: query.max_age_ms,
+        source: query.source,
+        limit: query.limit,
+      }),
+    );
+  })
   .get("/audit", async (c) =>
     c.json(await opsAuditLog(c.var.db, parse(Audit, c.req.query()).limit)),
   )

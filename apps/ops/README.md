@@ -57,7 +57,9 @@ All are D1 or R2 reads in `apps/api/src/operator/ops-lookups.ts` and the modules
 
 ## New feedback
 
-Claude clients don't take pushes from a remote MCP server yet, so an agent hears about new feedback through a Claude Code routine instead. Each new piece of feedback from someone who isn't an operator or a test account starts a run of the routine. The operator-pings queue posts the feedback's id, source, category, workspace and words to the routine's API trigger, keyed per feedback so a retry can't start a second run (`apps/api/src/operator/feedback-routine.ts`). The sender's email stays out of the run, so the session reads it with `list_feedback` if it needs it.
+The server supports the MCP [Events extension](https://modelcontextprotocol.io/extensions/events/overview) (`io.modelcontextprotocol/events`) with one event type, `feedback.received`, by poll (`events/poll`) or push (`events/stream`). Clients that support Events can subscribe to it and hear about new feedback without an agent calling `list_feedback`. The optional `source` argument limits it to `dashboard`, `agent` or `machine` feedback. Each event carries the feedback's id, source, category, summary and workspace, and `list_feedback` has the rest. Operators' and test accounts' feedback is left out. A push stream checks for new feedback every 10 seconds and closes after 10 minutes, so the client reconnects with its cursor and a fresh token. Webhook delivery isn't offered yet. The cursors come from `GET /api/ops/feedback/events` (`apps/api/src/operator/feedback-events.ts`), and the handlers are in `src/events.ts`.
+
+Claude clients don't support Events yet, so an agent there hears about new feedback through a Claude Code routine instead. Each new piece of feedback from someone who isn't an operator or a test account starts a run of the routine. The operator-pings queue posts the feedback's id, source, category, workspace and words to the routine's API trigger, keyed per feedback so a retry can't start a second run (`apps/api/src/operator/feedback-routine.ts`). The sender's email stays out of the run, so the session reads it with `list_feedback` if it needs it.
 
 To turn it on:
 

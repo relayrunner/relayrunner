@@ -9,6 +9,7 @@ import { routingOrder, routingPaused } from "./operator/routing-pause.ts";
 import { usageLimits } from "./routing/usage-limits.ts";
 import { workspacePlan } from "./workspace-plan.ts";
 import { listFeedback } from "./operator/feedback-review.ts";
+import { feedbackCursor } from "./operator/feedback-events.ts";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 
 let env: Env;
@@ -431,6 +432,51 @@ describe("ops feedback", () => {
     expect(
       (await act(op.token, "set_feedback_status", { ids: ["nope"], status: "addressed" })).status,
     ).toBe(404);
+  });
+
+  test("serves new feedback after a cursor, oldest first, without operators'", async () => {
+    const op = await operator("Events Co", "events-co");
+    const person = await testing.signIn(env);
+    type Page = {
+      events: { id: string; summary: string; workspace: { name: string } | null }[];
+      cursor: string;
+      truncated: boolean;
+      hasMore: boolean;
+    };
+    const page = (query: string) => json<Page>(`/ops/feedback/events?${query}`, op.token);
+    const start = await page("");
+    expect(start).toMatchObject({ events: [], truncated: false, hasMore: false });
+
+    const t = Date.parse("2030-01-01T00:00:00Z");
+    await addFeedback("ev-1", { userId: person.user.id, workspaceId: op.workspace.id, at: t });
+    await addFeedback("ev-op", { userId: op.user.id, at: t + 1000 });
+    await addFeedback("ev-2", { userId: person.user.id, source: "agent", at: t + 2000 });
+
+    const all = await page(`after=${start.cursor}`);
+    expect(all.events.map((event) => event.id)).toEqual(["ev-1", "ev-2"]);
+    expect(all.events[0]).toMatchObject({
+      summary: "summary ev-1",
+      workspace: { name: "Events Co" },
+    });
+    expect(all.hasMore).toBe(false);
+    expect((await page(`after=${all.cursor}`)).events).toEqual([]);
+
+    const first = await page(`after=${start.cursor}&limit=1`);
+    expect(first.events.map((event) => event.id)).toEqual(["ev-1"]);
+    expect(first.hasMore).toBe(true);
+    // The operator's feedback is skipped, and the cursor still moves past it.
+    const second = await page(`after=${first.cursor}&limit=1`);
+    expect(second).toMatchObject({ events: [], hasMore: true });
+    const third = await page(`after=${second.cursor}&limit=1`);
+    expect(third.events.map((event) => event.id)).toEqual(["ev-2"]);
+    expect((await page(`after=${start.cursor}&source=agent`)).events.map((e) => e.id)).toEqual([
+      "ev-2",
+    ]);
+
+    // A cursor older than max_age_ms starts later, and says so.
+    const old = await page(`after=${feedbackCursor({ at: 0, id: "" })}&max_age_ms=60000`);
+    expect(old.truncated).toBe(true);
+    expect((await call("/ops/feedback/events?after=nope", op.token)).status).toBe(400);
   });
 
   test("reads feedback as open before the feedback_review migration", async () => {
