@@ -866,8 +866,15 @@
     {
       "idx": 123,
       "version": "6",
-      "when": 1797021359950,
-      "tag": "20261211203559_repo_activity",
+      "when": 1797022800000,
+      "tag": "20261211210000_workspace_billing",
+      "breakpoints": true
+    },
+    {
+      "idx": 124,
+      "version": "6",
+      "when": 1797022800746,
+      "tag": "20261211210100_repo_activity",
       "breakpoints": true
     }
   ]

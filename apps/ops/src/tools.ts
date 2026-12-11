@@ -163,6 +163,17 @@ export function registerTools(server: McpServer, api: OpsApi) {
   );
 
   server.registerTool(
+    "list_flags",
+    {
+      title: "Feature flags",
+      description:
+        "Every feature flag in Flagship: whether it's on for everyone, then its rules in order (the first that matches wins), such as on for operators or for a workspace, with workspace names and user emails. inCode says whether the code checks the flag; notInFlagship lists keys the code checks that Flagship doesn't have yet, which read as off.",
+      annotations: { ...READ_ONLY, openWorldHint: true },
+    },
+    () => answer(() => api("/flags")),
+  );
+
+  server.registerTool(
     "audit_log",
     {
       title: "Audit log",
@@ -284,6 +295,20 @@ export function registerTools(server: McpServer, api: OpsApi) {
       status: feedbackStatus,
       note: z.string().max(1000).optional(),
     },
+  });
+  registerChange("set_flag", {
+    title: "Turn a feature flag on or off",
+    description:
+      "Turns one feature flag (key from list_flags) on or off for one target: workspace_id (from find_workspace), user_id (from find_user), operators: true, or everyone: true. A workspace, user or operators change replaces that target's own rule and goes first, ahead of broader rules. An everyone change sets the flag's value for everyone else and keeps every rule. A key the code checks that Flagship doesn't have yet is created, off for everyone. Takes effect within about 30 seconds.",
+    inputSchema: {
+      key: z.string(),
+      on: z.boolean(),
+      workspace_id: z.string().optional(),
+      user_id: z.string().optional(),
+      operators: z.literal(true).optional(),
+      everyone: z.literal(true).optional(),
+    },
+    annotations: { openWorldHint: true },
   });
   registerChange("reseal_secrets", {
     title: "Move stored secrets onto the current keys",
