@@ -224,6 +224,10 @@ export const ERRORS = {
 
   // Stripe
   STRIPE_NOT_CONFIGURED: { status: 503, message: "Payments aren't set up yet." },
+  STRIPE_PRICE_MISSING: {
+    status: 503,
+    message: "This plan has no price yet. Try again later.",
+  },
   STRIPE_SIGNATURE_INVALID: {
     status: 400,
     message: "The Stripe-Signature header doesn't match this endpoint's signing secret.",

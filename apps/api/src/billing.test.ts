@@ -1,0 +1,238 @@
+import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import { STRIPE_API_VERSION, stripeClient, webhookCrypto } from "@relayrunner/billing";
+import { app } from "./app.ts";
+import type { Env } from "./env.ts";
+import * as testing from "./testing.ts";
+
+const SECRET = "whsec_test";
+const secret = (value: string) => ({ get: async () => value }) as SecretsStoreSecret;
+
+let env: Env;
+
+beforeAll(async () => {
+  env = {
+    ...(await testing.createTestEnv()),
+    STRIPE_SECRET_KEY: secret("rk_test_123"),
+    STRIPE_WEBHOOK_SECRET: secret(SECRET),
+    FLAGS_ALL_ON: "on",
+  };
+});
+
+afterEach(() => vi.unstubAllGlobals());
+
+const PERIOD_END = Math.floor(Date.UTC(2027, 0, 15) / 1000);
+
+/** A subscription as Stripe answers it. */
+function subscription(
+  workspaceId: string,
+  status = "active",
+  lookupKey: string | null = "paid",
+  customer = "cus_1",
+) {
+  return {
+    id: "sub_1",
+    object: "subscription",
+    customer,
+    status,
+    metadata: { workspace_id: workspaceId },
+    items: {
+      object: "list",
+      data: [
+        {
+          id: "si_1",
+          current_period_end: PERIOD_END,
+          price: { id: "price_1", lookup_key: lookupKey },
+        },
+      ],
+    },
+  };
+}
+
+/** Answers Stripe API calls: `routes` maps a path start to the JSON it returns. */
+function stubStripe(routes: Record<string, unknown>) {
+  const calls: { url: string; body: string }[] = [];
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    calls.push({ url, body: String(init?.body ?? "") });
+    const path = new URL(url).pathname;
+    const match = Object.keys(routes).find((start) => path.startsWith(start));
+    if (!match)
+      return Response.json({ error: { message: `no stub for ${path}` } }, { status: 404 });
+    return Response.json(routes[match]);
+  });
+  return calls;
+}
+
+let events = 0;
+async function deliver(type: string, object: object) {
+  events += 1;
+  const payload = JSON.stringify({
+    id: `evt_billing_${events}`,
+    object: "event",
+    type,
+    livemode: false,
+    created: 1764892800,
+    api_version: STRIPE_API_VERSION,
+    data: { object },
+  });
+  const signature = await (
+    await stripeClient(env)
+  ).webhooks.generateTestHeaderStringAsync({
+    payload,
+    secret: SECRET,
+    cryptoProvider: webhookCrypto,
+  });
+  return app.request(
+    "/api/stripe/webhook",
+    { method: "POST", body: payload, headers: { "stripe-signature": signature } },
+    env,
+  );
+}
+
+const planRow = (workspaceId: string) =>
+  env.DB.prepare(
+    "select plan, ends_at, reason, operator_id from workspace_plan where workspace_id = ?",
+  )
+    .bind(workspaceId)
+    .first<{
+      plan: string;
+      ends_at: number | null;
+      reason: string | null;
+      operator_id: string | null;
+    }>();
+
+async function workspaceWithCustomer(slug: string, customer: string) {
+  const { cookie } = await testing.signIn(env);
+  const created = await testing.createWorkspace(env, cookie, slug, slug);
+  await env.DB.prepare(
+    "insert into workspace_billing (workspace_id, stripe_customer_id, updated_at) values (?, ?, ?)",
+  )
+    .bind(created.workspace.id, customer, Date.now())
+    .run();
+  return created;
+}
+
+describe("subscription webhooks", () => {
+  test("a paid subscription puts the workspace on its plan until the period ends, plus grace", async () => {
+    const { workspace } = await workspaceWithCustomer("sub-active", "cus_active");
+    const sub = subscription(workspace.id, "active", "paid", "cus_active");
+    stubStripe({ "/v1/subscriptions/sub_1": sub });
+
+    expect((await deliver("customer.subscription.created", sub)).status).toBe(200);
+    const row = await planRow(workspace.id);
+    expect(row).toMatchObject({ plan: "paid", reason: "stripe", operator_id: null });
+    expect(row!.ends_at).toBe(PERIOD_END * 1000 + 3 * 24 * 60 * 60 * 1000);
+    const billing = await env.DB.prepare(
+      "select stripe_subscription_id, subscription_status from workspace_billing where workspace_id = ?",
+    )
+      .bind(workspace.id)
+      .first();
+    expect(billing).toEqual({ stripe_subscription_id: "sub_1", subscription_status: "active" });
+  });
+
+  test("reads the subscription fresh, so a late event for an old state doesn't win", async () => {
+    const { workspace } = await workspaceWithCustomer("sub-order", "cus_order");
+    stubStripe({
+      "/v1/subscriptions/sub_1": subscription(workspace.id, "canceled", "paid", "cus_order"),
+    });
+    // The event still says active, but Stripe now says canceled.
+    await deliver(
+      "customer.subscription.updated",
+      subscription(workspace.id, "active", "paid", "cus_order"),
+    );
+    expect(await planRow(workspace.id)).toBeNull();
+  });
+
+  test("a canceled subscription puts the workspace back on free, but leaves an operator's plan", async () => {
+    const { workspace } = await workspaceWithCustomer("sub-ended", "cus_ended");
+    const active = subscription(workspace.id, "active", "paid", "cus_ended");
+    stubStripe({ "/v1/subscriptions/sub_1": active });
+    await deliver("customer.subscription.created", active);
+    expect(await planRow(workspace.id)).toMatchObject({ plan: "paid" });
+
+    const canceled = subscription(workspace.id, "canceled", "paid", "cus_ended");
+    stubStripe({ "/v1/subscriptions/sub_1": canceled });
+    await deliver("customer.subscription.deleted", canceled);
+    expect(await planRow(workspace.id)).toBeNull();
+
+    await env.DB.prepare(
+      "insert into workspace_plan (workspace_id, plan, reason, updated_at) values (?, 'paid', 'trial', ?)",
+    )
+      .bind(workspace.id, Date.now())
+      .run();
+    await deliver("customer.subscription.deleted", canceled);
+    expect(await planRow(workspace.id)).toMatchObject({ plan: "paid", reason: "trial" });
+  });
+
+  test("finds the workspace by customer when the metadata is missing, and syncs on checkout", async () => {
+    const { workspace } = await workspaceWithCustomer("sub-checkout", "cus_checkout");
+    const sub = { ...subscription(workspace.id, "active", "paid", "cus_checkout"), metadata: {} };
+    stubStripe({ "/v1/subscriptions/sub_1": sub });
+    await deliver("checkout.session.completed", {
+      id: "cs_1",
+      object: "checkout.session",
+      subscription: "sub_1",
+    });
+    expect(await planRow(workspace.id)).toMatchObject({ plan: "paid" });
+  });
+
+  test("ignores a price whose lookup key isn't a plan", async () => {
+    const { workspace } = await workspaceWithCustomer("sub-unknown", "cus_unknown");
+    const sub = subscription(workspace.id, "active", "something_else", "cus_unknown");
+    stubStripe({ "/v1/subscriptions/sub_1": sub });
+    await deliver("customer.subscription.created", sub);
+    expect(await planRow(workspace.id)).toBeNull();
+  });
+});
+
+describe("POST /api/billing", () => {
+  test("checkout creates the workspace's customer once and answers the Checkout URL", async () => {
+    const { cookie } = await testing.signIn(env);
+    const { cookie: active, workspace } = await testing.createWorkspace(env, cookie, "buy", "buy");
+    const calls = stubStripe({
+      "/v1/customers": { id: "cus_new", object: "customer" },
+      "/v1/prices": {
+        object: "list",
+        data: [{ id: "price_paid", lookup_key: "paid" }],
+        has_more: false,
+      },
+      "/v1/checkout/sessions": { id: "cs_new", url: "https://checkout.stripe.com/c/cs_new" },
+    });
+    const checkout = () => testing.call(env, "/billing/checkout", active, { plan: "paid" });
+
+    const first = await checkout();
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({ url: "https://checkout.stripe.com/c/cs_new" });
+    await checkout();
+    expect(calls.filter((c) => c.url.endsWith("/v1/customers"))).toHaveLength(1);
+    const session = calls.find((c) => c.url.endsWith("/v1/checkout/sessions"))!.body;
+    expect(session).toContain("customer=cus_new");
+    expect(session).toContain(`client_reference_id=${workspace.id}`);
+    expect(decodeURIComponent(session)).toContain(
+      `subscription_data[metadata][workspace_id]=${workspace.id}`,
+    );
+
+    const portal = stubStripe({
+      "/v1/billing_portal/sessions": { id: "bps_1", url: "https://billing.stripe.com/p/session/1" },
+    });
+    const opened = await testing.call(env, "/billing/portal", active, {});
+    expect(await opened.json()).toEqual({ url: "https://billing.stripe.com/p/session/1" });
+    expect(portal[0]?.body).toContain("customer=cus_new");
+  });
+
+  test("refuses free, members, and workspaces without the flag", async () => {
+    const { cookie } = await testing.signIn(env);
+    const { cookie: active } = await testing.createWorkspace(env, cookie, "nobuy", "nobuy");
+    expect((await testing.call(env, "/billing/checkout", active, { plan: "free" })).status).toBe(
+      400,
+    );
+    expect(
+      (
+        await testing.call({ ...env, FLAGS_ALL_ON: undefined }, "/billing/checkout", active, {
+          plan: "paid",
+        })
+      ).status,
+    ).toBe(404);
+    expect((await testing.call(env, "/billing/portal", active, {})).status).toBe(404);
+  });
+});

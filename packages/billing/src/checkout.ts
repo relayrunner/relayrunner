@@ -1,0 +1,83 @@
+/**
+ * Paid plans through Stripe: Checkout to subscribe, the customer portal to manage a subscription,
+ * and reading which plan a subscription puts a workspace on.
+ *
+ * Stripe owns prices and subscriptions; plans.ts owns what each plan allows. They meet at the price's
+ * lookup key, which is the PlanId (`paid`). To change a plan's price, create a new price in Stripe
+ * and move the lookup key to it (`transfer_lookup_key`); existing subscriptions keep their price.
+ */
+import type Stripe from "stripe";
+import { AppError } from "@relayrunner/errors";
+import { isPlanId, type PlanId } from "./plans.ts";
+
+/** Grace after a paid period ends, so a renewal whose webhook arrives late doesn't drop the plan. */
+const RENEWAL_GRACE_MS = 3 * 24 * 60 * 60 * 1000;
+
+/** Subscription statuses that keep the plan: paid up, on trial, or retrying a failed payment. */
+const KEEPS_PLAN = new Set(["active", "trialing", "past_due"]);
+
+/** A new customer for a workspace. Its id goes in the customer's metadata, for the dashboard. */
+export async function createCustomer(
+  stripe: Stripe,
+  workspace: { id: string; name: string },
+  email: string,
+): Promise<string> {
+  const customer = await stripe.customers.create(
+    { name: workspace.name, email, metadata: { workspace_id: workspace.id } },
+    // One customer per workspace, even if two people press Upgrade at once.
+    { idempotencyKey: `workspace-customer-${workspace.id}` },
+  );
+  return customer.id;
+}
+
+/** A Checkout page that subscribes the customer to `plan`. Answers its URL. */
+export async function checkoutUrl(
+  stripe: Stripe,
+  {
+    customerId,
+    plan,
+    workspaceId,
+    returnUrl,
+  }: { customerId: string; plan: PlanId; workspaceId: string; returnUrl: string },
+): Promise<string> {
+  const { data } = await stripe.prices.list({ lookup_keys: [plan], active: true, limit: 1 });
+  const price = data[0];
+  if (!price) throw new AppError("STRIPE_PRICE_MISSING");
+  const session = await stripe.checkout.sessions.create({
+    mode: "subscription",
+    customer: customerId,
+    client_reference_id: workspaceId,
+    line_items: [{ price: price.id, quantity: 1 }],
+    subscription_data: { metadata: { workspace_id: workspaceId } },
+    success_url: `${returnUrl}?checkout=done`,
+    cancel_url: returnUrl,
+  });
+  // Hosted Checkout sessions always have a URL.
+  return session.url!;
+}
+
+/** The customer portal, where the customer changes their card, sees invoices or cancels. */
+export async function portalUrl(
+  stripe: Stripe,
+  { customerId, returnUrl }: { customerId: string; returnUrl: string },
+): Promise<string> {
+  const session = await stripe.billingPortal.sessions.create({
+    customer: customerId,
+    return_url: returnUrl,
+  });
+  return session.url;
+}
+
+/**
+ * The plan a subscription puts its workspace on, until when; null when it should be back on free
+ * (canceled, unpaid, never paid). The plan comes from the price's lookup key.
+ */
+export function subscriptionPlan(
+  subscription: Stripe.Subscription,
+): { plan: PlanId; endsAt: Date } | null {
+  if (!KEEPS_PLAN.has(subscription.status)) return null;
+  const item = subscription.items.data[0];
+  const plan = item?.price.lookup_key;
+  if (!item || !isPlanId(plan) || plan === "free") return null;
+  return { plan, endsAt: new Date(item.current_period_end * 1000 + RENEWAL_GRACE_MS) };
+}

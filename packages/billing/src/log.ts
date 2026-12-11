@@ -5,6 +5,7 @@ export const BILLING_EVENTS = [
   "stripe.event_received",
   "stripe.event_failed",
   "stripe.signature_invalid",
+  "stripe.subscription_unmatched",
 ] as const;
 export type BillingEvent = (typeof BILLING_EVENTS)[number];
 
