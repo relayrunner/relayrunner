@@ -30,7 +30,7 @@ import {
 } from "../routing/usage-limits.ts";
 import { setWorkspacePlan, workspacePlan } from "../workspace-plan.ts";
 import { FEEDBACK_STATUSES, feedbackStatuses, setFeedbackStatus } from "./feedback-review.ts";
-import { planFlagChange, SetFlagArgs, writeFlag } from "./flag-admin.ts";
+import { type FlagPlan, planFlagChange, SetFlagArgs, writeFlag } from "./flag-admin.ts";
 
 const WINDOW_MS = 5 * 60_000;
 
@@ -48,6 +48,9 @@ interface Action<A> {
 }
 
 const action = <A>(spec: Action<A>) => spec;
+
+// set_flag's plan from the preview that runOpsAction runs just before apply, per call.
+const flagPlans = new WeakMap<ActionContext, FlagPlan>();
 
 const RerunInstallTask = z.discriminatedUnion("kind", [
   // One installation's last days of signals (reports/signals.ts).
@@ -328,13 +331,18 @@ export const OPS_ACTIONS = {
     },
   }),
 
-  // A feature flag in Flagship, for one workspace, user, the operators or everyone.
+  // A feature flag in Flagship, for one workspace, user, the operators or everyone. runOpsAction
+  // previews again right before apply, so apply writes that plan rather than fetching the flag again.
   set_flag: action({
     args: SetFlagArgs,
-    preview: async ({ env, db }, args) => (await planFlagChange(env, db, args)).preview,
-    async apply({ env, db }, args) {
-      const plan = await planFlagChange(env, db, args);
-      await writeFlag(env, plan);
+    async preview(ctx, args) {
+      const plan = await planFlagChange(ctx.env, ctx.db, args);
+      flagPlans.set(ctx, plan);
+      return plan.preview;
+    },
+    async apply(ctx, args) {
+      const plan = flagPlans.get(ctx) ?? (await planFlagChange(ctx.env, ctx.db, args));
+      await writeFlag(ctx.env, plan);
       return { key: args.key, created: plan.create };
     },
   }),

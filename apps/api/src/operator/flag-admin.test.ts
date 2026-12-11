@@ -111,7 +111,9 @@ describe("set_flag and list_flags", () => {
     const api = fakeFlagship([flag()]);
     const plan = await planFlagChange(env, db, { key: "beta", on: true, workspaceId }, api.fetcher);
     expect(plan.preview).toContain("Turn beta on for the Acme workspace");
-    expect(plan.preview).toContain(`then on for workspace Acme (${workspaceId})`);
+    expect(plan.preview).toContain(
+      `It becomes: on for workspace Acme (${workspaceId}); on for operators; off for everyone else`,
+    );
     await writeFlag(env, plan, api.fetcher);
     expect(api.writes).toHaveLength(1);
     expect(api.writes[0].method).toBe("PUT");

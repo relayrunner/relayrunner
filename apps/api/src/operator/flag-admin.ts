@@ -11,7 +11,7 @@
  */
 import { FLAG_KEYS } from "@relayrunner/api-types";
 import { AppError } from "@relayrunner/errors";
-import { eq, inArray } from "drizzle-orm";
+import { inArray } from "drizzle-orm";
 import { z } from "zod";
 import { schema, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
@@ -42,21 +42,17 @@ export interface Flag {
   metadata?: Record<string, unknown>;
 }
 
-export type FlagTarget =
+type FlagTarget =
   | { everyone: true }
   | { operators: true }
   | { workspaceId: string }
   | { userId: string };
 
-/** A targeted rule's one condition, as set_flag writes it. */
-function targetCondition(target: Exclude<FlagTarget, { everyone: true }>): Condition {
-  if ("operators" in target) return { attribute: "role", operator: "equals", value: "operator" };
-  if ("workspaceId" in target)
-    return { attribute: "workspaceId", operator: "equals", value: target.workspaceId };
-  return { attribute: "userId", operator: "equals", value: target.userId };
-}
-
-/** The attribute values that name the target, so rules written by hand count too (a slug rule). */
+/**
+ * The attribute values that name the target, so rules written by hand count too (a slug rule). The
+ * first entry is the condition set_flag writes. The attributes are the ones flagContext sends
+ * (src/flags.ts).
+ */
 function targetMatchers(
   target: Exclude<FlagTarget, { everyone: true }>,
   slug?: string,
@@ -65,6 +61,11 @@ function targetMatchers(
   if ("workspaceId" in target)
     return { workspaceId: [target.workspaceId], ...(slug ? { workspaceSlug: [slug] } : {}) };
   return { userId: [target.userId], targetingKey: [target.userId] };
+}
+
+function targetCondition(matchers: Record<string, unknown[]>): Condition {
+  const [[attribute, [value]]] = Object.entries(matchers);
+  return { attribute, operator: "equals", value };
 }
 
 const isCondition = (c: Rule["conditions"][number]): c is Condition => "attribute" in c;
@@ -90,7 +91,7 @@ export function withoutTarget(rules: Rule[], matchers: Record<string, unknown[]>
 }
 
 /** The variation names for true and false, or an error for a flag that isn't a boolean. */
-export function booleanVariations(flag: Flag) {
+function booleanVariations(flag: Flag) {
   const name = (value: boolean) =>
     Object.entries(flag.variations).find(([, v]) => v === value)?.[0];
   const on = name(true);
@@ -107,11 +108,12 @@ export function applyTarget(flag: Flag, target: FlagTarget, on: boolean, slug?: 
   const variations = booleanVariations(flag);
   const serve = on ? variations.on : variations.off;
   if ("everyone" in target) return { ...flag, default_variation: serve };
-  const rules = withoutTarget(flag.rules, targetMatchers(target, slug));
+  const matchers = targetMatchers(target, slug);
+  const rules = withoutTarget(flag.rules, matchers);
   const own: Rule[] =
     serve === flag.default_variation
       ? []
-      : [{ priority: 0, conditions: [targetCondition(target)], serve_variation: serve }];
+      : [{ priority: 0, conditions: [targetCondition(matchers)], serve_variation: serve }];
   return {
     ...flag,
     rules: [...own, ...rules].map((rule, i) => ({ ...rule, priority: i + 1 })),
@@ -137,9 +139,16 @@ interface Names {
   users: Map<string, string>;
 }
 
-/** Workspace names and user emails for the ids rules mention. */
-async function namesFor(db: Db, flags: Flag[]): Promise<Names> {
-  const ids = { workspaceId: new Set<string>(), userId: new Set<string>() };
+/** Workspace names and user emails for the ids the rules mention, and any others passed. */
+async function namesFor(
+  db: Db,
+  flags: Flag[],
+  more: { workspaceId?: string; userId?: string } = {},
+): Promise<Names> {
+  const ids = {
+    workspaceId: new Set(more.workspaceId ? [more.workspaceId] : []),
+    userId: new Set(more.userId ? [more.userId] : []),
+  };
   for (const flag of flags)
     for (const rule of flag.rules)
       for (const c of rule.conditions) {
@@ -174,29 +183,34 @@ async function namesFor(db: Db, flags: Flag[]): Promise<Names> {
 
 function conditionText(c: Rule["conditions"][number], names: Names): string {
   if (!isCondition(c)) return JSON.stringify(c);
-  const values = Array.isArray(c.value) ? c.value : [c.value];
-  const label = (value: unknown) => {
-    if (c.attribute === "workspaceId" && typeof value === "string") {
-      const workspace = names.workspaces.get(value);
-      return workspace ? `${workspace.name} (${value})` : String(value);
-    }
-    if (c.attribute === "userId" && typeof value === "string")
-      return names.users.get(value) ?? String(value);
-    return String(value);
-  };
   if (c.attribute === "role" && c.operator === "equals" && c.value === "operator")
     return "operators";
   const kind = { workspaceId: "workspace", workspaceSlug: "workspace", userId: "user" }[
     c.attribute
   ];
-  if (kind && (c.operator === "equals" || c.operator === "in"))
-    return `${kind}${values.length > 1 ? "s" : ""} ${values.map(label).join(", ")}`;
-  return `${c.attribute} ${c.operator} ${JSON.stringify(c.value)}`;
+  if (!kind || !(c.operator === "equals" || c.operator === "in"))
+    return `${c.attribute} ${c.operator} ${JSON.stringify(c.value)}`;
+  const values = (Array.isArray(c.value) ? c.value : [c.value]).map(String);
+  const label =
+    c.attribute === "workspaceId"
+      ? (id: string) => {
+          const workspace = names.workspaces.get(id);
+          return workspace ? `${workspace.name} (${id})` : id;
+        }
+      : c.attribute === "userId"
+        ? (id: string) => names.users.get(id) ?? id
+        : (value: string) => value;
+  return `${kind}${values.length > 1 ? "s" : ""} ${values.map(label).join(", ")}`;
+}
+
+/** "on" or "off" for a boolean variation, else its name. */
+function variationText(flag: Flag, name: string) {
+  const value = flag.variations[name];
+  return typeof value === "boolean" ? (value ? "on" : "off") : name;
 }
 
 function ruleText(flag: Flag, rule: Rule, names: Names) {
-  const value = flag.variations[rule.serve_variation];
-  const serve = typeof value === "boolean" ? (value ? "on" : "off") : rule.serve_variation;
+  const serve = variationText(flag, rule.serve_variation);
   const who = rule.conditions.length
     ? rule.conditions.map((c) => conditionText(c, names)).join(" and ")
     : "everyone else";
@@ -206,11 +220,9 @@ function ruleText(flag: Flag, rule: Rule, names: Names) {
 
 /** One flag in words, for list_flags and the set_flag preview. */
 function describeFlag(flag: Flag, names: Names) {
-  const value = flag.variations[flag.default_variation];
-  const everyone = typeof value === "boolean" ? (value ? "on" : "off") : flag.default_variation;
   return {
     key: flag.key,
-    everyone,
+    everyone: variationText(flag, flag.default_variation),
     disabled: !flag.enabled || undefined,
     rules: flag.enabled ? flag.rules.map((rule) => ruleText(flag, rule, names)) : [],
   };
@@ -218,7 +230,7 @@ function describeFlag(flag: Flag, names: Names) {
 
 function summary(flag: Flag, names: Names) {
   const { everyone, rules } = describeFlag(flag, names);
-  return [`${everyone} for everyone`, ...rules.map((rule) => `then ${rule}`)].join("; ");
+  return [...rules, `${everyone} for ${rules.length ? "everyone else" : "everyone"}`].join("; ");
 }
 
 // --- Flagship REST API --------------------------------------------------------------------------
@@ -226,7 +238,7 @@ function summary(flag: Flag, names: Names) {
 type Fetch = typeof fetch;
 
 /** The Flagship app's REST API, or an error saying the token isn't set. */
-export function flagship(env: Env, fetcher: Fetch = fetch) {
+function flagship(env: Env, fetcher: Fetch = fetch) {
   const token = env.FLAGSHIP_API_TOKEN;
   const account = env.CLOUDFLARE_ACCOUNT_ID;
   const app = env.FLAGSHIP_APP_ID;
@@ -334,50 +346,44 @@ function targetOf(args: SetFlagArgs): FlagTarget {
   return args.operators ? { operators: true } : { everyone: true };
 }
 
-/** What set_flag would do: the flag before and after, and whether it has to be created first. */
+/** What set_flag would do: the flag after, in words, and whether it has to be created first. */
 export async function planFlagChange(env: Env, db: Db, args: SetFlagArgs, fetcher?: Fetch) {
   const api = flagship(env, fetcher);
-  let flag = await api.get(args.key);
-  const create = !flag;
-  if (!flag) {
-    if (!(FLAG_KEYS as readonly string[]).includes(args.key))
-      throw new AppError("NOT_FOUND", {
-        message: `There's no flag ${args.key} in Flagship or in FLAG_KEYS.`,
-      });
-    flag = newFlag(args.key);
-  }
   const target = targetOf(args);
+  const [found, names] = await Promise.all([
+    api.get(args.key),
+    namesFor(db, [], { workspaceId: args.workspaceId, userId: args.userId }),
+  ]);
+  const create = !found;
+  if (!found && !(FLAG_KEYS as readonly string[]).includes(args.key))
+    throw new AppError("NOT_FOUND", {
+      message: `There's no flag ${args.key} in Flagship or in FLAG_KEYS.`,
+    });
+  const flag = found ?? newFlag(args.key);
   if (!flag.enabled && !("everyone" in target))
     throw new AppError("INVALID_REQUEST", {
       message: `${args.key} is disabled in Flagship, so it's off for everyone whatever its rules say. Turn it on for everyone, or enable it in the Cloudflare dashboard first.`,
     });
 
-  let who = "everyone";
-  let slug: string | undefined;
-  if ("workspaceId" in target) {
-    const [workspace] = await db
-      .select({ name: schema.workspace.name, slug: schema.workspace.slug })
-      .from(schema.workspace)
-      .where(eq(schema.workspace.id, target.workspaceId))
-      .limit(1);
-    if (!workspace) throw new AppError("NOT_FOUND", { message: "No such workspace." });
-    who = `the ${workspace.name} workspace`;
-    slug = workspace.slug;
-  } else if ("userId" in target) {
-    const [user] = await db
-      .select({ email: schema.user.email })
-      .from(schema.user)
-      .where(eq(schema.user.id, target.userId))
-      .limit(1);
-    if (!user) throw new AppError("NOT_FOUND", { message: "No such user." });
-    who = user.email;
-  } else if ("operators" in target) who = "operators";
+  const workspace = args.workspaceId ? names.workspaces.get(args.workspaceId) : undefined;
+  const email = args.userId ? names.users.get(args.userId) : undefined;
+  if (args.workspaceId && !workspace)
+    throw new AppError("NOT_FOUND", { message: "No such workspace." });
+  if (args.userId && !email) throw new AppError("NOT_FOUND", { message: "No such user." });
+  const who = workspace
+    ? `the ${workspace.name} workspace`
+    : (email ?? (args.operators ? "operators" : "everyone"));
 
-  const next = applyTarget(flag, target, args.on, slug);
-  const names = await namesFor(db, [flag, next]);
-  const before = summary(flag, names);
-  const after = summary(next, names);
-  if (!create && before === after && flag.enabled === next.enabled)
+  const next = applyTarget(flag, target, args.on, workspace?.slug);
+  // The rules' own ids, beside the target's already looked up.
+  const ruleNames = await namesFor(db, [flag]);
+  const all: Names = {
+    workspaces: new Map([...names.workspaces, ...ruleNames.workspaces]),
+    users: new Map([...names.users, ...ruleNames.users]),
+  };
+  const before = summary(flag, all);
+  const after = summary(next, all);
+  if (!create && before === after)
     throw new AppError("INVALID_REQUEST", {
       message: `${args.key} is already ${args.on ? "on" : "off"} for ${who}: ${before}.`,
     });
@@ -386,8 +392,10 @@ export async function planFlagChange(env: Env, db: Db, args: SetFlagArgs, fetche
   return { preview, flag: next, create };
 }
 
+export type FlagPlan = Awaited<ReturnType<typeof planFlagChange>>;
+
 /** Writes the planned flag. */
-export async function writeFlag(env: Env, plan: { flag: Flag; create: boolean }, fetcher?: Fetch) {
+export async function writeFlag(env: Env, plan: FlagPlan, fetcher?: Fetch) {
   const api = flagship(env, fetcher);
   if (plan.create) await api.create(plan.flag);
   else await api.put(plan.flag);
