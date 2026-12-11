@@ -108,6 +108,12 @@ export interface Env extends AccessEnv {
   // "on" turns every flag on when there's no FLAGS binding: the staging env (docs/staging.md), so
   // flagged work can be tried there before its flag is on anywhere in production.
   FLAGS_ALL_ON?: string;
+  // The operator MCP server's list_flags and set_flag (src/operator/flag-admin.ts) use Flagship's
+  // REST API, since the binding only evaluates. The token is a Worker secret with Flagship App Write
+  // on FLAGSHIP_APP_ID alone (docs/feature-flags.md); the ids are vars. Unset turns the tools off.
+  FLAGSHIP_API_TOKEN?: string;
+  CLOUDFLARE_ACCOUNT_ID?: string;
+  FLAGSHIP_APP_ID?: string;
 
   // Cloudflare Email Sending (src/email.ts). Optional so local dev and tests run without it.
   EMAIL?: SendEmail;

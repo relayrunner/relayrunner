@@ -7,6 +7,7 @@
 export const FLAG_KEYS = [
   "provider-modal",
   "provider-api",
+  "billing",
   // Benchmark one of your own machines like a provider (apps/api/src/reports/evaluations.ts, MACHINE).
   "machine-benchmarks",
 ] as const satisfies readonly string[];

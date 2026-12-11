@@ -129,6 +129,7 @@ export function samplePlanUsage(): PlanUsage {
     name: "Free",
     endsAt: null,
     ownLimits: false,
+    billingAccount: false,
     limits: { relaysPerMinute: 600, relaysPerDay: 10_000, jobsPerMonth: null },
     meter: {
       month: now.toISOString().slice(0, 7),

@@ -20,6 +20,7 @@ import {
   opsStatus,
 } from "../operator/ops-lookups.ts";
 import { listDeadLetters } from "../ingest/dead-letters.ts";
+import { listFlags } from "../operator/flag-admin.ts";
 import { isOpsAction, opsAuditLog, runOpsAction } from "../operator/ops-actions.ts";
 import { FEEDBACK_STATUSES, listFeedback } from "../operator/feedback-review.ts";
 import { feedbackEvents, parseFeedbackCursor } from "../operator/feedback-events.ts";
@@ -147,6 +148,7 @@ export const opsRoutes = new Hono<AppEnv>()
     await unsubscribeWebhook(c.var.db, c.var.operator.id, input);
     return c.json({});
   })
+  .get("/flags", async (c) => c.json(await listFlags(c.env, c.var.db)))
   .get("/audit", async (c) =>
     c.json(await opsAuditLog(c.var.db, parse(Audit, c.req.query()).limit)),
   )
