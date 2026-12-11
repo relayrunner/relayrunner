@@ -227,8 +227,12 @@ export function RunnerOrderEditor({
   function addStep(key: RunnerKey) {
     // A provider already in the order comes back capped, ready to be the next tier.
     const again = steps.some((step) => step.key === key);
+    // `{ key }` is a valid step for every runner key, but with more than 25 keys TypeScript no
+    // longer checks an object with a union key against each member of RunnerStep, so say so.
     const step: RunnerStep =
-      again && hasMinutesLimit(key) ? { key, limit: { percent: DEFAULT_LIMIT_PERCENT } } : { key };
+      again && hasMinutesLimit(key)
+        ? { key, limit: { percent: DEFAULT_LIMIT_PERCENT } }
+        : ({ key } as RunnerStep);
     add(step);
   }
   const add = (step: RunnerStep) => change([...items, ...withIds([step])]);
