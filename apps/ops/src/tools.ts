@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { AppError, describeError } from "@relayrunner/errors";
 import { z } from "zod";
 import type { OpsApi } from "./api.ts";
+import { FEEDBACK_SOURCES } from "./events.ts";
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const;
 
@@ -17,6 +18,7 @@ async function answer(read: () => Promise<unknown>) {
 }
 
 const query = z.string().min(2).max(200);
+const feedbackStatus = z.enum(["open", "addressed", "wont_fix"]);
 
 // Changes take two calls: the first only previews (operator/ops-actions.ts in the API).
 const CHANGE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false } as const;
@@ -138,6 +140,29 @@ export function registerTools(server: McpServer, api: OpsApi) {
   );
 
   server.registerTool(
+    "list_feedback",
+    {
+      title: "User feedback",
+      description:
+        "Feedback people sent from the dashboard, agents sent with send_feedback, and Mac crash reports (source dashboard, agent or machine), newest first, with the sender, workspace, agent or machine, and our review status (open, addressed or wont_fix) and note. Long details are cut to 600 characters. Operators' and test accounts' feedback is left out unless include_operators is true. Holds people's emails and their words: keep both out of public issues, PRs and commits.",
+      inputSchema: z.object({
+        since: z.string().optional().describe("ISO 8601: only feedback sent at or after this."),
+        until: z.string().optional().describe("ISO 8601: only feedback sent before this."),
+        source: z.enum(FEEDBACK_SOURCES).optional(),
+        workspace_id: z.string().optional(),
+        status: feedbackStatus.optional(),
+        include_operators: z.boolean().default(false),
+        limit: z.number().int().min(1).max(100).default(30),
+      }),
+      annotations: READ_ONLY,
+    },
+    ({ workspace_id, include_operators, ...args }) =>
+      answer(() =>
+        api("/feedback", { ...args, workspace: workspace_id, operators: include_operators }),
+      ),
+  );
+
+  server.registerTool(
     "audit_log",
     {
       title: "Audit log",
@@ -222,7 +247,7 @@ export function registerTools(server: McpServer, api: OpsApi) {
   registerChange("set_usage_limits", {
     title: "Set a workspace's relay limits",
     description:
-      "Sets how many relays one workspace may route a minute and a UTC day. Pass relays_per_minute, relays_per_day and jobs_per_month (each a number, or null for no limit), or defaults: true to go back to the defaults (600 relays a minute, 10,000 a day, no job cap). Past a relay limit, its jobs run on their GitHub-hosted label until the window resets, and its owners and admins get one email that day. Past the monthly job cap, only finished jobs and runs are stored until the month ends. The preview shows the current limits and today's relays.",
+      "Sets how many relays one workspace may route a minute and a UTC day. Pass relays_per_minute, relays_per_day and jobs_per_month (each a number, or null for no limit), or defaults: true to go back to the limits of the workspace's plan (set_plan). Past a relay limit, its jobs run on their GitHub-hosted label until the window resets, and its owners and admins get one email that day. Past the monthly job cap, only finished jobs and runs are stored until the month ends. The preview shows the current limits and today's relays.",
     inputSchema: {
       workspace_id: z.string(),
       relays_per_minute: z.number().int().positive().nullable().optional(),
@@ -232,11 +257,38 @@ export function registerTools(server: McpServer, api: OpsApi) {
       reason: z.string().max(500).optional().describe("Why, for the audit log."),
     },
   });
+  registerChange("set_plan", {
+    title: "Set a workspace's plan",
+    description:
+      "Puts one workspace on a plan, which sets its relay limits and monthly job cap. plan is free or paid. Pass ends_at (ISO 8601) for a trial: after it, the workspace is back on free. Limits an operator set with set_usage_limits still win until they go back to defaults. Nothing is charged: payments aren't connected yet. The preview shows the current plan and the new limits.",
+    inputSchema: {
+      workspace_id: z.string(),
+      plan: z.string().describe("The plan's id: free or paid."),
+      ends_at: z.string().optional().describe("When the plan ends, ISO 8601."),
+      reason: z.string().max(500).optional().describe("Why, for the audit log."),
+    },
+  });
   registerChange("check_price_file", {
     title: "Check a provider's prices now",
     description:
       "Runs the daily price check for one provider now. Changes from its own price file apply; others wait in Admin › Prices.",
     inputSchema: { provider: z.string() },
     annotations: { openWorldHint: true },
+  });
+  registerChange("set_feedback_status", {
+    title: "Mark feedback addressed",
+    description:
+      "Records where pieces of feedback (ids from list_feedback, up to 50) stand: open, addressed or wont_fix, with an optional note such as the PR that fixed it. Marking it open again clears the note. For our own records only: nothing is sent to the people who sent it.",
+    inputSchema: {
+      ids: z.array(z.string()).min(1).max(50),
+      status: feedbackStatus,
+      note: z.string().max(1000).optional(),
+    },
+  });
+  registerChange("reseal_secrets", {
+    title: "Move stored secrets onto the current keys",
+    description:
+      "Seals stored secrets again with the newest key, after a key rotation (docs/secret-keys.md), and encrypts GitHub sign-in tokens saved before they were encrypted. Each run handles up to 200 of each kind; run it again until the preview says nothing is left.",
+    inputSchema: {},
   });
 }

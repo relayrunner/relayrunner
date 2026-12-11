@@ -35,6 +35,7 @@ Each operator gets 60 calls a minute.
 | `job_trace`      | One routed run by job or run id: jobs, route decisions, machines and retries         |
 | `digest`         | The operator digest for any day or week, without posting it to Slack                 |
 | `dead_letters`   | Webhooks that failed every retry, kept 14 days                                       |
+| `list_feedback`  | Feedback from the dashboard, agents and Mac crash reports, with our review status    |
 | `audit_log`      | The changes operators applied with the tools below                                   |
 
 ### Changes
@@ -49,8 +50,26 @@ Each change takes two calls. The first only previews: it says what would change 
 | `set_operator`        | Grants or revokes a user's operator role (never your own)                             |
 | `pause_routing`       | Pauses a workspace's routing: its jobs run on their GitHub-hosted label until resumed |
 | `check_price_file`    | Runs the price check for one provider now                                             |
+| `set_feedback_status` | Marks feedback open, addressed or won't fix, for our records (the sender isn't told)  |
+| `reseal_secrets`      | Seals stored secrets again with the newest key, after a key rotation                  |
 
-All are D1 or R2 reads in `apps/api/src/operator/ops-lookups.ts`, sharing code with the Admin pages and the digest. None calls GitHub or the Router.
+All are D1 or R2 reads in `apps/api/src/operator/ops-lookups.ts` and the modules it names, sharing code with the Admin pages and the digest. None calls GitHub or the Router.
+
+## New feedback
+
+The server supports the MCP [Events extension](https://modelcontextprotocol.io/extensions/events/overview) (`io.modelcontextprotocol/events`) with one event type, `feedback.received`, by poll (`events/poll`), push (`events/stream`) or webhook (`events/subscribe`). Clients that support Events can subscribe to it and hear about new feedback without an agent calling `list_feedback`. The optional `source` argument limits it to `dashboard`, `agent` or `machine` feedback. Each event carries the feedback's id, source, category, summary and workspace, and `list_feedback` has the rest. Operators' and test accounts' feedback is left out. A push stream checks for new feedback every 30 seconds and closes after 10 minutes, so the client reconnects with its cursor and a fresh token. The cursors come from `GET /api/ops/feedback/events` (`apps/api/src/operator/feedback-events.ts`), and the handlers are in `src/events.ts`.
+
+For a webhook, the client gives an https URL and its own `whsec_` secret. Before the first delivery to a URL, the API POSTs a signed `verification` envelope, and the endpoint must echo its `challenge` in a 2xx answer. After that, each new piece of feedback is POSTed with Standard Webhooks headers (`webhook-id`, `webhook-timestamp`, `webhook-signature`) and `X-MCP-Subscription-Id`, in order, through the operator-pings queue. A subscription lasts an hour unless the client asks for between 5 minutes and a day, and the client subscribes again to refresh it. A failing endpoint is retried for about 15 minutes, then delivery pauses until the next refresh, which replays from the client's cursor. An operator can hold 20 subscriptions, and one who loses the role gets a `terminated` envelope. The URL must be a public host name, not an IP address, and redirects aren't followed. Secrets are sealed with `PROVIDER_TOKEN_KEY` and aren't in the reseal list, since a subscription lives a day at most. Deliveries are signed with one secret at a time, so a client rotating its secret should accept the old one for a few minutes. The code is in `apps/api/src/operator/event-webhooks.ts`.
+
+Claude clients don't support Events yet, so an agent there hears about new feedback through a Claude Code routine instead. Each new piece of feedback from someone who isn't an operator or a test account starts a run of the routine. The operator-pings queue posts the feedback's id, source, category, workspace and words to the routine's API trigger, keyed per feedback so a retry can't start a second run (`apps/api/src/operator/feedback-routine.ts`). The sender's email stays out of the run, so the session reads it with `list_feedback` if it needs it.
+
+To turn it on:
+
+1. At claude.ai/code/routines, create a routine with this repo and the ops MCP connector. Give it a prompt such as: "A new piece of RelayRunner feedback is below. Read it with list_feedback, look into it with job_trace and the code, and post what you found and what you'd change. Don't contact the sender, and don't call set_feedback_status without a person's OK."
+2. Under **Select a trigger**, add an **API** trigger and click **Generate token**. The token is shown once.
+3. Set both values as secrets on `relayrunner-api`: `FEEDBACK_ROUTINE_URL` (the fire URL the trigger shows) and `FEEDBACK_ROUTINE_TOKEN`. Use `cf workers secrets update`.
+
+With either secret unset, nothing is sent. A routine takes up to 30 runs an hour, so a burst past that retries with backoff. To change the routine's prompt, edit it on claude.ai. Generating a new token revokes the old one, so update the secret after you do.
 
 ## Setup
 

@@ -4,6 +4,7 @@ import { createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { bearer, jwt, oAuthProxy, organization } from "better-auth/plugins";
 import { oauthDeviceAuthorization } from "@better-auth/oauth-provider";
 import { agentGrantClaim, agentOAuth } from "./agent-auth.ts";
+import { workloadGrant } from "./workload-grant.ts";
 import { eq } from "drizzle-orm";
 import { createDb, schema } from "../db/index.ts";
 import { isOverloaded } from "../db/retry.ts";
@@ -101,6 +102,8 @@ export function createAuth(
         analyticsOffAt: { type: "date", required: false, input: false },
       },
     },
+    // GitHub user tokens act as the person, so they're encrypted in D1 (src/github/user-tokens.ts).
+    account: { encryptOAuthTokens: true },
     socialProviders: {
       github: {
         clientId: env.GITHUB_APP_CLIENT_ID,
@@ -111,6 +114,7 @@ export function createAuth(
           clientId: env.GITHUB_APP_CLIENT_ID,
           clientSecret: env.GITHUB_APP_CLIENT_SECRET,
           db: createDb(env.DB),
+          secret: env.BETTER_AUTH_SECRET,
         }),
       },
     },
@@ -182,6 +186,10 @@ export function createAuth(
       ? { crossSubDomainCookies: { enabled: true, domain: cookieDomain } }
       : undefined,
     session: {
+      // A sign-in lasts 30 days from the last visit (renewed at most once a day), like most
+      // dashboards. Losing GitHub access still ends it sooner (requireCurrentMemberships).
+      expiresIn: 30 * 24 * 60 * 60,
+      updateAge: 24 * 60 * 60,
       // Keep a signed copy of the session in a cookie so most getSession calls skip D1.
       cookieCache: { enabled: true, maxAge: 5 * 60 },
     },
@@ -220,6 +228,8 @@ export function createAuth(
       jwt({ disableSettingJwtHeader: true }),
       agentOAuth(env),
       agentGrantClaim(env),
+      // Agents that sign in without a person, with a grant from a platform an admin trusts.
+      workloadGrant(env),
       // Signing in with the code GitHub sends after an install (routes/github.ts /setup).
       installSignIn({ setupURL: new URL("/api/github/setup", env.BETTER_AUTH_URL).toString() }),
     ],

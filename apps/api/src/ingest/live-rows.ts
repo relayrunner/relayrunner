@@ -1,0 +1,131 @@
+/**
+ * Which workflow_job and workflow_run deliveries are stored. A `completed` delivery always is: it
+ * carries the whole job (queued, started, runner) or the whole run, and every report reads only
+ * finished rows. Earlier ones (`queued`, `in_progress`, `requested`) only give the Runs page a live
+ * view, at about twice the writes, so they're stored only for what RelayRunner acts on: picks and
+ * every job in a run with one (Activity, the Router, provider takeovers), jobs on RelayRunner's own
+ * labels, jobs on runners added from GitHub (their Runners page card), and runs of workflows that
+ * routed lately. Most jobs a connected repo runs are other runners' CI in runs with no relay, and
+ * those wait for `completed`. Past the workspace's monthly job cap (job-cap.ts), everything does.
+ */
+import { sandboxOfLabels } from "@relayrunner/providers/sandbox";
+import type { WebhookMessage } from "@relayrunner/github-webhooks";
+import { and, eq, gte, isNull } from "drizzle-orm";
+import { type Db, schema } from "../db/index.ts";
+import { routingLabelFromLabels } from "../github/github-runners.ts";
+import { Recent } from "../recent.ts";
+import { GITHUB_HOSTED_GROUP } from "../reports/runner-rates.ts";
+import { usesContainerRunner } from "../routing/container-runner.ts";
+import { routeIdFromLabels } from "../routing/routing.ts";
+import { DAY_MS } from "../time.ts";
+import { pastJobCap } from "./job-cap.ts";
+import { runHasPick } from "./jobs.ts";
+
+type JobMessage = Extract<WebhookMessage, { event: "workflow_job" }>;
+type RunMessage = Extract<WebhookMessage, { event: "workflow_run" }>;
+
+// How long a workflow counts as routed after its last pick.
+const ROUTED_WORKFLOW_DAYS = 7;
+// How long this isolate reuses an installation's added runners and routed workflows.
+const CACHE_MS = 5 * 60_000;
+const addedRunners = new Recent<number, { name: string; repositoryId: number | null }[]>(10_000);
+const routedWorkflows = new Recent<number, Set<string>>(10_000);
+
+/** Whether a job delivery is stored. `inRoutedRun`: it's a pick, or its run has one. */
+export async function storesJob(
+  db: Db,
+  message: JobMessage,
+  inRoutedRun: boolean,
+): Promise<boolean> {
+  const { installationId } = message;
+  if (message.action === "completed" || installationId === null) return true;
+  const live = inRoutedRun || ownLabels(message.job.labels) || (await onAddedRunner(db, message));
+  return live && !(await pastJobCap(db, installationId));
+}
+
+/**
+ * Whether a workflow_run delivery is stored. Before `completed`, only for a workflow that routed in
+ * the last week (a run's own pick comes after its `requested`) or a re-run of a routed run. A
+ * finished run that GitHub skipped whole is stored only to finish a row that's already there.
+ */
+export async function storesRun(db: Db, message: RunMessage, now = Date.now()): Promise<boolean> {
+  const { run, repository, installationId } = message;
+  if (installationId === null) return true;
+  if (message.action === "completed") {
+    if (run.conclusion !== "skipped") return true;
+    const t = schema.workflowRun;
+    const [row] = await db
+      .select({ id: t.id })
+      .from(t)
+      .where(and(eq(t.id, run.id), eq(t.runAttempt, run.runAttempt)))
+      .limit(1);
+    return Boolean(row);
+  }
+  const live =
+    (await routedWorkflow(db, installationId, repository.id, run.workflowName, now)) ||
+    (run.runAttempt > 1 && (await runHasPick(db, run.id)));
+  return live && !(await pastJobCap(db, installationId));
+}
+
+/** Forgets what this isolate read, for tests. */
+export function forgetLiveRows() {
+  addedRunners.clear();
+  routedWorkflows.clear();
+}
+
+// Labels RelayRunner made or acts on: a route's machine, an added runner, a container, a sandbox.
+const ownLabels = (labels: string[]) =>
+  Boolean(
+    routeIdFromLabels(labels) ||
+    routingLabelFromLabels(labels) ||
+    usesContainerRunner(labels) ||
+    sandboxOfLabels(labels),
+  );
+
+// Whether a runner added from GitHub took the job, matched as job-timings.ts addedRunner matches it:
+// by name, and a repo-level runner only for its own repo.
+async function onAddedRunner(db: Db, { installationId, job, repository }: JobMessage) {
+  if (!installationId || !job.runnerName || job.runnerGroupName === GITHUB_HOSTED_GROUP)
+    return false;
+  const runners = await addedRunners.get(installationId, CACHE_MS, () => {
+    const m = schema.machine;
+    return db
+      .select({ name: m.name, repositoryId: m.githubRepositoryId })
+      .from(m)
+      .where(
+        and(eq(m.installationId, installationId), eq(m.source, "github"), isNull(m.revokedAt)),
+      );
+  });
+  return runners.some(
+    (runner) =>
+      runner.name === job.runnerName &&
+      (runner.repositoryId === null || runner.repositoryId === repository.id),
+  );
+}
+
+async function routedWorkflow(
+  db: Db,
+  installationId: number,
+  repositoryId: number,
+  workflowName: string | null,
+  now: number,
+) {
+  const workflows = await routedWorkflows.get(installationId, CACHE_MS, async () => {
+    const j = schema.workflowJob;
+    const rows = await db
+      .selectDistinct({ repositoryId: j.repositoryId, workflowName: j.workflowName })
+      .from(j)
+      .where(
+        and(
+          eq(j.installationId, installationId),
+          eq(j.kind, "pick"),
+          gte(j.githubCreatedAt, new Date(now - ROUTED_WORKFLOW_DAYS * DAY_MS)),
+        ),
+      );
+    return new Set(rows.map((row) => workflowKey(row.repositoryId, row.workflowName)));
+  });
+  return workflows.has(workflowKey(repositoryId, workflowName));
+}
+
+const workflowKey = (repositoryId: number, workflowName: string | null) =>
+  `${repositoryId}:${workflowName ?? ""}`;

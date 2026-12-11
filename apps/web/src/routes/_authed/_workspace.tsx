@@ -224,13 +224,13 @@ const settingsNav = [
     items: [
       { to: "/settings/general", label: "General", icon: SlidersHorizontalIcon },
       { to: "/settings/members", label: "Members", icon: UsersIcon },
+      { to: "/settings/plan", label: "Plan", icon: GaugeIcon },
     ],
   },
   {
     label: "Connections",
     items: [
       { to: "/settings/github", label: "GitHub", icon: GithubIcon },
-      { to: "/settings/providers", label: "Providers", icon: CloudIcon },
       { to: "/settings/telemetry", label: "Telemetry", icon: RadioTowerIcon },
     ],
   },

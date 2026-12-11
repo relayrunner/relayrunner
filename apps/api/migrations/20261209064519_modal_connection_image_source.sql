@@ -1,0 +1,1 @@
+ALTER TABLE `modal_connection` ADD `image_source` text;

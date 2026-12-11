@@ -8,8 +8,9 @@
 //!
 //! Docker's images and build cache live on a disk image beside the folder (`owner/name.docker`),
 //! because Docker's storage can't sit on a shared folder. The VM loop-mounts it at
-//! /var/lib/docker. A job that saves mounts the disk itself; any other job gets an instant APFS
-//! copy (`cp -c`) that's deleted when the job ends.
+//! /var/lib/docker. A job that saves mounts the disk itself; any other job gets an instant copy
+//! (an APFS clone on a Mac, a reflink on Btrfs or XFS) that's deleted when the job ends. Where the
+//! disk can't clone, and in gVisor, which can't mount disk images, Docker starts empty.
 
 use serde::Serialize;
 use std::collections::HashMap;
@@ -210,9 +211,16 @@ impl Cache {
                 let copies = self.root.join(COPIES);
                 std::fs::create_dir_all(&copies).ok()?;
                 let copy = copies.join(format!("{}.img", fastrand::u64(..)));
-                // `cp -c` fails where it can't clone, where std::fs::copy would copy the whole disk.
+                // A clone shares the disk's blocks until either changes. `cp -c` (APFS) and
+                // `cp --reflink=always` (Btrfs, XFS) fail where the disk can't clone, where
+                // std::fs::copy would copy all of it.
+                let clone = if cfg!(target_os = "macos") {
+                    "-c"
+                } else {
+                    "--reflink=always"
+                };
                 let cloned = std::process::Command::new("cp")
-                    .arg("-c")
+                    .arg(clone)
                     .arg(&disk)
                     .arg(&copy)
                     .stdout(std::process::Stdio::null())
@@ -607,7 +615,7 @@ mod tests {
         assert_eq!(std::fs::metadata(&disk).unwrap().len(), GB);
         let reading = cache.lease("acme/app", false).unwrap();
         if let Some(copy) = reading.docker.clone() {
-            // APFS copies; elsewhere `cp -c` fails and the job starts Docker empty.
+            // APFS, Btrfs and XFS clone; elsewhere the job starts Docker empty.
             assert!(copy.starts_with(root.join(COPIES)));
             drop(reading);
             assert!(!copy.exists());

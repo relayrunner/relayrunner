@@ -103,6 +103,10 @@ export const SKIP_REASONS = [
   "provider_no_access",
   // Someone turned the step off for now in the runner order; it keeps its place and caps.
   "turned_off",
+  // A sandbox provider (Modal) whose workspace pool already runs as many sandboxes as its
+  // connection allows (in the step's `sandbox`). A later step takes the job; when none can, the
+  // job waits on this provider for a free sandbox instead.
+  "sandbox_full",
   // The workspace passed its relay limit for the minute or the UTC day (in the step's `usage`), so
   // only a GitHub-hosted step in its runner order takes its jobs until the window resets.
   "usage_limit",
@@ -138,6 +142,7 @@ export const MOVE_REASONS: Record<SkipReason, MoveReason | null> = {
   provider_no_access: "unhealthy",
   turned_off: null,
   usage_limit: "limit",
+  sandbox_full: "limit",
 };
 
 // Why RelayRunner retried a job: its runner failed it, not its own steps.
@@ -287,6 +292,8 @@ export const RouteWalk = z.object({
       held: ProviderHeld.optional(),
       // usage_limit: the workspace's relay limit it passed.
       usage: UsageOver.optional(),
+      // sandbox_full: the sandboxes the workspace's pool runs, and its limit.
+      sandbox: z.object({ running: z.number(), max: z.number() }).optional(),
       // provider_no_access: why the provider can't run the job's repo.
       access: ProviderAccess.optional(),
       // provider_unhealthy: how many jobs in a row weren't picked up, and when the next trial goes.
@@ -403,6 +410,17 @@ export const ActivityEvent = z.discriminatedUnion("type", [
       first: z.enum(RUNNER_KEYS).nullable(),
     }),
   }),
+  // One job's type on Performance › Job types; null is back to its name or AI.
+  z.object({
+    type: z.literal("settings.job_type"),
+    data: z.object({
+      ...changeData,
+      repository: z.string(),
+      workflow: z.string().nullable(),
+      job: z.string(),
+      jobType: z.string().nullable(),
+    }),
+  }),
   z.object({
     type: z.literal("settings.retries"),
     data: z.object({ ...changeData, ...retrySettingsSchema.shape }),
@@ -421,6 +439,12 @@ export const ActivityEvent = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("settings.agent_writes"),
     data: z.object({ ...changeData, client: z.string(), enabled: z.boolean() }),
+  }),
+  // An owner or admin trusted an agent platform whose agents sign in without a person (Settings →
+  // Agents). `client` is the name it was given, `issuer` the URL its grants are signed by.
+  z.object({
+    type: z.literal("settings.agent_platform"),
+    data: z.object({ ...changeData, client: z.string(), issuer: z.string() }),
   }),
   // An owner or admin deleted the answers AI saved (Settings → General).
   z.object({
@@ -458,6 +482,16 @@ export const ActivityEvent = z.discriminatedUnion("type", [
       ...changeData,
       provider: z.string(),
       change: z.enum(["listing", "compliance", "price_file", "price_file_removed", "hidden"]),
+    }),
+  }),
+  // An owner or admin connected a provider account (a pasted token or a sign-in), replaced its
+  // token, or removed it (Providers, Settings → Modal). The token itself is never recorded.
+  z.object({
+    type: z.literal("settings.provider_connection"),
+    data: z.object({
+      ...changeData,
+      provider: z.string(),
+      change: z.enum(["connected", "replaced", "removed"]),
     }),
   }),
   // Someone left the workspace (`left`): their GitHub sign-in can no longer see its installation

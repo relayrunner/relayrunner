@@ -135,7 +135,7 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
       },
       {
         q: "Which Ubuntu does RelayRunner ask Avrea for?",
-        a: "24.04. Avrea's avrea-ubuntu-latest labels are moving to Ubuntu 26.04 one organization at a time, so RelayRunner's auto sizes pin avrea-ubuntu-24.04-<n>-vcpu to match GitHub's ubuntu-latest. Your own labels go through as you write them.",
+        a: "24.04. Avrea's avrea-ubuntu-latest labels are moving to Ubuntu 26.04 one organization at a time, so RelayRunner's auto sizes pin avrea-ubuntu-24.04-<n>-vcpu, the same Ubuntu 24.04 every provider's auto size runs. Your own labels go through as you write them.",
       },
     ],
   },
@@ -202,7 +202,7 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
       },
       {
         q: "Which runners does Checklane have?",
-        a: "Linux x64 only, on Ubuntu 26.04: checklane-2vcpu, -4vcpu, -8vcpu and -16vcpu, with 4 GB of memory a vCPU, priced per vCPU. A bare checklane label is your organization's default size in Checklane, 4 vCPU until you change it, so RelayRunner always asks for a size. An organization runs up to 64 vCPUs at once, and jobs past that wait in Checklane's queue.",
+        a: "Linux x64 only, on Ubuntu 26.04 by default: checklane-2vcpu, -4vcpu, -8vcpu and -16vcpu, with 4 GB of memory a vCPU, priced per vCPU. Add -ubuntu-2404 for Ubuntu 24.04, which RelayRunner's auto sizes always do, like every other provider's. A bare checklane label is your organization's default size in Checklane, 4 vCPU until you change it, so RelayRunner always asks for a size. An organization runs up to 64 vCPUs at once, and jobs past that wait in Checklane's queue.",
       },
     ],
   },
@@ -219,6 +219,10 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
       {
         q: "Which runners does InstaBox's free plan run?",
         a: "Only instabox-medium (4 vCPU). Other sizes need a paid plan, and InstaBox leaves jobs for them queued until you have one.",
+      },
+      {
+        q: "Does InstaBox run macOS jobs?",
+        a: "Yes, on M6 Macs on every paid plan: instabox-macos (6 vCPU, 8 GB) at $0.04 a minute and instabox-macos-large (a whole Mac, 12 vCPU, 16 GB) at $0.08, billed per second with no minimum. The Free plan refuses macOS jobs and leaves them queued.",
       },
     ],
   },

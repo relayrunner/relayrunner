@@ -32,7 +32,13 @@ import {
   type RunnerKey,
   type RunnerStep,
 } from "@relayrunner/runner-order";
-import { HOSTED_PROVIDER_IDS, type HostedProviderId } from "@relayrunner/providers";
+import {
+  HOSTED_PROVIDER_IDS,
+  type HostedProviderId,
+  isSandboxProvider,
+  SANDBOX_PROVIDER_IDS,
+} from "@relayrunner/providers";
+import { useFlag } from "@/lib/use-flag";
 import { Link, useBlocker, useRouter } from "@tanstack/react-router";
 import {
   ArrowDownIcon,
@@ -71,7 +77,7 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/h
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { hasQuota, unavailableText, type AccountUsage } from "@/lib/actions-usage";
 import { capacity } from "@/lib/capacity";
-import { handoffText, unreachableText } from "@/lib/spend-caps";
+import { handoffText, nowhereToSpill, unreachableText } from "@/lib/spend-caps";
 import {
   counted,
   type DirectMinutes,
@@ -108,6 +114,7 @@ export function RunnerOrderEditor({
   machines,
   accounts,
   freeMinutes = {},
+  rejectedTokens = [],
   installedApps = null,
   spend = null,
   above = null,
@@ -134,6 +141,8 @@ export function RunnerOrderEditor({
    * null when it couldn't be read.
    */
   freeMinutes?: FreeMinutesByProvider;
+  /** Providers whose account link's token they stopped accepting. */
+  rejectedTokens?: readonly string[];
   /** The providers whose GitHub App the org has installed, or null when we can't tell. */
   installedApps?: HostedProviderId[] | null;
   /**
@@ -154,6 +163,9 @@ export function RunnerOrderEditor({
   const [items, setItems] = useState(() => withIds(order.steps));
   const steps = items.map((item) => item.step);
   const [status, setStatus] = useState<SaveStatus>({ kind: "idle" });
+  // "Add runner", opened from its button or from "Add a fallback" when nothing takes jobs after
+  // the caps. Picking a runner adds it at the end, past the last cap.
+  const [addOpen, setAddOpen] = useState(false);
   const dirty = JSON.stringify(steps) !== JSON.stringify(saved.steps);
   // Leaving with unsaved changes asks first: a reload or closed tab gets the browser's own prompt,
   // a link in the app gets ours. Picking another repo's order is a navigation too.
@@ -167,6 +179,9 @@ export function RunnerOrderEditor({
     installedApps,
   });
   const limits = limitAvailability(accounts);
+  // Every cloud step has a cap, so jobs past the last one have nowhere to go. Read from the order
+  // as edited, so the row comes and goes as caps and steps change.
+  const spill = nowhereToSpill(steps);
 
   function change(next: StepItem[]) {
     setItems(next);
@@ -227,6 +242,10 @@ export function RunnerOrderEditor({
     ? clouds.filter((id) => installedApps.includes(id))
     : clouds;
   const otherClouds = installedApps ? clouds.filter((id) => !installedApps.includes(id)) : [];
+  // Sandbox providers (Modal), where the runner starts in the workspace's own account. Prototype,
+  // behind `provider-modal`.
+  const sandboxOn = useFlag("provider-modal");
+  const sandboxes = sandboxOn ? SANDBOX_PROVIDER_IDS : [];
 
   return (
     <div className="grid gap-5">
@@ -267,6 +286,7 @@ export function RunnerOrderEditor({
                       limits={limits}
                       machines={machines}
                       freeMinutes={freeMinutes}
+                      tokenRejected={rejectedTokens.includes(step.key)}
                       spend={spend}
                       appMissing={appMissing(step.key, installedApps)}
                       onChange={(next) =>
@@ -281,12 +301,31 @@ export function RunnerOrderEditor({
                     />
                   ))}
                 </ol>
+                {spill && (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t bg-muted/40 py-1.5 pr-3 pl-[3.25rem] text-[11.5px]">
+                    <ArrowDownIcon aria-hidden className="size-3 text-run" />
+                    <p className="min-w-0 flex-1">
+                      <span className="block text-run">
+                        {spill.after}, jobs have nowhere to go.
+                      </span>
+                      <span className="block text-muted-foreground">
+                        They fail with "no eligible runner"
+                        {spill.machine ? " unless one of your machines is free" : ""}.
+                      </span>
+                    </p>
+                    {editable && (
+                      <Button size="xs" variant="outline" onClick={() => setAddOpen(true)}>
+                        Add a fallback
+                      </Button>
+                    )}
+                  </div>
+                )}
               </div>
             </SortableContext>
           </DndContext>
 
           {editable && (
-            <DropdownMenu>
+            <DropdownMenu open={addOpen} onOpenChange={setAddOpen}>
               <DropdownMenuTrigger asChild>
                 <Button
                   variant="ghost"
@@ -321,6 +360,16 @@ export function RunnerOrderEditor({
                   disabled={false}
                   onSelect={() => addStep("github")}
                 />
+                {sandboxes.length > 0 && <DropdownMenuSeparator />}
+                {sandboxes.map((id) => (
+                  <AddItem
+                    key={id}
+                    runner={id}
+                    note="Sandboxes in your own Modal account"
+                    disabled={steps.some((step) => step.key === id)}
+                    onSelect={() => addStep(id)}
+                  />
+                ))}
                 {connectedClouds.length > 0 && <DropdownMenuSeparator />}
                 {connectedClouds.map((id) => (
                   <AddItem key={id} runner={id} disabled={false} onSelect={() => addStep(id)} />
@@ -582,6 +631,7 @@ function StepRow({
   limits,
   machines,
   freeMinutes,
+  tokenRejected,
   spend,
   appMissing,
   onChange,
@@ -606,6 +656,8 @@ function StepRow({
   limits: LimitAvailability;
   machines: Machine[] | null;
   freeMinutes: FreeMinutesByProvider;
+  /** The provider stopped accepting its account link's token. */
+  tokenRejected: boolean;
   spend: Partial<Record<HostedProviderId, number>> | null;
   /** A hosted provider whose GitHub App the org doesn't have, so its runners never start. */
   appMissing: boolean;
@@ -627,7 +679,8 @@ function StepRow({
   const skip = verdict?.skip ?? null;
   const limited = "limit" in step && !!step.limit;
   const warning =
-    limited && isFreeMinutesProvider(step.key) ? freeMinutesWarning(step.key, free) : null;
+    (limited && isFreeMinutesProvider(step.key) ? freeMinutesWarning(step.key, free) : null) ??
+    (tokenRejected ? rejectedTokenWarning(step.key) : null);
   const account = githubAccount(accounts);
   const unapplied =
     limited &&
@@ -757,7 +810,12 @@ function StepRow({
                 {warning?.setUp && (
                   <>
                     {" "}
-                    <Link to="/settings/providers" className="text-go hover:text-go-hover">
+                    <Link
+                      to="/providers/$provider"
+                      params={{ provider: step.key }}
+                      search={{ view: "connection" }}
+                      className="text-go hover:text-go-hover"
+                    >
                       {warning.setUp}
                     </Link>
                   </>
@@ -821,7 +879,7 @@ function withoutSkipped(step: RunnerStep): RunnerStep {
 
 /** Whether a step is a hosted provider the org hasn't installed. False when we can't tell. */
 function appMissing(key: RunnerKey, installed: HostedProviderId[] | null) {
-  if (!installed || key === "machine" || key === "github") return false;
+  if (!installed || key === "machine" || key === "github" || isSandboxProvider(key)) return false;
   return !installed.includes(key);
 }
 
@@ -942,7 +1000,7 @@ function UsageCell({
       return <MinutesBar used={account.usedMinutes} quota={quota} />;
     return <Spent spent={billed} included={quota} />;
   }
-  const spent = spend ? (spend[step.key] ?? 0) : null;
+  const spent = spend && !isSandboxProvider(step.key) ? (spend[step.key] ?? 0) : null;
   if (isFreeMinutesProvider(step.key)) {
     const reason = free?.reason;
     if (cap.kind === "usd")
@@ -957,7 +1015,9 @@ function UsageCell({
     if (reason === "not_connected")
       return (
         <Link
-          to="/settings/providers"
+          to="/providers/$provider"
+          params={{ provider: step.key }}
+          search={{ view: "connection" }}
           className="text-xs whitespace-nowrap text-go hover:text-go-hover"
         >
           Connect to count minutes
@@ -1124,7 +1184,8 @@ type CapOptions = {
   /** "included" for GitHub's plan minutes, "free" for a provider's free tier. */
   noun: "included" | "free" | null;
 };
-type SetUp = "/settings/github" | "/settings/providers";
+/** Where to set it up: GitHub settings, or the provider page's Connection tab. */
+type SetUp = "/settings/github" | "connection";
 
 function capOptions(
   step: HostedStep | Extract<RunnerStep, { key: "github" }>,
@@ -1160,7 +1221,7 @@ function capOptions(
               blocked: free
                 ? `Connect ${label} to count its free minutes.`
                 : `${label}'s free minutes couldn't be read.`,
-              setUp: free ? "/settings/providers" : null,
+              setUp: free ? "connection" : null,
             },
       // Until spend past the free minutes is counted on its own, a dollar amount here would count
       // the free minutes too. A plan without free minutes has nothing to mix in.
@@ -1302,10 +1363,21 @@ function CapMenu({
       {!options.zero.allowed && options.zero.blocked ? (
         <span className="text-xs text-muted-foreground">
           {options.zero.blocked}{" "}
-          {options.zero.setUp && (
-            <Link to={options.zero.setUp} className="text-go hover:text-go-hover">
+          {options.zero.setUp === "connection" ? (
+            <Link
+              to="/providers/$provider"
+              params={{ provider: step.key }}
+              search={{ view: "connection" }}
+              className="text-go hover:text-go-hover"
+            >
               Set up
             </Link>
+          ) : (
+            options.zero.setUp && (
+              <Link to={options.zero.setUp} className="text-go hover:text-go-hover">
+                Set up
+              </Link>
+            )
           )}
         </span>
       ) : null}
@@ -1395,6 +1467,18 @@ function freeMinutesWarning(
       };
     }
   }
+}
+
+/** A step whose provider stopped accepting its token, whether or not the step has a limit. */
+function rejectedTokenWarning(key: RunnerKey): { text: string; setUp: string } {
+  const label = RUNNER_LABELS[key];
+  const lost =
+    key === "boat"
+      ? `so its start limits aren't read and the Router can't tell when ${label} runs out.`
+      : isFreeMinutesProvider(key)
+        ? "so its free minutes aren't counted."
+        : "so its usage isn't read.";
+  return { text: `${label} stopped accepting the token, ${lost}`, setUp: "Reconnect" };
 }
 
 /** "Groundbox's sponsored plan", or "Groundbox's plan" when the plan wasn't given. */

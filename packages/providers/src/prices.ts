@@ -144,6 +144,8 @@ export const RATES = {
     "instabox-large": "runner",
     "instabox-xlarge": "runner",
     "instabox-2xlarge": "runner",
+    "instabox-macos": "runner",
+    "instabox-macos-large": "runner",
   },
   lizard: {
     "lizard-small": "runner",
@@ -343,6 +345,11 @@ export const BASE_PRICES: PriceRow[] = [
   { provider: "instabox", rate: "instabox-large", usd: 0.068 / 60, from: "2026-11-17" },
   { provider: "instabox", rate: "instabox-xlarge", usd: 0.136 / 60, from: "2026-11-17" },
   { provider: "instabox", rate: "instabox-2xlarge", usd: 0.272 / 60, from: "2026-11-17" },
+  // InstaBox macOS CI jobs (M6) are per minute, billed per second with no Mac lease:
+  // instabox-macos (6/8) $0.04, instabox-macos-large (a whole Mac, 12/16) $0.08.
+  // https://instabox.sh/docs/use-cases/ci
+  { provider: "instabox", rate: "instabox-macos", usd: 0.04, from: "2026-12-08" },
+  { provider: "instabox", rate: "instabox-macos-large", usd: 0.08, from: "2026-12-08" },
   // Lizard: Sandbox prices, per hour small (2/4) $0.0162, medium (4/8) $0.0324, large (8/16)
   // $0.0648. https://lizard.build/ci
   { provider: "lizard", rate: "lizard-small", usd: 0.0162 / 60, from: "2026-11-18" },
@@ -617,6 +624,8 @@ const NAMED_RUNNERS: Partial<Record<string, RunnerSize>> = {
   "instabox-large": { vcpus: 8, memoryGb: 16 },
   "instabox-xlarge": { vcpus: 16, memoryGb: 32 },
   "instabox-2xlarge": { vcpus: 32, memoryGb: 64 },
+  "instabox-macos": { vcpus: 6, memoryGb: 8 },
+  "instabox-macos-large": { vcpus: 12, memoryGb: 16 },
   // https://lizard.build/ci (`-ubuntu-2404` follows the size)
   "lizard-small": { vcpus: 2, memoryGb: 4 },
   "lizard-medium": { vcpus: 4, memoryGb: 8 },
@@ -719,6 +728,7 @@ function groundboxRate(label: string): { rate: string; vcpus: number } | null {
 // The size-named runner a label asks for: `celesto` is micro, `instabox-medium-snapshot-x` medium.
 const namedRunner = (label: string) => {
   if (label === "celesto") return "celesto-micro";
+  if (/^instabox-macos-large(?:-|$)/.test(label)) return "instabox-macos-large";
   const [provider, size] = label.split("-");
   return `${provider}-${size}`;
 };

@@ -5,8 +5,9 @@
  * Before each hourly signals rollup (src/github/installation-tasks.ts), the installation reads the files
  * of its pull requests that ran lately and that have no row yet, or whose newest run is for a
  * commit other than the one read. Newest first, at most MAX_READS a run, so a first run over 30
- * days of pull requests catches up over a few hours instead of spending the installation's rate
- * limit at once. Only names are kept, folded into areas: never a file's contents.
+ * days of pull requests catches up over a few days' full reads instead of spending the
+ * installation's rate limit at once. Only names are kept, folded into areas: never a file's
+ * contents.
  */
 import { DAY_MS, LIVE_DAYS } from "../time.ts";
 import { and, desc, eq, gte, isNotNull, sql } from "drizzle-orm";
@@ -23,6 +24,9 @@ const paths = schema.pullRequestPaths;
 // Pull requests read per installation and run, and at once.
 const MAX_READS = 60;
 const PARALLEL_READS = 4;
+// How far back the hourly runs between full reads look: a few runs' worth, so a skipped or
+// failed hour is still covered.
+const RECENT_MS = 3 * 60 * 60_000;
 // Areas kept per pull request.
 const MAX_AREAS = 50;
 
@@ -84,8 +88,11 @@ export async function syncPullRequestPaths(
   installationId: number,
   now = Date.now(),
 ) {
-  // The days the rollup counts single jobs over.
-  const since = new Date(now - LIVE_DAYS * DAY_MS);
+  // The days the rollup counts single jobs over, once a day per installation (at an hour of its
+  // own, so the full reads don't line up). The other hourly runs only look at runs updated lately:
+  // the 30-day read costs D1 up to tens of thousands of rows for a busy installation.
+  const fullRead = new Date(now).getUTCHours() === installationId % 24;
+  const since = new Date(now - (fullRead ? LIVE_DAYS * DAY_MS : RECENT_MS));
   // Each pull request's newest run: SQLite takes the bare columns from the max() row.
   const newest = db
     .select({

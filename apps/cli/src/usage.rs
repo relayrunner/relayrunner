@@ -21,7 +21,7 @@ pub struct Reading {
 pub enum Source {
     /// The runner process and everything under it, on this machine.
     Tree { pid: u32, cpus: u32, memory_mb: u64 },
-    /// A VM, read with `container stats`.
+    /// A VM or sandbox, read with `container stats` on a Mac and `docker stats` on Linux.
     Vm {
         name: String,
         cpus: u32,
@@ -46,6 +46,15 @@ impl Source {
             Source::Tree { pid, cpus, .. } => {
                 let output = sys::run("ps", &["-A", "-o", "pid=,ppid=,%cpu=,rss="]).await?;
                 tree_reading(&output, *pid, *cpus)
+            }
+            Source::Vm { name, cpus, .. } if cfg!(target_os = "linux") => {
+                let output = sys::run(
+                    &crate::isolated::container_command(),
+                    &["stats", "--no-stream", "--format", "{{json .}}", name],
+                )
+                .await?;
+                let (cpu, memory_bytes) = crate::isolated::linux::stats_reading(&output, *cpus)?;
+                Some(Reading { cpu, memory_bytes })
             }
             Source::Vm { name, cpus, .. } => {
                 let output = sys::run(

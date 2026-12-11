@@ -111,7 +111,7 @@ describe("auto jobs", () => {
     const first = await autoPick(db, { ...job, context: context() });
     expect(first.size).toBe(2);
     expect(first.inputs.blacksmith).toEqual(["blacksmith-2vcpu-ubuntu-2404"]);
-    expect(first.inputs.github).toEqual(["ubuntu-latest"]);
+    expect(first.inputs.github).toEqual(["ubuntu-24.04"]);
     expect(first.inputs.machine).toEqual(["self-hosted"]);
 
     const listed = await testing.call(env, `/workspaces/${workspace.id}/auto-jobs`, jar);
@@ -424,6 +424,6 @@ describe("shaped relays", () => {
       private: false,
       context: { ...context(), shape: { cpus: 4 } },
     });
-    expect(picked.inputs.github).toEqual(["ubuntu-latest"]);
+    expect(picked.inputs.github).toEqual(["ubuntu-24.04"]);
   });
 });

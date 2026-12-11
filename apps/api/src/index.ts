@@ -7,6 +7,8 @@ import { checkDeadLetterGrowth } from "./ingest/dead-letter-alert.ts";
 import { createDb, type Db } from "./db/index.ts";
 import type { Env } from "./env.ts";
 import { purgeOldJobTimings } from "./ingest/job-timings.ts";
+import { rebuildJobCounts } from "./ingest/job-counts.ts";
+import { rebuildRunnerWaits } from "./ingest/runner-waits.ts";
 import { loadCatalog } from "./providers/catalog/provider-catalog.ts";
 import { sendOperatorDigests } from "./operator/operator-digest.ts";
 import { enqueueWeeklyDigests } from "./reports/weekly-digest.ts";
@@ -43,6 +45,9 @@ import { wellKnown } from "./auth/well-known.ts";
 
 export { ContainerRunner } from "./durable-objects/container-runner.ts";
 export { BlacksmithSyncer } from "./durable-objects/blacksmith-syncer.ts";
+export { ModalLauncher } from "./durable-objects/modal-launcher.ts";
+// The Durable Object binding keeps the name it had when Modal was the only sandbox provider.
+export { SandboxRunner as ModalRunner } from "./durable-objects/sandbox-runner.ts";
 export { LintRunner } from "./durable-objects/lint-runner.ts";
 export { MachineLink } from "./durable-objects/machine-link.ts";
 export { PickRunner } from "./durable-objects/pick-runner.ts";
@@ -130,6 +135,8 @@ export default {
           : {
               checkDeadLetterGrowth: checkDeadLetterGrowth(env),
               purgeOldJobTimings: purgeOldJobTimings(db, at.getTime(), archive),
+              rebuildJobCounts: rebuildJobCounts(db, at.getTime()),
+              rebuildRunnerWaits: rebuildRunnerWaits(db, at.getTime()),
               purgeOldWorkflowRuns: purgeOldWorkflowRuns(db, at.getTime(), archive),
               purgeOldActivity: purgeOldActivity(db),
               syncSpendInstallations: syncSpendInstallations(env, at),

@@ -25,6 +25,7 @@ import {
   SAMPLE_HISTORY_WORKFLOWS,
   SAMPLE_WORKFLOWS,
   sampleEvaluation,
+  sampleAllEvaluations,
   sampleEvaluations,
   sampleFailedEvaluation,
 } from "./evaluations";
@@ -52,7 +53,7 @@ import { sampleLogBucket, sampleTelemetry } from "./telemetry";
 import { sampleActivityOptions, sampleActivityPage } from "./activity";
 import { sampleJobRuns } from "./job-runs";
 import { samplePullRequests } from "./pull-requests";
-import { sampleCheckSavings, sampleUsageReport } from "./usage";
+import { sampleCheckSavings, samplePlanUsage, sampleUsageReport } from "./usage";
 import {
   sampleProviderSpend,
   sampleRouterConnections,
@@ -87,7 +88,12 @@ const SAMPLE_TRUST: Record<string, Pick<CatalogProvider, "trust" | "compliance">
     compliance: { ...NO_COMPLIANCE, operatingSince: "2026-08", region: "eu" },
   },
 };
-const SAMPLE_CATALOG = BASE_CATALOG.map((p) => ({ ...p, ...SAMPLE_TRUST[p.id] }));
+const SAMPLE_CATALOG = BASE_CATALOG.map((p) => ({
+  ...p,
+  ...SAMPLE_TRUST[p.id],
+  // Modal is live in the sample workspace's catalog, as an operator sets it.
+  ...(p.id === "modal" ? { status: "live" as const } : {}),
+}));
 
 type Answer = (match: RegExpMatchArray, query: URLSearchParams) => unknown;
 
@@ -153,6 +159,7 @@ const ANSWERS: [RegExp, Answer][] = [
   ],
   [/^\/usage$/, (_, q) => sampleUsageReport(daysOf(q))],
   [/^\/usage\/checks$/, (_, q) => sampleCheckSavings(daysOf(q))],
+  [/^\/usage\/plan$/, () => samplePlanUsage()],
   [/^\/usage\/breakdown$/, (_, q) => sampleBreakdown(q, windowOf(q))],
   [/^\/usage\/flow$/, (_, q) => sampleRouterFlow(windowOf(q))],
   [/^\/usage\/pull-requests$/, (_, q) => samplePullRequests(windowOf(q), q)],
@@ -191,6 +198,7 @@ const ANSWERS: [RegExp, Answer][] = [
     (_, q) => sampleWorkspaceJobs(q.get("range") as WorkspaceRange),
   ],
   [/^\/admin\/workspaces\/([^/]+)\/rate-limit$/, () => sampleWorkspaceRateLimit()],
+  [/^\/admin\/workspaces\/([^/]+)\/plan$/, () => samplePlanUsage()],
   [/^\/admin\/workspaces\/([^/]+)$/, ([, id]) => sampleAdminWorkspace(id!)],
   [
     /^\/admin\/workspaces\/([^/]+)\/jobs$/,
@@ -216,7 +224,12 @@ const ANSWERS: [RegExp, Answer][] = [
     /^\/evaluations\/recent$/,
     (_, q) => ({
       evaluations:
-        sampleParam() === "none" ? [] : sampleEvaluations(q.get("provider") ?? "blacksmith"),
+        sampleParam() === "none"
+          ? []
+          : q.get("all")
+            ? sampleAllEvaluations(q.get("provider") ?? "blacksmith")
+            : sampleEvaluations(q.get("provider") ?? "blacksmith"),
+      more: false,
     }),
   ],
   [/^\/evaluations\/([^/]+)$/, ([, id]) => sampleEvaluationById(decodeURIComponent(id!))],
@@ -237,7 +250,10 @@ const ANSWERS: [RegExp, Answer][] = [
   [/^\/providers\/([^/]+)$/, ([, provider], q) => sampleProviderReport(provider!, daysOf(q))],
   [
     /^\/providers$/,
-    (_, q) => sampleProvidersOverview(daysOf(q), { per: (q.get("per") ?? "day") as ChartPer }),
+    (_, q) =>
+      sampleParam() === "new"
+        ? { ...sampleProvidersOverview(daysOf(q)), providers: [] }
+        : sampleProvidersOverview(daysOf(q), { per: (q.get("per") ?? "day") as ChartPer }),
   ],
   [/^\/job-times$/, (_, q) => sampleJobTimes(daysOf(q))],
   [
@@ -258,7 +274,7 @@ const ANSWERS: [RegExp, Answer][] = [
   [/^\/job-times\/types$/, (_, q) => sampleJobTypeTimes(daysOf(q))],
   [/^\/job-times\/runner$/, (_, q) => sampleRunnerReport(q.get("key") ?? "", windowOf(q))],
   // The site's screenshots leave out build-01, a one-slot GitHub runner.
-  [/^\/machines$/, () => ({ machines: siteMachines(), others: [] })],
+  [/^\/machines$/, () => ({ machines: sampleParam() === "new" ? [] : siteMachines(), others: [] })],
   [/^\/machines\/mine$/, () => ({ machines: SAMPLE_MACHINES })],
   [/^\/workspaces\/current\/setup$/, () => ({ runners: SAMPLE_MACHINES.length > 0, routed: true })],
   [
@@ -319,6 +335,37 @@ const ANSWERS: [RegExp, Answer][] = [
       ),
   ],
   [/^\/telemetry$/, () => sampleTelemetry()],
+  [
+    /^\/modal$/,
+    // `?sample=modal-connect`: no token saved yet.
+    () => ({
+      connected: sampleParam() !== "modal-connect",
+      tokenId: sampleParam() === "modal-connect" ? null : "ak-sample1234",
+      secretHint: sampleParam() === "modal-connect" ? null : "9f3a",
+      environment: null,
+      image: sampleParam() === "modal-connect" ? null : "acme-ci:v3",
+      imageSource: sampleParam() === "modal-connect" ? null : "modal",
+      maxSandboxes: 5,
+    }),
+  ],
+  [
+    /^\/modal\/environments$/,
+    () => ({
+      items: [
+        { name: "main", default: true },
+        { name: "ci", default: false },
+      ],
+    }),
+  ],
+  [
+    /^\/modal\/images$/,
+    () => ({
+      items: [
+        { name: "acme-ci:v3", updatedAt: Date.now() / 1000 - 3600 },
+        { name: "acme-ci:v2", updatedAt: Date.now() / 1000 - 9 * 86400 },
+      ],
+    }),
+  ],
   [/^\/log-bucket$/, () => sampleLogBucket()],
   [/^\/workspaces\/[^/]+\/runner-order$/, (_, q) => sampleRunnerOrder(q.get("repo"))],
   // Boat's Evaluate page: `?sample=boat-connect` not connected yet, `?sample=boat-trial` connected
@@ -334,7 +381,10 @@ const ANSWERS: [RegExp, Answer][] = [
           ? []
           : sampleParam() === "personal"
             ? null
-            : [...HOSTED_PROVIDER_IDS],
+            : // A few left out, so the Providers page shows some runner clouds not connected.
+              HOSTED_PROVIDER_IDS.filter(
+                (id) => !["latchkey", "monkci", "starsling", "warpbuild", "celesto"].includes(id),
+              ),
     }),
   ],
   [/^\/workspaces\/[^/]+\/route-outcomes$/, () => sampleRouteOutcomes()],
@@ -363,6 +413,30 @@ const CHANGES: [RegExp, (body: Record<string, unknown>) => unknown][] = [
   [/^\/evaluations$/, (body) => ({ id: `sample:${body.provider}` })],
   // A listing or price file edit comes back saved.
   [/^\/provider-account$/, (body) => sampleProviderAccount(body)],
+  // Saving the Modal token or its sandbox settings comes back saved (never with the secret).
+  [
+    /^\/modal$/,
+    (body) =>
+      body.tokenId
+        ? {
+            connected: true,
+            tokenId: body.tokenId,
+            secretHint: null,
+            environment: body.environment ?? null,
+            image: body.image ?? null,
+            imageSource: body.imageSource ?? null,
+            maxSandboxes: body.maxSandboxes ?? 5,
+          }
+        : {
+            connected: false,
+            tokenId: null,
+            secretHint: null,
+            environment: null,
+            image: null,
+            imageSource: null,
+            maxSandboxes: 5,
+          },
+  ],
   [/^\/provider-account\/check$/, () => sampleProviderAccount()],
   [/^\/provider-account\/compliance$/, (body) => sampleProviderAccount({ compliance: body })],
 ];
@@ -489,6 +563,7 @@ function sampleBoatReadiness(sample: string | null) {
             { fullName: "acme/api", private: true, status: "ok" },
             { fullName: "acme/web", private: true, status: "ok" },
           ],
+          allowPublicRepos: false,
         }
       : null,
     unreachable: false,

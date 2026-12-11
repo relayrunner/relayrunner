@@ -25,7 +25,8 @@ No. Each runner keeps its own caches, and they work as they do today. The relay 
 
 - **`actions/cache`** saves to GitHub, so GitHub-hosted runners and your own machines can all restore it. Some hosted providers keep it on their own storage instead, and those caches stay with that provider.
 - **A Mac with Apple silicon** runs each job in a fresh VM, but each repo keeps its tool caches, such as npm's or Cargo's, and its Docker images on the Mac between jobs. Only jobs from the default branch save to them. See [Tool caches](/docs/runners/self-hosted#tool-caches).
-- **Linux machines and Intel Macs** start each job in a clean work folder, but caches in your home folder, such as npm's or Cargo's, stay between jobs.
+- **A Linux machine with the sandbox** keeps tool caches per repo the same way, but its Docker starts empty for every job. See [Isolated jobs on Linux](/docs/runners/self-hosted#isolated-jobs-on-linux).
+- **Intel Macs, and Linux machines without the sandbox,** start each job in a clean work folder, but caches in your home folder, such as npm's or Cargo's, stay between jobs.
 
 A job that moves to a different runner may start with a cold cache. To keep it warm, keep the job on one provider with [Try first](/docs/reference/relay-inputs#auto-sizes).
 
@@ -47,7 +48,7 @@ On a Mac, no: [RelayRunner for Mac](/docs/get-started/mac-app) keeps it online f
 
 ## Can a job read the files on my computer?
 
-On a Mac with Apple silicon, no. Each job runs in its own Linux VM that sees none of your files. On Linux and Intel Macs a job runs as you, like on any self-hosted runner, so route jobs only from repos you trust. See [Security](/docs/reference/security).
+On a Mac with Apple silicon, no. Each job runs in its own Linux VM that sees none of your files. On Linux, after `relayrunner sandbox setup`, each job runs in its own sandbox that sees none of your files either. On Intel Macs, and on Linux without the sandbox, a job runs as you, like on any self-hosted runner, so route jobs only from repos you trust. See [Security](/docs/reference/security).
 
 ## Does it work with public repositories?
 
@@ -61,9 +62,9 @@ Not yet. Machines can be macOS or Linux, on x64 or ARM64.
 
 Not yet. It works with organizations and personal accounts on github.com.
 
-## Can a job run on several machines at once, like a matrix?
+## Can I route a matrix job?
 
-Not through one relay. Each relay routes one job, so matrix jobs aren't routed. Give separate jobs their own relays.
+Yes, on hosted runners. List the job under the relay's [`jobs`](/docs/reference/relay-inputs#several-jobs-from-one-relay) input with a `count`, and each leg gets its own runner. Self-hosted machines don't take matrix legs yet. For a matrix job that only runs on your own runners, put their labels straight in `runs-on`, and GitHub hands each leg to the first free runner.
 
 ## Can my teammates' jobs run on my laptop?
 

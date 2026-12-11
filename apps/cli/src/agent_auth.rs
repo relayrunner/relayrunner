@@ -198,14 +198,20 @@ fn show_code(url: &str, code: &str) {
     login::open_browser(url);
 }
 
-/// Linux and Intel Macs always run jobs on the host (isolated::unsupported_reason), so a saved
-/// runner sign-in there means jobs can read `agent.json`. Apple silicon runs them in VMs unless
-/// connected with --no-isolated or --macos, which isn't recorded, so it gets no warning.
-fn runner_warning(machine_file: &Path, os: &str, arch: &str) -> Option<&'static str> {
+/// Intel Macs always run jobs on the host, and Linux does until `relayrunner sandbox setup`, so a
+/// saved runner sign-in there means jobs can read `agent.json`. Apple silicon and sandboxed Linux
+/// run them apart unless connected with --no-isolated or --macos, which isn't recorded, so they
+/// get no warning.
+fn runner_warning(
+    machine_file: &Path,
+    os: &str,
+    arch: &str,
+    sandboxed: bool,
+) -> Option<&'static str> {
     if !machine_file.try_exists().unwrap_or(true) {
         return None;
     }
-    (os == "linux" || (os == "macos" && arch == "x86_64")).then_some(
+    ((os == "linux" && !sandboxed) || (os == "macos" && arch == "x86_64")).then_some(
         "Warning: This machine runs jobs on the host, so they can use the CLI's sign-in once Allow changes is on. Turn Allow changes off or disconnect in Settings › Agents.",
     )
 }
@@ -288,6 +294,7 @@ fn sign_in(file: &Path, server: &str, saved: Option<&str>) -> Result<Session, Er
                     &file.with_file_name("machine.json"),
                     std::env::consts::OS,
                     std::env::consts::ARCH,
+                    crate::isolated::linux::sandbox_registered(),
                 ) {
                     eprintln!("{warning}");
                 }
@@ -454,7 +461,7 @@ mod tests {
             ("macos", "x86_64"),
             ("macos", "aarch64"),
         ] {
-            assert_eq!(runner_warning(&file, os, arch), None);
+            assert_eq!(runner_warning(&file, os, arch, false), None);
         }
         std::fs::write(&file, "{}").unwrap();
         let host_warning = "Warning: This machine runs jobs on the host, so they can use the CLI's sign-in once Allow changes is on. Turn Allow changes off or disconnect in Settings › Agents.";
@@ -463,9 +470,10 @@ mod tests {
             ("linux", "x86_64"),
             ("macos", "x86_64"),
         ] {
-            assert_eq!(runner_warning(&file, os, arch), Some(host_warning));
+            assert_eq!(runner_warning(&file, os, arch, false), Some(host_warning));
         }
-        assert_eq!(runner_warning(&file, "macos", "aarch64"), None);
+        assert_eq!(runner_warning(&file, "macos", "aarch64", false), None);
+        assert_eq!(runner_warning(&file, "linux", "x86_64", true), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

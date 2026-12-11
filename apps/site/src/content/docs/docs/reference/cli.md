@@ -90,7 +90,7 @@ Signs this machine in and exits, without putting it online. For agents and scrip
 relayrunner whoami [--json]
 ```
 
-Shows the machine, the workspaces it's in, who enrolled it, its sharing setting and whether it's online.
+Shows the machine, the workspaces it's in, who enrolled it, its sharing setting and whether it's online. It also lists any workspace that stopped sending jobs to the machine after one ran out of disk or several failed in setup.
 
 ## `init`
 
@@ -202,13 +202,13 @@ relayrunner blacksmith connect
 relayrunner blacksmith connect --workspace acme   # when you run more than one workspace
 ```
 
-Connects your Blacksmith organization so Settings › Providers shows its real usage: billable minutes and cost per day, and each job's billable minutes. You must own or administer the workspace, and the computer must be signed in (`relayrunner login`).
+Connects your Blacksmith organization so the Connection tab on Blacksmith's provider page shows its real usage: billable minutes and cost per day, and each job's billable minutes. You must own or administer the workspace, and the computer must be signed in (`relayrunner login`).
 
 The command runs `blacksmith org-token create`, which opens your browser. Approve it as an admin of the Blacksmith organization, for the GitHub organization your workspace is on. A token for any other organization is refused.
 
 Only the token goes to RelayRunner, where it's stored encrypted. The command never reads Blacksmith's saved credentials. If Blacksmith's CLI isn't installed, the command offers to download it into `~/.relayrunner/bin`, checked against the SHA-256 Blacksmith publishes (`--yes` skips the question).
 
-To disconnect, remove the connection in Settings › Providers, then revoke the token with `blacksmith org-token revoke <id>`.
+To disconnect, click Remove on Blacksmith's Connection tab (**Providers › Blacksmith › Connection**), then revoke the token with `blacksmith org-token revoke <id>`.
 
 ## `feedback`
 

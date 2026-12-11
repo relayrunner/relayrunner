@@ -7,14 +7,14 @@
 // at a full hour or day window it pauses the job instead.
 //
 // The count comes from Boat's own `GET /api/v1/limits`, read with the workspace's Boat connection
-// (Settings › Providers). Without one, with a key Boat refuses, or when the read fails, the step
+// (the provider page's Connection tab). Without one, with a key Boat refuses, or when the read fails, the step
 // takes the job as it always has: a missing number shouldn't stall CI.
 import type { StartLimit, StartWindow } from "@relayrunner/activity";
 import { and, eq } from "drizzle-orm";
 import { type Db, schema } from "../../db/index.ts";
 import { errorMessage } from "../../errors.ts";
 import { boatLimits, type StartsLeft } from "./billing/boat.ts";
-import { ProviderAuthError } from "./billing/index.ts";
+import { type AdapterContext, ProviderAuthError } from "./billing/index.ts";
 import { connectionBearer, type OAuthEnv } from "./boat-oauth.ts";
 import { log } from "../../log.ts";
 
@@ -22,13 +22,30 @@ import { log } from "../../log.ts";
 export const PAUSING_WINDOWS: readonly StartWindow[] = ["hour", "day"];
 
 /** The workspace's Boat starts left, or null when there's no connection to ask or the read fails. */
-export async function readBoatStarts(
+export function readBoatStarts(
   env: OAuthEnv,
   db: Db,
   workspaceId: string,
   fetcher: typeof fetch = fetch,
   now = new Date(),
 ): Promise<StartsLeft | null> {
+  return readWithBoat(env, db, workspaceId, "limits", boatLimits, fetcher, now);
+}
+
+/**
+ * `read` with the workspace's Boat connection, or null when there's none, its key was refused, or
+ * the read fails. A key Boat refuses is marked so, and the provider page's Connection tab then says
+ * it stopped working.
+ */
+export async function readWithBoat<T>(
+  env: OAuthEnv,
+  db: Db,
+  workspaceId: string,
+  what: "ci" | "limits",
+  read: (ctx: AdapterContext) => Promise<T>,
+  fetcher: typeof fetch = fetch,
+  now = new Date(),
+): Promise<T | null> {
   const connections = schema.providerConnection;
   const key = and(eq(connections.workspaceId, workspaceId), eq(connections.provider, "boat"));
   const [connection] = await db
@@ -40,11 +57,13 @@ export async function readBoatStarts(
   if (!connection || connection.failure === "token_rejected") return null;
   try {
     const token = await connectionBearer(env, db, workspaceId, "boat", connection.token, fetcher);
-    return await boatLimits({ token, options: {}, fetch: fetcher });
+    return await read({ token, options: {}, fetch: fetcher });
   } catch (error) {
-    log.warn("provider.boat_limits_unreadable", "boat limits unreadable", { workspaceId, error });
+    log.warn(`provider.boat_${what}_unreadable` as const, `boat ${what} unreadable`, {
+      workspaceId,
+      error,
+    });
     if (error instanceof ProviderAuthError)
-      // Settings › Providers then says the key stopped working.
       await db
         .update(connections)
         .set({

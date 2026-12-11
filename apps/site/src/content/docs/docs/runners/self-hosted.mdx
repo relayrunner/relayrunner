@@ -22,7 +22,8 @@ Jobs run in GitHub's official runner, set up fresh for each job. The machine nee
 Where a job runs depends on the machine:
 
 - **On a Mac with Apple silicon**, each job runs in its own Linux VM, away from your files. See [Isolated jobs on a Mac](#isolated-jobs-on-a-mac).
-- **On Linux or an Intel Mac**, jobs run on the machine itself, as the user who started `connect`.
+- **On Linux**, each job runs in its own sandbox once you've run `relayrunner sandbox setup`, away from your files. Until then, jobs run on the machine itself. See [Isolated jobs on Linux](#isolated-jobs-on-linux).
+- **On an Intel Mac**, jobs run on the machine itself, as the user who started `connect`.
 
 The dashboard's **Runners** page shows each connected machine, the jobs running on it and anything that needs you, like a machine that went offline with jobs waiting. Each running job shows about how long it has left, based on its usual time on that runner, and turns orange once it's clearly slower than usual.
 
@@ -74,7 +75,7 @@ A machine runs up to 2 jobs at once when it has 8 or more CPU cores, otherwise 1
 
 On a Mac with Apple silicon, each job runs in its own Linux VM. The VM sees none of your files, can reach the internet but not your Mac or your local network, and is deleted when the job ends.
 
-You need macOS 26 and Apple's [container](https://github.com/apple/container/releases) tool, started once with `container system start`. Without it, `connect` still works: jobs run on the Mac itself, where they can read your files, and `connect` tells you so each time it starts.
+You need macOS 26 and Apple's [container](https://github.com/apple/container/releases) tool, started once with `container system start`. When `connect` finds it missing or stopped, it offers to open the download page or start it for you. Without it, `connect` still works: jobs run on the Mac itself, where they can read your files, and `connect` tells you so each time it starts.
 
 The first run takes a couple of minutes to prepare the image jobs start from. After that a VM starts in a few seconds.
 
@@ -136,6 +137,42 @@ npx relayrunner connect --no-isolated
 
 `~/.relayrunner/isolated.log` has the details. It records the VM commands and their results, never a job's output or credentials, so it's safe to share. `connect` removes the images it downloaded for older runner versions, so they don't fill your disk.
 
+## Isolated jobs on Linux
+
+On Linux, each job runs in its own [gVisor](https://gvisor.dev) sandbox, started through Docker. The sandbox sees none of your files, can reach the internet but not the machine or your local network, and is deleted when the job ends.
+
+You need Docker. Set the sandbox up once:
+
+```sh
+npx relayrunner sandbox setup
+```
+
+It asks for your password, installs gVisor, registers it with Docker and adds a firewall that keeps jobs off the machine and your network. `connect` also offers to run it the first time it finds no sandbox. `relayrunner sandbox` shows whether it's set up. Without it, `connect` still works: jobs run on the machine itself, where they can read your files, and `connect` tells you so each time it starts.
+
+The first run takes a couple of minutes to prepare the image jobs start from. After that a sandbox starts in under a second.
+
+### What's in the sandbox
+
+The sandbox has the same tools as a VM on a Mac: Git and Git LFS, Docker with Compose and Buildx, Node with npm, Python with pip, compilers and `make`, `curl`, `wget`, `jq`, `zip` and the `gh` CLI, built for the machine's architecture. Jobs with `services:` or `container:` run too, and so do `sudo apt-get install`, the `setup-*` actions and Playwright.
+
+gVisor handles each system call itself rather than passing it to the machine's kernel, so steps that touch many small files, such as `npm install`, take up to twice as long as on the machine itself. Steps that mostly compute run at the same speed.
+
+### Size, network and caches
+
+These work as they do on a Mac:
+
+- Each sandbox gets an even share of the cores and of half the memory, or the size you set with `--cpus` and `--memory`. See [The size of each job](#the-size-of-each-job).
+- Each job slot has its own network. `--local-network` lets jobs reach your local network. See [Your network](#your-network).
+- Each repo keeps its tool caches in `~/.relayrunner/cache`, and only default-branch jobs save to them. See [Tool caches](#tool-caches).
+
+Docker in the sandbox starts empty for every job, as it does on a hosted runner, so a job pulls its images and builds its layers each time.
+
+The firewall that `sandbox setup` adds stays on after a restart. `relayrunner firewall off` removes it and `relayrunner firewall on` adds it back.
+
+### Run jobs on the machine itself
+
+`--no-isolated` runs every job on the machine, as you, with the tools you have installed. Jobs can read your files, so route them only from repos you trust.
+
 ## Remove a machine
 
 Remove it from the Runners page. You can remove your own machines; owners and admins can remove any. When someone leaves a workspace, their machines stay theirs and stop taking its jobs.
@@ -147,6 +184,8 @@ If you already run self-hosted runners, you can route jobs to them as they are, 
 A runner registered on a repo only takes that repo's jobs. The list checks up to 100 private repos. If you have more, type a repo's name in the dialog to look there.
 
 Added runners are shared runners. They share the self-hosted step with personal runners, and are picked the same way: online, idle, and with every label in the relay's `machine` input. Removing one from RelayRunner leaves it registered on GitHub.
+
+Pausing an added runner also takes RelayRunner's labels off it on GitHub, so it gets no new jobs. A job already queued for it that hasn't started fails with the reason, and with [automatic retries](/docs/concepts/routing#automatic-retries) on, the Router routes it again. Resuming puts the label back.
 
 ## Public repos
 

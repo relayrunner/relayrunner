@@ -27,6 +27,8 @@ import {
   Zap,
   TriangleAlert,
   Store,
+  KeyRound,
+  Tags,
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { GithubUser, shortSha } from "@/components/commit";
@@ -48,6 +50,7 @@ import {
   type ActivityStarters,
 } from "@/lib/activity";
 import { minutes, money, type FreeCheckSavings } from "@/lib/usage";
+import { typeLabel } from "@/lib/job-types";
 import { failureText, jobNames, walkSummary } from "@/lib/route-walk";
 import { formatDateTime } from "@/lib/time-zone";
 
@@ -137,6 +140,12 @@ function settingsSentence(item: ActivityItem) {
       ];
       return `set ${name} to ${parts.join(", ")}`;
     }
+    case "settings.job_type": {
+      const { job, repository, jobType } = item.data;
+      return jobType === null
+        ? `cleared the job type of ${repository} › ${job}`
+        : `set the job type of ${repository} › ${job} to ${typeLabel(jobType).toLowerCase()}`;
+    }
     case "settings.retries":
       return item.data.enabled
         ? `turned on automatic retries, up to ${item.data.max} per run`
@@ -153,6 +162,8 @@ function settingsSentence(item: ActivityItem) {
       return item.data.enabled
         ? `let ${item.data.client} change settings`
         : `stopped ${item.data.client} changing settings`;
+    case "settings.agent_platform":
+      return `let agents from ${item.data.client} sign in`;
     case "settings.job_logs":
       return item.data.logs === "off"
         ? "stopped sending job logs"
@@ -176,6 +187,14 @@ function settingsSentence(item: ActivityItem) {
           return `hid ${name} from the Providers page`;
       }
       return "";
+    }
+    case "settings.provider_connection": {
+      const name = providerInfo(item.data.provider).name;
+      return {
+        connected: `connected ${name}`,
+        replaced: `replaced ${name}'s token`,
+        removed: `disconnected ${name}`,
+      }[item.data.change];
     }
     case "settings.log_destination": {
       const { target, change, name } = item.data;
@@ -223,15 +242,18 @@ const EVENT_ICONS = {
   "settings.runner_order_removed": ListOrdered,
   "settings.auto_size": Cpu,
   "settings.job_size": Cpu,
+  "settings.job_type": Tags,
   "settings.retries": RotateCw,
   "settings.ai": Sparkles,
   "settings.ai_answers_deleted": Trash2,
   "settings.skip_unhealthy": SkipForward,
   "settings.agent_writes": Bot,
+  "settings.agent_platform": Bot,
   "settings.job_logs": ScrollText,
   "settings.log_bucket": Archive,
   "settings.log_destination": Archive,
   "settings.provider_listing": Store,
+  "settings.provider_connection": KeyRound,
 } as const;
 
 const ICON = "size-3.5 shrink-0";

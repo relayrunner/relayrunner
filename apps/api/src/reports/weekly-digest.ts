@@ -20,7 +20,7 @@ import type {
 import { isUnreadReason } from "@relayrunner/email";
 import { providerName, providerOfEnvironment } from "@relayrunner/providers";
 import { and, eq, gte, isNull, lt, sql } from "drizzle-orm";
-import { type Db, createDb, schema } from "../db/index.ts";
+import { type Db, createDb, createReplicaDb, schema } from "../db/index.ts";
 import { workspaceRecipients } from "../notifications.ts";
 import { sendEmail } from "../email.ts";
 import type { Env } from "../env.ts";
@@ -101,7 +101,7 @@ export async function enqueueWeeklyDigests(env: Env, at: Date) {
 
 /** Reads one workspace's week and emails it to the owners and admins who want it. */
 export async function sendWeeklyDigest(env: Env, workspaceId: string, from: number) {
-  const db = createDb(env.DB);
+  const db = createReplicaDb(env.DB);
   const [workspace] = await db
     .select({ name: schema.workspace.name, slug: schema.workspace.slug })
     .from(schema.workspace)

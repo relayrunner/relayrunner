@@ -1,5 +1,5 @@
 // Usage and free-check savings for the dev preview (lib/sample/answers.ts).
-import type { FreeCheckSavings, UsageReport, UsageRow } from "@/lib/usage";
+import type { FreeCheckSavings, PlanUsage, UsageReport, UsageRow } from "@/lib/usage";
 
 const TOTAL_KEYS = [
   "jobs",
@@ -118,5 +118,24 @@ export function sampleCheckSavings(days: number): FreeCheckSavings {
       { repository: "acme/app", private: true, checks: app, savedCost: app * perMinute },
       { repository: "acme/docs", private: false, checks: docs, savedCost: 0 },
     ],
+  };
+}
+
+/** A free workspace partway through the month. */
+export function samplePlanUsage(): PlanUsage {
+  const now = new Date();
+  return {
+    plan: "free",
+    name: "Free",
+    endsAt: null,
+    ownLimits: false,
+    limits: { relaysPerMinute: 600, relaysPerDay: 10_000, jobsPerMonth: null },
+    meter: {
+      month: now.toISOString().slice(0, 7),
+      relays: 41_280,
+      relaysToday: 3_412,
+      routedJobs: 38_904,
+      storedJobs: 126_450,
+    },
   };
 }

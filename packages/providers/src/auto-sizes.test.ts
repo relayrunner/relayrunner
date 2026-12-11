@@ -38,11 +38,11 @@ describe("labelForSize", () => {
     ["lizard", 2, "lizard-small-ubuntu-2404"],
     ["lizard", 8, "lizard-large-ubuntu-2404"],
     ["lizard", 16, null],
-    ["groundbox", 2, "groundbox-2vcpu"],
-    ["groundbox", 16, "groundbox-16vcpu"],
+    ["groundbox", 2, "groundbox-2vcpu-ubuntu-2404"],
+    ["groundbox", 16, "groundbox-16vcpu-ubuntu-2404"],
     ["groundbox", 32, null],
-    ["checklane", 2, "checklane-2vcpu"],
-    ["checklane", 6, "checklane-8vcpu"],
+    ["checklane", 2, "checklane-2vcpu-ubuntu-2404"],
+    ["checklane", 6, "checklane-8vcpu-ubuntu-2404"],
     ["checklane", 32, null],
     ["avrea", 6, "avrea-ubuntu-24.04-8-vcpu"],
     ["luxor", 4, "luxor-ubuntu-medium-4c-8g"],
@@ -55,7 +55,7 @@ describe("labelForSize", () => {
     ["jog", 64, null],
     ["heaven", 2, "heaven-4vcpu-ubuntu-2404"],
     ["heaven", 8, null],
-    ["github", 2, "ubuntu-latest"],
+    ["github", 2, "ubuntu-24.04"],
     ["github", 1, "ubuntu-slim"],
     ["github", 4, null],
     ["machine", 2, null],
@@ -123,6 +123,9 @@ describe("labelForShape", () => {
     ["blacksmith", "macos", 2, "blacksmith-6vcpu-macos-latest"],
     ["blacksmith", "macos", 8, null],
     ["depot", "macos", 8, "depot-macos-15"],
+    ["instabox", "macos", 2, "instabox-macos"],
+    ["instabox", "macos", 8, "instabox-macos-large"],
+    ["instabox", "macos", 16, null],
     ["github", "macos", 3, "macos-latest"],
     ["github", "macos", 4, null],
     ["ubicloud", "macos", 2, null],
@@ -133,7 +136,7 @@ describe("labelForShape", () => {
   });
 
   test("public repos count GitHub's bigger standard runners", () => {
-    expect(labelForShape("github", "linux", 4, { runId, publicRepo: true })).toBe("ubuntu-latest");
+    expect(labelForShape("github", "linux", 4, { runId, publicRepo: true })).toBe("ubuntu-24.04");
     expect(labelForShape("github", "linux", 4, { runId })).toBeNull();
     expect(labelForShape("github", "arm", 4, { runId, publicRepo: true })).toBe("ubuntu-24.04-arm");
     expect(labelForShape("github", "macos", 3, { runId, publicRepo: true })).toBe("macos-latest");

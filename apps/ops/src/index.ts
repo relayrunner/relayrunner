@@ -18,13 +18,14 @@ import {
 import { AppError } from "@relayrunner/errors";
 import { opsApi } from "./api.ts";
 import type { Env } from "./env.ts";
+import { registerEvents } from "./events.ts";
 import { registerTools } from "./tools.ts";
 
 const RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource";
 const VERSION = "0.1.0";
 
 const INSTRUCTIONS =
-  "Operator tools for RelayRunner production. Start with ops_status for overall health. find_workspace and find_user look up accounts, install_health lists broken integrations, routing_health shows routing across workspaces, job_trace follows one run from its pick to where it ran, digest gives the operator digest for any day, and dead_letters lists failed webhooks. The tools that change something (replay_dead_letter, discard_dead_letter, rerun_install_task, set_operator, pause_routing, set_usage_limits, check_price_file) take two calls: the first only previews and returns a confirm token; show the person the preview and pass the token only once they agree. Applied changes are listed by audit_log. Answers hold people's emails and workspace names: keep them out of public issues, PRs and commits.";
+  "Operator tools for RelayRunner production. Start with ops_status for overall health. find_workspace and find_user look up accounts, install_health lists broken integrations, routing_health shows routing across workspaces, job_trace follows one run from its pick to where it ran, digest gives the operator digest for any day, and dead_letters lists failed webhooks. The tools that change something (replay_dead_letter, discard_dead_letter, rerun_install_task, set_operator, pause_routing, set_usage_limits, set_plan, check_price_file, reseal_secrets) take two calls: the first only previews and returns a confirm token; show the person the preview and pass the token only once they agree. Applied changes are listed by audit_log. Answers hold people's emails and workspace names: keep them out of public issues, PRs and commits.";
 
 export default {
   async fetch(request, env) {
@@ -64,6 +65,7 @@ export default {
         { instructions: INSTRUCTIONS },
       );
       registerTools(server, api);
+      registerEvents(server, api);
       return server;
     };
     // 2025-era clients: the stateless JSON transport, as apps/agents does.

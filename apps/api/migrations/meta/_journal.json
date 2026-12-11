@@ -792,6 +792,69 @@
       "when": 1796692727067,
       "tag": "20261208011847_workspace_usage_limit",
       "breakpoints": true
+    },
+    {
+      "idx": 113,
+      "version": "6",
+      "when": 1796693576698,
+      "tag": "20261208013256_modal_connection",
+      "breakpoints": true
+    },
+    {
+      "idx": 114,
+      "version": "6",
+      "when": 1796761780545,
+      "tag": "20261208202940_modal_connection_image",
+      "breakpoints": true
+    },
+    {
+      "idx": 115,
+      "version": "6",
+      "when": 1796762369987,
+      "tag": "20261208203929_agent_issuer",
+      "breakpoints": true
+    },
+    {
+      "idx": 116,
+      "version": "6",
+      "when": 1796798719492,
+      "tag": "20261209064519_modal_connection_image_source",
+      "breakpoints": true
+    },
+    {
+      "idx": 117,
+      "version": "6",
+      "when": 1796923800000,
+      "tag": "20261210173000_workspace_plan",
+      "breakpoints": true
+    },
+    {
+      "idx": 118,
+      "version": "6",
+      "when": 1796925600000,
+      "tag": "20261210180000_workspace_usage_month",
+      "breakpoints": true
+    },
+    {
+      "idx": 119,
+      "version": "6",
+      "when": 1796997600000,
+      "tag": "20261211140000_feedback_review",
+      "breakpoints": true
+    },
+    {
+      "idx": 120,
+      "version": "6",
+      "when": 1797001200000,
+      "tag": "20261211150000_job_type_setting",
+      "breakpoints": true
+    },
+    {
+      "idx": 121,
+      "version": "6",
+      "when": 1797008400000,
+      "tag": "20261211170000_ops_event_subscription",
+      "breakpoints": true
     }
   ]
 }

@@ -27,9 +27,10 @@ function fakeEnv(answers: Record<string, unknown> = {}, { limited = false } = {}
         }
         if (url.pathname === "/api/ops/me") return Response.json({ userId: "u1" });
         const found = answers[url.pathname];
-        return found === undefined
-          ? Response.json(new AppError("INVALID_REQUEST"), { status: 400 })
-          : Response.json(found);
+        if (found === undefined)
+          return Response.json(new AppError("INVALID_REQUEST"), { status: 400 });
+        if (found instanceof AppError) return Response.json(found, { status: found.status });
+        return Response.json(found);
       },
     },
   } as unknown as Env;
@@ -123,6 +124,7 @@ describe("ops MCP server", () => {
       "job_trace",
       "digest",
       "dead_letters",
+      "list_feedback",
       "audit_log",
       "replay_dead_letter",
       "discard_dead_letter",
@@ -130,7 +132,10 @@ describe("ops MCP server", () => {
       "set_operator",
       "pause_routing",
       "set_usage_limits",
+      "set_plan",
       "check_price_file",
+      "set_feedback_status",
+      "reseal_secrets",
     ]);
   });
 
@@ -164,5 +169,170 @@ describe("ops MCP server", () => {
       { args: { paused: true, workspaceId: "w1" } },
       { args: { paused: true, workspaceId: "w1" }, confirm: "t" },
     ]);
+  });
+});
+
+// A 2026-07-28 request: the protocol version in a header and in the request's _meta envelope.
+function modern(
+  env: Env,
+  method: string,
+  params: Record<string, unknown> = {},
+  signal?: AbortSignal,
+) {
+  return worker.fetch(
+    new Request(MCP_URL, {
+      method: "POST",
+      signal,
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        "mcp-protocol-version": "2026-07-28",
+        "mcp-method": method,
+        ...(typeof params.name === "string" && { "mcp-name": params.name }),
+        authorization: "Bearer good",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 7,
+        method,
+        params: {
+          ...params,
+          _meta: {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" },
+            "io.modelcontextprotocol/clientCapabilities": {
+              extensions: { "io.modelcontextprotocol/events": {} },
+            },
+          },
+        },
+      }),
+    }),
+    env,
+  );
+}
+
+describe("feedback events", () => {
+  const event = (id: string, cursor: string) => ({
+    cursor,
+    id,
+    at: "2026-12-11T15:00:00.000Z",
+    source: "agent",
+    category: "bug",
+    summary: `summary ${id}`,
+  });
+
+  test("advertises the events extension and the feedback event", async () => {
+    const { env } = fakeEnv();
+    const discover = await modern(env, "server/discover");
+    const text = await discover.text();
+    expect(text).toContain('"io.modelcontextprotocol/events":{}');
+    const listed = await modern(env, "events/list");
+    expect(await listed.text()).toContain('"name":"feedback.received"');
+  });
+
+  test("polls new feedback after the cursor", async () => {
+    const { env, asked } = fakeEnv({
+      "/api/ops/feedback/events": {
+        events: [event("f1", "c1")],
+        cursor: "c1",
+        truncated: false,
+        hasMore: false,
+      },
+    });
+    const response = await modern(env, "events/poll", {
+      name: "feedback.received",
+      arguments: { source: "agent" },
+      cursor: "c0",
+    });
+    const text = await response.text();
+    expect(text).toContain('"eventId":"f1"');
+    expect(text).toContain('"cursor":"c1"');
+    expect(text).toContain('"nextPollMs":60000');
+    expect(asked.at(-1)).toBe("/api/ops/feedback/events?after=c0&source=agent&limit=50");
+
+    const unknown = await modern(env, "events/poll", { name: "nope" });
+    expect(await unknown.text()).toContain("-32023");
+  });
+
+  test("pushes feedback on a stream until the client hangs up", async () => {
+    const { env } = fakeEnv({
+      "/api/ops/feedback/events": {
+        events: [event("f1", "c1")],
+        cursor: "c1",
+        truncated: false,
+        hasMore: false,
+      },
+    });
+    const abort = new AbortController();
+    const response = await modern(
+      env,
+      "events/stream",
+      { name: "feedback.received", cursor: "c0" },
+      abort.signal,
+    );
+    expect(response.headers.get("content-type")).toContain("text/event-stream");
+    const reader = response.body!.getReader();
+    let text = "";
+    while (!text.includes("notifications/events/event")) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      text += new TextDecoder().decode(value);
+    }
+    abort.abort();
+    await reader.cancel();
+    expect(text).toContain("notifications/events/active");
+    expect(text).toContain('"io.modelcontextprotocol/subscriptionId":7');
+    expect(text).toContain('"eventId":"f1"');
+  });
+
+  const delivery = { mode: "webhook", url: "https://hooks.example.com/x", secret: "whsec_abc" };
+
+  test("subscribes and unsubscribes a webhook through the API", async () => {
+    const granted = { id: "sub_1", refreshBefore: "2026-12-11T16:00:00.000Z", cursor: "c1" };
+    const { env, asked, bodies } = fakeEnv({
+      "/api/ops/events/subscribe": granted,
+      "/api/ops/events/unsubscribe": {},
+    });
+    const subscribed = await modern(env, "events/subscribe", {
+      name: "feedback.received",
+      delivery,
+      ttlMs: 60_000,
+    });
+    expect(await subscribed.text()).toContain('"id":"sub_1"');
+    expect(bodies.at(-1)).toEqual({
+      name: "feedback.received",
+      arguments: {},
+      url: delivery.url,
+      secret: delivery.secret,
+      cursor: null,
+      ttlMs: 60_000,
+    });
+    const gone = await modern(env, "events/unsubscribe", {
+      name: "feedback.received",
+      delivery: { url: delivery.url },
+    });
+    expect(gone.status).toBe(200);
+    expect(asked.at(-1)).toBe("/api/ops/events/unsubscribe");
+  });
+
+  test("answers webhook failures with the extension's error codes", async () => {
+    const unreachable = fakeEnv({
+      "/api/ops/events/subscribe": new AppError("EVENT_WEBHOOK_UNREACHABLE", {
+        details: { reason: "challenge_failed" },
+      }),
+    });
+    const text = await (
+      await modern(unreachable.env, "events/subscribe", { name: "feedback.received", delivery })
+    ).text();
+    expect(text).toContain("-32027");
+    expect(text).toContain('"reason":"challenge_failed"');
+    const full = fakeEnv({
+      "/api/ops/events/subscribe": new AppError("EVENT_SUBSCRIPTION_LIMIT"),
+    });
+    expect(
+      await (
+        await modern(full.env, "events/subscribe", { name: "feedback.received", delivery })
+      ).text(),
+    ).toContain("-32025");
   });
 });

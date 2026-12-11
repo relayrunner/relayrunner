@@ -16,15 +16,17 @@ import type { Env } from "../env.ts";
 import { removeLeftoverRunnersIn } from "../routing/pick-sweep.ts";
 import { syncConnection } from "../providers/connections/provider-sync.ts";
 import type { InstallationTask } from "./installation-queue.ts";
-import { createDb } from "../db/index.ts";
+import { createDb, createReplicaDb } from "../db/index.ts";
 import { syncPullRequestPaths } from "../checks/pull-request-paths.ts";
 import { rollUpSignals } from "../reports/signals.ts";
 import { classifyJobTypes } from "../ai/job-type.ts";
+import { repoJobTypesHour, syncRepoJobTypes } from "../ai/job-type-settings.ts";
 import { type Outcome, recordOutcomes } from "../operator/health-issues.ts";
 import { importRunHistory } from "../ingest/run-history.ts";
 import { log } from "../log.ts";
 import { retryDelaySeconds } from "../queue-retry.ts";
 import { sendWeeklyDigest } from "../reports/weekly-digest.ts";
+import { recordUsageMonth, usageMonthHour } from "../usage-meter.ts";
 
 export function runInstallationTask(env: Env, task: InstallationTask): Promise<void> {
   switch (task.kind) {
@@ -45,7 +47,7 @@ export function runInstallationTask(env: Env, task: InstallationTask): Promise<v
 
 // Pull request files first, so the rollup sees them. Failing to read them never holds it back.
 async function signals(env: Env, installationId: number) {
-  const db = createDb(env.DB);
+  const db = createReplicaDb(env.DB);
   await syncPullRequestPaths(env, db, installationId).catch((error) =>
     log.warn("installation_task.pr_files_failed", "pull request files failed", {
       installationId,
@@ -53,6 +55,23 @@ async function signals(env: Env, installationId: number) {
     }),
   );
   await rollUpSignals(db, installationId);
+  // Once a day, the usage meter's month so far, never holding the signals back.
+  if (usageMonthHour(installationId))
+    await recordUsageMonth(env, db, createDb(env.DB), installationId).catch((error) =>
+      log.warn("installation_task.usage_month_failed", "usage month not saved", {
+        installationId,
+        error,
+      }),
+    );
+  // Job types repos set in their relayrunner.yml, every few hours, before the model is asked
+  // about the rest.
+  if (repoJobTypesHour(installationId))
+    await syncRepoJobTypes(env, installationId).catch((error) =>
+      log.warn("installation_task.repo_job_types_failed", "repo job types not read", {
+        installationId,
+        error,
+      }),
+    );
   // Only while AI is on for the workspace, and never holding the signals back.
   await classifyJobTypes(env, installationId).catch((error) =>
     log.warn("installation_task.job_types_failed", "job types failed", { installationId, error }),

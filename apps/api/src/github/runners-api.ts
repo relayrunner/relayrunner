@@ -58,10 +58,15 @@ export async function deleteRunner(token: string, scope: RunnerScope, runnerId: 
 
 /** A runner's status as GitHub has it, or null once it's removed (404). */
 async function runner(token: string, scope: RunnerScope, runnerId: number) {
-  return getJsonOrNull<{ busy: boolean; status: string }>(
+  return getJsonOrNull<{ busy: boolean; status: string; labels?: { name: string }[] }>(
     token,
     `${runnersPath(scope)}/${runnerId}`,
   );
+}
+
+/** A runner's labels, or none once it's removed (404). */
+export async function runnerLabels(token: string, scope: RunnerScope, runnerId: number) {
+  return ((await runner(token, scope, runnerId))?.labels ?? []).map((label) => label.name);
 }
 
 /** Whether a runner is busy with a job, or null once it's removed (404). */

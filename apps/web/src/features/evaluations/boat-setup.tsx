@@ -81,10 +81,11 @@ export function BoatSetup({
 
 /** Why Boat won't run jobs from the picked repository yet, or null when it will. */
 function repoNote(readiness: BoatReadiness, repository: string): ReactNode {
-  const repo = readiness.install?.repositories.find(
+  const install = readiness.install;
+  const repo = install?.repositories.find(
     (r) => r.fullName.toLowerCase() === repository.toLowerCase(),
   );
-  if (repo && (repo.status === "public-blocked" || !repo.private))
+  if (repo && (repo.status === "public-blocked" || (!repo.private && !install?.allowPublicRepos)))
     return (
       <>
         <span className="font-medium">Boat doesn't run jobs from public repositories.</span>
@@ -94,7 +95,7 @@ function repoNote(readiness: BoatReadiness, repository: string): ReactNode {
       </>
     );
   if (repo) return null;
-  const manage = readiness.install?.manageUrl;
+  const manage = install?.manageUrl;
   return (
     <>
       <span className="font-medium">Boat's GitHub App can't see {repository} yet.</span>

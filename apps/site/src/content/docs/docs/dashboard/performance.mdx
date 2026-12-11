@@ -37,6 +37,8 @@ Where your CI time goes by what each job does: tests, builds, lint, end-to-end t
 
 Jobs the model hasn't read yet, or wasn't sure about, count as **Not sorted**. Time spent waiting for a runner isn't counted. If AI is off for your workspace, only jobs named for their work are sorted.
 
+To set a job's type yourself, including custom types like `plan`, click the pencil next to the job or add `job-types` to the repo's `relayrunner.yml`. See [Job types](/docs/dashboard/job-types) for the built-in types and how each job gets one.
+
 ### Setup, build and test
 
 The dashboard sorts each step by its name. **Setup** gets the machine ready: starting the runner, checkout, tools such as `setup-node`, installing packages and browsers, container images and cache steps. The rest is the job's own work: **Build**, **Test**, or **Other work** when the step's name doesn't say. Each type gets a bar in minutes. Hover it to see what's inside. Steps that ran at the same time, with `background` or `parallel`, share that time, so a job's bars add up to the time it took.

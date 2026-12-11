@@ -2,9 +2,10 @@
 {"at":"2026-11-23T14:00:00.000Z","id":"m1","name":"ada-mbp","server":"https://app.relayrunner.dev/","type":"machine","v":1}
 {"at":"2026-11-23T14:00:00.000Z","attempt":1,"type":"connecting","v":1}
 {"at":"2026-11-23T14:00:00.000Z","type":"connected","v":1}
-{"at":"2026-11-23T14:00:00.000Z","jobs":[],"link":"online","paused":false,"queue":[],"slots":2,"spilled":[],"type":"state","v":1,"waiting":0}
+{"at":"2026-11-23T14:00:00.000Z","jobs":[],"link":"online","paused":false,"queue":[],"skipped":[],"slots":2,"spilled":[],"type":"state","v":1,"waiting":0}
 {"at":"2026-11-23T14:00:00.000Z","jobs":1,"queue":[{"name":"test","repo":"acme/app","since":1763481600000,"workflow":"CI"}],"spilled":[1763481000000],"type":"waiting","v":1}
-{"at":"2026-11-23T14:00:00.000Z","jobs":["r1"],"link":"online","paused":true,"queue":[{"name":"test","repo":"acme/app","since":1763481600000,"workflow":"CI"}],"slots":2,"spilled":[1763481000000],"type":"state","v":1,"waiting":1}
+{"at":"2026-11-23T14:00:00.000Z","skipped":[{"cause":"disk_full","failures":1,"retryAt":1763482200000,"workspace":"Acme"}],"type":"skipped","v":1}
+{"at":"2026-11-23T14:00:00.000Z","jobs":["r1"],"link":"online","paused":true,"queue":[{"name":"test","repo":"acme/app","since":1763481600000,"workflow":"CI"}],"skipped":[{"cause":"disk_full","failures":1,"retryAt":1763482200000,"workspace":"Acme"}],"slots":2,"spilled":[1763481000000],"type":"state","v":1,"waiting":1}
 {"at":"2026-11-23T14:00:00.000Z","by":"octocat","paused":true,"type":"paused","v":1}
 {"at":"2026-11-23T14:00:00.000Z","job":{"name":"test","repo":"acme/app","runAttempt":1,"typicalMs":150000,"url":"https://github.com/acme/app/actions/runs/1/job/2","workflow":"CI"},"routeId":"r1","slot":1,"type":"run","v":1}
 {"at":"2026-11-23T14:00:00.000Z","routeId":"r2","slot":2,"type":"run","v":1}

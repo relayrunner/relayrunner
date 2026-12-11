@@ -1,8 +1,10 @@
+import { providerName } from "@relayrunner/providers";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowLeftIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { Count } from "@/components/count";
+import { monthName, PlanMeters, planDetails } from "@/components/plan-usage";
 import { OptionPicker } from "@/components/range-picker";
 import { StatTile } from "@/components/stat-tile";
 import { Badge } from "@/components/ui/badge";
@@ -20,8 +22,11 @@ import {
   type WorkspaceRateLimit,
 } from "@/lib/admin-workspace";
 import { timeAgo } from "@/lib/activity";
+import { api } from "@/lib/api";
+import { providerColors } from "@/lib/provider-colors";
 import { shortDate, zoneFormat } from "@/lib/time-zone";
 import { cn, exact } from "@/lib/utils";
+import type { PlanUsage } from "@relayrunner/api-types";
 
 // Operator admin, behind Cloudflare Access and an operator session (apps/api/src/routes/admin.ts).
 export const Route = createFileRoute("/_authed/_workspace/admin/workspaces_/$workspaceId")({
@@ -35,19 +40,27 @@ export const Route = createFileRoute("/_authed/_workspace/admin/workspaces_/$wor
   component: WorkspacePage,
 });
 
-const ROUTED = { key: "routed", label: "Routed", color: "var(--rr-go)" } as const;
-const NOT_ROUTED = { key: "notRouted", label: "Not routed", color: "var(--rr-del)" } as const;
+const NOT_ROUTED = { label: "Not routed", color: "var(--rr-del)" } as const;
+
+/** A runner order key's name: "Own machines" for the workspace's machines, else the provider's. */
+const stepName = (key: string) => (key === "machine" ? "Own machines" : providerName(key));
 
 function WorkspacePage() {
   const { workspace, jobs: firstJobs } = Route.useLoaderData();
   const [jobs, setJobs] = useState(firstJobs);
   const [limits, setLimits] = useState<WorkspaceRateLimit | "loading" | "error">("loading");
+  const [plan, setPlan] = useState<PlanUsage | "loading" | "error">("loading");
 
   useEffect(() => {
     let live = true;
     getWorkspaceRateLimit(workspace.id).then(
       (next) => live && setLimits(next),
       () => live && setLimits("error"),
+    );
+    // Fetched here, not from lib/admin-workspace, which the loader puts in the first load.
+    api<PlanUsage>(`/admin/workspaces/${encodeURIComponent(workspace.id)}/plan`).then(
+      (next) => live && setPlan(next),
+      () => live && setPlan("error"),
     );
     return () => {
       live = false;
@@ -94,8 +107,9 @@ function WorkspacePage() {
       </div>
       <JobsCard jobs={jobs} onRange={chooseRange} />
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-2">
-        <MembersCard workspace={workspace} />
+        <PlanCard plan={plan} />
         <RateLimitCard limits={limits} />
+        <MembersCard workspace={workspace} />
       </div>
       <MachinesCard workspace={workspace} />
     </section>
@@ -172,7 +186,20 @@ function JobsCard({
   jobs: JobsOverTime;
   onRange: (range: WorkspaceRange) => void;
 }) {
+  type Row = JobsOverTime["buckets"][0];
   const data = jobs.buckets.map((b) => ({ ...b }));
+  // Biggest provider at the bottom of the stack, not routed on top.
+  const steps = jobs.providers.map((p) => p.provider);
+  const colors = providerColors(steps);
+  const series = [
+    ...steps.map((key) => ({
+      key,
+      label: stepName(key),
+      color: colors.get(key)!,
+      value: (row: Row) => row.providers[key] ?? 0,
+    })),
+    { key: "notRouted", ...NOT_ROUTED, value: (row: Row) => row.notRouted },
+  ];
   // One label a day on the 7-day chart, at the first bucket of each day.
   const dayStarts =
     jobs.range === "7d"
@@ -188,19 +215,11 @@ function JobsCard({
     <Section
       title="Jobs"
       action={
-        <div className="flex flex-wrap items-center gap-4">
-          <Legend />
-          <OptionPicker
-            label="Range"
-            options={RANGE_OPTIONS}
-            value={jobs.range}
-            onChange={onRange}
-          />
-        </div>
+        <OptionPicker label="Range" options={RANGE_OPTIONS} value={jobs.range} onChange={onRange} />
       }
     >
       <ChartContainer
-        config={{ routed: { label: "Routed" }, notRouted: { label: "Not routed" } }}
+        config={Object.fromEntries(series.map((s) => [s.key, { label: s.label }]))}
         className="aspect-auto h-56 w-full"
       >
         <AreaChart data={data} margin={{ top: 4, right: 4, left: -16, bottom: 0 }}>
@@ -217,17 +236,24 @@ function JobsCard({
           <YAxis tickLine={false} axisLine={false} allowDecimals={false} width={48} />
           <ChartTooltip
             content={({ active, payload }) => {
-              const row = active ? (payload?.[0]?.payload as JobsOverTime["buckets"][0]) : null;
+              const row = active ? (payload?.[0]?.payload as Row) : null;
               if (!row) return null;
+              const shown = series.filter((s) => s.value(row) > 0);
               return (
-                <div className="grid min-w-40 gap-0.5 rounded-md border bg-popover px-2.5 py-1.5 text-xs shadow-md">
+                <div className="grid min-w-44 gap-0.5 rounded-md border bg-popover px-2.5 py-1.5 text-xs shadow-md">
                   <p className="font-medium">{bucketTitle(row.start, jobs)}</p>
-                  {[ROUTED, NOT_ROUTED].map((s) => (
+                  <p className="flex items-center font-medium">
+                    Total
+                    <span className="ml-auto pl-3 tabular-nums">
+                      {exact(row.routed + row.notRouted)}
+                    </span>
+                  </p>
+                  {shown.map((s) => (
                     <p key={s.key} className="flex items-center gap-1.5 text-muted-foreground">
                       <span className="size-2 rounded-sm" style={{ background: s.color }} />
                       {s.label}
                       <span className="ml-auto pl-3 font-medium text-foreground tabular-nums">
-                        {exact(row[s.key])}
+                        {exact(s.value(row))}
                       </span>
                     </p>
                   ))}
@@ -235,35 +261,32 @@ function JobsCard({
               );
             }}
           />
-          <Area
-            type="monotone"
-            dataKey="routed"
-            stackId="jobs"
-            stroke="var(--rr-go)"
-            fill="var(--rr-go)"
-            fillOpacity={0.25}
-            strokeWidth={1.5}
-            isAnimationActive={false}
-          />
-          <Area
-            type="monotone"
-            dataKey="notRouted"
-            stackId="jobs"
-            stroke="none"
-            fill="var(--rr-del)"
-            fillOpacity={0.6}
-            isAnimationActive={false}
-          />
+          {series.map((s) => (
+            <Area
+              key={s.key}
+              type="monotone"
+              dataKey={s.value}
+              name={s.key}
+              stackId="jobs"
+              // Not routed fills without a line, so its zero doesn't outline the whole stack in red.
+              stroke={s.key === "notRouted" ? "none" : s.color}
+              fill={s.color}
+              fillOpacity={s.key === "notRouted" ? 0.6 : 0.35}
+              strokeWidth={1.5}
+              isAnimationActive={false}
+            />
+          ))}
         </AreaChart>
       </ChartContainer>
+      <Legend series={series} />
     </Section>
   );
 }
 
-function Legend() {
+function Legend({ series }: { series: { key: string; label: string; color: string }[] }) {
   return (
-    <div className="flex gap-3">
-      {[ROUTED, NOT_ROUTED].map((s) => (
+    <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5">
+      {series.map((s) => (
         <span key={s.key} className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <span className="size-2.5 rounded-sm" style={{ background: s.color }} />
           {s.label}
@@ -345,6 +368,29 @@ function MachinesCard({ workspace }: { workspace: AdminWorkspaceDetail }) {
           </tbody>
         </table>
       </div>
+    </Section>
+  );
+}
+
+function PlanCard({ plan }: { plan: PlanUsage | "loading" | "error" }) {
+  return (
+    <Section title="Plan and limits">
+      {plan === "loading" ? (
+        <p className="text-sm text-muted-foreground">Reading…</p>
+      ) : plan === "error" ? (
+        <p className="text-sm text-muted-foreground">Couldn't read the plan.</p>
+      ) : (
+        <div className="grid gap-4">
+          <p className="text-sm">
+            {plan.name} plan
+            <span className="text-muted-foreground">
+              {" "}
+              · {monthName(plan.meter.month)} (UTC){planDetails(plan) && ` · ${planDetails(plan)}`}
+            </span>
+          </p>
+          <PlanMeters usage={plan} />
+        </div>
+      )}
     </Section>
   );
 }

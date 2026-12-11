@@ -9,6 +9,8 @@ import {
   evaluationRunner,
   evaluationWorkflows,
   isEvaluable,
+  allEvaluations,
+  ALL_PAGE,
   recentEvaluations,
   resumeWaitingEvaluations,
   startEvaluation,
@@ -414,6 +416,14 @@ test("recent evaluations: the last 30 days and any still going, with runs on the
   const recent = await recentEvaluations(db, "w1", "namespace", now);
   expect(recent.map((e) => e.id)).toEqual(["e1", "going"]);
   expect(recent[0]).toMatchObject({ finished: 1, ms: 60_000, routedRuns: 1, state: "done" });
+
+  // The full list keeps the old one too, newest first, a page at a time.
+  const all = await allEvaluations(db, "w1", "namespace");
+  expect(all.evaluations.map((e) => e.id)).toEqual(["e1", "old", "going"]);
+  expect(all.more).toBe(false);
+  const older = await allEvaluations(db, "w1", "namespace", now - 2 * day);
+  expect(older.evaluations.map((e) => e.id)).toEqual(["old", "going"]);
+  expect(ALL_PAGE).toBeGreaterThan(3);
 });
 
 test("median", () => {
@@ -551,6 +561,61 @@ test("lists recent workflows with whether they relay and were dispatched", async
       dispatched: false,
     },
   ]);
+});
+
+test("lists each workflow's baseline median from its own last passing runs", async () => {
+  const now = Date.now();
+  let id = 0;
+  const run = async (
+    path: string,
+    { event = "push", headBranch = "main", minutesAgo = 10, ms = 60_000 } = {},
+  ) => {
+    id++;
+    await db.insert(schema.workflowRun).values({
+      id,
+      runAttempt: 1,
+      installationId: 8,
+      repositoryId: 5,
+      repositoryFullName: "acme/web",
+      workflowName: path,
+      workflowPath: path,
+      defaultBranch: "main",
+      headBranch,
+      headSha: "abc",
+      event,
+      status: "completed",
+      conclusion: "success",
+      runStartedAt: new Date(now - minutesAgo * 60_000),
+      githubUpdatedAt: new Date(now),
+    });
+    await db.insert(schema.jobTiming).values({
+      id,
+      installationId: 8,
+      repositoryId: 5,
+      repositoryFullName: "acme/web",
+      runId: id,
+      runAttempt: 1,
+      name: "test",
+      labels: ["ubuntu-latest"],
+      conclusion: "success",
+      queuedAt: new Date(now - minutesAgo * 60_000),
+      startedAt: new Date(now - minutesAgo * 60_000),
+      completedAt: new Date(now - minutesAgo * 60_000 + ms),
+    });
+  };
+  // ci.yml: its newest BASELINE_RUNS default-branch runs take 60s; older ones and its pull
+  // request runs don't count.
+  for (let i = 0; i < 20; i++) await run("ci.yml", { minutesAgo: 10 + i });
+  for (let i = 0; i < 25; i++) await run("ci.yml", { minutesAgo: 100 + i, ms: 900_000 });
+  await run("ci.yml", { event: "pull_request", headBranch: "fix", ms: 900_000 });
+  await run("ci.yml", { event: "workflow_dispatch", ms: 900_000 });
+  // lint.yml: no default-branch runs, so its pull request runs.
+  await run("lint.yml", { event: "pull_request", headBranch: "a", ms: 10_000 });
+  await run("lint.yml", { event: "pull_request", headBranch: "b", ms: 30_000 });
+  const medians = Object.fromEntries(
+    (await evaluationWorkflows(db, "w1", now)).map((w) => [w.path, w.medianMs]),
+  );
+  expect(medians).toEqual({ "ci.yml": 60_000, "lint.yml": 20_000 });
 });
 
 // ---- On a pushed branch --------------------------------------------------------------------------

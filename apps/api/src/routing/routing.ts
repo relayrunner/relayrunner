@@ -23,6 +23,11 @@ import {
   sellsPlatform,
 } from "@relayrunner/providers";
 import {
+  isSandboxProvider,
+  sandboxCpus,
+  type SandboxProviderId,
+} from "@relayrunner/providers/sandbox";
+import {
   AUTO,
   byRunnerKey,
   noSizeText,
@@ -474,6 +479,28 @@ export function fullMachines(
 }
 
 /**
+ * Of full machines that fit a job, the runner added from GitHub to queue it on, when every one is
+ * such a runner: the one with the fewest routes held, then the least recently picked. GitHub then
+ * gives it the job once its current one ends. Null when any is a connected machine: the job waits
+ * in the Router's line, which only a connected machine's minted runner can take jobs from.
+ */
+export function queueTarget<C extends Candidate>(
+  ready: C[],
+  added: (machine: C) => boolean,
+  held: HeldSlots,
+  picked: Map<string, number>,
+): C | null {
+  if (ready.length === 0 || !ready.every(added)) return null;
+  const rank = (machine: C) =>
+    [held.get(machine.id) ?? 0, picked.get(machine.id) ?? -Infinity] as const;
+  return ready.reduce((best, machine) => {
+    const [heldBy, at] = rank(machine);
+    const [bestHeld, bestAt] = rank(best);
+    return heldBy < bestHeld || (heldBy === bestHeld && at < bestAt) ? machine : best;
+  });
+}
+
+/**
  * When every machine with the wanted labels is paused, their names; otherwise empty. A mix of
  * paused and busy or offline machines isn't "paused": unpausing wouldn't be enough on its own.
  */
@@ -734,6 +761,8 @@ export interface SkippedStep {
   held?: ProviderHeld;
   // provider_no_access: why the provider can't run the job's repo.
   access?: ProviderAccess;
+  // sandbox_full: the sandboxes the workspace's pool runs, and its limit.
+  sandbox?: { running: number; max: number };
   unhealthy?: Unhealthy;
   // machine_unhealthy: the machines that fit but keep failing jobs in setup.
   unhealthyMachines?: MachineUnhealthy[];
@@ -764,7 +793,18 @@ export type HeldCheck = (key: HostedProviderId) => Promise<ProviderHeld | null>;
 
 // Whether a hosted provider can run the job's repo (src/routing/provider-takeover.ts): null when it can or
 // that can't be told, or why it can't. Asking may let the job through as the repo's trial.
+// Whether a sandbox provider (packages/providers/src/sandbox.ts) can take the job: the label its
+// step answers, made for this job; that label with the pool's count when the workspace's pool is
+// full; or null when the workspace hasn't connected it.
+export type SandboxPick = (
+  key: SandboxProviderId,
+  cpus: number,
+) => Promise<string | { label: string; full: { running: number; max: number } } | null>;
 export type AccessCheck = (key: HostedProviderId) => Promise<ProviderAccess | null>;
+
+// Whether a provider that refuses public repos by default (SKIPS_PUBLIC_REPOS) would take this
+// public repo's job, by its account's setting (src/providers/connections/boat-public-repos.ts).
+export type PublicRepoCheck = (key: HostedProviderId) => Promise<boolean>;
 
 // A provider's free minutes this month, from the workspace's connection, for its step's limit.
 export type FreeMinutesCheck = (key: FreeMinutesProvider) => Promise<MinutesUsage | null>;
@@ -908,7 +948,8 @@ export function retryOrder(
  * workspace's free minutes on Blacksmith or Groundbox, and is only called when that provider's
  * step with a minutes limit is reached. `starts` asks whether a hosted provider's plan has job
  * starts left (Boat's do), and `held` whether it would hold the job (Groundbox's connection says),
- * once its step is about to take the job.
+ * once its step is about to take the job. `publicRepos` says whether a provider that refuses public
+ * repos by default allows this one's job (Boat's account setting does).
  */
 export async function decideRoute(
   order: WalkOrder,
@@ -924,6 +965,8 @@ export async function decideRoute(
   starts: StartCheck = async () => null,
   held: HeldCheck = async () => null,
   access: AccessCheck = async () => null,
+  sandbox: SandboxPick = async () => null,
+  publicRepos: PublicRepoCheck = async () => false,
 ): Promise<RouteDecision> {
   const skipped: SkippedStep[] = [];
   let usage: Promise<AccountUsage | null> | undefined;
@@ -933,6 +976,8 @@ export async function decideRoute(
     if (!freeMinutes.has(key)) freeMinutes.set(key, providerMinutes(key));
     return freeMinutes.get(key)!;
   };
+  // The first sandbox step that was full, to wait on when no later step takes the job.
+  let waitOn: { key: SandboxProviderId; label: string; at: number } | undefined;
   const inOrder = new Set(order.steps.map((step) => step.key));
   const notInOrder = RUNNER_KEYS.filter((key) => !inOrder.has(key) && job[key].length > 0);
   for (const step of order.steps) {
@@ -986,12 +1031,30 @@ export async function decideRoute(
         }
         return { runner: job.github[0], step: key, skipped, notInOrder };
       }
+    } else if (isSandboxProvider(key)) {
+      // RelayRunner starts the runner itself, in the workspace's own account, on a label made for
+      // this job. Like machines, never for public repos: a fork's pull request would run in the
+      // workspace's account. A start that fails ends the job and re-runs the relay, which tries
+      // this step last (src/durable-objects/sandbox-runner.ts).
+      const cpus = sandboxCpus(key, job.cpus ?? job.size, job.platform);
+      if (job[key].length === 0) skipped.push({ key, reason: "not_configured" });
+      else if (!job.private) skipped.push({ key, reason: "public_repo" });
+      else if (cpus === null) skipped.push(noSize(key, job));
+      else {
+        const pick = await sandbox(key, cpus);
+        if (typeof pick === "string") return { runner: pick, step: key, skipped, notInOrder };
+        if (pick) {
+          // A full pool spills the job to a later step. When none takes it, it waits here (below).
+          skipped.push({ key, reason: "sandbox_full", sandbox: pick.full });
+          waitOn ??= { key, label: pick.label, at: skipped.length - 1 };
+        } else skipped.push({ key, reason: "not_configured" });
+      }
     } else {
       // A hosted provider has no API to ask whether it can take a job, so its step takes any job
       // that names one of its labels; another label would queue forever.
       const labels = job[key];
       if (labels.length === 0) skipped.push({ key, reason: "not_configured" });
-      else if (!job.private && SKIPS_PUBLIC_REPOS.includes(key))
+      else if (!job.private && SKIPS_PUBLIC_REPOS.includes(key) && !(await publicRepos(key)))
         skipped.push({ key, reason: "public_repo" });
       else if (job.personal && SKIPS_PERSONAL_ACCOUNTS.includes(key))
         skipped.push({ key, reason: "personal_account" });
@@ -1016,7 +1079,7 @@ export async function decideRoute(
             continue;
           }
         }
-        if (step.spendLimit) {
+        if ("spendLimit" in step && step.spendLimit) {
           const { account, spentUsd } = await spend(key);
           const limitUsd = step.spendLimit.usd;
           if (spentUsd >= limitUsd) {
@@ -1046,6 +1109,15 @@ export async function decideRoute(
       }
     }
   }
+  // Nothing later took a job a full sandbox pool passed on: it waits for a free sandbox there, as
+  // the provider's runner retries the start until one frees up (src/durable-objects/sandbox-runner.ts).
+  if (waitOn)
+    return {
+      runner: waitOn.label,
+      step: waitOn.key,
+      skipped: skipped.slice(0, waitOn.at),
+      notInOrder,
+    };
   // Nothing fits: a step skipped only for how it's been going (slow pickups, jobs failing in setup
   // on a machine, a recent miss in this repo) still beats failing the relay. A provider's takeover
   // moves the job on if it misses again; a machine's job is its trial.
@@ -1166,6 +1238,9 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
           return turnedOffText(RUNNER_LABELS[key]);
         case "usage_limit":
           return usageLimitText(usage);
+        // Never the reason nothing fit: a full pool takes the job when no other step can.
+        case "sandbox_full":
+          return `${RUNNER_LABELS[key]} is running all its sandboxes`;
       }
     },
   );

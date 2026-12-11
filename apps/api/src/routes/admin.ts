@@ -31,6 +31,7 @@ import { USER_ROLES } from "../auth/roles.ts";
 import { setUserRole } from "../operator/user-role.ts";
 import { AppError } from "@relayrunner/errors";
 import { log } from "../log.ts";
+import { planUsage } from "../usage-meter.ts";
 
 const RoleBody = z.object({ role: z.enum(USER_ROLES).nullable() });
 const DeleteBody = z.object({ uninstallGitHubApp: z.boolean().default(false) });
@@ -146,6 +147,17 @@ export const adminRoutes = new Hono<AppEnv>()
     const query = WorkspaceJobsQuery.safeParse(c.req.query());
     if (!query.success) throw new AppError("INVALID_REQUEST");
     return c.json(await workspaceJobsOverTime(createDb(c.env.DB), c.req.param("id"), query.data));
+  })
+  // Its plan, limits and this month's usage, as the workspace's own Settings › Plan shows them.
+  .get("/workspaces/:id/plan", async (c) => {
+    const db = createDb(c.env.DB);
+    const [workspace] = await db
+      .select({ id: schema.workspace.id, installationId: schema.workspace.installationId })
+      .from(schema.workspace)
+      .where(eq(schema.workspace.id, c.req.param("id")))
+      .limit(1);
+    if (!workspace) throw new AppError("NOT_FOUND");
+    return c.json(await planUsage(c.env, db, workspace));
   })
   .get("/workspaces/:id/rate-limit", async (c) => {
     const id = c.req.param("id");

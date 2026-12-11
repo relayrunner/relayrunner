@@ -48,6 +48,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   oauth_client_assertion: "own",
   agent_grant: "own",
   agent_grant_workspace: "own",
+  agent_issuer: "own",
   stripe_event: "own",
 
   // Workspaces, installations and their people.
@@ -56,6 +57,8 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   workspace_invitation: "own",
   workspace_routing_pause: "own",
   workspace_usage_limit: "own",
+  workspace_plan: "own",
+  workspace_usage_month: "own",
   workspace_ai_setting: "own",
   github_installation: "own",
   github_enterprise_organization: "own",
@@ -67,10 +70,13 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   repo_runner_order: "own",
   provider_workspace: "own",
   provider_connection: "own",
+  modal_connection: "own",
   telemetry_export: "own",
   log_bucket: "own",
   feedback: "own",
+  feedback_review: "own",
   ops_audit: "own",
+  ops_event_subscription: "own",
 
   // Machines.
   machine: "own",
@@ -86,6 +92,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   job_count_day: "own",
   job_retry: "own",
   job_type: "own",
+  job_type_setting: "own",
   auto_job: "own",
   route_decision: "own",
   routed_job_day: "own",

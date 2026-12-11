@@ -31,6 +31,7 @@ export const PROVIDER_IDS = [
   "heaven",
   "github",
   "cloudflare",
+  "modal",
   "other",
 ] as const;
 
@@ -215,11 +216,13 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
   },
   instabox: {
     name: "InstaBox",
-    summary: "Linux runners for GitHub Actions on InstaBox's sandboxes.",
-    labels: "instabox-*",
+    summary:
+      "Linux runners for GitHub Actions on InstaBox's sandboxes, and M6 macOS runners on paid plans.",
+    labels:
+      "instabox-small, -medium, -large, -xlarge, -2xlarge, instabox-macos, instabox-macos-large",
     example: "instabox-medium",
     setup:
-      "Sign up for InstaBox and connect GitHub from the CI page of its dashboard. The Free plan runs instabox-medium only.",
+      "Sign up for InstaBox and connect GitHub from the CI page of its dashboard. The Free plan runs instabox-medium only, and macOS runners need a paid plan.",
     dashboardUrl: "https://instabox.sh",
     docsUrl: "https://instabox.sh/docs/use-cases/ci",
   },
@@ -356,6 +359,17 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     setup:
       "Container runners are in early access. Email feedback@relayrunner.app to turn them on for your organization.",
   },
+  // A sandbox provider (sandbox.ts): RelayRunner starts each job's runner in the workspace's own
+  // Modal account, with the token it connected. Hidden until it's released (`provider-modal`).
+  modal: {
+    name: "Modal",
+    summary:
+      "Sandboxes in your own Modal account. RelayRunner starts one per job with its runner, and Modal bills you.",
+    labels: "relayrunner-modal-*",
+    dashboardUrl: "https://modal.com/apps",
+    docsUrl: "https://modal.com/docs/guide/sandboxes",
+    hidden: true,
+  },
   other: {
     name: "Other",
     summary: "Labels RelayRunner doesn't recognise yet: another service, or a custom runner.",
@@ -458,8 +472,9 @@ export const APP_SLUG_PATTERNS: Record<HostedProviderId, RegExp> = {
 
 /**
  * Hosted providers that refuse public repos' jobs, so the Router skips them for public repos
- * instead of leaving the job queued. Boat until the account allows them
- * (https://docs.boat.dev/ci); BerryBox runs private repos only
+ * instead of leaving the job queued. Boat unless the GitHub account allows them and lists whoever
+ * started the run, which the Router reads from the workspace's Boat connection
+ * (https://docs.boat.dev/ci#public-repositories, apps/api/src/providers/connections/boat-public-repos.ts); BerryBox runs private repos only
  * (https://docs.berrybox.io/docs/getting-started/availability). Jog refuses a public repo's runs
  * that someone without write access caused, such as fork pull requests, and never hands them back
  * to GitHub's runners (https://usejog.com/docs/runners/#public-repositories).
@@ -585,3 +600,4 @@ export {
   startsAt,
   twoVcpuMinute,
 } from "./plans.ts";
+export { isSandboxProvider, SANDBOX_PROVIDER_IDS, type SandboxProviderId } from "./sandbox-ids.ts";

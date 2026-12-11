@@ -10,6 +10,8 @@ import SwiftUI
 final class JobsWindow: NSObject, NSWindowDelegate {
   static let shared = JobsWindow()
 
+  /// Kept after closing, so reopening shows the same window where it was left. A second window
+  /// couldn't take the "Jobs" autosave name while the first one was still around.
   private var window: NSWindow?
 
   /// Opens the window, on job `id` when given (`url` is its GitHub link, for a job the gateway no
@@ -17,7 +19,11 @@ final class JobsWindow: NSObject, NSWindowDelegate {
   func show(job id: Int? = nil, url: URL? = nil) {
     if let id { JobsStore.shared.select(id, url: url) }
     if let window {
-      NSApp.activate(ignoringOtherApps: true)
+      if window.isVisible {
+        NSApp.activate(ignoringOtherApps: true)
+      } else {
+        AppWindows.opened()
+      }
       window.makeKeyAndOrderFront(nil)
       return
     }
@@ -59,7 +65,6 @@ final class JobsWindow: NSObject, NSWindowDelegate {
   var isVisible: Bool { window?.occlusionState.contains(.visible) ?? false }
 
   func windowWillClose(_ notification: Notification) {
-    window = nil
     AppWindows.closed()
   }
 
@@ -503,15 +508,21 @@ extension Note where Action == EmptyView {
 /// A job's result as a coloured symbol.
 private struct OutcomeIcon: View {
   let outcome: JobOutcome
+  /// Stopped by its `timeout-minutes`, which counts as failed.
+  var timedOut = false
+
+  private var look: (symbol: String, color: Color, label: String) {
+    if timedOut { return ("timer", .red, "Timed out") }
+    return switch outcome {
+    case .succeeded: ("checkmark.circle.fill", .green, "Succeeded")
+    case .failed: ("xmark.circle.fill", .red, "Failed")
+    case .canceled: ("minus.circle.fill", .gray, "Canceled")
+    case .other: ("circle.fill", .gray, "Done")
+    }
+  }
 
   var body: some View {
-    let (symbol, color, label): (String, Color, String) =
-      switch outcome {
-      case .succeeded: ("checkmark.circle.fill", .green, "Succeeded")
-      case .failed: ("xmark.circle.fill", .red, "Failed")
-      case .canceled: ("minus.circle.fill", .gray, "Canceled")
-      case .other: ("circle.fill", .gray, "Done")
-      }
+    let (symbol, color, label) = look
     Image(systemName: symbol)
       .foregroundStyle(color)
       .frame(width: 18)
@@ -529,7 +540,7 @@ private struct JobIcon: View {
     } else if job.isActive {
       Image(systemName: "play.circle.fill").foregroundStyle(.blue).help("Running")
     } else {
-      OutcomeIcon(outcome: job.outcome)
+      OutcomeIcon(outcome: job.outcome, timedOut: job.timedOut)
     }
   }
 }

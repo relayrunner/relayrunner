@@ -5,7 +5,7 @@
 // (`limit.percent`) passes jobs on once that share of the free minutes is used.
 //
 // Everything comes from Groundbox's own `GET /v1/account`, read with the workspace's Groundbox
-// connection (Settings › Providers) right before the step takes a job, and reused for a minute.
+// connection (the provider page's Connection tab) right before the step takes a job, and reused for a minute.
 // Without a connection, with a key Groundbox refuses, or when the read fails, the step takes the
 // job as it always has: a missing number shouldn't stall CI.
 import type { ProviderHeld } from "@relayrunner/activity";
@@ -13,12 +13,11 @@ import { FREE_MINUTES } from "@relayrunner/runner-order";
 import { and, eq } from "drizzle-orm";
 import { cycleStart } from "../minutes/actions-billing.ts";
 import { type Db, schema } from "../../db/index.ts";
-import type { Env } from "../../env.ts";
 import { errorMessage } from "../../errors.ts";
 import type { MinutesUsage } from "../../routing/minutes-rule.ts";
 import { type GroundboxAccount, groundboxAccount } from "./billing/groundbox.ts";
 import { ProviderAuthError } from "./billing/index.ts";
-import { openToken } from "./provider-tokens.ts";
+import { openToken, type TokenKeys } from "./provider-tokens.ts";
 import { log } from "../../log.ts";
 
 /** How long a reading is reused. Free minutes only move as jobs finish, so a minute is close enough. */
@@ -33,7 +32,7 @@ export type GroundboxReading =
 
 /** Read the workspace's Groundbox account with its connection. Never throws. */
 export async function readGroundboxAccount(
-  env: Pick<Env, "PROVIDER_TOKEN_KEY">,
+  env: TokenKeys,
   db: Db,
   workspaceId: string,
   fetcher: typeof fetch = fetch,
@@ -59,7 +58,7 @@ export async function readGroundboxAccount(
       error,
     });
     if (error instanceof ProviderAuthError) {
-      // Settings › Providers then says the key stopped working.
+      // The provider page's Connection tab then says the key stopped working.
       await db
         .update(connections)
         .set({

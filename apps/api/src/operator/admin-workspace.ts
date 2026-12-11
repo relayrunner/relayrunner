@@ -4,7 +4,7 @@
 // Database cost: every statement reads one workspace through an index. Members by
 // workspace_member_workspace_user_unique, machines by machine_workspace's primary key and
 // machine.workspace_id, their jobs by job_timing_machine_idx over 7 days, and the chart by
-// route_decision_workspace_idx (src/reports/route-outcomes.ts). The rate limit is one call to
+// route_decision_workspace_idx, grouped by bar and provider. The rate limit is one call to
 // GitHub's /rate_limit, which doesn't count against the limit, with the token the workspace's
 // Router already holds.
 import { and, eq, gte, inArray, isNull, sql } from "drizzle-orm";
@@ -14,8 +14,7 @@ import { type Db, schema } from "../db/index.ts";
 import { rateLimits } from "../github/github-app.ts";
 import { workspaceInstallationToken } from "../github/workspace-token.ts";
 import { inWorkspace } from "../machines/machines.ts";
-import { routeOutcomes } from "../reports/route-outcomes.ts";
-import { Epoch } from "../reports/report-window.ts";
+import { bucketStarts, Epoch } from "../reports/report-window.ts";
 import { DAY_MS, HOUR_MS } from "../time.ts";
 
 /** The chart's ranges, each with its window and bar length. */
@@ -93,7 +92,10 @@ export async function workspaceDetail(env: Env, db: Db, id: string, now = Date.n
   const [jobs, statuses] = await Promise.all([
     ids.length && workspace.installationId
       ? db
-          .select({ machineId: schema.jobTiming.machineId, jobs: sql<number>`count(*)` })
+          .select({
+            machineId: schema.jobTiming.machineId,
+            jobs: sql<number>`count(*)`,
+          })
           .from(schema.jobTiming)
           .where(
             and(
@@ -142,7 +144,10 @@ export async function workspaceDetail(env: Env, db: Db, id: string, now = Date.n
   };
 }
 
-/** Routed and unrouted relay jobs in `range`, a bar each `bucketMs`. */
+/**
+ * Routed and unrouted relay jobs in `range`, a bar each `bucketMs`, with the routed ones split by
+ * the provider that took them (a runner order key: 'machine', 'github', 'blacksmith' and so on).
+ */
 export async function workspaceJobs(
   db: Db,
   id: string,
@@ -152,23 +157,53 @@ export async function workspaceJobs(
   const { ms, bucketMs } = WORKSPACE_RANGES[range];
   const window = { from: now - ms, to: now };
   const fits = origin !== undefined && origin <= window.from && origin > window.from - bucketMs;
-  const outcomes = await routeOutcomes(db, id, window, {
+  const buckets = {
     bucketMs,
     origin: fits ? origin : Math.floor(window.from / bucketMs) * bucketMs,
-  });
-  const buckets = outcomes.buckets.map((b) => ({
-    start: b.start,
-    routed: b.first + b.movedOn + b.waited,
-    notRouted: b.failed,
+  };
+  const table = schema.routeDecision;
+  const rows = await db.all<{
+    bucket: number;
+    step: string | null;
+    jobs: number;
+  }>(sql`
+    select cast((${table.createdAt} - ${buckets.origin}) / ${bucketMs} as integer) as bucket,
+      ${table.step} as step, count(*) as jobs
+    from ${table}
+    where ${table.workspaceId} = ${id} and ${table.createdAt} >= ${window.from}
+      and ${table.createdAt} < ${window.to}
+    group by 1, 2`);
+
+  const bars = bucketStarts(window, buckets).map((start) => ({
+    start,
+    routed: 0,
+    notRouted: 0,
+    providers: {} as Record<string, number>,
   }));
+  const totals = { routed: 0, notRouted: 0 };
+  const byProvider = new Map<string, number>();
+  for (const row of rows) {
+    const jobs = Number(row.jobs);
+    const bar = bars[Math.min(bars.length - 1, Math.max(0, Number(row.bucket)))]!;
+    if (row.step === null) {
+      bar.notRouted += jobs;
+      totals.notRouted += jobs;
+      continue;
+    }
+    bar.routed += jobs;
+    bar.providers[row.step] = (bar.providers[row.step] ?? 0) + jobs;
+    totals.routed += jobs;
+    byProvider.set(row.step, (byProvider.get(row.step) ?? 0) + jobs);
+  }
   return {
     range,
     bucketMs,
-    buckets,
-    totals: {
-      routed: outcomes.first + outcomes.movedOn + outcomes.waited,
-      notRouted: outcomes.failed,
-    },
+    buckets: bars,
+    totals,
+    // The providers that took jobs in the range, most jobs first.
+    providers: [...byProvider]
+      .map(([provider, jobs]) => ({ provider, jobs }))
+      .sort((a, b) => b.jobs - a.jobs),
   };
 }
 

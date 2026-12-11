@@ -1,7 +1,8 @@
 // The hosted runners table, the same one the site's /integrations page shows: each runner cloud's
-// list price for one runner of the picked platform and size, with its cheapest plan, and here a
-// Connect button for the ones this workspace hasn't connected yet.
-import { providerPlans } from "@relayrunner/providers";
+// list price for one runner of the picked platform and size, with its cheapest plan. Here it splits
+// into the runner clouds this workspace connected, each with its setup status, and the rest, each
+// with a Connect button.
+import { providerPlans, isSandboxProvider } from "@relayrunner/providers";
 import {
   hourText,
   minuteText,
@@ -15,7 +16,7 @@ import {
 } from "@relayrunner/providers/runner-table";
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRightIcon, CheckIcon } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { ProviderMark } from "@/components/providers";
 import { TrustSeal } from "@/components/provider-trust";
 import { OptionPicker } from "@/components/range-picker";
@@ -42,7 +43,17 @@ const SORT_OPTIONS = [
 // An operator can take a provider off the list in the admin.
 const listed = (id: string) => isKnownProvider(id) && providerInfo(id).status === "live";
 
-export function HostedRunnersTable({ connected }: { connected: ReadonlySet<string> }) {
+export function HostedRunnersTable({
+  connected,
+  status,
+  extra = [],
+}: {
+  connected: ReadonlySet<string>;
+  /** More unpriced rows, such as Modal while it's behind its flag. */
+  extra?: readonly { id: string; why: string }[];
+  /** What a connected runner cloud's last cell says, such as how far its setup got. */
+  status?: (id: string) => ReactNode;
+}) {
   const [platform, setPlatform] = useState<TablePlatform>("linux");
   const [size, setSize] = useState<TableSize>(2);
   const [sort, setSort] = useState<"name" | "price">("name");
@@ -53,7 +64,59 @@ export function HostedRunnersTable({ connected }: { connected: ReadonlySet<strin
     size,
     sort,
   );
-  const unpriced = UNPRICED_TABLE_ROWS.filter((row) => listed(row.id));
+  const unpriced = [...UNPRICED_TABLE_ROWS, ...extra].filter((row) => listed(row.id));
+  // GitHub's own runners need nothing.
+  const isConnected = (id: string) => id === "github" || connected.has(id);
+  const statusCell = (id: string) => (
+    <TableCell className={cn("text-right", PHONE_HIDDEN)}>
+      {isConnected(id) ? (status?.(id) ?? <ConnectedMark />) : <ConnectButton id={id} />}
+    </TableCell>
+  );
+  const priced = (part: typeof rows) =>
+    part.map(({ row, cell }) => (
+      <TableRow key={row.id}>
+        <TableCell className="py-3">
+          <ProviderName
+            id={row.id}
+            label={mac ? `${cell.label} · ${cell.vcpus} vCPU` : cell.label}
+          />
+        </TableCell>
+        <TableCell className="text-right font-mono text-[13px] whitespace-nowrap">
+          {minuteText(cell.usd)}
+        </TableCell>
+        <TableCell
+          className={cn(
+            "text-right font-mono text-[13px] whitespace-nowrap text-ink-2",
+            PHONE_HIDDEN,
+          )}
+        >
+          {hourText(cell.usd)}
+        </TableCell>
+        <TableCell className={cn("truncate pl-10", PHONE_HIDDEN)}>{row.plan}</TableCell>
+        <TableCell className={cn("truncate text-ink-2", PHONE_HIDDEN)}>{row.included}</TableCell>
+        {statusCell(row.id)}
+      </TableRow>
+    ));
+  const others = (part: typeof unpriced) =>
+    part.map((row) => (
+      <TableRow key={row.id}>
+        <TableCell className="py-3">
+          <ProviderName id={row.id} />
+        </TableCell>
+        <TableCell colSpan={4} className="text-right text-muted-foreground">
+          {row.why}
+        </TableCell>
+        {statusCell(row.id)}
+      </TableRow>
+    ));
+  const groups = [
+    { title: "Connected", test: isConnected },
+    { title: "Not connected", test: (id: string) => !isConnected(id) },
+  ].map((group) => ({
+    title: group.title,
+    rows: rows.filter(({ row }) => group.test(row.id)),
+    unpriced: unpriced.filter((row) => group.test(row.id)),
+  }));
 
   return (
     <div className="grid gap-3">
@@ -79,14 +142,14 @@ export function HostedRunnersTable({ connected }: { connected: ReadonlySet<strin
       </div>
       {/* Fixed column widths, so switching platform or size doesn't move the columns. Phones show
           the provider and its per-minute price; its page has the plan and a way to connect. */}
-      <Table className="tabular-nums sm:min-w-[960px] sm:table-fixed">
+      <Table className="tabular-nums sm:table-fixed">
         <colgroup>
-          <col className="sm:w-[31%]" />
+          <col className="sm:w-[29%]" />
           <col className="sm:w-[9%]" />
           <col className="sm:w-[9%]" />
           <col className="sm:w-[19%]" />
           <col className="sm:w-[18%]" />
-          <col className="sm:w-[14%]" />
+          <col className="sm:w-[16%]" />
         </colgroup>
         <TableHeader>
           <TableRow>
@@ -108,47 +171,15 @@ export function HostedRunnersTable({ connected }: { connected: ReadonlySet<strin
               </TableCell>
             </TableRow>
           )}
-          {rows.map(({ row, cell }) => (
-            <TableRow key={row.id}>
-              <TableCell className="py-3">
-                <ProviderName
-                  id={row.id}
-                  label={mac ? `${cell.label} · ${cell.vcpus} vCPU` : cell.label}
-                />
-              </TableCell>
-              <TableCell className="text-right font-mono text-[13px] whitespace-nowrap">
-                {minuteText(cell.usd)}
-              </TableCell>
-              <TableCell
-                className={cn(
-                  "text-right font-mono text-[13px] whitespace-nowrap text-ink-2",
-                  PHONE_HIDDEN,
-                )}
-              >
-                {hourText(cell.usd)}
-              </TableCell>
-              <TableCell className={cn("truncate pl-10", PHONE_HIDDEN)}>{row.plan}</TableCell>
-              <TableCell className={cn("truncate text-ink-2", PHONE_HIDDEN)}>
-                {row.included}
-              </TableCell>
-              <TableCell className={cn("text-right", PHONE_HIDDEN)}>
-                <ConnectCell id={row.id} connected={connected.has(row.id)} />
-              </TableCell>
-            </TableRow>
-          ))}
-          {unpriced.map((row) => (
-            <TableRow key={row.id}>
-              <TableCell className="py-3">
-                <ProviderName id={row.id} />
-              </TableCell>
-              <TableCell colSpan={4} className="text-right text-muted-foreground">
-                {row.why}
-              </TableCell>
-              <TableCell className={cn("text-right", PHONE_HIDDEN)}>
-                <ConnectCell id={row.id} connected={connected.has(row.id)} />
-              </TableCell>
-            </TableRow>
-          ))}
+          {groups.map(
+            (group) =>
+              group.rows.length + group.unpriced.length > 0 && (
+                <GroupRows key={group.title} title={group.title}>
+                  {priced(group.rows)}
+                  {others(group.unpriced)}
+                </GroupRows>
+              ),
+          )}
         </TableBody>
       </Table>
     </div>
@@ -175,18 +206,40 @@ function ProviderName({ id, label }: { id: string; label?: string }) {
   );
 }
 
-// Connected once the org has installed the cloud's GitHub App or a job ran on it. GitHub's own
-// runners need nothing.
-function ConnectCell({ id, connected }: { id: string; connected: boolean }) {
-  if (connected || id === "github") {
-    return (
-      <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
-        <CheckIcon aria-hidden className="size-4 text-emerald-600 dark:text-emerald-400" />
-        Connected
-      </span>
-    );
-  }
+function GroupRows({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <>
+      <TableRow className="bg-muted/40 hover:bg-muted/40">
+        <TableCell colSpan={6} className="py-2 text-xs font-medium text-muted-foreground">
+          {title}
+        </TableCell>
+      </TableRow>
+      {children}
+    </>
+  );
+}
+
+function ConnectedMark() {
+  return (
+    <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
+      <CheckIcon aria-hidden className="size-4 text-emerald-600 dark:text-emerald-400" />
+      Connected
+    </span>
+  );
+}
+
+function ConnectButton({ id }: { id: string }) {
   const url = providerPlans(id)?.connectUrl;
+  // A sandbox provider connects on its own page, with a token from the workspace's account.
+  if (!url && isSandboxProvider(id))
+    return (
+      <Button asChild size="sm" variant="outline">
+        <Link to="/providers/$provider" params={{ provider: id }} search={{ view: "connection" }}>
+          Connect
+          <span className="sr-only"> {providerInfo(id).name}</span>
+        </Link>
+      </Button>
+    );
   if (!url) return null;
   return (
     <Button asChild size="sm" variant="outline">

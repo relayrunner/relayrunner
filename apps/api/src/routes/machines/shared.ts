@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { Db } from "../../db/index.ts";
 import type { Env } from "../../env.ts";
 import {
+  pauseAddedRunner,
   pausedByName,
   presentMachine,
   setMachinePaused,
@@ -27,6 +28,13 @@ export async function pauseResponse(
   const by = await pausedByName(db, result.machine);
   const link = env.MACHINE_LINK.getByName(machineId);
   if (result.changed) await link.notifyPaused(paused, by);
+  if (result.changed && result.machine.source === "github") {
+    await pauseAddedRunner(env, db, result.machine, paused);
+    // Only once its label is off, so the runner can't take the jobs being ended: they're routed
+    // again by automatic retries.
+    if (paused && result.machine.workspaceId)
+      await env.ROUTER.getByName(result.machine.workspaceId).runnerPaused(machineId);
+  }
   return Response.json({
     machine: { ...presentMachine(result.machine, by), status: await link.status() },
   });

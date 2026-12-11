@@ -57,6 +57,18 @@ Every workspace change shows in **Activity** with your name and the agent's, suc
 
 Emails are yours alone, so an agent only changes your own, and they don't show in Activity. It changes an email about a workspace one workspace at a time, only in workspaces you gave it with Allow changes on. It can't flip the switch for every workspace at once, since that would reach workspaces it can't see.
 
+## Agents that run on their own
+
+Some agents run without a person at the keyboard, such as a nightly agent on Claude Managed Agents that checks why CI got slower. Their platform signs a short-lived grant for each agent, and the agent trades it for an access token, so nobody signs in and there's no key to store. This follows the [workload authorization grant](https://datatracker.ietf.org/doc/draft-carleton-workload-authz-grant/) draft.
+
+To let them in, an owner or admin opens **Settings → Agents**, chooses **Trust an agent platform** and pastes the platform's issuer URL. For Claude Managed Agents it starts with `https://identity.anthropic.com/issuers/`. You can list agent IDs to let only those agents in. The platform then shows with your other agents, and works the same way:
+
+- Its agents read the workspace as you, and change settings only after you turn on **Allow changes** for it.
+- Each change shows in Activity with the agent's own name from its platform.
+- Disconnecting it stops its agents at once.
+
+Agents get a token for five minutes at a time, with no refresh token, and each grant works once. If you trust the same issuer in more than one place, set the platform's `aud_tenant` to the ID that Settings shows, so its agents reach the right one.
+
 ## Skills
 
 The server ships RelayRunner's skills over MCP. Agents that support skills over MCP, such as Claude and Claude Code, load them from the server, so there's nothing to install. Each one is a resource at `skill://<name>/SKILL.md`:

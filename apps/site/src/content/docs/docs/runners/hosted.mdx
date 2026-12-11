@@ -30,7 +30,7 @@ For a job already on a hosted provider, `relayrunner init` writes what the job n
 
 A provider's step always takes a job that names one of its labels. There's no way to see a provider's capacity, so steps below it only run for jobs that don't name one. A common order is your machines, then a hosted provider, then GitHub-hosted.
 
-Unlike machines, hosted providers also run public repos' jobs. The Router skips a provider where it would refuse the job: Boat, BerryBox and Jog for public repos, and StarSling, Monk CI, Latchkey, BerryBox and Lizard for personal accounts.
+Unlike machines, hosted providers also run public repos' jobs. The Router skips a provider where it would refuse the job: BerryBox and Jog for public repos, Boat for public repos its account doesn't allow, and StarSling, Monk CI, Latchkey, BerryBox and Lizard for personal accounts.
 
 ## The providers
 
@@ -76,6 +76,8 @@ Each provider's card shows the list price of its example runner, and its page un
 
 Boat runs Linux x64 only. Its CI needs Boat's $20 plan or higher, and `boat-xlarge` its $100 plan, so `auto` picks Boat sizes up to `boat-large`. Boat caps job starts per minute, hour and day; past the hour or day cap it pauses a job until someone re-runs it. Starts past the plan's included ones cost extra, which spend limits don't count.
 
+Boat runs a public repo's jobs only when you turn them on for the GitHub account in Boat (`boat ci public <account> on`, or the switch in Boat's CI tab). When you list GitHub users there, a run uses Boat only when both its author and whoever started it are on the list. The Router reads this setting through your Boat connection on the provider page, so connect Boat to route public repos to it. Without a connection, public repos skip Boat.
+
 <Provider id="runs-on" />
 
 RunsOn's label carries the run's id, so write it as an expression: `runs-on: runs-on=${{ github.run_id }}/runner=2cpu-linux-x64`.
@@ -108,6 +110,8 @@ Celesto's trial runs sizes up to `celesto-standard` (2 vCPU), which is where `au
 
 InstaBox's plan decides which sizes run, and the Free plan runs `instabox-medium` (4 vCPU) only. `auto` answers a 2 vCPU job with `instabox-medium` too.
 
+Paid plans also run macOS on M6 Macs: `instabox-macos` (6 vCPU, 8 GB) at $0.04 a minute and `instabox-macos-large` (a whole Mac, 12 vCPU, 16 GB) at $0.08, billed per second with no minimum. Both come with Xcode 26.6 and 27.2. `auto` picks `instabox-macos` for a macOS job, or `instabox-macos-large` for one that asks for more than 6 vCPU. On the Free plan macOS jobs are refused and sit queued.
+
 A label the account can't run sits queued on GitHub. After a few jobs on it go unanswered, the Router skips that label until a trial job starts.
 
 <Provider id="lizard" />
@@ -116,7 +120,7 @@ Lizard runs Linux x64 in three sizes: `lizard-small-ubuntu-2404` (2 vCPU), `liza
 
 <Provider id="groundbox" />
 
-Groundbox runs Linux x64 in four sizes: `groundbox-2vcpu`, `groundbox-4vcpu`, `groundbox-8vcpu` and `groundbox-16vcpu`, each of which can end in `-ubuntu-2404`. The bare `groundbox` label lets Groundbox pick a size for each job from its earlier runs, so the dashboard can't tell its size or price. `groundbox-flex` (4 vCPU) and `groundbox-flex-2vcpu` through `-16vcpu` cost half as much but only run in spare room, so jobs on them may wait.
+Groundbox runs Linux x64 in four sizes: `groundbox-2vcpu`, `groundbox-4vcpu`, `groundbox-8vcpu` and `groundbox-16vcpu`, each of which can end in `-ubuntu-2404`. `auto` adds `-ubuntu-2404`. The bare `groundbox` label lets Groundbox pick a size for each job from its earlier runs, so the dashboard can't tell its size or price. `groundbox-flex` (4 vCPU) and `groundbox-flex-2vcpu` through `-16vcpu` cost half as much but only run in spare room, so jobs on them may wait.
 
 Linux arm64 (Ubuntu 24.04 on Google Axion) runs on `groundbox-2vcpu-arm`, `groundbox-4vcpu-arm`, `groundbox-8vcpu-arm` and `groundbox-16vcpu-arm`, billed per second. The bare `groundbox-arm` is 4 vCPU, and each label can have `-ubuntu-2404` before `-arm`. Arm64 jobs run at the size their label names: the bare `groundbox` label and flex runners are x64 only.
 
@@ -126,11 +130,11 @@ Windows Server 2025 (x64) runs on `groundbox-windows-2vcpu`, `-4vcpu`, `-8vcpu` 
 
 <Provider id="checklane" />
 
-Checklane runs Linux x64 on Ubuntu 26.04 in four sizes: `checklane-2vcpu`, `checklane-4vcpu`, `checklane-8vcpu` and `checklane-16vcpu`, with 4 GB of memory a vCPU, priced per vCPU. Add `-ubuntu-2404` after the size for the older image. A bare `checklane` is the default size your organization picked in Checklane (4 vCPU until changed), so `auto` always asks for a size. Each month comes with 3,000 free minutes counted on 2 vCPU, so a 4 vCPU minute uses 2. Past them, jobs run on prepaid credit, and with neither left, Checklane leaves new jobs queued. An organization runs up to 64 vCPUs at once.
+Checklane runs Linux x64 on Ubuntu 26.04 in four sizes: `checklane-2vcpu`, `checklane-4vcpu`, `checklane-8vcpu` and `checklane-16vcpu`, with 4 GB of memory a vCPU, priced per vCPU. Add `-ubuntu-2404` after the size for Ubuntu 24.04, which `auto` does, like every other provider's auto size. A bare `checklane` is the default size your organization picked in Checklane (4 vCPU until changed), so `auto` always asks for a size. Each month comes with 3,000 free minutes counted on 2 vCPU, so a 4 vCPU minute uses 2. Past them, jobs run on prepaid credit, and with neither left, Checklane leaves new jobs queued. An organization runs up to 64 vCPUs at once.
 
 <Provider id="avrea" />
 
-Avrea runs Linux x64 as `avrea-ubuntu-24.04-<n>-vcpu` from 1 to 32 vCPU with 4 GB a vCPU, and `-4-vcpu-8gb` and `-8-vcpu-16gb` with half the memory for less. Linux Arm on Apple M5 Max is `avrea-ubuntu-24.04-arm-<n>-vcpu` (1 to 16), Windows `avrea-windows-2025-<n>-vcpu` (2 to 16), and macOS `avrea-macos-26-8-vcpu` or `-16-vcpu`. `auto` pins Ubuntu 24.04, since `avrea-ubuntu-latest` is moving to 26.04. Each month comes with $12 of credit, then usage is billed per second. It works on personal accounts through Avrea's Repository App.
+Avrea runs Linux x64 as `avrea-ubuntu-24.04-<n>-vcpu` from 1 to 32 vCPU with 4 GB a vCPU, and `-4-vcpu-8gb` and `-8-vcpu-16gb` with half the memory for less. Linux Arm on Apple M5 Max is `avrea-ubuntu-24.04-arm-<n>-vcpu` (1 to 16), Windows `avrea-windows-2025-<n>-vcpu` (2 to 16), and macOS `avrea-macos-26-8-vcpu` or `-16-vcpu`. `auto` pins Ubuntu 24.04, like every other provider's auto size, since `avrea-ubuntu-latest` is moving to 26.04. Each month comes with $12 of credit, then usage is billed per second. It works on personal accounts through Avrea's Repository App.
 
 <Provider id="luxor" />
 

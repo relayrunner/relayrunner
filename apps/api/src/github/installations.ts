@@ -3,7 +3,7 @@ import type { Auth } from "../auth/auth.ts";
 import { type Db, schema } from "../db/index.ts";
 import type { GitHubInstallation } from "./github.ts";
 import { runnerScope } from "./runners-api.ts";
-import { isExpired } from "./user-tokens.ts";
+import { isExpired, renewingAccount } from "./user-tokens.ts";
 import { enqueueOperatorPing } from "../operator/ping-queue.ts";
 
 // Records what GitHub says about an installation: the account it's on, which repos it sees, and
@@ -160,15 +160,39 @@ export async function findInstallation(db: Db, installationId: number) {
 // which case the user needs to sign in again.
 export async function userGitHubToken(auth: Auth, db: Db, userId: string) {
   const [account] = await db
-    .select({ id: schema.account.id })
+    .select({ id: schema.account.id, refreshToken: schema.account.refreshToken })
     .from(schema.account)
     .where(and(eq(schema.account.userId, userId), eq(schema.account.providerId, "github")))
     .limit(1);
   if (!account) return null;
+  const token = await currentGitHubToken(auth, account.id, userId);
+  if (token || !account.refreshToken) return token;
+  // A refresh token works once. When a dashboard page sends several requests at once after the
+  // token ran out (or the installation-tasks queue renews it too), GitHub renews it for the first
+  // and answers the rest bad_refresh_token. Those wait for the first one's tokens to reach D1 and
+  // use them, instead of reading as signed out (which ends the session, see
+  // requireCurrentMemberships).
+  for (const delay of RENEWED_ELSEWHERE_WAIT_MS) {
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    const [row] = await db
+      .select({ refreshToken: schema.account.refreshToken })
+      .from(schema.account)
+      .where(eq(schema.account.id, account.id))
+      .limit(1);
+    if (row?.refreshToken !== account.refreshToken)
+      return row?.refreshToken ? currentGitHubToken(auth, account.id, userId) : null;
+  }
+  return null;
+}
+
+// How long, in steps, a refused renewal waits for another request's renewal to land.
+const RENEWED_ELSEWHERE_WAIT_MS = [250, 750, 1500];
+
+async function currentGitHubToken(auth: Auth, accountId: string, userId: string) {
   try {
-    const { accessToken, accessTokenExpiresAt } = await auth.api.getAccessToken({
-      body: { accountId: account.id, userId },
-    });
+    const { accessToken, accessTokenExpiresAt } = await renewingAccount(accountId, () =>
+      auth.api.getAccessToken({ body: { accountId, userId } }),
+    );
     // Still expired means the renewal didn't happen (src/github/user-tokens.ts): GitHub would
     // only answer 401. A forgotten token comes back empty.
     if (!accessToken || isExpired(accessTokenExpiresAt)) return null;

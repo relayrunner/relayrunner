@@ -1,7 +1,16 @@
-// A bar per hour, day or week stacked by series. The Providers page stacks billed minutes by provider,
-// the Router page runs by how they were routed.
+// A bar per hour, day or week stacked by series, or filled areas with `areas`. The Providers page
+// stacks billed minutes by provider in areas, the Router page runs by how they were routed in bars.
 import { type ReactNode, useState } from "react";
-import { Bar, BarChart, type BarShapeProps, CartesianGrid, XAxis, YAxis } from "recharts";
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  type BarShapeProps,
+  CartesianGrid,
+  XAxis,
+  YAxis,
+} from "recharts";
 import {
   BAR_CURSOR,
   countAxis,
@@ -9,6 +18,7 @@ import {
   dayHeading,
   dayTick,
   INDEX_AXIS,
+  LINE_CURSOR,
   TIP_CARD,
   TipHead,
   TipNote,
@@ -127,7 +137,10 @@ export function useSeriesPick<S extends { key: string }>(series: S[]) {
   };
 }
 
-/** Bars stacked bottom up in `series` order. `format` writes a value for the tooltip. */
+/**
+ * Bars stacked bottom up in `series` order, or filled areas with `areas`. `format` writes a value
+ * for the tooltip.
+ */
 export function StackedBars({
   buckets,
   bucketMs,
@@ -138,6 +151,7 @@ export function StackedBars({
   totalText,
   defs,
   select,
+  areas = false,
 }: {
   buckets: StackedBucket[];
   bucketMs: number;
@@ -151,6 +165,8 @@ export function StackedBars({
   defs?: ReactNode;
   /** Where a click on a bar goes, with a line for its hover card, or null when it goes nowhere. */
   select?: (bucket: StackedBucket) => { hint: string; go: () => void } | null;
+  /** Draw filled areas, one on top of the other, instead of bars. */
+  areas?: boolean;
 }) {
   const valuesOf = (bucket: StackedBucket) => series.map((s) => bucket.values[s.key] ?? 0);
   const totals = buckets.map((bucket) => valuesOf(bucket).reduce((n, v) => n + v, 0));
@@ -183,13 +199,15 @@ export function StackedBars({
       return <path d={d} fill={series[index]!.color} />;
     };
 
+  const Chart = areas ? AreaChart : BarChart;
+
   return (
     <ChartContainer config={{}} className="aspect-auto w-full" style={{ height }}>
-      <BarChart
+      <Chart
         data={data}
         aria-label={label}
         margin={{ top: 10, right: 0, bottom: 0, left: 0 }}
-        barCategoryGap="25%"
+        {...(areas ? {} : { barCategoryGap: "25%" })}
         style={{ overflow: "visible", cursor: select ? "pointer" : undefined }}
         onClick={(state) => {
           const bucket = buckets[Number(state.activeTooltipIndex)];
@@ -205,7 +223,7 @@ export function StackedBars({
         />
         <YAxis {...countAxis(Math.max(...totals, 1))} />
         <ChartTooltip
-          cursor={BAR_CURSOR}
+          cursor={areas ? LINE_CURSOR : BAR_CURSOR}
           isAnimationActive={false}
           content={({ active, payload }) => {
             const bucket = payload?.[0]?.payload as (typeof data)[number] | undefined;
@@ -231,18 +249,33 @@ export function StackedBars({
             );
           }}
         />
-        {series.map((s, index) => (
-          <Bar
-            key={s.key}
-            dataKey={(row: (typeof data)[number]) => row.values[s.key] ?? 0}
-            stackId="bars"
-            fill={s.color}
-            maxBarSize={72}
-            shape={segment(index)}
-            isAnimationActive={false}
-          />
-        ))}
-      </BarChart>
+        {series.map((s, index) =>
+          areas ? (
+            <Area
+              key={s.key}
+              type="monotone"
+              dataKey={(row: (typeof data)[number]) => row.values[s.key] ?? 0}
+              stackId="areas"
+              stroke={s.color}
+              strokeWidth={1.5}
+              fill={s.color}
+              fillOpacity={0.35}
+              activeDot={false}
+              isAnimationActive={false}
+            />
+          ) : (
+            <Bar
+              key={s.key}
+              dataKey={(row: (typeof data)[number]) => row.values[s.key] ?? 0}
+              stackId="bars"
+              fill={s.color}
+              maxBarSize={72}
+              shape={segment(index)}
+              isAnimationActive={false}
+            />
+          ),
+        )}
+      </Chart>
     </ChartContainer>
   );
 }

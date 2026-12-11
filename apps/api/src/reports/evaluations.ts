@@ -40,7 +40,7 @@ import {
 } from "@relayrunner/providers";
 import { AppError } from "@relayrunner/errors";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
-import { and, desc, eq, gte, inArray, isNull, lt, notInArray, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import {
@@ -57,6 +57,7 @@ import { hostedRunner } from "../ingest/runner-waits.ts";
 import { DAY_MS } from "../time.ts";
 import type { JobContext } from "../routing/routing.ts";
 import { log } from "../log.ts";
+import { cached } from "../report-cache.ts";
 import { errorMessage } from "../errors.ts";
 import { enqueueOperatorPing } from "../operator/ping-queue.ts";
 import {
@@ -83,6 +84,8 @@ const jobs = schema.jobTiming;
 export const BASELINE_DAYS = 14;
 /** How many recent passing runs make the baseline. */
 export const BASELINE_RUNS = 20;
+/** How long the workflow list's baseline medians are kept. */
+const BASELINE_KEPT_MS = 10 * 60_000;
 
 // A label like RunsOn's carries the run id, which isn't known before the dispatch, and GitHub's own
 // runners aren't something to evaluate against themselves.
@@ -130,22 +133,22 @@ export async function evaluationWorkflows(
     where ${inWorkspace(workspaceId, runs.installationId)} and ${runs.runStartedAt} >= ${since}
       and ${runs.workflowPath} is not null
     group by ${runs.repositoryId}, ${runs.workflowPath}`);
-  const medians = await Promise.all(
-    rows.map((row) =>
-      baselineSpans(db, workspaceId, row.repository_id, row.path, now).then(({ spans }) =>
-        median(spans.map((span) => span.ms)),
-      ),
-    ),
+  // Every workflow's baseline in two reads, however many workflows the workspace has, kept a few
+  // minutes since a typical run time barely moves between visits.
+  const medians = new Map(
+    await cached(`evaluation-baselines:${workspaceId}`, BASELINE_KEPT_MS, async () => [
+      ...(await baselineMedians(db, await baselineRuns(db, workspaceId, now))),
+    ]),
   );
   return rows
-    .map((row, i) => ({
+    .map((row) => ({
       repositoryId: row.repository_id,
       repository: row.repository,
       workflow: row.workflow,
       path: row.path,
       runs: Number(row.runs),
       baselineRuns: Number(row.baseline_runs) || Number(row.pull_request_runs),
-      medianMs: medians[i] ?? null,
+      medianMs: medians.get(workflowKey(row.repository_id, row.path)) ?? null,
       relayed: Boolean(row.relayed),
       dispatched: Boolean(row.dispatched),
     }))
@@ -802,6 +805,43 @@ export async function recentEvaluations(
     )
     .orderBy(desc(table.createdAt))
     .limit(RECENT_LIMIT);
+  return headlines(db, workspaceId, rows);
+}
+
+/**
+ * Every evaluation of a provider, newest first, a page at a time: the ones started before `before`
+ * (ms), when given. `more` says whether an older page follows.
+ */
+export async function allEvaluations(
+  db: Db,
+  workspaceId: string,
+  provider: string,
+  before?: number,
+): Promise<{ evaluations: RecentEvaluation[]; more: boolean }> {
+  const rows = await db
+    .select({ id: table.id })
+    .from(table)
+    .where(
+      and(
+        eq(table.workspaceId, workspaceId),
+        eq(table.provider, provider),
+        before === undefined ? undefined : lt(table.createdAt, new Date(before)),
+      ),
+    )
+    .orderBy(desc(table.createdAt), desc(table.id))
+    .limit(ALL_PAGE + 1);
+  return {
+    evaluations: await headlines(db, workspaceId, rows.slice(0, ALL_PAGE)),
+    more: rows.length > ALL_PAGE,
+  };
+}
+
+/** Each evaluation's headline numbers, read from its report. */
+async function headlines(
+  db: Db,
+  workspaceId: string,
+  rows: { id: string }[],
+): Promise<RecentEvaluation[]> {
   const reports = await Promise.all(rows.map((row) => evaluationReport(db, workspaceId, row.id)));
   return reports.map((report) => {
     const finished = report.attempts.filter((attempt) => attempt.status === "done").length;
@@ -833,6 +873,8 @@ export async function recentEvaluations(
 
 /** Most evaluations recentEvaluations lists. */
 export const RECENT_LIMIT = 10;
+/** Evaluations a page of a provider's full list holds; each reads its report. */
+export const ALL_PAGE = 20;
 /** Most jobs routedRunsSince reads; past this the count is a floor, which is plenty to say "adopted". */
 const ROUTED_JOB_LIMIT = 2000;
 
@@ -1096,12 +1138,92 @@ interface Span {
   jobs: JobRow[];
 }
 
+interface BaselineRun {
+  id: number;
+  runAttempt: number;
+  repositoryId: number;
+  path: string;
+  from: BaselineFrom;
+}
+
+const workflowKey = (repositoryId: number, path: string) => `${repositoryId}:${path}`;
+
 /**
- * The workflow's last BASELINE_RUNS passing runs on its default branch over BASELINE_DAYS before
- * `before`, each as its jobs and their span (first queued to last finished). Dispatched runs are
- * left out, which leaves out every dispatched evaluation's. With none on the default branch, its
- * passing pull request runs instead, which leaves out a branch evaluation's push runs.
+ * Each workflow's last BASELINE_RUNS passing runs on its default branch over BASELINE_DAYS before
+ * `before`, newest first. Dispatched runs are left out, which leaves out every dispatched
+ * evaluation's. A workflow with none on the default branch gets its passing pull request runs
+ * instead, which leaves out a branch evaluation's push runs. One read for every workflow in the
+ * workspace, or for `only`.
  */
+async function baselineRuns(
+  db: Db,
+  workspaceId: string,
+  before: number,
+  only?: { repositoryId: number; workflowPath: string },
+): Promise<BaselineRun[]> {
+  const rows = await db.all<{
+    id: number;
+    run_attempt: number;
+    repository_id: number;
+    path: string;
+    kind: 0 | 1;
+  }>(sql`
+    with candidates as (
+      select ${runs.id} as id, ${runs.runAttempt} as run_attempt,
+        ${runs.repositoryId} as repository_id, ${runs.workflowPath} as path,
+        ${runs.runStartedAt} as started,
+        case when ${runs.headBranch} = ${runs.defaultBranch}
+            and ${runs.event} <> 'workflow_dispatch' then 0
+          when ${runs.event} = 'pull_request' then 1 end as kind
+      from ${runs}
+      where ${inWorkspace(workspaceId, runs.installationId)} and ${runs.conclusion} = 'success'
+        and ${runs.runStartedAt} >= ${before - BASELINE_DAYS * DAY_MS}
+        and ${runs.runStartedAt} < ${before}
+        and ${
+          only
+            ? sql`${runs.repositoryId} = ${only.repositoryId} and ${runs.workflowPath} = ${only.workflowPath}`
+            : sql`${runs.workflowPath} is not null`
+        }
+    ), ranked as (
+      select *, row_number() over (partition by repository_id, path, kind order by started desc) as rank,
+        min(kind) over (partition by repository_id, path) as best
+      from candidates
+      where kind is not null
+    )
+    select id, run_attempt, repository_id, path, kind from ranked
+    where kind = best and rank <= ${BASELINE_RUNS}
+    order by started desc`);
+  return rows.map((row) => ({
+    id: row.id,
+    runAttempt: row.run_attempt,
+    repositoryId: row.repository_id,
+    path: row.path,
+    from: row.kind === 0 ? "default_branch" : "pull_request",
+  }));
+}
+
+/** Each workflow's median baseline span (first queued to last finished), by workflowKey. */
+async function baselineMedians(db: Db, baseline: BaselineRun[]) {
+  if (baseline.length === 0) return new Map<string, number | null>();
+  // One bound value for every run: D1 takes at most 100.
+  const keys = JSON.stringify(baseline.map((run) => [run.id, run.runAttempt]));
+  const spans = await db.all<{ run_id: number; run_attempt: number; ms: number | null }>(sql`
+    select ${jobs.runId} as run_id, ${jobs.runAttempt} as run_attempt,
+      max(${jobs.completedAt}) - min(coalesce(${jobs.queuedAt}, ${jobs.startedAt})) as ms
+    from ${jobs}
+    where (${jobs.runId}, ${jobs.runAttempt}) in (select value ->> 0, value ->> 1 from json_each(${keys}))
+    group by ${jobs.runId}, ${jobs.runAttempt}`);
+  const spanOf = new Map(spans.map((span) => [`${span.run_id}:${span.run_attempt}`, span.ms]));
+  const byWorkflow = Map.groupBy(baseline, (run) => workflowKey(run.repositoryId, run.path));
+  return new Map(
+    Array.from(byWorkflow, ([key, group]) => [
+      key,
+      median(group.flatMap((run) => spanOf.get(`${run.id}:${run.runAttempt}`) ?? [])),
+    ]),
+  );
+}
+
+/** One workflow's baseline runs (baselineRuns), each as its jobs and their span. */
 async function baselineSpans(
   db: Db,
   workspaceId: string,
@@ -1109,35 +1231,9 @@ async function baselineSpans(
   workflowPath: string,
   before: number,
 ): Promise<{ from: BaselineFrom; spans: Span[] }> {
-  const recentRuns = (from: BaselineFrom) =>
-    db
-      .select({ id: runs.id, runAttempt: runs.runAttempt })
-      .from(runs)
-      .where(
-        and(
-          inWorkspace(workspaceId, runs.installationId),
-          eq(runs.repositoryId, repositoryId),
-          eq(runs.workflowPath, workflowPath),
-          eq(runs.conclusion, "success"),
-          from === "default_branch"
-            ? and(
-                sql`${runs.headBranch} = ${runs.defaultBranch}`,
-                notInArray(runs.event, ["workflow_dispatch"]),
-              )
-            : eq(runs.event, "pull_request"),
-          gte(runs.runStartedAt, new Date(before - BASELINE_DAYS * DAY_MS)),
-          lt(runs.runStartedAt, new Date(before)),
-        ),
-      )
-      .orderBy(desc(runs.runStartedAt))
-      .limit(BASELINE_RUNS);
-  let from: BaselineFrom = "default_branch";
-  let recent = await recentRuns(from);
-  if (recent.length === 0) {
-    from = "pull_request";
-    recent = await recentRuns(from);
-  }
+  const recent = await baselineRuns(db, workspaceId, before, { repositoryId, workflowPath });
   if (recent.length === 0) return { from: "default_branch", spans: [] };
+  const from = recent[0]!.from;
   const rows = await db
     .select({ ...jobColumns, runId: jobs.runId })
     .from(jobs)

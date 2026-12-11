@@ -36,6 +36,7 @@ import { sanitizeMessage } from "../../operator/feedback.ts";
 import { feedbackBodyLimit, invalid, MachineFeedbackBody, saveFeedback } from "../feedback.ts";
 import { type MachineEnv, requireMachine } from "../../middleware/machine.ts";
 import { machineEvaluationRoutes } from "./machine-evaluations.ts";
+import { recordEvent } from "../../ingest/activity-log.ts";
 
 // Routes a machine calls as itself, with its token: `Authorization: Bearer rrm_…`. A missing,
 // unknown or revoked token gets a 401 (requireMachine), before /connect's WebSocket upgrade too.
@@ -91,17 +92,22 @@ export const machineTokenRoutes = new Hono<MachineEnv>()
   .get("/me", async (c) => {
     const { machine, machineDb: db } = c.var;
 
-    const [{ workspace, workspaces }, [enrolledBy], status] = await Promise.all([
+    const link = c.env.MACHINE_LINK.getByName(machine.id);
+    const [{ workspace, workspaces }, [enrolledBy], status, skipped, paused] = await Promise.all([
       presentMachineWorkspaces(db, machine),
       machineOwner(db, machine),
-      c.env.MACHINE_LINK.getByName(machine.id).status(),
+      link.status(),
+      // Workspaces whose Router stopped sending it jobs (MachineLink.setSkipped).
+      link.skipped(machine.id),
+      pausedByName(db, machine),
     ]);
     return c.json({
-      machine: { ...presentMachine(machine, await pausedByName(db, machine)), status },
+      machine: { ...presentMachine(machine, paused), status },
       // As in the claim: one workspace for CLI 0.5.0, and the full list.
       workspace,
       workspaces,
       enrolledBy: enrolledBy ?? null,
+      skipped,
     });
   })
   // `relayrunner feedback`, which RelayRunner for Mac uses to send a crash report the person saw and
@@ -245,6 +251,12 @@ export const machineTokenRoutes = new Hono<MachineEnv>()
       userId: machine.userId,
     });
     if (!result.ok) throw new AppError(result.error, { details: { reason: result.message } });
+    await recordEvent(db, {
+      workspaceId: workspace.id,
+      actorUserId: machine.userId,
+      type: "settings.provider_connection",
+      data: { provider, change: result.change, via: "cli" },
+    });
     return c.json({
       workspace: { id: workspace.id, name: workspace.name, slug: workspace.slug },
       connection: result.connection,

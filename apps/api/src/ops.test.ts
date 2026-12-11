@@ -6,6 +6,10 @@ import { agentFlows } from "./testing-agent.ts";
 import { createDb } from "./db/index.ts";
 import { archiveDeadLetter, getDeadLetter } from "./ingest/dead-letters.ts";
 import { routingOrder, routingPaused } from "./operator/routing-pause.ts";
+import { usageLimits } from "./routing/usage-limits.ts";
+import { workspacePlan } from "./workspace-plan.ts";
+import { listFeedback } from "./operator/feedback-review.ts";
+import { feedbackCursor } from "./operator/feedback-events.ts";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 
 let env: Env;
@@ -264,6 +268,48 @@ describe("ops actions", () => {
     ]);
   });
 
+  test("sets a workspace's plan, which sets its limits unless an operator set its own", async () => {
+    const op = await operator("Plan Co", "plan-co");
+    const db = createDb(env.DB);
+    const id = op.workspace.id;
+    expect(await workspacePlan(db, id)).toEqual({ plan: "free", endsAt: null });
+    expect(await usageLimits(db, id)).toEqual({ minute: 600, day: 10_000, jobsPerMonth: null });
+
+    await confirmAct(op.token, "set_plan", { workspaceId: id, plan: "paid", reason: "pilot" });
+    expect((await workspacePlan(db, id)).plan).toBe("paid");
+    expect(await usageLimits(db, id)).toEqual({ minute: null, day: null, jobsPerMonth: null });
+
+    // An operator's own limits win over the plan's, and defaults goes back to the plan's.
+    const router = {
+      ...env,
+      ROUTER: { getByName: () => ({ usage: async () => undefined }) },
+    } as unknown as Env;
+    const own = { workspaceId: id, relaysPerMinute: 10, relaysPerDay: 20, jobsPerMonth: 30 };
+    await confirmAct(op.token, "set_usage_limits", own, router);
+    expect(await usageLimits(db, id)).toEqual({ minute: 10, day: 20, jobsPerMonth: 30 });
+    await confirmAct(op.token, "set_usage_limits", { workspaceId: id, defaults: true }, router);
+    expect(await usageLimits(db, id)).toEqual({ minute: null, day: null, jobsPerMonth: null });
+
+    // A trial ends on its own.
+    const endsAt = new Date(Date.now() + 86_400_000).toISOString();
+    await confirmAct(op.token, "set_plan", { workspaceId: id, plan: "paid", endsAt });
+    expect((await workspacePlan(db, id, Date.now() + 2 * 86_400_000)).plan).toBe("free");
+    const past = new Date(Date.now() - 1000).toISOString();
+    expect(
+      (await act(op.token, "set_plan", { workspaceId: id, plan: "paid", endsAt: past })).status,
+    ).toBe(400);
+
+    await confirmAct(op.token, "set_plan", { workspaceId: id, plan: "free" });
+    expect(await workspacePlan(db, id)).toEqual({ plan: "free", endsAt: null });
+  });
+
+  test("reads as free before the plan table's migration has run", async () => {
+    const before = await testing.createTestEnv({ before: "20261210173000" });
+    const db = createDb(before.DB);
+    expect(await workspacePlan(db, "any")).toEqual({ plan: "free", endsAt: null });
+    expect(await usageLimits(db, "any")).toEqual({ minute: 600, day: 10_000, jobsPerMonth: null });
+  });
+
   test("reads as not paused before the pause table's migration has run", async () => {
     const before = await testing.createTestEnv({ before: "20261207214640" });
     expect(await routingPaused(createDb(before.DB), "any")).toBeNull();
@@ -308,5 +354,144 @@ describe("ops actions", () => {
     });
     expect(response.status).toBe(404);
     expect((await act(op.token, "no_such_action", {})).status).toBe(404);
+  });
+});
+
+describe("ops feedback", () => {
+  async function addFeedback(
+    id: string,
+    {
+      userId,
+      workspaceId,
+      source = "dashboard",
+      at,
+    }: {
+      userId: string;
+      workspaceId?: string;
+      source?: string;
+      at: number;
+    },
+  ) {
+    await env.DB.prepare(
+      `insert into feedback (id, user_id, workspace_id, category, summary, source, created_at)
+       values (?, ?, ?, 'idea', ?, ?, ?)`,
+    )
+      .bind(id, userId, workspaceId ?? null, `summary ${id}`, source, at)
+      .run();
+  }
+
+  test("lists feedback with filters, and marks it addressed for our own records", async () => {
+    const op = await operator("Feedback Co", "feedback-co");
+    const person = await testing.signIn(env);
+    const t = Date.parse("2026-12-10T12:00:00Z");
+    await addFeedback("fb-1", { userId: person.user.id, workspaceId: op.workspace.id, at: t });
+    await addFeedback("fb-2", { userId: person.user.id, source: "agent", at: t + 1000 });
+    await addFeedback("fb-op", { userId: op.user.id, at: t + 2000 });
+
+    type List = { feedback: { id: string; status: string; note: string | null }[] };
+    const ids = (list: List) => list.feedback.map((row) => row.id);
+    const since = "since=2026-12-10T00:00:00Z";
+    expect(ids(await json<List>(`/ops/feedback?${since}`, op.token))).toEqual(["fb-2", "fb-1"]);
+    expect(ids(await json<List>(`/ops/feedback?${since}&operators=true`, op.token))).toEqual([
+      "fb-op",
+      "fb-2",
+      "fb-1",
+    ]);
+    expect(ids(await json<List>(`/ops/feedback?${since}&source=agent`, op.token))).toEqual([
+      "fb-2",
+    ]);
+    expect(
+      ids(await json<List>(`/ops/feedback?${since}&workspace=${op.workspace.id}`, op.token)),
+    ).toEqual(["fb-1"]);
+    expect((await call("/ops/feedback?status=done", op.token)).status).toBe(400);
+
+    const { applied } = await confirmAct(op.token, "set_feedback_status", {
+      ids: ["fb-1"],
+      status: "addressed",
+      note: "fixed in a release",
+    });
+    expect(applied).toContain("the sender isn't told");
+    const addressed = await json<List>(`/ops/feedback?${since}&status=addressed`, op.token);
+    expect(addressed.feedback).toEqual([
+      expect.objectContaining({ id: "fb-1", status: "addressed", note: "fixed in a release" }),
+    ]);
+    expect(ids(await json<List>(`/ops/feedback?${since}&status=open`, op.token))).toEqual(["fb-2"]);
+
+    // Marking it again updates the same record.
+    await confirmAct(op.token, "set_feedback_status", { ids: ["fb-1"], status: "wont_fix" });
+    const again = await json<List>(`/ops/feedback?${since}&status=wont_fix`, op.token);
+    expect(again.feedback).toEqual([expect.objectContaining({ id: "fb-1", note: null })]);
+
+    // Open again drops the record.
+    await confirmAct(op.token, "set_feedback_status", { ids: ["fb-1"], status: "open" });
+    expect(ids(await json<List>(`/ops/feedback?${since}&status=open`, op.token))).toEqual([
+      "fb-2",
+      "fb-1",
+    ]);
+
+    expect(
+      (await act(op.token, "set_feedback_status", { ids: ["nope"], status: "addressed" })).status,
+    ).toBe(404);
+  });
+
+  test("serves new feedback after a cursor, oldest first, without operators'", async () => {
+    const op = await operator("Events Co", "events-co");
+    const person = await testing.signIn(env);
+    type Page = {
+      events: { id: string; summary: string; workspace: { name: string } | null }[];
+      cursor: string;
+      truncated: boolean;
+      hasMore: boolean;
+    };
+    const page = (query: string) => json<Page>(`/ops/feedback/events?${query}`, op.token);
+    const start = await page("");
+    expect(start).toMatchObject({ events: [], truncated: false, hasMore: false });
+
+    const t = Date.parse("2030-01-01T00:00:00Z");
+    await addFeedback("ev-1", { userId: person.user.id, workspaceId: op.workspace.id, at: t });
+    await addFeedback("ev-op", { userId: op.user.id, at: t + 1000 });
+    await addFeedback("ev-2", { userId: person.user.id, source: "agent", at: t + 2000 });
+
+    const all = await page(`after=${start.cursor}`);
+    expect(all.events.map((event) => event.id)).toEqual(["ev-1", "ev-2"]);
+    expect(all.events[0]).toMatchObject({
+      summary: "summary ev-1",
+      workspace: { name: "Events Co" },
+    });
+    expect(all.hasMore).toBe(false);
+    expect((await page(`after=${all.cursor}`)).events).toEqual([]);
+
+    const first = await page(`after=${start.cursor}&limit=1`);
+    expect(first.events.map((event) => event.id)).toEqual(["ev-1"]);
+    expect(first.hasMore).toBe(true);
+    // The operator's feedback is skipped.
+    const second = await page(`after=${first.cursor}&limit=1`);
+    expect(second.events.map((event) => event.id)).toEqual(["ev-2"]);
+    expect(second.hasMore).toBe(false);
+    expect((await page(`after=${start.cursor}&source=agent`)).events.map((e) => e.id)).toEqual([
+      "ev-2",
+    ]);
+
+    // A cursor older than max_age_ms starts later, and says so.
+    const old = await page(`after=${feedbackCursor({ at: 0, id: "" })}&max_age_ms=60000`);
+    expect(old.truncated).toBe(true);
+    expect((await call("/ops/feedback/events?after=nope", op.token)).status).toBe(400);
+  });
+
+  test("reads feedback as open before the feedback_review migration", async () => {
+    const before = await testing.createTestEnv({ before: "20261211140000_feedback_review.sql" });
+    const person = await testing.signIn(before);
+    await before.DB.prepare(
+      `insert into feedback (id, user_id, category, summary, source, created_at)
+       values ('old', ?, 'bug', 'old', 'dashboard', ?)`,
+    )
+      .bind(person.user.id, Date.now())
+      .run();
+    const db = createDb(before.DB);
+    expect((await listFeedback(before, db, { operators: false, limit: 10 })).feedback).toEqual([
+      expect.objectContaining({ id: "old", status: "open", note: null }),
+    ]);
+    const addressed = { status: "addressed" as const, operators: false, limit: 10 };
+    expect((await listFeedback(before, db, addressed)).feedback).toEqual([]);
   });
 });

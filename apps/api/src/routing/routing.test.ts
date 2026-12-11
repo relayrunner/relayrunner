@@ -32,6 +32,7 @@ import {
   takeHold,
   type MachineHold,
   fullMachines,
+  queueTarget,
   heldSlots,
   unavailableMachines,
   type Route,
@@ -68,6 +69,43 @@ describe("route labels", () => {
   test("ignores case, and anything that isn't a route label, including rr-test", () => {
     expect(routeIdFromLabels(["RR-0123456789AB"])).toBe("0123456789ab");
     expect(routeIdFromLabels(["rr-test", "relayrunner", "ubuntu-latest", "rr-0123"])).toBeNull();
+  });
+});
+
+describe("queueTarget", () => {
+  const busy = (id: string) => ({ id, name: id, online: true, state: "busy" as const, labels: [] });
+  const added = (machine: { id: string }) => machine.id !== "connected";
+
+  test("queues on the added runner with the fewest held routes, then the least recently picked", () => {
+    const ready = [busy("a"), busy("b"), busy("c")];
+    expect(
+      queueTarget(
+        ready,
+        added,
+        new Map([["a", 1]]),
+        new Map([
+          ["b", 5],
+          ["c", 9],
+        ]),
+      )?.id,
+    ).toBe("b");
+    expect(
+      queueTarget(
+        ready,
+        added,
+        new Map([
+          ["a", 2],
+          ["b", 1],
+          ["c", 1],
+        ]),
+        new Map(),
+      )?.id,
+    ).toBe("b");
+  });
+
+  test("leaves the job to the waiting line when a connected machine fits too", () => {
+    expect(queueTarget([busy("a"), busy("connected")], added, new Map(), new Map())).toBeNull();
+    expect(queueTarget([], added, new Map(), new Map())).toBeNull();
   });
 });
 
@@ -683,6 +721,94 @@ describe("decideRoute", () => {
     });
   });
 
+  describe("a sandbox provider step (Modal)", () => {
+    const order: RunnerOrder = { steps: [{ key: "modal" }, { key: "github" }] };
+    const auto = { ...both, modal: ["auto"] };
+    const sandbox = (connected: boolean) => async (_key: string, cpus: number) =>
+      connected ? `relayrunner-modal-${cpus}cpu-0123456789ab` : null;
+    const decide = (job: Parameters<typeof decideRoute>[1], connected = true) =>
+      decideRoute(
+        order,
+        job,
+        none,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        sandbox(connected),
+      );
+
+    test("takes the job on a label made for it, sized for the job", async () => {
+      expect(await decide({ ...auto, size: 4 })).toMatchObject({
+        runner: "relayrunner-modal-4cpu-0123456789ab",
+        step: "modal",
+        skipped: [],
+      });
+      expect((await decide(auto)).runner).toBe("relayrunner-modal-2cpu-0123456789ab");
+    });
+
+    test("passes a job on when not connected, public, too big, or not on Linux x64", async () => {
+      expect(await decide(auto, false)).toMatchObject({
+        step: "github",
+        skipped: [{ key: "modal", reason: "not_configured" }],
+      });
+      expect(await decide({ ...auto, private: false })).toMatchObject({
+        step: "github",
+        skipped: [{ key: "modal", reason: "public_repo" }],
+      });
+      expect(await decide({ ...auto, size: 32 })).toMatchObject({
+        step: "github",
+        skipped: [{ key: "modal", reason: "no_size" }],
+      });
+      expect(await decide({ ...auto, platform: "arm" })).toMatchObject({
+        step: "github",
+        skipped: [{ key: "modal", reason: "no_size" }],
+      });
+      expect(await decide(both)).toMatchObject({
+        step: "github",
+        skipped: [{ key: "modal", reason: "not_configured" }],
+      });
+    });
+    test("a full pool spills the job to a later step, and keeps it when nothing later can", async () => {
+      const full = async (_key: string, cpus: number) => ({
+        label: `relayrunner-modal-${cpus}cpu-0123456789ab`,
+        full: { running: 5, max: 5 },
+      });
+      const decideFull = (steps: RunnerOrder["steps"], job: Parameters<typeof decideRoute>[1]) =>
+        decideRoute(
+          { steps },
+          job,
+          none,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          full,
+        );
+      expect(await decideFull(order.steps, auto)).toMatchObject({
+        runner: "ubuntu-latest",
+        step: "github",
+        skipped: [{ key: "modal", reason: "sandbox_full", sandbox: { running: 5, max: 5 } }],
+      });
+      // GitHub-hosted isn't on the relay, so nothing after Modal can take it: it waits on Modal.
+      expect(await decideFull(order.steps, { ...auto, github: [] })).toMatchObject({
+        runner: "relayrunner-modal-2cpu-0123456789ab",
+        step: "modal",
+        skipped: [],
+      });
+      expect(await decideFull([{ key: "modal" }], auto)).toMatchObject({
+        runner: "relayrunner-modal-2cpu-0123456789ab",
+        step: "modal",
+      });
+    });
+  });
+
   test("machine first: no free machine falls to github", async () => {
     expect(await decideRoute(machineFirst, both, none)).toEqual({
       runner: "ubuntu-latest",
@@ -1107,8 +1233,32 @@ describe("decideRoute", () => {
       });
       const alone = await decideRoute(order("boat"), { ...job, github: [], private: false }, free);
       expect(alone.runner === null && alone.reason).toBe(
-        "No runner available: Boat doesn't run public repos.",
+        "No runner available: Boat runs a public repo's jobs only when its connection shows the account allows them.",
       );
+    });
+
+    test("Boat takes a public repo's job when its account allows it", async () => {
+      const job = { ...both, machine: [], boat: ["boat-large"], private: false };
+      const decide = (allowed: boolean) =>
+        decideRoute(
+          order("boat", "github"),
+          job,
+          free,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          async (key) => key === "boat" && allowed,
+        );
+      expect(await decide(true)).toMatchObject({ runner: "boat-large", step: "boat" });
+      expect(await decide(false)).toMatchObject({
+        step: "github",
+        skipped: [{ key: "boat", reason: "public_repo" }],
+      });
     });
 
     test("BerryBox skips public repos too", async () => {

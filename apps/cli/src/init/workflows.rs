@@ -401,7 +401,8 @@ fn judge(
 
     let label = runs_on.trim();
     let lower = label.to_lowercase();
-    let windows = lower.starts_with("windows-") || lower.contains("-windows-");
+    let windows =
+        lower.starts_with("windows-") || lower.contains("-windows-") || lower.ends_with("-windows");
     if windows {
         return skip("Windows jobs can't run on machines yet");
     }
@@ -1325,6 +1326,7 @@ mod tests {
                 "secrets.DEPLOY_TOKEN",
             ),
             ("    runs-on: windows-latest\n", "Windows"),
+            ("    runs-on: groundbox-windows\n", "Windows"),
             ("    runs-on: relayrunner\n", "already runs on RelayRunner"),
             ("    runs-on: self-hosted\n", "self-hosted"),
             (

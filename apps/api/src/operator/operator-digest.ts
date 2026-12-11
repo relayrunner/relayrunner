@@ -9,7 +9,7 @@
  * digest is read from D1 when it's posted.
  */
 import { and, eq, gte, isNotNull, lt, sql } from "drizzle-orm";
-import { type Db, createDb, isMissingTable, schema } from "../db/index.ts";
+import { type Db, createReplicaDb, isMissingTable, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { log } from "../log.ts";
 import { currentProviders } from "../providers/catalog/provider-catalog.ts";
@@ -17,7 +17,8 @@ import { DURATION_MS, RAN } from "../reports/job-sql.ts";
 import { DAY_MS, HOUR_MS } from "../time.ts";
 import { machineMilestones } from "./admin-adoption.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
-import { esc, parseGithubIds, postToWebhook, testAccounts } from "./operator-pings.ts";
+import { esc, postToWebhook, testAccounts } from "./operator-pings.ts";
+import { parseGithubIds } from "./test-accounts.ts";
 
 export const DIGEST_ZONE = "America/New_York";
 // How many names a line lists before "and N more".
@@ -37,6 +38,8 @@ export type DigestCounts = {
   /** Jobs routed, by the provider that took them, most first. */
   routed: { step: string; jobs: number }[];
   unroutable: number;
+  /** The workspaces with the most jobs that couldn't route, most first. */
+  mostUnroutable: { name: string; jobs: number }[];
   machines: number;
   machineJobs: number;
   machineMinutes: number;
@@ -192,11 +195,13 @@ export async function collectDigest(
   const routedRows = theirs(decided);
   const routed = new Map<string, number>();
   const byWorkspace = new Map<string, number>();
+  const unroutableBy = new Map<string, number>();
   let unroutable = 0;
   for (const row of routedRows) {
     const jobs = Number(row.jobs);
     if (row.step === null) {
       unroutable += jobs;
+      unroutableBy.set(row.workspaceId, (unroutableBy.get(row.workspaceId) ?? 0) + jobs);
       continue;
     }
     routed.set(row.step, (routed.get(row.step) ?? 0) + jobs);
@@ -204,6 +209,11 @@ export async function collectDigest(
   }
 
   const machineRows = theirs(machineJobs);
+  const top = (jobsBy: Map<string, number>) =>
+    [...jobsBy]
+      .map(([workspaceId, jobs]) => ({ name: names.get(workspaceId) ?? workspaceId, jobs }))
+      .sort((a, b) => b.jobs - a.jobs || a.name.localeCompare(b.name))
+      .slice(0, BUSIEST_SHOWN);
   return {
     signups: signups.filter(person).length,
     installs: theirs(installs).map((row) => row.login),
@@ -215,13 +225,11 @@ export async function collectDigest(
       .map(([step, jobs]) => ({ step, jobs }))
       .sort((a, b) => b.jobs - a.jobs || a.step.localeCompare(b.step)),
     unroutable,
+    mostUnroutable: top(unroutableBy),
     machines: new Set(machineRows.map((row) => row.machineId)).size,
     machineJobs: machineRows.reduce((sum, row) => sum + Number(row.jobs), 0),
     machineMinutes: Math.round(machineRows.reduce((sum, row) => sum + Number(row.ms), 0) / 60_000),
-    busiest: [...byWorkspace]
-      .map(([workspaceId, jobs]) => ({ name: names.get(workspaceId) ?? workspaceId, jobs }))
-      .sort((a, b) => b.jobs - a.jobs || a.name.localeCompare(b.name))
-      .slice(0, BUSIEST_SHOWN),
+    busiest: top(byWorkspace),
   };
 }
 
@@ -314,6 +322,8 @@ export function formatDigest(
     now.firstMachineRuns.length > 0 && `First run on a machine: ${names(now.firstMachineRuns)}`,
     now.busiest.length > 1 &&
       `Busiest: ${now.busiest.map((row) => `${esc(row.name)} ${count(row.jobs)}`).join(" · ")}`,
+    now.mostUnroutable.length > 0 &&
+      `Couldn't route most: ${now.mostUnroutable.map((row) => `${esc(row.name)} ${count(row.jobs)}`).join(" · ")}`,
   ].filter((line): line is string => Boolean(line));
 
   const bullets = details.map((line) => `• ${line}`).join("\n");
@@ -381,7 +391,7 @@ export async function sendOperatorDigests(
 ): Promise<number> {
   const url = env.OPERATOR_SLACK_WEBHOOK_URL;
   if (!url) return 0;
-  const db = createDb(env.DB);
+  const db = createReplicaDb(env.DB);
   const context = await digestContext(db, parseGithubIds(env.OPERATOR_PINGS_IGNORE_GITHUB_IDS));
   const { day, week } = digestPeriods(at);
   const digests = [buildDigest(db, "daily", day, context)];

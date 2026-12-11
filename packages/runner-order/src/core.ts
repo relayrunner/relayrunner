@@ -1,7 +1,9 @@
 import {
   HOSTED_PROVIDER_IDS,
   hasListPrices,
+  isSandboxProvider,
   PROVIDERS,
+  SANDBOX_PROVIDER_IDS,
   SHAPE_PLATFORM_NAMES,
   type ShapeArch,
   type ShapeOs,
@@ -20,7 +22,14 @@ export type { MinutesLimit, RetrySettings, RunnerOrder, RunnerStep, SpendLimit }
 // GitHub-hosted, an optional minutes limit (#117).
 
 /** Every provider a step can name, in the order the dashboard offers them. */
-export const RUNNER_KEYS = ["machine", "github", ...HOSTED_PROVIDER_IDS] as const;
+export const RUNNER_KEYS = [
+  "machine",
+  "github",
+  ...HOSTED_PROVIDER_IDS,
+  // Sandbox providers: RelayRunner starts the runner in the workspace's own account
+  // (packages/providers/src/sandbox.ts).
+  ...SANDBOX_PROVIDER_IDS,
+] as const;
 export type RunnerKey = (typeof RUNNER_KEYS)[number];
 
 /** A record with an entry for every provider. */
@@ -171,7 +180,11 @@ export function stepText(step: RunnerStep) {
 
 /** A label each provider's relay input takes, such as `depot-ubuntu-24.04`. */
 export const RUNNER_EXAMPLES = byRunnerKey((key) =>
-  key === "machine" ? "self-hosted" : PROVIDERS[key].example!,
+  key === "machine"
+    ? "self-hosted"
+    : isSandboxProvider(key)
+      ? `relayrunner-${key}`
+      : PROVIDERS[key].example!,
 );
 
 /**
@@ -192,7 +205,9 @@ export const BATCH_RELAY_TEXT =
 export const publicRepoText = (key: RunnerKey) =>
   key === "machine"
     ? "public repos never run on self-hosted machines"
-    : `${RUNNER_LABELS[key]} doesn't run public repos`;
+    : key === "boat"
+      ? "Boat runs a public repo's jobs only when its connection shows the account allows them"
+      : `${RUNNER_LABELS[key]} doesn't run public repos`;
 
 /** Why a hosted provider's step skipped a personal account's job: it only serves organizations. */
 export const personalAccountText = (key: RunnerKey) =>
