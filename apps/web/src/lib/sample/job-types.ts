@@ -4,7 +4,8 @@ import type { PartTimes, SetupItem } from "../job-phases.ts";
 import { DAY_MS, type JobType } from "../job-times.ts";
 import { hasTrend } from "./shared.ts";
 import { startOfDay } from "../time-zone.ts";
-import type { JobTypeTimes } from "../job-types.ts";
+import { isBuiltIn, type JobTypeTimes } from "../job-types.ts";
+import type { JobTypeSource } from "@relayrunner/api-types";
 import { seededRandom } from "./shared.ts";
 
 /** Dev preview: a made-up report for `VITE_AUTH_DISABLED=true` builds, which have no API. */
@@ -12,22 +13,24 @@ export function sampleJobTypeTimes(days: number): JobTypeTimes {
   const random = seededRandom(11);
   const start = startOfDay(Date.now(), 1 - days);
   const compare = hasTrend(days);
-  // [repo, workflow, job, type, runs a day, minutes a run]
-  const specs: [string, string, string, JobType | null, number, number][] = [
-    ["acme/app", "CI", "test", "test", 24, 6.5],
-    ["acme/api", "CI", "integration", "test", 12, 8],
-    ["acme/app", "CI", "unit", "test", 30, 1.5],
-    ["acme/app", "CI", "build", "build", 26, 3.2],
-    ["acme/api", "Docker", "image", "build", 6, 7],
-    ["acme/app", "CI", "lint", "lint", 40, 0.6],
-    ["acme/api", "CI", "typecheck", "lint", 18, 0.9],
-    ["acme/app", "E2E", "playwright", "e2e", 8, 11],
-    ["acme/app", "Release", "publish", "deploy", 3, 4],
-    ["acme/api", "Deploy", "deploy", "deploy", 4, 3],
-    ["acme/app", "Labeler", "label", "other", 20, 0.3],
-    ["acme/api", "Nightly", "benchmarks", null, 1, 14],
+  // [repo, workflow, job, type, where the type came from, runs a day, minutes a run]
+  const specs: [string, string, string, string | null, JobTypeSource | null, number, number][] = [
+    ["acme/app", "CI", "test", "test", "name", 24, 6.5],
+    ["acme/api", "CI", "integration", "test", "ai", 12, 8],
+    ["acme/app", "CI", "unit", "test", "ai", 30, 1.5],
+    ["acme/app", "CI", "build", "build", "name", 26, 3.2],
+    ["acme/api", "Docker", "image", "build", "ai", 6, 7],
+    ["acme/app", "CI", "lint", "lint", "name", 40, 0.6],
+    ["acme/api", "CI", "typecheck", "lint", "ai", 18, 0.9],
+    ["acme/app", "E2E", "playwright", "e2e", "ai", 8, 11],
+    ["acme/app", "Release", "publish", "deploy", "ai", 3, 4],
+    ["acme/api", "Deploy", "deploy", "deploy", "name", 4, 3],
+    ["acme/app", "Labeler", "label", "other", "ai", 20, 0.3],
+    ["acme/infra", "Terraform", "plan", "plan", "repo", 10, 2.5],
+    ["acme/api", "Nightly", "benchmarks", null, null, 1, 14],
   ];
-  const jobs = specs.map(([repository, workflow, job, type, perDay, minutes]) => {
+  const repos = [...new Set(specs.map(([repository]) => repository))];
+  const jobs = specs.map(([repository, workflow, job, type, typeBy, perDay, minutes]) => {
     const byDay = Array.from({ length: days }, (_, i) => {
       const weekday = new Date(start + i * DAY_MS).getUTCDay();
       const busy = weekday === 0 || weekday === 6 ? 0.25 : 1;
@@ -36,16 +39,22 @@ export function sampleJobTypeTimes(days: number): JobTypeTimes {
     const ms = byDay.reduce((sum, each) => sum + each, 0);
     const runs = Math.round(ms / (minutes * 60_000));
     return {
+      repositoryId: repos.indexOf(repository) + 1,
       repository,
       workflow,
       job,
       type,
+      typeBy,
       runs,
       ms,
       priorMs: compare ? Math.round(ms * (0.75 + random() * 0.5)) : null,
       byDay,
       stepped: Math.round(runs * 0.8),
-      ...sampleParts(type, ms * 0.8, random),
+      ...sampleParts(
+        isBuiltIn(type ?? "none") ? (type as JobType | null) : "other",
+        ms * 0.8,
+        random,
+      ),
     };
   });
   jobs.sort((a, b) => b.ms - a.ms);

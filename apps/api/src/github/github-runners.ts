@@ -33,6 +33,27 @@ export function newRoutingLabel() {
   return ROUTING_LABEL_PREFIX + [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+// A label several added runners share while a job queues for whichever of them frees first
+// (Router.wait). The same set of runners always gets the same label, so labels don't pile up.
+const POOL_LABEL_PREFIX = "rr-pool-";
+const POOL_LABEL = /^rr-pool-[0-9a-f]{8}$/;
+
+/** The pool label for a set of added runners, by their machine ids, in any order. */
+export async function poolLabel(installationId: number, machineIds: string[]) {
+  const key = `${installationId}:${[...machineIds].sort().join(",")}`;
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
+  const hex = [...new Uint8Array(digest).slice(0, 4)];
+  return POOL_LABEL_PREFIX + hex.map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Whether a label is a pool label (poolLabel). */
+export const isPoolLabel = (label: string) => POOL_LABEL.test(label.toLowerCase());
+
+/** The first pool label, lowercased, or null. */
+export function poolLabelFromLabels(labels: string[]): string | null {
+  return labels.find(isPoolLabel)?.toLowerCase() ?? null;
+}
+
 /** The first `rr-runner-<hex>` label, lowercased, or null. GitHub labels ignore case. */
 export function routingLabelFromLabels(labels: string[]): string | null {
   for (const label of labels) {
@@ -96,9 +117,9 @@ export function runnerArch(runner: { labels: string[] }) {
   return null;
 }
 
-/** The labels a job's `machine:` input matches: GitHub's own, without RelayRunner's routing label. */
+/** The labels a job's `machine:` input matches: GitHub's own, without RelayRunner's routing and pool labels. */
 export function matchLabels(labels: string[]) {
-  return labels.filter((label) => !ROUTING_LABEL.test(label.toLowerCase()));
+  return labels.filter((label) => !ROUTING_LABEL.test(label.toLowerCase()) && !isPoolLabel(label));
 }
 
 /** What a runner's group lets use it. */

@@ -106,6 +106,50 @@ export async function readBoatAccount(
 }
 
 /**
+ * `read` with the workspace's Boat connection, or null when there's none, its key was refused, or
+ * the read fails. A key Boat refuses is marked so, and the provider page's Connection tab then says
+ * it stopped working.
+ */
+export async function readWithBoat<T>(
+  env: OAuthEnv,
+  db: Db,
+  workspaceId: string,
+  what: "ci" | "limits",
+  read: (ctx: AdapterContext) => Promise<T>,
+  fetcher: typeof fetch = fetch,
+  now = new Date(),
+): Promise<T | null> {
+  const connections = schema.providerConnection;
+  const key = and(eq(connections.workspaceId, workspaceId), eq(connections.provider, "boat"));
+  const [connection] = await db
+    .select({ token: connections.token, failure: connections.failure })
+    .from(connections)
+    .where(key)
+    .limit(1);
+  // A refused key stays refused until someone pastes a new one, which clears the failure.
+  if (!connection || connection.failure === "token_rejected") return null;
+  try {
+    const token = await connectionBearer(env, db, workspaceId, "boat", connection.token, fetcher);
+    return await read({ token, options: {}, fetch: fetcher });
+  } catch (error) {
+    log.warn(`provider.boat_${what}_unreadable` as const, `boat ${what} unreadable`, {
+      workspaceId,
+      error,
+    });
+    if (error instanceof ProviderAuthError)
+      await db
+        .update(connections)
+        .set({
+          failure: "token_rejected",
+          error: errorMessage(error).slice(0, 500),
+          failedAt: now,
+        })
+        .where(key);
+    return null;
+  }
+}
+
+/**
  * The first window with no starts left once `taken` more jobs have gone to Boat since the reading,
  * or null when every window has room (or Boat didn't say).
  */

@@ -44,6 +44,7 @@ import {
   signInKey,
 } from "../connections/groundbox-oauth.ts";
 import { and, eq } from "drizzle-orm";
+import { connectionChanged } from "./connection-activity.ts";
 import { AppError } from "@relayrunner/errors";
 
 const ConnectBody = z.object({
@@ -202,7 +203,12 @@ export const providerRoutes = new Hono<AppEnv>()
       return c.redirect(landing(next, "failed"));
     try {
       const grant = await exchangeCode(c.env, { code, verifier });
-      await saveBoatGrant(c.env, c.var.db, { workspaceId, userId: c.var.user!.id, grant });
+      const change = await saveBoatGrant(c.env, c.var.db, {
+        workspaceId,
+        userId: c.var.user!.id,
+        grant,
+      });
+      await connectionChanged(c, "boat", change);
     } catch (error) {
       log.warn("provider.boat_connect_failed", "boat oauth connect failed", { workspaceId, error });
       return c.redirect(landing(next, "failed"));
@@ -268,6 +274,7 @@ export const providerRoutes = new Hono<AppEnv>()
             eq(schema.providerConnection.provider, "groundbox"),
           ),
         );
+      await connectionChanged(c, "groundbox", result.change);
       if (previous && previous !== key) await revokeKey(previous);
     } catch (error) {
       log.warn("provider.groundbox_connect_failed", "groundbox oauth connect failed", {
@@ -298,6 +305,7 @@ export const providerRoutes = new Hono<AppEnv>()
     });
     // The provider's own words go in details; the message says what to do.
     if (!result.ok) throw new AppError(result.error, { details: { reason: result.message } });
+    await connectionChanged(c, provider, result.change);
     return c.json(result.connection);
   })
   // Check the saved token still works.
@@ -314,7 +322,9 @@ export const providerRoutes = new Hono<AppEnv>()
     if (!isBillingProvider(provider)) throw new AppError("NOT_FOUND");
     // A key "Connect with Groundbox" made ends at Groundbox too; a pasted one is left alone.
     if (provider === "groundbox") await revokeSignInKey(c.env, c.var.db, c.var.workspace.id);
-    return c.json(await disconnectProvider(c.var.db, c.var.workspace.id, provider));
+    const { view, removed } = await disconnectProvider(c.var.db, c.var.workspace.id, provider);
+    await connectionChanged(c, provider, removed ? "removed" : null);
+    return c.json(view);
   })
   .get("/", requireUser, requireWorkspace, async (c) => {
     const query = c.req.query();

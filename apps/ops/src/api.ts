@@ -3,7 +3,7 @@ import type { Env } from "./env.ts";
 
 export type OpsApi = <T>(
   path: string,
-  query?: Record<string, string | number | undefined>,
+  query?: Record<string, string | number | boolean | undefined>,
   body?: unknown,
 ) => Promise<T>;
 

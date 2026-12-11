@@ -36,7 +36,7 @@ Or use `npx relayrunner@latest <command>` without installing.
 relayrunner whoami --json
 ```
 
-- `status` `"ok"`: signed in. Tell the user the machine's name and workspaces.
+- `status` `"ok"`: signed in. Tell the user the machine's name and workspaces. A non-empty `skipped` lists workspaces that stopped sending jobs to the machine (`cause` `"disk_full"` or `"setup_failed"`, `retryAt` when a test job goes): tell the user, since jobs won't come there until it recovers.
 - `status` `"signed_out"` or `"revoked"`: run `relayrunner login`.
 - `status` `"unverified"`: the gateway couldn't be reached. Say so and try again.
 
@@ -120,6 +120,14 @@ checks:
 `pr-title` and `pr-description` work in every repo. `lint` is in preview for some organizations and needs the RelayRunner Checks App.
 
 When you set up a repo (routing its jobs, or any CI change), offer `pr-title` and `pr-description` if it has no `relayrunner.yml` yet; suggest `pr-title` only if its commits already follow Conventional Commits. Suggest only linters the repo already uses or would pass. Docs: https://relayrunner.dev/docs/reference/repo-config.md
+
+To set what kind of work a job does (its type on Performance › Job types), add a `job-types` map from job name to type. Use `test`, `build`, `lint`, `e2e`, `deploy` or `other`, or any other name for a custom type such as `plan`. `*` matches any text. A type set here wins over one picked in the dashboard and over AI. Offer it when a repo's jobs show as Not sorted or under the wrong type. Docs: https://relayrunner.dev/docs/dashboard/job-types.md
+
+```yaml
+job-types:
+  plan: plan
+  "deploy-*": deploy
+```
 
 When a run on a pull request fails a test, the GitHub App posts one comment listing the failing tests with log links and edits it as runs finish. It's on by default; `comments: { failing-tests: false }` in the same file turns it off. Docs: https://relayrunner.dev/docs/reference/repo-config.md#commentsfailing-tests
 

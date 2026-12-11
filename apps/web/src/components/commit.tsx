@@ -1,5 +1,6 @@
 import {
   type AgentId,
+  agentById,
   agentIds,
   agentName,
   isAgentLogin,
@@ -38,59 +39,27 @@ export function GithubUser({
 const githubAvatar = (login: string) =>
   `https://github.com/${encodeURIComponent(login)}.png?size=32`;
 
-// Each agent's mark: short initials on a quiet tint, so two agents in a pile tell apart.
-const AGENT_MARK: Record<AgentId, { initials: string; className: string }> = {
-  claude: {
-    initials: "C",
-    className: "bg-[#ead9cf] text-[#7a3e22] dark:bg-[#3a2a22] dark:text-[#e9b597]",
-  },
-  codex: {
-    initials: "Cx",
-    className: "bg-[#dbe4e0] text-[#2c4a3f] dark:bg-[#22302b] dark:text-[#a8cbbd]",
-  },
-  copilot: {
-    initials: "Co",
-    className: "bg-[#dfe0ea] text-[#34375a] dark:bg-[#262838] dark:text-[#b5b8dc]",
-  },
-  cursor: {
-    initials: "Cu",
-    className: "bg-[#e4e4e4] text-[#333] dark:bg-[#2a2a2a] dark:text-[#ccc]",
-  },
-  devin: {
-    initials: "D",
-    className: "bg-[#dde6ee] text-[#2b4458] dark:bg-[#1f2b35] dark:text-[#a9c3d8]",
-  },
-  jules: {
-    initials: "J",
-    className: "bg-[#e6def0] text-[#4a3566] dark:bg-[#2c2338] dark:text-[#c9b6e3]",
-  },
-  aider: {
-    initials: "A",
-    className: "bg-[#e9e6d6] text-[#4f4a26] dark:bg-[#2d2b1d] dark:text-[#d4cd9c]",
-  },
-};
-
 const AVATAR = "size-4 shrink-0 rounded-full text-[8px]";
 
-/** A coding agent's small mark, dashed when only a branch name suggests it. */
-function AgentAvatar({ id, likely, z }: { id: AgentId; likely: boolean; z?: number }) {
-  const mark = AGENT_MARK[id];
-  return (
-    <span
-      aria-hidden
-      style={z === undefined ? undefined : { zIndex: z }}
+/**
+ * A coding agent's small avatar, the one GitHub shows for it. On white, since some are a dark logo
+ * on a clear background. Faded and dashed when only a branch name suggests it.
+ */
+const AgentAvatar = ({ id, likely, z }: { id: AgentId; likely: boolean; z?: number }) => (
+  <span
+    className="relative flex shrink-0 rounded-full"
+    style={z === undefined ? undefined : { zIndex: z }}
+  >
+    <UserAvatar
+      user={{ name: agentName(id), image: agentById(id)?.avatar }}
       className={cn(
         AVATAR,
-        "relative grid place-items-center leading-none font-semibold",
-        likely
-          ? "border border-dashed border-muted-foreground bg-card text-muted-foreground"
-          : mark.className,
+        "border-black/10 bg-white",
+        likely && "opacity-60 outline-1 outline-muted-foreground outline-dashed",
       )}
-    >
-      {mark.initials}
-    </span>
-  );
-}
+    />
+  </span>
+);
 
 /** A person's small avatar from GitHub. */
 const PersonAvatar = ({ login, className }: { login: string; className?: string }) => (

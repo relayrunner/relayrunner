@@ -410,6 +410,17 @@ export const ActivityEvent = z.discriminatedUnion("type", [
       first: z.enum(RUNNER_KEYS).nullable(),
     }),
   }),
+  // One job's type on Performance › Job types; null is back to its name or AI.
+  z.object({
+    type: z.literal("settings.job_type"),
+    data: z.object({
+      ...changeData,
+      repository: z.string(),
+      workflow: z.string().nullable(),
+      job: z.string(),
+      jobType: z.string().nullable(),
+    }),
+  }),
   z.object({
     type: z.literal("settings.retries"),
     data: z.object({ ...changeData, ...retrySettingsSchema.shape }),
@@ -471,6 +482,16 @@ export const ActivityEvent = z.discriminatedUnion("type", [
       ...changeData,
       provider: z.string(),
       change: z.enum(["listing", "compliance", "price_file", "price_file_removed", "hidden"]),
+    }),
+  }),
+  // An owner or admin connected a provider account (a pasted token or a sign-in), replaced its
+  // token, or removed it (Providers, Settings → Modal). The token itself is never recorded.
+  z.object({
+    type: z.literal("settings.provider_connection"),
+    data: z.object({
+      ...changeData,
+      provider: z.string(),
+      change: z.enum(["connected", "replaced", "removed"]),
     }),
   }),
   // Someone left the workspace (`left`): their GitHub sign-in can no longer see its installation

@@ -35,6 +35,7 @@ Each operator gets 60 calls a minute.
 | `job_trace`      | One routed run by job or run id: jobs, route decisions, machines and retries         |
 | `digest`         | The operator digest for any day or week, without posting it to Slack                 |
 | `dead_letters`   | Webhooks that failed every retry, kept 14 days                                       |
+| `list_feedback`  | Feedback from the dashboard, agents and Mac crash reports, with our review status    |
 | `audit_log`      | The changes operators applied with the tools below                                   |
 
 ### Changes
@@ -49,8 +50,10 @@ Each change takes two calls. The first only previews: it says what would change 
 | `set_operator`        | Grants or revokes a user's operator role (never your own)                             |
 | `pause_routing`       | Pauses a workspace's routing: its jobs run on their GitHub-hosted label until resumed |
 | `check_price_file`    | Runs the price check for one provider now                                             |
+| `set_feedback_status` | Marks feedback open, addressed or won't fix, for our records (the sender isn't told)  |
+| `reseal_secrets`      | Seals stored secrets again with the newest key, after a key rotation                  |
 
-All are D1 or R2 reads in `apps/api/src/operator/ops-lookups.ts`, sharing code with the Admin pages and the digest. None calls GitHub or the Router.
+All are D1 or R2 reads in `apps/api/src/operator/ops-lookups.ts` and the modules it names, sharing code with the Admin pages and the digest. None calls GitHub or the Router.
 
 ## Setup
 

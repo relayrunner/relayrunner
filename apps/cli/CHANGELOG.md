@@ -1,5 +1,17 @@
 # relayrunner
 
+## 0.30.2
+
+### Patch Changes
+
+- b7f8c8d: `relayrunner connect` says when a workspace stops sending jobs to the machine after one ran out of disk or several failed in setup, and when jobs come again. `relayrunner whoami` lists those workspaces too, and `--json` lists them under `skipped`.
+
+## 0.30.1
+
+### Patch Changes
+
+- 6c9a6ee: `relayrunner blacksmith connect` now points you to the Connection tab on Blacksmith's provider page, where its usage shows, instead of Settings › Providers.
+
 ## 0.30.0
 
 ### Minor Changes

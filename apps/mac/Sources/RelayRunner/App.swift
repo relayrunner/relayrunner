@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     signal(SIGPIPE, SIG_IGN)
     MainActor.assumeIsolated {
       MenuBar.shared.start()
+      HealthWatch.shared.start()
       // For development: RELAYRUNNER_MENU opens the menu at launch. It and RELAYRUNNER_WELCOME leave
       // this Mac's connection alone.
       let env = ProcessInfo.processInfo.environment
@@ -84,9 +85,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 extension Connection {
-  /// The menu bar icon: faded unless it's taking jobs, with a dot while one runs.
+  /// The menu bar icon: faded unless it's taking jobs, with a dot while one runs, and a warning
+  /// while it's on but jobs won't come or can fail (HealthWatch).
   var menuBarImage: NSImage {
-    RobotHead.menuBarImage(faded: phase != .online || paused, busy: !jobs.isEmpty)
+    RobotHead.menuBarImage(
+      faded: phase != .online || paused, busy: !jobs.isEmpty, warning: !HealthWatch.shared.health.isEmpty)
   }
 
   /// The line beside the switch.

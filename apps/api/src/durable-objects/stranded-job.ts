@@ -27,6 +27,9 @@ export interface StrandedWork {
   installationId: number;
   repo: string;
   reason: StrandedReason;
+  // The label the job is queued on, when it isn't the route's own `rr-<id>`: a paused added
+  // runner's `rr-runner-` label.
+  label?: string;
 }
 
 // How long the runner waits for GitHub to offer it the job.
@@ -75,7 +78,10 @@ async function endJob(env: Env, work: StrandedWork) {
     mintRepoFirst(
       token,
       work.repo,
-      { name: strandedRunnerName(work.routeId), labels: [routeLabel(work.routeId)] },
+      {
+        name: strandedRunnerName(work.routeId),
+        labels: [work.label ?? routeLabel(work.routeId)],
+      },
       {
         fallbackScope: () => installationRunnerScope(db, work.installationId, work.repo),
         log: { msg: "relayrunner stranded runner registered on the org", ...work },

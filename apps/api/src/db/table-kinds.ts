@@ -57,6 +57,8 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   workspace_invitation: "own",
   workspace_routing_pause: "own",
   workspace_usage_limit: "own",
+  workspace_plan: "own",
+  workspace_usage_month: "own",
   workspace_ai_setting: "own",
   github_installation: "own",
   github_enterprise_organization: "own",
@@ -72,6 +74,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   telemetry_export: "own",
   log_bucket: "own",
   feedback: "own",
+  feedback_review: "own",
   ops_audit: "own",
 
   // Machines.
@@ -88,6 +91,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   job_count_day: "own",
   job_retry: "own",
   job_type: "own",
+  job_type_setting: "own",
   auto_job: "own",
   route_decision: "own",
   routed_job_day: "own",

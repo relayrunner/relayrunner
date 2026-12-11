@@ -30,6 +30,8 @@ final class Connection {
   private(set) var spilled: [Double] = []
   /// How many jobs this Mac runs at once, once `connect` says.
   private(set) var slots: Int?
+  /// Workspaces that stopped sending jobs to this Mac, as the gateway last said.
+  private(set) var skipped: [MachineHealth.Skip] = []
   private(set) var repos: [String: String] = [:]
   private(set) var running: [String: Running] = [:]
   /// When a timed pause ends. Nil when it isn't paused for a while.
@@ -213,6 +215,7 @@ final class Connection {
       waiting = state.waiting
       spilled = state.spilled
       if let count = state.slots { slots = count }
+      if state.skipped != skipped { skipped = state.skipped }
       repos = repos.filter { state.jobs.contains($0.key) }
       running = running.filter { state.jobs.contains($0.key) }
       // Resumed from the dashboard or the CLI: the timed pause is over too.
@@ -253,6 +256,7 @@ final class Connection {
     repos = [:]
     running = [:]
     signIn = nil
+    skipped = []
     quitIfIdle()
     if raise == .restarting {
       raise = .starting

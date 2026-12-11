@@ -185,6 +185,10 @@ export interface BoatCiInstall {
   /** GitHub's page to choose the install's repositories. */
   manageUrl: string | null;
   repositories: BoatCiRepository[];
+  /** Whether jobs from the account's public repos run on Boat (`boat ci public`). */
+  allowPublicRepos: boolean;
+  /** With allowPublicRepos, the GitHub users whose runs may use Boat; empty means anyone. */
+  publicRepoUsers: string[];
 }
 
 interface RawCi {
@@ -194,6 +198,8 @@ interface RawCi {
     teamId?: unknown;
     manageUrl?: unknown;
     repositories?: { fullName?: unknown; private?: unknown; status?: unknown }[];
+    allowPublicRepos?: unknown;
+    publicRepoUsers?: unknown;
   }[];
 }
 
@@ -213,6 +219,10 @@ export function parseCi(body: RawCi): BoatCiInstall[] {
             ? [{ fullName, private: repo.private !== false, status: text(repo.status) ?? "ok" }]
             : [];
         }),
+        allowPublicRepos: install.allowPublicRepos === true,
+        publicRepoUsers: Array.isArray(install.publicRepoUsers)
+          ? install.publicRepoUsers.flatMap((login) => text(login) ?? [])
+          : [],
       },
     ];
   });
