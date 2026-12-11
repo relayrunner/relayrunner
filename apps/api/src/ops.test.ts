@@ -464,11 +464,10 @@ describe("ops feedback", () => {
     const first = await page(`after=${start.cursor}&limit=1`);
     expect(first.events.map((event) => event.id)).toEqual(["ev-1"]);
     expect(first.hasMore).toBe(true);
-    // The operator's feedback is skipped, and the cursor still moves past it.
+    // The operator's feedback is skipped.
     const second = await page(`after=${first.cursor}&limit=1`);
-    expect(second).toMatchObject({ events: [], hasMore: true });
-    const third = await page(`after=${second.cursor}&limit=1`);
-    expect(third.events.map((event) => event.id)).toEqual(["ev-2"]);
+    expect(second.events.map((event) => event.id)).toEqual(["ev-2"]);
+    expect(second.hasMore).toBe(false);
     expect((await page(`after=${start.cursor}&source=agent`)).events.map((e) => e.id)).toEqual([
       "ev-2",
     ]);

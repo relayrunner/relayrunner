@@ -25,15 +25,15 @@ const NOT_FOUND = -32023;
 
 // A poll more often than this finds nothing new: feedback arrives a few times a day.
 const POLL_MS = 60_000;
-// How often an open push stream checks for new feedback.
-const CHECK_MS = 10_000;
+// How often an open push stream checks for new feedback. Each check is an API call and a D1 query.
+const CHECK_MS = 30_000;
 // Heartbeats: the client's suggestion, kept under the idle timeouts of proxies in between.
 const HEARTBEAT = { min: 5_000, max: 60_000, default: 30_000 };
 // A push stream ends after this, and the client reconnects with its cursor. Operator access
 // tokens last 15 minutes, so a reconnect also picks up a refreshed one.
 const STREAM_MS = 10 * 60_000;
 
-const SOURCES = ["agent", "dashboard", "machine"] as const;
+export const FEEDBACK_SOURCES = ["agent", "dashboard", "machine"] as const;
 
 const FEEDBACK_EVENT_TYPE = {
   name: FEEDBACK_EVENT,
@@ -46,7 +46,7 @@ const FEEDBACK_EVENT_TYPE = {
     properties: {
       source: {
         type: "string",
-        enum: SOURCES,
+        enum: FEEDBACK_SOURCES,
         description: "Only feedback from this source. Leave out for all of it.",
       },
     },
@@ -59,7 +59,7 @@ const FEEDBACK_EVENT_TYPE = {
         type: "string",
         description: "The feedback's id, for list_feedback and set_feedback_status.",
       },
-      source: { type: "string", enum: SOURCES },
+      source: { type: "string", enum: FEEDBACK_SOURCES },
       category: { type: "string" },
       summary: { type: "string" },
       tool: { type: ["string", "null"] },
@@ -77,7 +77,7 @@ const FEEDBACK_EVENT_TYPE = {
 const Subscription = z.object({
   name: z.string(),
   arguments: z
-    .object({ source: z.enum(SOURCES).optional() })
+    .object({ source: z.enum(FEEDBACK_SOURCES).optional() })
     .strict()
     .optional(),
   cursor: z.string().nullable().optional(),
@@ -86,7 +86,7 @@ const Subscription = z.object({
 });
 
 interface FeedbackEvent {
-  cursor?: string;
+  cursor: string;
   id: string;
   at: string;
   [key: string]: unknown;
@@ -99,10 +99,9 @@ interface FeedbackPage {
   hasMore: boolean;
 }
 
-function occurrence(event: FeedbackEvent) {
-  const { at, ...data } = event;
-  delete data.cursor;
-  return { eventId: event.id, name: FEEDBACK_EVENT, timestamp: at, data };
+// The cursor goes beside the occurrence on a push stream, and at the response level on a poll.
+function occurrence({ cursor: _cursor, at, ...data }: FeedbackEvent) {
+  return { eventId: data.id, name: FEEDBACK_EVENT, timestamp: at, data };
 }
 
 /** Adds events/list, events/poll and events/stream, and declares the extension. */
@@ -161,53 +160,57 @@ export function registerEvents(server: McpServer, api: OpsApi) {
         Math.max(params.heartbeatMs ?? HEARTBEAT.default, HEARTBEAT.min),
         HEARTBEAT.max,
       );
-      // An invalid subscription errors here, before the stream opens.
-      let first = await page(params, params.cursor, 100);
+      const { signal } = ctx.mcpReq;
       const notify = (method: string, body: Record<string, unknown>) =>
         ctx.mcpReq.notify({ method, params: { ...body, _meta: meta } } as never);
+      // An invalid subscription errors here, before the stream opens.
+      let pending: FeedbackPage | undefined = await page(params, params.cursor, 100);
       await notify("notifications/events/active", {
-        cursor: first.cursor,
-        truncated: first.truncated,
+        cursor: pending.cursor,
+        truncated: pending.truncated,
         heartbeatMs,
       });
-      let cursor = first.cursor;
-      let lastSent = Date.now();
       const ends = Date.now() + STREAM_MS;
-      const send = async (events: FeedbackEvent[]) => {
-        for (const event of events) {
-          await notify("notifications/events/event", {
-            ...occurrence(event),
-            cursor: event.cursor,
-          });
-          lastSent = Date.now();
-        }
-      };
-      await send(first.events);
-      while (!ctx.mcpReq.signal.aborted && Date.now() < ends) {
-        await sleep(Math.min(CHECK_MS, heartbeatMs), ctx.mcpReq.signal);
-        if (ctx.mcpReq.signal.aborted) break;
-        try {
-          do {
-            first = await page(params, cursor, 100);
-            await send(first.events);
-            cursor = first.cursor;
-          } while (first.hasMore);
-        } catch (error) {
-          // The operator's token expired or lost the role: end the stream, so the client
-          // reconnects with a fresh token (or learns it can't).
-          if (error instanceof AppError && (error.status === 401 || error.status === 403)) break;
-          await notify("notifications/events/error", {
-            error: {
-              code: ProtocolErrorCode.InternalError,
-              message: "Couldn't read new feedback.",
-            },
-          });
-          lastSent = Date.now();
+      let cursor = pending.cursor;
+      let lastSent = Date.now();
+      let checkAt = Date.now();
+      while (!signal.aborted && Date.now() < ends) {
+        if (Date.now() >= checkAt) {
+          checkAt = Date.now() + CHECK_MS;
+          try {
+            let more = true;
+            while (more) {
+              // The first page was read above, to open the stream.
+              const result = pending ?? (await page(params, cursor, 100));
+              pending = undefined;
+              for (const event of result.events) {
+                await notify("notifications/events/event", {
+                  ...occurrence(event),
+                  cursor: event.cursor,
+                });
+                lastSent = Date.now();
+              }
+              cursor = result.cursor;
+              more = result.hasMore;
+            }
+          } catch (error) {
+            // The operator's token expired or lost the role: end the stream, so the client
+            // reconnects with a fresh token (or learns it can't).
+            if (error instanceof AppError && (error.status === 401 || error.status === 403)) break;
+            await notify("notifications/events/error", {
+              error: {
+                code: ProtocolErrorCode.InternalError,
+                message: "Couldn't read new feedback.",
+              },
+            });
+            lastSent = Date.now();
+          }
         }
         if (Date.now() - lastSent >= heartbeatMs) {
           await notify("notifications/events/heartbeat", { cursor });
           lastSent = Date.now();
         }
+        await sleep(Math.min(checkAt, lastSent + heartbeatMs) - Date.now(), signal);
       }
       return { _meta: meta };
     },
@@ -216,16 +219,15 @@ export function registerEvents(server: McpServer, api: OpsApi) {
   low.registerCapabilities({ extensions: { [EVENTS_EXTENSION]: {} } });
 }
 
+/** Waits `ms`, or less when `signal` aborts. */
 function sleep(ms: number, signal: AbortSignal) {
   return new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    signal.addEventListener(
-      "abort",
-      () => {
-        clearTimeout(timer);
-        resolve();
-      },
-      { once: true },
-    );
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, Math.max(ms, 0));
+    signal.addEventListener("abort", done, { once: true });
   });
 }

@@ -25,7 +25,8 @@ import { HOSTED_PROVIDER_IDS, providerName } from "@relayrunner/providers";
 import { and, asc, desc, eq, gte, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import { type Db, createDb, isMissingTable, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import { fireRoutine, triageText } from "./feedback-routine.ts";
+import { clip } from "./feedback.ts";
+import { feedbackRoutine, fireRoutine, triageText } from "./feedback-routine.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
 import { type OperatorPingMessage, enqueueOperatorPing } from "./ping-queue.ts";
 import { retryDelaySeconds } from "../queue-retry.ts";
@@ -70,6 +71,21 @@ export function parseGithubIds(value: string | undefined): number[] {
     .filter((id) => Number.isInteger(id) && id > 0);
 }
 
+/** The test accounts' users, by their GitHub user ids. */
+export async function testUserIds(db: Db, githubIds: number[]) {
+  if (githubIds.length === 0) return new Set<string>();
+  const accounts = await db
+    .select({ userId: schema.account.userId })
+    .from(schema.account)
+    .where(
+      and(
+        eq(schema.account.providerId, "github"),
+        inArray(schema.account.accountId, githubIds.map(String)),
+      ),
+    );
+  return new Set(accounts.map((row) => row.userId));
+}
+
 /**
  * The test accounts' users, and the workspaces that are only theirs: everyone in it is a test
  * account or an operator, it's a test account's personal install, or, before members sync, a test
@@ -77,12 +93,7 @@ export function parseGithubIds(value: string | undefined): number[] {
  */
 export async function testAccounts(db: Db, githubIds: number[]) {
   if (githubIds.length === 0) return { users: new Set<string>(), workspaces: new Set<string>() };
-  const ids = githubIds.map(String);
-  const accounts = await db
-    .select({ userId: schema.account.userId })
-    .from(schema.account)
-    .where(and(eq(schema.account.providerId, "github"), inArray(schema.account.accountId, ids)));
-  const users = new Set(accounts.map((row) => row.userId));
+  const users = await testUserIds(db, githubIds);
   const [members, installs] = await Promise.all([
     db
       .select({
@@ -491,7 +502,7 @@ async function feedbackRow(db: Db, feedbackId: string, exclusions: () => Promise
   return row;
 }
 
-type FeedbackRow = NonNullable<Awaited<ReturnType<typeof feedbackRow>>>;
+export type FeedbackRow = NonNullable<Awaited<ReturnType<typeof feedbackRow>>>;
 
 // Enough of a long message (a crash report's stack) to read in the channel; the email has it all.
 const FEEDBACK_PING_CHARS = 1500;
@@ -517,9 +528,7 @@ function feedbackText(row: FeedbackRow) {
     row.source === "agent" && row.details
       ? `${row.summary}\n${row.details}`
       : (row.details ?? row.summary);
-  const cut =
-    body.length > FEEDBACK_PING_CHARS ? `${body.slice(0, FEEDBACK_PING_CHARS).trimEnd()}…` : body;
-  const quote = esc(cut)
+  const quote = esc(clip(body, FEEDBACK_PING_CHARS))
     .split("\n")
     .map((line) => `> ${line}`)
     .join("\n");
@@ -540,15 +549,14 @@ export async function handleOperatorPingBatch(
   fetcher: typeof fetch = fetch,
 ) {
   const slack = env.OPERATOR_SLACK_WEBHOOK_URL;
-  const routine =
-    env.FEEDBACK_ROUTINE_URL && env.FEEDBACK_ROUTINE_TOKEN
-      ? { url: env.FEEDBACK_ROUTINE_URL, token: env.FEEDBACK_ROUTINE_TOKEN }
-      : null;
-  // Where a message goes: the triage routine for `feedback_triage`, Slack for the rest.
-  const deliver = (message: OperatorPingMessage) =>
-    message.kind === "feedback_triage"
-      ? routine && ((text: string) => fireRoutine(routine.url, routine.token, text, fetcher))
-      : slack && ((text: string) => postToWebhook(slack, text, fetcher));
+  const routine = feedbackRoutine(env);
+  // Where a message goes: the triage routine for `feedback_triage`, Slack for the rest. Null when
+  // that destination isn't set up.
+  const deliver = (message: OperatorPingMessage) => {
+    if (message.kind === "feedback_triage")
+      return routine ? (text: string) => fireRoutine(routine, text, fetcher) : null;
+    return slack ? (text: string) => postToWebhook(slack, text, fetcher) : null;
+  };
   const db = createDb(env.DB);
   let loaded: Promise<Exclusions> | undefined;
   const exclusions = () =>
