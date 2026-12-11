@@ -12,7 +12,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { cycleStart } from "../minutes/actions-billing.ts";
 import { type Db, schema } from "../../db/index.ts";
 import { loadPriceBook } from "./prices.ts";
-import type { FinishedJob } from "../../ingest/runner-waits.ts";
+import type { HostedRunner } from "../../ingest/runner-waits.ts";
 
 const table = schema.providerSpendMonth;
 const MICROS = 1_000_000;
@@ -20,19 +20,24 @@ const MICROS = 1_000_000;
 /** The UTC midnight starting `at`'s month: the same month the GitHub minutes limit counts. */
 export const monthOf = (at: number) => cycleStart(new Date(at));
 
-/**
- * The upsert adding a finished job to its account's month on its provider, or null without a
- * price. Wrapped, since a query builder is thenable and awaiting it would run it.
- */
-export async function providerSpendUpsert(db: Db, job: FinishedJob) {
+/** A job that just finished, as its spend reads it. */
+export interface FinishedJob {
+  installationId: number;
+  runner: HostedRunner | null;
+  startedAt: Date | null;
+  completedAt: Date;
+}
+
+/** Adds a finished job to its account's month on its provider. Does nothing without a price. */
+export async function addProviderSpend(db: Db, job: FinishedJob) {
   const { runner, startedAt } = job;
-  if (!runner || !startedAt || !hasListPrices(runner.provider)) return null;
+  if (!runner || !startedAt || !hasListPrices(runner.provider)) return;
   const at = job.completedAt.getTime();
   const book = await loadPriceBook(db);
   const rate = listRate(book, runner.provider as HostedProviderId, runner.label.toLowerCase(), at);
-  if (!rate) return null;
+  if (!rate) return;
   const usdMicros = Math.round(billedMinutes(at - startedAt.getTime()) * rate * MICROS);
-  const upsert = db
+  await db
     .insert(table)
     .values({
       installationId: job.installationId,
@@ -45,7 +50,6 @@ export async function providerSpendUpsert(db: Db, job: FinishedJob) {
       target: [table.installationId, table.month, table.provider],
       set: { usdMicros: sql`${table.usdMicros} + ${usdMicros}`, jobs: sql`${table.jobs} + 1` },
     });
-  return { upsert };
 }
 
 /** What a GitHub account has spent on a provider this month, in dollars, with its login. */

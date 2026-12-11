@@ -53,7 +53,7 @@ import { sampleLogBucket, sampleTelemetry } from "./telemetry";
 import { sampleActivityOptions, sampleActivityPage } from "./activity";
 import { sampleJobRuns } from "./job-runs";
 import { samplePullRequests } from "./pull-requests";
-import { sampleCheckSavings, sampleUsageReport } from "./usage";
+import { sampleCheckSavings, samplePlanUsage, sampleUsageReport } from "./usage";
 import {
   sampleProviderSpend,
   sampleRouterConnections,
@@ -159,6 +159,7 @@ const ANSWERS: [RegExp, Answer][] = [
   ],
   [/^\/usage$/, (_, q) => sampleUsageReport(daysOf(q))],
   [/^\/usage\/checks$/, (_, q) => sampleCheckSavings(daysOf(q))],
+  [/^\/usage\/plan$/, () => samplePlanUsage()],
   [/^\/usage\/breakdown$/, (_, q) => sampleBreakdown(q, windowOf(q))],
   [/^\/usage\/flow$/, (_, q) => sampleRouterFlow(windowOf(q))],
   [/^\/usage\/pull-requests$/, (_, q) => samplePullRequests(windowOf(q), q)],
@@ -197,6 +198,7 @@ const ANSWERS: [RegExp, Answer][] = [
     (_, q) => sampleWorkspaceJobs(q.get("range") as WorkspaceRange),
   ],
   [/^\/admin\/workspaces\/([^/]+)\/rate-limit$/, () => sampleWorkspaceRateLimit()],
+  [/^\/admin\/workspaces\/([^/]+)\/plan$/, () => samplePlanUsage()],
   [/^\/admin\/workspaces\/([^/]+)$/, ([, id]) => sampleAdminWorkspace(id!)],
   [
     /^\/admin\/workspaces\/([^/]+)\/jobs$/,

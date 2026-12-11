@@ -224,6 +224,7 @@ const settingsNav = [
     items: [
       { to: "/settings/general", label: "General", icon: SlidersHorizontalIcon },
       { to: "/settings/members", label: "Members", icon: UsersIcon },
+      { to: "/settings/plan", label: "Plan", icon: GaugeIcon },
     ],
   },
   {

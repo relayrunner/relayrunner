@@ -86,6 +86,7 @@ describe("Router: jobs wait for a full machine", () => {
           run,
           setWaiting,
           spilled,
+          dropHold: async () => {},
         }),
       },
     } as unknown as Env;
@@ -120,6 +121,60 @@ describe("Router: jobs wait for a full machine", () => {
       .all()
       .then((r) => r.results);
     expect(issue).toEqual({ key: "usage-limit:w1", kind: "usage-limit" });
+  });
+
+  test("relays that arrive together each count", async () => {
+    const hosted = (runId: number) => ({
+      ...job(runId),
+      ...relayInputs({ github: ["ubuntu-latest"] }),
+    });
+    await Promise.all([router.route(hosted(1)), router.route(hosted(2))]);
+    expect(await router.usage()).toMatchObject({ dayCount: 2, monthCount: 2, monthRouted: 2 });
+  });
+
+  test("a waiting job one drain sent to its machine doesn't wait again in another", async () => {
+    const waiting = (await router.route(job(1))).runner!.slice(3);
+    expect(await router.claim(waiting, queued(1, 41))).toBe("waiting");
+    running = 0;
+    // The second drain reads the line, then waits on the machine's status until the first is done.
+    const link = env.MACHINE_LINK.getByName("m1");
+    let statuses = 0;
+    let firstDone!: () => void;
+    const done = new Promise<void>((resolve) => (firstDone = resolve));
+    const slow = new Router(
+      state.ctx as never,
+      {
+        ...env,
+        MACHINE_LINK: {
+          getByName: () => ({
+            ...link,
+            status: async () => {
+              if (++statuses === 2) await done;
+              return link.status();
+            },
+          }),
+        },
+      } as unknown as Env,
+    );
+    const first = slow.alarm();
+    const second = slow.alarm();
+    await first;
+    firstDone();
+    await second;
+    expect(run).toHaveBeenCalledOnce();
+    expect([...state.data.keys()].filter((key) => key.startsWith("wait:"))).toEqual([]);
+  });
+
+  test("a job whose machine went offline as it was sent waits for a machine afresh", async () => {
+    const waiting = (await router.route(job(1))).runner!.slice(3);
+    await router.claim(waiting, queued(1, 41));
+    // It waited a long time with no machine online before this one came back.
+    const key = `wait:${waiting}`;
+    state.data.set(key, { ...(state.data.get(key) as object), noMachineSince: 0 });
+    running = 0;
+    run.mockResolvedValueOnce("offline");
+    await router.alarm();
+    expect(state.data.get(key)).toMatchObject({ jobId: 41, noMachineSince: undefined });
   });
 
   test("the busy machine hears how many jobs wait for it, and when none do", async () => {
@@ -462,12 +517,15 @@ describe("Router: GitHub's API limit", () => {
 });
 
 describe("Router: runners added from a repo", () => {
+  const setSkipped = vi.fn(async () => {});
   let router: InstanceType<typeof Router>;
   let db: Env["DB"];
 
   beforeEach(async () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     const env = await createTestEnv();
+    env.MACHINE_LINK = { getByName: () => ({ setSkipped }) } as unknown as Env["MACHINE_LINK"];
+    setSkipped.mockClear();
     const now = Date.now();
     for (const sql of [
       "insert into github_installation (id, account_id, account_login, account_type, created_at, updated_at) values (7, 10, 'leonel', 'User', ?1, ?1)",
@@ -532,6 +590,12 @@ describe("Router: runners added from a repo", () => {
         },
       ]);
       expect(await router.unhealthyMachines()).toMatchObject({ gh1: { cause: "disk_full" } });
+      // The machine hears it's skipped, for the Mac app.
+      expect(setSkipped).toHaveBeenLastCalledWith("gh1", "w1", {
+        cause: "disk_full",
+        failures: 1,
+        retryAt: expect.any(Number),
+      });
       vi.useFakeTimers({ now: Date.now() + 11 * 60_000, toFake: ["Date"] });
       try {
         expect((await router.route(withGithub(4))).runner).toBe("rr-runner-0a1b2c3d");
@@ -550,6 +614,7 @@ describe("Router: runners added from a repo", () => {
       await router.machineJobEnded("gh1", { passed: true });
       expect((await router.route(withGithub(7))).runner).toBe("rr-runner-0a1b2c3d");
       expect(await router.unhealthyMachines()).toEqual({});
+      expect(setSkipped).toHaveBeenLastCalledWith("gh1", "w1", null);
     });
 
     test("Try again now sends it the next job as its trial", async () => {

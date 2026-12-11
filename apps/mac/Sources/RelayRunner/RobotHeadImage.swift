@@ -3,21 +3,41 @@ import RelayRunnerKit
 
 extension RobotHead {
   /// The menu bar icon: the one-color head as a template image, faded while it isn't taking jobs,
-  /// with a dot while a job runs.
-  static func menuBarImage(faded: Bool, busy: Bool) -> NSImage {
+  /// with a dot while a job runs. With `warning` it gets an orange badge, so it can't be a
+  /// template image: the head takes the menu bar's text color instead.
+  static func menuBarImage(faded: Bool, busy: Bool, warning: Bool = false) -> NSImage {
     let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { rect in
       guard let context = NSGraphicsContext.current?.cgContext else { return false }
+      // Drawn as the menu bar shows it, so this is its text color for light or dark.
+      let ink = warning ? NSColor.labelColor.cgColor : CGColor.black
+      context.beginTransparencyLayer(auxiliaryInfo: nil)
       context.setAlpha(faded ? 0.45 : 1)
       draw(template, in: context, side: rect.width)
       if busy {
         context.setAlpha(1)
-        context.setFillColor(.black)
         context.fillEllipse(in: CGRect(x: 12.5, y: 0, width: 5.5, height: 5.5))
+      }
+      if warning {
+        // A gap around the badge, so it reads apart from the head.
+        context.setAlpha(1)
+        context.setBlendMode(.clear)
+        context.fillEllipse(in: CGRect(x: 9, y: 9, width: 9, height: 9))
+      }
+      // The template's black becomes the ink.
+      context.setAlpha(1)
+      context.setBlendMode(.sourceIn)
+      context.setFillColor(ink)
+      context.fill(rect)
+      context.endTransparencyLayer()
+      if warning {
+        context.setBlendMode(.normal)
+        context.setFillColor(NSColor.systemOrange.cgColor)
+        context.fillEllipse(in: CGRect(x: 10, y: 10, width: 7, height: 7))
       }
       return true
     }
-    image.isTemplate = true
-    image.accessibilityDescription = "RelayRunner"
+    image.isTemplate = !warning
+    image.accessibilityDescription = warning ? "RelayRunner, needs attention" : "RelayRunner"
     return image
   }
 

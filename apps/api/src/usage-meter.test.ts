@@ -112,6 +112,7 @@ describe("GET /api/usage/plan", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({
       plan: "free",
+      name: "Free",
       endsAt: null,
       ownLimits: false,
       limits: { relaysPerMinute: 600, relaysPerDay: 10_000, jobsPerMonth: null },

@@ -117,6 +117,7 @@ describe("/api/admin", () => {
     expect((await call(`/workspaces/${workspace.id}/jobs?range=1y`, op.cookie)).status).toBe(400);
     expect((await call("/workspaces/nope", op.cookie)).status).toBe(404);
     expect((await call("/workspaces/nope/rate-limit", op.cookie)).status).toBe(404);
+    expect((await call("/workspaces/nope/plan", op.cookie)).status).toBe(404);
   });
 
   test("counts each workspace's relay jobs in a range from route_decision", async () => {

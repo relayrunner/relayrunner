@@ -10,12 +10,13 @@
 // (recordUsageMonth): the month so far, and the month before's final totals while the Router still
 // holds them, so they last.
 import { sql } from "drizzle-orm";
-import type { UsageMeter } from "@relayrunner/api-types";
+import { PLANS } from "@relayrunner/billing";
+import type { PlanUsage, UsageMeter } from "@relayrunner/api-types";
 import { isMissingTable, schema, type Db } from "./db/index.ts";
 import type { Env } from "./env.ts";
 import { workspaceIdForInstallation } from "./github/installations.ts";
 import { finishedJobs } from "./ingest/job-counts.ts";
-import type { UsageCount } from "./routing/usage-limits.ts";
+import { limitsSource, type UsageCount } from "./routing/usage-limits.ts";
 import { utcDayKey, utcMonthBounds, utcMonthKey } from "./time.ts";
 
 /** The relays and routed jobs the Router counted in `month`: this month's, or the month before's. */
@@ -33,6 +34,30 @@ function storedJobs(db: Db, installationId: number, month: string) {
 }
 
 /** The workspace's usage so far this UTC month. */
+/** A workspace's plan, the limits its relays and jobs count against, and what it used this month. */
+export async function planUsage(
+  env: Env,
+  db: Db,
+  workspace: { id: string; installationId: number },
+): Promise<PlanUsage> {
+  const [{ limits, own, plan }, meter] = await Promise.all([
+    limitsSource(db, workspace.id),
+    usageMeter(env, db, workspace),
+  ]);
+  return {
+    plan: plan.plan,
+    name: PLANS[plan.plan].name,
+    endsAt: plan.endsAt?.toISOString() ?? null,
+    ownLimits: own,
+    limits: {
+      relaysPerMinute: limits.minute,
+      relaysPerDay: limits.day,
+      jobsPerMonth: limits.jobsPerMonth,
+    },
+    meter,
+  };
+}
+
 export async function usageMeter(
   env: Env,
   db: Db,

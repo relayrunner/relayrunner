@@ -206,6 +206,8 @@ export interface UsageMeter {
 /** GET /api/usage/plan: the workspace's plan, the limits it counts against, and its meter. */
 export interface PlanUsage {
   plan: string;
+  /** The plan's name, such as "Free". */
+  name: string;
   /** When the plan ends (ISO), or null. */
   endsAt: string | null;
   /** Whether an operator set the workspace's own limits in place of its plan's. */

@@ -36,7 +36,7 @@ Or use `npx relayrunner@latest <command>` without installing.
 relayrunner whoami --json
 ```
 
-- `status` `"ok"`: signed in. Tell the user the machine's name and workspaces.
+- `status` `"ok"`: signed in. Tell the user the machine's name and workspaces. A non-empty `skipped` lists workspaces that stopped sending jobs to the machine (`cause` `"disk_full"` or `"setup_failed"`, `retryAt` when a test job goes): tell the user, since jobs won't come there until it recovers.
 - `status` `"signed_out"` or `"revoked"`: run `relayrunner login`.
 - `status` `"unverified"`: the gateway couldn't be reached. Say so and try again.
 

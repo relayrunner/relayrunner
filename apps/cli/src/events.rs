@@ -13,7 +13,7 @@
 //! or crashes, and lets a running job finish.
 
 use crate::history;
-use crate::protocol::{JobUpdate, QueueEntry, RunJob};
+use crate::protocol::{JobUpdate, QueueEntry, RunJob, Skip};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::io::Write;
@@ -58,6 +58,10 @@ pub enum Event {
         jobs: u32,
         queue: Vec<QueueEntry>,
         spilled: Vec<u64>,
+    },
+    /// Workspaces that stopped sending jobs here, empty once none does.
+    Skipped {
+        skipped: Vec<Skip>,
     },
     Paused {
         paused: bool,
@@ -120,6 +124,8 @@ pub struct State {
     pub queue: Vec<QueueEntry>,
     pub spilled: Vec<u64>,
     pub slots: u32,
+    /// Workspaces that stopped sending jobs here (see `Skipped`).
+    pub skipped: Vec<Skip>,
 }
 
 impl Event {
@@ -221,6 +227,12 @@ mod tests {
             typical_ms: Some(150_000),
             saves_cache: false,
         };
+        let skip = Skip {
+            workspace: "Acme".into(),
+            cause: "disk_full".into(),
+            failures: 1,
+            retry_at: 1_763_482_200_000,
+        };
         let queue = vec![QueueEntry {
             repo: "acme/app".into(),
             since: 1_763_481_600_000,
@@ -247,11 +259,15 @@ mod tests {
                 queue: vec![],
                 spilled: vec![],
                 slots: 2,
+                skipped: vec![],
             }),
             Event::Waiting {
                 jobs: 1,
                 queue: queue.clone(),
                 spilled: vec![1_763_481_000_000],
+            },
+            Event::Skipped {
+                skipped: vec![skip.clone()],
             },
             Event::State(State {
                 link: "online",
@@ -261,6 +277,7 @@ mod tests {
                 queue,
                 spilled: vec![1_763_481_000_000],
                 slots: 2,
+                skipped: vec![skip],
             }),
             Event::Paused {
                 paused: true,

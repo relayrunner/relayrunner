@@ -555,7 +555,11 @@ export class Router extends DurableObject<Env> {
 
   /** The workspace's relays so far this minute and UTC day (src/routing/usage-limits.ts). */
   async usage(): Promise<UsageCount | null> {
-    this.count ??= await this.ctx.storage.get<UsageCount>(USAGE_KEY);
+    // Another relay may have counted while storage answered: keep its count over the stored one.
+    if (this.count === undefined) {
+      const stored = await this.ctx.storage.get<UsageCount>(USAGE_KEY);
+      this.count ??= stored;
+    }
     return this.count ?? null;
   }
 
@@ -566,11 +570,12 @@ export class Router extends DurableObject<Env> {
    */
   private async countRelay(db: Db, workspaceId: string, by: number) {
     try {
-      const [limits, previous] = await Promise.all([
+      const [limits] = await Promise.all([
         this.limits.get(workspaceId, LIMITS_TTL_MS, () => usageLimits(db, workspaceId)),
         this.usage(),
       ]);
-      const count = countRelay(previous ?? undefined, Date.now(), by);
+      // Read the count after the limits arrive: other relays may have counted while D1 answered.
+      const count = countRelay(this.count, Date.now(), by);
       const over = overLimit(count, limits);
       const told = count.limitedDay;
       if (over && told !== count.day) count.limitedDay = count.day;
@@ -596,7 +601,8 @@ export class Router extends DurableObject<Env> {
   /** Counts a job the Router sent to a runner, for the usage meter (src/usage-meter.ts). */
   private async countRouted() {
     try {
-      const count = countRouted((await this.usage()) ?? undefined, Date.now());
+      await this.usage();
+      const count = countRouted(this.count, Date.now());
       this.count = count;
       await this.ctx.storage.put(USAGE_KEY, count);
     } catch (error) {
@@ -788,24 +794,28 @@ export class Router extends DurableObject<Env> {
   // once that's NO_MACHINE_GIVE_UP_MS, so it doesn't sit queued for 24 hours. A job whose machines
   // are only busy keeps waiting. True when the job ended.
   private async noMachine(entry: WaitingJob, none: boolean, now: number): Promise<boolean> {
-    if (entry.jobId === undefined) return false;
+    // Read again: another drain may have given the job a machine, or noted it, since this one read
+    // the line. The read and the write are storage calls in a row, so no other call runs between.
+    const current = await this.ctx.storage.get<WaitingJob>(WAIT_KEY + entry.id);
+    if (current?.jobId === undefined) return false;
+    const note = (since: number | undefined) =>
+      this.ctx.storage.put(WAIT_KEY + entry.id, { ...current, noMachineSince: since });
     if (!none) {
-      if (entry.noMachineSince !== undefined)
-        await this.ctx.storage.put(WAIT_KEY + entry.id, { ...entry, noMachineSince: undefined });
+      if (current.noMachineSince !== undefined) await note(undefined);
       return false;
     }
-    if (entry.noMachineSince === undefined) {
-      await this.ctx.storage.put(WAIT_KEY + entry.id, { ...entry, noMachineSince: now });
+    if (current.noMachineSince === undefined) {
+      await note(now);
       return false;
     }
-    if (now - entry.noMachineSince < NO_MACHINE_GIVE_UP_MS) return false;
+    if (now - current.noMachineSince < NO_MACHINE_GIVE_UP_MS) return false;
     // Read again under the lock: a machine may have taken it meanwhile.
     const ended = await this.ctx.blockConcurrencyWhile(async () => {
       if (!(await this.ctx.storage.get(WAIT_KEY + entry.id))) return false;
       await this.ctx.storage.delete(WAIT_KEY + entry.id);
       return true;
     });
-    if (ended) await this.end(entry, "no_machine");
+    if (ended) await this.end(current, "no_machine");
     return ended;
   }
 
@@ -822,10 +832,14 @@ export class Router extends DurableObject<Env> {
   }
 
   // Ends a route whose job didn't reach its machine and puts the job back in line under the same
-  // id, giving back the machine's slot.
+  // id, giving back the machine's slot. A machine took it just now, so its wait for one starts over.
   private async backInLine(route: StoredRoute, entry: WaitingJob) {
     await this.ctx.storage.delete(ROUTE_KEY + route.id);
-    await this.ctx.storage.put(WAIT_KEY + route.id, { ...entry, jobId: route.jobId });
+    await this.ctx.storage.put(WAIT_KEY + route.id, {
+      ...entry,
+      jobId: route.jobId,
+      noMachineSince: undefined,
+    });
     await this.env.MACHINE_LINK.getByName(route.machineId).dropHold(route.id);
     await this.wakeIn(WAIT_POLL_MS);
   }
@@ -1048,6 +1062,8 @@ export class Router extends DurableObject<Env> {
     const next = afterJob(state, outcome, Date.now());
     if (next) await this.ctx.storage.put(id, next);
     else await this.ctx.storage.delete(id);
+    if (state?.trippedAt != null || next?.trippedAt != null)
+      await this.tellMachine(machineId, next);
     if ((next?.trippedAt == null) === (state?.trippedAt == null)) return;
     const healthy = next?.trippedAt == null;
     this.log.info(
@@ -1079,8 +1095,26 @@ export class Router extends DurableObject<Env> {
   async clearMachineHealth(machineId: string): Promise<void> {
     const id = MACHINE_HEALTH_KEY + machineId;
     const state = await this.ctx.storage.get<MachineHealth>(id);
-    if (state?.trippedAt != null)
-      await this.ctx.storage.put(id, { ...state, retryAt: Date.now(), trialAt: null });
+    if (state?.trippedAt == null) return;
+    const next = { ...state, retryAt: Date.now(), trialAt: null };
+    await this.ctx.storage.put(id, next);
+    await this.tellMachine(machineId, next);
+  }
+
+  // Tells the machine whether this workspace skips it and until when, so RelayRunner for Mac can
+  // say jobs won't come (MachineLink.setSkipped). Routing goes on if it can't be told.
+  private async tellMachine(machineId: string, state: MachineHealth | null) {
+    const workspaceId = this.ctx.id?.name;
+    if (!workspaceId) return;
+    const skip =
+      state?.trippedAt != null
+        ? { cause: state.cause, failures: state.failures, retryAt: state.retryAt }
+        : null;
+    try {
+      await this.env.MACHINE_LINK.getByName(machineId).setSkipped(machineId, workspaceId, skip);
+    } catch (error) {
+      this.log.warn("router.skip_not_sent", "skip not sent to machine", { machineId, error });
+    }
   }
 
   // A route to a free machine with the job's labels whose sharing takes the job, else why none

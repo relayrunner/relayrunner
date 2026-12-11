@@ -18,3 +18,6 @@ apps/api/wrangler.deploy.jsonc
 
 # Agent worktrees, each a full copy of the repo.
 .claude/worktrees/
+
+# Tear model test failures (pnpm test:tear).
+.tear-failures/

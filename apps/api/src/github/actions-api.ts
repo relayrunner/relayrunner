@@ -116,6 +116,8 @@ export interface AttemptJob {
   labels: string[];
   started_at: string | null;
   completed_at: string | null;
+  // The runner that took it, or null while it waits.
+  runner_name?: string | null;
   steps?: { name: string; number: number; conclusion: string | null; started_at: string | null }[];
 }
 

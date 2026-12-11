@@ -4,6 +4,7 @@ import { ArrowLeftIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { Count } from "@/components/count";
+import { monthName, PlanMeters, planDetails } from "@/components/plan-usage";
 import { OptionPicker } from "@/components/range-picker";
 import { StatTile } from "@/components/stat-tile";
 import { Badge } from "@/components/ui/badge";
@@ -21,9 +22,11 @@ import {
   type WorkspaceRateLimit,
 } from "@/lib/admin-workspace";
 import { timeAgo } from "@/lib/activity";
+import { api } from "@/lib/api";
 import { providerColors } from "@/lib/provider-colors";
 import { shortDate, zoneFormat } from "@/lib/time-zone";
 import { cn, exact } from "@/lib/utils";
+import type { PlanUsage } from "@relayrunner/api-types";
 
 // Operator admin, behind Cloudflare Access and an operator session (apps/api/src/routes/admin.ts).
 export const Route = createFileRoute("/_authed/_workspace/admin/workspaces_/$workspaceId")({
@@ -46,12 +49,18 @@ function WorkspacePage() {
   const { workspace, jobs: firstJobs } = Route.useLoaderData();
   const [jobs, setJobs] = useState(firstJobs);
   const [limits, setLimits] = useState<WorkspaceRateLimit | "loading" | "error">("loading");
+  const [plan, setPlan] = useState<PlanUsage | "loading" | "error">("loading");
 
   useEffect(() => {
     let live = true;
     getWorkspaceRateLimit(workspace.id).then(
       (next) => live && setLimits(next),
       () => live && setLimits("error"),
+    );
+    // Fetched here, not from lib/admin-workspace, which the loader puts in the first load.
+    api<PlanUsage>(`/admin/workspaces/${encodeURIComponent(workspace.id)}/plan`).then(
+      (next) => live && setPlan(next),
+      () => live && setPlan("error"),
     );
     return () => {
       live = false;
@@ -98,8 +107,9 @@ function WorkspacePage() {
       </div>
       <JobsCard jobs={jobs} onRange={chooseRange} />
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-2">
-        <MembersCard workspace={workspace} />
+        <PlanCard plan={plan} />
         <RateLimitCard limits={limits} />
+        <MembersCard workspace={workspace} />
       </div>
       <MachinesCard workspace={workspace} />
     </section>
@@ -358,6 +368,29 @@ function MachinesCard({ workspace }: { workspace: AdminWorkspaceDetail }) {
           </tbody>
         </table>
       </div>
+    </Section>
+  );
+}
+
+function PlanCard({ plan }: { plan: PlanUsage | "loading" | "error" }) {
+  return (
+    <Section title="Plan and limits">
+      {plan === "loading" ? (
+        <p className="text-sm text-muted-foreground">Reading…</p>
+      ) : plan === "error" ? (
+        <p className="text-sm text-muted-foreground">Couldn't read the plan.</p>
+      ) : (
+        <div className="grid gap-4">
+          <p className="text-sm">
+            {plan.name} plan
+            <span className="text-muted-foreground">
+              {" "}
+              · {monthName(plan.meter.month)} (UTC){planDetails(plan) && ` · ${planDetails(plan)}`}
+            </span>
+          </p>
+          <PlanMeters usage={plan} />
+        </div>
+      )}
     </Section>
   );
 }
