@@ -4,25 +4,25 @@
   <channel>
     <title>RelayRunner for Mac</title>
     <item>
-      <title>0.10.0</title>
-      <pubDate>Fri, 04 Dec 2026 21:29:28 +0000</pubDate>
-      <sparkle:version>0.10.0</sparkle:version>
-      <sparkle:shortVersionString>0.10.0</sparkle:shortVersionString>
+      <title>0.11.0</title>
+      <pubDate>Fri, 11 Dec 2026 02:27:14 +0000</pubDate>
+      <sparkle:version>0.11.0</sparkle:version>
+      <sparkle:shortVersionString>0.11.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
       <description sparkle:format="markdown"><![CDATA[
 
 ### New
 
-- The menu shows how many jobs your Mac ran today, and how many it has run in all and for how long. It counts every job the Mac has kept a record of, and hovering over the line shows when counting started.
+- The menu bar icon gets an orange badge while your Mac is on but can't finish jobs: its disk has less than 5 GB free, or a workspace stopped sending it jobs after one ran out of disk or several failed in setup. The menu says which, and when the workspace sends a test job to try again. The Jobs window shows a job stopped by its `timeout-minutes` as timed out, with a timer icon, instead of as failed.
 
 ### Fixes and improvements
 
-- Settings › About shows Check for Updates, and Settings › General shows the automatic update toggle, the first time you open Settings after launch. Before, they could stay hidden until you restarted the app.
+- The Settings and Jobs windows open where you last left them, after you close them or quit the app, instead of in the middle of the screen.
 
-Includes the relayrunner CLI 0.28.0.
+Includes the relayrunner CLI 0.30.2.
 ]]></description>
       <sparkle:fullReleaseNotesLink>https://github.com/relayrunner/relayrunner/blob/main/apps/mac/CHANGELOG.md</sparkle:fullReleaseNotesLink>
-      <enclosure url="https://github.com/relayrunner/relayrunner/releases/download/mac-v0.10.0/RelayRunner-0.10.0.zip" sparkle:edSignature="esLO1Bs6UKUpW3OHlCmiAIg529WKWXqEOfw+0CSKwnl2SGdg0U1RRQHeZEDjgK1y7R5ysykdw7MKEaH2NsTSAg==" length="3328972" type="application/octet-stream"/>
+      <enclosure url="https://github.com/relayrunner/relayrunner/releases/download/mac-v0.11.0/RelayRunner-0.11.0.zip" sparkle:edSignature="mblz212wLgzg4KZ+LSC8etdviOIu6l1Sk35ZfhmylDz7FYPlc/5avJRi27Fz8wMY34o7ItZgZGQccxXwuaDtBw==" length="3381718" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>
