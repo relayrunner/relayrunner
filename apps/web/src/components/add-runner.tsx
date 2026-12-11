@@ -277,7 +277,7 @@ export function GithubRunnersDialog({
     <form className="grid gap-2" onSubmit={(event) => void lookInRepo(event)}>
       <label htmlFor="runner-repo" className="text-xs text-muted-foreground">
         {moreRepos
-          ? "You have more than 100 private repos, so only the first 100 were checked. Look in another one by name:"
+          ? "You have more than 100 private repos, so only the 100 most recently pushed were checked. Look in another one by name:"
           : "Don't see one? Look in a repo by name:"}
       </label>
       <div className="flex gap-2">
