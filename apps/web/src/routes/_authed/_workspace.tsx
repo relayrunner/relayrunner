@@ -662,9 +662,8 @@ function SettingsNav({ workspace }: { workspace: { name: string; logo: string | 
 }
 
 function ProviderNav({ provider }: { provider: string }) {
-  // The API page is for the Provider API, still behind its flag.
+  // The API page is for the Provider API, still behind its flag; until then it shows as coming soon.
   const apiOn = useFlag("provider-api");
-  const items = providerNav.filter((item) => apiOn || item.label !== "API");
   return (
     <div className="grid gap-5 px-1">
       <Link
@@ -682,18 +681,22 @@ function ProviderNav({ provider }: { provider: string }) {
         </span>
       </div>
       <nav aria-label="Provider" className="flex flex-col gap-0.5">
-        {items.map(({ to, label, icon: Icon }) => (
-          <Link
-            key={to}
-            to={to}
-            params={{ provider }}
-            className={cn(navLink, navItem)}
-            activeProps={navActive}
-          >
-            <Icon aria-hidden className="size-4 shrink-0" />
-            <span>{label}</span>
-          </Link>
-        ))}
+        {providerNav.map(({ to, label, icon: Icon }) =>
+          label === "API" && !apiOn ? (
+            <ComingSoonNavItem key={to} icon={Icon} label={label} />
+          ) : (
+            <Link
+              key={to}
+              to={to}
+              params={{ provider }}
+              className={cn(navLink, navItem)}
+              activeProps={navActive}
+            >
+              <Icon aria-hidden className="size-4 shrink-0" />
+              <span>{label}</span>
+            </Link>
+          ),
+        )}
         {/* Payouts aren't built yet. */}
         <ComingSoonNavItem icon={WalletIcon} label="Payouts" />
       </nav>
