@@ -25,6 +25,16 @@ pub fn read(path: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_string())
 }
 
+/// True inside Windows Subsystem for Linux, whose kernel release names Microsoft, such as
+/// `5.15.167.4-microsoft-standard-WSL2`.
+pub fn is_wsl() -> bool {
+    is_wsl_kernel(read("/proc/sys/kernel/osrelease").as_deref())
+}
+
+fn is_wsl_kernel(release: Option<&str>) -> bool {
+    release.is_some_and(|r| r.to_lowercase().contains("microsoft"))
+}
+
 pub fn cpu_count() -> u32 {
     std::thread::available_parallelism().map_or(1, |n| n.get() as u32)
 }
