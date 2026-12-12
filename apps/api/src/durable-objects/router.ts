@@ -99,11 +99,13 @@ import { log as baseLog, logDispatch, withLogContext } from "../log.ts";
 import { traced } from "../tracing.ts";
 import { providersOfAppSlugs, type HostedProviderId } from "@relayrunner/providers";
 import {
+  isApiProvider,
   isSandboxProvider,
   type SandboxProviderId,
   sandboxLabel,
 } from "@relayrunner/providers/sandbox";
 import { SANDBOX_TIMEOUT_MS } from "../routing/sandbox-runner.ts";
+import { apiProviderPick, ProviderBackoff } from "../routing/api-provider-pick.ts";
 import { claimedByQueued, type IdleAdded, queuedJobs } from "../routing/queued-jobs.ts";
 import { FULL_WAIT_MS } from "../routing/modal-runner.ts";
 import { sandboxAdapter } from "../sandboxes/index.ts";
@@ -316,6 +318,8 @@ export class Router extends DurableObject<Env> {
   // The workspace's relay limits (src/routing/usage-limits.ts), read at most once a minute, and
   // its relay count, read from storage once per wake.
   private limits = new Recent<string, UsageLimits>(1);
+  // API providers that keep failing to answer get a rest before the next pick asks again.
+  private providerBackoff = new ProviderBackoff();
   private count: UsageCount | undefined;
 
   /**
@@ -559,7 +563,7 @@ export class Router extends DurableObject<Env> {
         this.checkAccess(key, job, workspace?.accountType ?? null, workspace?.accountLogin ?? null),
       // A sandbox provider takes the job once the workspace connected it, on a label made for this
       // job that carries the size, so the sandbox started for it fits (src/ingest/webhook-queue.ts).
-      async (key, cpus) => this.sandboxPick(db, job.workspaceId, key, cpus),
+      async (key, cpus) => this.sandboxPick(db, job, key, cpus),
       // Only Boat's account can allow public repos, and only its connection can say it does.
       async (key) => {
         if (key !== "boat") return false;
@@ -579,7 +583,13 @@ export class Router extends DurableObject<Env> {
           ? { ...walked, ownOrder: true }
           : walked;
     if (decision.runner !== null && decision.step === "boat") this.boatStarts.took();
-    if (decision.runner !== null && decision.step !== null && isSandboxProvider(decision.step))
+    // An API provider's runners are counted by the provider itself, which says full with a 429.
+    if (
+      decision.runner !== null &&
+      decision.step !== null &&
+      isSandboxProvider(decision.step) &&
+      !isApiProvider(decision.step)
+    )
       await this.ctx.storage.put(SANDBOX_KEY + decision.runner, {
         provider: decision.step,
         at: Date.now(),
@@ -1909,7 +1919,21 @@ export class Router extends DurableObject<Env> {
    */
   // A sandbox step's pick: a label made for the job, that label with the pool's count when the
   // workspace's pool is full, or null when the workspace hasn't connected the provider.
-  private async sandboxPick(db: Db, workspaceId: string, key: SandboxProviderId, cpus: number) {
+  // An API provider (API_PROVIDER_IDS) is asked for a runner right here (src/routing/api-provider-pick.ts).
+  private async sandboxPick(db: Db, job: PickedJob, key: SandboxProviderId, cpus: number) {
+    const { workspaceId } = job;
+    if (isApiProvider(key)) {
+      // A relay that routes several jobs would wait on the provider once per job: not yet.
+      const runners = this.env.PROVIDER_RUNNER;
+      if (job.batch || !runners) return null;
+      return apiProviderPick(this.env, db, key, { ...job, runAttempt: job.runAttempt ?? 1 }, cpus, {
+        // The workspace's shared token, held right here.
+        token: async (installationId) =>
+          (await installationTokenWithExpiry(this.env, installationId)).token,
+        start: (picked, runner) => runners.getByName(picked.label).start(picked, runner),
+        backoff: this.providerBackoff,
+      });
+    }
     const max = await sandboxAdapter(key).limit(db, workspaceId, this.env);
     if (max === null) return null;
     const label = sandboxLabel(key, cpus, newRouteId());

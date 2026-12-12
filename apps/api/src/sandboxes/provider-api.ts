@@ -5,8 +5,9 @@
 // inside it.
 //
 // The provider's base URL and key come from its console (provider_api); for `mock` alone, Worker
-// vars stand in until the console has them. No ledger yet: usage is read once the runner finishes
-// and logged next to GitHub's timing.
+// vars stand in until the console has them. The Router asks for the runner during the pick
+// (src/routing/api-provider-pick.ts) and a ProviderRunner watches it after
+// (src/durable-objects/provider-runner.ts). No ledger yet: usage is saved on runner_request.
 import type { SandboxProviderId } from "@relayrunner/providers/sandbox";
 import type { Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
@@ -23,8 +24,6 @@ export const START_BUDGET_MS = 10_000;
 const READ_TIMEOUT_MS = 10_000;
 // How long the provider may wait before starting the runner: a JIT config is only good for a bit.
 const EXPIRES_MS = 5 * 60_000;
-// The most runners one workspace's jobs may have on the provider at once in the spike.
-const MAX_RUNNERS = 5;
 
 export interface ProviderApiAccount {
   provider: SandboxProviderId;
@@ -105,6 +104,34 @@ export function startBody(
 
 type Fetch = typeof fetch;
 
+// The most of a provider's answer RelayRunner reads: every answer in the guide is a few hundred
+// bytes, and a larger one is cut off (and then fails to parse) rather than held in memory.
+const MAX_BODY_BYTES = 64 * 1024;
+
+async function boundedText(response: Response, max: number) {
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  while (size <= max) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    size += value.byteLength;
+  }
+  if (size > max) {
+    await reader.cancel().catch(() => undefined);
+    return "";
+  }
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
 interface ApiError {
   error?: { code?: string; message?: string };
 }
@@ -142,6 +169,28 @@ async function call(
   path: string,
   options: { body?: unknown; idempotencyKey?: string; timeoutMs: number },
 ) {
+  // Not AbortSignal.timeout: its timer can't be cancelled, so after an answer it would keep the
+  // calling Durable Object (Router, ProviderRunner) awake, and billed, until it fired.
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () => controller.abort(new DOMException("The call timed out.", "TimeoutError")),
+    options.timeoutMs,
+  );
+  try {
+    return await send(fetcher, account, method, path, options, controller.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function send(
+  fetcher: Fetch,
+  account: Pick<ProviderApiAccount, "baseUrl" | "key">,
+  method: string,
+  path: string,
+  options: { body?: unknown; idempotencyKey?: string },
+  signal: AbortSignal,
+) {
   const response = await fetcher(`${account.baseUrl}${path}`, {
     method,
     headers: {
@@ -151,9 +200,9 @@ async function call(
       ...(options.idempotencyKey && { "idempotency-key": options.idempotencyKey }),
     },
     ...(options.body !== undefined && { body: JSON.stringify(options.body) }),
-    signal: AbortSignal.timeout(options.timeoutMs),
+    signal,
   });
-  const text = await response.text();
+  const text = await boundedText(response, MAX_BODY_BYTES);
   let body: unknown = null;
   try {
     body = text ? JSON.parse(text) : null;
@@ -227,17 +276,21 @@ export async function runnerStatus(
   return (body as { status: RunnerStatus }).status;
 }
 
+/** Why RelayRunner cancels a runner (DELETE /runners/{id}). */
+export type CancelReason = "not_online" | "not_needed" | "job_cancelled" | "job_taken";
+
 export async function cancelRunner(
   account: ProviderApiAccount,
   requestId: string,
-  reason: "not_online" | "job_cancelled" | "job_taken",
+  reason: CancelReason,
   fetcher: Fetch = fetch,
 ) {
   const { status } = await call(fetcher, account, "DELETE", `/runners/${requestId}`, {
     body: { reason },
     timeoutMs: READ_TIMEOUT_MS,
   });
-  return status === 200 || status === 404;
+  // 404: the provider has no such runner, which may only mean a start it hasn't finished yet.
+  return status === 200 ? "cancelled" : status === 404 ? "unknown" : false;
 }
 
 export async function runnerUsage(
@@ -261,8 +314,12 @@ export function providerApiAdapter(id: SandboxProviderId): SandboxAdapter<Provid
     // what opts it in (the dashboard offers it behind `provider-api`).
     connected: async (db, _workspaceId, env) =>
       providerApiConfig(env, id) !== null || (await hasProviderApi(db, id)),
+    // No local cap: the Router asks the provider at the pick, and it says full with a 429
+    // (src/routing/api-provider-pick.ts).
     limit: async (db, workspaceId, env) =>
-      (await providerApiAdapter(id).connected(db, workspaceId, env)) ? MAX_RUNNERS : null,
+      (await providerApiAdapter(id).connected(db, workspaceId, env))
+        ? Number.POSITIVE_INFINITY
+        : null,
     account: async (env, db, workspaceId) => {
       const config = await providerApiSettings(env, db, id);
       if (!config) return null;
@@ -288,6 +345,5 @@ export function providerApiAdapter(id: SandboxProviderId): SandboxAdapter<Provid
     async stop(_env, account, { sandboxId, reason }) {
       await cancelRunner(account, sandboxId, reason ?? "job_taken");
     },
-    usage: (_env, account, { sandboxId }) => runnerUsage(account, sandboxId),
   };
 }

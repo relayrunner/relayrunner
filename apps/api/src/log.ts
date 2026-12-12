@@ -182,6 +182,11 @@ const API_EVENTS = [
   "provider.modal_launcher_run",
   "sandbox.step",
   "provider_api.usage",
+  "provider_api.start",
+  "provider_api.cancel",
+  "provider_api.not_online",
+  "provider_api.record_failed",
+  "provider_api.stale",
   ...BILLING_EVENTS,
 ] as const;
 

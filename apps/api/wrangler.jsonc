@@ -229,6 +229,7 @@
       { "name": "BLACKSMITH_SYNCER", "class_name": "BlacksmithSyncer" },
       { "name": "MODAL_LAUNCHER", "class_name": "ModalLauncher" },
       { "name": "MODAL_RUNNER", "class_name": "ModalRunner" },
+      { "name": "PROVIDER_RUNNER", "class_name": "ProviderRunner" },
     ],
   },
   "migrations": [
@@ -239,6 +240,7 @@
     { "tag": "v5", "new_sqlite_classes": ["BlacksmithSyncer"] },
     { "tag": "v6", "new_sqlite_classes": ["ProviderTakeover"] },
     { "tag": "v7", "new_sqlite_classes": ["ModalLauncher", "ModalRunner"] },
+    { "tag": "v8", "new_sqlite_classes": ["ProviderRunner"] },
   ],
   // GitHub's runner image for container runners (src/durable-objects/container-runner.ts), which
   // picks the instance size when it starts one. `pnpm run deploy` (scripts/deploy.ts) tags each
@@ -449,6 +451,7 @@
           { "name": "BLACKSMITH_SYNCER", "class_name": "BlacksmithSyncer" },
           { "name": "MODAL_LAUNCHER", "class_name": "ModalLauncher" },
           { "name": "MODAL_RUNNER", "class_name": "ModalRunner" },
+          { "name": "PROVIDER_RUNNER", "class_name": "ProviderRunner" },
         ],
       },
       "workflows": [
