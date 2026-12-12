@@ -4,8 +4,10 @@
 // job_timing). Installing the App queues one import (src/ingest/webhook-queue.ts), which the installation
 // task queue runs (src/github/installation-tasks.ts):
 //
-// - Every finished run of the last BASELINE_DAYS in each repo the App sees, up to a few pages a
-//   repo, into workflow_run.
+// - Every finished run of the last BASELINE_DAYS in the MAX_REPOS most recently pushed repos the
+//   App sees (archived ones skipped), up to a few pages a repo, into workflow_run. The repo list is
+//   read from GitHub first (src/github/repo-sync.ts): install events don't say when a repo was
+//   last pushed, and an account can have hundreds.
 // - The jobs of the runs a baseline is made of (each workflow's latest passing runs on the default
 //   branch, not dispatched), into job_timing, so the evaluation has job times to compare with.
 //
@@ -15,10 +17,10 @@
 // while it runs (GET /api/evaluations/history), and an evaluation started meanwhile starts at once,
 // since its comparison reads the baseline only when shown.
 //
-// GitHub cost: one runs page per 100 runs (at most MAX_PAGES a repo, MAX_REPOS repos), one call for
+// GitHub cost: one call per 100 repos for the repo list, one runs page per 100 runs (at most MAX_PAGES a repo, MAX_REPOS repos), one call for
 // each repo's default branch, and one jobs call per baseline run, at most MAX_JOB_READS in all.
 import { toWebhookMessage, type WebhookMessage } from "@relayrunner/github-webhooks";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { createDb, type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { errorMessage } from "../errors.ts";
@@ -26,6 +28,8 @@ import { attemptJobs, recentRuns, repoWorkflows } from "../github/actions-api.ts
 import { appInstallationToken } from "../github/github-app.ts";
 import { enqueueInstallationTasks } from "../github/installation-queue.ts";
 import { repoDefaultBranch } from "../github/repos-api.ts";
+import { byLastPush } from "../github/repositories.ts";
+import { trySyncRepositories } from "../github/repo-sync.ts";
 import { BASELINE_DAYS, BASELINE_RUNS } from "../reports/evaluations.ts";
 import { workflowRunValues } from "../reports/runs.ts";
 import { DAY_MS } from "../time.ts";
@@ -34,6 +38,9 @@ import { log } from "../log.ts";
 import type { EvaluationWorkflow } from "@relayrunner/api-types";
 
 const table = schema.runHistoryImport;
+
+// Archived repos can't run workflows. Unknown (never read from GitHub) counts as not archived.
+const notArchived = sql`coalesce(${schema.githubRepository.archived}, 0) = 0`;
 
 export const MAX_REPOS = 30;
 export const MAX_PAGES = 3;
@@ -82,6 +89,9 @@ export const importing = (history: { state: RunHistoryState } | null) =>
 export async function importRunHistory(env: Env, installationId: number, now = Date.now()) {
   const db = createDb(env.DB);
   await setState(db, installationId, { state: "running", error: null });
+  // First learn when each repo was last pushed, so the import takes the ones in use. Without it
+  // (GitHub didn't answer) the import goes on with the repos the install event listed.
+  await trySyncRepositories(env, db, installationId, now);
   try {
     const runs = await importRuns(env, db, installationId, now);
     await setState(db, installationId, { state: "done", runs, finishedAt: new Date() });
@@ -113,9 +123,10 @@ export async function withGitHubWorkflows(
       and(
         eq(schema.githubRepository.installationId, installationId),
         isNull(schema.githubRepository.removedAt),
+        notArchived,
       ),
     )
-    .orderBy(desc(schema.githubRepository.updatedAt))
+    .orderBy(...byLastPush())
     .limit(MAX_REPOS);
   const token = await appInstallationToken(env, installationId);
   const listed = await Promise.all(
@@ -157,9 +168,10 @@ async function importRuns(env: Env, db: Db, installationId: number, now: number)
       and(
         eq(schema.githubRepository.installationId, installationId),
         isNull(schema.githubRepository.removedAt),
+        notArchived,
       ),
     )
-    .orderBy(desc(schema.githubRepository.updatedAt))
+    .orderBy(...byLastPush())
     .limit(MAX_REPOS);
   const token = await appInstallationToken(env, installationId);
   const sinceDay = new Date(now - BASELINE_DAYS * DAY_MS).toISOString().slice(0, 10);
