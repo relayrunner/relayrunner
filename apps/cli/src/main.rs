@@ -278,8 +278,8 @@ const COMMANDS: &[Command] = &[
     ),
     (
         "benchmark",
-        "Benchmark a hosted provider on one of your workflows: 5 runs from the default branch, compared with its recent runs. It's the dashboard's Evaluate, so the dashboard shows it live.",
-        "relayrunner benchmark [provider] [options] | benchmark watch [id] | benchmark list [--provider P] | benchmark stop <id>",
+        "Benchmark a hosted provider, or one of your own machines, on one of your workflows: 5 runs from the default branch, compared with its recent runs. It's the dashboard's Evaluate, so the dashboard shows it live.",
+        "relayrunner benchmark [provider|machine] [options] | benchmark watch [id] | benchmark list [--provider P] | benchmark stop <id>",
         &[
             (
                 "--repo OWNER/NAME",
@@ -292,6 +292,10 @@ const COMMANDS: &[Command] = &[
             (
                 "--vcpus N",
                 "Machine size, from the sizes the provider offers (default: 4)",
+            ),
+            (
+                "--machine NAME",
+                "With machine: which of your machines, by name (default: this one)",
             ),
             (
                 "--workspace NAME",

@@ -5,7 +5,9 @@ import {
   cancelEvaluation,
   evaluationReport,
   evaluationWorkflows,
+  evaluableMachines,
   isEvaluable,
+  MACHINE,
   listEvaluations,
   allEvaluations,
   recentEvaluations,
@@ -13,6 +15,7 @@ import {
   startEvaluation,
 } from "../reports/evaluations.ts";
 import { importing, runHistoryState, withGitHubWorkflows } from "../ingest/run-history.ts";
+import { isFlagOn, requireFlag } from "../flags.ts";
 import { requireUser } from "../middleware/session.ts";
 import { requireWorkspace } from "../middleware/workspace.ts";
 import { canManage, requireManager } from "../auth/roles.ts";
@@ -28,6 +31,8 @@ const StartBody = z.object({
   provider: z.string().trim().min(1).max(64),
   vcpus: z.number().int().min(1).max(64),
   workflowName: z.string().trim().max(256).nullish(),
+  // With provider `machine`: one of the starter's own connected machines.
+  machineId: z.string().trim().min(1).max(64).nullish(),
   // `relayrunner benchmark` on a repo that doesn't route the workflow on its default branch: the
   // branch it's about to push and the commit, whose push run becomes attempt 1.
   push: z
@@ -117,9 +122,22 @@ export const evaluationHandlers = new Hono<AppEnv>()
       );
     }
     return c.json({
-      evaluations: await recentEvaluations(c.var.db, c.var.workspace.id, provider),
+      evaluations: await recentEvaluations(
+        c.var.db,
+        c.var.workspace.id,
+        provider,
+        undefined,
+        c.req.query("machine") || undefined,
+      ),
     });
   })
+  // The signed-in person's own connected machines in the workspace, which they can benchmark, with
+  // whether each is online now and its slots.
+  .get("/machines", requireFlag("machine-benchmarks"), async (c) =>
+    c.json({
+      machines: await evaluableMachines(c.env, c.var.db, c.var.workspace.id, c.var.user!.id),
+    }),
+  )
   .get("/", async (c) =>
     c.json({
       evaluations: await listEvaluations(
@@ -132,6 +150,8 @@ export const evaluationHandlers = new Hono<AppEnv>()
   .post("/", requireManager, async (c) => {
     const body = StartBody.safeParse(await c.req.json().catch(() => null));
     if (!body.success) throw new AppError("INVALID_REQUEST");
+    if (body.data.provider === MACHINE && !(await isFlagOn(c, "machine-benchmarks")))
+      throw new AppError("NOT_FOUND");
     const { workspace } = c.var;
     const { push, ...rest } = body.data;
     const id = await startEvaluation(c.env, c.var.db, {

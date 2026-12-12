@@ -30,8 +30,8 @@ import {
   runUrl,
   type Split,
 } from "@/lib/evaluations";
+import { evaluatedName, MACHINE } from "@/lib/machine-evaluations";
 import { clock, plural } from "@/lib/job-times";
-import { providerInfo } from "@/lib/provider-catalog";
 import { cn } from "@/lib/utils";
 import { workflowFile, about } from "@/features/evaluations/shared";
 
@@ -59,7 +59,11 @@ export function RunMeta({ report }: { report: EvaluationReport }) {
           <span className="font-mono text-[13px]">@ {report.headSha.slice(0, 7)}</span>
         )}
       </span>
-      <span className="font-mono text-[13px]">{report.label}</span>
+      {report.provider === MACHINE ? (
+        report.machine?.cpuCores != null && <span>{report.machine.cpuCores} cores</span>
+      ) : (
+        <span className="font-mono text-[13px]">{report.label}</span>
+      )}
       {url && (
         <a
           href={url}
@@ -127,6 +131,17 @@ function costDetail(name: string, runUsd: number | null, todayUsd: number | null
 }
 
 /**
+ * A machine benchmark's cost line: its runs are free, so what it saves against today's list price,
+ * per run and at the workflow's pace a month.
+ */
+function machineSaving(todayUsd: number | null, runsPerMonth: number | null) {
+  if (todayUsd === null) return "Today's runners have no list price";
+  if (todayUsd === 0) return "Free either way";
+  const month = runsPerMonth ? todayUsd * runsPerMonth : null;
+  return `Saves ${usd(todayUsd)} a run${month !== null && month >= 0.01 ? ` · about ${usd(month)} a month at your usage` : ""}`;
+}
+
+/**
  * One evaluation, from its first run to the comparison: the numbers fill in as runs finish, the
  * run going now shows its jobs, and the rest wait in line. Stopping keeps the runs that finished.
  */
@@ -142,7 +157,7 @@ export function Results({
   /** A sample shown before sign-in (routes/evaluate.$provider.tsx): no actions or fine print. */
   preview?: boolean;
 }) {
-  const { name } = providerInfo(report.provider);
+  const name = evaluatedName(report);
   const active = ACTIVE_STATES.includes(report.state);
   const stopped = report.state === "failed" || report.state === "cancelled";
   // Runs that passed: a failed run stopped partway, so it isn't compared.
@@ -152,6 +167,8 @@ export function Results({
   // The run going now, or the one GitHub is about to start.
   const current = active ? report.attempts.find((a) => a.status !== "done") : undefined;
   const { bar } = providerStyle(report.provider);
+  const onMachine = report.provider === MACHINE;
+  const busyRuns = report.attempts.filter((a) => a.busy).length;
   const warm = change(report.baseline.medianMs, report.warm.ms);
   const cold = change(report.baseline.medianMs, report.cold.ms);
   const runUsd = report.warm.usd ?? report.cold.usd;
@@ -252,17 +269,25 @@ export function Results({
                     : "Run 1, empty cache"
             }
           />
-          <StatTile
-            label="Cost per run"
-            value={usd(runUsd)}
-            detail={
-              finished === 0 && active
-                ? `After run 1 · today ${usd(report.baseline.usd)}`
-                : blocked
-                  ? needsRun(usd(report.baseline.usd))
-                  : costDetail(name, runUsd, report.baseline.usd)
-            }
-          />
+          {onMachine ? (
+            <StatTile
+              label="Cost per run"
+              value="Free"
+              detail={machineSaving(report.baseline.usd, report.runsPerMonth)}
+            />
+          ) : (
+            <StatTile
+              label="Cost per run"
+              value={usd(runUsd)}
+              detail={
+                finished === 0 && active
+                  ? `After run 1 · today ${usd(report.baseline.usd)}`
+                  : blocked
+                    ? needsRun(usd(report.baseline.usd))
+                    : costDetail(name, runUsd, report.baseline.usd)
+              }
+            />
+          )}
           <StatTile
             label="Waiting for a runner"
             value={clock(report.warm.waitMs ?? report.cold.waitMs)}
@@ -380,7 +405,11 @@ export function Results({
                       />
                     </td>
                     <td className="px-4 py-3 text-right whitespace-nowrap tabular-nums">
-                      <Delta pct={costDelta?.pct ?? null} better="cheaper" worse="more" />
+                      {onMachine && job.onProvider ? (
+                        <span className="text-go">Free</span>
+                      ) : (
+                        <Delta pct={costDelta?.pct ?? null} better="cheaper" worse="more" />
+                      )}
                     </td>
                   </tr>
                 );
@@ -394,8 +423,11 @@ export function Results({
         <p className="max-w-3xl text-xs text-muted-foreground">
           Today is the median of the workflow's last {plural(report.baseline.runs, "passing run")}{" "}
           {baselineWhere(report)} over 14 days. {name}'s runs ran back to back on one commit, so
-          caches were warmer than usual. {hasWarm && `Warm is the median of ${warmRuns}. `}Costs are
-          list prices per minute, rounded up, with your own machines free.
+          caches were warmer than usual. {hasWarm && `Warm is the median of ${warmRuns}. `}
+          {onMachine &&
+            busyRuns > 0 &&
+            `${plural(busyRuns, "run")} shared ${name} with other jobs, which can make them slower than ${name} on its own. `}
+          Costs are list prices per minute, rounded up, with your own machines free.
         </p>
       )}
     </div>
@@ -446,7 +478,7 @@ function FailedJobs({ report, preview }: { report: EvaluationReport; preview?: b
   const attempt = failedAttempt(report);
   const jobs = attempt?.jobs.filter(isFailedJob) ?? [];
   if (!report.runId || jobs.length === 0) return null;
-  const { name } = providerInfo(report.provider);
+  const name = evaluatedName(report);
   return (
     <div className="grid gap-3">
       {jobs.map((job) => {
@@ -475,8 +507,9 @@ function FailedJobs({ report, preview }: { report: EvaluationReport; preview?: b
             {refused && (
               <p className="text-sm">
                 {name} stopped this job in its own setup, before any of your workflow's steps ran.
-                That's usually something on your {name} account, such as its plan, rather than your
-                workflow.
+                {report.provider === MACHINE
+                  ? " The runner's output in relayrunner connect or the Mac app says why."
+                  : ` That's usually something on your ${name} account, such as its plan, rather than your workflow.`}
               </p>
             )}
             {!preview && (
@@ -498,7 +531,7 @@ function FailedJobs({ report, preview }: { report: EvaluationReport; preview?: b
 function Dated({ report }: { report: EvaluationReport }) {
   const age = Date.now() - report.createdAt;
   if (age < RECENT_DAYS * 86_400_000) return null;
-  const { name } = providerInfo(report.provider);
+  const name = evaluatedName(report);
   const weeks = Math.floor(age / (7 * 86_400_000));
   const routed = report.routedRuns ?? 0;
   return (
@@ -519,6 +552,15 @@ function Dated({ report }: { report: EvaluationReport }) {
             <ArrowRightIcon />
           </Link>
         </Button>
+      ) : report.provider === MACHINE ? (
+        report.machine && (
+          <Button variant="outline" size="sm" asChild>
+            <Link to="/machines/$machineId/evaluate" params={{ machineId: report.machine.id }}>
+              <RotateCcwIcon />
+              Benchmark again
+            </Link>
+          </Button>
+        )
       ) : (
         <Button variant="outline" size="sm" asChild>
           <Link to="/providers/$provider/evaluate" params={{ provider: report.provider }}>
@@ -735,7 +777,7 @@ function silhouettes(report: EvaluationReport) {
 
 function RunsChart({ report, current }: { report: EvaluationReport; current: number | null }) {
   const notRunLabel = report.state === "cancelled" || report.state === "failed" ? "Not run" : null;
-  const { name } = providerInfo(report.provider);
+  const name = evaluatedName(report);
   const { bar } = providerStyle(report.provider);
   const baseline = report.baseline.medianMs;
   const heights = current !== null ? silhouettes(report) : [];
@@ -817,11 +859,21 @@ function RunsChart({ report, current }: { report: EvaluationReport; current: num
                         : "—"}
             </span>
             {a.usd !== null && (
-              <span className="block text-foreground tabular-nums">{usd(a.usd)}</span>
+              <span className="block text-foreground tabular-nums">
+                {report.provider === MACHINE ? "Free" : usd(a.usd)}
+              </span>
             )}
             Run {a.attempt}
             <br />
             {a.attempt === 1 ? "Cold cache" : "Warm"}
+            {a.busy && (
+              <span
+                className="mt-1 block font-medium text-run"
+                title="Another job ran on the machine at the same time, so this run may be slower than the machine alone."
+              >
+                Busy
+              </span>
+            )}
           </span>
         ))}
       </div>

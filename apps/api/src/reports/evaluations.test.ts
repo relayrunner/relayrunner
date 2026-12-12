@@ -1,10 +1,13 @@
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import { eq } from "drizzle-orm";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createDb, type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import { relayInputs } from "@relayrunner/runner-order";
 import {
   advanceEvaluation,
+  evaluationMachineLabels,
+  sharedMachine,
   evaluationReport,
   evaluationRunner,
   evaluationWorkflows,
@@ -559,8 +562,195 @@ test("lists recent workflows with whether they relay and were dispatched", async
       medianMs: 2_000,
       relayed: true,
       dispatched: false,
+      private: false,
     },
   ]);
+});
+
+// ---- A machine's evaluation ----------------------------------------------------------------------
+
+describe("a machine's evaluation", () => {
+  let online: boolean;
+  const status = vi.fn(async () => ({
+    online,
+    state: "idle",
+    connectedAt: online ? Date.now() : null,
+    slots: 2,
+    running: 0,
+  }));
+
+  beforeEach(async () => {
+    online = true;
+    env = { ...env, MACHINE_LINK: { getByName: () => ({ status }) } } as unknown as Env;
+    const now = Date.now();
+    for (const statement of [
+      "insert into user (id, name, email, email_verified, created_at, updated_at) values ('u1', 'Ada', 'a@example.com', 1, ?1, ?1)",
+      "insert into user (id, name, email, email_verified, created_at, updated_at) values ('u2', 'Bo', 'b@example.com', 1, ?1, ?1)",
+      "insert into account (id, account_id, provider_id, user_id, created_at, updated_at) values ('a1', '2', 'github', 'u1', ?1, ?1)",
+      "insert into machine (id, workspace_id, user_id, name, os, arch, cpu_cores, token_hash, source, sharing, created_at, updated_at) values ('m1', 'w1', 'u1', 'laptop', 'macos', 'arm64', 10, 'hash', 'connect', 'only_me', ?1, ?1)",
+    ])
+      await env.DB.prepare(statement).bind(now).run();
+  });
+
+  const onMachine = { ...start, provider: "machine", vcpus: 1, machineId: "m1", userId: "u1" };
+
+  // GitHub: the repo, the dispatch, and Ada's read access to the repo.
+  function githubFor(permission: string) {
+    const fetch = vi.fn(async (url: string | URL | Request) => {
+      const path = String(url);
+      if (path.endsWith("/dispatches")) return Response.json({ workflow_run_id: 321 });
+      if (path.endsWith("/user/2")) return Response.json({ login: "ada" });
+      if (path.endsWith("/collaborators/ada/permission")) return Response.json({ permission });
+      if (path.endsWith("/repos/acme/web")) return Response.json({ default_branch: "main" });
+      return new Response(null, { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetch);
+    return fetch;
+  }
+
+  test("starts on the starter's own machine, with its cores and no label", async () => {
+    await repo();
+    githubFor("read");
+    const id = await startEvaluation(env, db, onMachine);
+    expect(
+      await db.select().from(schema.evaluation).where(eq(schema.evaluation.id, id)).get(),
+    ).toMatchObject({ provider: "machine", machineId: "m1", vcpus: 10, label: "", runId: 321 });
+  });
+
+  test("is refused for a public repo, someone else's machine, a paused or offline one, or no access", async () => {
+    await repo();
+    githubFor("read");
+    await env.DB.prepare("update github_repository set private = 0").run();
+    await expect(startEvaluation(env, db, onMachine)).rejects.toMatchObject({
+      code: "EVALUATION_MACHINE_PUBLIC_REPO",
+    });
+    await env.DB.prepare("update github_repository set private = 1").run();
+    await expect(startEvaluation(env, db, { ...onMachine, userId: "u2" })).rejects.toMatchObject({
+      code: "EVALUATION_MACHINE_NOT_YOURS",
+    });
+    await env.DB.prepare("update machine set paused_at = 1").run();
+    await expect(startEvaluation(env, db, onMachine)).rejects.toMatchObject({
+      code: "EVALUATION_MACHINE_PAUSED",
+    });
+    await env.DB.prepare("update machine set paused_at = null").run();
+    online = false;
+    await expect(startEvaluation(env, db, onMachine)).rejects.toMatchObject({
+      code: "EVALUATION_MACHINE_OFFLINE",
+    });
+    online = true;
+    githubFor("none");
+    await expect(startEvaluation(env, db, onMachine)).rejects.toMatchObject({
+      code: "EVALUATION_MACHINE_NO_ACCESS",
+    });
+    expect(await db.select().from(schema.evaluation).all()).toEqual([]);
+  });
+
+  test("its run's jobs go to its machine", async () => {
+    await evaluation({ provider: "machine", label: "", machineId: "m1", vcpus: 10 });
+    expect(await evaluationRunner(db, 5, context(100, bot))).toEqual({
+      evaluationId: "e1",
+      provider: "machine",
+      machineId: "m1",
+    });
+  });
+
+  test("its report compares the machine's jobs, marks runs that shared it, and counts runs a month", async () => {
+    const at = Date.now() - 60 * 60_000;
+    await evaluation({
+      provider: "machine",
+      label: "",
+      machineId: "m1",
+      vcpus: 10,
+      attempt: 2,
+      createdAt: new Date(at),
+    });
+    // Seven pushes in the 14 days before: 15 a month.
+    for (let i = 0; i < 7; i++)
+      await db.insert(schema.workflowRun).values({
+        id: 1 + i,
+        runAttempt: 1,
+        installationId: 8,
+        repositoryId: 5,
+        repositoryFullName: "acme/web",
+        workflowName: "CI",
+        workflowPath: ".github/workflows/ci.yml",
+        defaultBranch: "main",
+        headBranch: "main",
+        headSha: "abc",
+        event: "push",
+        status: "completed",
+        conclusion: "success",
+        runStartedAt: new Date(at - (i + 1) * 86_400_000),
+        githubUpdatedAt: new Date(at),
+      });
+    let jobId = 1;
+    const job = (
+      runId: number,
+      runAttempt: number,
+      start: number,
+      run: number,
+      machineId: string | null,
+    ) =>
+      db.insert(schema.jobTiming).values({
+        id: jobId++,
+        installationId: 8,
+        repositoryId: 5,
+        repositoryFullName: "acme/web",
+        runId,
+        runAttempt,
+        workflowName: "CI",
+        name: "test",
+        labels: [machineId ? "rr-0123456789ab" : "ubuntu-latest"],
+        machineId,
+        conclusion: "success",
+        queuedAt: new Date(start),
+        startedAt: new Date(start),
+        completedAt: new Date(start + run),
+      });
+    await job(100, 1, at, 60_000, "m1");
+    await job(100, 2, at + 120_000, 30_000, "m1");
+    // Another run's job on the laptop during run 2.
+    await job(200, 1, at + 130_000, 60_000, "m1");
+
+    const report = await evaluationReport(db, "w1", "e1");
+    expect(report.machine).toEqual({ id: "m1", name: "laptop", cpuCores: 10 });
+    expect(report.runsPerMonth).toBe(15);
+    expect(report.attempts.slice(0, 2).map((a) => a.busy)).toEqual([false, true]);
+    expect(report.jobs[0]).toMatchObject({ name: "test", onProvider: true });
+    // Machines are free.
+    expect(report.cold.usd).toBe(0);
+  });
+});
+
+test("a machine evaluation's job asks for its relay's machine labels, else the OS it names", () => {
+  expect(evaluationMachineLabels(relayInputs({ machine: ["self-hosted", "gpu"] }))).toEqual([
+    "self-hosted",
+    "gpu",
+  ]);
+  expect(evaluationMachineLabels(relayInputs({ github: ["ubuntu-latest"] }))).toEqual([
+    "self-hosted",
+    "Linux",
+  ]);
+  expect(
+    evaluationMachineLabels(relayInputs({ blacksmith: ["blacksmith-4vcpu-ubuntu-2404-arm"] })),
+  ).toEqual(["self-hosted", "Linux", "ARM64"]);
+  expect(evaluationMachineLabels(relayInputs({ github: ["macos-15"] }))).toEqual([
+    "self-hosted",
+    "macOS",
+  ]);
+  expect(evaluationMachineLabels(relayInputs({}))).toEqual(["self-hosted"]);
+});
+
+test("a run shared its machine when another job overlapped one of its jobs", () => {
+  const span = (from: number, to: number | null) => ({
+    startedAt: new Date(from),
+    completedAt: to === null ? null : new Date(to),
+  });
+  expect(sharedMachine([span(0, 10)], [span(10, 20)])).toBe(false);
+  expect(sharedMachine([span(0, 10)], [span(5, 20)])).toBe(true);
+  // Still running.
+  expect(sharedMachine([span(0, 10)], [span(5, null)], 30)).toBe(true);
+  expect(sharedMachine([span(0, 10)], [])).toBe(false);
 });
 
 test("lists each workflow's baseline median from its own last passing runs", async () => {

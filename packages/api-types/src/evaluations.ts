@@ -44,6 +44,8 @@ export interface EvaluationWorkflow {
   relayed: boolean | null;
   /** Whether it was ever started with workflow_dispatch lately: then it surely can be. */
   dispatched: boolean;
+  /** Whether its repo is private: only those can be benchmarked on a machine. */
+  private: boolean;
 }
 
 /** Where a job's time went, in ms: waiting for a runner, then running. */
@@ -60,6 +62,11 @@ export interface Attempt {
   ms: number | null;
   /** What the run cost at list prices once done (see runUsd), or null when a job has no price. */
   usd: number | null;
+  /**
+   * A machine's evaluation only: another job ran on the machine while this run's jobs did, so it
+   * shared the machine's CPU and its times may be slower than the machine alone would be.
+   */
+  busy: boolean;
   jobs: AttemptJob[];
 }
 
@@ -106,6 +113,13 @@ export interface EvaluationReport {
   jobs: JobComparison[];
   /** Runs of the workflow on the provider since the evaluation (routedRunsSince). */
   routedRuns: number;
+  /** The machine a MACHINE evaluation ran on, or null for a provider's (or a removed machine). */
+  machine: { id: string; name: string; cpuCores: number | null } | null;
+  /**
+   * A MACHINE evaluation's: how many times a month the workflow ran in the BASELINE_DAYS before
+   * it, for what running it on the machine would save at that pace. Null for a provider's.
+   */
+  runsPerMonth: number | null;
 }
 
 export interface RecentEvaluation {

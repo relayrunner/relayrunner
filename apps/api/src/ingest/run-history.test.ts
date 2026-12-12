@@ -184,6 +184,7 @@ test("while importing, the workflow list adds the workflows GitHub lists", async
     medianMs: 60_000,
     relayed: false,
     dispatched: false,
+    private: true,
   };
   const list = await withGitHubWorkflows(env, db, 8, [known]);
   expect(list.map((w) => [w.path, w.runs, w.relayed])).toEqual([

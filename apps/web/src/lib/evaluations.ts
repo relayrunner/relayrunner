@@ -76,6 +76,8 @@ export const startEvaluation = (body: {
   workflowName?: string;
   provider: string;
   vcpus: number;
+  /** With provider MACHINE: which of your machines. */
+  machineId?: string;
 }) =>
   api<{ id: string }>("/evaluations", {
     method: "POST",

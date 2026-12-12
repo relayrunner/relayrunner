@@ -28,6 +28,7 @@ export const SAMPLE_WORKFLOWS: EvaluationWorkflow[] = [
     medianMs: 520_000,
     relayed: true,
     dispatched: true,
+    private: true,
   },
   {
     repositoryId: 1,
@@ -39,6 +40,7 @@ export const SAMPLE_WORKFLOWS: EvaluationWorkflow[] = [
     medianMs: 845_000,
     relayed: false,
     dispatched: false,
+    private: true,
   },
   {
     repositoryId: 2,
@@ -50,6 +52,7 @@ export const SAMPLE_WORKFLOWS: EvaluationWorkflow[] = [
     medianMs: 312_000,
     relayed: true,
     dispatched: false,
+    private: false,
   },
 ];
 
@@ -98,6 +101,7 @@ export function sampleEvaluation(
       conclusion: status === "done" ? "success" : null,
       ms: status === "done" ? ms : null,
       usd: status === "done" ? SAMPLE_RUN_USD[i]! : null,
+      busy: false,
       jobs:
         status === "waiting"
           ? []
@@ -134,6 +138,8 @@ export function sampleEvaluation(
     runId: state === "waiting" ? null : 4421,
     createdAt: Date.now() - 40 * 60_000,
     routedRuns: 0,
+    machine: null,
+    runsPerMonth: null,
     finishedAt: finished ? Date.now() - 4 * 60_000 : null,
     attempts:
       state === "waiting"
