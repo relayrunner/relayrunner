@@ -266,7 +266,7 @@ function ChargeRow({ charge }: { charge: BalanceCharge }) {
             {run.jobName ?? run.repository}
           </RunLink>
         ) : (
-          <span className="text-muted-foreground">Run no longer recorded</span>
+          <span className="text-muted-foreground">No run on record</span>
         )}
       </TableCell>
       <TableCell>
