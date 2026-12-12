@@ -1,13 +1,16 @@
 ---
 name: formal-verification
-description: "Model-check a design with TLA+ and everystate (no Java needed): write a small model of the code, check every reachable state, and report any counterexample in the code's own words. Use for races, retries, timeouts, locks, leases, queues, state machines, distributed protocols, or when asked to \"model-check this\", \"prove this invariant\", or \"can these steps happen in a bad order?\"."
+description: "Model-check a design with TLA+ and everystate (no Java needed): write a small model of the code, check every reachable state, and report any counterexample in the code's own words. Use for races, retries, timeouts, locks, leases, queues, state machines, workflows whose records move through guarded statuses (one client is enough), distributed protocols, or when asked to \"model-check this\", \"prove this invariant\", or \"can these steps happen in a bad order?\"."
 ---
 
 # Formal verification with everystate
 
 A test checks the cases someone thought to write. A model checker checks every order of steps in a
 small model of the design. Use it when the question is "can these events happen in an order that
-breaks a promise?" and the answer depends on interleavings that tests rarely reach.
+breaks a promise?" and the answer depends on orders of steps that tests rarely reach. No concurrency
+is needed: one client calling a workflow whose records move through guarded statuses is enough,
+since the order and combination of its calls can break a promise (two invoices matched against one
+receipt, a record stuck in a status it cannot leave).
 
 It verifies the model, not the code. It does not answer "is this function correct for every input";
 use property-based tests or a verifier that runs on the code for that. To check that the running
@@ -57,7 +60,9 @@ small enough to enumerate; a few million states is fine.
    design bugs show up at these sizes.
 4. **State the properties.** A type invariant first, since it catches modelling mistakes. Then the
    promise as an `INVARIANT` ("never bad") or a `PROPERTY` ("eventually good", which needs fairness
-   in `Spec`).
+   in `Spec`). For a workflow, add the liveness property that every record reaches a final status:
+   it finds a record that can get stuck. A finished workflow has no next step, so set
+   `CHECK_DEADLOCK FALSE`, or every run ends in a deadlock (exit 11) and hides that property.
 5. **Run it and read the result.** On a violation, retell the trace as a short story in the code's
    words. Then decide: is this a real bug, or did the model allow a step the code cannot take?
    Check against the code before changing either.
@@ -152,7 +157,7 @@ Ambiguous on purpose: `[]` matches `<<>>` and `{}`; `{}` matches the empty funct
 | `-hidden N` | up to N steps the log does not show may happen before each observation (default 0: every step is logged) |
 | `-stutter` | an observation without `action` may be a snapshot of an unchanged state. Off by default: every line is a step, so a duplicated event is reported instead of absorbed. Use it for logs that sample state. |
 | `-behavior` | also print one full behaviour of the spec that matches, with the unlogged variables filled in |
-| `-json` | the result as one JSON object: `status`, `failed`, `lastMatched`, `nearest`, `enabled`, `hints` |
+| `-json` | the result as one JSON object: `status`, `failed`, `lastMatched`, `nearest`, `enabled`, `hints`, `notes` |
 | `-limit N`, `-noconstraints` | cap on the spec states tracked at once (default 100000); ignore `CONSTRAINT` bounds |
 
 | Exit | Meaning |
@@ -160,8 +165,14 @@ Ambiguous on purpose: `[]` matches `<<>>` and `{}`; `{}` matches the empty funct
 | 0 | the trace is a behaviour of the spec |
 | 20 | it is not: the report names the first line that cannot be matched |
 | 12 | the spec allows the run, but the run violates an `INVARIANT` of the `.cfg`: the model is wrong |
+| 13 | the same for a `PROPERTY` of the `.cfg` that is an action property `[][A]_v` (checked on every step, unlogged ones too) or a predicate on the initial state |
 | 21 / 22 | the trace is malformed / too many candidate states, no verdict |
 | 150 / 151 | the spec / the `.cfg` does not parse |
+
+When the trace matches several behaviours of the spec (variables left out, `-hidden`), 12 and 13 are
+reported only if every one of them has a violation; if only some do, the run conforms and a
+`Note:` says so. Temporal properties (`<>`, `~>`, fairness) are not checked: a recorded run is
+finite. A pass names them in a `Note:`, and the model check is what covers them.
 
 **Worked example.** `example/charge-ok.jsonl` is a run of the charge client and server with one
 retry; `example/charge-double.jsonl` is a run where the server charged again on the retry.
@@ -174,6 +185,7 @@ npx everystate conform -trace charge-double.jsonl Charge.tla   # exit 20
 
 ```
 Trace conforms: 6 observations matched; the recorded run is a behaviour of Charge.
+Note: Temporal formulas of PROPERTY (liveness, fairness) are not checked: EventuallyConfirmed. A recorded run is finite; model-check the spec for them.
 ```
 
 ```
