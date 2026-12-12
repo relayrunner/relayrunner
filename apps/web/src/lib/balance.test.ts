@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { formatBilledSeconds, formatMicros } from "./balance";
+import { formatBilledSeconds, formatMicros, formatSignedMicros } from "./balance";
 
 describe("formatMicros", () => {
   test("shows whole cents with two decimals", () => {
@@ -18,6 +18,22 @@ describe("formatMicros", () => {
   test("shows a balance below zero with its sign", () => {
     expect(formatMicros(-12_345)).toBe("-$0.012345");
     expect(formatMicros(-2_000_000)).toBe("-$2.00");
+  });
+});
+
+describe("formatSignedMicros", () => {
+  test("marks a top-up with a plus and a charge with a minus", () => {
+    expect(formatSignedMicros(25_000_000)).toBe("+$25.00");
+    expect(formatSignedMicros(-1_500_000)).toBe("-$1.50");
+  });
+
+  test("keeps a sub-cent charge exact", () => {
+    expect(formatSignedMicros(-3_600)).toBe("-$0.0036");
+    expect(formatSignedMicros(-21)).toBe("-$0.000021");
+  });
+
+  test("shows a free charge without a sign", () => {
+    expect(formatSignedMicros(0)).toBe("$0.00");
   });
 });
 

@@ -1,8 +1,9 @@
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { AppError } from "@relayrunner/errors";
+import { PlusIcon } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { PageHeader } from "@/components/page-header";
-import { ProviderMark, providerStyle } from "@/components/providers";
+import { ProviderMark, providerStyle, TILE } from "@/components/providers";
 import { RunLink } from "@/components/run-sheet";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -18,17 +19,21 @@ import {
 import { errorText } from "@/lib/api";
 import {
   type Balance,
-  type BalanceCharge,
-  type BalanceCharges,
+  type BalanceLedger,
   confirmTopUp,
   formatBilledSeconds,
   formatMicros,
+  formatSignedMicros,
+  type LedgerCharge,
+  type LedgerEntry,
+  type LedgerTopUp,
   readBalance,
-  readCharges,
+  readLedger,
   startTopUp,
 } from "@/lib/balance";
 import { requireFlagRoute } from "@/lib/flags";
 import { useLiveRefresh } from "@/lib/live-refresh";
+import { cn } from "@/lib/utils";
 import { canManage } from "@/lib/roles";
 import { formatDateTime } from "@/lib/time-zone";
 
@@ -40,11 +45,14 @@ export const Route = createFileRoute("/_authed/_workspace/settings/balance")({
   // Only owners and admins may read it; members see a note instead.
   loader: async ({ context }) => {
     if (!canManage(context.current.role)) return null;
-    const [balance, charges] = await Promise.all([readBalance(), readCharges()]);
-    return { balance, charges };
+    const [balance, ledger] = await Promise.all([readBalance(), readLedger()]);
+    return { balance, ledger };
   },
   component: BalancePage,
 });
+
+const ledgerKey = (entry: LedgerEntry | undefined) =>
+  entry ? `${entry.kind}.${entry.id}` : "none";
 
 function BalancePage() {
   const data = Route.useLoaderData();
@@ -59,11 +67,10 @@ function BalancePage() {
         {data ? (
           <>
             <BalanceCard balance={data.balance} />
-            <TopUpsCard balance={data.balance} />
-            <ChargesCard
+            <LedgerCard
               // A fresh first page, such as after a top-up, starts the list over.
-              key={data.charges.charges[0]?.id ?? "none"}
-              first={data.charges}
+              key={ledgerKey(data.ledger.entries[0])}
+              first={data.ledger}
             />
           </>
         ) : (
@@ -181,20 +188,20 @@ function AddFunds({ min, max }: { min: number; max: number }) {
   );
 }
 
-function ChargesCard({ first }: { first: BalanceCharges }) {
-  const [older, setOlder] = useState<BalanceCharge[]>([]);
+function LedgerCard({ first }: { first: BalanceLedger }) {
+  const [older, setOlder] = useState<LedgerEntry[]>([]);
   const [next, setNext] = useState(first.next);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const shown = [...first.charges, ...older];
+  const shown = [...first.entries, ...older];
 
   async function showOlder() {
     if (!next) return;
     setLoading(true);
     setError(null);
     try {
-      const page = await readCharges(next);
-      setOlder((rows) => [...rows, ...page.charges]);
+      const page = await readLedger(next);
+      setOlder((rows) => [...rows, ...page.entries]);
       setNext(page.next);
     } catch (caught) {
       setError(errorText(caught));
@@ -206,32 +213,31 @@ function ChargesCard({ first }: { first: BalanceCharges }) {
   return (
     <Card className="py-4">
       <CardHeader className="px-4">
-        <CardTitle className="text-sm">Charges</CardTitle>
+        <CardTitle className="text-sm">Transactions</CardTitle>
         <CardDescription>
-          What each partner runner cost, newest first. The amount is the time the provider billed
-          the runner for at its rate's price.
+          Top-ups and partner runner charges, newest first. A charge is the time the provider billed
+          the runner for, at its rate's price.
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-3 px-4">
         {shown.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            No charges yet. Each job a partner runner takes shows here once the provider reports its
-            usage.
+            No transactions yet. A top-up shows here once Stripe confirms it, and each job a partner
+            runner takes shows once the provider reports its usage.
           </p>
         ) : (
           <Table>
             <TableHeader>
               <TableRow>
                 <TableHead>Date</TableHead>
-                <TableHead>Job</TableHead>
-                <TableHead>Runner</TableHead>
-                <TableHead className="text-right">Billed</TableHead>
+                <TableHead>Description</TableHead>
                 <TableHead className="text-right">Amount</TableHead>
+                <TableHead className="text-right">Balance</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {shown.map((charge) => (
-                <ChargeRow key={charge.id} charge={charge} />
+              {shown.map((entry) => (
+                <LedgerRow key={ledgerKey(entry)} entry={entry} />
               ))}
             </TableBody>
           </Table>
@@ -253,78 +259,72 @@ function ChargesCard({ first }: { first: BalanceCharges }) {
   );
 }
 
-function ChargeRow({ charge }: { charge: BalanceCharge }) {
-  const { run } = charge;
+function LedgerRow({ entry }: { entry: LedgerEntry }) {
   return (
     <TableRow>
       <TableCell className="whitespace-nowrap text-muted-foreground">
-        {formatDateTime(charge.createdAt)}
+        {formatDateTime(entry.createdAt)}
       </TableCell>
-      <TableCell className="max-w-40 truncate">
-        {run ? (
-          <RunLink run={run} job={run.jobId ?? undefined} className="hover:underline">
-            {run.jobName ?? run.repository}
-          </RunLink>
+      <TableCell className="max-w-64">
+        {entry.kind === "charge" ? (
+          <ChargeDescription charge={entry} />
         ) : (
-          <span className="text-muted-foreground">No run on record</span>
+          <TopUpDescription topUp={entry} />
         )}
       </TableCell>
-      <TableCell>
-        <span className="flex items-center gap-2">
-          <ProviderMark provider={charge.provider} />
-          <span className="grid leading-tight">
-            <span>{providerStyle(charge.provider).name}</span>
-            <span className="text-xs whitespace-nowrap text-muted-foreground">
-              {`${charge.rate} · ${formatMicros(charge.microsPerMinute)}/min`}
-            </span>
+      <TableCell className="text-right whitespace-nowrap tabular-nums">
+        <span className="grid leading-tight">
+          <span className={cn(entry.amountMicros > 0 && "text-emerald-600 dark:text-emerald-400")}>
+            {formatSignedMicros(entry.amountMicros)}
           </span>
+          {entry.kind === "charge" && (
+            <span className="text-xs text-muted-foreground">
+              {`${formatBilledSeconds(entry.billedSeconds)} at ${formatMicros(entry.microsPerMinute)}/min`}
+            </span>
+          )}
         </span>
       </TableCell>
-      <TableCell className="text-right whitespace-nowrap tabular-nums">
-        {formatBilledSeconds(charge.billedSeconds)}
-      </TableCell>
-      <TableCell className="text-right whitespace-nowrap tabular-nums">
-        {formatMicros(charge.amountMicros)}
+      <TableCell className="text-right whitespace-nowrap text-muted-foreground tabular-nums">
+        {formatMicros(entry.balanceAfterMicros)}
       </TableCell>
     </TableRow>
   );
 }
 
-function TopUpsCard({ balance }: { balance: Balance }) {
+/** The job a charge paid for, and the provider and rate that ran it. */
+function ChargeDescription({ charge }: { charge: LedgerCharge }) {
+  const { run } = charge;
   return (
-    <Card className="py-4">
-      <CardHeader className="px-4">
-        <CardTitle className="text-sm">Top-ups</CardTitle>
-        <CardDescription>Money added to this workspace's balance, newest first.</CardDescription>
-      </CardHeader>
-      <CardContent className="px-4">
-        {balance.topUps.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No one has added money yet.</p>
+    <span className="flex items-center gap-2">
+      <ProviderMark provider={charge.provider} />
+      <span className="grid min-w-0 leading-tight">
+        {run ? (
+          <RunLink run={run} job={run.jobId ?? undefined} className="truncate hover:underline">
+            {run.jobName ?? run.repository}
+          </RunLink>
         ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Date</TableHead>
-                <TableHead>Added by</TableHead>
-                <TableHead className="text-right">Amount</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {balance.topUps.map((topUp) => (
-                <TableRow key={topUp.id}>
-                  <TableCell className="text-muted-foreground">
-                    {formatDateTime(topUp.createdAt)}
-                  </TableCell>
-                  <TableCell>{topUp.createdBy?.name ?? "A former member"}</TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {formatMicros(topUp.amountMicros)}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <span className="text-muted-foreground">No run on record</span>
         )}
-      </CardContent>
-    </Card>
+        <span className="truncate text-xs text-muted-foreground">
+          {`${providerStyle(charge.provider).name} · ${charge.rate}`}
+        </span>
+      </span>
+    </span>
+  );
+}
+
+function TopUpDescription({ topUp }: { topUp: LedgerTopUp }) {
+  return (
+    <span className="flex items-center gap-2">
+      <span aria-hidden className={cn(TILE, "size-5 rounded-[5px] bg-muted text-muted-foreground")}>
+        <PlusIcon className="size-3" />
+      </span>
+      <span className="grid leading-tight">
+        <span>Top-up</span>
+        <span className="text-xs text-muted-foreground">
+          Added by {topUp.createdBy?.name ?? "a former member"}
+        </span>
+      </span>
+    </span>
   );
 }

@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { STRIPE_API_VERSION, stripeClient, webhookCrypto } from "@relayrunner/billing";
-import type { Balance, BalanceCharges } from "@relayrunner/api-types";
+import type { Balance, BalanceLedger } from "@relayrunner/api-types";
 import { app } from "./app.ts";
 import type { Env } from "./env.ts";
 import * as testing from "./testing.ts";
@@ -141,15 +141,23 @@ describe("crediting a top-up", () => {
       },
     ]);
     const balance = (await (await testing.call(env, "/balance", cookie)).json()) as Balance;
-    expect(balance).toMatchObject({ balanceMicros: 25_000_000, minTopUpUsd: 1, maxTopUpUsd: 500 });
-    expect(balance.topUps).toEqual([
-      {
-        id: expect.any(String),
-        amountMicros: 25_000_000,
-        createdAt: expect.any(String),
-        createdBy: { name: user.name, image: user.image ?? null },
-      },
-    ]);
+    expect(balance).toEqual({ balanceMicros: 25_000_000, minTopUpUsd: 1, maxTopUpUsd: 500 });
+    const ledger = (await (
+      await testing.call(env, "/balance/ledger", cookie)
+    ).json()) as BalanceLedger;
+    expect(ledger).toEqual({
+      entries: [
+        {
+          kind: "top-up",
+          id: expect.any(String),
+          createdAt: expect.any(String),
+          amountMicros: 25_000_000,
+          balanceAfterMicros: 25_000_000,
+          createdBy: { name: user.name, image: user.image ?? null },
+        },
+      ],
+      next: null,
+    });
   });
 
   test("the return page credits a payment the webhook hasn't reached, and the webhook adds nothing", async () => {
@@ -298,9 +306,9 @@ describe("who can use the balance", () => {
       (await testing.call(env, "/balance/top-up", member.cookie, { amountUsd: 25 })).status,
     ).toBe(403);
     expect((await confirm(member.cookie, "cs_1")).status).toBe(403);
-    expect((await testing.call(env, "/balance/charges", member.cookie)).status).toBe(403);
+    expect((await testing.call(env, "/balance/ledger", member.cookie)).status).toBe(403);
     expect((await testing.call(env, "/balance", admin.cookie)).status).toBe(200);
-    expect((await testing.call(env, "/balance/charges", admin.cookie)).status).toBe(200);
+    expect((await testing.call(env, "/balance/ledger", admin.cookie)).status).toBe(200);
   });
 
   test("only behind the provider-api flag", async () => {
@@ -314,11 +322,11 @@ describe("who can use the balance", () => {
     expect(
       (await testing.call(off, "/balance/confirm", active, { sessionId: "cs_1" })).status,
     ).toBe(404);
-    expect((await testing.call(off, "/balance/charges", active)).status).toBe(404);
+    expect((await testing.call(off, "/balance/ledger", active)).status).toBe(404);
   });
 });
 
-describe("GET /api/balance/charges", () => {
+describe("GET /api/balance/ledger", () => {
   const at = Date.parse("2026-12-15T10:00:00Z");
 
   /** A receipt for workspace `workspaceId`, and the runner request it paid for unless `orphan`. */
@@ -349,26 +357,45 @@ describe("GET /api/balance/charges", () => {
     await env.DB.batch(statements);
   }
 
+  /** A top-up of `usd` dollars for workspace `workspaceId`, by `userId` unless their account is gone. */
+  async function topUp(
+    workspaceId: string,
+    id: string,
+    minutesLater: number,
+    usd: number,
+    userId: string | null = null,
+  ) {
+    await env.DB.prepare(
+      `insert into balance_credit (id, workspace_id, github_account_id, amount_micros, source,
+        idempotency_key, created_by, created_at) values (?, ?, 77, ?, 'stripe', ?, ?, ?)`,
+    )
+      .bind(id, workspaceId, usd * 1_000_000, `pi_${id}`, userId, at + minutesLater * 60_000)
+      .run();
+  }
+
   const page = async (cookie: string, before?: string) => {
     const query = before === undefined ? "" : `?before=${encodeURIComponent(before)}`;
-    const res = await testing.call(env, `/balance/charges${query}`, cookie);
+    const res = await testing.call(env, `/balance/ledger${query}`, cookie);
     expect(res.status).toBe(200);
-    return (await res.json()) as BalanceCharges;
+    return (await res.json()) as BalanceLedger;
   };
 
-  test("lists each receipt with its rate, billed time, amount and run, newest first", async () => {
-    const { cookie } = await testing.signIn(env);
+  test("lists top-ups and charges as one list, newest first, with the balance after each", async () => {
+    const { cookie, user } = await testing.signIn(env);
     const { cookie: active, workspace } = await testing.createWorkspace(
       env,
       cookie,
-      "charges",
-      "charges",
+      "ledger",
+      "ledger",
     );
     const { workspace: other } = await testing.createWorkspace(env, cookie, "other", "other");
-    await charge(workspace.id, "req-old", 0, { jobId: null });
-    await charge(workspace.id, "req-new", 10);
-    await charge(workspace.id, "req-gone", 5, { orphan: true });
+    await topUp(workspace.id, "credit-1", 0, 1, user.id);
+    await charge(workspace.id, "req-old", 2, { jobId: null });
+    await charge(workspace.id, "req-gone", 5, { orphan: true, amountMicros: 2_000_000 });
+    await topUp(workspace.id, "credit-2", 8, 5);
+    await charge(workspace.id, "req-new", 10, { amountMicros: 36 });
     await charge(other.id, "req-other", 20);
+    await topUp(other.id, "credit-other", 20, 50);
     await env.DB.prepare(
       `insert into workflow_job (id, installation_id, repository_id, repository_full_name, run_id,
         run_attempt, name, kind, status, labels, head_sha, github_created_at, created_at, updated_at)
@@ -379,15 +406,27 @@ describe("GET /api/balance/charges", () => {
 
     const body = await page(active);
     expect(body.next).toBeNull();
-    expect(body.charges.map((row) => row.id)).toEqual(["req-new", "req-gone", "req-old"]);
-    expect(body.charges[0]).toEqual({
+    expect(body.entries.map((row) => [row.id, row.amountMicros, row.balanceAfterMicros])).toEqual([
+      ["req-new", -36, 3_994_564],
+      ["credit-2", 5_000_000, 3_994_600],
+      ["req-gone", -2_000_000, -1_005_400],
+      ["req-old", -5400, 994_600],
+      ["credit-1", 1_000_000, 1_000_000],
+    ]);
+    // The newest entry's balance is the workspace's balance.
+    const balance = (await (await testing.call(env, "/balance", active)).json()) as Balance;
+    expect(balance.balanceMicros).toBe(3_994_564);
+
+    expect(body.entries[0]).toEqual({
+      kind: "charge",
       id: "req-new",
       createdAt: new Date(at + 600_000).toISOString(),
+      amountMicros: -36,
+      balanceAfterMicros: 3_994_564,
       provider: "mock",
       rate: "mock-2vcpu-linux",
       microsPerMinute: 3600,
       billedSeconds: 90,
-      amountMicros: 5400,
       run: {
         repositoryId: 501,
         repository: "acme/api",
@@ -397,12 +436,17 @@ describe("GET /api/balance/charges", () => {
         jobName: "build",
       },
     });
-    // The run without the job GitHub never named, and no run once the request is gone.
-    expect(body.charges[2]!.run).toMatchObject({ runId: 9001, jobId: null });
-    expect(body.charges[1]!.run).toBeNull();
+    expect(body.entries[1]).toMatchObject({ kind: "top-up", createdBy: null });
+    expect(body.entries[4]).toMatchObject({
+      kind: "top-up",
+      createdBy: { name: user.name, image: user.image ?? null },
+    });
+    // No run once the request is gone, and the run without the job GitHub never named.
+    expect(body.entries[2]).toMatchObject({ kind: "charge", run: null });
+    expect(body.entries[3]).toMatchObject({ kind: "charge", run: { runId: 9001, jobId: null } });
   });
 
-  test("pages through a busy workspace without repeating or skipping a charge", async () => {
+  test("pages through both tables without repeating or skipping an entry, and the balances carry on", async () => {
     const { cookie } = await testing.signIn(env);
     const { cookie: active, workspace } = await testing.createWorkspace(
       env,
@@ -410,28 +454,61 @@ describe("GET /api/balance/charges", () => {
       "busy",
       "busy",
     );
-    // 30 charges, with two pairs sharing a time so the request id breaks the tie.
-    for (let i = 0; i < 30; i++)
-      await charge(workspace.id, `req-${String(i).padStart(2, "0")}`, i === 25 ? 24 : i);
+    // 40 charges and 12 top-ups, with charges sharing a time, and top-ups sharing a time with
+    // charges, at the edges of pages so the kind and id break the ties.
+    for (let i = 0; i < 40; i++)
+      await charge(workspace.id, `busy-${String(i).padStart(2, "0")}`, i === 25 ? 24 : i, {
+        amountMicros: 1000 + i,
+      });
+    for (let i = 0; i < 12; i++) await topUp(workspace.id, `busy-credit-${i}`, i * 3, 1);
 
+    const pages: BalanceLedger[] = [await page(active)];
+    while (pages.at(-1)!.next) pages.push(await page(active, pages.at(-1)!.next!));
+    expect(pages.map((p) => p.entries.length)).toEqual([25, 25, 2]);
+
+    const entries = pages.flatMap((p) => p.entries);
+    expect(new Set(entries.map((row) => `${row.kind}.${row.id}`)).size).toBe(52);
+    // Every entry's balance is the one below it plus its own amount, across page breaks too.
+    entries.forEach((row, i) => {
+      const below = entries[i + 1]?.balanceAfterMicros ?? 0;
+      expect(row.balanceAfterMicros).toBe(below + row.amountMicros);
+    });
+    const balance = (await (await testing.call(env, "/balance", active)).json()) as Balance;
+    expect(entries[0]!.balanceAfterMicros).toBe(balance.balanceMicros);
+  });
+
+  test("a charge written while someone pages shows on a fresh first page, not the next one", async () => {
+    const { cookie } = await testing.signIn(env);
+    const { cookie: active, workspace } = await testing.createWorkspace(
+      env,
+      cookie,
+      "live",
+      "live",
+    );
+    for (let i = 0; i < 30; i++)
+      await charge(workspace.id, `live-${String(i).padStart(2, "0")}`, i);
     const first = await page(active);
-    expect(first.charges).toHaveLength(25);
-    expect(first.next).not.toBeNull();
+    await charge(workspace.id, "live-late", 100);
+
     const second = await page(active, first.next!);
-    expect(second.next).toBeNull();
-    const ids = [...first.charges, ...second.charges].map((row) => row.id);
-    expect(ids).toHaveLength(30);
-    expect(new Set(ids).size).toBe(30);
-    expect(ids[0]).toBe("req-29");
+    expect(second.entries.map((row) => row.id)).not.toContain("live-late");
+    expect(second.entries).toHaveLength(5);
+    expect((await page(active)).entries[0]!.id).toBe("live-late");
+  });
+
+  test("an empty ledger", async () => {
+    const { cookie } = await testing.signIn(env);
+    const { cookie: active } = await testing.createWorkspace(env, cookie, "empty", "empty");
+    expect(await page(active)).toEqual({ entries: [], next: null });
   });
 
   test("refuses a cursor it didn't write", async () => {
     const { cookie } = await testing.signIn(env);
     const { cookie: active } = await testing.createWorkspace(env, cookie, "cursor", "cursor");
-    for (const before of ["", "yesterday", "12.req;drop", "1.a.b"]) {
+    for (const before of ["", "yesterday", "12.req", "12.charge.req;drop", "1.refund.a"]) {
       const res = await testing.call(
         env,
-        `/balance/charges?before=${encodeURIComponent(before)}`,
+        `/balance/ledger?before=${encodeURIComponent(before)}`,
         active,
       );
       expect(res.status).toBe(400);
@@ -445,5 +522,6 @@ describe("GET /api/balance/charges", () => {
     await charge(workspace.id, "req-neg", 0, { amountMicros: 12_345 });
     const res = await testing.call(env, "/balance", active);
     expect(((await res.json()) as Balance).balanceMicros).toBe(-12_345);
+    expect((await page(active)).entries[0]!.balanceAfterMicros).toBe(-12_345);
   });
 });

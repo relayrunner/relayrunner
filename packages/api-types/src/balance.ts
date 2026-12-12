@@ -1,19 +1,7 @@
-/** One top-up on a workspace's balance. */
-export interface BalanceTopUp {
-  id: string;
-  /** Millionths of a US dollar. */
-  amountMicros: number;
-  /** When it was credited (ISO). */
-  createdAt: string;
-  /** Who made it, or null when their account is gone. */
-  createdBy: { name: string; image: string | null } | null;
-}
-
-/** GET /api/balance: the workspace's balance, its top-ups (newest first) and the top-up range. */
+/** GET /api/balance: the workspace's balance and the top-up range. */
 export interface Balance {
   /** Millionths of a US dollar: top-ups minus partner runner charges. Can be below zero. */
   balanceMicros: number;
-  topUps: BalanceTopUp[];
   /** The smallest and largest top-up, in whole US dollars. */
   minTopUpUsd: number;
   maxTopUpUsd: number;
@@ -32,12 +20,27 @@ export interface BalanceChargeRun {
   jobName: string | null;
 }
 
-/** What one partner runner cost: one receipt, priced from the provider's own usage report. */
-export interface BalanceCharge {
-  /** The runner request it pays for. */
+interface LedgerEntryBase {
+  /** The credit's id for a top-up, the runner request's id for a charge. */
   id: string;
-  /** When the provider's usage turned final and the charge was made (ISO). */
+  /** When the money went on or came off the balance (ISO). */
   createdAt: string;
+  /** Millionths of a US dollar, signed: above zero for a top-up, zero or below for a charge. */
+  amountMicros: number;
+  /** The balance once this entry and every one before it counted, in millionths of a US dollar. */
+  balanceAfterMicros: number;
+}
+
+/** Money someone added through Checkout. */
+export interface LedgerTopUp extends LedgerEntryBase {
+  kind: "top-up";
+  /** Who made it, or null when their account is gone. */
+  createdBy: { name: string; image: string | null } | null;
+}
+
+/** What one partner runner cost: one receipt, priced from the provider's own usage report. */
+export interface LedgerCharge extends LedgerEntryBase {
+  kind: "charge";
   provider: string;
   /** The provider's rate id, such as mock-2vcpu-linux. */
   rate: string;
@@ -45,15 +48,15 @@ export interface BalanceCharge {
   microsPerMinute: number;
   /** How long the provider billed the runner for. */
   billedSeconds: number;
-  /** Millionths of a US dollar. */
-  amountMicros: number;
   /** Null when the runner's request is gone. */
   run: BalanceChargeRun | null;
 }
 
-/** GET /api/balance/charges: a page of the workspace's charges, newest first. */
-export interface BalanceCharges {
-  charges: BalanceCharge[];
+export type LedgerEntry = LedgerTopUp | LedgerCharge;
+
+/** GET /api/balance/ledger: a page of the workspace's top-ups and charges, newest first. */
+export interface BalanceLedger {
+  entries: LedgerEntry[];
   /** Pass as `before` for the next page; null on the last one. */
   next: string | null;
 }

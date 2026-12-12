@@ -1,17 +1,26 @@
 // The workspace's prepaid balance (apps/api/src/routes/balance.ts), behind the `provider-api` flag.
-import type { Balance, BalanceCharge, BalanceCharges } from "@relayrunner/api-types";
+import type {
+  Balance,
+  BalanceLedger,
+  LedgerCharge,
+  LedgerEntry,
+  LedgerTopUp,
+} from "@relayrunner/api-types";
 import { api } from "./api";
 
-export type { Balance, BalanceCharge, BalanceCharges };
+export type { Balance, BalanceLedger, LedgerCharge, LedgerEntry, LedgerTopUp };
 
 export const readBalance = () => api<Balance>("/balance");
 
-/** A page of the workspace's charges, newest first; `before` is the previous page's `next`. */
-export const readCharges = (before?: string) =>
-  api<BalanceCharges>(
+/**
+ * A page of the workspace's top-ups and charges, newest first; `before` is the previous page's
+ * `next`.
+ */
+export const readLedger = (before?: string) =>
+  api<BalanceLedger>(
     before === undefined
-      ? "/balance/charges"
-      : `/balance/charges?before=${encodeURIComponent(before)}`,
+      ? "/balance/ledger"
+      : `/balance/ledger?before=${encodeURIComponent(before)}`,
   );
 
 /** Opens Stripe Checkout for a top-up of `amountUsd` whole dollars. Answers its URL. */
@@ -39,6 +48,19 @@ export const formatMicros = (micros: number) =>
     currency: "USD",
     minimumFractionDigits: 2,
     maximumFractionDigits: 6,
+  });
+
+/**
+ * A ledger amount with its sign, such as +$25.00 for a top-up or -$0.0036 for a charge, at the
+ * same precision as formatMicros. A free charge reads $0.00.
+ */
+export const formatSignedMicros = (micros: number) =>
+  (micros / 1_000_000).toLocaleString("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 6,
+    signDisplay: "exceptZero",
   });
 
 /** How long a provider billed a runner for, such as 0s, 45s, 2m 5s or 1h 3m. */
