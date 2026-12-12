@@ -5,7 +5,7 @@ import { z } from "zod";
 import { AGENT_WORKSPACE_HEADER, agentClientName, agentWorkspaceId } from "../auth/agent-auth.ts";
 import type { AppEnv } from "../app.ts";
 import { createDb, type Db, schema } from "../db/index.ts";
-import { emailOperators } from "../email.ts";
+import { emailOperators } from "../operator/notify.ts";
 import { FEEDBACK_CATEGORIES, FEEDBACK_LIMITS } from "@relayrunner/activity";
 import { FEEDBACK_RATE, sanitizeFeedback, sanitizeMessage } from "../operator/feedback.ts";
 import { enqueueOperatorPing } from "../operator/ping-queue.ts";

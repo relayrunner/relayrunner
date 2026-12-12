@@ -2,9 +2,11 @@
  * Paid plans through Stripe: Checkout to subscribe, the customer portal to manage a subscription,
  * and reading which plan a subscription puts a workspace on.
  *
- * Stripe owns prices and subscriptions; plans.ts owns what each plan allows. They meet at the price's
- * lookup key, which is the PlanId (`paid`). To change a plan's price, create a new price in Stripe
- * and move the lookup key to it (`transfer_lookup_key`); existing subscriptions keep their price.
+ * Stripe owns prices and subscriptions; plans.ts owns what each plan allows. Each plan price carries
+ * the PlanId twice: as its lookup key, which Checkout uses to find the current price, and as
+ * `metadata.plan`, which says which plan a subscription pays for. To change a plan's price, create a
+ * new price with the same metadata and move the lookup key to it (`transfer_lookup_key`). Existing
+ * subscriptions keep their old price, which keeps its metadata, so they stay on the plan.
  */
 import type Stripe from "stripe";
 import { AppError } from "@relayrunner/errors";
@@ -42,7 +44,8 @@ export async function checkoutUrl(
 ): Promise<string> {
   const { data } = await stripe.prices.list({ lookup_keys: [plan], active: true, limit: 1 });
   const price = data[0];
-  if (!price) throw new AppError("STRIPE_PRICE_MISSING");
+  // A price without the plan in its metadata would bill a subscription the webhook can't place.
+  if (!price || price.metadata.plan !== plan) throw new AppError("STRIPE_PRICE_MISSING");
   const session = await stripe.checkout.sessions.create({
     mode: "subscription",
     customer: customerId,
@@ -70,14 +73,15 @@ export async function portalUrl(
 
 /**
  * The plan a subscription puts its workspace on, until when; null when it should be back on free
- * (canceled, unpaid, never paid). The plan comes from the price's lookup key.
+ * (canceled, unpaid, never paid). The plan comes from the price's `metadata.plan`, never its lookup
+ * key, which moves to a new price when the plan's price changes.
  */
 export function subscriptionPlan(
   subscription: Stripe.Subscription,
 ): { plan: PlanId; endsAt: Date } | null {
   if (!KEEPS_PLAN.has(subscription.status)) return null;
   const item = subscription.items.data[0];
-  const plan = item?.price.lookup_key;
+  const plan = item?.price.metadata?.plan;
   if (!item || !isPlanId(plan) || plan === "free") return null;
   return { plan, endsAt: new Date(item.current_period_end * 1000 + RENEWAL_GRACE_MS) };
 }
