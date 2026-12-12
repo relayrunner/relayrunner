@@ -89,7 +89,12 @@ jobs:
           - { platform: darwin-x64, target: x86_64-apple-darwin, runner: macos-15 }
           - { platform: linux-arm64, target: aarch64-unknown-linux-musl, runner: ubuntu-24.04-arm }
           - { platform: linux-x64, target: x86_64-unknown-linux-musl, runner: ubuntu-latest }
-          - { platform: win32-x64, target: x86_64-pc-windows-msvc, runner: windows-latest, exe: .exe }
+          - {
+              platform: win32-x64,
+              target: x86_64-pc-windows-msvc,
+              runner: windows-latest,
+              exe: .exe,
+            }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
