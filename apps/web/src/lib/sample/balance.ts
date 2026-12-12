@@ -20,7 +20,7 @@ export function sampleBalance(): Balance {
   return {
     balanceMicros: topUps.reduce((sum, row) => sum + row.amountMicros, 0),
     topUps,
-    minTopUpUsd: 10,
+    minTopUpUsd: 1,
     maxTopUpUsd: 500,
   };
 }

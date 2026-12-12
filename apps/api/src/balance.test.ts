@@ -141,7 +141,7 @@ describe("crediting a top-up", () => {
       },
     ]);
     const balance = (await (await testing.call(env, "/balance", cookie)).json()) as Balance;
-    expect(balance).toMatchObject({ balanceMicros: 25_000_000, minTopUpUsd: 10, maxTopUpUsd: 500 });
+    expect(balance).toMatchObject({ balanceMicros: 25_000_000, minTopUpUsd: 1, maxTopUpUsd: 500 });
     expect(balance.topUps).toEqual([
       {
         id: expect.any(String),
@@ -273,11 +273,11 @@ describe("POST /api/balance/top-up", () => {
     expect(body).toContain("/settings/balance?session_id={CHECKOUT_SESSION_ID}");
   });
 
-  test("refuses amounts outside $10 to $500 before calling Stripe", async () => {
+  test("refuses amounts outside $1 to $500 before calling Stripe", async () => {
     const { cookie } = await testing.signIn(env);
     const { cookie: active } = await testing.createWorkspace(env, cookie, "range", "range");
     const calls = stubStripe({});
-    for (const amountUsd of [5, 9, 501, 12.5]) {
+    for (const amountUsd of [0, -5, 501, 12.5]) {
       const res = await testing.call(env, "/balance/top-up", active, { amountUsd });
       expect(res.status).toBe(400);
       expect(await res.json()).toMatchObject({ error: { code: "BALANCE_TOP_UP_AMOUNT" } });

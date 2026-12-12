@@ -9,7 +9,7 @@ import type Stripe from "stripe";
 import { AppError } from "@relayrunner/errors";
 
 /** The smallest and largest top-up, in US cents. */
-export const TOP_UP_MIN_CENTS = 10_00;
+export const TOP_UP_MIN_CENTS = 1_00;
 export const TOP_UP_MAX_CENTS = 500_00;
 
 /** Marks a Checkout Session and its PaymentIntent as a balance top-up, apart from a plan checkout. */

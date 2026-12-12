@@ -88,7 +88,7 @@ describe("confirmTopUp", () => {
     ],
     [
       "an amount under the limit",
-      { session: { amount_total: 500 }, intent: { amount: 500, amount_received: 500 } },
+      { session: { amount_total: 50 }, intent: { amount: 50, amount_received: 50 } },
     ],
   ])("refuses %s", (_, change) => {
     expect(confirmTopUp(session(change), expected)).toEqual({ refused: "mismatch" });
@@ -102,9 +102,10 @@ describe("confirmTopUp", () => {
 });
 
 describe("checkTopUpAmount", () => {
-  test("takes whole dollars from $10 to $500", () => {
-    for (const cents of [1000, 2500, 50000]) expect(() => checkTopUpAmount(cents)).not.toThrow();
-    for (const cents of [999, 900, 50100, 1050, 10.5, Number.NaN])
+  test("takes whole dollars from $1 to $500", () => {
+    for (const cents of [100, 1000, 2500, 50000])
+      expect(() => checkTopUpAmount(cents)).not.toThrow();
+    for (const cents of [99, 50, 0, 50100, 1050, 10.5, Number.NaN])
       expect(() => checkTopUpAmount(cents)).toThrow(
         expect.objectContaining({ code: "BALANCE_TOP_UP_AMOUNT" }),
       );
