@@ -1,17 +1,11 @@
 import { Hono } from "hono";
-import {
-  checkoutUrl,
-  createCustomer,
-  PLAN_IDS,
-  portalUrl,
-  stripeClient,
-} from "@relayrunner/billing";
+import { checkoutUrl, PLAN_IDS, portalUrl, stripeClient } from "@relayrunner/billing";
 import { AppError } from "@relayrunner/errors";
 import { z } from "zod";
 import type { AppEnv } from "../app.ts";
 import type { Env } from "../env.ts";
 import { requireManager } from "../auth/roles.ts";
-import { saveStripeCustomer, stripeCustomerId } from "../billing.ts";
+import { ensureStripeCustomer, stripeCustomerId } from "../stripe-customer.ts";
 import { dashboardUrl } from "../email.ts";
 import { requireFlag } from "../flags.ts";
 import { requireUser } from "../middleware/session.ts";
@@ -31,11 +25,7 @@ export const billingRoutes = new Hono<AppEnv>()
     if (!body.success) throw new AppError("INVALID_REQUEST");
     const { workspace, db, user } = c.var;
     const stripe = await stripeClient(c.env);
-    let customerId = await stripeCustomerId(db, workspace.id);
-    if (!customerId) {
-      customerId = await createCustomer(stripe, workspace, user!.email);
-      await saveStripeCustomer(db, workspace.id, customerId);
-    }
+    const customerId = await ensureStripeCustomer(stripe, db, workspace, user!.email);
     const url = await checkoutUrl(stripe, {
       customerId,
       plan: body.data.plan,

@@ -236,6 +236,14 @@ export const ERRORS = {
     status: 503,
     message: "This plan has no price yet. Try again later.",
   },
+  BALANCE_TOP_UP_AMOUNT: {
+    status: 400,
+    message: "Add between $10 and $500 at a time, in whole dollars.",
+  },
+  BALANCE_PAYMENT_UNCONFIRMED: {
+    status: 409,
+    message: "Stripe hasn't confirmed this payment yet. Your balance updates once it does.",
+  },
   STRIPE_SIGNATURE_INVALID: {
     status: 400,
     message: "The Stripe-Signature header doesn't match this endpoint's signing secret.",
