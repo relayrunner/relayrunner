@@ -55,6 +55,10 @@ export async function topUpCheckoutUrl(
     mode: "payment",
     customer: customerId,
     client_reference_id: workspaceId,
+    // The account turns on Managed Payments (Stripe as merchant of record) by default. It covers
+    // digital products sold directly to customers, not a prepaid balance spent on partners'
+    // compute, and it refuses the card-only filter below. So a top-up is RelayRunner's own sale.
+    managed_payments: { enabled: false },
     allowed_payment_method_types: ["card"],
     line_items: [
       {

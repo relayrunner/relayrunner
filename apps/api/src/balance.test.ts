@@ -262,6 +262,7 @@ describe("POST /api/balance/top-up", () => {
     expect(body).toContain("mode=payment");
     expect(body).toContain("customer=cus_fund");
     expect(body).toContain("allowed_payment_method_types[0]=card");
+    expect(body).toContain("managed_payments[enabled]=false");
     expect(body).toContain("line_items[0][price_data][currency]=usd");
     expect(body).toContain("line_items[0][price_data][unit_amount]=2500");
     for (const prefix of ["metadata", "payment_intent_data[metadata]"]) {
