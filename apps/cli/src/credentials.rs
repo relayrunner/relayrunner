@@ -3,7 +3,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
 
 #[derive(Deserialize, Serialize, Clone, Debug)]
@@ -22,7 +21,7 @@ pub struct Credentials {
 pub fn home() -> PathBuf {
     match std::env::var_os("RELAYRUNNER_HOME").filter(|h| !h.is_empty()) {
         Some(home) => PathBuf::from(home),
-        None => PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".relayrunner"),
+        None => crate::sys::home().join(".relayrunner"),
     }
 }
 
@@ -108,22 +107,13 @@ fn write(value: &Value) -> std::io::Result<()> {
 // 0600 in a temp file, then renamed, so a crash never leaves half a token. A fresh account
 // has no ~/.relayrunner yet when `login` or `benchmark` signs in before `connect` ever ran.
 pub(crate) fn write_to(path: &std::path::Path, value: &Value) -> std::io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
     if let Some(dir) = path.parent() {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)?;
+        crate::sys::create_private_dir(dir)?;
     }
     let temp = path.with_extension(format!("json.{}.tmp", std::process::id()));
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&temp)?;
+    let mut file = crate::sys::create_private_file(&temp)?;
     file.write_all(format!("{}\n", serde_json::to_string_pretty(value)?).as_bytes())?;
-    std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600))?;
+    crate::sys::set_mode(&temp, 0o600)?;
     std::fs::rename(temp, path)
 }
 
@@ -139,9 +129,14 @@ mod tests {
         write_to(&path, &serde_json::json!({ "token": "t" })).unwrap();
         let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(saved["token"], "t");
-        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode(path.parent().unwrap()), 0o700);
-        assert_eq!(mode(&path), 0o600);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode =
+                |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(path.parent().unwrap()), 0o700);
+            assert_eq!(mode(&path), 0o600);
+        }
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

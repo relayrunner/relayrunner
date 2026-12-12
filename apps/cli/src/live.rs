@@ -77,17 +77,27 @@ pub fn start(machine: &str, toggle: impl Fn(bool) + Send + 'static) {
                         let paused = LIVE.lock().unwrap().as_ref().is_some_and(|l| l.paused);
                         toggle(paused);
                     }
-                    // Ctrl-C, which the terminal no longer turns into SIGINT: to the whole
-                    // process group, as the terminal would, so a job's runner hears it too.
-                    3 => unsafe {
-                        // SAFETY: kill only sends a signal.
-                        libc::kill(0, libc::SIGINT);
-                    },
+                    3 => interrupt(),
                     _ => {}
                 }
             }
         });
     }
+}
+
+/// Ctrl-C, which the terminal no longer turns into SIGINT: to the whole process group (on
+/// Windows, everything on the console), as the terminal would, so a job's runner hears it too.
+#[cfg(unix)]
+fn interrupt() {
+    // SAFETY: kill only sends a signal.
+    unsafe {
+        libc::kill(0, libc::SIGINT);
+    }
+}
+
+#[cfg(windows)]
+fn interrupt() {
+    crate::win::interrupt_console();
 }
 
 /// Whether `p` works, for the "Press p to resume" hint.

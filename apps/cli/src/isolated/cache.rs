@@ -315,6 +315,13 @@ fn docker_file(dir: &Path) -> PathBuf {
 }
 
 /// Bytes free on the disk that holds `path`.
+#[cfg(windows)]
+fn free_bytes(path: &Path) -> Option<u64> {
+    crate::win::disk_space(path).map(|(free, _)| free)
+}
+
+/// Bytes free on the disk that holds `path`.
+#[cfg(unix)]
 fn free_bytes(path: &Path) -> Option<u64> {
     use std::os::unix::ffi::OsStrExt;
     let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
@@ -388,7 +395,7 @@ pub fn list(root: &Path) -> Vec<Entry> {
     repos(root)
         .into_iter()
         .map(|(repo, dir)| {
-            let docker_bytes = std::fs::metadata(docker_file(&dir)).map_or(0, |m| allocated(&m));
+            let docker_bytes = allocated(&docker_file(&dir));
             Entry {
                 repo,
                 bytes: size(&dir) + docker_bytes,
@@ -412,9 +419,16 @@ fn is_dir(entry: &std::fs::DirEntry) -> bool {
 }
 
 /// Space a file takes on disk, which for a sparse Docker disk is what Docker has filled.
-fn allocated(meta: &std::fs::Metadata) -> u64 {
+/// 0 when the file isn't there.
+#[cfg(unix)]
+fn allocated(path: &Path) -> u64 {
     use std::os::unix::fs::MetadataExt;
-    meta.blocks() * 512
+    std::fs::metadata(path).map_or(0, |m| m.blocks() * 512)
+}
+
+#[cfg(windows)]
+fn allocated(path: &Path) -> u64 {
+    crate::win::allocated(path)
 }
 
 /// Space the files in a folder take, without following links.
@@ -425,7 +439,7 @@ fn size(dir: &Path) -> u64 {
         for entry in read_dir(&dir) {
             match entry.file_type() {
                 Ok(t) if t.is_dir() => stack.push(entry.path()),
-                Ok(t) if t.is_file() => total += entry.metadata().map_or(0, |m| allocated(&m)),
+                Ok(t) if t.is_file() => total += allocated(&entry.path()),
                 _ => {}
             }
         }
@@ -583,6 +597,8 @@ mod tests {
         assert!(list(&root).is_empty());
     }
 
+    // Docker disks are sparse files only on macOS and Linux, where VMs run.
+    #[cfg(unix)]
     #[test]
     fn keeps_caches_within_limits() {
         let root = temp();

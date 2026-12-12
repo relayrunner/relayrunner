@@ -23,11 +23,18 @@ pub struct Download {
     pub sha256: String,
 }
 
-/// The runner's own names for this platform: ("osx" | "linux", "x64" | "arm64").
+/// The script that starts the runner, which a complete runner directory has.
+pub const RUN_SCRIPT: &str = if cfg!(windows) { "run.cmd" } else { "run.sh" };
+
+/// The runner archive for this platform: a zip on Windows, a tarball elsewhere.
+const ARCHIVE_EXT: &str = if cfg!(windows) { ".zip" } else { ".tar.gz" };
+
+/// The runner's own names for this platform: ("osx" | "linux" | "win", "x64" | "arm64").
 pub fn platform() -> Result<(&'static str, &'static str), Error> {
     let os = match std::env::consts::OS {
         "macos" => Some("osx"),
         "linux" => Some("linux"),
+        "windows" => Some("win"),
         _ => None,
     };
     let arch = match std::env::consts::ARCH {
@@ -36,12 +43,16 @@ pub fn platform() -> Result<(&'static str, &'static str), Error> {
         _ => None,
     };
     // SAFETY: getuid has no preconditions.
+    #[cfg(unix)]
     let root = unsafe { libc::getuid() } == 0;
+    // The runner's own scripts refuse root; Windows has no such rule.
+    #[cfg(not(unix))]
+    let root = false;
     match (os, arch) {
         (Some(os), Some(arch)) if !root => Ok((os, arch)),
         _ => Err(Error::new(
             "UNSUPPORTED_MACHINE",
-            "Run as a regular user on macOS or Linux (x64 or arm64).",
+            "Run as a regular user on macOS, Linux or Windows (x64 or arm64).",
         )),
     }
 }
@@ -82,7 +93,7 @@ pub fn pick_download(release: &Value, (os, arch): (&str, &str)) -> Result<Downlo
         .filter(|v| is_version(v))
         .ok_or_else(unexpected)?;
     let assets = release["assets"].as_array().ok_or_else(unexpected)?;
-    let name = format!("actions-runner-{os}-{arch}-{version}.tar.gz");
+    let name = format!("actions-runner-{os}-{arch}-{version}{ARCHIVE_EXT}");
     let asset = assets.iter().find(|a| a["name"].as_str() == Some(&name));
 
     let key = format!("{os}-{arch}");
@@ -104,7 +115,7 @@ pub fn pick_download(release: &Value, (os, arch): (&str, &str)) -> Result<Downlo
         .and_then(|a| a["browser_download_url"].as_str())
         .filter(|url| {
             url.strip_prefix(ARCHIVE_PREFIX)
-                .is_some_and(|rest| rest.ends_with(".tar.gz") && !rest.contains(['?', '#', '\\']))
+                .is_some_and(|rest| rest.ends_with(ARCHIVE_EXT) && !rest.contains(['?', '#', '\\']))
         });
     let agree = match (&from_digest, &from_notes) {
         (Some(a), Some(b)) => a == b,
@@ -156,7 +167,7 @@ pub fn installed(root: &Path) -> Vec<Installed> {
         .filter_map(|e| e.ok())
         .filter_map(|e| {
             let version = e.file_name().into_string().ok()?;
-            (is_version(&version) && e.path().join("run.sh").exists()).then(|| Installed {
+            (is_version(&version) && e.path().join(RUN_SCRIPT).exists()).then(|| Installed {
                 version,
                 dir: e.path(),
             })
@@ -200,7 +211,7 @@ pub fn ensure(root: &Path, log: &dyn Fn(&str)) -> Result<Installed, Error> {
         Err(e) => return newest_installed(root, e, log),
     };
     let dir = root.join(&download.version);
-    if !dir.join("run.sh").exists() {
+    if !dir.join(RUN_SCRIPT).exists() {
         log(&format!(
             "Downloading GitHub's official runner (actions/runner {})…",
             download.version
@@ -229,7 +240,7 @@ pub fn install(root: &Path, download: &Download) -> Result<(), Error> {
     ));
     std::fs::create_dir(&temp).map_err(io)?;
     let result = (|| {
-        let archive = temp.join("runner.tar.gz");
+        let archive = temp.join(format!("runner{ARCHIVE_EXT}"));
         let response = agent().get(&download.url).call().map_err(|e| {
             Error::new(
                 "RUNNER_DOWNLOAD",
@@ -257,8 +268,8 @@ pub fn install(root: &Path, download: &Download) -> Result<(), Error> {
         }
         let unpacked = temp.join("runner");
         create_private_dir(&unpacked).map_err(io)?;
-        let status = std::process::Command::new("tar")
-            .arg("-xzf")
+        let status = std::process::Command::new(tar())
+            .arg(if cfg!(windows) { "-xf" } else { "-xzf" })
             .arg(&archive)
             .arg("-C")
             .arg(&unpacked)
@@ -271,7 +282,7 @@ pub fn install(root: &Path, download: &Download) -> Result<(), Error> {
         }
         match std::fs::rename(&unpacked, root.join(&download.version)) {
             // Another relayrunner installed the same version first. Theirs is just as good.
-            Err(e) if root.join(&download.version).join("run.sh").exists() => drop(e),
+            Err(e) if root.join(&download.version).join(RUN_SCRIPT).exists() => drop(e),
             other => other.map_err(io)?,
         }
         Ok(())
@@ -290,7 +301,7 @@ pub fn install_version(root: &Path, version: &str) -> Result<Installed, Error> {
         ));
     }
     let dir = root.join(version);
-    if !dir.join("run.sh").exists() {
+    if !dir.join(RUN_SCRIPT).exists() {
         install(root, &download)?;
     }
     Ok(Installed {
@@ -300,11 +311,20 @@ pub fn install_version(root: &Path, version: &str) -> Result<Installed, Error> {
 }
 
 fn create_private_dir(dir: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)
+    crate::sys::create_private_dir(dir)
+}
+
+/// tar on PATH; on Windows the bsdtar in System32, which unpacks zips (a Git for Windows
+/// GNU tar earlier on PATH doesn't).
+fn tar() -> PathBuf {
+    #[cfg(windows)]
+    if let Some(root) = std::env::var_os("SystemRoot") {
+        let tar = PathBuf::from(root).join("System32").join("tar.exe");
+        if tar.is_file() {
+            return tar;
+        }
+    }
+    PathBuf::from("tar")
 }
 
 /// <runner>/slot-<n> for slots 1..=count, copying the runner into any that's missing. The copy
@@ -318,7 +338,10 @@ pub fn ensure_slots(
     let dirs: Vec<PathBuf> = (1..=count)
         .map(|slot| runner.dir.join(format!("slot-{slot}")))
         .collect();
-    let missing: Vec<&PathBuf> = dirs.iter().filter(|d| !d.join("run.sh").exists()).collect();
+    let missing: Vec<&PathBuf> = dirs
+        .iter()
+        .filter(|d| !d.join(RUN_SCRIPT).exists())
+        .collect();
     if !missing.is_empty() {
         log(&if missing.len() == 1 {
             "Setting up a runner copy for one job slot…".to_string()
@@ -356,6 +379,15 @@ fn copy_runner(from: &Path, to: &Path) -> std::io::Result<()> {
         })
         .map(|e| e.path())
         .collect();
+    if let Err(e) = copy_entries(&entries, &temp) {
+        let _ = std::fs::remove_dir_all(&temp);
+        return Err(e);
+    }
+    std::fs::rename(&temp, to)
+}
+
+#[cfg(unix)]
+fn copy_entries(entries: &[PathBuf], to: &Path) -> std::io::Result<()> {
     let flags = if cfg!(target_os = "macos") {
         "-cRp"
     } else {
@@ -363,14 +395,38 @@ fn copy_runner(from: &Path, to: &Path) -> std::io::Result<()> {
     };
     let status = std::process::Command::new("cp")
         .arg(flags)
-        .args(&entries)
-        .arg(&temp)
+        .args(entries)
+        .arg(to)
         .status()?;
-    if !status.success() {
-        let _ = std::fs::remove_dir_all(&temp);
-        return Err(std::io::Error::other("cp failed"));
+    if status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other("cp failed"))
     }
-    std::fs::rename(&temp, to)
+}
+
+/// Windows has no cp: copies each entry, recursing into directories.
+#[cfg(not(unix))]
+fn copy_entries(entries: &[PathBuf], to: &Path) -> std::io::Result<()> {
+    fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
+        if std::fs::symlink_metadata(from)?.is_dir() {
+            std::fs::create_dir(to)?;
+            for entry in std::fs::read_dir(from)? {
+                let entry = entry?;
+                copy(&entry.path(), &to.join(entry.file_name()))?;
+            }
+            Ok(())
+        } else {
+            std::fs::copy(from, to).map(drop)
+        }
+    }
+    for entry in entries {
+        let name = entry
+            .file_name()
+            .ok_or_else(|| std::io::Error::other("an entry without a name"))?;
+        copy(entry, &to.join(name))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -385,8 +441,8 @@ mod tests {
             "tag_name": "v2.330.0",
             "body": notes.map(|sha| format!("x\n<!-- BEGIN SHA osx-arm64 -->{sha}<!-- END SHA osx-arm64 -->\n")),
             "assets": [{
-                "name": "actions-runner-osx-arm64-2.330.0.tar.gz",
-                "browser_download_url": "https://github.com/actions/runner/releases/download/v2.330.0/actions-runner-osx-arm64-2.330.0.tar.gz",
+                "name": format!("actions-runner-osx-arm64-2.330.0{ARCHIVE_EXT}"),
+                "browser_download_url": format!("https://github.com/actions/runner/releases/download/v2.330.0/actions-runner-osx-arm64-2.330.0{ARCHIVE_EXT}"),
                 "digest": digest.map(|d| format!("sha256:{d}")),
             }],
         })

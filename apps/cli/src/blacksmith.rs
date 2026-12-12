@@ -131,8 +131,7 @@ fn on_path() -> Option<PathBuf> {
 }
 
 fn is_executable(file: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(file).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    crate::sys::is_executable(file)
 }
 
 fn downloaded() -> PathBuf {
@@ -187,7 +186,6 @@ fn find_or_download(yes: bool) -> Result<PathBuf, Error> {
 }
 
 fn download(url: &str, target: &Path) -> Result<(), Error> {
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     let failed = |reason: String| Error::new("BLACKSMITH_CLI_DOWNLOAD", reason);
     let io = |e: std::io::Error| failed(e.to_string());
     let agent = api::agent_with(std::time::Duration::from_secs(300), true);
@@ -205,11 +203,7 @@ fn download(url: &str, target: &Path) -> Result<(), Error> {
         return Err(failed("Blacksmith's checksum file isn't a SHA-256.".into()));
     }
     let dir = target.parent().expect("a file in a directory");
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)
-        .map_err(io)?;
+    crate::sys::create_private_dir(dir).map_err(io)?;
     let temp = dir.join(format!(".blacksmith-{}", std::process::id()));
     let result = (|| {
         let response = agent
@@ -234,7 +228,7 @@ fn download(url: &str, target: &Path) -> Result<(), Error> {
                 "Blacksmith's CLI failed SHA-256 verification.",
             ));
         }
-        std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o755)).map_err(io)?;
+        crate::sys::set_mode(&temp, 0o755).map_err(io)?;
         std::fs::rename(&temp, target).map_err(io)
     })();
     if result.is_err() {

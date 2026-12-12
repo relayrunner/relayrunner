@@ -1041,33 +1041,18 @@ struct Reader {
 }
 
 impl Reader {
-    fn spawn(fd: libc::c_int, tx: mpsc::Sender<Key>) -> Reader {
+    fn spawn(input: Input, tx: mpsc::Sender<Key>) -> Reader {
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = stop.clone();
         let thread = std::thread::spawn(move || {
-            let mut byte = [0u8; 1];
             while !stopping.load(Ordering::Relaxed) {
-                let mut poll = libc::pollfd {
-                    fd,
-                    events: libc::POLLIN,
-                    revents: 0,
-                };
                 // 100ms at a time, so a drop never waits longer than that.
-                match unsafe { libc::poll(&mut poll, 1, 100) } {
-                    0 => continue,
-                    n if n < 0 => {
-                        if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
-                        {
-                            continue;
-                        }
-                        break;
-                    }
-                    _ => {}
-                }
-                if unsafe { libc::read(fd, byte.as_mut_ptr().cast(), 1) } != 1 {
-                    break;
-                }
-                let key = match byte[0] {
+                let byte = match next_byte(input) {
+                    Ok(Some(byte)) => byte,
+                    Ok(None) => continue,
+                    Err(()) => break,
+                };
+                let key = match byte {
                     b's' | b'S' => Key::Stop,
                     b'o' | b'O' => Key::Open,
                     b'r' | b'R' => Key::Retry,
@@ -1095,6 +1080,50 @@ impl Drop for Reader {
     }
 }
 
+/// Where `Reader` reads keys: a file descriptor, or on Windows the console.
+#[cfg(unix)]
+type Input = libc::c_int;
+#[cfg(windows)]
+type Input = ();
+
+#[cfg(unix)]
+const STDIN: Input = libc::STDIN_FILENO;
+#[cfg(windows)]
+const STDIN: Input = ();
+
+/// The next byte typed within 100ms, None when there was none, or Err once input is gone.
+#[cfg(unix)]
+fn next_byte(fd: Input) -> Result<Option<u8>, ()> {
+    let mut poll = libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: poll reads and writes the one struct we pass.
+    match unsafe { libc::poll(&mut poll, 1, 100) } {
+        0 => return Ok(None),
+        n if n < 0 => {
+            return if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                Ok(None)
+            } else {
+                Err(())
+            };
+        }
+        _ => {}
+    }
+    let mut byte = [0u8; 1];
+    // SAFETY: read writes at most one byte into `byte`.
+    if unsafe { libc::read(fd, byte.as_mut_ptr().cast(), 1) } != 1 {
+        return Err(());
+    }
+    Ok(Some(byte[0]))
+}
+
+#[cfg(windows)]
+fn next_byte((): Input) -> Result<Option<u8>, ()> {
+    crate::win::read_key(100)
+}
+
 static RAW: Mutex<Option<ui::RawMode>> = Mutex::new(None);
 
 impl Keys {
@@ -1113,7 +1142,7 @@ impl Keys {
         let (tx, rx) = mpsc::channel();
         Keys {
             rx: Some(rx),
-            reader: Some(Reader::spawn(libc::STDIN_FILENO, tx)),
+            reader: Some(Reader::spawn(STDIN, tx)),
         }
     }
 
@@ -1931,6 +1960,10 @@ fn bar(today: Option<f64>, theirs: Option<f64>, scale: f64, width: usize) -> (St
 
 /// The width of the terminal people read, or 80 when it can't be told.
 fn terminal_columns() -> usize {
+    #[cfg(windows)]
+    if let Some(width) = crate::win::console_width() {
+        return width;
+    }
     #[cfg(unix)]
     for fd in [1, 2] {
         // SAFETY: TIOCGWINSZ only writes a winsize into the struct we pass.
@@ -2144,6 +2177,7 @@ mod tests {
 
     // A reader left blocked on the terminal kept stdin's lock, so the prompt after "Boat's GitHub
     // App is installed" waited on it forever. Dropping one now stops its thread, keys or none.
+    #[cfg(unix)]
     #[test]
     fn a_dropped_key_reader_lets_go_of_the_terminal() {
         let mut fds = [0; 2];
