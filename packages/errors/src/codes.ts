@@ -238,7 +238,7 @@ export const ERRORS = {
   },
   BALANCE_TOP_UP_AMOUNT: {
     status: 400,
-    message: "Add between $10 and $500 at a time, in whole dollars.",
+    message: "Add between $1 and $500 at a time, in whole dollars.",
   },
   BALANCE_PAYMENT_UNCONFIRMED: {
     status: 409,

@@ -39,7 +39,7 @@ pnpm --filter @relayrunner/api staging:sync --operators   # after a new operator
 
 ## What's left out
 
-Staging has no Checks or Spend App, Boat OAuth, Stripe, email, Workers AI, CI archive, PostHog or MCP servers. The `env.staging` blocks in each `wrangler.jsonc` say so. When a PR needs one of these, add its staging binding in that PR.
+Staging has no Checks or Spend App, Boat OAuth, Stripe, email, Workers AI, CI archive, PostHog or MCP servers. The `env.staging` blocks in each `wrangler.jsonc` say so. When a PR needs one of these, add its staging binding in that PR. Without Stripe there are no balance top-ups, so jobs on the mock provider take staging balances below zero.
 
 ## Secrets
 

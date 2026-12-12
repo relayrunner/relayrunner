@@ -62,6 +62,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   workspace_usage_limit: "own",
   workspace_billing: "own",
   balance_credit: "own",
+  receipt: "own",
   workspace_plan: "own",
   workspace_usage_month: "own",
   workspace_ai_setting: "own",
