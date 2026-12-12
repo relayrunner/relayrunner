@@ -16,6 +16,7 @@ import {
   providerApiCredentials,
 } from "../providers/connections/provider-api-config.ts";
 import { errorMessage } from "../errors.ts";
+import { log } from "../log.ts";
 import type { SandboxAdapter, SandboxFailure, SandboxSpec } from "./adapter.ts";
 
 // Answer POST /runners within this long, a retry included.
@@ -285,10 +286,23 @@ export async function cancelRunner(
   reason: CancelReason,
   fetcher: Fetch = fetch,
 ) {
-  const { status } = await call(fetcher, account, "DELETE", `/runners/${requestId}`, {
+  const path = `/runners/${requestId}`;
+  let { status, body } = await call(fetcher, account, "DELETE", path, {
     body: { reason },
     timeoutMs: READ_TIMEOUT_MS,
   });
+  // A provider that refuses the cancel, likely over a reason it doesn't know, gets it again without
+  // one: stopping the machine matters more than the reason.
+  if (status >= 400 && status < 500 && status !== 404) {
+    log.error("provider_api.cancel", "provider refused a cancel, sending it without a reason", {
+      provider: account.provider,
+      requestId,
+      reason,
+      status,
+      code: errorCode(body),
+    });
+    ({ status } = await call(fetcher, account, "DELETE", path, { timeoutMs: READ_TIMEOUT_MS }));
+  }
   // 404: the provider has no such runner, which may only mean a start it hasn't finished yet.
   return status === 200 ? "cancelled" : status === 404 ? "unknown" : false;
 }

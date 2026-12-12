@@ -181,6 +181,22 @@ describe("reads and cancel", () => {
     expect(JSON.parse(String(calls[0].init.body))).toEqual({ reason: "not_online" });
   });
 
+  it("sends a refused cancel again without a reason", async () => {
+    const refused = json(400, { error: { code: "bad_request", message: "unknown reason" } });
+    const { calls, fetcher } = fake(refused, json(200, {}));
+    expect(await cancelRunner(account, "req_1", "not_needed", fetcher)).toBe("cancelled");
+    expect(calls).toHaveLength(2);
+    expect(calls[1].init.method).toBe("DELETE");
+    expect(calls[1].init.body).toBeUndefined();
+  });
+
+  it("doesn't send a 404 or a 5xx again", async () => {
+    const { calls, fetcher } = fake(json(404, {}), json(503, {}));
+    expect(await cancelRunner(account, "req_1", "not_needed", fetcher)).toBe("unknown");
+    expect(await cancelRunner(account, "req_1", "not_needed", fetcher)).toBe(false);
+    expect(calls).toHaveLength(2);
+  });
+
   it("reads usage", async () => {
     const usage = { status: "final", rate: "r", billed_seconds: 384 };
     const { calls, fetcher } = fake(json(200, usage), json(404, {}));
