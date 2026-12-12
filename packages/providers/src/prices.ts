@@ -202,6 +202,8 @@ export const RATES = {
   jog: Object.fromEntries(
     JOG_TIERS.flatMap((tier) => JOG_SIZES.map((n) => [`${tier}-${n}vcpu`, "runner"])),
   ) as Record<`${(typeof JOG_TIERS)[number]}-${(typeof JOG_SIZES)[number]}vcpu`, "runner">,
+  // Per runner: Heaven has one size.
+  heaven: { "heaven-4vcpu": "runner" },
   github: {
     "linux-1-core": "runner",
     "linux-2-core": "runner",
@@ -435,6 +437,10 @@ export const BASE_PRICES: PriceRow[] = [
     { provider: "jog" as const, rate: `jog-${n}vcpu`, usd, from: "2026-12-08" },
     { provider: "jog" as const, rate: `jog-max-${n}vcpu`, usd: usd * 2, from: "2026-12-08" },
   ]),
+  // Heaven bills the pool its runners share, not the job: 4 vCPU and 16 GB, what one runner can
+  // use, is $0.0822 an hour pay as you go, billed per second, or $40 a month. This is the
+  // pay-as-you-go price. https://heaven.dev/docs/pricing
+  { provider: "heaven", rate: "heaven-4vcpu", usd: 0.0822 / 60, from: "2026-12-05" },
   // GitHub, in a private repo; standard runners are free in public ones.
   // https://docs.github.com/en/billing/reference/actions-runner-pricing
   { provider: "github", rate: "linux-1-core", usd: 0.002, from: "2026-11-11" },
@@ -630,6 +636,8 @@ const NAMED_RUNNERS: Partial<Record<string, RunnerSize>> = {
   "homemade-small": { vcpus: 4, memoryGb: 8 },
   "homemade-medium": { vcpus: 8, memoryGb: 16 },
   "homemade-large": { vcpus: 16, memoryGb: 32 },
+  // https://heaven.dev/docs/github-actions-runners
+  "heaven-4vcpu": { vcpus: 4, memoryGb: 16 },
 };
 
 // An Avrea label's size: avrea-ubuntu-24.04-4-vcpu is 4 vCPU · 16 GB (4 GB a vCPU),
@@ -778,7 +786,8 @@ export function labelRate(
     case "celesto":
     case "instabox":
     case "lizard":
-    case "homemade": {
+    case "homemade":
+    case "heaven": {
       const rate = namedRunner(label);
       const size = NAMED_RUNNERS[rate];
       return size ? { rate, vcpus: size.vcpus } : null;
@@ -899,6 +908,7 @@ export function runnerSize(provider: string, label: string): RunnerSize | null {
     case "instabox":
     case "lizard":
     case "homemade":
+    case "heaven":
       return NAMED_RUNNERS[namedRunner(label)] ?? null;
     case "avrea":
       return avreaRunner(label).size;

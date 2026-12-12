@@ -155,6 +155,11 @@ const LABELS: Partial<Record<ProviderId, Sized>> = {
     sizes: [2, 4, 8, 16, 32],
     label: (n) => `jog-${n}vcpu`,
   },
+  // Heaven has one size.
+  heaven: {
+    sizes: [4],
+    label: () => "heaven-4vcpu-ubuntu-2404",
+  },
   // GitHub's standard runners. Bigger ones are larger runners each org names itself. Pinned to
   // Ubuntu 24.04 like the other providers: ubuntu-latest moved to 26.04 in November 2026, and a job
   // shouldn't change image when it moves between providers.

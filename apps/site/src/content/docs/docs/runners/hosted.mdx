@@ -58,6 +58,7 @@ Unlike machines, hosted providers also run public repos' jobs. The Router skips 
 | FlameWill  | `flamewill`  |
 | Homemade   | `homemade`   |
 | Jog        | `jog`        |
+| Heaven     | `heaven`     |
 
 Each provider's card shows the list price of its example runner, and its page under [Integrations](/integrations) lists every size with its price.
 
@@ -150,6 +151,10 @@ Homemade runs Linux x64 on `homemade-nano` (half a vCPU), `-tiny` (2 vCPU), `-sm
 <Provider id="jog" />
 
 Jog runs Linux x64 on Ubuntu 24.04 in five sizes with 4 GB a vCPU: `jog-2vcpu` (or bare `jog`), `-4vcpu`, `-8vcpu`, `-16vcpu` and `-32vcpu`, billed per second from prepaid credit. Jog Max (`jog-max`, `jog-max-4vcpu` and so on) runs the same sizes on faster CPUs at twice the price; `auto` uses plain Jog, so name a `jog-max` label in the `jog` input to use it. Each month comes with 5,000 free minutes while the account has credit, counted on 2 vCPU, and Jog Max uses them twice as fast. A job that starts with no credit left fails, so keep auto top-up on. The Router skips Jog for public repos, since Jog refuses runs from people without write access, such as fork pull requests, and never hands them back to GitHub. Personal accounts start right away, and new organizations may wait on Jog's waitlist.
+
+<Provider id="heaven" />
+
+Heaven runs Linux x64 in one size, `heaven-4vcpu-ubuntu-2404`: Ubuntu 24.04 with 4 vCPU, 16 GB of memory, a 60 GB disk and Docker, on a fresh Heaven Computer that's deleted when the job ends. The runners are Computers in a pool in your Heaven account, and Heaven bills the pool, not the job or the minute: 4 vCPU and 16 GB, what one runner can use, is $0.0822 an hour as you go, billed per second, or $40 a month. Runners wait connected to GitHub, so a job usually starts within seconds. To set it up, install the Heaven Runners GitHub App on your organization, then run `heaven runner connect <your GitHub organization>` and approve the code it shows. A new Heaven organization adds funds first, since its $5 welcome credit holds a 2 vCPU pool. It doesn't run personal accounts' repos.
 
 ## Good to know
 

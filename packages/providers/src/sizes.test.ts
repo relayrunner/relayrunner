@@ -63,6 +63,7 @@ describe("runnerSize", () => {
     ["jog", "jog-16vcpu", "16 vCPU · 64 GB"],
     ["jog", "jog-max", "2 vCPU · 8 GB"],
     ["jog", "jog-max-32vcpu", "32 vCPU · 128 GB"],
+    ["heaven", "heaven-4vcpu-ubuntu-2404", "4 vCPU · 16 GB"],
     ["groundbox", "groundbox-windows-2vcpu", "2 vCPU · 8 GB"],
     ["groundbox", "groundbox-windows-16vcpu", "16 vCPU · 64 GB"],
     ["groundbox", "groundbox-arm", "4 vCPU · 16 GB"],
