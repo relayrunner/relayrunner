@@ -4,7 +4,8 @@
 //
 //   node scripts/npm-packages.mjs <binaries dir> <out dir> [--allow-missing]
 //
-// The binaries dir holds relayrunner-<os>-<arch> for each platform in PLATFORMS. Every package
+// The binaries dir holds relayrunner-<os>-<arch> for each platform in PLATFORMS, with .exe on
+// Windows. Every package
 // takes apps/cli/package.json's version. The tarballs land in <out dir>, platform packages first,
 // in the order to publish them; their paths are printed one per line. A missing binary is an
 // error, unless --allow-missing (for smoke tests on one platform), which skips that package.
@@ -21,13 +22,15 @@ import {
 import { join, resolve } from "node:path";
 
 // os and cpu as npm and Node name them. The Release workflow's build matrix and the launcher
-// (apps/cli/bin/relayrunner.js) list the same four.
+// (apps/cli/bin/relayrunner.js) list the same five.
 const PLATFORMS = [
   { os: "darwin", cpu: "arm64", name: "macOS on Apple silicon" },
   { os: "darwin", cpu: "x64", name: "macOS on Intel" },
   { os: "linux", cpu: "arm64", name: "Linux on arm64" },
   { os: "linux", cpu: "x64", name: "Linux on x64" },
+  { os: "win32", cpu: "x64", name: "Windows on x64" },
 ];
+const exe = ({ os }) => (os === "win32" ? ".exe" : "");
 const packageName = ({ os, cpu }) => `@relayrunner/cli-${os}-${cpu}`;
 
 const root = resolve(import.meta.dirname, "..");
@@ -56,15 +59,16 @@ function main(args) {
   const shared = { version: cli.version, license: cli.license };
   const tarballs = [];
   for (const platform of PLATFORMS) {
-    const binary = join(binaries, `relayrunner-${platform.os}-${platform.cpu}`);
+    const binary = join(binaries, `relayrunner-${platform.os}-${platform.cpu}${exe(platform)}`);
+    const file = `relayrunner${exe(platform)}`;
     if (!existsSync(binary)) {
       if (allowMissing) continue;
       throw new Error(`No binary at ${binary}.`);
     }
     const dir = join(stage, `cli-${platform.os}-${platform.cpu}`);
     mkdirSync(dir, { recursive: true });
-    copyFileSync(binary, join(dir, "relayrunner"));
-    chmodSync(join(dir, "relayrunner"), 0o755);
+    copyFileSync(binary, join(dir, file));
+    chmodSync(join(dir, file), 0o755);
     writeFileSync(
       join(dir, "package.json"),
       `${JSON.stringify(
@@ -75,7 +79,7 @@ function main(args) {
           description: `The relayrunner CLI for ${platform.name}. Install relayrunner, which picks this for you.`,
           os: [platform.os],
           cpu: [platform.cpu],
-          files: ["relayrunner"],
+          files: [file],
           preferUnplugged: true,
         },
         null,
