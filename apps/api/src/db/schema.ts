@@ -1721,6 +1721,78 @@ export const providerPrice = sqliteTable(
 );
 
 /** The daily price check's last run per provider's price page (apps/api/src/providers/prices/price-check.ts). */
+/**
+ * Where RelayRunner calls a provider that implements the Provider API (src/sandboxes/provider-api.ts):
+ * its base URL and the key it issued RelayRunner's partner account, sealed like provider tokens. Set in
+ * the provider's console.
+ */
+export const providerApi = sqliteTable("provider_api", {
+  provider: text("provider").primaryKey(),
+  baseUrl: text("base_url").notNull(),
+  /** The key, sealed (src/providers/connections/provider-tokens.ts); null until one is saved. */
+  apiKey: text("api_key"),
+  /** Its last four characters, to show which key is saved. */
+  keyHint: text("key_hint"),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  updatedBy: text("updated_by"),
+});
+
+/**
+ * One runner RelayRunner asked a Provider API provider for (POST /runners), by its request_id: what
+ * was asked, what the provider answered, and where the runner is now. Updated as it goes. A pick that fell through to another step still leaves
+ * its request here, since the provider may have started (and billed) a machine for it.
+ */
+export const runnerRequest = sqliteTable(
+  "runner_request",
+  {
+    requestId: text("request_id").primaryKey(),
+    provider: text("provider").notNull(),
+    workspaceId: text("workspace_id").notNull(),
+    repositoryId: integer("repository_id").notNull(),
+    repo: text("repo").notNull(),
+    runId: integer("run_id").notNull(),
+    runAttempt: integer("run_attempt").notNull(),
+    /** The label the job runs on, and the one-job runner registered for it. */
+    label: text("label").notNull(),
+    githubRunnerId: integer("github_runner_id"),
+    /** The job GitHub queued on the label, once its webhook names it. */
+    jobId: integer("job_id"),
+    cpus: integer("cpus").notNull(),
+    memoryGb: integer("memory_gb").notNull(),
+    maxRuntimeSeconds: integer("max_runtime_seconds").notNull(),
+    customer: text("customer").notNull(),
+    /**
+     * requested: sent, no answer yet. accepted: 202. refused: any other answer, or none in time.
+     * online: GitHub handed the runner its job. ended: the job finished. cancelled: we cancelled it.
+     */
+    state: text("state", {
+      enum: ["requested", "accepted", "refused", "online", "ended", "cancelled"],
+    }).notNull(),
+    /** Why it was refused (full, cannot_serve, payment_required, unauthorized, no_answer, failed). */
+    refusal: text("refusal"),
+    /** The rate the 202 named, a ceiling for what it bills. */
+    rate: text("rate"),
+    /** not_needed: no job queued on the label in time; a later job gets a runner of its own. */
+    cancelReason: text("cancel_reason", {
+      enum: ["not_online", "not_needed", "job_cancelled", "job_taken"],
+    }),
+    /** When the provider confirmed the cancel (200 or 404). */
+    cancelledAt: integer("cancelled_at", { mode: "timestamp_ms" }),
+    /** The provider's last usage read, as it answered. */
+    usage: text("usage", { mode: "json" }).$type<Record<string, unknown>>(),
+    requestedAt: integer("requested_at", { mode: "timestamp_ms" }).notNull(),
+    answeredAt: integer("answered_at", { mode: "timestamp_ms" }),
+    onlineAt: integer("online_at", { mode: "timestamp_ms" }),
+    endedAt: integer("ended_at", { mode: "timestamp_ms" }),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("runner_request_workspace_idx").on(table.workspaceId, table.requestedAt),
+    index("runner_request_provider_idx").on(table.provider, table.requestedAt),
+    index("runner_request_label_idx").on(table.label),
+  ],
+);
+
 export const priceCheck = sqliteTable("price_check", {
   provider: text("provider").primaryKey(),
   checkedAt: integer("checked_at", { mode: "timestamp_ms" }).notNull(),
@@ -2335,9 +2407,22 @@ export const workspaceUsageMonth = sqliteTable(
   (table) => [primaryKey({ columns: [table.workspaceId, table.month] })],
 );
 
+// The Stripe customer a workspace pays through and its subscription (src/billing.ts). Outlives the
+// workspace_plan row, so a workspace that comes back to a paid plan keeps its customer.
+export const workspaceBilling = sqliteTable("workspace_billing", {
+  workspaceId: text("workspace_id")
+    .primaryKey()
+    .references(() => workspace.id, { onDelete: "cascade" }),
+  stripeCustomerId: text("stripe_customer_id").notNull().unique(),
+  stripeSubscriptionId: text("stripe_subscription_id"),
+  // Stripe's subscription status, such as active, past_due or canceled.
+  subscriptionStatus: text("subscription_status"),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+});
+
 // The plan a workspace is on (@relayrunner/billing plans.ts, src/workspace-plan.ts). A workspace
-// with no row is on free. For now an operator sets it with the set_plan action; Stripe
-// subscriptions will set it later.
+// with no row is on free. An operator sets it with the set_plan action; a Stripe subscription sets it
+// with reason "stripe" (src/billing.ts).
 export const workspacePlan = sqliteTable("workspace_plan", {
   workspaceId: text("workspace_id")
     .primaryKey()

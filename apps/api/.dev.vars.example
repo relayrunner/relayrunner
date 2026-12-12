@@ -17,11 +17,10 @@ LOG_ENV=development
 # LOG_LEVEL=debug
 
 # Optional. Uncomment to try these features locally.
-# Email webhook dead-letter alerts to this address (needs the EMAIL binding, so mostly production).
+# Email operator alerts to this address (needs the EMAIL binding, so mostly production).
+# src/operator/notify.ts says which kinds go to email and which to Slack.
 # OPERATOR_ALERT_EMAIL=ops@example.com
-# Also post dead-letter alerts to a Slack or Discord incoming webhook.
-# DEAD_LETTER_ALERT_WEBHOOK_URL=
-# Post operator pings (signups, installs, first machines, unroutable runs) to a Slack incoming webhook.
+# Post operator notices (alerts, signups, installs, digests) to a Slack incoming webhook.
 # OPERATOR_SLACK_WEBHOOK_URL=
 # Orgs whose `runs-on: relayrunner-container` jobs and lint checks get a container, comma-separated.
 # Containers need Docker locally.

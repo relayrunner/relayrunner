@@ -28,6 +28,9 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   // Refilled by staging's own crons.
   runner_release: "own",
   price_check: "own",
+  // Sealed with each environment's own key.
+  provider_api: "own",
+  runner_request: "own",
   health_issue: "own",
   job_count_hour: "own",
   operator_ping_sent: "own",
@@ -57,6 +60,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   workspace_invitation: "own",
   workspace_routing_pause: "own",
   workspace_usage_limit: "own",
+  workspace_billing: "own",
   workspace_plan: "own",
   workspace_usage_month: "own",
   workspace_ai_setting: "own",

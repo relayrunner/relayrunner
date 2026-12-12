@@ -25,6 +25,9 @@ export interface SandboxSpec {
   workspaceId: string;
   jobId: number;
   repo: string;
+  // The job's workflow run, for providers that log it (src/sandboxes/provider-api.ts).
+  runId?: number;
+  runAttempt?: number;
 }
 
 export type SandboxFailure = {
@@ -35,17 +38,23 @@ export type SandboxFailure = {
   message: string;
 };
 
-export type SandboxStart = { ok: true; sandboxId: string; running?: number } | SandboxFailure;
+// rate: the price-file rate the provider said it bills the runner at (Provider API providers).
+export type SandboxStart =
+  | { ok: true; sandboxId: string; running?: number; rate?: string }
+  | SandboxFailure;
+
+// Why a runner is stopped before it ended by itself, for providers that take a reason.
+export type StopReason = "not_online" | "job_cancelled" | "job_taken";
 // exitCode is null while the sandbox runs.
 export type SandboxStatus = { ok: true; exitCode: number | null } | SandboxFailure;
 
 export interface SandboxAdapter<Account = unknown> {
   id: SandboxProviderId;
   // Whether the workspace connected the provider, read cheaply for every pick.
-  connected(db: Db, workspaceId: string): Promise<boolean>;
+  connected(db: Db, workspaceId: string, env: Env): Promise<boolean>;
   // The most sandboxes the workspace's jobs may run at once, or null when it hasn't connected the
   // provider. Read cheaply for every pick, which skips a full pool when a later step can take the job.
-  limit(db: Db, workspaceId: string): Promise<number | null>;
+  limit(db: Db, workspaceId: string, env: Env): Promise<number | null>;
   // The workspace's credentials and limits, or null when it hasn't connected the provider.
   account(env: Env, db: Db, workspaceId: string): Promise<Account | null>;
   start(env: Env, account: Account, spec: SandboxSpec): Promise<SandboxStart>;
@@ -57,6 +66,6 @@ export interface SandboxAdapter<Account = unknown> {
   stop(
     env: Env,
     account: Account,
-    sandbox: { workspaceId: string; sandboxId: string },
+    sandbox: { workspaceId: string; sandboxId: string; reason?: StopReason },
   ): Promise<void>;
 }

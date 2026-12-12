@@ -9,7 +9,14 @@ import type { ShapePlatform } from "./auto-sizes.ts";
 
 // The ids live in sandbox-ids.ts, small enough for the dashboard's first load to carry.
 import { SANDBOX_PROVIDER_IDS, type SandboxProviderId } from "./sandbox-ids.ts";
-export { isSandboxProvider, SANDBOX_PROVIDER_IDS, type SandboxProviderId } from "./sandbox-ids.ts";
+export {
+  API_PROVIDER_IDS,
+  type ApiProviderId,
+  isApiProvider,
+  isSandboxProvider,
+  SANDBOX_PROVIDER_IDS,
+  type SandboxProviderId,
+} from "./sandbox-ids.ts";
 
 /** What a provider's sandboxes can do, so the Router never sends a job one can't run. */
 export interface SandboxCapabilities {
@@ -39,6 +46,12 @@ export const SANDBOX_PROVIDERS: Record<SandboxProviderId, SandboxProvider> = {
       maxMemoryMiB: 32_768,
       cache: "volume",
     },
+  },
+  // RelayRunner's mock Provider API provider (relayrunner/mock-provider): a Cloudflare Container per
+  // runner, on RelayRunner's own partner account rather than the workspace's.
+  mock: {
+    name: "Mock provider",
+    capabilities: { docker: false, platforms: ["linux"], maxCpu: 4, maxMemoryMiB: 12_288 },
   },
 };
 

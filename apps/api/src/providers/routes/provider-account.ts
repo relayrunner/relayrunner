@@ -23,6 +23,11 @@ import { requireUser } from "../../middleware/session.ts";
 import { requireWorkspace } from "../../middleware/workspace.ts";
 import { audit } from "../../middleware/admin.ts";
 import { checkPrices } from "../prices/price-check.ts";
+import {
+  readProviderApiSettings,
+  saveProviderApiSettings,
+} from "../connections/provider-api-config.ts";
+import { normalizeBaseUrl } from "../../sandboxes/provider-api.ts";
 import { readPriceBook } from "../prices/prices.ts";
 import { readCatalog } from "../catalog/provider-catalog.ts";
 import {
@@ -34,6 +39,13 @@ import {
   saveProvider,
   url,
 } from "../catalog/provider-listing.ts";
+
+// The Provider API connection: the base URL RelayRunner calls, and the key the provider issued it.
+// A blank key keeps the saved one.
+const ApiBody = z.object({
+  baseUrl: z.string().trim().max(500),
+  apiKey: z.string().trim().max(500).optional(),
+});
 
 // How soon after the last check Check now can run again.
 const CHECK_AGAIN_MS = 60_000;
@@ -168,6 +180,32 @@ function consoleRoutes(resolve: (c: Context<AppEnv>) => Promise<Console>) {
         }
         return c.json(await view(c, await reread(c, provider.id)));
       })
+      // The Provider API connection (src/sandboxes/provider-api.ts). The key never comes back.
+      .get("/api", async (c) => {
+        const { provider } = await resolve(c);
+        return c.json(await readProviderApiSettings(c.var.db, provider.id));
+      })
+      .put("/api", async (c) => {
+        const parsed = ApiBody.safeParse(await c.req.json().catch(() => null));
+        const baseUrl = parsed.success ? normalizeBaseUrl(parsed.data.baseUrl) : null;
+        if (!parsed.success || !baseUrl) throw new AppError("PROVIDER_INVALID");
+        const target = await resolve(c);
+        const { provider } = target;
+        // The first save needs a key; later ones may keep the saved key.
+        if (!parsed.data.apiKey?.trim()) {
+          const { keyHint } = await readProviderApiSettings(c.var.db, provider.id);
+          if (!keyHint) throw new AppError("PROVIDER_INVALID");
+        }
+        const saved = await saveProviderApiSettings(
+          c.var.db,
+          c.env,
+          provider.id,
+          { baseUrl, apiKey: parsed.data.apiKey },
+          c.var.user!.email,
+        );
+        if (saved.url || saved.key) await changed(c, target, "api");
+        return c.json(await readProviderApiSettings(c.var.db, provider.id));
+      })
       // Reads the provider's price file now, at most once a minute.
       .post("/check", async (c) => {
         const { provider } = await resolve(c);
@@ -185,6 +223,10 @@ function consoleRoutes(resolve: (c: Context<AppEnv>) => Promise<Console>) {
 export const providerAccountRoutes = new Hono<AppEnv>()
   .use("*", requireUser, requireWorkspace)
   .get("/", async (c) => c.json(await view(c, await ownProvider(c))))
+  // Members see which URL and key are saved too; only managers change them.
+  .get("/api", async (c) =>
+    c.json(await readProviderApiSettings(c.var.db, (await ownProvider(c)).id)),
+  )
   .use("*", requireManager)
   .route("/", consoleRoutes(own));
 
@@ -196,7 +238,7 @@ export const adminProviderAccountRoutes = new Hono<AppEnv>()
 async function changed(
   c: Context<AppEnv>,
   { provider, workspaceId }: Console,
-  change: "listing" | "compliance" | "price_file" | "price_file_removed" | "hidden",
+  change: "listing" | "compliance" | "price_file" | "price_file_removed" | "hidden" | "api",
 ) {
   // An operator's change goes in the audit log too, since it may land in no workspace's Activity.
   if (c.var.accessIdentity) audit(c, "provider listing changed", { provider: provider.id, change });

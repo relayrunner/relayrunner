@@ -107,6 +107,10 @@ export const SKIP_REASONS = [
   // connection allows (in the step's `sandbox`). A later step takes the job; when none can, the
   // job waits on this provider for a free sandbox instead.
   "sandbox_full",
+  // A provider RelayRunner asks for a runner through its API (the mock provider) said no while the
+  // Router picked: it was full, couldn't serve the job, or didn't answer in 10 s (in the step's
+  // `refused`). The job goes to the next step; when none takes it, the relay fails.
+  "provider_refused",
   // The workspace passed its relay limit for the minute or the UTC day (in the step's `usage`), so
   // only a GitHub-hosted step in its runner order takes its jobs until the window resets.
   "usage_limit",
@@ -143,6 +147,7 @@ export const MOVE_REASONS: Record<SkipReason, MoveReason | null> = {
   turned_off: null,
   usage_limit: "limit",
   sandbox_full: "limit",
+  provider_refused: "limit",
 };
 
 // Why RelayRunner retried a job: its runner failed it, not its own steps.
@@ -294,6 +299,20 @@ export const RouteWalk = z.object({
       usage: UsageOver.optional(),
       // sandbox_full: the sandboxes the workspace's pool runs, and its limit.
       sandbox: z.object({ running: z.number(), max: z.number() }).optional(),
+      // provider_refused: what the provider's API answered, and the error code it named, if any.
+      refused: z
+        .object({
+          outcome: z.enum([
+            "full",
+            "cannot_serve",
+            "payment_required",
+            "unauthorized",
+            "no_answer",
+            "failed",
+          ]),
+          code: z.string().optional(),
+        })
+        .optional(),
       // provider_no_access: why the provider can't run the job's repo.
       access: ProviderAccess.optional(),
       // provider_unhealthy: how many jobs in a row weren't picked up, and when the next trial goes.
@@ -481,7 +500,14 @@ export const ActivityEvent = z.discriminatedUnion("type", [
     data: z.object({
       ...changeData,
       provider: z.string(),
-      change: z.enum(["listing", "compliance", "price_file", "price_file_removed", "hidden"]),
+      change: z.enum([
+        "listing",
+        "compliance",
+        "price_file",
+        "price_file_removed",
+        "hidden",
+        "api",
+      ]),
     }),
   }),
   // An owner or admin connected a provider account (a pasted token or a sign-in), replaced its

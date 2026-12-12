@@ -53,6 +53,10 @@ interface Launched extends SandboxWork {
   sandboxId: string;
   startedAt: number;
   scope: RunnerScope;
+  // The rate a Provider API provider said it bills the runner at.
+  rate?: string;
+  // When GitHub first listed the runner busy with the job, for the usage log.
+  busyAt?: number;
 }
 
 // Installation tokens last an hour. One is reused across checks for a bit less than that.
@@ -135,6 +139,8 @@ export class SandboxRunner extends DurableObject<Env> {
         workspaceId: work.workspaceId,
         jobId: work.jobId,
         repo: work.repo,
+        runId: work.runId,
+        runAttempt: work.runAttempt,
       };
       const started = await adapter.start(this.env, account, spec);
       if (!started.ok) {
@@ -157,6 +163,7 @@ export class SandboxRunner extends DurableObject<Env> {
         sandboxId: started.sandboxId,
         startedAt,
         scope,
+        ...(started.rate && { rate: started.rate }),
       };
       await this.ctx.storage.delete("work");
       await this.ctx.storage.put("launched", state);
@@ -165,6 +172,7 @@ export class SandboxRunner extends DurableObject<Env> {
         runnerId: jit.runnerId,
         sandboxId: started.sandboxId,
         running: started.running,
+        rate: started.rate,
         cpus,
         cacheSave: saves?.scope ?? "none",
         launchMs: Date.now() - startedAt,
@@ -263,11 +271,18 @@ export class SandboxRunner extends DurableObject<Env> {
     }
     const step = watchStep({ running, runner, startedAt: launched.startedAt, now });
     if (step === "wait") {
+      if (runner === "busy" && !launched.busyAt)
+        await this.ctx.storage.put("launched", { ...launched, busyAt: now });
       await this.ctx.storage.setAlarm(now + WATCH_INTERVAL_MS);
       return;
     }
     if (step !== "done" && account)
-      await adapter.stop(this.env, account, sandbox).catch(() => undefined);
+      await adapter
+        .stop(this.env, account, {
+          ...sandbox,
+          reason: step === "stop_idle" && !launched.busyAt ? "not_online" : "job_taken",
+        })
+        .catch(() => undefined);
     if (token && runner !== "gone")
       await deleteRunner(token, launched.scope, launched.runnerId).catch(() => undefined);
     // `started` stays, so a late redelivery of the `queued` webhook doesn't launch again.

@@ -228,8 +228,10 @@ export function RunnerOrderEditor({
   function addStep(key: RunnerKey) {
     // A provider already in the order comes back capped, ready to be the next tier.
     const again = steps.some((step) => step.key === key);
-    const step: RunnerStep =
-      again && hasMinutesLimit(key) ? { key, limit: { percent: DEFAULT_LIMIT_PERCENT } } : { key };
+    // Cast: with more than 25 keys, TypeScript no longer checks `{ key }` against each step kind.
+    const step = (
+      again && hasMinutesLimit(key) ? { key, limit: { percent: DEFAULT_LIMIT_PERCENT } } : { key }
+    ) as RunnerStep;
     add(step);
   }
   const add = (step: RunnerStep) => change([...items, ...withIds([step])]);
@@ -243,10 +245,11 @@ export function RunnerOrderEditor({
     ? clouds.filter((id) => installedApps.includes(id))
     : clouds;
   const otherClouds = installedApps ? clouds.filter((id) => !installedApps.includes(id)) : [];
-  // Sandbox providers (Modal), where the runner starts in the workspace's own account. Prototype,
-  // behind `provider-modal`.
-  const sandboxOn = useFlag("provider-modal");
-  const sandboxes = sandboxOn ? SANDBOX_PROVIDER_IDS : [];
+  // Sandbox providers, where RelayRunner starts the runner: Modal in the workspace's own account,
+  // behind `provider-modal`, and Provider API providers (the mock) on RelayRunner's partner
+  // account, behind `provider-api`. Both prototypes.
+  const sandboxOn = { modal: useFlag("provider-modal"), mock: useFlag("provider-api") };
+  const sandboxes = SANDBOX_PROVIDER_IDS.filter((id) => sandboxOn[id]);
 
   return (
     <div className="grid gap-5">
@@ -306,8 +309,10 @@ export function RunnerOrderEditor({
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t bg-muted/40 py-1.5 pr-3 pl-[3.25rem] text-[11.5px]">
                     <ArrowDownIcon aria-hidden className="size-3 text-run" />
                     <p className="min-w-0 flex-1">
-                      <span className="text-run">{spill.after}, jobs have nowhere to go.</span>{" "}
-                      <span className="text-muted-foreground">
+                      <span className="block text-run">
+                        {spill.after}, jobs have nowhere to go.
+                      </span>
+                      <span className="block text-muted-foreground">
                         They fail with "no eligible runner"
                         {spill.machine ? " unless one of your machines is free" : ""}.
                       </span>

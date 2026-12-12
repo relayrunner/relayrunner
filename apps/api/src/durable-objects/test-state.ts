@@ -25,6 +25,9 @@ export function memoryState() {
     setAlarm: async (at: number) => {
       alarm = at;
     },
+    deleteAlarm: async () => {
+      alarm = null;
+    },
     deleteAll: async () => data.clear(),
   };
   return {

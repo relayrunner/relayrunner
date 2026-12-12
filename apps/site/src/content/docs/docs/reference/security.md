@@ -9,18 +9,18 @@ A routed job runs in `actions/runner`, GitHub's official runner. The runner talk
 
 ## Isolated jobs
 
-On a Mac with Apple silicon, each job runs in its own Linux VM. In the VM, a job:
+On a Mac with Apple silicon, each job runs in its own Linux VM. On Linux, after `relayrunner sandbox setup`, each job runs in its own [gVisor](https://gvisor.dev) sandbox, which handles the job's system calls itself so the job never talks to the machine's kernel directly. In the VM or sandbox, a job:
 
 - Sees none of your files, and not the machine's token.
-- Starts clean, apart from its repo's tool caches and Docker images. Nothing else an earlier job left behind is there, and the VM is deleted when the job ends. Only jobs from the repo's default branch can save to its caches. Other jobs, such as pull requests, read them, or a copy of them, and anything they change goes away with the VM. See [Tool caches](/docs/runners/self-hosted#tool-caches).
-- Can't reach other jobs running on the Mac at the same time. Each job slot has its own network, and Apple's container tool keeps networks apart.
-- Reaches the internet, but not your Mac or your local network. `--local-network` turns this off. A job that sets out to remove this block can, through Docker. Run `relayrunner firewall on` once to add a firewall on the Mac that no job can remove.
+- Starts clean, apart from its repo's tool caches and Docker images. Nothing else an earlier job left behind is there, and the VM is deleted when the job ends. Only jobs from the repo's default branch can save to its caches. Other jobs, such as pull requests, read them, or a copy of them, and anything they change goes away with the VM or sandbox. See [Tool caches](/docs/runners/self-hosted#tool-caches).
+- Can't reach other jobs running on the machine at the same time. Each job slot has its own network.
+- Reaches the internet, but not the machine or your local network. `--local-network` turns this off. A job that sets out to remove this block can, through Docker. Run `relayrunner firewall on` once to add a firewall on the machine that no job can remove. On Linux, `sandbox setup` adds it for you.
 
-This needs Apple's container tool. Until it's installed, jobs run on the Mac itself, and `connect` says so when it starts. See [Isolated jobs on a Mac](/docs/runners/self-hosted#isolated-jobs-on-a-mac).
+On a Mac this needs Apple's container tool, and on Linux it needs Docker and `relayrunner sandbox setup`. Until then, jobs run on the machine itself, and `connect` says so when it starts. See [Isolated jobs on a Mac](/docs/runners/self-hosted#isolated-jobs-on-a-mac) and [Isolated jobs on Linux](/docs/runners/self-hosted#isolated-jobs-on-linux).
 
 ## Jobs on the machine itself
 
-On Linux and Intel Macs, with `--no-isolated`, and for macOS jobs with `--macos`, a job runs on the machine as the user who started `relayrunner connect`. It isn't sandboxed. Like any self-hosted runner, it can read and write what that user can, including files in your home folder. So:
+On Intel Macs, on Linux without the sandbox, with `--no-isolated`, and for macOS jobs with `--macos`, a job runs on the machine as the user who started `relayrunner connect`. It isn't sandboxed. Like any self-hosted runner, it can read and write what that user can, including files in your home folder. So:
 
 - Route jobs only from repos you trust to run on that machine.
 - For a shared or always-on machine, run `connect` as a separate user.
@@ -49,7 +49,7 @@ Removing a machine in the dashboard revokes its token straight away.
 
 `relayrunner order` signs in as an agent, apart from the machine's token, and keeps its sign-in in `~/.relayrunner/agent.json`, readable only by you. It reads the workspaces you picked, and changes settings only while **Allow changes** is on for it in Settings › Agents. Every change it makes is in Activity, and disconnecting it there ends the sign-in.
 
-A job that runs on the machine itself can read that file too. On a Linux or Intel Mac runner, signing in says so. On a runner like that, leave Allow changes off, or sign in from another computer.
+A job that runs on the machine itself can read that file too. On an Intel Mac, or a Linux machine without the sandbox, signing in says so. On a runner like that, leave Allow changes off, or sign in from another computer.
 
 ## The GitHub App
 

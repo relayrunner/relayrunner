@@ -64,7 +64,7 @@ A user delete also removes their sessions, GitHub sign-in and device codes, so a
 | `POST /api/admin/prices/:id/dismiss` | Turns a found price down. The check won't raise the same price again. Logged.                                      |
 | `POST /api/admin/prices/check`       | Runs the price check now.                                                                                          |
 
-Once a day (06:30 UTC, its own cron in `wrangler.jsonc`) the API reads each provider's price page, listed with its parser in `packages/providers/src/price-sources.ts`. A price that differs from the one jobs are priced at is saved to D1 `price_finding`, which prices nothing until an operator approves it on `/admin/prices`. The check emails `OPERATOR_ALERT_EMAIL`, and any operator who turned on Price changes in Account settings, when it finds a change or when a page stops reading (a parser throws rather than guess when a page changes shape). Each page's last check and error are in D1 `price_check`.
+Once a day (06:30 UTC, its own cron in `wrangler.jsonc`) the API reads each provider's price page, listed with its parser in `packages/providers/src/price-sources.ts`. A price that differs from the one jobs are priced at is saved to D1 `price_finding`, which prices nothing until an operator approves it on `/admin/prices`. The check tells operators when it finds a change or when a page stops reading (a parser throws rather than guess when a page changes shape). A page that stops reading is reported once, with the URL it read, the error, when it last read and a link to that provider's Pricing page in the console. A hidden provider (a test cloud, or one still being set up) shows its error only in its console. Each page's last check and error are in D1 `price_check`.
 
 ## Webhook dead letters
 
@@ -79,9 +79,26 @@ Agents can call these routes on `app.relayrunner.dev` with the service token. Th
 | `POST /api/admin/webhooks/dead-letters/replay`     | Bulk replay of up to 100 dead letters matching a JSON body of `{ "event", "repository" }`. A filter is required. |
 | `DELETE /api/admin/webhooks/dead-letters/:id`      | Discards one.                                                                                                    |
 
-Replaying acts on production. Fix the cause first, then replay what failed. An hourly cron logs `webhook dead letters rising` when `DEAD_LETTER_ALERT_THRESHOLD` (10) or more land in an hour, and posts to `DEAD_LETTER_ALERT_WEBHOOK_URL` if that secret is set.
+Replaying acts on production. Fix the cause first, then replay what failed. An hourly cron logs `webhook dead letters rising` when `DEAD_LETTER_ALERT_THRESHOLD` (10) or more land in an hour, and tells operators.
 
-Every 15 minutes the API also posts operator pings to `OPERATOR_SLACK_WEBHOOK_URL` (a Slack incoming webhook, a Worker secret set with `cf workers secrets update`): new signups, App installs, a workspace's first machine, its first run routed to a machine, someone's first use of the Mac app (once per person, from `mac_app_first_use`), and runs that couldn't be routed (one ping per workspace per window). Workspaces an operator is a member of or installed, and operators' own signups, are left out (`apps/api/src/operator/operator-pings.ts`). Test accounts that aren't operators (like `ajwhitetest`) are left out by GitHub user id in `OPERATOR_PINGS_IGNORE_GITHUB_IDS` (wrangler.jsonc vars). Feedback also posts here as it arrives, and can start a Claude Code routine that triages it (`FEEDBACK_ROUTINE_URL` and `FEEDBACK_ROUTINE_TOKEN`, see `apps/ops/README.md`).
+## Operator notices
+
+Everything the API tells operators goes to the ops Slack (`OPERATOR_SLACK_WEBHOOK_URL`, a Slack incoming webhook), the operator inbox (`OPERATOR_ALERT_EMAIL`, or `FEEDBACK_EMAIL` for feedback), or both. Both are Worker secrets set with `cf workers secrets update`. Operators can also get their own email copy of each alert in Account settings. One table, `OPERATOR_ROUTES` in `apps/api/src/operator/notify.ts`, decides where each kind goes; change a kind's line there to move it.
+
+| Kind                                  | Slack | Email |
+| ------------------------------------- | ----- | ----- |
+| Failing crons and tasks               | Yes   | Yes   |
+| Webhook dead letters rising           | Yes   | Yes   |
+| Price changes, unreadable pages       | Yes   | Yes   |
+| Feedback                              | Yes   | Yes   |
+| Signups, installs, firsts, uninstalls | Yes   | No    |
+| Runs that couldn't be routed          | Yes   | No    |
+| Usage limits, outsized workspaces     | Yes   | No    |
+| Daily and weekly digests              | Yes   | No    |
+
+Problems that need an operator go to both. News goes to Slack only; emailing a news kind needs an email template for it first.
+
+Every 15 minutes the API also posts operator pings to the ops Slack: new signups, App installs, a workspace's first machine, its first run routed to a machine, someone's first use of the Mac app (once per person, from `mac_app_first_use`), and runs that couldn't be routed (one ping per workspace per window). Workspaces an operator is a member of or installed, and operators' own signups, are left out (`apps/api/src/operator/operator-pings.ts`). Test accounts that aren't operators (like `ajwhitetest`) are left out by GitHub user id in `OPERATOR_PINGS_IGNORE_GITHUB_IDS` (wrangler.jsonc vars). Feedback also posts here as it arrives, and can start a Claude Code routine that triages it (`FEEDBACK_ROUTINE_URL` and `FEEDBACK_ROUTINE_TOKEN`, see `apps/ops/README.md`).
 
 ## Account setup
 

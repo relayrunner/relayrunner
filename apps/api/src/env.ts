@@ -6,6 +6,7 @@ import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import type { BlacksmithSyncer } from "./durable-objects/blacksmith-syncer.ts";
 import type { ModalLauncher } from "./durable-objects/modal-launcher.ts";
 import type { SandboxRunner } from "./durable-objects/sandbox-runner.ts";
+import type { ProviderRunner } from "./durable-objects/provider-runner.ts";
 import type { ContainerRunner } from "./durable-objects/container-runner.ts";
 import type { LintRunner } from "./durable-objects/lint-runner.ts";
 import type { MachineLink } from "./durable-objects/machine-link.ts";
@@ -35,10 +36,8 @@ export interface Env extends AccessEnv {
   OPERATOR_PINGS: Queue<OperatorPingMessage>;
   // Alert when more than this many messages are dead-lettered in an hour (src/ingest/dead-letter-alert.ts).
   DEAD_LETTER_ALERT_THRESHOLD?: string;
-  // Optional: also POST the alert here (a Slack or Discord incoming webhook), a Worker secret.
-  DEAD_LETTER_ALERT_WEBHOOK_URL?: string;
-  // Optional: a Slack incoming webhook for operator pings (src/operator/operator-pings.ts): signups, installs,
-  // first machines, first machine runs and unroutable runs. A Worker secret.
+  // Optional: the ops Slack, an incoming webhook for operator notices; src/operator/notify.ts says
+  // which kinds go here. A Worker secret.
   OPERATOR_SLACK_WEBHOOK_URL?: string;
   // Test accounts that aren't operators, left out of operator pings: GitHub user ids,
   // comma-separated (wrangler.jsonc vars).
@@ -81,6 +80,13 @@ export interface Env extends AccessEnv {
   // sandbox provider's label (src/durable-objects/sandbox-runner.ts). Optional so tests run without.
   MODAL_LAUNCHER?: DurableObjectNamespace<ModalLauncher>;
   MODAL_RUNNER?: DurableObjectNamespace<SandboxRunner>;
+  // One per runner a Provider API provider accepted, by its label: the online deadline, cancel
+  // retries and usage reads (src/durable-objects/provider-runner.ts). Optional so tests run without.
+  PROVIDER_RUNNER?: DurableObjectNamespace<ProviderRunner>;
+  // The mock Provider API provider (src/sandboxes/provider-api.ts, relayrunner/mock-provider): its
+  // HTTPS base URL (a var) and the key it issued RelayRunner (a secret). Unset turns it off.
+  MOCK_PROVIDER_API_URL?: string;
+  MOCK_PROVIDER_API_KEY?: string;
 
   // Per user and agent grant: caps agent-token requests (middleware/session.ts), from the MCP
   // server or a client calling the API directly. Optional so tests run without it.
@@ -104,13 +110,19 @@ export interface Env extends AccessEnv {
   // "on" turns every flag on when there's no FLAGS binding: the staging env (docs/staging.md), so
   // flagged work can be tried there before its flag is on anywhere in production.
   FLAGS_ALL_ON?: string;
+  // The operator MCP server's list_flags and set_flag (src/operator/flag-admin.ts) use Flagship's
+  // REST API, since the binding only evaluates. The token is a Worker secret with Flagship App Write
+  // on FLAGSHIP_APP_ID alone (docs/feature-flags.md); the ids are vars. Unset turns the tools off.
+  FLAGSHIP_API_TOKEN?: string;
+  CLOUDFLARE_ACCOUNT_ID?: string;
+  FLAGSHIP_APP_ID?: string;
 
   // Cloudflare Email Sending (src/email.ts). Optional so local dev and tests run without it.
   EMAIL?: SendEmail;
   // Sender address on send.relayrunner.app; must be in the binding's allowed_sender_addresses.
   EMAIL_FROM?: string;
-  // Optional: the team inbox for operator alerts (dead letters, price checks). Operators can also
-  // get their own copy (src/notifications.ts).
+  // Optional: the team inbox for operator alerts; src/operator/notify.ts says which kinds go here.
+  // Operators can also get their own copy (src/notifications.ts).
   OPERATOR_ALERT_EMAIL?: string;
   // Optional: the team inbox for feedback (routes/feedback.ts). Operators can also get their own copy.
   FEEDBACK_EMAIL?: string;

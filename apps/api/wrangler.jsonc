@@ -75,6 +75,10 @@
     "SESSION_COOKIE_DOMAIN": "relayrun.workers.dev",
     // The GitHub App's slug, as in https://github.com/apps/<slug>.
     "GITHUB_APP_SLUG": "relayrunner",
+    // The Flagship app below and its account, for the operator MCP server's flag tools
+    // (src/operator/flag-admin.ts). They also need the FLAGSHIP_API_TOKEN Worker secret.
+    "CLOUDFLARE_ACCOUNT_ID": "b233b6d6fd9eae9e093651bfb043c119",
+    "FLAGSHIP_APP_ID": "95c8465d-fccc-4ab0-aca0-228994c84e52",
     // The GitHub App's numeric ID, the `iss` of the App JWTs that mint installation tokens.
     "GITHUB_APP_ID": "5605512",
     // The RelayRunner Checks App's numeric ID: the separate, opt-in App that runs lint check runs.
@@ -97,8 +101,7 @@
     "ACCESS_TEAM_DOMAIN": "relayrunner.cloudflareaccess.com",
     "ACCESS_AUD": "45a666d9534b30a03ef5e04e9ce04da805afa430d00b6bffddeb245aef130460",
     // Alert when at least this many webhook deliveries are dead-lettered in an hour
-    // (src/ingest/dead-letter-alert.ts). Set DEAD_LETTER_ALERT_WEBHOOK_URL with `cf workers secrets update` to
-    // also post the alert to a Slack or Discord incoming webhook.
+    // (src/ingest/dead-letter-alert.ts). Where the alert goes is in src/operator/notify.ts.
     "DEAD_LETTER_ALERT_THRESHOLD": "10",
     // Orgs whose `runs-on: relayrunner-container` jobs get a container runner, comma-separated
     // (src/routing/container-runner.ts). Each container is billed to this account, so it's an allowlist.
@@ -114,7 +117,7 @@
   },
   // Transactional email through Cloudflare Email Sending (src/email.ts). send.relayrunner.app is
   // onboarded for sending on this account. Set OPERATOR_ALERT_EMAIL with `cf workers secrets update` to
-  // email operator alerts to a team inbox; operators can also opt in to their own copy. `wrangler dev` simulates sends locally; add "remote": true
+  // email operator alerts to a team inbox (src/operator/notify.ts); operators can also opt in to their own copy. `wrangler dev` simulates sends locally; add "remote": true
   // here to deliver for real while testing (remove before deploy).
   "send_email": [{ "name": "EMAIL", "allowed_sender_addresses": ["noreply@send.relayrunner.app"] }],
   // Agent tokens (middleware/session.ts), per user and grant: room for the MCP server's tools,
@@ -226,6 +229,7 @@
       { "name": "BLACKSMITH_SYNCER", "class_name": "BlacksmithSyncer" },
       { "name": "MODAL_LAUNCHER", "class_name": "ModalLauncher" },
       { "name": "MODAL_RUNNER", "class_name": "ModalRunner" },
+      { "name": "PROVIDER_RUNNER", "class_name": "ProviderRunner" },
     ],
   },
   "migrations": [
@@ -236,6 +240,7 @@
     { "tag": "v5", "new_sqlite_classes": ["BlacksmithSyncer"] },
     { "tag": "v6", "new_sqlite_classes": ["ProviderTakeover"] },
     { "tag": "v7", "new_sqlite_classes": ["ModalLauncher", "ModalRunner"] },
+    { "tag": "v8", "new_sqlite_classes": ["ProviderRunner"] },
   ],
   // GitHub's runner image for container runners (src/durable-objects/container-runner.ts), which
   // picks the instance size when it starts one. `pnpm run deploy` (scripts/deploy.ts) tags each
@@ -364,7 +369,7 @@
   // A binding added above must be added here too, or left out on purpose with a note.
   // Left out on purpose: the Checks and Spend Apps (no staging twins yet), Boat OAuth, Stripe,
   // email, Workers AI, the CI archive pipelines, PostHog and the Flagship binding (FLAGS_ALL_ON
-  // turns every flag on instead).
+  // turns every flag on instead) and the operator flag tools' Flagship vars.
   "env": {
     "staging": {
       // Nothing routes here directly: the staging dashboard forwards /api/* over its binding.
@@ -446,6 +451,7 @@
           { "name": "BLACKSMITH_SYNCER", "class_name": "BlacksmithSyncer" },
           { "name": "MODAL_LAUNCHER", "class_name": "ModalLauncher" },
           { "name": "MODAL_RUNNER", "class_name": "ModalRunner" },
+          { "name": "PROVIDER_RUNNER", "class_name": "ProviderRunner" },
         ],
       },
       "workflows": [

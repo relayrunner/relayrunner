@@ -7,6 +7,7 @@ import {
   RUNNER_VERSION_TTL_MS,
   resetRunnerVersionCache,
   RunnerClient,
+  waitForJob,
 } from "./runner-protocol.ts";
 import type { ClaimedJob, JitConfig, JobRequest } from "./runner-protocol.ts";
 
@@ -390,5 +391,34 @@ describe("latestRunnerVersion", () => {
     resetRunnerVersionCache();
     vi.stubGlobal("fetch", async () => new Response(null, { status: 520 }));
     await expect(latestRunnerVersion({ now: 5 * RUNNER_VERSION_TTL_MS })).resolves.toBe("2.338.2");
+  });
+});
+
+describe("waitForJob", () => {
+  afterEach(() => vi.useRealTimers());
+
+  test("leaves no poll timer running once a job arrives", async () => {
+    // A timer left running keeps the pick runner's Durable Object awake, and billed, until it fires.
+    // AbortSignal.timeout's timer can't be cancelled, so it mustn't be used for the poll.
+    vi.useFakeTimers();
+    const uncancellable = vi.spyOn(AbortSignal, "timeout");
+    const request = { runner_request_id: "r1" } as JobRequest;
+    const job = await waitForJob({ poll: async () => request }, 60_000);
+    expect(job).toBe(request);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(uncancellable).not.toHaveBeenCalled();
+    uncancellable.mockRestore();
+  });
+
+  test("polls again after a poll times out, and gives up at the deadline", async () => {
+    let polls = 0;
+    const poll = (signal?: AbortSignal) =>
+      new Promise<null>((_, reject) => {
+        polls++;
+        signal?.addEventListener("abort", () => reject(signal.reason));
+      });
+    const job = await waitForJob({ poll }, 25, 10);
+    expect(job).toBeNull();
+    expect(polls).toBeGreaterThanOrEqual(2);
   });
 });
