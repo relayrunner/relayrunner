@@ -203,19 +203,37 @@ fn claim_failed(reason: String) -> Error {
     )
 }
 
-/// Best effort: when no browser opens, the link is on screen.
+/// Best effort: when no browser opens, the link is on screen. In WSL the browser is on the Windows
+/// side, so it tries `wslview` (wslu) and then Windows' own URL handler, which work only while WSL
+/// interop is on.
 pub fn open_browser(url: &str) {
-    let command = if cfg!(target_os = "macos") {
-        "open"
+    for (command, args) in browser_openers(cfg!(target_os = "macos"), crate::sys::is_wsl()) {
+        let started = std::process::Command::new(command)
+            .args(args)
+            .arg(url)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        if started.is_ok() {
+            return;
+        }
+    }
+}
+
+/// The commands to try in order, each followed by the URL.
+fn browser_openers(macos: bool, wsl: bool) -> Vec<(&'static str, &'static [&'static str])> {
+    if macos {
+        vec![("open", &[])]
+    } else if wsl {
+        vec![
+            ("wslview", &[]),
+            ("rundll32.exe", &["url.dll,FileProtocolHandler"]),
+            ("xdg-open", &[]),
+        ]
     } else {
-        "xdg-open"
-    };
-    let _ = std::process::Command::new(command)
-        .arg(url)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
+        vec![("xdg-open", &[])]
+    }
 }
 
 /// The name to suggest on the approval page: a chosen hostname, then on a Mac the Computer Name
@@ -240,4 +258,22 @@ pub async fn default_machine_name() -> String {
         .find(|n| !n.trim().is_empty())
         .unwrap_or_default();
     name.trim().chars().take(64).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opens_the_windows_browser_from_wsl() {
+        let names = |macos, wsl| {
+            browser_openers(macos, wsl)
+                .into_iter()
+                .map(|(command, _)| command)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(true, false), ["open"]);
+        assert_eq!(names(false, false), ["xdg-open"]);
+        assert_eq!(names(false, true), ["wslview", "rundll32.exe", "xdg-open"]);
+    }
 }

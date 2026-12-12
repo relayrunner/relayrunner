@@ -132,7 +132,13 @@ async fn linux() -> Device {
         },
         model,
         model_id: product.or(board),
-        os_version: os_release(sys::read("/etc/os-release").as_deref()),
+        os_version: os_release(sys::read("/etc/os-release").as_deref()).map(|v| {
+            if sys::is_wsl() {
+                format!("{v} on WSL")
+            } else {
+                v
+            }
+        }),
         ..Default::default()
     }
 }
