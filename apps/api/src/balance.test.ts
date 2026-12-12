@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { STRIPE_API_VERSION, stripeClient, webhookCrypto } from "@relayrunner/billing";
-import type { Balance } from "@relayrunner/api-types";
+import type { Balance, BalanceCharges } from "@relayrunner/api-types";
 import { app } from "./app.ts";
 import type { Env } from "./env.ts";
 import * as testing from "./testing.ts";
@@ -298,7 +298,9 @@ describe("who can use the balance", () => {
       (await testing.call(env, "/balance/top-up", member.cookie, { amountUsd: 25 })).status,
     ).toBe(403);
     expect((await confirm(member.cookie, "cs_1")).status).toBe(403);
+    expect((await testing.call(env, "/balance/charges", member.cookie)).status).toBe(403);
     expect((await testing.call(env, "/balance", admin.cookie)).status).toBe(200);
+    expect((await testing.call(env, "/balance/charges", admin.cookie)).status).toBe(200);
   });
 
   test("only behind the provider-api flag", async () => {
@@ -312,5 +314,136 @@ describe("who can use the balance", () => {
     expect(
       (await testing.call(off, "/balance/confirm", active, { sessionId: "cs_1" })).status,
     ).toBe(404);
+    expect((await testing.call(off, "/balance/charges", active)).status).toBe(404);
+  });
+});
+
+describe("GET /api/balance/charges", () => {
+  const at = Date.parse("2026-12-15T10:00:00Z");
+
+  /** A receipt for workspace `workspaceId`, and the runner request it paid for unless `orphan`. */
+  async function charge(
+    workspaceId: string,
+    requestId: string,
+    minutesLater: number,
+    { amountMicros = 5400, jobId = 4242 as number | null, orphan = false } = {},
+  ) {
+    const created = at + minutesLater * 60_000;
+    const statements = [
+      env.DB.prepare(
+        `insert into receipt (request_id, workspace_id, github_account_id, provider, rate,
+          billed_seconds, micros_per_minute, amount_micros, job_id, accepted_at, created_at)
+          values (?, ?, 77, 'mock', 'mock-2vcpu-linux', 90, 3600, ?, ?, ?, ?)`,
+      ).bind(requestId, workspaceId, amountMicros, jobId, created - 120_000, created),
+    ];
+    if (!orphan)
+      statements.push(
+        env.DB.prepare(
+          `insert into runner_request (request_id, provider, workspace_id, repository_id, repo,
+            run_id, run_attempt, label, cpus, memory_gb, max_runtime_seconds, customer, state,
+            requested_at, updated_at)
+            values (?, 'mock', ?, 501, 'acme/api', 9001, 2, 'relayrunner-mock-x', 2, 8, 3600,
+            'c', 'ended', ?, ?)`,
+        ).bind(requestId, workspaceId, created - 180_000, created),
+      );
+    await env.DB.batch(statements);
+  }
+
+  const page = async (cookie: string, before?: string) => {
+    const query = before === undefined ? "" : `?before=${encodeURIComponent(before)}`;
+    const res = await testing.call(env, `/balance/charges${query}`, cookie);
+    expect(res.status).toBe(200);
+    return (await res.json()) as BalanceCharges;
+  };
+
+  test("lists each receipt with its rate, billed time, amount and run, newest first", async () => {
+    const { cookie } = await testing.signIn(env);
+    const { cookie: active, workspace } = await testing.createWorkspace(
+      env,
+      cookie,
+      "charges",
+      "charges",
+    );
+    const { workspace: other } = await testing.createWorkspace(env, cookie, "other", "other");
+    await charge(workspace.id, "req-old", 0, { jobId: null });
+    await charge(workspace.id, "req-new", 10);
+    await charge(workspace.id, "req-gone", 5, { orphan: true });
+    await charge(other.id, "req-other", 20);
+    await env.DB.prepare(
+      `insert into workflow_job (id, installation_id, repository_id, repository_full_name, run_id,
+        run_attempt, name, kind, status, labels, head_sha, github_created_at, created_at, updated_at)
+        values (4242, ?, 501, 'acme/api', 9001, 2, 'build', 'job', 'completed', '[]', 'abc', ?, ?, ?)`,
+    )
+      .bind(workspace.installationId, at, at, at)
+      .run();
+
+    const body = await page(active);
+    expect(body.next).toBeNull();
+    expect(body.charges.map((row) => row.id)).toEqual(["req-new", "req-gone", "req-old"]);
+    expect(body.charges[0]).toEqual({
+      id: "req-new",
+      createdAt: new Date(at + 600_000).toISOString(),
+      provider: "mock",
+      rate: "mock-2vcpu-linux",
+      microsPerMinute: 3600,
+      billedSeconds: 90,
+      amountMicros: 5400,
+      run: {
+        repositoryId: 501,
+        repository: "acme/api",
+        runId: 9001,
+        runAttempt: 2,
+        jobId: 4242,
+        jobName: "build",
+      },
+    });
+    // The run without the job GitHub never named, and no run once the request is gone.
+    expect(body.charges[2]!.run).toMatchObject({ runId: 9001, jobId: null });
+    expect(body.charges[1]!.run).toBeNull();
+  });
+
+  test("pages through a busy workspace without repeating or skipping a charge", async () => {
+    const { cookie } = await testing.signIn(env);
+    const { cookie: active, workspace } = await testing.createWorkspace(
+      env,
+      cookie,
+      "busy",
+      "busy",
+    );
+    // 30 charges, with two pairs sharing a time so the request id breaks the tie.
+    for (let i = 0; i < 30; i++)
+      await charge(workspace.id, `req-${String(i).padStart(2, "0")}`, i === 25 ? 24 : i);
+
+    const first = await page(active);
+    expect(first.charges).toHaveLength(25);
+    expect(first.next).not.toBeNull();
+    const second = await page(active, first.next!);
+    expect(second.next).toBeNull();
+    const ids = [...first.charges, ...second.charges].map((row) => row.id);
+    expect(ids).toHaveLength(30);
+    expect(new Set(ids).size).toBe(30);
+    expect(ids[0]).toBe("req-29");
+  });
+
+  test("refuses a cursor it didn't write", async () => {
+    const { cookie } = await testing.signIn(env);
+    const { cookie: active } = await testing.createWorkspace(env, cookie, "cursor", "cursor");
+    for (const before of ["", "yesterday", "12.req;drop", "1.a.b"]) {
+      const res = await testing.call(
+        env,
+        `/balance/charges?before=${encodeURIComponent(before)}`,
+        active,
+      );
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ error: { code: "INVALID_REQUEST" } });
+    }
+  });
+
+  test("the balance is credits minus charges and can go below zero", async () => {
+    const { cookie } = await testing.signIn(env);
+    const { cookie: active, workspace } = await testing.createWorkspace(env, cookie, "neg", "neg");
+    await charge(workspace.id, "req-neg", 0, { amountMicros: 12_345 });
+    const res = await testing.call(env, "/balance", active);
+    expect(((await res.json()) as Balance).balanceMicros).toBe(-12_345);
   });
 });

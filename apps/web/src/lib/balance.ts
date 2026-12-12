@@ -1,10 +1,18 @@
 // The workspace's prepaid balance (apps/api/src/routes/balance.ts), behind the `provider-api` flag.
-import type { Balance } from "@relayrunner/api-types";
-import { api } from "@/lib/api";
+import type { Balance, BalanceCharge, BalanceCharges } from "@relayrunner/api-types";
+import { api } from "./api";
 
-export type { Balance };
+export type { Balance, BalanceCharge, BalanceCharges };
 
 export const readBalance = () => api<Balance>("/balance");
+
+/** A page of the workspace's charges, newest first; `before` is the previous page's `next`. */
+export const readCharges = (before?: string) =>
+  api<BalanceCharges>(
+    before === undefined
+      ? "/balance/charges"
+      : `/balance/charges?before=${encodeURIComponent(before)}`,
+  );
 
 /** Opens Stripe Checkout for a top-up of `amountUsd` whole dollars. Answers its URL. */
 export const startTopUp = (amountUsd: number) =>
@@ -20,6 +28,22 @@ export const confirmTopUp = (sessionId: string) =>
     body: JSON.stringify({ sessionId }),
   });
 
-/** Millionths of a dollar as dollars and cents, such as $25.00. */
+/**
+ * Millionths of a dollar in dollars, such as $25.00. Whole cents show two decimals, and anything
+ * finer shows as many as it needs, up to the micro-dollar, so a charge of 5,400 micros reads
+ * $0.0054 rather than rounding to $0.01 or $0.00.
+ */
 export const formatMicros = (micros: number) =>
-  (micros / 1_000_000).toLocaleString("en-US", { style: "currency", currency: "USD" });
+  (micros / 1_000_000).toLocaleString("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 6,
+  });
+
+/** How long a provider billed a runner for, such as 0s, 45s, 2m 5s or 1h 3m. */
+export function formatBilledSeconds(seconds: number) {
+  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+  return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
+}

@@ -53,7 +53,7 @@ import { sampleLogBucket, sampleTelemetry } from "./telemetry";
 import { sampleActivityOptions, sampleActivityPage } from "./activity";
 import { sampleJobRuns } from "./job-runs";
 import { samplePullRequests } from "./pull-requests";
-import { sampleBalance } from "./balance";
+import { sampleBalance, sampleChargesPage } from "./balance";
 import { sampleCheckSavings, samplePlanUsage, sampleUsageReport } from "./usage";
 import {
   sampleProviderSpend,
@@ -171,6 +171,7 @@ const ANSWERS: [RegExp, Answer][] = [
   [/^\/usage\/checks$/, (_, q) => sampleCheckSavings(daysOf(q))],
   [/^\/usage\/plan$/, () => samplePlanUsage()],
   [/^\/balance$/, () => sampleBalance()],
+  [/^\/balance\/charges$/, (_, q) => sampleChargesPage(q.get("before"))],
   [/^\/usage\/breakdown$/, (_, q) => sampleBreakdown(q, windowOf(q))],
   [/^\/usage\/flow$/, (_, q) => sampleRouterFlow(windowOf(q))],
   [/^\/usage\/pull-requests$/, (_, q) => samplePullRequests(windowOf(q), q)],

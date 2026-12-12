@@ -9,8 +9,8 @@ import {
   type Stripe,
   type TopUpRefusal,
 } from "@relayrunner/billing";
-import type { Balance, BalanceTopUp } from "@relayrunner/api-types";
-import { desc, eq, sql } from "drizzle-orm";
+import type { Balance, BalanceCharge, BalanceCharges, BalanceTopUp } from "@relayrunner/api-types";
+import { and, desc, eq, lt, or, sql } from "drizzle-orm";
 import { schema, type Db } from "./db/index.ts";
 import { stripeCustomerId } from "./stripe-customer.ts";
 import { log } from "./log.ts";
@@ -60,6 +60,104 @@ export async function topUps(db: Db, workspaceId: string, limit = 100): Promise<
     createdAt: row.createdAt.toISOString(),
     createdBy: row.name === null ? null : { name: row.name, image: row.image },
   }));
+}
+
+/** Charges on one page of the Balance page. */
+const CHARGES_PAGE = 25;
+
+/** Where a page of charges starts: the last one shown, as `<created at ms>.<request id>`. */
+interface ChargesCursor {
+  createdAt: number;
+  requestId: string;
+}
+
+const chargesCursor = (cursor: ChargesCursor) => `${cursor.createdAt}.${cursor.requestId}`;
+
+/** A `before` value read back, or null when it isn't one chargesCursor wrote. */
+export function parseChargesCursor(value: string): ChargesCursor | null {
+  const match = /^(\d{1,15})\.([\w-]{1,100})$/.exec(value);
+  return match ? { createdAt: Number(match[1]), requestId: match[2]! } : null;
+}
+
+/**
+ * A page of the workspace's charges, newest first, one per receipt. Each names the run its runner
+ * was asked for, from the runner's request, and the job's name when RelayRunner saw the job. Pages
+ * by (created_at, request_id), so a charge written while someone pages is never shown twice.
+ */
+export async function charges(
+  db: Db,
+  workspaceId: string,
+  before: ChargesCursor | null,
+  limit = CHARGES_PAGE,
+): Promise<BalanceCharges> {
+  const receipt = schema.receipt;
+  const request = schema.runnerRequest;
+  const job = schema.workflowJob;
+  const rows = await db
+    .select({
+      requestId: receipt.requestId,
+      createdAt: receipt.createdAt,
+      provider: receipt.provider,
+      rate: receipt.rate,
+      microsPerMinute: receipt.microsPerMinute,
+      billedSeconds: receipt.billedSeconds,
+      amountMicros: receipt.amountMicros,
+      jobId: receipt.jobId,
+      repositoryId: request.repositoryId,
+      repository: request.repo,
+      runId: request.runId,
+      runAttempt: request.runAttempt,
+      jobName: job.name,
+    })
+    .from(receipt)
+    .leftJoin(request, eq(request.requestId, receipt.requestId))
+    .leftJoin(job, eq(job.id, receipt.jobId))
+    .where(
+      and(
+        eq(receipt.workspaceId, workspaceId),
+        before
+          ? or(
+              lt(receipt.createdAt, new Date(before.createdAt)),
+              and(
+                eq(receipt.createdAt, new Date(before.createdAt)),
+                lt(receipt.requestId, before.requestId),
+              ),
+            )
+          : undefined,
+      ),
+    )
+    .orderBy(desc(receipt.createdAt), desc(receipt.requestId))
+    // One more than a page, to tell whether another follows.
+    .limit(limit + 1);
+
+  const page = rows.slice(0, limit);
+  const last = page.at(-1);
+  return {
+    charges: page.map((row): BalanceCharge => ({
+      id: row.requestId,
+      createdAt: row.createdAt.toISOString(),
+      provider: row.provider,
+      rate: row.rate,
+      microsPerMinute: row.microsPerMinute,
+      billedSeconds: row.billedSeconds,
+      amountMicros: row.amountMicros,
+      run:
+        row.repositoryId === null || row.repository === null || row.runId === null
+          ? null
+          : {
+              repositoryId: row.repositoryId,
+              repository: row.repository,
+              runId: row.runId,
+              runAttempt: row.runAttempt ?? 1,
+              jobId: row.jobId,
+              jobName: row.jobName,
+            },
+    })),
+    next:
+      rows.length > limit && last
+        ? chargesCursor({ createdAt: last.createdAt.getTime(), requestId: last.requestId })
+        : null,
+  };
 }
 
 export async function readBalance(

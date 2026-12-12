@@ -2,6 +2,8 @@ import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { AppError } from "@relayrunner/errors";
 import { useEffect, useState, type FormEvent } from "react";
 import { PageHeader } from "@/components/page-header";
+import { ProviderMark, providerStyle } from "@/components/providers";
+import { RunLink } from "@/components/run-sheet";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -14,7 +16,17 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { errorText } from "@/lib/api";
-import { type Balance, confirmTopUp, formatMicros, readBalance, startTopUp } from "@/lib/balance";
+import {
+  type Balance,
+  type BalanceCharge,
+  type BalanceCharges,
+  confirmTopUp,
+  formatBilledSeconds,
+  formatMicros,
+  readBalance,
+  readCharges,
+  startTopUp,
+} from "@/lib/balance";
 import { requireFlagRoute } from "@/lib/flags";
 import { useLiveRefresh } from "@/lib/live-refresh";
 import { canManage } from "@/lib/roles";
@@ -26,12 +38,16 @@ export const Route = createFileRoute("/_authed/_workspace/settings/balance")({
     typeof search.session_id === "string" ? { session_id: search.session_id } : {},
   beforeLoad: requireFlagRoute("provider-api"),
   // Only owners and admins may read it; members see a note instead.
-  loader: ({ context }) => (canManage(context.current.role) ? readBalance() : null),
+  loader: async ({ context }) => {
+    if (!canManage(context.current.role)) return null;
+    const [balance, charges] = await Promise.all([readBalance(), readCharges()]);
+    return { balance, charges };
+  },
   component: BalancePage,
 });
 
 function BalancePage() {
-  const balance = Route.useLoaderData();
+  const data = Route.useLoaderData();
 
   return (
     <section>
@@ -40,10 +56,15 @@ function BalancePage() {
         Stripe, from $1 to $500 at a time.
       </PageHeader>
       <div className="grid max-w-3xl gap-4">
-        {balance ? (
+        {data ? (
           <>
-            <BalanceCard balance={balance} />
-            <TopUpsCard balance={balance} />
+            <BalanceCard balance={data.balance} />
+            <TopUpsCard balance={data.balance} />
+            <ChargesCard
+              // A fresh first page, such as after a top-up, starts the list over.
+              key={data.charges.charges[0]?.id ?? "none"}
+              first={data.charges}
+            />
           </>
         ) : (
           <p className="text-sm text-muted-foreground">
@@ -65,6 +86,12 @@ function BalanceCard({ balance }: { balance: Balance }) {
           <CardTitle className="text-2xl font-semibold tabular-nums">
             {formatMicros(balance.balanceMicros)}
           </CardTitle>
+          {balance.balanceMicros < 0 && (
+            <p className="max-w-md text-sm text-muted-foreground">
+              Your balance is below zero because a job's charge came to more than was left on it.
+              Adding funds covers the difference.
+            </p>
+          )}
           {waiting && (
             <p className="text-sm text-muted-foreground">
               Payment received. Your balance updates as soon as Stripe confirms it.
@@ -151,6 +178,115 @@ function AddFunds({ min, max }: { min: number; max: number }) {
       </div>
       {error && <p className="text-xs text-destructive">{error}</p>}
     </form>
+  );
+}
+
+function ChargesCard({ first }: { first: BalanceCharges }) {
+  const [older, setOlder] = useState<BalanceCharge[]>([]);
+  const [next, setNext] = useState(first.next);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const shown = [...first.charges, ...older];
+
+  async function showOlder() {
+    if (!next) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const page = await readCharges(next);
+      setOlder((rows) => [...rows, ...page.charges]);
+      setNext(page.next);
+    } catch (caught) {
+      setError(errorText(caught));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <Card className="py-4">
+      <CardHeader className="px-4">
+        <CardTitle className="text-sm">Charges</CardTitle>
+        <CardDescription>
+          What each partner runner cost, newest first. The amount is the time the provider billed
+          the runner for at its rate's price.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="grid gap-3 px-4">
+        {shown.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            No charges yet. Each job a partner runner takes shows here once the provider reports its
+            usage.
+          </p>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Date</TableHead>
+                <TableHead>Job</TableHead>
+                <TableHead>Runner</TableHead>
+                <TableHead className="text-right">Billed</TableHead>
+                <TableHead className="text-right">Amount</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {shown.map((charge) => (
+                <ChargeRow key={charge.id} charge={charge} />
+              ))}
+            </TableBody>
+          </Table>
+        )}
+        {next && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="justify-self-start"
+            disabled={loading}
+            onClick={() => void showOlder()}
+          >
+            {loading ? "Loading…" : "Show older"}
+          </Button>
+        )}
+        {error && <p className="text-xs text-destructive">{error}</p>}
+      </CardContent>
+    </Card>
+  );
+}
+
+function ChargeRow({ charge }: { charge: BalanceCharge }) {
+  const { run } = charge;
+  return (
+    <TableRow>
+      <TableCell className="whitespace-nowrap text-muted-foreground">
+        {formatDateTime(charge.createdAt)}
+      </TableCell>
+      <TableCell className="max-w-40 truncate">
+        {run ? (
+          <RunLink run={run} job={run.jobId ?? undefined} className="hover:underline">
+            {run.jobName ?? run.repository}
+          </RunLink>
+        ) : (
+          <span className="text-muted-foreground">Run no longer recorded</span>
+        )}
+      </TableCell>
+      <TableCell>
+        <span className="flex items-center gap-2">
+          <ProviderMark provider={charge.provider} />
+          <span className="grid leading-tight">
+            <span>{providerStyle(charge.provider).name}</span>
+            <span className="text-xs whitespace-nowrap text-muted-foreground">
+              {`${charge.rate} · ${formatMicros(charge.microsPerMinute)}/min`}
+            </span>
+          </span>
+        </span>
+      </TableCell>
+      <TableCell className="text-right whitespace-nowrap tabular-nums">
+        {formatBilledSeconds(charge.billedSeconds)}
+      </TableCell>
+      <TableCell className="text-right whitespace-nowrap tabular-nums">
+        {formatMicros(charge.amountMicros)}
+      </TableCell>
+    </TableRow>
   );
 }
 
