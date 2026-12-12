@@ -172,6 +172,8 @@ export const RATES = {
     "groundbox-16vcpu-arm": "runner",
   },
   checklane: { linux: "vcpu" },
+  // Per runner, by the rate id the mock's Provider API answers with (relayrunner/mock-provider).
+  mock: { "mock-2vcpu-linux": "runner", "mock-4vcpu-linux": "runner" },
   // Avrea's half-memory sizes (-4-vcpu-8gb, -8-vcpu-16gb) cost less per vCPU than the 4 GB-a-vCPU
   // ones, so they have rates of their own.
   avrea: {
@@ -437,6 +439,11 @@ export const BASE_PRICES: PriceRow[] = [
   ]),
   // GitHub, in a private repo; standard runners are free in public ones.
   // https://docs.github.com/en/billing/reference/actions-runner-pricing
+  // The mock: about what Cloudflare charges for the container while it runs, per runner. It bills
+  // at least 60 seconds once a runner starts, and reports billed seconds with that minimum applied.
+  // https://github.com/relayrunner/mock-provider/blob/main/src/rates.ts
+  { provider: "mock", rate: "mock-2vcpu-linux", usd: 0.0036, from: "2026-12-12" },
+  { provider: "mock", rate: "mock-4vcpu-linux", usd: 0.0066, from: "2026-12-12" },
   { provider: "github", rate: "linux-1-core", usd: 0.002, from: "2026-11-11" },
   { provider: "github", rate: "linux-2-core", usd: 0.006, from: "2026-11-11" },
   { provider: "github", rate: "linux-arm-2-core", usd: 0.005, from: "2026-11-11" },
