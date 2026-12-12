@@ -14,10 +14,14 @@ export function handoffText(prev: RunnerStep): string {
   if (prev.key === "machine") return "When every runner is busy or offline";
   const label = RUNNER_LABELS[prev.key];
   if ("limit" in prev && prev.limit) {
-    const kind = isFreeMinutesProvider(prev.key) ? "free" : "included";
+    // Boat's plan includes VM time, counted in dollars: "Once 80% of Boat's included VM time is used".
+    const what =
+      prev.key === "boat"
+        ? `${label}'s included VM time is`
+        : `${label}'s ${isFreeMinutesProvider(prev.key) ? "free" : "included"} minutes are`;
     return prev.limit.percent >= 100
-      ? `Once ${label}'s ${kind} minutes are used`
-      : `Once ${prev.limit.percent}% of ${label}'s ${kind} minutes are used`;
+      ? `Once ${what} used`
+      : `Once ${prev.limit.percent}% of ${what} used`;
   }
   if ("spendLimit" in prev && prev.spendLimit)
     return `Once $${prev.spendLimit.usd.toLocaleString("en-US")} is spent on ${label}`;

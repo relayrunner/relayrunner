@@ -34,5 +34,20 @@ export function sampleFreeMinutes(provider: FreeMinutesProvider, connected: bool
         }
       : {}),
     ...(provider === "groundbox" ? { held: null, ciSpentUsd: connected ? 0 : null } : {}),
+    ...(provider === "boat" ? sampleBoat(connected, now) : {}),
+  };
+}
+
+/** Boat's $20 plan a little over halfway through its included time, with money in the wallet. */
+function sampleBoat(connected: boolean, now: Date): Partial<FreeMinutes> {
+  const resetsAt = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+  return {
+    usedMinutes: connected ? 18_200 : 0,
+    resetsAt: connected ? resetsAt.toISOString() : null,
+    held: null,
+    plan: connected ? "box_20" : null,
+    planUsd: connected ? 20 : null,
+    balanceUsd: connected ? 52.4 : null,
+    usdPerMinute: 0.036 / 60,
   };
 }

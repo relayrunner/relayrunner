@@ -239,7 +239,9 @@ function ConnectionStatus({ connection, name }: { connection: ProviderConnection
     // A key the provider's own sign-in made has no characters to show, only how it was made.
     tokenHint &&
       (tokenHint.endsWith("sign-in") ? `Connected with ${tokenHint}` : `Token ending ${tokenHint}`),
-    lastSyncedAt ? `Synced ${timeAgo(lastSyncedAt)}` : "Waiting for the first sync",
+    // A limits-only connection (Boat) is read live when it's needed, never synced.
+    !BILLING_PROVIDERS[connection.provider].limitsOnly &&
+      (lastSyncedAt ? `Synced ${timeAgo(lastSyncedAt)}` : "Waiting for the first sync"),
   ].filter(Boolean);
   return (
     <div className="grid gap-1">

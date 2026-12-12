@@ -4,7 +4,10 @@
 // workspace starts with, `no-blacksmith` a workspace that hasn't connected Blacksmith, so its step
 // can't stop at the free minutes yet, `no-groundbox` the same for Groundbox,
 // `sponsored-groundbox` a Groundbox team on a plan without free minutes, `boat` (connected) or
-// `no-boat` an uncapped Boat step, `boat-rejected` a Boat connection whose token Boat refused, `capped` an order where every step has a spend cap, so jobs have nowhere to go after the last one, and `site` the order the site's screenshots show.
+// `no-boat` an uncapped Boat step, `boat-limit` a connected Boat step stopping at 80% of its plan's
+// included VM time, `boat-rejected` a Boat connection whose token Boat refused, `capped` an order
+// where every step has a spend cap, so jobs have nowhere to go after the last one, and `site` the
+// order the site's screenshots show.
 import { DEFAULT_RUNNER_ORDER, type FreeMinutesProvider } from "@relayrunner/runner-order";
 import type { FreeMinutes } from "../free-minutes.ts";
 import { sampleFreeMinutes } from "./free-minutes.ts";
@@ -34,6 +37,13 @@ function sampleWorkspaceOrder(): RunnerOrderResponse {
   const sample = sampleParam();
   if (sample === "default" || sample === "new")
     return { order: DEFAULT_RUNNER_ORDER, isDefault: true };
+  if (sample === "boat-limit")
+    return {
+      order: {
+        steps: [{ key: "machine" }, { key: "boat", limit: { percent: 80 } }, { key: "github" }],
+      },
+      isDefault: false,
+    };
   if (sample === "site")
     return {
       order: {
@@ -96,6 +106,8 @@ export function sampleRouterFreeMinutes(provider: FreeMinutesProvider): FreeMinu
       plan: "sponsored",
       balanceUsd: 50,
     };
+  // Boat counts its included time only with its connection, which `?sample=boat` adds.
+  if (provider === "boat") return sampleFreeMinutes("boat", boatConnected(sample));
   return sampleFreeMinutes(provider, sample !== `no-${provider}`);
 }
 
@@ -107,7 +119,7 @@ export function sampleRouterConnections() {
   const { connections } = sampleConnections();
   const signIn = ["boat" as const, "groundbox" as const];
   const sample = sampleParam();
-  if (sample !== "boat" && sample !== "boat-rejected") return { connections, signIn };
+  if (!boatConnected(sample) && sample !== "boat-rejected") return { connections, signIn };
   const rejected = sample === "boat-rejected";
   const day = 24 * 60 * 60_000;
   return {
@@ -152,3 +164,6 @@ export function sampleProviderSpend(): { spend: ProviderSpend } {
     },
   };
 }
+
+/** The samples with Boat connected. */
+const boatConnected = (sample: string | null) => sample === "boat" || sample === "boat-limit";

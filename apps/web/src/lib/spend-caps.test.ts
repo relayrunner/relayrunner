@@ -24,6 +24,17 @@ const account: AccountUsage = {
 };
 const blacksmith = { blacksmith: sampleFreeMinutes("blacksmith", true) };
 
+describe("handoffText", () => {
+  test("says Boat's limit as a share of its included VM time", () => {
+    expect(handoffText({ key: "boat", limit: { percent: 80 } })).toBe(
+      "Once 80% of Boat's included VM time is used",
+    );
+    expect(handoffText({ key: "boat", limit: { percent: 100 } })).toBe(
+      "Once Boat's included VM time is used",
+    );
+  });
+});
+
 describe("a step turned off", () => {
   test("doesn't block the same provider below", () => {
     const steps: RunnerStep[] = [

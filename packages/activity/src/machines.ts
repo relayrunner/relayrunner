@@ -1,6 +1,6 @@
 // How a skipped step's machines and minutes read, shared by the Router's failure message (the API)
 // and the Activity page's explanations (the dashboard).
-import { RUNNER_LABELS, type RunnerKey } from "@relayrunner/runner-order";
+import { BOAT_INCLUDED_MINUTE_USD, RUNNER_LABELS, type RunnerKey } from "@relayrunner/runner-order";
 import type { FullMachine, MinutesUsage, NotSharedMachine } from "./events.ts";
 
 /** "a, b and c". */
@@ -51,6 +51,11 @@ export function minutesText(
 ): string {
   if (!minutes) return `${RUNNER_LABELS[key]} is past its minutes limit`;
   const { account, usedMinutes, quotaMinutes, percent, burnRatePerHour } = minutes;
+  // Boat's plan includes VM time, which reads best in dollars: "$12.40 of its $20.00".
+  if (key === "boat") {
+    const usd = (n: number) => `$${(n * BOAT_INCLUDED_MINUTE_USD).toFixed(2)}`;
+    return `${account || "This workspace"} has used ${usd(usedMinutes)} of its ${usd(quotaMinutes)} of included Boat VM time (${usedPercent(minutes)}%), past the ${percent}% limit`;
+  }
   const free = key !== "github";
   const kind = free ? `free ${RUNNER_LABELS[key]} minutes` : "included minutes";
   const used = `${account || "This workspace"} has used ${count(usedMinutes)} of its ${count(quotaMinutes)} ${kind} (${usedPercent(minutes)}%)`;

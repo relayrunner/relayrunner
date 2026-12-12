@@ -246,7 +246,7 @@ const ANSWERS: [RegExp, Answer][] = [
   [/^\/providers\/connections$/, () => sampleRouterConnections()],
   [/^\/providers\/spend$/, () => sampleProviderSpend()],
   [
-    /^\/providers\/(blacksmith|groundbox|checklane|jog)\/minutes$/,
+    /^\/providers\/(blacksmith|groundbox|boat|checklane|jog)\/minutes$/,
     ([, provider]) => sampleRouterFreeMinutes(provider as FreeMinutesProvider),
   ],
   [

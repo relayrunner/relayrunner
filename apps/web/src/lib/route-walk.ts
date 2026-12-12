@@ -50,17 +50,25 @@ type SkippedStep = RouteWalk["skipped"][number];
 // The label the relay asked a provider for, or the provider's name.
 const runnerOf = (walk: RouteWalk, key: RunnerKey) => walk[key][0] ?? RUNNER_LABELS[key];
 
+/** What a minutes limit counts: GitHub's minutes, a provider's free minutes, or Boat's included VM time. */
+const minutesKind = (key: RunnerKey, github: string) =>
+  key === "github"
+    ? github
+    : key === "boat"
+      ? "included Boat VM time"
+      : `free ${RUNNER_LABELS[key]} minutes`;
+
 function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
   const { key, reason, paused, minutes, notShared = [], full = [] } = step;
   switch (reason) {
     case "minutes_limit": {
-      const kind = key === "github" ? "GitHub minutes" : `free ${RUNNER_LABELS[key]} minutes`;
+      const kind = minutesKind(key, "GitHub minutes");
       return minutes
         ? `${minutes.account || "this workspace"} at ${usedPercent(minutes)}% of ${kind}`
         : `past the ${kind} limit`;
     }
     case "minutes_runway": {
-      const kind = key === "github" ? "GitHub minutes" : `free ${RUNNER_LABELS[key]} minutes`;
+      const kind = minutesKind(key, "GitHub minutes");
       return minutes
         ? `${minutes.account || "this workspace"} near its ${kind} limit`
         : `near the ${kind} limit`;
