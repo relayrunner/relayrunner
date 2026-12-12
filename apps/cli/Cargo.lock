@@ -689,6 +689,7 @@ dependencies = [
  "tokio-tungstenite",
  "ureq",
  "url",
+ "windows-sys 0.61.2",
  "yaml-rust2",
 ]
 

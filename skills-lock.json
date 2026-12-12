@@ -1,18 +1,19 @@
 {
-  "version": 2,
   "skills": {
     "formal-verification": {
-      "source": "mattzcarey/everystate",
-      "commit": "68d7036b405b72bfd71b0f4d45f7a3c41982c61b",
-      "sourceType": "github",
+      "commit": "7c0442bc8422ff7484bd244442d81718d417c407",
+      "computedHash": "a0449cdd6f321ca79e509ebebdbdc203e6eae1dd7aa45f69ea9b69987d3b641f",
       "skillPath": "skills/formal-verification/SKILL.md",
-      "computedHash": "4ac7cf74f82aa01ff106a0ddbaf4e26d63a64e47dc98f455be1fb80e8b2d045b"
+      "source": "mattzcarey/everystate",
+      "sourceType": "github"
     },
     "security-audit": {
-      "source": "cloudflare/security-audit-skill",
-      "sourceType": "github",
+      "commit": "b76cf16b6b6b9d386f37ca15dbc8b4d292c9a7f6",
+      "computedHash": "8a2e0659c09343699f95adc83ce94ea6aa591031b1c05a4e7e858aabca4791a7",
       "skillPath": "skills/security-audit/SKILL.md",
-      "computedHash": "8513eb3b2c39b8d05ef4f47b32ef4d18280b93a5efb91d8df6272f7435034af5"
+      "source": "cloudflare/security-audit-skill",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }

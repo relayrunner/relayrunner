@@ -2436,3 +2436,33 @@ export const workspacePlan = sqliteTable("workspace_plan", {
   reason: text("reason"),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
 });
+
+// Money a workspace put on its balance (src/balance.ts, docs/stripe.md): one row per credit, never
+// updated or deleted. The balance is the sum of a workspace's rows, read when needed. workspaceId
+// has no foreign key on purpose, so money already paid outlives an uninstalled or deleted
+// workspace; an operator finds it again by githubAccountId or stripeCustomerId.
+export const balanceCredit = sqliteTable(
+  "balance_credit",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id").notNull(),
+    // The GitHub account the workspace's installation was on when the credit was written. A
+    // reinstall makes a new workspace, so this is how its old credits are found.
+    githubAccountId: integer("github_account_id").notNull(),
+    // Millionths of a US dollar, like provider_spend_month.usd_micros. Always above zero.
+    amountMicros: integer("amount_micros").notNull(),
+    // "stripe" for a top-up through Checkout.
+    source: text("source").notNull(),
+    // Makes writing a credit safe to repeat: the PaymentIntent id for Stripe.
+    idempotencyKey: text("idempotency_key").notNull().unique(),
+    stripePaymentIntentId: text("stripe_payment_intent_id"),
+    stripeCheckoutSessionId: text("stripe_checkout_session_id"),
+    stripeCustomerId: text("stripe_customer_id"),
+    // Who started the top-up.
+    createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("balance_credit_workspace_id_created_at_idx").on(table.workspaceId, table.createdAt),
+  ],
+);

@@ -69,7 +69,8 @@ import { loadFlags } from "@/lib/flags";
 import { isGitHubOutcome } from "@/lib/github";
 import { FIXED_STATUS } from "@relayrunner/providers/catalog";
 import { catalogProviders, loadProviderCatalog, providerInfo } from "@/lib/provider-catalog";
-import { isOperator } from "@/lib/roles";
+import { canManage, isOperator } from "@/lib/roles";
+import type { FlagKey } from "@relayrunner/api-types";
 import { textParam } from "@/lib/search-params";
 import { rangeOrDaysParam, type TimeRange, timeRangeParam } from "@/lib/time-range";
 import { readChoice, readFlag, saveChoice, saveFlag } from "@/lib/stored-flag";
@@ -226,6 +227,14 @@ const settingsNav = [
       { to: "/settings/general", label: "General", icon: SlidersHorizontalIcon },
       { to: "/settings/members", label: "Members", icon: UsersIcon },
       { to: "/settings/plan", label: "Plan", icon: GaugeIcon },
+      // Partner compute's prepaid balance: owners and admins, behind its flag.
+      {
+        to: "/settings/balance",
+        label: "Balance",
+        icon: WalletIcon,
+        flag: "provider-api",
+        managers: true,
+      },
     ],
   },
   {
@@ -243,7 +252,13 @@ const settingsNav = [
       { to: "/settings/agents", label: "Agents", icon: BotIcon },
     ],
   },
-] as const satisfies { label: string; items: NavItem[] }[];
+] as const satisfies {
+  label: string;
+  items: SettingsNavItem[];
+}[];
+
+/** A settings page that shows only while its flag is on, or only to owners and admins. */
+type SettingsNavItem = NavItem & { flag?: FlagKey; managers?: boolean };
 
 // The provider console's pages, shown in place of the workspace nav under /provider.
 const providerNav = [
@@ -635,6 +650,9 @@ function OwnerPending({ current }: { current: CurrentWorkspace }) {
 
 /** Takes the sidebar's place under /settings: the workspace's pages, then the user's own. */
 function SettingsNav({ workspace }: { workspace: { name: string; logo: string | null } }) {
+  const { flags, current } = Route.useRouteContext();
+  const shown = (item: SettingsNavItem) =>
+    (!item.flag || flags[item.flag]) && (!item.managers || canManage(current.role));
   return (
     <div className="grid gap-5 px-1">
       <Link
@@ -651,7 +669,7 @@ function SettingsNav({ workspace }: { workspace: { name: string; logo: string | 
       <nav aria-label="Settings" className="flex flex-col gap-5">
         {settingsNav.map((group) => (
           <NavGroup key={group.label} label={group.label}>
-            {group.items.map((item) => (
+            {group.items.filter(shown).map((item) => (
               <NavLink key={item.to} item={item} collapsed={false} />
             ))}
           </NavGroup>

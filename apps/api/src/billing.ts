@@ -9,7 +9,8 @@ import {
   subscriptionPlan,
 } from "@relayrunner/billing";
 import { and, eq, ne, or, sql } from "drizzle-orm";
-import { isMissingTable, schema, type Db } from "./db/index.ts";
+import { onTopUpSession } from "./balance.ts";
+import { schema, type Db } from "./db/index.ts";
 import type { Env } from "./env.ts";
 import { log } from "./log.ts";
 import { setWorkspacePlan } from "./workspace-plan.ts";
@@ -22,29 +23,6 @@ const idOf = (value: string | { id: string } | null) =>
 
 /** Marks workspace_plan rows a subscription wrote, so ending it never clears an operator's plan. */
 const STRIPE_REASON = "stripe";
-
-/** The workspace's Stripe customer id, or null. Null until the table's migration has run. */
-export async function stripeCustomerId(db: Db, workspaceId: string): Promise<string | null> {
-  try {
-    const [row] = await db
-      .select({ id: table.stripeCustomerId })
-      .from(table)
-      .where(eq(table.workspaceId, workspaceId))
-      .limit(1);
-    return row?.id ?? null;
-  } catch (error) {
-    if (isMissingTable(error)) return null;
-    throw error;
-  }
-}
-
-/** Saves the workspace's customer, keeping any subscription already recorded. */
-export async function saveStripeCustomer(db: Db, workspaceId: string, customerId: string) {
-  await db
-    .insert(table)
-    .values({ workspaceId, stripeCustomerId: customerId, updatedAt: new Date() })
-    .onConflictDoNothing({ target: table.workspaceId });
-}
 
 /**
  * Brings the workspace up to date with the subscription as Stripe has it now. Reads it fresh rather
@@ -125,16 +103,25 @@ async function subscriptionWorkspace(
   return row?.id ?? null;
 }
 
-/** The webhook's handlers for the events that change a workspace's plan. */
+/**
+ * The webhook's handlers: the events that change a workspace's plan, and finished balance top-ups
+ * (src/balance.ts). A card top-up is paid when its Checkout completes; the async event covers a
+ * payment that settles later.
+ */
 export function stripeHandlers(env: Env, db: Db): Record<string, StripeHandler> {
   const sync = async (id: string | null) => {
     if (id) await syncSubscription(await stripeClient(env), db, id);
   };
   const onSubscription = (event: StripeEvent) =>
     sync((event.data.object as Stripe.Subscription).id);
+  const onCheckout = async (event: StripeEvent) => {
+    const session = event.data.object as Stripe.Checkout.Session;
+    if (session.mode === "payment") await onTopUpSession(await stripeClient(env), db, session);
+    else await sync(idOf(session.subscription));
+  };
   return {
-    "checkout.session.completed": (event) =>
-      sync(idOf((event.data.object as Stripe.Checkout.Session).subscription)),
+    "checkout.session.completed": onCheckout,
+    "checkout.session.async_payment_succeeded": onCheckout,
     "customer.subscription.created": onSubscription,
     "customer.subscription.updated": onSubscription,
     "customer.subscription.deleted": onSubscription,

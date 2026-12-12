@@ -207,7 +207,13 @@ fn claim_failed(reason: String) -> Error {
 /// side, so it tries `wslview` (wslu) and then Windows' own URL handler, which work only while WSL
 /// interop is on.
 pub fn open_browser(url: &str) {
-    for (command, args) in browser_openers(cfg!(target_os = "macos"), crate::sys::is_wsl()) {
+    // Windows' own URL handler: `start` would need cmd.exe and its quoting.
+    let openers = if cfg!(windows) {
+        vec![("rundll32.exe", &["url.dll,FileProtocolHandler"][..])]
+    } else {
+        browser_openers(cfg!(target_os = "macos"), crate::sys::is_wsl())
+    };
+    for (command, args) in openers {
         let started = std::process::Command::new(command)
             .args(args)
             .arg(url)

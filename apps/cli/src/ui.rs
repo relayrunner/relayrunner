@@ -180,8 +180,22 @@ pub struct Choice {
 }
 
 /// Puts the terminal into character-at-a-time mode until dropped.
+#[cfg(unix)]
 pub(crate) struct RawMode(libc::termios);
 
+/// Puts the console into character-at-a-time mode until dropped.
+#[cfg(windows)]
+pub(crate) struct RawMode(#[allow(dead_code)] crate::win::ConsoleMode);
+
+#[cfg(windows)]
+impl RawMode {
+    /// Keys one at a time, unechoed, with Ctrl-C as a key rather than a signal.
+    pub(crate) fn start() -> Option<RawMode> {
+        crate::win::raw_mode().map(RawMode)
+    }
+}
+
+#[cfg(unix)]
 impl RawMode {
     /// Keys one at a time, unechoed, with Ctrl-C as a key rather than a signal.
     pub(crate) fn start() -> Option<RawMode> {
@@ -200,6 +214,7 @@ impl RawMode {
     }
 }
 
+#[cfg(unix)]
 impl Drop for RawMode {
     fn drop(&mut self) {
         // SAFETY: as above.
