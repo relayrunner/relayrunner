@@ -16,14 +16,49 @@ use tokio::process::Command;
 
 const JOB_STATE: [&str; 4] = ["_work", ".runner", ".credentials", ".credentials_rsaparams"];
 // Only what the runner needs, so the CLI's own secrets don't reach workflow steps.
-const RUNNER_ENV: [&str; 8] = [
+#[cfg(unix)]
+const RUNNER_ENV: &[&str] = &[
     "HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "TMPDIR", "SHELL",
+];
+// Windows programs, the runner's .NET and PowerShell among them, need these to start.
+#[cfg(windows)]
+const RUNNER_ENV: &[&str] = &[
+    "ALLUSERSPROFILE",
+    "APPDATA",
+    "CommonProgramFiles",
+    "CommonProgramFiles(x86)",
+    "CommonProgramW6432",
+    "COMPUTERNAME",
+    "ComSpec",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "LOCALAPPDATA",
+    "NUMBER_OF_PROCESSORS",
+    "OS",
+    "Path",
+    "PATHEXT",
+    "PROCESSOR_ARCHITECTURE",
+    "PROCESSOR_IDENTIFIER",
+    "ProgramData",
+    "ProgramFiles",
+    "ProgramFiles(x86)",
+    "ProgramW6432",
+    "PSModulePath",
+    "PUBLIC",
+    "SystemDrive",
+    "SystemRoot",
+    "TEMP",
+    "TMP",
+    "USERDOMAIN",
+    "USERNAME",
+    "USERPROFILE",
+    "windir",
 ];
 
 /// Where a job's runner runs.
 #[derive(Clone, Debug)]
 pub enum Launcher {
-    /// A slot's runner directory, holding run.sh.
+    /// A slot's runner directory, holding run.sh (run.cmd on Windows).
     Host(PathBuf),
     Vm(Arc<Isolation>),
 }
@@ -79,7 +114,7 @@ pub async fn run(
                 return;
             }
             clean(dir).await;
-            command = Command::new(dir.join("run.sh"));
+            command = Command::new(dir.join(crate::install::RUN_SCRIPT));
             command
                 .args(["--jitconfig", &run.jit_config])
                 .current_dir(dir);
@@ -173,8 +208,7 @@ pub async fn run(
             match status {
                 Ok(s) if s.success() => (update(JobState::Finished, None, usage), true),
                 Ok(s) => {
-                    use std::os::unix::process::ExitStatusExt;
-                    let message = match s.signal() {
+                    let message = match stop_signal(&s) {
                         Some(sig) => format!("The runner was stopped by {}", signal_name(sig)),
                         None => format!("The runner exited with {}", s.code().unwrap_or(-1)),
                     };
@@ -217,6 +251,18 @@ pub async fn run(
     report(result);
 }
 
+#[cfg(unix)]
+fn stop_signal(status: &std::process::ExitStatus) -> Option<i32> {
+    std::os::unix::process::ExitStatusExt::signal(status)
+}
+
+/// Windows processes end with a code, never a signal.
+#[cfg(not(unix))]
+fn stop_signal(_: &std::process::ExitStatus) -> Option<i32> {
+    None
+}
+
+#[cfg(unix)]
 fn signal_name(sig: i32) -> String {
     match sig {
         libc::SIGINT => "SIGINT".into(),
@@ -225,6 +271,11 @@ fn signal_name(sig: i32) -> String {
         libc::SIGHUP => "SIGHUP".into(),
         other => format!("signal {other}"),
     }
+}
+
+#[cfg(not(unix))]
+fn signal_name(sig: i32) -> String {
+    format!("signal {sig}")
 }
 
 /// The runner's output, line by line with `prefix`, to stderr when stdout carries events. On
@@ -279,11 +330,12 @@ async fn clean(dir: &Path) {
     .await;
 }
 
-/// A symlink to our pid, the same lock older (TypeScript) versions take. A lock left by a process
-/// that has exited is taken over.
+/// A symlink to our pid, the same lock older (TypeScript) versions take; on Windows, where a
+/// symlink needs extra rights, a file holding it. A lock left by a process that has exited is
+/// taken over.
 pub fn take_lock(lock: &Path) -> bool {
     for _ in 0..2 {
-        match std::os::unix::fs::symlink(std::process::id().to_string(), lock) {
+        match create_lock(lock, &std::process::id().to_string()) {
             Ok(()) => return true,
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 if lock_holder(lock).is_some() {
@@ -297,14 +349,47 @@ pub fn take_lock(lock: &Path) -> bool {
     false
 }
 
+#[cfg(unix)]
+fn create_lock(lock: &Path, pid: &str) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(pid, lock)
+}
+
+#[cfg(not(unix))]
+fn create_lock(lock: &Path, pid: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(lock)?;
+    file.write_all(pid.as_bytes())
+}
+
+#[cfg(unix)]
+fn read_lock(lock: &Path) -> Option<String> {
+    Some(std::fs::read_link(lock).ok()?.to_str()?.to_owned())
+}
+
+#[cfg(not(unix))]
+fn read_lock(lock: &Path) -> Option<String> {
+    std::fs::read_to_string(lock).ok()
+}
+
 /// The pid of the live process holding a lock, or None.
 pub fn lock_holder(lock: &Path) -> Option<i32> {
-    let pid: i32 = std::fs::read_link(lock).ok()?.to_str()?.parse().ok()?;
+    let pid: i32 = read_lock(lock)?.trim().parse().ok()?;
+    (pid > 0 && process_alive(pid)).then_some(pid)
+}
+
+#[cfg(unix)]
+fn process_alive(pid: i32) -> bool {
     // SAFETY: kill with signal 0 only checks the process exists.
-    let alive = pid > 0
-        && (unsafe { libc::kill(pid, 0) } == 0
-            || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM));
-    alive.then_some(pid)
+    (unsafe { libc::kill(pid, 0) }) == 0
+        || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+#[cfg(windows)]
+fn process_alive(pid: i32) -> bool {
+    crate::win::process_alive(pid as u32)
 }
 
 #[cfg(test)]
@@ -336,7 +421,7 @@ mod tests {
         assert_eq!(lock_holder(&lock), Some(std::process::id() as i32));
         assert!(!take_lock(&lock));
         std::fs::remove_file(&lock).unwrap();
-        std::os::unix::fs::symlink("999999999", &lock).unwrap();
+        create_lock(&lock, "999999999").unwrap();
         assert!(take_lock(&lock));
         std::fs::remove_dir_all(&dir).unwrap();
     }

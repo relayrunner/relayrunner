@@ -205,12 +205,17 @@ fn claim_failed(reason: String) -> Error {
 
 /// Best effort: when no browser opens, the link is on screen.
 pub fn open_browser(url: &str) {
-    let command = if cfg!(target_os = "macos") {
-        "open"
+    let mut command = if cfg!(target_os = "macos") {
+        std::process::Command::new("open")
+    } else if cfg!(windows) {
+        // Windows' own URL handler: `start` would need cmd.exe and its quoting.
+        let mut command = std::process::Command::new("rundll32.exe");
+        command.arg("url.dll,FileProtocolHandler");
+        command
     } else {
-        "xdg-open"
+        std::process::Command::new("xdg-open")
     };
-    let _ = std::process::Command::new(command)
+    let _ = command
         .arg(url)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())

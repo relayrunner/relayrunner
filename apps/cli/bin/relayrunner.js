@@ -5,16 +5,17 @@
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 
-const PLATFORMS = ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"];
+const PLATFORMS = ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win32-x64"];
 const platform = `${process.platform}-${process.arch}`;
+const file = process.platform === "win32" ? "relayrunner.exe" : "relayrunner";
 
 function binary() {
   if (!PLATFORMS.includes(platform)) {
-    console.error("relayrunner runs on macOS and Linux, on x64 or arm64.");
+    console.error("relayrunner runs on macOS and Linux (x64 or arm64) and Windows (x64).");
     process.exit(1);
   }
   try {
-    return createRequire(import.meta.url).resolve(`@relayrunner/cli-${platform}/relayrunner`);
+    return createRequire(import.meta.url).resolve(`@relayrunner/cli-${platform}/${file}`);
   } catch {
     console.error(
       `relayrunner's binary for ${platform} isn't installed. Reinstall without --omit=optional or --no-optional.`,

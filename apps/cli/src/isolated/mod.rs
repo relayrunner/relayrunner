@@ -233,13 +233,11 @@ impl DebugLog {
             text = text.replace(&home, "~");
         }
         let line = format!("{} {text}\n", crate::events::now_iso());
-        use std::os::unix::fs::OpenOptionsExt;
-        if let Ok(mut file) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .mode(0o600)
-            .open(&self.path)
-        {
+        let mut options = std::fs::OpenOptions::new();
+        options.create(true).append(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        if let Ok(mut file) = options.open(&self.path) {
             let _ = file.write_all(line.as_bytes());
         }
     }
@@ -910,6 +908,8 @@ mod tests {
         );
     }
 
+    // VMs run only on macOS and Linux; Windows refuses isolation before any of this runs.
+    #[cfg(unix)]
     #[test]
     fn names_containers_and_builds_run_args() {
         assert_eq!(container_name("RT_1.ab"), "relayrunner-rt-1-ab");
@@ -961,7 +961,7 @@ mod tests {
             let at = args.iter().position(|a| a == "--mount").unwrap();
             format!("{} {}", args[at + 1], args[at + 3])
         };
-        let dir = home.join("acme/app").display().to_string();
+        let dir = home.join("acme").join("app").display().to_string();
         assert_eq!(
             mount(&saving),
             format!("type=bind,source={dir},target=/relayrunner/shared RELAYRUNNER_CACHE=save")

@@ -515,13 +515,16 @@ mod tests {
 
     #[test]
     fn saves_privately_and_reads_back() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("rr-agent-{}", std::process::id()));
         let file = dir.join("agent.json");
         save_to(&file, &session(42)).unwrap();
         assert_eq!(read_from(&file), Some(session(42)));
-        let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
         std::fs::write(&file, "{\"server\":\"s\"}").unwrap();
         assert_eq!(read_from(&file), None);
         let _ = std::fs::remove_dir_all(dir);
