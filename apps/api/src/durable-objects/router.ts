@@ -105,7 +105,7 @@ import {
   sandboxLabel,
 } from "@relayrunner/providers/sandbox";
 import { SANDBOX_TIMEOUT_MS } from "../routing/sandbox-runner.ts";
-import { apiProviderPick } from "../routing/api-provider-pick.ts";
+import { apiProviderPick, ProviderBackoff } from "../routing/api-provider-pick.ts";
 import { claimedByQueued, type IdleAdded, queuedJobs } from "../routing/queued-jobs.ts";
 import { FULL_WAIT_MS } from "../routing/modal-runner.ts";
 import { sandboxAdapter } from "../sandboxes/index.ts";
@@ -318,6 +318,8 @@ export class Router extends DurableObject<Env> {
   // The workspace's relay limits (src/routing/usage-limits.ts), read at most once a minute, and
   // its relay count, read from storage once per wake.
   private limits = new Recent<string, UsageLimits>(1);
+  // API providers that keep failing to answer get a rest before the next pick asks again.
+  private providerBackoff = new ProviderBackoff();
   private count: UsageCount | undefined;
 
   /**
@@ -1925,9 +1927,11 @@ export class Router extends DurableObject<Env> {
       const runners = this.env.PROVIDER_RUNNER;
       if (job.batch || !runners) return null;
       return apiProviderPick(this.env, db, key, { ...job, runAttempt: job.runAttempt ?? 1 }, cpus, {
-        token: async (installationId) => appInstallationToken(this.env, installationId),
-        track: (runner) => runners.getByName(runner.label).track(runner),
-        cancelUnanswered: (runner) => runners.getByName(runner.label).cancelUnanswered(runner),
+        // The workspace's shared token, held right here.
+        token: async (installationId) =>
+          (await installationTokenWithExpiry(this.env, installationId)).token,
+        start: (picked, runner) => runners.getByName(picked.label).start(picked, runner),
+        backoff: this.providerBackoff,
       });
     }
     const max = await sandboxAdapter(key).limit(db, workspaceId, this.env);

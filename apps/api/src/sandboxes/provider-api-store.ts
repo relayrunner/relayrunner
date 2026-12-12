@@ -31,11 +31,3 @@ export async function updateRequest(
     });
   }
 }
-
-export async function readRequest(db: Db, requestId: string) {
-  const [row] = await db
-    .select()
-    .from(schema.runnerRequest)
-    .where(eq(schema.runnerRequest.requestId, requestId));
-  return row ?? null;
-}

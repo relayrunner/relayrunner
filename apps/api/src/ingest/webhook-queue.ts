@@ -714,7 +714,8 @@ async function startSandboxRunner(
 }
 
 // Tells the ProviderRunner for a Provider API runner's label (src/durable-objects/provider-runner.ts)
-// what its job did. The pick already asked the provider for the runner, so nothing starts here.
+// what its job did. The pick already asked the provider for a runner; a job that queues after that
+// runner was given up on gets a fresh one from the ProviderRunner.
 async function trackProviderRunner(
   env: Env,
   message: Extract<WebhookMessage, { event: "workflow_job" }>,
@@ -734,8 +735,10 @@ async function trackProviderRunner(
       installationId: message.installationId,
       queuedAt: Number.isFinite(queuedAt) ? queuedAt : Date.parse(message.receivedAt),
     });
-  } else if (message.action === "in_progress") await runner.inProgress();
-  else if (message.action === "completed") await runner.completed(job.conclusion ?? null);
+  } else if (message.action === "in_progress")
+    await runner.inProgress(job.id, job.runnerName ?? null);
+  else if (message.action === "completed")
+    await runner.completed(job.id, job.conclusion ?? null, job.runnerName ?? null);
   return handled;
 }
 

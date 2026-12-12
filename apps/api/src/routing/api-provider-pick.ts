@@ -2,10 +2,12 @@
 // during the pick and waits for its answer, so a provider that can't take the job is skipped right
 // away instead of after the job queued on its label.
 //
-// A pick that gets a 202 answers the label; the runner's DO (src/durable-objects/provider-runner.ts)
-// then watches for it to come online, cancels it if it doesn't, and reads its usage once it's done.
-// Any other answer, or none in START_BUDGET_MS, skips the step with `refused`.
+// The Router mints the one-job runner (it holds the workspace's GitHub token) and hands it to the
+// label's ProviderRunner (src/durable-objects/provider-runner.ts), which records the request,
+// calls POST /runners and owns the runner from then on. A 202 answers the label; any other answer,
+// or none in START_BUDGET_MS, skips the step with `refused`.
 import type { SandboxProviderId } from "@relayrunner/providers/sandbox";
+import { sandboxLabel } from "@relayrunner/providers/sandbox";
 import type { Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { errorMessage } from "../errors.ts";
@@ -13,20 +15,14 @@ import { deleteRunner, type RunnerScope } from "../github/runners-api.ts";
 import { installationRunnerScope } from "../github/installations.ts";
 import { log } from "../log.ts";
 import { mintRepoFirst } from "./repo-runner.ts";
-import { memoryFor, SANDBOX_TIMEOUT_MS } from "./sandbox-runner.ts";
 import { newRouteId, type ProviderRefusal } from "./routing.ts";
-import { sandboxLabel } from "@relayrunner/providers/sandbox";
-import {
-  newRequestId,
-  providerApiAdapter,
-  type ProviderApiAccount,
-  startRunner,
-} from "../sandboxes/provider-api.ts";
-import { recordRequest, updateRequest } from "../sandboxes/provider-api-store.ts";
-import type { SandboxSpec } from "../sandboxes/adapter.ts";
+import { providerApiAdapter, type ProviderApiAccount } from "../sandboxes/provider-api.ts";
 
-/** The job a pick asks a runner for. */
-export interface ApiPickJob {
+/** The job a label was picked for, and the size picked. */
+export interface LabelJob {
+  provider: SandboxProviderId;
+  label: string;
+  cpus: number;
   workspaceId: string;
   installationId: number;
   repositoryId: number;
@@ -35,33 +31,37 @@ export interface ApiPickJob {
   runAttempt: number;
 }
 
-/** What the runner's DO needs to watch a runner the provider accepted. */
-export interface TrackedRunner extends ApiPickJob {
-  provider: SandboxProviderId;
-  requestId: string;
-  label: string;
+/** A one-job GitHub runner minted for the label. The JIT config is never stored. */
+export interface MintedRunner {
   runnerId: number;
   scope: RunnerScope;
-  rate: string;
-  acceptedAt: number;
+  jitConfig: string;
 }
 
-/** Why a runner that never got going is cancelled: no answer to the start in time. */
-export interface NoAnswer extends ApiPickJob {
-  provider: SandboxProviderId;
-  requestId: string;
-  label: string;
-}
+export type StartAnswer = { ok: true; rate: string } | { ok: false; refused: ProviderRefusal };
 
-export interface ApiPickDeps {
-  token: (installationId: number) => Promise<string>;
-  track: (runner: TrackedRunner) => Promise<void>;
-  cancelUnanswered: (runner: NoAnswer) => Promise<void>;
-  account?: (env: Env, db: Db, workspaceId: string) => Promise<ProviderApiAccount | null>;
-  mint?: typeof mintRepoFirst;
-  start?: typeof startRunner;
-  removeRunner?: typeof deleteRunner;
-  now?: () => number;
+/** Mints a one-job runner on the label, registered on the job's repo like every RelayRunner runner. */
+export async function mintLabelRunner(
+  db: Db,
+  token: string,
+  job: Pick<LabelJob, "installationId" | "repo" | "label">,
+  name: string,
+  mint: typeof mintRepoFirst = mintRepoFirst,
+): Promise<MintedRunner> {
+  const minted = await mint(
+    token,
+    job.repo,
+    { name, labels: [job.label] },
+    {
+      fallbackScope: () => installationRunnerScope(db, job.installationId, job.repo),
+      log: { msg: "provider runner registered on the org", label: job.label },
+    },
+  );
+  return {
+    runnerId: minted.jit.runnerId,
+    scope: minted.scope,
+    jitConfig: minted.jit.encodedJitConfig,
+  };
 }
 
 /** What a refused POST /runners means to the Router: an outcome, and the code the provider gave. */
@@ -81,6 +81,48 @@ export function startRefusal(status: number | null, body: unknown): ProviderRefu
   };
 }
 
+// After this many failures in a row (no answer, an error, a refused key), the Router stops asking
+// the provider for a while, so an outage doesn't cost every pick the 10-second wait.
+const BACKOFF_AFTER = 3;
+const BACKOFF_FIRST_MS = 60_000;
+const BACKOFF_MAX_MS = 10 * 60_000;
+
+/** Failures in a row per provider, in the Router's memory: lost on restart, which is fine. */
+export class ProviderBackoff {
+  private state = new Map<string, { failures: number; until: number }>();
+
+  blocked(provider: string, now = Date.now()) {
+    return (this.state.get(provider)?.until ?? 0) > now;
+  }
+
+  record(provider: string, refused: ProviderRefusal | null, now = Date.now()) {
+    const failed =
+      refused !== null &&
+      (refused.outcome === "no_answer" ||
+        refused.outcome === "failed" ||
+        refused.outcome === "unauthorized");
+    if (!failed) {
+      this.state.delete(provider);
+      return;
+    }
+    const failures = (this.state.get(provider)?.failures ?? 0) + 1;
+    const over = failures - BACKOFF_AFTER;
+    const until = over >= 0 ? now + Math.min(BACKOFF_FIRST_MS * 2 ** over, BACKOFF_MAX_MS) : 0;
+    this.state.set(provider, { failures, until });
+  }
+}
+
+export interface ApiPickDeps {
+  token: (installationId: number) => Promise<string>;
+  /** The label's ProviderRunner: records the request, calls the provider, owns the runner. */
+  start: (job: LabelJob, runner: MintedRunner) => Promise<StartAnswer>;
+  backoff: ProviderBackoff;
+  account?: (env: Env, db: Db, workspaceId: string) => Promise<ProviderApiAccount | null>;
+  mint?: typeof mintRepoFirst;
+  removeRunner?: typeof deleteRunner;
+  now?: () => number;
+}
+
 /**
  * Asks an API provider for a runner for the job: the label it runs on once the provider answers 202,
  * `refused` when it doesn't, or null when RelayRunner has no base URL and key for the provider.
@@ -89,7 +131,7 @@ export async function apiProviderPick(
   env: Env,
   db: Db,
   provider: SandboxProviderId,
-  job: ApiPickJob,
+  job: Omit<LabelJob, "provider" | "label" | "cpus">,
   cpus: number,
   deps: ApiPickDeps,
 ): Promise<string | { refused: ProviderRefusal } | null> {
@@ -100,26 +142,18 @@ export async function apiProviderPick(
     job.workspaceId,
   ).catch(() => null);
   if (!account) return null;
+  if (deps.backoff.blocked(provider, now()))
+    return { refused: { outcome: "failed", code: "backing_off" } };
   const label = sandboxLabel(provider, cpus, newRouteId());
-  const requestId = newRequestId();
-  const fields = { provider, requestId, label, workspaceId: job.workspaceId, repo: job.repo };
+  const picked: LabelJob = { ...job, provider, label, cpus };
+  const fields = { provider, label, workspaceId: job.workspaceId, repo: job.repo };
   const pickedAt = now();
 
   let token: string;
-  let minted: Awaited<ReturnType<typeof mintRepoFirst>>;
+  let runner: MintedRunner;
   try {
     token = await deps.token(job.installationId);
-    // On the job's repo like every runner RelayRunner mints, named by the label so it's unique
-    // before GitHub names the job.
-    minted = await (deps.mint ?? mintRepoFirst)(
-      token,
-      job.repo,
-      { name: label, labels: [label] },
-      {
-        fallbackScope: () => installationRunnerScope(db, job.installationId, job.repo),
-        log: { msg: "provider runner registered on the org", ...fields },
-      },
-    );
+    runner = await mintLabelRunner(db, token, picked, label, deps.mint);
   } catch (error) {
     // No runner to offer: the provider was never asked.
     log.warn("provider_api.start", "couldn't mint a runner for the provider", {
@@ -129,94 +163,25 @@ export async function apiProviderPick(
     return { refused: { outcome: "failed", code: "runner_unavailable" } };
   }
 
-  const spec: SandboxSpec = {
-    jitConfig: minted.jit.encodedJitConfig,
-    cpus,
-    memoryMiB: memoryFor(cpus),
-    timeoutMs: SANDBOX_TIMEOUT_MS,
-    docker: true,
-    cache: null,
-    workspaceId: job.workspaceId,
-    jobId: 0,
-    repo: job.repo,
-    runId: job.runId,
-    runAttempt: job.runAttempt,
-  };
-  await recordRequest(db, {
-    requestId,
-    provider,
-    workspaceId: job.workspaceId,
-    repositoryId: job.repositoryId,
-    repo: job.repo,
-    runId: job.runId,
-    runAttempt: job.runAttempt,
-    label,
-    githubRunnerId: minted.jit.runnerId,
-    cpus,
-    memoryGb: Math.round(spec.memoryMiB / 1024),
-    maxRuntimeSeconds: Math.floor(spec.timeoutMs / 1000),
-    customer: account.customer,
-    state: "requested",
-    requestedAt: new Date(pickedAt),
-  }).catch((error: unknown) =>
-    log.warn("provider_api.record_failed", "couldn't record a runner request", {
+  const answer = await deps.start(picked, runner).catch((error: unknown): StartAnswer => {
+    // The ProviderRunner keeps its own record of the call, and cancels anything it started.
+    log.warn("provider_api.start", "provider runner call failed", {
       ...fields,
       error: errorMessage(error),
-    }),
-  );
-
-  const { answer, outcome } = await (deps.start ?? startRunner)(account, spec, { requestId });
-  const answeredAt = now();
-  const waitMs = answeredAt - pickedAt;
-  if (outcome.ok) {
-    await updateRequest(db, requestId, {
-      state: "accepted",
-      rate: outcome.rate,
-      answeredAt: new Date(answeredAt),
     });
-    await deps.track({
-      ...job,
-      provider,
-      requestId,
-      label,
-      runnerId: minted.jit.runnerId,
-      scope: minted.scope,
-      rate: outcome.rate,
-      acceptedAt: answeredAt,
-    });
-    log.info("provider_api.start", "provider accepted a runner", {
-      ...fields,
-      status: answer?.status,
-      rate: outcome.rate,
-      waitMs,
-    });
-    return label;
-  }
-
-  const refused = startRefusal(answer?.status ?? null, answer?.body ?? null);
+    return { ok: false, refused: { outcome: "failed", code: "start_failed" } };
+  });
+  deps.backoff.record(provider, answer.ok ? null : answer.refused, now());
+  if (answer.ok) return label;
   // The runner never gets a job: drop it now rather than leave it registered.
-  await (deps.removeRunner ?? deleteRunner)(token, minted.scope, minted.jit.runnerId).catch(
+  await (deps.removeRunner ?? deleteRunner)(token, runner.scope, runner.runnerId).catch(
     () => undefined,
   );
-  await updateRequest(db, requestId, {
-    state: "refused",
-    refusal: refused.code ? `${refused.outcome}:${refused.code}` : refused.outcome,
-    ...(answer && { answeredAt: new Date(answeredAt) }),
-  });
-  // No answer: the provider may have started it anyway, so it's told to stop (and retried).
-  if (refused.outcome === "no_answer")
-    await deps.cancelUnanswered({ ...job, provider, requestId, label }).catch((error: unknown) =>
-      log.warn("provider_api.cancel", "couldn't queue a cancel", {
-        ...fields,
-        error: errorMessage(error),
-      }),
-    );
   log.info("provider_api.start", "provider refused a runner", {
     ...fields,
-    status: answer?.status ?? null,
-    outcome: refused.outcome,
-    code: refused.code,
-    waitMs,
+    outcome: answer.refused.outcome,
+    code: answer.refused.code,
+    waitMs: now() - pickedAt,
   });
-  return { refused };
+  return { refused: answer.refused };
 }

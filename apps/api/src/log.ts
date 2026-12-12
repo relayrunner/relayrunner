@@ -187,6 +187,7 @@ const API_EVENTS = [
   "provider_api.cancel",
   "provider_api.not_online",
   "provider_api.record_failed",
+  "provider_api.stale",
   ...BILLING_EVENTS,
 ] as const;
 

@@ -2,8 +2,12 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { createDb, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { createTestEnv } from "../testing.ts";
-import { readRequest } from "../sandboxes/provider-api-store.ts";
-import { apiProviderPick, type ApiPickDeps, startRefusal } from "./api-provider-pick.ts";
+import {
+  apiProviderPick,
+  type ApiPickDeps,
+  ProviderBackoff,
+  startRefusal,
+} from "./api-provider-pick.ts";
 
 const job = {
   workspaceId: "w1",
@@ -25,8 +29,6 @@ describe("apiProviderPick", () => {
   let env: Env;
   let db: Db;
   let deps: ApiPickDeps & {
-    track: ReturnType<typeof vi.fn>;
-    cancelUnanswered: ReturnType<typeof vi.fn>;
     start: ReturnType<typeof vi.fn>;
     removeRunner: ReturnType<typeof vi.fn>;
     mint: ReturnType<typeof vi.fn>;
@@ -40,70 +42,54 @@ describe("apiProviderPick", () => {
     deps = {
       token: async () => "ghs_test",
       account: async () => account,
-      mint: vi.fn(async () => ({ scope, jit: { runnerId: 5, encodedJitConfig: "jit" } })),
+      mint: vi.fn(async () => ({
+        scope,
+        jit: { runnerId: 5, encodedJitConfig: "jit" },
+      })),
       start: vi.fn(),
       removeRunner: vi.fn(async () => undefined),
-      track: vi.fn(async () => undefined),
-      cancelUnanswered: vi.fn(async () => undefined),
+      backoff: new ProviderBackoff(),
     } as never;
   });
 
-  const requestOf = () => deps.start.mock.calls[0]![2].requestId as string;
-
-  test("answers the label once the provider accepts, and has its runner watched", async () => {
-    deps.start.mockResolvedValue({
-      answer: { status: 202, body: { rate: "mock-2vcpu-linux" } },
-      outcome: { ok: true, rate: "mock-2vcpu-linux", runnerId: null },
-    });
+  test("answers the label once the label's runner object says the provider accepted", async () => {
+    deps.start.mockResolvedValue({ ok: true, rate: "mock-2vcpu-linux" });
 
     const pick = await apiProviderPick(env, db, "mock", job, 2, deps);
 
     expect(pick).toMatch(/^relayrunner-mock-2cpu-[0-9a-f]{12}$/);
     expect(deps.mint.mock.calls[0]![2]).toEqual({ name: pick, labels: [pick] });
-    expect(deps.track).toHaveBeenCalledWith(
-      expect.objectContaining({ label: pick, runnerId: 5, rate: "mock-2vcpu-linux", scope }),
+    expect(deps.start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        label: pick,
+        provider: "mock",
+        cpus: 2,
+        runId: 100,
+      }),
+      { runnerId: 5, scope, jitConfig: "jit" },
     );
-    expect(await readRequest(db, requestOf())).toMatchObject({
-      state: "accepted",
-      rate: "mock-2vcpu-linux",
-      label: pick,
-      githubRunnerId: 5,
-      cpus: 2,
-      customer: "cus_1",
-    });
     expect(deps.removeRunner).not.toHaveBeenCalled();
   });
 
-  test("skips the step when the provider is full, and drops the runner", async () => {
+  test("skips the step when the provider refuses, and drops the runner", async () => {
     deps.start.mockResolvedValue({
-      answer: { status: 429, body: { error: { code: "at_capacity" } } },
-      outcome: { ok: false, reason: "full", message: "full" },
+      ok: false,
+      refused: { outcome: "full", code: "at_capacity" },
     });
 
     const pick = await apiProviderPick(env, db, "mock", job, 2, deps);
 
     expect(pick).toEqual({ refused: { outcome: "full", code: "at_capacity" } });
     expect(deps.removeRunner).toHaveBeenCalledWith("ghs_test", scope, 5);
-    expect(deps.track).not.toHaveBeenCalled();
-    expect(deps.cancelUnanswered).not.toHaveBeenCalled();
-    expect(await readRequest(db, requestOf())).toMatchObject({
-      state: "refused",
-      refusal: "full:at_capacity",
-    });
   });
 
-  test("cancels a runner the provider never answered for", async () => {
-    deps.start.mockResolvedValue({
-      answer: null,
-      outcome: { ok: false, reason: "error", message: "no answer" },
+  test("skips the step when the runner object can't be reached", async () => {
+    deps.start.mockRejectedValue(new Error("object reset"));
+
+    expect(await apiProviderPick(env, db, "mock", job, 2, deps)).toEqual({
+      refused: { outcome: "failed", code: "start_failed" },
     });
-
-    const pick = await apiProviderPick(env, db, "mock", job, 2, deps);
-
-    expect(pick).toEqual({ refused: { outcome: "no_answer" } });
-    expect(deps.cancelUnanswered).toHaveBeenCalledWith(
-      expect.objectContaining({ provider: "mock", requestId: requestOf() }),
-    );
+    expect(deps.removeRunner).toHaveBeenCalled();
   });
 
   test("never asks a provider RelayRunner has no key for", async () => {
@@ -120,6 +106,46 @@ describe("apiProviderPick", () => {
       refused: { outcome: "failed", code: "runner_unavailable" },
     });
     expect(deps.start).not.toHaveBeenCalled();
+  });
+
+  test("stops asking a provider that keeps not answering, without minting", async () => {
+    deps.start.mockResolvedValue({
+      ok: false,
+      refused: { outcome: "no_answer" },
+    });
+    for (let i = 0; i < 3; i++) await apiProviderPick(env, db, "mock", job, 2, deps);
+
+    expect(await apiProviderPick(env, db, "mock", job, 2, deps)).toEqual({
+      refused: { outcome: "failed", code: "backing_off" },
+    });
+    expect(deps.mint).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("ProviderBackoff", () => {
+  const noAnswer = { outcome: "no_answer" as const };
+
+  test("rests a provider after three failures in a row, doubling up to ten minutes", () => {
+    const backoff = new ProviderBackoff();
+    backoff.record("mock", noAnswer, 0);
+    backoff.record("mock", noAnswer, 0);
+    expect(backoff.blocked("mock", 0)).toBe(false);
+    backoff.record("mock", noAnswer, 0);
+    expect(backoff.blocked("mock", 59_999)).toBe(true);
+    expect(backoff.blocked("mock", 60_000)).toBe(false);
+    backoff.record("mock", noAnswer, 60_000);
+    expect(backoff.blocked("mock", 60_000 + 119_999)).toBe(true);
+    for (let i = 0; i < 10; i++) backoff.record("mock", noAnswer, 0);
+    expect(backoff.blocked("mock", 600_000)).toBe(false);
+  });
+
+  test("a refusal that isn't a failure, or a success, clears it", () => {
+    const backoff = new ProviderBackoff();
+    for (let i = 0; i < 3; i++) backoff.record("mock", noAnswer, 0);
+    backoff.record("mock", null, 1);
+    expect(backoff.blocked("mock", 1)).toBe(false);
+    for (let i = 0; i < 3; i++) backoff.record("mock", { outcome: "full" }, 0);
+    expect(backoff.blocked("mock", 0)).toBe(false);
   });
 });
 

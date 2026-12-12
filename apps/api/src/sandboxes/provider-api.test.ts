@@ -188,4 +188,15 @@ describe("reads and cancel", () => {
     expect(await runnerUsage(account, "req_1", fetcher)).toBe(null);
     expect(calls[0].url).toBe("https://mock.example.com/v1/runners/req_1/usage");
   });
+
+  it("ignores an answer body over 64 KB", async () => {
+    const big = JSON.stringify({
+      status: "final",
+      rate: "r",
+      billed_seconds: 1,
+      pad: "x".repeat(70_000),
+    });
+    const { fetcher } = fake(new Response(big, { status: 200 }));
+    expect(await runnerUsage(account, "req_1", fetcher)).toBe(null);
+  });
 });

@@ -1772,7 +1772,10 @@ export const runnerRequest = sqliteTable(
     refusal: text("refusal"),
     /** The rate the 202 named, a ceiling for what it bills. */
     rate: text("rate"),
-    cancelReason: text("cancel_reason", { enum: ["not_online", "job_cancelled", "job_taken"] }),
+    /** not_needed: no job queued on the label in time; a later job gets a runner of its own. */
+    cancelReason: text("cancel_reason", {
+      enum: ["not_online", "not_needed", "job_cancelled", "job_taken"],
+    }),
     /** When the provider confirmed the cancel (200 or 404). */
     cancelledAt: integer("cancelled_at", { mode: "timestamp_ms" }),
     /** The provider's last usage read, as it answered. */

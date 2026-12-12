@@ -104,6 +104,34 @@ export function startBody(
 
 type Fetch = typeof fetch;
 
+// The most of a provider's answer RelayRunner reads: every answer in the guide is a few hundred
+// bytes, and a larger one is cut off (and then fails to parse) rather than held in memory.
+const MAX_BODY_BYTES = 64 * 1024;
+
+async function boundedText(response: Response, max: number) {
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  while (size <= max) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    size += value.byteLength;
+  }
+  if (size > max) {
+    await reader.cancel().catch(() => undefined);
+    return "";
+  }
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
 interface ApiError {
   error?: { code?: string; message?: string };
 }
@@ -174,7 +202,7 @@ async function send(
     ...(options.body !== undefined && { body: JSON.stringify(options.body) }),
     signal,
   });
-  const text = await response.text();
+  const text = await boundedText(response, MAX_BODY_BYTES);
   let body: unknown = null;
   try {
     body = text ? JSON.parse(text) : null;
@@ -248,10 +276,13 @@ export async function runnerStatus(
   return (body as { status: RunnerStatus }).status;
 }
 
+/** Why RelayRunner cancels a runner (DELETE /runners/{id}). */
+export type CancelReason = "not_online" | "not_needed" | "job_cancelled" | "job_taken";
+
 export async function cancelRunner(
   account: ProviderApiAccount,
   requestId: string,
-  reason: "not_online" | "job_cancelled" | "job_taken",
+  reason: CancelReason,
   fetcher: Fetch = fetch,
 ) {
   const { status } = await call(fetcher, account, "DELETE", `/runners/${requestId}`, {
