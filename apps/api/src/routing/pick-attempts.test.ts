@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
   afterAttempt,
+  claimedJobId,
   MAX_ATTEMPTS,
   MAX_TRANSIENT_RETRIES,
   pickJobIdFromRunnerName,
@@ -51,5 +52,23 @@ describe("transient retries", () => {
     for (let retry = 1; retry <= MAX_TRANSIENT_RETRIES; retry++)
       total += transientRetryDelayMs(retry);
     expect(total).toBeGreaterThanOrEqual(18 * 60_000);
+  });
+});
+
+describe("claimedJobId", () => {
+  const withJob = (job: unknown) => ({ job });
+
+  test("reads the claimed job's check run id from the job context", () => {
+    expect(claimedJobId(withJob({ t: 2, d: [{ k: "check_run_id", v: { t: 4, n: 4242 } }] }))).toBe(
+      4242,
+    );
+    expect(claimedJobId(withJob({ t: 2, d: [{ k: "check_run_id", v: "4242" }] }))).toBe(4242);
+  });
+
+  test("is null when the message doesn't say", () => {
+    expect(claimedJobId({})).toBeNull();
+    expect(claimedJobId(null)).toBeNull();
+    expect(claimedJobId(withJob({ t: 2, d: [{ k: "status", v: "success" }] }))).toBeNull();
+    expect(claimedJobId(withJob({ t: 2, d: [{ k: "check_run_id", v: "" }] }))).toBeNull();
   });
 });

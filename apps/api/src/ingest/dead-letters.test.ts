@@ -235,13 +235,13 @@ describe("/api/admin/webhooks", () => {
 });
 
 describe("dead letter growth alert", () => {
-  test("alerts at the threshold, and posts to the webhook when one is set", async () => {
+  test("alerts at the threshold, and posts to the ops Slack", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const post = vi.fn(async () => new Response(null, { status: 204 }));
     const env = {
       ...base,
       DEAD_LETTER_ALERT_THRESHOLD: "2",
-      DEAD_LETTER_ALERT_WEBHOOK_URL: "https://hooks.example/alert",
+      OPERATOR_SLACK_WEBHOOK_URL: "https://hooks.example/alert",
     };
     await recordLastError(bucket, "ignored", { error: "x", attempts: 6, at: "" });
     await archiveDeadLetter(bucket, message("d-1"), 7);

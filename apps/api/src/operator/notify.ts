@@ -1,0 +1,102 @@
+/**
+ * Where operator notices go. Every notice for RelayRunner's own operators, problems and news alike,
+ * takes its destinations from OPERATOR_ROUTES: the ops Slack (OPERATOR_SLACK_WEBHOOK_URL), the
+ * operator inbox (OPERATOR_ALERT_EMAIL, or FEEDBACK_EMAIL for feedback, plus each operator who
+ * turned the type on in Account settings), or both. To move a kind, change its line there.
+ *
+ * Alerts to a workspace's own people (src/alerts) and the event webhooks operators subscribe to
+ * through the ops MCP server (event-webhooks.ts) aren't operator notices and don't come through here.
+ */
+import { createDb } from "../db/index.ts";
+import { type OperatorEmail, sendEmail, type EmailArgs } from "../email.ts";
+import type { Env } from "../env.ts";
+import type { DistributiveOmit } from "../machines/machines.ts";
+import { operatorRecipients } from "../notifications.ts";
+import { log } from "../log.ts";
+
+type Route = { slack: boolean; email: boolean };
+
+export const OPERATOR_ROUTES = {
+  // Problems: something of ours needs an operator, so they go to both.
+  "health-alert": { slack: true, email: true }, // failing crons and tasks (health-issues.ts)
+  "dead-letter-alert": { slack: true, email: true }, // webhook dead letters rising
+  "price-check": { slack: true, email: true }, // new prices, or a price page that stopped reading
+  feedback: { slack: true, email: true }, // from the dashboard, agents and machines
+  // News: nothing to do. Emailing one needs an email template for it first.
+  milestone: { slack: true, email: false }, // signups, installs, firsts, Mac app, evaluations, uninstalls
+  unroutable: { slack: true, email: false }, // runs that couldn't be routed
+  "usage-limit": { slack: true, email: false }, // a workspace passed its relay limit
+  outsized: { slack: true, email: false }, // a workspace routed a large share of all jobs
+  digest: { slack: true, email: false }, // the daily and weekly digests
+} as const satisfies Record<string, Route> & Record<OperatorEmail["template"], Route>;
+
+export type OperatorNotice = keyof typeof OPERATOR_ROUTES;
+
+/** Escapes text for Slack's mrkdwn, so a name can't add formatting or links. */
+export function esc(text: string) {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+/** A Slack mrkdwn link, with `|` and `>` in the URL encoded so they can't end it early. */
+export function slackLink(url: string, text: string) {
+  return `<${url.replace(/[|>]/g, encodeURIComponent)}|${esc(text)}>`;
+}
+
+/** Posts `text` to a Slack (`text`) or Discord (`content`) incoming webhook. Throws on a non-2xx. */
+export async function postToWebhook(url: string, text: string, fetcher: typeof fetch = fetch) {
+  const response = await fetcher(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ text, content: text }),
+  });
+  if (!response.ok) throw new Error(`webhook answered ${response.status}`);
+}
+
+/** The ops Slack webhook for a kind, or null when that kind doesn't go to Slack or none is set. */
+export function opsSlack(env: Pick<Env, "OPERATOR_SLACK_WEBHOOK_URL">, kind: OperatorNotice) {
+  return (OPERATOR_ROUTES[kind].slack && env.OPERATOR_SLACK_WEBHOOK_URL) || null;
+}
+
+/**
+ * Emails an operator alert, when its kind goes to email, to the team inbox (FEEDBACK_EMAIL for
+ * feedback, else OPERATOR_ALERT_EMAIL) and to each operator who asked for their own copy. Never
+ * throws.
+ */
+export async function emailOperators(env: Env, args: DistributiveOmit<OperatorEmail, "to">) {
+  if (!OPERATOR_ROUTES[args.template].email) return;
+  if (!env.EMAIL) {
+    log.warn("email.no_binding", "email not sent: no EMAIL binding", { template: args.template });
+    return;
+  }
+  const inbox = args.template === "feedback" ? env.FEEDBACK_EMAIL : env.OPERATOR_ALERT_EMAIL;
+  const recipients = new Set(inbox ? [inbox] : []);
+  try {
+    for (const to of await operatorRecipients(createDb(env.DB), args.template)) recipients.add(to);
+  } catch (error) {
+    log.error("email.operators_not_read", "operators not read", {
+      template: args.template,
+      error,
+    });
+  }
+  await Promise.all([...recipients].map((to) => sendEmail(env, { ...args, to } as EmailArgs)));
+}
+
+/**
+ * Sends a problem to everywhere its kind goes: `slack` as the Slack message, `email` as the email.
+ * Never throws; a failed post is logged and the email still goes.
+ */
+export async function notifyOperators(
+  env: Env,
+  notice: { slack: string; email: DistributiveOmit<OperatorEmail, "to"> },
+  fetcher: typeof fetch = fetch,
+) {
+  const kind = notice.email.template;
+  const url = opsSlack(env, kind);
+  await Promise.all([
+    url &&
+      postToWebhook(url, notice.slack, fetcher).catch((error) =>
+        log.error("operator.notice_not_posted", "operator notice not posted", { kind, error }),
+      ),
+    emailOperators(env, notice.email),
+  ]);
+}
