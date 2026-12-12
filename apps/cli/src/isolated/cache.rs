@@ -529,7 +529,9 @@ fn human(bytes: u64) -> String {
     }
 }
 
-#[cfg(test)]
+// Caches serve VMs, which run only on macOS and Linux. Their Docker disks are sparse there; on
+// NTFS each test disk would take its full size.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
@@ -597,8 +599,6 @@ mod tests {
         assert!(list(&root).is_empty());
     }
 
-    // Docker disks are sparse files only on macOS and Linux, where VMs run.
-    #[cfg(unix)]
     #[test]
     fn keeps_caches_within_limits() {
         let root = temp();
