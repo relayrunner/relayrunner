@@ -13,7 +13,7 @@ import { sql } from "drizzle-orm";
 import { PLANS } from "@relayrunner/billing";
 import type { PlanUsage, UsageMeter } from "@relayrunner/api-types";
 import { isMissingTable, schema, type Db } from "./db/index.ts";
-import { stripeCustomerId } from "./billing.ts";
+import { stripeCustomerId } from "./stripe-customer.ts";
 import type { Env } from "./env.ts";
 import { workspaceIdForInstallation } from "./github/installations.ts";
 import { finishedJobs } from "./ingest/job-counts.ts";

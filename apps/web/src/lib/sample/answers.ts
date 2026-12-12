@@ -53,6 +53,7 @@ import { sampleLogBucket, sampleTelemetry } from "./telemetry";
 import { sampleActivityOptions, sampleActivityPage } from "./activity";
 import { sampleJobRuns } from "./job-runs";
 import { samplePullRequests } from "./pull-requests";
+import { sampleBalance } from "./balance";
 import { sampleCheckSavings, samplePlanUsage, sampleUsageReport } from "./usage";
 import {
   sampleProviderSpend,
@@ -169,6 +170,7 @@ const ANSWERS: [RegExp, Answer][] = [
   [/^\/usage$/, (_, q) => sampleUsageReport(daysOf(q))],
   [/^\/usage\/checks$/, (_, q) => sampleCheckSavings(daysOf(q))],
   [/^\/usage\/plan$/, () => samplePlanUsage()],
+  [/^\/balance$/, () => sampleBalance()],
   [/^\/usage\/breakdown$/, (_, q) => sampleBreakdown(q, windowOf(q))],
   [/^\/usage\/flow$/, (_, q) => sampleRouterFlow(windowOf(q))],
   [/^\/usage\/pull-requests$/, (_, q) => samplePullRequests(windowOf(q), q)],
@@ -416,6 +418,9 @@ const ANSWERS: [RegExp, Answer][] = [
 // What a change answers, from the body it sent. Changes not listed go nowhere: the page keeps what
 // it shows.
 const CHANGES: [RegExp, (body: Record<string, unknown>) => unknown][] = [
+  // A top-up comes back to the Balance page instead of opening Stripe.
+  [/^\/balance\/top-up$/, () => ({ url: "/settings/balance" })],
+  [/^\/balance\/confirm$/, () => ({ credited: false })],
   // Planned sizes come back as asked.
   [/\/planned-sizes$/, (body) => ({ planned: body.jobs })],
   // A new evaluation opens the running sample.
