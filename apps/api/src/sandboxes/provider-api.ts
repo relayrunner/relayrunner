@@ -7,7 +7,8 @@
 // The provider's base URL and key come from its console (provider_api); for `mock` alone, Worker
 // vars stand in until the console has them. The Router asks for the runner during the pick
 // (src/routing/api-provider-pick.ts) and a ProviderRunner watches it after
-// (src/durable-objects/provider-runner.ts). No ledger yet: usage is saved on runner_request.
+// (src/durable-objects/provider-runner.ts), charging a runner that took its job from its final usage
+// (src/receipts.ts).
 import type { SandboxProviderId } from "@relayrunner/providers/sandbox";
 import type { Db } from "../db/index.ts";
 import type { Env } from "../env.ts";

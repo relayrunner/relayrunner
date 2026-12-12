@@ -738,8 +738,17 @@ async function trackProviderRunner(
   } else if (message.action === "in_progress")
     await runner.inProgress(job.id, job.runnerName ?? null);
   else if (message.action === "completed")
-    await runner.completed(job.id, job.conclusion ?? null, job.runnerName ?? null);
+    await runner.completed(job.id, job.conclusion ?? null, job.runnerName ?? null, {
+      startedAt: timeOf(job.startedAt),
+      completedAt: timeOf(job.completedAt),
+    });
   return handled;
+}
+
+// A time GitHub sent, as epoch ms, or null when it sent none.
+function timeOf(value: string | null | undefined) {
+  const at = value ? Date.parse(value) : NaN;
+  return Number.isFinite(at) ? at : null;
 }
 
 // When GitHub queued a job, for the pick's queued-age fields. Nothing when GitHub sent no date.

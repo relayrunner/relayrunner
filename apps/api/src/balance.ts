@@ -1,8 +1,8 @@
 // A workspace's prepaid balance (docs/stripe.md). Money goes on it through a Checkout payment, and a
 // credit is written only once Stripe confirms the payment: from the webhook, or from the return page
 // when the webhook is late. Both write through creditTopUp, keyed by the PaymentIntent id, so a
-// redelivered webhook or a race between the two credits once. The balance is the sum of the
-// credits, read when needed.
+// redelivered webhook or a race between the two credits once. Money comes off it as receipts for
+// partner runners (src/receipts.ts). The balance is the credits minus the receipts, read when needed.
 import {
   confirmTopUp,
   readTopUpSession,
@@ -20,13 +20,23 @@ const table = schema.balanceCredit;
 /** Micros in a US cent. */
 const MICROS_PER_CENT = 10_000;
 
-/** The workspace's balance, in millionths of a US dollar. */
+/**
+ * The workspace's balance, in millionths of a US dollar: its credits minus its receipts. Below zero
+ * when a charge came to more than was left, since nothing holds money for a running job yet.
+ */
 export async function balanceMicros(db: Db, workspaceId: string): Promise<number> {
-  const [row] = await db
-    .select({ total: sql<number>`coalesce(sum(${table.amountMicros}), 0)` })
-    .from(table)
-    .where(eq(table.workspaceId, workspaceId));
-  return row?.total ?? 0;
+  const receipt = schema.receipt;
+  const [[credits], [charges]] = await Promise.all([
+    db
+      .select({ total: sql<number>`coalesce(sum(${table.amountMicros}), 0)` })
+      .from(table)
+      .where(eq(table.workspaceId, workspaceId)),
+    db
+      .select({ total: sql<number>`coalesce(sum(${receipt.amountMicros}), 0)` })
+      .from(receipt)
+      .where(eq(receipt.workspaceId, workspaceId)),
+  ]);
+  return (credits?.total ?? 0) - (charges?.total ?? 0);
 }
 
 /** The workspace's top-ups, newest first. */

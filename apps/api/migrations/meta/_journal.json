@@ -883,6 +883,13 @@
       "when": 1797076800000,
       "tag": "20261212120000_balance_credit",
       "breakpoints": true
+    },
+    {
+      "idx": 126,
+      "version": "6",
+      "when": 1797120000000,
+      "tag": "20261213000000_receipt",
+      "breakpoints": true
     }
   ]
 }

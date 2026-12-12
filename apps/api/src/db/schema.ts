@@ -2466,3 +2466,41 @@ export const balanceCredit = sqliteTable(
     index("balance_credit_workspace_id_created_at_idx").on(table.workspaceId, table.createdAt),
   ],
 );
+
+// What a workspace paid for a partner runner that took its job (src/receipts.ts): one row per
+// runner, keyed by its request, written by ProviderRunner once the provider reports the runner's
+// usage as final, and never updated or deleted. The amount is the provider's billed seconds at
+// sellPrice(), so a user pays from the same meter the provider invoices from. GitHub's job id and
+// times are copied as evidence only and never set an amount. The balance is a workspace's credits
+// minus its receipts, read when needed. Like balance_credit, workspaceId has no foreign key, so a
+// charge outlives a deleted workspace; an operator finds it again by githubAccountId.
+export const receipt = sqliteTable(
+  "receipt",
+  {
+    requestId: text("request_id").primaryKey(),
+    workspaceId: text("workspace_id").notNull(),
+    githubAccountId: integer("github_account_id").notNull(),
+    provider: text("provider").notNull(),
+    // The rate the provider's usage report named.
+    rate: text("rate").notNull(),
+    billedSeconds: integer("billed_seconds").notNull(),
+    // sellPrice() for the rate on the UTC day the provider accepted the runner.
+    microsPerMinute: integer("micros_per_minute").notNull(),
+    // Millionths of a US dollar: billed seconds times the price a minute, rounded up.
+    amountMicros: integer("amount_micros").notNull(),
+    // The provider's start and end, from its usage report.
+    usageStartedAt: integer("usage_started_at", { mode: "timestamp_ms" }),
+    usageEndedAt: integer("usage_ended_at", { mode: "timestamp_ms" }),
+    // Evidence from GitHub's webhooks, when they named this runner.
+    jobId: integer("job_id"),
+    jobStartedAt: integer("job_started_at", { mode: "timestamp_ms" }),
+    jobCompletedAt: integer("job_completed_at", { mode: "timestamp_ms" }),
+    acceptedAt: integer("accepted_at", { mode: "timestamp_ms" }).notNull(),
+    // Chosen once when the usage turned final, so a retried insert carries the same values.
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("receipt_workspace_id_created_at_idx").on(table.workspaceId, table.createdAt),
+    index("receipt_github_account_id_idx").on(table.githubAccountId),
+  ],
+);

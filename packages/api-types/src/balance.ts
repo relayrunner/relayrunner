@@ -11,7 +11,7 @@ export interface BalanceTopUp {
 
 /** GET /api/balance: the workspace's balance, its top-ups (newest first) and the top-up range. */
 export interface Balance {
-  /** Millionths of a US dollar. */
+  /** Millionths of a US dollar: top-ups minus partner runner charges. Can be below zero. */
   balanceMicros: number;
   topUps: BalanceTopUp[];
   /** The smallest and largest top-up, in whole US dollars. */
