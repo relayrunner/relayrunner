@@ -2,6 +2,7 @@ export * from "./account.ts";
 export * from "./admin.ts";
 export * from "./agents.ts";
 export * from "./auto-jobs.ts";
+export * from "./balance.ts";
 export * from "./breakdown.ts";
 export * from "./dead-letters.ts";
 export * from "./device.ts";

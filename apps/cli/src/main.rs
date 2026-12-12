@@ -32,6 +32,8 @@ mod ui;
 mod update_check;
 mod usage;
 mod whoami;
+#[cfg(windows)]
+mod win;
 mod workspaces;
 
 use std::sync::LazyLock;

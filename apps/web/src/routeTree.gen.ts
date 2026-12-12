@@ -47,6 +47,7 @@ import { Route as AuthedWorkspaceProvidersProviderRouteImport } from './routes/_
 import { Route as AuthedWorkspaceSettingsIndexRouteImport } from './routes/_authed/_workspace/settings.index'
 import { Route as AuthedWorkspaceSettingsAccountRouteImport } from './routes/_authed/_workspace/settings.account'
 import { Route as AuthedWorkspaceSettingsAgentsRouteImport } from './routes/_authed/_workspace/settings.agents'
+import { Route as AuthedWorkspaceSettingsBalanceRouteImport } from './routes/_authed/_workspace/settings.balance'
 import { Route as AuthedWorkspaceSettingsGeneralRouteImport } from './routes/_authed/_workspace/settings.general'
 import { Route as AuthedWorkspaceSettingsGithubRouteImport } from './routes/_authed/_workspace/settings.github'
 import { Route as AuthedWorkspaceSettingsMembersRouteImport } from './routes/_authed/_workspace/settings.members'
@@ -269,6 +270,12 @@ const AuthedWorkspaceSettingsAgentsRoute =
     path: '/settings/agents',
     getParentRoute: () => AuthedWorkspaceRoute,
   } as any)
+const AuthedWorkspaceSettingsBalanceRoute =
+  AuthedWorkspaceSettingsBalanceRouteImport.update({
+    id: '/settings/balance',
+    path: '/settings/balance',
+    getParentRoute: () => AuthedWorkspaceRoute,
+  } as any)
 const AuthedWorkspaceSettingsGeneralRoute =
   AuthedWorkspaceSettingsGeneralRouteImport.update({
     id: '/settings/general',
@@ -387,6 +394,7 @@ export interface FileRoutesByFullPath {
   '/providers/$provider': typeof AuthedWorkspaceProvidersProviderRoute
   '/settings/account': typeof AuthedWorkspaceSettingsAccountRoute
   '/settings/agents': typeof AuthedWorkspaceSettingsAgentsRoute
+  '/settings/balance': typeof AuthedWorkspaceSettingsBalanceRoute
   '/settings/general': typeof AuthedWorkspaceSettingsGeneralRoute
   '/settings/github': typeof AuthedWorkspaceSettingsGithubRoute
   '/settings/members': typeof AuthedWorkspaceSettingsMembersRoute
@@ -438,6 +446,7 @@ export interface FileRoutesByTo {
   '/providers/$provider': typeof AuthedWorkspaceProvidersProviderRoute
   '/settings/account': typeof AuthedWorkspaceSettingsAccountRoute
   '/settings/agents': typeof AuthedWorkspaceSettingsAgentsRoute
+  '/settings/balance': typeof AuthedWorkspaceSettingsBalanceRoute
   '/settings/general': typeof AuthedWorkspaceSettingsGeneralRoute
   '/settings/github': typeof AuthedWorkspaceSettingsGithubRoute
   '/settings/members': typeof AuthedWorkspaceSettingsMembersRoute
@@ -493,6 +502,7 @@ export interface FileRoutesById {
   '/_authed/_workspace/providers/$provider': typeof AuthedWorkspaceProvidersProviderRoute
   '/_authed/_workspace/settings/account': typeof AuthedWorkspaceSettingsAccountRoute
   '/_authed/_workspace/settings/agents': typeof AuthedWorkspaceSettingsAgentsRoute
+  '/_authed/_workspace/settings/balance': typeof AuthedWorkspaceSettingsBalanceRoute
   '/_authed/_workspace/settings/general': typeof AuthedWorkspaceSettingsGeneralRoute
   '/_authed/_workspace/settings/github': typeof AuthedWorkspaceSettingsGithubRoute
   '/_authed/_workspace/settings/members': typeof AuthedWorkspaceSettingsMembersRoute
@@ -547,6 +557,7 @@ export interface FileRouteTypes {
     | '/providers/$provider'
     | '/settings/account'
     | '/settings/agents'
+    | '/settings/balance'
     | '/settings/general'
     | '/settings/github'
     | '/settings/members'
@@ -598,6 +609,7 @@ export interface FileRouteTypes {
     | '/providers/$provider'
     | '/settings/account'
     | '/settings/agents'
+    | '/settings/balance'
     | '/settings/general'
     | '/settings/github'
     | '/settings/members'
@@ -652,6 +664,7 @@ export interface FileRouteTypes {
     | '/_authed/_workspace/providers/$provider'
     | '/_authed/_workspace/settings/account'
     | '/_authed/_workspace/settings/agents'
+    | '/_authed/_workspace/settings/balance'
     | '/_authed/_workspace/settings/general'
     | '/_authed/_workspace/settings/github'
     | '/_authed/_workspace/settings/members'
@@ -951,6 +964,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedWorkspaceSettingsAgentsRouteImport
       parentRoute: typeof AuthedWorkspaceRoute
     }
+    '/_authed/_workspace/settings/balance': {
+      id: '/_authed/_workspace/settings/balance'
+      path: '/settings/balance'
+      fullPath: '/settings/balance'
+      preLoaderRoute: typeof AuthedWorkspaceSettingsBalanceRouteImport
+      parentRoute: typeof AuthedWorkspaceRoute
+    }
     '/_authed/_workspace/settings/general': {
       id: '/_authed/_workspace/settings/general'
       path: '/settings/general'
@@ -1101,6 +1121,7 @@ interface AuthedWorkspaceRouteChildren {
   AuthedWorkspaceProvidersProviderRoute: typeof AuthedWorkspaceProvidersProviderRoute
   AuthedWorkspaceSettingsAccountRoute: typeof AuthedWorkspaceSettingsAccountRoute
   AuthedWorkspaceSettingsAgentsRoute: typeof AuthedWorkspaceSettingsAgentsRoute
+  AuthedWorkspaceSettingsBalanceRoute: typeof AuthedWorkspaceSettingsBalanceRoute
   AuthedWorkspaceSettingsGeneralRoute: typeof AuthedWorkspaceSettingsGeneralRoute
   AuthedWorkspaceSettingsGithubRoute: typeof AuthedWorkspaceSettingsGithubRoute
   AuthedWorkspaceSettingsMembersRoute: typeof AuthedWorkspaceSettingsMembersRoute
@@ -1144,6 +1165,7 @@ const AuthedWorkspaceRouteChildren: AuthedWorkspaceRouteChildren = {
   AuthedWorkspaceProvidersProviderRoute: AuthedWorkspaceProvidersProviderRoute,
   AuthedWorkspaceSettingsAccountRoute: AuthedWorkspaceSettingsAccountRoute,
   AuthedWorkspaceSettingsAgentsRoute: AuthedWorkspaceSettingsAgentsRoute,
+  AuthedWorkspaceSettingsBalanceRoute: AuthedWorkspaceSettingsBalanceRoute,
   AuthedWorkspaceSettingsGeneralRoute: AuthedWorkspaceSettingsGeneralRoute,
   AuthedWorkspaceSettingsGithubRoute: AuthedWorkspaceSettingsGithubRoute,
   AuthedWorkspaceSettingsMembersRoute: AuthedWorkspaceSettingsMembersRoute,

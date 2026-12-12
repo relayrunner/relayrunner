@@ -9,4 +9,14 @@ export {
   verifyStripeEvent,
 } from "./webhook.ts";
 export { checkoutUrl, createCustomer, portalUrl, subscriptionPlan } from "./checkout.ts";
+export {
+  checkTopUpAmount,
+  type ConfirmedTopUp,
+  confirmTopUp,
+  readTopUpSession,
+  TOP_UP_MAX_CENTS,
+  TOP_UP_MIN_CENTS,
+  type TopUpRefusal,
+  topUpCheckoutUrl,
+} from "./top-up.ts";
 export { isPlanId, PLAN_IDS, PLANS, type Plan, type PlanId, type PlanLimits } from "./plans.ts";

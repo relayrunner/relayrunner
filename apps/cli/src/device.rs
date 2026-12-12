@@ -7,10 +7,14 @@ use crate::sys;
 pub async fn detect() -> Device {
     let mut device = if cfg!(target_os = "macos") {
         mac().await
+    } else if cfg!(windows) {
+        windows().await
     } else {
         linux().await
     };
-    let chip = if cfg!(target_os = "macos") {
+    let chip = if cfg!(windows) {
+        device.chip.take()
+    } else if cfg!(target_os = "macos") {
         sys::run("sysctl", &["-n", "machdep.cpu.brand_string"]).await
     } else {
         sys::read("/proc/cpuinfo").and_then(|text| {
@@ -137,6 +141,64 @@ async fn linux() -> Device {
     }
 }
 
+// One PowerShell call for what Linux reads from /sys and /proc, a `key=value` line each.
+const WINDOWS_QUERY: &str = "$cs = Get-CimInstance Win32_ComputerSystem; \
+$os = Get-CimInstance Win32_OperatingSystem; \
+$en = Get-CimInstance Win32_SystemEnclosure | Select-Object -First 1; \
+$cpu = Get-CimInstance Win32_Processor | Select-Object -First 1; \
+\"vendor=$($cs.Manufacturer)\"; \"model=$($cs.Model)\"; \"family=$($cs.SystemFamily)\"; \
+\"chassis=$(@($en.ChassisTypes)[0])\"; \"os=$($os.Caption)\"; \"build=$($os.BuildNumber)\"; \
+\"cpu=$($cpu.Name)\"";
+
+async fn windows() -> Device {
+    let text = sys::run_within(
+        "powershell.exe",
+        &["-NoProfile", "-NonInteractive", "-Command", WINDOWS_QUERY],
+        std::time::Duration::from_secs(10),
+    )
+    .await;
+    windows_device(text.as_deref().unwrap_or(""))
+}
+
+/// The device from WINDOWS_QUERY's lines. The CPU's name goes in `chip`, for `detect` to clean.
+fn windows_device(text: &str) -> Device {
+    let get = |key: &str| {
+        text.lines()
+            .find_map(|l| l.trim().strip_prefix(key)?.strip_prefix('='))
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+    };
+    let vendor = get("vendor");
+    let product = get("model");
+    // Lenovo keeps the name people know in the system family, as on Linux in product_version.
+    let lenovo = vendor.is_some_and(|v| v.eq_ignore_ascii_case("lenovo"));
+    let model = if lenovo {
+        real_name(get("family")).or_else(|| real_name(product))
+    } else {
+        real_name(product)
+    };
+    let os_version = get("os").map(|caption| {
+        let name = caption.strip_prefix("Microsoft ").unwrap_or(caption);
+        match get("build") {
+            Some(build) => format!("{name} (build {build})"),
+            None => name.to_string(),
+        }
+    });
+    let vm = vm_names(vendor, product);
+    Device {
+        kind: if vm {
+            "vm"
+        } else {
+            chassis_kind(get("chassis"))
+        },
+        model: if vm { None } else { model },
+        model_id: product.map(str::to_string),
+        chip: get("cpu").map(str::to_string),
+        os_version,
+        ..Default::default()
+    }
+}
+
 async fn is_linux_vm(vendor: Option<&str>, product: Option<&str>) -> bool {
     if sys::run("systemd-detect-virt", &["--vm"])
         .await
@@ -144,6 +206,15 @@ async fn is_linux_vm(vendor: Option<&str>, product: Option<&str>) -> bool {
     {
         return true;
     }
+    vm_names(vendor, product)
+        || sys::read("/proc/cpuinfo").is_some_and(|t| {
+            t.lines()
+                .any(|l| l.starts_with("flags") && l.split_whitespace().any(|f| f == "hypervisor"))
+        })
+}
+
+/// Whether the firmware's vendor or product name is a hypervisor's.
+fn vm_names(vendor: Option<&str>, product: Option<&str>) -> bool {
     let has = |text: Option<&str>, words: &[&str]| {
         text.map(str::to_lowercase)
             .is_some_and(|t| words.iter().any(|w| t.contains(w)))
@@ -165,10 +236,7 @@ async fn is_linux_vm(vendor: Option<&str>, product: Option<&str>) -> bool {
     ) || has(
         product,
         &["virtual machine", "vmware", "virtualbox", "kvm", "hvm domu"],
-    ) || sys::read("/proc/cpuinfo").is_some_and(|t| {
-        t.lines()
-            .any(|l| l.starts_with("flags") && l.split_whitespace().any(|f| f == "hypervisor"))
-    })
+    )
 }
 
 fn chassis_kind(chassis: Option<&str>) -> &'static str {
@@ -254,6 +322,46 @@ mod tests {
             Some("Apple M3 Pro")
         );
         assert_eq!(clean_chip(Some("unknown")), None);
+    }
+
+    #[test]
+    fn reads_a_windows_device() {
+        let surface = windows_device(
+            "vendor=Microsoft Corporation\r\nmodel=Microsoft Surface Laptop, 7th Edition\r\n\
+             family=Surface\r\nchassis=9\r\nos=Microsoft Windows 11 Pro\r\nbuild=26300\r\n\
+             cpu=Intel(R) Core(TM) Ultra 7 268V\r\n",
+        );
+        assert_eq!(surface.kind, "laptop");
+        assert_eq!(
+            surface.model.as_deref(),
+            Some("Microsoft Surface Laptop, 7th Edition")
+        );
+        assert_eq!(
+            surface.os_version.as_deref(),
+            Some("Windows 11 Pro (build 26300)")
+        );
+        assert_eq!(
+            clean_chip(surface.chip.as_deref()).as_deref(),
+            Some("Intel Core Ultra 7 268V")
+        );
+
+        let thinkpad = windows_device(
+            "vendor=LENOVO\nmodel=20XWCTO1WW\nfamily=ThinkPad X1 Carbon Gen 9\nchassis=10\n",
+        );
+        assert_eq!(thinkpad.model.as_deref(), Some("ThinkPad X1 Carbon Gen 9"));
+        assert_eq!(thinkpad.model_id.as_deref(), Some("20XWCTO1WW"));
+
+        let hyperv = windows_device(
+            "vendor=Microsoft Corporation\nmodel=Virtual Machine\nchassis=3\nos=Microsoft Windows Server 2025 Datacenter\n",
+        );
+        assert_eq!(hyperv.kind, "vm");
+        assert_eq!(hyperv.model, None);
+        assert_eq!(
+            hyperv.os_version.as_deref(),
+            Some("Windows Server 2025 Datacenter")
+        );
+
+        assert_eq!(windows_device("").kind, "unknown");
     }
 
     #[test]
