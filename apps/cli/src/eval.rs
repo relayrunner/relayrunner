@@ -32,7 +32,7 @@ const DEFAULT_VCPUS: u64 = 4;
 pub const NEEDS_YOU: i32 = 3;
 pub const INTERRUPTED: i32 = 130;
 
-const USAGE: &str = "Usage: relayrunner benchmark [provider] [--repo OWNER/NAME] [--workflow FILE|NAME] [--vcpus N] [--workspace NAME] [--yes] [--detach] [--json]\n       relayrunner benchmark watch [id] | benchmark list [--provider P] | benchmark stop <id>";
+const USAGE: &str = "Usage: relayrunner benchmark [provider] [--repo OWNER/NAME] [--workflow FILE|NAME] [--vcpus N] [--workspace NAME] [--yes] [--route] [--detach] [--json]\n       relayrunner benchmark watch [id] | benchmark list [--provider P] | benchmark stop <id>";
 
 #[derive(Debug, Default, PartialEq)]
 pub enum Action {
@@ -54,6 +54,8 @@ pub struct Args {
     pub workspace: Option<String>,
     pub provider: Option<String>,
     pub yes: bool,
+    /// After a passing benchmark, add the provider to the Router without asking.
+    pub route: bool,
     pub detach: bool,
     pub json: bool,
     pub verbose: bool,
@@ -93,6 +95,7 @@ impl Args {
                     args.vcpus = Some(value()?.parse().ok().filter(|n| *n > 0).ok_or_else(usage)?)
                 }
                 "--yes" | "-y" => args.yes = true,
+                "--route" => args.route = true,
                 "--detach" => args.detach = true,
                 "--json" => args.json = true,
                 "--verbose" => args.verbose = true,
@@ -1603,14 +1606,222 @@ fn finish(
         }
     }
     if code == 0 {
-        ui::message(&format!(
-            "Put {name} in your Router: {}/router?workspace={}",
-            credentials.server.trim_end_matches('/'),
-            encode(workspace)
-        ));
+        offer_router(credentials, args, scope, report, &name, url, workspace);
     }
     ui::outro(&format!("Full results: {url}"));
     code
+}
+
+// ---- After a benchmark: the provider in the Router -------------------------------------------------
+
+/// The branches a benchmark pushes for a workflow that doesn't go through a relay on the default
+/// branch (init::branch), whose name is the evaluation's ref.
+const BENCHMARK_BRANCH: &str = "relayrunner/benchmark-";
+
+/// After a passing benchmark: offers to send jobs to the provider once GitHub's free minutes run
+/// out, by adding it to the order the repo's jobs walk (GET and POST /:id/router). A workflow that
+/// doesn't go through a relay yet also gets a pull request that routes it. `--route` says yes
+/// without asking; with no terminal to ask in, it says where to add it.
+fn offer_router(
+    credentials: &Credentials,
+    args: &Args,
+    scope: &mut Scope,
+    report: &Value,
+    name: &str,
+    results_url: &str,
+    workspace: &str,
+) {
+    let router_url = format!(
+        "{}/router?workspace={}",
+        credentials.server.trim_end_matches('/'),
+        encode(workspace)
+    );
+    let put_it = || ui::message(&format!("Put {name} in your Router: {router_url}"));
+    let path = format!("/{}/router", encode(str_of(&report["id"])));
+    let Ok(change) = get(credentials, &path, scope) else {
+        return put_it();
+    };
+    let Some(next) = change["next"].as_array().map(|steps| texts(steps)) else {
+        if change["provider"].is_string() {
+            ui::message(&format!("{name} is in your Router already: {router_url}"));
+        }
+        return;
+    };
+    if change["canChange"] == json!(false) {
+        ui::message(&format!(
+            "Ask an owner or admin to put {name} in your Router: {router_url}"
+        ));
+        return;
+    }
+    if !args.route && !ui::can_ask() {
+        return put_it();
+    }
+    let workflow_path = str_of(&report["workflowPath"]).to_string();
+    let file = file_of(&workflow_path).to_string();
+    let routed = !str_of(&report["ref"]).starts_with(BENCHMARK_BRANCH);
+    if !args.route {
+        let mut body = order_lines(&next, name);
+        if !routed {
+            body.push_str(&format!(
+                "\n\n{file} doesn't go through a relay on the default branch yet,\nso this also opens a pull request that routes it."
+            ));
+        }
+        let title = if change["scope"] == "repository" {
+            format!("{}'s Router with {name}", str_of(&report["repository"]))
+        } else {
+            format!("Your Router with {name}")
+        };
+        ui::note(&body, &title);
+        let question = format!("Send jobs to {name} once GitHub's free minutes run out?");
+        if ui::confirm(&question, true) != Some(true) {
+            ui::message(&format!("Add {name} any time: {router_url}"));
+            return;
+        }
+    }
+    let body = json!({ "version": change["version"] });
+    match call(credentials, "POST", &path, scope, Some(&body)) {
+        Ok(Got::Ok(saved)) => {
+            let steps = saved["steps"].as_array().map(|s| texts(s)).unwrap_or(next);
+            ui::success(&format!("Router: {}", steps.join(" → ")));
+            ui::message(&format!("Change it any time: {router_url}"));
+            if !routed {
+                open_route_pr(report, name, &steps, &router_url, results_url);
+            }
+        }
+        Ok(Got::Refused(403, _, _)) => ui::warn(&format!(
+            "Only owners and admins can change the Router. Ask one to add {name}: {router_url}"
+        )),
+        Ok(Got::Refused(409, _, _)) => ui::warn(&format!(
+            "The Router changed while you looked. Add {name} there: {router_url}"
+        )),
+        Ok(Got::Refused(_, _, reason))
+        | Err(Error {
+            message: reason, ..
+        }) => ui::warn(&format!(
+            "Couldn't add {name} to the Router: {reason}. Add it there: {router_url}"
+        )),
+        Ok(Got::Unclear(_)) => put_it(),
+    }
+}
+
+fn texts(steps: &[Value]) -> Vec<String> {
+    steps.iter().map(|s| str_of(s).to_string()).collect()
+}
+
+/// The order as a numbered list, the provider's step marked new and the last GitHub step's role
+/// said: "4. GitHub-hosted · jobs Boat can't run".
+pub fn order_lines(steps: &[String], name: &str) -> String {
+    let last = steps.len().saturating_sub(1);
+    steps
+        .iter()
+        .enumerate()
+        .map(|(i, step)| {
+            let role = if step == name {
+                " · new".to_string()
+            } else if i == last && step == "GitHub-hosted" && i > 0 {
+                format!(" · jobs {name} can't run")
+            } else {
+                String::new()
+            };
+            format!("{}. {}{role}", i + 1, readable(step))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A step as the Router words it, with a minutes limit said in full: "GitHub-hosted (while under
+/// 80% of its included minutes)".
+fn readable(step: &str) -> String {
+    match step.strip_suffix("%)") {
+        Some(start) => format!("{start}% of its included minutes)"),
+        None => step.to_string(),
+    }
+}
+
+/// The pull request that routes a benchmarked workflow, so the Router's order reaches its jobs.
+fn open_route_pr(
+    report: &Value,
+    name: &str,
+    steps: &[String],
+    router_url: &str,
+    results_url: &str,
+) {
+    let repo = str_of(&report["repository"]).to_string();
+    let workflow_path = str_of(&report["workflowPath"]).to_string();
+    let file = file_of(&workflow_path).to_string();
+    let cwd = std::env::current_dir().unwrap_or_default();
+    ui::spinner(&format!("Routing {file} on a branch to merge"));
+    let pushed =
+        crate::init::branch::prepare_route(&cwd, &repo, &workflow_path).and_then(|prepared| {
+            prepared
+                .push()
+                .map(|pushed| (prepared.summary.clone(), pushed))
+        });
+    let (summary, pushed) = match pushed {
+        Ok(done) => done,
+        Err(reason) => {
+            ui::stop_spinner("Couldn't open the pull request", false);
+            ui::warn(&format!(
+                "{reason}\nThe Router has {name}, but {file}'s jobs reach it only once they go through a relay: run `relayrunner init` in {repo}."
+            ));
+            return;
+        }
+    };
+    let title = format!("ci: route {file} through RelayRunner");
+    let body = route_pr_body(name, &file, &summary, steps, router_url, results_url);
+    match pushed.open_pull_request(&repo, &title, &body) {
+        crate::init::branch::PullRequest::Opened(url) => {
+            ui::stop_spinner(&format!("Opened a pull request that routes {file}"), true);
+            ui::message(&format!("Merge it to start: {url}"));
+        }
+        crate::init::branch::PullRequest::ToOpen(url) => {
+            ui::stop_spinner(&format!("Pushed {}", pushed.branch), true);
+            ui::message(&format!(
+                "Open the pull request, then merge it to start:\n{url}"
+            ));
+        }
+    }
+}
+
+fn readable_cap(cap: &str) -> String {
+    match cap.strip_suffix('%') {
+        Some(start) => format!("{start}% of this month's included minutes"),
+        None => cap.to_string(),
+    }
+}
+
+/// The pull request's description: what merging changes, where jobs go, and where to change it.
+pub fn route_pr_body(
+    name: &str,
+    file: &str,
+    summary: &str,
+    steps: &[String],
+    router_url: &str,
+    results_url: &str,
+) -> String {
+    let order = steps
+        .iter()
+        .enumerate()
+        .map(|(i, step)| format!("{}. {}", i + 1, readable(step)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    // "while under 80%" or "while under $100/mo", from GitHub's step before the provider's.
+    let cap = steps
+        .iter()
+        .take_while(|step| *step != name)
+        .find_map(|step| step.strip_prefix("GitHub-hosted (")?.strip_suffix(')'))
+        .map(|cap| format!(" {}", readable_cap(cap)))
+        .unwrap_or_default();
+    format!(
+        "Routes `{file}` through [RelayRunner](https://relayrunner.dev), so the Router picks where each job runs. {summary}\n\n\
+         ### Where jobs go\n\n\
+         Each job takes the first runner in this order that can run it:\n\n{order}\n\n\
+         So jobs run on GitHub{cap}, then go to {name}. Anything {name} can't run (macOS, say) stays on GitHub.\n\n\
+         ### Manage your Router\n\n\
+         Change the order, its limits or job sizes on the [Router page]({router_url}). Changes there apply to the next job, with nothing to edit in this repo.\n\n\
+         [Benchmark results for {name}]({results_url})\n\n\
+         _Opened by `relayrunner benchmark`._\n"
+    )
 }
 
 /// What a finished evaluation shows: a summary, then time and cost charts that put the
@@ -2193,6 +2404,42 @@ mod tests {
         assert_eq!(parsed.workflow.as_deref(), Some("ci.yml"));
         assert_eq!(parsed.vcpus, Some(8));
         assert!(parsed.yes && parsed.json && !parsed.detach);
+    }
+
+    #[test]
+    fn lists_the_router_with_the_new_step() {
+        let steps: Vec<String> = [
+            "Self-hosted",
+            "GitHub-hosted (while under 80%)",
+            "Boat",
+            "GitHub-hosted",
+        ]
+        .map(String::from)
+        .to_vec();
+        assert_eq!(
+            order_lines(&steps, "Boat"),
+            "1. Self-hosted\n2. GitHub-hosted (while under 80% of its included minutes)\n3. Boat · new\n4. GitHub-hosted · jobs Boat can't run"
+        );
+        let body = route_pr_body(
+            "Boat",
+            "ci.yml",
+            "The change sends test through a relay.",
+            &steps,
+            "https://app.relayrunner.dev/router?workspace=acme",
+            "https://app.relayrunner.dev/providers/boat/evaluate/e1",
+        );
+        assert!(body.contains("So jobs run on GitHub while under 80% of this month's included minutes, then go to Boat."), "{body}");
+        assert!(
+            body.contains("[Router page](https://app.relayrunner.dev/router?workspace=acme)"),
+            "{body}"
+        );
+        assert!(body.contains("3. Boat\n"), "{body}");
+    }
+
+    #[test]
+    fn parses_route() {
+        assert!(args(&["boat", "--route"]).unwrap().route);
+        assert!(!args(&["boat"]).unwrap().route);
     }
 
     #[test]

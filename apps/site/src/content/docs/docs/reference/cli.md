@@ -168,6 +168,7 @@ The first `order` command signs the CLI in as an agent: approve the code in your
 relayrunner benchmark depot                                  # in a clone: pick a workflow and a size, then start
 relayrunner benchmark depot --workflow ci.yml --vcpus 8      # skip the questions you've answered
 relayrunner benchmark depot --workflow ci.yml --yes --json   # for scripts and CI
+relayrunner benchmark boat --route                           # then add Boat to the Router, after GitHub's free minutes
 relayrunner benchmark watch                                  # follow the one running now
 relayrunner benchmark list --provider depot                  # the last 30 days
 relayrunner benchmark stop <id>
@@ -184,6 +185,8 @@ In a clone, the command uses that repo and the workspace on its GitHub account. 
 - **Add `workflow_dispatch`** to the workflow. The command shows the line to add, and starts after the next push to the default branch.
 
 When it finishes, it charts time and cost against today's runs, for the whole run and for each job. The solid part of each bar is the provider, the faded rest is what it saved, and a hatched end is what it added.
+
+If the runs passed and the provider isn't in your Router yet, it then asks whether to send jobs to the provider once GitHub's free minutes run out. Yes adds the provider to the order the repo's jobs walk: right after GitHub-hosted, which gets an 80% limit if it has no cap, with GitHub-hosted last for jobs the provider can't run. If the workflow doesn't go through a relay on the default branch yet, it also opens a pull request that routes it (with `gh`, or a link to open one), and the order reaches its jobs once you merge it. `--route` says yes without asking. You can change the order any time on the Router page.
 
 While it runs, `s` stops it and keeps the runs that finished, `o` opens it in the dashboard, and Ctrl-C leaves it running. Only workspace owners and admins can start or stop one. If this computer isn't signed in, the command signs you in first. An evaluation only sees runs from after the RelayRunner GitHub App was installed, so in a new account, route a workflow and push before evaluating it.
 
