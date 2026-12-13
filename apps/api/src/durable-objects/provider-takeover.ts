@@ -355,13 +355,16 @@ async function endJob(env: Env, token: string, work: TakeoverWork, slow: boolean
 function isJob(job: ClaimedJob, work: TakeoverWork) {
   const context = jobContext(job.message.contextData);
   if (!context) return true;
-  const offered = job.message.jobDisplayName;
-  const sameName =
-    offered === work.jobName ||
-    offered.endsWith(` / ${work.jobName}`) ||
-    work.jobName.endsWith(` / ${offered}`);
-  return context.runId === work.runId && sameName;
+  return context.runId === work.runId && sameJobName(job.message.jobDisplayName, work.jobName);
 }
+
+// A called workflow's job is offered under its caller's name ("build / test").
+const sameJobName = (offered: string, name: string) =>
+  offered === name || offered.endsWith(` / ${name}`) || name.endsWith(` / ${offered}`);
+
+// GitHub can list a job a moment before it names the runner that took it.
+const MISTAKEN_LOOKUP_TRIES = 3;
+const MISTAKEN_LOOKUP_DELAY_MS = 5_000;
 
 // Starts a takeover that re-runs a job this one's runner ended by mistake. A routed job has its own
 // takeover already (or gets one, which replaces this), and that re-runs its relay instead. A job
@@ -370,8 +373,7 @@ async function watchMistaken(env: Env, token: string, work: TakeoverWork, job: C
   const context = jobContext(job.message.contextData);
   if (!context || context.runAttempt >= MAX_TAKEOVER_ATTEMPT) return;
   const runner = takeoverRunnerName(work.jobId);
-  const jobs = await attemptJobs(token, context.repo, context.runId, context.runAttempt);
-  const ended = jobs.find((other) => other.runner_name === runner);
+  const ended = await endedJob(token, context, runner, job.message.jobDisplayName);
   if (!ended) throw new Error(`no job of run ${context.runId} ran on ${runner}`);
   const repositoryId =
     context.repo === work.repo ? work.repositoryId : await repositoryIdOf(env, work, context.repo);
@@ -389,6 +391,25 @@ async function watchMistaken(env: Env, token: string, work: TakeoverWork, job: C
     failed: undefined,
     mistaken: true,
   });
+}
+
+// The job this takeover's runner ended: the one GitHub says ran on it or, while GitHub names no
+// runner yet, the only one with the offered name. Looked up again a few times before giving up.
+async function endedJob(
+  token: string,
+  context: { repo: string; runId: number; runAttempt: number },
+  runner: string,
+  offered: string,
+) {
+  for (let tries = 1; ; tries++) {
+    const jobs = await attemptJobs(token, context.repo, context.runId, context.runAttempt);
+    const named = jobs.filter((other) => !other.runner_name && sameJobName(offered, other.name));
+    const ended =
+      jobs.find((other) => other.runner_name === runner) ??
+      (named.length === 1 ? named[0] : undefined);
+    if (ended || tries >= MISTAKEN_LOOKUP_TRIES) return ended ?? null;
+    await new Promise((resolve) => setTimeout(resolve, MISTAKEN_LOOKUP_DELAY_MS));
+  }
 }
 
 // The runner may be registered on the org, so GitHub can offer it another repo's job.

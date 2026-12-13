@@ -257,6 +257,21 @@ describe("ProviderTakeover", () => {
     expect(await env.DB.prepare("select * from job_retry").first()).toBeNull();
   });
 
+  test("a job ended by mistake is found by its name while GitHub names no runner yet", async () => {
+    runner.message = offered(10, "lint");
+    github.attemptJobs.mockResolvedValue([
+      { id: 76, name: "build", runner_name: "gbx-1" },
+      { id: 77, name: "lint", runner_name: null },
+    ]);
+    await takeover.start(work);
+    github.workflowJobRunner.mockResolvedValue({ status: "queued", runnerName: null });
+    await takeover.alarm();
+    expect(startTakeover).toHaveBeenCalledWith(
+      "takeover:77",
+      expect.objectContaining({ jobId: 77, jobName: "lint", mistaken: true }),
+    );
+  });
+
   test("a routed job's own takeover replaces one started for it as a mistake", async () => {
     const mistaken = { ...work, mistaken: true as const };
     expect(await takeover.start(mistaken)).toBe(true);
