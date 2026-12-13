@@ -59,6 +59,8 @@ export function waitBucket(waitMs: number): keyof typeof WAIT_BUCKETS {
 
 // Days before today rebuilt each time: yesterday, and the day before in case that run failed.
 const REBUILD_DAYS = 2;
+/** The UTC hour the hourly cron rebuilds runner waits: early, once yesterday's late jobs are in. */
+export const RUNNER_WAITS_HOUR = 1;
 // The counters a rebuild sets, and the columns they live in.
 const COUNTERS = [
   "jobs",
