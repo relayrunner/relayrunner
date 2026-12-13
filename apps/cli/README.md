@@ -3,7 +3,7 @@
 Connects a machine to the RelayRunner gateway so it can run GitHub Actions jobs
 in your workspaces. It's published to npm as
 [`relayrunner`](https://www.npmjs.com/package/relayrunner) and needs Node.js 22
-or newer on macOS or Linux (x64 or ARM64).
+or newer on macOS or Linux (x64 or ARM64), or on Windows (x64).
 
 ```sh
 npm install --global relayrunner   # or use npx relayrunner
@@ -13,6 +13,20 @@ Machines only take jobs from private repositories. To opt jobs in, see the
 [root README](../../README.md#how-it-works) or
 [docs/agent-install.md](../../docs/agent-install.md). To teach your coding
 agent the CLI, see the [agent skills](../../skills).
+
+## Windows, through WSL2
+
+A Windows PC can run Linux jobs in WSL2. Windows doesn't turn WSL on by default, so set it up first:
+
+1. In PowerShell run as administrator, run `wsl --install`, then restart. It needs Windows 10
+   version 2004 or newer, or Windows 11, and installs Ubuntu. Your organization's policy can
+   block it.
+2. Open Ubuntu and create your Linux user.
+3. In Ubuntu, install Node.js 22 or newer and run `npx relayrunner connect`.
+
+`connect` opens the sign-in page in your Windows browser. Jobs run in Ubuntu on Linux x64, and
+they stop when you close the terminal or WSL shuts down. Windows jobs (`runs-on: windows-*`)
+can't run on machines yet.
 
 ## `relayrunner connect`
 
@@ -131,6 +145,18 @@ already set up, or without a terminal to answer.
 Jobs run in `actions/runner`, GitHub's official self-hosted runner, which is downloaded into
 `~/.relayrunner/runner/<version>` on first connect and checked against its
 SHA-256. Set `RELAYRUNNER_HOME` to keep everything somewhere else.
+
+## Windows
+
+On Windows, `npx relayrunner connect` runs the same way, in PowerShell or
+Windows Terminal, as a normal user. The machine gets the `self-hosted`,
+`Windows` and `X64` labels, so a relay sends it jobs that ask for `os: windows`
+or name `machine: self-hosted, Windows`. Jobs run on the PC itself, as your
+user, with the shells a GitHub Windows runner has (`pwsh`, `powershell`,
+`cmd`). Running jobs in VMs isn't available on Windows. The machine token is
+saved to `%USERPROFILE%\.relayrunner\machine.json`, which your profile's
+permissions keep to you. `relayrunner init` doesn't route Windows jobs yet:
+add the relay by hand.
 
 ## `relayrunner login`
 

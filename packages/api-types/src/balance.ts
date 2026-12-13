@@ -1,0 +1,62 @@
+/** GET /api/balance: the workspace's balance and the top-up range. */
+export interface Balance {
+  /** Millionths of a US dollar: top-ups minus partner runner charges. Can be below zero. */
+  balanceMicros: number;
+  /** The smallest and largest top-up, in whole US dollars. */
+  minTopUpUsd: number;
+  maxTopUpUsd: number;
+}
+
+/** The run a charge's runner was asked for, so the dashboard can open it. */
+export interface BalanceChargeRun {
+  repositoryId: number;
+  /** owner/name. */
+  repository: string;
+  runId: number;
+  runAttempt: number;
+  /** GitHub's id for the job the runner took, when its webhook named it. */
+  jobId: number | null;
+  /** The job's name, when RelayRunner saw the job. */
+  jobName: string | null;
+}
+
+interface LedgerEntryBase {
+  /** The credit's id for a top-up, the runner request's id for a charge. */
+  id: string;
+  /** When the money went on or came off the balance (ISO). */
+  createdAt: string;
+  /** Millionths of a US dollar, signed: above zero for a top-up, zero or below for a charge. */
+  amountMicros: number;
+  /** The balance once this entry and every one before it counted, in millionths of a US dollar. */
+  balanceAfterMicros: number;
+}
+
+/** Money someone added through Checkout. */
+export interface LedgerTopUp extends LedgerEntryBase {
+  kind: "top-up";
+  /** Who made it, or null when their account is gone. */
+  createdBy: { name: string; image: string | null } | null;
+}
+
+/** What one partner runner cost: one receipt, priced from the provider's own usage report. */
+export interface LedgerCharge extends LedgerEntryBase {
+  kind: "charge";
+  provider: string;
+  /** The provider's rate id, such as mock-2vcpu-linux. */
+  rate: string;
+  /** Millionths of a US dollar a minute, at the rate's price on the day the runner started. */
+  microsPerMinute: number;
+  /** How long the provider billed the runner for. */
+  billedSeconds: number;
+  /** Null when the runner's request is gone. */
+  run: BalanceChargeRun | null;
+}
+
+export type LedgerEntry = LedgerTopUp | LedgerCharge;
+
+/** GET /api/balance/ledger: a page of the workspace's top-ups and charges, newest first. */
+export interface BalanceLedger {
+  entries: LedgerEntry[];
+  /** Pass as `before` for the next page; null on the last one. */
+  next: string | null;
+}

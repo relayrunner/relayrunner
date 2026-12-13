@@ -13,8 +13,14 @@ async function workflowJob<T>(token: string, repo: string, jobId: number): Promi
  * gone.
  */
 export async function workflowJobRunner(token: string, repo: string, jobId: number) {
-  const job = await workflowJob<{ status: string; runner_name: string | null }>(token, repo, jobId);
-  return job ? { status: job.status, runnerName: job.runner_name || null } : null;
+  const job = await workflowJob<{
+    status: string;
+    runner_name: string | null;
+    runner_id: number | null;
+  }>(token, repo, jobId);
+  return job
+    ? { status: job.status, runnerName: job.runner_name || null, runnerId: job.runner_id || null }
+    : null;
 }
 
 /** An attempt of a run's status ("queued", "in_progress", "completed", ...). */

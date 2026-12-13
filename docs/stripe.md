@@ -6,7 +6,7 @@ The Stripe code lives in its own package, `packages/billing` (`@relayrunner/bill
 
 - **Client.** `stripeClient(secrets)` returns a Stripe SDK client that uses `fetch`, so it runs on Workers. It throws `STRIPE_NOT_CONFIGURED` until `STRIPE_SECRET_KEY` exists in the Secrets Store. The mode (sandbox or live) comes from the key's prefix.
 - **API version.** The `stripe` package pins the API version it sends (`STRIPE_API_VERSION`). To move to a newer version, upgrade the package, then set the webhook endpoint to the same version.
-- **Webhook.** `POST /api/stripe/webhook` on the API Worker checks the `Stripe-Signature` header against `STRIPE_WEBHOOK_SECRET`, records the event in `stripe_event`, and runs the handler for its type, from the `handlers` the API passes to `handleStripeEvent`. There are no handlers yet, so each event is recorded and acknowledged.
+- **Webhook.** `POST /api/stripe/webhook` on the API Worker checks the `Stripe-Signature` header against `STRIPE_WEBHOOK_SECRET`, records the event in `stripe_event`, and runs the handler for its type, from the `handlers` the API passes to `handleStripeEvent` (`apps/api/src/billing.ts`). An event with no handler is recorded and acknowledged.
   - Stripe delivers each event at least once, so a redelivery of an event that was already processed is acknowledged and skipped. Write handlers so running one twice does no harm.
   - A handler that throws makes the endpoint answer 500. The event keeps its error in `stripe_event.error`, and Stripe retries it with backoff for up to three days.
   - Until the signing secret is set, the endpoint answers 503, so Stripe keeps retrying instead of dropping events.
@@ -34,6 +34,20 @@ Behind the `billing` feature flag, owners and admins see **Upgrade** and **Manag
 
 Before live mode, the terms need a payments section.
 
+## Balance top-ups
+
+Partner compute runs jobs on partner providers' runners and takes their cost from a prepaid balance. Behind the `provider-api` feature flag, owners and admins see Settings › Balance, which shows the balance, the top-ups so far and **Add funds**.
+
+- **Checkout.** `POST /api/balance/top-up` takes a whole-dollar amount from $1 to $500 and answers a Checkout Session URL in `payment` mode, cards only, on the workspace's Stripe customer (created on first use, as for plans). The session and its PaymentIntent carry `purpose: balance_top_up`, the `workspace_id` and the `user_id` of whoever started it. Stripe Tax is off, as it is for plan checkout. The session turns Managed Payments off (`managed_payments[enabled]=false`): the account has it on by default, it doesn't cover a prepaid balance spent on partners' compute, and it refuses a card-only session.
+- **Crediting.** `checkout.session.completed` and `checkout.session.async_payment_succeeded` re-read the session from Stripe with its PaymentIntent (`apps/api/src/balance.ts`). A credit is written only when the session is paid, the PaymentIntent succeeded, both name the workspace's own customer and workspace, both are in USD, and the amount received matches the session total and the $1 to $500 range. A payment that fails these checks is logged as `balance.top_up_mismatch` and never credited. Coming back from Checkout grants nothing on its own.
+- **One credit per payment.** Each credit is a row in `balance_credit` whose `idempotency_key` is the PaymentIntent id, and the insert does nothing when that key is already there. A redelivered webhook, a second event for the same payment, or the return page racing the webhook all leave one row.
+- **Return page.** Checkout returns to `/settings/balance?session_id=…`. The page calls `POST /api/balance/confirm`, which runs the same checks and the same insert, so the balance updates even when the webhook is late. It answers `BALANCE_PAYMENT_UNCONFIRMED` until Stripe confirms the payment, and the page asks again every few seconds.
+- **Charges.** Each partner runner that took its job gets one row in `receipt`, keyed by its `request_id`. The `ProviderRunner` Durable Object writes it once the provider reports the runner's usage as final: the provider's `billed_seconds` at `sellPrice()` for the rate on the day the provider accepted the runner, rounded up to a whole micro-dollar (`apps/api/src/receipts.ts`). A runner cancelled before it took its job (`not_online`, `not_needed`, `job_cancelled`, `job_taken`) gets no receipt. A job the user cancels while it runs is still charged. GitHub's job id and times are copied onto the receipt as evidence and never set the amount. A failed insert is retried until it lands, and the key keeps a retry from charging twice. Usage that stays unfinished for a week charges nothing and is logged as `provider_api.unbilled` for an operator.
+- **Balance.** `GET /api/balance` answers the workspace's credits minus its receipts, computed when read. `GET /api/balance/ledger` lists the top-ups and charges together, newest first, with the balance after each, a page at a time by a cursor of time, kind and id (`apps/api/src/ledger.ts`). Nothing holds money for a running job yet, so a charge can take the balance below zero.
+- **Deleted workspaces.** `balance_credit` and `receipt` have no foreign key to the workspace, so credits and charges stay when the App is uninstalled or the workspace is deleted. Each row keeps the GitHub account id, and each credit its Stripe customer id, so an operator can find them again to refund or move them. A runner still waiting on its final usage when its workspace goes is charged anyway, since the provider bills for it.
+
+Use test mode only until legal, tax and Stripe have signed off on live payments.
+
 ## Set up a Stripe sandbox
 
 1. In the Stripe dashboard, open the RelayRunner sandbox.
@@ -41,7 +55,7 @@ Before live mode, the terms need a payments section.
 3. Add a webhook endpoint (Developers › Webhooks › Add destination):
    - URL: `https://api.relayrunner.dev/api/stripe/webhook`
    - API version: the one `GET /api/admin/stripe` shows as `apiVersion`.
-   - Events: `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`.
+   - Events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`.
 4. Save both secrets in the account's Secrets Store (`eac3493b9fef4234a832f5f3fdcc8a41`), where the GitHub App keys are. `apps/api/wrangler.jsonc` binds them to `relayrunner-api` by name:
 
    ```sh

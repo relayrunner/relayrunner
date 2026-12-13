@@ -115,6 +115,13 @@ import { SANDBOX_TIMEOUT_MS } from "../routing/sandbox-runner.ts";
 import { apiProviderPick, ProviderBackoff } from "../routing/api-provider-pick.ts";
 import { claimedByQueued, type IdleAdded, queuedJobs } from "../routing/queued-jobs.ts";
 import { FULL_WAIT_MS } from "../routing/modal-runner.ts";
+import {
+  type GitHubRefusal,
+  noteRefusal,
+  refusalGate,
+  refusedOrder,
+} from "../routing/github-refusals.ts";
+import { cycleStart } from "../providers/minutes/actions-billing.ts";
 import { sandboxAdapter } from "../sandboxes/index.ts";
 import { type ProviderAccess, unhealthyCauseText } from "@relayrunner/activity";
 import {
@@ -252,6 +259,9 @@ const MISS_KEY = "miss:";
 const SEEN_KEY = "seen:";
 // Each machine whose jobs keep failing in setup (src/routing/machine-health.ts), by machine id.
 const MACHINE_HEALTH_KEY = "machine-health:";
+// Each GitHub account GitHub refuses GitHub-hosted jobs for (src/routing/github-refusals.ts), by
+// installation id.
+const refusedKey = (installationId: number) => `github-refused:${installationId}`;
 
 // How long a GitHub org's runner group access is reused before it's read again. Groups change
 // rarely and take a few calls to read.
@@ -508,7 +518,7 @@ export class Router extends DurableObject<Env> {
     // The full machines the Self-hosted steps found, if the walk got that far, to tell them when a
     // later step takes the job.
     const spilled: string[] = [];
-    const [[workspace], resolved, , over] = await Promise.all([
+    const [[workspace], resolved, , over, refusal] = await Promise.all([
       db
         .select({
           skipUnhealthy: schema.workspace.skipUnhealthyRunners,
@@ -527,11 +537,13 @@ export class Router extends DurableObject<Env> {
       this.drain(),
       // A relay that routes several jobs counts once, on its first leg (RouteRequest.uncounted).
       this.countRelay(db, job.workspaceId, job.uncounted ? 0 : 1),
+      this.githubRefusal(job.installationId),
     ]);
     const { order, scope } = resolved;
     const ordered = retryOrder(preferFirst(order, job.first), job.retry);
+    const limited = over ? limitedOrder(ordered, over) : ordered;
     const walked = await decideRoute(
-      over ? limitedOrder(ordered, over) : ordered,
+      typeof refusal.gate === "object" ? refusedOrder(limited, refusal.gate) : limited,
       // Some hosted providers only serve organizations (SKIPS_PERSONAL_ACCOUNTS).
       { ...job, personal: workspace?.accountType === "User" },
       // Off: machines that keep failing jobs in setup still take them.
@@ -604,6 +616,11 @@ export class Router extends DurableObject<Env> {
           ? { ...walked, ownOrder: true }
           : walked;
     if (decision.runner !== null && decision.step === "boat") this.boat.took();
+    if (refusal.gate === "trial" && decision.runner !== null && decision.step === "github")
+      await this.ctx.storage.put(refusedKey(job.installationId), {
+        ...refusal.state!,
+        trialAt: Date.now(),
+      });
     // An API provider's runners are counted by the provider itself, which says full with a 429.
     if (
       decision.runner !== null &&
@@ -1062,6 +1079,36 @@ export class Router extends DurableObject<Env> {
   async providerSeen(key: HostedProviderId, repositoryId: number): Promise<boolean> {
     const at = await this.ctx.storage.get<number>(SEEN_KEY + seenId(key, repositoryId));
     return at !== undefined && Date.now() - at < SEEN_TTL_MS;
+  }
+
+  // Whether GitHub refuses the account's GitHub-hosted jobs now, for a pick, with the state it read.
+  // A state past its trial or from an earlier billing month is forgotten.
+  private async githubRefusal(installationId: number) {
+    const state = await this.ctx.storage.get<GitHubRefusal>(refusedKey(installationId));
+    const now = Date.now();
+    const gate = refusalGate(state, now, cycleStart(new Date(now)).getTime());
+    if (gate !== "forget") return { gate, state };
+    await this.ctx.storage.delete(refusedKey(installationId));
+    this.log.info("router.github_refusal_cleared", "GitHub takes the account's jobs again", {
+      installationId,
+    });
+    return { gate: "ok" as const, state: undefined };
+  }
+
+  /**
+   * GitHub refused to start a GitHub-hosted job of the account for its billing
+   * (src/ingest/github-refusals.ts): GitHub steps skip the account's jobs until a trial goes through.
+   */
+  async githubRefused(installationId: number, queuedAt: number): Promise<void> {
+    const key = refusedKey(installationId);
+    const state = await this.ctx.storage.get<GitHubRefusal>(key);
+    const next = noteRefusal(state, queuedAt, Date.now());
+    if (next === state) return;
+    await this.ctx.storage.put(key, next);
+    this.log.warn("router.github_refused", "GitHub refused the account's jobs for billing", {
+      installationId,
+      retryAt: next.retryAt,
+    });
   }
 
   /** The 15-minute sweep's recent jobs on hosted provider labels (sweepProviderHealth). */

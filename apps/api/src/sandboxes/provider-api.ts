@@ -7,7 +7,8 @@
 // The provider's base URL and key come from its console (provider_api); for `mock` alone, Worker
 // vars stand in until the console has them. The Router asks for the runner during the pick
 // (src/routing/api-provider-pick.ts) and a ProviderRunner watches it after
-// (src/durable-objects/provider-runner.ts). No ledger yet: usage is saved on runner_request.
+// (src/durable-objects/provider-runner.ts), charging a runner that took its job from its final usage
+// (src/receipts.ts).
 import type { SandboxProviderId } from "@relayrunner/providers/sandbox";
 import type { Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
@@ -16,6 +17,7 @@ import {
   providerApiCredentials,
 } from "../providers/connections/provider-api-config.ts";
 import { errorMessage } from "../errors.ts";
+import { log } from "../log.ts";
 import type { SandboxAdapter, SandboxFailure, SandboxSpec } from "./adapter.ts";
 
 // Answer POST /runners within this long, a retry included.
@@ -285,10 +287,23 @@ export async function cancelRunner(
   reason: CancelReason,
   fetcher: Fetch = fetch,
 ) {
-  const { status } = await call(fetcher, account, "DELETE", `/runners/${requestId}`, {
+  const path = `/runners/${requestId}`;
+  let { status, body } = await call(fetcher, account, "DELETE", path, {
     body: { reason },
     timeoutMs: READ_TIMEOUT_MS,
   });
+  // A provider that refuses the cancel, likely over a reason it doesn't know, gets it again without
+  // one: stopping the machine matters more than the reason.
+  if (status >= 400 && status < 500 && status !== 404) {
+    log.error("provider_api.cancel", "provider refused a cancel, sending it without a reason", {
+      provider: account.provider,
+      requestId,
+      reason,
+      status,
+      code: errorCode(body),
+    });
+    ({ status } = await call(fetcher, account, "DELETE", path, { timeoutMs: READ_TIMEOUT_MS }));
+  }
   // 404: the provider has no such runner, which may only mean a start it hasn't finished yet.
   return status === 200 ? "cancelled" : status === 404 ? "unknown" : false;
 }

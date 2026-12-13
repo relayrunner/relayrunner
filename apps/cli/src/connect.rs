@@ -234,7 +234,11 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
         ));
     }
     let (runner_os, arch) = install::platform()?;
-    let host_os = if runner_os == "osx" { "macos" } else { "linux" };
+    let host_os = match runner_os {
+        "osx" => "macos",
+        "win" => "windows",
+        _ => "linux",
+    };
     let asked = args.isolated == Some(true) || vm_flag.is_some();
     if asked && let Some(reason) = isolated::unsupported_reason().await {
         return Err(Error::new("ISOLATED_UNSUPPORTED", reason));
@@ -461,8 +465,11 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
     // second one exits on the spot.
     let sigint_stop = stop_tx.clone();
     let signals = tokio::spawn(async move {
+        #[cfg(unix)]
         let mut sigint = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
             .expect("SIGINT handler");
+        #[cfg(windows)]
+        let mut sigint = tokio::signal::windows::ctrl_c().expect("Ctrl-C handler");
         sigint.recv().await;
         let _ = sigint_stop.send(true);
         sigint.recv().await;

@@ -35,6 +35,7 @@ import {
   personalAccountText,
   publicRepoText,
   BATCH_RELAY_TEXT,
+  GITHUB_REFUSED_TEXT,
   RUNNER_KEYS,
   RUNNER_LABELS,
   type RelayInputs,
@@ -775,14 +776,21 @@ export interface SkippedStep {
   vcpus?: number;
   // usage_limit: the workspace's relay limit it passed.
   usage?: UsageOver;
+  // github_refused: when GitHub first refused the account's jobs, and when the next trial goes.
+  githubRefused?: { at: number; retryAt: number };
 }
 
 /**
  * The order a pick walks: a runner order whose steps may also be `limited`, set when the workspace
- * passed its relay limit (src/routing/usage-limits.ts), so the step sits the job out.
+ * passed its relay limit (src/routing/usage-limits.ts), so the step sits the job out, or
+ * `githubRefused`, set on GitHub steps while GitHub refuses the job's account's jobs
+ * (src/routing/github-refusals.ts).
  */
 export type WalkOrder = Omit<RunnerOrder, "steps"> & {
-  steps: (RunnerOrder["steps"][number] & { limited?: UsageOver })[];
+  steps: (RunnerOrder["steps"][number] & {
+    limited?: UsageOver;
+    githubRefused?: { at: number; retryAt: number };
+  })[];
 };
 
 // What the job's GitHub account has spent on a hosted provider this month (src/providers/prices/provider-spend.ts).
@@ -1022,6 +1030,8 @@ export async function decideRoute(
       if (job.github.length === 0) skipped.push({ key, reason: "not_configured" });
       else if (unsized(job.github)) skipped.push(noSize(key, job));
       else if (job.github.length > 1) skipped.push({ key, reason: "too_many_labels" });
+      else if (step.githubRefused)
+        skipped.push({ key, reason: "github_refused", githubRefused: step.githubRefused });
       else {
         const over = step.limit
           ? minutesCheck(await (usage ??= githubUsage()), step.limit.percent)
@@ -1259,6 +1269,8 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
           return `${RUNNER_LABELS[key]} is running all its sandboxes`;
         case "provider_refused":
           return refusedText(RUNNER_LABELS[key], refused);
+        case "github_refused":
+          return GITHUB_REFUSED_TEXT;
       }
     },
   );

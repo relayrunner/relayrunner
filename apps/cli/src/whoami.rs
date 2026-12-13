@@ -264,20 +264,8 @@ fn local_date(value: &Value) -> Option<String> {
         Value::String(s) => iso_seconds(s)?,
         _ => return None,
     };
-    // SAFETY: localtime_r writes only into the struct we pass.
-    unsafe {
-        // libc marks time_t deprecated on musl while it widens it; the cast is right either way.
-        #[allow(deprecated)]
-        let t = secs as libc::time_t;
-        let mut tm: libc::tm = std::mem::zeroed();
-        libc::localtime_r(&t, &mut tm);
-        Some(format!(
-            "{}/{}/{}",
-            tm.tm_mon + 1,
-            tm.tm_mday,
-            tm.tm_year + 1900
-        ))
-    }
+    let (year, month, day, ..) = crate::sys::local_time(secs)?;
+    Some(format!("{month}/{day}/{year}"))
 }
 
 /// Seconds since 1970 for "2026-11-16T22:28:36.123Z" (UTC).
