@@ -431,50 +431,50 @@ export const openApi = {
         schema: { type: "integer", minimum: 1 },
       })),
     ),
-    "/runs/jobs": read(
+    "/jobs": read(
       "listJobs",
       "List jobs",
-      "Every job that finished in a window, newest first, at most 500, with where each ran (`environment`, a key into `environments`). Pass from and to, or days.",
-      object("The window's jobs.", {
+      "The workspace's finished jobs, newest first, wherever they ran, each with its runner. The first page also has the jobs running or queued now (active), unless it's filtered by result. Jobs are kept about a week.",
+      object("One page of jobs.", {
         jobs: list,
-        environments: list,
-        truncated: { type: "boolean" },
+        next: { type: ["integer", "null"] },
       }),
       [
-        daysQuery(RAW_RETENTION_DAYS, 14),
         {
-          name: "from",
+          name: "limit",
           in: "query",
-          description: "Start of the window, in milliseconds since the epoch. Goes with to.",
-          schema: { type: "integer", minimum: 0 },
+          schema: { type: "integer", minimum: 1, maximum: 100, default: 50 },
         },
         {
-          name: "to",
+          name: "before",
           in: "query",
-          description: "End of the window, in milliseconds since the epoch. Goes with from.",
-          schema: { type: "integer", minimum: 0 },
+          description: "The previous page's next: jobs that finished before this time, in ms.",
+          schema: { type: "integer", minimum: 1 },
         },
-        ...runFilterQueries,
+        {
+          name: "since",
+          in: "query",
+          description: "Only jobs that finished at or after this time, in ms.",
+          schema: { type: "integer", minimum: 1 },
+        },
+        { name: "repo", in: "query", description: "owner/name.", schema: { type: "string" } },
+        { name: "workflow", in: "query", schema: { type: "string" } },
+        {
+          name: "result",
+          in: "query",
+          schema: { type: "string", enum: ["succeeded", "failed", "canceled"] },
+        },
       ],
     ),
-    "/runs/live": read(
-      "listLiveJobs",
-      "List running jobs",
-      "The jobs still going: running ones by when they started, queued ones by when they queued.",
-      object("Running and queued jobs.", { running: list, queued: list }),
-    ),
-    "/runs/jobs/{jobId}/steps": read(
-      "getJobSteps",
-      "List a job's steps",
-      "One job's steps, read from GitHub. Null steps when GitHub no longer has them.",
-      object("The job's steps."),
-      [{ name: "jobId", in: "path", required: true, schema: { type: "integer", minimum: 1 } }],
-    ),
-    "/runs/jobs/{jobId}/failure": read(
-      "getJobFailure",
-      "Explain a job's failure",
-      "Why one failed job failed: its first failed step, GitHub's annotations and the end of its log. Not found when the job didn't fail.",
-      object("The job's failure."),
+    "/jobs/{jobId}": read(
+      "getJob",
+      "Get a job",
+      "One of the workspace's jobs with its steps from GitHub (null when GitHub no longer has them) and, when it failed, why: the failed step, annotations and the end of its log.",
+      object("The job, its steps and its failure.", {
+        job: record,
+        steps: { type: ["array", "null"] },
+        failure: { type: ["object", "null"] },
+      }),
       [{ name: "jobId", in: "path", required: true, schema: { type: "integer", minimum: 1 } }],
     ),
     "/activity": read(

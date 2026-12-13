@@ -453,18 +453,31 @@ pub struct Granted {
     pub can_write: bool,
 }
 
+/// The saved sign-in and the workspace a command works on: the one `--workspace` names
+/// (`requested`), or the sign-in's only one.
+pub fn workspace_session(requested: Option<&str>) -> Result<(Session, Granted), Error> {
+    let mut session = session(&server()?)?;
+    let server = session.server.clone();
+    let me = match call(&mut session, "GET", "/api/me", None, None)? {
+        Reply::Ok(body) => body,
+        Reply::Status(status, body) => {
+            return Err(sign_in_failed(api::failure_reason(&server, status, &body)));
+        }
+        Reply::Unreachable(reason) => return Err(sign_in_failed(reason)),
+        Reply::Revoked => return Err(sign_in_failed("the sign-in was revoked")),
+    };
+    let workspace = pick(granted(&me)?, requested)?;
+    Ok((session, workspace))
+}
+
 /// The workspaces this sign-in covers, from GET /api/me.
-pub fn granted(body: &Value) -> Result<Vec<Granted>, Error> {
-    serde_json::from_value(body["agent"]["workspaces"].clone()).map_err(|_| {
-        Error::new(
-            "SIGN_IN_FAILED",
-            "The gateway sent an unexpected sign-in response.",
-        )
-    })
+fn granted(body: &Value) -> Result<Vec<Granted>, Error> {
+    serde_json::from_value(body["agent"]["workspaces"].clone())
+        .map_err(|_| sign_in_failed("the gateway sent an unexpected sign-in response"))
 }
 
 /// The workspace to use: the one --workspace names, or the sign-in's only one.
-pub fn pick(choices: Vec<Granted>, requested: Option<&str>) -> Result<Granted, Error> {
+fn pick(choices: Vec<Granted>, requested: Option<&str>) -> Result<Granted, Error> {
     let listing = |choices: &[Granted]| {
         choices
             .iter()
@@ -501,9 +514,32 @@ pub fn pick(choices: Vec<Granted>, requested: Option<&str>) -> Result<Granted, E
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
+
+    #[test]
+    fn picks_the_workspace_from_the_sign_in() {
+        let me = json!({ "user": {}, "agent": { "workspaces": [
+            { "id": "w1", "name": "Acme", "canWrite": true },
+            { "id": "w2", "name": "Beta", "canWrite": false }
+        ] } });
+        let both = || granted(&me).unwrap();
+        assert_eq!(pick(both(), Some("w2")).unwrap().name, "Beta");
+        assert!(!pick(both(), Some("w2")).unwrap().can_write);
+        let several = pick(both(), None).err().unwrap().to_string();
+        assert!(
+            several.contains("--workspace") && several.contains("w1  Acme"),
+            "{several}"
+        );
+        let missing = pick(both(), Some("w3")).err().unwrap().to_string();
+        assert!(missing.contains("doesn't cover workspace w3"), "{missing}");
+        let one = json!({ "agent": { "workspaces": [{ "id": "w1", "name": "Acme", "canWrite": true }] } });
+        assert_eq!(pick(granted(&one).unwrap(), None).unwrap().id, "w1");
+        assert!(pick(Vec::new(), None).is_err());
+        assert!(granted(&json!({ "user": {} })).is_err());
+    }
 
     #[test]
     fn warns_only_where_saved_runners_use_the_host() {
