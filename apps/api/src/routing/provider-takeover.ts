@@ -57,7 +57,7 @@ const nextStep = (rerun: boolean) =>
  * The error the taken-over job shows on its run. `slow`: the provider can see the repo. `rerun`:
  * RelayRunner re-runs the relay once the run finishes.
  */
-export function takeoverMessage(key: HostedProviderId, slow = false, rerun = true): string {
+export function takeoverMessage(key: HostedProviderId, slow: boolean, rerun: boolean): string {
   const name = RUNNER_LABELS[key];
   if (slow)
     return `${name} didn't start this job within ${SLOW_START_MS / 60_000} minutes, ${nextStep(rerun)}`;

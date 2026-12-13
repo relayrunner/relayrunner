@@ -151,12 +151,17 @@ describe("ProviderTakeover", () => {
   describe("a run with two relays", () => {
     const addRelay = async (conclusion: string, runner: string | null) => {
       const now = Date.now();
-      for (const sql of [
-        "update workflow_job set conclusion = 'success' where id = 41",
-        `insert into workflow_job (id, installation_id, repository_id, repository_full_name, run_id, run_attempt, name, kind, status, conclusion, labels, head_sha, github_created_at, created_at, updated_at) values (43, 7, 1, 'acme/app', 9, 1, 'relay-2', 'pick', 'completed', '${conclusion}', '["relayrunner"]', 'abc', ?1, ?1, ?1)`,
-        `insert into route_decision (workspace_id, repository_id, run_id, run_attempt, pick_job_id, step, runner, skipped, not_in_order, machine, github, hosted, created_at) values ('w1', 1, 9, 1, 'relay-b', ${runner ? "'checklane'" : "null"}, ${runner ? `'${runner}'` : "null"}, '[]', '[]', '[]', '[]', '{}', ?1)`,
-      ])
-        await (sql.includes("?1") ? env.DB.prepare(sql).bind(now) : env.DB.prepare(sql)).run();
+      await env.DB.prepare("update workflow_job set conclusion = 'success' where id = 41").run();
+      await env.DB.prepare(
+        `insert into workflow_job (id, installation_id, repository_id, repository_full_name, run_id, run_attempt, name, kind, status, conclusion, labels, head_sha, github_created_at, created_at, updated_at) values (43, 7, 1, 'acme/app', 9, 1, 'relay-2', 'pick', 'completed', ?2, '["relayrunner"]', 'abc', ?1, ?1, ?1)`,
+      )
+        .bind(now, conclusion)
+        .run();
+      await env.DB.prepare(
+        `insert into route_decision (workspace_id, repository_id, run_id, run_attempt, pick_job_id, step, runner, skipped, not_in_order, machine, github, hosted, created_at) values ('w1', 1, 9, 1, 'relay-b', ?2, ?3, '[]', '[]', '[]', '[]', '{}', ?1)`,
+      )
+        .bind(now, runner && "checklane", runner)
+        .run();
     };
     const endAndRerun = async () => {
       await takeover.start(work);
