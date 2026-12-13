@@ -95,9 +95,9 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   return parsed.data;
 }
 
-// The operator's own GitHub token, to look up the logins of the users an answer names. Null when
+// The operator's own GitHub token, read only if a login must be looked up. Null when
 // it can't be had: the answer then gives GitHub account ids only.
-const operatorGitHubToken = (c: Context<AppEnv>) =>
+const operatorGitHubToken = (c: Context<AppEnv>) => () =>
   userGitHubToken(c.var.auth, c.var.db, c.var.operator.id).catch(() => null);
 
 export const opsRoutes = new Hono<AppEnv>()
@@ -109,7 +109,7 @@ export const opsRoutes = new Hono<AppEnv>()
     c.json(await findWorkspaces(c.var.db, parse(Search, c.req.query()).q)),
   )
   .get("/users", async (c) =>
-    c.json(await findUsers(c.var.db, parse(Search, c.req.query()).q, await operatorGitHubToken(c))),
+    c.json(await findUsers(c.var.db, parse(Search, c.req.query()).q, operatorGitHubToken(c))),
   )
   .get("/integrations", async (c) => c.json(await installHealth(c.var.db)))
   .get("/routing", async (c) => c.json(await routingReport(c.env, c.var.db, c.req.query("range"))))
@@ -131,12 +131,7 @@ export const opsRoutes = new Hono<AppEnv>()
   })
   .get("/feedback", async (c) =>
     c.json(
-      await listFeedback(
-        c.env,
-        c.var.db,
-        parse(Feedback, c.req.query()),
-        await operatorGitHubToken(c),
-      ),
+      await listFeedback(c.env, c.var.db, parse(Feedback, c.req.query()), operatorGitHubToken(c)),
     ),
   )
   // New feedback after a cursor, for the operator server's `feedback.received` event.

@@ -34,17 +34,17 @@ test("gives each user's GitHub id, and their login once per hour", async () => {
   const id = Number(account!.accountId);
   const now = Date.now();
 
-  expect(await githubUsers(db, [person.user.id, "no-such-user"], "gho_op", now)).toEqual(
-    new Map([[person.user.id, { id, login: `person-${id}` }]]),
-  );
-  await githubUsers(db, [person.user.id], "gho_op", now + 1000);
+  expect(
+    await githubUsers(db, [person.user.id, "no-such-user"], async () => "gho_op", now),
+  ).toEqual(new Map([[person.user.id, { id, login: `person-${id}` }]]));
+  await githubUsers(db, [person.user.id], async () => "gho_op", now + 1000);
   expect(asked).toEqual([String(id)]);
 });
 
 test("without a token, gives the id alone", async () => {
   const db = createDb(env.DB);
   const person = await testing.signIn(env);
-  const users = await githubUsers(db, [person.user.id], null);
+  const users = await githubUsers(db, [person.user.id], async () => null);
   expect(users.get(person.user.id)).toEqual({ id: expect.any(Number), login: null });
   expect(asked).toEqual([]);
 });

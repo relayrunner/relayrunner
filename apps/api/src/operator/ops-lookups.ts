@@ -6,7 +6,7 @@
 import { AppError } from "@relayrunner/errors";
 import { and, desc, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
-import { githubUsers } from "./github-users.ts";
+import { githubUsers, type TokenSource } from "./github-users.ts";
 import type { Env } from "../env.ts";
 import { DAY_MS } from "../time.ts";
 import { listDeadLetters } from "../ingest/dead-letters.ts";
@@ -202,7 +202,7 @@ async function workspaceMachines(db: Db, workspaceIds: string[]) {
  * Users whose id, email or name contains `query`, with their workspaces and GitHub account (the
  * login looked up with `githubToken`, the operator's own).
  */
-export async function findUsers(db: Db, query: string, githubToken: string | null = null) {
+export async function findUsers(db: Db, query: string, githubToken: TokenSource) {
   const u = schema.user;
   const users = await db
     .select({
