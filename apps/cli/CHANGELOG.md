@@ -1,5 +1,12 @@
 # relayrunner
 
+## 0.32.0
+
+### Minor Changes
+
+- d9db921: `connect` runs on Windows (x64): it installs GitHub's Windows runner and takes Windows jobs on the PC itself. npm installs the new `@relayrunner/cli-win32-x64` package there.
+- cd8b8e3: In WSL, `relayrunner connect` opens the sign-in page in your Windows browser, through `wslview` or Windows' own URL handler when `xdg-open` isn't there.
+
 ## 0.31.0
 
 ### Minor Changes
