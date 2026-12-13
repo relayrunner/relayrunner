@@ -94,6 +94,8 @@ const API_EVENTS = [
   "machine.job_not_reached_runner",
   "machine.routing_label_not_removed",
   "machine.run_job_not_read",
+  "machine.runner_claim_not_checked",
+  "machine.runner_job_went_elsewhere",
   "machine.sent_job_not_checked",
   "machine.takeover_not_reported",
   "operator.notice_not_posted",
