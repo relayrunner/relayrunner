@@ -79,7 +79,7 @@ interface SentRoute {
   // When to check that the job reached its runner, set when the machine drops (watchSent).
   checkAt?: number;
   // When to check that the runner the machine started got the job, set while the machine is online
-  // (watchClaim). Unset once it did, or once the runner was removed because the job went elsewhere.
+  // (checkClaim). Unset once it did, or once the runner was removed because the job went elsewhere.
   claimAt?: number;
   // The machine said the runner is over (finished or failed), so it can't take the job.
   runnerGone?: boolean;
@@ -88,7 +88,7 @@ interface SentRoute {
 const SENT_KEY = "sent:";
 // How often to ask GitHub whether a runner the machine started got its job. A job that went
 // elsewhere first (a takeover, a cancel, another runner on the label) leaves the runner, and on an
-// isolated Mac its VM, waiting for a job forever and holding the slot (watchClaim).
+// isolated Mac its VM, waiting for a job forever and holding the slot (checkClaim).
 export const CLAIM_CHECK_MS = 2 * 60_000;
 // One per route holding a slot for its job (MachineHold), whichever workspace made it.
 const HOLD_KEY = "hold:";
@@ -284,13 +284,16 @@ export class MachineLink extends DurableObject<Env> {
     const sent = await this.ctx.storage.list<SentRoute>({ prefix: SENT_KEY });
     let next = Infinity;
     for (const [key, route] of sent) {
-      if (route.checkAt !== undefined) {
-        const at = route.checkAt > now ? route.checkAt : await this.checkOne(key, route, now);
-        if (at !== undefined) next = Math.min(next, at);
-      } else if (route.claimAt !== undefined) {
-        const at = route.claimAt > now ? route.claimAt : await this.checkClaim(key, route, now);
-        if (at !== undefined) next = Math.min(next, at);
-      }
+      // A machine that dropped is checked first; the claim check waits until it's back.
+      const due = route.checkAt ?? route.claimAt;
+      if (due === undefined) continue;
+      const at =
+        due > now
+          ? due
+          : route.checkAt !== undefined
+            ? await this.checkOne(key, route, now)
+            : await this.checkClaim(key, route, now);
+      if (at !== undefined) next = Math.min(next, at);
     }
     return next === Infinity ? undefined : next;
   }
@@ -321,11 +324,12 @@ export class MachineLink extends DurableObject<Env> {
   private async checkClaim(key: string, route: SentRoute, now: number) {
     const routeId = key.slice(SENT_KEY.length);
     const { runner, jobId } = route;
-    const done = async () => {
-      await this.ctx.storage.put<SentRoute>(key, { ...route, claimAt: undefined });
-      return undefined;
+    // Sets when to look again (undefined: never), and returns it.
+    const next = async (claimAt?: number) => {
+      await this.ctx.storage.put<SentRoute>(key, { ...route, claimAt });
+      return claimAt;
     };
-    if (!runner || jobId === undefined || now - (route.sentAt ?? now) > ROUTE_TTL_MS) return done();
+    if (!runner || jobId === undefined || now - (route.sentAt ?? now) > ROUTE_TTL_MS) return next();
     try {
       const token = await workspaceInstallationToken(
         this.env,
@@ -333,14 +337,10 @@ export class MachineLink extends DurableObject<Env> {
         runner.installationId,
       );
       const job = await workflowJobRunner(token, runner.repo, jobId);
-      if (job?.status === "queued") {
-        const claimAt = now + CLAIM_CHECK_MS;
-        await this.ctx.storage.put<SentRoute>(key, { ...route, claimAt });
-        return claimAt;
-      }
-      if (job?.runnerId === runner.id) return await done();
+      if (job?.status === "queued") return await next(now + CLAIM_CHECK_MS);
+      if (job?.runnerId === runner.id) return await next();
       // Busy with another job on the same label, or already gone: nothing is waiting.
-      if ((await runnerBusy(token, runner.scope, runner.id)) !== false) return await done();
+      if ((await runnerBusy(token, runner.scope, runner.id)) !== false) return await next();
       await deleteRunner(token, runner.scope, runner.id);
       log.warn("machine.runner_job_went_elsewhere", "removed a runner whose job went elsewhere", {
         routeId,
@@ -348,12 +348,10 @@ export class MachineLink extends DurableObject<Env> {
         status: job?.status ?? null,
         tookIt: job?.runnerName ?? null,
       });
-      return await done();
+      return await next();
     } catch (error) {
-      const claimAt = now + CLAIM_CHECK_MS;
-      await this.ctx.storage.put<SentRoute>(key, { ...route, claimAt });
       log.warn("machine.runner_claim_not_checked", "runner claim not checked", { routeId, error });
-      return claimAt;
+      return next(now + CLAIM_CHECK_MS);
     }
   }
 
