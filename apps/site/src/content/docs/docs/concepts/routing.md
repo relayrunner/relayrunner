@@ -81,7 +81,7 @@ When no other step can take a job, the Router still sends it to the machine rath
 
 A hosted provider only runs jobs from repos its GitHub App can access. If its app is installed on **Selected repositories** without this repo, a job sent there would wait with nothing to pick it up.
 
-If a hosted provider doesn't pick a job up within a minute, the Router ends the job with a message that names the provider. Once the run finishes, it re-runs the relay, so the job goes to the next step in your runner order. The Activity page shows each of these retries.
+If a hosted provider doesn't pick a job up within a minute, the Router ends the job with a message that names the provider. Once the run finishes, it re-runs the relay, so the job goes to the next step in your runner order. The Activity page shows each of these retries. In a run with several relays, it re-runs only when one relay routed jobs and the others found no runner. Otherwise the job's message asks you to use **Re-run all jobs**.
 
 The Router then skips that provider for that repo until a later job tries it and a runner picks it up. A provider that has already run jobs in the repo gets up to 10 minutes before the Router moves the job.
 
