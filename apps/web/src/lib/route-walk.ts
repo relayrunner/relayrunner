@@ -20,6 +20,7 @@ import {
   personalAccountText,
   publicRepoText,
   BATCH_RELAY_TEXT,
+  GITHUB_REFUSED_TEXT,
   RUNNER_LABELS,
   type RunnerKey,
 } from "@relayrunner/runner-order";
@@ -113,6 +114,8 @@ function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
       return noSizeText(key, step.vcpus, step.platform);
     case "turned_off":
       return `${RUNNER_LABELS[key]} turned off`;
+    case "github_refused":
+      return "GitHub refusing jobs for billing";
     case "usage_limit":
       return step.usage?.window === "minute"
         ? "past the workspace's relays-a-minute limit"
@@ -182,6 +185,8 @@ function longSkip(walk: RouteWalk, step: SkippedStep): string {
       return turnedOffText(RUNNER_LABELS[key]);
     case "usage_limit":
       return usageLimitText(step.usage);
+    case "github_refused":
+      return `${GITHUB_REFUSED_TEXT}, so the Router skips GitHub until a trial job goes through`;
     case "not_configured":
       return `the relay doesn't set ${key}`;
   }
