@@ -35,4 +35,9 @@ describe("provider misses per repo", () => {
       /^Groundbox didn't pick up this job within a minute.*Groundbox's GitHub App may not have access to this repository/,
     );
   });
+
+  test("a job RelayRunner can't re-run says how to re-run it", () => {
+    expect(takeoverMessage("groundbox", true)).toMatch(/is re-running the relay/);
+    expect(takeoverMessage("groundbox", true, false)).toMatch(/Use "Re-run all jobs"/);
+  });
 });

@@ -33,7 +33,7 @@ import {
   takeoverRunnerName,
 } from "../routing/provider-takeover.ts";
 import { mintRepoFirst } from "../routing/repo-runner.ts";
-import { routedRun } from "../routing/retries.ts";
+import { missedRelay } from "../routing/retries.ts";
 import { jobContext } from "../routing/routing.ts";
 import {
   type ClaimedJob,
@@ -234,9 +234,9 @@ export class ProviderTakeover extends DurableObject<Env> {
       return error ? `rerun_refused: ${error}` : "rerun";
     }
     const db = createDb(this.env.DB);
-    const routed = await routedRun(db, work.repositoryId, work.runId, work.runAttempt);
-    // Several relays in one run: each would need its own re-run, so the job's message says why.
-    if (!routed) return "no_relay";
+    const relay = await missedRelay(db, work.repositoryId, work.runId, work.runAttempt, work.label);
+    // Several relays that routed jobs, or one that routed several: no single relay to re-run.
+    if (!relay) return "no_relay";
     const triggeredBy = await runAttemptTriggeringActor(
       token,
       work.repo,
@@ -252,7 +252,7 @@ export class ProviderTakeover extends DurableObject<Env> {
         runId: work.runId,
         runAttempt: work.runAttempt,
         jobId: work.jobId,
-        relayJobId: routed.relay.id,
+        relayJobId: relay.id,
         kind: "provider_missed",
         runner: "other",
         failedStep: work.key,
@@ -267,7 +267,7 @@ export class ProviderTakeover extends DurableObject<Env> {
     if (!record) return "already_retried";
     let error: string | null;
     try {
-      error = await rerunJob(token, work.repo, routed.relay.id);
+      error = await rerunJob(token, work.repo, relay.id);
     } catch (caught) {
       error = errorMessage(caught);
     }
@@ -332,9 +332,13 @@ async function endJob(env: Env, token: string, work: TakeoverWork, slow: boolean
       );
       return "took_other";
     }
+    // The run's relays answered before this job queued, so whether one can be re-run is known now.
+    const rerun =
+      work.runAttempt < MAX_TAKEOVER_ATTEMPT &&
+      (await missedRelay(db, work.repositoryId, work.runId, work.runAttempt, work.label)) !== null;
     const error = work.failed
-      ? sandboxFailedMessage(work.key as SandboxProviderId, work.failed)
-      : takeoverMessage(work.key as HostedProviderId, slow);
+      ? sandboxFailedMessage(work.key as SandboxProviderId, work.failed, rerun)
+      : takeoverMessage(work.key as HostedProviderId, slow, rerun);
     await client.complete(job, "failed", { error });
     return "ended";
   } finally {

@@ -285,6 +285,69 @@ export async function routedRun(db: Db, repositoryId: number, runId: number, run
 }
 
 /**
+ * The relay whose pick sent a job to `label`, for a run whose job a provider missed
+ * (ProviderTakeover). A run with one relay is routedRun's, whatever it answered. A run with several
+ * relays still has one to re-run when only one of the attempt's relays answered with a runner and
+ * its pick sent jobs to `label`: the others failed, so nothing else could have routed the job. Null
+ * when that can't be told, or when a relay routed several jobs (`jobs`), whose re-run would re-run
+ * all of them.
+ */
+export async function missedRelay(
+  db: Db,
+  repositoryId: number,
+  runId: number,
+  runAttempt: number,
+  label: string,
+): Promise<{ id: number } | null> {
+  const routed = await routedRun(db, repositoryId, runId, runAttempt);
+  if (routed) return routed.relay;
+  const [relays, decisions] = await Promise.all([
+    db
+      .select({
+        id: schema.workflowJob.id,
+        runAttempt: schema.workflowJob.runAttempt,
+        conclusion: schema.workflowJob.conclusion,
+      })
+      .from(schema.workflowJob)
+      .where(
+        and(
+          eq(schema.workflowJob.repositoryId, repositoryId),
+          eq(schema.workflowJob.runId, runId),
+          eq(schema.workflowJob.kind, "pick"),
+          lte(schema.workflowJob.runAttempt, runAttempt),
+        ),
+      ),
+    db
+      .select({
+        runAttempt: schema.routeDecision.runAttempt,
+        runner: schema.routeDecision.runner,
+        pickJobId: schema.routeDecision.pickJobId,
+      })
+      .from(schema.routeDecision)
+      .where(
+        and(
+          eq(schema.routeDecision.repositoryId, repositoryId),
+          eq(schema.routeDecision.runId, runId),
+          lte(schema.routeDecision.runAttempt, runAttempt),
+        ),
+      ),
+  ]);
+  if (relays.length === 0) return null;
+  // "Re-run failed jobs" reuses an earlier attempt's relays, so take the newest attempt's.
+  const newest = Math.max(...relays.map((job) => job.runAttempt));
+  const answered = relays.filter(
+    (job) => job.runAttempt === newest && job.conclusion === "success",
+  );
+  const picks = decisions.filter((pick) => pick.runAttempt === newest);
+  // A batch relay's decisions are named `<job id>:<job name>` (pick-runner.ts).
+  if (picks.some((pick) => pick.pickJobId?.includes(":"))) return null;
+  const routedAnswers = picks.filter((pick) => pick.runner !== null);
+  if (answered.length !== 1 || routedAnswers.length !== 1 || routedAnswers[0]!.runner !== label)
+    return null;
+  return { id: answered[0]!.id };
+}
+
+/**
  * The attempt's failed jobs that the pick placed, read from GitHub: the run's `completed` webhook
  * can be handled before the failed job's own, so the jobs table may not have it yet. A job on a
  * machine's route carries its `rr-` label; the machine comes from the jobs table, which has it

@@ -148,6 +148,38 @@ describe("ProviderTakeover", () => {
     expect(retry).toEqual({ kind: "provider_missed", runner: "other", status: "requested" });
   });
 
+  describe("a run with two relays", () => {
+    const addRelay = async (conclusion: string, runner: string | null) => {
+      const now = Date.now();
+      for (const sql of [
+        "update workflow_job set conclusion = 'success' where id = 41",
+        `insert into workflow_job (id, installation_id, repository_id, repository_full_name, run_id, run_attempt, name, kind, status, conclusion, labels, head_sha, github_created_at, created_at, updated_at) values (43, 7, 1, 'acme/app', 9, 1, 'relay-2', 'pick', 'completed', '${conclusion}', '["relayrunner"]', 'abc', ?1, ?1, ?1)`,
+        `insert into route_decision (workspace_id, repository_id, run_id, run_attempt, pick_job_id, step, runner, skipped, not_in_order, machine, github, hosted, created_at) values ('w1', 1, 9, 1, 'relay-b', ${runner ? "'checklane'" : "null"}, ${runner ? `'${runner}'` : "null"}, '[]', '[]', '[]', '[]', '{}', ?1)`,
+      ])
+        await (sql.includes("?1") ? env.DB.prepare(sql).bind(now) : env.DB.prepare(sql)).run();
+    };
+    const endAndRerun = async () => {
+      await takeover.start(work);
+      github.workflowJobRunner.mockResolvedValue({ status: "queued", runnerName: null });
+      await takeover.alarm();
+      github.runAttemptStatus.mockResolvedValue("completed");
+      github.rerunJob.mockResolvedValue(null);
+      await takeover.alarm();
+    };
+
+    test("re-runs the one relay that routed, when the other found no runner", async () => {
+      await addRelay("failure", null);
+      await endAndRerun();
+      expect(github.rerunJob).toHaveBeenCalledWith("ghs_test", "acme/app", 41);
+    });
+
+    test("re-runs neither when both routed jobs, since it can't tell which sent this one", async () => {
+      await addRelay("success", "checklane-2vcpu");
+      await endAndRerun();
+      expect(github.rerunJob).not.toHaveBeenCalled();
+    });
+  });
+
   test("a provider that ran a job of the repo lately gets up to 10 minutes to start it", async () => {
     providerSeen.mockResolvedValue(true);
     const queuedAt = Date.now();
