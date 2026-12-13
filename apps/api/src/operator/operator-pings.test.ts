@@ -341,7 +341,8 @@ describe("operator pings", () => {
     const second = batchOf(message);
     await handleOperatorPingBatch(second.batch, env2, Date.now(), fetcher as never);
     expect(slackTexts(fetcher)).toEqual([
-      ":computer: *Once Co*: first machine connected, studio (Mac mini, macos)",
+      // The workspace's name links to its admin page.
+      `:computer: *<https://app.relayrunner.dev/admin/workspaces/${ws.id}|Once Co>*: first machine connected, studio (Mac mini, macos)`,
     ]);
     expect(first.acked).toHaveLength(2);
     expect(second.acked).toHaveLength(1);
@@ -575,7 +576,7 @@ describe("operator pings", () => {
     const bodies = fetcher.mock.calls.map(
       (call) => JSON.parse((call as unknown as [string, RequestInit])[1].body as string).text,
     );
-    expect(bodies.some((text: string) => text.includes("*Posted*"))).toBe(true);
+    expect(bodies.some((text: string) => text.includes("|Posted>*"))).toBe(true);
     expect((fetcher.mock.calls[0] as unknown as [string])[0]).toBe(url);
 
     // The next window, the same workspace failing the same way stays quiet for the rest of the day.
@@ -586,7 +587,7 @@ describe("operator pings", () => {
     const again = fetcher.mock.calls.map(
       (call) => JSON.parse((call as unknown as [string, RequestInit])[1].body as string).text,
     );
-    expect(again.some((text: string) => text.includes("*Posted*"))).toBe(false);
+    expect(again.some((text: string) => text.includes("|Posted>*"))).toBe(false);
   });
 
   test("pings a workspace's own limits once a month per reason, and failures that may be ours each window", async () => {
@@ -674,7 +675,7 @@ describe("operator pings", () => {
     const env2 = { ...env, OPERATOR_SLACK_WEBHOOK_URL: "https://hooks.slack.com/x" };
     const sent = await sendOperatorPings(env2, at, fetcher as unknown as typeof fetch);
     expect(sent).toBe(fetcher.mock.calls.length - 1);
-    expect(slackTexts(fetcher).filter((text) => /\*Fail [AB]\*/.test(text))).toHaveLength(2);
+    expect(slackTexts(fetcher).filter((text) => /\|Fail [AB]>\*/.test(text))).toHaveLength(2);
     expect(error).toHaveBeenCalledWith(expect.stringContaining("operator ping not sent"));
     error.mockRestore();
   });

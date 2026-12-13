@@ -16,7 +16,14 @@ export type WorkspaceProblem =
   | { kind: "runner-offline"; machine: string; machineId: string; since: Date }
   | { kind: "runner-low-disk"; machine: string; machineId: string; freeGb: number }
   | { kind: "runner-removed"; machine: string; machineId: string }
-  | { kind: "jobs-unroutable"; count: number }
+  | {
+      kind: "jobs-unroutable";
+      count: number;
+      /** The repos most of them came from, most first. */
+      repos?: string[];
+      /** Their most common reason, such as "Blacksmith's free minutes are used up". */
+      reason?: string;
+    }
   | { kind: "usage-limited"; window: "minute" | "day"; limit: number };
 
 /**
@@ -237,7 +244,15 @@ function copy(ctx: WorkspaceProblem & { workspace: string; dashboardUrl: string;
     case "jobs-unroutable":
       return {
         title: `${ctx.count} jobs couldn't be routed`,
-        body: `In the last hour, ${ctx.count} jobs found no runner in your order they could use. The Router page shows why.`,
+        body: [
+          `In the last hour, ${ctx.count} jobs found no runner in your order they could use${
+            ctx.repos?.length ? `, mostly in ${ctx.repos.join(" and ")}` : ""
+          }.`,
+          ctx.reason ? `The most common reason was: ${ctx.reason}.` : "",
+          "The Router page shows every reason.",
+        ]
+          .filter(Boolean)
+          .join(" "),
         url: page(ctx, "/router"),
         label: "Open the Router",
       };

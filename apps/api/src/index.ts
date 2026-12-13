@@ -73,7 +73,7 @@ function healthAlertTasks(env: Env, db: Db, at: Date) {
     ...checks,
     sendHealthAlerts: Promise.allSettled(Object.values(checks))
       .then(() => sendHealthAlerts(env, at))
-      .then((alerts) => alertWorkspaces(env, db, alerts)),
+      .then((alerts) => alertWorkspaces(env, db, alerts, at)),
   };
 }
 
