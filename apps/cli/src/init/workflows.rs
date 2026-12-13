@@ -98,9 +98,10 @@ pub struct WorkflowJob {
 /// A job's machine shape: the relay's `os`, `arch` and `cpus` inputs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Shape {
-    /// `linux` or `macos`.
+    /// `linux`, `macos` or `windows`.
     pub os: &'static str,
-    /// Only when the label isn't the OS's usual arch (x64 for Linux, Apple silicon for macOS).
+    /// Only when the label isn't the OS's usual arch (x64 for Linux and Windows, Apple silicon for
+    /// macOS).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub arch: Option<&'static str>,
     /// Only when the label asks for more than a standard 2 CPU runner.
@@ -109,9 +110,14 @@ pub struct Shape {
 }
 
 impl Shape {
-    /// Such as `Linux`, `Linux arm64, 4+ CPUs` or `macOS x64`.
+    /// Such as `Linux`, `Linux arm64, 4+ CPUs`, `macOS x64` or `Windows arm64`.
     pub fn describe(&self) -> String {
-        let mut out = if self.os == "macos" { "macOS" } else { "Linux" }.to_string();
+        let mut out = match self.os {
+            "macos" => "macOS",
+            "windows" => "Windows",
+            _ => "Linux",
+        }
+        .to_string();
         if let Some(arch) = self.arch {
             out.push(' ');
             out.push_str(arch);
@@ -126,11 +132,19 @@ impl Shape {
 /// CPUs a standard runner has. A label that asks for more gets `cpus`.
 const STANDARD_CPUS: u32 = 2;
 
-/// The shape a lowercase, non-Windows runner label asks for. `github` labels never carry a size
-/// (GitHub's larger runners have names their owners pick), so only hosted providers' labels are
-/// read for CPUs.
+/// Whether a lowercase runner label asks for Windows, such as `windows-latest`, `windows-11-arm`,
+/// `groundbox-windows` or `blacksmith-4vcpu-windows-2025`.
+fn is_windows(lower: &str) -> bool {
+    lower.starts_with("windows-") || lower.contains("-windows-") || lower.ends_with("-windows")
+}
+
+/// The shape a lowercase runner label asks for. `github` labels never carry a size (GitHub's
+/// larger runners have names their owners pick), so only hosted providers' labels are read for
+/// CPUs.
 pub fn shape_of(lower: &str, provider: &str) -> Shape {
-    let os = if lower.contains("macos") {
+    let os = if is_windows(lower) {
+        "windows"
+    } else if lower.contains("macos") {
         "macos"
     } else {
         "linux"
@@ -149,6 +163,7 @@ pub fn shape_of(lower: &str, provider: &str) -> Shape {
         "macos" if intel || (provider == "github" && macos_on_intel(&tokens)) => Some("x64"),
         // FlameWill runs Linux Arm only, and its labels don't say so.
         "linux" if arm || provider == "flamewill" => Some("arm64"),
+        "windows" if arm => Some("arm64"),
         _ => None,
     };
     let cpus = if provider == "github" {
@@ -401,30 +416,22 @@ fn judge(
 
     let label = runs_on.trim();
     let lower = label.to_lowercase();
-    let windows =
-        lower.starts_with("windows-") || lower.contains("-windows-") || lower.ends_with("-windows");
-    if windows {
-        return skip("Windows jobs can't run on machines yet");
-    }
+    // Such as depot-macos-latest: only a Mac can stand in for it, and only a Windows machine for
+    // a Windows label.
+    let machine = if is_windows(&lower) {
+        "Windows"
+    } else if lower.contains("macos") {
+        "macOS"
+    } else {
+        "self-hosted"
+    };
     let (provider, machine) = if let Some(hosted) = hosted_provider_of(&lower) {
-        // Such as depot-macos-latest: only a Mac can stand in for it.
-        (
-            hosted,
-            if lower.contains("macos") {
-                "macOS"
-            } else {
-                "self-hosted"
-            },
-        )
-    } else if lower.starts_with("ubuntu-") || lower.starts_with("macos-") {
-        (
-            "github",
-            if lower.starts_with("macos-") {
-                "macOS"
-            } else {
-                "self-hosted"
-            },
-        )
+        (hosted, machine)
+    } else if lower.starts_with("ubuntu-")
+        || lower.starts_with("macos-")
+        || lower.starts_with("windows-")
+    {
+        ("github", machine)
     } else if lower == "relayrunner" {
         return skip("already runs on RelayRunner");
     } else if lower == "self-hosted" {
@@ -435,14 +442,15 @@ fn judge(
         ));
     };
 
-    warnings.extend(job_warnings(job, options));
+    let shape = shape_of(&lower, provider);
+    warnings.extend(job_warnings(job, shape.os, options));
     WorkflowJob {
         verdict: Verdict::Ready,
         warnings,
         provider: Some(provider),
         label: Some(label.to_string()),
         machine: Some(machine),
-        shape: Some(shape_of(&lower, provider)),
+        shape: Some(shape),
         ..base
     }
 }
@@ -643,9 +651,13 @@ fn installs_linux_packages(script: &str) -> bool {
     })
 }
 
-fn job_warnings(job: &Hash, options: &Options) -> Vec<String> {
+/// `os` is the job's, from its label. A Windows job never runs in a VM, and GitHub runs services,
+/// containers and Docker actions only on Linux, so a Windows job that has them fails on its old
+/// runner too: those warnings and the Linux packages one are for Linux and macOS jobs.
+fn job_warnings(job: &Hash, os: &str, options: &Options) -> Vec<String> {
     let mut warnings = Vec::new();
-    let docker = !options.vm;
+    let windows = os == "windows";
+    let docker = !options.vm && !windows;
     if docker && get(job, "services").is_some() {
         warnings.push("uses services, which need Docker on the machine".to_string());
     }
@@ -671,9 +683,11 @@ fn job_warnings(job: &Hash, options: &Options) -> Vec<String> {
             }
         }
     }
-    if packages && !options.vm && options.host_os != Some("linux") {
+    if packages && !windows && !options.vm && options.host_os != Some("linux") {
         warnings.push(if options.host_os == Some("macos") {
             "installs Linux packages (apt-get, yum or apk), which macOS doesn't have".to_string()
+        } else if options.host_os == Some("windows") {
+            "installs Linux packages (apt-get, yum or apk), which Windows doesn't have".to_string()
         } else {
             "installs Linux packages (apt-get, yum or apk)".to_string()
         });
@@ -1269,6 +1283,16 @@ mod tests {
         );
         let d = one(&job("    runs-on: depot-macos-latest\n"));
         assert_eq!((d.provider, d.machine), (Some("depot"), Some("macOS")));
+        let w = one(&job("    runs-on: windows-latest\n"));
+        assert_eq!(
+            (w.verdict, w.provider, w.machine),
+            (Verdict::Ready, Some("github"), Some("Windows"))
+        );
+        let g = one(&job("    runs-on: groundbox-windows\n"));
+        assert_eq!(
+            (g.provider, g.machine),
+            (Some("groundbox"), Some("Windows"))
+        );
         assert_eq!(hosted_provider_of("ubicloud"), Some("ubicloud"));
         assert_eq!(hosted_provider_of("celesto"), Some("celesto"));
         assert_eq!(hosted_provider_of("instabox-medium"), Some("instabox"));
@@ -1321,8 +1345,6 @@ mod tests {
                 "    runs-on: ubuntu-latest\n    steps:\n      - run: deploy\n        env:\n          TOKEN: ${{ secrets.DEPLOY_TOKEN }}\n",
                 "secrets.DEPLOY_TOKEN",
             ),
-            ("    runs-on: windows-latest\n", "Windows"),
-            ("    runs-on: groundbox-windows\n", "Windows"),
             ("    runs-on: relayrunner\n", "already runs on RelayRunner"),
             ("    runs-on: self-hosted\n", "self-hosted"),
             (
@@ -1667,6 +1689,26 @@ jobs:
             ("homemade-small", "homemade", ("linux", None, None)),
             ("jog-8vcpu", "jog", ("linux", None, Some(8))),
             ("jog-max", "jog", ("linux", None, None)),
+            ("windows-latest", "github", ("windows", None, None)),
+            ("windows-2025", "github", ("windows", None, None)),
+            ("windows-11-arm", "github", ("windows", Some("arm64"), None)),
+            ("groundbox-windows", "groundbox", ("windows", None, None)),
+            (
+                "groundbox-windows-8vcpu",
+                "groundbox",
+                ("windows", None, Some(8)),
+            ),
+            (
+                "blacksmith-4vcpu-windows-2025",
+                "blacksmith",
+                ("windows", None, Some(4)),
+            ),
+            ("depot-windows-2025-8", "depot", ("windows", None, Some(8))),
+            (
+                "avrea-windows-2025-16-vcpu",
+                "avrea",
+                ("windows", None, Some(16)),
+            ),
         ] {
             assert_eq!(shape(label, provider), want, "{label}");
         }
@@ -1735,10 +1777,45 @@ jobs:
     }
 
     #[test]
-    fn refuses_what_it_cant_edit() {
-        let skipped = one(&job("    runs-on: windows-latest\n"));
+    fn writes_windows_jobs() {
+        let source = "on: push\njobs:\n  win:\n    runs-on: windows-latest\n    steps:\n      - run: dotnet test\n  winarm:\n    runs-on: windows-11-arm\n    steps:\n      - run: dotnet test\n";
+        let jobs = judge(source, "windows", false);
+        let out = route_jobs(source, &jobs, false).unwrap();
+        assert!(out.contains("    with:\n      os: windows\n\n  win:"));
+        assert!(out.contains("    with:\n      os: windows\n      arch: arm64\n\n  winarm:"));
         assert!(
-            route_jobs(&job("    runs-on: windows-latest\n"), &[skipped], false)
+            judge(&out, "windows", false)
+                .iter()
+                .all(|j| j.verdict == Verdict::Routed)
+        );
+        let exact = route_jobs(source, &jobs[..1], true).unwrap();
+        assert!(exact.contains("      machine: Windows\n      github: windows-latest\n"));
+    }
+
+    #[test]
+    fn windows_jobs_skip_linux_warnings() {
+        // GitHub runs services and containers only on Linux, and a Windows job doesn't apt-get.
+        let body = "    runs-on: windows-latest\n    services:\n      db:\n        image: postgres\n    steps:\n      - run: apt-get install -y jq\n";
+        assert!(one(&job(body)).warnings.is_empty());
+        let linux = judge(
+            &job(
+                "    runs-on: ubuntu-latest\n    steps:\n      - run: sudo apt-get install -y jq\n",
+            ),
+            "windows",
+            false,
+        )
+        .remove(0);
+        assert_eq!(
+            linux.warnings,
+            ["installs Linux packages (apt-get, yum or apk), which Windows doesn't have"]
+        );
+    }
+
+    #[test]
+    fn refuses_what_it_cant_edit() {
+        let skipped = one(&job("    runs-on: my-big-runner\n"));
+        assert!(
+            route_jobs(&job("    runs-on: my-big-runner\n"), &[skipped], false)
                 .unwrap_err()
                 .contains("isn't ready")
         );
