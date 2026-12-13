@@ -1,6 +1,6 @@
 //! Read and replace the runner order through the dashboard's workspace routes.
 
-use crate::agent_auth::{self, Session};
+use crate::agent_auth::{self, Granted, Session, granted, pick};
 use crate::api::{self, Reply};
 use crate::error::Error;
 use crate::ui;
@@ -366,57 +366,6 @@ fn request(
         &server,
         agent_auth::call(session, method, path, workspace, body)?,
     )
-}
-
-#[derive(Deserialize)]
-struct Granted {
-    id: String,
-    name: String,
-    #[serde(rename = "canWrite", default)]
-    can_write: bool,
-}
-
-/// The workspaces this sign-in covers, from GET /api/me.
-fn granted(body: &Value) -> Result<Vec<Granted>, Error> {
-    serde_json::from_value(body["agent"]["workspaces"].clone()).map_err(|_| {
-        Error::new(
-            "ORDER_FAILED",
-            "The gateway sent an unexpected sign-in response.",
-        )
-    })
-}
-
-/// The workspace to use: the one --workspace names, or the sign-in's only one.
-fn pick(choices: Vec<Granted>, requested: Option<&str>) -> Result<Granted, Error> {
-    let listing = |choices: &[Granted]| {
-        choices
-            .iter()
-            .map(|w| format!("  {}  {}", w.id, w.name))
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-    if let Some(id) = requested {
-        let list = listing(&choices);
-        return choices.into_iter().find(|w| w.id == id).ok_or_else(|| {
-            Error::new(
-                "NO_WORKSPACE_ACCESS",
-                format!(
-                    "The CLI's sign-in doesn't cover workspace {id}. Add it in Settings › Agents, or use one it covers:\n{list}"
-                ),
-            )
-        });
-    }
-    match choices.len() {
-        0 => Err(Error::new(
-            "NO_WORKSPACE_ACCESS",
-            "The CLI's sign-in doesn't cover any workspace. Add one in Settings › Agents.",
-        )),
-        1 => Ok(choices.into_iter().next().expect("one")),
-        _ => Err(usage(format!(
-            "Name the workspace with --workspace ID:\n{}",
-            listing(&choices)
-        ))),
-    }
 }
 
 fn changes_off(workspace: &Granted) -> Error {

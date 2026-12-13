@@ -445,6 +445,60 @@ fn call_in(
     Ok(send(session))
 }
 
+#[derive(Deserialize)]
+pub struct Granted {
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "canWrite", default)]
+    pub can_write: bool,
+}
+
+/// The workspaces this sign-in covers, from GET /api/me.
+pub fn granted(body: &Value) -> Result<Vec<Granted>, Error> {
+    serde_json::from_value(body["agent"]["workspaces"].clone()).map_err(|_| {
+        Error::new(
+            "SIGN_IN_FAILED",
+            "The gateway sent an unexpected sign-in response.",
+        )
+    })
+}
+
+/// The workspace to use: the one --workspace names, or the sign-in's only one.
+pub fn pick(choices: Vec<Granted>, requested: Option<&str>) -> Result<Granted, Error> {
+    let listing = |choices: &[Granted]| {
+        choices
+            .iter()
+            .map(|w| format!("  {}  {}", w.id, w.name))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    if let Some(id) = requested {
+        let list = listing(&choices);
+        return choices.into_iter().find(|w| w.id == id).ok_or_else(|| {
+            Error::new(
+                "NO_WORKSPACE_ACCESS",
+                format!(
+                    "The CLI's sign-in doesn't cover workspace {id}. Add it in Settings › Agents, or use one it covers:\n{list}"
+                ),
+            )
+        });
+    }
+    match choices.len() {
+        0 => Err(Error::new(
+            "NO_WORKSPACE_ACCESS",
+            "The CLI's sign-in doesn't cover any workspace. Add one in Settings › Agents.",
+        )),
+        1 => Ok(choices.into_iter().next().expect("one")),
+        _ => Err(Error::new(
+            "USAGE",
+            format!(
+                "Name the workspace with --workspace ID:\n{}",
+                listing(&choices)
+            ),
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -260,9 +260,13 @@ const COMMANDS: &[Command] = &[
     ),
     (
         "jobs",
-        "Show the jobs this machine ran in the last week as the gateway has them, or one job's steps and why it failed.",
-        "relayrunner jobs [--json] [--limit N] [--before MS] [--since MS] [--repo OWNER/NAME] [--workflow NAME] [--result succeeded|failed|canceled] | relayrunner jobs <id> [--json]",
+        "Show the jobs this machine ran in the last week as the gateway has them, or one job's steps and why it failed. With --workspace, every job in a workspace, wherever it ran.",
+        "relayrunner jobs [--workspace [ID]] [--json] [--limit N] [--before MS] [--since MS] [--repo OWNER/NAME] [--workflow NAME] [--result succeeded|failed|canceled] | relayrunner jobs <id> [--workspace [ID]] [--json]",
         &[
+            (
+                "--workspace [ID]",
+                "Show every job in a workspace instead of this machine's, with the CLI's agent sign-in like `order` (ID: the workspace, when the sign-in covers several)",
+            ),
             ("--json", "Print the result as JSON"),
             ("--limit", "How many jobs to show (default 50, at most 100)"),
             (
@@ -463,7 +467,7 @@ async fn main() {
         }
         "workspaces" => plain(move || workspaces::command(&signed_in()?, &rest)).await,
         "order" => plain(move || order::command(&rest)).await,
-        "jobs" => plain(move || jobs::command(&signed_in()?, &rest)).await,
+        "jobs" => plain(move || jobs::command(&rest, signed_in)).await,
         "benchmark" | "eval" => benchmark_command(rest).await,
         "blacksmith" => plain(move || blacksmith::command(&signed_in()?, &rest)).await,
         "feedback" => plain(move || feedback::command(&signed_in()?, &rest)).await,

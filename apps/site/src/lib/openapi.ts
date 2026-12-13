@@ -431,6 +431,52 @@ export const openApi = {
         schema: { type: "integer", minimum: 1 },
       })),
     ),
+    "/runs/jobs": read(
+      "listJobs",
+      "List jobs",
+      "Every job that finished in a window, newest first, at most 500, with where each ran (`environment`, a key into `environments`). Pass from and to, or days.",
+      object("The window's jobs.", {
+        jobs: list,
+        environments: list,
+        truncated: { type: "boolean" },
+      }),
+      [
+        daysQuery(RAW_RETENTION_DAYS, 14),
+        {
+          name: "from",
+          in: "query",
+          description: "Start of the window, in milliseconds since the epoch. Goes with to.",
+          schema: { type: "integer", minimum: 0 },
+        },
+        {
+          name: "to",
+          in: "query",
+          description: "End of the window, in milliseconds since the epoch. Goes with from.",
+          schema: { type: "integer", minimum: 0 },
+        },
+        ...runFilterQueries,
+      ],
+    ),
+    "/runs/live": read(
+      "listLiveJobs",
+      "List running jobs",
+      "The jobs still going: running ones by when they started, queued ones by when they queued.",
+      object("Running and queued jobs.", { running: list, queued: list }),
+    ),
+    "/runs/jobs/{jobId}/steps": read(
+      "getJobSteps",
+      "List a job's steps",
+      "One job's steps, read from GitHub. Null steps when GitHub no longer has them.",
+      object("The job's steps."),
+      [{ name: "jobId", in: "path", required: true, schema: { type: "integer", minimum: 1 } }],
+    ),
+    "/runs/jobs/{jobId}/failure": read(
+      "getJobFailure",
+      "Explain a job's failure",
+      "Why one failed job failed: its first failed step, GitHub's annotations and the end of its log. Not found when the job didn't fail.",
+      object("The job's failure."),
+      [{ name: "jobId", in: "path", required: true, schema: { type: "integer", minimum: 1 } }],
+    ),
     "/activity": read(
       "listActivity",
       "List activity",
