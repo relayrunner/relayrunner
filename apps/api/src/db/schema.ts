@@ -2467,6 +2467,42 @@ export const balanceCredit = sqliteTable(
   ],
 );
 
+// What RelayRunner owes a partner provider for one runner lease (src/purchases.ts): one row per
+// runner it asked for, keyed by its request, whether or not the runner took a job. Written by
+// ProviderRunner once the provider reports the runner's usage as final, and never updated or
+// deleted. The amount is the provider's billed seconds at costPrice(). It's the supplier side of the
+// lease; the receipt is the customer side, and only runners that took their job have one. Like
+// receipt, workspaceId has no foreign key, so a purchase outlives a deleted workspace.
+export const purchase = sqliteTable(
+  "purchase",
+  {
+    requestId: text("request_id").primaryKey(),
+    workspaceId: text("workspace_id").notNull(),
+    githubAccountId: integer("github_account_id").notNull(),
+    provider: text("provider").notNull(),
+    // The rate the provider's usage report named.
+    rate: text("rate").notNull(),
+    billedSeconds: integer("billed_seconds").notNull(),
+    // costPrice() for the rate on the UTC day the provider accepted the runner.
+    microsPerMinute: integer("micros_per_minute").notNull(),
+    // Millionths of a US dollar: billed seconds times the price a minute, rounded up. A runner the
+    // provider billed nothing for has a row with 0, so a known zero never reads as a missing one.
+    amountMicros: integer("amount_micros").notNull(),
+    // The runner took its job, so the lease also has a receipt.
+    tookJob: integer("took_job", { mode: "boolean" }).notNull(),
+    // The provider's start and end, from its usage report.
+    usageStartedAt: integer("usage_started_at", { mode: "timestamp_ms" }),
+    usageEndedAt: integer("usage_ended_at", { mode: "timestamp_ms" }),
+    acceptedAt: integer("accepted_at", { mode: "timestamp_ms" }).notNull(),
+    // Chosen once when the usage turned final, so a retried insert carries the same values.
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("purchase_provider_created_at_idx").on(table.provider, table.createdAt),
+    index("purchase_workspace_id_created_at_idx").on(table.workspaceId, table.createdAt),
+  ],
+);
+
 // What a workspace paid for a partner runner that took its job (src/receipts.ts): one row per
 // runner, keyed by its request, written by ProviderRunner once the provider reports the runner's
 // usage as final, and never updated or deleted. The amount is the provider's billed seconds at
