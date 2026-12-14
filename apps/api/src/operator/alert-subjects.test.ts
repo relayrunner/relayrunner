@@ -72,8 +72,8 @@ test("a failing installation task names its workspace and GitHub account", async
   const body = JSON.parse(fetcher.mock.calls[0]![1].body as string) as { text: string };
   expect(body.text.split("\n").sort()).toEqual(
     [
-      `*<https://app.example.com/admin/workspaces/${workspace.id}|Acme Inc>*: The signals task for acme-inc failed 4 times in a row since ${at.toISOString()}: Status 502.`,
-      `The sync cron task failed 3 times in a row since ${at.toISOString()}: boom`,
+      `*<https://app.example.com/admin/workspaces/${workspace.id}|Acme Inc>*: The signals task for acme-inc failed 4 times in a row over 1 minute: Status 502.`,
+      `The sync cron task failed 3 times in a row over 1 minute: boom`,
     ].sort(),
   );
 });

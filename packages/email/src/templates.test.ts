@@ -127,14 +127,10 @@ describe("templates", () => {
 
   it("health alert shows the lines it's given", () => {
     const email = renderHealthAlertEmail({
-      failing: 1,
-      lines: [
-        "cron:syncRunnerReleases failed 3 times in a row",
-        "task:signals:1 is working again.",
-      ],
+      lines: ["The syncRunnerReleases cron task failed 3 times in a row over 30 minutes: 403"],
     });
     expect(email.subject).toBe("[health] 1 thing keeps failing");
-    expect(email.text).toContain("cron:syncRunnerReleases failed 3 times in a row");
+    expect(email.text).toContain("syncRunnerReleases cron task failed 3 times in a row");
   });
 
   it("integration problem names the provider and links to its fix, escaping the workspace", () => {

@@ -118,8 +118,11 @@ export function holdsForRateLimit(stage: PickStage) {
   return stage !== "claim" && stage !== "answer";
 }
 
-/** What the sweep's rescue found: a runner started, one already active, or no attempts left. */
-export type RescueResult = "rescued" | "active" | "exhausted";
+/**
+ * What the sweep's rescue found: a runner started, one already active, no attempts left, or a job
+ * an earlier runner found no longer queued on GitHub (`settled`), whatever our row still says.
+ */
+export type RescueResult = "rescued" | "active" | "exhausted" | "settled";
 
 // One per queued `pick` job, addressed by job id. Acts as a one-job runner: registers a JIT runner
 // on the `relayrunner` label, claims a job, and reports the route as its `runner` output without
@@ -156,6 +159,7 @@ export class PickRunner extends DurableObject<Env> {
    * the job has used its attempts. The runner checks the job is still queued before registering.
    */
   async rescue(work: PickWork): Promise<RescueResult> {
+    if (await this.ctx.storage.get("settled")) return "settled";
     if (await this.active()) return "active";
     const attempt = ((await this.ctx.storage.get<number>("attempt")) ?? 1) + 1;
     if (attempt > MAX_ATTEMPTS) return "exhausted";
@@ -218,9 +222,14 @@ export class PickRunner extends DurableObject<Env> {
       ]);
       stage = "status";
       // A replacement runner first makes sure its job still needs one.
-      if ((held || attempt + retries > 1) && (await this.jobStatus(token, work)) !== "queued") {
+      const status = held || attempt + retries > 1 ? await this.jobStatus(token, work) : "queued";
+      if (status !== "queued") {
+        // Our row can stay queued when GitHub never sent the job's later webhooks: remember the
+        // answer, so the sweep stops rescuing it and doesn't count it as unclaimed.
+        await this.ctx.storage.put("settled", true);
         log.info("pick.finished", "pick finished", {
           result: "not_needed",
+          githubStatus: status,
           durationMs: Date.now() - startedAt,
           ...queuedFor(work),
         });

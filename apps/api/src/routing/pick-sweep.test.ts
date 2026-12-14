@@ -80,7 +80,8 @@ describe("reportWaitingRelays", () => {
       installationId,
       queuedAt: new Date(now - waitedMin * MIN),
     });
-    // Used-up relays (a runner group that leaves the repo out) never count.
+    // Used-up relays (a runner group that leaves the repo out) and ones GitHub already started or
+    // dropped (settled) never count.
     const sweep = (at: number) =>
       reportWaitingRelays(
         db,
@@ -88,6 +89,7 @@ describe("reportWaitingRelays", () => {
           { job: relay(1, 7), result: "active" },
           { job: relay(2, 22), result: "rescued" },
           { job: relay(3, 600), result: "exhausted" },
+          { job: relay(4, 40), result: "settled" },
         ],
         at,
       );
@@ -96,13 +98,13 @@ describe("reportWaitingRelays", () => {
     await sweep(now + 15 * MIN);
     const [alert] = await takeHealthAlerts(db, new Date(now + 15 * MIN));
     expect(alert).toMatchObject({ key: UNCLAIMED_RELAYS_KEY, kind: "relays", state: "failing" });
-    expect(alertLine(alert!)).toBe(
-      `Relay jobs aren't being claimed (since ${new Date(now).toISOString()}): 2 relay jobs in 2 installations unclaimed for over 5 minutes (oldest 37 minutes)`,
+    expect(alertLine(alert!, undefined, new Date(now + 15 * MIN))).toBe(
+      "Relay jobs have been stuck for 15 minutes: 2 relay jobs in 2 installations unclaimed for over 5 minutes (oldest 37 minutes). Their workflow runs can't start until a runner claims them.",
     );
     // Only used-up relays left: nothing waiting, so it clears.
     await reportWaitingRelays(db, [{ job: relay(3, 630), result: "exhausted" }], now + 30 * MIN);
-    expect(await takeHealthAlerts(db, new Date(now + 30 * MIN))).toMatchObject([
-      { key: UNCLAIMED_RELAYS_KEY, state: "cleared" },
-    ]);
+    const [cleared] = await takeHealthAlerts(db, new Date(now + 30 * MIN));
+    expect(cleared).toMatchObject({ key: UNCLAIMED_RELAYS_KEY, state: "cleared" });
+    expect(alertLine(cleared!)).toBe("Relay jobs are being claimed again, after 30 minutes stuck.");
   });
 });

@@ -87,7 +87,7 @@ sum by (result) (count_over_time({service_name="relayrunner-api"} | json | event
 
 A relay job is claimed when a pick runner (`apps/api/src/durable-objects/pick-runner.ts`) registers a JIT runner, opens a session, and GitHub hands it the job. When any step fails, `pick.finished` has `result: "error"` and `stage`, the step it was on: `token`, `status`, `register`, `runner_version`, `session`, `wait`, `claim` or `answer`. `queuedForMs` is how long the job had been queued on GitHub by then. A transient failure (`transient: true`) retries with backoff (`next: "retry"`) without using up an attempt.
 
-The 15-minute sweep logs `sweep.relays_waiting`: relays queued over 5 minutes that are still being tried (`active`) or that it started again (`rescued`), and the ones that used up their attempts (`exhausted`), which don't count as waiting. Two sweeps in a row with any waiting raise the `relays:unclaimed` health issue, which posts to the operator Slack webhook and email.
+The 15-minute sweep logs `sweep.relays_waiting`: relays queued over 5 minutes that are still being tried (`active`) or that it started again (`rescued`), and the ones that don't count as waiting: relays that used up their attempts (`exhausted`), and relays a rescue found already started or gone on GitHub while our row still says queued because their later webhooks never arrived (`settled`). Two sweeps in a row with any waiting raise the `relays:unclaimed` health issue, which posts to the operator Slack webhook and email. When it clears, only Slack hears.
 
 ```logql
 # Claim failures by stage, per 10 minutes

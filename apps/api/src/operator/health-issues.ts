@@ -192,6 +192,8 @@ export type HealthAlert = {
   reminder: boolean;
   failures: number;
   since: Date;
+  /** When a cleared alert's issue cleared. */
+  until?: Date;
   error: string;
 };
 
@@ -230,7 +232,7 @@ export async function takeHealthAlerts(db: Db, now = new Date()): Promise<Health
           cleared.push(row.key);
         continue;
       }
-      if (row.alertedAt) alerts.push({ ...alert, state: "cleared" });
+      if (row.alertedAt) alerts.push({ ...alert, state: "cleared", until: row.clearedAt });
       cleared.push(row.key);
     } else if (rules && row.failures >= rules.threshold && due(row, now)) {
       alerts.push({ ...alert, state: "failing" });
@@ -267,24 +269,47 @@ async function inOneBatch(db: Db, statements: Parameters<Db["batch"]>[0][number]
 }
 
 /**
- * One sentence per alert, for Slack and the operator email alike. `subject` names what broke and
- * its workspace (alert-subjects.ts); without one, the sentence names the issue's key.
+ * One sentence per alert, for Slack and the operator email alike: what broke, for how long, and
+ * what it holds up. `subject` names what broke and its workspace (alert-subjects.ts); without one,
+ * the sentence names the issue's key.
  */
-export function alertLine(alert: HealthAlert, subject: AlertSubject = { name: alert.key }) {
+export function alertLine(
+  alert: HealthAlert,
+  subject: AlertSubject = { name: alert.key },
+  now = new Date(),
+) {
   const { name } = subject;
-  if (alert.state === "cleared") return `${name} is working again.`;
+  if (alert.state === "cleared") {
+    const lasted = lastedFor(alert.since, alert.until ?? now);
+    return alert.kind === "relays"
+      ? `Relay jobs are being claimed again, after ${lasted} stuck.`
+      : `${name} works again, after ${lasted} of failures.`;
+  }
   const reminder = alert.reminder ? "Still broken: " : "";
   const emailed = "Its owners and admins were emailed.";
+  const lasted = lastedFor(alert.since, now);
   if (alert.kind === "relays")
-    return `${reminder}Relay jobs aren't being claimed (since ${alert.since.toISOString()}): ${alert.error}`;
+    return `${reminder}Relay jobs have been stuck for ${lasted}: ${alert.error}. Their workflow runs can't start until a runner claims them.`;
   if (alert.kind === "integration")
     return `${reminder}${subject.workspace ? "" : `${name}: `}${capitalize(alert.error)}. ${emailed}`;
   if (alert.kind === "machine")
     return `${reminder}${name} is skipped because ${alert.error}. ${emailed}`;
   if (alert.kind === "lost")
     return `${reminder}${name} ran out of tries and won't run again: ${alert.error}`;
-  const failures = alert.failures === 1 ? "1 time" : `${alert.failures} times in a row`;
-  return `${reminder}${name} failed ${failures} since ${alert.since.toISOString()}: ${alert.error}`;
+  const failures = alert.failures === 1 ? "once" : `${alert.failures} times in a row`;
+  return `${reminder}${name} failed ${failures} over ${lasted}: ${alert.error}`;
+}
+
+/** "12 minutes", "3 hours", "2 days": how long from `from` to `to`, rounded down, at least a minute. */
+export function lastedFor(from: Date, to: Date) {
+  const minutes = Math.max(1, Math.floor((to.getTime() - from.getTime()) / 60_000));
+  const [count, unit] =
+    minutes < 120
+      ? [minutes, "minute"]
+      : minutes < 48 * 60
+        ? [Math.floor(minutes / 60), "hour"]
+        : [Math.floor(minutes / (24 * 60)), "day"];
+  return `${count} ${unit}${count === 1 ? "" : "s"}`;
 }
 
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -297,8 +322,9 @@ export function alertMessage(
   alert: HealthAlert,
   subject: AlertSubject | undefined,
   dashboard: string,
+  now = new Date(),
 ) {
-  const line = alertLine(alert, subject);
+  const line = alertLine(alert, subject, now);
   const workspace = subject?.workspace;
   if (!workspace) return { slack: esc(line), text: line };
   return {
@@ -308,14 +334,28 @@ export function alertMessage(
 }
 
 /**
- * The 15-minute cron's entry: sends what's due to Slack and the operator inbox, and returns the
- * alerts so integration ones can reach their workspaces too.
+ * Who hears about each operator alert. Email is for our own work failing (a cron, a queued task,
+ * relays nobody claims), which an operator has to fix. A workspace's own integration or machine
+ * already emailed its owners and admins, so operators only see it in Slack, and never hear that it
+ * cleared. Work that's working again goes to Slack only.
+ */
+export function operatorAudience(alert: HealthAlert): { slack: boolean; email: boolean } {
+  const theirs = alert.kind === "integration" || alert.kind === "machine";
+  if (alert.state === "cleared") return { slack: !theirs, email: false };
+  return { slack: true, email: !theirs };
+}
+
+/**
+ * The 15-minute cron's entry: sends what's due to Slack and the operator inbox (operatorAudience),
+ * and returns the alerts so integration ones can reach their workspaces too.
  */
 export async function sendHealthAlerts(env: Env, now = new Date(), fetcher: typeof fetch = fetch) {
   const db = createDb(env.DB);
   const alerts = await takeHealthAlerts(db, now);
   // A workspace's own problems go only to its owners and admins.
-  const ours = alerts.filter((alert) => !isWorkspaceKind(alert.kind));
+  const ours = alerts.filter(
+    (alert) => !isWorkspaceKind(alert.kind) && operatorAudience(alert).slack,
+  );
   if (!ours.length) return alerts;
   log.error("operator.health_alerts", "health alerts", { alerts: ours });
   const subjects = await alertSubjects(db, ours, providerName).catch((error: unknown) => {
@@ -323,16 +363,17 @@ export async function sendHealthAlerts(env: Env, now = new Date(), fetcher: type
     return new Map<string, AlertSubject>();
   });
   const dashboard = dashboardUrl(env);
-  const messages = ours.map((alert) => alertMessage(alert, subjects.get(alert.key), dashboard));
-  const failing = ours.filter((alert) => alert.state === "failing").length;
+  const messages = ours.map((alert) => ({
+    ...alertMessage(alert, subjects.get(alert.key), dashboard, now),
+    email: operatorAudience(alert).email,
+  }));
+  const emailed = messages.filter((message) => message.email);
   await notifyOperators(
     env,
     {
       slack: messages.map((message) => message.slack).join("\n"),
-      email: {
-        template: "health-alert",
-        context: { failing, lines: messages.map((message) => message.text) },
-      },
+      email: { template: "health-alert", context: { lines: emailed.map((m) => m.text) } },
+      slackOnly: !emailed.length,
     },
     fetcher,
   );
