@@ -264,7 +264,19 @@ export class ProviderRunner extends DurableObject<Env> {
     if (!request) {
       if (runnerName || state.ended?.includes(jobId)) return;
       const ended = [...(state.ended ?? []), jobId].slice(-ENDED_KEPT);
-      await this.write({ ...state, ended });
+      // A route's job that was skipped never queues: its hold can go now, not at the run's end.
+      const release =
+        conclusion === "skipped" && !state.requests.length ? state.routeHold : undefined;
+      await this.write({ ...state, ended, ...(release && { routeHold: undefined }) });
+      if (release) {
+        await this.releaseHold(release, Date.now());
+        log.info("provider_api.route_released", "the routed job was skipped", {
+          provider: state.job.provider,
+          label: state.job.label,
+          workspaceId: state.job.workspaceId,
+          jobId,
+        });
+      }
       return;
     }
     if (request.phase === "done") return;

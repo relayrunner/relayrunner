@@ -566,6 +566,17 @@ describe("ProviderRunner", () => {
       expect(api.startRunner).not.toHaveBeenCalled();
     });
 
+    test("a route whose job is skipped releases the hold right away", async () => {
+      await runner.route(job);
+      await runner.completed(42, "skipped", null);
+      expect(await holds_()).toEqual([
+        expect.objectContaining({ requestId: `route:${label}`, state: "released" }),
+      ]);
+      expect(await runner.runCompleted({ repositoryId: 9, runId: 100, runAttempt: 1 })).toBe(false);
+      await runner.queued(queued);
+      expect(api.startRunner).not.toHaveBeenCalled();
+    });
+
     test("a job cancelled before its queued reaches us starts no runner", async () => {
       await runner.route(job);
       await runner.completed(42, "cancelled", null);
