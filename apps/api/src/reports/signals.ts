@@ -19,7 +19,8 @@
  * spot instead, narrowed to the filter's runs, over at most LIVE_DAYS.
  * The runs behind one signal row come from the same queries too (signalRuns).
  */
-import { environmentFor } from "./environments.ts";
+import { environmentFor, environmentProvider } from "./environments.ts";
+import { BY_RUNNER, RUN_TIME, runTimeBucketSql } from "./overview-rows.ts";
 import { cents, SHORT_JOB_SECONDS } from "./runner-rates.ts";
 import { minuteRate } from "./provider-report.ts";
 import {
@@ -198,10 +199,12 @@ export async function enqueueSignalRollups(env: Env, now = Date.now()) {
  */
 export async function rollUpSignals(db: Db, installationId: number, now = Date.now()) {
   const [seen, { book, privacy }] = await Promise.all([
+    // Only once the Overview's run-time rows are there, so installations rolled up before them
+    // get their LIVE_DAYS back once.
     db
       .select({ day: day.day })
       .from(day)
-      .where(eq(day.installationId, installationId))
+      .where(and(eq(day.installationId, installationId), eq(day.signal, RUN_TIME)))
       .limit(1)
       .then(([row]) => row),
     pricing(db, installationId, now),
@@ -278,6 +281,7 @@ async function addAll(scope: Scope) {
     addFlakyJobs(scope),
     addDocsRuns(scope),
     addWideRuns(scope),
+    addRunTimes(scope),
   ]);
 }
 
@@ -376,6 +380,8 @@ async function addJobs(scope: Scope) {
       // The one machine every job ran on, if there was one.
       machineId: sql<string | null>`case when count(${timing.machineId}) = count(*)
         and min(${timing.machineId}) = max(${timing.machineId}) then min(${timing.machineId}) end`,
+      // Whether the jobs ran on machines (grouped apart from the rest).
+      onMachine: sql<number>`max(${timing.machineId} is not null)`,
       // The job and its run, when grouped by job.
       jobId: sql<number>`min(${timing.id})`,
       runId: sql<number>`min(${timing.runId})`,
@@ -415,6 +421,8 @@ async function addJobs(scope: Scope) {
       run.headBranch,
       trigger,
       paths.areas,
+      // Machine jobs apart, so the runner mix can name them.
+      sql`${timing.machineId} is not null`,
       ...(perJob ? [timing.id] : []),
     );
   const breakdown = new DayBreakdown();
@@ -429,6 +437,16 @@ async function addJobs(scope: Scope) {
       : undefined;
     if (!ref) {
       rows.add({ ...where, signal: TOTAL, subject: "" }, row.jobs, row.runMs, cost);
+      // Overview's runner mix and included minutes: who ran the jobs, for the whole installation.
+      const runner = Number(row.onMachine)
+        ? "machine"
+        : environmentProvider(environmentFor(row.labels, row.runnerGroupName, null));
+      rows.add(
+        { day: at, repositoryId: 0, repository: "", signal: BY_RUNNER, subject: runner },
+        row.jobs,
+        row.runMs,
+        cost,
+      );
       breakdown.add(where, row, { runs: Number(row.runs), runMs: Number(row.runMs), cost });
       if (row.waitedJobs) waits.add(where, row);
     } else if (row.waitedJobs) {
@@ -615,6 +633,44 @@ type RunJobRow = {
 // Runs on a branch other than the default that GitHub didn't cancel though a newer run of the same
 // workflow started on that branch before they finished. The time is each job's part after the
 // newer run started: what a concurrency group with cancel-in-progress would have saved.
+// Overview's job time: every counted job (picks left out) per UTC day by how long it ran, in
+// RUN_TIME_BUCKETS, so p50 and p95 read from a few rows a day. Unfiltered rollups only.
+async function addRunTimes({ db, rows, installationId, since, filter, perJob }: Scope) {
+  if (perJob || isFiltered(filter)) return;
+  const bucket = runTimeBucketSql(DURATION_MS);
+  const found = await db
+    .select({
+      day: sql<number>`cast(${timing.completedAt} / ${DAY_MS} as integer) * ${DAY_MS}`,
+      bucket: sql<string>`${bucket}`,
+      jobs: sql<number>`count(*)`,
+      runMs: sql<number>`sum(${DURATION_MS})`,
+    })
+    .from(timing)
+    .where(
+      and(
+        eq(timing.installationId, installationId),
+        gte(timing.completedAt, new Date(since)),
+        RAN_ON_RUNNER,
+        sql`not ${PICK}`,
+      ),
+    )
+    .groupBy(sql`1`, sql`2`);
+  for (const row of found) {
+    rows.add(
+      {
+        day: Number(row.day),
+        repositoryId: 0,
+        repository: "",
+        signal: RUN_TIME,
+        subject: String(row.bucket),
+      },
+      row.jobs,
+      row.runMs,
+      0,
+    );
+  }
+}
+
 async function addSupersededRuns(scope: Scope) {
   const { db, installationId, since, filter } = scope;
   const found = await db.all<RunJobRow>(sql`

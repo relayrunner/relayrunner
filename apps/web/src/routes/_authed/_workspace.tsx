@@ -22,6 +22,7 @@ import {
   CircleUserIcon,
   CloudIcon,
   GaugeIcon,
+  LayoutDashboardIcon,
   ReceiptTextIcon,
   HistoryIcon,
   LoaderCircleIcon,
@@ -200,6 +201,13 @@ const nav = [
   { to: "/history", label: "History", icon: HistoryIcon, tabs: HISTORY_TABS },
   { to: "/activity", label: "Activity", icon: ActivityIcon },
 ] as const satisfies NavItem[];
+
+// Shown first while the overview flag is on.
+const overviewNav = {
+  to: "/overview",
+  label: "Overview",
+  icon: LayoutDashboardIcon,
+} as const satisfies NavItem;
 
 const analyticsNav = [
   { to: "/signals", label: "Signals", icon: RadarIcon },
@@ -437,9 +445,11 @@ function PageNav({
   provider: string | null;
   collapsed?: boolean;
 }) {
+  const overview = useFlag("overview");
   return (
     <>
       <nav className="flex flex-col gap-0.5 px-1 group-data-[collapsed]/sidebar:px-0">
+        {overview && <NavLink item={overviewNav} collapsed={collapsed} />}
         {nav.map((item) => (
           <NavLink key={item.to} item={item} collapsed={collapsed} />
         ))}

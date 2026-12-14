@@ -9,6 +9,7 @@ export const FLAG_KEYS = [
   "provider-api",
   "provider-queue-time",
   "billing",
+  "overview",
 ] as const satisfies readonly string[];
 
 export type FlagKey = (typeof FLAG_KEYS)[number];

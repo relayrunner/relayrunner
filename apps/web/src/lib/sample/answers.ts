@@ -49,6 +49,7 @@ import {
   sampleRuns,
 } from "./runs";
 import { sampleSignalRuns, sampleSignals } from "./signals";
+import { sampleOverview } from "./overview";
 import { sampleLogBucket, sampleTelemetry } from "./telemetry";
 import { sampleActivityOptions, sampleActivityPage } from "./activity";
 import { sampleJobRuns } from "./job-runs";
@@ -334,6 +335,7 @@ const ANSWERS: [RegExp, Answer][] = [
     },
   ],
   [/^\/signals$/, (_, q) => sampleSignals(daysOf(q), filterOf(q))],
+  [/^\/overview$/, (_, q) => sampleOverview(Number(q.get("days")) || 30)],
   [
     /^\/signals\/runs$/,
     (_, q) =>
