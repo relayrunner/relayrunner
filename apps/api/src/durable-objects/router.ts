@@ -176,6 +176,7 @@ import {
   type HeldSlots,
   type JobStarters,
   type MachinePick,
+  type ProviderRefusal,
   type QueuedJob,
   type Rerun,
   type Route,
@@ -1184,6 +1185,14 @@ export class Router extends DurableObject<Env> {
       await recordOutcomes(createDb(this.env.DB), [
         machineIssue(workspaceId, machineId, next ? unhealthyCauseText(next) : undefined),
       ]);
+  }
+
+  /**
+   * What an API provider answered when a ProviderRunner asked it for a runner at queue time,
+   * counted toward the provider's backoff like an answer at the pick.
+   */
+  async providerAnswered(provider: string, refused: ProviderRefusal | null) {
+    this.providerBackoff.record(provider, refused);
   }
 
   /** The machines the Router skips now, by machine id, for the Runners page. */

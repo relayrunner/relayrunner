@@ -549,6 +549,10 @@ export class ProviderRunner extends DurableObject<Env> {
       token = await this.token(job);
       runner = await mintLabelRunner(db, token, job, name);
       answer = await this.launch(job, runner, queued, name);
+      // The Router's backoff only sees what providers answer at the pick: tell it this one too.
+      await this.env.ROUTER.getByName(job.workspaceId)
+        .providerAnswered(job.provider, answer.ok ? null : answer.refused)
+        .catch(() => undefined);
     } catch (error) {
       answer = { ok: false, refused: { outcome: "failed", code: "runner_unavailable" } };
       log.warn("provider_api.start", "couldn't start a runner for a late job", {

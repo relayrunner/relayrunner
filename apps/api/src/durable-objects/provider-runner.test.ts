@@ -111,6 +111,7 @@ describe("ProviderRunner", () => {
   let state: ReturnType<typeof memoryState>;
   let runner: InstanceType<typeof ProviderRunner>;
   const takeover = vi.fn();
+  const providerAnswered = vi.fn();
   const now = 1_000_000;
 
   beforeEach(async () => {
@@ -138,9 +139,11 @@ describe("ProviderRunner", () => {
     purchases.fail = 0;
     api.runnerStatus.mockResolvedValue("running");
     takeover.mockReset().mockResolvedValue(true);
+    providerAnswered.mockReset().mockResolvedValue(undefined);
     env = {
       ...(await createTestEnv()),
       PROVIDER_TAKEOVER: { getByName: () => ({ start: takeover }) },
+      ROUTER: { getByName: () => ({ providerAnswered }) },
     } as unknown as Env;
     await createDb(env.DB).insert(schema.githubInstallation).values({
       id: 7,
@@ -622,6 +625,22 @@ describe("ProviderRunner", () => {
       expect(takeover).toHaveBeenCalledTimes(1);
       expect(github.deleteRunner).toHaveBeenCalled();
       expect(await holds_()).toEqual([expect.objectContaining({ state: "released" })]);
+    });
+
+    test("tells the Router's backoff what the provider answered at queue time", async () => {
+      api.startRunner.mockResolvedValue({
+        answer: { status: 500, body: null },
+        outcome: { ok: false, reason: "status", message: "500" },
+      });
+      await runner.route(job);
+      await runner.queued(queued);
+      expect(providerAnswered).toHaveBeenCalledWith(
+        "mock",
+        expect.objectContaining({ outcome: "failed" }),
+      );
+      api.startRunner.mockResolvedValue(accepted);
+      await runner.queued({ ...queued, jobId: 43 });
+      expect(providerAnswered).toHaveBeenLastCalledWith("mock", null);
     });
 
     test("a route whose hold was swept places a fresh one when its job queues", async () => {
