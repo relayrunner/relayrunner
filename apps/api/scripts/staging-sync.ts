@@ -6,6 +6,9 @@
 //                to staging, replacing staging's rows. Production is only read.
 //   --operators  Makes staging users operators when their GitHub account is an operator's in
 //                production. Run it again after a new operator first signs in to staging.
+//   --credits    Tops up every staging workspace's balance to STAGING_BALANCE_USD when it's below
+//                STAGING_BALANCE_FLOOR_USD. Staging has no Stripe, and holds keep partner jobs off a
+//                workspace that can't pay, so this is how staging pays for jobs on the mock provider.
 //
 // Talks to D1 over the Cloudflare API with CLOUDFLARE_API_TOKEN (D1 Edit on the RelayRunner
 // account). It reads the database ids from wrangler.jsonc and refuses to write to production's.
@@ -169,10 +172,38 @@ async function promoteOperators() {
   console.log(`Production has ${ids.length} operators; matching staging users are operators now.`);
 }
 
+const STAGING_BALANCE_USD = 25;
+const STAGING_BALANCE_FLOOR_USD = 10;
+
+async function topUpBalances() {
+  const workspaces = await write(
+    `SELECT w.id, gi.account_id,
+       coalesce((SELECT sum(amount_micros) FROM balance_credit WHERE workspace_id = w.id), 0)
+       - coalesce((SELECT sum(amount_micros) FROM receipt WHERE workspace_id = w.id), 0) AS balance
+     FROM workspace w JOIN github_installation gi ON gi.id = w.installation_id`,
+  );
+  const now = Date.now();
+  let toppedUp = 0;
+  for (const row of workspaces) {
+    const balance = Number(row.balance);
+    if (balance >= STAGING_BALANCE_FLOOR_USD * 1_000_000) continue;
+    const id = `staging-${String(row.id)}-${now}`;
+    await write(
+      "INSERT INTO balance_credit (id, workspace_id, github_account_id, amount_micros, source, idempotency_key, created_at) VALUES (?, ?, ?, ?, 'staging', ?, ?)",
+      [id, row.id, row.account_id, STAGING_BALANCE_USD * 1_000_000 - balance, id, now],
+    );
+    toppedUp += 1;
+  }
+  console.log(
+    `Topped up ${toppedUp} of ${workspaces.length} staging workspaces to $${STAGING_BALANCE_USD}.`,
+  );
+}
+
 const steps: Record<string, () => Promise<void>> = {
   "--reset": reset,
   "--tables": copyTables,
   "--operators": promoteOperators,
+  "--credits": topUpBalances,
 };
 const args = process.argv.slice(2).filter((arg) => arg !== "--");
 if (args.length === 0 || args.some((arg) => !steps[arg])) {
