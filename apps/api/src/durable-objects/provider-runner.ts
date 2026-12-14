@@ -138,7 +138,12 @@ interface State {
   requests: Request[];
   // A queue-time route (route()): the hold placed at the pick, until the first request takes it.
   routeHold?: string;
+  // Jobs on the label that ended before their `queued` reached us (the webhook queue can deliver
+  // a cancel's `completed` first), so the late `queued` starts nothing. The newest few.
+  ended?: number[];
 }
+
+const ENDED_KEPT = 20;
 
 /** When to try a cancel again after `tries` failed tries. */
 export const cancelRetryMs = (tries: number) =>
@@ -220,6 +225,10 @@ export class ProviderRunner extends DurableObject<Env> {
     const state = await this.read();
     if (!state || state.requests.some((r) => r.job?.jobId === queued.jobId)) return;
     const open = state.requests.findLast((r) => !r.job && r.phase !== "done");
+    if (state.ended?.includes(queued.jobId)) {
+      if (open) await this.endedFirst(state, open, "cancelled", Date.now());
+      return;
+    }
     if (open) {
       await this.patch(open.requestId, () => ({ job: queued }));
       await updateRequest(createDb(this.env.DB), open.requestId, { jobId: queued.jobId });
@@ -249,8 +258,16 @@ export class ProviderRunner extends DurableObject<Env> {
     times: JobTimes = { startedAt: null, completedAt: null },
   ) {
     const state = await this.read();
+    if (!state) return;
     const request = await this.find(jobId, runnerName);
-    if (!state || !request || request.phase === "done") return;
+    // Its `queued` hasn't reached us yet: remember the job, so that `queued` starts nothing.
+    if (!request) {
+      if (runnerName || state.ended?.includes(jobId)) return;
+      const ended = [...(state.ended ?? []), jobId].slice(-ENDED_KEPT);
+      await this.write({ ...state, ended });
+      return;
+    }
+    if (request.phase === "done") return;
     const now = Date.now();
     const db = createDb(this.env.DB);
     const usage = { doneAt: now, nextAt: now + USAGE_FIRST_MS, tries: 0 };
@@ -267,7 +284,13 @@ export class ProviderRunner extends DurableObject<Env> {
         usage,
       }));
     }
-    // Ended before this runner took it (cancelled, or another runner took it): stop the runner.
+    await this.endedFirst(state, request, conclusion, now);
+  }
+
+  // The job ended before this runner took it (cancelled, or another runner took it): stop the runner.
+  private async endedFirst(state: State, request: Request, conclusion: string | null, now: number) {
+    const db = createDb(this.env.DB);
+    const usage = { doneAt: now, nextAt: now + USAGE_FIRST_MS, tries: 0 };
     const reason: CancelReason = conclusion === "cancelled" ? "job_cancelled" : "job_taken";
     await this.dropGithubRunner(state.job, request);
     await updateRequest(db, request.requestId, { state: "cancelled", cancelReason: reason });

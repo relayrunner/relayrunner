@@ -566,6 +566,20 @@ describe("ProviderRunner", () => {
       expect(api.startRunner).not.toHaveBeenCalled();
     });
 
+    test("a job cancelled before its queued reaches us starts no runner", async () => {
+      await runner.route(job);
+      await runner.completed(42, "cancelled", null);
+      await runner.queued(queued);
+      expect(api.startRunner).not.toHaveBeenCalled();
+      expect(await row()).toBeUndefined();
+      // The run's end still releases the route's hold.
+      await runner.runCompleted({ repositoryId: 9, runId: 100, runAttempt: 1 });
+      expect(await holds_()).toEqual([expect.objectContaining({ state: "released" })]);
+      // Another job on the label still gets a runner.
+      await runner.queued({ ...queued, jobId: 43 });
+      expect(api.startRunner).toHaveBeenCalledTimes(1);
+    });
+
     test("a re-run that queues on a route released with its run places a hold of its own", async () => {
       await runner.route(job);
       await runner.runCompleted({ repositoryId: 9, runId: 100, runAttempt: 1 });
@@ -829,6 +843,20 @@ describe("ProviderRunner", () => {
       state: "cancelled",
       cancelReason: "job_cancelled",
     });
+  });
+
+  test("a cancel that reaches us before its queued cancels the waiting runner when queued comes", async () => {
+    await runner.start(job, minted);
+    await runner.completed(42, "cancelled", null);
+    await runner.queued(queued);
+    await runner.alarm();
+
+    expect(api.cancelRunner).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.any(String),
+      "job_cancelled",
+    );
+    expect(await row()).toMatchObject({ state: "cancelled", cancelReason: "job_cancelled" });
   });
 
   test("a late webhook after the runner is done changes nothing", async () => {
