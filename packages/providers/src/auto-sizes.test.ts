@@ -127,7 +127,13 @@ describe("labelForShape", () => {
     ["github", "macos", 3, "macos-latest"],
     ["github", "macos", 4, null],
     ["ubicloud", "macos", 2, null],
-    ["github", "macos-intel", 2, null],
+    ["github", "macos-intel", 2, "macos-15-intel"],
+    ["github", "macos-intel", 4, "macos-15-intel"],
+    ["github", "macos-intel", 8, null],
+    ["blacksmith", "macos-intel", 2, null],
+    ["github", "windows-arm", 2, "windows-11-arm"],
+    ["github", "windows-arm", 4, null],
+    ["blacksmith", "windows-arm", 2, null],
     ["blacksmith", "linux", 8, "blacksmith-8vcpu-ubuntu-2404"],
   ] as const)("%s %s at %i vCPU is %s", (provider, platform, vcpus, label) => {
     expect(labelForShape(provider, platform, vcpus, { runId })).toBe(label);
@@ -137,6 +143,9 @@ describe("labelForShape", () => {
     expect(labelForShape("github", "linux", 4, { runId, publicRepo: true })).toBe("ubuntu-24.04");
     expect(labelForShape("github", "linux", 4, { runId })).toBeNull();
     expect(labelForShape("github", "arm", 4, { runId, publicRepo: true })).toBe("ubuntu-24.04-arm");
+    expect(labelForShape("github", "windows-arm", 4, { runId, publicRepo: true })).toBe(
+      "windows-11-arm",
+    );
     expect(labelForShape("github", "macos", 3, { runId, publicRepo: true })).toBe("macos-latest");
   });
 
