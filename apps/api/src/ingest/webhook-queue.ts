@@ -36,6 +36,7 @@ import { lintTarget, startLintChecks } from "../checks/lint-check.ts";
 import { recordWorkflowJob, runHasPick, setJobMachine } from "./jobs.ts";
 import { storesJob, storesRun } from "./live-rows.ts";
 import { noteMachineJob } from "./machine-outcomes.ts";
+import { noteGitHubRefusal } from "./github-refusals.ts";
 import { containerRunnerAllowed, usesContainerRunner } from "../routing/container-runner.ts";
 import { sandboxAdapter } from "../sandboxes/index.ts";
 import { recordPullRequest } from "./pull-requests.ts";
@@ -294,13 +295,17 @@ export async function processWebhook(
       };
       const fields = await routeJob(env, message, lookup.workspaceId, isPick, retry);
       // A finished job on one of the workspace's machines says whether the machine is healthy.
-      await noteMachineJob(
-        env,
-        db,
-        message,
-        lookup.workspaceId,
-        fields.machineId as string | undefined,
-      );
+      // A GitHub-hosted job GitHub refused for billing turns GitHub steps off for the account.
+      await Promise.all([
+        noteMachineJob(
+          env,
+          db,
+          message,
+          lookup.workspaceId,
+          fields.machineId as string | undefined,
+        ),
+        noteGitHubRefusal(env, message, lookup.workspaceId),
+      ]);
       return { ...job, ...routed, ...fields };
     }
     case "workflow_run":

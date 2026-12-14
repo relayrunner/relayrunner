@@ -1,8 +1,10 @@
 //! `relayrunner jobs [id]`: the jobs this machine ran, as the gateway has them (GET
 //! /api/machines/me/jobs). Unlike `history`, which reads this computer's own file, these come with
 //! GitHub's steps and, for a failed job, why it failed. The Mac app's runner window reads them
-//! with `--json`.
+//! with `--json`. `--workspace` lists every job in a workspace instead, wherever it ran, from the
+//! same kind of route (GET /api/jobs) with the CLI's agent sign-in, like `order`.
 
+use crate::agent_auth::{self, Granted, Session};
 use crate::api::{self, Reply};
 use crate::credentials::Credentials;
 use crate::error::Error;
@@ -10,8 +12,9 @@ use crate::history::{ago, duration, now_ms};
 use crate::share;
 use serde_json::{Value, json};
 
-const USAGE: &str = "Usage: relayrunner jobs [--json] [--limit N] [--before MS] [--repo OWNER/NAME] \
-[--workflow NAME] [--result succeeded|failed|canceled] [--since MS] | relayrunner jobs <id> [--json]";
+const USAGE: &str = "Usage: relayrunner jobs [--workspace [ID]] [--json] [--limit N] [--before MS] \
+[--repo OWNER/NAME] [--workflow NAME] [--result succeeded|failed|canceled] [--since MS] | \
+relayrunner jobs <id> [--workspace [ID]] [--json]";
 
 const RESULTS: [&str; 3] = ["succeeded", "failed", "canceled"];
 
@@ -25,12 +28,14 @@ struct Args {
     result: Option<String>,
     since: Option<u64>,
     id: Option<u64>,
+    /// `--workspace`, with the workspace's id when it names one.
+    workspace: Option<Option<String>>,
 }
 
 fn parse(args: &[String]) -> Result<Args, Error> {
     let invalid = |message: String| Error::new("INVALID_ARGUMENT", message);
     let mut parsed = Args::default();
-    let mut rest = args.iter();
+    let mut rest = args.iter().peekable();
     let ms = |value: Option<&String>, flag: &str| {
         value
             .and_then(|n| n.parse().ok())
@@ -46,6 +51,20 @@ fn parse(args: &[String]) -> Result<Args, Error> {
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--json" => parsed.json = true,
+            // A bare number after it is a job id, so `jobs --workspace 123` shows job 123.
+            "--workspace" => {
+                parsed.workspace = Some(
+                    rest.next_if(|v| !v.starts_with('-') && v.parse::<u64>().is_err())
+                        .cloned(),
+                );
+            }
+            other if other.starts_with("--workspace=") => {
+                let id = &other["--workspace=".len()..];
+                if id.is_empty() {
+                    return Err(invalid("--workspace= takes a workspace id.".into()));
+                }
+                parsed.workspace = Some(Some(id.to_string()));
+            }
             "--limit" => {
                 parsed.limit = Some(
                     rest.next()
@@ -88,27 +107,89 @@ enum Got {
     NotFound,
 }
 
-fn get(credentials: &Credentials, path: &str) -> Result<Got, Error> {
-    let server = &credentials.server;
-    let failed =
-        |reason: String| Error::new("JOBS_FAILED", format!("Couldn't read jobs: {reason}."));
-    match api::call_as_machine(credentials, "GET", path, None) {
+fn failed(reason: String) -> Error {
+    Error::new("JOBS_FAILED", format!("Couldn't read jobs: {reason}."))
+}
+
+/// A reply as a page or job, a 404 for a job that isn't there as `NotFound`.
+fn got(server: &str, reply: Reply, revoked: impl FnOnce() -> Error) -> Result<Got, Error> {
+    match reply {
         Reply::Ok(body) => Ok(Got::Ok(body)),
-        Reply::Revoked => Err(share::revoked(&credentials.machine.name)),
+        Reply::Revoked => Err(revoked()),
         Reply::Status(404, body) if body["error"]["code"] == "NOT_FOUND" => Ok(Got::NotFound),
-        Reply::Status(404 | 405, _) => Err(failed(format!(
-            "{server} doesn't share jobs with machines yet"
-        ))),
+        Reply::Status(404 | 405, _) => {
+            Err(failed(format!("{server} doesn't share jobs this way yet")))
+        }
         Reply::Status(status, body) => Err(failed(api::failure_reason(server, status, &body))),
         Reply::Unreachable(reason) => Err(failed(reason)),
     }
 }
 
-pub fn command(credentials: &Credentials, args: &[String]) -> Result<(), Error> {
+/// Whose jobs these are: this machine's, read with its token, or a workspace's, read with the
+/// CLI's agent sign-in from the same kind of route.
+enum Source {
+    Machine(Credentials),
+    Workspace(Session, Granted),
+}
+
+impl Source {
+    fn base(&self) -> &'static str {
+        match self {
+            Source::Machine(_) => "/api/machines/me/jobs",
+            Source::Workspace(..) => "/api/jobs",
+        }
+    }
+
+    fn name(&self) -> &str {
+        match self {
+            Source::Machine(credentials) => &credentials.machine.name,
+            Source::Workspace(_, workspace) => &workspace.name,
+        }
+    }
+
+    /// What the hints add to `relayrunner jobs` to read these jobs again.
+    fn flag(&self) -> &'static str {
+        match self {
+            Source::Machine(_) => "",
+            Source::Workspace(..) => " --workspace",
+        }
+    }
+
+    fn get(&mut self, path: &str) -> Result<Got, Error> {
+        match self {
+            Source::Machine(credentials) => {
+                let reply = api::call_as_machine(credentials, "GET", path, None);
+                got(&credentials.server, reply, || {
+                    share::revoked(&credentials.machine.name)
+                })
+            }
+            Source::Workspace(session, workspace) => {
+                let server = session.server.clone();
+                let reply = agent_auth::call(session, "GET", path, Some(&workspace.id), None)?;
+                got(&server, reply, || {
+                    failed("the CLI's sign-in was revoked".into())
+                })
+            }
+        }
+    }
+}
+
+/// `machine`: this machine's sign-in, read only when the jobs are the machine's.
+pub fn command(
+    args: &[String],
+    machine: impl FnOnce() -> Result<Credentials, Error>,
+) -> Result<(), Error> {
     let args = parse(args)?;
+    let mut source = match &args.workspace {
+        Some(requested) => {
+            let (session, workspace) = agent_auth::workspace_session(requested.as_deref())?;
+            Source::Workspace(session, workspace)
+        }
+        None => Source::Machine(machine()?),
+    };
     match args.id {
-        Some(id) => show(credentials, id, args.json),
-        None => list(credentials, &args),
+        Some(id) => show(&mut source, id, args.json),
+        None => list(&mut source, &args),
     }
 }
 
@@ -131,13 +212,13 @@ fn query(args: &Args) -> String {
     query.finish()
 }
 
-fn list(credentials: &Credentials, args: &Args) -> Result<(), Error> {
+fn list(source: &mut Source, args: &Args) -> Result<(), Error> {
     let query = query(args);
     let path = match query.is_empty() {
-        true => "/api/machines/me/jobs".to_string(),
-        false => format!("/api/machines/me/jobs?{query}"),
+        true => source.base().to_string(),
+        false => format!("{}?{query}", source.base()),
     };
-    let page = match get(credentials, &path)? {
+    let page = match source.get(&path)? {
         Got::Ok(page) => page,
         Got::NotFound => json!({ "jobs": [], "next": null }),
     };
@@ -149,17 +230,23 @@ fn list(credentials: &Credentials, args: &Args) -> Result<(), Error> {
         return Ok(());
     }
     let now = now_ms();
+    // A workspace's jobs name the runner each ran on; a machine's all ran on it.
+    let runner = |job: &Value| match job["runner"].as_str() {
+        Some(runner) => format!("  {:<24}", runner.chars().take(24).collect::<String>()),
+        None => String::new(),
+    };
     for job in page["active"].as_array().into_iter().flatten() {
         let (what, since) = match job["startedAt"].as_u64() {
             Some(at) => ("running", at),
             None => ("waiting", job["queuedAt"].as_u64().unwrap_or(now)),
         };
         println!(
-            "▸ {:<12}  {:<40}  {:>8}  {:>8}  {}",
+            "▸ {:<12}  {:<40}  {:>8}  {:>8}{}  {}",
             job["id"],
             title(job).chars().take(40).collect::<String>(),
             what,
             duration(now.saturating_sub(since)),
+            runner(job),
             job["repo"].as_str().unwrap_or(""),
         );
     }
@@ -167,7 +254,7 @@ fn list(credentials: &Credentials, args: &Args) -> Result<(), Error> {
     if jobs.is_empty() {
         println!(
             "The gateway has no finished jobs from {} in the last week{}.",
-            credentials.machine.name,
+            source.name(),
             if query.is_empty() { "" } else { " that match" }
         );
         return Ok(());
@@ -181,41 +268,41 @@ fn list(credentials: &Credentials, args: &Args) -> Result<(), Error> {
             .map(|at| ago(now.saturating_sub(at)))
             .unwrap_or_default();
         println!(
-            "{} {:<12}  {:<40}  {:>8}  {:>8}  {}",
+            "{} {:<12}  {:<40}  {:>8}  {:>8}{}  {}",
             mark(job["conclusion"].as_str()),
             job["id"],
             title(job).chars().take(40).collect::<String>(),
             ran,
             when,
+            runner(job),
             job["repo"].as_str().unwrap_or(""),
         );
     }
+    let flag = source.flag();
     if let Some(next) = page["next"].as_u64() {
-        println!("\nOlder jobs: relayrunner jobs --before {next}");
+        println!("\nOlder jobs: relayrunner jobs{flag} --before {next}");
     }
-    println!("Steps for one job: relayrunner jobs <id>");
+    println!("Steps for one job: relayrunner jobs <id>{flag}");
     Ok(())
 }
 
 /// One job with its steps and, when it failed, why. `--json` prints `{job, steps, failure}`.
-fn show(credentials: &Credentials, id: u64, json: bool) -> Result<(), Error> {
-    let not_here = || {
-        Error::new(
+fn show(source: &mut Source, id: u64, json: bool) -> Result<(), Error> {
+    let Got::Ok(detail) = source.get(&format!("{}/{id}", source.base()))? else {
+        let whose = match source {
+            Source::Machine(_) => format!("didn't run on {}", source.name()),
+            Source::Workspace(..) => format!("isn't one of {}'s jobs", source.name()),
+        };
+        return Err(Error::new(
             "NOT_FOUND",
-            format!(
-                "Job {id} didn't run on {}, or it's older than a week.",
-                credentials.machine.name
-            ),
-        )
-    };
-    let Got::Ok(detail) = get(credentials, &format!("/api/machines/me/jobs/{id}"))? else {
-        return Err(not_here());
+            format!("Job {id} {whose}, or it's older than a week."),
+        ));
     };
     // The gateway sends a failed job's failure with it. One that doesn't yet has it on its own.
     let failure = match detail.get("failure") {
         Some(failure) => failure.clone(),
         None if detail["job"]["conclusion"] == "failure" => {
-            match get(credentials, &format!("/api/machines/me/jobs/{id}/failure"))? {
+            match source.get(&format!("{}/{id}/failure", source.base()))? {
                 Got::Ok(failure) => failure,
                 Got::NotFound => Value::Null,
             }
@@ -237,6 +324,9 @@ fn show(credentials: &Credentials, id: u64, json: bool) -> Result<(), Error> {
         job["repo"].as_str().unwrap_or(""),
         job["url"].as_str().unwrap_or("")
     );
+    if let Some(runner) = job["runner"].as_str() {
+        println!("  Ran on {runner}");
+    }
     match detail["steps"].as_array() {
         Some(steps) if !steps.is_empty() => {
             println!();
@@ -336,6 +426,23 @@ mod tests {
         assert_eq!(query(&args(&[]).unwrap()), "");
         assert!(args(&["--result", "maybe"]).is_err());
         assert!(args(&["--repo"]).is_err());
+    }
+
+    #[test]
+    fn reads_a_workspace_by_flag_or_id() {
+        assert_eq!(args(&["--workspace"]).unwrap().workspace, Some(None));
+        let named = args(&["--workspace", "ws_1", "--json"]).unwrap();
+        assert_eq!(named.workspace, Some(Some("ws_1".into())));
+        assert!(named.json);
+        // A number after it is a job, not a workspace.
+        let job = args(&["--workspace", "123"]).unwrap();
+        assert_eq!((job.workspace, job.id), (Some(None), Some(123)));
+        assert_eq!(
+            args(&["--workspace=ws_2"]).unwrap().workspace,
+            Some(Some("ws_2".into()))
+        );
+        assert!(args(&["--workspace="]).is_err());
+        assert_eq!(args(&[]).unwrap().workspace, None);
     }
 
     #[test]

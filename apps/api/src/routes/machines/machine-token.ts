@@ -24,11 +24,10 @@ import {
 import { AppError } from "@relayrunner/errors";
 import { machineJobFailure } from "../../reports/job-failures.ts";
 import {
-  JOB_RESULTS,
-  MAX_MACHINE_JOBS,
+  JobsQuery,
   machineJob,
   machineJobs,
-  machineJobSteps,
+  jobSteps,
   machineWorkspaceFor,
 } from "../../machines/machine-jobs.ts";
 import { pauseResponse, SharingBody } from "./shared.ts";
@@ -42,14 +41,6 @@ import { recordEvent } from "../../ingest/activity-log.ts";
 // unknown or revoked token gets a 401 (requireMachine), before /connect's WebSocket upgrade too.
 
 const JobId = z.coerce.number().int().positive();
-const JobsQuery = z.object({
-  limit: z.coerce.number().int().min(1).max(MAX_MACHINE_JOBS).optional(),
-  before: z.coerce.number().int().positive().optional(),
-  repo: z.string().min(1).max(200).optional(),
-  workflow: z.string().min(1).max(200).optional(),
-  result: z.enum(JOB_RESULTS).optional(),
-  since: z.coerce.number().int().positive().optional(),
-});
 
 const MachineConnectBody = z.object({
   token: z.string().trim().min(8).max(4096),
@@ -172,7 +163,7 @@ export const machineTokenRoutes = new Hono<MachineEnv>()
     if (!found) throw new AppError("NOT_FOUND");
     const failed = FAILED_CONCLUSIONS.includes(found.job.conclusion ?? "");
     const [steps, failure] = await Promise.all([
-      machineJobSteps(c.env, found.job, found.installationId),
+      jobSteps(c.env, found.job, found.installationId),
       failed
         ? machineWorkspaceFor(db, machine, found.installationId).then((workspaceId) =>
             machineJobFailure(db, c.env, machine.id, jobId.data, workspaceId),

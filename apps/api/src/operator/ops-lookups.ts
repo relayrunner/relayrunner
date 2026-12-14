@@ -6,6 +6,7 @@
 import { AppError } from "@relayrunner/errors";
 import { and, desc, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
+import { githubUsers, type TokenSource } from "./github-users.ts";
 import type { Env } from "../env.ts";
 import { DAY_MS } from "../time.ts";
 import { listDeadLetters } from "../ingest/dead-letters.ts";
@@ -197,8 +198,11 @@ async function workspaceMachines(db: Db, workspaceIds: string[]) {
   }));
 }
 
-/** Users whose id, email or name contains `query`, with their workspaces. */
-export async function findUsers(db: Db, query: string) {
+/**
+ * Users whose id, email or name contains `query`, with their workspaces and GitHub account (the
+ * login looked up with `githubToken`, the operator's own).
+ */
+export async function findUsers(db: Db, query: string, githubToken: TokenSource) {
   const u = schema.user;
   const users = await db
     .select({
@@ -215,7 +219,7 @@ export async function findUsers(db: Db, query: string) {
     .limit(MAX_MATCHES);
   if (users.length === 0) return { users: [] };
   const ids = users.map((user) => user.id);
-  const [workspaces, sessions] = await Promise.all([
+  const [workspaces, sessions, github] = await Promise.all([
     db
       .select({
         userId: schema.workspaceMember.userId,
@@ -235,6 +239,7 @@ export async function findUsers(db: Db, query: string) {
       .from(schema.session)
       .where(inArray(schema.session.userId, ids))
       .groupBy(schema.session.userId),
+    githubUsers(db, ids, githubToken),
   ]);
   const workspacesOf = Map.groupBy(workspaces, (row) => row.userId);
   const seen = new Map(sessions.map((row) => [row.userId, row.lastSeenAt]));
@@ -247,6 +252,7 @@ export async function findUsers(db: Db, query: string) {
         legalAgreedAt: iso(user.legalAgreedAt),
         // The newest dashboard session's last refresh; agents and the CLI don't count.
         lastSeenAt: lastSeen ? new Date(lastSeen).toISOString() : null,
+        github: github.get(user.id) ?? null,
         workspaces: (workspacesOf.get(user.id) ?? []).map(({ id, name, slug, role }) => ({
           id,
           name,

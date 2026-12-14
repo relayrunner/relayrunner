@@ -49,6 +49,28 @@ const getUsage = (ctx: AdapterContext, start: Date, end: Date) =>
     periodEnd: protoDate(end),
   });
 
+/** The window cut at each UTC month: GetUsage refuses a period that ends in a later month. */
+function monthSpans(start: Date, end: Date) {
+  const spans: { start: Date; end: Date }[] = [];
+  let from = start;
+  while (from <= end) {
+    const nextMonth = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() + 1, 1));
+    const to = nextMonth > end ? end : new Date(nextMonth.getTime() - 1);
+    spans.push({ start: from, end: to });
+    from = nextMonth;
+  }
+  return spans;
+}
+
+async function usagePerDay(ctx: AdapterContext, start: Date, end: Date) {
+  const records: UsageRecord[] = [];
+  for (const span of monthSpans(start, end)) {
+    const { perDay } = await getUsage(ctx, span.start, span.end);
+    records.push(...(perDay ?? []));
+  }
+  return records;
+}
+
 export function namespaceDays(records: UsageRecord[]): DailyUsage[] {
   return records.flatMap((record) => {
     if (!record.year || !record.month || !record.day) return [];
@@ -160,8 +182,8 @@ export const namespace: BillingAdapter = {
   },
 
   async usage(ctx, window: UsageWindow) {
-    const [{ perDay }, reports] = await Promise.all([
-      getUsage(ctx, window.start, window.end),
+    const [perDay, reports] = await Promise.all([
+      usagePerDay(ctx, window.start, window.end),
       connectStream<{ entries?: ReportEntry[] }>(ctx, endpoint(ctx, "GenerateReport"), {
         startTime: window.start.toISOString(),
         endTime: window.end.toISOString(),
@@ -171,6 +193,6 @@ export const namespace: BillingAdapter = {
     const jobs = reports.flatMap((report) =>
       (report.entries ?? []).flatMap((entry) => namespaceJob(entry) ?? []),
     );
-    return { jobs, days: namespaceDays(perDay ?? []) };
+    return { jobs, days: namespaceDays(perDay) };
   },
 };

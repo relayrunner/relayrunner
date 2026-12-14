@@ -2,9 +2,12 @@
 // token (`Authorization: Bearer rrm_…`) rather than a person's session. A machine only ever sees
 // jobs that ran on it: their name, times and result, the steps GitHub reports and, for a failed
 // one, why (machineJobFailure). It ran those jobs, so nothing here is new to it.
+// workspaceJobs lists a workspace's jobs the same way, wherever they ran, for
+// `relayrunner jobs --workspace` (routes/jobs.ts).
 //
 // Database cost: the list, its running jobs and its repos and workflows are each one range of
-// job_timing_machine_idx; a job is one primary-key read.
+// job_timing_machine_idx (job_timing_installation_idx for a workspace); a job is one primary-key
+// read.
 import {
   and,
   count,
@@ -20,12 +23,14 @@ import {
   or,
   sql,
 } from "drizzle-orm";
+import { z } from "zod";
 import { type Db, schema } from "../db/index.ts";
 import { type JobStep, workflowJobSteps } from "../github/actions-api.ts";
 import { appInstallationToken } from "../github/github-app.ts";
 import type { Env } from "../env.ts";
 import { FAILED_CONCLUSIONS } from "../ingest/job-counts.ts";
 import { Recent } from "../recent.ts";
+import { PICK, inWorkspace } from "../reports/job-sql.ts";
 import { jobUrl } from "../reports/run-job.ts";
 
 const table = schema.jobTiming;
@@ -45,6 +50,16 @@ const FACETS_MS = 5 * 60_000;
 // that ended neither succeeded nor failed counts as canceled.
 export const JOB_RESULTS = ["succeeded", "failed", "canceled"] as const;
 export type JobResult = (typeof JOB_RESULTS)[number];
+
+/** A page's query: machineJobs' and workspaceJobs' options. */
+export const JobsQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(MAX_MACHINE_JOBS).optional(),
+  before: z.coerce.number().int().positive().optional(),
+  repo: z.string().min(1).max(200).optional(),
+  workflow: z.string().min(1).max(200).optional(),
+  result: z.enum(JOB_RESULTS).optional(),
+  since: z.coerce.number().int().positive().optional(),
+});
 
 function resultIs(result: JobResult) {
   switch (result) {
@@ -80,6 +95,8 @@ export interface MachineJob {
   queuedAt: number | null;
   startedAt: number | null;
   completedAt: number | null;
+  /** Where it ran: the runner's name. Workspace lists only; a machine's jobs all ran on it. */
+  runner?: string | null;
 }
 
 const columns = {
@@ -95,6 +112,7 @@ const columns = {
   startedAt: table.startedAt,
   completedAt: table.completedAt,
   installationId: table.installationId,
+  runner: table.runnerName,
 };
 
 const selectJobs = (db: Db) => db.select(columns).from(table);
@@ -128,16 +146,56 @@ function present(row: Row): MachineJob {
 export async function machineJobs(
   db: Db,
   machineId: string,
-  { limit = 50, before, ...filter }: { limit?: number; before?: number } & MachineJobFilter = {},
+  options: JobPage = {},
   now = Date.now(),
-): Promise<{
+): Promise<JobsAnswer> {
+  const mine = eq(table.machineId, machineId);
+  return jobsIn(db, mine, options, now, present, () =>
+    facets.get(machineId, FACETS_MS, () => machineFacets(db, mine)),
+  );
+}
+
+/**
+ * A workspace's jobs, wherever they ran, as machineJobs pages them, each naming its runner. Picks
+ * are left out: they only route their run. No repo and workflow choices: the CLI takes names.
+ */
+export async function workspaceJobs(
+  db: Db,
+  workspaceId: string,
+  options: JobPage = {},
+  now = Date.now(),
+): Promise<JobsAnswer> {
+  const theirs = and(inWorkspace(workspaceId), sql`not ${PICK}`)!;
+  return jobsIn(db, theirs, options, now, presentWithRunner);
+}
+
+/** One of the workspace's jobs, or undefined when it isn't theirs. */
+export async function workspaceJob(db: Db, workspaceId: string, jobId: number) {
+  const [row] = await selectJobs(db)
+    .where(and(eq(table.id, jobId), inWorkspace(workspaceId)))
+    .limit(1);
+  return row && { job: presentWithRunner(row), installationId: row.installationId };
+}
+
+const presentWithRunner = (row: Row): MachineJob => ({ ...present(row), runner: row.runner });
+
+type JobPage = { limit?: number; before?: number } & MachineJobFilter;
+type JobsAnswer = {
   jobs: MachineJob[];
   next: number | null;
   active?: MachineJob[];
   repos?: string[];
   workflows?: string[];
-}> {
-  const mine = eq(table.machineId, machineId);
+};
+
+async function jobsIn(
+  db: Db,
+  mine: SQL,
+  { limit = 50, before, ...filter }: JobPage,
+  now: number,
+  show: (row: Row) => MachineJob,
+  choices?: () => Promise<{ repos: string[]; workflows: string[] }>,
+): Promise<JobsAnswer> {
   const picked = [
     filter.repo === undefined ? undefined : eq(table.repositoryFullName, filter.repo),
     filter.workflow === undefined ? undefined : eq(table.workflowName, filter.workflow),
@@ -155,8 +213,8 @@ export async function machineJobs(
     )
     .orderBy(desc(table.completedAt))
     .limit(limit + 1);
-  if (before !== undefined) return page(await finished, limit);
-  const [rows, active, choices] = await Promise.all([
+  if (before !== undefined) return page(await finished, limit, show);
+  const [rows, active, offered] = await Promise.all([
     finished,
     filter.result === undefined
       ? selectJobs(db)
@@ -172,9 +230,9 @@ export async function machineJobs(
           .orderBy(isNull(table.startedAt), desc(table.startedAt), desc(table.queuedAt))
           .limit(MAX_ACTIVE)
       : Promise.resolve([]),
-    facets.get(machineId, FACETS_MS, () => machineFacets(db, mine)),
+    choices?.(),
   ]);
-  return { ...page(rows, limit), active: active.map(present), ...choices };
+  return { ...page(rows, limit, show), active: active.map(show), ...offered };
 }
 
 const facets = new Recent<string, { repos: string[]; workflows: string[] }>(500);
@@ -194,8 +252,8 @@ async function machineFacets(db: Db, mine: SQL) {
   };
 }
 
-function page(rows: Row[], limit: number) {
-  const jobs = rows.slice(0, limit).map(present);
+function page(rows: Row[], limit: number, show: (row: Row) => MachineJob) {
+  const jobs = rows.slice(0, limit).map(show);
   return { jobs, next: rows.length > limit ? (jobs.at(-1)?.completedAt ?? null) : null };
 }
 
@@ -208,7 +266,7 @@ export async function machineJob(db: Db, machineId: string, jobId: number) {
 }
 
 /** The job's steps from GitHub, or null when GitHub doesn't have the job any more. */
-export async function machineJobSteps(
+export async function jobSteps(
   env: Env,
   job: MachineJob,
   installationId: number,

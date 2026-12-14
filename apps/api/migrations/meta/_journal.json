@@ -894,8 +894,15 @@
     {
       "idx": 127,
       "version": "6",
-      "when": 1797120900000,
-      "tag": "20261213001500_evaluation_machine",
+      "when": 1797264000000,
+      "tag": "20261214160000_purchase",
+      "breakpoints": true
+    },
+    {
+      "idx": 128,
+      "version": "6",
+      "when": 1797264900000,
+      "tag": "20261214161500_evaluation_machine",
       "breakpoints": true
     }
   ]

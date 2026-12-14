@@ -570,6 +570,7 @@ export {
   runnerSize,
   sizeText,
 } from "./prices.ts";
+export { type CostPrice, costPrice } from "./cost-price.ts";
 export { type SellPrice, sellPrice } from "./sell-price.ts";
 export { type CatalogRow, type CatalogRunner, runnerCatalog } from "./runner-catalog.ts";
 export { type FoundPrice, PRICE_SOURCES, type PriceSource } from "./price-sources.ts";

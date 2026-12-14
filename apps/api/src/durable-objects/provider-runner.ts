@@ -33,6 +33,7 @@ import {
   receiptRow,
   writeReceipt,
 } from "../receipts.ts";
+import { purchaseRow, writePurchase } from "../purchases.ts";
 import type { SandboxSpec } from "../sandboxes/adapter.ts";
 
 // A runner the provider accepted has this long to come online in GitHub with its job. A label with
@@ -57,14 +58,14 @@ const CANCEL_FOR_MS = 24 * 60 * 60_000;
 // A cancel for a start the provider never answered treats "no such runner" as final only after
 // this long: past the JIT config's 5-minute expiry, so a slow start can't still land.
 const UNANSWERED_SETTLES_MS = 10 * 60_000;
-// Usage is read 30 s after the runner is done, every 5 minutes for an hour, then hourly, until the
-// provider says it's final: for a day, or for a week for a runner that took its job and is charged
-// from it. Usage that never turns final charges nothing and is logged for an operator.
+// Usage is read 30 s after the runner is done, every 5 minutes for an hour, then hourly, for up to
+// a week, until the provider says it's final. Every runner is read until then, since the provider
+// bills us for runners that never took a job too. Usage that never turns final records nothing
+// and is logged for an operator.
 const USAGE_FIRST_MS = 30_000;
-const USAGE_FOR_MS = 24 * 60 * 60_000;
-const CHARGED_USAGE_FOR_MS = 7 * 24 * 60 * 60_000;
-// A receipt is retried with the cancel's backoff until it lands, and logged as an error for an
-// operator once it has failed for this long.
+const USAGE_FOR_MS = 7 * 24 * 60 * 60_000;
+// The purchase and receipt are retried with the cancel's backoff until they land, and logged as an
+// error for an operator once they have failed for this long.
 const RECEIPT_ALERT_MS = 24 * 60 * 60_000;
 
 /** The job GitHub queued on the label, from its webhook. */
@@ -114,7 +115,8 @@ interface Request {
     unanswered?: true;
   };
   usage?: { doneAt: number; nextAt: number; tries: number; last?: string };
-  // A receipt to write, from the provider's final usage, retried until the insert lands.
+  // The purchase (every runner) and receipt (a runner that took its job) to write, from the
+  // provider's final usage, retried until both inserts land.
   receipt?: {
     usage: FinalUsage;
     createdAt: number;
@@ -568,14 +570,13 @@ export class ProviderRunner extends DurableObject<Env> {
     const final = usage?.status === "final";
     const sinceDone = now - state.doneAt;
     const charged = request.took === true;
-    const facts = charged ? finalUsage(usage) : null;
-    if (final && charged && !facts)
-      log.error("provider_api.usage", "provider's final usage can't be charged from", {
+    const facts = finalUsage(usage);
+    if (final && !facts)
+      log.error("provider_api.usage", "provider's final usage can't be recorded from", {
         ...ids(job, request),
         usage,
       });
-    const settled = charged ? facts !== null : final;
-    if (settled || sinceDone >= (charged ? CHARGED_USAGE_FOR_MS : USAGE_FOR_MS)) {
+    if (facts || sinceDone >= USAGE_FOR_MS) {
       log.info("provider_api.usage", "provider runner usage", {
         ...ids(job, request),
         jobId: request.job?.jobId,
@@ -584,9 +585,10 @@ export class ProviderRunner extends DurableObject<Env> {
         final,
         tries,
       });
-      if (charged && !facts)
+      if (!facts)
         log.error("provider_api.unbilled", "provider runner usage never turned final", {
           ...ids(job, request),
+          charged,
           usage,
         });
       if (facts && facts.rate !== request.rate)
@@ -595,8 +597,8 @@ export class ProviderRunner extends DurableObject<Env> {
           quotedRate: request.rate,
           rate: facts.rate,
         });
-      // The usage read ends here for good, so later usage can't charge again. The receipt waits
-      // in storage until its insert lands.
+      // The usage read ends here for good, so later usage can't record again. The purchase and
+      // receipt wait in storage until their inserts land.
       return this.patch(request.requestId, () => ({
         usage: undefined,
         ...(facts && { receipt: { usage: facts, createdAt: now, nextAt: now, tries: 0 } }),
@@ -607,35 +609,43 @@ export class ProviderRunner extends DurableObject<Env> {
     }));
   }
 
-  // Writes the receipt for a runner that took its job. Repeating it is safe (the request id is the
-  // key), so it's retried with backoff until the insert lands, however long that takes.
+  // Writes the purchase for every runner, then the receipt for a runner that took its job.
+  // Repeating either is safe (the request id is the key), so both are retried with backoff until
+  // they land, however long that takes.
   private async tryReceipt(job: LabelJob, request: Request, now: number) {
     const pending = request.receipt!;
     const db = createDb(this.env.DB);
+    const charged = request.took === true;
     let problem: string;
     try {
       const githubAccountId =
         request.githubAccountId ?? (await githubAccountOf(db, job.installationId));
-      const row =
+      const lease = {
+        requestId: request.requestId,
+        workspaceId: job.workspaceId,
+        provider: job.provider,
+        acceptedAt: request.acceptedAt ?? request.startedAt,
+        createdAt: pending.createdAt,
+        usage: pending.usage,
+      };
+      const bought =
         githubAccountId === null
           ? null
-          : receiptRow({
-              requestId: request.requestId,
-              workspaceId: job.workspaceId,
-              githubAccountId,
-              provider: job.provider,
-              acceptedAt: request.acceptedAt ?? request.startedAt,
-              createdAt: pending.createdAt,
-              usage: pending.usage,
-              job: request.evidence ?? null,
-            });
-      if (row) {
-        await writeReceipt(db, row);
-        log.info("provider_api.receipt", "charged a provider runner", {
+          : purchaseRow({ ...lease, githubAccountId, tookJob: charged });
+      const sold =
+        githubAccountId === null || !charged
+          ? null
+          : receiptRow({ ...lease, githubAccountId, job: request.evidence ?? null });
+      if (bought && (sold || !charged)) {
+        await writePurchase(db, bought);
+        if (sold) await writeReceipt(db, sold);
+        log.info("provider_api.receipt", "recorded a provider runner", {
           ...ids(job, request),
-          rate: row.rate,
-          billedSeconds: row.billedSeconds,
-          amountMicros: row.amountMicros,
+          rate: bought.rate,
+          billedSeconds: bought.billedSeconds,
+          costMicros: bought.amountMicros,
+          chargedMicros: sold?.amountMicros ?? 0,
+          tookJob: charged,
           tries: pending.tries + 1,
         });
         return this.patch(request.requestId, () => ({ receipt: undefined }));
@@ -643,7 +653,9 @@ export class ProviderRunner extends DurableObject<Env> {
       problem =
         githubAccountId === null
           ? "the workspace's GitHub installation is gone"
-          : `no sell price for ${job.provider} ${pending.usage.rate}`;
+          : !bought
+            ? `no cost price for ${job.provider} ${pending.usage.rate}`
+            : `no sell price for ${job.provider} ${pending.usage.rate}`;
     } catch (error) {
       problem = errorMessage(error);
     }

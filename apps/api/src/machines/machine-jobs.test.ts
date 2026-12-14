@@ -54,7 +54,7 @@ async function machineInWorkspace() {
     tokenHash: await sha256Hex(token),
   });
   await db.insert(schema.machineWorkspace).values({ machineId, workspaceId: workspace.id });
-  return { token, machineId, installationId, workspaceId: workspace.id };
+  return { token, cookie, machineId, installationId, workspaceId: workspace.id };
 }
 
 type Timing = typeof schema.jobTiming.$inferInsert;
@@ -299,5 +299,47 @@ describe("a machine's own jobs", () => {
       401,
     );
     expect((await get("/jobs", token)).status).toBe(200);
+  });
+});
+
+describe("a workspace's jobs", () => {
+  const read = (path: string, cookie: string) =>
+    app.request(`/api/jobs${path}`, { headers: { cookie } }, env);
+
+  test("lists every job in the workspace with its runner, and leaves out picks", async () => {
+    const { cookie, machineId, installationId } = await machineInWorkspace();
+    const other = await machineInWorkspace();
+    const onMachine = job(installationId, { machineId, runnerName: "box", hoursAgo: 3 });
+    const hosted = job(installationId, {
+      labels: ["ubuntu-latest"],
+      runnerName: "GitHub Actions 2",
+      conclusion: "failure",
+      hoursAgo: 2,
+    });
+    const pick = job(installationId, { labels: ["relayrunner"], runnerName: null, hoursAgo: 1 });
+    const running = job(installationId, { completedAt: null, conclusion: null, runnerName: "x" });
+    const elsewhere = job(other.installationId, { machineId: other.machineId });
+    await createDb(env.DB)
+      .insert(schema.jobTiming)
+      .values([onMachine, hosted, pick, running, elsewhere]);
+
+    type Page = {
+      jobs: { id: number; runner: string | null }[];
+      next: number | null;
+      active?: { id: number }[];
+    };
+    const page = (await (await read("", cookie)).json()) as Page;
+    expect(page.jobs.map(({ id, runner }) => ({ id, runner }))).toEqual([
+      { id: hosted.id, runner: "GitHub Actions 2" },
+      { id: onMachine.id, runner: "box" },
+    ]);
+    expect(page.active?.map((row) => row.id)).toEqual([running.id]);
+
+    const failed = (await (await read("?result=failed&limit=1", cookie)).json()) as Page;
+    expect(failed.jobs.map((row) => row.id)).toEqual([hosted.id]);
+    expect(failed.active).toEqual([]);
+
+    expect((await read(`/${elsewhere.id}`, cookie)).status).toBe(404);
+    expect((await read("?limit=101", cookie)).status).toBe(400);
   });
 });

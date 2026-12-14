@@ -2,15 +2,16 @@
 // credit is written only once Stripe confirms the payment: from the webhook, or from the return page
 // when the webhook is late. Both write through creditTopUp, keyed by the PaymentIntent id, so a
 // redelivered webhook or a race between the two credits once. Money comes off it as receipts for
-// partner runners (src/receipts.ts). The balance is the credits minus the receipts, read when needed.
+// partner runners (src/receipts.ts). The balance is the credits minus the receipts, read when needed,
+// and src/ledger.ts lists both as one list.
 import {
   confirmTopUp,
   readTopUpSession,
   type Stripe,
   type TopUpRefusal,
 } from "@relayrunner/billing";
-import type { Balance, BalanceTopUp } from "@relayrunner/api-types";
-import { desc, eq, sql } from "drizzle-orm";
+import type { Balance } from "@relayrunner/api-types";
+import { eq, sql } from "drizzle-orm";
 import { schema, type Db } from "./db/index.ts";
 import { stripeCustomerId } from "./stripe-customer.ts";
 import { log } from "./log.ts";
@@ -39,38 +40,11 @@ export async function balanceMicros(db: Db, workspaceId: string): Promise<number
   return (credits?.total ?? 0) - (charges?.total ?? 0);
 }
 
-/** The workspace's top-ups, newest first. */
-export async function topUps(db: Db, workspaceId: string, limit = 100): Promise<BalanceTopUp[]> {
-  const rows = await db
-    .select({
-      id: table.id,
-      amountMicros: table.amountMicros,
-      createdAt: table.createdAt,
-      name: schema.user.name,
-      image: schema.user.image,
-    })
-    .from(table)
-    .leftJoin(schema.user, eq(schema.user.id, table.createdBy))
-    .where(eq(table.workspaceId, workspaceId))
-    .orderBy(desc(table.createdAt))
-    .limit(limit);
-  return rows.map((row) => ({
-    id: row.id,
-    amountMicros: row.amountMicros,
-    createdAt: row.createdAt.toISOString(),
-    createdBy: row.name === null ? null : { name: row.name, image: row.image },
-  }));
-}
-
 export async function readBalance(
   db: Db,
   workspaceId: string,
 ): Promise<Omit<Balance, "minTopUpUsd" | "maxTopUpUsd">> {
-  const [balance, list] = await Promise.all([
-    balanceMicros(db, workspaceId),
-    topUps(db, workspaceId),
-  ]);
-  return { balanceMicros: balance, topUps: list };
+  return { balanceMicros: await balanceMicros(db, workspaceId) };
 }
 
 export type TopUpResult = { credited: boolean } | { refused: TopUpRefusal };

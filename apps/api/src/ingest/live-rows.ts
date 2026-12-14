@@ -26,8 +26,11 @@ type RunMessage = Extract<WebhookMessage, { event: "workflow_run" }>;
 
 // How long a workflow counts as routed after its last pick.
 const ROUTED_WORKFLOW_DAYS = 7;
-// How long this isolate reuses an installation's added runners and routed workflows.
+// How long this isolate reuses an installation's added runners and routed workflows. The routed
+// workflows read a week of picks (thousands of rows for a busy installation), so they're kept
+// longer. Until a copy expires, a newly routed workflow's runs show on the Runs page once they finish.
 const CACHE_MS = 5 * 60_000;
+const ROUTED_CACHE_MS = 15 * 60_000;
 const addedRunners = new Recent<number, { name: string; repositoryId: number | null }[]>(10_000);
 const routedWorkflows = new Recent<number, Set<string>>(10_000);
 
@@ -110,7 +113,7 @@ async function routedWorkflow(
   workflowName: string | null,
   now: number,
 ) {
-  const workflows = await routedWorkflows.get(installationId, CACHE_MS, async () => {
+  const workflows = await routedWorkflows.get(installationId, ROUTED_CACHE_MS, async () => {
     const j = schema.workflowJob;
     const rows = await db
       .selectDistinct({ repositoryId: j.repositoryId, workflowName: j.workflowName })

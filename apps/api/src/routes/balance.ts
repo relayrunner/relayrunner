@@ -6,7 +6,7 @@ import {
   TOP_UP_MIN_CENTS,
   topUpCheckoutUrl,
 } from "@relayrunner/billing";
-import type { Balance } from "@relayrunner/api-types";
+import type { Balance, BalanceLedger } from "@relayrunner/api-types";
 import { AppError } from "@relayrunner/errors";
 import { z } from "zod";
 import type { AppEnv } from "../app.ts";
@@ -15,6 +15,7 @@ import { requireManager } from "../auth/roles.ts";
 import { readBalance, recordTopUp } from "../balance.ts";
 import { dashboardUrl } from "../email.ts";
 import { requireFlag } from "../flags.ts";
+import { parseLedgerCursor, readLedger } from "../ledger.ts";
 import { requireUser } from "../middleware/session.ts";
 import { requireWorkspace } from "../middleware/workspace.ts";
 import { ensureStripeCustomer } from "../stripe-customer.ts";
@@ -26,8 +27,9 @@ const TopUpBody = z.object({ amountUsd: z.number() });
 const ConfirmBody = z.object({ sessionId: z.string().regex(/^cs_\w+$/) });
 
 // A workspace's prepaid balance (src/balance.ts, docs/stripe.md): read it, add money through
-// Checkout, and ask for a payment to be checked when the webhook is late. Owners and admins only,
-// behind the `provider-api` flag with the rest of partner compute.
+// Checkout, list its top-ups and partner runner charges, and ask for a payment to be checked when the
+// webhook is late. Owners and admins only, behind the `provider-api` flag with the rest of partner
+// compute.
 export const balanceRoutes = new Hono<AppEnv>()
   .use("*", requireUser, requireWorkspace, requireFlag("provider-api"), requireManager)
   .get("/", async (c) => {
@@ -36,6 +38,15 @@ export const balanceRoutes = new Hono<AppEnv>()
       minTopUpUsd: TOP_UP_MIN_CENTS / 100,
       maxTopUpUsd: TOP_UP_MAX_CENTS / 100,
     };
+    return c.json(body);
+  })
+  // The workspace's top-ups and partner runner charges as one list, a page at a time. `before` is
+  // the `next` of the page before.
+  .get("/ledger", async (c) => {
+    const before = c.req.query("before");
+    const cursor = before === undefined ? null : parseLedgerCursor(before);
+    if (before !== undefined && !cursor) throw new AppError("INVALID_REQUEST");
+    const body: BalanceLedger = await readLedger(c.var.db, c.var.workspace.id, cursor);
     return c.json(body);
   })
   .post("/top-up", async (c) => {

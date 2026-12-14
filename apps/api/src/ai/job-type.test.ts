@@ -153,6 +153,18 @@ describe("classifyJobTypes", () => {
     ]);
   });
 
+  test("reads jobs from earlier in the week only every few hours", async () => {
+    await enableAi();
+    const hour = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+    const at = (full: boolean) =>
+      [0, 1, 2, 3, 4, 5]
+        .map((h) => hour + h * 3_600_000 + 60_000)
+        .find((t) => (new Date(t).getUTCHours() % 6 === installationId % 6) === full)!;
+    await job("checks", "CI", ["ubuntu-latest"], null, hour - 2 * 86_400_000);
+    expect(await classifyJobTypes(env, installationId, at(false))).toBe(0);
+    expect(await classifyJobTypes(env, installationId, at(true))).toBe(1);
+  });
+
   test("asks again about an unsure job a week later", async () => {
     await enableAi();
     await job("misc");

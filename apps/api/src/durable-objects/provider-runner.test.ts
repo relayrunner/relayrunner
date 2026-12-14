@@ -45,6 +45,21 @@ vi.mock("../receipts.ts", async (importOriginal) => {
     },
   };
 });
+const purchases = vi.hoisted(() => ({ fail: 0 }));
+vi.mock("../purchases.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../purchases.ts")>();
+  return {
+    ...actual,
+    // Fails the next `purchases.fail` writes, as a D1 outage would.
+    writePurchase: async (...args: Parameters<typeof actual.writePurchase>) => {
+      if (purchases.fail > 0) {
+        purchases.fail--;
+        throw new Error("D1 is unavailable");
+      }
+      return actual.writePurchase(...args);
+    },
+  };
+});
 vi.mock("../sandboxes/provider-api.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../sandboxes/provider-api.ts")>()),
   providerApiAdapter: () => ({ account: api.account }),
@@ -56,7 +71,7 @@ vi.mock("../sandboxes/provider-api.ts", async (importOriginal) => ({
 
 const { ProviderRunner, ONLINE_DEADLINE_MS, cancelRetryMs } = await import("./provider-runner.ts");
 const { chargeMicros } = await import("../receipts.ts");
-const { sellPrice } = await import("@relayrunner/providers");
+const { costPrice, sellPrice } = await import("@relayrunner/providers");
 
 const label = "relayrunner-mock-2cpu-a1b2c3d4e5f6";
 const scope = { kind: "repo" as const, repo: "acme/app" };
@@ -119,6 +134,7 @@ describe("ProviderRunner", () => {
     api.cancelRunner.mockResolvedValue("cancelled");
     api.runnerUsage.mockResolvedValue(finalUsage);
     receipts.fail = 0;
+    purchases.fail = 0;
     api.runnerStatus.mockResolvedValue("running");
     takeover.mockReset().mockResolvedValue(true);
     env = {
@@ -150,6 +166,7 @@ describe("ProviderRunner", () => {
   const row = async (i = 0) => (await rows())[i];
   const at = (ms: number) => vi.setSystemTime(ms);
   const receipts_ = () => createDb(env.DB).select().from(schema.receipt);
+  const purchases_ = () => createDb(env.DB).select().from(schema.purchase);
   // Starts a runner that takes job 42 and finishes it at `end`, then reads its final usage.
   const runToUsage = async (end = now + 60_000, conclusion = "success") => {
     await runner.start(job, minted);
@@ -310,6 +327,56 @@ describe("ProviderRunner", () => {
     }
     expect(api.runnerUsage).toHaveBeenCalled();
     expect(await receipts_()).toEqual([]);
+  });
+
+  test("records a purchase at costPrice for a runner that took its job, beside its receipt", async () => {
+    await runToUsage();
+    const cost = costPrice("mock", rate, "1970-01-01")!.microsPerMinute;
+    expect(await purchases_()).toEqual([
+      expect.objectContaining({
+        requestId: (await row())!.requestId,
+        workspaceId: "w1",
+        githubAccountId: 7007,
+        provider: "mock",
+        rate,
+        billedSeconds: 90,
+        microsPerMinute: cost,
+        amountMicros: chargeMicros(90, cost),
+        tookJob: true,
+      }),
+    ]);
+    expect(await receipts_()).toHaveLength(1);
+  });
+
+  test("records a purchase, and no receipt, for a runner cancelled before it took its job", async () => {
+    await runner.start(job, minted);
+    await runner.queued(queued);
+    at(now + ONLINE_DEADLINE_MS);
+    await runner.alarm();
+    for (let i = 0; i < 100 && state.alarm() !== null; i++) {
+      at(state.alarm()!);
+      await runner.alarm();
+    }
+    expect(await purchases_()).toEqual([
+      expect.objectContaining({
+        requestId: (await row())!.requestId,
+        tookJob: false,
+        billedSeconds: 90,
+      }),
+    ]);
+    expect(await receipts_()).toEqual([]);
+  });
+
+  test("a purchase D1 refuses is retried with its receipt, and each is written once", async () => {
+    purchases.fail = 1;
+    await runToUsage();
+    expect(await purchases_()).toEqual([]);
+    expect(await receipts_()).toEqual([]);
+    at(state.alarm()!);
+    await runner.alarm();
+    expect(await purchases_()).toHaveLength(1);
+    expect(await receipts_()).toHaveLength(1);
+    expect(state.alarm()).toBeNull();
   });
 
   test("never charges a runner whose job was cancelled or taken first", async () => {

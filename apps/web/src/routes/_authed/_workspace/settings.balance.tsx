@@ -1,7 +1,10 @@
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { AppError } from "@relayrunner/errors";
+import { PlusIcon } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { PageHeader } from "@/components/page-header";
+import { ProviderMark, providerStyle, TILE } from "@/components/providers";
+import { RunLink } from "@/components/run-sheet";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -14,9 +17,23 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { errorText } from "@/lib/api";
-import { type Balance, confirmTopUp, formatMicros, readBalance, startTopUp } from "@/lib/balance";
+import {
+  type Balance,
+  type BalanceLedger,
+  confirmTopUp,
+  formatBilledSeconds,
+  formatMicros,
+  formatSignedMicros,
+  type LedgerCharge,
+  type LedgerEntry,
+  type LedgerTopUp,
+  readBalance,
+  readLedger,
+  startTopUp,
+} from "@/lib/balance";
 import { requireFlagRoute } from "@/lib/flags";
 import { useLiveRefresh } from "@/lib/live-refresh";
+import { cn } from "@/lib/utils";
 import { canManage } from "@/lib/roles";
 import { formatDateTime } from "@/lib/time-zone";
 
@@ -26,12 +43,19 @@ export const Route = createFileRoute("/_authed/_workspace/settings/balance")({
     typeof search.session_id === "string" ? { session_id: search.session_id } : {},
   beforeLoad: requireFlagRoute("provider-api"),
   // Only owners and admins may read it; members see a note instead.
-  loader: ({ context }) => (canManage(context.current.role) ? readBalance() : null),
+  loader: async ({ context }) => {
+    if (!canManage(context.current.role)) return null;
+    const [balance, ledger] = await Promise.all([readBalance(), readLedger()]);
+    return { balance, ledger };
+  },
   component: BalancePage,
 });
 
+const ledgerKey = (entry: LedgerEntry | undefined) =>
+  entry ? `${entry.kind}.${entry.id}` : "none";
+
 function BalancePage() {
-  const balance = Route.useLoaderData();
+  const data = Route.useLoaderData();
 
   return (
     <section>
@@ -40,10 +64,14 @@ function BalancePage() {
         Stripe, from $1 to $500 at a time.
       </PageHeader>
       <div className="grid max-w-3xl gap-4">
-        {balance ? (
+        {data ? (
           <>
-            <BalanceCard balance={balance} />
-            <TopUpsCard balance={balance} />
+            <BalanceCard balance={data.balance} />
+            <LedgerCard
+              // A fresh first page, such as after a top-up, starts the list over.
+              key={ledgerKey(data.ledger.entries[0])}
+              first={data.ledger}
+            />
           </>
         ) : (
           <p className="text-sm text-muted-foreground">
@@ -65,6 +93,12 @@ function BalanceCard({ balance }: { balance: Balance }) {
           <CardTitle className="text-2xl font-semibold tabular-nums">
             {formatMicros(balance.balanceMicros)}
           </CardTitle>
+          {balance.balanceMicros < 0 && (
+            <p className="max-w-md text-sm text-muted-foreground">
+              Your balance is below zero because a job's charge came to more than was left on it.
+              Adding funds covers the difference.
+            </p>
+          )}
           {waiting && (
             <p className="text-sm text-muted-foreground">
               Payment received. Your balance updates as soon as Stripe confirms it.
@@ -154,41 +188,143 @@ function AddFunds({ min, max }: { min: number; max: number }) {
   );
 }
 
-function TopUpsCard({ balance }: { balance: Balance }) {
+function LedgerCard({ first }: { first: BalanceLedger }) {
+  const [older, setOlder] = useState<LedgerEntry[]>([]);
+  const [next, setNext] = useState(first.next);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const shown = [...first.entries, ...older];
+
+  async function showOlder() {
+    if (!next) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const page = await readLedger(next);
+      setOlder((rows) => [...rows, ...page.entries]);
+      setNext(page.next);
+    } catch (caught) {
+      setError(errorText(caught));
+    } finally {
+      setLoading(false);
+    }
+  }
+
   return (
     <Card className="py-4">
       <CardHeader className="px-4">
-        <CardTitle className="text-sm">Top-ups</CardTitle>
-        <CardDescription>Money added to this workspace's balance, newest first.</CardDescription>
+        <CardTitle className="text-sm">Transactions</CardTitle>
+        <CardDescription>
+          Top-ups and partner runner charges, newest first. A charge is the time the provider billed
+          the runner for, at its rate's price.
+        </CardDescription>
       </CardHeader>
-      <CardContent className="px-4">
-        {balance.topUps.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No one has added money yet.</p>
+      <CardContent className="grid gap-3 px-4">
+        {shown.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            No transactions yet. A top-up shows here once Stripe confirms it, and each job a partner
+            runner takes shows once the provider reports its usage.
+          </p>
         ) : (
           <Table>
             <TableHeader>
               <TableRow>
                 <TableHead>Date</TableHead>
-                <TableHead>Added by</TableHead>
+                <TableHead>Description</TableHead>
                 <TableHead className="text-right">Amount</TableHead>
+                <TableHead className="text-right">Balance</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {balance.topUps.map((topUp) => (
-                <TableRow key={topUp.id}>
-                  <TableCell className="text-muted-foreground">
-                    {formatDateTime(topUp.createdAt)}
-                  </TableCell>
-                  <TableCell>{topUp.createdBy?.name ?? "A former member"}</TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {formatMicros(topUp.amountMicros)}
-                  </TableCell>
-                </TableRow>
+              {shown.map((entry) => (
+                <LedgerRow key={ledgerKey(entry)} entry={entry} />
               ))}
             </TableBody>
           </Table>
         )}
+        {next && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="justify-self-start"
+            disabled={loading}
+            onClick={() => void showOlder()}
+          >
+            {loading ? "Loading…" : "Show older"}
+          </Button>
+        )}
+        {error && <p className="text-xs text-destructive">{error}</p>}
       </CardContent>
     </Card>
+  );
+}
+
+function LedgerRow({ entry }: { entry: LedgerEntry }) {
+  return (
+    <TableRow>
+      <TableCell className="whitespace-nowrap text-muted-foreground">
+        {formatDateTime(entry.createdAt)}
+      </TableCell>
+      <TableCell className="max-w-64">
+        {entry.kind === "charge" ? (
+          <ChargeDescription charge={entry} />
+        ) : (
+          <TopUpDescription topUp={entry} />
+        )}
+      </TableCell>
+      <TableCell className="text-right whitespace-nowrap tabular-nums">
+        <span className="grid leading-tight">
+          <span className={cn(entry.amountMicros > 0 && "text-emerald-600 dark:text-emerald-400")}>
+            {formatSignedMicros(entry.amountMicros)}
+          </span>
+          {entry.kind === "charge" && (
+            <span className="text-xs text-muted-foreground">
+              {`${formatBilledSeconds(entry.billedSeconds)} at ${formatMicros(entry.microsPerMinute)}/min`}
+            </span>
+          )}
+        </span>
+      </TableCell>
+      <TableCell className="text-right whitespace-nowrap text-muted-foreground tabular-nums">
+        {formatMicros(entry.balanceAfterMicros)}
+      </TableCell>
+    </TableRow>
+  );
+}
+
+/** The job a charge paid for, and the provider and rate that ran it. */
+function ChargeDescription({ charge }: { charge: LedgerCharge }) {
+  const { run } = charge;
+  return (
+    <span className="flex items-center gap-2">
+      <ProviderMark provider={charge.provider} />
+      <span className="grid min-w-0 leading-tight">
+        {run ? (
+          <RunLink run={run} job={run.jobId ?? undefined} className="truncate hover:underline">
+            {run.jobName ?? run.repository}
+          </RunLink>
+        ) : (
+          <span className="text-muted-foreground">No run on record</span>
+        )}
+        <span className="truncate text-xs text-muted-foreground">
+          {`${providerStyle(charge.provider).name} · ${charge.rate}`}
+        </span>
+      </span>
+    </span>
+  );
+}
+
+function TopUpDescription({ topUp }: { topUp: LedgerTopUp }) {
+  return (
+    <span className="flex items-center gap-2">
+      <span aria-hidden className={cn(TILE, "size-5 rounded-[5px] bg-muted text-muted-foreground")}>
+        <PlusIcon className="size-3" />
+      </span>
+      <span className="grid leading-tight">
+        <span>Top-up</span>
+        <span className="text-xs text-muted-foreground">
+          Added by {topUp.createdBy?.name ?? "a former member"}
+        </span>
+      </span>
+    </span>
   );
 }

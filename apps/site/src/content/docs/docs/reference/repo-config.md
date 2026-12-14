@@ -5,7 +5,7 @@ description: The relayrunner.yml file, which sets a repo's checks, retries, pull
 
 `relayrunner.yml` turns on [optimized checks](/docs/concepts/optimized-checks) for every pull request in a repo, with no workflow. Put it at `.github/relayrunner.yml` or the repo root.
 
-Checks read it from the default branch, so a pull request can't change the checks it gets.
+Checks read it from the default branch, so a pull request can't change the checks it gets. Edits apply as soon as they reach the default branch. A newly added file can take up to 10 minutes to apply.
 
 ```yaml
 checks:

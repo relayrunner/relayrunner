@@ -108,7 +108,12 @@ test("emails when jobs keep failing to route in the last hour", async () => {
     )
       .bind(
         workspace.id,
-        JSON.stringify({ walk: { skipped: [{ key: "github", reason: "minutes_limit" }] } }),
+        JSON.stringify({
+          repository: "acme/api",
+          reason:
+            "No runner available: GitHub-hosted is past its minutes limit; `mac-mini` is offline.",
+          walk: { skipped: [{ key: "github", reason: "minutes_limit" }] },
+        }),
         at.getTime() - MIN,
       )
       .run();
@@ -121,6 +126,10 @@ test("emails when jobs keep failing to route in the last hour", async () => {
   expect(send.mock.calls.map(([message]) => message.subject)).toEqual([
     "3 jobs couldn't be routed (Acme)",
   ]);
+  // Where they came from and why, so the email says where to look.
+  expect(send.mock.calls[0]![0].text).toContain(
+    "3 jobs found no runner in your order they could use, mostly in acme/api. The most common reason was: GitHub-hosted is past its minutes limit.",
+  );
 });
 
 test("emails when GitHub stops listing a runner added from it, and stays quiet while GitHub can't be asked", async () => {

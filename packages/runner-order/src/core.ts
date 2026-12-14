@@ -194,6 +194,10 @@ export const RUNNER_EXAMPLES = byRunnerKey((key) =>
 export const notProviderLabelText = (key: RunnerKey, labels: string[]) =>
   `takes a ${RUNNER_LABELS[key]} label such as ${RUNNER_EXAMPLES[key]}, not ${labels.join(", ")}`;
 
+/** Why a GitHub step skipped a job while GitHub refuses the account's jobs (github_refused). */
+export const GITHUB_REFUSED_TEXT =
+  "GitHub is refusing this account's GitHub-hosted jobs: its included minutes ran out and a payment or spending limit stops more";
+
 /** Why a machine sat out a job routed by a relay's `jobs` input. */
 export const BATCH_RELAY_TEXT =
   "machines don't take jobs from a relay that routes several jobs; give this job a relay of its own";

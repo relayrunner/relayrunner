@@ -3,6 +3,7 @@
 import {
   getFileText,
   getJson,
+  getJsonOrNull,
   GitHubAccessError,
   githubFetch,
   listAll,
@@ -177,6 +178,11 @@ export async function repoDefaultBranch(token: string, repo: string): Promise<st
   return body.default_branch;
 }
 
+/** A GitHub account's login, by its id. Null when GitHub doesn't know the account. */
+export async function githubLogin(token: string, id: number) {
+  return (await getJsonOrNull<{ login: string }>(token, `/user/${id}`))?.login ?? null;
+}
+
 /**
  * A GitHub user's permission on a repo, by account id: "admin", "write", "read" or "none" (GitHub
  * reports maintain as write and triage as read). GitHub answers 404 for a user it doesn't know or
@@ -184,7 +190,8 @@ export async function repoDefaultBranch(token: string, repo: string): Promise<st
  */
 async function userRepoPermission(token: string, repo: string, userId: number) {
   try {
-    const { login } = await getJson<{ login: string }>(token, `/user/${userId}`);
+    const login = await githubLogin(token, userId);
+    if (!login) return "none";
     const { permission } = await getJson<{ permission?: string }>(
       token,
       `/repos/${repo}/collaborators/${encodeURIComponent(login)}/permission`,

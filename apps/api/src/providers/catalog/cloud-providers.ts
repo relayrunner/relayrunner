@@ -39,3 +39,10 @@ function runsOnRunner(labels: string[]): string {
 const GITHUB_HOSTED_LABEL =
   /^(ubuntu-(latest|slim|\d{2}\.\d{2}(-arm)?)|windows-(latest|\d{4}(-vs\d{4})?|11(-vs\d{4})?-arm)|macos-(latest|\d+)(-(intel|large|xlarge))?|macos-latest-(large|xlarge)|xcode-\d+)$/;
 export const isGitHubHostedLabel = (label: string) => GITHUB_HOSTED_LABEL.test(label);
+
+/**
+ * Whether a label names one of GitHub's standard runners, which public repos use for free: a hosted
+ * label other than the larger macOS sizes.
+ */
+export const isStandardGitHubLabel = (label: string) =>
+  isGitHubHostedLabel(label) && !/-x?large$/.test(label);

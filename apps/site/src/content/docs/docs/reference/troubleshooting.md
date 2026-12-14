@@ -26,6 +26,7 @@ The message starts with the reason you can act on, then says why each other prov
 - **"public repos never run on self-hosted machines"**: give the relay a `github` label.
 - **"no step in your runner order can run this job"**: add a provider the relay sets to the runner order on the Router page.
 - **A minutes limit**: the account is over its limit. Add a step after it.
+- **"GitHub is refusing this account's GitHub-hosted jobs"**: GitHub stopped running the account's jobs for billing. Check the billing settings on GitHub, or add a step after GitHub-hosted.
 - **"GitHub's API limit … was reached"**: your org used up its GitHub API calls for the hour, so the Router couldn't check your machines. Routing goes back to normal when GitHub resets the limit. Add a `github` fallback so jobs still run in the meantime.
 
 ## The job ran somewhere I didn't expect
