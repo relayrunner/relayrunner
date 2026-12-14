@@ -13,6 +13,7 @@ import {
 import type { Balance } from "@relayrunner/api-types";
 import { eq, sql } from "drizzle-orm";
 import { schema, type Db } from "./db/index.ts";
+import { heldMicros } from "./holds.ts";
 import { stripeCustomerId } from "./stripe-customer.ts";
 import { log } from "./log.ts";
 
@@ -22,8 +23,8 @@ const table = schema.balanceCredit;
 const MICROS_PER_CENT = 10_000;
 
 /**
- * The workspace's balance, in millionths of a US dollar: its credits minus its receipts. Below zero
- * when a charge came to more than was left, since nothing holds money for a running job yet.
+ * The workspace's balance, in millionths of a US dollar: its credits minus its receipts. Holds
+ * (src/holds.ts) keep new charges within it; receipts from before holds may have taken it below zero.
  */
 export async function balanceMicros(db: Db, workspaceId: string): Promise<number> {
   const receipt = schema.receipt;
@@ -44,7 +45,11 @@ export async function readBalance(
   db: Db,
   workspaceId: string,
 ): Promise<Omit<Balance, "minTopUpUsd" | "maxTopUpUsd">> {
-  return { balanceMicros: await balanceMicros(db, workspaceId) };
+  const [balance, held] = await Promise.all([
+    balanceMicros(db, workspaceId),
+    heldMicros(db, workspaceId),
+  ]);
+  return { balanceMicros: balance, heldMicros: held, spendableMicros: balance - held };
 }
 
 export type TopUpResult = { credited: boolean } | { refused: TopUpRefusal };

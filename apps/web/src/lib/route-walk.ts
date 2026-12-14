@@ -296,6 +296,8 @@ function refusedShort(name: string, outcome: string | undefined) {
       return `${name} refused RelayRunner's key`;
     case "no_answer":
       return `${name} didn't answer in 10 seconds`;
+    case "balance_low":
+      return `Balance too low for ${name}`;
     default:
       return `${name} couldn't start a runner`;
   }

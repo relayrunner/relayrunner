@@ -2503,6 +2503,32 @@ export const purchase = sqliteTable(
   ],
 );
 
+// Money set aside on a workspace's balance for one partner runner lease (src/holds.ts), keyed by
+// the lease's request. Placed before RelayRunner asks the provider, only when the spendable balance
+// (credits minus receipts minus active holds) covers it, so two picks can't spend the same money.
+// It ends settled when the lease's receipt is written, or released when the lease ends without a
+// charge; a sweep releases any still active after a day. Like receipt, workspaceId has no foreign
+// key.
+export const balanceHold = sqliteTable(
+  "balance_hold",
+  {
+    requestId: text("request_id").primaryKey(),
+    workspaceId: text("workspace_id").notNull(),
+    provider: text("provider").notNull(),
+    label: text("label").notNull(),
+    // Millionths of a US dollar: 60 minutes at the provider's highest sell price. Also the most
+    // the lease's receipt can charge.
+    amountMicros: integer("amount_micros").notNull(),
+    state: text("state", { enum: ["active", "settled", "released"] }).notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    closedAt: integer("closed_at", { mode: "timestamp_ms" }),
+  },
+  (table) => [
+    index("balance_hold_workspace_id_state_idx").on(table.workspaceId, table.state),
+    index("balance_hold_state_created_at_idx").on(table.state, table.createdAt),
+  ],
+);
+
 // What a workspace paid for a partner runner that took its job (src/receipts.ts): one row per
 // runner, keyed by its request, written by ProviderRunner once the provider reports the runner's
 // usage as final, and never updated or deleted. The amount is the provider's billed seconds at

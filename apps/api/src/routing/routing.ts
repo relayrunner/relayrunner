@@ -766,7 +766,15 @@ export interface SkippedStep {
   sandbox?: { running: number; max: number };
   // provider_refused: what the provider's API answered when the Router asked for a runner.
   refused?: {
-    outcome: "full" | "cannot_serve" | "payment_required" | "unauthorized" | "no_answer" | "failed";
+    // balance_low: the workspace's spendable balance can't cover the hold, so it was never asked.
+    outcome:
+      | "full"
+      | "cannot_serve"
+      | "payment_required"
+      | "unauthorized"
+      | "no_answer"
+      | "failed"
+      | "balance_low";
     code?: string;
   };
   unhealthy?: Unhealthy;
@@ -1330,6 +1338,8 @@ function refusedText(name: string, refused: ProviderRefusal | undefined) {
       return `${name} refused RelayRunner's key`;
     case "no_answer":
       return `${name} didn't answer in 10 seconds`;
+    case "balance_low":
+      return `the workspace's balance is too low for ${name}`;
     default:
       return `${name} couldn't start a runner${code}`;
   }

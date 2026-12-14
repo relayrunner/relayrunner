@@ -315,6 +315,7 @@ export const RouteWalk = z.object({
             "unauthorized",
             "no_answer",
             "failed",
+            "balance_low",
           ]),
           code: z.string().optional(),
         })
