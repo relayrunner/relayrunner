@@ -329,7 +329,7 @@ export function providerApiAdapter(id: SandboxProviderId): SandboxAdapter<Provid
     // what opts it in (the dashboard offers it behind `provider-api`).
     connected: async (db, _workspaceId, env) =>
       providerApiConfig(env, id) !== null || (await hasProviderApi(db, id)),
-    // No local cap: the Router asks the provider at the pick, and it says full with a 429
+    // No local cap: the ProviderRunner asks the provider when GitHub queues the job, and it says full with a 429
     // (src/routing/api-provider-pick.ts).
     limit: async (db, workspaceId, env) =>
       (await providerApiAdapter(id).connected(db, workspaceId, env))

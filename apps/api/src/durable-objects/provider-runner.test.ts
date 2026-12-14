@@ -87,7 +87,6 @@ const job = {
   runId: 100,
   runAttempt: 1,
 };
-const minted = { runnerId: 5, scope, jitConfig: "jit" };
 const queued = {
   jobId: 42,
   jobName: "build",
@@ -182,10 +181,14 @@ describe("ProviderRunner", () => {
   const receipts_ = () => createDb(env.DB).select().from(schema.receipt);
   const purchases_ = () => createDb(env.DB).select().from(schema.purchase);
   const holds_ = () => createDb(env.DB).select().from(schema.balanceHold);
+  // The pick routes the label, then GitHub queues job 42 on it, which starts its runner.
+  const start = async () => {
+    await runner.route(job);
+    await runner.queued(queued);
+  };
   // Starts a runner that takes job 42 and finishes it at `end`, then reads its final usage.
   const runToUsage = async (end = now + 60_000, conclusion = "success") => {
-    await runner.start(job, minted);
-    await runner.queued(queued);
+    await start();
     await runner.inProgress(42, label);
     at(end);
     await runner.completed(42, conclusion, label, { startedAt: now + 1_000, completedAt: end });
@@ -194,25 +197,17 @@ describe("ProviderRunner", () => {
   };
 
   test("records the request before asking, then waits three minutes for its job", async () => {
-    expect(await runner.start(job, minted)).toEqual({ ok: true, rate: "r" });
+    await start();
     expect(await row()).toMatchObject({
       state: "accepted",
       rate: "r",
-      githubRunnerId: 5,
+      githubRunnerId: 6,
+      jobId: 42,
     });
     expect(api.startRunner.mock.calls[0]![2]).toEqual({
       requestId: (await row())!.requestId,
     });
     expect(state.alarm()).toBe(now + ONLINE_DEADLINE_MS);
-  });
-
-  test("a second start for the same label is refused", async () => {
-    await runner.start(job, minted);
-    expect(await runner.start(job, minted)).toEqual({
-      ok: false,
-      refused: { outcome: "failed", code: "duplicate" },
-    });
-    expect(api.startRunner).toHaveBeenCalledTimes(1);
   });
 
   test("never asks when D1 can't hold the money or record the request", async () => {
@@ -224,7 +219,7 @@ describe("ProviderRunner", () => {
         },
       },
     } as never;
-    const answer = await new ProviderRunner(memoryState().ctx as never, broken).start(job, minted);
+    const answer = await new ProviderRunner(memoryState().ctx as never, broken).route(job);
     expect(answer).toEqual({
       ok: false,
       refused: { outcome: "failed", code: "hold_unavailable" },
@@ -233,8 +228,7 @@ describe("ProviderRunner", () => {
   });
 
   test("a runner that takes its job and finishes has its usage read and saved", async () => {
-    await runner.start(job, minted);
-    await runner.queued(queued);
+    await start();
     await runner.inProgress(42, label);
     expect(await row()).toMatchObject({ state: "online", jobId: 42 });
 
@@ -320,8 +314,7 @@ describe("ProviderRunner", () => {
   });
 
   test("still charges a runner whose workspace was deleted before its usage was final", async () => {
-    await runner.start(job, minted);
-    await runner.queued(queued);
+    await start();
     await runner.inProgress(42, label);
     await env.DB.prepare("delete from github_installation where id = 7").run();
     at(now + 60_000);
@@ -332,8 +325,7 @@ describe("ProviderRunner", () => {
   });
 
   test("never charges a runner cancelled before it took its job", async () => {
-    await runner.start(job, minted);
-    await runner.queued(queued);
+    await start();
     at(now + ONLINE_DEADLINE_MS);
     await runner.alarm();
     for (let i = 0; i < 100 && state.alarm() !== null; i++) {
@@ -364,8 +356,7 @@ describe("ProviderRunner", () => {
   });
 
   test("records a purchase, and no receipt, for a runner cancelled before it took its job", async () => {
-    await runner.start(job, minted);
-    await runner.queued(queued);
+    await start();
     at(now + ONLINE_DEADLINE_MS);
     await runner.alarm();
     for (let i = 0; i < 100 && state.alarm() !== null; i++) {
@@ -395,8 +386,7 @@ describe("ProviderRunner", () => {
   });
 
   test("never charges a runner whose job was cancelled or taken first", async () => {
-    await runner.start(job, minted);
-    await runner.queued(queued);
+    await start();
     await runner.completed(42, "cancelled", null);
     for (let i = 0; i < 100 && state.alarm() !== null; i++) {
       at(Math.max(Date.now(), state.alarm()!));
@@ -409,7 +399,7 @@ describe("ProviderRunner", () => {
     const held = () => holdMicros("mock", "1970-01-01")!;
 
     test("holds 60 minutes at the priciest rate before asking, and keeps it while the runner waits", async () => {
-      await runner.start(job, minted);
+      await start();
       expect(await holds_()).toEqual([
         expect.objectContaining({
           requestId: (await row())!.requestId,
@@ -424,24 +414,13 @@ describe("ProviderRunner", () => {
       );
     });
 
-    test("never asks the provider when the balance can't cover the hold", async () => {
-      await createDb(env.DB).delete(schema.balanceCredit);
-      expect(await runner.start(job, minted)).toEqual({
-        ok: false,
-        refused: { outcome: "balance_low" },
-      });
-      expect(api.startRunner).not.toHaveBeenCalled();
-      expect(await holds_()).toEqual([]);
-      expect(await rows()).toEqual([]);
-    });
-
     test("two labels can't hold the same money", async () => {
       await createDb(env.DB)
         .update(schema.balanceCredit)
         .set({ amountMicros: held() + 1 });
-      expect(await runner.start(job, minted)).toEqual({ ok: true, rate: "r" });
+      expect(await runner.route(job)).toEqual({ ok: true });
       const other = new ProviderRunner(memoryState().ctx as never, env);
-      expect(await other.start({ ...job, label: `${label}x` }, minted)).toEqual({
+      expect(await other.route({ ...job, label: `${label}x` })).toEqual({
         ok: false,
         refused: { outcome: "balance_low" },
       });
@@ -452,12 +431,12 @@ describe("ProviderRunner", () => {
         answer: { status: 429, body: null },
         outcome: { ok: false, reason: "status", message: "429" },
       });
-      await runner.start(job, minted);
+      await start();
       expect(await holds_()).toEqual([expect.objectContaining({ state: "released" })]);
     });
 
-    test("a label with no job by the deadline releases its hold", async () => {
-      await runner.start(job, minted);
+    test("a runner whose job doesn't reach it by the deadline releases its hold", async () => {
+      await start();
       at(now + ONLINE_DEADLINE_MS);
       await runner.alarm();
       expect(await holds_()).toEqual([expect.objectContaining({ state: "released" })]);
@@ -496,7 +475,7 @@ describe("ProviderRunner", () => {
     });
 
     test("a late job the balance can't cover is handed to a takeover", async () => {
-      await runner.start(job, minted);
+      await start();
       at(now + ONLINE_DEADLINE_MS);
       await runner.alarm();
       await createDb(env.DB).delete(schema.balanceCredit);
@@ -653,20 +632,18 @@ describe("ProviderRunner", () => {
   });
 
   test("a completed naming the runner counts as run, even with no in_progress", async () => {
-    await runner.start(job, minted);
-    await runner.queued(queued);
+    await start();
     await runner.completed(42, "success", label);
     expect(await row()).toMatchObject({ state: "ended" });
     expect(api.cancelRunner).not.toHaveBeenCalled();
   });
 
   test("cancels a runner whose job never ran on it, and hands the job to a takeover", async () => {
-    await runner.start(job, minted);
-    await runner.queued(queued);
+    await start();
     at(now + ONLINE_DEADLINE_MS);
     await runner.alarm();
 
-    expect(github.deleteRunner).toHaveBeenCalledWith("ghs_test", scope, 5);
+    expect(github.deleteRunner).toHaveBeenCalledWith("ghs_test", scope, 6);
     expect(api.cancelRunner).toHaveBeenCalledWith(
       expect.anything(),
       expect.any(String),
@@ -686,92 +663,29 @@ describe("ProviderRunner", () => {
     });
   });
 
-  test("a label with no job by the deadline is cancelled as not needed, with no takeover", async () => {
-    await runner.start(job, minted);
-    at(now + ONLINE_DEADLINE_MS);
-    await runner.alarm();
-
-    expect(api.cancelRunner).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.any(String),
-      "not_needed",
-    );
-    expect(takeover).not.toHaveBeenCalled();
-    expect(await row()).toMatchObject({
-      state: "cancelled",
-      cancelReason: "not_needed",
-    });
-  });
-
-  test("a job that queues after its runner was given up on gets a fresh runner", async () => {
-    await runner.start(job, minted);
-    at(now + ONLINE_DEADLINE_MS);
-    await runner.alarm();
-
-    at(now + 5 * 60_000);
-    await runner.queued(queued);
-    expect(github.mint.mock.calls[0]![2]).toEqual({
-      name: `${label}-2`,
-      labels: [label],
-    });
-    expect(api.startRunner).toHaveBeenCalledTimes(2);
-    expect(api.startRunner.mock.calls[1]![1]).toMatchObject({
-      jitConfig: "jit2",
-      jobId: 42,
-    });
-    const late = (await rows()).find((r) => r.githubRunnerId === 6);
-    expect(late).toMatchObject({ state: "accepted", jobId: 42 });
-
-    await runner.inProgress(42, `${label}-2`);
-    expect((await rows()).find((r) => r.githubRunnerId === 6)).toMatchObject({
-      state: "online",
-    });
-    expect(takeover).not.toHaveBeenCalled();
-  });
-
   test("a re-run on the same label gets a runner of its own", async () => {
-    await runner.start(job, minted);
-    await runner.queued(queued);
+    await start();
     await runner.inProgress(42, label);
     await runner.completed(42, "failure", label);
 
     await runner.queued({ ...queued, jobId: 43 });
     expect(api.startRunner).toHaveBeenCalledTimes(2);
-    expect((await rows()).find((r) => r.githubRunnerId === 6)).toMatchObject({
-      jobId: 43,
-    });
+    expect(github.mint.mock.calls[1]![2]).toEqual({ name: `${label}-2`, labels: [label] });
+    expect((await rows()).map((r) => r.jobId).sort()).toEqual([42, 43]);
   });
 
-  test("the same queued webhook twice starts one late runner", async () => {
-    await runner.start(job, minted);
-    at(now + ONLINE_DEADLINE_MS);
-    await runner.alarm();
+  test("the same queued webhook twice starts one runner", async () => {
+    await runner.route(job);
     await Promise.all([runner.queued(queued), runner.queued(queued)]);
     await runner.queued(queued);
-    expect(api.startRunner).toHaveBeenCalledTimes(2);
-  });
-
-  test("a late job the provider refuses is ended and its relay re-run", async () => {
-    await runner.start(job, minted);
-    at(now + ONLINE_DEADLINE_MS);
-    await runner.alarm();
-    api.startRunner.mockResolvedValue({
-      answer: { status: 429, body: null },
-      outcome: { ok: false, reason: "full", message: "full" },
-    });
-
-    await runner.queued(queued);
-    expect(github.deleteRunner).toHaveBeenCalledWith("ghs_test", scope, 6);
-    expect(takeover).toHaveBeenCalledWith(expect.objectContaining({ jobId: 42 }));
+    expect(api.startRunner).toHaveBeenCalledTimes(1);
   });
 
   test("a start that never answers is cancelled, and a 404 settles only after ten minutes", async () => {
     api.startRunner.mockResolvedValue(noAnswer);
     api.cancelRunner.mockResolvedValue("unknown");
-    expect(await runner.start(job, minted)).toEqual({
-      ok: false,
-      refused: { outcome: "no_answer" },
-    });
+    await start();
+    expect(takeover).toHaveBeenCalledWith(expect.objectContaining({ jobId: 42 }));
     await runner.alarm();
     expect((await row())?.cancelledAt).toBeNull();
     at(now + 11 * 60_000);
@@ -782,14 +696,15 @@ describe("ProviderRunner", () => {
 
   test("a start whose call never came back is settled by the dead-man timer", async () => {
     api.startRunner.mockImplementation(() => new Promise(() => {}));
-    void runner.start(job, minted);
+    await runner.route(job);
+    void runner.queued(queued);
     await vi.waitFor(() => expect(api.startRunner).toHaveBeenCalled());
     // The object restarts mid-call: a fresh instance over the same storage.
     const restarted = new ProviderRunner(state.ctx as never, env);
     at(now + 31_000);
     await restarted.alarm();
 
-    expect(github.deleteRunner).toHaveBeenCalledWith("ghs_test", scope, 5);
+    expect(github.deleteRunner).toHaveBeenCalledWith("ghs_test", scope, 6);
     expect(await row()).toMatchObject({
       state: "refused",
       refusal: "no_answer",
@@ -803,8 +718,7 @@ describe("ProviderRunner", () => {
 
   test("a runner GitHub lists busy at the deadline counts as online", async () => {
     github.runnerBusy.mockResolvedValue(true);
-    await runner.start(job, minted);
-    await runner.queued(queued);
+    await start();
     at(now + ONLINE_DEADLINE_MS);
     await runner.alarm();
 
@@ -814,8 +728,7 @@ describe("ProviderRunner", () => {
 
   test("asks GitHub again when it can't say whether the runner is busy", async () => {
     github.runnerBusy.mockResolvedValue(null);
-    await runner.start(job, minted);
-    await runner.queued(queued);
+    await start();
     let t = now + ONLINE_DEADLINE_MS;
     for (let i = 0; i < 4; i++) {
       at(t);
@@ -830,8 +743,7 @@ describe("ProviderRunner", () => {
   });
 
   test("checks with the provider when an online runner's job never reports completed", async () => {
-    await runner.start(job, minted);
-    await runner.queued(queued);
+    await start();
     await runner.inProgress(42, label);
     const checkAt = state.alarm()!;
     expect(checkAt).toBeGreaterThan(now + 60 * 60_000);
@@ -845,7 +757,7 @@ describe("ProviderRunner", () => {
 
   test("retries a cancel the provider doesn't confirm, with backoff", async () => {
     api.cancelRunner.mockResolvedValue(false);
-    await runner.start(job, minted);
+    await start();
     at(now + ONLINE_DEADLINE_MS);
     await runner.alarm();
     expect(state.alarm()).toBe(now + ONLINE_DEADLINE_MS + cancelRetryMs(1));
@@ -858,8 +770,7 @@ describe("ProviderRunner", () => {
   });
 
   test("a job cancelled before the runner took it cancels the runner", async () => {
-    await runner.start(job, minted);
-    await runner.queued(queued);
+    await start();
     await runner.completed(42, "cancelled", null);
     await runner.alarm();
 
@@ -876,7 +787,7 @@ describe("ProviderRunner", () => {
   });
 
   test("a cancel that reaches us before its queued cancels the waiting runner when queued comes", async () => {
-    await runner.start(job, minted);
+    await start();
     await runner.completed(42, "cancelled", null);
     await runner.queued(queued);
     await runner.alarm();
@@ -890,8 +801,7 @@ describe("ProviderRunner", () => {
   });
 
   test("a late webhook after the runner is done changes nothing", async () => {
-    await runner.start(job, minted);
-    await runner.queued(queued);
+    await start();
     at(now + ONLINE_DEADLINE_MS);
     await runner.alarm();
     await runner.inProgress(42, label);

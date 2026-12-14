@@ -105,9 +105,8 @@ import {
   sandboxLabel,
 } from "@relayrunner/providers/sandbox";
 import { SANDBOX_TIMEOUT_MS } from "../routing/sandbox-runner.ts";
-import { apiProviderPick, type LabelJob, ProviderBackoff } from "../routing/api-provider-pick.ts";
+import { apiProviderPick, ProviderBackoff } from "../routing/api-provider-pick.ts";
 import { holdFits } from "../holds.ts";
-import { isWorkspaceFlagOn } from "../flags.ts";
 import { claimedByQueued, type IdleAdded, queuedJobs } from "../routing/queued-jobs.ts";
 import { FULL_WAIT_MS } from "../routing/modal-runner.ts";
 import {
@@ -1189,7 +1188,7 @@ export class Router extends DurableObject<Env> {
 
   /**
    * What an API provider answered when a ProviderRunner asked it for a runner at queue time,
-   * counted toward the provider's backoff like an answer at the pick.
+   * counted toward the provider's backoff, which the pick checks before routing to it.
    */
   async providerAnswered(provider: string, refused: ProviderRefusal | null) {
     this.providerBackoff.record(provider, refused);
@@ -1988,14 +1987,8 @@ export class Router extends DurableObject<Env> {
       const runners = this.env.PROVIDER_RUNNER;
       if (job.batch || !runners) return null;
       return apiProviderPick(this.env, db, key, { ...job, runAttempt: job.runAttempt ?? 1 }, cpus, {
-        // The workspace's shared token, held right here.
-        token: async (installationId) =>
-          (await installationTokenWithExpiry(this.env, installationId)).token,
-        start: (picked, runner) => runners.getByName(picked.label).start(picked, runner),
-        // Queue-time provisioning: the provider is asked once GitHub queues the job.
-        ...((await isWorkspaceFlagOn(this.env, "provider-queue-time", workspaceId)) && {
-          route: (picked: LabelJob) => runners.getByName(picked.label).route(picked),
-        }),
+        // The provider is asked once GitHub queues the job, by the label's ProviderRunner.
+        route: (picked) => runners.getByName(picked.label).route(picked),
         backoff: this.providerBackoff,
         fits: (provider, workspace) => holdFits(db, workspace, provider, Date.now()),
       });

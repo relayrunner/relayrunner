@@ -136,7 +136,7 @@ interface State {
   // Oldest first. Usually one; a job that queues after the first runner was cancelled, or a
   // re-run of a job on the same label, adds another.
   requests: Request[];
-  // A queue-time route (route()): the hold placed at the pick, until the first request takes it.
+  // The route (route()): the hold placed at the pick, until the first request takes it.
   routeHold?: string;
   // Jobs on the label that ended before their `queued` reached us (the webhook queue can deliver
   // a cancel's `completed` first), so the late `queued` starts nothing. The newest few.
@@ -156,23 +156,16 @@ export const usageRetryMs = (sinceDone: number) =>
 const sameName = (a: string | null | undefined, b: string) =>
   !!a && a.toLowerCase() === b.toLowerCase();
 
-// One per label a Router picked for a Provider API provider. It records each POST /runners in
-// runner_request before sending it, owns the runner from the provider's answer on, and keeps the
-// label open for its job: a runner with no job after ONLINE_DEADLINE_MS is cancelled, and a job
-// that queues later (or a re-run of a job on the label) gets a runner of its own, started then.
-// With queue-time provisioning the pick only routes (route()): the first runner is started when
-// GitHub queues the job, through the same path. It holds one alarm, for whichever of its timers is
+// One per label a Router picked for a Provider API provider. The pick only routes (route()): it
+// holds the lease's money and keeps the label, without asking the provider. When GitHub queues a
+// job on the label, it records the POST /runners in runner_request before sending it, and owns the
+// runner from the provider's answer on: a runner whose job doesn't reach it by ONLINE_DEADLINE_MS
+// is cancelled, and a re-run of a job on the label gets a runner of its own. It holds one alarm, for whichever of its timers is
 // due first, and is idle in between. Webhooks for jobs on the label reach it through
 // src/ingest/webhook-queue.ts.
 export class ProviderRunner extends DurableObject<Env> {
   // Jobs whose late start is under way, so a redelivered `queued` doesn't start a second runner.
   private lateStarts = new Set<number>();
-
-  /** The pick's start: records the request, calls POST /runners, and answers what it said. */
-  async start(job: LabelJob, runner: MintedRunner): Promise<StartAnswer> {
-    if (await this.read()) return { ok: false, refused: { outcome: "failed", code: "duplicate" } };
-    return this.launch(job, runner);
-  }
 
   /**
    * The pick's route, for queue-time provisioning: holds the lease's money and keeps the label,
@@ -224,16 +217,8 @@ export class ProviderRunner extends DurableObject<Env> {
   async queued(queued: QueuedOnLabel): Promise<void> {
     const state = await this.read();
     if (!state || state.requests.some((r) => r.job?.jobId === queued.jobId)) return;
-    const open = state.requests.findLast((r) => !r.job && r.phase !== "done");
-    if (state.ended?.includes(queued.jobId)) {
-      if (open) await this.endedFirst(state, open, "cancelled", Date.now());
-      return;
-    }
-    if (open) {
-      await this.patch(open.requestId, () => ({ job: queued }));
-      await updateRequest(createDb(this.env.DB), open.requestId, { jobId: queued.jobId });
-      return;
-    }
+    // Its job already ended (the cancel's `completed` reached us first): nothing to start.
+    if (state.ended?.includes(queued.jobId)) return;
     if (this.lateStarts.has(queued.jobId)) return;
     this.lateStarts.add(queued.jobId);
     try {
@@ -351,7 +336,7 @@ export class ProviderRunner extends DurableObject<Env> {
   private async launch(
     job: LabelJob,
     runner: MintedRunner,
-    queued?: QueuedOnLabel,
+    queued: QueuedOnLabel,
     runnerName = job.label,
   ): Promise<StartAnswer> {
     const db = createDb(this.env.DB);
@@ -540,7 +525,7 @@ export class ProviderRunner extends DurableObject<Env> {
   private async lateStart(state: State, queued: QueuedOnLabel) {
     const { job } = state;
     const db = createDb(this.env.DB);
-    // A route's first runner takes the label's own name, like a runner started at the pick.
+    // A route's first runner takes the label's own name; a re-run's gets a numbered one.
     const name = state.requests.length ? `${job.label}-${state.requests.length + 1}` : job.label;
     let token: string | undefined;
     let runner: MintedRunner | undefined;
@@ -549,7 +534,7 @@ export class ProviderRunner extends DurableObject<Env> {
       token = await this.token(job);
       runner = await mintLabelRunner(db, token, job, name);
       answer = await this.launch(job, runner, queued, name);
-      // The Router's backoff only sees what providers answer at the pick: tell it this one too.
+      // Tell the Router's backoff what the provider answered, so the pick skips a failing one.
       await this.env.ROUTER.getByName(job.workspaceId)
         .providerAnswered(job.provider, answer.ok ? null : answer.refused)
         .catch(() => undefined);

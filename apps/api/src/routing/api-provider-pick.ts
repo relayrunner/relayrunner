@@ -11,7 +11,7 @@ import { sandboxLabel } from "@relayrunner/providers/sandbox";
 import type { Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { errorMessage } from "../errors.ts";
-import { deleteRunner, type RunnerScope } from "../github/runners-api.ts";
+import type { RunnerScope } from "../github/runners-api.ts";
 import { installationRunnerScope } from "../github/installations.ts";
 import { log } from "../log.ts";
 import { mintRepoFirst } from "./repo-runner.ts";
@@ -116,26 +116,22 @@ export class ProviderBackoff {
 }
 
 export interface ApiPickDeps {
-  token: (installationId: number) => Promise<string>;
-  /** The label's ProviderRunner: records the request, calls the provider, owns the runner. */
-  start: (job: LabelJob, runner: MintedRunner) => Promise<StartAnswer>;
-  backoff: ProviderBackoff;
   /**
-   * Queue-time provisioning: the label's ProviderRunner holds the money and keeps the label, and
-   * asks the provider only once GitHub queues the job. Without it, the provider is asked now.
+   * The label's ProviderRunner: holds the money and keeps the label, and asks the provider only
+   * once GitHub queues the job.
    */
-  route?: (job: LabelJob) => Promise<RouteAnswer>;
-  /** Whether the workspace's balance covers the lease's hold, checked before minting a runner. */
+  route: (job: LabelJob) => Promise<RouteAnswer>;
+  backoff: ProviderBackoff;
+  /** Whether the workspace's balance covers the lease's hold, checked before routing. */
   fits?: (provider: SandboxProviderId, workspaceId: string) => Promise<boolean>;
   account?: (env: Env, db: Db, workspaceId: string) => Promise<ProviderApiAccount | null>;
-  mint?: typeof mintRepoFirst;
-  removeRunner?: typeof deleteRunner;
   now?: () => number;
 }
 
 /**
- * Asks an API provider for a runner for the job: the label it runs on once the provider answers 202,
- * `refused` when it doesn't, or null when RelayRunner has no base URL and key for the provider.
+ * Routes the job to an API provider: the label it runs on once the label's ProviderRunner holds the
+ * lease's money, `refused` when it can't, or null when RelayRunner has no base URL and key for the
+ * provider. The provider itself is asked when GitHub queues the job.
  */
 export async function apiProviderPick(
   env: Env,
@@ -154,60 +150,21 @@ export async function apiProviderPick(
   if (!account) return null;
   if (deps.backoff.blocked(provider, now()))
     return { refused: { outcome: "failed", code: "backing_off" } };
-  // The ProviderRunner places the hold for real; this only saves minting a runner nobody can pay
-  // for. A check that fails leaves the decision to the ProviderRunner.
+  // The ProviderRunner places the hold for real; this only saves waking it for a lease nobody can
+  // pay for. A check that fails leaves the decision to the ProviderRunner.
   if (deps.fits && !(await deps.fits(provider, job.workspaceId).catch(() => true)))
     return { refused: { outcome: "balance_low" } };
   const label = sandboxLabel(provider, cpus, newRouteId());
   const picked: LabelJob = { ...job, provider, label, cpus };
   const fields = { provider, label, workspaceId: job.workspaceId, repo: job.repo };
-  const pickedAt = now();
 
-  // Queue-time: no runner and no provider call yet. A route that can't be kept skips the step.
-  if (deps.route) {
-    const routed = await deps.route(picked).catch((error: unknown): RouteAnswer => {
-      log.warn("provider_api.route", "couldn't keep a route", {
-        ...fields,
-        error: errorMessage(error),
-      });
-      return { ok: false, refused: { outcome: "failed", code: "route_failed" } };
-    });
-    return routed.ok ? label : { refused: routed.refused };
-  }
-
-  let token: string;
-  let runner: MintedRunner;
-  try {
-    token = await deps.token(job.installationId);
-    runner = await mintLabelRunner(db, token, picked, label, deps.mint);
-  } catch (error) {
-    // No runner to offer: the provider was never asked.
-    log.warn("provider_api.start", "couldn't mint a runner for the provider", {
+  // No runner and no provider call yet: those wait for GitHub to queue the job.
+  const routed = await deps.route(picked).catch((error: unknown): RouteAnswer => {
+    log.warn("provider_api.route", "couldn't keep a route", {
       ...fields,
       error: errorMessage(error),
     });
-    return { refused: { outcome: "failed", code: "runner_unavailable" } };
-  }
-
-  const answer = await deps.start(picked, runner).catch((error: unknown): StartAnswer => {
-    // The ProviderRunner keeps its own record of the call, and cancels anything it started.
-    log.warn("provider_api.start", "provider runner call failed", {
-      ...fields,
-      error: errorMessage(error),
-    });
-    return { ok: false, refused: { outcome: "failed", code: "start_failed" } };
+    return { ok: false, refused: { outcome: "failed", code: "route_failed" } };
   });
-  deps.backoff.record(provider, answer.ok ? null : answer.refused, now());
-  if (answer.ok) return label;
-  // The runner never gets a job: drop it now rather than leave it registered.
-  await (deps.removeRunner ?? deleteRunner)(token, runner.scope, runner.runnerId).catch(
-    () => undefined,
-  );
-  log.info("provider_api.start", "provider refused a runner", {
-    ...fields,
-    outcome: answer.refused.outcome,
-    code: answer.refused.code,
-    waitMs: now() - pickedAt,
-  });
-  return { refused: answer.refused };
+  return routed.ok ? label : { refused: routed.refused };
 }
