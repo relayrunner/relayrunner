@@ -60,6 +60,14 @@
         "os": "macos"
       },
       "warnings": []
+    },
+    {
+      "file": ".github/workflows/ci.yml",
+      "job": "windows",
+      "with": {
+        "os": "windows"
+      },
+      "warnings": []
     }
   ]
 }

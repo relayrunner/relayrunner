@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, test, vi } from "vitest";
-import { emailOperators, sendEmail, type EmailArgs } from "./email.ts";
+import { sendEmail, type EmailArgs } from "./email.ts";
+import { emailOperators } from "./operator/notify.ts";
 import type { Env } from "./env.ts";
 import { createDb } from "./db/index.ts";
 import { operatorRecipients, workspaceRecipients } from "./notifications.ts";

@@ -1,5 +1,6 @@
 // How the pick runner (src/durable-objects/pick-runner.ts) retries a relay job. Kept apart from
 // the Durable Object so it can be tested without the Workers runtime.
+import { context, scalar } from "./pipeline-context.ts";
 
 // How long one pick runner waits for a job.
 export const WAIT_FOR_JOB_MS = 4 * 60_000;
@@ -38,4 +39,13 @@ export function pickJobIdFromRunnerName(name: string) {
 export function afterAttempt(status: string | null, attempt: number) {
   if (status !== "queued") return "done" as const;
   return attempt < MAX_ATTEMPTS ? ("rearm" as const) : ("give_up" as const);
+}
+
+/**
+ * The id of the job a pick runner claimed, from its message's `job.check_run_id` (a workflow job's
+ * id is its check run's id), or null when the message doesn't say.
+ */
+export function claimedJobId(contextData: unknown): number | null {
+  const id = Number(scalar(context(contextData, "job")?.get("check_run_id")));
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
 }

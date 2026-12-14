@@ -266,17 +266,58 @@ describe("templates", () => {
     expect(email.text).toContain("https://app.example/router");
   });
 
+  it("unroutable jobs name their repos and most common reason", () => {
+    const email = renderWorkspaceProblemEmail({
+      problems: [
+        {
+          kind: "jobs-unroutable",
+          count: 4,
+          repos: ["acme/api", "acme/web"],
+          reason: "Blacksmith's free minutes are used up",
+        },
+      ],
+      workspace: "Acme",
+      dashboardUrl: "https://app.example",
+    });
+    expect(email.text).toContain(
+      "In the last hour, 4 jobs found no runner in your order they could use, mostly in acme/api and acme/web. The most common reason was: Blacksmith's free minutes are used up. The Router page shows every reason.",
+    );
+  });
+
+  const failure = {
+    name: "Acme",
+    id: "acme",
+    url: "https://acme.example/.well-known/runner-prices.json",
+    error: "answered 404",
+    lastRead: "2026-12-10 06:30 UTC",
+    consoleUrl: "https://app.example/provider/acme/pricing",
+  };
+
   it("price check lists changes and unreadable pages", () => {
     const email = renderPriceCheckEmail({
       changes: [{ name: "Depot linux", price: "$0.0035/min", from: "2026-11-20" }],
       applied: [],
-      failures: [{ name: "Blacksmith", error: "answered 404" }],
+      failures: [failure],
       pricesUrl: "https://app.example/admin/prices",
     });
     expect(email.subject).toBe("[prices] 1 price changed");
     expect(email.text).toContain("Depot linux: $0.0035/min from 2026-11-20");
-    expect(email.text).toContain("Blacksmith: couldn't read prices (answered 404)");
+    expect(email.text).toContain("Acme (acme) couldn't be read: answered 404");
     expect(email.text).toContain("https://app.example/admin/prices");
+  });
+
+  it("price check gives what to act on for a page that stopped reading", () => {
+    const email = renderPriceCheckEmail({
+      changes: [],
+      applied: [],
+      failures: [failure],
+      pricesUrl: "https://app.example/admin/prices",
+    });
+    expect(email.subject).toBe("[prices] Acme's prices stopped reading");
+    expect(email.text).toContain("Checked: https://acme.example/.well-known/runner-prices.json");
+    expect(email.text).toContain("Last read: 2026-12-10 06:30 UTC");
+    expect(email.html).toContain("https://app.example/provider/acme/pricing");
+    expect(email.html).toContain("Open Acme pricing");
   });
 
   it("price check separates prices that already apply from ones waiting", () => {

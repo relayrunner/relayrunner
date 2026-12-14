@@ -36,7 +36,8 @@ export function parsePriceFile(provider: string, body: string): FoundPrice[] {
   }
   if (!isObject(file)) throw new Error("not a JSON object");
   onlyKeys(file, ROOT_KEYS, "file");
-  if (file.version !== 1) throw new Error("version must be 1");
+  if (file.version !== 1)
+    throw new Error(`version is ${JSON.stringify(file.version)}, but only version 1 is supported`);
   if (!Array.isArray(file.prices) || file.prices.length === 0)
     throw new Error("prices must be a list with at least one price");
 

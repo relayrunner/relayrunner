@@ -36,6 +36,7 @@ import { lintTarget, startLintChecks } from "../checks/lint-check.ts";
 import { recordWorkflowJob, runHasPick, setJobMachine } from "./jobs.ts";
 import { storesJob, storesRun } from "./live-rows.ts";
 import { noteMachineJob } from "./machine-outcomes.ts";
+import { noteGitHubRefusal } from "./github-refusals.ts";
 import { containerRunnerAllowed, usesContainerRunner } from "../routing/container-runner.ts";
 import { sandboxAdapter } from "../sandboxes/index.ts";
 import { recordPullRequest } from "./pull-requests.ts";
@@ -55,7 +56,7 @@ import { routeIdFromLabels, routeLabel } from "../routing/routing.ts";
 import { pickedLabel, routedStep } from "../routing/route-decisions.ts";
 import { strandedJobName } from "../routing/stranded-jobs.ts";
 import { hostedProviderOf } from "@relayrunner/providers";
-import { sandboxOfLabels } from "@relayrunner/providers/sandbox";
+import { isApiProvider, sandboxOfLabels } from "@relayrunner/providers/sandbox";
 import { takeoverName } from "../routing/provider-takeover.ts";
 import { exportJob, exportRun } from "../telemetry/export.ts";
 import { traced } from "../tracing.ts";
@@ -294,13 +295,17 @@ export async function processWebhook(
       };
       const fields = await routeJob(env, message, lookup.workspaceId, isPick, retry);
       // A finished job on one of the workspace's machines says whether the machine is healthy.
-      await noteMachineJob(
-        env,
-        db,
-        message,
-        lookup.workspaceId,
-        fields.machineId as string | undefined,
-      );
+      // A GitHub-hosted job GitHub refused for billing turns GitHub steps off for the account.
+      await Promise.all([
+        noteMachineJob(
+          env,
+          db,
+          message,
+          lookup.workspaceId,
+          fields.machineId as string | undefined,
+        ),
+        noteGitHubRefusal(env, message, lookup.workspaceId),
+      ]);
       return { ...job, ...routed, ...fields };
     }
     case "workflow_run":
@@ -379,6 +384,7 @@ async function routeJob(
   // A job on a sandbox provider's label (Modal): start a sandbox for it in the workspace's own
   // account on `queued`.
   const sandbox = sandboxOfLabels(message.job.labels);
+  if (sandbox && isApiProvider(sandbox.provider)) return trackProviderRunner(env, message, sandbox);
   if (sandbox) return startSandboxRunner(env, message, workspaceId, sandbox);
   if (!isPick) return watchProviderJob(env, message, workspaceId);
   // On `queued`, wake a PickRunner for the job, which answers it with the Router's route.
@@ -710,6 +716,44 @@ async function startSandboxRunner(
     queuedAt: Number.isFinite(queuedAt) ? queuedAt : Date.parse(message.receivedAt),
   });
   return handled;
+}
+
+// Tells the ProviderRunner for a Provider API runner's label (src/durable-objects/provider-runner.ts)
+// what its job did. The pick already asked the provider for a runner; a job that queues after that
+// runner was given up on gets a fresh one from the ProviderRunner.
+async function trackProviderRunner(
+  env: Env,
+  message: Extract<WebhookMessage, { event: "workflow_job" }>,
+  sandbox: NonNullable<ReturnType<typeof sandboxOfLabels>>,
+): Promise<Fields> {
+  const handled = { handler: "provider_api_job", provider: sandbox.provider };
+  const namespace = env.PROVIDER_RUNNER;
+  if (!namespace) return handled;
+  const runner = namespace.getByName(sandbox.label);
+  const { job } = message;
+  if (message.action === "queued" && message.installationId) {
+    const queuedAt = Date.parse(job.createdAt);
+    await runner.queued({
+      jobId: job.id,
+      jobName: job.name,
+      workflow: job.workflowName,
+      installationId: message.installationId,
+      queuedAt: Number.isFinite(queuedAt) ? queuedAt : Date.parse(message.receivedAt),
+    });
+  } else if (message.action === "in_progress")
+    await runner.inProgress(job.id, job.runnerName ?? null);
+  else if (message.action === "completed")
+    await runner.completed(job.id, job.conclusion ?? null, job.runnerName ?? null, {
+      startedAt: timeOf(job.startedAt),
+      completedAt: timeOf(job.completedAt),
+    });
+  return handled;
+}
+
+// A time GitHub sent, as epoch ms, or null when it sent none.
+function timeOf(value: string | null | undefined) {
+  const at = value ? Date.parse(value) : NaN;
+  return Number.isFinite(at) ? at : null;
 }
 
 // When GitHub queued a job, for the pick's queued-age fields. Nothing when GitHub sent no date.

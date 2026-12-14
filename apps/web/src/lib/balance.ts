@@ -1,0 +1,71 @@
+// The workspace's prepaid balance (apps/api/src/routes/balance.ts), behind the `provider-api` flag.
+import type {
+  Balance,
+  BalanceLedger,
+  LedgerCharge,
+  LedgerEntry,
+  LedgerTopUp,
+} from "@relayrunner/api-types";
+import { api } from "./api";
+
+export type { Balance, BalanceLedger, LedgerCharge, LedgerEntry, LedgerTopUp };
+
+export const readBalance = () => api<Balance>("/balance");
+
+/**
+ * A page of the workspace's top-ups and charges, newest first; `before` is the previous page's
+ * `next`.
+ */
+export const readLedger = (before?: string) =>
+  api<BalanceLedger>(
+    before === undefined
+      ? "/balance/ledger"
+      : `/balance/ledger?before=${encodeURIComponent(before)}`,
+  );
+
+/** Opens Stripe Checkout for a top-up of `amountUsd` whole dollars. Answers its URL. */
+export const startTopUp = (amountUsd: number) =>
+  api<{ url: string }>("/balance/top-up", {
+    method: "POST",
+    body: JSON.stringify({ amountUsd }),
+  });
+
+/** Asks the API to check a Checkout payment now, in case its webhook is late. */
+export const confirmTopUp = (sessionId: string) =>
+  api<{ credited: boolean }>("/balance/confirm", {
+    method: "POST",
+    body: JSON.stringify({ sessionId }),
+  });
+
+/**
+ * Millionths of a dollar in dollars, such as $25.00. Whole cents show two decimals, and anything
+ * finer shows as many as it needs, up to the micro-dollar, so a charge of 5,400 micros reads
+ * $0.0054 rather than rounding to $0.01 or $0.00.
+ */
+export const formatMicros = (micros: number) =>
+  (micros / 1_000_000).toLocaleString("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 6,
+  });
+
+/**
+ * A ledger amount with its sign, such as +$25.00 for a top-up or -$0.0036 for a charge, at the
+ * same precision as formatMicros. A free charge reads $0.00.
+ */
+export const formatSignedMicros = (micros: number) =>
+  (micros / 1_000_000).toLocaleString("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 6,
+    signDisplay: "exceptZero",
+  });
+
+/** How long a provider billed a runner for, such as 0s, 45s, 2m 5s or 1h 3m. */
+export function formatBilledSeconds(seconds: number) {
+  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+  return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
+}

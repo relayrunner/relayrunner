@@ -1,0 +1,98 @@
+// The prepaid balance for the dev preview (lib/sample/answers.ts).
+import type { Balance, BalanceLedger, LedgerEntry } from "@/lib/balance";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MINUTE_MS = 60 * 1000;
+
+// The mock's prices a minute, in micro-dollars (packages/providers/src/prices.ts).
+const RATES = { "mock-2vcpu-linux": 3600, "mock-4vcpu-linux": 6600 } as const;
+const JOBS = ["build", "test (ubuntu)", "e2e", "typecheck", "docs"];
+
+/** An entry before its running balance is worked out. */
+type Unbalanced<T = LedgerEntry> = T extends LedgerEntry ? Omit<T, "balanceAfterMicros"> : never;
+
+/**
+ * Charges a busy workspace ran up over the past few days, newest first: 40 of them. Every fourth
+ * is a lint job of a few seconds to a minute, which costs less than a cent.
+ */
+function sampleCharges(now: number): Unbalanced[] {
+  return Array.from({ length: 40 }, (_, i): Unbalanced => {
+    const short = i % 4 === 1;
+    const rate = !short && i % 3 === 0 ? "mock-4vcpu-linux" : "mock-2vcpu-linux";
+    const billedSeconds = short ? 4 + ((i * 13) % 57) : 240 + ((i * 233) % 2100);
+    return {
+      kind: "charge",
+      id: `request-${40 - i}`,
+      createdAt: new Date(now - (i * 97 + 14) * MINUTE_MS).toISOString(),
+      provider: "mock",
+      rate,
+      microsPerMinute: RATES[rate],
+      billedSeconds,
+      amountMicros: -Math.ceil((billedSeconds * RATES[rate]) / 60),
+      run:
+        // One whose request is gone, and one whose job GitHub never named.
+        i === 7
+          ? null
+          : {
+              repositoryId: 1,
+              repository: "acme/api",
+              runId: 9_100_000 + i,
+              runAttempt: 1,
+              jobId: i === 4 ? null : 70_000_000 + i,
+              jobName: i === 4 ? null : short ? "lint" : JOBS[i % JOBS.length]!,
+            },
+    };
+  });
+}
+
+/** Three small top-ups between the charges, the oldest from someone who has since left. */
+function sampleTopUps(now: number): Unbalanced[] {
+  const topUp = (id: string, usd: number, minutesAgo: number, name: string | null): Unbalanced => ({
+    kind: "top-up",
+    id,
+    createdAt: new Date(now - minutesAgo * MINUTE_MS).toISOString(),
+    amountMicros: usd * 1_000_000,
+    createdBy: name ? { name, image: null } : null,
+  });
+  return [
+    topUp("credit-3", 1, 9 * 97 + 40, "Maya Chen"),
+    topUp("credit-2", 1, 27 * 97 + 40, "Sam Ortiz"),
+    topUp("credit-1", 1, (4 * DAY_MS) / MINUTE_MS, null),
+  ];
+}
+
+/** Every sample entry, newest first, with the balance after each. */
+function sampleLedger(now: number): LedgerEntry[] {
+  const oldestFirst = [...sampleCharges(now), ...sampleTopUps(now)].sort(
+    (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt),
+  );
+  let balance = 0;
+  return oldestFirst
+    .map((entry) => {
+      balance += entry.amountMicros;
+      return { ...entry, balanceAfterMicros: balance } as LedgerEntry;
+    })
+    .reverse();
+}
+
+const cursor = (entry: LedgerEntry) => `${entry.kind}.${entry.id}`;
+
+/** A page of the sample ledger, paged the way the API pages it. */
+export function sampleLedgerPage(before: string | null): BalanceLedger {
+  const all = sampleLedger(Date.now());
+  const start = before === null ? 0 : all.findIndex((entry) => cursor(entry) === before) + 1;
+  const page = all.slice(start, start + 25);
+  return { entries: page, next: start + 25 < all.length ? cursor(page.at(-1)!) : null };
+}
+
+/** A workspace whose jobs on the mock have run its balance below zero. */
+export function sampleBalance(): Balance {
+  const balanceMicros = sampleLedger(Date.now())[0]!.balanceAfterMicros;
+  return {
+    balanceMicros,
+    heldMicros: 0,
+    spendableMicros: balanceMicros,
+    minTopUpUsd: 1,
+    maxTopUpUsd: 500,
+  };
+}

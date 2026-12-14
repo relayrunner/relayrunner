@@ -8,7 +8,7 @@ import { createDb, type Db } from "./db/index.ts";
 import type { Env } from "./env.ts";
 import { purgeOldJobTimings } from "./ingest/job-timings.ts";
 import { rebuildJobCounts } from "./ingest/job-counts.ts";
-import { rebuildRunnerWaits } from "./ingest/runner-waits.ts";
+import { rebuildRunnerWaits, RUNNER_WAITS_HOUR } from "./ingest/runner-waits.ts";
 import { loadCatalog } from "./providers/catalog/provider-catalog.ts";
 import { sendOperatorDigests } from "./operator/operator-digest.ts";
 import { enqueueWeeklyDigests } from "./reports/weekly-digest.ts";
@@ -42,12 +42,14 @@ import {
 import { handleJobLogBatch, JOB_LOG_QUEUE, type JobLogMessage } from "./telemetry/logs.ts";
 import { handleWebhookBatch } from "./ingest/webhook-queue.ts";
 import { wellKnown } from "./auth/well-known.ts";
+import { sweepHolds } from "./holds.ts";
 
 export { ContainerRunner } from "./durable-objects/container-runner.ts";
 export { BlacksmithSyncer } from "./durable-objects/blacksmith-syncer.ts";
 export { ModalLauncher } from "./durable-objects/modal-launcher.ts";
 // The Durable Object binding keeps the name it had when Modal was the only sandbox provider.
 export { SandboxRunner as ModalRunner } from "./durable-objects/sandbox-runner.ts";
+export { ProviderRunner } from "./durable-objects/provider-runner.ts";
 export { LintRunner } from "./durable-objects/lint-runner.ts";
 export { MachineLink } from "./durable-objects/machine-link.ts";
 export { PickRunner } from "./durable-objects/pick-runner.ts";
@@ -59,7 +61,7 @@ export { EvaluationWorkflow } from "./workflows/evaluation.ts";
 // Match the second, third and fourth entries of triggers.crons in wrangler.jsonc.
 const USAGE_CRON = "*/15 * * * *";
 const PRICE_CRON = "30 6 * * *";
-const DIGEST_CRON = "0 13 * * *";
+const DIGEST_CRON = "20 13 * * *";
 
 // The 15-minute cron's workspace checks, then the health alerts that are due. The checks finish
 // first, so a runner that came back online stays quiet.
@@ -72,7 +74,7 @@ function healthAlertTasks(env: Env, db: Db, at: Date) {
     ...checks,
     sendHealthAlerts: Promise.allSettled(Object.values(checks))
       .then(() => sendHealthAlerts(env, at))
-      .then((alerts) => alertWorkspaces(env, db, alerts)),
+      .then((alerts) => alertWorkspaces(env, db, alerts, at)),
   };
 }
 
@@ -106,7 +108,8 @@ export default {
   // which orgs installed the Spend App (src/github/spend-app.ts) and which enterprises installed the App
   // (src/github/enterprise.ts), and queue a sync of each connected
   // provider account and drop its old usage (src/providers/connections/provider-sync.ts), drop expired cached AI
-  // answers (src/ingest/retention.ts), and queue each installation's
+  // answers (src/ingest/retention.ts), release balance holds no lease closed (src/holds.ts),
+  // and queue each installation's
   // signals (src/reports/signals.ts), and save new actions/runner releases (src/machines/runner-releases.ts). Daily: check providers' price pages
   // (src/providers/prices/price-check.ts), post the operator digests to Slack (src/operator/operator-digest.ts),
   // and on Mondays queue each workspace's weekly CI digest email (src/reports/weekly-digest.ts).
@@ -136,7 +139,10 @@ export default {
               checkDeadLetterGrowth: checkDeadLetterGrowth(env),
               purgeOldJobTimings: purgeOldJobTimings(db, at.getTime(), archive),
               rebuildJobCounts: rebuildJobCounts(db, at.getTime()),
-              rebuildRunnerWaits: rebuildRunnerWaits(db, at.getTime()),
+              // Rebuilds whole days before today, so once a day is enough.
+              ...(at.getUTCHours() === RUNNER_WAITS_HOUR && {
+                rebuildRunnerWaits: rebuildRunnerWaits(db, at.getTime()),
+              }),
               purgeOldWorkflowRuns: purgeOldWorkflowRuns(db, at.getTime(), archive),
               purgeOldActivity: purgeOldActivity(db),
               syncSpendInstallations: syncSpendInstallations(env, at),
@@ -144,6 +150,7 @@ export default {
               syncProviderConnections: syncProviderConnections(env),
               purgeOldProviderUsage: purgeOldProviderUsage(db, at),
               purgeExpiredAiAnswers: purgeExpiredAiAnswers(db, at.getTime()),
+              sweepHolds: sweepHolds(db, at.getTime()),
               enqueueSignalRollups: enqueueSignalRollups(env),
               checkIntegrations: checkIntegrations(env, db, at),
               syncRunnerReleases: releasesToken(env, db).then((token) =>

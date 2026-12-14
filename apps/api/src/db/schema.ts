@@ -1737,6 +1737,62 @@ export const providerApi = sqliteTable("provider_api", {
   updatedBy: text("updated_by"),
 });
 
+/**
+ * One runner RelayRunner asked a Provider API provider for (POST /runners), by its request_id: what
+ * was asked, what the provider answered, and where the runner is now. Updated as it goes. A pick that fell through to another step still leaves
+ * its request here, since the provider may have started (and billed) a machine for it.
+ */
+export const runnerRequest = sqliteTable(
+  "runner_request",
+  {
+    requestId: text("request_id").primaryKey(),
+    provider: text("provider").notNull(),
+    workspaceId: text("workspace_id").notNull(),
+    repositoryId: integer("repository_id").notNull(),
+    repo: text("repo").notNull(),
+    runId: integer("run_id").notNull(),
+    runAttempt: integer("run_attempt").notNull(),
+    /** The label the job runs on, and the one-job runner registered for it. */
+    label: text("label").notNull(),
+    githubRunnerId: integer("github_runner_id"),
+    /** The job GitHub queued on the label, once its webhook names it. */
+    jobId: integer("job_id"),
+    cpus: integer("cpus").notNull(),
+    memoryGb: integer("memory_gb").notNull(),
+    maxRuntimeSeconds: integer("max_runtime_seconds").notNull(),
+    customer: text("customer").notNull(),
+    /**
+     * requested: sent, no answer yet. accepted: 202. refused: any other answer, or none in time.
+     * online: GitHub handed the runner its job. ended: the job finished. cancelled: we cancelled it.
+     */
+    state: text("state", {
+      enum: ["requested", "accepted", "refused", "online", "ended", "cancelled"],
+    }).notNull(),
+    /** Why it was refused (full, cannot_serve, payment_required, unauthorized, no_answer, failed). */
+    refusal: text("refusal"),
+    /** The rate the 202 named, a ceiling for what it bills. */
+    rate: text("rate"),
+    /** not_needed: no job queued on the label in time; a later job gets a runner of its own. */
+    cancelReason: text("cancel_reason", {
+      enum: ["not_online", "not_needed", "job_cancelled", "job_taken"],
+    }),
+    /** When the provider confirmed the cancel (200 or 404). */
+    cancelledAt: integer("cancelled_at", { mode: "timestamp_ms" }),
+    /** The provider's last usage read, as it answered. */
+    usage: text("usage", { mode: "json" }).$type<Record<string, unknown>>(),
+    requestedAt: integer("requested_at", { mode: "timestamp_ms" }).notNull(),
+    answeredAt: integer("answered_at", { mode: "timestamp_ms" }),
+    onlineAt: integer("online_at", { mode: "timestamp_ms" }),
+    endedAt: integer("ended_at", { mode: "timestamp_ms" }),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("runner_request_workspace_idx").on(table.workspaceId, table.requestedAt),
+    index("runner_request_provider_idx").on(table.provider, table.requestedAt),
+    index("runner_request_label_idx").on(table.label),
+  ],
+);
+
 export const priceCheck = sqliteTable("price_check", {
   provider: text("provider").primaryKey(),
   checkedAt: integer("checked_at", { mode: "timestamp_ms" }).notNull(),
@@ -2351,9 +2407,22 @@ export const workspaceUsageMonth = sqliteTable(
   (table) => [primaryKey({ columns: [table.workspaceId, table.month] })],
 );
 
+// The Stripe customer a workspace pays through and its subscription (src/billing.ts). Outlives the
+// workspace_plan row, so a workspace that comes back to a paid plan keeps its customer.
+export const workspaceBilling = sqliteTable("workspace_billing", {
+  workspaceId: text("workspace_id")
+    .primaryKey()
+    .references(() => workspace.id, { onDelete: "cascade" }),
+  stripeCustomerId: text("stripe_customer_id").notNull().unique(),
+  stripeSubscriptionId: text("stripe_subscription_id"),
+  // Stripe's subscription status, such as active, past_due or canceled.
+  subscriptionStatus: text("subscription_status"),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+});
+
 // The plan a workspace is on (@relayrunner/billing plans.ts, src/workspace-plan.ts). A workspace
-// with no row is on free. For now an operator sets it with the set_plan action; Stripe
-// subscriptions will set it later.
+// with no row is on free. An operator sets it with the set_plan action; a Stripe subscription sets it
+// with reason "stripe" (src/billing.ts).
 export const workspacePlan = sqliteTable("workspace_plan", {
   workspaceId: text("workspace_id")
     .primaryKey()
@@ -2367,3 +2436,133 @@ export const workspacePlan = sqliteTable("workspace_plan", {
   reason: text("reason"),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
 });
+
+// Money a workspace put on its balance (src/balance.ts, docs/stripe.md): one row per credit, never
+// updated or deleted. The balance is the sum of a workspace's rows, read when needed. workspaceId
+// has no foreign key on purpose, so money already paid outlives an uninstalled or deleted
+// workspace; an operator finds it again by githubAccountId or stripeCustomerId.
+export const balanceCredit = sqliteTable(
+  "balance_credit",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id").notNull(),
+    // The GitHub account the workspace's installation was on when the credit was written. A
+    // reinstall makes a new workspace, so this is how its old credits are found.
+    githubAccountId: integer("github_account_id").notNull(),
+    // Millionths of a US dollar, like provider_spend_month.usd_micros. Always above zero.
+    amountMicros: integer("amount_micros").notNull(),
+    // "stripe" for a top-up through Checkout.
+    source: text("source").notNull(),
+    // Makes writing a credit safe to repeat: the PaymentIntent id for Stripe.
+    idempotencyKey: text("idempotency_key").notNull().unique(),
+    stripePaymentIntentId: text("stripe_payment_intent_id"),
+    stripeCheckoutSessionId: text("stripe_checkout_session_id"),
+    stripeCustomerId: text("stripe_customer_id"),
+    // Who started the top-up.
+    createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("balance_credit_workspace_id_created_at_idx").on(table.workspaceId, table.createdAt),
+  ],
+);
+
+// What RelayRunner owes a partner provider for one runner lease (src/purchases.ts): one row per
+// runner it asked for, keyed by its request, whether or not the runner took a job. Written by
+// ProviderRunner once the provider reports the runner's usage as final, and never updated or
+// deleted. The amount is the provider's billed seconds at costPrice(). It's the supplier side of the
+// lease; the receipt is the customer side, and only runners that took their job have one. Like
+// receipt, workspaceId has no foreign key, so a purchase outlives a deleted workspace.
+export const purchase = sqliteTable(
+  "purchase",
+  {
+    requestId: text("request_id").primaryKey(),
+    workspaceId: text("workspace_id").notNull(),
+    githubAccountId: integer("github_account_id").notNull(),
+    provider: text("provider").notNull(),
+    // The rate the provider's usage report named.
+    rate: text("rate").notNull(),
+    billedSeconds: integer("billed_seconds").notNull(),
+    // costPrice() for the rate on the UTC day the provider accepted the runner.
+    microsPerMinute: integer("micros_per_minute").notNull(),
+    // Millionths of a US dollar: billed seconds times the price a minute, rounded up. A runner the
+    // provider billed nothing for has a row with 0, so a known zero never reads as a missing one.
+    amountMicros: integer("amount_micros").notNull(),
+    // The runner took its job, so the lease also has a receipt.
+    tookJob: integer("took_job", { mode: "boolean" }).notNull(),
+    // The provider's start and end, from its usage report.
+    usageStartedAt: integer("usage_started_at", { mode: "timestamp_ms" }),
+    usageEndedAt: integer("usage_ended_at", { mode: "timestamp_ms" }),
+    acceptedAt: integer("accepted_at", { mode: "timestamp_ms" }).notNull(),
+    // Chosen once when the usage turned final, so a retried insert carries the same values.
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("purchase_provider_created_at_idx").on(table.provider, table.createdAt),
+    index("purchase_workspace_id_created_at_idx").on(table.workspaceId, table.createdAt),
+  ],
+);
+
+// Money set aside on a workspace's balance for one partner runner lease (src/holds.ts), keyed by
+// the lease's request. Placed before RelayRunner asks the provider, only when the spendable balance
+// (credits minus receipts minus active holds) covers it, so two picks can't spend the same money.
+// It ends settled when the lease's receipt is written, or released when the lease ends without a
+// charge; a sweep releases any still active after a day. Like receipt, workspaceId has no foreign
+// key.
+export const balanceHold = sqliteTable(
+  "balance_hold",
+  {
+    requestId: text("request_id").primaryKey(),
+    workspaceId: text("workspace_id").notNull(),
+    provider: text("provider").notNull(),
+    label: text("label").notNull(),
+    // Millionths of a US dollar: 60 minutes at the provider's highest sell price. Also the most
+    // the lease's receipt can charge.
+    amountMicros: integer("amount_micros").notNull(),
+    state: text("state", { enum: ["active", "settled", "released"] }).notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    closedAt: integer("closed_at", { mode: "timestamp_ms" }),
+  },
+  (table) => [
+    index("balance_hold_workspace_id_state_idx").on(table.workspaceId, table.state),
+    index("balance_hold_state_created_at_idx").on(table.state, table.createdAt),
+  ],
+);
+
+// What a workspace paid for a partner runner that took its job (src/receipts.ts): one row per
+// runner, keyed by its request, written by ProviderRunner once the provider reports the runner's
+// usage as final, and never updated or deleted. The amount is the provider's billed seconds at
+// sellPrice(), so a user pays from the same meter the provider invoices from. GitHub's job id and
+// times are copied as evidence only and never set an amount. The balance is a workspace's credits
+// minus its receipts, read when needed. Like balance_credit, workspaceId has no foreign key, so a
+// charge outlives a deleted workspace; an operator finds it again by githubAccountId.
+export const receipt = sqliteTable(
+  "receipt",
+  {
+    requestId: text("request_id").primaryKey(),
+    workspaceId: text("workspace_id").notNull(),
+    githubAccountId: integer("github_account_id").notNull(),
+    provider: text("provider").notNull(),
+    // The rate the provider's usage report named.
+    rate: text("rate").notNull(),
+    billedSeconds: integer("billed_seconds").notNull(),
+    // sellPrice() for the rate on the UTC day the provider accepted the runner.
+    microsPerMinute: integer("micros_per_minute").notNull(),
+    // Millionths of a US dollar: billed seconds times the price a minute, rounded up.
+    amountMicros: integer("amount_micros").notNull(),
+    // The provider's start and end, from its usage report.
+    usageStartedAt: integer("usage_started_at", { mode: "timestamp_ms" }),
+    usageEndedAt: integer("usage_ended_at", { mode: "timestamp_ms" }),
+    // Evidence from GitHub's webhooks, when they named this runner.
+    jobId: integer("job_id"),
+    jobStartedAt: integer("job_started_at", { mode: "timestamp_ms" }),
+    jobCompletedAt: integer("job_completed_at", { mode: "timestamp_ms" }),
+    acceptedAt: integer("accepted_at", { mode: "timestamp_ms" }).notNull(),
+    // Chosen once when the usage turned final, so a retried insert carries the same values.
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("receipt_workspace_id_created_at_idx").on(table.workspaceId, table.createdAt),
+    index("receipt_github_account_id_idx").on(table.githubAccountId),
+  ],
+);

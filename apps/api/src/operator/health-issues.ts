@@ -2,8 +2,8 @@
  * Tells operators when something keeps failing in the background, which logs alone don't: a cron
  * task that fails run after run, an installation's queued task that fails on every try, or a
  * workspace integration that broke (src/operator/integration-issues.ts). Each failure is counted on a
- * health_issue row and the next success clears it. The 15-minute cron posts to
- * OPERATOR_SLACK_WEBHOOK_URL and emails OPERATOR_ALERT_EMAIL when an issue passes its kind's
+ * health_issue row and the next success clears it. The 15-minute cron tells
+ * operators (notify.ts: the ops Slack and the operator inbox) when an issue passes its kind's
  * threshold, reminds twice over the next week (REMINDER_GAPS_MS) while it stays open, then goes
  * quiet until it clears and breaks again. A workspace's owners and admins get the same schedule
  * for its integrations (src/operator/integration-issues.ts) and machines (src/operator/machine-issues.ts).
@@ -11,10 +11,12 @@
 import type { WorkspaceProblem } from "@relayrunner/email";
 import { and, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { type Db, createDb, schema } from "../db/index.ts";
-import { emailOperators } from "../email.ts";
 import type { Env } from "../env.ts";
 import { errorMessage } from "../errors.ts";
-import { esc, postToWebhook } from "./operator-pings.ts";
+import { providerName } from "@relayrunner/providers";
+import { dashboardUrl } from "../email.ts";
+import { type AlertSubject, alertSubjects } from "./alert-subjects.ts";
+import { adminWorkspaceUrl, esc, notifyOperators, workspaceLink } from "./notify.ts";
 import { DAY_MS } from "../time.ts";
 import { log } from "../log.ts";
 
@@ -264,20 +266,45 @@ async function inOneBatch(db: Db, statements: Parameters<Db["batch"]>[0][number]
   if (first) await db.batch([first, ...rest]);
 }
 
-/** One line per alert, for Slack and the operator email alike. */
-export function alertLine(alert: HealthAlert) {
-  if (alert.state === "cleared") return `${alert.key} is working again.`;
+/**
+ * One sentence per alert, for Slack and the operator email alike. `subject` names what broke and
+ * its workspace (alert-subjects.ts); without one, the sentence names the issue's key.
+ */
+export function alertLine(alert: HealthAlert, subject: AlertSubject = { name: alert.key }) {
+  const { name } = subject;
+  if (alert.state === "cleared") return `${name} is working again.`;
   const reminder = alert.reminder ? "Still broken: " : "";
+  const emailed = "Its owners and admins were emailed.";
   if (alert.kind === "relays")
     return `${reminder}Relay jobs aren't being claimed (since ${alert.since.toISOString()}): ${alert.error}`;
   if (alert.kind === "integration")
-    return `${reminder}${alert.key}: ${alert.error}. The workspace's owners and admins were emailed.`;
+    return `${reminder}${subject.workspace ? "" : `${name}: `}${capitalize(alert.error)}. ${emailed}`;
   if (alert.kind === "machine")
-    return `${reminder}${alert.key} is skipped because ${alert.error}. The workspace's owners and admins were emailed.`;
+    return `${reminder}${name} is skipped because ${alert.error}. ${emailed}`;
   if (alert.kind === "lost")
-    return `${reminder}${alert.key} ran out of tries and won't run again: ${alert.error}`;
+    return `${reminder}${name} ran out of tries and won't run again: ${alert.error}`;
   const failures = alert.failures === 1 ? "1 time" : `${alert.failures} times in a row`;
-  return `${reminder}${alert.key} failed ${failures} since ${alert.since.toISOString()}: ${alert.error}`;
+  return `${reminder}${name} failed ${failures} since ${alert.since.toISOString()}: ${alert.error}`;
+}
+
+const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/**
+ * An alert for Slack and for the operator email: led by its workspace's name, linked in Slack to
+ * the workspace's admin page and followed by that page's address in the email.
+ */
+export function alertMessage(
+  alert: HealthAlert,
+  subject: AlertSubject | undefined,
+  dashboard: string,
+) {
+  const line = alertLine(alert, subject);
+  const workspace = subject?.workspace;
+  if (!workspace) return { slack: esc(line), text: line };
+  return {
+    slack: `${workspaceLink(workspace, dashboard)}: ${esc(line)}`,
+    text: `${workspace.name}: ${line} ${adminWorkspaceUrl(dashboard, workspace.id)}`,
+  };
 }
 
 /**
@@ -285,19 +312,29 @@ export function alertLine(alert: HealthAlert) {
  * alerts so integration ones can reach their workspaces too.
  */
 export async function sendHealthAlerts(env: Env, now = new Date(), fetcher: typeof fetch = fetch) {
-  const alerts = await takeHealthAlerts(createDb(env.DB), now);
+  const db = createDb(env.DB);
+  const alerts = await takeHealthAlerts(db, now);
   // A workspace's own problems go only to its owners and admins.
   const ours = alerts.filter((alert) => !isWorkspaceKind(alert.kind));
   if (!ours.length) return alerts;
   log.error("operator.health_alerts", "health alerts", { alerts: ours });
-  const lines = ours.map(alertLine);
-  if (env.OPERATOR_SLACK_WEBHOOK_URL) {
-    const text = lines.map((line) => esc(line)).join("\n");
-    await postToWebhook(env.OPERATOR_SLACK_WEBHOOK_URL, text, fetcher).catch((error) =>
-      log.error("operator.health_alert_not_posted", "health alert not posted", { error }),
-    );
-  }
+  const subjects = await alertSubjects(db, ours, providerName).catch((error: unknown) => {
+    log.error("operator.alert_subjects_not_read", "alert subjects not read", { error });
+    return new Map<string, AlertSubject>();
+  });
+  const dashboard = dashboardUrl(env);
+  const messages = ours.map((alert) => alertMessage(alert, subjects.get(alert.key), dashboard));
   const failing = ours.filter((alert) => alert.state === "failing").length;
-  await emailOperators(env, { template: "health-alert", context: { failing, lines } });
+  await notifyOperators(
+    env,
+    {
+      slack: messages.map((message) => message.slack).join("\n"),
+      email: {
+        template: "health-alert",
+        context: { failing, lines: messages.map((message) => message.text) },
+      },
+    },
+    fetcher,
+  );
   return alerts;
 }

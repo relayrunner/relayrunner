@@ -70,6 +70,7 @@ import {
   RUN_STALE_MS,
   transientRetryDelayMs,
   WAIT_FOR_JOB_MS,
+  claimedJobId,
 } from "../routing/pick-attempts.ts";
 import { log, withLogContext } from "../log.ts";
 import {
@@ -429,10 +430,14 @@ export class PickRunner extends DurableObject<Env> {
             ),
           );
         }
+        // Whether the runner took the job it was made for: then nothing is left to start a
+        // replacement for. Unknown when the message doesn't say which job it is.
+        const claimedId = claimedJobId(job.message.contextData);
         outcome = {
           ...outcome,
           claimedJob: job.message.jobDisplayName,
           runnerLabels: jit.labels,
+          claimed: claimedId === null ? "unknown" : claimedId === work.jobId ? "own" : "other",
         };
         runnerId = undefined; // GitHub removes a JIT runner once its job is done.
       }
@@ -501,6 +506,9 @@ export class PickRunner extends DurableObject<Env> {
     if (outcome.transient === true && retries < MAX_TRANSIENT_RETRIES)
       return this.retryTransient(work, attempt, retries + 1);
     if (!token) return undefined;
+    // The runner answered its own job, so the job has started: no replacement, and no 10-second
+    // recheck keeping this object awake.
+    if (outcome.claimed === "own") return "done";
     try {
       return await this.rearmIfQueued(work, attempt, token);
     } catch (error) {

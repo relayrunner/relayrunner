@@ -772,6 +772,35 @@ describe("decideRoute", () => {
         skipped: [{ key: "modal", reason: "not_configured" }],
       });
     });
+    test("a provider that refuses the runner is skipped, and the relay fails when nothing later takes it", async () => {
+      const refused = async () => ({ refused: { outcome: "full" as const, code: "at_capacity" } });
+      const decideRefused = (job: Parameters<typeof decideRoute>[1]) =>
+        decideRoute(
+          order,
+          job,
+          none,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          refused,
+        );
+      const skipped = [
+        {
+          key: "modal",
+          reason: "provider_refused",
+          refused: { outcome: "full", code: "at_capacity" },
+        },
+      ];
+      expect(await decideRefused(auto)).toMatchObject({ step: "github", skipped });
+      expect(await decideRefused({ ...auto, github: [] })).toMatchObject({
+        runner: null,
+        skipped: [...skipped, { key: "github", reason: "not_configured" }],
+      });
+    });
     test("a full pool spills the job to a later step, and keeps it when nothing later can", async () => {
       const full = async (_key: string, cpus: number) => ({
         label: `relayrunner-modal-${cpus}cpu-0123456789ab`,

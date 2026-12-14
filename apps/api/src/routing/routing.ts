@@ -35,6 +35,7 @@ import {
   personalAccountText,
   publicRepoText,
   BATCH_RELAY_TEXT,
+  GITHUB_REFUSED_TEXT,
   RUNNER_KEYS,
   RUNNER_LABELS,
   type RelayInputs,
@@ -763,6 +764,19 @@ export interface SkippedStep {
   access?: ProviderAccess;
   // sandbox_full: the sandboxes the workspace's pool runs, and its limit.
   sandbox?: { running: number; max: number };
+  // provider_refused: what the provider's API answered when the Router asked for a runner.
+  refused?: {
+    // balance_low: the workspace's spendable balance can't cover the hold, so it was never asked.
+    outcome:
+      | "full"
+      | "cannot_serve"
+      | "payment_required"
+      | "unauthorized"
+      | "no_answer"
+      | "failed"
+      | "balance_low";
+    code?: string;
+  };
   unhealthy?: Unhealthy;
   // machine_unhealthy: the machines that fit but keep failing jobs in setup.
   unhealthyMachines?: MachineUnhealthy[];
@@ -770,14 +784,21 @@ export interface SkippedStep {
   vcpus?: number;
   // usage_limit: the workspace's relay limit it passed.
   usage?: UsageOver;
+  // github_refused: when GitHub first refused the account's jobs, and when the next trial goes.
+  githubRefused?: { at: number; retryAt: number };
 }
 
 /**
  * The order a pick walks: a runner order whose steps may also be `limited`, set when the workspace
- * passed its relay limit (src/routing/usage-limits.ts), so the step sits the job out.
+ * passed its relay limit (src/routing/usage-limits.ts), so the step sits the job out, or
+ * `githubRefused`, set on GitHub steps while GitHub refuses the job's account's jobs
+ * (src/routing/github-refusals.ts).
  */
 export type WalkOrder = Omit<RunnerOrder, "steps"> & {
-  steps: (RunnerOrder["steps"][number] & { limited?: UsageOver })[];
+  steps: (RunnerOrder["steps"][number] & {
+    limited?: UsageOver;
+    githubRefused?: { at: number; retryAt: number };
+  })[];
 };
 
 // What the job's GitHub account has spent on a hosted provider this month (src/providers/prices/provider-spend.ts).
@@ -796,10 +817,18 @@ export type HeldCheck = (key: HostedProviderId) => Promise<ProviderHeld | null>;
 // Whether a sandbox provider (packages/providers/src/sandbox.ts) can take the job: the label its
 // step answers, made for this job; that label with the pool's count when the workspace's pool is
 // full; or null when the workspace hasn't connected it.
+// An API provider (API_PROVIDER_IDS) is asked for a runner during the pick, and says no with
+// `refused` (src/routing/api-provider-pick.ts).
 export type SandboxPick = (
   key: SandboxProviderId,
   cpus: number,
-) => Promise<string | { label: string; full: { running: number; max: number } } | null>;
+) => Promise<
+  | string
+  | { label: string; full: { running: number; max: number } }
+  | { refused: ProviderRefusal }
+  | null
+>;
+export type ProviderRefusal = NonNullable<SkippedStep["refused"]>;
 export type AccessCheck = (key: HostedProviderId) => Promise<ProviderAccess | null>;
 
 // Whether a provider that refuses public repos by default (SKIPS_PUBLIC_REPOS) would take this
@@ -1009,6 +1038,8 @@ export async function decideRoute(
       if (job.github.length === 0) skipped.push({ key, reason: "not_configured" });
       else if (unsized(job.github)) skipped.push(noSize(key, job));
       else if (job.github.length > 1) skipped.push({ key, reason: "too_many_labels" });
+      else if (step.githubRefused)
+        skipped.push({ key, reason: "github_refused", githubRefused: step.githubRefused });
       else {
         const over = step.limit
           ? minutesCheck(await (usage ??= githubUsage()), step.limit.percent)
@@ -1043,7 +1074,9 @@ export async function decideRoute(
       else {
         const pick = await sandbox(key, cpus);
         if (typeof pick === "string") return { runner: pick, step: key, skipped, notInOrder };
-        if (pick) {
+        if (pick && "refused" in pick) {
+          skipped.push({ key, reason: "provider_refused", refused: pick.refused });
+        } else if (pick) {
           // A full pool spills the job to a later step. When none takes it, it waits here (below).
           skipped.push({ key, reason: "sandbox_full", sandbox: pick.full });
           waitOn ??= { key, label: pick.label, at: skipped.length - 1 };
@@ -1184,6 +1217,7 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
       vcpus,
       platform,
       usage,
+      refused,
     }) => {
       switch (reason) {
         case "not_configured":
@@ -1241,6 +1275,10 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
         // Never the reason nothing fit: a full pool takes the job when no other step can.
         case "sandbox_full":
           return `${RUNNER_LABELS[key]} is running all its sandboxes`;
+        case "provider_refused":
+          return refusedText(RUNNER_LABELS[key], refused);
+        case "github_refused":
+          return GITHUB_REFUSED_TEXT;
       }
     },
   );
@@ -1285,4 +1323,24 @@ export function noRunnerLead(reason: string) {
   const prefix = `${NO_RUNNER}: `;
   const text = reason.startsWith(prefix) ? reason.slice(prefix.length) : reason;
   return text.split("; ")[0].replace(/`/g, "").replace(/\.$/, "");
+}
+
+function refusedText(name: string, refused: ProviderRefusal | undefined) {
+  const code = refused?.code ? ` (${refused.code})` : "";
+  switch (refused?.outcome) {
+    case "full":
+      return `${name} is full${code}`;
+    case "cannot_serve":
+      return `${name} can't run this job${code}`;
+    case "payment_required":
+      return `${name} wants payment from RelayRunner's account${code}`;
+    case "unauthorized":
+      return `${name} refused RelayRunner's key`;
+    case "no_answer":
+      return `${name} didn't answer in 10 seconds`;
+    case "balance_low":
+      return `the workspace's balance is too low for ${name}`;
+    default:
+      return `${name} couldn't start a runner${code}`;
+  }
 }

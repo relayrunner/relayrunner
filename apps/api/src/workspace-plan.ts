@@ -43,11 +43,14 @@ export async function workspacePlan(
   }
 }
 
-/** An operator's change: puts the workspace on `plan`, or back on free. Free never ends. */
+/**
+ * Puts the workspace on `plan`, or back on free; free never ends. An operator's change carries their
+ * id; a Stripe subscription's has none.
+ */
 export async function setWorkspacePlan(
   db: Db,
   workspaceId: string,
-  change: { plan: PlanId; endsAt: Date | null; operatorId: string; reason: string | null },
+  change: { plan: PlanId; endsAt: Date | null; operatorId: string | null; reason: string | null },
 ) {
   if (change.plan === "free") {
     await db.delete(table).where(eq(table.workspaceId, workspaceId));

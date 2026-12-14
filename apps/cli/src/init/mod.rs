@@ -45,6 +45,8 @@ fn host_os() -> Option<&'static str> {
         Some("macos")
     } else if cfg!(target_os = "linux") {
         Some("linux")
+    } else if cfg!(target_os = "windows") {
+        Some("windows")
     } else {
         None
     }

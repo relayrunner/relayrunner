@@ -99,13 +99,24 @@ import { log as baseLog, logDispatch, withLogContext } from "../log.ts";
 import { traced } from "../tracing.ts";
 import { providersOfAppSlugs, type HostedProviderId } from "@relayrunner/providers";
 import {
+  isApiProvider,
   isSandboxProvider,
   type SandboxProviderId,
   sandboxLabel,
 } from "@relayrunner/providers/sandbox";
 import { SANDBOX_TIMEOUT_MS } from "../routing/sandbox-runner.ts";
+import { apiProviderPick, ProviderBackoff } from "../routing/api-provider-pick.ts";
+import { holdFits } from "../holds.ts";
 import { claimedByQueued, type IdleAdded, queuedJobs } from "../routing/queued-jobs.ts";
 import { FULL_WAIT_MS } from "../routing/modal-runner.ts";
+import {
+  freeOnGitHub,
+  type GitHubRefusal,
+  noteRefusal,
+  refusalGate,
+  refusedOrder,
+} from "../routing/github-refusals.ts";
+import { cycleStart } from "../providers/minutes/actions-billing.ts";
 import { sandboxAdapter } from "../sandboxes/index.ts";
 import { type ProviderAccess, unhealthyCauseText } from "@relayrunner/activity";
 import {
@@ -243,6 +254,10 @@ const MISS_KEY = "miss:";
 const SEEN_KEY = "seen:";
 // Each machine whose jobs keep failing in setup (src/routing/machine-health.ts), by machine id.
 const MACHINE_HEALTH_KEY = "machine-health:";
+// Each GitHub account GitHub refuses GitHub-hosted jobs for (src/routing/github-refusals.ts), by
+// installation id.
+const refusedKey = (installationId: number) => `github-refused:${installationId}`;
+const NO_REFUSAL = { gate: "ok" as const, state: undefined };
 
 // How long a GitHub org's runner group access is reused before it's read again. Groups change
 // rarely and take a few calls to read.
@@ -316,6 +331,8 @@ export class Router extends DurableObject<Env> {
   // The workspace's relay limits (src/routing/usage-limits.ts), read at most once a minute, and
   // its relay count, read from storage once per wake.
   private limits = new Recent<string, UsageLimits>(1);
+  // API providers that keep failing to answer get a rest before the next pick asks again.
+  private providerBackoff = new ProviderBackoff();
   private count: UsageCount | undefined;
 
   /**
@@ -487,7 +504,7 @@ export class Router extends DurableObject<Env> {
     // The full machines the Self-hosted steps found, if the walk got that far, to tell them when a
     // later step takes the job.
     const spilled: string[] = [];
-    const [[workspace], resolved, , over] = await Promise.all([
+    const [[workspace], resolved, , over, refusal] = await Promise.all([
       db
         .select({
           skipUnhealthy: schema.workspace.skipUnhealthyRunners,
@@ -506,11 +523,14 @@ export class Router extends DurableObject<Env> {
       this.drain(),
       // A relay that routes several jobs counts once, on its first leg (RouteRequest.uncounted).
       this.countRelay(db, job.workspaceId, job.uncounted ? 0 : 1),
+      // A public repo's standard runner is free, so GitHub's billing refusal doesn't hold it up.
+      freeOnGitHub(job) ? NO_REFUSAL : this.githubRefusal(job.installationId),
     ]);
     const { order, scope } = resolved;
     const ordered = retryOrder(preferFirst(order, job.first), job.retry);
+    const limited = over ? limitedOrder(ordered, over) : ordered;
     const walked = await decideRoute(
-      over ? limitedOrder(ordered, over) : ordered,
+      typeof refusal.gate === "object" ? refusedOrder(limited, refusal.gate) : limited,
       // Some hosted providers only serve organizations (SKIPS_PERSONAL_ACCOUNTS).
       { ...job, personal: workspace?.accountType === "User" },
       // Off: machines that keep failing jobs in setup still take them.
@@ -559,7 +579,7 @@ export class Router extends DurableObject<Env> {
         this.checkAccess(key, job, workspace?.accountType ?? null, workspace?.accountLogin ?? null),
       // A sandbox provider takes the job once the workspace connected it, on a label made for this
       // job that carries the size, so the sandbox started for it fits (src/ingest/webhook-queue.ts).
-      async (key, cpus) => this.sandboxPick(db, job.workspaceId, key, cpus),
+      async (key, cpus) => this.sandboxPick(db, job, key, cpus),
       // Only Boat's account can allow public repos, and only its connection can say it does.
       async (key) => {
         if (key !== "boat") return false;
@@ -579,7 +599,18 @@ export class Router extends DurableObject<Env> {
           ? { ...walked, ownOrder: true }
           : walked;
     if (decision.runner !== null && decision.step === "boat") this.boatStarts.took();
-    if (decision.runner !== null && decision.step !== null && isSandboxProvider(decision.step))
+    if (refusal.gate === "trial" && decision.runner !== null && decision.step === "github")
+      await this.ctx.storage.put(refusedKey(job.installationId), {
+        ...refusal.state!,
+        trialAt: Date.now(),
+      });
+    // An API provider's runners are counted by the provider itself, which says full with a 429.
+    if (
+      decision.runner !== null &&
+      decision.step !== null &&
+      isSandboxProvider(decision.step) &&
+      !isApiProvider(decision.step)
+    )
       await this.ctx.storage.put(SANDBOX_KEY + decision.runner, {
         provider: decision.step,
         at: Date.now(),
@@ -1031,6 +1062,36 @@ export class Router extends DurableObject<Env> {
   async providerSeen(key: HostedProviderId, repositoryId: number): Promise<boolean> {
     const at = await this.ctx.storage.get<number>(SEEN_KEY + seenId(key, repositoryId));
     return at !== undefined && Date.now() - at < SEEN_TTL_MS;
+  }
+
+  // Whether GitHub refuses the account's GitHub-hosted jobs now, for a pick, with the state it read.
+  // A state past its trial or from an earlier billing month is forgotten.
+  private async githubRefusal(installationId: number) {
+    const state = await this.ctx.storage.get<GitHubRefusal>(refusedKey(installationId));
+    const now = Date.now();
+    const gate = refusalGate(state, now, cycleStart(new Date(now)).getTime());
+    if (gate !== "forget") return { gate, state };
+    await this.ctx.storage.delete(refusedKey(installationId));
+    this.log.info("router.github_refusal_cleared", "GitHub takes the account's jobs again", {
+      installationId,
+    });
+    return NO_REFUSAL;
+  }
+
+  /**
+   * GitHub refused to start a GitHub-hosted job of the account for its billing
+   * (src/ingest/github-refusals.ts): GitHub steps skip the account's jobs until a trial goes through.
+   */
+  async githubRefused(installationId: number, queuedAt: number): Promise<void> {
+    const key = refusedKey(installationId);
+    const state = await this.ctx.storage.get<GitHubRefusal>(key);
+    const next = noteRefusal(state, queuedAt, Date.now());
+    if (next === state) return;
+    await this.ctx.storage.put(key, next);
+    this.log.warn("router.github_refused", "GitHub refused the account's jobs for billing", {
+      installationId,
+      retryAt: next.retryAt,
+    });
   }
 
   /** The 15-minute sweep's recent jobs on hosted provider labels (sweepProviderHealth). */
@@ -1909,7 +1970,22 @@ export class Router extends DurableObject<Env> {
    */
   // A sandbox step's pick: a label made for the job, that label with the pool's count when the
   // workspace's pool is full, or null when the workspace hasn't connected the provider.
-  private async sandboxPick(db: Db, workspaceId: string, key: SandboxProviderId, cpus: number) {
+  // An API provider (API_PROVIDER_IDS) is asked for a runner right here (src/routing/api-provider-pick.ts).
+  private async sandboxPick(db: Db, job: PickedJob, key: SandboxProviderId, cpus: number) {
+    const { workspaceId } = job;
+    if (isApiProvider(key)) {
+      // A relay that routes several jobs would wait on the provider once per job: not yet.
+      const runners = this.env.PROVIDER_RUNNER;
+      if (job.batch || !runners) return null;
+      return apiProviderPick(this.env, db, key, { ...job, runAttempt: job.runAttempt ?? 1 }, cpus, {
+        // The workspace's shared token, held right here.
+        token: async (installationId) =>
+          (await installationTokenWithExpiry(this.env, installationId)).token,
+        start: (picked, runner) => runners.getByName(picked.label).start(picked, runner),
+        backoff: this.providerBackoff,
+        fits: (provider, workspace) => holdFits(db, workspace, provider, Date.now()),
+      });
+    }
     const max = await sandboxAdapter(key).limit(db, workspaceId, this.env);
     if (max === null) return null;
     const label = sandboxLabel(key, cpus, newRouteId());

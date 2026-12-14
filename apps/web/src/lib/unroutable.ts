@@ -28,6 +28,7 @@ const ROUTING_REASONS: Record<SkipReason | "not_in_order", string> = {
   no_machine: "no machine online and idle",
   machine_full: "every machine full",
   sandbox_full: "every sandbox in use",
+  provider_refused: "provider said no",
   machine_paused: "machine paused",
   machine_not_shared: "machine only runs its owner's jobs",
   machine_unhealthy: "machine failing jobs in setup",
@@ -48,6 +49,7 @@ const ROUTING_REASONS: Record<SkipReason | "not_in_order", string> = {
   provider_no_access: "provider can't see the repo",
   turned_off: "turned off in the runner order",
   usage_limit: "past the workspace's relay limit",
+  github_refused: "GitHub refusing jobs for billing",
   not_in_order: "not in the runner order",
 };
 
@@ -103,6 +105,7 @@ export function reasonFix(reason: ReasonKey): ReasonFix | null {
     case "minutes_limit":
     case "minutes_runway":
     case "spend_limit":
+    case "github_refused":
       return provider === "github"
         ? { label: "See GitHub minutes", to: "/usage" }
         : { label: `See ${name} usage`, ...page };

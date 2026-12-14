@@ -85,6 +85,30 @@ To turn a flag on for operators only (the people who see Admin, `user.role` in D
 yourself alone, use `userId equals "<your user id>"` instead.
 Don't add personal data such as emails to the context.
 
+## Change flags from the operator MCP server
+
+Operators can read and change flags from an agent with the operator MCP server's `list_flags` and
+`set_flag` tools (`apps/api/src/operator/flag-admin.ts`). `set_flag` turns a flag on or off for a
+workspace, a user, the operators or everyone. Like the server's other changes, it previews first and
+needs the preview's confirm token, and each change goes in the audit log. A workspace, user or
+operators change replaces that target's own rule and goes first. An everyone change sets the
+default variation and keeps the rules. A key in `FLAG_KEYS` that Flagship doesn't have yet is
+created, off for everyone, so you can turn a new flag on without opening the dashboard.
+
+The binding only evaluates, so these tools use Flagship's REST API with a token of their own. To
+set it up:
+
+1. In the Cloudflare dashboard, go to **Manage account › Account API tokens** and create a custom
+   token named `relayrunner-api flags`.
+2. Under **Permission policies**, set the resource to **Specified Flagship apps**, pick the
+   "relayrunner" app, and give it **Flagship App Write** (which includes reading). Leave everything
+   else off.
+3. Store it as a secret on `relayrunner-api`:
+   `cf workers secrets update relayrunner-api --name FLAGSHIP_API_TOKEN`.
+
+The account and app ids are vars in `apps/api/wrangler.jsonc`. Without the token, both tools answer
+that flags aren't set up. Staging has neither.
+
 ## Local development
 
 `wrangler dev` evaluates flags against a local store that starts empty, so every flag is off.

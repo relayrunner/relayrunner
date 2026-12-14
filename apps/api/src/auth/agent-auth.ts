@@ -359,6 +359,9 @@ const AGENT_ROUTES: RegExp[] = [
   /^\/api\/machines$/,
   /^\/api\/runs$/,
   /^\/api\/runs\/\d+\/\d+\/\d+\/(jobs|failures)$/,
+  // The workspace's jobs and one job with its steps and failure, for `relayrunner jobs --workspace`.
+  /^\/api\/jobs$/,
+  /^\/api\/jobs\/\d+$/,
   /^\/api\/activity$/,
   /^\/api\/usage$/,
   /^\/api\/usage\/(checks|actions|breakdown|pull-requests)$/,

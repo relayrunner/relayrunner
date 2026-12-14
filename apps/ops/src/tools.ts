@@ -59,7 +59,7 @@ export function registerTools(server: McpServer, api: OpsApi) {
     {
       title: "Find a user",
       description:
-        "Users whose id, email or name contains the query (up to 10), with their role, sign-up and last dashboard visit, and their workspaces.",
+        "Users whose id, email or name contains the query (up to 10), with their role, sign-up and last dashboard visit, their workspaces, and their GitHub account id and login (login null when GitHub can't say). Holds people's emails and GitHub logins: keep them out of public issues, PRs and commits.",
       inputSchema: z.object({ query }),
       annotations: READ_ONLY,
     },
@@ -144,7 +144,7 @@ export function registerTools(server: McpServer, api: OpsApi) {
     {
       title: "User feedback",
       description:
-        "Feedback people sent from the dashboard, agents sent with send_feedback, and Mac crash reports (source dashboard, agent or machine), newest first, with the sender, workspace, agent or machine, and our review status (open, addressed or wont_fix) and note. Long details are cut to 600 characters. Operators' and test accounts' feedback is left out unless include_operators is true. Holds people's emails and their words: keep both out of public issues, PRs and commits.",
+        "Feedback people sent from the dashboard, agents sent with send_feedback, and Mac crash reports (source dashboard, agent or machine), newest first, with the sender (and their GitHub account id and login), workspace, agent or machine, and our review status (open, addressed or wont_fix) and note. Long details are cut to 600 characters. Operators' and test accounts' feedback is left out unless include_operators is true. Holds people's emails, GitHub logins and their words: keep them out of public issues, PRs and commits.",
       inputSchema: z.object({
         since: z.string().optional().describe("ISO 8601: only feedback sent at or after this."),
         until: z.string().optional().describe("ISO 8601: only feedback sent before this."),
@@ -160,6 +160,17 @@ export function registerTools(server: McpServer, api: OpsApi) {
       answer(() =>
         api("/feedback", { ...args, workspace: workspace_id, operators: include_operators }),
       ),
+  );
+
+  server.registerTool(
+    "list_flags",
+    {
+      title: "Feature flags",
+      description:
+        "Every feature flag in Flagship: whether it's on for everyone, then its rules in order (the first that matches wins), such as on for operators or for a workspace, with workspace names and user emails. inCode says whether the code checks the flag; notInFlagship lists keys the code checks that Flagship doesn't have yet, which read as off.",
+      annotations: { ...READ_ONLY, openWorldHint: true },
+    },
+    () => answer(() => api("/flags")),
   );
 
   server.registerTool(
@@ -284,6 +295,20 @@ export function registerTools(server: McpServer, api: OpsApi) {
       status: feedbackStatus,
       note: z.string().max(1000).optional(),
     },
+  });
+  registerChange("set_flag", {
+    title: "Turn a feature flag on or off",
+    description:
+      "Turns one feature flag (key from list_flags) on or off for one target: workspace_id (from find_workspace), user_id (from find_user), operators: true, or everyone: true. A workspace, user or operators change replaces that target's own rule and goes first, ahead of broader rules. An everyone change sets the flag's value for everyone else and keeps every rule. A key the code checks that Flagship doesn't have yet is created, off for everyone. Takes effect within about 30 seconds.",
+    inputSchema: {
+      key: z.string(),
+      on: z.boolean(),
+      workspace_id: z.string().optional(),
+      user_id: z.string().optional(),
+      operators: z.literal(true).optional(),
+      everyone: z.literal(true).optional(),
+    },
+    annotations: { openWorldHint: true },
   });
   registerChange("reseal_secrets", {
     title: "Move stored secrets onto the current keys",

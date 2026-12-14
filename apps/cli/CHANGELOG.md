@@ -1,5 +1,18 @@
 # relayrunner
 
+## 0.33.0
+
+### Minor Changes
+
+- bd62be2: `relayrunner jobs --workspace` lists every job in a workspace, wherever it ran, with the runner it ran on. `relayrunner jobs <id> --workspace` shows one of them with its steps and why it failed. It uses the same sign-in as `relayrunner order`, and takes `--workspace ID` when that sign-in covers several workspaces.
+
+## 0.32.0
+
+### Minor Changes
+
+- d9db921: `connect` runs on Windows (x64): it installs GitHub's Windows runner and takes Windows jobs on the PC itself. npm installs the new `@relayrunner/cli-win32-x64` package there.
+- cd8b8e3: In WSL, `relayrunner connect` opens the sign-in page in your Windows browser, through `wslview` or Windows' own URL handler when `xdg-open` isn't there.
+
 ## 0.31.0
 
 ### Minor Changes

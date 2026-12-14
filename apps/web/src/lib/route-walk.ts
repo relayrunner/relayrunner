@@ -20,6 +20,7 @@ import {
   personalAccountText,
   publicRepoText,
   BATCH_RELAY_TEXT,
+  GITHUB_REFUSED_TEXT,
   RUNNER_LABELS,
   type RunnerKey,
 } from "@relayrunner/runner-order";
@@ -103,6 +104,8 @@ function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
       return `${RUNNER_LABELS[key]} would hold it`;
     case "sandbox_full":
       return `every ${RUNNER_LABELS[key]} sandbox in use`;
+    case "provider_refused":
+      return refusedShort(RUNNER_LABELS[key], step.refused?.outcome);
     case "provider_no_access":
       return step.access?.cause === "not_installed"
         ? `${RUNNER_LABELS[key]}'s app isn't installed`
@@ -111,6 +114,8 @@ function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
       return noSizeText(key, step.vcpus, step.platform);
     case "turned_off":
       return `${RUNNER_LABELS[key]} turned off`;
+    case "github_refused":
+      return "GitHub refusing jobs for billing";
     case "usage_limit":
       return step.usage?.window === "minute"
         ? "past the workspace's relays-a-minute limit"
@@ -170,6 +175,8 @@ function longSkip(walk: RouteWalk, step: SkippedStep): string {
       return heldText(RUNNER_LABELS[key], step.held);
     case "sandbox_full":
       return `${RUNNER_LABELS[key]} was running all ${step.sandbox?.max ?? "its"} sandboxes, so the job went to the next runner`;
+    case "provider_refused":
+      return `${refusedShort(RUNNER_LABELS[key], step.refused?.outcome)}${step.refused?.code ? ` (${step.refused.code})` : ""}, so the job went to the next runner`;
     case "provider_no_access":
       return accessText(RUNNER_LABELS[key], step.access);
     case "no_size":
@@ -178,6 +185,8 @@ function longSkip(walk: RouteWalk, step: SkippedStep): string {
       return turnedOffText(RUNNER_LABELS[key]);
     case "usage_limit":
       return usageLimitText(step.usage);
+    case "github_refused":
+      return `${GITHUB_REFUSED_TEXT}, so the Router skips GitHub until a trial job goes through`;
     case "not_configured":
       return `the relay doesn't set ${key}`;
   }
@@ -272,4 +281,24 @@ export function jobNames(names: string[]): string | null {
   if (names.length === 1) return names[0] ?? null;
   if (names.length <= 3) return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
   return `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
+}
+
+// What a provider's API answered when the Router asked it for a runner and it said no.
+function refusedShort(name: string, outcome: string | undefined) {
+  switch (outcome) {
+    case "full":
+      return `${name} was full`;
+    case "cannot_serve":
+      return `${name} can't run this job`;
+    case "payment_required":
+      return `${name} wants payment`;
+    case "unauthorized":
+      return `${name} refused RelayRunner's key`;
+    case "no_answer":
+      return `${name} didn't answer in 10 seconds`;
+    case "balance_low":
+      return `Balance too low for ${name}`;
+    default:
+      return `${name} couldn't start a runner`;
+  }
 }

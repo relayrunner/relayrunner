@@ -17,7 +17,8 @@ import { DURATION_MS, RAN } from "../reports/job-sql.ts";
 import { DAY_MS, HOUR_MS } from "../time.ts";
 import { machineMilestones } from "./admin-adoption.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
-import { esc, postToWebhook, testAccounts } from "./operator-pings.ts";
+import { esc, opsSlack, postToWebhook } from "./notify.ts";
+import { testAccounts } from "./operator-pings.ts";
 import { parseGithubIds } from "./test-accounts.ts";
 
 export const DIGEST_ZONE = "America/New_York";
@@ -382,14 +383,14 @@ export async function buildDigest(
 
 /**
  * The daily cron's entry: posts yesterday's digest, and on Mondays last week's after it. Does
- * nothing without OPERATOR_SLACK_WEBHOOK_URL. A failed digest is logged and the other still goes out.
+ * nothing unless digests go to an ops Slack (notify.ts). A failed digest is logged and the other still goes out.
  */
 export async function sendOperatorDigests(
   env: Env,
   at = new Date(),
   fetcher: typeof fetch = fetch,
 ): Promise<number> {
-  const url = env.OPERATOR_SLACK_WEBHOOK_URL;
+  const url = opsSlack(env, "digest");
   if (!url) return 0;
   const db = createReplicaDb(env.DB);
   const context = await digestContext(db, parseGithubIds(env.OPERATOR_PINGS_IGNORE_GITHUB_IDS));

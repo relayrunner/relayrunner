@@ -1,57 +1,100 @@
-import { escapeHtml, renderEmailCard, type RenderedEmail } from "./card.ts";
+import { code, escapeHtml, link, renderEmailCard, strong, type RenderedEmail } from "./card.ts";
 
 type Change = { name: string; price: string; from: string };
 
+/** A provider's price page or file the check couldn't read. */
+export type PriceFailure = {
+  name: string;
+  /** The provider's id, such as "groundbox". */
+  id: string;
+  /** What the check read. */
+  url: string;
+  error: string;
+  /** When the last read that worked was, as shown, such as "2026-12-10 06:30 UTC". */
+  lastRead: string;
+  /** The provider's Pricing page in the console, where Check now reads it again. */
+  consoleUrl: string;
+};
+
 const changeLine = ({ name, price, from }: Change) => `${name}: ${price} from ${from}`;
+
+/** A failure as text lines, and as the same lines in HTML. */
+function failureLines(failure: PriceFailure): { text: string[]; html: string[] } {
+  const { name, id, url, error, lastRead, consoleUrl } = failure;
+  return {
+    text: [
+      `${name} (${id}) couldn't be read: ${error}`,
+      `Checked: ${url}`,
+      `Last read: ${lastRead}`,
+      `Open its Pricing page: ${consoleUrl}`,
+    ],
+    html: [
+      `${strong(name)} (${code(id)}) couldn't be read: ${escapeHtml(error)}`,
+      `Checked: ${link(url, url)}`,
+      `Last read: ${escapeHtml(lastRead)}`,
+      link(consoleUrl, "Open its Pricing page"),
+    ],
+  };
+}
 
 /**
  * Operator alert from the daily price check (apps/api/src/providers/prices/price-check.ts): prices that
  * changed on a provider's page, waiting for approval; prices a provider's own price file changed,
- * already applied; and pages that stopped reading.
+ * already applied; and pages that stopped reading, each with what was read, the error, when it last
+ * read and a link to that provider's Pricing page.
  */
 export function renderPriceCheckEmail(ctx: {
   /** Names and prices as shown, such as "Depot linux" and "$0.003/min". Waiting for approval. */
   changes: Change[];
   /** Changes from a provider's own price file that already apply. */
   applied: Change[];
-  failures: { name: string; error: string }[];
+  failures: PriceFailure[];
   pricesUrl: string;
 }): RenderedEmail {
-  const { applied } = ctx;
-  const failures = ctx.failures.map(
-    ({ name, error }) => `${name}: couldn't read prices (${error})`,
-  );
-  const sections: string[][] = [];
-  if (ctx.changes.length)
-    sections.push([
-      "Waiting for your approval. Jobs keep their current price until you approve these:",
-      ...ctx.changes.map(changeLine),
-    ]);
+  const { changes, applied, failures } = ctx;
+  const sections: { text: string[]; html: string[] }[] = [];
+  const plain = (lines: string[]) => ({ text: lines, html: lines.map(escapeHtml) });
+  if (changes.length)
+    sections.push(
+      plain([
+        "Waiting for your approval. Jobs keep their current price until you approve these:",
+        ...changes.map(changeLine),
+      ]),
+    );
   if (applied.length)
-    sections.push(["Applied from the providers' own price files:", ...applied.map(changeLine)]);
-  if (failures.length) sections.push(failures);
+    sections.push(
+      plain(["Applied from the providers' own price files:", ...applied.map(changeLine)]),
+    );
+  sections.push(...failures.map(failureLines));
 
-  const count = ctx.changes.length + applied.length;
+  const count = changes.length + applied.length;
+  const [only] = failures.length === 1 && !count ? failures : [];
   const title = count
     ? `${count === 1 ? "1 price" : `${count} prices`} changed`
-    : "A price page stopped reading";
+    : only
+      ? `${only.name}'s prices stopped reading`
+      : `${failures.length} price pages stopped reading`;
   const intro = count
     ? "The daily price check found new prices."
-    : "The daily price check couldn't read a provider's prices, so changes there go unnoticed until it's fixed.";
+    : "The price check couldn't read a provider's prices, so price changes there go unnoticed until it's fixed.";
+  // One broken page: straight to its Pricing page, which shows the error and can check again.
+  const cta = only
+    ? { url: only.consoleUrl, label: `Open ${only.name} pricing →` }
+    : { url: ctx.pricesUrl, label: "Review prices →" };
   return renderEmailCard({
     subject: `[prices] ${title}`,
     preheader: intro,
     eyebrow: "Prices",
     title,
-    bodyHtml: [intro, ...sections.map((lines) => lines.map(escapeHtml).join("<br>"))].join(
+    bodyHtml: [escapeHtml(intro), ...sections.map(({ html }) => html.join("<br>"))].join(
       "<br><br>",
     ),
     text: [
       intro,
-      ...sections.map((lines) => lines.join("\n")),
-      `Review them: ${ctx.pricesUrl}`,
+      ...sections.map(({ text }) => text.join("\n")),
+      `Review prices: ${ctx.pricesUrl}`,
     ].join("\n\n"),
-    cta: { url: ctx.pricesUrl, label: "Review prices →" },
+    cta,
     footNoteHtml: "Internal alert for RelayRunner operators.",
   });
 }

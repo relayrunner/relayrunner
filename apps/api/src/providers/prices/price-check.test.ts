@@ -204,7 +204,7 @@ describe("price files", () => {
     const linux = { rate: "linux", per: "vcpu", usd_per_minute: "0.002" };
     const bad: [string, string][] = [
       ["not json", "not JSON"],
-      [JSON.stringify({ version: 2, prices: [linux] }), "version must be 1"],
+      [JSON.stringify({ version: 2, prices: [linux] }), "only version 1 is supported"],
       [file([]), "at least one price"],
       [file([linux], { currency: "USD" }), 'unknown field "currency"'],
       [file([{ ...linux, note: "hi" }]), 'unknown field "note"'],
@@ -319,7 +319,7 @@ describe("checkPrices", () => {
     ).first();
     expect(check).toEqual({ error: "answered 404" });
     expect(send).toHaveBeenCalledTimes(1);
-    expect(send.mock.calls[0]![0].subject).toBe("[prices] A price page stopped reading");
+    expect(send.mock.calls[0]![0].subject).toBe("[prices] Blacksmith's prices stopped reading");
 
     await checkPrices(env, new Date("2026-11-21T06:00:00Z"), fetcher(broken));
     expect(send).toHaveBeenCalledTimes(1);
@@ -327,11 +327,11 @@ describe("checkPrices", () => {
 
   describe("from a provider's price file", () => {
     const url = "https://groundbox.example/.well-known/runner-prices.json";
-    const setPriceUrl = async (provider: string) => {
+    const setPriceUrl = async (provider: string, status = "live") => {
       await env.DB.prepare(
-        "insert into provider (id, name, summary, labels, prefixes, status, price_url, updated_by, updated_at) values (?, ?, '', '', '[]', 'live', ?, 'ops', 0)",
+        "insert into provider (id, name, summary, labels, prefixes, status, price_url, updated_by, updated_at) values (?, ?, '', '', '[]', ?, ?, 'ops', 0)",
       )
-        .bind(provider, provider, url)
+        .bind(provider, provider, status, url)
         .run();
       forgetCatalog();
     };
@@ -340,6 +340,18 @@ describe("checkPrices", () => {
       file(
         prices.map(({ rate, usd, from }) => ({ rate, per: "runner", usd_per_minute: usd, from })),
       );
+
+    test("keeps a hidden provider's unreadable file out of the email", async () => {
+      await setPriceUrl("mock", "hidden");
+      const results = await checkPrices(
+        env,
+        now,
+        fetcher(PAGES, { [url]: JSON.stringify({ version: 2, prices: [] }) }),
+        "mock",
+      );
+      expect(results[0]!.error).toContain("only version 1 is supported");
+      expect(send).not.toHaveBeenCalled();
+    });
 
     test("applies a change from today on, and holds a big jump or a backdated one", async () => {
       await setPriceUrl("groundbox");

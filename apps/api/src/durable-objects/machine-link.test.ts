@@ -5,7 +5,9 @@ import { createTestEnv } from "../testing.ts";
 // GitHub as the machine's runner sees it: tests set the answers.
 const github = vi.hoisted(() => ({
   jobStatus: vi.fn(),
+  jobRunner: vi.fn(),
   runnerOnline: vi.fn(),
+  runnerBusy: vi.fn(),
   deleteRunner: vi.fn(),
 }));
 // The machine events MachineLink logs to Activity.
@@ -21,14 +23,16 @@ vi.mock("../github/github-app.ts", async (importOriginal) => ({
 vi.mock("../github/actions-api.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../github/actions-api.ts")>()),
   workflowJobStatus: github.jobStatus,
+  workflowJobRunner: github.jobRunner,
 }));
 vi.mock("../github/runners-api.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../github/runners-api.ts")>()),
   runnerOnline: github.runnerOnline,
+  runnerBusy: github.runnerBusy,
   deleteRunner: github.deleteRunner,
 }));
 
-const { MachineLink } = await import("./machine-link.ts");
+const { MachineLink, CLAIM_CHECK_MS } = await import("./machine-link.ts");
 
 function memoryCtx() {
   const data = new Map<string, unknown>();
@@ -136,6 +140,83 @@ describe("MachineLink: jobs that never reach their runner", () => {
     await link.alarm();
     expect(github.jobStatus).not.toHaveBeenCalled();
     expect(state.alarm()).toBe(checkAt);
+  });
+});
+
+describe("MachineLink: runners whose job went elsewhere", () => {
+  let state: ReturnType<typeof memoryCtx>;
+  let link: InstanceType<typeof MachineLink>;
+  const watching = (rest: object = {}) =>
+    sent({ checkAt: undefined, claimAt: Date.now() - 1, ...rest });
+
+  beforeEach(async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    github.jobRunner.mockReset();
+    github.runnerBusy.mockReset().mockResolvedValue(false);
+    github.deleteRunner.mockReset().mockResolvedValue(undefined);
+    const env = (await createTestEnv()) as unknown as Env;
+    state = memoryCtx();
+    link = new MachineLink(state.ctx as never, env);
+  });
+
+  test("a job still queued is looked at again later", async () => {
+    github.jobRunner.mockResolvedValue({ status: "queued", runnerName: null, runnerId: null });
+    state.data.set("sent:r1", watching());
+    await link.alarm();
+    expect(github.deleteRunner).not.toHaveBeenCalled();
+    const kept = state.data.get("sent:r1") as { claimAt: number };
+    expect(kept.claimAt).toBeGreaterThan(Date.now() + CLAIM_CHECK_MS - 1_000);
+    expect(state.alarm()).toBe(kept.claimAt);
+  });
+
+  test("a job its own runner took stops the checks", async () => {
+    github.jobRunner.mockResolvedValue({
+      status: "in_progress",
+      runnerName: "mac-r1",
+      runnerId: 99,
+    });
+    state.data.set("sent:r1", watching());
+    await link.alarm();
+    expect(github.deleteRunner).not.toHaveBeenCalled();
+    expect(state.data.get("sent:r1")).toMatchObject({ jobId: 42, claimAt: undefined });
+    expect(state.alarm()).toBeNull();
+  });
+
+  test("a job another runner took removes the idle runner", async () => {
+    github.jobRunner.mockResolvedValue({
+      status: "completed",
+      runnerName: "relayrunner-move-42",
+      runnerId: 500,
+    });
+    state.data.set("sent:r1", watching());
+    await link.alarm();
+    expect(github.deleteRunner).toHaveBeenCalledWith("ghs_test", runner.scope, 99);
+    expect(state.data.get("sent:r1")).toMatchObject({ claimAt: undefined });
+  });
+
+  test("a job cancelled before any runner took it removes the idle runner", async () => {
+    github.jobRunner.mockResolvedValue({ status: "completed", runnerName: null, runnerId: null });
+    state.data.set("sent:r1", watching());
+    await link.alarm();
+    expect(github.deleteRunner).toHaveBeenCalledWith("ghs_test", runner.scope, 99);
+  });
+
+  test("a runner busy with another job on its label is left alone", async () => {
+    github.jobRunner.mockResolvedValue({ status: "in_progress", runnerName: "other", runnerId: 7 });
+    github.runnerBusy.mockResolvedValue(true);
+    state.data.set("sent:r1", watching());
+    await link.alarm();
+    expect(github.deleteRunner).not.toHaveBeenCalled();
+    expect(state.data.get("sent:r1")).toMatchObject({ claimAt: undefined });
+  });
+
+  test("a check GitHub couldn't answer is tried again later", async () => {
+    github.jobRunner.mockRejectedValue(new Error("GitHub is down"));
+    state.data.set("sent:r1", watching());
+    await link.alarm();
+    const kept = state.data.get("sent:r1") as { claimAt: number };
+    expect(kept.claimAt).toBeGreaterThan(Date.now());
+    expect(state.alarm()).toBe(kept.claimAt);
   });
 });
 

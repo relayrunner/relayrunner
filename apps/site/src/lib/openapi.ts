@@ -431,6 +431,52 @@ export const openApi = {
         schema: { type: "integer", minimum: 1 },
       })),
     ),
+    "/jobs": read(
+      "listJobs",
+      "List jobs",
+      "The workspace's finished jobs, newest first, wherever they ran, each with its runner. The first page also has the jobs running or queued now (active), unless it's filtered by result. Jobs are kept about a week.",
+      object("One page of jobs.", {
+        jobs: list,
+        next: { type: ["integer", "null"] },
+      }),
+      [
+        {
+          name: "limit",
+          in: "query",
+          schema: { type: "integer", minimum: 1, maximum: 100, default: 50 },
+        },
+        {
+          name: "before",
+          in: "query",
+          description: "The previous page's next: jobs that finished before this time, in ms.",
+          schema: { type: "integer", minimum: 1 },
+        },
+        {
+          name: "since",
+          in: "query",
+          description: "Only jobs that finished at or after this time, in ms.",
+          schema: { type: "integer", minimum: 1 },
+        },
+        { name: "repo", in: "query", description: "owner/name.", schema: { type: "string" } },
+        { name: "workflow", in: "query", schema: { type: "string" } },
+        {
+          name: "result",
+          in: "query",
+          schema: { type: "string", enum: ["succeeded", "failed", "canceled"] },
+        },
+      ],
+    ),
+    "/jobs/{jobId}": read(
+      "getJob",
+      "Get a job",
+      "One of the workspace's jobs with its steps from GitHub (null when GitHub no longer has them) and, when it failed, why: the failed step, annotations and the end of its log.",
+      object("The job, its steps and its failure.", {
+        job: record,
+        steps: { type: ["array", "null"] },
+        failure: { type: ["object", "null"] },
+      }),
+      [{ name: "jobId", in: "path", required: true, schema: { type: "integer", minimum: 1 } }],
+    ),
     "/activity": read(
       "listActivity",
       "List activity",

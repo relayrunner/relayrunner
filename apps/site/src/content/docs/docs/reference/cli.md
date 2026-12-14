@@ -145,6 +145,21 @@ relayrunner history --json
 
 Lists the jobs `connect` ran on this machine, newest first, with each one's result and how long it took. They're kept in `~/.relayrunner/history.jsonl`, the newest 500 at least. `~/.relayrunner/totals.json` counts the older jobs trimmed off it, and the Mac app reads both for its lifetime totals.
 
+## `jobs`
+
+```sh
+relayrunner jobs                                   # the jobs this machine ran in the last week
+relayrunner jobs --repo acme/web --result failed
+relayrunner jobs 123456789                         # one job's steps, and why it failed
+relayrunner jobs --workspace                       # every job in the workspace, wherever it ran
+relayrunner jobs --workspace --workflow CI --json
+relayrunner jobs 123456789 --workspace
+```
+
+Lists finished jobs newest first, with running and queued ones on top, as the gateway has them. Unlike [`history`](#history), which reads this computer's own file, they come with GitHub's steps and, for a failed job, the failed step, its annotations and the end of its log. `--limit` sets how many to show (default 50, at most 100), `--before` and `--since` take a time in milliseconds, and the list ends with the `--before` that shows older jobs.
+
+Without `--workspace` it shows this machine's jobs and needs the machine's sign-in. With `--workspace` it shows every job in a workspace, on any runner, and each one names the runner it ran on. It takes the same filters and uses the same agent sign-in as [`order`](#order). `--workspace <id>` picks a workspace when that sign-in covers several.
+
 ## `order`
 
 ```sh
