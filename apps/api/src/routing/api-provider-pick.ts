@@ -40,6 +40,9 @@ export interface MintedRunner {
 
 export type StartAnswer = { ok: true; rate: string } | { ok: false; refused: ProviderRefusal };
 
+/** A queue-time route's answer: the hold fits and the label is kept, or why not. */
+export type RouteAnswer = { ok: true } | { ok: false; refused: ProviderRefusal };
+
 /** Mints a one-job runner on the label, registered on the job's repo like every RelayRunner runner. */
 export async function mintLabelRunner(
   db: Db,
@@ -117,6 +120,11 @@ export interface ApiPickDeps {
   /** The label's ProviderRunner: records the request, calls the provider, owns the runner. */
   start: (job: LabelJob, runner: MintedRunner) => Promise<StartAnswer>;
   backoff: ProviderBackoff;
+  /**
+   * Queue-time provisioning: the label's ProviderRunner holds the money and keeps the label, and
+   * asks the provider only once GitHub queues the job. Without it, the provider is asked now.
+   */
+  route?: (job: LabelJob) => Promise<RouteAnswer>;
   /** Whether the workspace's balance covers the lease's hold, checked before minting a runner. */
   fits?: (provider: SandboxProviderId, workspaceId: string) => Promise<boolean>;
   account?: (env: Env, db: Db, workspaceId: string) => Promise<ProviderApiAccount | null>;
@@ -154,6 +162,18 @@ export async function apiProviderPick(
   const picked: LabelJob = { ...job, provider, label, cpus };
   const fields = { provider, label, workspaceId: job.workspaceId, repo: job.repo };
   const pickedAt = now();
+
+  // Queue-time: no runner and no provider call yet. A route that can't be kept skips the step.
+  if (deps.route) {
+    const routed = await deps.route(picked).catch((error: unknown): RouteAnswer => {
+      log.warn("provider_api.route", "couldn't keep a route", {
+        ...fields,
+        error: errorMessage(error),
+      });
+      return { ok: false, refused: { outcome: "failed", code: "route_failed" } };
+    });
+    return routed.ok ? label : { refused: routed.refused };
+  }
 
   let token: string;
   let runner: MintedRunner;

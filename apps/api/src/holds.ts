@@ -129,3 +129,19 @@ export async function holdFits(db: Db, workspaceId: string, provider: string, at
   if (amount === null) return false;
   return (await spendableMicros(db, workspaceId)) >= amount;
 }
+
+/**
+ * Moves a still-active hold to another key: a route's hold, placed at the pick, becomes the hold
+ * of the request started when its job queues. False when there was no active hold to move.
+ */
+export async function moveHold(db: Db, from: string, to: string): Promise<boolean> {
+  const moved = await db
+    .update(table)
+    .set({ requestId: to })
+    .where(and(eq(table.requestId, from), eq(table.state, "active")))
+    .returning({ requestId: table.requestId });
+  return moved.length > 0;
+}
+
+/** The key of the hold a queue-time route places at the pick, before any request exists. */
+export const routeHoldId = (label: string) => `route:${label}`;

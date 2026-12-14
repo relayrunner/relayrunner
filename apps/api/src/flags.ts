@@ -3,6 +3,7 @@ import { createMiddleware } from "hono/factory";
 import { FLAG_KEYS, type FlagKey, type Flags } from "@relayrunner/api-types";
 import { AppError } from "@relayrunner/errors";
 import type { AppEnv } from "./app.ts";
+import type { Env } from "./env.ts";
 import { isOperator } from "./auth/roles.ts";
 import { log } from "./log.ts";
 
@@ -66,10 +67,30 @@ export function requireFlag(key: FlagKey) {
 }
 
 async function evaluate(c: Context<AppEnv>, key: string) {
-  const flags = c.env.FLAGS;
-  if (!flags) return c.env.FLAGS_ALL_ON === "on";
+  return evaluateFor(c.env, key, flagContext(c));
+}
+
+/**
+ * Whether `key` is on for a workspace, outside a request: in a Durable Object, say, where there's
+ * no signed-in user. Rules that target a workspace by id apply; rules on users or operators don't.
+ */
+export function isWorkspaceFlagOn(
+  env: Pick<Env, "FLAGS" | "FLAGS_ALL_ON">,
+  key: FlagKey,
+  workspaceId: string,
+): Promise<boolean> {
+  return evaluateFor(env, key, { targetingKey: workspaceId, workspaceId });
+}
+
+async function evaluateFor(
+  env: Pick<Env, "FLAGS" | "FLAGS_ALL_ON">,
+  key: string,
+  context: Record<string, string>,
+) {
+  const flags = env.FLAGS;
+  if (!flags) return env.FLAGS_ALL_ON === "on";
   try {
-    return await flags.getBooleanValue(key, false, flagContext(c));
+    return await flags.getBooleanValue(key, false, context);
   } catch (error) {
     // The binding returns the default for known failures; anything else stays off too.
     log.warn("flags.evaluation_failed", "flag evaluation failed", { flag: key, error });

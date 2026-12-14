@@ -503,6 +503,76 @@ describe("ProviderRunner", () => {
     });
   });
 
+  describe("queue-time routes", () => {
+    test("a route holds the money and keeps the label without asking the provider", async () => {
+      expect(await runner.route(job)).toEqual({ ok: true });
+      expect(api.startRunner).not.toHaveBeenCalled();
+      expect(github.mint).not.toHaveBeenCalled();
+      expect(await holds_()).toEqual([
+        expect.objectContaining({ requestId: `route:${label}`, state: "active" }),
+      ]);
+      expect(await runner.route(job)).toEqual({
+        ok: false,
+        refused: { outcome: "failed", code: "duplicate" },
+      });
+    });
+
+    test("a route the balance can't cover is refused and keeps nothing", async () => {
+      await createDb(env.DB).delete(schema.balanceCredit);
+      expect(await runner.route(job)).toEqual({ ok: false, refused: { outcome: "balance_low" } });
+      expect(await holds_()).toEqual([]);
+      expect(state.alarm()).toBeNull();
+    });
+
+    test("the queued job starts the runner on the label, and its request takes the route's hold", async () => {
+      await runner.route(job);
+      await runner.queued(queued);
+      expect(api.startRunner).toHaveBeenCalledTimes(1);
+      expect(github.mint.mock.calls[0]![2]).toMatchObject({ name: label });
+      const request = (await row())!;
+      expect(request).toMatchObject({ state: "accepted", jobId: 42 });
+      expect(await holds_()).toEqual([
+        expect.objectContaining({ requestId: request.requestId, state: "active" }),
+      ]);
+      // A redelivered queued starts nothing more.
+      await runner.queued(queued);
+      expect(api.startRunner).toHaveBeenCalledTimes(1);
+    });
+
+    test("a route's job runs to a receipt that settles the hold", async () => {
+      await runner.route(job);
+      await runner.queued(queued);
+      await runner.inProgress(42, label);
+      at(now + 60_000);
+      await runner.completed(42, "success", label, { startedAt: now, completedAt: now + 60_000 });
+      at(now + 90_000);
+      await runner.alarm();
+      expect(await receipts_()).toHaveLength(1);
+      expect(await purchases_()).toHaveLength(1);
+      expect(await holds_()).toEqual([expect.objectContaining({ state: "settled" })]);
+    });
+
+    test("a provider that refuses the queued job releases the hold and hands the job to a takeover", async () => {
+      api.startRunner.mockResolvedValue({
+        answer: { status: 429, body: null },
+        outcome: { ok: false, reason: "status", message: "429" },
+      });
+      await runner.route(job);
+      await runner.queued(queued);
+      expect(takeover).toHaveBeenCalledTimes(1);
+      expect(github.deleteRunner).toHaveBeenCalled();
+      expect(await holds_()).toEqual([expect.objectContaining({ state: "released" })]);
+    });
+
+    test("a route whose hold was swept places a fresh one when its job queues", async () => {
+      await runner.route(job);
+      await createDb(env.DB).update(schema.balanceHold).set({ state: "released" });
+      await runner.queued(queued);
+      expect(api.startRunner).toHaveBeenCalledTimes(1);
+      expect((await holds_()).map((h) => h.state).sort()).toEqual(["active", "released"]);
+    });
+  });
+
   test("a completed naming the runner counts as run, even with no in_progress", async () => {
     await runner.start(job, minted);
     await runner.queued(queued);

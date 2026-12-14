@@ -103,6 +103,33 @@ describe("apiProviderPick", () => {
     expect(deps.start).not.toHaveBeenCalled();
   });
 
+  test("a queue-time route answers the label without minting a runner or asking the provider", async () => {
+    deps.route = vi.fn(async () => ({ ok: true as const }));
+
+    const pick = await apiProviderPick(env, db, "mock", job, 2, deps);
+
+    expect(pick).toMatch(/^relayrunner-mock-2cpu-[0-9a-f]{12}$/);
+    expect(deps.route).toHaveBeenCalledWith(expect.objectContaining({ label: pick, cpus: 2 }));
+    expect(deps.mint).not.toHaveBeenCalled();
+    expect(deps.start).not.toHaveBeenCalled();
+  });
+
+  test("a queue-time route that can't be kept skips the step", async () => {
+    deps.route = vi.fn(async () => ({
+      ok: false as const,
+      refused: { outcome: "balance_low" as const },
+    }));
+    expect(await apiProviderPick(env, db, "mock", job, 2, deps)).toEqual({
+      refused: { outcome: "balance_low" },
+    });
+    deps.route = vi.fn(async () => {
+      throw new Error("object reset");
+    });
+    expect(await apiProviderPick(env, db, "mock", job, 2, deps)).toEqual({
+      refused: { outcome: "failed", code: "route_failed" },
+    });
+  });
+
   test("never asks a provider RelayRunner has no key for", async () => {
     deps.account = async () => null;
 

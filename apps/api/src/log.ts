@@ -200,6 +200,7 @@ const API_EVENTS = [
   "provider_api.hold",
   "provider_api.hold_failed",
   "provider_api.charge_capped",
+  "provider_api.route",
   ...BILLING_EVENTS,
 ] as const;
 

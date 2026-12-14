@@ -105,8 +105,9 @@ import {
   sandboxLabel,
 } from "@relayrunner/providers/sandbox";
 import { SANDBOX_TIMEOUT_MS } from "../routing/sandbox-runner.ts";
-import { apiProviderPick, ProviderBackoff } from "../routing/api-provider-pick.ts";
+import { apiProviderPick, type LabelJob, ProviderBackoff } from "../routing/api-provider-pick.ts";
 import { holdFits } from "../holds.ts";
+import { isWorkspaceFlagOn } from "../flags.ts";
 import { claimedByQueued, type IdleAdded, queuedJobs } from "../routing/queued-jobs.ts";
 import { FULL_WAIT_MS } from "../routing/modal-runner.ts";
 import {
@@ -1982,6 +1983,10 @@ export class Router extends DurableObject<Env> {
         token: async (installationId) =>
           (await installationTokenWithExpiry(this.env, installationId)).token,
         start: (picked, runner) => runners.getByName(picked.label).start(picked, runner),
+        // Queue-time provisioning: the provider is asked once GitHub queues the job.
+        ...((await isWorkspaceFlagOn(this.env, "provider-queue-time", workspaceId)) && {
+          route: (picked: LabelJob) => runners.getByName(picked.label).route(picked),
+        }),
         backoff: this.providerBackoff,
         fits: (provider, workspace) => holdFits(db, workspace, provider, Date.now()),
       });

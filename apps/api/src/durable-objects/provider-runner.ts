@@ -9,9 +9,11 @@ import {
   type LabelJob,
   type MintedRunner,
   mintLabelRunner,
+  type RouteAnswer,
   type StartAnswer,
   startRefusal,
 } from "../routing/api-provider-pick.ts";
+import type { ProviderRefusal } from "../routing/routing.ts";
 import { takeoverName } from "../routing/provider-takeover.ts";
 import { memoryFor, SANDBOX_TIMEOUT_MS } from "../routing/sandbox-runner.ts";
 import {
@@ -35,7 +37,7 @@ import {
   receiptRow,
   writeReceipt,
 } from "../receipts.ts";
-import { closeHold, holdAmount, placeHold } from "../holds.ts";
+import { closeHold, holdAmount, moveHold, placeHold, routeHoldId } from "../holds.ts";
 import { purchaseRow, writePurchase } from "../purchases.ts";
 import type { SandboxSpec } from "../sandboxes/adapter.ts";
 
@@ -134,6 +136,8 @@ interface State {
   // Oldest first. Usually one; a job that queues after the first runner was cancelled, or a
   // re-run of a job on the same label, adds another.
   requests: Request[];
+  // A queue-time route (route()): the hold placed at the pick, until the first request takes it.
+  routeHold?: string;
 }
 
 /** When to try a cancel again after `tries` failed tries. */
@@ -151,8 +155,10 @@ const sameName = (a: string | null | undefined, b: string) =>
 // runner_request before sending it, owns the runner from the provider's answer on, and keeps the
 // label open for its job: a runner with no job after ONLINE_DEADLINE_MS is cancelled, and a job
 // that queues later (or a re-run of a job on the label) gets a runner of its own, started then.
-// It holds one alarm, for whichever of its timers is due first, and is idle in between. Webhooks
-// for jobs on the label reach it through src/ingest/webhook-queue.ts.
+// With queue-time provisioning the pick only routes (route()): the first runner is started when
+// GitHub queues the job, through the same path. It holds one alarm, for whichever of its timers is
+// due first, and is idle in between. Webhooks for jobs on the label reach it through
+// src/ingest/webhook-queue.ts.
 export class ProviderRunner extends DurableObject<Env> {
   // Jobs whose late start is under way, so a redelivered `queued` doesn't start a second runner.
   private lateStarts = new Set<number>();
@@ -161,6 +167,25 @@ export class ProviderRunner extends DurableObject<Env> {
   async start(job: LabelJob, runner: MintedRunner): Promise<StartAnswer> {
     if (await this.read()) return { ok: false, refused: { outcome: "failed", code: "duplicate" } };
     return this.launch(job, runner);
+  }
+
+  /**
+   * The pick's route, for queue-time provisioning: holds the lease's money and keeps the label,
+   * without asking the provider. The provider is asked once GitHub queues a job on the label.
+   */
+  async route(job: LabelJob): Promise<RouteAnswer> {
+    if (await this.read()) return { ok: false, refused: { outcome: "failed", code: "duplicate" } };
+    const routeHold = routeHoldId(job.label);
+    const hold = await this.placeLeaseHold(job, routeHold, Date.now(), false);
+    if ("refused" in hold) return { ok: false, refused: hold.refused };
+    await this.write({ job, requests: [], routeHold });
+    log.info("provider_api.route", "held a route for its job", {
+      provider: job.provider,
+      label: job.label,
+      workspaceId: job.workspaceId,
+      heldMicros: hold.amountMicros,
+    });
+    return { ok: true };
   }
 
   /** GitHub queued a job on the label. */
@@ -290,34 +315,9 @@ export class ProviderRunner extends DurableObject<Env> {
       runAttempt: job.runAttempt,
     };
     // The lease's money is set aside before anything starts, so the provider is never asked for a
-    // runner the workspace can't pay for. A hold that can't be read is a refusal too.
-    const hold = await placeHold(db, {
-      requestId,
-      workspaceId: job.workspaceId,
-      provider: job.provider,
-      label: job.label,
-      at: startedAt,
-    }).catch((error: unknown) => {
-      log.warn("provider_api.hold_failed", "couldn't place a hold", {
-        provider: job.provider,
-        label: job.label,
-        error: errorMessage(error),
-      });
-      return null;
-    });
-    if (!hold) return { ok: false, refused: { outcome: "failed", code: "hold_unavailable" } };
-    if (!hold.placed) {
-      log.info("provider_api.hold", "the balance can't cover a hold", {
-        provider: job.provider,
-        label: job.label,
-        workspaceId: job.workspaceId,
-        reason: hold.reason,
-        late: !!queued,
-      });
-      return hold.reason === "balance_low"
-        ? { ok: false, refused: { outcome: "balance_low" } }
-        : { ok: false, refused: { outcome: "failed", code: "no_price" } };
-    }
+    // runner the workspace can't pay for. A route's first request takes the hold its pick placed.
+    const hold = await this.leaseHold(job, requestId, startedAt, !!queued);
+    if ("refused" in hold) return { ok: false, refused: hold.refused };
     try {
       await recordRequest(db, {
         requestId,
@@ -421,12 +421,65 @@ export class ProviderRunner extends DurableObject<Env> {
     return { ok: false, refused };
   }
 
-  // A job that queued after the label's runner was cancelled, or a re-run of a job on the label:
-  // asks the provider for a runner for it now. One it can't get is ended and its relay re-run.
+  // The request's hold: the route's, moved to the request, when the route still has one; else a
+  // new one, placed only if the balance covers it.
+  private async leaseHold(job: LabelJob, requestId: string, at: number, late: boolean) {
+    const state = await this.read();
+    if (state?.routeHold) {
+      const routeHold = state.routeHold;
+      await this.write({ ...state, routeHold: undefined });
+      const moved = await moveHold(createDb(this.env.DB), routeHold, requestId).catch(() => false);
+      if (moved) return { amountMicros: 0 };
+    }
+    return this.placeLeaseHold(job, requestId, at, late);
+  }
+
+  // Places a hold for the lease, or says why it can't. A hold that can't be read is a refusal too.
+  private async placeLeaseHold(
+    job: LabelJob,
+    holdId: string,
+    at: number,
+    late: boolean,
+  ): Promise<{ amountMicros: number } | { refused: ProviderRefusal }> {
+    const hold = await placeHold(createDb(this.env.DB), {
+      requestId: holdId,
+      workspaceId: job.workspaceId,
+      provider: job.provider,
+      label: job.label,
+      at,
+    }).catch((error: unknown) => {
+      log.warn("provider_api.hold_failed", "couldn't place a hold", {
+        provider: job.provider,
+        label: job.label,
+        error: errorMessage(error),
+      });
+      return null;
+    });
+    if (!hold) return { refused: { outcome: "failed", code: "hold_unavailable" } };
+    if (hold.placed) return { amountMicros: hold.amountMicros };
+    log.info("provider_api.hold", "the balance can't cover a hold", {
+      provider: job.provider,
+      label: job.label,
+      workspaceId: job.workspaceId,
+      reason: hold.reason,
+      late,
+    });
+    return {
+      refused:
+        hold.reason === "balance_low"
+          ? { outcome: "balance_low" }
+          : { outcome: "failed", code: "no_price" },
+    };
+  }
+
+  // A job that queued on a route, after the label's runner was cancelled, or a re-run of a job on
+  // the label: asks the provider for a runner for it now. One it can't get is ended and its relay
+  // re-run on the next runner in the order.
   private async lateStart(state: State, queued: QueuedOnLabel) {
     const { job } = state;
     const db = createDb(this.env.DB);
-    const name = `${job.label}-${state.requests.length + 1}`;
+    // A route's first runner takes the label's own name, like a runner started at the pick.
+    const name = state.requests.length ? `${job.label}-${state.requests.length + 1}` : job.label;
     let token: string | undefined;
     let runner: MintedRunner | undefined;
     let answer: StartAnswer;
