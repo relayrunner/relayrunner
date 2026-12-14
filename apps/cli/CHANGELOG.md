@@ -1,5 +1,11 @@
 # relayrunner
 
+## 0.35.0
+
+### Minor Changes
+
+- a1056e9: `relayrunner init` recognises Heaven labels and keeps them as a job's fallback.
+
 ## 0.34.0
 
 ### Minor Changes
