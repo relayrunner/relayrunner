@@ -5,16 +5,24 @@
 // minutes limit (minutes-rule.ts) is opt-in and billing lags, so the Router also watches for the
 // refusal itself: one refused job skips the GitHub step for that account (Router.githubRefused),
 // a trial job goes through after the same waits as an unhealthy hosted runner type
-// (provider-health.ts), and a new billing month starts clean.
+// (provider-health.ts), and a new billing month starts clean. Standard runners cost public repos
+// nothing, so a public repo's job on one never waits out, or uses up the trial of, a refusal.
 
 import { FIRST_BACKOFF_MS, MAX_BACKOFF_MS, trialDue } from "./provider-health.ts";
-import type { WalkOrder } from "./routing.ts";
+import { isStandardGitHubLabel } from "../providers/catalog/cloud-providers.ts";
+import type { RouteRequest, WalkOrder } from "./routing.ts";
 
 // What GitHub's annotation on a refused job says.
 const REFUSAL = /spending limit needs to be increased|recent account payments have failed/i;
 
 /** Whether a job's annotations say GitHub refused to start it for the account's billing. */
 export const billingRefused = (messages: string[]) => messages.some((m) => REFUSAL.test(m));
+
+/** Whether GitHub runs the job for free, whatever the account's billing: a public repo's standard runner. */
+export const freeOnGitHub = (job: Pick<RouteRequest, "private" | "github">) =>
+  !job.private &&
+  job.github.length > 0 &&
+  job.github.every((label) => isStandardGitHubLabel(label.toLowerCase()));
 
 // A trial job GitHub hasn't refused after this long means GitHub takes jobs again. Refusals come
 // seconds after a job queues.

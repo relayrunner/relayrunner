@@ -109,6 +109,7 @@ import { apiProviderPick, ProviderBackoff } from "../routing/api-provider-pick.t
 import { claimedByQueued, type IdleAdded, queuedJobs } from "../routing/queued-jobs.ts";
 import { FULL_WAIT_MS } from "../routing/modal-runner.ts";
 import {
+  freeOnGitHub,
   type GitHubRefusal,
   noteRefusal,
   refusalGate,
@@ -255,6 +256,7 @@ const MACHINE_HEALTH_KEY = "machine-health:";
 // Each GitHub account GitHub refuses GitHub-hosted jobs for (src/routing/github-refusals.ts), by
 // installation id.
 const refusedKey = (installationId: number) => `github-refused:${installationId}`;
+const NO_REFUSAL = { gate: "ok" as const, state: undefined };
 
 // How long a GitHub org's runner group access is reused before it's read again. Groups change
 // rarely and take a few calls to read.
@@ -520,7 +522,8 @@ export class Router extends DurableObject<Env> {
       this.drain(),
       // A relay that routes several jobs counts once, on its first leg (RouteRequest.uncounted).
       this.countRelay(db, job.workspaceId, job.uncounted ? 0 : 1),
-      this.githubRefusal(job.installationId),
+      // A public repo's standard runner is free, so GitHub's billing refusal doesn't hold it up.
+      freeOnGitHub(job) ? NO_REFUSAL : this.githubRefusal(job.installationId),
     ]);
     const { order, scope } = resolved;
     const ordered = retryOrder(preferFirst(order, job.first), job.retry);
@@ -1071,7 +1074,7 @@ export class Router extends DurableObject<Env> {
     this.log.info("router.github_refusal_cleared", "GitHub takes the account's jobs again", {
       installationId,
     });
-    return { gate: "ok" as const, state: undefined };
+    return NO_REFUSAL;
   }
 
   /**

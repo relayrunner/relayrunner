@@ -71,7 +71,7 @@ If GitHub won't share an account's minutes, the cap never blocks its jobs. The R
 
 An org that shares its enterprise's minutes is judged against the enterprise's, once the App is [installed on the enterprise](/docs/reference/github-app#enterprises).
 
-With or without a cap, GitHub-hosted steps stop taking an account's jobs once GitHub refuses them for billing ("recent account payments have failed or your spending limit needs to be increased"). That happens when the included minutes run out and a missing payment method, a failed payment or a budget stops more. After 10 minutes, one job goes to GitHub as a test. If GitHub refuses it too, the wait doubles, up to an hour. Fixing billing, or the next month's included minutes, lets jobs through again.
+With or without a cap, GitHub-hosted steps stop taking an account's jobs once GitHub refuses them for billing ("recent account payments have failed or your spending limit needs to be increased"). That happens when the included minutes run out and a missing payment method, a failed payment or a budget stops more. After 10 minutes, one job goes to GitHub as a test. If GitHub refuses it too, the wait doubles, up to an hour. Fixing billing, or the next month's included minutes, lets jobs through again. Public repos keep using standard GitHub-hosted runners the whole time, since GitHub doesn't bill them for those. Larger runners, including the large macOS sizes, still wait.
 
 ## Blacksmith's free minutes
 
