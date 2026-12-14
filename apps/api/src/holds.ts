@@ -49,6 +49,21 @@ function spendableSql(workspaceId: string) {
       where ${table.workspaceId} = ${workspaceId} and ${table.state} = 'active')`;
 }
 
+/** The labels of the workspace's queue-time routes still holding money (src/durable-objects/provider-runner.ts). */
+export async function routeHoldLabels(db: Db, workspaceId: string): Promise<string[]> {
+  const rows = await db
+    .select({ label: table.label })
+    .from(table)
+    .where(
+      and(
+        eq(table.workspaceId, workspaceId),
+        eq(table.state, "active"),
+        sql`${table.requestId} like 'route:%'`,
+      ),
+    );
+  return rows.map((row) => row.label);
+}
+
 /** What a new lease can use: the balance minus active holds, in micros. */
 export async function spendableMicros(db: Db, workspaceId: string): Promise<number> {
   const [row] = await db.all<{ spendable: number }>(

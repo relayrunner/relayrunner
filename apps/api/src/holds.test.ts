@@ -7,6 +7,7 @@ import {
   holdFits,
   holdMicros,
   placeHold,
+  routeHoldLabels,
   spendableMicros,
   sweepHolds,
 } from "./holds.ts";
@@ -83,5 +84,15 @@ describe("holds", () => {
       old: "released",
       new: "active",
     });
+  });
+
+  test("routeHoldLabels lists only the workspace's active route holds", async () => {
+    const db = await setup(10_000_000);
+    await placeHold(db, { ...hold("route:label-r"), label: "label-r" });
+    await placeHold(db, hold("req-1"));
+    await placeHold(db, { ...hold("route:label-done"), label: "label-done" });
+    await closeHold(db, "route:label-done", "released", at);
+    expect(await routeHoldLabels(db, "w-holds")).toEqual(["label-r"]);
+    expect(await routeHoldLabels(db, "w-other")).toEqual([]);
   });
 });

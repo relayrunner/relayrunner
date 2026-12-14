@@ -188,6 +188,33 @@ export class ProviderRunner extends DurableObject<Env> {
     return { ok: true };
   }
 
+  /**
+   * The run the label was routed for finished. A queue-time route whose job never queued (skipped
+   * by an `if:`, a failed `needs`, or a cancelled run) can't use its hold any more: released here
+   * rather than waiting for the 24-hour sweep.
+   */
+  async runCompleted(run: { repositoryId: number; runId: number; runAttempt: number }) {
+    const state = await this.read();
+    if (!state?.routeHold) return false;
+    const { job } = state;
+    if (
+      job.repositoryId !== run.repositoryId ||
+      job.runId !== run.runId ||
+      job.runAttempt !== run.runAttempt
+    )
+      return false;
+    const routeHold = state.routeHold;
+    await this.write({ ...state, routeHold: undefined });
+    await this.releaseHold(routeHold, Date.now());
+    log.info("provider_api.route_released", "the routed run ended before its job queued", {
+      provider: job.provider,
+      label: job.label,
+      workspaceId: job.workspaceId,
+      runId: job.runId,
+    });
+    return true;
+  }
+
   /** GitHub queued a job on the label. */
   async queued(queued: QueuedOnLabel): Promise<void> {
     const state = await this.read();

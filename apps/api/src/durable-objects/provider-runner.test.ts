@@ -552,6 +552,41 @@ describe("ProviderRunner", () => {
       expect(await holds_()).toEqual([expect.objectContaining({ state: "settled" })]);
     });
 
+    test("a route whose run ends before its job queues releases the hold, and only for its own run", async () => {
+      const run = { repositoryId: 9, runId: 100, runAttempt: 1 };
+      await runner.route(job);
+      expect(await runner.runCompleted({ ...run, runId: 101 })).toBe(false);
+      expect(await runner.runCompleted({ ...run, runAttempt: 2 })).toBe(false);
+      expect(await holds_()).toEqual([expect.objectContaining({ state: "active" })]);
+      expect(await runner.runCompleted(run)).toBe(true);
+      expect(await holds_()).toEqual([
+        expect.objectContaining({ requestId: `route:${label}`, state: "released" }),
+      ]);
+      expect(await runner.runCompleted(run)).toBe(false);
+      expect(api.startRunner).not.toHaveBeenCalled();
+    });
+
+    test("a re-run that queues on a route released with its run places a hold of its own", async () => {
+      await runner.route(job);
+      await runner.runCompleted({ repositoryId: 9, runId: 100, runAttempt: 1 });
+      await runner.queued(queued);
+      expect(api.startRunner).toHaveBeenCalledTimes(1);
+      const request = (await row())!;
+      expect(await holds_()).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ requestId: `route:${label}`, state: "released" }),
+          expect.objectContaining({ requestId: request.requestId, state: "active" }),
+        ]),
+      );
+    });
+
+    test("a run that ends after its job queued leaves the request's hold alone", async () => {
+      await runner.route(job);
+      await runner.queued(queued);
+      expect(await runner.runCompleted({ repositoryId: 9, runId: 100, runAttempt: 1 })).toBe(false);
+      expect(await holds_()).toEqual([expect.objectContaining({ state: "active" })]);
+    });
+
     test("a provider that refuses the queued job releases the hold and hands the job to a takeover", async () => {
       api.startRunner.mockResolvedValue({
         answer: { status: 429, body: null },

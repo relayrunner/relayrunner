@@ -26,6 +26,7 @@ import type { Env } from "../env.ts";
 import { forgetInstallation } from "../operator/admin-delete.ts";
 import { pingUninstall, readUninstall } from "../operator/operator-pings.ts";
 import { queueRunHistory } from "./run-history.ts";
+import { routeHoldLabels } from "../holds.ts";
 import {
   ensureWorkspace,
   findInstallationAndWorkspace,
@@ -323,6 +324,7 @@ export async function processWebhook(
       await Promise.all([
         advanceEvaluation(env, db, message),
         resumeWaitingEvaluations(env, db, message),
+        releaseRouteHolds(env, db, message),
       ]);
       return { handler: "workflow_run" };
     case "installation":
@@ -749,6 +751,27 @@ async function trackProviderRunner(
       completedAt: timeOf(job.completedAt),
     });
   return handled;
+}
+
+// A finished run's queue-time routes whose job never queued give their holds back
+// (ProviderRunner.runCompleted). Only the workspace's routes still holding money are asked, so a
+// run with none costs one indexed read.
+export async function releaseRouteHolds(
+  env: Env,
+  db: Db,
+  message: Extract<WebhookMessage, { event: "workflow_run" }>,
+) {
+  const namespace = env.PROVIDER_RUNNER;
+  if (message.action !== "completed" || !message.installationId || !namespace) return;
+  const { workspaceId } = await findInstallationAndWorkspace(db, message.installationId);
+  if (!workspaceId) return;
+  const labels = await routeHoldLabels(db, workspaceId);
+  const run = {
+    repositoryId: message.repository.id,
+    runId: message.run.id,
+    runAttempt: message.run.runAttempt,
+  };
+  await Promise.all(labels.map((label) => namespace.getByName(label).runCompleted(run)));
 }
 
 // A time GitHub sent, as epoch ms, or null when it sent none.
