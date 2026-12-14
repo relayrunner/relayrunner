@@ -46,12 +46,22 @@ export const APPS_TTL_MS = 5 * 60_000;
 // to the takeover.
 export const APP_CHECKED: readonly HostedProviderId[] = ["blacksmith", "groundbox"];
 
-/** The error the taken-over job shows on its run. `slow`: the provider can see the repo. */
-export function takeoverMessage(key: HostedProviderId, slow = false): string {
+// What RelayRunner does next with a job it ended: re-run the run's relay itself, or, when it can't
+// (no single relay routed the job, or the run was re-run too often), say how to.
+const nextStep = (rerun: boolean) =>
+  rerun
+    ? "so RelayRunner ended it and is re-running the relay to pick another runner."
+    : 'so RelayRunner ended it. Use "Re-run all jobs" so the relay picks another runner.';
+
+/**
+ * The error the taken-over job shows on its run. `slow`: the provider can see the repo. `rerun`:
+ * RelayRunner re-runs the relay once the run finishes.
+ */
+export function takeoverMessage(key: HostedProviderId, slow: boolean, rerun: boolean): string {
   const name = RUNNER_LABELS[key];
   if (slow)
-    return `${name} didn't start this job within ${SLOW_START_MS / 60_000} minutes, so RelayRunner ended it and is re-running the relay to pick another runner.`;
-  return `${name} didn't pick up this job within a minute, so RelayRunner ended it and is re-running the relay to pick another runner. ${name}'s GitHub App may not have access to this repository: check the repositories it can access in your GitHub settings.`;
+    return `${name} didn't start this job within ${SLOW_START_MS / 60_000} minutes, ${nextStep(rerun)}`;
+  return `${name} didn't pick up this job within a minute, ${nextStep(rerun)} ${name}'s GitHub App may not have access to this repository: check the repositories it can access in your GitHub settings.`;
 }
 
 /**
@@ -63,8 +73,8 @@ export function takenByMistakeMessage(key: HostedProviderId | SandboxProviderId)
 }
 
 /** The error on a job whose sandbox provider couldn't start a sandbox for it. */
-export function sandboxFailedMessage(key: SandboxProviderId, reason: string): string {
-  return `${RUNNER_LABELS[key]} couldn't start a sandbox for this job (${reason}), so RelayRunner ended it and is re-running the relay to pick another runner.`;
+export function sandboxFailedMessage(key: SandboxProviderId, reason: string, rerun = true): string {
+  return `${RUNNER_LABELS[key]} couldn't start a sandbox for this job (${reason}), ${nextStep(rerun)}`;
 }
 
 /** The ProviderTakeover for a job. One per job, so a redelivered webhook can't take it twice. */

@@ -266,6 +266,24 @@ describe("templates", () => {
     expect(email.text).toContain("https://app.example/router");
   });
 
+  it("unroutable jobs name their repos and most common reason", () => {
+    const email = renderWorkspaceProblemEmail({
+      problems: [
+        {
+          kind: "jobs-unroutable",
+          count: 4,
+          repos: ["acme/api", "acme/web"],
+          reason: "Blacksmith's free minutes are used up",
+        },
+      ],
+      workspace: "Acme",
+      dashboardUrl: "https://app.example",
+    });
+    expect(email.text).toContain(
+      "In the last hour, 4 jobs found no runner in your order they could use, mostly in acme/api and acme/web. The most common reason was: Blacksmith's free minutes are used up. The Router page shows every reason.",
+    );
+  });
+
   const failure = {
     name: "Acme",
     id: "acme",

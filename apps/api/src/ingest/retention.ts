@@ -22,13 +22,12 @@ export async function purgeOldActivity(db: Db, now = Date.now()): Promise<number
     inArray(workflowJob.kind, ["pick", "job"]),
   );
   // activity_event ids grow with time, so the oldest event still kept bounds the rest by id.
-  // Finding it reads only the rows about to go.
-  const [firstKept] = await db
-    .select({ id: activityEvent.id })
-    .from(activityEvent)
-    .where(sql`${activityEvent.occurredAt} >= ${cutoff.getTime()}`)
-    .orderBy(activityEvent.id)
-    .limit(1);
+  // Walking the ids from the oldest reads only the rows about to go. `not indexed` keeps SQLite
+  // from skip-scanning activity_event_type_time_idx instead, which reads every kept row.
+  const [firstKept] = await db.all<{ id: number }>(sql`
+    select id from ${activityEvent} not indexed
+    where ${activityEvent.occurredAt} >= ${cutoff.getTime()}
+    order by id limit 1`);
   const events = firstKept
     ? await purgeBefore(
         db,

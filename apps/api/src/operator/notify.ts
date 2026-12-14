@@ -42,6 +42,21 @@ export function slackLink(url: string, text: string) {
   return `<${url.replace(/[|>]/g, encodeURIComponent)}|${esc(text)}>`;
 }
 
+/** A workspace's page in the operator admin. */
+export const adminWorkspaceUrl = (dashboard: string, workspaceId: string) =>
+  `${dashboard}/admin/workspaces/${encodeURIComponent(workspaceId)}`;
+
+/**
+ * A workspace's name in bold for Slack, linked to its admin page when the dashboard's address is
+ * given, so an operator can open the account a notice is about.
+ */
+export function workspaceLink(workspace: { id: string; name: string }, dashboard?: string) {
+  const name = dashboard
+    ? slackLink(adminWorkspaceUrl(dashboard, workspace.id), workspace.name)
+    : esc(workspace.name);
+  return `*${name}*`;
+}
+
 /** Posts `text` to a Slack (`text`) or Discord (`content`) incoming webhook. Throws on a non-2xx. */
 export async function postToWebhook(url: string, text: string, fetcher: typeof fetch = fetch) {
   const response = await fetcher(url, {

@@ -49,6 +49,7 @@ const ROUTING_REASONS: Record<SkipReason | "not_in_order", string> = {
   provider_no_access: "provider can't see the repo",
   turned_off: "turned off in the runner order",
   usage_limit: "past the workspace's relay limit",
+  github_refused: "GitHub refusing jobs for billing",
   not_in_order: "not in the runner order",
 };
 
@@ -104,6 +105,7 @@ export function reasonFix(reason: ReasonKey): ReasonFix | null {
     case "minutes_limit":
     case "minutes_runway":
     case "spend_limit":
+    case "github_refused":
       return provider === "github"
         ? { label: "See GitHub minutes", to: "/usage" }
         : { label: `See ${name} usage`, ...page };

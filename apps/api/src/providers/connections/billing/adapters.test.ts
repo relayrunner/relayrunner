@@ -127,6 +127,29 @@ describe("Namespace", () => {
     expect(new URL(calls[0]!.url).host).toBe("us.compute.namespaceapis.com");
   });
 
+  test("usage asks for each month's days on their own", async () => {
+    const { fetcher, calls } = fakeFetch([
+      json({ perDay: [] }),
+      new Response(streamBody([])),
+      json({ perDay: [] }),
+    ]);
+    await namespace.usage(ctx(fetcher, { region: "us" }), {
+      start: new Date("2026-11-20T00:00:00Z"),
+      end: new Date("2026-12-13T21:00:00Z"),
+    });
+    const periods = calls.filter((call) => call.url.endsWith("/GetUsage")).map((call) => call.body);
+    expect(periods).toEqual([
+      {
+        periodStart: { year: 2026, month: 11, day: 20 },
+        periodEnd: { year: 2026, month: 11, day: 30 },
+      },
+      {
+        periodStart: { year: 2026, month: 12, day: 1 },
+        periodEnd: { year: 2026, month: 12, day: 13 },
+      },
+    ]);
+  });
+
   test("usage reads unit minutes per day and each instance's GitHub job", async () => {
     const { fetcher, calls } = fakeFetch([
       json(fixture("namespace-usage.json")),

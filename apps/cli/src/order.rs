@@ -1,6 +1,6 @@
 //! Read and replace the runner order through the dashboard's workspace routes.
 
-use crate::agent_auth::{self, Session};
+use crate::agent_auth::{self, Granted, Session};
 use crate::api::{self, Reply};
 use crate::error::Error;
 use crate::ui;
@@ -368,57 +368,6 @@ fn request(
     )
 }
 
-#[derive(Deserialize)]
-struct Granted {
-    id: String,
-    name: String,
-    #[serde(rename = "canWrite", default)]
-    can_write: bool,
-}
-
-/// The workspaces this sign-in covers, from GET /api/me.
-fn granted(body: &Value) -> Result<Vec<Granted>, Error> {
-    serde_json::from_value(body["agent"]["workspaces"].clone()).map_err(|_| {
-        Error::new(
-            "ORDER_FAILED",
-            "The gateway sent an unexpected sign-in response.",
-        )
-    })
-}
-
-/// The workspace to use: the one --workspace names, or the sign-in's only one.
-fn pick(choices: Vec<Granted>, requested: Option<&str>) -> Result<Granted, Error> {
-    let listing = |choices: &[Granted]| {
-        choices
-            .iter()
-            .map(|w| format!("  {}  {}", w.id, w.name))
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-    if let Some(id) = requested {
-        let list = listing(&choices);
-        return choices.into_iter().find(|w| w.id == id).ok_or_else(|| {
-            Error::new(
-                "NO_WORKSPACE_ACCESS",
-                format!(
-                    "The CLI's sign-in doesn't cover workspace {id}. Add it in Settings › Agents, or use one it covers:\n{list}"
-                ),
-            )
-        });
-    }
-    match choices.len() {
-        0 => Err(Error::new(
-            "NO_WORKSPACE_ACCESS",
-            "The CLI's sign-in doesn't cover any workspace. Add one in Settings › Agents.",
-        )),
-        1 => Ok(choices.into_iter().next().expect("one")),
-        _ => Err(usage(format!(
-            "Name the workspace with --workspace ID:\n{}",
-            listing(&choices)
-        ))),
-    }
-}
-
 fn changes_off(workspace: &Granted) -> Error {
     Error::new(
         "AGENT_CHANGES_OFF",
@@ -431,9 +380,7 @@ fn changes_off(workspace: &Granted) -> Error {
 
 pub fn command(rest: &[String]) -> Result<(), Error> {
     let args = Args::parse(rest)?;
-    let mut session = agent_auth::session(&agent_auth::server()?)?;
-    let me = request(&mut session, "GET", "/api/me", None, None)?;
-    let chosen = pick(granted(&me)?, args.workspace.as_deref())?;
+    let (mut session, chosen) = agent_auth::workspace_session(args.workspace.as_deref())?;
     if args.action != Action::Show && !chosen.can_write {
         return Err(changes_off(&chosen));
     }
@@ -566,28 +513,6 @@ mod tests {
             dropped(&sent, &saved.order.steps[..1]),
             vec!["Warning: The saved order differs from the one you sent. Check it above."]
         );
-    }
-
-    #[test]
-    fn picks_the_workspace_from_the_sign_in() {
-        let me = json!({ "user": {}, "agent": { "workspaces": [
-            { "id": "w1", "name": "Acme", "canWrite": true },
-            { "id": "w2", "name": "Beta", "canWrite": false }
-        ] } });
-        let both = || granted(&me).unwrap();
-        assert_eq!(pick(both(), Some("w2")).unwrap().name, "Beta");
-        assert!(!pick(both(), Some("w2")).unwrap().can_write);
-        let several = pick(both(), None).err().unwrap().to_string();
-        assert!(
-            several.contains("--workspace") && several.contains("w1  Acme"),
-            "{several}"
-        );
-        let missing = pick(both(), Some("w3")).err().unwrap().to_string();
-        assert!(missing.contains("doesn't cover workspace w3"), "{missing}");
-        let one = json!({ "agent": { "workspaces": [{ "id": "w1", "name": "Acme", "canWrite": true }] } });
-        assert_eq!(pick(granted(&one).unwrap(), None).unwrap().id, "w1");
-        assert!(pick(Vec::new(), None).is_err());
-        assert!(granted(&json!({ "user": {} })).is_err());
     }
 
     #[test]

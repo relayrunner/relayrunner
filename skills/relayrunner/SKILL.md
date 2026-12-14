@@ -79,6 +79,8 @@ relayrunner share              # show who can run jobs here
 relayrunner workspaces --json  # which workspaces this machine takes jobs from
 relayrunner workspaces add     # or remove; takes a name, slug or id
 relayrunner history --json     # the jobs this machine ran, newest first
+relayrunner jobs --json        # the same from the gateway, with steps and failures by id
+relayrunner jobs --workspace --json  # every job in the workspace, wherever it ran
 ```
 
 `relayrunner blacksmith connect` connects the user's Blacksmith organization so the dashboard shows its real usage. It opens their browser to approve an org token as a Blacksmith org admin, so ask before running it, and let the user run it in their own terminal if they're not at the computer. In the browser they approve it for the GitHub organization their workspace is on; a token for another organization is refused. It needs `relayrunner login` first. `--workspace <slug>` picks the workspace when they run more than one.
@@ -98,7 +100,7 @@ relayrunner order set github:80% groundbox:80%:skip github --repo acme/web --wor
 relayrunner order reset --repo acme/web --workspace ws_123
 ```
 
-The first `order` command signs the CLI in with a code the user approves in their browser, where they pick the workspaces it may use. This sign-in is separate from the machine's: it shows in Settings › Agents, where the user can disconnect it. Changing an order also needs Allow changes turned on for it there. Leave both steps to the user. The sign-in is kept in `~/.relayrunner/agent.json` and refreshes itself. On an Intel Mac or a Linux machine without the sandbox, where jobs use the host, sign-in warns that those jobs can use it once Allow changes is on.
+The first `order` or `jobs --workspace` command signs the CLI in with a code the user approves in their browser, where they pick the workspaces it may use. This sign-in is separate from the machine's: it shows in Settings › Agents, where the user can disconnect it. Changing an order also needs Allow changes turned on for it there. Leave both steps to the user. The sign-in is kept in `~/.relayrunner/agent.json` and refreshes itself. On an Intel Mac or a Linux machine without the sandbox, where jobs use the host, sign-in warns that those jobs can use it once Allow changes is on.
 
 `order` shows the steps from top to bottom, their caps, whether each is skipped, the order's version and whether a repository inherits the workspace's order. `--json` prints the API's full answer. `--workspace` takes an id and defaults to the only workspace the sign-in covers; name it when there are several.
 

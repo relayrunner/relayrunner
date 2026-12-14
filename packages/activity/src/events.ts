@@ -114,6 +114,11 @@ export const SKIP_REASONS = [
   // The workspace passed its relay limit for the minute or the UTC day (in the step's `usage`), so
   // only a GitHub-hosted step in its runner order takes its jobs until the window resets.
   "usage_limit",
+  // GitHub refused to start the job's account's GitHub-hosted jobs for billing (its included
+  // minutes ran out and a failed payment, a missing payment method or its budget stops more), so
+  // the Router skips GitHub until a trial job goes through or a new billing month starts
+  // (apps/api/src/routing/github-refusals.ts; in the step's `githubRefused`).
+  "github_refused",
 ] as const;
 export type SkipReason = (typeof SKIP_REASONS)[number];
 
@@ -148,6 +153,7 @@ export const MOVE_REASONS: Record<SkipReason, MoveReason | null> = {
   usage_limit: "limit",
   sandbox_full: "limit",
   provider_refused: "limit",
+  github_refused: "limit",
 };
 
 // Why RelayRunner retried a job: its runner failed it, not its own steps.
@@ -315,6 +321,8 @@ export const RouteWalk = z.object({
         .optional(),
       // provider_no_access: why the provider can't run the job's repo.
       access: ProviderAccess.optional(),
+      // github_refused: when GitHub first refused the account's jobs, and when the next trial goes.
+      githubRefused: z.object({ at: z.number(), retryAt: z.number() }).optional(),
       // provider_unhealthy: how many jobs in a row weren't picked up, and when the next trial goes.
       unhealthy: z.object({ misses: z.number(), retryAt: z.number() }).optional(),
       // machine_unhealthy: the machines that fit but keep failing jobs in setup.

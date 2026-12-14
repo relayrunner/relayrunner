@@ -7,6 +7,7 @@ import { and, desc, eq, gte, inArray, isNull, lt, ne, notInArray, or } from "dri
 import type { SQLiteSelect } from "drizzle-orm/sqlite-core";
 import { isMissingTable, schema, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import { githubUsers, type TokenSource } from "./github-users.ts";
 import { iso } from "./ops-lookups.ts";
 import { parseGithubIds, testUserIds } from "./test-accounts.ts";
 
@@ -32,7 +33,12 @@ export interface FeedbackFilter {
  * Feedback newest first, with who sent it, from which workspace, agent or machine, and its review
  * status. Like the Slack ping, it leaves out operators and test accounts unless asked.
  */
-export async function listFeedback(env: Env, db: Db, filter: FeedbackFilter) {
+export async function listFeedback(
+  env: Env,
+  db: Db,
+  filter: FeedbackFilter,
+  githubToken: TokenSource,
+) {
   const { feedback: fb, feedbackReview: review, user } = schema;
   const testUsers = filter.operators
     ? []
@@ -103,6 +109,11 @@ export async function listFeedback(env: Env, db: Db, filter: FeedbackFilter) {
     );
     rows = open.map((row) => ({ ...row, status: null, note: null, reviewedAt: null }));
   }
+  const github = await githubUsers(
+    db,
+    rows.flatMap((row) => (row.userId ? [row.userId] : [])),
+    githubToken,
+  );
   return {
     feedback: rows.map((row) => ({
       id: row.id,
@@ -115,7 +126,14 @@ export async function listFeedback(env: Env, db: Db, filter: FeedbackFilter) {
       page: row.page,
       agent: row.agent,
       machine: row.machine,
-      user: row.userId ? { id: row.userId, email: row.email, name: row.name } : null,
+      user: row.userId
+        ? {
+            id: row.userId,
+            email: row.email,
+            name: row.name,
+            github: github.get(row.userId) ?? null,
+          }
+        : null,
       workspace: row.workspaceId ? { id: row.workspaceId, name: row.workspaceName } : null,
       status: row.status ?? "open",
       note: row.note,

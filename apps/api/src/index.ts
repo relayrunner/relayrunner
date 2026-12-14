@@ -8,7 +8,7 @@ import { createDb, type Db } from "./db/index.ts";
 import type { Env } from "./env.ts";
 import { purgeOldJobTimings } from "./ingest/job-timings.ts";
 import { rebuildJobCounts } from "./ingest/job-counts.ts";
-import { rebuildRunnerWaits } from "./ingest/runner-waits.ts";
+import { rebuildRunnerWaits, RUNNER_WAITS_HOUR } from "./ingest/runner-waits.ts";
 import { loadCatalog } from "./providers/catalog/provider-catalog.ts";
 import { sendOperatorDigests } from "./operator/operator-digest.ts";
 import { enqueueWeeklyDigests } from "./reports/weekly-digest.ts";
@@ -73,7 +73,7 @@ function healthAlertTasks(env: Env, db: Db, at: Date) {
     ...checks,
     sendHealthAlerts: Promise.allSettled(Object.values(checks))
       .then(() => sendHealthAlerts(env, at))
-      .then((alerts) => alertWorkspaces(env, db, alerts)),
+      .then((alerts) => alertWorkspaces(env, db, alerts, at)),
   };
 }
 
@@ -137,7 +137,10 @@ export default {
               checkDeadLetterGrowth: checkDeadLetterGrowth(env),
               purgeOldJobTimings: purgeOldJobTimings(db, at.getTime(), archive),
               rebuildJobCounts: rebuildJobCounts(db, at.getTime()),
-              rebuildRunnerWaits: rebuildRunnerWaits(db, at.getTime()),
+              // Rebuilds whole days before today, so once a day is enough.
+              ...(at.getUTCHours() === RUNNER_WAITS_HOUR && {
+                rebuildRunnerWaits: rebuildRunnerWaits(db, at.getTime()),
+              }),
               purgeOldWorkflowRuns: purgeOldWorkflowRuns(db, at.getTime(), archive),
               purgeOldActivity: purgeOldActivity(db),
               syncSpendInstallations: syncSpendInstallations(env, at),

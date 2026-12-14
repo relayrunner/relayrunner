@@ -29,7 +29,7 @@ Each operator gets 60 calls a minute.
 | ---------------- | ------------------------------------------------------------------------------------ |
 | `ops_status`     | Open health issues, dead letters in the last 24 hours, routing in the last 24 hours  |
 | `find_workspace` | Workspaces by id, slug, name or GitHub login, with members, machines and recent jobs |
-| `find_user`      | Users by id, email or name, with role and workspaces                                 |
+| `find_user`      | Users by id, email or name, with role, workspaces and GitHub login                   |
 | `install_health` | Broken workspace integrations: suspended Apps, rejected tokens, paused exports       |
 | `routing_health` | Routing across workspaces over 24 hours or 7 days (Admin › Routing)                  |
 | `job_trace`      | One routed run by job or run id: jobs, route decisions, machines and retries         |

@@ -488,10 +488,10 @@ describe("ops feedback", () => {
       .bind(person.user.id, Date.now())
       .run();
     const db = createDb(before.DB);
-    expect((await listFeedback(before, db, { operators: false, limit: 10 })).feedback).toEqual([
-      expect.objectContaining({ id: "old", status: "open", note: null }),
-    ]);
+    expect(
+      (await listFeedback(before, db, { operators: false, limit: 10 }, async () => null)).feedback,
+    ).toEqual([expect.objectContaining({ id: "old", status: "open", note: null })]);
     const addressed = { status: "addressed" as const, operators: false, limit: 10 };
-    expect((await listFeedback(before, db, addressed)).feedback).toEqual([]);
+    expect((await listFeedback(before, db, addressed, async () => null)).feedback).toEqual([]);
   });
 });

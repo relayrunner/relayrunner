@@ -147,12 +147,12 @@ async function getPage(token: string, path: string): Promise<unknown> {
 }
 
 // A file's text and ETag by path, kept for the isolate's life. The same config file is read on
-// every pull request delivery, and a request that answers 304 costs no rate limit, so reading it
-// again is nearly free. An absent file is remembered briefly, so a repo that keeps its config at
-// one of two paths stops paying a 404 for the other on every delivery.
+// every pull request delivery and failed job, and a request that answers 304 costs no rate limit,
+// so reading it again is nearly free. A 404 does count, and most repos have no config at either
+// path, so an absent file is remembered for a while: a file someone adds shows up within that.
 const repoFiles = new Map<string, { etag?: string; text: string | null; at: number }>();
 const MAX_CACHED_FILES = 500;
-const ABSENT_FILE_MS = 60_000;
+const ABSENT_FILE_MS = 10 * 60_000;
 
 /** Forget cached repo files. For tests. */
 export function clearRepoFiles() {
