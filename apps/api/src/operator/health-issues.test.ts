@@ -110,6 +110,7 @@ test("operators get email only for our own failing work", () => {
     expect(operatorAudience(alert(kind, "cleared"))).toEqual({ slack: true, email: false });
   }
   // A workspace's own integration or machine: its owners were emailed.
+  expect(operatorAudience(alert("offline", "failing"))).toEqual({ slack: false, email: false });
   for (const kind of ["integration", "machine"] as const) {
     expect(operatorAudience(alert(kind, "failing"))).toEqual({ slack: true, email: false });
     expect(operatorAudience(alert(kind, "cleared"))).toEqual({ slack: false, email: false });

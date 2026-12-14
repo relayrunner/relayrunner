@@ -28,7 +28,8 @@ import { log } from "../log.ts";
 export const HEALTH_ISSUE_KINDS = {
   cron: { threshold: 3 },
   task: { threshold: 4 },
-  integration: { threshold: 1 },
+  // A workspace's own integration, whose owners and admins are emailed too (integration-issues.ts).
+  integration: { threshold: 1, ownersEmailed: true },
   // Relay jobs nobody claimed for over 5 minutes, in two 15-minute sweeps in a row
   // (src/routing/pick-sweep.ts), so relays a deploy cut off and the next sweep rescued stay quiet.
   relays: { threshold: 2 },
@@ -37,7 +38,7 @@ export const HEALTH_ISSUE_KINDS = {
   lost: { threshold: 1 },
   // A self-hosted machine the Router skips for failing jobs in setup (src/operator/machine-issues.ts):
   // opened when it trips, which already takes a full disk or a few failures in a row.
-  machine: { threshold: 1 },
+  machine: { threshold: 1, ownersEmailed: true },
   // A workspace's own problems, told only to its owners and admins (src/alerts): a shared runner
   // offline, low on disk, or gone from GitHub in two 15-minute sweeps in a row, and jobs that
   // couldn't route piling up in the last hour. One that comes back within a week of its last
@@ -49,7 +50,7 @@ export const HEALTH_ISSUE_KINDS = {
   unroutable: { threshold: 1, workspace: true },
   // The workspace passed its relay limit today (src/routing/usage-limits.ts), at once.
   "usage-limit": { threshold: 1, workspace: true },
-} satisfies Record<string, { threshold: number; workspace?: true }>;
+} satisfies Record<string, { threshold: number; workspace?: true; ownersEmailed?: true }>;
 
 /** How long after its last alert a workspace problem that comes back continues that schedule. */
 const COMEBACK_MS = 7 * DAY_MS;
@@ -279,15 +280,13 @@ export function alertLine(
   now = new Date(),
 ) {
   const { name } = subject;
-  if (alert.state === "cleared") {
-    const lasted = lastedFor(alert.since, alert.until ?? now);
+  const lasted = lastedFor(alert.since, alert.until ?? now);
+  if (alert.state === "cleared")
     return alert.kind === "relays"
       ? `Relay jobs are being claimed again, after ${lasted} stuck.`
       : `${name} works again, after ${lasted} of failures.`;
-  }
   const reminder = alert.reminder ? "Still broken: " : "";
   const emailed = "Its owners and admins were emailed.";
-  const lasted = lastedFor(alert.since, now);
   if (alert.kind === "relays")
     return `${reminder}Relay jobs have been stuck for ${lasted}: ${alert.error}. Their workflow runs can't start until a runner claims them.`;
   if (alert.kind === "integration")
@@ -334,13 +333,15 @@ export function alertMessage(
 }
 
 /**
- * Who hears about each operator alert. Email is for our own work failing (a cron, a queued task,
- * relays nobody claims), which an operator has to fix. A workspace's own integration or machine
- * already emailed its owners and admins, so operators only see it in Slack, and never hear that it
- * cleared. Work that's working again goes to Slack only.
+ * Who among operators hears about an alert. Email is for our own work failing (a cron, a queued
+ * task, relays nobody claims), which an operator has to fix. A problem whose owners and admins were
+ * emailed (ownersEmailed) is Slack only, and nobody hears that it cleared. Work that's working
+ * again goes to Slack only. A workspace's own problems never reach operators.
  */
 export function operatorAudience(alert: HealthAlert): { slack: boolean; email: boolean } {
-  const theirs = alert.kind === "integration" || alert.kind === "machine";
+  const rules = HEALTH_ISSUE_KINDS[alert.kind] as { workspace?: true; ownersEmailed?: true };
+  if (rules.workspace) return { slack: false, email: false };
+  const theirs = rules.ownersEmailed === true;
   if (alert.state === "cleared") return { slack: !theirs, email: false };
   return { slack: true, email: !theirs };
 }
@@ -352,10 +353,7 @@ export function operatorAudience(alert: HealthAlert): { slack: boolean; email: b
 export async function sendHealthAlerts(env: Env, now = new Date(), fetcher: typeof fetch = fetch) {
   const db = createDb(env.DB);
   const alerts = await takeHealthAlerts(db, now);
-  // A workspace's own problems go only to its owners and admins.
-  const ours = alerts.filter(
-    (alert) => !isWorkspaceKind(alert.kind) && operatorAudience(alert).slack,
-  );
+  const ours = alerts.filter((alert) => operatorAudience(alert).slack);
   if (!ours.length) return alerts;
   log.error("operator.health_alerts", "health alerts", { alerts: ours });
   const subjects = await alertSubjects(db, ours, providerName).catch((error: unknown) => {
@@ -363,11 +361,10 @@ export async function sendHealthAlerts(env: Env, now = new Date(), fetcher: type
     return new Map<string, AlertSubject>();
   });
   const dashboard = dashboardUrl(env);
-  const messages = ours.map((alert) => ({
-    ...alertMessage(alert, subjects.get(alert.key), dashboard, now),
-    email: operatorAudience(alert).email,
-  }));
-  const emailed = messages.filter((message) => message.email);
+  const messages = ours.map((alert) =>
+    alertMessage(alert, subjects.get(alert.key), dashboard, now),
+  );
+  const emailed = messages.filter((_, index) => operatorAudience(ours[index]!).email);
   await notifyOperators(
     env,
     {
