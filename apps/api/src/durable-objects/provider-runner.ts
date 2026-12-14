@@ -25,7 +25,9 @@ import {
   startRunner,
 } from "../sandboxes/provider-api.ts";
 import { recordRequest, updateRequest } from "../sandboxes/provider-api-store.ts";
+import { dayOf, sellPrice } from "@relayrunner/providers";
 import {
+  chargeMicros,
   type FinalUsage,
   finalUsage,
   githubAccountOf,
@@ -33,6 +35,7 @@ import {
   receiptRow,
   writeReceipt,
 } from "../receipts.ts";
+import { closeHold, holdAmount, placeHold } from "../holds.ts";
 import { purchaseRow, writePurchase } from "../purchases.ts";
 import type { SandboxSpec } from "../sandboxes/adapter.ts";
 
@@ -216,6 +219,7 @@ export class ProviderRunner extends DurableObject<Env> {
     const reason: CancelReason = conclusion === "cancelled" ? "job_cancelled" : "job_taken";
     await this.dropGithubRunner(state.job, request);
     await updateRequest(db, request.requestId, { state: "cancelled", cancelReason: reason });
+    await this.releaseHold(request.requestId, now);
     log.info("provider_api.cancel", "job ended before the provider runner took it", {
       ...ids(state.job, request),
       reason,
@@ -285,6 +289,35 @@ export class ProviderRunner extends DurableObject<Env> {
       runId: job.runId,
       runAttempt: job.runAttempt,
     };
+    // The lease's money is set aside before anything starts, so the provider is never asked for a
+    // runner the workspace can't pay for. A hold that can't be read is a refusal too.
+    const hold = await placeHold(db, {
+      requestId,
+      workspaceId: job.workspaceId,
+      provider: job.provider,
+      label: job.label,
+      at: startedAt,
+    }).catch((error: unknown) => {
+      log.warn("provider_api.hold_failed", "couldn't place a hold", {
+        provider: job.provider,
+        label: job.label,
+        error: errorMessage(error),
+      });
+      return null;
+    });
+    if (!hold) return { ok: false, refused: { outcome: "failed", code: "hold_unavailable" } };
+    if (!hold.placed) {
+      log.info("provider_api.hold", "the balance can't cover a hold", {
+        provider: job.provider,
+        label: job.label,
+        workspaceId: job.workspaceId,
+        reason: hold.reason,
+        late: !!queued,
+      });
+      return hold.reason === "balance_low"
+        ? { ok: false, refused: { outcome: "balance_low" } }
+        : { ok: false, refused: { outcome: "failed", code: "no_price" } };
+    }
     try {
       await recordRequest(db, {
         requestId,
@@ -311,6 +344,7 @@ export class ProviderRunner extends DurableObject<Env> {
         label: job.label,
         error: errorMessage(error),
       });
+      await this.releaseHold(requestId, Date.now());
       return { ok: false, refused: { outcome: "failed", code: "record_unavailable" } };
     }
     const request: Request = {
@@ -361,6 +395,7 @@ export class ProviderRunner extends DurableObject<Env> {
       refusal: refused.code ? `${refused.outcome}:${refused.code}` : refused.outcome,
       ...(answer && { answeredAt: new Date(answeredAt) }),
     });
+    await this.releaseHold(requestId, answeredAt);
     // No answer: the provider may have started it anyway, so it's told to stop.
     await this.patch(requestId, () => ({
       phase: "done",
@@ -425,6 +460,7 @@ export class ProviderRunner extends DurableObject<Env> {
       state: "refused",
       refusal: "no_answer",
     });
+    await this.releaseHold(request.requestId, now);
     await this.patch(request.requestId, (current) =>
       current.phase === "starting"
         ? {
@@ -458,6 +494,7 @@ export class ProviderRunner extends DurableObject<Env> {
       state: "cancelled",
       cancelReason: reason,
     });
+    await this.releaseHold(current.requestId, now);
     if (current.job) {
       log.warn("provider_api.not_online", "provider runner didn't come online in time", {
         ...ids(job, current),
@@ -585,12 +622,14 @@ export class ProviderRunner extends DurableObject<Env> {
         final,
         tries,
       });
-      if (!facts)
+      if (!facts) {
         log.error("provider_api.unbilled", "provider runner usage never turned final", {
           ...ids(job, request),
           charged,
           usage,
         });
+        await this.releaseHold(request.requestId, now);
+      }
       if (facts && facts.rate !== request.rate)
         log.warn("provider_api.rate_mismatch", "usage names a rate the provider didn't quote", {
           ...ids(job, request),
@@ -632,13 +671,33 @@ export class ProviderRunner extends DurableObject<Env> {
         githubAccountId === null
           ? null
           : purchaseRow({ ...lease, githubAccountId, tookJob: charged });
-      const sold =
+      const priced =
         githubAccountId === null || !charged
           ? null
           : receiptRow({ ...lease, githubAccountId, job: request.evidence ?? null });
+      // The charge never passes the lease's hold, nor the price of the rate the provider quoted
+      // when it accepted. Leases from before holds have no hold.
+      const held = priced ? await holdAmount(db, request.requestId) : null;
+      const quoted = request.rate
+        ? sellPrice(job.provider, request.rate, dayOf(new Date(lease.acceptedAt)))
+        : null;
+      const cap = Math.min(
+        held ?? Infinity,
+        quoted && priced ? chargeMicros(priced.billedSeconds, quoted.microsPerMinute) : Infinity,
+      );
+      const sold = priced && priced.amountMicros > cap ? { ...priced, amountMicros: cap } : priced;
+      if (priced && sold && sold.amountMicros < priced.amountMicros)
+        log.warn("provider_api.charge_capped", "a charge was capped at its hold or quoted rate", {
+          ...ids(job, request),
+          pricedMicros: priced.amountMicros,
+          heldMicros: held,
+          quotedRate: request.rate,
+          chargedMicros: sold.amountMicros,
+        });
       if (bought && (sold || !charged)) {
         await writePurchase(db, bought);
         if (sold) await writeReceipt(db, sold);
+        await closeHold(db, request.requestId, sold ? "settled" : "released", now);
         log.info("provider_api.receipt", "recorded a provider runner", {
           ...ids(job, request),
           rate: bought.rate,
@@ -672,6 +731,16 @@ export class ProviderRunner extends DurableObject<Env> {
         ...(alert && { alerted: true as const }),
       },
     }));
+  }
+
+  // Ends a hold the lease no longer needs. One that fails stays active until sweepHolds releases it.
+  private async releaseHold(requestId: string, now: number) {
+    await closeHold(createDb(this.env.DB), requestId, "released", now).catch((error: unknown) =>
+      log.warn("provider_api.hold_failed", "couldn't release a hold", {
+        requestId,
+        error: errorMessage(error),
+      }),
+    );
   }
 
   private async takeover(job: LabelJob, queued: QueuedOnLabel, failed: string) {

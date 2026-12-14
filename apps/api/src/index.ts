@@ -42,6 +42,7 @@ import {
 import { handleJobLogBatch, JOB_LOG_QUEUE, type JobLogMessage } from "./telemetry/logs.ts";
 import { handleWebhookBatch } from "./ingest/webhook-queue.ts";
 import { wellKnown } from "./auth/well-known.ts";
+import { sweepHolds } from "./holds.ts";
 
 export { ContainerRunner } from "./durable-objects/container-runner.ts";
 export { BlacksmithSyncer } from "./durable-objects/blacksmith-syncer.ts";
@@ -107,7 +108,8 @@ export default {
   // which orgs installed the Spend App (src/github/spend-app.ts) and which enterprises installed the App
   // (src/github/enterprise.ts), and queue a sync of each connected
   // provider account and drop its old usage (src/providers/connections/provider-sync.ts), drop expired cached AI
-  // answers (src/ingest/retention.ts), and queue each installation's
+  // answers (src/ingest/retention.ts), release balance holds no lease closed (src/holds.ts),
+  // and queue each installation's
   // signals (src/reports/signals.ts), and save new actions/runner releases (src/machines/runner-releases.ts). Daily: check providers' price pages
   // (src/providers/prices/price-check.ts), post the operator digests to Slack (src/operator/operator-digest.ts),
   // and on Mondays queue each workspace's weekly CI digest email (src/reports/weekly-digest.ts).
@@ -148,6 +150,7 @@ export default {
               syncProviderConnections: syncProviderConnections(env),
               purgeOldProviderUsage: purgeOldProviderUsage(db, at),
               purgeExpiredAiAnswers: purgeExpiredAiAnswers(db, at.getTime()),
+              sweepHolds: sweepHolds(db, at.getTime()),
               enqueueSignalRollups: enqueueSignalRollups(env),
               checkIntegrations: checkIntegrations(env, db, at),
               syncRunnerReleases: releasesToken(env, db).then((token) =>

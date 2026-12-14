@@ -141,7 +141,13 @@ describe("crediting a top-up", () => {
       },
     ]);
     const balance = (await (await testing.call(env, "/balance", cookie)).json()) as Balance;
-    expect(balance).toEqual({ balanceMicros: 25_000_000, minTopUpUsd: 1, maxTopUpUsd: 500 });
+    expect(balance).toEqual({
+      balanceMicros: 25_000_000,
+      heldMicros: 0,
+      spendableMicros: 25_000_000,
+      minTopUpUsd: 1,
+      maxTopUpUsd: 500,
+    });
     const ledger = (await (
       await testing.call(env, "/balance/ledger", cookie)
     ).json()) as BalanceLedger;

@@ -1,7 +1,11 @@
 /** GET /api/balance: the workspace's balance and the top-up range. */
 export interface Balance {
-  /** Millionths of a US dollar: top-ups minus partner runner charges. Can be below zero. */
+  /** Millionths of a US dollar: top-ups minus partner runner charges. */
   balanceMicros: number;
+  /** Millionths of a US dollar set aside for partner runners that haven't finished yet. */
+  heldMicros: number;
+  /** What a new runner can use: the balance minus what's held. */
+  spendableMicros: number;
   /** The smallest and largest top-up, in whole US dollars. */
   minTopUpUsd: number;
   maxTopUpUsd: number;

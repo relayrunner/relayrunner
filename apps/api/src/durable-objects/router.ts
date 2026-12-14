@@ -106,6 +106,7 @@ import {
 } from "@relayrunner/providers/sandbox";
 import { SANDBOX_TIMEOUT_MS } from "../routing/sandbox-runner.ts";
 import { apiProviderPick, ProviderBackoff } from "../routing/api-provider-pick.ts";
+import { holdFits } from "../holds.ts";
 import { claimedByQueued, type IdleAdded, queuedJobs } from "../routing/queued-jobs.ts";
 import { FULL_WAIT_MS } from "../routing/modal-runner.ts";
 import {
@@ -1982,6 +1983,7 @@ export class Router extends DurableObject<Env> {
           (await installationTokenWithExpiry(this.env, installationId)).token,
         start: (picked, runner) => runners.getByName(picked.label).start(picked, runner),
         backoff: this.providerBackoff,
+        fits: (provider, workspace) => holdFits(db, workspace, provider, Date.now()),
       });
     }
     const max = await sandboxAdapter(key).limit(db, workspaceId, this.env);

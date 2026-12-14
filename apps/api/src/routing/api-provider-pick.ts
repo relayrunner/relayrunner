@@ -117,6 +117,8 @@ export interface ApiPickDeps {
   /** The label's ProviderRunner: records the request, calls the provider, owns the runner. */
   start: (job: LabelJob, runner: MintedRunner) => Promise<StartAnswer>;
   backoff: ProviderBackoff;
+  /** Whether the workspace's balance covers the lease's hold, checked before minting a runner. */
+  fits?: (provider: SandboxProviderId, workspaceId: string) => Promise<boolean>;
   account?: (env: Env, db: Db, workspaceId: string) => Promise<ProviderApiAccount | null>;
   mint?: typeof mintRepoFirst;
   removeRunner?: typeof deleteRunner;
@@ -144,6 +146,10 @@ export async function apiProviderPick(
   if (!account) return null;
   if (deps.backoff.blocked(provider, now()))
     return { refused: { outcome: "failed", code: "backing_off" } };
+  // The ProviderRunner places the hold for real; this only saves minting a runner nobody can pay
+  // for. A check that fails leaves the decision to the ProviderRunner.
+  if (deps.fits && !(await deps.fits(provider, job.workspaceId).catch(() => true)))
+    return { refused: { outcome: "balance_low" } };
   const label = sandboxLabel(provider, cpus, newRouteId());
   const picked: LabelJob = { ...job, provider, label, cpus };
   const fields = { provider, label, workspaceId: job.workspaceId, repo: job.repo };
