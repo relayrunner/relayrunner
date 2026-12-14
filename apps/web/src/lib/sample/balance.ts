@@ -1,5 +1,6 @@
 // The prepaid balance for the dev preview (lib/sample/answers.ts).
 import type { Balance, BalanceLedger, LedgerEntry, LedgerHold } from "@/lib/balance";
+import { sampleParam } from "./param.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MINUTE_MS = 60 * 1000;
@@ -127,8 +128,20 @@ export function sampleLedgerPage(before: string | null): BalanceLedger {
   };
 }
 
-/** A workspace with jobs on the mock, some still running with money held for them. */
+/**
+ * A workspace with jobs on the mock, some still running with money held for them. With
+ * `?sample=low-balance`, one whose balance can't cover another mock runner.
+ */
 export function sampleBalance(): Balance {
+  if (sampleParam() === "low-balance")
+    return {
+      balanceMicros: 250_000,
+      heldMicros: 0,
+      spendableMicros: 250_000,
+      lowFor: ["mock"],
+      minTopUpUsd: 1,
+      maxTopUpUsd: 500,
+    };
   const now = Date.now();
   const balanceMicros = sampleLedger(now)[0]!.balanceAfterMicros;
   const heldMicros = sampleHolds(now).reduce((sum, hold) => sum + hold.amountMicros, 0);
@@ -136,6 +149,7 @@ export function sampleBalance(): Balance {
     balanceMicros,
     heldMicros,
     spendableMicros: balanceMicros - heldMicros,
+    lowFor: [],
     minTopUpUsd: 1,
     maxTopUpUsd: 500,
   };

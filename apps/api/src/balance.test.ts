@@ -145,6 +145,7 @@ describe("crediting a top-up", () => {
       balanceMicros: 25_000_000,
       heldMicros: 0,
       spendableMicros: 25_000_000,
+      lowFor: [],
       minTopUpUsd: 1,
       maxTopUpUsd: 500,
     });

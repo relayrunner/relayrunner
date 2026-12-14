@@ -64,6 +64,12 @@ function sampleWorkspaceOrder(): RunnerOrderResponse {
       },
       isDefault: false,
     };
+  // A partner provider step whose hold the balance doesn't cover (lib/sample/balance.ts).
+  if (sample === "low-balance")
+    return {
+      order: { steps: [{ key: "machine" }, { key: "mock" }, { key: "github" }] },
+      isDefault: false,
+    };
   if (sample === "enterprise" || sample === "personal")
     return { order: { steps: [{ key: "machine" }, { key: "github" }] }, isDefault: false };
   return {

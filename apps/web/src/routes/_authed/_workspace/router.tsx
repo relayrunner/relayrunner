@@ -49,6 +49,8 @@ import { getRepoRunnerOrder, getRunnerOrder } from "@/lib/runner-order";
 import { textParam, useSetSearch } from "@/lib/search-params";
 import { allFreeMinutesQuery } from "@/lib/free-minutes";
 import { rejectedTokensQuery } from "@/lib/provider-connections";
+import { lowBalanceQuery } from "@/lib/balance";
+import { useFlag } from "@/lib/use-flag";
 import { loadPage, pageQuery, queryClient } from "@/lib/query";
 import { formatTime } from "@/lib/time-zone";
 import { getProviderSpend } from "@/lib/provider-spend";
@@ -109,6 +111,12 @@ function RouterPage() {
   const { current } = Route.useRouteContext();
   // Owners and admins change the order (#134); members read it. The API refuses a member's save.
   const editable = canManage(current.role);
+  // Partner providers the balance can't cover, so their steps warn. Only owners and admins can
+  // read the balance.
+  const lowBalance = useQuery({
+    ...lowBalanceQuery,
+    enabled: useFlag("provider-api") && editable,
+  }).data;
   // With `?repo=`, that repo's order: its own or the workspace's it follows. Its pushers can change
   // it too, and the first save gives it its own. Another repo's loads with the last one still up.
   const { workspaceOrder } = loaded;
@@ -207,6 +215,7 @@ function RouterPage() {
             accounts={loaded.accounts}
             freeMinutes={freeMinutes}
             rejectedTokens={rejectedTokens}
+            lowBalance={lowBalance}
             installedApps={installedApps}
             spend={loaded.spend}
             above={
