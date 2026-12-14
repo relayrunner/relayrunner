@@ -80,6 +80,10 @@ export function periodLabel({ from, to }: Window) {
 
 const dateLabel = (iso: string) => monthDay(Date.parse(iso), true);
 
+// Each digest reads a week of the workspace's jobs, so they're spread over this long instead of
+// all reading D1 at once.
+const SPREAD_SECONDS = 20 * 60;
+
 /** On Mondays, queues a digest for each workspace that finished a job last week. */
 export async function enqueueWeeklyDigests(env: Env, at: Date) {
   const week = digestWeek(at);
@@ -96,6 +100,7 @@ export async function enqueueWeeklyDigests(env: Env, at: Date) {
   await enqueueInstallationTasks(
     env,
     workspaces.map(({ id }) => ({ kind: "weekly-digest", workspaceId: id, from: week.from })),
+    SPREAD_SECONDS,
   );
 }
 

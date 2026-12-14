@@ -60,7 +60,7 @@ export { EvaluationWorkflow } from "./workflows/evaluation.ts";
 // Match the second, third and fourth entries of triggers.crons in wrangler.jsonc.
 const USAGE_CRON = "*/15 * * * *";
 const PRICE_CRON = "30 6 * * *";
-const DIGEST_CRON = "0 13 * * *";
+const DIGEST_CRON = "20 13 * * *";
 
 // The 15-minute cron's workspace checks, then the health alerts that are due. The checks finish
 // first, so a runner that came back online stays quiet.
