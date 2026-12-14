@@ -1,5 +1,11 @@
 # relayrunner
 
+## 0.34.0
+
+### Minor Changes
+
+- 987eea7: `relayrunner init` routes Windows jobs (`windows-*` and hosted providers' Windows labels) to Windows machines, with `os: windows`.
+
 ## 0.33.0
 
 ### Minor Changes
