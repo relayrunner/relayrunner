@@ -219,13 +219,23 @@ const OTHER_LABELS: Partial<Record<ShapePlatform, Partial<Record<ProviderId, Siz
     },
     github: one(3, "macos-latest"),
   },
+  // Only GitHub sells these two to every account. Without them a relay that asks for Windows Arm
+  // or Intel macOS has no hosted runner at all, only a machine.
+  "windows-arm": {
+    github: one(2, "windows-11-arm"),
+  },
+  "macos-intel": {
+    github: one(4, "macos-15-intel"),
+  },
 };
 
-// GitHub gives public repos bigger standard runners: 4 vCPU on Linux, Linux Arm and Windows.
+// GitHub gives public repos bigger standard runners: 4 vCPU on Linux, Linux Arm and Windows (x64
+// and Arm).
 const GITHUB_PUBLIC: Partial<Record<ShapePlatform, Sized>> = {
   linux: { sizes: [1, 4], label: (n) => (n === 1 ? "ubuntu-slim" : "ubuntu-24.04") },
   arm: one(4, "ubuntu-24.04-arm"),
   windows: one(4, "windows-latest"),
+  "windows-arm": one(4, "windows-11-arm"),
 };
 
 function sizedFor(provider: string, platform: ShapePlatform, publicRepo: boolean) {

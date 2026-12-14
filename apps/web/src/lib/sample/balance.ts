@@ -87,8 +87,11 @@ export function sampleLedgerPage(before: string | null): BalanceLedger {
 
 /** A workspace whose jobs on the mock have run its balance below zero. */
 export function sampleBalance(): Balance {
+  const balanceMicros = sampleLedger(Date.now())[0]!.balanceAfterMicros;
   return {
-    balanceMicros: sampleLedger(Date.now())[0]!.balanceAfterMicros,
+    balanceMicros,
+    heldMicros: 0,
+    spendableMicros: balanceMicros,
     minTopUpUsd: 1,
     maxTopUpUsd: 500,
   };

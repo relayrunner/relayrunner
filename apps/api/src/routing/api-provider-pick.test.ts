@@ -92,6 +92,17 @@ describe("apiProviderPick", () => {
     expect(deps.removeRunner).toHaveBeenCalled();
   });
 
+  test("skips the step without minting a runner when the balance can't cover the hold", async () => {
+    deps.fits = vi.fn(async () => false);
+
+    expect(await apiProviderPick(env, db, "mock", job, 2, deps)).toEqual({
+      refused: { outcome: "balance_low" },
+    });
+    expect(deps.fits).toHaveBeenCalledWith("mock", job.workspaceId);
+    expect(deps.mint).not.toHaveBeenCalled();
+    expect(deps.start).not.toHaveBeenCalled();
+  });
+
   test("never asks a provider RelayRunner has no key for", async () => {
     deps.account = async () => null;
 

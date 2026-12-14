@@ -71,6 +71,7 @@ vi.mock("../sandboxes/provider-api.ts", async (importOriginal) => ({
 
 const { ProviderRunner, ONLINE_DEADLINE_MS, cancelRetryMs } = await import("./provider-runner.ts");
 const { chargeMicros } = await import("../receipts.ts");
+const { holdMicros } = await import("../holds.ts");
 const { costPrice, sellPrice } = await import("@relayrunner/providers");
 
 const label = "relayrunner-mock-2cpu-a1b2c3d4e5f6";
@@ -149,6 +150,16 @@ describe("ProviderRunner", () => {
       createdAt: new Date(),
       updatedAt: new Date(),
     });
+    // Enough for a few holds, so starts aren't refused for the balance.
+    await createDb(env.DB).insert(schema.balanceCredit).values({
+      id: "credit-w1",
+      workspaceId: "w1",
+      githubAccountId: 7007,
+      amountMicros: 10_000_000,
+      source: "stripe",
+      idempotencyKey: "pi_w1",
+      createdAt: new Date(),
+    });
     state = memoryState();
     runner = new ProviderRunner(state.ctx as never, env);
   });
@@ -167,6 +178,7 @@ describe("ProviderRunner", () => {
   const at = (ms: number) => vi.setSystemTime(ms);
   const receipts_ = () => createDb(env.DB).select().from(schema.receipt);
   const purchases_ = () => createDb(env.DB).select().from(schema.purchase);
+  const holds_ = () => createDb(env.DB).select().from(schema.balanceHold);
   // Starts a runner that takes job 42 and finishes it at `end`, then reads its final usage.
   const runToUsage = async (end = now + 60_000, conclusion = "success") => {
     await runner.start(job, minted);
@@ -200,7 +212,7 @@ describe("ProviderRunner", () => {
     expect(api.startRunner).toHaveBeenCalledTimes(1);
   });
 
-  test("never asks when the request can't be recorded", async () => {
+  test("never asks when D1 can't hold the money or record the request", async () => {
     const broken = {
       ...env,
       DB: {
@@ -212,7 +224,7 @@ describe("ProviderRunner", () => {
     const answer = await new ProviderRunner(memoryState().ctx as never, broken).start(job, minted);
     expect(answer).toEqual({
       ok: false,
-      refused: { outcome: "failed", code: "record_unavailable" },
+      refused: { outcome: "failed", code: "hold_unavailable" },
     });
     expect(api.startRunner).not.toHaveBeenCalled();
   });
@@ -388,6 +400,107 @@ describe("ProviderRunner", () => {
       await runner.alarm();
     }
     expect(await receipts_()).toEqual([]);
+  });
+
+  describe("holds", () => {
+    const held = () => holdMicros("mock", "1970-01-01")!;
+
+    test("holds 60 minutes at the priciest rate before asking, and keeps it while the runner waits", async () => {
+      await runner.start(job, minted);
+      expect(await holds_()).toEqual([
+        expect.objectContaining({
+          requestId: (await row())!.requestId,
+          workspaceId: "w1",
+          label,
+          amountMicros: held(),
+          state: "active",
+        }),
+      ]);
+      expect(held()).toBe(
+        60 * sellPrice("mock", "mock-4vcpu-linux", "1970-01-01")!.microsPerMinute,
+      );
+    });
+
+    test("never asks the provider when the balance can't cover the hold", async () => {
+      await createDb(env.DB).delete(schema.balanceCredit);
+      expect(await runner.start(job, minted)).toEqual({
+        ok: false,
+        refused: { outcome: "balance_low" },
+      });
+      expect(api.startRunner).not.toHaveBeenCalled();
+      expect(await holds_()).toEqual([]);
+      expect(await rows()).toEqual([]);
+    });
+
+    test("two labels can't hold the same money", async () => {
+      await createDb(env.DB)
+        .update(schema.balanceCredit)
+        .set({ amountMicros: held() + 1 });
+      expect(await runner.start(job, minted)).toEqual({ ok: true, rate: "r" });
+      const other = new ProviderRunner(memoryState().ctx as never, env);
+      expect(await other.start({ ...job, label: `${label}x` }, minted)).toEqual({
+        ok: false,
+        refused: { outcome: "balance_low" },
+      });
+    });
+
+    test("a refused start releases its hold", async () => {
+      api.startRunner.mockResolvedValue({
+        answer: { status: 429, body: null },
+        outcome: { ok: false, reason: "status", message: "429" },
+      });
+      await runner.start(job, minted);
+      expect(await holds_()).toEqual([expect.objectContaining({ state: "released" })]);
+    });
+
+    test("a label with no job by the deadline releases its hold", async () => {
+      await runner.start(job, minted);
+      at(now + ONLINE_DEADLINE_MS);
+      await runner.alarm();
+      expect(await holds_()).toEqual([expect.objectContaining({ state: "released" })]);
+    });
+
+    test("the receipt settles the hold", async () => {
+      await runToUsage();
+      expect(await holds_()).toEqual([expect.objectContaining({ state: "settled" })]);
+      expect(await receipts_()).toHaveLength(1);
+    });
+
+    test("a charge never passes its hold", async () => {
+      api.runnerUsage.mockResolvedValue({ ...finalUsage, billed_seconds: 3 * 60 * 60 });
+      await runToUsage();
+      expect(await receipts_()).toEqual([
+        expect.objectContaining({ billedSeconds: 3 * 60 * 60, amountMicros: held() }),
+      ]);
+      // The purchase is what the provider billed, whatever the customer was charged.
+      expect((await purchases_())[0]!.amountMicros).toBeGreaterThan(held());
+    });
+
+    test("a charge never passes the price of the rate the provider quoted", async () => {
+      api.startRunner.mockResolvedValue({
+        answer: { status: 202, body: { rate } },
+        outcome: { ok: true, rate, runnerId: null },
+      });
+      api.runnerUsage.mockResolvedValue({ ...finalUsage, rate: "mock-4vcpu-linux" });
+      await runToUsage();
+      const quoted = sellPrice("mock", rate, "1970-01-01")!.microsPerMinute;
+      expect(await receipts_()).toEqual([
+        expect.objectContaining({
+          rate: "mock-4vcpu-linux",
+          amountMicros: chargeMicros(90, quoted),
+        }),
+      ]);
+    });
+
+    test("a late job the balance can't cover is handed to a takeover", async () => {
+      await runner.start(job, minted);
+      at(now + ONLINE_DEADLINE_MS);
+      await runner.alarm();
+      await createDb(env.DB).delete(schema.balanceCredit);
+      await runner.queued(queued);
+      expect(api.startRunner).toHaveBeenCalledTimes(1);
+      expect(takeover).toHaveBeenCalledTimes(1);
+    });
   });
 
   test("a completed naming the runner counts as run, even with no in_progress", async () => {
