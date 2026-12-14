@@ -77,8 +77,7 @@ describe("plans", () => {
     expect(twoVcpuMinute("flamewill")).toBe(0.0009);
     expect(twoVcpuMinute("homemade")).toBeCloseTo(0.00027, 6);
     expect(twoVcpuMinute("jog")).toBe(0.0012);
-    // Heaven's one runner is 4 vCPU.
-    expect(twoVcpuMinute("heaven")).toBeCloseTo(0.00137, 6);
+    expect(twoVcpuMinute("heaven")).toBeCloseTo(0.000667, 6);
     expect(twoVcpuMinute("other")).toBeNull();
   });
 });

@@ -1698,6 +1698,11 @@ jobs:
                 "heaven",
                 ("linux", None, Some(4)),
             ),
+            (
+                "heaven-16vcpu-ubuntu-2404",
+                "heaven",
+                ("linux", None, Some(16)),
+            ),
             ("windows-latest", "github", ("windows", None, None)),
             ("windows-2025", "github", ("windows", None, None)),
             ("windows-11-arm", "github", ("windows", Some("arm64"), None)),

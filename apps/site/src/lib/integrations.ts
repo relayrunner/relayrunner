@@ -70,7 +70,7 @@ const INTROS: Record<IntegrationId, string> = {
     "Homemade runs each GitHub Actions job in a fresh VM that's deleted when the job ends, under your Homemade account.",
   jog: "Jog runs each GitHub Actions job in a fresh Ubuntu 24.04 VM, under your Jog account.",
   heaven:
-    "Heaven runs each GitHub Actions job on a fresh Computer in a pool of yours, deleted when the job ends, under your Heaven account.",
+    "Heaven runs each GitHub Actions job on a fresh Computer, deleted when the job ends, and bills only while jobs run.",
   github: "GitHub-hosted runners work in every repository with nothing to set up.",
 };
 
@@ -179,18 +179,17 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
   },
   heaven: {
     faqs: [
-      orgsOnly("Heaven"),
       {
         q: "How does Heaven bill runners?",
-        a: "For the pool, not the job. Runners are Computers in a pool in your Heaven account, and you pay for the pool's capacity whether jobs run or not: 4 vCPU and 16 GB, what one runner can use, is $0.0822 an hour as you go, billed per second, or $40 a month. Runners in a pool share its CPU and memory and a waiting runner uses almost none, so a small pool can run several light jobs at once. RelayRunner prices each job minute at the pay-as-you-go rate for one runner's share, so its estimates can be above or below your Heaven bill.",
+        a: "Per job, while it runs. Each job runs in a pool Heaven makes for it and deletes when the job ends, at $0.04 an hour per 2 vCPU and 8 GB, billed per second with a minute at least. Your balance must hold an hour of a job's price when it starts. You can also keep a pool of your own with runners waiting, so jobs start in about a second, and pay for that pool whether jobs run or not.",
       },
       {
         q: "How do I set Heaven up?",
-        a: "Install the Heaven Runners GitHub App on your organization, then run heaven runner connect with the organization's name and approve the code it shows on GitHub. The command makes the pool, 4 vCPU and 16 GB unless you pick a size with --units or a pool you have with --pool, and the first runner is ready about 20 seconds after you approve. A new Heaven organization needs funds first: its $5 welcome credit holds a 2 vCPU pool, and a runner needs 4.",
+        a: "Run heaven runner connect with your GitHub organization and have an owner approve the link it shows, which installs the Heaven Runners GitHub App. For a personal account, connect GitHub to Heaven, install the Heaven GitHub App on your repos, and run heaven runner connect with your username. Add funds first if the $5 welcome credit runs low.",
       },
       {
         q: "What's on a Heaven runner?",
-        a: "Ubuntu 24.04 on x64 with 4 vCPU, 16 GB of memory, a 60 GB disk and Docker. There's one size and one image, and a job can run for 6 hours.",
+        a: "Ubuntu 24.04 on x64 with Docker, in four sizes: 2, 4, 8 or 16 vCPU with 4 GB of memory and 50 GB of disk a vCPU. There's one image, and a job can run for 6 hours.",
       },
     ],
   },

@@ -331,11 +331,11 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
   heaven: {
     name: "Heaven",
     summary:
-      "Linux x64 runners for GitHub Actions on Heaven Computers in a pool of your own, a fresh one per job. You pay for the pool, not the minutes.",
-    labels: "heaven-4vcpu-ubuntu-2404",
+      "Linux x64 runners for GitHub Actions on a fresh Heaven Computer per job, billed per second while jobs run.",
+    labels: "heaven-<n>vcpu-ubuntu-2404",
     example: "heaven-4vcpu-ubuntu-2404",
     setup:
-      "Sign up for Heaven and add funds, install its Heaven Runners GitHub App on your organization, then run heaven runner connect with the organization's name and approve the code it shows. Its runners don't take personal accounts' repos.",
+      "Sign up for Heaven and add funds, then run heaven runner connect with your GitHub organization or username. An organization approves the link it shows and installs the Heaven Runners GitHub App; a personal account installs the Heaven GitHub App on its repos.",
     dashboardUrl: "https://heaven.dev",
     docsUrl: "https://heaven.dev/docs/github-actions-runners",
     hidden: true,
@@ -477,7 +477,7 @@ export const APP_SLUG_PATTERNS: Record<HostedProviderId, RegExp> = {
   flamewill: /flamewill/,
   homemade: /homemade/,
   jog: /jog/,
-  heaven: /heaven-runners/,
+  heaven: /heaven/,
 };
 
 /**
@@ -497,8 +497,7 @@ export const SKIPS_PUBLIC_REPOS: readonly HostedProviderId[] = ["boat", "berrybo
  * https://docs.starsling.dev, https://monkci.com/docs/quickstart,
  * https://latchkey.dev/documentation/install-the-github-app,
  * https://docs.berrybox.io/docs/getting-started/availability, https://lizard.build/ci,
- * https://flamewill.com/docs/, https://docs.homemade.dev/ci-runners,
- * https://heaven.dev/docs/github-actions-runners
+ * https://flamewill.com/docs/, https://docs.homemade.dev/ci-runners
  */
 export const SKIPS_PERSONAL_ACCOUNTS: readonly HostedProviderId[] = [
   "starsling",
@@ -508,7 +507,6 @@ export const SKIPS_PERSONAL_ACCOUNTS: readonly HostedProviderId[] = [
   "lizard",
   "flamewill",
   "homemade",
-  "heaven",
 ];
 
 /** The hosted providers whose GitHub App is among these installed app slugs. */
