@@ -12,7 +12,12 @@ const github = vi.hoisted(() => ({
 }));
 vi.mock("../github/actions-api.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../github/actions-api.ts")>()),
-  workflowJobStatus: github.jobStatus,
+  workflowJobState: async (...args: unknown[]) => {
+    const status = await github.jobStatus(...args);
+    return status
+      ? { status, conclusion: null, runnerName: null, startedAt: null, completedAt: null }
+      : null;
+  },
 }));
 vi.mock("../github/workspace-token.ts", () => ({ workspaceInstallationToken: github.token }));
 vi.mock("../github/installations.ts", async (importOriginal) => ({

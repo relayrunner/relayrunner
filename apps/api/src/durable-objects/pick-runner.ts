@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { isAutoRelay, relayInputs } from "@relayrunner/runner-order";
 import { autoPick, relayJobOf, touchPinnedJob } from "../routing/auto-jobs.ts";
 import type { Env } from "../env.ts";
-import { runAttemptTriggeringActor, workflowJobStatus } from "../github/actions-api.ts";
+import { runAttemptTriggeringActor, workflowJobState } from "../github/actions-api.ts";
 import { workspaceInstallationToken } from "../github/workspace-token.ts";
 import { createCheckRun } from "../github/repos-api.ts";
 import { DEFAULT_RUNNER_GROUP_ID, deleteRunner, type RunnerScope } from "../github/runners-api.ts";
@@ -33,7 +33,7 @@ import { evaluationRunner } from "../reports/evaluations.ts";
 import { findInstallationAndWorkspace, installationRunnerScope } from "../github/installations.ts";
 import { findRepo } from "../github/repositories.ts";
 import { retryOf } from "../routing/retries.ts";
-import { startedJobStatus } from "../ingest/jobs.ts";
+import { recordJobStateFromGitHub, startedJobStatus } from "../ingest/jobs.ts";
 import {
   type JobContext,
   jobContext,
@@ -540,11 +540,19 @@ export class PickRunner extends DurableObject<Env> {
   }
 
   // The job's status: from its webhooks once they say it started, else from GitHub.
+  // The webhooks' answer when they have one; otherwise GitHub's, saved on the job's row so a lost
+  // in_progress or completed webhook doesn't leave it looking queued to every later sweep. Saving
+  // costs no extra GitHub call: it's the same read.
   private async jobStatus(token: string, work: PickWork) {
-    return (
-      (await startedJobStatus(createDb(this.env.DB), work.jobId)) ??
-      workflowJobStatus(token, work.repo, work.jobId)
-    );
+    const db = createDb(this.env.DB);
+    const started = await startedJobStatus(db, work.jobId);
+    if (started) return started;
+    const state = await workflowJobState(token, work.repo, work.jobId);
+    if (state)
+      await recordJobStateFromGitHub(db, work.jobId, state).catch((error) =>
+        logCleanupError("save job status", work, error),
+      );
+    return state?.status ?? null;
   }
 
   // GitHub failed (a 5xx, during an incident) before a runner could wait for the job: try again

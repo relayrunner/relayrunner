@@ -34,6 +34,39 @@ export async function runAttemptStatus(
   return (await getJson<{ status: string }>(token, path)).status;
 }
 
+/** A workflow job's state as GitHub has it now, from one read. */
+export interface WorkflowJobState {
+  status: string;
+  conclusion: string | null;
+  runnerName: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+}
+
+/** A workflow job's state, or null when it's gone. */
+export async function workflowJobState(
+  token: string,
+  repo: string,
+  jobId: number,
+): Promise<WorkflowJobState | null> {
+  const job = await workflowJob<{
+    status: string;
+    conclusion: string | null;
+    runner_name: string | null;
+    started_at: string | null;
+    completed_at: string | null;
+  }>(token, repo, jobId);
+  return job
+    ? {
+        status: job.status,
+        conclusion: job.conclusion ?? null,
+        runnerName: job.runner_name || null,
+        startedAt: job.started_at ?? null,
+        completedAt: job.completed_at ?? null,
+      }
+    : null;
+}
+
 /** A workflow job's status ("queued", "in_progress", "completed", ...), or null when it's gone. */
 export async function workflowJobStatus(token: string, repo: string, jobId: number) {
   return (await workflowJob<{ status: string }>(token, repo, jobId))?.status ?? null;
