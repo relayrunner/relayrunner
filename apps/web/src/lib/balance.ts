@@ -4,11 +4,12 @@ import type {
   BalanceLedger,
   LedgerCharge,
   LedgerEntry,
+  LedgerHold,
   LedgerTopUp,
 } from "@relayrunner/api-types";
 import { api } from "./api";
 
-export type { Balance, BalanceLedger, LedgerCharge, LedgerEntry, LedgerTopUp };
+export type { Balance, BalanceLedger, LedgerCharge, LedgerEntry, LedgerHold, LedgerTopUp };
 
 export const readBalance = () => api<Balance>("/balance");
 
