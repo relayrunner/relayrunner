@@ -35,11 +35,12 @@ To run a step yourself (with `CLOUDFLARE_API_TOKEN` set):
 ```sh
 pnpm --filter @relayrunner/api staging:sync --tables      # copy the operator tables again
 pnpm --filter @relayrunner/api staging:sync --operators   # after a new operator signs in
+pnpm --filter @relayrunner/api staging:sync --credits     # top up staging balances
 ```
 
 ## What's left out
 
-Staging has no Checks or Spend App, Boat OAuth, Stripe, email, Workers AI, CI archive, PostHog or MCP servers. The `env.staging` blocks in each `wrangler.jsonc` say so. When a PR needs one of these, add its staging binding in that PR. Without Stripe there are no balance top-ups, so jobs on the mock provider take staging balances below zero.
+Staging has no Checks or Spend App, Boat OAuth, Stripe, email, Workers AI, CI archive, PostHog or MCP servers. The `env.staging` blocks in each `wrangler.jsonc` say so. When a PR needs one of these, add its staging binding in that PR. Without Stripe there are no balance top-ups, so each deploy tops up every staging workspace's balance to $25 when it's below $10 (`staging:sync --credits`, source `staging`). Holds keep jobs on the mock provider off a workspace that can't pay, so a workspace created since the last deploy needs another deploy, or that step run by hand, before its mock jobs run.
 
 ## Secrets
 

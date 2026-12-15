@@ -908,8 +908,15 @@
     {
       "idx": 129,
       "version": "6",
-      "when": 1797269340540,
-      "tag": "20261214172900_repo_activity",
+      "when": 1797364800000,
+      "tag": "20261215200000_receipt_pre_cap",
+      "breakpoints": true
+    },
+    {
+      "idx": 130,
+      "version": "6",
+      "when": 1797364495745,
+      "tag": "20261215200100_repo_activity",
       "breakpoints": true
     }
   ]

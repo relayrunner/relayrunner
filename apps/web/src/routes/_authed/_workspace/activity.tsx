@@ -95,13 +95,12 @@ function ActivityRoute() {
   return (
     <section>
       <PageHeader
-        className="max-w-6xl"
         title="Activity"
         action={savings && savings.checks > 0 && <SavingsLink savings={savings} />}
       >
         Routed jobs, optimized checks, machine events and member changes, newest first.
       </PageHeader>
-      <div className="grid max-w-6xl gap-3">
+      <div className="grid gap-3">
         <Filters search={search} options={options} narrowed={narrowed} onChange={update} />
         <SectionBoundary>
           <Log search={search} narrowed={narrowed} onClear={() => update(CLEARED)} />

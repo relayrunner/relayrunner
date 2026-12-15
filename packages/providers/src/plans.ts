@@ -397,6 +397,21 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     source: "https://usejog.com/pricing.md",
     checked: "2026-12-08",
   },
+  heaven: {
+    plans: [
+      {
+        name: "Pay as you go",
+        feeUsd: 0,
+        included: "$0.04 an hour per 2 vCPU and 8 GB, only while jobs run",
+        limits: "Billed per second, a minute at least, from your balance",
+      },
+    ],
+    note: "Each job runs in a pool Heaven makes for it and deletes when the job ends, so you pay only while jobs run: 2, 4, 8 or 16 vCPU at $0.04 an hour per 2 vCPU. Your balance must hold an hour of a job's price when it starts, and the $5 welcome credit is a start. A pool of your own, paid hourly or monthly, keeps runners waiting for one-second starts. Linux x64 only.",
+    platforms: ["x64"],
+    connectUrl: "https://heaven.dev/docs/github-actions-runners",
+    source: "https://heaven.dev/pricing",
+    checked: "2026-12-14",
+  },
   github: {
     plans: [
       { name: "Free", included: "$12 a month, about 2,000 Linux min" },
@@ -442,6 +457,7 @@ const TWO_VCPU_LABEL: Partial<Record<ProviderId, string>> = {
   flamewill: "flamewill-2vcpu-8gb-ubuntu-2404",
   homemade: "homemade-tiny",
   jog: "jog-2vcpu",
+  heaven: "heaven-2vcpu-ubuntu-2404",
 };
 
 /** USD for a 2 vCPU Linux minute at list price, or null when unknown. */

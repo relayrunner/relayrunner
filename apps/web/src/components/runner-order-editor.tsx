@@ -115,6 +115,7 @@ export function RunnerOrderEditor({
   accounts,
   freeMinutes = {},
   rejectedTokens = [],
+  lowBalance = [],
   installedApps = null,
   spend = null,
   above = null,
@@ -143,6 +144,8 @@ export function RunnerOrderEditor({
   freeMinutes?: FreeMinutesByProvider;
   /** Providers whose account link's token they stopped accepting. */
   rejectedTokens?: readonly string[];
+  /** Partner providers whose runner the balance can't cover, so their steps warn. */
+  lowBalance?: readonly string[];
   /** The providers whose GitHub App the org has installed, or null when we can't tell. */
   installedApps?: HostedProviderId[] | null;
   /**
@@ -290,6 +293,7 @@ export function RunnerOrderEditor({
                       machines={machines}
                       freeMinutes={freeMinutes}
                       tokenRejected={rejectedTokens.includes(step.key)}
+                      balanceLow={lowBalance.includes(step.key)}
                       spend={spend}
                       appMissing={appMissing(step.key, installedApps)}
                       onChange={(next) =>
@@ -635,6 +639,7 @@ function StepRow({
   machines,
   freeMinutes,
   tokenRejected,
+  balanceLow,
   spend,
   appMissing,
   onChange,
@@ -661,6 +666,8 @@ function StepRow({
   freeMinutes: FreeMinutesByProvider;
   /** The provider stopped accepting its account link's token. */
   tokenRejected: boolean;
+  /** A partner provider whose runner the workspace's balance can't cover, so the Router skips it. */
+  balanceLow: boolean;
   spend: Partial<Record<HostedProviderId, number>> | null;
   /** A hosted provider whose GitHub App the org doesn't have, so its runners never start. */
   appMissing: boolean;
@@ -797,7 +804,7 @@ function StepRow({
           <span />
         )}
       </div>
-      {(notes.length > 0 || warning || unapplied) && (
+      {(notes.length > 0 || warning || unapplied || balanceLow) && (
         <div className="grid gap-1 pr-3 pb-2.5 pl-[4.5rem] text-xs text-muted-foreground">
           {notes.map((note) => (
             <p key={note}>{note}</p>
@@ -823,6 +830,20 @@ function StepRow({
                     </Link>
                   </>
                 )}
+              </span>
+            </p>
+          )}
+          {balanceLow && (
+            <p className="flex items-start gap-1.5">
+              <TriangleAlertIcon
+                aria-hidden
+                className="mt-px size-3.5 shrink-0 text-[var(--rr-run)]"
+              />
+              <span>
+                {`Your balance is too low for ${label}, so the Router skips it.`}{" "}
+                <Link to="/settings/balance" className="text-go hover:text-go-hover">
+                  Add funds
+                </Link>
               </span>
             </p>
           )}

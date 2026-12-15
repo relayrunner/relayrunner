@@ -178,7 +178,7 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
   }
 
   return (
-    <section className="grid max-w-5xl gap-8">
+    <section className="grid gap-8">
       <Link
         to="/providers"
         className="flex w-fit items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"

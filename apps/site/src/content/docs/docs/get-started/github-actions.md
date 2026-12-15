@@ -66,7 +66,7 @@ The relay job finishes in about a second without a runner, so it uses no minutes
 
 - **Matrix jobs.** One relay routes one job.
 - **Reusable workflows.** They choose their own runner.
-- **Windows jobs**, and GitHub Enterprise Server.
+- **GitHub Enterprise Server.**
 - **Public repos on your machines.** Public repos can still route between hosted providers.
 
 ## Next

@@ -85,18 +85,20 @@ Replaying acts on production. Fix the cause first, then replay what failed. An h
 
 Everything the API tells operators goes to the ops Slack (`OPERATOR_SLACK_WEBHOOK_URL`, a Slack incoming webhook), the operator inbox (`OPERATOR_ALERT_EMAIL`, or `FEEDBACK_EMAIL` for feedback), or both. Both are Worker secrets set with `cf workers secrets update`. Operators can also get their own email copy of each alert in Account settings. One table, `OPERATOR_ROUTES` in `apps/api/src/operator/notify.ts`, decides where each kind goes; change a kind's line there to move it.
 
-| Kind                                  | Slack | Email |
-| ------------------------------------- | ----- | ----- |
-| Failing crons and tasks               | Yes   | Yes   |
-| Webhook dead letters rising           | Yes   | Yes   |
-| Price changes, unreadable pages       | Yes   | Yes   |
-| Feedback                              | Yes   | Yes   |
-| Signups, installs, firsts, uninstalls | Yes   | No    |
-| Runs that couldn't be routed          | Yes   | No    |
-| Usage limits, outsized workspaces     | Yes   | No    |
-| Daily and weekly digests              | Yes   | No    |
+| Kind                                                | Slack | Email |
+| --------------------------------------------------- | ----- | ----- |
+| Failing crons, tasks, unclaimed relays              | Yes   | Yes   |
+| A workspace's broken integration or failing machine | Yes   | No    |
+| Failing work that works again                       | Yes   | No    |
+| Webhook dead letters rising                         | Yes   | Yes   |
+| Price changes, unreadable pages                     | Yes   | Yes   |
+| Feedback                                            | Yes   | Yes   |
+| Signups, installs, firsts, uninstalls               | Yes   | No    |
+| Runs that couldn't be routed                        | Yes   | No    |
+| Usage limits, outsized workspaces                   | Yes   | No    |
+| Daily and weekly digests                            | Yes   | No    |
 
-Problems that need an operator go to both. News goes to Slack only; emailing a news kind needs an email template for it first.
+Problems that need an operator go to both. News goes to Slack only; emailing a news kind needs an email template for it first. Health alerts are split by who has to act (`operatorAudience` in `apps/api/src/operator/health-issues.ts`): only our own failing work is emailed. A workspace's broken integration or machine already emailed its owners and admins, so operators see it in Slack and never hear that it cleared. Each line says what broke, for how long, and what it holds up.
 
 Every notice names what it's about in words, never by internal id: the workspace's name, linked in Slack to its admin page (`/admin/workspaces/<id>`) with `workspaceLink` in `notify.ts`, and the runner, its owner or the GitHub account where there is one. Health alerts keep ids in their `health_issue` keys, so `apps/api/src/operator/alert-subjects.ts` reads the names behind each key before the alert goes out. A new key shape needs a line there, or its alert shows the raw key.
 

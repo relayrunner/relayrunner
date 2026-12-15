@@ -1,5 +1,6 @@
 // The prepaid balance for the dev preview (lib/sample/answers.ts).
-import type { Balance, BalanceLedger, LedgerEntry } from "@/lib/balance";
+import type { Balance, BalanceLedger, LedgerEntry, LedgerHold } from "@/lib/balance";
+import { sampleParam } from "./param.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MINUTE_MS = 60 * 1000;
@@ -55,7 +56,7 @@ function sampleTopUps(now: number): Unbalanced[] {
     createdBy: name ? { name, image: null } : null,
   });
   return [
-    topUp("credit-3", 1, 9 * 97 + 40, "Maya Chen"),
+    topUp("credit-3", 25, 9 * 97 + 40, "Maya Chen"),
     topUp("credit-2", 1, 27 * 97 + 40, "Sam Ortiz"),
     topUp("credit-1", 1, (4 * DAY_MS) / MINUTE_MS, null),
   ];
@@ -75,6 +76,44 @@ function sampleLedger(now: number): LedgerEntry[] {
     .reverse();
 }
 
+/** 60 minutes at the mock's priciest rate (apps/api/src/holds.ts). */
+const HOLD_MICROS = 60 * RATES["mock-4vcpu-linux"];
+
+/** Two jobs still running on the mock, and one routed that GitHub hasn't queued yet. */
+function sampleHolds(now: number): LedgerHold[] {
+  const run = (i: number, jobName: string) => ({
+    repositoryId: 1,
+    repository: "acme/api",
+    runId: 9_200_000 + i,
+    runAttempt: 1,
+    jobId: 71_000_000 + i,
+    jobName,
+  });
+  return [
+    {
+      id: "route:relayrunner-mock-7f2c",
+      createdAt: new Date(now - 1 * MINUTE_MS).toISOString(),
+      amountMicros: HOLD_MICROS,
+      provider: "mock",
+      run: null,
+    },
+    {
+      id: "request-42",
+      createdAt: new Date(now - 4 * MINUTE_MS).toISOString(),
+      amountMicros: HOLD_MICROS,
+      provider: "mock",
+      run: run(2, "e2e"),
+    },
+    {
+      id: "request-41",
+      createdAt: new Date(now - 9 * MINUTE_MS).toISOString(),
+      amountMicros: HOLD_MICROS,
+      provider: "mock",
+      run: run(1, "test (ubuntu)"),
+    },
+  ];
+}
+
 const cursor = (entry: LedgerEntry) => `${entry.kind}.${entry.id}`;
 
 /** A page of the sample ledger, paged the way the API pages it. */
@@ -82,16 +121,35 @@ export function sampleLedgerPage(before: string | null): BalanceLedger {
   const all = sampleLedger(Date.now());
   const start = before === null ? 0 : all.findIndex((entry) => cursor(entry) === before) + 1;
   const page = all.slice(start, start + 25);
-  return { entries: page, next: start + 25 < all.length ? cursor(page.at(-1)!) : null };
+  return {
+    held: before === null ? sampleHolds(Date.now()) : [],
+    entries: page,
+    next: start + 25 < all.length ? cursor(page.at(-1)!) : null,
+  };
 }
 
-/** A workspace whose jobs on the mock have run its balance below zero. */
+/**
+ * A workspace with jobs on the mock, some still running with money held for them. With
+ * `?sample=low-balance`, one whose balance can't cover another mock runner.
+ */
 export function sampleBalance(): Balance {
-  const balanceMicros = sampleLedger(Date.now())[0]!.balanceAfterMicros;
+  if (sampleParam() === "low-balance")
+    return {
+      balanceMicros: 250_000,
+      heldMicros: 0,
+      spendableMicros: 250_000,
+      lowFor: ["mock"],
+      minTopUpUsd: 1,
+      maxTopUpUsd: 500,
+    };
+  const now = Date.now();
+  const balanceMicros = sampleLedger(now)[0]!.balanceAfterMicros;
+  const heldMicros = sampleHolds(now).reduce((sum, hold) => sum + hold.amountMicros, 0);
   return {
     balanceMicros,
-    heldMicros: 0,
-    spendableMicros: balanceMicros,
+    heldMicros,
+    spendableMicros: balanceMicros - heldMicros,
+    lowFor: [],
     minTopUpUsd: 1,
     maxTopUpUsd: 500,
   };

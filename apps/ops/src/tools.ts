@@ -296,6 +296,21 @@ export function registerTools(server: McpServer, api: OpsApi) {
       note: z.string().max(1000).optional(),
     },
   });
+  registerChange("email_feedback_sender", {
+    title: "Email someone who sent feedback",
+    description:
+      "Sends one email to the person who sent a piece of feedback (id from list_feedback), from the RelayRunner sending address, with replies going to the team's feedback inbox, or to reply_to when given (such as your own address). You write the message as plain text; the email quotes their feedback's summary under it. subject defaults to one naming their feedback. Anonymous crash reports can't be answered, and the same email can't be sent twice. Use it rarely, only when the person asks you to write to them. The preview shows the whole email.",
+    inputSchema: {
+      id: z.string(),
+      message: z.string().max(5000).describe("The email's body, plain text."),
+      subject: z.string().max(200).optional(),
+      reply_to: z
+        .string()
+        .optional()
+        .describe("Where replies go instead of the feedback inbox, such as your own address."),
+    },
+    annotations: { openWorldHint: true },
+  });
   registerChange("set_flag", {
     title: "Turn a feature flag on or off",
     description:

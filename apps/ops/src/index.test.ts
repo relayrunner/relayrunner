@@ -136,6 +136,7 @@ describe("ops MCP server", () => {
       "set_plan",
       "check_price_file",
       "set_feedback_status",
+      "email_feedback_sender",
       "set_flag",
       "reseal_secrets",
     ]);

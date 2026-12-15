@@ -5,5 +5,5 @@ ready   mac: github macos-15 shape={"os":"macos"}
 ready   mac-intel: github macos-13 shape={"arch":"x64","os":"macos"}
 ready   mac-large: github macos-latest-large shape={"arch":"x64","os":"macos"}
 ready   mac-xlarge: github macos-latest-xlarge shape={"os":"macos"}
-skipped windows: Windows jobs can't run on machines yet
+ready   windows: github windows-latest shape={"os":"windows"}
 skipped matrix: uses a matrix, and one relay can't serve every leg

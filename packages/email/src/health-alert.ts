@@ -1,22 +1,21 @@
 import { escapeHtml, renderEmailCard, type RenderedEmail } from "./card.ts";
 
 /**
- * Operator alert from apps/api/src/operator/health-issues.ts: background work that keeps failing, and work
- * that started working again. `lines` are the same ones Slack gets.
+ * Operator alert from apps/api/src/operator/health-issues.ts: RelayRunner's own background work
+ * that keeps failing, which an operator has to fix. Each line says what broke, for how long, and
+ * what it holds up; Slack gets the same lines.
  */
-export function renderHealthAlertEmail(ctx: { failing: number; lines: string[] }): RenderedEmail {
-  const title = ctx.failing
-    ? `${ctx.failing === 1 ? "1 thing keeps" : `${ctx.failing} things keep`} failing`
-    : "Failing work is working again";
-  const intro = ctx.failing
-    ? "Background work or a workspace integration keeps failing. Check the API Worker's logs for the full errors."
-    : "Background work that kept failing is working again.";
+export function renderHealthAlertEmail(ctx: { lines: string[] }): RenderedEmail {
+  const count = ctx.lines.length;
+  const title = `${count === 1 ? "1 thing keeps" : `${count} things keep`} failing`;
+  const intro =
+    "Our own background work keeps failing and needs a fix. The API Worker's logs have the full errors.";
   return renderEmailCard({
     subject: `[health] ${title}`,
-    preheader: intro,
+    preheader: ctx.lines[0] ?? intro,
     eyebrow: "Health",
     title,
-    bodyHtml: `${escapeHtml(intro)}<br><br>${ctx.lines.map(escapeHtml).join("<br>")}`,
+    bodyHtml: `${escapeHtml(intro)}<br><br>${ctx.lines.map(escapeHtml).join("<br><br>")}`,
     text: [intro, "", ...ctx.lines].join("\n"),
     footNoteHtml: "Internal alert for RelayRunner operators.",
   });

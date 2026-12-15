@@ -26,6 +26,7 @@ import { sweepUnroutable } from "./alerts/routing-issues.ts";
 import { sweepRunners } from "./alerts/runner-issues.ts";
 import { alertWorkspaces } from "./alerts/workspace-alerts.ts";
 import { sweepPicks } from "./routing/pick-sweep.ts";
+import { settleUnfinishedJobs } from "./ingest/unfinished-jobs.ts";
 import { enqueueSignalRollups } from "./reports/signals.ts";
 import { sweepProviderHealth } from "./routing/provider-health.ts";
 import {
@@ -61,7 +62,7 @@ export { EvaluationWorkflow } from "./workflows/evaluation.ts";
 // Match the second, third and fourth entries of triggers.crons in wrangler.jsonc.
 const USAGE_CRON = "*/15 * * * *";
 const PRICE_CRON = "30 6 * * *";
-const DIGEST_CRON = "0 13 * * *";
+const DIGEST_CRON = "20 13 * * *";
 
 // The 15-minute cron's workspace checks, then the health alerts that are due. The checks finish
 // first, so a runner that came back online stays quiet.
@@ -99,7 +100,8 @@ export default {
   },
   // Every 15 minutes: queue a read of each org's Actions usage from GitHub billing (#116), rescue
   // stuck relay jobs, queue a sweep for leftover pick runners, end routed jobs the Router lost
-  // track of (src/routing/pick-sweep.ts), check which hosted provider runner types stopped picking up jobs
+  // track of (src/routing/pick-sweep.ts), ask GitHub about jobs whose finishing webhook never came
+  // (src/ingest/unfinished-jobs.ts), check which hosted provider runner types stopped picking up jobs
   // (src/routing/provider-health.ts), and post the
   // window's rolled-up operator pings to Slack (src/operator/operator-pings.ts) and its product events to PostHog
   // (src/operator/product-events.ts), check shared runners and unroutable jobs for their
@@ -123,6 +125,7 @@ export default {
           ...healthAlertTasks(env, db, at),
           pollActionsUsage: pollActionsUsage(env, at),
           sweepPicks: sweepPicks(env),
+          settleUnfinishedJobs: settleUnfinishedJobs(env, at.getTime()),
           sendOperatorPings: sendOperatorPings(env, at),
           pingOutsizedWorkspaces: pingOutsizedWorkspaces(env, db, at),
           sendProductEvents: sendProductEvents(env, at),

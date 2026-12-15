@@ -230,6 +230,12 @@ export const ERRORS = {
   },
   FLAGSHIP_UNAVAILABLE: { status: 502, message: "Cloudflare Flagship didn't answer." },
 
+  // Email (apps/api/src/email.ts)
+  EMAIL_NOT_SENT: {
+    status: 502,
+    message: "The email didn't go out. Nothing was recorded, so you can try again.",
+  },
+
   // Stripe
   STRIPE_NOT_CONFIGURED: { status: 503, message: "Payments aren't set up yet." },
   STRIPE_PRICE_MISSING: {

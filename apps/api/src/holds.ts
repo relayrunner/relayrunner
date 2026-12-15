@@ -49,6 +49,21 @@ function spendableSql(workspaceId: string) {
       where ${table.workspaceId} = ${workspaceId} and ${table.state} = 'active')`;
 }
 
+/** The labels of the workspace's queue-time routes still holding money (src/durable-objects/provider-runner.ts). */
+export async function routeHoldLabels(db: Db, workspaceId: string): Promise<string[]> {
+  const rows = await db
+    .select({ label: table.label })
+    .from(table)
+    .where(
+      and(
+        eq(table.workspaceId, workspaceId),
+        eq(table.state, "active"),
+        sql`${table.requestId} like 'route:%'`,
+      ),
+    );
+  return rows.map((row) => row.label);
+}
+
 /** What a new lease can use: the balance minus active holds, in micros. */
 export async function spendableMicros(db: Db, workspaceId: string): Promise<number> {
   const [row] = await db.all<{ spendable: number }>(
@@ -104,11 +119,20 @@ export async function closeHold(
   state: "settled" | "released",
   at: number,
 ): Promise<void> {
-  await db
+  await closeHoldQuery(db, requestId, state, at);
+}
+
+/** closeHold as a statement, for a db.batch. Touches only an active hold, so it's safe to repeat. */
+export const closeHoldQuery = (
+  db: Db,
+  requestId: string,
+  state: "settled" | "released",
+  at: number,
+) =>
+  db
     .update(table)
     .set({ state, closedAt: new Date(at) })
     .where(and(eq(table.requestId, requestId), eq(table.state, "active")));
-}
 
 /** Releases every hold still active HOLD_SWEEP_MS after it was placed. Answers how many. */
 export async function sweepHolds(db: Db, now: number): Promise<number> {
@@ -129,3 +153,19 @@ export async function holdFits(db: Db, workspaceId: string, provider: string, at
   if (amount === null) return false;
   return (await spendableMicros(db, workspaceId)) >= amount;
 }
+
+/**
+ * Moves a still-active hold to another key: a route's hold, placed at the pick, becomes the hold
+ * of the request started when its job queues. False when there was no active hold to move.
+ */
+export async function moveHold(db: Db, from: string, to: string): Promise<boolean> {
+  const moved = await db
+    .update(table)
+    .set({ requestId: to })
+    .where(and(eq(table.requestId, from), eq(table.state, "active")))
+    .returning({ requestId: table.requestId });
+  return moved.length > 0;
+}
+
+/** The key of the hold a queue-time route places at the pick, before any request exists. */
+export const routeHoldId = (label: string) => `route:${label}`;

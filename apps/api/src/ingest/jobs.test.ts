@@ -8,7 +8,7 @@ import type { Env } from "../env.ts";
 import { type ActivityPage, type GithubActor, activityCursor } from "@relayrunner/activity";
 import * as testing from "../testing.ts";
 import { processWebhook } from "./webhook-queue.ts";
-import { runningJobs, startedJobStatus } from "./jobs.ts";
+import { recordJobStateFromGitHub, runningJobs, startedJobStatus } from "./jobs.ts";
 import { recordPick } from "../routing/route-decisions.ts";
 import { decideRoute } from "../routing/routing.ts";
 
@@ -941,5 +941,54 @@ describe("Activity: who started a job", () => {
         },
       },
     ]);
+  });
+});
+
+describe("recordJobStateFromGitHub", () => {
+  test("moves a job whose webhooks never came forward, and never rewinds one", async () => {
+    const { installationId, runId } = await connectedWorkspace();
+    const db = createDb(env.DB);
+    const row = (id: number, status: string, conclusion: string | null = null) => ({
+      id,
+      installationId,
+      repositoryId: 55,
+      repositoryFullName: "acme/app",
+      runId,
+      runAttempt: 1,
+      kind: "pick" as const,
+      name: "pick",
+      labels: ["relayrunner"],
+      headSha: "abc",
+      status,
+      conclusion,
+      githubCreatedAt: new Date(),
+    });
+    await db
+      .insert(schema.workflowJob)
+      .values([row(runId + 1, "queued"), row(runId + 2, "completed", "failure")]);
+    const github = {
+      status: "completed",
+      conclusion: "success",
+      runnerName: "relayrunner-pick-1",
+      startedAt: "2026-12-14T20:07:18Z",
+      completedAt: "2026-12-14T20:07:19Z",
+    };
+
+    await recordJobStateFromGitHub(db, runId + 1, github);
+    await recordJobStateFromGitHub(db, runId + 2, { ...github, status: "in_progress" });
+    // Not stored: nothing is written.
+    await recordJobStateFromGitHub(db, runId + 3, github);
+
+    const rows = await db
+      .select()
+      .from(schema.workflowJob)
+      .where(eq(schema.workflowJob.runId, runId))
+      .orderBy(schema.workflowJob.id);
+    expect(rows.map((r) => [r.status, r.conclusion, r.runnerName])).toEqual([
+      ["completed", "success", "relayrunner-pick-1"],
+      ["completed", "failure", null],
+    ]);
+    expect(rows[0]!.completedAt).toEqual(new Date("2026-12-14T20:07:19Z"));
+    expect(await startedJobStatus(db, runId + 1)).toBe("completed");
   });
 });

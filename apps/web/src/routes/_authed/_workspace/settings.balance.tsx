@@ -26,6 +26,7 @@ import {
   formatSignedMicros,
   type LedgerCharge,
   type LedgerEntry,
+  type LedgerHold,
   type LedgerTopUp,
   readBalance,
   readLedger,
@@ -93,6 +94,11 @@ function BalanceCard({ balance }: { balance: Balance }) {
           <CardTitle className="text-2xl font-semibold tabular-nums">
             {formatMicros(balance.balanceMicros)}
           </CardTitle>
+          {balance.heldMicros > 0 && (
+            <p className="text-sm text-muted-foreground tabular-nums">
+              {`${formatMicros(balance.heldMicros)} held · ${formatMicros(balance.spendableMicros)} available`}
+            </p>
+          )}
           {balance.balanceMicros < 0 && (
             <p className="max-w-md text-sm text-muted-foreground">
               Your balance is below zero because a job's charge came to more than was left on it.
@@ -220,7 +226,7 @@ function LedgerCard({ first }: { first: BalanceLedger }) {
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-3 px-4">
-        {shown.length === 0 ? (
+        {shown.length === 0 && first.held.length === 0 ? (
           <p className="text-sm text-muted-foreground">
             No transactions yet. A top-up shows here once Stripe confirms it, and each job a partner
             runner takes shows once the provider reports its usage.
@@ -236,6 +242,9 @@ function LedgerCard({ first }: { first: BalanceLedger }) {
               </TableRow>
             </TableHeader>
             <TableBody>
+              {first.held.map((hold) => (
+                <HeldRow key={`hold.${hold.id}`} hold={hold} />
+              ))}
               {shown.map((entry) => (
                 <LedgerRow key={ledgerKey(entry)} entry={entry} />
               ))}
@@ -287,6 +296,42 @@ function LedgerRow({ entry }: { entry: LedgerEntry }) {
       <TableCell className="text-right whitespace-nowrap text-muted-foreground tabular-nums">
         {formatMicros(entry.balanceAfterMicros)}
       </TableCell>
+    </TableRow>
+  );
+}
+
+/** Money set aside for a partner runner that hasn't finished. It isn't on the balance yet. */
+function HeldRow({ hold }: { hold: LedgerHold }) {
+  const { run } = hold;
+  return (
+    <TableRow className="text-muted-foreground">
+      <TableCell className="whitespace-nowrap">{formatDateTime(hold.createdAt)}</TableCell>
+      <TableCell className="max-w-64">
+        <span className="flex items-center gap-2">
+          <ProviderMark provider={hold.provider} />
+          <span className="grid min-w-0 leading-tight">
+            {run ? (
+              <RunLink
+                run={run}
+                job={run.jobId ?? undefined}
+                className="truncate text-foreground hover:underline"
+              >
+                {run.jobName ?? run.repository}
+              </RunLink>
+            ) : (
+              <span>Waiting for the job</span>
+            )}
+            <span className="truncate text-xs">{providerStyle(hold.provider).name}</span>
+          </span>
+        </span>
+      </TableCell>
+      <TableCell className="text-right whitespace-nowrap tabular-nums">
+        <span className="grid leading-tight">
+          <span>{formatSignedMicros(0 - hold.amountMicros)}</span>
+          <span className="text-xs">Held</span>
+        </span>
+      </TableCell>
+      <TableCell />
     </TableRow>
   );
 }

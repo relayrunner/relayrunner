@@ -9,6 +9,7 @@ import type {
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import { and, desc, eq, inArray, isNull, type SQL, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
+import type { WorkflowJobState } from "../github/actions-api.ts";
 import type { InstallationLookup } from "../github/installations.ts";
 import { routeIdFromLabels } from "../routing/routing.ts";
 
@@ -84,6 +85,29 @@ export async function recordWorkflowJob(
       setWhere: sql`${rank(sql`${table.status}`)} <= ${rank(sql`excluded.status`)}`,
     });
   return true;
+}
+
+/**
+ * Saves what GitHub answered about a stored job when we had to ask it, because its in_progress or
+ * completed webhook never came. Without this the row stays 'queued' and every sweep rescues it again
+ * (and asks GitHub again) until it ages out. Only moves the row forward, like a webhook would, and
+ * keeps whatever a webhook already filled in. A job that isn't stored is left alone.
+ */
+export async function recordJobStateFromGitHub(db: Db, jobId: number, state: WorkflowJobState) {
+  if (state.status !== "in_progress" && state.status !== "completed") return;
+  await db
+    .update(table)
+    .set({
+      status: state.status,
+      conclusion: sql`coalesce(${table.conclusion}, ${state.conclusion})`,
+      runnerName: sql`coalesce(${table.runnerName}, ${state.runnerName})`,
+      startedAt: sql`coalesce(${table.startedAt}, ${parseDate(state.startedAt)?.getTime() ?? null})`,
+      completedAt: sql`coalesce(${table.completedAt}, ${parseDate(state.completedAt)?.getTime() ?? null})`,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(eq(table.id, jobId), sql`${rank(sql`${table.status}`)} < ${rank(sql`${state.status}`)}`),
+    );
 }
 
 /**

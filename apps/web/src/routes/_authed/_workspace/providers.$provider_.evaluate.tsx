@@ -36,7 +36,7 @@ function EvaluateView({ provider }: { provider: string }) {
   const info = providerInfo(provider);
   usePageTitle(`Evaluate ${info.name}`);
   return (
-    <section className="grid max-w-5xl gap-8">
+    <section className="grid gap-8">
       <Link
         to="/providers/$provider"
         params={{ provider }}

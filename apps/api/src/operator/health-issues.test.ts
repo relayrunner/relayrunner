@@ -2,7 +2,10 @@ import { expect, test } from "vitest";
 import { createDb } from "../db/index.ts";
 import {
   alertLine,
+  type HealthAlert,
   type HealthIssueKind,
+  lastedFor,
+  operatorAudience,
   recordOutcomes,
   runCronTasks,
   takeHealthAlerts,
@@ -30,8 +33,8 @@ test("a cron task alerts on its third failure, reminds twice over a week, and on
   await fail(2, new Error("Status 403."));
   const [alert] = await takeHealthAlerts(db, at(2));
   expect(alert).toMatchObject({ key: "cron:sync", state: "failing", reminder: false, failures: 3 });
-  expect(alertLine(alert!)).toBe(
-    `cron:sync failed 3 times in a row since ${at(0).toISOString()}: Status 403.`,
+  expect(alertLine(alert!, undefined, at(2))).toBe(
+    "cron:sync failed 3 times in a row over 2 hours: Status 403.",
   );
   // First reminder 2 days on, the last 4 days after that, then nothing however long it stays broken.
   await fail(3);
@@ -44,7 +47,11 @@ test("a cron task alerts on its third failure, reminds twice over a week, and on
   await fail(200);
   expect(await takeHealthAlerts(db, at(1000))).toEqual([]);
   await pass(1001);
-  expect(await takeHealthAlerts(db, at(1001))).toMatchObject([{ state: "cleared" }]);
+  const [cleared] = await takeHealthAlerts(db, at(1001));
+  expect(cleared).toMatchObject({ state: "cleared", until: at(1001) });
+  expect(alertLine(cleared!, { name: "The sync cron task" })).toBe(
+    "The sync cron task works again, after 41 days of failures.",
+  );
   // Cleared and told: gone.
   expect(await takeHealthAlerts(db, at(1002))).toEqual([]);
 });
@@ -79,4 +86,33 @@ test("cron tasks each record their own outcome and the first failure still throw
       runCronTasks(db, { good: Promise.resolve(), bad: Promise.reject(new Error("nope")) }),
     ).rejects.toThrow("nope");
   expect(await takeHealthAlerts(db)).toMatchObject([{ key: "cron:bad", error: "nope" }]);
+});
+
+test("how long something lasted reads in minutes, then hours, then days", () => {
+  expect(lastedFor(at(0), at(0))).toBe("1 minute");
+  expect(lastedFor(at(0), at(1.5))).toBe("90 minutes");
+  expect(lastedFor(at(0), at(2))).toBe("2 hours");
+  expect(lastedFor(at(0), at(49))).toBe("2 days");
+});
+
+test("operators get email only for our own failing work", () => {
+  const alert = (kind: HealthIssueKind, state: HealthAlert["state"]): HealthAlert => ({
+    key: kind,
+    kind,
+    state,
+    reminder: false,
+    failures: 1,
+    since: at(0),
+    error: "boom",
+  });
+  for (const kind of ["cron", "task", "relays", "lost"] as const) {
+    expect(operatorAudience(alert(kind, "failing"))).toEqual({ slack: true, email: true });
+    expect(operatorAudience(alert(kind, "cleared"))).toEqual({ slack: true, email: false });
+  }
+  // A workspace's own integration or machine: its owners were emailed.
+  expect(operatorAudience(alert("offline", "failing"))).toEqual({ slack: false, email: false });
+  for (const kind of ["integration", "machine"] as const) {
+    expect(operatorAudience(alert(kind, "failing"))).toEqual({ slack: true, email: false });
+    expect(operatorAudience(alert(kind, "cleared"))).toEqual({ slack: false, email: false });
+  }
 });

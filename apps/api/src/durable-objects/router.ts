@@ -175,6 +175,7 @@ import {
   type HeldSlots,
   type JobStarters,
   type MachinePick,
+  type ProviderRefusal,
   type QueuedJob,
   type Rerun,
   type Route,
@@ -1185,6 +1186,14 @@ export class Router extends DurableObject<Env> {
       ]);
   }
 
+  /**
+   * What an API provider answered when a ProviderRunner asked it for a runner at queue time,
+   * counted toward the provider's backoff, which the pick checks before routing to it.
+   */
+  async providerAnswered(provider: string, refused: ProviderRefusal | null) {
+    this.providerBackoff.record(provider, refused);
+  }
+
   /** The machines the Router skips now, by machine id, for the Runners page. */
   async unhealthyMachines(): Promise<Record<string, UnhealthyMachine>> {
     const skipped: Record<string, UnhealthyMachine> = {};
@@ -1978,10 +1987,8 @@ export class Router extends DurableObject<Env> {
       const runners = this.env.PROVIDER_RUNNER;
       if (job.batch || !runners) return null;
       return apiProviderPick(this.env, db, key, { ...job, runAttempt: job.runAttempt ?? 1 }, cpus, {
-        // The workspace's shared token, held right here.
-        token: async (installationId) =>
-          (await installationTokenWithExpiry(this.env, installationId)).token,
-        start: (picked, runner) => runners.getByName(picked.label).start(picked, runner),
+        // The provider is asked once GitHub queues the job, by the label's ProviderRunner.
+        route: (picked) => runners.getByName(picked.label).route(picked),
         backoff: this.providerBackoff,
         fits: (provider, workspace) => holdFits(db, workspace, provider, Date.now()),
       });

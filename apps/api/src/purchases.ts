@@ -53,5 +53,9 @@ export function purchaseRow(input: {
  * covers a write D1 applied but reported as failed. Throws when D1 fails, so the caller retries.
  */
 export async function writePurchase(db: Db, row: PurchaseRow) {
-  await db.insert(table).values(row).onConflictDoNothing({ target: table.requestId });
+  await insertPurchase(db, row);
 }
+
+/** The purchase insert as a statement, for a db.batch. Safe to repeat, like writePurchase. */
+export const insertPurchase = (db: Db, row: PurchaseRow) =>
+  db.insert(table).values(row).onConflictDoNothing({ target: table.requestId });

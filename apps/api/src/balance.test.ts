@@ -145,6 +145,7 @@ describe("crediting a top-up", () => {
       balanceMicros: 25_000_000,
       heldMicros: 0,
       spendableMicros: 25_000_000,
+      lowFor: [],
       minTopUpUsd: 1,
       maxTopUpUsd: 500,
     });
@@ -152,6 +153,7 @@ describe("crediting a top-up", () => {
       await testing.call(env, "/balance/ledger", cookie)
     ).json()) as BalanceLedger;
     expect(ledger).toEqual({
+      held: [],
       entries: [
         {
           kind: "top-up",
@@ -505,7 +507,60 @@ describe("GET /api/balance/ledger", () => {
   test("an empty ledger", async () => {
     const { cookie } = await testing.signIn(env);
     const { cookie: active } = await testing.createWorkspace(env, cookie, "empty", "empty");
-    expect(await page(active)).toEqual({ entries: [], next: null });
+    expect(await page(active)).toEqual({ held: [], entries: [], next: null });
+  });
+
+  test("lists active holds on the first page only, with their run once the runner was asked for", async () => {
+    const { cookie } = await testing.signIn(env);
+    const { cookie: active, workspace } = await testing.createWorkspace(
+      env,
+      cookie,
+      "held",
+      "held",
+    );
+    for (let i = 0; i < 30; i++)
+      await charge(workspace.id, `held-${String(i).padStart(2, "0")}`, i);
+    const hold = (requestId: string, minutesLater: number, state = "active") =>
+      env.DB.prepare(
+        `insert into balance_hold (request_id, workspace_id, provider, label, amount_micros, state,
+          created_at) values (?, ?, 'mock', 'relayrunner-mock-x', 396000, ?, ?)`,
+      ).bind(requestId, workspace.id, state, at + minutesLater * 60_000);
+    await env.DB.batch([
+      // Asked for a runner: its request names the run.
+      hold("held-29", 29),
+      // Routed, and GitHub hasn't queued the job yet.
+      hold("route:relayrunner-mock-y", 40),
+      hold("held-28", 28, "settled"),
+      hold("held-27", 27, "released"),
+    ]);
+
+    const first = await page(active);
+    expect(first.held).toEqual([
+      {
+        id: "route:relayrunner-mock-y",
+        createdAt: new Date(at + 40 * 60_000).toISOString(),
+        amountMicros: 396_000,
+        provider: "mock",
+        run: null,
+      },
+      {
+        id: "held-29",
+        createdAt: new Date(at + 29 * 60_000).toISOString(),
+        amountMicros: 396_000,
+        provider: "mock",
+        run: {
+          repositoryId: 501,
+          repository: "acme/api",
+          runId: 9001,
+          runAttempt: 2,
+          jobId: null,
+          jobName: null,
+        },
+      },
+    ]);
+    // Holds aren't entries: the running balance leaves them out.
+    expect(first.entries[0]!.balanceAfterMicros).toBe(-30 * 5400);
+    expect((await page(active, first.next!)).held).toEqual([]);
   });
 
   test("refuses a cursor it didn't write", async () => {
