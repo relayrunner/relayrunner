@@ -1,12 +1,3 @@
-import {
-  CLIENT_CAPABILITIES_META_KEY,
-  type ClientCapabilities,
-  type InputRequiredResult,
-  inputRequired,
-  inputResponse,
-  isInputRequiredResult,
-  type ServerContext,
-} from "@modelcontextprotocol/server";
 import { AppError, describeError } from "@relayrunner/errors";
 import { z } from "zod";
 import type { Workspace, WorkspaceApi } from "./api.ts";
@@ -18,12 +9,10 @@ type Result = { content: { type: "text"; text: string }[]; isError?: boolean };
 
 // API errors, and calls the model can fix itself (such as naming a workspace), come back as tool
 // errors the model can read and act on, not protocol errors: the message, then the code. Answers
-// are unindented JSON: every byte counts against the client's tool-result cap. A question for the
-// person (confirmFirst) goes out as it is.
-export async function answer(read: () => Promise<unknown>): Promise<Result | InputRequiredResult> {
+// are unindented JSON: every byte counts against the client's tool-result cap.
+export async function answer(read: () => Promise<unknown>): Promise<Result> {
   try {
     const value = await read();
-    if (isInputRequiredResult(value)) return value;
     return { content: [{ type: "text", text: JSON.stringify(value) }] };
   } catch (error) {
     if (!(error instanceof AppError)) throw error;
@@ -61,48 +50,6 @@ export function findNamed<T extends { id: string; name: string }>(
   });
 }
 
-/**
- * Asks the person before a change that stops or drops something, on clients that can show a
- * form (MCP elicitation). Answers nothing when the change may go ahead, the question to send, or
- * what to tell the model when the person says no. Only the 2026-07-28 revision can ask: it sends
- * the question as the call's answer and the client calls again with the reply. The 2025 path here
- * answers plain JSON with no way to ask mid-call, so there the tool annotations and the server
- * instructions still ask the client to check first. The reply comes from the client, like the
- * call itself: this is a check for the person, not an authorization (the API does that). `asks` is
- * ToolContext.asksFirst for the call's workspace: false where the person turned the question off.
- */
-export function confirmFirst(ctx: ServerContext, message: string, asks: boolean) {
-  if (!asks) return;
-  // The SDK types the envelope as {}, though it carries these keys.
-  const envelope = ctx.mcpReq.envelope as Record<string, unknown> | undefined;
-  const declared = envelope?.[CLIENT_CAPABILITIES_META_KEY] as ClientCapabilities | undefined;
-  const elicitation = declared?.elicitation;
-  // `elicitation: {}` means form mode; a client may also declare only URL mode.
-  if (!elicitation || (elicitation.url && !elicitation.form)) return;
-  const reply = inputResponse(ctx.mcpReq.inputResponses, "confirm");
-  if (reply.kind === "missing") {
-    return inputRequired({
-      inputRequests: {
-        confirm: inputRequired.elicit({
-          message,
-          requestedSchema: { type: "object", properties: {} },
-        }),
-      },
-    });
-  }
-  if (reply.kind === "elicit" && reply.action === "accept") return;
-  if (reply.kind === "elicit" && reply.action === "decline") {
-    return { changed: false, message: "The person said no, so nothing changed." };
-  }
-  // Cancelled, or an answer we can't read: often an app where nobody can answer, such as a cloud
-  // or background session (Claude Code's headless mode cancels a question it can't show).
-  return {
-    changed: false,
-    message:
-      "Nobody answered the question, so nothing changed. If nobody can answer questions in this session, ask the person to turn off Ask before each change for this agent in RelayRunner's Settings → Agents.",
-  };
-}
-
 export interface ToolContext {
   request: WorkspaceApi;
   workspaces: Workspace[];
@@ -110,14 +57,6 @@ export interface ToolContext {
   workspaceId: (workspace: string | undefined) => string;
   /** A /workspaces/:id path, for the workspace a call names. */
   workspacePath: (workspace: string | undefined, path: string) => string;
-  /** The name of the workspace a call names, for questions to the person. */
-  workspaceName: (workspace: string | undefined) => string;
-  /**
-   * Whether a change in the workspace a call names asks the person first (confirmFirst). Off only
-   * where they turned Ask before each change off for this agent in Settings → Agents. A call that
-   * names no workspace among several asks unless every workspace has it off.
-   */
-  asksFirst: (workspace: string | undefined) => boolean;
 }
 
 export function toolContext(request: WorkspaceApi, workspaces: Workspace[]): ToolContext {
@@ -137,10 +76,5 @@ export function toolContext(request: WorkspaceApi, workspaces: Workspace[]): Too
     workspaceId,
     workspacePath: (workspace, path) =>
       `/workspaces/${encodeURIComponent(workspaceId(workspace))}/${path}`,
-    workspaceName: (workspace) => named(workspace).name,
-    asksFirst: (workspace) =>
-      workspace
-        ? named(workspace).askFirst !== false
-        : workspaces.some((w) => w.askFirst !== false),
   };
 }

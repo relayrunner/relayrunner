@@ -409,24 +409,6 @@ const ANSWERS: [RegExp, Answer][] = [
   [/^\/workspaces\/[^/]+\/retry-settings$/, () => DEFAULT_RETRY_SETTINGS],
   [/^\/workspaces\/[^/]+\/ai$/, () => ({ offAt: null, saved: true })],
   [/^\/workspaces\/[^/]+\/provider-health$/, () => sampleHealth()],
-  // One connected agent with Allow changes on, so Settings → Agents shows both switches.
-  [
-    /^\/agents$/,
-    () => ({
-      mcpUrl: "https://agents.relayrunner.dev/mcp",
-      agents: [
-        {
-          id: "sample-agent",
-          clientName: "Claude Code",
-          clientUri: null,
-          connectedAt: new Date(Date.now() - 3 * DAY_MS).toISOString(),
-          canWrite: true,
-          askFirst: true,
-          platform: null,
-        },
-      ],
-    }),
-  ],
   // Every flag on, to show what's behind them.
   [/^\/flags$/, () => allFlags(true)],
   // `localStorage["rr-status-preview"] = "degraded"` (or downtime, maintenance) previews the banner,

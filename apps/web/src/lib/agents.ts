@@ -8,8 +8,6 @@ export type ConnectedAgent = {
   connectedAt: string;
   // Whether it may change settings in this workspace (Allow changes).
   canWrite: boolean;
-  // Whether each change asks the person in the chat first (Ask before each change).
-  askFirst: boolean;
   // A trusted agent platform (POST /agents/platforms): the issuer its agents' grants are signed by,
   // and the id they send as aud_tenant when that issuer is trusted more than once.
   platform: { id: string; issuer: string } | null;
@@ -20,18 +18,12 @@ export function listAgents() {
   return api<{ mcpUrl: string; agents: ConnectedAgent[] }>("/agents");
 }
 
-/**
- * Allow changes (`enabled`): lets the agent change routing settings in the active workspace, or
- * stops it. Ask before each change (`askFirst`): whether it asks you in the chat first.
- */
-export function setAgentChanges(id: string, changes: { enabled?: boolean; askFirst?: boolean }) {
-  return api<{ canWrite: boolean; askFirst: boolean }>(
-    `/agents/${encodeURIComponent(id)}/changes`,
-    {
-      method: "PUT",
-      body: JSON.stringify(changes),
-    },
-  );
+/** Allow changes: lets the agent change routing settings in the active workspace, or stops it. */
+export function setAgentChanges(id: string, enabled: boolean) {
+  return api<{ canWrite: boolean }>(`/agents/${encodeURIComponent(id)}/changes`, {
+    method: "PUT",
+    body: JSON.stringify({ enabled }),
+  });
 }
 
 /** Trusts an agent platform: its agents sign in without a person and act as you, here. */

@@ -167,8 +167,8 @@ describe("agent sign-in", () => {
       agent: { workspaces: { id: string; name: string }[] };
     };
     expect(me.agent.workspaces).toEqual([
-      { id: first.id, name: "First", canWrite: false, askFirst: true },
-      { id: second.id, name: "Second", canWrite: false, askFirst: true },
+      { id: first.id, name: "First", canWrite: false },
+      { id: second.id, name: "Second", canWrite: false },
     ]);
 
     // With two workspaces, a request has to say which.
@@ -612,45 +612,6 @@ describe("agent changes", () => {
       json({ size: 2 }),
     );
     expect(off.status).toBe(403);
-  });
-
-  test("ask the person first until they turn that off, which only they can", async () => {
-    const { jar, access_token, listed, agentId } = await connected("ask-first");
-    expect(listed).toMatchObject({ agents: [{ askFirst: true }] });
-    const workspaces = async () =>
-      (
-        (await (await asAgent("/me", access_token)).json()) as {
-          agent: { workspaces: { canWrite: boolean; askFirst: boolean }[] };
-        }
-      ).agent.workspaces;
-    expect(await workspaces()).toEqual([expect.objectContaining({ askFirst: true })]);
-
-    const quiet = await testing.call(
-      env,
-      `/agents/${agentId}/changes`,
-      jar,
-      { askFirst: false },
-      "PUT",
-    );
-    expect(await quiet.json()).toEqual({ canWrite: false, askFirst: false });
-    expect(await workspaces()).toEqual([
-      expect.objectContaining({ canWrite: false, askFirst: false }),
-    ]);
-    expect((await settingsActivity(jar))[0]).toMatchObject({
-      type: "settings.agent_ask_first",
-      data: { via: "dashboard", client: "Test agent", enabled: false },
-    });
-
-    // The agent's own token can't reach the switch.
-    const itself = await asAgent(
-      `/agents/${agentId}/changes`,
-      access_token,
-      json({ askFirst: true }),
-    );
-    expect(itself.status).toBeGreaterThanOrEqual(400);
-    expect((await testing.call(env, `/agents/${agentId}/changes`, jar, {}, "PUT")).status).toBe(
-      400,
-    );
   });
 
   test("change only their own person's emails, within the grant", async () => {
