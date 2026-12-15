@@ -35,10 +35,17 @@ import {
   githubAccountOf,
   type JobEvidence,
   receiptRow,
-  writeReceipt,
+  insertReceipt,
 } from "../receipts.ts";
-import { closeHold, holdAmount, moveHold, placeHold, routeHoldId } from "../holds.ts";
-import { purchaseRow, writePurchase } from "../purchases.ts";
+import {
+  closeHold,
+  closeHoldQuery,
+  holdAmount,
+  moveHold,
+  placeHold,
+  routeHoldId,
+} from "../holds.ts";
+import { insertPurchase, purchaseRow } from "../purchases.ts";
 import type { SandboxSpec } from "../sandboxes/adapter.ts";
 
 // A runner the provider accepted has this long to come online in GitHub with its job. A label with
@@ -752,9 +759,9 @@ export class ProviderRunner extends DurableObject<Env> {
     }));
   }
 
-  // Writes the purchase for every runner, then the receipt for a runner that took its job.
-  // Repeating either is safe (the request id is the key), so both are retried with backoff until
-  // they land, however long that takes.
+  // Writes the purchase for every runner, the receipt for a runner that took its job, and closes
+  // the hold, all in one batch. Repeating it is safe (the request id is the key), so it's retried
+  // with backoff until it lands, however long that takes.
   private async tryReceipt(job: LabelJob, request: Request, now: number) {
     const pending = request.receipt!;
     const db = createDb(this.env.DB);
@@ -789,7 +796,10 @@ export class ProviderRunner extends DurableObject<Env> {
         held ?? Infinity,
         quoted && priced ? chargeMicros(priced.billedSeconds, quoted.microsPerMinute) : Infinity,
       );
-      const sold = priced && priced.amountMicros > cap ? { ...priced, amountMicros: cap } : priced;
+      const sold =
+        priced && priced.amountMicros > cap
+          ? { ...priced, amountMicros: cap, preCapMicros: priced.amountMicros }
+          : priced;
       if (priced && sold && sold.amountMicros < priced.amountMicros)
         log.warn("provider_api.charge_capped", "a charge was capped at its hold or quoted rate", {
           ...ids(job, request),
@@ -799,9 +809,13 @@ export class ProviderRunner extends DurableObject<Env> {
           chargedMicros: sold.amountMicros,
         });
       if (bought && (sold || !charged)) {
-        await writePurchase(db, bought);
-        if (sold) await writeReceipt(db, sold);
-        await closeHold(db, request.requestId, sold ? "settled" : "released", now);
+        // One batch, so the purchase, the receipt and the hold close land together or not at all.
+        // Each statement is safe to repeat, so a retry after a failed batch is too.
+        await db.batch([
+          insertPurchase(db, bought),
+          ...(sold ? [insertReceipt(db, sold)] : []),
+          closeHoldQuery(db, request.requestId, sold ? "settled" : "released", now),
+        ]);
         log.info("provider_api.receipt", "recorded a provider runner", {
           ...ids(job, request),
           rate: bought.rate,

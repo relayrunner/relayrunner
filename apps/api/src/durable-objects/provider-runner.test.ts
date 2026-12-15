@@ -35,13 +35,14 @@ vi.mock("../receipts.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../receipts.ts")>();
   return {
     ...actual,
-    // Fails the next `receipts.fail` writes, as a D1 outage would.
-    writeReceipt: async (...args: Parameters<typeof actual.writeReceipt>) => {
+    // Fails the next `receipts.fail` inserts when D1 runs them (a NOT NULL violation), so the
+    // statements batched beside it roll back, as they would in a D1 outage.
+    insertReceipt: (...[db, row]: Parameters<typeof actual.insertReceipt>) => {
       if (receipts.fail > 0) {
         receipts.fail--;
-        throw new Error("D1 is unavailable");
+        return actual.insertReceipt(db, { ...row, workspaceId: null as never });
       }
-      return actual.writeReceipt(...args);
+      return actual.insertReceipt(db, row);
     },
   };
 });
@@ -50,13 +51,13 @@ vi.mock("../purchases.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../purchases.ts")>();
   return {
     ...actual,
-    // Fails the next `purchases.fail` writes, as a D1 outage would.
-    writePurchase: async (...args: Parameters<typeof actual.writePurchase>) => {
+    // Fails the next `purchases.fail` inserts when D1 runs them, like insertReceipt above.
+    insertPurchase: (...[db, row]: Parameters<typeof actual.insertPurchase>) => {
       if (purchases.fail > 0) {
         purchases.fail--;
-        throw new Error("D1 is unavailable");
+        return actual.insertPurchase(db, { ...row, workspaceId: null as never });
       }
-      return actual.writePurchase(...args);
+      return actual.insertPurchase(db, row);
     },
   };
 });
@@ -385,6 +386,19 @@ describe("ProviderRunner", () => {
     expect(state.alarm()).toBeNull();
   });
 
+  test("a receipt D1 refuses leaves no purchase and keeps the hold, until all three land together", async () => {
+    receipts.fail = 1;
+    await runToUsage();
+    expect(await purchases_()).toEqual([]);
+    expect(await receipts_()).toEqual([]);
+    expect(await holds_()).toEqual([expect.objectContaining({ state: "active" })]);
+    at(state.alarm()!);
+    await runner.alarm();
+    expect(await purchases_()).toHaveLength(1);
+    expect(await receipts_()).toHaveLength(1);
+    expect(await holds_()).toEqual([expect.objectContaining({ state: "settled" })]);
+  });
+
   test("never charges a runner whose job was cancelled or taken first", async () => {
     await start();
     await runner.completed(42, "cancelled", null);
@@ -452,7 +466,11 @@ describe("ProviderRunner", () => {
       api.runnerUsage.mockResolvedValue({ ...finalUsage, billed_seconds: 3 * 60 * 60 });
       await runToUsage();
       expect(await receipts_()).toEqual([
-        expect.objectContaining({ billedSeconds: 3 * 60 * 60, amountMicros: held() }),
+        expect.objectContaining({
+          billedSeconds: 3 * 60 * 60,
+          amountMicros: held(),
+          preCapMicros: (await purchases_())[0]!.amountMicros,
+        }),
       ]);
       // The purchase is what the provider billed, whatever the customer was charged.
       expect((await purchases_())[0]!.amountMicros).toBeGreaterThan(held());

@@ -2550,6 +2550,9 @@ export const receipt = sqliteTable(
     microsPerMinute: integer("micros_per_minute").notNull(),
     // Millionths of a US dollar: billed seconds times the price a minute, rounded up.
     amountMicros: integer("amount_micros").notNull(),
+    // What the usage priced at before the charge was capped at the lease's hold or quoted rate.
+    // Null when no cap applied, so amount_micros is the uncapped price.
+    preCapMicros: integer("pre_cap_micros"),
     // The provider's start and end, from its usage report.
     usageStartedAt: integer("usage_started_at", { mode: "timestamp_ms" }),
     usageEndedAt: integer("usage_ended_at", { mode: "timestamp_ms" }),

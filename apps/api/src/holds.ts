@@ -119,11 +119,20 @@ export async function closeHold(
   state: "settled" | "released",
   at: number,
 ): Promise<void> {
-  await db
+  await closeHoldQuery(db, requestId, state, at);
+}
+
+/** closeHold as a statement, for a db.batch. Touches only an active hold, so it's safe to repeat. */
+export const closeHoldQuery = (
+  db: Db,
+  requestId: string,
+  state: "settled" | "released",
+  at: number,
+) =>
+  db
     .update(table)
     .set({ state, closedAt: new Date(at) })
     .where(and(eq(table.requestId, requestId), eq(table.state, "active")));
-}
 
 /** Releases every hold still active HOLD_SWEEP_MS after it was placed. Answers how many. */
 export async function sweepHolds(db: Db, now: number): Promise<number> {
