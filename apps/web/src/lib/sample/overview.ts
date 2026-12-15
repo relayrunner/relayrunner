@@ -5,7 +5,7 @@ import type {
   OverviewBucket,
   OverviewComparison,
   OverviewJob,
-  OverviewJobType,
+  OverviewJobTime,
   OverviewReport,
   OverviewSkipReason,
   OverviewTotals,
@@ -68,16 +68,129 @@ const JOBS: [string, string, string, number, number, number][] = [
   ["acme/web", "CI", "build", 1180, 168, 0.008],
 ];
 
-// Job types by billed minutes over 30 days, with their median job time (s) at the start of the
-// range and at its end.
-const TYPES: [string, number, number, number][] = [
-  ["build", 9800, 168, 141],
-  ["test", 8600, 214, 196],
-  ["e2e", 5200, 402, 351],
-  ["lint", 1900, 46, 38],
-  ["deploy", 1300, 95, 92],
-  ["other", 900, 60, 58],
+// About 40 jobs across six repos: repo, workflow, job, matrix legs per run, runs a weekday, its
+// usual median (s), and how it changed over the range. "drift" moves it by `pct` steadily over the
+// range; "recent" moves it by `pct` for the last `days` days.
+type Drift = ["flat"] | ["drift", number] | ["recent", number, number];
+type SampleJob = [string, string, string, number, number, number, Drift];
+const FLAT: Drift = ["flat"];
+const TIMED_JOBS: SampleJob[] = [
+  ["acme/web", "CI", "lint", 1, 30, 42, FLAT],
+  ["acme/web", "CI", "typecheck", 1, 30, 68, FLAT],
+  ["acme/web", "CI", "unit", 1, 30, 92, ["drift", -0.08]],
+  ["acme/web", "CI", "build", 1, 28, 168, FLAT],
+  // Twelve shards, one job. A slower test setup landed eight days ago.
+  ["acme/web", "CI", "e2e", 12, 20, 372, ["recent", 0.3, 8]],
+  ["acme/web", "CI", "bundle-size", 1, 28, 55, FLAT],
+  ["acme/web", "CI", "a11y", 1, 10, 140, FLAT],
+  ["acme/web", "Storybook", "storybook", 1, 10, 210, FLAT],
+  ["acme/web", "Preview", "deploy-preview", 1, 14, 190, FLAT],
+  ["acme/web", "Nightly", "e2e-full", 1, 1, 1800, FLAT],
+  ["acme/api", "Test", "integration", 1, 7, 270, ["drift", 0.36]],
+  ["acme/api", "Test", "unit", 1, 25, 75, FLAT],
+  ["acme/api", "Test", "contract-tests", 4, 6, 260, FLAT],
+  ["acme/api", "CI", "lint", 1, 25, 35, ["drift", 0.1]],
+  ["acme/api", "CI", "openapi-lint", 1, 20, 28, FLAT],
+  ["acme/api", "CI", "docker-image", 1, 7, 302, ["drift", -0.3]],
+  ["acme/api", "CI", "migrations-check", 1, 6, 120, FLAT],
+  ["acme/api", "Security", "codeql", 1, 3, 400, FLAT],
+  ["acme/api", "Load", "load-test", 1, 1, 900, FLAT],
+  ["acme/ios", "CI", "test-ios", 1, 4, 545, FLAT],
+  ["acme/ios", "CI", "build-simulator", 1, 5, 214, FLAT],
+  ["acme/ios", "CI", "snapshot-tests", 1, 4, 380, FLAT],
+  ["acme/ios", "CI", "lint-swift", 1, 8, 40, FLAT],
+  ["acme/ios", "Release", "build-ios-archive", 1, 2, 1120, FLAT],
+  ["acme/mobile", "CI", "android-build", 1, 9, 330, ["drift", -0.28]],
+  ["acme/mobile", "CI", "android-test", 3, 9, 280, FLAT],
+  ["acme/mobile", "CI", "lint", 1, 9, 50, FLAT],
+  ["acme/mobile", "CI", "detox-e2e", 4, 5, 600, FLAT],
+  ["acme/mobile", "Build iOS", "build-ios", 1, 3, 871, FLAT],
+  ["acme/infra", "Plan", "terraform-plan", 1, 6, 254, FLAT],
+  ["acme/infra", "Plan", "tflint", 1, 6, 30, FLAT],
+  ["acme/infra", "Plan", "policy-check", 1, 6, 45, FLAT],
+  ["acme/infra", "Plan", "cost-estimate", 1, 6, 60, FLAT],
+  ["acme/infra", "Deploy", "terraform-apply", 1, 2, 310, FLAT],
+  ["acme/docs", "CI", "build-site", 1, 8, 95, ["drift", -0.35]],
+  ["acme/docs", "CI", "link-check", 1, 8, 120, ["drift", 0.3]],
+  ["acme/docs", "CI", "spellcheck", 1, 8, 25, FLAT],
+  ["acme/docs", "CI", "screenshots", 1, 4, 200, FLAT],
+  ["acme/docs", "Preview", "preview", 1, 6, 80, FLAT],
+  ["acme/docs", "Release", "publish", 1, 1, 150, FLAT],
 ];
+const REPOS = [...new Set(TIMED_JOBS.map(([repo]) => repo))];
+
+// The fewest runs a job needs, in its baseline and in a bucket, to count.
+const MIN_RUNS = 5;
+
+/** Each job against its own median from before the range, as GET /api/overview works it out. */
+function sampleJobTime(starts: number[], bucketMs: number, to: number): OverviewJobTime {
+  const random = seededRandom(23);
+  const days = (starts.length * bucketMs) / DAY_MS;
+  const sums = starts.map(() => ({ weight: 0, change: 0 }));
+  let compared = 0;
+  let slower = 0;
+  let faster = 0;
+  let biggest: OverviewJobTime["biggestSlowdown"] = null;
+  TIMED_JOBS.forEach(([repository, workflow, job, legs, perDay, usual, drift]) => {
+    if (perDay * days * 0.77 < MIN_RUNS) return;
+    let weight = 0;
+    let change = 0;
+    let added = 0;
+    let latest: number | null = null;
+    starts.forEach((start, i) => {
+      // Weekdays busy, weekends quiet.
+      const weekday = new Date(start).getUTCDay();
+      const busy = bucketMs > DAY_MS ? 5.7 : weekday === 0 || weekday === 6 ? 0.35 : 1;
+      const runs = Math.round(perDay * busy * (0.85 + random() * 0.3));
+      if (runs < MIN_RUNS) return;
+      const along = starts.length > 1 ? i / (starts.length - 1) : 1;
+      const shift =
+        drift[0] === "drift"
+          ? drift[1] * along
+          : drift[0] === "recent" && start + bucketMs > to - drift[2] * DAY_MS
+            ? drift[1]
+            : 0;
+      const median = usual * (1 + shift) * (1 + (random() - 0.5) * 0.05);
+      const minutes = (runs * legs * median) / 60;
+      const ratio = median / usual - 1;
+      sums[i]!.weight += minutes;
+      sums[i]!.change += minutes * ratio;
+      weight += minutes;
+      change += minutes * ratio;
+      added += (runs * legs * (median - usual)) / 60;
+      latest = median - usual;
+    });
+    if (!weight) return;
+    compared++;
+    const mean = change / weight;
+    if (Math.abs(mean) >= 0.1 && Math.abs(mean * usual) >= 15) {
+      if (mean > 0) slower++;
+      else faster++;
+    }
+    if (added > 0 && latest !== null && (!biggest || added > biggest.addedMinutes))
+      biggest = {
+        repositoryId: REPOS.indexOf(repository) + 1,
+        repository,
+        workflow,
+        job,
+        addedMs: Math.round(latest * S),
+        addedMinutes: Math.round(added),
+      };
+  });
+  const weight = sum(sums, (b) => b.weight);
+  const pct = (fraction: number) => Math.round(fraction * 1000) / 10;
+  return {
+    points: starts.map((at, i) => ({
+      at,
+      changePct: sums[i]!.weight ? pct(sums[i]!.change / sums[i]!.weight) : null,
+    })),
+    overallChangePct: weight ? pct(sum(sums, (b) => b.change) / weight) : null,
+    compared,
+    slower,
+    faster,
+    biggestSlowdown: biggest,
+  };
+}
 
 const cents = (usd: number) => Math.round(usd * 100) / 100;
 const sum = <T>(rows: T[], value: (row: T) => number) =>
@@ -179,17 +292,6 @@ export function sampleOverview({ from, to }: { from: number; to: number }): Over
     };
   });
 
-  const jobTypes: OverviewJobType[] = TYPES.map(([type, minutes, start, end]) => ({
-    type,
-    minutes: Math.round(minutes * scale),
-    runP50Ms: Math.round(((start + end) / 2) * S),
-    buckets: buckets.map((_, i) => {
-      // The busy day queued jobs behind each other, so tests ran slower on shared caches.
-      const slow = i === busy && type === "test" ? 1.18 : 1;
-      return Math.round((start + (end - start) * along(i)) * slow * (1 + noise() * 0.06) * S);
-    }),
-  }));
-
   const providers = [...new Set(RUNNERS.map(([provider]) => provider))]
     .map((provider) => {
       const rows = RUNNERS.filter((r) => r[0] === provider);
@@ -242,7 +344,7 @@ export function sampleOverview({ from, to }: { from: number; to: number }): Over
     totals,
     prior: hasTrend(days) ? prior : null,
     buckets,
-    jobTypes,
+    jobTime: hasTrend(days) ? sampleJobTime(starts, bucketMs, to) : null,
     comparison,
     providers,
     jobs: topJobs,

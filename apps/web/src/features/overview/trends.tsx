@@ -10,18 +10,17 @@ import { Card } from "@/components/ui/card";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useHistoryDrill } from "@/lib/history-link";
 import { spanText } from "@/lib/job-times";
-import { typeColor, typeLabel } from "@/lib/job-types";
 import { changeOf, savedOf } from "@/lib/overview";
-import type { TimeRange } from "@/lib/time-range";
+import { type TimeRange, trendPhrase } from "@/lib/time-range";
 import { money } from "@/lib/usage";
 import { cn, count, elapsed, exact, percent } from "@/lib/utils";
 
 const PASSED = { key: "passed", label: "Passed", color: "var(--rr-go)" };
 const FAILED = { key: "failed", label: "Failed", color: "var(--rr-del)" };
-const ALL_JOBS = "var(--job-test)";
+const AGAINST_USUAL = "var(--job-test)";
 // Every card's chart area is this tall, so the three cards line up.
 const BODY = 184;
-const LEGEND = 24;
+const NOTE = 20;
 const FIGURES = 48;
 
 /** A headline amount: "$486" from a hundred dollars up, "$42.10" and "$0.074" below. */
@@ -51,7 +50,11 @@ export function Headlines({ report }: { report: OverviewReport }) {
         label="Median job time"
         value={spanText(totals.runP50Ms ?? 0)}
         detail={`90th percentile ${spanText(totals.runP90Ms ?? 0)}`}
-        change={changeOf(totals.runP50Ms, prior?.runP50Ms)}
+        change={
+          report.jobTime?.overallChangePct == null
+            ? null
+            : Math.round(report.jobTime.overallChangePct)
+        }
         better="down"
       />
       <Headline
@@ -155,7 +158,7 @@ function TrendCard({
       <div className="mt-3 mb-1 pr-4 [&_.recharts-cartesian-axis-tick-value]:fill-muted-foreground!">
         {children}
       </div>
-      <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line-soft px-4 py-3 text-[13px] text-muted-foreground tabular-nums">
+      <div className="mt-auto flex min-h-[4.25rem] flex-wrap content-center items-center gap-x-4 gap-y-1 border-t border-line-soft px-4 py-3 text-[13px] text-muted-foreground tabular-nums">
         {footer}
       </div>
     </Card>
@@ -202,10 +205,11 @@ function LineLegend({ lines, className }: { lines: Line[]; className?: string })
   );
 }
 
-// Round steps for an axis of times: seconds, then minutes.
-const TIME_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600].map((s) => s * 1000);
-const timeStep = (max: number) => TIME_STEPS.find((s) => s * 4 >= max) ?? Math.ceil(max / 4);
-const timeAxis = (ms: number) => (ms < 60_000 ? `${ms / 1000}s` : `${Math.round(ms / 60_000)}m`);
+// Steps for an axis of percent changes: 1, 2, 5, 10, 20, 25, 50, 100.
+const PCT_STEPS = [1, 2, 5, 10, 20, 25, 50, 100];
+const pctStep = (max: number) => PCT_STEPS.find((s) => s * 3 >= max) ?? Math.ceil(max / 3);
+const signedPct = (value: number) =>
+  `${value > 0 ? "+" : value < 0 ? "−" : ""}${Math.abs(Math.round(value * 10) / 10)}%`;
 
 // Money steps for an axis: 1, 2, 5, 10, 20, 50, ... dollars.
 function moneyStep(max: number) {
@@ -220,27 +224,10 @@ function runningTotal(values: (number | null)[]) {
   return values.map((value) => (total += value ?? 0));
 }
 
-// How many types the job time chart draws; more lines than this get hard to tell apart.
-const TOP_TYPES = 4;
-
 export function Trends({ report, range }: { report: OverviewReport; range: TimeRange }) {
-  const { buckets, bucketMs, totals, jobTypes } = report;
-  const starts = buckets.map((b) => b.start);
+  const { buckets, bucketMs, totals } = report;
   const drill = useHistoryDrill(bucketMs);
   const per = bucketMs > 86_400_000 ? "week" : "day";
-
-  // The median of each job type, so a change in the mix of jobs doesn't move a line on its own.
-  const typeLines: Line[] = jobTypes?.length
-    ? jobTypes
-        .toSorted((a, b) => b.minutes - a.minutes)
-        .slice(0, TOP_TYPES)
-        .map((type) => ({
-          key: type.type,
-          label: typeLabel(type.type),
-          color: typeColor(type.type),
-          values: type.buckets,
-        }))
-    : [{ key: "all", label: "All jobs", color: ALL_JOBS, values: buckets.map((b) => b.runP50Ms) }];
 
   return (
     // Recharts can render the old indexes for a frame when switching to a shorter range.
@@ -275,31 +262,83 @@ export function Trends({ report, range }: { report: OverviewReport; range: TimeR
           height={BODY}
         />
       </TrendCard>
-      <TrendCard
-        title="Job time"
-        to="/performance"
-        range={range}
-        footer={
-          <>
-            <Key value={elapsed(totals.runP50Ms)} label="median running" />
-            <Key value={elapsed(totals.waitP50Ms)} label="median in queue" />
-          </>
-        }
-      >
-        <LineChart
-          starts={starts}
-          bucketMs={bucketMs}
-          lines={typeLines}
-          step={timeStep}
-          axis={timeAxis}
-          format={elapsed}
-          label={`Median job time by job type each ${per}`}
-          height={BODY - LEGEND}
-        />
-        <LineLegend lines={typeLines} className="h-6 pl-4" />
-      </TrendCard>
+      <JobTimeCard report={report} range={range} />
       <SpendCard report={report} range={range} />
     </div>
+  );
+}
+
+// Each job against its own median from before the range, added up weighted by run time, so more
+// runs of a slow job don't read as jobs getting slower.
+function JobTimeCard({ report, range }: { report: OverviewReport; range: TimeRange }) {
+  const { buckets, bucketMs, jobTime } = report;
+  const per = bucketMs > 86_400_000 ? "week" : "day";
+  const line: Line = {
+    key: "change",
+    label: "Against usual",
+    color: AGAINST_USUAL,
+    values: jobTime?.points.map((p) => p.changePct) ?? [],
+  };
+  const worst = jobTime?.biggestSlowdown;
+  return (
+    <TrendCard
+      title="Job time against usual"
+      to="/performance"
+      range={range}
+      footer={
+        jobTime ? (
+          <>
+            <span className="w-full">
+              <b className="font-semibold text-foreground">{exact(jobTime.slower)}</b>{" "}
+              {jobTime.slower === 1 ? "job" : "jobs"} got slower,{" "}
+              <b className="font-semibold text-foreground">{exact(jobTime.faster)}</b> got faster
+            </span>
+            {worst && (
+              <Link
+                to="/performance"
+                search={{
+                  range,
+                  repo: worst.repositoryId,
+                  workflow: worst.workflow,
+                  job: worst.job,
+                }}
+                title={`Added ${count(worst.addedMinutes)} minutes over the range`}
+                className="flex w-full min-w-0 items-baseline gap-1.5 hover:text-foreground"
+              >
+                <span className="truncate">
+                  {worst.repository} · {worst.workflow} › {worst.job}
+                </span>
+                <span className="shrink-0 font-medium text-run">+{elapsed(worst.addedMs)}</span>
+              </Link>
+            )}
+          </>
+        ) : (
+          <span>No job times from before this range to compare with.</span>
+        )
+      }
+    >
+      <p
+        className="truncate pl-4 text-xs text-muted-foreground"
+        style={{ height: NOTE }}
+        title="Each job's median against its own median from before the range, weighted by run time."
+      >
+        Each job against its median in {trendPhrase(range)}
+      </p>
+      {jobTime ? (
+        <LineChart
+          starts={buckets.map((b) => b.start)}
+          bucketMs={bucketMs}
+          lines={[line]}
+          step={pctStep}
+          axis={signedPct}
+          format={signedPct}
+          label={`Job time against each job's usual time, each ${per}`}
+          height={BODY - NOTE}
+        />
+      ) : (
+        <div style={{ height: BODY - NOTE }} />
+      )}
+    </TrendCard>
   );
 }
 
