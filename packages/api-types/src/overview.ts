@@ -39,20 +39,6 @@ export interface OverviewProvider {
   cost: number;
 }
 
-/**
- * One job type's median job time in each bucket. The type is the one the AI classifier gave the
- * job (apps/api/src/ai/job-type.ts), or the name someone set for it.
- */
-export interface OverviewJobType {
-  /** A built-in JobType, or a custom type's name. */
-  type: string;
-  /** Billed minutes of the type's jobs over the range. */
-  minutes: number;
-  runP50Ms: number | null;
-  /** One per bucket, null for a bucket with no passed job of the type. */
-  buckets: (number | null)[];
-}
-
 /** Why a job is left out of the GitHub-hosted comparison. */
 export type OverviewSkipReason =
   /** It ran on the workspace's own machines. */
@@ -94,11 +80,6 @@ export interface OverviewReport {
   prior: OverviewTotals | null;
   /** Oldest first, one per bucket in the range, empty buckets included. */
   buckets: OverviewBucket[];
-  /**
-   * Job types, the most minutes first, or null when the workspace has AI job types turned off.
-   * Jobs the classifier hasn't read yet are left out.
-   */
-  jobTypes: OverviewJobType[] | null;
   comparison: OverviewComparison;
   /** The most jobs first. */
   providers: OverviewProvider[];

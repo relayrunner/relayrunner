@@ -5,7 +5,6 @@ import type {
   OverviewBucket,
   OverviewComparison,
   OverviewJob,
-  OverviewJobType,
   OverviewReport,
   OverviewSkipReason,
   OverviewTotals,
@@ -66,17 +65,6 @@ const JOBS: [string, string, string, number, number, number][] = [
   ["acme/ios", "CI", "test-ios", 110, 545, 0.062],
   ["acme/ios", "CI", "build-simulator", 140, 214, 0.08],
   ["acme/web", "CI", "build", 1180, 168, 0.008],
-];
-
-// Job types by billed minutes over 30 days, with their median job time (s) at the start of the
-// range and at its end.
-const TYPES: [string, number, number, number][] = [
-  ["build", 9800, 168, 141],
-  ["test", 8600, 214, 196],
-  ["e2e", 5200, 402, 351],
-  ["lint", 1900, 46, 38],
-  ["deploy", 1300, 95, 92],
-  ["other", 900, 60, 58],
 ];
 
 const cents = (usd: number) => Math.round(usd * 100) / 100;
@@ -179,17 +167,6 @@ export function sampleOverview({ from, to }: { from: number; to: number }): Over
     };
   });
 
-  const jobTypes: OverviewJobType[] = TYPES.map(([type, minutes, start, end]) => ({
-    type,
-    minutes: Math.round(minutes * scale),
-    runP50Ms: Math.round(((start + end) / 2) * S),
-    buckets: buckets.map((_, i) => {
-      // The busy day queued jobs behind each other, so tests ran slower on shared caches.
-      const slow = i === busy && type === "test" ? 1.18 : 1;
-      return Math.round((start + (end - start) * along(i)) * slow * (1 + noise() * 0.06) * S);
-    }),
-  }));
-
   const providers = [...new Set(RUNNERS.map(([provider]) => provider))]
     .map((provider) => {
       const rows = RUNNERS.filter((r) => r[0] === provider);
@@ -242,7 +219,6 @@ export function sampleOverview({ from, to }: { from: number; to: number }): Over
     totals,
     prior: hasTrend(days) ? prior : null,
     buckets,
-    jobTypes,
     comparison,
     providers,
     jobs: topJobs,

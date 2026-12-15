@@ -10,7 +10,6 @@ import { Card } from "@/components/ui/card";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useHistoryDrill } from "@/lib/history-link";
 import { spanText } from "@/lib/job-times";
-import { typeColor, typeLabel } from "@/lib/job-types";
 import { changeOf, savedOf } from "@/lib/overview";
 import type { TimeRange } from "@/lib/time-range";
 import { money } from "@/lib/usage";
@@ -18,10 +17,10 @@ import { cn, count, elapsed, exact, percent } from "@/lib/utils";
 
 const PASSED = { key: "passed", label: "Passed", color: "var(--rr-go)" };
 const FAILED = { key: "failed", label: "Failed", color: "var(--rr-del)" };
-const ALL_JOBS = "var(--job-test)";
+const RUNNING = "var(--job-test)";
+const QUEUED = "var(--job-e2e)";
 // Every card's chart area is this tall, so the three cards line up.
 const BODY = 184;
-const LEGEND = 24;
 const FIGURES = 48;
 
 /** A headline amount: "$486" from a hundred dollars up, "$42.10" and "$0.074" below. */
@@ -220,27 +219,15 @@ function runningTotal(values: (number | null)[]) {
   return values.map((value) => (total += value ?? 0));
 }
 
-// How many types the job time chart draws; more lines than this get hard to tell apart.
-const TOP_TYPES = 4;
-
 export function Trends({ report, range }: { report: OverviewReport; range: TimeRange }) {
-  const { buckets, bucketMs, totals, jobTypes } = report;
+  const { buckets, bucketMs, totals } = report;
   const starts = buckets.map((b) => b.start);
   const drill = useHistoryDrill(bucketMs);
   const per = bucketMs > 86_400_000 ? "week" : "day";
-
-  // The median of each job type, so a change in the mix of jobs doesn't move a line on its own.
-  const typeLines: Line[] = jobTypes?.length
-    ? jobTypes
-        .toSorted((a, b) => b.minutes - a.minutes)
-        .slice(0, TOP_TYPES)
-        .map((type) => ({
-          key: type.type,
-          label: typeLabel(type.type),
-          color: typeColor(type.type),
-          values: type.buckets,
-        }))
-    : [{ key: "all", label: "All jobs", color: ALL_JOBS, values: buckets.map((b) => b.runP50Ms) }];
+  const timeLines: Line[] = [
+    { key: "run", label: "Running", color: RUNNING, values: buckets.map((b) => b.runP50Ms) },
+    { key: "wait", label: "In queue", color: QUEUED, values: buckets.map((b) => b.waitP50Ms) },
+  ];
 
   return (
     // Recharts can render the old indexes for a frame when switching to a shorter range.
@@ -281,22 +268,21 @@ export function Trends({ report, range }: { report: OverviewReport; range: TimeR
         range={range}
         footer={
           <>
-            <Key value={elapsed(totals.runP50Ms)} label="median running" />
-            <Key value={elapsed(totals.waitP50Ms)} label="median in queue" />
+            <Key color={RUNNING} value={elapsed(totals.runP50Ms)} label="median running" />
+            <Key color={QUEUED} value={elapsed(totals.waitP50Ms)} label="median in queue" />
           </>
         }
       >
         <LineChart
           starts={starts}
           bucketMs={bucketMs}
-          lines={typeLines}
+          lines={timeLines}
           step={timeStep}
           axis={timeAxis}
           format={elapsed}
-          label={`Median job time by job type each ${per}`}
-          height={BODY - LEGEND}
+          label={`Median running time and queue time each ${per}`}
+          height={BODY}
         />
-        <LineLegend lines={typeLines} className="h-6 pl-4" />
       </TrendCard>
       <SpendCard report={report} range={range} />
     </div>
