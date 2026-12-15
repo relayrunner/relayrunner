@@ -124,6 +124,24 @@ export function registerTools(server: McpServer, api: OpsApi) {
   );
 
   server.registerTool(
+    "ledger_check",
+    {
+      title: "Ledger check",
+      description:
+        "For each partner runner lease asked for on a day: whether its purchase, receipt and balance hold agree with each other and with GitHub's job, with totals per provider and every problem found (stuck leases, missing purchases or receipts, meter mismatches, holds left active, billed time far from the job's, negative balances). Days are US Eastern; defaults to yesterday.",
+      inputSchema: z.object({
+        day: z
+          .string()
+          .regex(/^\d{4}-\d{2}-\d{2}$/)
+          .optional()
+          .describe("The day (YYYY-MM-DD). Defaults to yesterday."),
+      }),
+      annotations: READ_ONLY,
+    },
+    ({ day }) => answer(() => api("/ledger-check", { day })),
+  );
+
+  server.registerTool(
     "dead_letters",
     {
       title: "Webhook dead letters",

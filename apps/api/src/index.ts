@@ -11,6 +11,7 @@ import { rebuildJobCounts } from "./ingest/job-counts.ts";
 import { rebuildRunnerWaits, RUNNER_WAITS_HOUR } from "./ingest/runner-waits.ts";
 import { loadCatalog } from "./providers/catalog/provider-catalog.ts";
 import { sendOperatorDigests } from "./operator/operator-digest.ts";
+import { sendLedgerCheck } from "./operator/ledger-check.ts";
 import { enqueueWeeklyDigests } from "./reports/weekly-digest.ts";
 import { handleOperatorPingBatch, sendOperatorPings } from "./operator/operator-pings.ts";
 import { pingOutsizedWorkspaces } from "./operator/outsized-workspaces.ts";
@@ -113,7 +114,8 @@ export default {
   // answers (src/ingest/retention.ts), release balance holds no lease closed (src/holds.ts),
   // and queue each installation's
   // signals (src/reports/signals.ts), and save new actions/runner releases (src/machines/runner-releases.ts). Daily: check providers' price pages
-  // (src/providers/prices/price-check.ts), post the operator digests to Slack (src/operator/operator-digest.ts),
+  // (src/providers/prices/price-check.ts), post the operator digests and the ledger check to Slack (src/operator/operator-digest.ts,
+  // src/operator/ledger-check.ts),
   // and on Mondays queue each workspace's weekly CI digest email (src/reports/weekly-digest.ts).
   async scheduled(controller, env) {
     const at = new Date(controller.scheduledTime);
@@ -136,6 +138,7 @@ export default {
         : controller.cron === DIGEST_CRON
           ? {
               sendOperatorDigests: sendOperatorDigests(env, at),
+              sendLedgerCheck: sendLedgerCheck(env, at),
               enqueueWeeklyDigests: enqueueWeeklyDigests(env, at),
             }
           : {

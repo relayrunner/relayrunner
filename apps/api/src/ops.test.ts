@@ -173,6 +173,18 @@ describe("/api/ops", () => {
     });
     expect((await call("/ops/digest?day=yesterday", op.token)).status).toBe(400);
   });
+
+  test("checks the ledger for a day", async () => {
+    const op = await operator("Ledger Co", "ledger-co");
+    expect(await json("/ops/ledger-check?day=2026-12-01", op.token)).toEqual({
+      since: "2026-12-01T05:00:00.000Z",
+      until: "2026-12-02T05:00:00.000Z",
+      totals: [],
+      refusals: {},
+      problems: [],
+    });
+    expect((await call("/ops/ledger-check?day=yesterday", op.token)).status).toBe(400);
+  });
 });
 
 function act(token: string, action: string, args: unknown, confirm?: string, on: Env = env) {

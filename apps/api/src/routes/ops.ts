@@ -21,6 +21,8 @@ import {
   opsStatus,
 } from "../operator/ops-lookups.ts";
 import { listDeadLetters } from "../ingest/dead-letters.ts";
+import { ledgerCheckFor } from "../operator/ledger-check.ts";
+import { zoneMidnight } from "../operator/operator-digest.ts";
 import { listFlags } from "../operator/flag-admin.ts";
 import { isOpsAction, opsAuditLog, runOpsAction } from "../operator/ops-actions.ts";
 import { FEEDBACK_STATUSES, listFeedback } from "../operator/feedback-review.ts";
@@ -38,6 +40,13 @@ const Trace = z.object({
 });
 const Digest = z.object({
   kind: z.enum(["daily", "weekly"]).default("daily"),
+  day: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+});
+
+const LedgerCheck = z.object({
   day: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -123,6 +132,20 @@ export const opsRoutes = new Hono<AppEnv>()
   .get("/digest", async (c) =>
     c.json(await digestFor(c.env, c.var.db, parse(Digest, c.req.query()))),
   )
+  // The daily ledger check (src/operator/ledger-check.ts) for any US Eastern day, default yesterday.
+  .get("/ledger-check", async (c) => {
+    const { day } = parse(LedgerCheck, c.req.query());
+    const [y, m, d] = (day ?? "").split("-").map(Number);
+    // Noon UTC falls inside the same Eastern day.
+    const noon = day ? Date.UTC(y!, m! - 1, d!, 12) : zoneMidnight(Date.now(), -1) + 12 * 3_600_000;
+    const since = zoneMidnight(noon);
+    return c.json(
+      await ledgerCheckFor(c.var.db, {
+        since: new Date(since),
+        until: new Date(zoneMidnight(since, 1)),
+      }),
+    );
+  })
   .get("/dead-letters", async (c) => {
     const { event, repository, cursor, limit } = parse(DeadLetters, c.req.query());
     return c.json(

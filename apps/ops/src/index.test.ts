@@ -123,6 +123,7 @@ describe("ops MCP server", () => {
       "routing_health",
       "job_trace",
       "digest",
+      "ledger_check",
       "dead_letters",
       "list_feedback",
       "list_flags",
