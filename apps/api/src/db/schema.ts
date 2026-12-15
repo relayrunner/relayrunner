@@ -581,6 +581,23 @@ export const jobTiming = sqliteTable(
     // src/reports/step-phases.ts to split a job's time into setup items and work. Null
     // when GitHub sent no steps.
     steps: text("steps", { mode: "json" }).$type<StepTime[]>(),
+    // What the job cost the workspace (src/ingest/job-cost.ts), set when it finishes: an estimate
+    // first, made final later from a Credits receipt or a provider's usage report. Null for jobs
+    // finished before these columns existed, for pick jobs, and for jobs no runner ran.
+    // How it was paid for: USAGE_TYPE (1 credits, 2 subscription, 3 github, 4 machine, 5 byok).
+    usageType: integer("usage_type"),
+    // The provider that ran it, as the cost read it (`github`, `blacksmith`, `machine`, ...).
+    provider: text("provider"),
+    // Millionths of a US dollar the workspace paid, after included minutes. On Credits, the sale
+    // at the sell price, never RelayRunner's purchase price.
+    costMicros: integer("cost_micros"),
+    // The list-price part a free tier or plan allowance covered. Null until allowances are counted.
+    includedMicros: integer("included_micros"),
+    // How sure cost_micros is: COST_BASIS (1 estimated, 2 calculated, 3 reported, 4 receipt,
+    // 5 free). An estimate never overwrites reported or receipt.
+    costBasis: integer("cost_basis"),
+    // The lease (runner_request) whose receipt set the cost, on Credits.
+    requestId: text("request_id"),
     ...timestamps,
   },
   (table) => [
