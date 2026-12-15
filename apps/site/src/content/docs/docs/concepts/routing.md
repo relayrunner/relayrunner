@@ -89,6 +89,12 @@ The Router also skips Blacksmith and Groundbox for an organization that hasn't i
 
 To fix it, give the provider's GitHub App access to the repo in your GitHub settings.
 
+### When a provider's own spend limit is reached
+
+Blacksmith lets an admin set a spend limit that blocks new jobs once it's reached. Blacksmith then fails each new job before its first step, and doesn't queue it or bill for it. When a job fails this way, the Router skips Blacksmith for your workspace and re-runs the relay once the run finishes, so the job goes to the next step in your runner order. This happens whether or not automatic retries are on, and the Activity page shows each of these retries.
+
+After 10 minutes, one job goes to Blacksmith as a test. If Blacksmith refuses it too, the wait doubles, up to an hour. Once you raise or remove the limit in Blacksmith, or its next billing period starts, the next test job goes through and Blacksmith takes jobs again. These refusals don't count against Blacksmith's health, since Blacksmith is still taking jobs.
+
 Skipping is on by default. To keep sending jobs to providers and machines however they've been doing, turn off **Skip runners that stop picking up jobs** under **Settings** on the Router page.
 
 ## When every machine is busy

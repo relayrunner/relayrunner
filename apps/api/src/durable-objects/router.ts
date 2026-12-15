@@ -113,9 +113,11 @@ import {
   freeOnGitHub,
   type GitHubRefusal,
   noteRefusal,
+  type RefusedWindow,
   refusalGate,
   refusedOrder,
 } from "../routing/github-refusals.ts";
+import { spendLimitedOrder } from "../routing/provider-spend-limits.ts";
 import { cycleStart } from "../providers/minutes/actions-billing.ts";
 import { sandboxAdapter } from "../sandboxes/index.ts";
 import { type ProviderAccess, unhealthyCauseText } from "@relayrunner/activity";
@@ -259,6 +261,9 @@ const MACHINE_HEALTH_KEY = "machine-health:";
 // installation id.
 const refusedKey = (installationId: number) => `github-refused:${installationId}`;
 const NO_REFUSAL = { gate: "ok" as const, state: undefined };
+// Each hosted provider refusing the workspace's jobs for the spend limit set there
+// (src/routing/provider-spend-limits.ts), by provider. Same state and timers as GitHub's refusal.
+const SPEND_LIMIT_KEY = "spend-limited:";
 
 // How long a GitHub org's runner group access is reused before it's read again. Groups change
 // rarely and take a few calls to read.
@@ -505,7 +510,7 @@ export class Router extends DurableObject<Env> {
     // The full machines the Self-hosted steps found, if the walk got that far, to tell them when a
     // later step takes the job.
     const spilled: string[] = [];
-    const [[workspace], resolved, , over, refusal] = await Promise.all([
+    const [[workspace], resolved, , over, refusal, spendLimits] = await Promise.all([
       db
         .select({
           skipUnhealthy: schema.workspace.skipUnhealthyRunners,
@@ -526,10 +531,14 @@ export class Router extends DurableObject<Env> {
       this.countRelay(db, job.workspaceId, job.uncounted ? 0 : 1),
       // A public repo's standard runner is free, so GitHub's billing refusal doesn't hold it up.
       freeOnGitHub(job) ? NO_REFUSAL : this.githubRefusal(job.installationId),
+      this.spendLimits(),
     ]);
     const { order, scope } = resolved;
     const ordered = retryOrder(preferFirst(order, job.first), job.retry);
-    const limited = over ? limitedOrder(ordered, over) : ordered;
+    const limited = spendLimitedOrder(
+      over ? limitedOrder(ordered, over) : ordered,
+      spendLimits.skip,
+    );
     const walked = await decideRoute(
       typeof refusal.gate === "object" ? refusedOrder(limited, refusal.gate) : limited,
       // Some hosted providers only serve organizations (SKIPS_PERSONAL_ACCOUNTS).
@@ -603,6 +612,12 @@ export class Router extends DurableObject<Env> {
     if (refusal.gate === "trial" && decision.runner !== null && decision.step === "github")
       await this.ctx.storage.put(refusedKey(job.installationId), {
         ...refusal.state!,
+        trialAt: Date.now(),
+      });
+    const spendTrial = decision.runner !== null && spendLimits.trials.get(decision.step ?? "");
+    if (spendTrial)
+      await this.ctx.storage.put(SPEND_LIMIT_KEY + decision.step, {
+        ...spendTrial,
         trialAt: Date.now(),
       });
     // An API provider's runners are counted by the provider itself, which says full with a 429.
@@ -1091,6 +1106,43 @@ export class Router extends DurableObject<Env> {
     await this.ctx.storage.put(key, next);
     this.log.warn("router.github_refused", "GitHub refused the account's jobs for billing", {
       installationId,
+      retryAt: next.retryAt,
+    });
+  }
+
+  // The hosted providers refusing jobs for their spend limit, for a pick: the windows its steps skip
+  // for, and the states whose trial is due. A state past its trial is forgotten.
+  private async spendLimits() {
+    const stored = await this.ctx.storage.list<GitHubRefusal>({ prefix: SPEND_LIMIT_KEY });
+    const skip = new Map<string, RefusedWindow>();
+    const trials = new Map<string, GitHubRefusal>();
+    const now = Date.now();
+    for (const [storageKey, state] of stored) {
+      const key = storageKey.slice(SPEND_LIMIT_KEY.length);
+      // The provider's billing period isn't known here, so only a trial clears the state.
+      const gate = refusalGate(state, now, 0);
+      if (gate === "trial") trials.set(key, state);
+      else if (typeof gate === "object") skip.set(key, gate);
+      else if (gate === "forget") {
+        await this.ctx.storage.delete(storageKey);
+        this.log.info("router.spend_limit_cleared", "provider takes jobs again", { provider: key });
+      }
+    }
+    return { skip, trials };
+  }
+
+  /**
+   * A hosted provider refused a job that queued at `queuedAt` because the spend limit set there was
+   * reached (src/ingest/provider-spend-limits.ts, src/routing/retries.ts): its steps skip the
+   * workspace's jobs until a trial goes through. Not a miss: the provider is up.
+   */
+  async providerSpendLimited(key: HostedProviderId, queuedAt: number): Promise<void> {
+    const state = await this.ctx.storage.get<GitHubRefusal>(SPEND_LIMIT_KEY + key);
+    const next = noteRefusal(state, queuedAt, Date.now());
+    if (next === state) return;
+    await this.ctx.storage.put(SPEND_LIMIT_KEY + key, next);
+    this.log.warn("router.spend_limited", "provider refused jobs for its spend limit", {
+      provider: key,
       retryAt: next.retryAt,
     });
   }

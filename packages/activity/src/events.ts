@@ -119,6 +119,10 @@ export const SKIP_REASONS = [
   // the Router skips GitHub until a trial job goes through or a new billing month starts
   // (apps/api/src/routing/github-refusals.ts; in the step's `githubRefused`).
   "github_refused",
+  // A hosted provider (Blacksmith) refused a job because the customer's own spend limit there was
+  // reached, so the Router skips that provider until a trial job goes through
+  // (apps/api/src/routing/provider-spend-limits.ts; in the step's `providerSpendLimit`).
+  "provider_spend_limit",
 ] as const;
 export type SkipReason = (typeof SKIP_REASONS)[number];
 
@@ -154,6 +158,7 @@ export const MOVE_REASONS: Record<SkipReason, MoveReason | null> = {
   sandbox_full: "limit",
   provider_refused: "limit",
   github_refused: "limit",
+  provider_spend_limit: "limit",
 };
 
 // Why RelayRunner retried a job: its runner failed it, not its own steps.
@@ -173,6 +178,10 @@ export const RETRY_KINDS = [
   // the relay, which picks another provider (apps/api/src/routing/provider-takeover.ts). Retried whatever the
   // retry settings say.
   "provider_missed",
+  // A hosted provider refused the job because the customer's own spend limit there was reached,
+  // so RelayRunner re-ran the relay, which skips that provider
+  // (apps/api/src/routing/provider-spend-limits.ts). Re-run whatever the retry settings say.
+  "provider_spend_limit",
 ] as const;
 export type RetryKind = (typeof RETRY_KINDS)[number];
 
@@ -324,6 +333,9 @@ export const RouteWalk = z.object({
       access: ProviderAccess.optional(),
       // github_refused: when GitHub first refused the account's jobs, and when the next trial goes.
       githubRefused: z.object({ at: z.number(), retryAt: z.number() }).optional(),
+      // provider_spend_limit: when the provider first refused a job for its spend limit, and when
+      // the next trial goes.
+      providerSpendLimit: z.object({ at: z.number(), retryAt: z.number() }).optional(),
       // provider_unhealthy: how many jobs in a row weren't picked up, and when the next trial goes.
       unhealthy: z.object({ misses: z.number(), retryAt: z.number() }).optional(),
       // machine_unhealthy: the machines that fit but keep failing jobs in setup.

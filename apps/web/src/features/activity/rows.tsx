@@ -751,6 +751,8 @@ const RETRY_REASONS = {
   disk_full: (on: string | null) => `${on ?? "its machine"} ran out of disk`,
   flaky: () => "it looked flaky",
   provider_missed: (on: string | null) => `${on ?? "its runner"} didn't pick it up`,
+  provider_spend_limit: (on: string | null) =>
+    `${on ?? "its provider"} refused it at the spend limit set there`,
 } as const;
 
 const RETRY_RUNNERS = { any: "", same: " on the same runner", other: " on a different runner" };

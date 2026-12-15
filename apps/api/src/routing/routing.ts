@@ -36,6 +36,7 @@ import {
   publicRepoText,
   BATCH_RELAY_TEXT,
   GITHUB_REFUSED_TEXT,
+  providerSpendLimitText,
   RUNNER_KEYS,
   RUNNER_LABELS,
   type RelayInputs,
@@ -786,18 +787,23 @@ export interface SkippedStep {
   usage?: UsageOver;
   // github_refused: when GitHub first refused the account's jobs, and when the next trial goes.
   githubRefused?: { at: number; retryAt: number };
+  // provider_spend_limit: when the provider first refused a job for its spend limit, and when the
+  // next trial goes.
+  providerSpendLimit?: { at: number; retryAt: number };
 }
 
 /**
  * The order a pick walks: a runner order whose steps may also be `limited`, set when the workspace
  * passed its relay limit (src/routing/usage-limits.ts), so the step sits the job out, or
  * `githubRefused`, set on GitHub steps while GitHub refuses the job's account's jobs
- * (src/routing/github-refusals.ts).
+ * (src/routing/github-refusals.ts), or `providerSpendLimit`, set on a hosted provider's steps while
+ * the provider refuses jobs for the spend limit set there (src/routing/provider-spend-limits.ts).
  */
 export type WalkOrder = Omit<RunnerOrder, "steps"> & {
   steps: (RunnerOrder["steps"][number] & {
     limited?: UsageOver;
     githubRefused?: { at: number; retryAt: number };
+    providerSpendLimit?: { at: number; retryAt: number };
   })[];
 };
 
@@ -1095,6 +1101,13 @@ export async function decideRoute(
       else if (labels.length > 1) skipped.push({ key, reason: "too_many_labels" });
       else if (!isProviderLabel(key, labels[0]))
         skipped.push({ key, reason: "not_provider_label" });
+      // The provider would fail the job at once, so it's never a fallback either (below).
+      else if (step.providerSpendLimit)
+        skipped.push({
+          key,
+          reason: "provider_spend_limit",
+          providerSpendLimit: step.providerSpendLimit,
+        });
       else {
         // A provider that can't see the repo would leave the job queued until RelayRunner moves it.
         // A provider that only missed the repo lately is checked against its limits too, so it
@@ -1279,6 +1292,8 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
           return refusedText(RUNNER_LABELS[key], refused);
         case "github_refused":
           return GITHUB_REFUSED_TEXT;
+        case "provider_spend_limit":
+          return providerSpendLimitText(RUNNER_LABELS[key]);
       }
     },
   );
