@@ -34,6 +34,7 @@ import { stepTimes } from "../reports/step-phases.ts";
 import { jobAnnotations } from "../github/actions-api.ts";
 import { appInstallationToken } from "../github/github-app.ts";
 import { addProviderSpend } from "../providers/prices/provider-spend.ts";
+import { estimateJobCost, FINAL_BASES } from "./job-cost.ts";
 import { hostedRunner } from "./runner-waits.ts";
 import type { InstallationLookup } from "../github/installations.ts";
 import { parseDate } from "./jobs.ts";
@@ -168,6 +169,24 @@ export async function recordJobTiming(
     repository,
     message.job,
   );
+  // A finished job's cost estimate goes in the same write (src/ingest/job-cost.ts).
+  const cost = completedAt
+    ? await estimateJobCost(db, await loadPriceBook(db), {
+        labels: job.labels,
+        runnerName: values.runnerName,
+        runnerGroupName: values.runnerGroupName,
+        repositoryId: repository.id,
+        startedAt,
+        completedAt,
+      })
+    : null;
+  // A final cost (a receipt or a provider's report) can land before a late `completed`: keep it.
+  const final = sql`${table.costBasis} in (${sql.join(
+    FINAL_BASES.map((basis) => sql`${basis}`),
+    sql`, `,
+  )})`;
+  const keepFinal = (column: string, current: unknown) =>
+    sql`case when ${final} then ${current} else ${sql.raw(`excluded.${column}`)} end`;
   const started = {
     runnerName: sql`coalesce(excluded.runner_name, ${table.runnerName})`,
     runnerGroupName: sql`coalesce(excluded.runner_group_name, ${table.runnerGroupName})`,
@@ -178,7 +197,7 @@ export async function recordJobTiming(
   };
   const [written] = await db
     .insert(table)
-    .values(values)
+    .values(cost ? { ...values, ...cost } : values)
     .onConflictDoUpdate({
       target: table.id,
       // Before it finishes, a delivery leaves completed_at and the finish out of the update: four
@@ -191,6 +210,12 @@ export async function recordJobTiming(
             ranSteps: sql`excluded.ran_steps`,
             failedStep: sql`excluded.failed_step`,
             steps: sql`excluded.steps`,
+            ...(cost && {
+              usageType: keepFinal("usage_type", table.usageType),
+              provider: keepFinal("provider", table.provider),
+              costMicros: keepFinal("cost_micros", table.costMicros),
+              costBasis: keepFinal("cost_basis", table.costBasis),
+            }),
           }
         : started,
       setWhere: sql`${table.completedAt} is null`,

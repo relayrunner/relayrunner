@@ -1,0 +1,211 @@
+import { sellPrice } from "@relayrunner/providers";
+import { sandboxLabel } from "@relayrunner/providers/sandbox";
+import { eq } from "drizzle-orm";
+import { beforeAll, describe, expect, test } from "vitest";
+import { createDb, type Db, schema } from "../db/index.ts";
+import { findInstallationAndWorkspace } from "../github/installations.ts";
+import { loadPriceBook } from "../providers/prices/prices.ts";
+import { minuteRate } from "../reports/provider-report.ts";
+import * as testing from "../testing.ts";
+import { COST_BASIS, type CostedJob, estimateJobCost, USAGE_TYPE } from "./job-cost.ts";
+import { recordJobTiming } from "./job-timings.ts";
+
+const completedAt = new Date("2026-12-15T12:00:00Z");
+const startedAt = new Date(completedAt.getTime() - 150_000); // 2.5 minutes: bills 3 minutes
+const PRIVATE_REPO = 90_001;
+const PUBLIC_REPO = 90_002;
+const INSTALLATION = 9_000;
+
+let db: Db;
+
+beforeAll(async () => {
+  const env = await testing.createTestEnv();
+  db = createDb(env.DB);
+  await db.insert(schema.githubInstallation).values({
+    id: INSTALLATION,
+    accountId: INSTALLATION,
+    accountLogin: "cost-org",
+    accountType: "Organization",
+  });
+  await db.insert(schema.githubRepository).values([
+    {
+      id: PRIVATE_REPO,
+      installationId: INSTALLATION,
+      fullName: "acme/private",
+      private: true,
+      githubStateAt: completedAt,
+    },
+    {
+      id: PUBLIC_REPO,
+      installationId: INSTALLATION,
+      fullName: "acme/public",
+      private: false,
+      githubStateAt: completedAt,
+    },
+  ]);
+});
+
+const job = (overrides: Partial<CostedJob>): CostedJob => ({
+  labels: ["ubuntu-latest"],
+  runnerName: "runner",
+  runnerGroupName: "GitHub Actions",
+  repositoryId: PRIVATE_REPO,
+  startedAt,
+  completedAt,
+  ...overrides,
+});
+
+const estimate = async (overrides: Partial<CostedJob>) =>
+  estimateJobCost(db, await loadPriceBook(db), job(overrides));
+
+describe("estimateJobCost", () => {
+  test("GitHub's runners in a private repo: billed minutes at GitHub's rate", async () => {
+    const perMinute = minuteRate(
+      await loadPriceBook(db),
+      ["ubuntu-latest"],
+      "GitHub Actions",
+      true,
+      completedAt.getTime(),
+    );
+    expect(perMinute).toBeGreaterThan(0);
+    expect(await estimate({})).toEqual({
+      usageType: USAGE_TYPE.github,
+      provider: "github",
+      costMicros: Math.round(3 * perMinute * 1_000_000),
+      costBasis: COST_BASIS.estimated,
+    });
+  });
+
+  test("GitHub's runners in a public repo are free", async () => {
+    expect(await estimate({ repositoryId: PUBLIC_REPO })).toEqual({
+      usageType: USAGE_TYPE.github,
+      provider: "github",
+      costMicros: 0,
+      costBasis: COST_BASIS.free,
+    });
+  });
+
+  test("a provider's runner on the workspace's own account: its list price", async () => {
+    const cost = await estimate({
+      labels: ["blacksmith-4vcpu-ubuntu-2404"],
+      runnerGroupName: "Default",
+    });
+    expect(cost).toMatchObject({
+      usageType: USAGE_TYPE.subscription,
+      provider: "blacksmith",
+      costBasis: COST_BASIS.estimated,
+    });
+    expect(cost!.costMicros).toBeGreaterThan(0);
+  });
+
+  test.each([
+    [["self-hosted", "linux"], "Default"],
+    [["rr-0123456789ab"], "Default"],
+    [["build-box"], "Default"],
+  ])("a runner the workspace hosts (%j) is free", async (labels, group) => {
+    expect(await estimate({ labels, runnerGroupName: group })).toEqual({
+      usageType: USAGE_TYPE.machine,
+      provider: "machine",
+      costMicros: 0,
+      costBasis: COST_BASIS.free,
+    });
+  });
+
+  test("a Credits job: the seconds it ran at the sell price of its lease's rate", async () => {
+    const label = sandboxLabel("mock", 2, "abcdef0123456789");
+    await db.insert(schema.runnerRequest).values({
+      requestId: "req_cost",
+      provider: "mock",
+      workspaceId: "w-cost",
+      repositoryId: PRIVATE_REPO,
+      repo: "acme/private",
+      runId: 1,
+      runAttempt: 1,
+      label,
+      cpus: 2,
+      memoryGb: 4,
+      maxRuntimeSeconds: 3600,
+      customer: "w-cost",
+      state: "ended",
+      rate: "mock-2vcpu-linux",
+      requestedAt: startedAt,
+      updatedAt: completedAt,
+    });
+    const price = sellPrice("mock", "mock-2vcpu-linux", "2026-12-15")!.microsPerMinute;
+    expect(await estimate({ labels: [label], runnerGroupName: "Default" })).toEqual({
+      usageType: USAGE_TYPE.credits,
+      provider: "mock",
+      costMicros: Math.ceil((150 * price) / 60),
+      costBasis: COST_BASIS.estimated,
+    });
+  });
+
+  test("no cost for a pick job, or a job no runner ran", async () => {
+    expect(await estimate({ labels: ["relayrunner"] })).toBeNull();
+    expect(await estimate({ runnerName: null })).toBeNull();
+    expect(await estimate({ startedAt: null })).toBeNull();
+  });
+});
+
+describe("recordJobTiming", () => {
+  const deliver = async (id: number, status: "in_progress" | "completed") =>
+    recordJobTiming(
+      db,
+      {
+        event: "workflow_job",
+        deliveryId: `cost-${id}-${status}`,
+        action: status,
+        installationId: INSTALLATION,
+        receivedAt: completedAt.toISOString(),
+        repository: { id: PRIVATE_REPO, fullName: "acme/private" },
+        job: {
+          id,
+          runId: id,
+          runAttempt: 1,
+          name: "test",
+          workflowName: "CI",
+          status,
+          conclusion: status === "completed" ? "success" : null,
+          labels: ["ubuntu-latest"],
+          headBranch: "main",
+          headSha: "abc",
+          runnerName: "runner",
+          runnerGroupName: "GitHub Actions",
+          createdAt: startedAt.toISOString(),
+          startedAt: startedAt.toISOString(),
+          completedAt: status === "completed" ? completedAt.toISOString() : null,
+        },
+      },
+      await findInstallationAndWorkspace(db, INSTALLATION),
+    );
+  const row = async (id: number) =>
+    (await db.select().from(schema.jobTiming).where(eq(schema.jobTiming.id, id)))[0]!;
+
+  test("writes the estimate when the job finishes, and none while it runs", async () => {
+    await deliver(501, "in_progress");
+    expect(await row(501)).toMatchObject({ costMicros: null, costBasis: null });
+    await deliver(501, "completed");
+    expect(await row(501)).toMatchObject({
+      usageType: USAGE_TYPE.github,
+      provider: "github",
+      costBasis: COST_BASIS.estimated,
+      includedMicros: null,
+    });
+    expect((await row(501)).costMicros).toBeGreaterThan(0);
+  });
+
+  test("never overwrites a final cost that landed before the job's `completed`", async () => {
+    await deliver(502, "in_progress");
+    await db
+      .update(schema.jobTiming)
+      .set({ usageType: USAGE_TYPE.credits, costMicros: 1234, costBasis: COST_BASIS.receipt })
+      .where(eq(schema.jobTiming.id, 502));
+    await deliver(502, "completed");
+    expect(await row(502)).toMatchObject({
+      usageType: USAGE_TYPE.credits,
+      costMicros: 1234,
+      costBasis: COST_BASIS.receipt,
+    });
+    expect((await row(502)).completedAt).toEqual(completedAt);
+  });
+});
