@@ -208,8 +208,8 @@ async function chargeRows(
 }
 
 /**
- * The workspace's active holds, newest first. A hold placed when the Router routed a job (under
- * `route:<label>`) has no runner request until GitHub queues the job, so it names no run yet.
+ * The workspace's active holds, newest first. A hold placed when the Router routed a job has no
+ * runner request until GitHub queues the job, so it names no run yet.
  */
 export async function heldRows(db: Db, workspaceId: string): Promise<LedgerHold[]> {
   const hold = schema.balanceHold;
@@ -217,7 +217,7 @@ export async function heldRows(db: Db, workspaceId: string): Promise<LedgerHold[
   const job = schema.workflowJob;
   const rows = await db
     .select({
-      id: hold.requestId,
+      id: hold.holdId,
       createdAt: hold.createdAt,
       amountMicros: hold.amountMicros,
       provider: hold.provider,
@@ -232,7 +232,7 @@ export async function heldRows(db: Db, workspaceId: string): Promise<LedgerHold[
     .leftJoin(request, eq(request.requestId, hold.requestId))
     .leftJoin(job, eq(job.id, request.jobId))
     .where(and(eq(hold.workspaceId, workspaceId), eq(hold.state, "active")))
-    .orderBy(desc(hold.createdAt), desc(hold.requestId))
+    .orderBy(desc(hold.createdAt), desc(hold.holdId))
     .limit(HELD_LIMIT);
   return rows.map((row) => ({
     id: row.id,

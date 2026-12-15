@@ -50,6 +50,7 @@ const ROUTING_REASONS: Record<SkipReason | "not_in_order", string> = {
   turned_off: "turned off in the runner order",
   usage_limit: "past the workspace's relay limit",
   github_refused: "GitHub refusing jobs for billing",
+  provider_spend_limit: "provider's own spend limit reached",
   not_in_order: "not in the runner order",
 };
 
@@ -111,6 +112,7 @@ export function reasonFix(reason: ReasonKey): ReasonFix | null {
         : { label: `See ${name} usage`, ...page };
     case "start_limit":
     case "provider_held":
+    case "provider_spend_limit":
     case "provider_unhealthy":
       return { label: `See ${name}`, ...page };
     case "provider_no_access":

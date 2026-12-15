@@ -198,6 +198,10 @@ export const notProviderLabelText = (key: RunnerKey, labels: string[]) =>
 export const GITHUB_REFUSED_TEXT =
   "GitHub is refusing this account's GitHub-hosted jobs: its included minutes ran out and a payment or spending limit stops more";
 
+/** Why a hosted provider's step skipped a job while the provider's own spend limit blocks jobs (provider_spend_limit). */
+export const providerSpendLimitText = (provider: string) =>
+  `${provider} is refusing new jobs because the spend limit set in ${provider} was reached`;
+
 /** Why a machine sat out a job routed by a relay's `jobs` input. */
 export const BATCH_RELAY_TEXT =
   "machines don't take jobs from a relay that routes several jobs; give this job a relay of its own";

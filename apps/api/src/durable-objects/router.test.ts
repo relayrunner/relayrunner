@@ -1200,6 +1200,36 @@ describe("Router: hosted providers that can't see the repo", () => {
     });
   });
 
+  test("a provider refusing jobs at its spend limit is skipped until a trial goes through", async () => {
+    await env.DB.prepare(
+      `update workspace set runner_order = '{"steps":[{"key":"blacksmith"},{"key":"github"}]}' where id = 'w1'`,
+    ).run();
+    github.orgAppSlugs.mockResolvedValue(["blacksmith-sh"]);
+    const blacksmithJob = {
+      ...job(1),
+      ...relayInputs({ blacksmith: ["blacksmith-2vcpu-ubuntu-2404"], github: ["ubuntu-latest"] }),
+    };
+    expect((await router.route(blacksmithJob)).runner).toBe("blacksmith-2vcpu-ubuntu-2404");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await router.providerSpendLimited("blacksmith", Date.now());
+    expect(await router.route(blacksmithJob)).toMatchObject({
+      runner: "ubuntu-latest",
+      skipped: [{ key: "blacksmith", reason: "provider_spend_limit" }],
+    });
+    // After the first wait, one job goes as the trial; the rest skip while it's out.
+    vi.useFakeTimers({ now: Date.now() + 11 * 60_000 });
+    try {
+      expect((await router.route(blacksmithJob)).runner).toBe("blacksmith-2vcpu-ubuntu-2404");
+      expect((await router.route(blacksmithJob)).runner).toBe("ubuntu-latest");
+      // Not refused again within its window: the provider takes jobs again.
+      vi.setSystemTime(Date.now() + 11 * 60_000);
+      expect((await router.route(blacksmithJob)).runner).toBe("blacksmith-2vcpu-ubuntu-2404");
+      expect((await router.route(blacksmithJob)).runner).toBe("blacksmith-2vcpu-ubuntu-2404");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("a miss skips the provider for that repo until a runner picks one of its jobs up", async () => {
     expect((await router.route(groundboxJob)).runner).toBe("groundbox-2vcpu");
     await router.providerMissed("groundbox", 1);

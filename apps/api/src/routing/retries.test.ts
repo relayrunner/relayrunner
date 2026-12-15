@@ -133,7 +133,9 @@ describe("retryFailedRun", () => {
   // A run whose relay routed `test` to `ubuntu-latest`, and `test` failed.
   async function failedRun(
     { workspaceId, installationId, repositoryId }: Setup,
-    test: { ranSteps: boolean; labels?: string[]; routedTo?: string } = { ranSteps: false },
+    test: { ranSteps: boolean; labels?: string[]; routedTo?: string; step?: string } = {
+      ranSteps: false,
+    },
   ) {
     ids += 10;
     const runId = ids;
@@ -202,7 +204,7 @@ describe("retryFailedRun", () => {
       repositoryId,
       runId,
       runAttempt: 1,
-      step: "github",
+      step: test.step ?? "github",
       runner: test.routedTo ?? "ubuntu-latest",
       skipped: [],
       notInOrder: [],
@@ -255,7 +257,13 @@ describe("retryFailedRun", () => {
     config = null,
     rerun = 201,
     annotations = [],
-  }: { config?: string | null; rerun?: number; annotations?: string[] } = {}) {
+    logs = null,
+  }: {
+    config?: string | null;
+    rerun?: number;
+    annotations?: string[];
+    logs?: string | null;
+  } = {}) {
     // A new stub is a new GitHub: forget the repo files read from the last one.
     clearRepoFiles();
     const calls: string[] = [];
@@ -276,6 +284,7 @@ describe("retryFailedRun", () => {
         if (jobs) return Response.json({ jobs: githubJobs.get(Number(jobs[1])) ?? [] });
         if (url.includes("/annotations"))
           return Response.json(annotations.map((message) => ({ message })));
+        if (url.endsWith("/logs") && logs !== null) return new Response(logs);
         return new Response("", { status: 404 });
       }),
     );
@@ -503,6 +512,61 @@ describe("retryFailedRun", () => {
     const passed = await failedRun(ws);
     await retryFailedRun(env, completed(ws, passed, { conclusion: "success" }));
     expect(calls.filter((call) => call.startsWith("POST"))).toEqual([]);
+  });
+
+  describe("a job a provider refused at the spend limit set there", () => {
+    const label = "blacksmith-2vcpu-ubuntu-2404";
+    const blacksmithRun = (ws: Setup) =>
+      failedRun(ws, { ranSteps: false, labels: [label], routedTo: label, step: "blacksmith" });
+    // A Router that records what it was told.
+    function routerSpy() {
+      const told: [string, number][] = [];
+      const providerSpendLimited = async (key: string, at: number) => {
+        told.push([key, at]);
+      };
+      const spied = { ...env, ROUTER: { getByName: () => ({ providerSpendLimited }) } };
+      return { env: spied as unknown as Env, told };
+    }
+
+    test("re-runs the relay on another runner and tells the Router, retries off", async () => {
+      const ws = await setup(null);
+      const runId = await blacksmithRun(ws);
+      const router = routerSpy();
+      const calls = stubGithub({
+        annotations: ["Spend limit reached for this organization. Raise it in Settings."],
+      });
+      await retryFailedRun(router.env, completed(ws, runId));
+      expect(calls).toContain(`POST /repos/acme/app/actions/jobs/${runId + 1}/rerun`);
+      expect((await retries(runId))[0]).toMatchObject({
+        kind: "provider_spend_limit",
+        runner: "other",
+        failedStep: "blacksmith",
+        status: "requested",
+      });
+      // When the job started, so an older job never counts as a refused trial.
+      expect(router.told).toEqual([["blacksmith", expect.any(Number)]]);
+      expect(router.told[0]![1]).toBeLessThan(Date.now() - 14 * MINUTE);
+    });
+
+    test("finds the refusal in the job's log when no annotation says it", async () => {
+      const ws = await setup(null);
+      const runId = await blacksmithRun(ws);
+      const router = routerSpy();
+      stubGithub({ logs: "2026-12-15T20:00:00Z ##[error]Not run: spend limit reached\n" });
+      await retryFailedRun(router.env, completed(ws, runId));
+      expect((await retries(runId))[0]).toMatchObject({ kind: "provider_spend_limit" });
+      expect(router.told).toHaveLength(1);
+    });
+
+    test("leaves any other setup failure there while retries are off", async () => {
+      const ws = await setup(null);
+      const runId = await blacksmithRun(ws);
+      const router = routerSpy();
+      const calls = stubGithub({ logs: "##[error]The runner has received a shutdown signal." });
+      await retryFailedRun(router.env, completed(ws, runId));
+      expect(calls.filter((call) => call.startsWith("POST"))).toEqual([]);
+      expect(router.told).toEqual([]);
+    });
   });
 
   describe("a re-run that went straight back to a runner added from GitHub", () => {

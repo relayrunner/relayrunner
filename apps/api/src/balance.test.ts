@@ -522,9 +522,15 @@ describe("GET /api/balance/ledger", () => {
       await charge(workspace.id, `held-${String(i).padStart(2, "0")}`, i);
     const hold = (requestId: string, minutesLater: number, state = "active") =>
       env.DB.prepare(
-        `insert into balance_hold (request_id, workspace_id, provider, label, amount_micros, state,
-          created_at) values (?, ?, 'mock', 'relayrunner-mock-x', 396000, ?, ?)`,
-      ).bind(requestId, workspace.id, state, at + minutesLater * 60_000);
+        `insert into balance_hold (hold_id, request_id, workspace_id, provider, label, amount_micros,
+          state, created_at) values (?, ?, ?, 'mock', 'relayrunner-mock-x', 396000, ?, ?)`,
+      ).bind(
+        requestId,
+        requestId.startsWith("route:") ? null : requestId,
+        workspace.id,
+        state,
+        at + minutesLater * 60_000,
+      );
     await env.DB.batch([
       // Asked for a runner: its request names the run.
       hold("held-29", 29),

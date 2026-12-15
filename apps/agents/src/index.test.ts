@@ -758,88 +758,20 @@ describe("mcp server", () => {
     expect(posted).toHaveLength(2);
   });
 
-  test("changes that stop or drop something ask the person first where the client can", async () => {
-    const { env, asked } = fakeEnv(
-      {
-        "/api/workspaces/w1/runner-order": { order: {}, previous: {} },
-        "/api/workspaces/w1/ai": { offAt: "now" },
-        "/api/machines": { machines: [{ id: "m1", name: "Mac" }] },
-        "/api/machines/m1/pause": { machine: { id: "m1", name: "Mac", paused: {} } },
-      },
-      { names: { w1: "Acme" } },
-    );
-    const changes = () => asked.filter((path) => !path.startsWith("/"));
-    const elicitation = { elicitation: {} };
-    const order = {
-      name: "set_runner_order",
-      arguments: {
-        version: "v1",
-        steps: [{ key: "machine" }, { key: "github", limit: { percent: 80 } }],
-      },
-    };
-
-    // A client that can't show a form gets today's behavior: the change goes through.
-    await modernRpc(env, "tools/call", { name: "set_ai", arguments: { enabled: false } });
-    expect(changes()).toEqual(["PUT /api/workspaces/w1/ai"]);
-
-    // One that can is asked, and nothing changes until the person answers.
-    const question = await modernRpc(env, "tools/call", order, elicitation);
-    expect(question.result.resultType).toBe("input_required");
-    expect(question.result.inputRequests.confirm.params.message).toBe(
-      "Change the runner order in Acme to Self-hosted, then GitHub-hosted (while under 80%)? Providers left out get no jobs.",
-    );
-    expect(changes()).toHaveLength(1);
-
-    const declined = await modernRpc(
+  test("changes go through without a question, even where the client could show one", async () => {
+    const { env, asked } = fakeEnv({
+      "/api/workspaces/w1/runner-order": { order: {}, previous: {} },
+    });
+    // Cloud and background sessions declare elicitation but nobody can answer, so the server never
+    // asks: the agent confirms in the chat, and the client asks before a destructive tool.
+    const order = await modernRpc(
       env,
       "tools/call",
-      { ...order, inputResponses: { confirm: { action: "decline" } } },
-      elicitation,
+      { name: "set_runner_order", arguments: { version: "v1", steps: [{ key: "machine" }] } },
+      { elicitation: {} },
     );
-    expect(JSON.parse(declined.result.content[0].text)).toMatchObject({ changed: false });
-    expect(changes()).toHaveLength(1);
-
-    await modernRpc(
-      env,
-      "tools/call",
-      { ...order, inputResponses: { confirm: { action: "accept", content: {} } } },
-      elicitation,
-    );
-    expect(changes().at(-1)).toBe("PUT /api/workspaces/w1/runner-order");
-
-    const pause = await modernRpc(
-      env,
-      "tools/call",
-      { name: "pause_runner", arguments: { runner: "mac" } },
-      elicitation,
-    );
-    expect(pause.result.inputRequests.confirm.params.message).toContain("Pause Mac?");
-
-    // Every other change asks too: the model reads text anyone can write, such as CI logs.
-    for (const [name, args, message] of [
-      ["set_ai", { enabled: true }, "Turn AI on in Acme?"],
-      ["resume_runner", { runner: "mac" }, "Resume Mac?"],
-      ["set_retries", { enabled: true }, "Turn automatic retries on in Acme?"],
-      ["set_default_size", { size: 4 }, "Run auto jobs in Acme at 4 vCPUs"],
-      ["set_job_size", { job: 7, size: 8, first: null }, "Change auto job 7 in Acme to 8 vCPUs"],
-      ["set_skip_stalled", { enabled: false }, "Stop skipping hosted runner types"],
-      ["set_runner_sharing", { runner: "mac", sharing: "anyone" }, "Share Mac?"],
-    ] as const) {
-      const before = changes().length;
-      const asked = await modernRpc(env, "tools/call", { name, arguments: args }, elicitation);
-      expect(asked.result.resultType, name).toBe("input_required");
-      expect(asked.result.inputRequests.confirm.params.message).toContain(message);
-      expect(changes(), name).toHaveLength(before);
-    }
-
-    // A URL-only client can't show a form, so the change goes through.
-    await modernRpc(
-      env,
-      "tools/call",
-      { name: "set_ai", arguments: { enabled: false } },
-      { elicitation: { url: {} } },
-    );
-    expect(changes().at(-1)).toBe("PUT /api/workspaces/w1/ai");
+    expect(order.result.resultType).not.toBe("input_required");
+    expect(asked.at(-1)).toBe("PUT /api/workspaces/w1/runner-order");
   });
 
   test("an API refusal is a tool error, not a crash", async () => {
