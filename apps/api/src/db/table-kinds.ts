@@ -96,6 +96,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   workflow_run: "own",
   job_timing: "own",
   job_timing_daily: "own",
+  cost_day: "own",
   job_count: "own",
   job_count_day: "own",
   job_retry: "own",

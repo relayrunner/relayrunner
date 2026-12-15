@@ -35,6 +35,7 @@ import { jobAnnotations } from "../github/actions-api.ts";
 import { appInstallationToken } from "../github/github-app.ts";
 import { addProviderSpend } from "../providers/prices/provider-spend.ts";
 import { estimateJobCost, FINAL_BASES } from "./job-cost.ts";
+import { costDayRollup } from "./cost-days.ts";
 import { hostedRunner } from "./runner-waits.ts";
 import type { InstallationLookup } from "../github/installations.ts";
 import { parseDate } from "./jobs.ts";
@@ -386,9 +387,10 @@ export async function rollUpJobTimings(
     const start = utcDay(oldest.completedAt.getTime());
     const end = start + DAY_MS;
     if (archive.jobs && !(await archiveJobDay(db, archive.jobs, start, end))) break;
-    const [, , deleted] = await d1.batch([
+    const [, , , deleted] = await d1.batch([
       d1.prepare(ROLLUP_SQL).bind(start, end),
       prepare(db, routedDayRollup(db, start, end)),
+      costDayRollup(db, start, end),
       d1
         .prepare("delete from job_timing where completed_at >= ?1 and completed_at < ?2")
         .bind(start, end),

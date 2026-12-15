@@ -626,6 +626,47 @@ export const jobTiming = sqliteTable(
   ],
 );
 
+/**
+ * What a workspace's finished jobs cost, per UTC day, how they were paid for, provider and repo:
+ * job_timing's cost columns (src/ingest/job-cost.ts) summed by src/ingest/cost-days.ts. Rows land
+ * when job_timing's raw rows roll up, and from every un-rolled day just before an installation is
+ * deleted, so spend history outlives both. Never purged, and no foreign key: like receipts, it
+ * survives an uninstall and is found again by github_account_id.
+ */
+export const costDay = sqliteTable(
+  "cost_day",
+  {
+    installationId: integer("installation_id").notNull(),
+    // The installation's GitHub account, to find the history after a reinstall.
+    githubAccountId: integer("github_account_id").notNull(),
+    // The UTC midnight starting the day the jobs finished on.
+    day: integer("day", { mode: "timestamp_ms" }).notNull(),
+    // job_timing.usage_type: USAGE_TYPE in src/ingest/job-cost.ts.
+    usageType: integer("usage_type").notNull(),
+    provider: text("provider").notNull(),
+    // 0 for cost no job row accounts for (a Credits receipt whose job row is missing).
+    repositoryId: integer("repository_id").notNull(),
+    jobs: integer("jobs").notNull(),
+    // Millionths of a US dollar the workspace paid, after included minutes.
+    costMicros: integer("cost_micros").notNull(),
+    // The list-price part included minutes covered. Gross is cost plus included.
+    includedMicros: integer("included_micros").notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [
+        table.installationId,
+        table.day,
+        table.usageType,
+        table.provider,
+        table.repositoryId,
+      ],
+    }),
+    // An account's spend over a range, across its installations.
+    index("cost_day_github_account_id_day_idx").on(table.githubAccountId, table.day),
+  ],
+);
+
 // Finished jobs past job_timing's raw retention, summed per UTC day and per the columns the usage
 // report groups by (src/ingest/job-timings.ts), so its 90-day range costs a row per day and runner kind
 // rather than a row per job. The hourly cron moves each day out of job_timing in one transaction,
