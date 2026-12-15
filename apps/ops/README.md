@@ -56,7 +56,7 @@ Each change takes two calls. The first only previews: it says what would change 
 | `set_flag`              | Turns a feature flag on or off for a workspace, a user, the operators or everyone        |
 | `reseal_secrets`        | Seals stored secrets again with the newest key, after a key rotation                     |
 
-`email_feedback_sender` is the only tool that writes to someone outside the team. The operator writes the message, and the email goes out from `EMAIL_FROM` on the sending domain with `FEEDBACK_EMAIL` as its reply-to, quoting the summary of the feedback it answers (`apps/api/src/operator/feedback-reply.ts`). Anonymous crash reports have no address, and the audit log keeps every email sent, so the same email can't go out twice.
+`email_feedback_sender` is the only tool that writes to someone outside the team. The operator writes the message, and the email goes out from `EMAIL_FROM` on the sending domain with `FEEDBACK_EMAIL` as its reply-to (or a `reply_to` address the operator names, such as their own), quoting the summary of the feedback it answers (`apps/api/src/operator/feedback-reply.ts`). Anonymous crash reports have no address, and the audit log keeps every email sent, so the same email can't go out twice.
 
 All are D1 or R2 reads in `apps/api/src/operator/ops-lookups.ts` and the modules it names, sharing code with the Admin pages and the digest. None calls GitHub or the Router. The flag tools call Cloudflare Flagship's REST API with the `FLAGSHIP_API_TOKEN` secret ([docs/feature-flags.md](../../docs/feature-flags.md)).
 

@@ -481,6 +481,29 @@ describe("ops feedback", () => {
       "We emailed them about it once before",
     );
 
+    // An operator can have replies come to another address.
+    const own = await act(
+      op.token,
+      "email_feedback_sender",
+      { ...args, message: "Write to me directly.", replyTo: "me@example.com" },
+      undefined,
+      mail,
+    );
+    expect(((await own.json()) as { preview: string }).preview).toContain(
+      "replies going to me@example.com",
+    );
+    expect(
+      (
+        await act(
+          op.token,
+          "email_feedback_sender",
+          { ...args, replyTo: "not an address" },
+          undefined,
+          mail,
+        )
+      ).status,
+    ).toBe(400);
+
     // Anonymous crash reports have no address, and a send that fails isn't recorded.
     const anon = { id: "fb-anon", message: "Hi" };
     expect((await act(op.token, "email_feedback_sender", anon, undefined, mail)).status).toBe(400);

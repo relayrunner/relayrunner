@@ -1,7 +1,8 @@
 /**
  * An operator's one-off email to the person who sent a piece of feedback (the operator MCP
  * server's email_feedback_sender, an ops action in ops-actions.ts). It's sent from EMAIL_FROM on
- * the sending domain, and replies go to the team's feedback inbox. Nothing else ever writes to a
+ * the sending domain, and replies go to the team's feedback inbox unless the operator names
+ * another address. Nothing else ever writes to a
  * sender: list_feedback and set_feedback_status are for our own records.
  */
 import { AppError } from "@relayrunner/errors";
@@ -16,6 +17,8 @@ export const FeedbackReplyArgs = z.object({
   id: z.string().min(1).max(100),
   message: z.string().trim().min(1).max(5000),
   subject: z.string().trim().min(1).max(200).optional(),
+  /** Where replies go instead of the team inbox, such as an operator's own address. */
+  replyTo: z.email().max(200).optional(),
 });
 type FeedbackReplyArgs = z.infer<typeof FeedbackReplyArgs>;
 
@@ -27,10 +30,10 @@ export async function planFeedbackReply(
   db: Db,
   args: FeedbackReplyArgs,
 ): Promise<{ summary: string; plan: FeedbackReply }> {
-  const replyTo = env.FEEDBACK_EMAIL || env.OPERATOR_ALERT_EMAIL;
+  const replyTo = args.replyTo ?? (env.FEEDBACK_EMAIL || env.OPERATOR_ALERT_EMAIL);
   if (!replyTo)
     throw new AppError("INVALID_REQUEST", {
-      message: "There's no team inbox (FEEDBACK_EMAIL) for the reply to come back to.",
+      message: "There's no team inbox (FEEDBACK_EMAIL) for replies. Pass reply_to instead.",
     });
   const { feedback: fb, user, opsAudit: audit } = schema;
   const [[row], [before]] = await Promise.all([
