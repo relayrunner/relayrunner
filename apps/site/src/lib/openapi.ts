@@ -363,9 +363,8 @@ export const openApi = {
       "Reset a one-time credit",
       "Starts a provider's one-time credit over at $0, so a step that used it up takes jobs again. Owners and admins.",
       {},
-      object("The credit, now $0, and what it had used.", {
+      object("The provider, and what its credit had used.", {
         provider: { type: "string" },
-        usd: { type: "number" },
         previousUsd: { type: "number" },
       }),
       {

@@ -137,7 +137,11 @@ export function sampleRouterConnections() {
   };
 }
 
-export function sampleProviderSpend(): { spend: ProviderSpend } {
+// The API's answer: this month's spend and each one-time credit's.
+export function sampleProviderSpend(): {
+  spend: ProviderSpend["month"];
+  credits: ProviderSpend["credits"];
+} {
   return {
     spend: {
       boat: 41.6,
@@ -156,5 +160,6 @@ export function sampleProviderSpend(): { spend: ProviderSpend } {
       instabox: 11.6,
       groundbox: 5.4,
     },
+    credits: { celesto: 6.2 },
   };
 }

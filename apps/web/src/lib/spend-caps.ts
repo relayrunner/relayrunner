@@ -1,7 +1,12 @@
-import { isFreeMinutesProvider, RUNNER_LABELS, type RunnerStep } from "@relayrunner/runner-order";
+import {
+  isCredit,
+  isFreeMinutesProvider,
+  RUNNER_LABELS,
+  type RunnerStep,
+} from "@relayrunner/runner-order";
 import { hasQuota, type AccountUsage } from "./actions-usage";
 import { counted, type FreeMinutesByProvider } from "./free-minutes";
-import { spendKey } from "./provider-spend";
+import { type ProviderSpend, stepSpend } from "./provider-spend";
 
 // What the Router's steps say about their spend caps: what hands a job on to the next step,
 // whether a step can be reached, and whether its cap is used up this month.
@@ -21,7 +26,7 @@ export function handoffText(prev: RunnerStep): string {
       : `Once ${prev.limit.percent}% of ${label}'s ${kind} minutes are used`;
   }
   if ("spendLimit" in prev && prev.spendLimit)
-    return prev.spendLimit.once
+    return isCredit(prev)
       ? `Once its $${prev.spendLimit.usd.toLocaleString("en-US")} ${label} credit is used`
       : `Once $${prev.spendLimit.usd.toLocaleString("en-US")} is spent on ${label}`;
   return `When ${label} can't start the job`;
@@ -68,7 +73,7 @@ export function unreachableText(steps: RunnerStep[], index: number) {
 function capOf(step: RunnerStep) {
   if ("limit" in step && step.limit) return { kind: "minutes", value: step.limit.percent };
   if ("spendLimit" in step && step.spendLimit)
-    return { kind: step.spendLimit.once ? "credit" : "spend", value: step.spendLimit.usd };
+    return { kind: isCredit(step) ? "credit" : "spend", value: step.spendLimit.usd };
   return null;
 }
 
@@ -80,19 +85,17 @@ function capOf(step: RunnerStep) {
 export function spendCapReached(
   step: RunnerStep,
   accounts: AccountUsage[],
-  spend: Partial<Record<string, number>> | null,
+  spend: ProviderSpend | null,
 ) {
   if (!("spendLimit" in step) || !step.spendLimit) return null;
   const spentUsd =
     step.key !== "github"
-      ? spend?.[spendKey(step)]
+      ? spend && stepSpend(spend, step)
       : accounts.length
         ? accounts.reduce((sum, account) => sum + account.netAmount, 0)
         : undefined;
   const { usd: limitUsd, once } = step.spendLimit;
-  return spentUsd !== undefined && spentUsd >= limitUsd
-    ? { spentUsd, limitUsd, ...(once && { once }) }
-    : null;
+  return spentUsd != null && spentUsd >= limitUsd ? { spentUsd, limitUsd, once } : null;
 }
 
 /**
@@ -104,7 +107,7 @@ export function capReached(
   step: RunnerStep,
   accounts: AccountUsage[],
   free: FreeMinutesByProvider,
-  spend: Partial<Record<string, number>> | null,
+  spend: ProviderSpend | null,
 ) {
   if ("limit" in step && step.limit) {
     const percent = step.limit.percent / 100;

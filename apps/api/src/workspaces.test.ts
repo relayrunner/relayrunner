@@ -510,7 +510,7 @@ describe("skipping runners that stop picking up jobs", () => {
     const { cookie } = await signIn();
     const { workspace, cookie: jar } = await createWorkspace(cookie, "Credit", "credit-reset");
     const reset = await request(`${workspace.id}/spend-credits/depot/reset`, jar, "POST");
-    expect(await reset.json()).toEqual({ provider: "depot", usd: 0, previousUsd: 0 });
+    expect(await reset.json()).toEqual({ provider: "depot", previousUsd: 0 });
     expect(await (await request(`${workspace.id}/spend-credits`, jar)).json()).toEqual({
       credits: { depot: 0 },
     });

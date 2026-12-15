@@ -61,7 +61,7 @@ describe("unreachableText", () => {
 
 describe("capReached", () => {
   const capped = (step: RunnerStep, accounts = [account], spend = {}) =>
-    capReached(step, accounts, blacksmith, spend);
+    capReached(step, accounts, blacksmith, { month: spend, credits: {} });
 
   test("a minutes limit is reached once the used share meets it", () => {
     expect(capped({ key: "github", limit: { percent: 40 } })).toBe(true);

@@ -1131,11 +1131,10 @@ export async function decideRoute(
           }
         }
         if ("spendLimit" in step && step.spendLimit) {
-          const once = step.spendLimit.once === true;
-          const { account, spentUsd } = await spend(key, once);
-          const limitUsd = step.spendLimit.usd;
+          const { usd: limitUsd, once } = step.spendLimit;
+          const { account, spentUsd } = await spend(key, once ?? false);
           if (spentUsd >= limitUsd) {
-            const usage = { account, spentUsd, limitUsd, ...(once && { once }) };
+            const usage = { account, spentUsd, limitUsd, once };
             skipped.push({ key, reason: "spend_limit", spend: usage });
             continue;
           }

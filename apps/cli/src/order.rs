@@ -241,11 +241,8 @@ fn describe_steps(steps: &[Step]) -> String {
             let cap = if let Some(limit) = &step.limit {
                 format!("while under {}%", limit.percent)
             } else if let Some(limit) = &step.spend_limit {
-                if limit.once {
-                    format!("while under ${} total", limit.usd)
-                } else {
-                    format!("while under ${}/mo", limit.usd)
-                }
+                let per = if limit.once { " total" } else { "/mo" };
+                format!("while under ${}{per}", limit.usd)
             } else if step.key == "machine" {
                 "when available".into()
             } else {

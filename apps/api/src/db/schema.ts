@@ -866,9 +866,7 @@ export const providerSpendTotal = sqliteTable(
     provider: text("provider").notNull(),
     // Millionths of a dollar, like provider_spend_month.
     usdMicros: integer("usd_micros").notNull().default(0),
-    jobs: integer("jobs").notNull().default(0),
     resetMicros: integer("reset_micros").notNull().default(0),
-    resetAt: integer("reset_at", { mode: "timestamp_ms" }),
   },
   (table) => [primaryKey({ columns: [table.installationId, table.provider] })],
 );

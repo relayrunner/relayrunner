@@ -52,10 +52,10 @@ export async function addProviderSpend(db: Db, job: FinishedJob) {
     });
   const total = db
     .insert(totals)
-    .values({ installationId, provider, usdMicros, jobs: 1 })
+    .values({ installationId, provider, usdMicros })
     .onConflictDoUpdate({
       target: [totals.installationId, totals.provider],
-      set: { usdMicros: sql`${totals.usdMicros} + ${usdMicros}`, jobs: sql`${totals.jobs} + 1` },
+      set: { usdMicros: sql`${totals.usdMicros} + ${usdMicros}` },
     });
   try {
     await db.batch([month, total]);
@@ -66,27 +66,11 @@ export async function addProviderSpend(db: Db, job: FinishedJob) {
   }
 }
 
-/** A credit's spend, in dollars: everything since it was last reset. */
-const creditUsd = (row: { usdMicros: number; resetMicros: number } | undefined) =>
-  row ? Math.max(0, row.usdMicros - row.resetMicros) / MICROS : 0;
+const creditColumns = { usdMicros: totals.usdMicros, resetMicros: totals.resetMicros };
 
-/**
- * What a GitHub account has spent on a provider since its one-time credit was last reset, in
- * dollars. 0 before the provider_spend_total migration has run.
- */
-async function creditSpend(db: Db, installationId: number, provider: HostedProviderId) {
-  try {
-    const [row] = await db
-      .select({ usdMicros: totals.usdMicros, resetMicros: totals.resetMicros })
-      .from(totals)
-      .where(and(eq(totals.installationId, installationId), eq(totals.provider, provider)))
-      .limit(1);
-    return creditUsd(row);
-  } catch (error) {
-    if (isMissingTable(error)) return 0;
-    throw error;
-  }
-}
+/** A credit's spend, in dollars: everything since it was last reset. */
+const creditUsd = (row: { usdMicros: number | null; resetMicros: number | null } | undefined) =>
+  Math.max(0, (row?.usdMicros ?? 0) - (row?.resetMicros ?? 0)) / MICROS;
 
 /**
  * Starts a workspace's one-time credit on a provider over: what its GitHub account has spent so
@@ -96,26 +80,27 @@ export async function resetCreditSpend(
   db: Db,
   installationId: number,
   provider: HostedProviderId,
-  now = Date.now(),
 ): Promise<{ previousUsd: number }> {
-  const [before] = await db
-    .select({ usdMicros: totals.usdMicros, resetMicros: totals.resetMicros })
-    .from(totals)
-    .where(and(eq(totals.installationId, installationId), eq(totals.provider, provider)))
-    .limit(1);
-  await db
-    .insert(totals)
-    .values({ installationId, provider, resetAt: new Date(now) })
-    .onConflictDoUpdate({
-      target: [totals.installationId, totals.provider],
-      set: { resetMicros: sql`${totals.usdMicros}`, resetAt: new Date(now) },
-    });
+  const [[before]] = await db.batch([
+    db
+      .select(creditColumns)
+      .from(totals)
+      .where(and(eq(totals.installationId, installationId), eq(totals.provider, provider)))
+      .limit(1),
+    db
+      .insert(totals)
+      .values({ installationId, provider })
+      .onConflictDoUpdate({
+        target: [totals.installationId, totals.provider],
+        set: { resetMicros: sql`${totals.usdMicros}` },
+      }),
+  ]);
   return { previousUsd: creditUsd(before) };
 }
 
 /**
  * What a GitHub account has spent on a provider this month, in dollars, with its login. With
- * `once`, what it has spent against its one-time credit instead (creditSpend).
+ * `once`, what it has spent against its one-time credit since the credit was last reset.
  */
 export async function accountSpend(
   db: Db,
@@ -125,6 +110,24 @@ export async function accountSpend(
   once = false,
 ): Promise<{ account: string; spentUsd: number }> {
   const installation = schema.githubInstallation;
+  if (once) {
+    try {
+      const [row] = await db
+        .select({ account: installation.accountLogin, ...creditColumns })
+        .from(installation)
+        .leftJoin(
+          totals,
+          and(eq(totals.installationId, installation.id), eq(totals.provider, provider)),
+        )
+        .where(eq(installation.id, installationId))
+        .limit(1);
+      return { account: row?.account ?? "", spentUsd: creditUsd(row) };
+    } catch (error) {
+      // Before the provider_spend_total migration has run, no credit has been spent.
+      if (!isMissingTable(error)) throw error;
+      return { account: "", spentUsd: 0 };
+    }
+  }
   const [row] = await db
     .select({ account: installation.accountLogin, usdMicros: table.usdMicros })
     .from(installation)
@@ -138,10 +141,7 @@ export async function accountSpend(
     )
     .where(eq(installation.id, installationId))
     .limit(1);
-  const spentUsd = once
-    ? await creditSpend(db, installationId, provider)
-    : (row?.usdMicros ?? 0) / MICROS;
-  return { account: row?.account ?? "", spentUsd };
+  return { account: row?.account ?? "", spentUsd: (row?.usdMicros ?? 0) / MICROS };
 }
 
 /**
@@ -170,11 +170,7 @@ export async function workspaceCreditSpend(
 ): Promise<Partial<Record<HostedProviderId, number>>> {
   try {
     const rows = await db
-      .select({
-        provider: totals.provider,
-        usdMicros: totals.usdMicros,
-        resetMicros: totals.resetMicros,
-      })
+      .select({ provider: totals.provider, ...creditColumns })
       .from(totals)
       .where(eq(totals.installationId, installationId));
     return Object.fromEntries(rows.map((row) => [row.provider, creditUsd(row)]));

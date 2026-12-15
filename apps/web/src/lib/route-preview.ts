@@ -8,6 +8,7 @@ import {
 } from "@relayrunner/activity";
 import { type HostedProviderId, isSandboxProvider } from "@relayrunner/providers";
 import {
+  isCredit,
   isFreeMinutesProvider,
   MACHINE_RUNNER_NOUNS,
   machineRunnersOf,
@@ -20,6 +21,7 @@ import { counted, type FreeMinutesByProvider } from "./free-minutes.ts";
 import { capacity } from "./capacity.ts";
 import type { Machine } from "./machines.ts";
 import { capReached, spendCapReached } from "./spend-caps.ts";
+import type { ProviderSpend } from "./provider-spend.ts";
 import { monthReset } from "./time-zone.ts";
 
 /**
@@ -134,8 +136,8 @@ const TURNED_OFF = "Skipped · turned off";
 
 /** The rest of what the Router page knows about the workspace, for the steps that use it. */
 export type PreviewContext = {
-  /** This month's spend per usage-billed provider at list prices, or null when unread. */
-  spend?: Partial<Record<string, number>> | null;
+  /** Spend per usage-billed provider at list prices, or null when unread. */
+  spend?: ProviderSpend | null;
   /** The providers whose GitHub App the org has installed, or null when we can't tell. */
   installedApps?: HostedProviderId[] | null;
   now?: Date;
@@ -153,8 +155,7 @@ export function previewRoute(
   const until = `Skipped until ${monthReset(now)}`;
   // A one-time credit doesn't come back with the month: only a reset or a new limit brings it back.
   const creditUsed = "Skipped · credit used";
-  const capUntil = (step: RunnerStep) =>
-    "spendLimit" in step && step.spendLimit?.once ? creditUsed : until;
+  const capUntil = (step: RunnerStep) => (isCredit(step) ? creditUsed : until);
   const appMissing = (step: RunnerStep) =>
     step.key !== "machine" &&
     step.key !== "github" &&
@@ -248,8 +249,8 @@ export function previewRoute(
     ) {
       reason = "Past the free minutes, so Blacksmith bills each minute";
     }
-    // A spend limit that's used up passes every job on until the month resets, like the Router's
-    // spend_limit skip.
+    // A spend limit that's used up passes every job on until the month resets (a one-time credit,
+    // until it's reset), like the Router's spend_limit skip.
     const over = takes ? spendCapReached(step, accounts, spend) : null;
     if (over) {
       takes = false;

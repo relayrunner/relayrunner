@@ -91,7 +91,7 @@ import { providerInfo } from "@/lib/provider-catalog";
 import { Seal } from "@/components/provider-trust";
 import { previewRoute, type StepVerdict } from "@/lib/route-preview";
 import { saveRunnerOrder } from "@/lib/runner-order";
-import { type ProviderSpend, resetSpendCredit, spendKey } from "@/lib/provider-spend";
+import { type ProviderSpend, resetSpendCredit, stepSpend } from "@/lib/provider-spend";
 import { cn } from "@/lib/utils";
 
 type SaveStatus =
@@ -768,7 +768,7 @@ function StepRow({
             account={account}
             limits={limits}
             free={free}
-            credit={spend ? (spend[`${step.key}:credit`] ?? 0) : null}
+            credit={spend ? (spend.credits[step.key as HostedProviderId] ?? 0) : null}
             onChange={onChange}
             onResetCredit={onResetCredit}
           />
@@ -1035,7 +1035,7 @@ function UsageCell({
       return <MinutesBar used={account.usedMinutes} quota={quota} />;
     return <Spent spent={billed} included={quota} />;
   }
-  const spent = spend && !isSandboxProvider(step.key) ? (spend[spendKey(step)] ?? 0) : null;
+  const spent = spend && !isSandboxProvider(step.key) ? (stepSpend(spend, step) ?? 0) : null;
   if (isFreeMinutesProvider(step.key)) {
     const reason = free?.reason;
     if (cap.kind === "usd")
@@ -1137,7 +1137,10 @@ function capOf(step: RunnerStep): Cap {
     return step.limit.percent >= 100
       ? { kind: "zero" }
       : { kind: "percent", percent: step.limit.percent };
-  if ("spendLimit" in step && step.spendLimit) return { kind: "usd", ...step.spendLimit };
+  if ("spendLimit" in step && step.spendLimit) {
+    const { usd, once } = step.spendLimit;
+    return { kind: "usd", usd, once };
+  }
   return { kind: "none" };
 }
 
@@ -1149,10 +1152,8 @@ function withCap(step: HostedStep | Extract<RunnerStep, { key: "github" }>, cap:
   };
   if (cap.kind === "zero") return { ...base, limit: { percent: 100 } } as RunnerStep;
   if (cap.kind === "percent") return { ...base, limit: { percent: cap.percent } } as RunnerStep;
-  if (cap.kind === "usd") {
-    const { kind: _, ...spendLimit } = cap;
-    return { ...base, spendLimit } as RunnerStep;
-  }
+  if (cap.kind === "usd")
+    return { ...base, spendLimit: { usd: cap.usd, ...(cap.once && { once: true }) } } as RunnerStep;
   return base as RunnerStep;
 }
 
@@ -1310,6 +1311,11 @@ function CapMenu({
   // GitHub-hosted spend is its monthly bill, so it has no one-time credit.
   const canOnce = options.usd && step.key !== "github";
   const once = cap.kind === "usd" && cap.once === true;
+  const usdCap = (amount: number, credit = once): Cap => ({
+    kind: "usd",
+    usd: amount,
+    once: credit || undefined,
+  });
   const [text, setText] = useState(
     cap.kind === "usd" ? String(cap.usd) : cap.kind === "zero" ? "0" : "",
   );
@@ -1318,8 +1324,7 @@ function CapMenu({
     const value = Number.parseInt(raw, 10);
     if (Number.isNaN(value)) return;
     if (value === 0 && options.zero.allowed) onPick({ kind: "zero" });
-    else if (value >= 1 && options.usd)
-      onPick({ kind: "usd", usd: Math.min(100_000, value), ...(once && { once }) });
+    else if (value >= 1 && options.usd) onPick(usdCap(Math.min(100_000, value)));
   }
   const chip = (
     on: boolean,
@@ -1383,8 +1388,7 @@ function CapMenu({
             checked={once}
             disabled={cap.kind !== "usd"}
             onChange={(event) =>
-              cap.kind === "usd" &&
-              onPick({ kind: "usd", usd: cap.usd, ...(event.target.checked && { once: true }) })
+              cap.kind === "usd" && onPick(usdCap(cap.usd, event.target.checked))
             }
           />
           One-time credit, never resets by itself
@@ -1403,15 +1407,15 @@ function CapMenu({
           )}
         {cap.kind === "percent" && chip(true, capLabel(cap), () => undefined, "percent")}
         {options.usd &&
-          PRESETS.map((usdCap) =>
+          PRESETS.map((preset) =>
             chip(
-              cap.kind === "usd" && cap.usd === usdCap,
-              `$${usdCap}`,
+              cap.kind === "usd" && cap.usd === preset,
+              `$${preset}`,
               () => {
-                setText(String(usdCap));
-                onPick({ kind: "usd", usd: usdCap, ...(once && { once }) });
+                setText(String(preset));
+                onPick(usdCap(preset));
               },
-              String(usdCap),
+              String(preset),
               !options.usd,
             ),
           )}
@@ -1482,7 +1486,7 @@ function CreditReset({
           ? "Couldn't reset. Try again."
           : spent === null
             ? "Credit used: —"
-            : `Credit used: $${spent.toLocaleString("en-US", { maximumFractionDigits: 2 })}`}
+            : `Credit used: ${usd(spent)}`}
       </span>
       <Button
         size="xs"

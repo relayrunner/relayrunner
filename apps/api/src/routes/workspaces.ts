@@ -11,7 +11,7 @@ import {
   rejectUnsupportedStepFields,
   retrySettingsSchema,
   runnerOrderSchema,
-  SPEND_LIMIT_PROVIDERS,
+  hasSpendLimit,
 } from "@relayrunner/runner-order";
 import { and, asc, count, eq, isNotNull, isNull } from "drizzle-orm";
 import { type Context, Hono } from "hono";
@@ -509,21 +509,16 @@ export const workspaceRoutes = new Hono<AppEnv>()
     requireMember,
     requireManager,
     async (c) => {
-      const provider = c.req.param("provider");
-      if (!(SPEND_LIMIT_PROVIDERS as readonly string[]).includes(provider))
-        throw new AppError("NOT_FOUND");
+      const provider = c.req.param("provider") as HostedProviderId;
+      if (!hasSpendLimit(provider)) throw new AppError("NOT_FOUND");
       const id = c.req.param("id");
       const installationId = await workspaceInstallation(c.var.db, id);
-      const { previousUsd } = await resetCreditSpend(
-        c.var.db,
-        installationId,
-        provider as HostedProviderId,
-      );
+      const { previousUsd } = await resetCreditSpend(c.var.db, installationId, provider);
       await recordChange(c, id, {
         type: "settings.spend_credit_reset",
         data: { provider, previousUsd },
       });
-      return c.json({ provider, usd: 0, previousUsd });
+      return c.json({ provider, previousUsd });
     },
   )
   // When the workspace turned off AI features (src/ai), or null while they're on (the default), and
@@ -596,17 +591,6 @@ export const workspaceRoutes = new Hono<AppEnv>()
   );
 
 // The workspace's routing settings, with defaults for the ones nobody set.
-/** The GitHub installation a workspace is. */
-async function workspaceInstallation(db: Db, workspaceId: string) {
-  const [row] = await db
-    .select({ installationId: schema.workspace.installationId })
-    .from(schema.workspace)
-    .where(eq(schema.workspace.id, workspaceId))
-    .limit(1);
-  if (!row) throw new AppError("NOT_FOUND");
-  return row.installationId;
-}
-
 async function settings(db: Db, workspaceId: string) {
   const [row] = await db
     .select({
@@ -658,3 +642,14 @@ const runnerOrderBody = z
   .unknown()
   .superRefine(rejectUnsupportedStepFields)
   .pipe(runnerOrderSchema.extend({ version: z.string().optional() }));
+
+/** The GitHub installation a workspace is. */
+async function workspaceInstallation(db: Db, workspaceId: string) {
+  const [row] = await db
+    .select({ installationId: schema.workspace.installationId })
+    .from(schema.workspace)
+    .where(eq(schema.workspace.id, workspaceId))
+    .limit(1);
+  if (!row) throw new AppError("NOT_FOUND");
+  return row.installationId;
+}
