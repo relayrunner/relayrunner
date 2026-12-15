@@ -48,6 +48,7 @@ import {
   sampleRunJobs,
   sampleRuns,
 } from "./runs";
+import { sampleOverview } from "./overview";
 import { sampleSignalRuns, sampleSignals } from "./signals";
 import { sampleLogBucket, sampleTelemetry } from "./telemetry";
 import { sampleActivityOptions, sampleActivityPage } from "./activity";
@@ -167,6 +168,7 @@ const ANSWERS: [RegExp, Answer][] = [
       machines: 2,
     }),
   ],
+  [/^\/overview$/, (_, q) => sampleOverview(windowOf(q))],
   [/^\/usage$/, (_, q) => sampleUsageReport(daysOf(q))],
   [/^\/usage\/checks$/, (_, q) => sampleCheckSavings(daysOf(q))],
   [/^\/usage\/plan$/, () => samplePlanUsage()],
