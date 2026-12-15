@@ -26,6 +26,7 @@ import { sweepUnroutable } from "./alerts/routing-issues.ts";
 import { sweepRunners } from "./alerts/runner-issues.ts";
 import { alertWorkspaces } from "./alerts/workspace-alerts.ts";
 import { sweepPicks } from "./routing/pick-sweep.ts";
+import { settleUnfinishedJobs } from "./ingest/unfinished-jobs.ts";
 import { enqueueSignalRollups } from "./reports/signals.ts";
 import { sweepProviderHealth } from "./routing/provider-health.ts";
 import {
@@ -99,7 +100,8 @@ export default {
   },
   // Every 15 minutes: queue a read of each org's Actions usage from GitHub billing (#116), rescue
   // stuck relay jobs, queue a sweep for leftover pick runners, end routed jobs the Router lost
-  // track of (src/routing/pick-sweep.ts), check which hosted provider runner types stopped picking up jobs
+  // track of (src/routing/pick-sweep.ts), ask GitHub about jobs whose finishing webhook never came
+  // (src/ingest/unfinished-jobs.ts), check which hosted provider runner types stopped picking up jobs
   // (src/routing/provider-health.ts), and post the
   // window's rolled-up operator pings to Slack (src/operator/operator-pings.ts) and its product events to PostHog
   // (src/operator/product-events.ts), check shared runners and unroutable jobs for their
@@ -123,6 +125,7 @@ export default {
           ...healthAlertTasks(env, db, at),
           pollActionsUsage: pollActionsUsage(env, at),
           sweepPicks: sweepPicks(env),
+          settleUnfinishedJobs: settleUnfinishedJobs(env, at.getTime()),
           sendOperatorPings: sendOperatorPings(env, at),
           pingOutsizedWorkspaces: pingOutsizedWorkspaces(env, db, at),
           sendProductEvents: sendProductEvents(env, at),

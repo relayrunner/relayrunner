@@ -34,6 +34,11 @@ export async function runAttemptStatus(
   return (await getJson<{ status: string }>(token, path)).status;
 }
 
+/** A workflow job as GitHub's REST API has it (the same shape as a workflow_job webhook's), or null when it's gone. */
+export async function workflowJobPayload(token: string, repo: string, jobId: number) {
+  return workflowJob<Record<string, unknown>>(token, repo, jobId);
+}
+
 /** A workflow job's state as GitHub has it now, from one read. */
 export interface WorkflowJobState {
   status: string;
