@@ -2512,7 +2512,12 @@ export const purchase = sqliteTable(
 export const balanceHold = sqliteTable(
   "balance_hold",
   {
-    requestId: text("request_id").primaryKey(),
+    // The hold's own id, chosen when it's placed and never changed: `route:<label>:<ms>` for a
+    // queue-time route's hold, the request id for a hold placed with its lease.
+    holdId: text("hold_id").primaryKey(),
+    // The lease the hold pays for, set once a request exists. Null for a route's hold until GitHub
+    // queues its job. Settling and the receipt's cap look the hold up by this.
+    requestId: text("request_id"),
     workspaceId: text("workspace_id").notNull(),
     provider: text("provider").notNull(),
     label: text("label").notNull(),
@@ -2526,6 +2531,7 @@ export const balanceHold = sqliteTable(
   (table) => [
     index("balance_hold_workspace_id_state_idx").on(table.workspaceId, table.state),
     index("balance_hold_state_created_at_idx").on(table.state, table.createdAt),
+    index("balance_hold_request_id_idx").on(table.requestId),
   ],
 );
 

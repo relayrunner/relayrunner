@@ -47,8 +47,15 @@ describe("releaseRouteHolds", () => {
         createdAt: new Date(),
       })),
     );
-    const hold = (workspaceId: string, requestId: string, label: string) =>
-      placeHold(db, { requestId, workspaceId, provider: "mock", label, at: Date.now() });
+    const hold = (workspaceId: string, holdId: string, label: string) =>
+      placeHold(db, {
+        holdId,
+        requestId: holdId.startsWith("route:") ? null : holdId,
+        workspaceId,
+        provider: "mock",
+        label,
+        at: Date.now(),
+      });
     await hold(workspace.id, "route:label-a", "label-a");
     await hold(workspace.id, "req-started", "label-b");
     await hold(other.id, "route:label-c", "label-c");

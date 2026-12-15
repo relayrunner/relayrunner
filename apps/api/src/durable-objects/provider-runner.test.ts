@@ -509,7 +509,11 @@ describe("ProviderRunner", () => {
       expect(api.startRunner).not.toHaveBeenCalled();
       expect(github.mint).not.toHaveBeenCalled();
       expect(await holds_()).toEqual([
-        expect.objectContaining({ requestId: `route:${label}`, state: "active" }),
+        expect.objectContaining({
+          holdId: expect.stringContaining(`route:${label}:`),
+          requestId: null,
+          state: "active",
+        }),
       ]);
       expect(await runner.route(job)).toEqual({
         ok: false,
@@ -560,7 +564,11 @@ describe("ProviderRunner", () => {
       expect(await holds_()).toEqual([expect.objectContaining({ state: "active" })]);
       expect(await runner.runCompleted(run)).toBe(true);
       expect(await holds_()).toEqual([
-        expect.objectContaining({ requestId: `route:${label}`, state: "released" }),
+        expect.objectContaining({
+          holdId: expect.stringContaining(`route:${label}:`),
+          requestId: null,
+          state: "released",
+        }),
       ]);
       expect(await runner.runCompleted(run)).toBe(false);
       expect(api.startRunner).not.toHaveBeenCalled();
@@ -570,7 +578,11 @@ describe("ProviderRunner", () => {
       await runner.route(job);
       await runner.completed(42, "skipped", null);
       expect(await holds_()).toEqual([
-        expect.objectContaining({ requestId: `route:${label}`, state: "released" }),
+        expect.objectContaining({
+          holdId: expect.stringContaining(`route:${label}:`),
+          requestId: null,
+          state: "released",
+        }),
       ]);
       expect(await runner.runCompleted({ repositoryId: 9, runId: 100, runAttempt: 1 })).toBe(false);
       await runner.queued(queued);
@@ -599,7 +611,11 @@ describe("ProviderRunner", () => {
       const request = (await row())!;
       expect(await holds_()).toEqual(
         expect.arrayContaining([
-          expect.objectContaining({ requestId: `route:${label}`, state: "released" }),
+          expect.objectContaining({
+            holdId: expect.stringContaining(`route:${label}:`),
+            requestId: null,
+            state: "released",
+          }),
           expect.objectContaining({ requestId: request.requestId, state: "active" }),
         ]),
       );

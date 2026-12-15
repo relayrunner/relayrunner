@@ -1,19 +1,27 @@
 // Holds: money set aside on a workspace's balance for one partner runner lease (schema.balanceHold).
-// ProviderRunner (src/durable-objects/provider-runner.ts) places one before it asks the provider
-// for a runner, keyed by the request, and only when the spendable balance covers it, so two picks
-// can't spend the same money and a receipt never takes the balance below zero. The lease's receipt
-// settles it and charges at most its amount; a lease that ends without a charge releases it.
-// sweepHolds releases any hold still active after HOLD_SWEEP_MS, in case its lease never closed it.
+// ProviderRunner (src/durable-objects/provider-runner.ts) places one at the pick, under a hold id of
+// its own, and only when the spendable balance covers it, so two picks can't spend the same money
+// and a receipt never takes the balance below zero. The hold is linked to its lease's request once
+// GitHub queues the job; the lease's receipt settles it and charges at most its amount; a lease
+// that ends without a charge releases it. sweepHolds releases holds whose lease never closed them.
 import { dayOf, RATES, sellPrice } from "@relayrunner/providers";
-import { and, eq, lt, sql } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { type Db, schema } from "./db/index.ts";
 
 const table = schema.balanceHold;
 
 /** The longest lease a hold covers, in minutes: the runner's max runtime. */
 export const HOLD_MINUTES = 60;
-/** An active hold older than this is released by the sweep. */
+/** An active route hold (no request yet) older than this is released by the sweep. */
 export const HOLD_SWEEP_MS = 24 * 60 * 60_000;
+/** How long after a runner ends ProviderRunner keeps reading its usage until it's final. */
+export const USAGE_FOR_MS = 7 * 24 * 60 * 60_000;
+/**
+ * An active hold linked to a request older than this is released by the sweep. It outlasts the
+ * lease's usage reads (its 60-minute runtime plus USAGE_FOR_MS), so a late final usage report
+ * still finds its hold to settle and cap against.
+ */
+export const LEASE_HOLD_SWEEP_MS = USAGE_FOR_MS + 24 * 60 * 60_000;
 
 /**
  * What to hold for a lease on `provider`: HOLD_MINUTES at its highest per-runner sell price on
@@ -55,11 +63,7 @@ export async function routeHoldLabels(db: Db, workspaceId: string): Promise<stri
     .select({ label: table.label })
     .from(table)
     .where(
-      and(
-        eq(table.workspaceId, workspaceId),
-        eq(table.state, "active"),
-        sql`${table.requestId} like 'route:%'`,
-      ),
+      and(eq(table.workspaceId, workspaceId), eq(table.state, "active"), isNull(table.requestId)),
     );
   return rows.map((row) => row.label);
 }
@@ -77,25 +81,34 @@ export type PlaceHold =
   | { placed: false; reason: "balance_low" | "no_price" };
 
 /**
- * Places the lease's hold when the workspace's spendable balance covers it, in one statement so
- * two holds can't both fit the same money. Placing the same request again answers what it placed.
+ * Places a hold when the workspace's spendable balance covers it, in one statement so two holds
+ * can't both fit the same money. Placing the same hold id again answers what it placed. A hold
+ * placed with its lease names the request; a route's hold names none until linkHold.
  */
 export async function placeHold(
   db: Db,
-  input: { requestId: string; workspaceId: string; provider: string; label: string; at: number },
+  input: {
+    holdId: string;
+    requestId: string | null;
+    workspaceId: string;
+    provider: string;
+    label: string;
+    at: number;
+  },
 ): Promise<PlaceHold> {
   const amount = holdMicros(input.provider, dayOf(new Date(input.at)));
   if (amount === null) return { placed: false, reason: "no_price" };
   await db.run(sql`
-    insert into ${table} (request_id, workspace_id, provider, label, amount_micros, state, created_at)
-    select ${input.requestId}, ${input.workspaceId}, ${input.provider}, ${input.label}, ${amount},
-      'active', ${input.at}
+    insert into ${table}
+      (hold_id, request_id, workspace_id, provider, label, amount_micros, state, created_at)
+    select ${input.holdId}, ${input.requestId}, ${input.workspaceId}, ${input.provider},
+      ${input.label}, ${amount}, 'active', ${input.at}
     where ${spendableSql(input.workspaceId)} >= ${amount}
-    on conflict (request_id) do nothing`);
+    on conflict (hold_id) do nothing`);
   const [row] = await db
     .select({ amountMicros: table.amountMicros })
     .from(table)
-    .where(eq(table.requestId, input.requestId))
+    .where(eq(table.holdId, input.holdId))
     .limit(1);
   return row
     ? { placed: true, amountMicros: row.amountMicros }
@@ -112,7 +125,11 @@ export async function holdAmount(db: Db, requestId: string): Promise<number | nu
   return row?.amountMicros ?? null;
 }
 
-/** Ends the lease's hold, if it's still active: settled by its receipt, or released without one. */
+/**
+ * Ends a hold, if it's still active: settled by its receipt, or released without one. `id` is the
+ * lease's request id, or a route hold's own id before any request is linked; the two never clash
+ * (route hold ids start with `route:`).
+ */
 export async function closeHold(
   db: Db,
   requestId: string,
@@ -132,15 +149,33 @@ export const closeHoldQuery = (
   db
     .update(table)
     .set({ state, closedAt: new Date(at) })
-    .where(and(eq(table.requestId, requestId), eq(table.state, "active")));
+    .where(
+      and(
+        or(eq(table.requestId, requestId), eq(table.holdId, requestId)),
+        eq(table.state, "active"),
+      ),
+    );
 
-/** Releases every hold still active HOLD_SWEEP_MS after it was placed. Answers how many. */
+/**
+ * Releases holds their lease never closed: a route's hold (no request yet) HOLD_SWEEP_MS after it
+ * was placed, a lease's hold only after LEASE_HOLD_SWEEP_MS, once its usage can't turn final any
+ * more. Answers how many.
+ */
 export async function sweepHolds(db: Db, now: number): Promise<number> {
+  const before = (ms: number) => lt(table.createdAt, new Date(now - ms));
   const swept = await db
     .update(table)
     .set({ state: "released", closedAt: new Date(now) })
-    .where(and(eq(table.state, "active"), lt(table.createdAt, new Date(now - HOLD_SWEEP_MS))))
-    .returning({ requestId: table.requestId });
+    .where(
+      and(
+        eq(table.state, "active"),
+        or(
+          and(isNull(table.requestId), before(HOLD_SWEEP_MS)),
+          and(isNotNull(table.requestId), before(LEASE_HOLD_SWEEP_MS)),
+        ),
+      ),
+    )
+    .returning({ holdId: table.holdId });
   return swept.length;
 }
 
@@ -155,17 +190,20 @@ export async function holdFits(db: Db, workspaceId: string, provider: string, at
 }
 
 /**
- * Moves a still-active hold to another key: a route's hold, placed at the pick, becomes the hold
- * of the request started when its job queues. False when there was no active hold to move.
+ * Links a still-active route hold, placed at the pick, to the request started when its job
+ * queues. The hold keeps its id. False when there was no active, unlinked hold to link.
  */
-export async function moveHold(db: Db, from: string, to: string): Promise<boolean> {
-  const moved = await db
+export async function linkHold(db: Db, holdId: string, requestId: string): Promise<boolean> {
+  const linked = await db
     .update(table)
-    .set({ requestId: to })
-    .where(and(eq(table.requestId, from), eq(table.state, "active")))
-    .returning({ requestId: table.requestId });
-  return moved.length > 0;
+    .set({ requestId })
+    .where(and(eq(table.holdId, holdId), eq(table.state, "active"), isNull(table.requestId)))
+    .returning({ holdId: table.holdId });
+  return linked.length > 0;
 }
 
-/** The key of the hold a queue-time route places at the pick, before any request exists. */
-export const routeHoldId = (label: string) => `route:${label}`;
+/**
+ * The id of the hold a queue-time route places at the pick, before any request exists. Unique to
+ * the placement, so a later route on the same label gets a hold of its own.
+ */
+export const routeHoldId = (label: string, at: number) => `route:${label}:${at}`;

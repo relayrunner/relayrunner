@@ -4,7 +4,10 @@ import { readBalance } from "./balance.ts";
 import {
   closeHold,
   HOLD_SWEEP_MS,
+  holdAmount,
   holdFits,
+  LEASE_HOLD_SWEEP_MS,
+  linkHold,
   holdMicros,
   placeHold,
   routeHoldLabels,
@@ -29,7 +32,9 @@ async function setup(creditMicros: number) {
   });
   return db;
 }
+// A hold placed with its lease: the hold id is the request id.
 const hold = (requestId: string, when = at) => ({
+  holdId: requestId,
   requestId,
   workspaceId: "w-holds",
   provider: "mock",
@@ -74,23 +79,44 @@ describe("holds", () => {
     expect(row).toMatchObject({ state: "settled", closedAt: new Date(at) });
   });
 
-  test("the sweep releases holds still active after a day", async () => {
-    const db = await setup(10_000_000);
-    await placeHold(db, hold("old", at - HOLD_SWEEP_MS - 1));
-    await placeHold(db, hold("new"));
-    expect(await sweepHolds(db, at)).toBe(1);
+  test("the sweep releases a route hold after a day, and a lease's only once its usage can't turn final", async () => {
+    const db = await setup(100_000_000);
+    const route = (id: string, when: number) => ({ ...hold(id, when), requestId: null });
+    await placeHold(db, route("route:old", at - HOLD_SWEEP_MS - 1));
+    await placeHold(db, route("route:new", at));
+    await placeHold(db, hold("lease-day-old", at - HOLD_SWEEP_MS - 1));
+    await placeHold(db, hold("lease-done", at - LEASE_HOLD_SWEEP_MS - 1));
+    expect(await sweepHolds(db, at)).toBe(2);
     const rows = await db.select().from(schema.balanceHold);
-    expect(Object.fromEntries(rows.map((r) => [r.requestId, r.state]))).toEqual({
-      old: "released",
-      new: "active",
+    expect(Object.fromEntries(rows.map((r) => [r.holdId, r.state]))).toEqual({
+      "route:old": "released",
+      "route:new": "active",
+      "lease-day-old": "active",
+      "lease-done": "released",
     });
+  });
+
+  test("linking a route hold keeps its id, and settling finds it by the request", async () => {
+    const db = await setup(10_000_000);
+    const amount = holdMicros("mock", day)!;
+    await placeHold(db, { ...hold("route:l:1"), requestId: null });
+    expect(await linkHold(db, "route:l:1", "req-1")).toBe(true);
+    // Linked once: a second request can't take the same hold.
+    expect(await linkHold(db, "route:l:1", "req-2")).toBe(false);
+    expect(await holdAmount(db, "req-1")).toBe(amount);
+    await closeHold(db, "req-1", "settled", at);
+    const [row] = await db.select().from(schema.balanceHold);
+    expect(row).toMatchObject({ holdId: "route:l:1", requestId: "req-1", state: "settled" });
+    // A later route on the same label places a hold of its own.
+    await placeHold(db, { ...hold("route:l:2"), requestId: null });
+    expect(await db.select().from(schema.balanceHold)).toHaveLength(2);
   });
 
   test("routeHoldLabels lists only the workspace's active route holds", async () => {
     const db = await setup(10_000_000);
-    await placeHold(db, { ...hold("route:label-r"), label: "label-r" });
+    await placeHold(db, { ...hold("route:label-r"), requestId: null, label: "label-r" });
     await placeHold(db, hold("req-1"));
-    await placeHold(db, { ...hold("route:label-done"), label: "label-done" });
+    await placeHold(db, { ...hold("route:label-done"), requestId: null, label: "label-done" });
     await closeHold(db, "route:label-done", "released", at);
     expect(await routeHoldLabels(db, "w-holds")).toEqual(["label-r"]);
     expect(await routeHoldLabels(db, "w-other")).toEqual([]);

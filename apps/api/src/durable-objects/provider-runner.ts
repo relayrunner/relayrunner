@@ -41,9 +41,10 @@ import {
   closeHold,
   closeHoldQuery,
   holdAmount,
-  moveHold,
+  linkHold,
   placeHold,
   routeHoldId,
+  USAGE_FOR_MS,
 } from "../holds.ts";
 import { insertPurchase, purchaseRow } from "../purchases.ts";
 import type { SandboxSpec } from "../sandboxes/adapter.ts";
@@ -75,7 +76,6 @@ const UNANSWERED_SETTLES_MS = 10 * 60_000;
 // bills us for runners that never took a job too. Usage that never turns final records nothing
 // and is logged for an operator.
 const USAGE_FIRST_MS = 30_000;
-const USAGE_FOR_MS = 7 * 24 * 60 * 60_000;
 // The purchase and receipt are retried with the cancel's backoff until they land, and logged as an
 // error for an operator once they have failed for this long.
 const RECEIPT_ALERT_MS = 24 * 60 * 60_000;
@@ -180,8 +180,9 @@ export class ProviderRunner extends DurableObject<Env> {
    */
   async route(job: LabelJob): Promise<RouteAnswer> {
     if (await this.read()) return { ok: false, refused: { outcome: "failed", code: "duplicate" } };
-    const routeHold = routeHoldId(job.label);
-    const hold = await this.placeLeaseHold(job, routeHold, Date.now(), false);
+    const at = Date.now();
+    const routeHold = routeHoldId(job.label, at);
+    const hold = await this.placeLeaseHold(job, { holdId: routeHold, requestId: null }, at, false);
     if ("refused" in hold) return { ok: false, refused: hold.refused };
     await this.write({ job, requests: [], routeHold });
     log.info("provider_api.route", "held a route for its job", {
@@ -475,28 +476,28 @@ export class ProviderRunner extends DurableObject<Env> {
     return { ok: false, refused };
   }
 
-  // The request's hold: the route's, moved to the request, when the route still has one; else a
+  // The request's hold: the route's, linked to the request, when the route still has one; else a
   // new one, placed only if the balance covers it.
   private async leaseHold(job: LabelJob, requestId: string, at: number, late: boolean) {
     const state = await this.read();
     if (state?.routeHold) {
       const routeHold = state.routeHold;
       await this.write({ ...state, routeHold: undefined });
-      const moved = await moveHold(createDb(this.env.DB), routeHold, requestId).catch(() => false);
-      if (moved) return { amountMicros: 0 };
+      const linked = await linkHold(createDb(this.env.DB), routeHold, requestId).catch(() => false);
+      if (linked) return { amountMicros: 0 };
     }
-    return this.placeLeaseHold(job, requestId, at, late);
+    return this.placeLeaseHold(job, { holdId: requestId, requestId }, at, late);
   }
 
   // Places a hold for the lease, or says why it can't. A hold that can't be read is a refusal too.
   private async placeLeaseHold(
     job: LabelJob,
-    holdId: string,
+    keys: { holdId: string; requestId: string | null },
     at: number,
     late: boolean,
   ): Promise<{ amountMicros: number } | { refused: ProviderRefusal }> {
     const hold = await placeHold(createDb(this.env.DB), {
-      requestId: holdId,
+      ...keys,
       workspaceId: job.workspaceId,
       provider: job.provider,
       label: job.label,
