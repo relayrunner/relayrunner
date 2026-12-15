@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   renderDeadLetterAlertEmail,
   renderFeedbackEmail,
+  renderFeedbackReplyEmail,
   renderHealthAlertEmail,
   renderWorkspaceProblemEmail,
   renderPriceCheckEmail,
@@ -14,6 +15,19 @@ import {
 import { compact, limitText, usd } from "./weekly-digest.ts";
 
 describe("templates", () => {
+  it("a reply to feedback shows the operator's message and quotes the feedback, escaped", () => {
+    const email = renderFeedbackReplyEmail({
+      subject: "About your feedback",
+      message: "Fixed in <b>1.2</b>.\nThanks!",
+      feedback: { summary: "Jobs wait <forever>", sentAt: new Date("2026-12-10T12:00:00Z") },
+    });
+    expect(email.subject).toBe("About your feedback");
+    expect(email.html).toContain("Fixed in &lt;b&gt;1.2&lt;/b&gt;.");
+    expect(email.html).not.toContain("<forever>");
+    expect(email.text).toContain('On December 10, 2026 you wrote: "Jobs wait <forever>"');
+    expect(email.text).toContain("Reply to this email to reach the RelayRunner team.");
+  });
+
   it("feedback from an agent names who sent it and escapes every agent-written field", () => {
     const email = renderFeedbackEmail({
       id: "f1",

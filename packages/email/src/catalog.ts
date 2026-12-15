@@ -6,8 +6,9 @@
  * - `on`: the default, until the person changes it.
  * - `workspace`: about one workspace, so it can also be turned on or off per workspace.
  *
- * Emails left out always send: the welcome email (sent once, before anyone could choose) and a
- * machine taken over (it's how you learn someone else has your machine's token).
+ * Emails left out always send: the welcome email (sent once, before anyone could choose), a
+ * machine taken over (it's how you learn someone else has your machine's token) and an operator's
+ * one-off reply to feedback the person sent.
  */
 export const NOTIFICATION_TYPES = {
   // To the person who approved the machine in the CLI.

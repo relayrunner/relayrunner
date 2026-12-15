@@ -31,6 +31,12 @@ import {
 import { setWorkspacePlan, workspacePlan } from "../workspace-plan.ts";
 import { FEEDBACK_STATUSES, feedbackStatuses, setFeedbackStatus } from "./feedback-review.ts";
 import { type FlagPlan, planFlagChange, SetFlagArgs, writeFlag } from "./flag-admin.ts";
+import {
+  FeedbackReplyArgs,
+  type FeedbackReplyPlan,
+  planFeedbackReply,
+  sendFeedbackReply,
+} from "./feedback-reply.ts";
 
 const WINDOW_MS = 5 * 60_000;
 
@@ -51,6 +57,8 @@ const action = <A>(spec: Action<A>) => spec;
 
 // set_flag's plan from the preview that runOpsAction runs just before apply, per call.
 const flagPlans = new WeakMap<ActionContext, FlagPlan>();
+// email_feedback_sender's email from that same preview.
+const replyPlans = new WeakMap<ActionContext, FeedbackReplyPlan>();
 
 const RerunInstallTask = z.discriminatedUnion("kind", [
   // One installation's last days of signals (reports/signals.ts).
@@ -328,6 +336,24 @@ export const OPS_ACTIONS = {
     async apply({ db, operatorId }, { ids, status, note }) {
       await setFeedbackStatus(db, ids, { status, note: note ?? null, operatorId });
       return { ids, status };
+    },
+  }),
+
+  // A one-off email to the person who sent a piece of feedback. The preview shows the whole email;
+  // the same email again is refused, so confirming twice can't send it twice.
+  email_feedback_sender: action({
+    args: FeedbackReplyArgs,
+    async preview(ctx, args) {
+      const plan = await planFeedbackReply(ctx.env, ctx.db, args, canonicalJson(args));
+      replyPlans.set(ctx, plan);
+      return plan.preview;
+    },
+    async apply(ctx, args) {
+      const plan =
+        replyPlans.get(ctx) ??
+        (await planFeedbackReply(ctx.env, ctx.db, args, canonicalJson(args)));
+      await sendFeedbackReply(ctx.env, plan.reply);
+      return { emailed: args.id };
     },
   }),
 
