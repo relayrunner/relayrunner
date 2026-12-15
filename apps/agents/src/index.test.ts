@@ -210,6 +210,7 @@ describe("mcp server", () => {
     ).toEqual([
       "send_feedback",
       "set_runner_order",
+      "reset_spend_credit",
       "use_workspace_order",
       "set_default_size",
       "set_job_size",

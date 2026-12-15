@@ -351,6 +351,31 @@ export const openApi = {
         }),
       ),
     },
+    "/workspaces/{workspaceId}/spend-credits": read(
+      "getSpendCredits",
+      "Get one-time credits",
+      "What the workspace's GitHub account has spent on each priced provider since its one-time credit (a spendLimit with once) was last reset, in dollars.",
+      object("Each provider's credit spend.", { credits: record }),
+      [workspacePath],
+    ),
+    "/workspaces/{workspaceId}/spend-credits/{provider}/reset": change(
+      "resetSpendCredit",
+      "Reset a one-time credit",
+      "Starts a provider's one-time credit over at $0, so a step that used it up takes jobs again. Owners and admins.",
+      {},
+      object("The credit, now $0, and what it had used.", {
+        provider: { type: "string" },
+        usd: { type: "number" },
+        previousUsd: { type: "number" },
+      }),
+      {
+        method: "post",
+        parameters: [
+          workspacePath,
+          { name: "provider", in: "path", required: true, schema: { type: "string" } },
+        ],
+      },
+    ),
     "/workspaces/{workspaceId}/router-setup": read(
       "listWorkflows",
       "List workflows",

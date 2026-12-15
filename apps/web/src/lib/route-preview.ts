@@ -151,6 +151,10 @@ export function previewRoute(
   const worst = mostUsed(accounts);
   const many = accounts.filter(hasQuota).length > 1;
   const until = `Skipped until ${monthReset(now)}`;
+  // A one-time credit doesn't come back with the month: only a reset or a new limit brings it back.
+  const creditUsed = "Skipped · credit used";
+  const capUntil = (step: RunnerStep) =>
+    "spendLimit" in step && step.spendLimit?.once ? creditUsed : until;
   const appMissing = (step: RunnerStep) =>
     step.key !== "machine" &&
     step.key !== "github" &&
@@ -165,7 +169,7 @@ export function previewRoute(
       : appMissing(step)
         ? APP_MISSING
         : capReached(step, accounts, free, spend)
-          ? until
+          ? capUntil(step)
           : undefined;
   const verdicts: StepVerdict[] = [];
   const skipped: string[] = [];
@@ -250,7 +254,7 @@ export function previewRoute(
     if (over) {
       takes = false;
       reason = spendText(label, { account: "This workspace", ...over });
-      skip = until;
+      skip = capUntil(step);
     }
     // Groundbox would hold the job: the Router passes it on (apps/api/src/providers/connections/groundbox-account.ts).
     if (takes && step.key === "groundbox" && free.groundbox?.held) {

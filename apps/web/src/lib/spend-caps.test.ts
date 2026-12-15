@@ -107,6 +107,9 @@ describe("handoffText", () => {
       "Once 80% of Blacksmith's free minutes are used",
     );
     expect(handoffText({ key: "boat", spendLimit: { usd: 50 } })).toBe("Once $50 is spent on Boat");
+    expect(handoffText({ key: "boat", spendLimit: { usd: 20, once: true } })).toBe(
+      "Once its $20 Boat credit is used",
+    );
     expect(handoffText({ key: "depot" })).toBe("When Depot can't start the job");
     expect(handoffText({ key: "depot", skipped: true })).toBe("It's turned off, so jobs go on");
   });

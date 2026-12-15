@@ -29,6 +29,7 @@ import {
   Store,
   KeyRound,
   Tags,
+  RotateCcw,
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { GithubUser, shortSha } from "@/components/commit";
@@ -154,6 +155,11 @@ function settingsSentence(item: ActivityItem) {
       return item.data.enabled ? "turned on AI labels" : "turned off AI labels";
     case "settings.ai_answers_deleted":
       return "deleted saved AI labels";
+    case "settings.spend_credit_reset": {
+      const { provider, previousUsd } = item.data;
+      const name = RUNNER_LABELS[provider as keyof typeof RUNNER_LABELS] ?? provider;
+      return `reset the ${name} credit to $0 (it had used ${money(previousUsd)})`;
+    }
     case "settings.skip_unhealthy":
       return item.data.enabled
         ? "turned on skipping hosted runners that stop picking up jobs"
@@ -246,6 +252,7 @@ const EVENT_ICONS = {
   "settings.retries": RotateCw,
   "settings.ai": Sparkles,
   "settings.ai_answers_deleted": Trash2,
+  "settings.spend_credit_reset": RotateCcw,
   "settings.skip_unhealthy": SkipForward,
   "settings.agent_writes": Bot,
   "settings.agent_platform": Bot,

@@ -11,6 +11,7 @@ import {
   rejectUnsupportedStepFields,
   retrySettingsSchema,
   runnerOrderSchema,
+  SPEND_LIMIT_PROVIDERS,
 } from "@relayrunner/runner-order";
 import { and, asc, count, eq, isNotNull, isNull } from "drizzle-orm";
 import { type Context, Hono } from "hono";
@@ -33,7 +34,8 @@ import {
   resolveRunnerOrder,
   saveRepoRunnerOrder,
 } from "../routing/runner-orders.ts";
-import { HOSTED_PROVIDER_IDS } from "@relayrunner/providers";
+import { HOSTED_PROVIDER_IDS, type HostedProviderId } from "@relayrunner/providers";
+import { resetCreditSpend, workspaceCreditSpend } from "../providers/prices/provider-spend.ts";
 import { workspaceProviderApps } from "../providers/connections/provider-apps.ts";
 import { present } from "./github.ts";
 import { AppError } from "@relayrunner/errors";
@@ -492,6 +494,38 @@ export const workspaceRoutes = new Hono<AppEnv>()
     });
     return c.json({ enabled, previous });
   })
+  // What the workspace's GitHub account has spent against a one-time credit (a spend limit with
+  // `once`) on each priced provider since it was last reset, in dollars
+  // (src/providers/prices/provider-spend.ts).
+  .get("/:id/spend-credits", requireUser, requireMember, async (c) => {
+    const installationId = await workspaceInstallation(c.var.db, c.req.param("id"));
+    return c.json({ credits: await workspaceCreditSpend(c.var.db, installationId) });
+  })
+  // Starts a provider's one-time credit over at $0, for a new credit or after raising one. Owners
+  // and admins, like the order. The Router's cached spend catches up within a minute.
+  .post(
+    "/:id/spend-credits/:provider/reset",
+    requireUser,
+    requireMember,
+    requireManager,
+    async (c) => {
+      const provider = c.req.param("provider");
+      if (!(SPEND_LIMIT_PROVIDERS as readonly string[]).includes(provider))
+        throw new AppError("NOT_FOUND");
+      const id = c.req.param("id");
+      const installationId = await workspaceInstallation(c.var.db, id);
+      const { previousUsd } = await resetCreditSpend(
+        c.var.db,
+        installationId,
+        provider as HostedProviderId,
+      );
+      await recordChange(c, id, {
+        type: "settings.spend_credit_reset",
+        data: { provider, previousUsd },
+      });
+      return c.json({ provider, usd: 0, previousUsd });
+    },
+  )
   // When the workspace turned off AI features (src/ai), or null while they're on (the default), and
   // whether AI has answers saved.
   .get("/:id/ai", requireUser, requireMember, async (c) => {
@@ -562,6 +596,17 @@ export const workspaceRoutes = new Hono<AppEnv>()
   );
 
 // The workspace's routing settings, with defaults for the ones nobody set.
+/** The GitHub installation a workspace is. */
+async function workspaceInstallation(db: Db, workspaceId: string) {
+  const [row] = await db
+    .select({ installationId: schema.workspace.installationId })
+    .from(schema.workspace)
+    .where(eq(schema.workspace.id, workspaceId))
+    .limit(1);
+  if (!row) throw new AppError("NOT_FOUND");
+  return row.installationId;
+}
+
 async function settings(db: Db, workspaceId: string) {
   const [row] = await db
     .select({

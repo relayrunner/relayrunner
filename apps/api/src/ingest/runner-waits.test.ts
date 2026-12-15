@@ -10,7 +10,13 @@ function waitRunner(labels: string[], runnerGroupName: string | null) {
   const runner = hostedRunner(labels, runnerGroupName);
   return runner && waitKey(runner);
 }
-import { accountSpend, monthOf, workspaceSpend } from "../providers/prices/provider-spend.ts";
+import {
+  accountSpend,
+  monthOf,
+  resetCreditSpend,
+  workspaceCreditSpend,
+  workspaceSpend,
+} from "../providers/prices/provider-spend.ts";
 import { BASE_BOOK, listRate } from "@relayrunner/providers";
 import * as testing from "../testing.ts";
 
@@ -207,5 +213,38 @@ describe("runner waits", () => {
     expect(Object.keys(all)).toEqual(["blacksmith"]);
     expect(all.blacksmith).toBeCloseTo(2 * rate, 6);
     expect(monthOf(Date.UTC(2026, 10, 14, 23)).toISOString()).toBe("2026-11-01T00:00:00.000Z");
+  });
+
+  test("counts a one-time credit across months until it's reset", async () => {
+    const db = createDb(env.DB);
+    const { installationId } = await workspace();
+    const label = "blacksmith-4vcpu-ubuntu-2404";
+    const rate = listRate(BASE_BOOK, "blacksmith", label)!;
+    const credit = () => accountSpend(db, installationId, "blacksmith", Date.now(), true);
+    // Last month's job counts toward the credit but not this month's spend.
+    await deliver(installationId, {
+      labels: [label],
+      runnerGroupName: null,
+      completedAt: monthOf(Date.now()).getTime() - DAY_MS,
+    });
+    await deliver(installationId, { labels: [label], runnerGroupName: null });
+    expect((await accountSpend(db, installationId, "blacksmith")).spentUsd).toBeCloseTo(rate, 6);
+    expect((await credit()).spentUsd).toBeCloseTo(2 * rate, 6);
+    expect((await workspaceCreditSpend(db, installationId)).blacksmith).toBeCloseTo(2 * rate, 6);
+    // A reset starts the credit over; the month's spend is untouched.
+    expect((await resetCreditSpend(db, installationId, "blacksmith")).previousUsd).toBeCloseTo(
+      2 * rate,
+      6,
+    );
+    expect((await credit()).spentUsd).toBe(0);
+    await deliver(installationId, { labels: [label], runnerGroupName: null });
+    expect((await credit()).spentUsd).toBeCloseTo(rate, 6);
+    expect((await accountSpend(db, installationId, "blacksmith")).spentUsd).toBeCloseTo(
+      2 * rate,
+      6,
+    );
+    // A provider never used resets from nothing.
+    expect((await resetCreditSpend(db, installationId, "depot")).previousUsd).toBe(0);
+    expect((await workspaceCreditSpend(db, installationId)).depot).toBe(0);
   });
 });

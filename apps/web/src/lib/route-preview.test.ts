@@ -178,6 +178,22 @@ describe("previewRoute", () => {
     expect(previewRoute(steps, [], [], {}, { spend: null }).steps[0]?.state).toBe("next");
   });
 
+  test("a used-up one-time credit reads its own spend and doesn't wait for the month", () => {
+    const steps = [
+      { key: "depot" as const, spendLimit: { usd: 10, once: true as const } },
+      { key: "github" as const },
+    ];
+    // This month's spend is under the credit, but the credit's spend has reached it.
+    const used = previewRoute(steps, [], [], {}, { spend: { depot: 4, "depot:credit": 10 }, now });
+    expect(used.steps[0]).toEqual({
+      state: "skipped",
+      reason: "This workspace has spent $10 on Depot, using up its $10 one-time credit",
+      skip: "Skipped · credit used",
+    });
+    const left = previewRoute(steps, [], [], {}, { spend: { depot: 40, "depot:credit": 3 }, now });
+    expect(left.steps[0]?.state).toBe("next");
+  });
+
   test("a provider whose GitHub App isn't installed is skipped", () => {
     const steps = [{ key: "depot" as const }, { key: "github" as const }];
     expect(previewRoute(steps, [], [], {}, { installedApps: [] }).steps[0]).toEqual({

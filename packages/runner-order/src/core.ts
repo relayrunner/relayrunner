@@ -158,12 +158,15 @@ export function orderMachineRunners(order: RunnerOrder): MachineRunners | undefi
   return kinds.size === 1 ? [...kinds][0] : undefined;
 }
 
-/** A step's cap, without its quota: "When available", "While under 80%", "While under $100/mo", "No cap". */
+/**
+ * A step's cap, without its quota: "When available", "While under 80%", "While under $100/mo",
+ * "While under $10 total" (a one-time credit), "No cap".
+ */
 export function ruleText(step: RunnerStep) {
   if (step.key === "machine") return "When available";
   if ("limit" in step && step.limit) return `While under ${step.limit.percent}%`;
   if ("spendLimit" in step && step.spendLimit)
-    return `While under $${step.spendLimit.usd.toLocaleString("en-US")}/mo`;
+    return `While under $${step.spendLimit.usd.toLocaleString("en-US")}${step.spendLimit.once ? " total" : "/mo"}`;
   return "No cap";
 }
 

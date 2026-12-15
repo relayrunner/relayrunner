@@ -851,6 +851,28 @@ export const providerSpendMonth = sqliteTable(
   ],
 );
 
+/**
+ * Every dollar a GitHub account has spent on each priced provider, kept alongside
+ * provider_spend_month and never purged, for spend limits set as a one-time credit
+ * (src/providers/prices/provider-spend.ts). Resetting the credit sets reset_micros to the total so
+ * far: the credit's spend is usd_micros minus reset_micros.
+ */
+export const providerSpendTotal = sqliteTable(
+  "provider_spend_total",
+  {
+    installationId: integer("installation_id")
+      .notNull()
+      .references(() => githubInstallation.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    // Millionths of a dollar, like provider_spend_month.
+    usdMicros: integer("usd_micros").notNull().default(0),
+    jobs: integer("jobs").notNull().default(0),
+    resetMicros: integer("reset_micros").notNull().default(0),
+    resetAt: integer("reset_at", { mode: "timestamp_ms" }),
+  },
+  (table) => [primaryKey({ columns: [table.installationId, table.provider] })],
+);
+
 // One attempt of a GitHub Actions workflow run in a connected repo, from workflow_run webhooks
 // (src/reports/runs.ts), for the Runs page: what started it and how it ended. Its jobs' times come from
 // job_timing. Purged with job_timing, and goes away with its installation.
