@@ -1,4 +1,4 @@
-import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { MACHINE_SHARING } from "@relayrunner/activity";
 import { NOTIFICATION_TYPES } from "@relayrunner/email/catalog";
 import { AppError } from "@relayrunner/errors";
@@ -8,25 +8,18 @@ import {
   RUNNER_KEYS,
   type RetrySettings,
   runnerStepSchema,
-  stepText,
 } from "@relayrunner/runner-order";
 import { z } from "zod";
-import {
-  answer,
-  confirmFirst,
-  findNamed,
-  repositoryArg,
-  type ToolContext,
-  workspaceArg,
-} from "./context.ts";
+import { answer, findNamed, repositoryArg, type ToolContext, workspaceArg } from "./context.ts";
 
 // Tools that change a workspace's routing settings, each through the same API route the dashboard
 // uses, so the API checks the person's role and logs the change in Activity with the agent's name.
 // They work only where the person turned on Allow changes for this agent in Settings →
 // Agents (apps/api/src/auth/agent-auth.ts); elsewhere the API answers AGENT_CHANGES_OFF. Each answers
-// the new value and the one it replaced (`previous`), so a change can be undone. Every change asks
-// the person first where the client can (confirmFirst): the model also reads text anyone can write,
-// such as CI logs, which must never be enough on its own to change a setting.
+// the new value and the one it replaced (`previous`), so a change can be undone. The server
+// instructions have the agent confirm each change with the person in the chat, and CHANGES has the
+// client ask before running the tool. The server doesn't ask itself (MCP elicitation): it can't
+// tell whether anyone is there to answer, and in cloud or background sessions nobody is.
 
 // Clients ask before running a tool that isn't read-only or is destructive.
 const CHANGES = {
@@ -48,7 +41,7 @@ const ALLOW_CHANGES =
   "Needs Allow changes for this agent in the workspace (see list_workspaces' canWrite), and works only where the person could make the change in the dashboard.";
 
 export function registerWriteTools(server: McpServer, context: ToolContext) {
-  const { request, workspaceId, workspaceName, workspacePath: route } = context;
+  const { request, workspaceId, workspacePath: route } = context;
   const put = <T>(
     workspace: string | undefined,
     path: string,
@@ -113,16 +106,8 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
       }),
       annotations: CHANGES,
     },
-    ({ workspace, repository, version, steps }, ctx) =>
+    ({ workspace, repository, version, steps }) =>
       answer(async () => {
-        const order = steps.map(stepText).join(", then ");
-        const asked = confirmFirst(
-          ctx,
-          repository
-            ? `Give ${repository} its own runner order: ${order}?`
-            : `Change the runner order in ${workspaceName(workspace)} to ${order}? Providers left out get no jobs.`,
-        );
-        if (asked) return asked;
         return put(workspace, "runner-order", { steps, version }, { repo: repository });
       }),
   );
@@ -138,13 +123,8 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
       }),
       annotations: CHANGES,
     },
-    ({ workspace, repository }, ctx) =>
+    ({ workspace, repository }) =>
       answer(async () => {
-        const asked = confirmFirst(
-          ctx,
-          `Put ${repository} back on the runner order in ${workspaceName(workspace)}?`,
-        );
-        if (asked) return asked;
         return request(route(workspace, "runner-order"), {
           method: "DELETE",
           query: { repo: repository },
@@ -160,13 +140,8 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
       inputSchema: z.object({ workspace: workspaceArg, size: sizeArg.describe("vCPUs.") }),
       annotations: CHANGES,
     },
-    ({ workspace, size }, ctx) =>
+    ({ workspace, size }) =>
       answer(async () => {
-        const asked = confirmFirst(
-          ctx,
-          `Run auto jobs in ${workspaceName(workspace)} at ${size} vCPUs unless they have their own size?`,
-        );
-        if (asked) return asked;
         return put(workspace, "auto-size", { size });
       }),
   );
@@ -189,17 +164,8 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
       annotations: CHANGES,
     },
     // The API keeps what's left out.
-    ({ workspace, job, size, first }, ctx) =>
+    ({ workspace, job, size, first }) =>
       answer(async () => {
-        const changes = [
-          size === undefined ? null : size === null ? "the default size" : `${size} vCPUs`,
-          first === undefined ? null : first === null ? "the runner order first" : `${first} first`,
-        ].filter(Boolean);
-        const asked = confirmFirst(
-          ctx,
-          `Change auto job ${job} in ${workspaceName(workspace)} to ${changes.join(" and ") || "what it has now"}?`,
-        );
-        if (asked) return asked;
         return put(workspace, `auto-jobs/${job}`, { size, first });
       }),
   );
@@ -220,13 +186,8 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
       }),
       annotations: CHANGES,
     },
-    ({ workspace, ...settings }, ctx) =>
+    ({ workspace, ...settings }) =>
       answer(async () => {
-        const asked = confirmFirst(
-          ctx,
-          `Turn automatic retries ${settings.enabled ? "on" : "off"} in ${workspaceName(workspace)}?`,
-        );
-        if (asked) return asked;
         return put(workspace, "retry-settings", settings);
       }),
   );
@@ -239,15 +200,8 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
       inputSchema: z.object({ workspace: workspaceArg, enabled: z.boolean() }),
       annotations: CHANGES,
     },
-    ({ workspace, enabled }, ctx) =>
+    ({ workspace, enabled }) =>
       answer(async () => {
-        const asked = confirmFirst(
-          ctx,
-          enabled
-            ? `Turn AI on in ${workspaceName(workspace)}?`
-            : `Turn AI off in ${workspaceName(workspace)}?`,
-        );
-        if (asked) return asked;
         return put(workspace, "ai", { enabled });
       }),
   );
@@ -260,15 +214,8 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
       inputSchema: z.object({ workspace: workspaceArg, enabled: z.boolean() }),
       annotations: CHANGES,
     },
-    ({ workspace, enabled }, ctx) =>
+    ({ workspace, enabled }) =>
       answer(async () => {
-        const asked = confirmFirst(
-          ctx,
-          enabled
-            ? `Skip hosted runner types that stop picking up jobs in ${workspaceName(workspace)}?`
-            : `Stop skipping hosted runner types that stop picking up jobs in ${workspaceName(workspace)}? Their jobs wait for them instead.`,
-        );
-        if (asked) return asked;
         return put(workspace, "provider-health", { enabled });
       }),
   );
@@ -288,17 +235,10 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
   };
   const setPaused =
     (action: "pause" | "resume") =>
-    ({ workspace, runner }: z.infer<typeof runnerArg>, ctx: ServerContext) =>
+    ({ workspace, runner }: z.infer<typeof runnerArg>) =>
       answer(async () => {
         const id = workspaceId(workspace);
         const named = await findRunner(id, runner);
-        const asked = confirmFirst(
-          ctx,
-          action === "pause"
-            ? `Pause ${named.name}? No jobs route to it, in any workspace, until it's resumed.`
-            : `Resume ${named.name}? Jobs route to it again, in every workspace.`,
-        );
-        if (asked) return asked;
         const { machine } = await request<{ machine: Record<string, unknown> }>(
           `/machines/${encodeURIComponent(named.id)}/${action}`,
           { workspaceId: id, body: {} },
@@ -336,17 +276,10 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
       inputSchema: runnerArg.extend({ sharing: z.enum(MACHINE_SHARING) }),
       annotations: CHANGES,
     },
-    ({ workspace, runner, sharing }, ctx) =>
+    ({ workspace, runner, sharing }) =>
       answer(async () => {
         const id = workspaceId(workspace);
         const named = await findRunner(id, runner);
-        const asked = confirmFirst(
-          ctx,
-          sharing === "only_me"
-            ? `Make ${named.name} a personal runner? It takes only your jobs, in every workspace.`
-            : `Share ${named.name}? It takes anyone's jobs from private repos, in every workspace it's in.`,
-        );
-        if (asked) return asked;
         const { machine } = await request<{ machine: Record<string, unknown> }>(
           `/machines/${encodeURIComponent(named.id)}/sharing`,
           { workspaceId: id, method: "PUT", body: { sharing } },
@@ -377,7 +310,7 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
       }),
       annotations: CHANGES,
     },
-    ({ workspace, type, enabled }, ctx) =>
+    ({ workspace, type, enabled }) =>
       answer(async () => {
         const setting = (await notifications()).notifications.find((n) => n.type === type);
         if (!setting) {
@@ -393,11 +326,6 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
             message: `You get ${type} emails only for workspaces you own or admin.`,
           });
         }
-        const asked = confirmFirst(
-          ctx,
-          `Turn ${type} emails ${enabled ? "on" : "off"}${here ? ` for ${here.name}` : ""}?`,
-        );
-        if (asked) return asked;
         await request(`/me/notifications/${encodeURIComponent(type)}`, {
           method: "PUT",
           body: { enabled, workspaceId: id },

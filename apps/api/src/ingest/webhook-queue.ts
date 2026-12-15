@@ -38,6 +38,7 @@ import { recordWorkflowJob, runHasPick, setJobMachine } from "./jobs.ts";
 import { storesJob, storesRun } from "./live-rows.ts";
 import { noteMachineJob } from "./machine-outcomes.ts";
 import { noteGitHubRefusal } from "./github-refusals.ts";
+import { noteProviderSpendLimit } from "./provider-spend-limits.ts";
 import { containerRunnerAllowed, usesContainerRunner } from "../routing/container-runner.ts";
 import { sandboxAdapter } from "../sandboxes/index.ts";
 import { recordPullRequest } from "./pull-requests.ts";
@@ -296,7 +297,8 @@ export async function processWebhook(
       };
       const fields = await routeJob(env, message, lookup.workspaceId, isPick, retry);
       // A finished job on one of the workspace's machines says whether the machine is healthy.
-      // A GitHub-hosted job GitHub refused for billing turns GitHub steps off for the account.
+      // A GitHub-hosted job GitHub refused for billing turns GitHub steps off for the account,
+      // and a hosted provider's job it refused for its spend limit turns that provider's steps off.
       await Promise.all([
         noteMachineJob(
           env,
@@ -306,6 +308,7 @@ export async function processWebhook(
           fields.machineId as string | undefined,
         ),
         noteGitHubRefusal(env, message, lookup.workspaceId),
+        noteProviderSpendLimit(env, message, lookup.workspaceId),
       ]);
       return { ...job, ...routed, ...fields };
     }

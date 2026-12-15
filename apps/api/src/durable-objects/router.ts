@@ -111,11 +111,13 @@ import { claimedByQueued, type IdleAdded, queuedJobs } from "../routing/queued-j
 import { FULL_WAIT_MS } from "../routing/modal-runner.ts";
 import {
   freeOnGitHub,
-  type GitHubRefusal,
+  type Refusal,
   noteRefusal,
+  type RefusedWindow,
   refusalGate,
   refusedOrder,
 } from "../routing/github-refusals.ts";
+import { SPEND_LIMIT_PROVIDERS, spendLimitedOrder } from "../routing/provider-spend-limits.ts";
 import { cycleStart } from "../providers/minutes/actions-billing.ts";
 import { sandboxAdapter } from "../sandboxes/index.ts";
 import { type ProviderAccess, unhealthyCauseText } from "@relayrunner/activity";
@@ -259,6 +261,9 @@ const MACHINE_HEALTH_KEY = "machine-health:";
 // installation id.
 const refusedKey = (installationId: number) => `github-refused:${installationId}`;
 const NO_REFUSAL = { gate: "ok" as const, state: undefined };
+// Each hosted provider refusing the workspace's jobs for the spend limit set there
+// (src/routing/provider-spend-limits.ts), by provider. Same state and timers as GitHub's refusal.
+const spendLimitKey = (key: string) => `spend-limited:${key}`;
 
 // How long a GitHub org's runner group access is reused before it's read again. Groups change
 // rarely and take a few calls to read.
@@ -505,7 +510,7 @@ export class Router extends DurableObject<Env> {
     // The full machines the Self-hosted steps found, if the walk got that far, to tell them when a
     // later step takes the job.
     const spilled: string[] = [];
-    const [[workspace], resolved, , over, refusal] = await Promise.all([
+    const [[workspace], resolved, , over, refusal, spendLimits] = await Promise.all([
       db
         .select({
           skipUnhealthy: schema.workspace.skipUnhealthyRunners,
@@ -526,10 +531,14 @@ export class Router extends DurableObject<Env> {
       this.countRelay(db, job.workspaceId, job.uncounted ? 0 : 1),
       // A public repo's standard runner is free, so GitHub's billing refusal doesn't hold it up.
       freeOnGitHub(job) ? NO_REFUSAL : this.githubRefusal(job.installationId),
+      this.spendLimits(),
     ]);
     const { order, scope } = resolved;
     const ordered = retryOrder(preferFirst(order, job.first), job.retry);
-    const limited = over ? limitedOrder(ordered, over) : ordered;
+    const limited = spendLimitedOrder(
+      over ? limitedOrder(ordered, over) : ordered,
+      spendLimits.skip,
+    );
     const walked = await decideRoute(
       typeof refusal.gate === "object" ? refusedOrder(limited, refusal.gate) : limited,
       // Some hosted providers only serve organizations (SKIPS_PERSONAL_ACCOUNTS).
@@ -601,10 +610,9 @@ export class Router extends DurableObject<Env> {
           : walked;
     if (decision.runner !== null && decision.step === "boat") this.boatStarts.took();
     if (refusal.gate === "trial" && decision.runner !== null && decision.step === "github")
-      await this.ctx.storage.put(refusedKey(job.installationId), {
-        ...refusal.state!,
-        trialAt: Date.now(),
-      });
+      await this.markTrial(refusedKey(job.installationId), refusal.state!);
+    const spendTrial = decision.runner !== null && spendLimits.trials.get(decision.step ?? "");
+    if (spendTrial) await this.markTrial(spendLimitKey(decision.step!), spendTrial);
     // An API provider's runners are counted by the provider itself, which says full with a 429.
     if (
       decision.runner !== null &&
@@ -1068,7 +1076,7 @@ export class Router extends DurableObject<Env> {
   // Whether GitHub refuses the account's GitHub-hosted jobs now, for a pick, with the state it read.
   // A state past its trial or from an earlier billing month is forgotten.
   private async githubRefusal(installationId: number) {
-    const state = await this.ctx.storage.get<GitHubRefusal>(refusedKey(installationId));
+    const state = await this.ctx.storage.get<Refusal>(refusedKey(installationId));
     const now = Date.now();
     const gate = refusalGate(state, now, cycleStart(new Date(now)).getTime());
     if (gate !== "forget") return { gate, state };
@@ -1084,15 +1092,64 @@ export class Router extends DurableObject<Env> {
    * (src/ingest/github-refusals.ts): GitHub steps skip the account's jobs until a trial goes through.
    */
   async githubRefused(installationId: number, queuedAt: number): Promise<void> {
-    const key = refusedKey(installationId);
-    const state = await this.ctx.storage.get<GitHubRefusal>(key);
+    const next = await this.noteRefused(refusedKey(installationId), queuedAt);
+    if (next)
+      this.log.warn("router.github_refused", "GitHub refused the account's jobs for billing", {
+        installationId,
+        retryAt: next.retryAt,
+      });
+  }
+
+  // The hosted providers refusing jobs for their spend limit, for a pick: the windows their steps
+  // skip for, and the states whose trial is due. The provider's billing period isn't known here, so
+  // only a trial clears a state.
+  private async spendLimits() {
+    const stored = await Promise.all(
+      SPEND_LIMIT_PROVIDERS.map((key) => this.ctx.storage.get<Refusal>(spendLimitKey(key))),
+    );
+    const skip = new Map<string, RefusedWindow>();
+    const trials = new Map<string, Refusal>();
+    const now = Date.now();
+    for (const [index, key] of SPEND_LIMIT_PROVIDERS.entries()) {
+      const state = stored[index];
+      const gate = refusalGate(state, now);
+      if (gate === "trial") trials.set(key, state!);
+      else if (typeof gate === "object") skip.set(key, gate);
+      else if (gate === "forget") {
+        await this.ctx.storage.delete(spendLimitKey(key));
+        this.log.info("router.spend_limit_cleared", "provider takes jobs again", { provider: key });
+      }
+    }
+    return { skip, trials };
+  }
+
+  /**
+   * A hosted provider refused a job that queued at `queuedAt` because the spend limit set there was
+   * reached (src/ingest/provider-spend-limits.ts, src/routing/retries.ts): its steps skip the
+   * workspace's jobs until a trial goes through. Not a miss: the provider is up.
+   */
+  async providerSpendLimited(key: HostedProviderId, queuedAt: number): Promise<void> {
+    const next = await this.noteRefused(spendLimitKey(key), queuedAt);
+    if (next)
+      this.log.warn("router.spend_limited", "provider refused jobs for its spend limit", {
+        provider: key,
+        retryAt: next.retryAt,
+      });
+  }
+
+  // A job that queued at `queuedAt` was refused (GitHub's billing or a provider's spend limit):
+  // the new state, or null when it changed nothing.
+  private async noteRefused(storageKey: string, queuedAt: number): Promise<Refusal | null> {
+    const state = await this.ctx.storage.get<Refusal>(storageKey);
     const next = noteRefusal(state, queuedAt, Date.now());
-    if (next === state) return;
-    await this.ctx.storage.put(key, next);
-    this.log.warn("router.github_refused", "GitHub refused the account's jobs for billing", {
-      installationId,
-      retryAt: next.retryAt,
-    });
+    if (next === state) return null;
+    await this.ctx.storage.put(storageKey, next);
+    return next;
+  }
+
+  // The pick sent a refusing step's trial job.
+  private async markTrial(storageKey: string, state: Refusal) {
+    await this.ctx.storage.put(storageKey, { ...state, trialAt: Date.now() });
   }
 
   /** The 15-minute sweep's recent jobs on hosted provider labels (sweepProviderHealth). */
