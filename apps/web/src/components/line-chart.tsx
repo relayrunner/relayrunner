@@ -5,7 +5,6 @@ import {
   type DotItemDotProps,
   Line as Curve,
   LineChart as Chart,
-  ReferenceLine,
   XAxis,
   YAxis,
 } from "recharts";
@@ -32,8 +31,7 @@ export type Line = {
 };
 
 /**
- * Lines through `starts` (each point's bar start), from zero (or a round step below the lowest
- * negative value) up to a round step past the highest
+ * Lines through `starts` (each point's bar start), from zero up to a round step past the highest
  * value. `ticks` picks the step for a highest value; `format` writes values for the axis and tooltip.
  */
 export function LineChart({
@@ -61,17 +59,10 @@ export function LineChart({
   /** Join values across missing ones with a faint dashed line. */
   bridge?: boolean;
 }) {
-  const values = lines.flatMap((line) => line.values.map((v) => v ?? 0));
-  const max = Math.max(...values, 0);
-  // Values below zero, such as a change in percent, take the axis down past zero too.
-  const min = Math.min(...values, 0);
-  const tick = step(Math.max(max, -min) || 1);
+  const max = Math.max(...lines.flatMap((line) => line.values.map((v) => v ?? 0)), 0);
+  const tick = step(max || 1);
   const top = Math.min(Math.max(Math.ceil((max * 1.05) / tick), 1) * tick, Math.max(ceiling, tick));
-  const bottom = Math.floor((min * 1.05) / tick) * tick;
-  const ticks = Array.from(
-    { length: Math.round((top - bottom) / tick) + 1 },
-    (_, i) => bottom + i * tick,
-  );
+  const ticks = Array.from({ length: Math.round(top / tick) + 1 }, (_, i) => i * tick);
   const data = starts.map((start, i) => ({ start, i }));
   type Row = (typeof data)[number];
 
@@ -94,14 +85,13 @@ export function LineChart({
         style={{ overflow: "visible" }}
       >
         <CartesianGrid vertical={false} stroke="var(--border)" />
-        {bottom < 0 && <ReferenceLine y={0} stroke="var(--muted-foreground)" strokeOpacity={0.6} />}
         <XAxis
           {...INDEX_AXIS}
           ticks={labelledIndexes(starts.length)}
           tickFormatter={(i: number) => dayTick(starts[i]!)}
         />
         <YAxis
-          domain={[bottom, top]}
+          domain={[0, top]}
           ticks={ticks}
           tickFormatter={axis}
           width={44}
