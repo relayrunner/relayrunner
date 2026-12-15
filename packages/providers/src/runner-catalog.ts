@@ -292,6 +292,13 @@ const CATALOG: Partial<Record<ProviderId, Row[]>> = {
       runners: sizes([2, 4, 8, 16, 32], (n) => `jog-max-${n}vcpu`),
     },
   ],
+  // https://heaven.dev/docs/github-actions-runners
+  heaven: [
+    {
+      platform: "linux",
+      runners: [2, 4, 8, 16].map((n) => ({ label: `heaven-${n}vcpu-ubuntu-2404` })),
+    },
+  ],
 };
 
 function depotLabel(image: string, n: number) {

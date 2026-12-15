@@ -153,6 +153,8 @@ const API_EVENTS = [
   "sweep.pick_runner_removed",
   "sweep.pick_sweep_failed",
   "sweep.relays_waiting",
+  "sweep.unfinished_job_failed",
+  "sweep.unfinished_jobs",
   "takeover.checked",
   "takeover.cleanup_failed",
   "takeover.failed",
@@ -200,6 +202,8 @@ const API_EVENTS = [
   "provider_api.hold",
   "provider_api.hold_failed",
   "provider_api.charge_capped",
+  "provider_api.route",
+  "provider_api.route_released",
   ...BILLING_EVENTS,
 ] as const;
 

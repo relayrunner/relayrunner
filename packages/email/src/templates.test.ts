@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   renderDeadLetterAlertEmail,
   renderFeedbackEmail,
+  renderFeedbackReplyEmail,
   renderHealthAlertEmail,
   renderWorkspaceProblemEmail,
   renderPriceCheckEmail,
@@ -14,6 +15,19 @@ import {
 import { compact, limitText, usd } from "./weekly-digest.ts";
 
 describe("templates", () => {
+  it("a reply to feedback shows the operator's message and quotes the feedback, escaped", () => {
+    const email = renderFeedbackReplyEmail({
+      subject: "About your feedback",
+      message: "Fixed in <b>1.2</b>.\nThanks!",
+      feedback: { summary: "Jobs wait <forever>", sentAt: new Date("2026-12-10T12:00:00Z") },
+    });
+    expect(email.subject).toBe("About your feedback");
+    expect(email.html).toContain("Fixed in &lt;b&gt;1.2&lt;/b&gt;.");
+    expect(email.html).not.toContain("<forever>");
+    expect(email.text).toContain('On December 10, 2026 you wrote: "Jobs wait <forever>"');
+    expect(email.text).toContain("Reply to this email to reach the RelayRunner team.");
+  });
+
   it("feedback from an agent names who sent it and escapes every agent-written field", () => {
     const email = renderFeedbackEmail({
       id: "f1",
@@ -127,14 +141,10 @@ describe("templates", () => {
 
   it("health alert shows the lines it's given", () => {
     const email = renderHealthAlertEmail({
-      failing: 1,
-      lines: [
-        "cron:syncRunnerReleases failed 3 times in a row",
-        "task:signals:1 is working again.",
-      ],
+      lines: ["The syncRunnerReleases cron task failed 3 times in a row over 30 minutes: 403"],
     });
     expect(email.subject).toBe("[health] 1 thing keeps failing");
-    expect(email.text).toContain("cron:syncRunnerReleases failed 3 times in a row");
+    expect(email.text).toContain("syncRunnerReleases cron task failed 3 times in a row");
   });
 
   it("integration problem names the provider and links to its fix, escaping the workspace", () => {

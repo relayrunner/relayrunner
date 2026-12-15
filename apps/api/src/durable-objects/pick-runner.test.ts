@@ -12,7 +12,12 @@ const github = vi.hoisted(() => ({
 }));
 vi.mock("../github/actions-api.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../github/actions-api.ts")>()),
-  workflowJobStatus: github.jobStatus,
+  workflowJobState: async (...args: unknown[]) => {
+    const status = await github.jobStatus(...args);
+    return status
+      ? { status, conclusion: null, runnerName: null, startedAt: null, completedAt: null }
+      : null;
+  },
 }));
 vi.mock("../github/workspace-token.ts", () => ({ workspaceInstallationToken: github.token }));
 vi.mock("../github/installations.ts", async (importOriginal) => ({
@@ -88,6 +93,19 @@ describe("PickRunner", () => {
 
     expect(github.jobStatus).toHaveBeenCalledTimes(1);
     expect(github.mint).toHaveBeenCalledTimes(1);
+    expect(state.data.get("work")).toBeUndefined();
+  });
+
+  test("a rescue of a job GitHub no longer has queued settles it, so later sweeps skip it", async () => {
+    // The first runner is done, and our row still says queued (its later webhooks never came),
+    // but GitHub has no queued job.
+    await state.ctx.storage.delete("work");
+    expect(await pick.rescue(work)).toBe("rescued");
+    github.jobStatus.mockResolvedValueOnce(null);
+    await pick.alarm();
+
+    expect(github.mint).not.toHaveBeenCalled();
+    expect(await pick.rescue(work)).toBe("settled");
     expect(state.data.get("work")).toBeUndefined();
   });
 });

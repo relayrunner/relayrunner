@@ -28,6 +28,7 @@ export const PROVIDER_IDS = [
   "flamewill",
   "homemade",
   "jog",
+  "heaven",
   "github",
   "cloudflare",
   "modal",
@@ -327,6 +328,18 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
       url: "https://usejog.com/docs/runners/",
     },
   },
+  heaven: {
+    name: "Heaven",
+    summary:
+      "Linux x64 runners for GitHub Actions on a fresh Heaven Computer per job, billed per second while jobs run.",
+    labels: "heaven-<n>vcpu-ubuntu-2404",
+    example: "heaven-4vcpu-ubuntu-2404",
+    setup:
+      "Sign up for Heaven and add funds, then run heaven runner connect with your GitHub organization or username. An organization approves the link it shows and installs the Heaven Runners GitHub App; a personal account installs the Heaven GitHub App on its repos.",
+    dashboardUrl: "https://heaven.dev",
+    docsUrl: "https://heaven.dev/docs/github-actions-runners",
+    hidden: true,
+  },
   github: {
     name: "GitHub",
     summary: "GitHub's own hosted runners, billed per minute in private repos.",
@@ -406,6 +419,7 @@ export const HOSTED_PROVIDER_IDS = [
   "flamewill",
   "homemade",
   "jog",
+  "heaven",
 ] as const satisfies readonly ProviderId[];
 
 export type HostedProviderId = (typeof HOSTED_PROVIDER_IDS)[number];
@@ -463,6 +477,7 @@ export const APP_SLUG_PATTERNS: Record<HostedProviderId, RegExp> = {
   flamewill: /flamewill/,
   homemade: /homemade/,
   jog: /jog/,
+  heaven: /heaven/,
 };
 
 /**

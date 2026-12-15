@@ -6,6 +6,11 @@ export interface Balance {
   heldMicros: number;
   /** What a new runner can use: the balance minus what's held. */
   spendableMicros: number;
+  /**
+   * Partner providers whose hold the spendable balance doesn't cover right now, so the Router
+   * skips their steps.
+   */
+  lowFor: string[];
   /** The smallest and largest top-up, in whole US dollars. */
   minTopUpUsd: number;
   maxTopUpUsd: number;
@@ -58,8 +63,26 @@ export interface LedgerCharge extends LedgerEntryBase {
 
 export type LedgerEntry = LedgerTopUp | LedgerCharge;
 
+/**
+ * Money set aside for one partner runner that hasn't finished: its charge comes off the balance
+ * once the provider reports the runner's usage, and never comes to more than this.
+ */
+export interface LedgerHold {
+  /** The runner request's id, or the route's when GitHub hasn't queued the job yet. */
+  id: string;
+  /** When it was set aside (ISO). */
+  createdAt: string;
+  /** Millionths of a US dollar. */
+  amountMicros: number;
+  provider: string;
+  /** Null until RelayRunner asks the provider for the runner. */
+  run: BalanceChargeRun | null;
+}
+
 /** GET /api/balance/ledger: a page of the workspace's top-ups and charges, newest first. */
 export interface BalanceLedger {
+  /** Active holds, newest first, on the first page only. */
+  held: LedgerHold[];
   entries: LedgerEntry[];
   /** Pass as `before` for the next page; null on the last one. */
   next: string | null;

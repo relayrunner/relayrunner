@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { isAutoRelay, relayInputs } from "@relayrunner/runner-order";
 import { autoPick, relayJobOf, touchPinnedJob } from "../routing/auto-jobs.ts";
 import type { Env } from "../env.ts";
-import { runAttemptTriggeringActor, workflowJobStatus } from "../github/actions-api.ts";
+import { runAttemptTriggeringActor, workflowJobState } from "../github/actions-api.ts";
 import { workspaceInstallationToken } from "../github/workspace-token.ts";
 import { createCheckRun } from "../github/repos-api.ts";
 import { DEFAULT_RUNNER_GROUP_ID, deleteRunner, type RunnerScope } from "../github/runners-api.ts";
@@ -33,7 +33,7 @@ import { evaluationMachineLabels, evaluationRunner, MACHINE } from "../reports/e
 import { findInstallationAndWorkspace, installationRunnerScope } from "../github/installations.ts";
 import { findRepo } from "../github/repositories.ts";
 import { retryOf } from "../routing/retries.ts";
-import { startedJobStatus } from "../ingest/jobs.ts";
+import { recordJobStateFromGitHub, startedJobStatus } from "../ingest/jobs.ts";
 import {
   type JobContext,
   jobContext,
@@ -118,8 +118,11 @@ export function holdsForRateLimit(stage: PickStage) {
   return stage !== "claim" && stage !== "answer";
 }
 
-/** What the sweep's rescue found: a runner started, one already active, or no attempts left. */
-export type RescueResult = "rescued" | "active" | "exhausted";
+/**
+ * What the sweep's rescue found: a runner started, one already active, no attempts left, or a job
+ * an earlier runner found no longer queued on GitHub (`settled`), whatever our row still says.
+ */
+export type RescueResult = "rescued" | "active" | "exhausted" | "settled";
 
 // One per queued `pick` job, addressed by job id. Acts as a one-job runner: registers a JIT runner
 // on the `relayrunner` label, claims a job, and reports the route as its `runner` output without
@@ -156,6 +159,7 @@ export class PickRunner extends DurableObject<Env> {
    * the job has used its attempts. The runner checks the job is still queued before registering.
    */
   async rescue(work: PickWork): Promise<RescueResult> {
+    if (await this.ctx.storage.get("settled")) return "settled";
     if (await this.active()) return "active";
     const attempt = ((await this.ctx.storage.get<number>("attempt")) ?? 1) + 1;
     if (attempt > MAX_ATTEMPTS) return "exhausted";
@@ -218,9 +222,14 @@ export class PickRunner extends DurableObject<Env> {
       ]);
       stage = "status";
       // A replacement runner first makes sure its job still needs one.
-      if ((held || attempt + retries > 1) && (await this.jobStatus(token, work)) !== "queued") {
+      const status = held || attempt + retries > 1 ? await this.jobStatus(token, work) : "queued";
+      if (status !== "queued") {
+        // Our row can stay queued when GitHub never sent the job's later webhooks: remember the
+        // answer, so the sweep stops rescuing it and doesn't count it as unclaimed.
+        await this.ctx.storage.put("settled", true);
         log.info("pick.finished", "pick finished", {
           result: "not_needed",
+          githubStatus: status,
           durationMs: Date.now() - startedAt,
           ...queuedFor(work),
         });
@@ -540,11 +549,19 @@ export class PickRunner extends DurableObject<Env> {
   }
 
   // The job's status: from its webhooks once they say it started, else from GitHub.
+  // The webhooks' answer when they have one; otherwise GitHub's, saved on the job's row so a lost
+  // in_progress or completed webhook doesn't leave it looking queued to every later sweep. Saving
+  // costs no extra GitHub call: it's the same read.
   private async jobStatus(token: string, work: PickWork) {
-    return (
-      (await startedJobStatus(createDb(this.env.DB), work.jobId)) ??
-      workflowJobStatus(token, work.repo, work.jobId)
-    );
+    const db = createDb(this.env.DB);
+    const started = await startedJobStatus(db, work.jobId);
+    if (started) return started;
+    const state = await workflowJobState(token, work.repo, work.jobId);
+    if (state)
+      await recordJobStateFromGitHub(db, work.jobId, state).catch((error) =>
+        logCleanupError("save job status", work, error),
+      );
+    return state?.status ?? null;
   }
 
   // GitHub failed (a 5xx, during an incident) before a runner could wait for the job: try again

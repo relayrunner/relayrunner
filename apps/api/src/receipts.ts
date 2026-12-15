@@ -94,8 +94,12 @@ export function receiptRow(input: {
  * covers a write D1 applied but reported as failed. Throws when D1 fails, so the caller retries.
  */
 export async function writeReceipt(db: Db, row: ReceiptRow) {
-  await db.insert(table).values(row).onConflictDoNothing({ target: table.requestId });
+  await insertReceipt(db, row);
 }
+
+/** The receipt insert as a statement, for a db.batch. Safe to repeat, like writeReceipt. */
+export const insertReceipt = (db: Db, row: ReceiptRow) =>
+  db.insert(table).values(row).onConflictDoNothing({ target: table.requestId });
 
 /** The GitHub account an installation is on, or null when the installation is gone. */
 export async function githubAccountOf(db: Db, installationId: number): Promise<number | null> {

@@ -2,6 +2,7 @@
  * Feedback for operators to review (the operator MCP server's list_feedback and
  * set_feedback_status): what people and agents sent through routes/feedback.ts, and where each
  * piece stands in feedback_review. The status is for our own records; the sender is never told.
+ * Writing to a sender is its own explicit action (feedback-reply.ts).
  */
 import { and, desc, eq, gte, inArray, isNull, lt, ne, notInArray, or } from "drizzle-orm";
 import type { SQLiteSelect } from "drizzle-orm/sqlite-core";

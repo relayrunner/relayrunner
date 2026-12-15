@@ -4,13 +4,28 @@ import type {
   BalanceLedger,
   LedgerCharge,
   LedgerEntry,
+  LedgerHold,
   LedgerTopUp,
 } from "@relayrunner/api-types";
+import { queryOptions } from "@tanstack/react-query";
 import { api } from "./api";
 
-export type { Balance, BalanceLedger, LedgerCharge, LedgerEntry, LedgerTopUp };
+export type { Balance, BalanceLedger, LedgerCharge, LedgerEntry, LedgerHold, LedgerTopUp };
 
 export const readBalance = () => api<Balance>("/balance");
+
+/**
+ * Partner providers the balance can't cover, for the Router's steps. Empty when it can't be read,
+ * such as for members, who can't see the balance.
+ */
+export const lowBalanceQuery = queryOptions({
+  queryKey: ["balance", "low-for"],
+  queryFn: () =>
+    readBalance()
+      .then(({ lowFor }) => lowFor)
+      .catch((): string[] => []),
+  staleTime: 30_000,
+});
 
 /**
  * A page of the workspace's top-ups and charges, newest first; `before` is the previous page's

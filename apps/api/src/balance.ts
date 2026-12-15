@@ -11,9 +11,11 @@ import {
   type TopUpRefusal,
 } from "@relayrunner/billing";
 import type { Balance } from "@relayrunner/api-types";
+import { dayOf } from "@relayrunner/providers";
+import { API_PROVIDER_IDS } from "@relayrunner/providers/sandbox";
 import { eq, sql } from "drizzle-orm";
 import { schema, type Db } from "./db/index.ts";
-import { heldMicros } from "./holds.ts";
+import { heldMicros, holdMicros } from "./holds.ts";
 import { stripeCustomerId } from "./stripe-customer.ts";
 import { log } from "./log.ts";
 
@@ -44,12 +46,20 @@ export async function balanceMicros(db: Db, workspaceId: string): Promise<number
 export async function readBalance(
   db: Db,
   workspaceId: string,
+  at = Date.now(),
 ): Promise<Omit<Balance, "minTopUpUsd" | "maxTopUpUsd">> {
   const [balance, held] = await Promise.all([
     balanceMicros(db, workspaceId),
     heldMicros(db, workspaceId),
   ]);
-  return { balanceMicros: balance, heldMicros: held, spendableMicros: balance - held };
+  const spendable = balance - held;
+  const day = dayOf(new Date(at));
+  // The same test placeHold makes (src/holds.ts), so the Router page warns about what it skips.
+  const lowFor = API_PROVIDER_IDS.filter((provider) => {
+    const hold = holdMicros(provider, day);
+    return hold !== null && spendable < hold;
+  });
+  return { balanceMicros: balance, heldMicros: held, spendableMicros: spendable, lowFor };
 }
 
 export type TopUpResult = { credited: boolean } | { refused: TopUpRefusal };

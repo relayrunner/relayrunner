@@ -204,6 +204,13 @@ export const RATES = {
   jog: Object.fromEntries(
     JOG_TIERS.flatMap((tier) => JOG_SIZES.map((n) => [`${tier}-${n}vcpu`, "runner"])),
   ) as Record<`${(typeof JOG_TIERS)[number]}-${(typeof JOG_SIZES)[number]}vcpu`, "runner">,
+  // Per runner, as Heaven's price file lists them.
+  heaven: {
+    "heaven-2vcpu": "runner",
+    "heaven-4vcpu": "runner",
+    "heaven-8vcpu": "runner",
+    "heaven-16vcpu": "runner",
+  },
   github: {
     "linux-1-core": "runner",
     "linux-2-core": "runner",
@@ -437,6 +444,14 @@ export const BASE_PRICES: PriceRow[] = [
     { provider: "jog" as const, rate: `jog-${n}vcpu`, usd, from: "2026-12-08" },
     { provider: "jog" as const, rate: `jog-max-${n}vcpu`, usd: usd * 2, from: "2026-12-08" },
   ]),
+  // Heaven: $0.04 an hour per 2 vCPU while a job runs, billed per second with a minute at least.
+  // https://heaven.dev/pricing, https://heaven.dev/.well-known/runner-prices.json
+  ...([2, 4, 8, 16] as const).map((n) => ({
+    provider: "heaven" as const,
+    rate: `heaven-${n}vcpu`,
+    usd: (0.04 * (n / 2)) / 60,
+    from: "2026-12-14",
+  })),
   // GitHub, in a private repo; standard runners are free in public ones.
   // https://docs.github.com/en/billing/reference/actions-runner-pricing
   // The mock: about what Cloudflare charges for the container while it runs, per runner. It bills
@@ -637,6 +652,11 @@ const NAMED_RUNNERS: Partial<Record<string, RunnerSize>> = {
   "homemade-small": { vcpus: 4, memoryGb: 8 },
   "homemade-medium": { vcpus: 8, memoryGb: 16 },
   "homemade-large": { vcpus: 16, memoryGb: 32 },
+  // https://heaven.dev/docs/github-actions-runners
+  "heaven-2vcpu": { vcpus: 2, memoryGb: 8 },
+  "heaven-4vcpu": { vcpus: 4, memoryGb: 16 },
+  "heaven-8vcpu": { vcpus: 8, memoryGb: 32 },
+  "heaven-16vcpu": { vcpus: 16, memoryGb: 64 },
 };
 
 // An Avrea label's size: avrea-ubuntu-24.04-4-vcpu is 4 vCPU · 16 GB (4 GB a vCPU),
@@ -785,7 +805,8 @@ export function labelRate(
     case "celesto":
     case "instabox":
     case "lizard":
-    case "homemade": {
+    case "homemade":
+    case "heaven": {
       const rate = namedRunner(label);
       const size = NAMED_RUNNERS[rate];
       return size ? { rate, vcpus: size.vcpus } : null;
@@ -906,6 +927,7 @@ export function runnerSize(provider: string, label: string): RunnerSize | null {
     case "instabox":
     case "lizard":
     case "homemade":
+    case "heaven":
       return NAMED_RUNNERS[namedRunner(label)] ?? null;
     case "avrea":
       return avreaRunner(label).size;

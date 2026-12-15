@@ -1,14 +1,23 @@
 // A workspace's balance as one list: its top-ups (balance_credit) and its charges for partner
 // runners (receipt), newest first, each with the balance once it counted. Neither table changes
 // after a row is written, so a page is read from both tables and merged here, and the running
-// balance comes from one sum over everything at or before the page's newest entry.
-import type { BalanceLedger, LedgerCharge, LedgerEntry, LedgerTopUp } from "@relayrunner/api-types";
+// balance comes from one sum over everything at or before the page's newest entry. Active holds
+// (src/holds.ts) come on the first page, apart from the entries: they aren't on the balance yet.
+import type {
+  BalanceLedger,
+  LedgerCharge,
+  LedgerEntry,
+  LedgerHold,
+  LedgerTopUp,
+} from "@relayrunner/api-types";
 import { and, desc, eq, lt, lte, or, sql, type SQL } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { schema, type Db } from "./db/index.ts";
 
 /** Entries on one page of the Balance page. */
 const LEDGER_PAGE = 25;
+/** The most active holds the first page lists. */
+const HELD_LIMIT = 50;
 
 type Kind = LedgerEntry["kind"];
 
@@ -198,6 +207,52 @@ async function chargeRows(
   }));
 }
 
+/**
+ * The workspace's active holds, newest first. A hold placed when the Router routed a job (under
+ * `route:<label>`) has no runner request until GitHub queues the job, so it names no run yet.
+ */
+export async function heldRows(db: Db, workspaceId: string): Promise<LedgerHold[]> {
+  const hold = schema.balanceHold;
+  const request = schema.runnerRequest;
+  const job = schema.workflowJob;
+  const rows = await db
+    .select({
+      id: hold.requestId,
+      createdAt: hold.createdAt,
+      amountMicros: hold.amountMicros,
+      provider: hold.provider,
+      repositoryId: request.repositoryId,
+      repository: request.repo,
+      runId: request.runId,
+      runAttempt: request.runAttempt,
+      jobId: request.jobId,
+      jobName: job.name,
+    })
+    .from(hold)
+    .leftJoin(request, eq(request.requestId, hold.requestId))
+    .leftJoin(job, eq(job.id, request.jobId))
+    .where(and(eq(hold.workspaceId, workspaceId), eq(hold.state, "active")))
+    .orderBy(desc(hold.createdAt), desc(hold.requestId))
+    .limit(HELD_LIMIT);
+  return rows.map((row) => ({
+    id: row.id,
+    createdAt: row.createdAt.toISOString(),
+    amountMicros: row.amountMicros,
+    provider: row.provider,
+    run:
+      row.repositoryId === null || row.repository === null || row.runId === null
+        ? null
+        : {
+            repositoryId: row.repositoryId,
+            repository: row.repository,
+            runId: row.runId,
+            runAttempt: row.runAttempt ?? 1,
+            jobId: row.jobId,
+            jobName: row.jobName,
+          },
+  }));
+}
+
 /** The balance once every entry up to and including `key` counted. */
 async function balanceThrough(db: Db, workspaceId: string, key: LedgerKey): Promise<number> {
   const credit = schema.balanceCredit;
@@ -238,13 +293,14 @@ export async function readLedger(
   limit = LEDGER_PAGE,
 ): Promise<BalanceLedger> {
   // One more than a page from each table, to tell whether another page follows.
-  const [topUps, charges] = await Promise.all([
+  const [topUps, charges, held] = await Promise.all([
     topUpRows(db, workspaceId, before, limit + 1),
     chargeRows(db, workspaceId, before, limit + 1),
+    before ? [] : heldRows(db, workspaceId),
   ]);
   const { page, more } = mergeNewestFirst(topUps, charges, limit);
   const first = page[0];
-  if (!first) return { entries: [], next: null };
+  if (!first) return { held, entries: [], next: null };
   const entries = withRunningBalance(page, await balanceThrough(db, workspaceId, keyOf(first)));
-  return { entries, next: more ? formatLedgerCursor(keyOf(page.at(-1)!)) : null };
+  return { held, entries, next: more ? formatLedgerCursor(keyOf(page.at(-1)!)) : null };
 }

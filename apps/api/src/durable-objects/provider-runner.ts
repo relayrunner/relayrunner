@@ -9,9 +9,11 @@ import {
   type LabelJob,
   type MintedRunner,
   mintLabelRunner,
+  type RouteAnswer,
   type StartAnswer,
   startRefusal,
 } from "../routing/api-provider-pick.ts";
+import type { ProviderRefusal } from "../routing/routing.ts";
 import { takeoverName } from "../routing/provider-takeover.ts";
 import { memoryFor, SANDBOX_TIMEOUT_MS } from "../routing/sandbox-runner.ts";
 import {
@@ -33,10 +35,17 @@ import {
   githubAccountOf,
   type JobEvidence,
   receiptRow,
-  writeReceipt,
+  insertReceipt,
 } from "../receipts.ts";
-import { closeHold, holdAmount, placeHold } from "../holds.ts";
-import { purchaseRow, writePurchase } from "../purchases.ts";
+import {
+  closeHold,
+  closeHoldQuery,
+  holdAmount,
+  moveHold,
+  placeHold,
+  routeHoldId,
+} from "../holds.ts";
+import { insertPurchase, purchaseRow } from "../purchases.ts";
 import type { SandboxSpec } from "../sandboxes/adapter.ts";
 
 // A runner the provider accepted has this long to come online in GitHub with its job. A label with
@@ -134,7 +143,14 @@ interface State {
   // Oldest first. Usually one; a job that queues after the first runner was cancelled, or a
   // re-run of a job on the same label, adds another.
   requests: Request[];
+  // The route (route()): the hold placed at the pick, until the first request takes it.
+  routeHold?: string;
+  // Jobs on the label that ended before their `queued` reached us (the webhook queue can deliver
+  // a cancel's `completed` first), so the late `queued` starts nothing. The newest few.
+  ended?: number[];
 }
+
+const ENDED_KEPT = 20;
 
 /** When to try a cancel again after `tries` failed tries. */
 export const cancelRetryMs = (tries: number) =>
@@ -147,32 +163,69 @@ export const usageRetryMs = (sinceDone: number) =>
 const sameName = (a: string | null | undefined, b: string) =>
   !!a && a.toLowerCase() === b.toLowerCase();
 
-// One per label a Router picked for a Provider API provider. It records each POST /runners in
-// runner_request before sending it, owns the runner from the provider's answer on, and keeps the
-// label open for its job: a runner with no job after ONLINE_DEADLINE_MS is cancelled, and a job
-// that queues later (or a re-run of a job on the label) gets a runner of its own, started then.
-// It holds one alarm, for whichever of its timers is due first, and is idle in between. Webhooks
-// for jobs on the label reach it through src/ingest/webhook-queue.ts.
+// One per label a Router picked for a Provider API provider. The pick only routes (route()): it
+// holds the lease's money and keeps the label, without asking the provider. When GitHub queues a
+// job on the label, it records the POST /runners in runner_request before sending it, and owns the
+// runner from the provider's answer on: a runner whose job doesn't reach it by ONLINE_DEADLINE_MS
+// is cancelled, and a re-run of a job on the label gets a runner of its own. It holds one alarm, for whichever of its timers is
+// due first, and is idle in between. Webhooks for jobs on the label reach it through
+// src/ingest/webhook-queue.ts.
 export class ProviderRunner extends DurableObject<Env> {
   // Jobs whose late start is under way, so a redelivered `queued` doesn't start a second runner.
   private lateStarts = new Set<number>();
 
-  /** The pick's start: records the request, calls POST /runners, and answers what it said. */
-  async start(job: LabelJob, runner: MintedRunner): Promise<StartAnswer> {
+  /**
+   * The pick's route, for queue-time provisioning: holds the lease's money and keeps the label,
+   * without asking the provider. The provider is asked once GitHub queues a job on the label.
+   */
+  async route(job: LabelJob): Promise<RouteAnswer> {
     if (await this.read()) return { ok: false, refused: { outcome: "failed", code: "duplicate" } };
-    return this.launch(job, runner);
+    const routeHold = routeHoldId(job.label);
+    const hold = await this.placeLeaseHold(job, routeHold, Date.now(), false);
+    if ("refused" in hold) return { ok: false, refused: hold.refused };
+    await this.write({ job, requests: [], routeHold });
+    log.info("provider_api.route", "held a route for its job", {
+      provider: job.provider,
+      label: job.label,
+      workspaceId: job.workspaceId,
+      heldMicros: hold.amountMicros,
+    });
+    return { ok: true };
+  }
+
+  /**
+   * The run the label was routed for finished. A queue-time route whose job never queued (skipped
+   * by an `if:`, a failed `needs`, or a cancelled run) can't use its hold any more: released here
+   * rather than waiting for the 24-hour sweep.
+   */
+  async runCompleted(run: { repositoryId: number; runId: number; runAttempt: number }) {
+    const state = await this.read();
+    if (!state?.routeHold) return false;
+    const { job } = state;
+    if (
+      job.repositoryId !== run.repositoryId ||
+      job.runId !== run.runId ||
+      job.runAttempt !== run.runAttempt
+    )
+      return false;
+    const routeHold = state.routeHold;
+    await this.write({ ...state, routeHold: undefined });
+    await this.releaseHold(routeHold, Date.now());
+    log.info("provider_api.route_released", "the routed run ended before its job queued", {
+      provider: job.provider,
+      label: job.label,
+      workspaceId: job.workspaceId,
+      runId: job.runId,
+    });
+    return true;
   }
 
   /** GitHub queued a job on the label. */
   async queued(queued: QueuedOnLabel): Promise<void> {
     const state = await this.read();
     if (!state || state.requests.some((r) => r.job?.jobId === queued.jobId)) return;
-    const open = state.requests.findLast((r) => !r.job && r.phase !== "done");
-    if (open) {
-      await this.patch(open.requestId, () => ({ job: queued }));
-      await updateRequest(createDb(this.env.DB), open.requestId, { jobId: queued.jobId });
-      return;
-    }
+    // Its job already ended (the cancel's `completed` reached us first): nothing to start.
+    if (state.ended?.includes(queued.jobId)) return;
     if (this.lateStarts.has(queued.jobId)) return;
     this.lateStarts.add(queued.jobId);
     try {
@@ -197,8 +250,28 @@ export class ProviderRunner extends DurableObject<Env> {
     times: JobTimes = { startedAt: null, completedAt: null },
   ) {
     const state = await this.read();
+    if (!state) return;
     const request = await this.find(jobId, runnerName);
-    if (!state || !request || request.phase === "done") return;
+    // Its `queued` hasn't reached us yet: remember the job, so that `queued` starts nothing.
+    if (!request) {
+      if (runnerName || state.ended?.includes(jobId)) return;
+      const ended = [...(state.ended ?? []), jobId].slice(-ENDED_KEPT);
+      // A route's job that was skipped never queues: its hold can go now, not at the run's end.
+      const release =
+        conclusion === "skipped" && !state.requests.length ? state.routeHold : undefined;
+      await this.write({ ...state, ended, ...(release && { routeHold: undefined }) });
+      if (release) {
+        await this.releaseHold(release, Date.now());
+        log.info("provider_api.route_released", "the routed job was skipped", {
+          provider: state.job.provider,
+          label: state.job.label,
+          workspaceId: state.job.workspaceId,
+          jobId,
+        });
+      }
+      return;
+    }
+    if (request.phase === "done") return;
     const now = Date.now();
     const db = createDb(this.env.DB);
     const usage = { doneAt: now, nextAt: now + USAGE_FIRST_MS, tries: 0 };
@@ -215,7 +288,13 @@ export class ProviderRunner extends DurableObject<Env> {
         usage,
       }));
     }
-    // Ended before this runner took it (cancelled, or another runner took it): stop the runner.
+    await this.endedFirst(state, request, conclusion, now);
+  }
+
+  // The job ended before this runner took it (cancelled, or another runner took it): stop the runner.
+  private async endedFirst(state: State, request: Request, conclusion: string | null, now: number) {
+    const db = createDb(this.env.DB);
+    const usage = { doneAt: now, nextAt: now + USAGE_FIRST_MS, tries: 0 };
     const reason: CancelReason = conclusion === "cancelled" ? "job_cancelled" : "job_taken";
     await this.dropGithubRunner(state.job, request);
     await updateRequest(db, request.requestId, { state: "cancelled", cancelReason: reason });
@@ -264,7 +343,7 @@ export class ProviderRunner extends DurableObject<Env> {
   private async launch(
     job: LabelJob,
     runner: MintedRunner,
-    queued?: QueuedOnLabel,
+    queued: QueuedOnLabel,
     runnerName = job.label,
   ): Promise<StartAnswer> {
     const db = createDb(this.env.DB);
@@ -290,34 +369,9 @@ export class ProviderRunner extends DurableObject<Env> {
       runAttempt: job.runAttempt,
     };
     // The lease's money is set aside before anything starts, so the provider is never asked for a
-    // runner the workspace can't pay for. A hold that can't be read is a refusal too.
-    const hold = await placeHold(db, {
-      requestId,
-      workspaceId: job.workspaceId,
-      provider: job.provider,
-      label: job.label,
-      at: startedAt,
-    }).catch((error: unknown) => {
-      log.warn("provider_api.hold_failed", "couldn't place a hold", {
-        provider: job.provider,
-        label: job.label,
-        error: errorMessage(error),
-      });
-      return null;
-    });
-    if (!hold) return { ok: false, refused: { outcome: "failed", code: "hold_unavailable" } };
-    if (!hold.placed) {
-      log.info("provider_api.hold", "the balance can't cover a hold", {
-        provider: job.provider,
-        label: job.label,
-        workspaceId: job.workspaceId,
-        reason: hold.reason,
-        late: !!queued,
-      });
-      return hold.reason === "balance_low"
-        ? { ok: false, refused: { outcome: "balance_low" } }
-        : { ok: false, refused: { outcome: "failed", code: "no_price" } };
-    }
+    // runner the workspace can't pay for. A route's first request takes the hold its pick placed.
+    const hold = await this.leaseHold(job, requestId, startedAt, !!queued);
+    if ("refused" in hold) return { ok: false, refused: hold.refused };
     try {
       await recordRequest(db, {
         requestId,
@@ -421,12 +475,65 @@ export class ProviderRunner extends DurableObject<Env> {
     return { ok: false, refused };
   }
 
-  // A job that queued after the label's runner was cancelled, or a re-run of a job on the label:
-  // asks the provider for a runner for it now. One it can't get is ended and its relay re-run.
+  // The request's hold: the route's, moved to the request, when the route still has one; else a
+  // new one, placed only if the balance covers it.
+  private async leaseHold(job: LabelJob, requestId: string, at: number, late: boolean) {
+    const state = await this.read();
+    if (state?.routeHold) {
+      const routeHold = state.routeHold;
+      await this.write({ ...state, routeHold: undefined });
+      const moved = await moveHold(createDb(this.env.DB), routeHold, requestId).catch(() => false);
+      if (moved) return { amountMicros: 0 };
+    }
+    return this.placeLeaseHold(job, requestId, at, late);
+  }
+
+  // Places a hold for the lease, or says why it can't. A hold that can't be read is a refusal too.
+  private async placeLeaseHold(
+    job: LabelJob,
+    holdId: string,
+    at: number,
+    late: boolean,
+  ): Promise<{ amountMicros: number } | { refused: ProviderRefusal }> {
+    const hold = await placeHold(createDb(this.env.DB), {
+      requestId: holdId,
+      workspaceId: job.workspaceId,
+      provider: job.provider,
+      label: job.label,
+      at,
+    }).catch((error: unknown) => {
+      log.warn("provider_api.hold_failed", "couldn't place a hold", {
+        provider: job.provider,
+        label: job.label,
+        error: errorMessage(error),
+      });
+      return null;
+    });
+    if (!hold) return { refused: { outcome: "failed", code: "hold_unavailable" } };
+    if (hold.placed) return { amountMicros: hold.amountMicros };
+    log.info("provider_api.hold", "the balance can't cover a hold", {
+      provider: job.provider,
+      label: job.label,
+      workspaceId: job.workspaceId,
+      reason: hold.reason,
+      late,
+    });
+    return {
+      refused:
+        hold.reason === "balance_low"
+          ? { outcome: "balance_low" }
+          : { outcome: "failed", code: "no_price" },
+    };
+  }
+
+  // A job that queued on a route, after the label's runner was cancelled, or a re-run of a job on
+  // the label: asks the provider for a runner for it now. One it can't get is ended and its relay
+  // re-run on the next runner in the order.
   private async lateStart(state: State, queued: QueuedOnLabel) {
     const { job } = state;
     const db = createDb(this.env.DB);
-    const name = `${job.label}-${state.requests.length + 1}`;
+    // A route's first runner takes the label's own name; a re-run's gets a numbered one.
+    const name = state.requests.length ? `${job.label}-${state.requests.length + 1}` : job.label;
     let token: string | undefined;
     let runner: MintedRunner | undefined;
     let answer: StartAnswer;
@@ -434,6 +541,10 @@ export class ProviderRunner extends DurableObject<Env> {
       token = await this.token(job);
       runner = await mintLabelRunner(db, token, job, name);
       answer = await this.launch(job, runner, queued, name);
+      // Tell the Router's backoff what the provider answered, so the pick skips a failing one.
+      await this.env.ROUTER.getByName(job.workspaceId)
+        .providerAnswered(job.provider, answer.ok ? null : answer.refused)
+        .catch(() => undefined);
     } catch (error) {
       answer = { ok: false, refused: { outcome: "failed", code: "runner_unavailable" } };
       log.warn("provider_api.start", "couldn't start a runner for a late job", {
@@ -648,9 +759,9 @@ export class ProviderRunner extends DurableObject<Env> {
     }));
   }
 
-  // Writes the purchase for every runner, then the receipt for a runner that took its job.
-  // Repeating either is safe (the request id is the key), so both are retried with backoff until
-  // they land, however long that takes.
+  // Writes the purchase for every runner, the receipt for a runner that took its job, and closes
+  // the hold, all in one batch. Repeating it is safe (the request id is the key), so it's retried
+  // with backoff until it lands, however long that takes.
   private async tryReceipt(job: LabelJob, request: Request, now: number) {
     const pending = request.receipt!;
     const db = createDb(this.env.DB);
@@ -685,7 +796,10 @@ export class ProviderRunner extends DurableObject<Env> {
         held ?? Infinity,
         quoted && priced ? chargeMicros(priced.billedSeconds, quoted.microsPerMinute) : Infinity,
       );
-      const sold = priced && priced.amountMicros > cap ? { ...priced, amountMicros: cap } : priced;
+      const sold =
+        priced && priced.amountMicros > cap
+          ? { ...priced, amountMicros: cap, preCapMicros: priced.amountMicros }
+          : priced;
       if (priced && sold && sold.amountMicros < priced.amountMicros)
         log.warn("provider_api.charge_capped", "a charge was capped at its hold or quoted rate", {
           ...ids(job, request),
@@ -695,9 +809,13 @@ export class ProviderRunner extends DurableObject<Env> {
           chargedMicros: sold.amountMicros,
         });
       if (bought && (sold || !charged)) {
-        await writePurchase(db, bought);
-        if (sold) await writeReceipt(db, sold);
-        await closeHold(db, request.requestId, sold ? "settled" : "released", now);
+        // One batch, so the purchase, the receipt and the hold close land together or not at all.
+        // Each statement is safe to repeat, so a retry after a failed batch is too.
+        await db.batch([
+          insertPurchase(db, bought),
+          ...(sold ? [insertReceipt(db, sold)] : []),
+          closeHoldQuery(db, request.requestId, sold ? "settled" : "released", now),
+        ]);
         log.info("provider_api.receipt", "recorded a provider runner", {
           ...ids(job, request),
           rate: bought.rate,

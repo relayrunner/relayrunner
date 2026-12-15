@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, test, vi } from "vitest";
 import { app } from "./app.ts";
 import type { Env } from "./env.ts";
 import * as testing from "./testing.ts";
@@ -432,6 +432,93 @@ describe("ops feedback", () => {
     expect(
       (await act(op.token, "set_feedback_status", { ids: ["nope"], status: "addressed" })).status,
     ).toBe(404);
+  });
+
+  test("emails the person who sent feedback once, after the preview shows the whole email", async () => {
+    const op = await operator("Reply Co", "reply-co");
+    const person = await testing.signIn(env);
+    await addFeedback("fb-reply", { userId: person.user.id, at: Date.now() });
+    await env.DB.prepare(
+      `insert into feedback (id, category, summary, source, created_at)
+       values ('fb-anon', 'crash', 'crashed', 'machine', ?)`,
+    )
+      .bind(Date.now())
+      .run();
+    const send = vi.fn(async (_message: unknown) => ({ messageId: "m" }));
+    const mail = {
+      ...env,
+      FEEDBACK_EMAIL: "feedback@example.com",
+      EMAIL: { send } as unknown as SendEmail,
+    } as Env;
+    const args = { id: "fb-reply", message: "Thanks, this is fixed now.\nLet us know." };
+
+    const preview = await act(op.token, "email_feedback_sender", args, undefined, mail);
+    const { preview: text } = (await preview.json()) as { preview: string };
+    expect(text).toContain(person.user.email);
+    expect(text).toContain("replies going to feedback@example.com");
+    expect(text).toContain("Thanks, this is fixed now.\nLet us know.");
+    expect(send).not.toHaveBeenCalled();
+
+    const { result } = await confirmAct(op.token, "email_feedback_sender", args, mail);
+    expect(result).toEqual({ emailed: "fb-reply" });
+    expect(send).toHaveBeenCalledOnce();
+    expect(send.mock.calls[0]![0]).toMatchObject({
+      to: person.user.email,
+      replyTo: "feedback@example.com",
+      subject: "About your RelayRunner feedback: summary fb-reply",
+    });
+
+    // The same email again is refused; a different one says we wrote before.
+    expect((await act(op.token, "email_feedback_sender", args, undefined, mail)).status).toBe(400);
+    const followUp = await act(
+      op.token,
+      "email_feedback_sender",
+      { ...args, message: "One more thing." },
+      undefined,
+      mail,
+    );
+    expect(((await followUp.json()) as { preview: string }).preview).toContain(
+      "We emailed them about it once before",
+    );
+
+    // An operator can have replies come to another address.
+    const own = await act(
+      op.token,
+      "email_feedback_sender",
+      { ...args, message: "Write to me directly.", replyTo: "me@example.com" },
+      undefined,
+      mail,
+    );
+    expect(((await own.json()) as { preview: string }).preview).toContain(
+      "replies going to me@example.com",
+    );
+    expect(
+      (
+        await act(
+          op.token,
+          "email_feedback_sender",
+          { ...args, replyTo: "not an address" },
+          undefined,
+          mail,
+        )
+      ).status,
+    ).toBe(400);
+
+    // Anonymous crash reports have no address, and a send that fails isn't recorded.
+    const anon = { id: "fb-anon", message: "Hi" };
+    expect((await act(op.token, "email_feedback_sender", anon, undefined, mail)).status).toBe(400);
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failing = { ...mail, EMAIL: { send: async () => Promise.reject(new Error("down")) } };
+    const other = { id: "fb-reply", message: "Third try." };
+    const first = await act(op.token, "email_feedback_sender", other, undefined, failing as Env);
+    const { confirm } = (await first.json()) as { confirm: string };
+    const failed = await act(op.token, "email_feedback_sender", other, confirm, failing as Env);
+    error.mockRestore();
+    expect(failed.status).toBe(502);
+    const sends = await env.DB.prepare(
+      "select count(*) as n from ops_audit where action = 'email_feedback_sender'",
+    ).first<{ n: number }>();
+    expect(sends?.n).toBe(1);
   });
 
   test("serves new feedback after a cursor, oldest first, without operators'", async () => {

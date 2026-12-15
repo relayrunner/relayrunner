@@ -64,6 +64,15 @@
         "machine": "macOS"
       },
       "warnings": []
+    },
+    {
+      "file": ".github/workflows/ci.yml",
+      "job": "windows",
+      "with": {
+        "github": "windows-latest",
+        "machine": "Windows"
+      },
+      "warnings": []
     }
   ]
 }

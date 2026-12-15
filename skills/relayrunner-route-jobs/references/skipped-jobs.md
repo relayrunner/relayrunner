@@ -30,7 +30,6 @@ Say why and move on. If the user really wants a matrix job routed, they can spli
 
 ## Leave alone
 
-- **Windows jobs**: machines don't take Windows jobs yet.
 - **already runs on a self-hosted runner**, or **already runs on RelayRunner**.
 - **isn't a GitHub-hosted or hosted provider label**: RelayRunner doesn't know where to fall back to.
 
