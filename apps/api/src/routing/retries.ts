@@ -39,9 +39,9 @@ import { routeIdFromLabels } from "./routing.ts";
 import { routingLabelFromLabels } from "../github/github-runners.ts";
 import { diskFull } from "./machine-health.ts";
 import { strandedJob } from "./stranded-jobs.ts";
-import { refusesForSpend } from "./provider-spend-limits.ts";
+import { refusesForSpend, spendLimitedJob } from "./provider-spend-limits.ts";
 import type { HostedProviderId } from "@relayrunner/providers";
-import { spendLimitedJob } from "../ingest/provider-spend-limits.ts";
+
 import { failedStep } from "../ingest/job-timings.ts";
 import { errorMessage } from "../errors.ts";
 import { log } from "../log.ts";
@@ -159,22 +159,25 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
     run.runAttempt,
     routed.label,
   );
-  // With retries off, only a job the provider may have refused for its spend limit is read further.
-  if (!settings.enabled && !bypassed && !jobs.some(maybeSpendLimited)) return;
-  const annotations = annotationsOf(token, repository.fullName, jobs);
-  const skipped =
-    (spendStep
-      ? await spendLimitedOn(
-          env,
-          token,
-          workspace.id,
-          repository.fullName,
-          spendStep,
-          jobs,
-          await annotations,
-        )
-      : null) ??
-    (bypassed ? await rerunOffSkippedRunner(env, workspace.id, jobs, await annotations) : null);
+  const retrying = settings.enabled || bypassed;
+  const unstarted = spendStep ? jobs.filter(neverStarted) : [];
+  if (!retrying && unstarted.length === 0) return;
+  // With retries off, only the jobs the provider may have refused are read further.
+  const read = retrying ? jobs : unstarted;
+  const annotations = annotationsOf(token, repository.fullName, read);
+  let skipped: Found = null;
+  if (spendStep)
+    skipped = await spendLimitedOn(
+      env,
+      token,
+      workspace.id,
+      repository.fullName,
+      spendStep,
+      read,
+      await annotations,
+    );
+  if (!skipped && bypassed)
+    skipped = await rerunOffSkippedRunner(env, workspace.id, jobs, await annotations);
   const found =
     skipped ??
     (settings.enabled
@@ -438,7 +441,7 @@ async function spendLimitedOn(
   annotations: (string[] | null)[],
 ): Promise<Found> {
   for (const [index, job] of jobs.entries()) {
-    if (!maybeSpendLimited(job)) continue;
+    if (!neverStarted(job)) continue;
     const refused = await spendLimitedJob(token, repo, job.id, key, annotations[index]).catch(
       (error: unknown) => {
         log.warn("provider.spend_limit_not_checked", "provider spend limit not checked", {
@@ -526,7 +529,7 @@ async function findRunnerFailure(
 type Found = { job: FailedJob; kind: RetryKind } | null;
 
 // A failed job whose own steps never started, on a hosted provider's runner rather than a machine.
-const maybeSpendLimited = (job: FailedJob) => job.ranSteps !== true && !job.machineId;
+const neverStarted = (job: FailedJob) => job.ranSteps !== true && !job.machineId;
 
 /**
  * With the retry_decision AI feature on, the model's re-run verdict (src/ai/failure-cause.ts) has
