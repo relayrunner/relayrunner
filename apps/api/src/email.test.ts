@@ -32,12 +32,12 @@ describe("sendEmail", () => {
     expect(dashboardUrl(envWith())).toBe("https://auth.example");
   });
 
-  it("logs instead of throwing without a binding or when a send fails", async () => {
+  it("logs and answers false instead of throwing without a binding or when a send fails", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     await expect(
       sendEmail(envWith(), { to: "a@example.com", template: "welcome", context: {} }),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(false);
     const failing = vi.fn(async () => {
       throw new Error("sender not verified");
     });
@@ -47,7 +47,7 @@ describe("sendEmail", () => {
         template: "dead-letter-alert",
         context: { count: 3, threshold: 2 },
       }),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(false);
     expect(warn).toHaveBeenCalled();
     expect(JSON.parse(error.mock.calls[0]![0] as string)).toMatchObject({
       msg: "email send failed",
