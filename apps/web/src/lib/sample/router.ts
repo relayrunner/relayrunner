@@ -64,6 +64,19 @@ function sampleWorkspaceOrder(): RunnerOrderResponse {
       },
       isDefault: false,
     };
+  // A sign-up credit used up, then a monthly cap (?sample=credit).
+  if (sample === "credit")
+    return {
+      order: {
+        steps: [
+          { key: "machine" },
+          { key: "luxor", spendLimit: { usd: 5, once: true } },
+          { key: "depot", spendLimit: { usd: 50 } },
+          { key: "github" },
+        ],
+      },
+      isDefault: false,
+    };
   // A partner provider step whose hold the balance doesn't cover (lib/sample/balance.ts).
   if (sample === "low-balance")
     return {
@@ -160,6 +173,6 @@ export function sampleProviderSpend(): {
       instabox: 11.6,
       groundbox: 5.4,
     },
-    credits: { celesto: 6.2 },
+    credits: { luxor: 6.2 },
   };
 }
