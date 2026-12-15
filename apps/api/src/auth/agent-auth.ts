@@ -24,10 +24,10 @@ import { verifyJwsAccessToken } from "better-auth/oauth2";
 import { decodeProtectedHeader } from "jose";
 import type { Auth, Session } from "./auth.ts";
 import { isOperator } from "./roles.ts";
-import { createDb, schema, type Db } from "../db/index.ts";
+import { createDb, isMissingColumn, schema, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { NOTIFICATION_TYPES, type NotificationType } from "@relayrunner/email/catalog";
-import { and, desc, eq, gt } from "drizzle-orm";
+import { and, desc, eq, gt, sql } from "drizzle-orm";
 
 export const AGENT_READ_SCOPE = "workspace:read";
 // The agent's name from its platform, in tokens from a workload grant (workload-grant.ts).
@@ -188,24 +188,33 @@ export async function pendingGrant(db: Db, sessionId: unknown, userId: string) {
 
 /** The workspaces a grant still covers that its user still belongs to. */
 async function grantedWorkspaces(db: Db, grantId: string, userId: string) {
-  return db
-    .select({
-      id: schema.workspace.id,
-      name: schema.workspace.name,
-      canWrite: schema.agentGrantWorkspace.canWrite,
-    })
-    .from(schema.agentGrantWorkspace)
-    .innerJoin(schema.workspace, eq(schema.workspace.id, schema.agentGrantWorkspace.workspaceId))
-    .innerJoin(schema.agentGrant, eq(schema.agentGrant.id, schema.agentGrantWorkspace.grantId))
-    .innerJoin(
-      schema.workspaceMember,
-      and(
-        eq(schema.workspaceMember.workspaceId, schema.agentGrantWorkspace.workspaceId),
-        eq(schema.workspaceMember.userId, userId),
-      ),
-    )
-    .where(and(eq(schema.agentGrant.id, grantId), eq(schema.agentGrant.userId, userId)))
-    .orderBy(schema.workspace.name);
+  const read = (askFirst: boolean) =>
+    db
+      .select({
+        id: schema.workspace.id,
+        name: schema.workspace.name,
+        canWrite: schema.agentGrantWorkspace.canWrite,
+        // Until the ask_first migration lands (it and the deploy both run on merge), every agent asks.
+        askFirst: askFirst ? schema.agentGrantWorkspace.askFirst : sql<boolean>`1`.mapWith(Boolean),
+      })
+      .from(schema.agentGrantWorkspace)
+      .innerJoin(schema.workspace, eq(schema.workspace.id, schema.agentGrantWorkspace.workspaceId))
+      .innerJoin(schema.agentGrant, eq(schema.agentGrant.id, schema.agentGrantWorkspace.grantId))
+      .innerJoin(
+        schema.workspaceMember,
+        and(
+          eq(schema.workspaceMember.workspaceId, schema.agentGrantWorkspace.workspaceId),
+          eq(schema.workspaceMember.userId, userId),
+        ),
+      )
+      .where(and(eq(schema.agentGrant.id, grantId), eq(schema.agentGrant.userId, userId)))
+      .orderBy(schema.workspace.name);
+  try {
+    return await read(true);
+  } catch (error) {
+    if (isMissingColumn(error)) return read(false);
+    throw error;
+  }
 }
 
 /** Who an agent request acts for, from its verified access token: its grant and the workspaces it may read. */
@@ -213,8 +222,9 @@ export interface AgentPrincipal {
   grantId: string;
   // The OAuth client (the agent app) the token was issued to.
   clientId: string;
-  // canWrite: whether it may change settings there (AGENT_WRITE_ROUTES).
-  workspaces: { id: string; name: string; canWrite: boolean }[];
+  // canWrite: whether it may change settings there (AGENT_WRITE_ROUTES). askFirst: whether the
+  // agents MCP server asks the person in the chat before each change there.
+  workspaces: { id: string; name: string; canWrite: boolean; askFirst: boolean }[];
   // The agent's own name from its platform, for an agent that signed in with a workload grant
   // (workload-grant.ts). Display only.
   name?: string;

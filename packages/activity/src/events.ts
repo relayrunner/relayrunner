@@ -468,6 +468,12 @@ export const ActivityEvent = z.discriminatedUnion("type", [
     type: z.literal("settings.agent_writes"),
     data: z.object({ ...changeData, client: z.string(), enabled: z.boolean() }),
   }),
+  // Someone turned on or off their own agent asking them in the chat before each change in this
+  // workspace (Settings → Agents), such as for an agent in a cloud session nobody can answer.
+  z.object({
+    type: z.literal("settings.agent_ask_first"),
+    data: z.object({ ...changeData, client: z.string(), enabled: z.boolean() }),
+  }),
   // An owner or admin trusted an agent platform whose agents sign in without a person (Settings →
   // Agents). `client` is the name it was given, `issuer` the URL its grants are signed by.
   z.object({

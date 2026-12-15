@@ -14,7 +14,13 @@ type Answer = unknown | ((workspace: string | null) => unknown);
 
 function fakeEnv(
   answers: Record<string, Answer> = {},
-  { limited = false, workspaceIds = ["w1"], names = {} as Record<string, string> } = {},
+  {
+    limited = false,
+    workspaceIds = ["w1"],
+    names = {} as Record<string, string>,
+    // Workspaces where the person turned Ask before each change off for this agent.
+    noAsk = [] as string[],
+  } = {},
 ) {
   const asked: string[] = [];
   const posted: unknown[] = [];
@@ -38,7 +44,11 @@ function fakeEnv(
             user: { id: "u1", name: "Ada" },
             agent: {
               grantId: "g1",
-              workspaces: workspaceIds.map((id) => ({ id, name: names[id] ?? id })),
+              workspaces: workspaceIds.map((id) => ({
+                id,
+                name: names[id] ?? id,
+                ...(noAsk.includes(id) && { askFirst: false }),
+              })),
             },
           });
         }
@@ -799,6 +809,18 @@ describe("mcp server", () => {
     expect(JSON.parse(declined.result.content[0].text)).toMatchObject({ changed: false });
     expect(changes()).toHaveLength(1);
 
+    // A question nobody could answer says how to stop asking.
+    const cancelled = await modernRpc(
+      env,
+      "tools/call",
+      { ...order, inputResponses: { confirm: { action: "cancel" } } },
+      elicitation,
+    );
+    expect(JSON.parse(cancelled.result.content[0].text).message).toContain(
+      "Ask before each change",
+    );
+    expect(changes()).toHaveLength(1);
+
     await modernRpc(
       env,
       "tools/call",
@@ -840,6 +862,32 @@ describe("mcp server", () => {
       { elicitation: { url: {} } },
     );
     expect(changes().at(-1)).toBe("PUT /api/workspaces/w1/ai");
+  });
+
+  test("a workspace where the person turned asking off changes without a question", async () => {
+    const { env, asked } = fakeEnv(
+      {
+        "/api/workspaces/w1/runner-order": { order: {}, previous: {} },
+        "/api/workspaces/w2/runner-order": { order: {}, previous: {} },
+      },
+      { workspaceIds: ["w1", "w2"], names: { w1: "Acme", w2: "Labs" }, noAsk: ["w1"] },
+    );
+    const elicitation = { elicitation: {} };
+    const order = (workspace: string) => ({
+      name: "set_runner_order",
+      arguments: { workspace, version: "v1", steps: [{ key: "machine" }] },
+    });
+
+    // Where it's off, the change goes through at once, as in a cloud session nobody can answer.
+    const quiet = await modernRpc(env, "tools/call", order("Acme"), elicitation);
+    expect(quiet.result.resultType).not.toBe("input_required");
+    expect(asked.at(-1)).toBe("PUT /api/workspaces/w1/runner-order");
+
+    // Where it's on, the person is still asked and nothing changes yet.
+    const before = asked.length;
+    const question = await modernRpc(env, "tools/call", order("Labs"), elicitation);
+    expect(question.result.resultType).toBe("input_required");
+    expect(asked.slice(before).filter((path) => path.startsWith("PUT"))).toEqual([]);
   });
 
   test("an API refusal is a tool error, not a crash", async () => {

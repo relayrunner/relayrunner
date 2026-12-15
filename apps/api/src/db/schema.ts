@@ -1579,6 +1579,9 @@ export const agentGrantWorkspace = sqliteTable(
     // Whether the agent may change settings in this workspace (agent-auth.ts AGENT_WRITE_ROUTES).
     // Off until an owner or admin turns it on in Settings → Agents.
     canWrite: integer("can_write", { mode: "boolean" }).notNull().default(false),
+    // Whether the agents MCP server asks the person in the chat before each change (apps/agents
+    // confirmFirst). On until they turn it off for an agent that runs where nobody can answer.
+    askFirst: integer("ask_first", { mode: "boolean" }).notNull().default(true),
   },
   (table) => [
     primaryKey({ columns: [table.grantId, table.workspaceId] }),

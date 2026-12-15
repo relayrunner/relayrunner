@@ -89,7 +89,16 @@ export function confirmFirst(ctx: ServerContext, message: string) {
     });
   }
   if (reply.kind === "elicit" && reply.action === "accept") return;
-  return { changed: false, message: "The person said no, so nothing changed." };
+  if (reply.kind === "elicit" && reply.action === "decline") {
+    return { changed: false, message: "The person said no, so nothing changed." };
+  }
+  // Cancelled, or an answer we can't read: often an app where nobody can answer, such as a cloud
+  // or background session (Claude Code's headless mode cancels a question it can't show).
+  return {
+    changed: false,
+    message:
+      "Nobody answered the question, so nothing changed. If nobody can answer questions in this session, ask the person to turn off Ask before each change for this agent in RelayRunner's Settings → Agents.",
+  };
 }
 
 export interface ToolContext {
@@ -101,6 +110,12 @@ export interface ToolContext {
   workspacePath: (workspace: string | undefined, path: string) => string;
   /** The name of the workspace a call names, for questions to the person. */
   workspaceName: (workspace: string | undefined) => string;
+  /**
+   * Whether a change in the workspace a call names asks the person first (confirmFirst). Off only
+   * where they turned Ask before each change off for this agent in Settings → Agents. A call that
+   * names no workspace among several asks unless every workspace has it off.
+   */
+  asksFirst: (workspace: string | undefined) => boolean;
 }
 
 export function toolContext(request: WorkspaceApi, workspaces: Workspace[]): ToolContext {
@@ -121,5 +136,9 @@ export function toolContext(request: WorkspaceApi, workspaces: Workspace[]): Too
     workspacePath: (workspace, path) =>
       `/workspaces/${encodeURIComponent(workspaceId(workspace))}/${path}`,
     workspaceName: (workspace) => named(workspace).name,
+    asksFirst: (workspace) => {
+      if (!workspace && workspaces.length > 1) return workspaces.some((w) => w.askFirst !== false);
+      return named(workspace).askFirst !== false;
+    },
   };
 }

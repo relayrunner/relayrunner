@@ -82,6 +82,7 @@ Every tool takes an optional `workspace` (id or name), needed only when the conn
 - Keep answers short: lead with the answer, then the one or two facts behind it. Don't paste raw JSON.
 - `list_activity` pages with `before` (the previous answer's `nextBefore`). Stop once you've found what you need.
 - The set tools and `pause_runner`/`resume_runner` fail with `AGENT_CHANGES_OFF` until the person turns on Allow changes for this agent in Settings › Agents, and with `FORBIDDEN` when the person couldn't make the change in the dashboard (workspace settings need an owner or admin; a job's size also works for anyone who can push to its repo). Tell the person which one, rather than retrying.
+- Where `list_workspaces` shows `askFirst: true`, a change first asks the person in their app. If nobody can answer it, as in a cloud or background session, the call times out with nothing changed. Don't retry: ask the person to turn off Ask before each change for this agent in Settings › Agents, under Allow changes.
 - Each workspace change shows in the workspace's Activity with the person's name and this agent's. Email choices are the person's own and don't show there.
 - `set_runner_sharing` works only on the person's own machines. Ask before sharing one with `anyone`: it then takes teammates' jobs.
 - If a tool errors, answers something that looks wrong, or the user needs something no tool does, offer to call `send_feedback` with what you called, what you expected and what happened. Leave out secrets and personal data.

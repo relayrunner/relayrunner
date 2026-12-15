@@ -333,20 +333,26 @@ function AgentCard({ agent }: { agent: ConnectedAgent }) {
 }
 
 // Lets the agent make the changes its person can make here: the runner order, sizes, retries, AI
-// and pausing. The API checks each change as it would for the dashboard.
+// and pausing. The API checks each change as it would for the dashboard. Each change asks the
+// person in the chat first unless they turn that off, for an agent that runs where nobody can
+// answer, such as a cloud session.
 function AllowChanges({ agent }: { agent: ConnectedAgent }) {
   const [enabled, setEnabled] = useState(agent.canWrite);
+  const [askFirst, setAskFirst] = useState(agent.askFirst);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function toggle(next: boolean) {
-    setEnabled(next);
+  async function save(change: { enabled?: boolean; askFirst?: boolean }) {
+    const before = { enabled, askFirst };
+    if (change.enabled !== undefined) setEnabled(change.enabled);
+    if (change.askFirst !== undefined) setAskFirst(change.askFirst);
     setPending(true);
     setError(null);
     try {
-      await setAgentChanges(agent.id, next);
+      await setAgentChanges(agent.id, change);
     } catch (caught) {
-      setEnabled(!next);
+      setEnabled(before.enabled);
+      setAskFirst(before.askFirst);
       setError(errorText(caught));
     } finally {
       setPending(false);
@@ -354,21 +360,62 @@ function AllowChanges({ agent }: { agent: ConnectedAgent }) {
   }
 
   return (
-    <label className="flex cursor-pointer gap-3 text-sm has-disabled:cursor-default">
+    <div className="grid gap-3">
+      <AgentCheckbox
+        checked={enabled}
+        disabled={pending}
+        onChange={(next) => void save({ enabled: next })}
+        title="Allow changes"
+      >
+        Make the changes you can make here, such as the runner order, job sizes and retries, or
+        pausing machines. Each change shows in Activity.
+      </AgentCheckbox>
+      {enabled && (
+        <AgentCheckbox
+          className="ml-7"
+          checked={askFirst}
+          disabled={pending}
+          onChange={(next) => void save({ askFirst: next })}
+          title="Ask before each change"
+        >
+          Ask you in the chat first, where the app can. Turn this off for an agent in a cloud or
+          background session, where nobody can answer.
+        </AgentCheckbox>
+      )}
+      {error && <p className="text-sm text-destructive">{error}</p>}
+    </div>
+  );
+}
+
+function AgentCheckbox({
+  checked,
+  disabled,
+  onChange,
+  title,
+  className,
+  children,
+}: {
+  checked: boolean;
+  disabled: boolean;
+  onChange: (checked: boolean) => void;
+  title: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <label
+      className={cn("flex cursor-pointer gap-3 text-sm has-disabled:cursor-default", className)}
+    >
       <input
         type="checkbox"
         className="mt-0.5 size-4 accent-[var(--color-go)]"
-        checked={enabled}
-        disabled={pending}
-        onChange={(e) => void toggle(e.target.checked)}
+        checked={checked}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.checked)}
       />
       <span className="grid gap-0.5">
-        <span className="font-medium">Allow changes</span>
-        <span className="text-muted-foreground">
-          Make the changes you can make here, such as the runner order, job sizes and retries, or
-          pausing machines. Each change shows in Activity.
-        </span>
-        {error && <span className="text-destructive">{error}</span>}
+        <span className="font-medium">{title}</span>
+        <span className="text-muted-foreground">{children}</span>
       </span>
     </label>
   );

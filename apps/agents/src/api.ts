@@ -55,7 +55,7 @@ export function apiClient(env: Env, token: string): WorkspaceApi {
 
 /**
  * GET /api/me for an agent token, the parts this Worker uses: its grant and the workspaces it may
- * read, with whether it may change settings in each.
+ * read, with whether it may change settings in each and whether it asks first.
  */
 export interface Me {
   user: { id: string };
@@ -66,4 +66,7 @@ export interface Workspace {
   id: string;
   name: string;
   canWrite: boolean;
+  // Whether a change there asks the person in the chat first (confirmFirst). Missing from an API
+  // deployed before it, which always asked.
+  askFirst?: boolean;
 }

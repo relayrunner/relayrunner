@@ -19,7 +19,10 @@ const DeviceApproveBody = z.object({
   userCode: z.string().min(1).max(64),
   workspaceIds: WorkspaceIds,
 });
-const ChangesBody = z.object({ enabled: z.boolean() });
+// Allow changes (`enabled`) and Ask before each change (`askFirst`), one or both.
+const ChangesBody = z
+  .object({ enabled: z.boolean().optional(), askFirst: z.boolean().optional() })
+  .refine((body) => body.enabled !== undefined || body.askFirst !== undefined);
 const PlatformBody = z.object({
   // The issuer's https URL, as the platform shows it.
   issuer: z
@@ -185,6 +188,7 @@ export const agentRoutes = new Hono<AppEnv>()
         clientUri: schema.oauthClient.uri,
         connectedAt: schema.oauthConsent.createdAt,
         canWrite: schema.agentGrantWorkspace.canWrite,
+        askFirst: schema.agentGrantWorkspace.askFirst,
         // Set for a trusted agent platform: its issuer and the id its agents may send as aud_tenant.
         platform: { id: schema.agentIssuer.id, issuer: schema.agentIssuer.issuer },
       })
@@ -204,11 +208,14 @@ export const agentRoutes = new Hono<AppEnv>()
   })
   // Allow changes: whether the agent may change settings in this workspace (agent-auth.ts
   // AGENT_WRITE_ROUTES). Anyone may allow their own agent: it can only change what they could
-  // change in the dashboard, and the routes check that. Takes effect on its next request.
+  // change in the dashboard, and the routes check that. Ask before each change: whether the agents
+  // MCP server asks the person in the chat first (apps/agents confirmFirst), which an agent running
+  // where nobody can answer, such as a cloud session, can't get past. Only the person sets either,
+  // never the agent. Takes effect on its next request.
   .put("/:id/changes", requireUser, requireWorkspace, async (c) => {
     const parsed = ChangesBody.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) throw new AppError("INVALID_REQUEST");
-    const { enabled } = parsed.data;
+    const { enabled, askFirst } = parsed.data;
     const [consent] = await c.var.db
       .select({ grantId: schema.oauthConsent.referenceId, client: schema.oauthClient.name })
       .from(schema.oauthConsent)
@@ -221,22 +228,34 @@ export const agentRoutes = new Hono<AppEnv>()
       )
       .limit(1);
     if (!consent?.grantId) throw new AppError("NOT_FOUND");
-    const updated = await c.var.db
+    const [updated] = await c.var.db
       .update(schema.agentGrantWorkspace)
-      .set({ canWrite: enabled })
+      .set({ canWrite: enabled, askFirst })
       .where(
         and(
           eq(schema.agentGrantWorkspace.grantId, consent.grantId),
           eq(schema.agentGrantWorkspace.workspaceId, c.var.workspace.id),
         ),
       )
-      .returning({ canWrite: schema.agentGrantWorkspace.canWrite });
-    if (updated.length === 0) throw new AppError("NOT_FOUND");
-    await recordChange(c, c.var.workspace.id, {
-      type: "settings.agent_writes",
-      data: { client: consent.client || "An agent", enabled },
-    });
-    return c.json({ canWrite: enabled });
+      .returning({
+        canWrite: schema.agentGrantWorkspace.canWrite,
+        askFirst: schema.agentGrantWorkspace.askFirst,
+      });
+    if (!updated) throw new AppError("NOT_FOUND");
+    const client = consent.client || "An agent";
+    if (enabled !== undefined) {
+      await recordChange(c, c.var.workspace.id, {
+        type: "settings.agent_writes",
+        data: { client, enabled },
+      });
+    }
+    if (askFirst !== undefined) {
+      await recordChange(c, c.var.workspace.id, {
+        type: "settings.agent_ask_first",
+        data: { client, enabled: askFirst },
+      });
+    }
+    return c.json(updated);
   })
   .delete("/:id", requireUser, requireWorkspace, async (c) => {
     const { db, workspace } = c.var;

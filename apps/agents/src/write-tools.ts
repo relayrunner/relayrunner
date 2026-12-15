@@ -26,7 +26,9 @@ import {
 // Agents (apps/api/src/auth/agent-auth.ts); elsewhere the API answers AGENT_CHANGES_OFF. Each answers
 // the new value and the one it replaced (`previous`), so a change can be undone. Every change asks
 // the person first where the client can (confirmFirst): the model also reads text anyone can write,
-// such as CI logs, which must never be enough on its own to change a setting.
+// such as CI logs, which must never be enough on its own to change a setting. The person can turn that
+// question off for their agent in a workspace (Settings → Agents, Ask before each change) when it runs
+// where nobody can answer it, such as a cloud session; the agent itself can't.
 
 // Clients ask before running a tool that isn't read-only or is destructive.
 const CHANGES = {
@@ -48,7 +50,9 @@ const ALLOW_CHANGES =
   "Needs Allow changes for this agent in the workspace (see list_workspaces' canWrite), and works only where the person could make the change in the dashboard.";
 
 export function registerWriteTools(server: McpServer, context: ToolContext) {
-  const { request, workspaceId, workspaceName, workspacePath: route } = context;
+  const { request, workspaceId, workspaceName, workspacePath: route, asksFirst } = context;
+  const confirm = (ctx: ServerContext, workspace: string | undefined, message: string) =>
+    asksFirst(workspace) ? confirmFirst(ctx, message) : undefined;
   const put = <T>(
     workspace: string | undefined,
     path: string,
@@ -116,8 +120,9 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
     ({ workspace, repository, version, steps }, ctx) =>
       answer(async () => {
         const order = steps.map(stepText).join(", then ");
-        const asked = confirmFirst(
+        const asked = confirm(
           ctx,
+          workspace,
           repository
             ? `Give ${repository} its own runner order: ${order}?`
             : `Change the runner order in ${workspaceName(workspace)} to ${order}? Providers left out get no jobs.`,
@@ -140,8 +145,9 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
     },
     ({ workspace, repository }, ctx) =>
       answer(async () => {
-        const asked = confirmFirst(
+        const asked = confirm(
           ctx,
+          workspace,
           `Put ${repository} back on the runner order in ${workspaceName(workspace)}?`,
         );
         if (asked) return asked;
@@ -162,8 +168,9 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
     },
     ({ workspace, size }, ctx) =>
       answer(async () => {
-        const asked = confirmFirst(
+        const asked = confirm(
           ctx,
+          workspace,
           `Run auto jobs in ${workspaceName(workspace)} at ${size} vCPUs unless they have their own size?`,
         );
         if (asked) return asked;
@@ -195,8 +202,9 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
           size === undefined ? null : size === null ? "the default size" : `${size} vCPUs`,
           first === undefined ? null : first === null ? "the runner order first" : `${first} first`,
         ].filter(Boolean);
-        const asked = confirmFirst(
+        const asked = confirm(
           ctx,
+          workspace,
           `Change auto job ${job} in ${workspaceName(workspace)} to ${changes.join(" and ") || "what it has now"}?`,
         );
         if (asked) return asked;
@@ -222,8 +230,9 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
     },
     ({ workspace, ...settings }, ctx) =>
       answer(async () => {
-        const asked = confirmFirst(
+        const asked = confirm(
           ctx,
+          workspace,
           `Turn automatic retries ${settings.enabled ? "on" : "off"} in ${workspaceName(workspace)}?`,
         );
         if (asked) return asked;
@@ -241,8 +250,9 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
     },
     ({ workspace, enabled }, ctx) =>
       answer(async () => {
-        const asked = confirmFirst(
+        const asked = confirm(
           ctx,
+          workspace,
           enabled
             ? `Turn AI on in ${workspaceName(workspace)}?`
             : `Turn AI off in ${workspaceName(workspace)}?`,
@@ -262,8 +272,9 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
     },
     ({ workspace, enabled }, ctx) =>
       answer(async () => {
-        const asked = confirmFirst(
+        const asked = confirm(
           ctx,
+          workspace,
           enabled
             ? `Skip hosted runner types that stop picking up jobs in ${workspaceName(workspace)}?`
             : `Stop skipping hosted runner types that stop picking up jobs in ${workspaceName(workspace)}? Their jobs wait for them instead.`,
@@ -292,8 +303,9 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
       answer(async () => {
         const id = workspaceId(workspace);
         const named = await findRunner(id, runner);
-        const asked = confirmFirst(
+        const asked = confirm(
           ctx,
+          workspace,
           action === "pause"
             ? `Pause ${named.name}? No jobs route to it, in any workspace, until it's resumed.`
             : `Resume ${named.name}? Jobs route to it again, in every workspace.`,
@@ -340,8 +352,9 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
       answer(async () => {
         const id = workspaceId(workspace);
         const named = await findRunner(id, runner);
-        const asked = confirmFirst(
+        const asked = confirm(
           ctx,
+          workspace,
           sharing === "only_me"
             ? `Make ${named.name} a personal runner? It takes only your jobs, in every workspace.`
             : `Share ${named.name}? It takes anyone's jobs from private repos, in every workspace it's in.`,
@@ -393,8 +406,9 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
             message: `You get ${type} emails only for workspaces you own or admin.`,
           });
         }
-        const asked = confirmFirst(
+        const asked = confirm(
           ctx,
+          workspace,
           `Turn ${type} emails ${enabled ? "on" : "off"}${here ? ` for ${here.name}` : ""}?`,
         );
         if (asked) return asked;
