@@ -76,7 +76,7 @@ function WorkspacePage() {
   const online = workspace.machines.filter((m) => m.online).length;
 
   return (
-    <section className="grid max-w-6xl grid-cols-[minmax(0,1fr)] gap-6">
+    <section className="grid grid-cols-[minmax(0,1fr)] gap-6">
       <Header workspace={workspace} />
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">

@@ -119,11 +119,11 @@ function ProvidersPage() {
 
   return (
     <section>
-      <PageHeader className="max-w-6xl" title="Providers">
+      <PageHeader title="Providers">
         Where your jobs run, and what each place costs. Add a runner cloud by connecting its GitHub
         App, then use its label in <code>runs-on</code>.
       </PageHeader>
-      <div className="grid max-w-6xl gap-8">
+      <div className="grid gap-8">
         <div className="grid gap-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="font-semibold">In use</h2>

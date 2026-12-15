@@ -179,7 +179,6 @@ function RouterPage() {
   return (
     <section>
       <PageHeader
-        className="max-w-5xl"
         title="Router"
         action={
           <div className="flex items-center gap-2">
@@ -196,7 +195,7 @@ function RouterPage() {
         Where jobs go. Each job takes the first step that can run it.
         {!editable && !repoOrder && " Owners and admins can change the order."}
       </PageHeader>
-      <div className="grid max-w-5xl gap-4">
+      <div className="grid gap-4">
         <SectionBoundary>
           <UnhealthyRunners health={health} editable={editable} />
         </SectionBoundary>
