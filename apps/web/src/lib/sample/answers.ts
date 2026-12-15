@@ -419,7 +419,7 @@ const ANSWERS: [RegExp, Answer][] = [
           id: "sample-agent",
           clientName: "Claude Code",
           clientUri: null,
-          connectedAt: new Date(Date.now() - 3 * 86_400_000).toISOString(),
+          connectedAt: new Date(Date.now() - 3 * DAY_MS).toISOString(),
           canWrite: true,
           askFirst: true,
           platform: null,

@@ -68,9 +68,11 @@ export function findNamed<T extends { id: string; name: string }>(
  * the question as the call's answer and the client calls again with the reply. The 2025 path here
  * answers plain JSON with no way to ask mid-call, so there the tool annotations and the server
  * instructions still ask the client to check first. The reply comes from the client, like the
- * call itself: this is a check for the person, not an authorization (the API does that).
+ * call itself: this is a check for the person, not an authorization (the API does that). `asks` is
+ * ToolContext.asksFirst for the call's workspace: false where the person turned the question off.
  */
-export function confirmFirst(ctx: ServerContext, message: string) {
+export function confirmFirst(ctx: ServerContext, message: string, asks: boolean) {
+  if (!asks) return;
   // The SDK types the envelope as {}, though it carries these keys.
   const envelope = ctx.mcpReq.envelope as Record<string, unknown> | undefined;
   const declared = envelope?.[CLIENT_CAPABILITIES_META_KEY] as ClientCapabilities | undefined;
@@ -136,9 +138,9 @@ export function toolContext(request: WorkspaceApi, workspaces: Workspace[]): Too
     workspacePath: (workspace, path) =>
       `/workspaces/${encodeURIComponent(workspaceId(workspace))}/${path}`,
     workspaceName: (workspace) => named(workspace).name,
-    asksFirst: (workspace) => {
-      if (!workspace && workspaces.length > 1) return workspaces.some((w) => w.askFirst !== false);
-      return named(workspace).askFirst !== false;
-    },
+    asksFirst: (workspace) =>
+      workspace
+        ? named(workspace).askFirst !== false
+        : workspaces.some((w) => w.askFirst !== false),
   };
 }

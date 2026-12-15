@@ -51,8 +51,6 @@ const ALLOW_CHANGES =
 
 export function registerWriteTools(server: McpServer, context: ToolContext) {
   const { request, workspaceId, workspaceName, workspacePath: route, asksFirst } = context;
-  const confirm = (ctx: ServerContext, workspace: string | undefined, message: string) =>
-    asksFirst(workspace) ? confirmFirst(ctx, message) : undefined;
   const put = <T>(
     workspace: string | undefined,
     path: string,
@@ -120,12 +118,12 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
     ({ workspace, repository, version, steps }, ctx) =>
       answer(async () => {
         const order = steps.map(stepText).join(", then ");
-        const asked = confirm(
+        const asked = confirmFirst(
           ctx,
-          workspace,
           repository
             ? `Give ${repository} its own runner order: ${order}?`
             : `Change the runner order in ${workspaceName(workspace)} to ${order}? Providers left out get no jobs.`,
+          asksFirst(workspace),
         );
         if (asked) return asked;
         return put(workspace, "runner-order", { steps, version }, { repo: repository });
@@ -145,10 +143,10 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
     },
     ({ workspace, repository }, ctx) =>
       answer(async () => {
-        const asked = confirm(
+        const asked = confirmFirst(
           ctx,
-          workspace,
           `Put ${repository} back on the runner order in ${workspaceName(workspace)}?`,
+          asksFirst(workspace),
         );
         if (asked) return asked;
         return request(route(workspace, "runner-order"), {
@@ -168,10 +166,10 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
     },
     ({ workspace, size }, ctx) =>
       answer(async () => {
-        const asked = confirm(
+        const asked = confirmFirst(
           ctx,
-          workspace,
           `Run auto jobs in ${workspaceName(workspace)} at ${size} vCPUs unless they have their own size?`,
+          asksFirst(workspace),
         );
         if (asked) return asked;
         return put(workspace, "auto-size", { size });
@@ -202,10 +200,10 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
           size === undefined ? null : size === null ? "the default size" : `${size} vCPUs`,
           first === undefined ? null : first === null ? "the runner order first" : `${first} first`,
         ].filter(Boolean);
-        const asked = confirm(
+        const asked = confirmFirst(
           ctx,
-          workspace,
           `Change auto job ${job} in ${workspaceName(workspace)} to ${changes.join(" and ") || "what it has now"}?`,
+          asksFirst(workspace),
         );
         if (asked) return asked;
         return put(workspace, `auto-jobs/${job}`, { size, first });
@@ -230,10 +228,10 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
     },
     ({ workspace, ...settings }, ctx) =>
       answer(async () => {
-        const asked = confirm(
+        const asked = confirmFirst(
           ctx,
-          workspace,
           `Turn automatic retries ${settings.enabled ? "on" : "off"} in ${workspaceName(workspace)}?`,
+          asksFirst(workspace),
         );
         if (asked) return asked;
         return put(workspace, "retry-settings", settings);
@@ -250,12 +248,12 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
     },
     ({ workspace, enabled }, ctx) =>
       answer(async () => {
-        const asked = confirm(
+        const asked = confirmFirst(
           ctx,
-          workspace,
           enabled
             ? `Turn AI on in ${workspaceName(workspace)}?`
             : `Turn AI off in ${workspaceName(workspace)}?`,
+          asksFirst(workspace),
         );
         if (asked) return asked;
         return put(workspace, "ai", { enabled });
@@ -272,12 +270,12 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
     },
     ({ workspace, enabled }, ctx) =>
       answer(async () => {
-        const asked = confirm(
+        const asked = confirmFirst(
           ctx,
-          workspace,
           enabled
             ? `Skip hosted runner types that stop picking up jobs in ${workspaceName(workspace)}?`
             : `Stop skipping hosted runner types that stop picking up jobs in ${workspaceName(workspace)}? Their jobs wait for them instead.`,
+          asksFirst(workspace),
         );
         if (asked) return asked;
         return put(workspace, "provider-health", { enabled });
@@ -303,12 +301,12 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
       answer(async () => {
         const id = workspaceId(workspace);
         const named = await findRunner(id, runner);
-        const asked = confirm(
+        const asked = confirmFirst(
           ctx,
-          workspace,
           action === "pause"
             ? `Pause ${named.name}? No jobs route to it, in any workspace, until it's resumed.`
             : `Resume ${named.name}? Jobs route to it again, in every workspace.`,
+          asksFirst(workspace),
         );
         if (asked) return asked;
         const { machine } = await request<{ machine: Record<string, unknown> }>(
@@ -352,12 +350,12 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
       answer(async () => {
         const id = workspaceId(workspace);
         const named = await findRunner(id, runner);
-        const asked = confirm(
+        const asked = confirmFirst(
           ctx,
-          workspace,
           sharing === "only_me"
             ? `Make ${named.name} a personal runner? It takes only your jobs, in every workspace.`
             : `Share ${named.name}? It takes anyone's jobs from private repos, in every workspace it's in.`,
+          asksFirst(workspace),
         );
         if (asked) return asked;
         const { machine } = await request<{ machine: Record<string, unknown> }>(
@@ -406,10 +404,10 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
             message: `You get ${type} emails only for workspaces you own or admin.`,
           });
         }
-        const asked = confirm(
+        const asked = confirmFirst(
           ctx,
-          workspace,
           `Turn ${type} emails ${enabled ? "on" : "off"}${here ? ` for ${here.name}` : ""}?`,
+          asksFirst(workspace),
         );
         if (asked) return asked;
         await request(`/me/notifications/${encodeURIComponent(type)}`, {
