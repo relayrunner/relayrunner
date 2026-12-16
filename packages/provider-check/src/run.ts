@@ -391,7 +391,9 @@ async function startAndCancel(ctx: Context, row: Row | null, facts: ApiFacts | n
       fail(`${status} with no end_reason`);
     const again = await client.call("DELETE", `/runners/${leaseId}?reason=not_online`);
     if (again.status !== 200 || (again.body as { status?: string })?.status !== status)
-      fail(`second DELETE changed it: ${describe(again)}`);
+      fail(
+        `a second DELETE moved it from ${status} to ${String((again.body as { status?: string })?.status)}; a final status never changes`,
+      );
     if (typeof reason === "string" && !END_REASONS.includes(reason))
       warn(`end_reason ${reason} isn't a v1 value yet`);
   });
