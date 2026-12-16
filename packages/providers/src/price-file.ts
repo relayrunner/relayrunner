@@ -83,14 +83,14 @@ const ROW_KEYS = new Set([
   "basis",
   "unit",
   "price_usd",
-  "size",
+  "shape",
   "minimum_seconds",
   "increment_seconds",
   "included",
   "scope",
   "from",
 ]);
-const SIZE_KEYS = new Set(["os", "arch", "images", "cpus", "memory_gib"]);
+const SHAPE_KEYS = new Set(["os", "arch", "images", "cpus", "memory_gib"]);
 // Seconds a unit stands for, for the units a v1 route can be priced in, by the item it prices.
 const UNIT_SECONDS: Record<string, Record<string, number>> = {
   machine: { machine_hour: 3600, machine_second: 1 },
@@ -106,7 +106,7 @@ function priceRow(
   if (!isObject(entry)) return { dropped: "not an object" };
   const extra = Object.keys(entry).find((key) => !ROW_KEYS.has(key));
   if (extra) return { dropped: `unknown field "${extra}"` };
-  const { rate, item, basis, unit, price_usd: usd, size, from, scope, included } = entry;
+  const { rate, item, basis, unit, price_usd: usd, shape, from, scope, included } = entry;
   const minimum = entry.minimum_seconds;
   const increment = entry.increment_seconds;
   if (typeof rate !== "string" || !rate) return { dropped: "rate must be a string" };
@@ -118,8 +118,8 @@ function priceRow(
   if (!seconds) return { dropped: `unit ${String(unit)} doesn't price ${item}` };
   if (typeof usd !== "string" || !DECIMAL.test(usd))
     return { dropped: "price_usd must be a decimal string" };
-  if (!isObject(size) || Object.keys(size).some((key) => !SIZE_KEYS.has(key)))
-    return { dropped: "size must be an object of os, arch, images, cpus, memory_gib" };
+  if (!isObject(shape) || Object.keys(shape).some((key) => !SHAPE_KEYS.has(key)))
+    return { dropped: "shape must be an object of os, arch, images, cpus, memory_gib" };
   if (scope !== undefined && scope !== "lease")
     return { dropped: `scope ${String(scope)} isn't routed` };
   if (included !== undefined || Number(usd) === 0)

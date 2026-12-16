@@ -194,7 +194,7 @@ Publish your rates at `/.well-known/runner-prices.json` in version 2 of the [pri
       "basis": "fixed",
       "unit": "machine_hour",
       "price_usd": "0.48",
-      "size": {
+      "shape": {
         "os": "linux",
         "arch": "x64",
         "images": ["ubuntu-24.04"],
