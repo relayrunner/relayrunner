@@ -24,7 +24,8 @@ import { eq } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { monthOf } from "../providers/prices/provider-spend.ts";
 import { LINUX_MINUTE_USD, PLAN_QUOTA_MINUTES } from "../providers/minutes/actions-billing.ts";
-import { COST_BASIS, githubStandardRunner, type JobCost, USAGE_TYPE } from "./job-cost.ts";
+import { freeInPublicRepos } from "../reports/runner-rates.ts";
+import { COST_BASIS, type JobCost, USAGE_TYPE } from "./job-cost.ts";
 
 const MICROS = 1_000_000;
 
@@ -81,7 +82,10 @@ export const takesAllowance = (cost: JobCost, labels: string[], runnerGroupName:
   cost.costBasis === COST_BASIS.estimated &&
   cost.costMicros !== null &&
   (cost.usageType === USAGE_TYPE.subscription ||
-    (cost.usageType === USAGE_TYPE.github && githubStandardRunner(labels, runnerGroupName)));
+    (cost.usageType === USAGE_TYPE.github &&
+      cost.provider === "github" &&
+      // The runners GitHub gives away in public repos are the ones its included minutes cover.
+      freeInPublicRepos(labels, runnerGroupName)));
 
 export interface AllocatedJob {
   jobId: number;
