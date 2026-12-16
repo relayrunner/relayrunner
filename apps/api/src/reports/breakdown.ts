@@ -24,7 +24,7 @@ import { type SQL, sql } from "drizzle-orm";
 import { readJobTypeSources } from "../ai/job-type.ts";
 import { aiAccess } from "../ai/settings.ts";
 import { type Db, schema } from "../db/index.ts";
-import { loadPriceBook } from "../providers/prices/prices.ts";
+import { loadWorkspacePriceBook } from "../providers/prices/prices.ts";
 import { DAY_MS } from "../time.ts";
 import { providerOfEnvironment } from "@relayrunner/providers";
 import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
@@ -205,7 +205,7 @@ export async function breakdown(
     now = Date.now(),
   }: BreakdownOptions,
 ): Promise<Breakdown> {
-  const book = await loadPriceBook(db, now);
+  const book = await loadWorkspacePriceBook(db, { workspaceId }, now);
   const prices = pricePeriods(book, job.completedAt, from, to);
   const offsetMs = utcOffset * 60_000;
   const firstDay = Math.floor((from + offsetMs) / DAY_MS);

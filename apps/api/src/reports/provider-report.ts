@@ -37,7 +37,7 @@ import {
 import { type SQL, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { cachedPrior } from "../report-cache.ts";
-import { loadPriceBook } from "../providers/prices/prices.ts";
+import { loadPriceBook, loadWorkspacePriceBook } from "../providers/prices/prices.ts";
 import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
 import {
   type Buckets,
@@ -190,7 +190,7 @@ export function minuteRate(
 // can land on one (`ubuntu-latest` and `ubuntu-24.04`), and a price change in the window splits a
 // label set in two, each priced at its own rate.
 async function runnerGroups(db: Db, workspaceId: string, window: Window, now: number) {
-  const book = await loadPriceBook(db, now);
+  const book = await loadWorkspacePriceBook(db, { workspaceId }, now);
   const prices = pricePeriods(book, table.completedAt, window.from, window.to);
   const rows = await db.all<Row>(sql`
     select ${prices.period} as period, ${table.labels} as labels, ${table.runnerGroupName} as runner_group_name,
@@ -329,6 +329,7 @@ export async function providerReport(
   const [all, workflows, book] = await Promise.all([
     runnerGroups(db, workspaceId, window, now),
     busiestWorkflows(db, workspaceId, provider, window),
+    // Only for the provider's list prices, which no reported shape changes.
     loadPriceBook(db, now),
   ]);
   const groups = all.filter((group) => group.provider === provider);
