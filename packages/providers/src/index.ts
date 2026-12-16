@@ -597,8 +597,10 @@ export {
   type BillingOption,
   type BillingProviderId,
   type BillingProviderInfo,
+  billingOptionValue,
   defaultBillingOptions,
   isBillingProvider,
+  MONTH_TOTAL_UNIT,
 } from "./billing.ts";
 export {
   type Platform,

@@ -2098,7 +2098,8 @@ export const providerJobUsage = sqliteTable(
 
 // A connected provider's own daily totals, for providers that report usage per day rather than (or
 // as well as) per job. `unit` says what `quantity` counts, such as "unit_minutes" for Namespace.
-// Replaced on every sync that reads the day, and purged after 90 days.
+// A provider that reports only a month's total (Ubicloud) keeps it as one MONTH_TOTAL_UNIT row on
+// the month's first day. Replaced on every sync that reads the day, and purged after 90 days.
 export const providerDailyUsage = sqliteTable(
   "provider_daily_usage",
   {

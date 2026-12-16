@@ -139,6 +139,7 @@ describe("connecting a provider", () => {
       "depot",
       "groundbox",
       "namespace",
+      "ubicloud",
       "warpbuild",
     ]);
     expect(connections[4]).toMatchObject({ connected: false, options: { region: "us" } });
@@ -458,6 +459,41 @@ describe("syncing", () => {
       lastSyncedAt: now.toISOString(),
       recent: { jobs: 2, billableMinutes: 4, costUsd: null },
     });
+  });
+
+  test("a Ubicloud connection needs its project, and shows this month's invoice", async () => {
+    const project = "pjkkmx0f2vke4h36nk9cm8v8q0";
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const path = new URL(String(input)).pathname;
+      if (path === `/project/${project}`) return json({ id: project, name: "acme-ci" });
+      if (path.endsWith("/billing/invoice")) return json({ items: [] });
+      if (path.endsWith("/billing/invoice/current"))
+        return json(fixture("ubicloud-invoice-current.json"));
+      throw new Error(`unexpected ${path}`);
+    });
+    const { workspace, cookie } = await owner();
+    const missing = await connect(cookie, "ubicloud", { token: "pat-abc-1234" });
+    expect(missing.status).toBe(400);
+    // The project's console URL carries its ID.
+    const url = `https://console.ubicloud.com/project/${project}/github`;
+    const saved = await connect(cookie, "ubicloud", {
+      token: "pat-abc-1234",
+      options: { project: url },
+    });
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toMatchObject({ options: { project }, accountName: "acme-ci" });
+
+    await syncConnection(env, workspace.id, "ubicloud", new Date("2026-11-13T00:00:00Z"));
+    const connections = await listConnections(
+      createDb(env.DB),
+      workspace.id,
+      new Date("2026-11-13T01:00:00Z"),
+    );
+    expect(connections.find((c) => c.provider === "ubicloud")).toMatchObject({
+      recent: { jobs: 0 },
+      thisMonth: { minutes: 3500, costUsd: 5.4 },
+    });
+    expect(connections.find((c) => c.provider === "depot")).toMatchObject({ thisMonth: null });
   });
 
   test("a refused token is recorded on the connection instead of thrown", async () => {

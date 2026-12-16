@@ -1,0 +1,32 @@
+{
+  "items": [
+    {
+      "id": "1vb0000000000000000000000a",
+      "invoice_number": "2610-0001",
+      "status": "paid",
+      "begin_time": "2026-10-01T00:00:00Z",
+      "end_time": "2026-11-01T00:00:00Z",
+      "subtotal": 1.5,
+      "discount": 0,
+      "credit": 1.5,
+      "tax": 0,
+      "total": 0,
+      "charge_currency": "USD",
+      "charge_amount_cents": 0
+    },
+    {
+      "id": "1vb0000000000000000000000b",
+      "invoice_number": "2609-0001",
+      "status": "paid",
+      "begin_time": "2026-09-01T00:00:00Z",
+      "end_time": "2026-10-01T00:00:00Z",
+      "subtotal": 0.4,
+      "discount": 0,
+      "credit": 0.4,
+      "tax": 0,
+      "total": 0,
+      "charge_currency": "USD",
+      "charge_amount_cents": 0
+    }
+  ]
+}

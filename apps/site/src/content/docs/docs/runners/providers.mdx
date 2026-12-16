@@ -19,6 +19,19 @@ A relay can send a job to any of these. Each has a step in your [runner order](/
 
 You pay each hosted provider yourself. A routed job gets a label, and the provider runs it under your own account and bills you directly. You keep your plans, credits and discounts, and you can drop RelayRunner without changing who you pay.
 
+## Estimates and your real bill
+
+Costs in the dashboard, and [spend limits](/docs/concepts/runner-order#spend-limits), are estimates: each job's minutes times the provider's list price. They don't know about your plan's included minutes, credits, discounts or the provider's own rounding.
+
+To see what a provider actually billed, connect your account to it on the provider's page in the dashboard, under **Connection**. You paste a token from the provider, and the dashboard reads your usage every hour:
+
+- **Blacksmith**: billable minutes and cost per day, and each job's minutes.
+- **Depot**: each job's billable and queue time.
+- **Groundbox**: what each job cost.
+- **Namespace**: unit minutes per day, and how long each job's machine ran.
+- **Ubicloud**: this month's invoice so far, with runner minutes and what they cost after the monthly credit. A self-hosted Ubicloud has no billing to read.
+- **WarpBuild**: what each job cost.
+
 ## Recognized providers
 
 The dashboard reads where a job ran from its `runs-on` labels, including jobs you didn't route. It recognizes these providers. Jobs with any other labels show up as Other. The dashboard's **Providers** page shows how much of your CI ran on each, with cost estimates at list prices.
