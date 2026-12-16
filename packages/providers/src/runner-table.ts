@@ -40,10 +40,17 @@ export function entryPlan(id: ProviderId) {
   const plans = providerPlans(id);
   if (!plans) return null;
   const plan = plans.plans.find((each) => !each.trial) ?? plans.plans[0]!;
+  const included = includedText(plan.included);
   return {
     // GitHub's minutes come with a GitHub plan; you don't buy one for CI.
-    plan: id === "github" ? "With your GitHub plan" : startsAt(plans),
-    included: includedText(plan.included),
+    plan:
+      id === "github"
+        ? "With your GitHub plan"
+        : plan.feeUsd
+          ? `${startsAt(plans)} · ${included}`
+          : startsAt(plans),
+    trial: plans.trialDays ? `${plans.trialDays}-day free trial` : null,
+    included: plans.free ?? "None",
   };
 }
 
@@ -57,6 +64,7 @@ export interface RunnerTableRow {
   id: ProviderId;
   name: string;
   plan: string;
+  trial: string | null;
   included: string;
   /** The runner and its price for each platform and size, keyed `linux-2`, `macos`. */
   cells: Record<string, RunnerCell>;
@@ -102,6 +110,7 @@ function tableRow(id: ProviderId): RunnerTableRow {
     id,
     name: PROVIDERS[id].name,
     plan: entry?.plan ?? "—",
+    trial: entry?.trial ?? null,
     included: entry?.included ?? "—",
     cells,
   };
