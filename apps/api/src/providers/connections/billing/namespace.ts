@@ -5,6 +5,9 @@
 // - GetUsage gives unit and wall minutes per day.
 // - GenerateReport (a server stream) gives each instance with the GitHub job it served, so a job's
 //   billable time is how long its instance ran.
+// - ProfileService.ListProfiles (namespace.cloud.github.v1beta, on the global endpoint) gives each
+//   runner profile's shape, which its `namespace-profile-<tag>` label doesn't say.
+import { log } from "../../../log.ts";
 import {
   type AdapterContext,
   type BillingAdapter,
@@ -16,6 +19,7 @@ import {
   ProviderAuthError,
   connectUnary,
   responseError,
+  type RunnerShape,
   secondsBetween,
   text,
   utcDay,
@@ -173,6 +177,53 @@ export function envelope(flags: number, data: Uint8Array) {
   return out;
 }
 
+interface Profile {
+  spec?: {
+    tag?: string;
+    instanceShape?: {
+      virtualCpu?: number;
+      memoryMegabytes?: number;
+      machineArch?: string;
+      os?: string;
+    };
+  };
+}
+
+export function profileShape(profile: Profile): RunnerShape | null {
+  const tag = text(profile.spec?.tag);
+  const shape = profile.spec?.instanceShape;
+  const vcpus = num(shape?.virtualCpu);
+  const memoryMb = num(shape?.memoryMegabytes);
+  if (!tag || !vcpus || !memoryMb) return null;
+  const os = shape?.os?.toLowerCase() ?? "linux";
+  const platform =
+    os === "macos" || os === "windows" ? os : shape?.machineArch === "arm64" ? "arm" : "linux";
+  return {
+    label: `namespace-profile-${tag.toLowerCase()}`,
+    platform,
+    vcpus,
+    memoryGb: memoryMb / 1024,
+  };
+}
+
+/**
+ * Each runner profile's shape, or undefined when Namespace won't list them (a token without that
+ * permission): usage still syncs, and the profiles keep the shapes from the last sync that read them.
+ */
+async function profileShapes(ctx: AdapterContext): Promise<RunnerShape[] | undefined> {
+  try {
+    const { profiles } = await connectUnary<{ profiles?: Profile[] }>(
+      ctx,
+      "https://global.namespaceapis.com/namespace.cloud.github.v1beta.ProfileService/ListProfiles",
+      {},
+    );
+    return (profiles ?? []).flatMap((profile) => profileShape(profile) ?? []);
+  } catch (error) {
+    log.warn("provider.namespace_profiles", "couldn't list Namespace profiles", { error });
+    return undefined;
+  }
+}
+
 export const namespace: BillingAdapter = {
   async verify(ctx) {
     const today = utcDay(new Date());
@@ -182,17 +233,18 @@ export const namespace: BillingAdapter = {
   },
 
   async usage(ctx, window: UsageWindow) {
-    const [perDay, reports] = await Promise.all([
+    const [perDay, reports, shapes] = await Promise.all([
       usagePerDay(ctx, window.start, window.end),
       connectStream<{ entries?: ReportEntry[] }>(ctx, endpoint(ctx, "GenerateReport"), {
         startTime: window.start.toISOString(),
         endTime: window.end.toISOString(),
       }),
+      profileShapes(ctx),
     ]);
     // Instances that served no GitHub job (Buildkite, builders) have no githubJob and drop out.
     const jobs = reports.flatMap((report) =>
       (report.entries ?? []).flatMap((entry) => namespaceJob(entry) ?? []),
     );
-    return { jobs, days: namespaceDays(perDay) };
+    return { jobs, days: namespaceDays(perDay), shapes };
   },
 };

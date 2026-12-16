@@ -2122,6 +2122,27 @@ export const providerDailyUsage = sqliteTable(
   ],
 );
 
+// The size behind a runner label that doesn't say it, as a connected provider reports it: each
+// Namespace runner profile (`namespace-profile-<tag>`, lowercase) with its platform and shape.
+// Spend limits price those jobs from it (src/providers/prices/provider-spend.ts). Replaced on
+// every sync that reads them.
+export const providerRunnerShape = sqliteTable(
+  "provider_runner_shape",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    label: text("label").notNull(),
+    // linux, arm, windows or macos.
+    platform: text("platform").notNull(),
+    vcpus: real("vcpus").notNull(),
+    memoryGb: real("memory_gb").notNull(),
+    syncedAt: integer("synced_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.workspaceId, table.provider, table.label] })],
+);
+
 // Where a workspace sends its CI traces (Settings → Telemetry, src/telemetry): each finished run
 // and job as OpenTelemetry spans, POSTed to `endpoint` as OTLP/HTTP JSON. The header values (API
 // keys) are one JSON object, encrypted like provider tokens (src/providers/connections/provider-tokens.ts) and never sent

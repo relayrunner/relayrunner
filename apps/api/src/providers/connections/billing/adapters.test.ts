@@ -132,6 +132,7 @@ describe("Namespace", () => {
     const { fetcher, calls } = fakeFetch([
       json({ perDay: [] }),
       new Response(streamBody([])),
+      json({ profiles: [] }),
       json({ perDay: [] }),
     ]);
     await namespace.usage(ctx(fetcher, { region: "us" }), {
@@ -151,10 +152,11 @@ describe("Namespace", () => {
     ]);
   });
 
-  test("usage reads unit minutes per day and each instance's GitHub job", async () => {
+  test("usage reads unit minutes per day, each instance's GitHub job and each profile's shape", async () => {
     const { fetcher, calls } = fakeFetch([
       json(fixture("namespace-usage.json")),
       new Response(streamBody(fixture("namespace-report.json") as unknown[])),
+      json(fixture("namespace-profiles.json")),
     ]);
     const usage = await namespace.usage(ctx(fetcher, { region: "us" }), window);
 
@@ -193,6 +195,25 @@ describe("Namespace", () => {
       },
       expect.objectContaining({ jobId: "42000000002", billableSeconds: 120, queueSeconds: 7 }),
     ]);
+
+    expect(calls[2]!.url).toBe(
+      "https://global.namespaceapis.com/namespace.cloud.github.v1beta.ProfileService/ListProfiles",
+    );
+    // A profile without a shape is left out.
+    expect(usage.shapes).toEqual([
+      { label: "namespace-profile-default", platform: "linux", vcpus: 4, memoryGb: 16 },
+      { label: "namespace-profile-ios", platform: "macos", vcpus: 6, memoryGb: 14 },
+    ]);
+  });
+
+  test("usage still syncs when Namespace won't list profiles", async () => {
+    const { fetcher } = fakeFetch([
+      json({ perDay: [] }),
+      new Response(streamBody([])),
+      json({ code: "permission_denied" }, 403),
+    ]);
+    const usage = await namespace.usage(ctx(fetcher, { region: "us" }), window);
+    expect(usage.shapes).toBeUndefined();
   });
 
   test("an error in the stream's end message is thrown, refused tokens as ProviderAuthError", async () => {

@@ -496,6 +496,33 @@ describe("syncing", () => {
     expect(connections.find((c) => c.provider === "depot")).toMatchObject({ thisMonth: null });
   });
 
+  test("a sync that lists profiles replaces the shapes it had", async () => {
+    const { workspace } = await owner();
+    const db = createDb(env.DB);
+    const shape = (label: string) => ({
+      label,
+      platform: "linux" as const,
+      vcpus: 4,
+      memoryGb: 16,
+    });
+    const save = (shapes?: ReturnType<typeof shape>[]) =>
+      saveUsage(db, workspace.id, "namespace", { jobs: [], days: [], shapes }, new Date());
+    const labels = async () =>
+      (
+        await db
+          .select({ label: schema.providerRunnerShape.label })
+          .from(schema.providerRunnerShape)
+          .where(eq(schema.providerRunnerShape.workspaceId, workspace.id))
+      ).map((row) => row.label);
+
+    await save([shape("namespace-profile-a"), shape("namespace-profile-b")]);
+    await save([shape("namespace-profile-b")]);
+    expect(await labels()).toEqual(["namespace-profile-b"]);
+    // A sync that couldn't list them keeps the last ones.
+    await save();
+    expect(await labels()).toEqual(["namespace-profile-b"]);
+  });
+
   test("a refused token is recorded on the connection instead of thrown", async () => {
     stubDepot();
     const { workspace, cookie } = await owner();

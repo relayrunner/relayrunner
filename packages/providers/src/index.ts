@@ -568,6 +568,8 @@ export {
   hasListPrices,
   isRate,
   listRate,
+  namespaceRate,
+  type NamespaceShape,
   type PriceBook,
   priceBook,
   type PricedProvider,

@@ -270,6 +270,43 @@ describe("usage report", () => {
     expect(counted?.n).toBe(1);
   });
 
+  test("counts Namespace spend by shape, and a profile's once its connection reports the shape", async () => {
+    const { workspaceId, installationId } = await connectedWorkspace();
+    const spent = async () =>
+      (await env.DB.prepare(
+        "select usd_micros as usd, jobs from provider_spend_month where installation_id = ? and provider = 'namespace'",
+      )
+        .bind(installationId)
+        .first<{ usd: number; jobs: number }>()) ?? { usd: 0, jobs: 0 };
+    const profile = "namespace-profile-ios";
+    const run = (labels: string[]) =>
+      processWebhook(env, finished(installationId, 60, { labels, runnerGroupName: null }));
+
+    await run(["nscloud-ubuntu-24.04-amd64-4x16"]);
+    const sized = await spent();
+    expect(sized.jobs).toBe(1);
+    expect(sized.usd).toBeGreaterThan(0);
+
+    // A profile doesn't say its shape, so nothing counts until a connection reports it.
+    await run([profile]);
+    expect(await spent()).toEqual(sized);
+
+    await createDb(env.DB).insert(schema.providerRunnerShape).values({
+      workspaceId,
+      provider: "namespace",
+      label: profile,
+      platform: "macos",
+      vcpus: 6,
+      memoryGb: 14,
+      syncedAt: new Date(),
+    });
+    await run([profile]);
+    const after = await spent();
+    expect(after.jobs).toBe(2);
+    // A minute of a 6 vCPU macOS profile costs more than one of the 4x16 Linux shape.
+    expect(after.usd - sized.usd).toBeGreaterThan(sized.usd);
+  });
+
   test("follows a job through its webhooks, counting it once it finishes", async () => {
     const { cookie, installationId } = await connectedWorkspace();
     const done = finished(installationId, 10, {

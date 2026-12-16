@@ -2,6 +2,7 @@
 // provider's public API with the workspace's read-only token and turns its answer into these rows;
 // src/providers/connections/provider-sync.ts stores them.
 import type { CliRequest, CliResponse } from "@relayrunner/blacksmith-cli/protocol";
+import type { NamespaceShape } from "@relayrunner/providers";
 
 /** One job the provider ran, keyed by GitHub's job id. */
 export interface JobUsage {
@@ -25,9 +26,19 @@ export interface DailyUsage {
   costUsd: number | null;
 }
 
+/** The platform and size behind a label that doesn't say them, such as a Namespace profile. */
+export interface RunnerShape {
+  label: string;
+  platform: NamespaceShape["platform"];
+  vcpus: number;
+  memoryGb: number;
+}
+
 export interface Usage {
   jobs: JobUsage[];
   days: DailyUsage[];
+  /** Every such label the account has, when the provider reports them. */
+  shapes?: RunnerShape[];
 }
 
 export interface UsageWindow {

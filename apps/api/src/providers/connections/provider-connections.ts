@@ -355,6 +355,9 @@ export async function disconnectProvider(db: Db, workspaceId: string, provider: 
     db
       .delete(schema.providerDailyUsage)
       .where(byConnection(schema.providerDailyUsage, workspaceId, provider)),
+    db
+      .delete(schema.providerRunnerShape)
+      .where(byConnection(schema.providerRunnerShape, workspaceId, provider)),
   ]);
   return {
     view: present(provider, undefined, { jobs: 0, billableMinutes: 0, costUsd: null }),
