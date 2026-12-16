@@ -756,7 +756,7 @@ export interface SkippedStep {
   // Blacksmith the workspace's Blacksmith organization and its free minutes.
   minutes?: Omit<MinutesSkip, "reason">;
   // spend_limit: the job's GitHub account's spend on the provider this month, or against its
-  // one-time credit (`once`).
+  // one-time limit (`once`).
   spend?: SpendUsage;
   // start_limit: the provider plan's window with no job starts left.
   starts?: StartLimit;
@@ -809,7 +809,7 @@ export type WalkOrder = Omit<RunnerOrder, "steps"> & {
 };
 
 // What the job's GitHub account has spent on a hosted provider this month, or with `once` against
-// its one-time credit (src/providers/prices/provider-spend.ts).
+// its one-time limit (src/providers/prices/provider-spend.ts).
 export type SpendCheck = (
   key: HostedProviderId,
   once: boolean,

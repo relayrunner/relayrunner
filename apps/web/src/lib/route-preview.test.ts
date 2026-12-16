@@ -28,7 +28,7 @@ const used = (usedMinutes: number): AccountUsage[] =>
   sampleRouterAccounts("team").map((account) => ({ ...account, usedMinutes }));
 
 const now = new Date("2026-11-30T12:00:00Z");
-const month = (spend: Record<string, number>) => ({ month: spend, credits: {} });
+const month = (spend: Record<string, number>) => ({ month: spend, totals: {} });
 
 describe("previewRoute", () => {
   test("an idle machine takes the job ahead of GitHub", () => {
@@ -179,30 +179,30 @@ describe("previewRoute", () => {
     expect(previewRoute(steps, [], [], {}, { spend: null }).steps[0]?.state).toBe("next");
   });
 
-  test("a used-up one-time credit reads its own spend and doesn't wait for the month", () => {
+  test("a used-up one-time limit reads its own spend and doesn't wait for the month", () => {
     const steps = [
       { key: "depot" as const, spendLimit: { usd: 10, once: true as const } },
       { key: "github" as const },
     ];
-    // This month's spend is under the credit, but the credit's spend has reached it.
+    // This month's spend is under the limit, but the spend since its reset has reached it.
     const used = previewRoute(
       steps,
       [],
       [],
       {},
-      { spend: { month: { depot: 4 }, credits: { depot: 10 } }, now },
+      { spend: { month: { depot: 4 }, totals: { depot: 10 } }, now },
     );
     expect(used.steps[0]).toEqual({
       state: "skipped",
-      reason: "This workspace has spent $10 on Depot, using up its $10 one-time credit",
-      skip: "Skipped · credit used",
+      reason: "This workspace has spent $10 on Depot, reaching its $10 one-time limit",
+      skip: "Skipped · limit used",
     });
     const left = previewRoute(
       steps,
       [],
       [],
       {},
-      { spend: { month: { depot: 40 }, credits: { depot: 3 } }, now },
+      { spend: { month: { depot: 40 }, totals: { depot: 3 } }, now },
     );
     expect(left.steps[0]?.state).toBe("next");
   });

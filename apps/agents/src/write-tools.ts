@@ -67,7 +67,7 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
     {
       title: "Router settings",
       description:
-        "The workspace's settings beside the runner order: the default size (vCPUs) for auto jobs, each auto job (a relay that lets RelayRunner pick its runner) with its own size, the provider it tries first (null is the default) and whether you may change it (canEdit), automatic retries of jobs a runner failed, whether AI features are on, whether the Router skips hosted runner types that stop picking up jobs (skipStalled), and what each provider's one-time credit has used since it was last reset, in dollars (credits: counts against a spendLimit with once).",
+        "The workspace's settings beside the runner order: the default size (vCPUs) for auto jobs, each auto job (a relay that lets RelayRunner pick its runner) with its own size, the provider it tries first (null is the default) and whether you may change it (canEdit), automatic retries of jobs a runner failed, whether AI features are on, whether the Router skips hosted runner types that stop picking up jobs (skipStalled), and what each provider's one-time limit has used since it was last reset, in dollars (totals: counts against a spendLimit with once).",
       inputSchema: z.object({ workspace: workspaceArg }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
@@ -78,7 +78,7 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
           request<RetrySettings>(route(workspace, "retry-settings")),
           request<{ offAt: string | null }>(route(workspace, "ai")),
           request<{ enabled: boolean }>(route(workspace, "provider-health")),
-          request<{ credits: Record<string, number> }>(route(workspace, "spend-credits")),
+          request<{ totals: Record<string, number> }>(route(workspace, "spend-totals")),
         ]);
         return {
           defaultSize: auto.size,
@@ -86,7 +86,7 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
           retries,
           ai: { enabled: !ai.offAt },
           skipStalled: health.enabled,
-          credits: spend.credits,
+          totals: spend.totals,
         };
       }),
   );
@@ -104,7 +104,7 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
           .array(runnerStepSchema)
           .min(1)
           .describe(
-            "A provider may come back with different caps, such as 'blacksmith' with a limit (percent of free minutes), then 'github', then 'blacksmith' without one. 'machine' (self-hosted) takes personal and shared runners together, or runners: 'personal' (machines connected with the Mac app or CLI that take only their owner's jobs) or 'shared' (every other machine, including runners added from GitHub) narrows it to one kind; each kind comes once, so personal and shared can be separate steps or one is left out. spendLimit (whole dollars a month) only for hosted providers with list prices; with once: true it's a one-time credit instead, such as a provider's sign-up credit: spend counts from the credit's last reset (reset_spend_credit) and never starts over by itself. skipped: true turns a step off for now: it keeps its place and limits, and gets no jobs until it's left out again. At least one step must be on.",
+            "A provider may come back with different caps, such as 'blacksmith' with a limit (percent of free minutes), then 'github', then 'blacksmith' without one. 'machine' (self-hosted) takes personal and shared runners together, or runners: 'personal' (machines connected with the Mac app or CLI that take only their owner's jobs) or 'shared' (every other machine, including runners added from GitHub) narrows it to one kind; each kind comes once, so personal and shared can be separate steps or one is left out. spendLimit (whole dollars a month) only for hosted providers with list prices; with once: true it's a one-time limit instead, such as for a provider's sign-up credit: spend counts from its last reset (reset_provider_spend) and never starts over by itself. skipped: true turns a step off for now: it keeps its place and limits, and gets no jobs until it's left out again. At least one step must be on.",
           ),
       }),
       annotations: CHANGES,
@@ -116,10 +116,10 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
   );
 
   server.registerTool(
-    "reset_spend_credit",
+    "reset_provider_spend",
     {
-      title: "Reset a one-time credit",
-      description: `Starts a hosted provider's one-time credit (a spendLimit with once) over at $0: what the workspace's GitHub account has spent there so far stops counting, so a step that used up its credit takes jobs again. For a new credit from the provider, or after topping one up. Owners and admins. Answers what the credit had used (previousUsd); it can't be undone. ${ALLOW_CHANGES}`,
+      title: "Reset a one-time limit",
+      description: `Starts a hosted provider's one-time limit (a spendLimit with once) over at $0: what the workspace's GitHub account has spent there so far stops counting, so a step that reached its limit takes jobs again. For a new sign-up credit from the provider, or after topping one up. Owners and admins. Answers what had been spent (previousUsd); it can't be undone. ${ALLOW_CHANGES}`,
       inputSchema: z.object({
         workspace: workspaceArg,
         provider: z
@@ -130,7 +130,7 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
     },
     ({ workspace, provider }) =>
       answer(async () => {
-        return request(route(workspace, `spend-credits/${provider}/reset`), { method: "POST" });
+        return request(route(workspace, `spend-totals/${provider}/reset`), { method: "POST" });
       }),
   );
 

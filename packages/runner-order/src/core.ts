@@ -158,19 +158,19 @@ export function orderMachineRunners(order: RunnerOrder): MachineRunners | undefi
   return kinds.size === 1 ? [...kinds][0] : undefined;
 }
 
-/** Whether a step's spend limit is a one-time credit, which never starts over by itself. */
-export const isCredit = (step: RunnerStep) =>
+/** Whether a step's spend limit is a one-time limit, which never starts over by itself. */
+export const isOneTimeLimit = (step: RunnerStep) =>
   "spendLimit" in step && step.spendLimit?.once === true;
 
 /**
  * A step's cap, without its quota: "When available", "While under 80%", "While under $100/mo",
- * "While under $10 total" (a one-time credit), "No cap".
+ * "While under $10 total" (a one-time limit), "No cap".
  */
 export function ruleText(step: RunnerStep) {
   if (step.key === "machine") return "When available";
   if ("limit" in step && step.limit) return `While under ${step.limit.percent}%`;
   if ("spendLimit" in step && step.spendLimit)
-    return `While under $${step.spendLimit.usd.toLocaleString("en-US")}${isCredit(step) ? " total" : "/mo"}`;
+    return `While under $${step.spendLimit.usd.toLocaleString("en-US")}${isOneTimeLimit(step) ? " total" : "/mo"}`;
   return "No cap";
 }
 

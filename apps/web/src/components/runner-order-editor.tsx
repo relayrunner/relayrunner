@@ -91,7 +91,7 @@ import { providerInfo } from "@/lib/provider-catalog";
 import { Seal } from "@/components/provider-trust";
 import { previewRoute, type StepVerdict } from "@/lib/route-preview";
 import { saveRunnerOrder } from "@/lib/runner-order";
-import { type ProviderSpend, resetSpendCredit, stepSpend } from "@/lib/provider-spend";
+import { type ProviderSpend, resetProviderSpend, stepSpend } from "@/lib/provider-spend";
 import { cn } from "@/lib/utils";
 
 type SaveStatus =
@@ -304,8 +304,8 @@ export function RunnerOrderEditor({
                           ),
                         )
                       }
-                      onResetCredit={() =>
-                        resetSpendCredit(workspaceId, step.key as HostedProviderId).then(() =>
+                      onResetSpend={() =>
+                        resetProviderSpend(workspaceId, step.key as HostedProviderId).then(() =>
                           router.invalidate(),
                         )
                       }
@@ -649,7 +649,7 @@ function StepRow({
   spend,
   appMissing,
   onChange,
-  onResetCredit,
+  onResetSpend,
   onMove,
   onRemove,
 }: {
@@ -679,8 +679,8 @@ function StepRow({
   /** A hosted provider whose GitHub App the org doesn't have, so its runners never start. */
   appMissing: boolean;
   onChange: (step: RunnerStep) => void;
-  /** Starts the step's provider's one-time credit over at $0. */
-  onResetCredit: () => Promise<unknown>;
+  /** Starts the step's provider's one-time limit over at $0. */
+  onResetSpend: () => Promise<unknown>;
   onMove: (by: -1 | 1) => void;
   onRemove: () => void;
 }) {
@@ -768,9 +768,9 @@ function StepRow({
             account={account}
             limits={limits}
             free={free}
-            credit={spend ? (spend.credits[step.key as HostedProviderId] ?? 0) : null}
+            total={spend ? (spend.totals[step.key as HostedProviderId] ?? 0) : null}
             onChange={onChange}
-            onResetCredit={onResetCredit}
+            onResetSpend={onResetSpend}
           />
         </div>
         {editable ? (
@@ -1174,19 +1174,19 @@ function CapCell({
   account,
   limits,
   free,
-  credit,
+  total,
   onChange,
-  onResetCredit,
+  onResetSpend,
 }: {
   step: RunnerStep;
   editable: boolean;
   account: AccountUsage | null;
   limits: LimitAvailability;
   free: FreeMinutes | null;
-  /** What the provider's one-time credit has used since its last reset, or null when unread. */
-  credit: number | null;
+  /** What the provider's one-time limit has used since its last reset, or null when unread. */
+  total: number | null;
   onChange: (step: RunnerStep) => void;
-  onResetCredit: () => Promise<unknown>;
+  onResetSpend: () => Promise<unknown>;
 }) {
   const cap = capOf(step);
   const text = <span className="px-1.5 text-[13px] text-muted-foreground">{capLabel(cap)}</span>;
@@ -1209,9 +1209,9 @@ function CapCell({
           step={step}
           cap={cap}
           options={options}
-          credit={credit}
+          total={total}
           onPick={(next) => onChange(withCap(step, next))}
-          onResetCredit={onResetCredit}
+          onResetSpend={onResetSpend}
         />
       </PopoverContent>
     </Popover>
@@ -1289,32 +1289,32 @@ function capOptions(
 const PRESETS = [10, 50, 100];
 
 /**
- * The spend cap menu: a dollar amount a month or a one-time credit, presets, and no cap. A credit
+ * The spend cap menu: a dollar amount a month or a one-time limit, presets, and no cap. A one-time limit
  * can be started over at $0 here.
  */
 function CapMenu({
   step,
   cap,
   options,
-  credit,
+  total,
   onPick,
-  onResetCredit,
+  onResetSpend,
 }: {
   step: RunnerStep;
   cap: Cap;
   options: CapOptions;
-  credit: number | null;
+  total: number | null;
   onPick: (cap: Cap) => void;
-  onResetCredit: () => Promise<unknown>;
+  onResetSpend: () => Promise<unknown>;
 }) {
   const label = RUNNER_LABELS[step.key];
-  // GitHub-hosted spend is its monthly bill, so it has no one-time credit.
+  // GitHub-hosted spend is its monthly bill, so it has no one-time limit.
   const canOnce = options.usd && step.key !== "github";
   const once = cap.kind === "usd" && cap.once === true;
-  const usdCap = (amount: number, credit = once): Cap => ({
+  const usdCap = (amount: number, oneTime = once): Cap => ({
     kind: "usd",
     usd: amount,
-    once: credit || undefined,
+    once: oneTime || undefined,
   });
   const [text, setText] = useState(
     cap.kind === "usd" ? String(cap.usd) : cap.kind === "zero" ? "0" : "",
@@ -1391,7 +1391,7 @@ function CapMenu({
               cap.kind === "usd" && onPick(usdCap(cap.usd, event.target.checked))
             }
           />
-          One-time credit, never resets by itself
+          One-time limit, never resets by itself
         </label>
       )}
       <div role="radiogroup" aria-label={`${label} spend cap`} className="flex flex-wrap gap-1.5">
@@ -1429,7 +1429,7 @@ function CapMenu({
           "none",
         )}
       </div>
-      {once && <CreditReset spent={credit} onReset={onResetCredit} />}
+      {once && <SpendReset spent={total} onReset={onResetSpend} />}
       {options.soon && (
         <span className="flex items-center gap-2 text-xs text-muted-foreground">
           Dollar amounts
@@ -1461,14 +1461,8 @@ function CapMenu({
   );
 }
 
-/** A one-time credit's spend so far, and a button that starts it over at $0. */
-function CreditReset({
-  spent,
-  onReset,
-}: {
-  spent: number | null;
-  onReset: () => Promise<unknown>;
-}) {
+/** A one-time limit's spend so far, and a button that starts it over at $0. */
+function SpendReset({ spent, onReset }: { spent: number | null; onReset: () => Promise<unknown> }) {
   const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
   async function reset() {
     setState("busy");
@@ -1485,8 +1479,8 @@ function CreditReset({
         {state === "failed"
           ? "Couldn't reset. Try again."
           : spent === null
-            ? "Credit used: —"
-            : `Credit used: ${usd(spent)}`}
+            ? "Spent so far: —"
+            : `Spent so far: ${usd(spent)}`}
       </span>
       <Button
         size="xs"

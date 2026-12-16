@@ -853,9 +853,9 @@ export const providerSpendMonth = sqliteTable(
 
 /**
  * Every dollar a GitHub account has spent on each priced provider, kept alongside
- * provider_spend_month and never purged, for spend limits set as a one-time credit
- * (src/providers/prices/provider-spend.ts). Resetting the credit sets reset_micros to the total so
- * far: the credit's spend is usd_micros minus reset_micros.
+ * provider_spend_month and never purged, for spend limits set as a one-time limit
+ * (src/providers/prices/provider-spend.ts). Resetting the limit sets reset_micros to the total so
+ * far: the spend that counts is usd_micros minus reset_micros.
  */
 export const providerSpendTotal = sqliteTable(
   "provider_spend_total",

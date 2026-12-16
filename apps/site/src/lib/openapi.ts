@@ -351,19 +351,19 @@ export const openApi = {
         }),
       ),
     },
-    "/workspaces/{workspaceId}/spend-credits": read(
-      "getSpendCredits",
-      "Get one-time credits",
-      "What the workspace's GitHub account has spent on each priced provider since its one-time credit (a spendLimit with once) was last reset, in dollars.",
-      object("Each provider's credit spend.", { credits: record }),
+    "/workspaces/{workspaceId}/spend-totals": read(
+      "getSpendTotals",
+      "Get one-time limits",
+      "What the workspace's GitHub account has spent on each priced provider since its one-time limit (a spendLimit with once) was last reset, in dollars.",
+      object("Each provider's spend since its last reset.", { totals: record }),
       [workspacePath],
     ),
-    "/workspaces/{workspaceId}/spend-credits/{provider}/reset": change(
-      "resetSpendCredit",
-      "Reset a one-time credit",
-      "Starts a provider's one-time credit over at $0, so a step that used it up takes jobs again. Owners and admins.",
+    "/workspaces/{workspaceId}/spend-totals/{provider}/reset": change(
+      "resetProviderSpend",
+      "Reset a one-time limit",
+      "Starts a provider's one-time limit over at $0, so a step that used it up takes jobs again. Owners and admins.",
       {},
-      object("The provider, and what its credit had used.", {
+      object("The provider, and what had been spent.", {
         provider: { type: "string" },
         previousUsd: { type: "number" },
       }),

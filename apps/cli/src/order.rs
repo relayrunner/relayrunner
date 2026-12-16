@@ -7,7 +7,7 @@ use crate::ui;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-const USAGE: &str = "Usage: relayrunner order [--workspace ID] [--repo OWNER/NAME] [--json]\n       relayrunner order set <step>... [--workspace ID] [--repo OWNER/NAME] [--version V] [--yes]\n       relayrunner order reset --repo OWNER/NAME [--workspace ID] [--yes]\nSteps: provider[:cap][:once][:skip], such as github:80%, runloft:$5, celesto:$10:once or groundbox:80%:skip. Caps use N% or $N in whole numbers; :once makes a $N cap a one-time credit that never resets by itself; the API checks provider support and ranges. Use machine for both kinds of self-hosted runner, or machine:personal and machine:shared, each optionally followed by :skip. Include each kind at most once. Quote steps containing $ in your shell.";
+const USAGE: &str = "Usage: relayrunner order [--workspace ID] [--repo OWNER/NAME] [--json]\n       relayrunner order set <step>... [--workspace ID] [--repo OWNER/NAME] [--version V] [--yes]\n       relayrunner order reset --repo OWNER/NAME [--workspace ID] [--yes]\nSteps: provider[:cap][:once][:skip], such as github:80%, runloft:$5, celesto:$10:once or groundbox:80%:skip. Caps use N% or $N in whole numbers; :once makes a $N cap a one-time limit that never resets by itself; the API checks provider support and ranges. Use machine for both kinds of self-hosted runner, or machine:personal and machine:shared, each optionally followed by :skip. Include each kind at most once. Quote steps containing $ in your shell.";
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -34,7 +34,7 @@ struct MinutesLimit {
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
 struct SpendLimit {
     usd: u64,
-    // A one-time credit: spend counts since its last reset, never starting over by itself.
+    // A one-time limit: spend counts since its last reset, never starting over by itself.
     #[serde(default, skip_serializing_if = "is_false")]
     once: bool,
 }
@@ -587,7 +587,7 @@ mod tests {
     }
 
     #[test]
-    fn one_time_credits_parse_round_trip_and_display() {
+    fn one_time_limits_parse_round_trip_and_display() {
         let step = parse_step("celesto:$10:once:skip").unwrap();
         assert_eq!(
             step.spend_limit,

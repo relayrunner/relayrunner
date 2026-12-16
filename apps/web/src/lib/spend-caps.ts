@@ -1,5 +1,5 @@
 import {
-  isCredit,
+  isOneTimeLimit,
   isFreeMinutesProvider,
   RUNNER_LABELS,
   type RunnerStep,
@@ -26,8 +26,8 @@ export function handoffText(prev: RunnerStep): string {
       : `Once ${prev.limit.percent}% of ${label}'s ${kind} minutes are used`;
   }
   if ("spendLimit" in prev && prev.spendLimit)
-    return isCredit(prev)
-      ? `Once its $${prev.spendLimit.usd.toLocaleString("en-US")} ${label} credit is used`
+    return isOneTimeLimit(prev)
+      ? `Once ${label} spend reaches $${prev.spendLimit.usd.toLocaleString("en-US")} total`
       : `Once $${prev.spendLimit.usd.toLocaleString("en-US")} is spent on ${label}`;
   return `When ${label} can't start the job`;
 }
@@ -73,7 +73,7 @@ export function unreachableText(steps: RunnerStep[], index: number) {
 function capOf(step: RunnerStep) {
   if ("limit" in step && step.limit) return { kind: "minutes", value: step.limit.percent };
   if ("spendLimit" in step && step.spendLimit)
-    return { kind: isCredit(step) ? "credit" : "spend", value: step.spendLimit.usd };
+    return { kind: isOneTimeLimit(step) ? "once" : "spend", value: step.spendLimit.usd };
   return null;
 }
 

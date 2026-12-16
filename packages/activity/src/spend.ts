@@ -15,7 +15,7 @@ export function spendText(provider: string, spend: SpendUsage | undefined): stri
   if (!spend) return `${provider} is past its spend limit`;
   const { account, spentUsd, limitUsd, once } = spend;
   if (once)
-    return `${account} has spent ${dollars(spentUsd)} on ${provider}, using up its ${dollars(limitUsd)} one-time credit`;
+    return `${account} has spent ${dollars(spentUsd)} on ${provider}, reaching its ${dollars(limitUsd)} one-time limit`;
   return `${account} has spent ${dollars(spentUsd)} on ${provider} this month, past its ${dollars(limitUsd)} limit`;
 }
 

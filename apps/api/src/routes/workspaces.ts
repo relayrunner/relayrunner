@@ -35,7 +35,7 @@ import {
   saveRepoRunnerOrder,
 } from "../routing/runner-orders.ts";
 import { HOSTED_PROVIDER_IDS, type HostedProviderId } from "@relayrunner/providers";
-import { resetCreditSpend, workspaceCreditSpend } from "../providers/prices/provider-spend.ts";
+import { resetProviderSpend, workspaceSpendTotals } from "../providers/prices/provider-spend.ts";
 import { workspaceProviderApps } from "../providers/connections/provider-apps.ts";
 import { present } from "./github.ts";
 import { AppError } from "@relayrunner/errors";
@@ -494,17 +494,17 @@ export const workspaceRoutes = new Hono<AppEnv>()
     });
     return c.json({ enabled, previous });
   })
-  // What the workspace's GitHub account has spent against a one-time credit (a spend limit with
+  // What the workspace's GitHub account has spent against a one-time limit (a spend limit with
   // `once`) on each priced provider since it was last reset, in dollars
   // (src/providers/prices/provider-spend.ts).
-  .get("/:id/spend-credits", requireUser, requireMember, async (c) => {
+  .get("/:id/spend-totals", requireUser, requireMember, async (c) => {
     const installationId = await workspaceInstallation(c.var.db, c.req.param("id"));
-    return c.json({ credits: await workspaceCreditSpend(c.var.db, installationId) });
+    return c.json({ totals: await workspaceSpendTotals(c.var.db, installationId) });
   })
-  // Starts a provider's one-time credit over at $0, for a new credit or after raising one. Owners
+  // Starts a provider's one-time limit over at $0, for a new sign-up credit or after raising one. Owners
   // and admins, like the order. The Router's cached spend catches up within a minute.
   .post(
-    "/:id/spend-credits/:provider/reset",
+    "/:id/spend-totals/:provider/reset",
     requireUser,
     requireMember,
     requireManager,
@@ -513,9 +513,9 @@ export const workspaceRoutes = new Hono<AppEnv>()
       if (!hasSpendLimit(provider)) throw new AppError("NOT_FOUND");
       const id = c.req.param("id");
       const installationId = await workspaceInstallation(c.var.db, id);
-      const { previousUsd } = await resetCreditSpend(c.var.db, installationId, provider);
+      const { previousUsd } = await resetProviderSpend(c.var.db, installationId, provider);
       await recordChange(c, id, {
-        type: "settings.spend_credit_reset",
+        type: "settings.provider_spend_reset",
         data: { provider, previousUsd },
       });
       return c.json({ provider, previousUsd });

@@ -45,10 +45,10 @@ export type MinutesLimit = z.infer<typeof minutesLimitSchema>;
  * prices (SPEND_LIMIT_PROVIDERS) can count spend. On GitHub-hosted it's what GitHub billed the
  * account for Actions this month, as its billing reports it.
  *
- * With `once`, it's a one-time credit, such as one a provider gives at sign-up: spend counts from
- * when the provider's credit was last reset (or from the first job RelayRunner counted) and never
+ * With `once`, it's a one-time limit, such as for a credit a provider gives at sign-up: spend counts from
+ * when the provider's spend was last reset (or from the first job RelayRunner counted) and never
  * starts over by itself, so once it's used the step stays skipped until someone resets the
- * credit or removes the limit. Not for GitHub-hosted, whose spend is its monthly bill.
+ * spend or removes the limit. Not for GitHub-hosted, whose spend is its monthly bill.
  */
 export const spendLimitSchema = z.object({
   usd: z
@@ -150,7 +150,7 @@ export const runnerOrderSchema = z.object({
           ctx.addIssue({
             code: "custom",
             path: [index, "spendLimit", "once"],
-            message: "GitHub-hosted spend is its monthly bill, so it can't be a one-time credit.",
+            message: "GitHub-hosted spend is its monthly bill, so it can't be a one-time limit.",
           });
       });
     }),

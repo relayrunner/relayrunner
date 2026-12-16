@@ -8,7 +8,7 @@ import {
 } from "@relayrunner/activity";
 import { type HostedProviderId, isSandboxProvider } from "@relayrunner/providers";
 import {
-  isCredit,
+  isOneTimeLimit,
   isFreeMinutesProvider,
   MACHINE_RUNNER_NOUNS,
   machineRunnersOf,
@@ -153,9 +153,9 @@ export function previewRoute(
   const worst = mostUsed(accounts);
   const many = accounts.filter(hasQuota).length > 1;
   const until = `Skipped until ${monthReset(now)}`;
-  // A one-time credit doesn't come back with the month: only a reset or a new limit brings it back.
-  const creditUsed = "Skipped · credit used";
-  const capUntil = (step: RunnerStep) => (isCredit(step) ? creditUsed : until);
+  // A one-time limit doesn't come back with the month: only a reset or a new limit brings it back.
+  const limitUsed = "Skipped · limit used";
+  const capUntil = (step: RunnerStep) => (isOneTimeLimit(step) ? limitUsed : until);
   const appMissing = (step: RunnerStep) =>
     step.key !== "machine" &&
     step.key !== "github" &&
@@ -249,7 +249,7 @@ export function previewRoute(
     ) {
       reason = "Past the free minutes, so Blacksmith bills each minute";
     }
-    // A spend limit that's used up passes every job on until the month resets (a one-time credit,
+    // A spend limit that's used up passes every job on until the month resets (a one-time limit,
     // until it's reset), like the Router's spend_limit skip.
     const over = takes ? spendCapReached(step, accounts, spend) : null;
     if (over) {

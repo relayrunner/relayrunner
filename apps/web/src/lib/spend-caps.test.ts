@@ -61,7 +61,7 @@ describe("unreachableText", () => {
 
 describe("capReached", () => {
   const capped = (step: RunnerStep, accounts = [account], spend = {}) =>
-    capReached(step, accounts, blacksmith, { month: spend, credits: {} });
+    capReached(step, accounts, blacksmith, { month: spend, totals: {} });
 
   test("a minutes limit is reached once the used share meets it", () => {
     expect(capped({ key: "github", limit: { percent: 40 } })).toBe(true);
@@ -108,7 +108,7 @@ describe("handoffText", () => {
     );
     expect(handoffText({ key: "boat", spendLimit: { usd: 50 } })).toBe("Once $50 is spent on Boat");
     expect(handoffText({ key: "boat", spendLimit: { usd: 20, once: true } })).toBe(
-      "Once its $20 Boat credit is used",
+      "Once Boat spend reaches $20 total",
     );
     expect(handoffText({ key: "depot" })).toBe("When Depot can't start the job");
     expect(handoffText({ key: "depot", skipped: true })).toBe("It's turned off, so jobs go on");

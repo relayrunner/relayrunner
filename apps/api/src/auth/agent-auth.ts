@@ -355,7 +355,7 @@ const AGENT_ROUTES: RegExp[] = [
   // The person's own email choices, limited to the grant's workspaces (routes/me.ts).
   /^\/api\/me\/notifications$/,
   /^\/api\/workspaces\/current$/,
-  /^\/api\/workspaces\/[^/]+\/(runner-order|router-setup|auto-jobs|retry-settings|ai|provider-health|route-outcomes|unroutable|spend-credits)$/,
+  /^\/api\/workspaces\/[^/]+\/(runner-order|router-setup|auto-jobs|retry-settings|ai|provider-health|route-outcomes|unroutable|spend-totals)$/,
   /^\/api\/machines$/,
   /^\/api\/runs$/,
   /^\/api\/runs\/\d+\/\d+\/\d+\/(jobs|failures)$/,
@@ -386,7 +386,7 @@ const AGENT_WRITE_ROUTES: Record<string, RegExp[]> = {
   ],
   POST: [
     /^\/api\/machines\/[^/]+\/(pause|resume)$/,
-    /^\/api\/workspaces\/[^/]+\/spend-credits\/[a-z0-9-]+\/reset$/,
+    /^\/api\/workspaces\/[^/]+\/spend-totals\/[a-z0-9-]+\/reset$/,
   ],
   DELETE: [/^\/api\/workspaces\/[^/]+\/runner-order$/],
 };

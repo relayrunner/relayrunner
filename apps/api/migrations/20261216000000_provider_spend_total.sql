@@ -1,6 +1,6 @@
 -- Every dollar a GitHub account has spent on each priced provider, for spend limits set as a
--- one-time credit (src/providers/prices/provider-spend.ts). Starts from what provider_spend_month
--- still holds. reset_micros is the total when someone last reset the credit: the credit's spend is
+-- one-time limit (src/providers/prices/provider-spend.ts). Starts from what provider_spend_month
+-- still holds. reset_micros is the total when someone last reset the limit: the spend that counts is
 -- usd_micros minus reset_micros.
 CREATE TABLE `provider_spend_total` (
 	`installation_id` integer NOT NULL,

@@ -6,8 +6,8 @@
  * the GitHub minutes limit (src/routing/minutes-rule.ts). Jobs still running aren't counted until they
  * finish, so a busy month can go a little past the limit.
  *
- * A limit set as a one-time credit (`once`) counts provider_spend_total instead: every dollar the
- * account has spent on the provider since someone last reset the credit, never starting over.
+ * A limit set as a one-time limit (`once`) counts provider_spend_total instead: every dollar the
+ * account has spent on the provider since someone last reset it, never starting over.
  */
 import { billedMinutes } from "../../reports/runner-rates.ts";
 import { hasListPrices, type HostedProviderId, listRate } from "@relayrunner/providers";
@@ -66,24 +66,24 @@ export async function addProviderSpend(db: Db, job: FinishedJob) {
   }
 }
 
-const creditColumns = { usdMicros: totals.usdMicros, resetMicros: totals.resetMicros };
+const totalColumns = { usdMicros: totals.usdMicros, resetMicros: totals.resetMicros };
 
-/** A credit's spend, in dollars: everything since it was last reset. */
-const creditUsd = (row: { usdMicros: number | null; resetMicros: number | null } | undefined) =>
+/** A one-time limit's spend, in dollars: everything since it was last reset. */
+const totalUsd = (row: { usdMicros: number | null; resetMicros: number | null } | undefined) =>
   Math.max(0, (row?.usdMicros ?? 0) - (row?.resetMicros ?? 0)) / MICROS;
 
 /**
- * Starts a workspace's one-time credit on a provider over: what its GitHub account has spent so
- * far stops counting. Answers what the credit had used, in dollars.
+ * Starts a workspace's one-time limit on a provider over: what its GitHub account has spent so
+ * far stops counting. Answers what had been spent, in dollars.
  */
-export async function resetCreditSpend(
+export async function resetProviderSpend(
   db: Db,
   installationId: number,
   provider: HostedProviderId,
 ): Promise<{ previousUsd: number }> {
   const [[before]] = await db.batch([
     db
-      .select(creditColumns)
+      .select(totalColumns)
       .from(totals)
       .where(and(eq(totals.installationId, installationId), eq(totals.provider, provider)))
       .limit(1),
@@ -95,12 +95,12 @@ export async function resetCreditSpend(
         set: { resetMicros: sql`${totals.usdMicros}` },
       }),
   ]);
-  return { previousUsd: creditUsd(before) };
+  return { previousUsd: totalUsd(before) };
 }
 
 /**
  * What a GitHub account has spent on a provider this month, in dollars, with its login. With
- * `once`, what it has spent against its one-time credit since the credit was last reset.
+ * `once`, what it has spent against its one-time limit since it was last reset.
  */
 export async function accountSpend(
   db: Db,
@@ -113,7 +113,7 @@ export async function accountSpend(
   if (once) {
     try {
       const [row] = await db
-        .select({ account: installation.accountLogin, ...creditColumns })
+        .select({ account: installation.accountLogin, ...totalColumns })
         .from(installation)
         .leftJoin(
           totals,
@@ -121,9 +121,9 @@ export async function accountSpend(
         )
         .where(eq(installation.id, installationId))
         .limit(1);
-      return { account: row?.account ?? "", spentUsd: creditUsd(row) };
+      return { account: row?.account ?? "", spentUsd: totalUsd(row) };
     } catch (error) {
-      // Before the provider_spend_total migration has run, no credit has been spent.
+      // Before the provider_spend_total migration has run, nothing counts yet.
       if (!isMissingTable(error)) throw error;
       return { account: "", spentUsd: 0 };
     }
@@ -161,19 +161,19 @@ export async function workspaceSpend(
 }
 
 /**
- * What a workspace's GitHub account has spent against a one-time credit on each priced provider,
- * in dollars, for the Router's credit bars. Providers it never used are left out.
+ * What a workspace's GitHub account has spent against a one-time limit on each priced provider,
+ * in dollars, for the Router's one-time limit bars. Providers it never used are left out.
  */
-export async function workspaceCreditSpend(
+export async function workspaceSpendTotals(
   db: Db,
   installationId: number,
 ): Promise<Partial<Record<HostedProviderId, number>>> {
   try {
     const rows = await db
-      .select({ provider: totals.provider, ...creditColumns })
+      .select({ provider: totals.provider, ...totalColumns })
       .from(totals)
       .where(eq(totals.installationId, installationId));
-    return Object.fromEntries(rows.map((row) => [row.provider, creditUsd(row)]));
+    return Object.fromEntries(rows.map((row) => [row.provider, totalUsd(row)]));
   } catch (error) {
     if (isMissingTable(error)) return {};
     throw error;

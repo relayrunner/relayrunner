@@ -64,8 +64,8 @@ function sampleWorkspaceOrder(): RunnerOrderResponse {
       },
       isDefault: false,
     };
-  // A sign-up credit used up, then a monthly cap (?sample=credit).
-  if (sample === "credit")
+  // A sign-up credit used up, then a monthly cap (?sample=once).
+  if (sample === "once")
     return {
       order: {
         steps: [
@@ -150,10 +150,10 @@ export function sampleRouterConnections() {
   };
 }
 
-// The API's answer: this month's spend and each one-time credit's.
+// The API's answer: this month's spend and each one-time limit's.
 export function sampleProviderSpend(): {
   spend: ProviderSpend["month"];
-  credits: ProviderSpend["credits"];
+  totals: ProviderSpend["totals"];
 } {
   return {
     spend: {
@@ -173,6 +173,6 @@ export function sampleProviderSpend(): {
       instabox: 11.6,
       groundbox: 5.4,
     },
-    credits: { luxor: 6.2 },
+    totals: { luxor: 6.2 },
   };
 }
