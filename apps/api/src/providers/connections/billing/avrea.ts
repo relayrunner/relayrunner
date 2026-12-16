@@ -9,8 +9,9 @@
 // anything the token can't reach, so a 404 there means the token lacks the billing_usage grant.
 //
 // Neither route is in Avrea's published OpenAPI (api.avrea.com/openapi.json) yet: /service-tokens/self
-// is in their CLI (github.com/avrea-com/cli, client/token.go), and current-usage's fields come from a
-// customer who called it with a real token.
+// is in their CLI (github.com/avrea-com/cli, client/token.go). Both answers were checked against a
+// real token on 2026-12-16, but only on an organization with no usage, so the shape of a usage
+// line is still a guess.
 import {
   ACCOUNT_MONTH_UNIT,
   type AdapterContext,
@@ -98,14 +99,19 @@ async function currentUsage(ctx: AdapterContext) {
 
 const isMinutes = (unit: string | undefined) => /min/i.test(unit ?? "");
 
-/** Runner minutes in the period, from the usage lines that count minutes. */
-function lineMinutes(lines: AvreaUsageLine[] = []) {
+/**
+ * Runner minutes in the period: from the usage lines that count minutes, and at least the free-tier
+ * minutes used, which covers usage Avrea doesn't bill and so lists no line for.
+ */
+function periodMinutes(usage: AvreaCurrentUsage) {
   let minutes = 0;
-  for (const line of lines) {
+  for (const line of usage.usage_lines ?? []) {
     const counted = num(line.minutes) ?? (isMinutes(line.unit) ? num(line.quantity) : null);
     minutes += counted ?? 0;
   }
-  return minutes;
+  const total = num(usage.free_tier_minutes_total);
+  const left = num(usage.free_tier_minutes_remaining);
+  return Math.max(minutes, total !== null && left !== null ? Math.max(0, total - left) : 0);
 }
 
 /**
@@ -124,7 +130,7 @@ function avreaMonth(usage: AvreaCurrentUsage): DailyUsage[] {
   const row = (unit: string) => ({
     day: utcDay(start),
     unit,
-    quantity: Math.round(lineMinutes(usage.usage_lines)),
+    quantity: Math.round(periodMinutes(usage)),
     costUsd: Math.round(cents * 10) / 1000,
   });
   return [row(MONTH_TOTAL_UNIT), row(ACCOUNT_MONTH_UNIT)];

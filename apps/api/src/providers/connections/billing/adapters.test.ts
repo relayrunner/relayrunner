@@ -341,7 +341,7 @@ describe("Ubicloud", () => {
 });
 
 describe("Avrea", () => {
-  // Shaped from a customer's report of a real current-usage answer; not a captured response yet.
+  // Shaped like a real answer, with usage lines guessed: the captured one had none yet.
   const current = () => fixture("avrea-current-usage.json");
   const org = "org-019a0000000070008000000000000001";
   const self = (
@@ -368,6 +368,27 @@ describe("Avrea", () => {
         { ...row, unit: "account_runner_minutes_month" },
       ],
     });
+  });
+
+  test("an organization with no usage yet counts its free-tier minutes and nothing spent", async () => {
+    // Captured from a real token with only the billing_usage grant, 2026-12-16.
+    const { fetcher } = fakeFetch([self(), json(fixture("avrea-current-usage-empty.json"))]);
+    const { days } = await avrea.usage(ctx(fetcher), window);
+    expect(days[0]).toEqual({
+      day: new Date("2026-12-01T00:00:00Z"),
+      unit: "runner_minutes_month",
+      quantity: 0,
+      costUsd: 0,
+    });
+  });
+
+  test("free-tier minutes used count even without a usage line", async () => {
+    const body = fixture("avrea-current-usage-empty.json") as { data: Record<string, unknown> };
+    const { fetcher } = fakeFetch([
+      self(),
+      json({ data: { ...body.data, free_tier_minutes_remaining: 2_250 } }),
+    ]);
+    expect((await avrea.usage(ctx(fetcher), window)).days[0]!.quantity).toBe(750);
   });
 
   test("a token without the billing usage grant is a ProviderAuthError", async () => {
