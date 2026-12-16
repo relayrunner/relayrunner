@@ -7,6 +7,7 @@
 //   billable time is how long its instance ran.
 // - ProfileService.ListProfiles (namespace.cloud.github.v1beta, on the global endpoint) gives each
 //   runner profile's shape, which its `namespace-profile-<tag>` label doesn't say.
+import { platformOf } from "@relayrunner/providers";
 import { log } from "../../../log.ts";
 import {
   type AdapterContext,
@@ -189,18 +190,15 @@ interface Profile {
   };
 }
 
-export function profileShape(profile: Profile): RunnerShape | null {
+function profileShape(profile: Profile): RunnerShape | null {
   const tag = text(profile.spec?.tag);
   const shape = profile.spec?.instanceShape;
   const vcpus = num(shape?.virtualCpu);
   const memoryMb = num(shape?.memoryMegabytes);
   if (!tag || !vcpus || !memoryMb) return null;
-  const os = shape?.os?.toLowerCase() ?? "linux";
-  const platform =
-    os === "macos" || os === "windows" ? os : shape?.machineArch === "arm64" ? "arm" : "linux";
   return {
     label: `namespace-profile-${tag.toLowerCase()}`,
-    platform,
+    platform: platformOf(`${shape?.os ?? ""} ${shape?.machineArch ?? ""}`.toLowerCase()),
     vcpus,
     memoryGb: memoryMb / 1024,
   };

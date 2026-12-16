@@ -5,7 +5,7 @@
 import { JOB_LOG_CHOICES, type MachineSharing } from "@relayrunner/activity";
 import { EVALUATION_STATES } from "@relayrunner/api-types";
 import type { JobUsage } from "@relayrunner/machine-protocol";
-import type { HostedProviderId } from "@relayrunner/providers";
+import type { HostedProviderId, NamespaceShape } from "@relayrunner/providers";
 import type {
   ProviderRegion,
   ProviderStatus,
@@ -2134,8 +2134,7 @@ export const providerRunnerShape = sqliteTable(
       .references(() => workspace.id, { onDelete: "cascade" }),
     provider: text("provider").notNull(),
     label: text("label").notNull(),
-    // linux, arm, windows or macos.
-    platform: text("platform").notNull(),
+    platform: text("platform").$type<NamespaceShape["platform"]>().notNull(),
     vcpus: real("vcpus").notNull(),
     memoryGb: real("memory_gb").notNull(),
     syncedAt: integer("synced_at", { mode: "timestamp_ms" }).notNull(),

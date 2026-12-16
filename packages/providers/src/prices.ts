@@ -775,7 +775,7 @@ function groundboxRate(label: string): { rate: string; vcpus: number } | null {
 
 /** A runner's platform and size, as a Namespace label or profile gives it. */
 export interface NamespaceShape {
-  platform: "linux" | "arm" | "windows" | "macos";
+  platform: ReturnType<typeof platformOf>;
   vcpus: number;
   memoryGb: number;
 }

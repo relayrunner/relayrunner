@@ -27,12 +27,7 @@ export interface DailyUsage {
 }
 
 /** The platform and size behind a label that doesn't say them, such as a Namespace profile. */
-export interface RunnerShape {
-  label: string;
-  platform: NamespaceShape["platform"];
-  vcpus: number;
-  memoryGb: number;
-}
+export type RunnerShape = NamespaceShape & { label: string };
 
 export interface Usage {
   jobs: JobUsage[];
