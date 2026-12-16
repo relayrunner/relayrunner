@@ -14,6 +14,11 @@ You implement four endpoints under a base URL you choose. Every path starts with
 | `DELETE /v1/runners/{lease_id}?reason=` | Stops the runner.                                                               |
 | `GET /v1/runners/{lease_id}/usage`      | Reports what the runner used, as lines RelayRunner prices from your price file. |
 
+The same contract is published as machine-readable files you can generate a server or tests from:
+
+- [OpenAPI 3.1 spec](https://relayrunner.dev/schemas/provider-api-v1.openapi.json) for the four endpoints, with an example of each request and answer.
+- [Price file JSON Schema](https://relayrunner.dev/schemas/runner-prices.json) for versions 1 and 2 of the price file.
+
 ## Conventions
 
 - **Auth.** Every call carries `Authorization: Bearer <key>`, a key you issue to RelayRunner's partner account. Answer `401 unauthenticated` to any other key.
