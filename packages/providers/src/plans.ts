@@ -412,6 +412,14 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     source: "https://heaven.dev/pricing",
     checked: "2026-12-14",
   },
+  bead: {
+    plans: [{ name: "Pay as you go", feeUsd: 0, included: "None", limits: "Needs prepaid credit" }],
+    note: "Billed per second from prepaid credit, with no minimum per job; RAM and disk are included in the per-vCPU price. A job starts once the organization's credit covers its full time limit. Linux x64 only, for organizations and personal accounts.",
+    platforms: ["x64"],
+    connectUrl: "https://docs.bead.run/use-cases/ci-cd",
+    source: "https://bead.run/pricing",
+    checked: "2026-12-12",
+  },
   github: {
     plans: [
       { name: "Free", included: "$12 a month, about 2,000 Linux min" },
@@ -458,6 +466,7 @@ const TWO_VCPU_LABEL: Partial<Record<ProviderId, string>> = {
   homemade: "homemade-tiny",
   jog: "jog-2vcpu",
   heaven: "heaven-2vcpu-ubuntu-2404",
+  bead: "bead-small",
 };
 
 /** USD for a 2 vCPU Linux minute at list price, or null when unknown. */

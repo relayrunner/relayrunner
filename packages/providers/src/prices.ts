@@ -214,6 +214,7 @@ export const RATES = {
     "heaven-8vcpu": "runner",
     "heaven-16vcpu": "runner",
   },
+  bead: { linux: "vcpu" },
   github: {
     "linux-1-core": "runner",
     "linux-2-core": "runner",
@@ -461,6 +462,9 @@ export const BASE_PRICES: PriceRow[] = [
     usd: (0.04 * (n / 2)) / 60,
     from: "2026-12-14",
   })),
+  // bead: $0.0015 per vCPU-minute at every size (2, 4, 8, 16 vCPU), billed per second.
+  // https://bead.run/pricing
+  { provider: "bead", rate: "linux", usd: 0.0015, from: "2026-12-12" },
   // GitHub, in a private repo; standard runners are free in public ones.
   // https://docs.github.com/en/billing/reference/actions-runner-pricing
   // The mock: about what Cloudflare charges for the container while it runs, per runner. It bills
@@ -675,6 +679,14 @@ const BOAT_VCPUS: Partial<Record<string, number>> = {
 };
 
 // Runners named by size rather than vCPU count, by their label's first part.
+// bead's sizes by label: bead-small, bead (medium), bead-large, bead-xlarge.
+const BEAD_VCPUS: Partial<Record<string, number>> = {
+  "bead-small": 2,
+  bead: 4,
+  "bead-large": 8,
+  "bead-xlarge": 16,
+};
+
 const NAMED_RUNNERS: Partial<Record<string, RunnerSize>> = {
   // https://latchkey.dev/pricing
   "latchkey-small": { vcpus: 2, memoryGb: 8 },
@@ -932,6 +944,11 @@ export function labelRate(
     // jog, jog-8vcpu, jog-max, jog-max-8vcpu. A bare `jog` or `jog-max` is 2 vCPU.
     case "jog":
       return jogRate(label);
+    // bead-small, bead, bead-large, bead-xlarge
+    case "bead": {
+      const vcpus = BEAD_VCPUS[label];
+      return vcpus ? { rate: "linux", vcpus } : null;
+    }
     // flamewill-4vcpu-16gb-ubuntu-2404
     case "flamewill": {
       const size = flamewillSize(label);
@@ -1060,6 +1077,11 @@ export function runnerSize(provider: string, label: string): RunnerSize | null {
     case "jog": {
       const vcpus = jogRate(label)?.vcpus;
       return vcpus ? { vcpus, memoryGb: vcpus * 4 } : null;
+    }
+    // bead-large is 8 vCPU · 16 GB: 2 GB a vCPU. https://docs.bead.run/use-cases/ci-cd
+    case "bead": {
+      const vcpus = BEAD_VCPUS[label];
+      return vcpus ? { vcpus, memoryGb: vcpus * 2 } : null;
     }
     // The runner= part of its labels, such as 2cpu-linux-x64.
     case "runs-on": {

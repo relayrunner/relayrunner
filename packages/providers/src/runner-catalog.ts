@@ -299,6 +299,13 @@ const CATALOG: Partial<Record<ProviderId, Row[]>> = {
       runners: [2, 4, 8, 16].map((n) => ({ label: `heaven-${n}vcpu-ubuntu-2404` })),
     },
   ],
+  // https://docs.bead.run/use-cases/ci-cd
+  bead: [
+    {
+      platform: "linux",
+      runners: ["bead-small", "bead", "bead-large", "bead-xlarge"].map((label) => ({ label })),
+    },
+  ],
 };
 
 function depotLabel(image: string, n: number) {

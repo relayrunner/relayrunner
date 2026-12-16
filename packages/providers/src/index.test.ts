@@ -42,6 +42,8 @@ describe("hosted provider labels", () => {
     ["jog-max-16vcpu", "jog"],
     ["heaven-4vcpu-ubuntu-2404", "heaven"],
     ["heaven-16vcpu-ubuntu-2404", "heaven"],
+    ["bead", "bead"],
+    ["bead-xlarge", "bead"],
     ["groundbox-macos", "groundbox"],
     ["groundbox-windows", "groundbox"],
     ["groundbox-windows-8vcpu", "groundbox"],

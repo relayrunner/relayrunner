@@ -71,6 +71,7 @@ const INTROS: Record<IntegrationId, string> = {
   jog: "Jog runs each GitHub Actions job in a fresh Ubuntu 24.04 VM, under your Jog account.",
   heaven:
     "Heaven runs each GitHub Actions job on a fresh Computer, deleted when the job ends, and bills only while jobs run.",
+  bead: "bead runs each GitHub Actions job in a fresh VM that's deleted when the job ends, under your bead organization.",
   github: "GitHub-hosted runners work in every repository with nothing to set up.",
 };
 
@@ -242,6 +243,18 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
       {
         q: "Can I use Jog with a personal GitHub account?",
         a: "Yes. Personal accounts start right away. A new organization may wait on Jog's waitlist before its jobs run, and those jobs stay queued until it's let in.",
+      },
+    ],
+  },
+  bead: {
+    priceNote:
+      "One price per vCPU-minute at every size, with memory and disk included, billed per second from prepaid credit. A job starts once the organization's credit covers its full time limit.",
+    publicRepos:
+      "Yes, except pull requests from forks: bead never runs those and doesn't hand them back to GitHub, so the Router sends public repos' jobs to the next runner in your order.",
+    faqs: [
+      {
+        q: "Which runners does bead have?",
+        a: "Linux x64 only, with 2 GB of memory a vCPU: bead-small (2 vCPU), bead (4), bead-large (8) and bead-xlarge (16). The image is Debian with Node.js, Python, Rust, git and build tools, plus Docker with Buildx and Compose, and steps can use sudo.",
       },
     ],
   },

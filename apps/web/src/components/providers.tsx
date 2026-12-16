@@ -59,6 +59,7 @@ const LOGO_PROVIDERS = [
   "homemade",
   "jog",
   "heaven",
+  "bead",
 ] as const satisfies readonly ProviderId[];
 
 // A runner cloud's logo, served from public/providers, on a plain tile.

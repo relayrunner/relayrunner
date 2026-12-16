@@ -29,6 +29,7 @@ export const PROVIDER_IDS = [
   "homemade",
   "jog",
   "heaven",
+  "bead",
   "github",
   "cloudflare",
   "modal",
@@ -340,6 +341,18 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     docsUrl: "https://heaven.dev/docs/github-actions-runners",
     hidden: true,
   },
+  bead: {
+    name: "bead",
+    summary:
+      "Linux x64 runners for GitHub Actions, a fresh VM per job that's deleted when the job ends, billed per second from prepaid credit.",
+    labels: "bead-small, bead, bead-large, bead-xlarge",
+    example: "bead",
+    setup:
+      "Create a bead organization, add credit (a job starts once the organization's credit covers its full time limit), then run `bead ci connect` and install the bead GitHub App on your organization or personal account.",
+    dashboardUrl: "https://bead.run/dashboard",
+    docsUrl: "https://docs.bead.run/use-cases/ci-cd",
+    hidden: true,
+  },
   github: {
     name: "GitHub",
     summary: "GitHub's own hosted runners, billed per minute in private repos.",
@@ -420,6 +433,7 @@ export const HOSTED_PROVIDER_IDS = [
   "homemade",
   "jog",
   "heaven",
+  "bead",
 ] as const satisfies readonly ProviderId[];
 
 export type HostedProviderId = (typeof HOSTED_PROVIDER_IDS)[number];
@@ -478,6 +492,7 @@ export const APP_SLUG_PATTERNS: Record<HostedProviderId, RegExp> = {
   homemade: /homemade/,
   jog: /jog/,
   heaven: /heaven/,
+  bead: /bead-run-ci/,
 };
 
 /**
@@ -487,9 +502,11 @@ export const APP_SLUG_PATTERNS: Record<HostedProviderId, RegExp> = {
  * (https://docs.boat.dev/ci#public-repositories, apps/api/src/providers/connections/boat-public-repos.ts); BerryBox runs private repos only
  * (https://docs.berrybox.io/docs/getting-started/availability). Jog refuses a public repo's runs
  * that someone without write access caused, such as fork pull requests, and never hands them back
- * to GitHub's runners (https://usejog.com/docs/runners/#public-repositories).
+ * to GitHub's runners (https://usejog.com/docs/runners/#public-repositories). bead never runs a
+ * public repo's pull requests from forks and doesn't hand them back either
+ * (https://docs.bead.run/use-cases/ci-cd#public-repositories).
  */
-export const SKIPS_PUBLIC_REPOS: readonly HostedProviderId[] = ["boat", "berrybox", "jog"];
+export const SKIPS_PUBLIC_REPOS: readonly HostedProviderId[] = ["boat", "berrybox", "jog", "bead"];
 
 /**
  * Hosted providers whose runners only serve GitHub organizations, so the Router skips them for a

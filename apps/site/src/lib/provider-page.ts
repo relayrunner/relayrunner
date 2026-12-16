@@ -353,4 +353,5 @@ export const NEEDS_FIRST: Partial<Record<IntegrationId, string>> = {
   heaven: "Needs funds in your Heaven balance",
   berrybox: "Needs a GitHub organization and a private repo",
   jog: "Needs prepaid credit and a private repo",
+  bead: "Needs prepaid credit",
 };

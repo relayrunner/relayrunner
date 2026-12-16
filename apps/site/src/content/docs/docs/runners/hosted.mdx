@@ -30,7 +30,7 @@ For a job already on a hosted provider, `relayrunner init` writes what the job n
 
 A provider's step always takes a job that names one of its labels. There's no way to see a provider's capacity, so steps below it only run for jobs that don't name one. A common order is your machines, then a hosted provider, then GitHub-hosted.
 
-Unlike machines, hosted providers also run public repos' jobs. The Router skips a provider where it would refuse the job: BerryBox and Jog for public repos, Boat for public repos its account doesn't allow, and StarSling, Monk CI, Latchkey, BerryBox and Lizard for personal accounts.
+Unlike machines, hosted providers also run public repos' jobs. The Router skips a provider where it would refuse the job: BerryBox, Jog and bead for public repos, Boat for public repos its account doesn't allow, and StarSling, Monk CI, Latchkey, BerryBox and Lizard for personal accounts.
 
 ## The providers
 
@@ -59,6 +59,7 @@ Unlike machines, hosted providers also run public repos' jobs. The Router skips 
 | Homemade   | `homemade`   |
 | Jog        | `jog`        |
 | Heaven     | `heaven`     |
+| bead       | `bead`       |
 
 Each provider's card shows the list price of its example runner, and its page under [Integrations](/integrations) lists every size with its price.
 
@@ -155,6 +156,10 @@ Jog runs Linux x64 on Ubuntu 24.04 in five sizes with 4 GB a vCPU: `jog-2vcpu` (
 <Provider id="heaven" />
 
 Heaven runs Linux x64 on Ubuntu 24.04 with Docker in four sizes with 4 GB of memory and 50 GB of disk a vCPU: `heaven-2vcpu-ubuntu-2404`, `-4vcpu-`, `-8vcpu-` and `-16vcpu-`, on a fresh Heaven Computer that's deleted when the job ends. You pay only while jobs run: each job gets a pool Heaven makes for it, at $0.04 an hour per 2 vCPU, billed per second with a minute at least, and your balance must hold an hour of the job's price when it starts. The first job in a pool takes about 20 seconds to start; a pool of your own with runners waiting starts jobs in about a second, and you pay for it whether jobs run or not. To set it up, run `heaven runner connect` with your GitHub organization and have an owner approve the link, which installs the Heaven Runners GitHub App. A personal account installs the Heaven GitHub App on its repos and connects with its username instead.
+
+<Provider id="bead" />
+
+bead runs Linux x64 in four sizes with 2 GB a vCPU: `bead-small` (2 vCPU), bare `bead` (4), `bead-large` (8) and `bead-xlarge` (16), at one price per vCPU-minute with memory and disk included, billed per second from prepaid credit. There's no free tier, and a job starts once the organization's credit covers its full time limit. Organizations and personal accounts. Pull requests from forks of public repos never run on bead, so the Router skips it for public repos.
 
 ## Good to know
 
