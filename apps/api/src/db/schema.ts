@@ -581,6 +581,23 @@ export const jobTiming = sqliteTable(
     // src/reports/step-phases.ts to split a job's time into setup items and work. Null
     // when GitHub sent no steps.
     steps: text("steps", { mode: "json" }).$type<StepTime[]>(),
+    // What the job cost the workspace (src/ingest/job-cost.ts), set when it finishes: an estimate
+    // first, made final later from a Credits receipt or a provider's usage report. Null for jobs
+    // finished before these columns existed, for pick jobs, and for jobs no runner ran.
+    // How it was paid for: USAGE_TYPE (1 credits, 2 subscription, 3 github, 4 machine, 5 byok).
+    usageType: integer("usage_type"),
+    // The provider that ran it, as the cost read it (`github`, `blacksmith`, `machine`, ...).
+    provider: text("provider"),
+    // Millionths of a US dollar the workspace paid, after included minutes. On Credits, the sale
+    // at the sell price, never RelayRunner's purchase price.
+    costMicros: integer("cost_micros"),
+    // The list-price part a free tier or plan allowance covered. Null until allowances are counted.
+    includedMicros: integer("included_micros"),
+    // How sure cost_micros is: COST_BASIS (1 estimated, 2 calculated, 3 reported, 4 receipt,
+    // 5 free). An estimate never overwrites reported or receipt.
+    costBasis: integer("cost_basis"),
+    // The lease (runner_request) whose receipt set the cost, on Credits.
+    requestId: text("request_id"),
     ...timestamps,
   },
   (table) => [
@@ -606,6 +623,47 @@ export const jobTiming = sqliteTable(
       .where(sql`${table.completedAt} is null`),
     // One run's jobs, for its row on the Runs page.
     index("job_timing_run_idx").on(table.runId, table.runAttempt),
+  ],
+);
+
+/**
+ * What a workspace's finished jobs cost, per UTC day, how they were paid for, provider and repo:
+ * job_timing's cost columns (src/ingest/job-cost.ts) summed by src/ingest/cost-days.ts. Rows land
+ * when job_timing's raw rows roll up, and from every un-rolled day just before an installation is
+ * deleted, so spend history outlives both. Never purged, and no foreign key: like receipts, it
+ * survives an uninstall and is found again by github_account_id.
+ */
+export const costDay = sqliteTable(
+  "cost_day",
+  {
+    installationId: integer("installation_id").notNull(),
+    // The installation's GitHub account, to find the history after a reinstall.
+    githubAccountId: integer("github_account_id").notNull(),
+    // The UTC midnight starting the day the jobs finished on.
+    day: integer("day", { mode: "timestamp_ms" }).notNull(),
+    // job_timing.usage_type: USAGE_TYPE in src/ingest/job-cost.ts.
+    usageType: integer("usage_type").notNull(),
+    provider: text("provider").notNull(),
+    // 0 for cost no job row accounts for (a Credits receipt whose job row is missing).
+    repositoryId: integer("repository_id").notNull(),
+    jobs: integer("jobs").notNull(),
+    // Millionths of a US dollar the workspace paid, after included minutes.
+    costMicros: integer("cost_micros").notNull(),
+    // The list-price part included minutes covered. Gross is cost plus included.
+    includedMicros: integer("included_micros").notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [
+        table.installationId,
+        table.day,
+        table.usageType,
+        table.provider,
+        table.repositoryId,
+      ],
+    }),
+    // An account's spend over a range, across its installations.
+    index("cost_day_github_account_id_day_idx").on(table.githubAccountId, table.day),
   ],
 );
 
@@ -791,6 +849,26 @@ export const providerSpendMonth = sqliteTable(
     // The hourly purge of past months.
     index("provider_spend_month_month_idx").on(table.month),
   ],
+);
+
+/**
+ * Every dollar a GitHub account has spent on each priced provider, kept alongside
+ * provider_spend_month and never purged, for spend limits set as a one-time limit
+ * (src/providers/prices/provider-spend.ts). Resetting the limit sets reset_micros to the total so
+ * far: the spend that counts is usd_micros minus reset_micros.
+ */
+export const providerSpendTotal = sqliteTable(
+  "provider_spend_total",
+  {
+    installationId: integer("installation_id")
+      .notNull()
+      .references(() => githubInstallation.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    // Millionths of a dollar, like provider_spend_month.
+    usdMicros: integer("usd_micros").notNull().default(0),
+    resetMicros: integer("reset_micros").notNull().default(0),
+  },
+  (table) => [primaryKey({ columns: [table.installationId, table.provider] })],
 );
 
 // One attempt of a GitHub Actions workflow run in a connected repo, from workflow_run webhooks
@@ -2467,6 +2545,74 @@ export const balanceCredit = sqliteTable(
   ],
 );
 
+// What RelayRunner owes a partner provider for one runner lease (src/purchases.ts): one row per
+// runner it asked for, keyed by its request, whether or not the runner took a job. Written by
+// ProviderRunner once the provider reports the runner's usage as final, and never updated or
+// deleted. The amount is the provider's billed seconds at costPrice(). It's the supplier side of the
+// lease; the receipt is the customer side, and only runners that took their job have one. Like
+// receipt, workspaceId has no foreign key, so a purchase outlives a deleted workspace.
+export const purchase = sqliteTable(
+  "purchase",
+  {
+    requestId: text("request_id").primaryKey(),
+    workspaceId: text("workspace_id").notNull(),
+    githubAccountId: integer("github_account_id").notNull(),
+    provider: text("provider").notNull(),
+    // The rate the provider's usage report named.
+    rate: text("rate").notNull(),
+    billedSeconds: integer("billed_seconds").notNull(),
+    // costPrice() for the rate on the UTC day the provider accepted the runner.
+    microsPerMinute: integer("micros_per_minute").notNull(),
+    // Millionths of a US dollar: billed seconds times the price a minute, rounded up. A runner the
+    // provider billed nothing for has a row with 0, so a known zero never reads as a missing one.
+    amountMicros: integer("amount_micros").notNull(),
+    // The runner took its job, so the lease also has a receipt.
+    tookJob: integer("took_job", { mode: "boolean" }).notNull(),
+    // The provider's start and end, from its usage report.
+    usageStartedAt: integer("usage_started_at", { mode: "timestamp_ms" }),
+    usageEndedAt: integer("usage_ended_at", { mode: "timestamp_ms" }),
+    acceptedAt: integer("accepted_at", { mode: "timestamp_ms" }).notNull(),
+    // Chosen once when the usage turned final, so a retried insert carries the same values.
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("purchase_provider_created_at_idx").on(table.provider, table.createdAt),
+    index("purchase_workspace_id_created_at_idx").on(table.workspaceId, table.createdAt),
+  ],
+);
+
+// Money set aside on a workspace's balance for one partner runner lease (src/holds.ts), keyed by
+// the lease's request. Placed before RelayRunner asks the provider, only when the spendable balance
+// (credits minus receipts minus active holds) covers it, so two picks can't spend the same money.
+// It ends settled when the lease's receipt is written, or released when the lease ends without a
+// charge; a sweep releases any still active after a day. Like receipt, workspaceId has no foreign
+// key.
+export const balanceHold = sqliteTable(
+  "balance_hold",
+  {
+    // The hold's own id, chosen when it's placed and never changed: `route:<label>:<ms>` for a
+    // queue-time route's hold, the request id for a hold placed with its lease.
+    holdId: text("hold_id").primaryKey(),
+    // The lease the hold pays for, set once a request exists. Null for a route's hold until GitHub
+    // queues its job. Settling and the receipt's cap look the hold up by this.
+    requestId: text("request_id"),
+    workspaceId: text("workspace_id").notNull(),
+    provider: text("provider").notNull(),
+    label: text("label").notNull(),
+    // Millionths of a US dollar: 60 minutes at the provider's highest sell price. Also the most
+    // the lease's receipt can charge.
+    amountMicros: integer("amount_micros").notNull(),
+    state: text("state", { enum: ["active", "settled", "released"] }).notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    closedAt: integer("closed_at", { mode: "timestamp_ms" }),
+  },
+  (table) => [
+    index("balance_hold_workspace_id_state_idx").on(table.workspaceId, table.state),
+    index("balance_hold_state_created_at_idx").on(table.state, table.createdAt),
+    index("balance_hold_request_id_idx").on(table.requestId),
+  ],
+);
+
 // What a workspace paid for a partner runner that took its job (src/receipts.ts): one row per
 // runner, keyed by its request, written by ProviderRunner once the provider reports the runner's
 // usage as final, and never updated or deleted. The amount is the provider's billed seconds at
@@ -2488,6 +2634,9 @@ export const receipt = sqliteTable(
     microsPerMinute: integer("micros_per_minute").notNull(),
     // Millionths of a US dollar: billed seconds times the price a minute, rounded up.
     amountMicros: integer("amount_micros").notNull(),
+    // What the usage priced at before the charge was capped at the lease's hold or quoted rate.
+    // Null when no cap applied, so amount_micros is the uncapped price.
+    preCapMicros: integer("pre_cap_micros"),
     // The provider's start and end, from its usage report.
     usageStartedAt: integer("usage_started_at", { mode: "timestamp_ms" }),
     usageEndedAt: integer("usage_ended_at", { mode: "timestamp_ms" }),

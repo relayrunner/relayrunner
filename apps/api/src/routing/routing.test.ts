@@ -2007,10 +2007,38 @@ describe("decideRoute with a spend limit", () => {
       undefined,
       read,
     );
-    expect(read).toHaveBeenCalledWith("depot");
+    expect(read).toHaveBeenCalledWith("depot", false);
     expect(failed.runner === null && failed.reason).toContain(
       "acme has spent $250 on Depot this month, past its $200 limit",
     );
+  });
+
+  test("a one-time limit reads the spend since its reset and says the limit is reached", async () => {
+    const read = vi.fn(spent(10));
+    const once: RunnerOrder = {
+      steps: [{ key: "depot", spendLimit: { usd: 10, once: true } }, { key: "github" }],
+    };
+    const decision = await decideRoute(once, job, none, undefined, undefined, read);
+    expect(read).toHaveBeenCalledWith("depot", true);
+    expect(decision).toMatchObject({
+      step: "github",
+      skipped: [{ key: "depot", reason: "spend_limit", spend: { limitUsd: 10, once: true } }],
+    });
+    const failed = await decideRoute(
+      { steps: [once.steps[0]!] },
+      job,
+      none,
+      undefined,
+      undefined,
+      read,
+    );
+    expect(failed.runner === null && failed.reason).toContain(
+      "acme has spent $10 on Depot, reaching its $10 one-time limit",
+    );
+    const github = runnerOrderSchema.safeParse({
+      steps: [{ key: "github", spendLimit: { usd: 10, once: true } }],
+    });
+    expect(github.success).toBe(false);
   });
 
   test("only providers with list prices take a spend limit", () => {

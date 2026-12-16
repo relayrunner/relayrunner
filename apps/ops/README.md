@@ -29,7 +29,7 @@ Each operator gets 60 calls a minute.
 | ---------------- | ------------------------------------------------------------------------------------ |
 | `ops_status`     | Open health issues, dead letters in the last 24 hours, routing in the last 24 hours  |
 | `find_workspace` | Workspaces by id, slug, name or GitHub login, with members, machines and recent jobs |
-| `find_user`      | Users by id, email or name, with role and workspaces                                 |
+| `find_user`      | Users by id, email or name, with role, workspaces and GitHub login                   |
 | `install_health` | Broken workspace integrations: suspended Apps, rejected tokens, paused exports       |
 | `routing_health` | Routing across workspaces over 24 hours or 7 days (Admin › Routing)                  |
 | `job_trace`      | One routed run by job or run id: jobs, route decisions, machines and retries         |
@@ -43,17 +43,20 @@ Each operator gets 60 calls a minute.
 
 Each change takes two calls. The first only previews: it says what would change and returns a confirmation token. The second, with the same arguments and that token, applies it. The token is an HMAC of the operator, the tool and its exact arguments, and lasts 5 to 10 minutes, so an agent can only apply what the person saw. Every applied change goes in the `ops_audit` table (`apps/api/src/operator/ops-actions.ts`).
 
-| Tool                  | What it changes                                                                       |
-| --------------------- | ------------------------------------------------------------------------------------- |
-| `replay_dead_letter`  | Sends a webhook dead letter back through the webhook queue                            |
-| `discard_dead_letter` | Deletes a webhook dead letter                                                         |
-| `rerun_install_task`  | Queues an installation's signals refresh or a provider connection's usage sync        |
-| `set_operator`        | Grants or revokes a user's operator role (never your own)                             |
-| `pause_routing`       | Pauses a workspace's routing: its jobs run on their GitHub-hosted label until resumed |
-| `check_price_file`    | Runs the price check for one provider now                                             |
-| `set_feedback_status` | Marks feedback open, addressed or won't fix, for our records (the sender isn't told)  |
-| `set_flag`            | Turns a feature flag on or off for a workspace, a user, the operators or everyone     |
-| `reseal_secrets`      | Seals stored secrets again with the newest key, after a key rotation                  |
+| Tool                    | What it changes                                                                          |
+| ----------------------- | ---------------------------------------------------------------------------------------- |
+| `replay_dead_letter`    | Sends a webhook dead letter back through the webhook queue                               |
+| `discard_dead_letter`   | Deletes a webhook dead letter                                                            |
+| `rerun_install_task`    | Queues an installation's signals refresh or a provider connection's usage sync           |
+| `set_operator`          | Grants or revokes a user's operator role (never your own)                                |
+| `pause_routing`         | Pauses a workspace's routing: its jobs run on their GitHub-hosted label until resumed    |
+| `check_price_file`      | Runs the price check for one provider now                                                |
+| `set_feedback_status`   | Marks feedback open, addressed or won't fix, for our records (the sender isn't told)     |
+| `email_feedback_sender` | Emails the person who sent a piece of feedback, with replies going to the feedback inbox |
+| `set_flag`              | Turns a feature flag on or off for a workspace, a user, the operators or everyone        |
+| `reseal_secrets`        | Seals stored secrets again with the newest key, after a key rotation                     |
+
+`email_feedback_sender` is the only tool that writes to someone outside the team. The operator writes the message, and the email goes out from `EMAIL_FROM` on the sending domain with `FEEDBACK_EMAIL` as its reply-to (or a `reply_to` address the operator names, such as their own), quoting the summary of the feedback it answers (`apps/api/src/operator/feedback-reply.ts`). Anonymous crash reports have no address, and the audit log keeps every email sent, so the same email can't go out twice.
 
 All are D1 or R2 reads in `apps/api/src/operator/ops-lookups.ts` and the modules it names, sharing code with the Admin pages and the digest. None calls GitHub or the Router. The flag tools call Cloudflare Flagship's REST API with the `FLAGSHIP_API_TOKEN` secret ([docs/feature-flags.md](../../docs/feature-flags.md)).
 

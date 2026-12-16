@@ -4,7 +4,7 @@ import { FLAG_KEYS, type FlagKey } from "@relayrunner/api-types";
 import type { AppEnv } from "./app.ts";
 import type { Env } from "./env.ts";
 import { respondError } from "./errors.ts";
-import { isFlagOn, requireFlag } from "./flags.ts";
+import { isFlagOn, isWorkspaceFlagOn, requireFlag } from "./flags.ts";
 import { d1Session } from "./middleware/d1-session.ts";
 import { attachSession, requireUser } from "./middleware/session.ts";
 import { requireWorkspace } from "./middleware/workspace.ts";
@@ -118,6 +118,23 @@ describe("requireFlag", () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     expect((await get("/api/beta")).status).toBe(404);
     expect((await get("/api/beta", stubFlags(["beta"], true))).status).toBe(404);
+  });
+});
+
+describe("isWorkspaceFlagOn", () => {
+  test("asks Flagship with the workspace as the target, off when it fails", async () => {
+    const flags = stubFlags([BETA]);
+    expect(await isWorkspaceFlagOn({ FLAGS: flags }, BETA, "w1")).toBe(true);
+    expect(flags.getBooleanValue).toHaveBeenCalledWith(BETA, false, {
+      targetingKey: "w1",
+      workspaceId: "w1",
+    });
+    expect(await isWorkspaceFlagOn({ FLAGS: stubFlags([], true) }, BETA, "w1")).toBe(false);
+  });
+
+  test("follows FLAGS_ALL_ON with no binding", async () => {
+    expect(await isWorkspaceFlagOn({ FLAGS_ALL_ON: "on" }, BETA, "w1")).toBe(true);
+    expect(await isWorkspaceFlagOn({}, BETA, "w1")).toBe(false);
   });
 });
 

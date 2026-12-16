@@ -74,6 +74,25 @@ function sampleWorkspaceOrder(): RunnerOrderResponse {
       },
       isDefault: false,
     };
+  // A sign-up credit used up, then a monthly cap (?sample=once).
+  if (sample === "once")
+    return {
+      order: {
+        steps: [
+          { key: "machine" },
+          { key: "luxor", spendLimit: { usd: 5, once: true } },
+          { key: "depot", spendLimit: { usd: 50 } },
+          { key: "github" },
+        ],
+      },
+      isDefault: false,
+    };
+  // A partner provider step whose hold the balance doesn't cover (lib/sample/balance.ts).
+  if (sample === "low-balance")
+    return {
+      order: { steps: [{ key: "machine" }, { key: "mock" }, { key: "github" }] },
+      isDefault: false,
+    };
   if (sample === "enterprise" || sample === "personal")
     return { order: { steps: [{ key: "machine" }, { key: "github" }] }, isDefault: false };
   return {
@@ -143,7 +162,11 @@ export function sampleRouterConnections() {
   };
 }
 
-export function sampleProviderSpend(): { spend: ProviderSpend } {
+// The API's answer: this month's spend and each one-time limit's.
+export function sampleProviderSpend(): {
+  spend: ProviderSpend["month"];
+  totals: ProviderSpend["totals"];
+} {
   return {
     spend: {
       boat: 41.6,
@@ -162,6 +185,7 @@ export function sampleProviderSpend(): { spend: ProviderSpend } {
       instabox: 11.6,
       groundbox: 5.4,
     },
+    totals: { luxor: 6.2 },
   };
 }
 

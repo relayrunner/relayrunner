@@ -399,7 +399,6 @@ function RunnersPage() {
       {dialog}
       {othersDialog}
       <PageHeader
-        className="max-w-5xl"
         title="Runners"
         action={
           !machinesLoaded || (empty && others.length === 0) ? undefined : (
@@ -424,7 +423,7 @@ function RunnersPage() {
         )}
       </PageHeader>
       <TooltipProvider>
-        <div className="grid max-w-5xl gap-8">
+        <div className="grid gap-8">
           <SectionBoundary>
             {!othersDismissed && machinesLoaded && (
               <OtherMachinesBanner

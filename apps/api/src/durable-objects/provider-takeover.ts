@@ -33,7 +33,7 @@ import {
   takeoverRunnerName,
 } from "../routing/provider-takeover.ts";
 import { mintRepoFirst } from "../routing/repo-runner.ts";
-import { routedRun } from "../routing/retries.ts";
+import { missedRelay } from "../routing/retries.ts";
 import { jobContext } from "../routing/routing.ts";
 import {
   type ClaimedJob,
@@ -180,8 +180,9 @@ export class ProviderTakeover extends DurableObject<Env> {
       return job ? "picked_up" : "gone";
     }
     if (work.failed) {
-      const ended = await endJob(this.env, token, work, false);
-      return ended === "ended" ? this.toRerun(work) : ended;
+      const relay = await relayToRerun(this.env, work);
+      const ended = await endJob(this.env, token, work, false, relay !== null);
+      return ended === "ended" ? this.toRerun(work, relay) : ended;
     }
     // Only hosted providers get here: a sandbox provider's job is only taken over once it failed.
     const key = work.key as HostedProviderId;
@@ -194,7 +195,8 @@ export class ProviderTakeover extends DurableObject<Env> {
       );
       return "slow_start";
     }
-    const ended = await endJob(this.env, token, work, slow);
+    const relay = await relayToRerun(this.env, work);
+    const ended = await endJob(this.env, token, work, slow, relay !== null);
     if (ended === "took_other") {
       // GitHub offered the runner a job that queued since, not this one, and that job is re-run
       // once its run finishes (watchMistaken). A provider that can see the repo is likely busy
@@ -208,11 +210,15 @@ export class ProviderTakeover extends DurableObject<Env> {
     }
     if (ended !== "ended") return ended;
     await router.providerMissed(key, work.repositoryId);
-    return this.toRerun(work);
+    return this.toRerun(work, relay);
   }
 
-  private async toRerun(work: TakeoverWork) {
-    if (work.runAttempt >= MAX_TAKEOVER_ATTEMPT) return "ended_no_rerun";
+  // `relay`: the relay the ended job's message said would be re-run (null: none), kept so the
+  // re-run matches it. Left out when another job's takeover ended this one: found once the run
+  // finishes.
+  private async toRerun(work: TakeoverWork, relay?: { id: number } | null) {
+    if (work.runAttempt >= MAX_TAKEOVER_ATTEMPT || relay === null) return "ended_no_rerun";
+    if (relay) await this.ctx.storage.put("relay", relay.id);
     await this.ctx.storage.put("phase", "rerun" satisfies Phase);
     await this.ctx.storage.setAlarm(Date.now() + RERUN_POLL_MS);
     return "ended";
@@ -234,9 +240,10 @@ export class ProviderTakeover extends DurableObject<Env> {
       return error ? `rerun_refused: ${error}` : "rerun";
     }
     const db = createDb(this.env.DB);
-    const routed = await routedRun(db, work.repositoryId, work.runId, work.runAttempt);
-    // Several relays in one run: each would need its own re-run, so the job's message says why.
-    if (!routed) return "no_relay";
+    const kept = await this.ctx.storage.get<number>("relay");
+    const relay = kept ? { id: kept } : await relayToRerun(this.env, work);
+    // Several relays that routed jobs, or one that routed several: no single relay to re-run.
+    if (!relay) return "no_relay";
     const triggeredBy = await runAttemptTriggeringActor(
       token,
       work.repo,
@@ -252,7 +259,7 @@ export class ProviderTakeover extends DurableObject<Env> {
         runId: work.runId,
         runAttempt: work.runAttempt,
         jobId: work.jobId,
-        relayJobId: routed.relay.id,
+        relayJobId: relay.id,
         kind: "provider_missed",
         runner: "other",
         failedStep: work.key,
@@ -267,7 +274,7 @@ export class ProviderTakeover extends DurableObject<Env> {
     if (!record) return "already_retried";
     let error: string | null;
     try {
-      error = await rerunJob(token, work.repo, routed.relay.id);
+      error = await rerunJob(token, work.repo, relay.id);
     } catch (caught) {
       error = errorMessage(caught);
     }
@@ -298,7 +305,15 @@ export class ProviderTakeover extends DurableObject<Env> {
 // GitHub may offer another job on the same label instead, often one that queued a moment ago
 // while the stuck one waits on a provider runner GitHub already gave it. The runner can't hand a
 // claimed job back, so that one is failed too, saying so, and is re-run once its run finishes.
-async function endJob(env: Env, token: string, work: TakeoverWork, slow: boolean) {
+// The relay to re-run once the job is ended: the run's relays answered before it queued, so this
+// is known now.
+const relayToRerun = (env: Env, work: TakeoverWork) =>
+  work.runAttempt < MAX_TAKEOVER_ATTEMPT
+    ? missedRelay(createDb(env.DB), work.repositoryId, work.runId, work.runAttempt, work.label)
+    : Promise.resolve(null);
+
+// `rerun`: the relay will be re-run, so the job's message says so.
+async function endJob(env: Env, token: string, work: TakeoverWork, slow: boolean, rerun: boolean) {
   const db = createDb(env.DB);
   const [{ jit, scope }, version] = await Promise.all([
     mintRepoFirst(
@@ -333,8 +348,8 @@ async function endJob(env: Env, token: string, work: TakeoverWork, slow: boolean
       return "took_other";
     }
     const error = work.failed
-      ? sandboxFailedMessage(work.key as SandboxProviderId, work.failed)
-      : takeoverMessage(work.key as HostedProviderId, slow);
+      ? sandboxFailedMessage(work.key as SandboxProviderId, work.failed, rerun)
+      : takeoverMessage(work.key as HostedProviderId, slow, rerun);
     await client.complete(job, "failed", { error });
     return "ended";
   } finally {
@@ -355,13 +370,16 @@ async function endJob(env: Env, token: string, work: TakeoverWork, slow: boolean
 function isJob(job: ClaimedJob, work: TakeoverWork) {
   const context = jobContext(job.message.contextData);
   if (!context) return true;
-  const offered = job.message.jobDisplayName;
-  const sameName =
-    offered === work.jobName ||
-    offered.endsWith(` / ${work.jobName}`) ||
-    work.jobName.endsWith(` / ${offered}`);
-  return context.runId === work.runId && sameName;
+  return context.runId === work.runId && sameJobName(job.message.jobDisplayName, work.jobName);
 }
+
+// A called workflow's job is offered under its caller's name ("build / test").
+const sameJobName = (offered: string, name: string) =>
+  offered === name || offered.endsWith(` / ${name}`) || name.endsWith(` / ${offered}`);
+
+// GitHub can list a job a moment before it names the runner that took it.
+const MISTAKEN_LOOKUP_TRIES = 3;
+const MISTAKEN_LOOKUP_DELAY_MS = 5_000;
 
 // Starts a takeover that re-runs a job this one's runner ended by mistake. A routed job has its own
 // takeover already (or gets one, which replaces this), and that re-runs its relay instead. A job
@@ -370,8 +388,7 @@ async function watchMistaken(env: Env, token: string, work: TakeoverWork, job: C
   const context = jobContext(job.message.contextData);
   if (!context || context.runAttempt >= MAX_TAKEOVER_ATTEMPT) return;
   const runner = takeoverRunnerName(work.jobId);
-  const jobs = await attemptJobs(token, context.repo, context.runId, context.runAttempt);
-  const ended = jobs.find((other) => other.runner_name === runner);
+  const ended = await endedJob(token, context, runner, job.message.jobDisplayName);
   if (!ended) throw new Error(`no job of run ${context.runId} ran on ${runner}`);
   const repositoryId =
     context.repo === work.repo ? work.repositoryId : await repositoryIdOf(env, work, context.repo);
@@ -389,6 +406,25 @@ async function watchMistaken(env: Env, token: string, work: TakeoverWork, job: C
     failed: undefined,
     mistaken: true,
   });
+}
+
+// The job this takeover's runner ended: the one GitHub says ran on it or, while GitHub names no
+// runner yet, the only one with the offered name. Looked up again a few times before giving up.
+async function endedJob(
+  token: string,
+  context: { repo: string; runId: number; runAttempt: number },
+  runner: string,
+  offered: string,
+) {
+  for (let tries = 1; ; tries++) {
+    const jobs = await attemptJobs(token, context.repo, context.runId, context.runAttempt);
+    const named = jobs.filter((other) => !other.runner_name && sameJobName(offered, other.name));
+    const ended =
+      jobs.find((other) => other.runner_name === runner) ??
+      (named.length === 1 ? named[0] : undefined);
+    if (ended || tries >= MISTAKEN_LOOKUP_TRIES) return ended ?? null;
+    await new Promise((resolve) => setTimeout(resolve, MISTAKEN_LOOKUP_DELAY_MS));
+  }
 }
 
 // The runner may be registered on the org, so GitHub can offer it another repo's job.

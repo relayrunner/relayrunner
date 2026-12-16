@@ -35,7 +35,7 @@ with:
 ```
 
 - **A provider with nothing that fits is skipped**, such as one with no macOS runners, or GitHub-hosted for a job that needs more than its standard runners. The Activity page says why.
-- **GitHub-hosted counts its standard runners only:** 2 vCPU on private repos and 4 on public ones for Linux, Arm and Windows, and 3 for macOS. Name a larger runner's label in `github` to use it.
+- **GitHub-hosted counts its standard runners only:** 2 vCPU on private repos and 4 on public ones for Linux, Arm, Windows and Windows Arm (`windows-11-arm`), 3 for macOS and 4 for Intel macOS (`macos-15-intel`). Name a larger runner's label in `github` to use it.
 - **A machine running jobs in a VM** fits when the VM's size meets `cpus`.
 - **Shape inputs need relay.yml 1.0.0 or later**, which `@v1` follows.
 
@@ -73,6 +73,7 @@ Any input can say `auto` instead of a label. The Router then picks that provider
 | `flamewill`  | none    | One FlameWill label, such as `flamewill-4vcpu-16gb-ubuntu-2404`. Linux Arm only, organizations' repos only.                                                                                                  |
 | `homemade`   | none    | One Homemade label, such as `homemade-small`. Organizations' repos only.                                                                                                                                     |
 | `jog`        | none    | One Jog label, such as `jog-4vcpu` or `jog-max`. Private repos only.                                                                                                                                         |
+| `heaven`     | none    | A Heaven label, such as `heaven-4vcpu-ubuntu-2404`: 2, 4, 8 or 16 vCPU.                                                                                                                                      |
 | `runs-on`    | none    | One RunsOn label, such as `runs-on=${{ github.run_id }}/runner=2cpu-linux-x64`.                                                                                                                              |
 
 ## Auto sizes

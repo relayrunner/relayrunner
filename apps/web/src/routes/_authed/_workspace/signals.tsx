@@ -78,11 +78,11 @@ function SignalsPage() {
 
   return (
     <section>
-      <PageHeader className="max-w-4xl" title="Signals">
+      <PageHeader title="Signals">
         What makes your CI slow, costly or busier than it needs to be, and where. Updated every
         hour. <ExternalLink href={SIGNALS_DOCS}>How signals work</ExternalLink>
       </PageHeader>
-      <div className="grid max-w-4xl gap-10">
+      <div className="grid gap-10">
         <div className="grid gap-4">
           <TimeRangePicker
             {...(filtered ? FILTERED_RANGES : RANGES)}

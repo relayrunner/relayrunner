@@ -47,7 +47,7 @@ Removing a machine in the dashboard revokes its token straight away.
 
 ## The CLI's agent sign-in
 
-`relayrunner order` signs in as an agent, apart from the machine's token, and keeps its sign-in in `~/.relayrunner/agent.json`, readable only by you. It reads the workspaces you picked, and changes settings only while **Allow changes** is on for it in Settings › Agents. Every change it makes is in Activity, and disconnecting it there ends the sign-in.
+`relayrunner order` and `relayrunner jobs --workspace` sign in as an agent, apart from the machine's token, and keeps its sign-in in `~/.relayrunner/agent.json`, readable only by you. It reads the workspaces you picked, and changes settings only while **Allow changes** is on for it in Settings › Agents. Every change it makes is in Activity, and disconnecting it there ends the sign-in.
 
 A job that runs on the machine itself can read that file too. On an Intel Mac, or a Linux machine without the sandbox, signing in says so. On a runner like that, leave Allow changes off, or sign in from another computer.
 

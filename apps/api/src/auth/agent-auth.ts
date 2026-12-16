@@ -355,10 +355,13 @@ const AGENT_ROUTES: RegExp[] = [
   // The person's own email choices, limited to the grant's workspaces (routes/me.ts).
   /^\/api\/me\/notifications$/,
   /^\/api\/workspaces\/current$/,
-  /^\/api\/workspaces\/[^/]+\/(runner-order|router-setup|auto-jobs|retry-settings|ai|provider-health|route-outcomes|unroutable)$/,
+  /^\/api\/workspaces\/[^/]+\/(runner-order|router-setup|auto-jobs|retry-settings|ai|provider-health|route-outcomes|unroutable|spend-totals)$/,
   /^\/api\/machines$/,
   /^\/api\/runs$/,
   /^\/api\/runs\/\d+\/\d+\/\d+\/(jobs|failures)$/,
+  // The workspace's jobs and one job with its steps and failure, for `relayrunner jobs --workspace`.
+  /^\/api\/jobs$/,
+  /^\/api\/jobs\/\d+$/,
   /^\/api\/activity$/,
   /^\/api\/usage$/,
   /^\/api\/usage\/(checks|actions|breakdown|pull-requests)$/,
@@ -381,7 +384,10 @@ const AGENT_WRITE_ROUTES: Record<string, RegExp[]> = {
     /^\/api\/machines\/[^/]+\/sharing$/,
     /^\/api\/me\/notifications\/[^/]+$/,
   ],
-  POST: [/^\/api\/machines\/[^/]+\/(pause|resume)$/],
+  POST: [
+    /^\/api\/machines\/[^/]+\/(pause|resume)$/,
+    /^\/api\/workspaces\/[^/]+\/spend-totals\/[a-z0-9-]+\/reset$/,
+  ],
   DELETE: [/^\/api\/workspaces\/[^/]+\/runner-order$/],
 };
 

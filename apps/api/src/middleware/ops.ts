@@ -16,7 +16,7 @@ import { waitUntil } from "./session.ts";
  * The operator MCP server's routes (routes/ops.ts). apps/ops forwards the caller's OAuth access
  * token, which must be one Better Auth issued for OPS_MCP_URL (on either host): tokens for the
  * public MCP server (and dashboard sessions) don't open these routes. Its user must be an operator, read from D1 on
- * every call, so revoking operator on /admin/users takes effect at once. Sets c.var.db and c.var.operator.
+ * every call, so revoking operator on /admin/users takes effect at once. Sets c.var.db, c.var.auth and c.var.operator.
  */
 export const requireOpsOperator = createMiddleware<AppEnv>(async (c, next) => {
   const audience = opsResourceUrls(c.env);
@@ -30,6 +30,7 @@ export const requireOpsOperator = createMiddleware<AppEnv>(async (c, next) => {
   if (!(await isOperatorId(db, claims.sub!))) throw new AppError("FORBIDDEN");
   annotate({ "user.id": claims.sub });
   c.set("db", db);
+  c.set("auth", auth);
   c.set("operator", { id: claims.sub! });
   await next();
 });

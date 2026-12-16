@@ -5,10 +5,11 @@
  * apply only with the preview's confirmation token (operator/ops-actions.ts).
  */
 import { AppError } from "@relayrunner/errors";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../app.ts";
 import { schema } from "../db/index.ts";
+import { userGitHubToken } from "../github/installations.ts";
 import { requireOpsOperator } from "../middleware/ops.ts";
 import { routingReport } from "../operator/admin-routing.ts";
 import {
@@ -94,6 +95,11 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   return parsed.data;
 }
 
+// The operator's own GitHub token, read only if a login must be looked up. Null when
+// it can't be had: the answer then gives GitHub account ids only.
+const operatorGitHubToken = (c: Context<AppEnv>) => () =>
+  userGitHubToken(c.var.auth, c.var.db, c.var.operator.id).catch(() => null);
+
 export const opsRoutes = new Hono<AppEnv>()
   .use("*", requireOpsOperator)
   // Who is calling: apps/ops checks this first, and rate-limits by it.
@@ -102,7 +108,9 @@ export const opsRoutes = new Hono<AppEnv>()
   .get("/workspaces", async (c) =>
     c.json(await findWorkspaces(c.var.db, parse(Search, c.req.query()).q)),
   )
-  .get("/users", async (c) => c.json(await findUsers(c.var.db, parse(Search, c.req.query()).q)))
+  .get("/users", async (c) =>
+    c.json(await findUsers(c.var.db, parse(Search, c.req.query()).q, operatorGitHubToken(c))),
+  )
   .get("/integrations", async (c) => c.json(await installHealth(c.var.db)))
   .get("/routing", async (c) => c.json(await routingReport(c.env, c.var.db, c.req.query("range"))))
   .get("/trace", async (c) => {
@@ -122,7 +130,9 @@ export const opsRoutes = new Hono<AppEnv>()
     );
   })
   .get("/feedback", async (c) =>
-    c.json(await listFeedback(c.env, c.var.db, parse(Feedback, c.req.query()))),
+    c.json(
+      await listFeedback(c.env, c.var.db, parse(Feedback, c.req.query()), operatorGitHubToken(c)),
+    ),
   )
   // New feedback after a cursor, for the operator server's `feedback.received` event.
   .get("/feedback/events", async (c) => {

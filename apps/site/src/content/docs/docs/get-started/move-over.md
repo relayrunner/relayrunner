@@ -15,7 +15,7 @@ npx relayrunner init
 
 It sorts every job into three groups and lets you pick from the first:
 
-- **Ready.** The job uses a plain GitHub-hosted label (`ubuntu-*`, `macos-*`) or a hosted provider's label, such as `blacksmith-*` or `depot-*`. Warnings flag what to check first, such as a job that needs Docker when your machine doesn't run jobs in a VM.
+- **Ready.** The job uses a plain GitHub-hosted label (`ubuntu-*`, `macos-*`, `windows-*`) or a hosted provider's label, such as `blacksmith-*` or `depot-*`. Warnings flag what to check first, such as a job that needs Docker when your machine doesn't run jobs in a VM.
 - **Already routed.** The job already runs where a relay sends it.
 - **Skipped, with the reason.** See below.
 
@@ -79,7 +79,7 @@ Push the change. The check keeps its name in GitHub, so required checks and bran
 - **Jobs pinned to a label list or runner group**, such as `runs-on: [self-hosted, m1, macmini]`. The relay falls back to one label, so to route one by hand, pick what kind of machine may take it (`machine: macOS, ARM64`) and a hosted label for when none is free.
 - **Matrix jobs.** One relay answers one job, so it can't serve every leg of a matrix.
 - **Reusable workflows.** They choose their own runner.
-- **Windows jobs**, and jobs on a single `self-hosted` label.
+- **Jobs on a single `self-hosted` label.**
 
 ## Public repos
 

@@ -5,10 +5,12 @@
 // minutes limit (minutes-rule.ts) is opt-in and billing lags, so the Router also watches for the
 // refusal itself: one refused job skips the GitHub step for that account (Router.githubRefused),
 // a trial job goes through after the same waits as an unhealthy hosted runner type
-// (provider-health.ts), and a new billing month starts clean.
+// (provider-health.ts), and a new billing month starts clean. Standard runners cost public repos
+// nothing, so a public repo's job on one never waits out, or uses up the trial of, a refusal.
 
 import { FIRST_BACKOFF_MS, MAX_BACKOFF_MS, trialDue } from "./provider-health.ts";
-import type { WalkOrder } from "./routing.ts";
+import { isStandardGitHubLabel } from "../providers/catalog/cloud-providers.ts";
+import type { RouteRequest, WalkOrder } from "./routing.ts";
 
 // What GitHub's annotation on a refused job says.
 const REFUSAL = /spending limit needs to be increased|recent account payments have failed/i;
@@ -16,13 +18,23 @@ const REFUSAL = /spending limit needs to be increased|recent account payments ha
 /** Whether a job's annotations say GitHub refused to start it for the account's billing. */
 export const billingRefused = (messages: string[]) => messages.some((m) => REFUSAL.test(m));
 
+/** Whether GitHub runs the job for free, whatever the account's billing: a public repo's standard runner. */
+export const freeOnGitHub = (job: Pick<RouteRequest, "private" | "github">) =>
+  !job.private &&
+  job.github.length > 0 &&
+  job.github.every((label) => isStandardGitHubLabel(label.toLowerCase()));
+
 // A trial job GitHub hasn't refused after this long means GitHub takes jobs again. Refusals come
 // seconds after a job queues.
 export const REFUSAL_TRIAL_MS = 10 * 60_000;
 
-/** An account GitHub refuses jobs for, in its workspace's Router, by installation id. */
-export interface GitHubRefusal {
-  // When GitHub first refused a job, after the last time it took them.
+/**
+ * Jobs refused for billing, in a workspace's Router: an account GitHub refuses jobs for (by
+ * installation id), or a hosted provider refusing them at the spend limit set there
+ * (provider-spend-limits.ts).
+ */
+export interface Refusal {
+  // When the first job was refused, after the last time jobs went through.
   at: number;
   // When the next trial job may go.
   retryAt: number;
@@ -32,14 +44,10 @@ export interface GitHubRefusal {
 }
 
 /** How long GitHub steps skip the account's jobs: since when, and when the next trial goes. */
-export type RefusedWindow = Pick<GitHubRefusal, "at" | "retryAt">;
+export type RefusedWindow = Pick<Refusal, "at" | "retryAt">;
 
-/** The state after GitHub refused a job that queued at `queuedAt`. */
-export function noteRefusal(
-  state: GitHubRefusal | undefined,
-  queuedAt: number,
-  now: number,
-): GitHubRefusal {
+/** The state after a job that queued at `queuedAt` was refused. */
+export function noteRefusal(state: Refusal | undefined, queuedAt: number, now: number): Refusal {
   if (!state)
     return { at: now, retryAt: now + FIRST_BACKOFF_MS, backoffMs: FIRST_BACKOFF_MS, trialAt: null };
   // The trial was refused too: wait longer. Other refusals are jobs from before the skip.
@@ -51,18 +59,19 @@ export function noteRefusal(
 }
 
 /**
- * What a pick does with the GitHub step: take the job, take it as the trial, or skip it. `forget`:
- * a trial went through unrefused, or a new billing month brought new included minutes.
+ * What a pick does with a refusing step: take the job, take it as the trial, or skip it. `forget`:
+ * a trial went through unrefused, or (with `cycleStart`, GitHub's) a new billing month brought new
+ * included minutes.
  */
 export type RefusalGate = "ok" | "forget" | "trial" | RefusedWindow;
 
 export function refusalGate(
-  state: GitHubRefusal | undefined,
+  state: Refusal | undefined,
   now: number,
-  cycleStart: number,
+  cycleStart?: number,
 ): RefusalGate {
   if (!state) return "ok";
-  if (state.at < cycleStart) return "forget";
+  if (cycleStart !== undefined && state.at < cycleStart) return "forget";
   if (state.trialAt !== null && now - state.trialAt >= REFUSAL_TRIAL_MS) return "forget";
   if (state.trialAt === null && trialDue(state, now)) return "trial";
   const retryAt = state.trialAt === null ? state.retryAt : state.trialAt + REFUSAL_TRIAL_MS;

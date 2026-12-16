@@ -11,7 +11,8 @@
  */
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "../db/index.ts";
-import { schema } from "../db/index.ts";
+import { prepare, schema } from "../db/index.ts";
+import { costDayFlush } from "../ingest/cost-days.ts";
 import type { Env } from "../env.ts";
 import { deleteInstallation } from "../github/github-app.ts";
 import { removeRoutingLabel } from "../machines/machines.ts";
@@ -101,9 +102,21 @@ export async function forgetInstallation(env: Env, db: Db, installationId: numbe
       .where(eq(schema.machine.workspaceId, workspace.id));
     await forgetWorkspaces(env, db, [workspace.id], machines);
   }
-  await db
-    .delete(schema.githubInstallation)
-    .where(eq(schema.githubInstallation.id, installationId));
+  await deleteInstallations(db, [installationId]);
+}
+
+// Deletes installations, which cascades to their jobs, workspaces and everything under them.
+// Each one's un-rolled job costs go to cost_day in the same batch first, so its spend history
+// outlives it (src/ingest/cost-days.ts).
+async function deleteInstallations(db: Db, ids: number[]) {
+  if (!ids.length) return;
+  await db.$client.batch([
+    ...ids.map((id) => costDayFlush(db, id)),
+    prepare(
+      db,
+      db.delete(schema.githubInstallation).where(inArray(schema.githubInstallation.id, ids)),
+    ),
+  ]);
 }
 
 // Closes machine sockets and wipes the Durable Objects nothing will call again, clears sessions'
@@ -123,13 +136,14 @@ async function forgetWorkspaces(
     .update(schema.session)
     .set({ activeWorkspaceId: null })
     .where(inArray(schema.session.activeWorkspaceId, workspaceIds));
-  const installations = db
+  const installations = await db
     .select({ id: schema.workspace.installationId })
     .from(schema.workspace)
     .where(inArray(schema.workspace.id, workspaceIds));
-  await db
-    .delete(schema.githubInstallation)
-    .where(inArray(schema.githubInstallation.id, installations));
+  await deleteInstallations(
+    db,
+    installations.map((row) => row.id).filter((id): id is number => id !== null),
+  );
 }
 
 export type DeleteUserResult =

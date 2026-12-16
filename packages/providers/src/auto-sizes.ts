@@ -155,6 +155,10 @@ const LABELS: Partial<Record<ProviderId, Sized>> = {
     sizes: [2, 4, 8, 16, 32],
     label: (n) => `jog-${n}vcpu`,
   },
+  heaven: {
+    sizes: [2, 4, 8, 16],
+    label: (n) => `heaven-${n}vcpu-ubuntu-2404`,
+  },
   // GitHub's standard runners. Bigger ones are larger runners each org names itself. Pinned to
   // Ubuntu 24.04 like the other providers: ubuntu-latest moved to 26.04 in November 2026, and a job
   // shouldn't change image when it moves between providers.
@@ -219,13 +223,23 @@ const OTHER_LABELS: Partial<Record<ShapePlatform, Partial<Record<ProviderId, Siz
     },
     github: one(3, "macos-latest"),
   },
+  // Only GitHub sells these two to every account. Without them a relay that asks for Windows Arm
+  // or Intel macOS has no hosted runner at all, only a machine.
+  "windows-arm": {
+    github: one(2, "windows-11-arm"),
+  },
+  "macos-intel": {
+    github: one(4, "macos-15-intel"),
+  },
 };
 
-// GitHub gives public repos bigger standard runners: 4 vCPU on Linux, Linux Arm and Windows.
+// GitHub gives public repos bigger standard runners: 4 vCPU on Linux, Linux Arm and Windows (x64
+// and Arm).
 const GITHUB_PUBLIC: Partial<Record<ShapePlatform, Sized>> = {
   linux: { sizes: [1, 4], label: (n) => (n === 1 ? "ubuntu-slim" : "ubuntu-24.04") },
   arm: one(4, "ubuntu-24.04-arm"),
   windows: one(4, "windows-latest"),
+  "windows-arm": one(4, "windows-11-arm"),
 };
 
 function sizedFor(provider: string, platform: ShapePlatform, publicRepo: boolean) {

@@ -1,5 +1,23 @@
 # relayrunner
 
+## 0.35.0
+
+### Minor Changes
+
+- a1056e9: `relayrunner init` recognises Heaven labels and keeps them as a job's fallback.
+
+## 0.34.0
+
+### Minor Changes
+
+- 987eea7: `relayrunner init` routes Windows jobs (`windows-*` and hosted providers' Windows labels) to Windows machines, with `os: windows`.
+
+## 0.33.0
+
+### Minor Changes
+
+- bd62be2: `relayrunner jobs --workspace` lists every job in a workspace, wherever it ran, with the runner it ran on. `relayrunner jobs <id> --workspace` shows one of them with its steps and why it failed. It uses the same sign-in as `relayrunner order`, and takes `--workspace ID` when that sign-in covers several workspaces.
+
 ## 0.32.0
 
 ### Minor Changes

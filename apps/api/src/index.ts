@@ -8,7 +8,7 @@ import { createDb, type Db } from "./db/index.ts";
 import type { Env } from "./env.ts";
 import { purgeOldJobTimings } from "./ingest/job-timings.ts";
 import { rebuildJobCounts } from "./ingest/job-counts.ts";
-import { rebuildRunnerWaits } from "./ingest/runner-waits.ts";
+import { rebuildRunnerWaits, RUNNER_WAITS_HOUR } from "./ingest/runner-waits.ts";
 import { loadCatalog } from "./providers/catalog/provider-catalog.ts";
 import { sendOperatorDigests } from "./operator/operator-digest.ts";
 import { enqueueWeeklyDigests } from "./reports/weekly-digest.ts";
@@ -26,6 +26,7 @@ import { sweepUnroutable } from "./alerts/routing-issues.ts";
 import { sweepRunners } from "./alerts/runner-issues.ts";
 import { alertWorkspaces } from "./alerts/workspace-alerts.ts";
 import { sweepPicks } from "./routing/pick-sweep.ts";
+import { settleUnfinishedJobs } from "./ingest/unfinished-jobs.ts";
 import { enqueueSignalRollups } from "./reports/signals.ts";
 import { sweepProviderHealth } from "./routing/provider-health.ts";
 import {
@@ -42,6 +43,7 @@ import {
 import { handleJobLogBatch, JOB_LOG_QUEUE, type JobLogMessage } from "./telemetry/logs.ts";
 import { handleWebhookBatch } from "./ingest/webhook-queue.ts";
 import { wellKnown } from "./auth/well-known.ts";
+import { sweepHolds } from "./holds.ts";
 
 export { ContainerRunner } from "./durable-objects/container-runner.ts";
 export { BlacksmithSyncer } from "./durable-objects/blacksmith-syncer.ts";
@@ -60,7 +62,7 @@ export { EvaluationWorkflow } from "./workflows/evaluation.ts";
 // Match the second, third and fourth entries of triggers.crons in wrangler.jsonc.
 const USAGE_CRON = "*/15 * * * *";
 const PRICE_CRON = "30 6 * * *";
-const DIGEST_CRON = "0 13 * * *";
+const DIGEST_CRON = "20 13 * * *";
 
 // The 15-minute cron's workspace checks, then the health alerts that are due. The checks finish
 // first, so a runner that came back online stays quiet.
@@ -73,7 +75,7 @@ function healthAlertTasks(env: Env, db: Db, at: Date) {
     ...checks,
     sendHealthAlerts: Promise.allSettled(Object.values(checks))
       .then(() => sendHealthAlerts(env, at))
-      .then((alerts) => alertWorkspaces(env, db, alerts)),
+      .then((alerts) => alertWorkspaces(env, db, alerts, at)),
   };
 }
 
@@ -98,7 +100,8 @@ export default {
   },
   // Every 15 minutes: queue a read of each org's Actions usage from GitHub billing (#116), rescue
   // stuck relay jobs, queue a sweep for leftover pick runners, end routed jobs the Router lost
-  // track of (src/routing/pick-sweep.ts), check which hosted provider runner types stopped picking up jobs
+  // track of (src/routing/pick-sweep.ts), ask GitHub about jobs whose finishing webhook never came
+  // (src/ingest/unfinished-jobs.ts), check which hosted provider runner types stopped picking up jobs
   // (src/routing/provider-health.ts), and post the
   // window's rolled-up operator pings to Slack (src/operator/operator-pings.ts) and its product events to PostHog
   // (src/operator/product-events.ts), check shared runners and unroutable jobs for their
@@ -107,7 +110,8 @@ export default {
   // which orgs installed the Spend App (src/github/spend-app.ts) and which enterprises installed the App
   // (src/github/enterprise.ts), and queue a sync of each connected
   // provider account and drop its old usage (src/providers/connections/provider-sync.ts), drop expired cached AI
-  // answers (src/ingest/retention.ts), and queue each installation's
+  // answers (src/ingest/retention.ts), release balance holds no lease closed (src/holds.ts),
+  // and queue each installation's
   // signals (src/reports/signals.ts), and save new actions/runner releases (src/machines/runner-releases.ts). Daily: check providers' price pages
   // (src/providers/prices/price-check.ts), post the operator digests to Slack (src/operator/operator-digest.ts),
   // and on Mondays queue each workspace's weekly CI digest email (src/reports/weekly-digest.ts).
@@ -121,6 +125,7 @@ export default {
           ...healthAlertTasks(env, db, at),
           pollActionsUsage: pollActionsUsage(env, at),
           sweepPicks: sweepPicks(env),
+          settleUnfinishedJobs: settleUnfinishedJobs(env, at.getTime()),
           sendOperatorPings: sendOperatorPings(env, at),
           pingOutsizedWorkspaces: pingOutsizedWorkspaces(env, db, at),
           sendProductEvents: sendProductEvents(env, at),
@@ -137,7 +142,10 @@ export default {
               checkDeadLetterGrowth: checkDeadLetterGrowth(env),
               purgeOldJobTimings: purgeOldJobTimings(db, at.getTime(), archive),
               rebuildJobCounts: rebuildJobCounts(db, at.getTime()),
-              rebuildRunnerWaits: rebuildRunnerWaits(db, at.getTime()),
+              // Rebuilds whole days before today, so once a day is enough.
+              ...(at.getUTCHours() === RUNNER_WAITS_HOUR && {
+                rebuildRunnerWaits: rebuildRunnerWaits(db, at.getTime()),
+              }),
               purgeOldWorkflowRuns: purgeOldWorkflowRuns(db, at.getTime(), archive),
               purgeOldActivity: purgeOldActivity(db),
               syncSpendInstallations: syncSpendInstallations(env, at),
@@ -145,6 +153,7 @@ export default {
               syncProviderConnections: syncProviderConnections(env),
               purgeOldProviderUsage: purgeOldProviderUsage(db, at),
               purgeExpiredAiAnswers: purgeExpiredAiAnswers(db, at.getTime()),
+              sweepHolds: sweepHolds(db, at.getTime()),
               enqueueSignalRollups: enqueueSignalRollups(env),
               checkIntegrations: checkIntegrations(env, db, at),
               syncRunnerReleases: releasesToken(env, db).then((token) =>

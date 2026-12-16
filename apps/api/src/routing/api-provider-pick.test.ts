@@ -23,16 +23,11 @@ const account = {
   key: "k",
   customer: "cus_1",
 };
-const scope = { kind: "repo" as const, repo: "acme/app" };
 
 describe("apiProviderPick", () => {
   let env: Env;
   let db: Db;
-  let deps: ApiPickDeps & {
-    start: ReturnType<typeof vi.fn>;
-    removeRunner: ReturnType<typeof vi.fn>;
-    mint: ReturnType<typeof vi.fn>;
-  };
+  let deps: ApiPickDeps & { route: ReturnType<typeof vi.fn> };
 
   beforeEach(async () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
@@ -40,85 +35,56 @@ describe("apiProviderPick", () => {
     env = await createTestEnv();
     db = createDb(env.DB);
     deps = {
-      token: async () => "ghs_test",
       account: async () => account,
-      mint: vi.fn(async () => ({
-        scope,
-        jit: { runnerId: 5, encodedJitConfig: "jit" },
-      })),
-      start: vi.fn(),
-      removeRunner: vi.fn(async () => undefined),
+      route: vi.fn(async () => ({ ok: true as const })),
       backoff: new ProviderBackoff(),
     } as never;
   });
 
-  test("answers the label once the label's runner object says the provider accepted", async () => {
-    deps.start.mockResolvedValue({ ok: true, rate: "mock-2vcpu-linux" });
-
+  test("answers the label once its ProviderRunner keeps the route, without asking the provider", async () => {
     const pick = await apiProviderPick(env, db, "mock", job, 2, deps);
 
     expect(pick).toMatch(/^relayrunner-mock-2cpu-[0-9a-f]{12}$/);
-    expect(deps.mint.mock.calls[0]![2]).toEqual({ name: pick, labels: [pick] });
-    expect(deps.start).toHaveBeenCalledWith(
-      expect.objectContaining({
-        label: pick,
-        provider: "mock",
-        cpus: 2,
-        runId: 100,
-      }),
-      { runnerId: 5, scope, jitConfig: "jit" },
+    expect(deps.route).toHaveBeenCalledWith(
+      expect.objectContaining({ label: pick, provider: "mock", cpus: 2, runId: 100 }),
     );
-    expect(deps.removeRunner).not.toHaveBeenCalled();
   });
 
-  test("skips the step when the provider refuses, and drops the runner", async () => {
-    deps.start.mockResolvedValue({
-      ok: false,
-      refused: { outcome: "full", code: "at_capacity" },
+  test("a route that can't be kept skips the step", async () => {
+    deps.route.mockResolvedValue({ ok: false, refused: { outcome: "balance_low" } });
+    expect(await apiProviderPick(env, db, "mock", job, 2, deps)).toEqual({
+      refused: { outcome: "balance_low" },
     });
-
-    const pick = await apiProviderPick(env, db, "mock", job, 2, deps);
-
-    expect(pick).toEqual({ refused: { outcome: "full", code: "at_capacity" } });
-    expect(deps.removeRunner).toHaveBeenCalledWith("ghs_test", scope, 5);
+    deps.route.mockRejectedValue(new Error("object reset"));
+    expect(await apiProviderPick(env, db, "mock", job, 2, deps)).toEqual({
+      refused: { outcome: "failed", code: "route_failed" },
+    });
   });
 
-  test("skips the step when the runner object can't be reached", async () => {
-    deps.start.mockRejectedValue(new Error("object reset"));
+  test("skips the step without routing when the balance can't cover the hold", async () => {
+    deps.fits = vi.fn(async () => false);
 
     expect(await apiProviderPick(env, db, "mock", job, 2, deps)).toEqual({
-      refused: { outcome: "failed", code: "start_failed" },
+      refused: { outcome: "balance_low" },
     });
-    expect(deps.removeRunner).toHaveBeenCalled();
+    expect(deps.fits).toHaveBeenCalledWith("mock", job.workspaceId);
+    expect(deps.route).not.toHaveBeenCalled();
   });
 
-  test("never asks a provider RelayRunner has no key for", async () => {
+  test("never routes to a provider RelayRunner has no key for", async () => {
     deps.account = async () => null;
 
     expect(await apiProviderPick(env, db, "mock", job, 2, deps)).toBeNull();
-    expect(deps.mint).not.toHaveBeenCalled();
+    expect(deps.route).not.toHaveBeenCalled();
   });
 
-  test("skips the step without asking when GitHub won't mint a runner", async () => {
-    deps.mint.mockRejectedValue(new Error("403"));
-
-    expect(await apiProviderPick(env, db, "mock", job, 2, deps)).toEqual({
-      refused: { outcome: "failed", code: "runner_unavailable" },
-    });
-    expect(deps.start).not.toHaveBeenCalled();
-  });
-
-  test("stops asking a provider that keeps not answering, without minting", async () => {
-    deps.start.mockResolvedValue({
-      ok: false,
-      refused: { outcome: "no_answer" },
-    });
-    for (let i = 0; i < 3; i++) await apiProviderPick(env, db, "mock", job, 2, deps);
+  test("skips a provider that's backing off, without routing", async () => {
+    for (let i = 0; i < 3; i++) deps.backoff.record("mock", { outcome: "no_answer" });
 
     expect(await apiProviderPick(env, db, "mock", job, 2, deps)).toEqual({
       refused: { outcome: "failed", code: "backing_off" },
     });
-    expect(deps.mint).toHaveBeenCalledTimes(3);
+    expect(deps.route).not.toHaveBeenCalled();
   });
 });
 

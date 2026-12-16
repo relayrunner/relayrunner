@@ -9,9 +9,11 @@ import {
   type LabelJob,
   type MintedRunner,
   mintLabelRunner,
+  type RouteAnswer,
   type StartAnswer,
   startRefusal,
 } from "../routing/api-provider-pick.ts";
+import type { ProviderRefusal } from "../routing/routing.ts";
 import { takeoverName } from "../routing/provider-takeover.ts";
 import { memoryFor, SANDBOX_TIMEOUT_MS } from "../routing/sandbox-runner.ts";
 import {
@@ -25,14 +27,26 @@ import {
   startRunner,
 } from "../sandboxes/provider-api.ts";
 import { recordRequest, updateRequest } from "../sandboxes/provider-api-store.ts";
+import { dayOf, sellPrice } from "@relayrunner/providers";
 import {
+  chargeMicros,
   type FinalUsage,
   finalUsage,
   githubAccountOf,
   type JobEvidence,
   receiptRow,
-  writeReceipt,
+  insertReceipt,
 } from "../receipts.ts";
+import {
+  closeHold,
+  closeHoldQuery,
+  holdAmount,
+  linkHold,
+  placeHold,
+  routeHoldId,
+  USAGE_FOR_MS,
+} from "../holds.ts";
+import { insertPurchase, purchaseRow } from "../purchases.ts";
 import type { SandboxSpec } from "../sandboxes/adapter.ts";
 
 // A runner the provider accepted has this long to come online in GitHub with its job. A label with
@@ -57,14 +71,13 @@ const CANCEL_FOR_MS = 24 * 60 * 60_000;
 // A cancel for a start the provider never answered treats "no such runner" as final only after
 // this long: past the JIT config's 5-minute expiry, so a slow start can't still land.
 const UNANSWERED_SETTLES_MS = 10 * 60_000;
-// Usage is read 30 s after the runner is done, every 5 minutes for an hour, then hourly, until the
-// provider says it's final: for a day, or for a week for a runner that took its job and is charged
-// from it. Usage that never turns final charges nothing and is logged for an operator.
+// Usage is read 30 s after the runner is done, every 5 minutes for an hour, then hourly, for up to
+// a week, until the provider says it's final. Every runner is read until then, since the provider
+// bills us for runners that never took a job too. Usage that never turns final records nothing
+// and is logged for an operator.
 const USAGE_FIRST_MS = 30_000;
-const USAGE_FOR_MS = 24 * 60 * 60_000;
-const CHARGED_USAGE_FOR_MS = 7 * 24 * 60 * 60_000;
-// A receipt is retried with the cancel's backoff until it lands, and logged as an error for an
-// operator once it has failed for this long.
+// The purchase and receipt are retried with the cancel's backoff until they land, and logged as an
+// error for an operator once they have failed for this long.
 const RECEIPT_ALERT_MS = 24 * 60 * 60_000;
 
 /** The job GitHub queued on the label, from its webhook. */
@@ -114,7 +127,8 @@ interface Request {
     unanswered?: true;
   };
   usage?: { doneAt: number; nextAt: number; tries: number; last?: string };
-  // A receipt to write, from the provider's final usage, retried until the insert lands.
+  // The purchase (every runner) and receipt (a runner that took its job) to write, from the
+  // provider's final usage, retried until both inserts land.
   receipt?: {
     usage: FinalUsage;
     createdAt: number;
@@ -129,7 +143,14 @@ interface State {
   // Oldest first. Usually one; a job that queues after the first runner was cancelled, or a
   // re-run of a job on the same label, adds another.
   requests: Request[];
+  // The route (route()): the hold placed at the pick, until the first request takes it.
+  routeHold?: string;
+  // Jobs on the label that ended before their `queued` reached us (the webhook queue can deliver
+  // a cancel's `completed` first), so the late `queued` starts nothing. The newest few.
+  ended?: number[];
 }
+
+const ENDED_KEPT = 20;
 
 /** When to try a cancel again after `tries` failed tries. */
 export const cancelRetryMs = (tries: number) =>
@@ -142,32 +163,70 @@ export const usageRetryMs = (sinceDone: number) =>
 const sameName = (a: string | null | undefined, b: string) =>
   !!a && a.toLowerCase() === b.toLowerCase();
 
-// One per label a Router picked for a Provider API provider. It records each POST /runners in
-// runner_request before sending it, owns the runner from the provider's answer on, and keeps the
-// label open for its job: a runner with no job after ONLINE_DEADLINE_MS is cancelled, and a job
-// that queues later (or a re-run of a job on the label) gets a runner of its own, started then.
-// It holds one alarm, for whichever of its timers is due first, and is idle in between. Webhooks
-// for jobs on the label reach it through src/ingest/webhook-queue.ts.
+// One per label a Router picked for a Provider API provider. The pick only routes (route()): it
+// holds the lease's money and keeps the label, without asking the provider. When GitHub queues a
+// job on the label, it records the POST /runners in runner_request before sending it, and owns the
+// runner from the provider's answer on: a runner whose job doesn't reach it by ONLINE_DEADLINE_MS
+// is cancelled, and a re-run of a job on the label gets a runner of its own. It holds one alarm, for whichever of its timers is
+// due first, and is idle in between. Webhooks for jobs on the label reach it through
+// src/ingest/webhook-queue.ts.
 export class ProviderRunner extends DurableObject<Env> {
   // Jobs whose late start is under way, so a redelivered `queued` doesn't start a second runner.
   private lateStarts = new Set<number>();
 
-  /** The pick's start: records the request, calls POST /runners, and answers what it said. */
-  async start(job: LabelJob, runner: MintedRunner): Promise<StartAnswer> {
+  /**
+   * The pick's route, for queue-time provisioning: holds the lease's money and keeps the label,
+   * without asking the provider. The provider is asked once GitHub queues a job on the label.
+   */
+  async route(job: LabelJob): Promise<RouteAnswer> {
     if (await this.read()) return { ok: false, refused: { outcome: "failed", code: "duplicate" } };
-    return this.launch(job, runner);
+    const at = Date.now();
+    const routeHold = routeHoldId(job.label, at);
+    const hold = await this.placeLeaseHold(job, { holdId: routeHold, requestId: null }, at, false);
+    if ("refused" in hold) return { ok: false, refused: hold.refused };
+    await this.write({ job, requests: [], routeHold });
+    log.info("provider_api.route", "held a route for its job", {
+      provider: job.provider,
+      label: job.label,
+      workspaceId: job.workspaceId,
+      heldMicros: hold.amountMicros,
+    });
+    return { ok: true };
+  }
+
+  /**
+   * The run the label was routed for finished. A queue-time route whose job never queued (skipped
+   * by an `if:`, a failed `needs`, or a cancelled run) can't use its hold any more: released here
+   * rather than waiting for the 24-hour sweep.
+   */
+  async runCompleted(run: { repositoryId: number; runId: number; runAttempt: number }) {
+    const state = await this.read();
+    if (!state?.routeHold) return false;
+    const { job } = state;
+    if (
+      job.repositoryId !== run.repositoryId ||
+      job.runId !== run.runId ||
+      job.runAttempt !== run.runAttempt
+    )
+      return false;
+    const routeHold = state.routeHold;
+    await this.write({ ...state, routeHold: undefined });
+    await this.releaseHold(routeHold, Date.now());
+    log.info("provider_api.route_released", "the routed run ended before its job queued", {
+      provider: job.provider,
+      label: job.label,
+      workspaceId: job.workspaceId,
+      runId: job.runId,
+    });
+    return true;
   }
 
   /** GitHub queued a job on the label. */
   async queued(queued: QueuedOnLabel): Promise<void> {
     const state = await this.read();
     if (!state || state.requests.some((r) => r.job?.jobId === queued.jobId)) return;
-    const open = state.requests.findLast((r) => !r.job && r.phase !== "done");
-    if (open) {
-      await this.patch(open.requestId, () => ({ job: queued }));
-      await updateRequest(createDb(this.env.DB), open.requestId, { jobId: queued.jobId });
-      return;
-    }
+    // Its job already ended (the cancel's `completed` reached us first): nothing to start.
+    if (state.ended?.includes(queued.jobId)) return;
     if (this.lateStarts.has(queued.jobId)) return;
     this.lateStarts.add(queued.jobId);
     try {
@@ -192,8 +251,28 @@ export class ProviderRunner extends DurableObject<Env> {
     times: JobTimes = { startedAt: null, completedAt: null },
   ) {
     const state = await this.read();
+    if (!state) return;
     const request = await this.find(jobId, runnerName);
-    if (!state || !request || request.phase === "done") return;
+    // Its `queued` hasn't reached us yet: remember the job, so that `queued` starts nothing.
+    if (!request) {
+      if (runnerName || state.ended?.includes(jobId)) return;
+      const ended = [...(state.ended ?? []), jobId].slice(-ENDED_KEPT);
+      // A route's job that was skipped never queues: its hold can go now, not at the run's end.
+      const release =
+        conclusion === "skipped" && !state.requests.length ? state.routeHold : undefined;
+      await this.write({ ...state, ended, ...(release && { routeHold: undefined }) });
+      if (release) {
+        await this.releaseHold(release, Date.now());
+        log.info("provider_api.route_released", "the routed job was skipped", {
+          provider: state.job.provider,
+          label: state.job.label,
+          workspaceId: state.job.workspaceId,
+          jobId,
+        });
+      }
+      return;
+    }
+    if (request.phase === "done") return;
     const now = Date.now();
     const db = createDb(this.env.DB);
     const usage = { doneAt: now, nextAt: now + USAGE_FIRST_MS, tries: 0 };
@@ -210,10 +289,17 @@ export class ProviderRunner extends DurableObject<Env> {
         usage,
       }));
     }
-    // Ended before this runner took it (cancelled, or another runner took it): stop the runner.
+    await this.endedFirst(state, request, conclusion, now);
+  }
+
+  // The job ended before this runner took it (cancelled, or another runner took it): stop the runner.
+  private async endedFirst(state: State, request: Request, conclusion: string | null, now: number) {
+    const db = createDb(this.env.DB);
+    const usage = { doneAt: now, nextAt: now + USAGE_FIRST_MS, tries: 0 };
     const reason: CancelReason = conclusion === "cancelled" ? "job_cancelled" : "job_taken";
     await this.dropGithubRunner(state.job, request);
     await updateRequest(db, request.requestId, { state: "cancelled", cancelReason: reason });
+    await this.releaseHold(request.requestId, now);
     log.info("provider_api.cancel", "job ended before the provider runner took it", {
       ...ids(state.job, request),
       reason,
@@ -258,7 +344,7 @@ export class ProviderRunner extends DurableObject<Env> {
   private async launch(
     job: LabelJob,
     runner: MintedRunner,
-    queued?: QueuedOnLabel,
+    queued: QueuedOnLabel,
     runnerName = job.label,
   ): Promise<StartAnswer> {
     const db = createDb(this.env.DB);
@@ -283,6 +369,10 @@ export class ProviderRunner extends DurableObject<Env> {
       runId: job.runId,
       runAttempt: job.runAttempt,
     };
+    // The lease's money is set aside before anything starts, so the provider is never asked for a
+    // runner the workspace can't pay for. A route's first request takes the hold its pick placed.
+    const hold = await this.leaseHold(job, requestId, startedAt, !!queued);
+    if ("refused" in hold) return { ok: false, refused: hold.refused };
     try {
       await recordRequest(db, {
         requestId,
@@ -309,6 +399,7 @@ export class ProviderRunner extends DurableObject<Env> {
         label: job.label,
         error: errorMessage(error),
       });
+      await this.releaseHold(requestId, Date.now());
       return { ok: false, refused: { outcome: "failed", code: "record_unavailable" } };
     }
     const request: Request = {
@@ -359,6 +450,7 @@ export class ProviderRunner extends DurableObject<Env> {
       refusal: refused.code ? `${refused.outcome}:${refused.code}` : refused.outcome,
       ...(answer && { answeredAt: new Date(answeredAt) }),
     });
+    await this.releaseHold(requestId, answeredAt);
     // No answer: the provider may have started it anyway, so it's told to stop.
     await this.patch(requestId, () => ({
       phase: "done",
@@ -384,12 +476,65 @@ export class ProviderRunner extends DurableObject<Env> {
     return { ok: false, refused };
   }
 
-  // A job that queued after the label's runner was cancelled, or a re-run of a job on the label:
-  // asks the provider for a runner for it now. One it can't get is ended and its relay re-run.
+  // The request's hold: the route's, linked to the request, when the route still has one; else a
+  // new one, placed only if the balance covers it.
+  private async leaseHold(job: LabelJob, requestId: string, at: number, late: boolean) {
+    const state = await this.read();
+    if (state?.routeHold) {
+      const routeHold = state.routeHold;
+      await this.write({ ...state, routeHold: undefined });
+      const linked = await linkHold(createDb(this.env.DB), routeHold, requestId).catch(() => false);
+      if (linked) return { amountMicros: 0 };
+    }
+    return this.placeLeaseHold(job, { holdId: requestId, requestId }, at, late);
+  }
+
+  // Places a hold for the lease, or says why it can't. A hold that can't be read is a refusal too.
+  private async placeLeaseHold(
+    job: LabelJob,
+    keys: { holdId: string; requestId: string | null },
+    at: number,
+    late: boolean,
+  ): Promise<{ amountMicros: number } | { refused: ProviderRefusal }> {
+    const hold = await placeHold(createDb(this.env.DB), {
+      ...keys,
+      workspaceId: job.workspaceId,
+      provider: job.provider,
+      label: job.label,
+      at,
+    }).catch((error: unknown) => {
+      log.warn("provider_api.hold_failed", "couldn't place a hold", {
+        provider: job.provider,
+        label: job.label,
+        error: errorMessage(error),
+      });
+      return null;
+    });
+    if (!hold) return { refused: { outcome: "failed", code: "hold_unavailable" } };
+    if (hold.placed) return { amountMicros: hold.amountMicros };
+    log.info("provider_api.hold", "the balance can't cover a hold", {
+      provider: job.provider,
+      label: job.label,
+      workspaceId: job.workspaceId,
+      reason: hold.reason,
+      late,
+    });
+    return {
+      refused:
+        hold.reason === "balance_low"
+          ? { outcome: "balance_low" }
+          : { outcome: "failed", code: "no_price" },
+    };
+  }
+
+  // A job that queued on a route, after the label's runner was cancelled, or a re-run of a job on
+  // the label: asks the provider for a runner for it now. One it can't get is ended and its relay
+  // re-run on the next runner in the order.
   private async lateStart(state: State, queued: QueuedOnLabel) {
     const { job } = state;
     const db = createDb(this.env.DB);
-    const name = `${job.label}-${state.requests.length + 1}`;
+    // A route's first runner takes the label's own name; a re-run's gets a numbered one.
+    const name = state.requests.length ? `${job.label}-${state.requests.length + 1}` : job.label;
     let token: string | undefined;
     let runner: MintedRunner | undefined;
     let answer: StartAnswer;
@@ -397,6 +542,10 @@ export class ProviderRunner extends DurableObject<Env> {
       token = await this.token(job);
       runner = await mintLabelRunner(db, token, job, name);
       answer = await this.launch(job, runner, queued, name);
+      // Tell the Router's backoff what the provider answered, so the pick skips a failing one.
+      await this.env.ROUTER.getByName(job.workspaceId)
+        .providerAnswered(job.provider, answer.ok ? null : answer.refused)
+        .catch(() => undefined);
     } catch (error) {
       answer = { ok: false, refused: { outcome: "failed", code: "runner_unavailable" } };
       log.warn("provider_api.start", "couldn't start a runner for a late job", {
@@ -423,6 +572,7 @@ export class ProviderRunner extends DurableObject<Env> {
       state: "refused",
       refusal: "no_answer",
     });
+    await this.releaseHold(request.requestId, now);
     await this.patch(request.requestId, (current) =>
       current.phase === "starting"
         ? {
@@ -456,6 +606,7 @@ export class ProviderRunner extends DurableObject<Env> {
       state: "cancelled",
       cancelReason: reason,
     });
+    await this.releaseHold(current.requestId, now);
     if (current.job) {
       log.warn("provider_api.not_online", "provider runner didn't come online in time", {
         ...ids(job, current),
@@ -568,14 +719,13 @@ export class ProviderRunner extends DurableObject<Env> {
     const final = usage?.status === "final";
     const sinceDone = now - state.doneAt;
     const charged = request.took === true;
-    const facts = charged ? finalUsage(usage) : null;
-    if (final && charged && !facts)
-      log.error("provider_api.usage", "provider's final usage can't be charged from", {
+    const facts = finalUsage(usage);
+    if (final && !facts)
+      log.error("provider_api.usage", "provider's final usage can't be recorded from", {
         ...ids(job, request),
         usage,
       });
-    const settled = charged ? facts !== null : final;
-    if (settled || sinceDone >= (charged ? CHARGED_USAGE_FOR_MS : USAGE_FOR_MS)) {
+    if (facts || sinceDone >= USAGE_FOR_MS) {
       log.info("provider_api.usage", "provider runner usage", {
         ...ids(job, request),
         jobId: request.job?.jobId,
@@ -584,19 +734,22 @@ export class ProviderRunner extends DurableObject<Env> {
         final,
         tries,
       });
-      if (charged && !facts)
+      if (!facts) {
         log.error("provider_api.unbilled", "provider runner usage never turned final", {
           ...ids(job, request),
+          charged,
           usage,
         });
+        await this.releaseHold(request.requestId, now);
+      }
       if (facts && facts.rate !== request.rate)
         log.warn("provider_api.rate_mismatch", "usage names a rate the provider didn't quote", {
           ...ids(job, request),
           quotedRate: request.rate,
           rate: facts.rate,
         });
-      // The usage read ends here for good, so later usage can't charge again. The receipt waits
-      // in storage until its insert lands.
+      // The usage read ends here for good, so later usage can't record again. The purchase and
+      // receipt wait in storage until their inserts land.
       return this.patch(request.requestId, () => ({
         usage: undefined,
         ...(facts && { receipt: { usage: facts, createdAt: now, nextAt: now, tries: 0 } }),
@@ -607,35 +760,70 @@ export class ProviderRunner extends DurableObject<Env> {
     }));
   }
 
-  // Writes the receipt for a runner that took its job. Repeating it is safe (the request id is the
-  // key), so it's retried with backoff until the insert lands, however long that takes.
+  // Writes the purchase for every runner, the receipt for a runner that took its job, and closes
+  // the hold, all in one batch. Repeating it is safe (the request id is the key), so it's retried
+  // with backoff until it lands, however long that takes.
   private async tryReceipt(job: LabelJob, request: Request, now: number) {
     const pending = request.receipt!;
     const db = createDb(this.env.DB);
+    const charged = request.took === true;
     let problem: string;
     try {
       const githubAccountId =
         request.githubAccountId ?? (await githubAccountOf(db, job.installationId));
-      const row =
+      const lease = {
+        requestId: request.requestId,
+        workspaceId: job.workspaceId,
+        provider: job.provider,
+        acceptedAt: request.acceptedAt ?? request.startedAt,
+        createdAt: pending.createdAt,
+        usage: pending.usage,
+      };
+      const bought =
         githubAccountId === null
           ? null
-          : receiptRow({
-              requestId: request.requestId,
-              workspaceId: job.workspaceId,
-              githubAccountId,
-              provider: job.provider,
-              acceptedAt: request.acceptedAt ?? request.startedAt,
-              createdAt: pending.createdAt,
-              usage: pending.usage,
-              job: request.evidence ?? null,
-            });
-      if (row) {
-        await writeReceipt(db, row);
-        log.info("provider_api.receipt", "charged a provider runner", {
+          : purchaseRow({ ...lease, githubAccountId, tookJob: charged });
+      const priced =
+        githubAccountId === null || !charged
+          ? null
+          : receiptRow({ ...lease, githubAccountId, job: request.evidence ?? null });
+      // The charge never passes the lease's hold, nor the price of the rate the provider quoted
+      // when it accepted. Leases from before holds have no hold.
+      const held = priced ? await holdAmount(db, request.requestId) : null;
+      const quoted = request.rate
+        ? sellPrice(job.provider, request.rate, dayOf(new Date(lease.acceptedAt)))
+        : null;
+      const cap = Math.min(
+        held ?? Infinity,
+        quoted && priced ? chargeMicros(priced.billedSeconds, quoted.microsPerMinute) : Infinity,
+      );
+      const sold =
+        priced && priced.amountMicros > cap
+          ? { ...priced, amountMicros: cap, preCapMicros: priced.amountMicros }
+          : priced;
+      if (priced && sold && sold.amountMicros < priced.amountMicros)
+        log.warn("provider_api.charge_capped", "a charge was capped at its hold or quoted rate", {
           ...ids(job, request),
-          rate: row.rate,
-          billedSeconds: row.billedSeconds,
-          amountMicros: row.amountMicros,
+          pricedMicros: priced.amountMicros,
+          heldMicros: held,
+          quotedRate: request.rate,
+          chargedMicros: sold.amountMicros,
+        });
+      if (bought && (sold || !charged)) {
+        // One batch, so the purchase, the receipt and the hold close land together or not at all.
+        // Each statement is safe to repeat, so a retry after a failed batch is too.
+        await db.batch([
+          insertPurchase(db, bought),
+          ...(sold ? [insertReceipt(db, sold)] : []),
+          closeHoldQuery(db, request.requestId, sold ? "settled" : "released", now),
+        ]);
+        log.info("provider_api.receipt", "recorded a provider runner", {
+          ...ids(job, request),
+          rate: bought.rate,
+          billedSeconds: bought.billedSeconds,
+          costMicros: bought.amountMicros,
+          chargedMicros: sold?.amountMicros ?? 0,
+          tookJob: charged,
           tries: pending.tries + 1,
         });
         return this.patch(request.requestId, () => ({ receipt: undefined }));
@@ -643,7 +831,9 @@ export class ProviderRunner extends DurableObject<Env> {
       problem =
         githubAccountId === null
           ? "the workspace's GitHub installation is gone"
-          : `no sell price for ${job.provider} ${pending.usage.rate}`;
+          : !bought
+            ? `no cost price for ${job.provider} ${pending.usage.rate}`
+            : `no sell price for ${job.provider} ${pending.usage.rate}`;
     } catch (error) {
       problem = errorMessage(error);
     }
@@ -660,6 +850,16 @@ export class ProviderRunner extends DurableObject<Env> {
         ...(alert && { alerted: true as const }),
       },
     }));
+  }
+
+  // Ends a hold the lease no longer needs. One that fails stays active until sweepHolds releases it.
+  private async releaseHold(requestId: string, now: number) {
+    await closeHold(createDb(this.env.DB), requestId, "released", now).catch((error: unknown) =>
+      log.warn("provider_api.hold_failed", "couldn't release a hold", {
+        requestId,
+        error: errorMessage(error),
+      }),
+    );
   }
 
   private async takeover(job: LabelJob, queued: QueuedOnLabel, failed: string) {

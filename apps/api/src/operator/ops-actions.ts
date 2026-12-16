@@ -31,6 +31,7 @@ import {
 import { setWorkspacePlan, workspacePlan } from "../workspace-plan.ts";
 import { FEEDBACK_STATUSES, feedbackStatuses, setFeedbackStatus } from "./feedback-review.ts";
 import { type FlagPlan, planFlagChange, SetFlagArgs, writeFlag } from "./flag-admin.ts";
+import { FeedbackReplyArgs, planFeedbackReply, sendFeedbackReply } from "./feedback-reply.ts";
 
 const WINDOW_MS = 5 * 60_000;
 
@@ -40,17 +41,20 @@ interface ActionContext {
   operatorId: string;
 }
 
-interface Action<A> {
+interface Action<A, P = undefined> {
   args: z.ZodType<A>;
-  /** What applying would change, in a sentence, or an error when it can't be applied. */
-  preview(ctx: ActionContext, args: A): Promise<string>;
-  apply(ctx: ActionContext, args: A): Promise<unknown>;
+  /**
+   * What applying would change, in a sentence, or an error when it can't be applied. An action that
+   * works out its change while previewing returns that plan too: runOpsAction previews again right
+   * before apply and hands apply the plan, so apply doesn't fetch it again.
+   */
+  preview(ctx: ActionContext, args: A): Promise<string | { summary: string; plan: P }>;
+  apply(ctx: ActionContext, args: A, plan: P): Promise<unknown>;
+  /** Refuse the exact same arguments once they were applied, for changes that can't be repeated. */
+  once?: boolean;
 }
 
-const action = <A>(spec: Action<A>) => spec;
-
-// set_flag's plan from the preview that runOpsAction runs just before apply, per call.
-const flagPlans = new WeakMap<ActionContext, FlagPlan>();
+const action = <A, P = undefined>(spec: Action<A, P>) => spec;
 
 const RerunInstallTask = z.discriminatedUnion("kind", [
   // One installation's last days of signals (reports/signals.ts).
@@ -331,19 +335,28 @@ export const OPS_ACTIONS = {
     },
   }),
 
-  // A feature flag in Flagship, for one workspace, user, the operators or everyone. runOpsAction
-  // previews again right before apply, so apply writes that plan rather than fetching the flag again.
+  // A one-off email to the person who sent a piece of feedback. The preview shows the whole email,
+  // and confirming twice can't send it twice.
+  email_feedback_sender: action({
+    args: FeedbackReplyArgs,
+    once: true,
+    preview: ({ env, db }, args) => planFeedbackReply(env, db, args),
+    async apply({ env }, { id }, email) {
+      await sendFeedbackReply(env, email);
+      return { emailed: id };
+    },
+  }),
+
+  // A feature flag in Flagship, for one workspace, user, the operators or everyone.
   set_flag: action({
     args: SetFlagArgs,
-    async preview(ctx, args) {
-      const plan = await planFlagChange(ctx.env, ctx.db, args);
-      flagPlans.set(ctx, plan);
-      return plan.preview;
+    async preview({ env, db }, args) {
+      const plan = await planFlagChange(env, db, args);
+      return { summary: plan.preview, plan };
     },
-    async apply(ctx, args) {
-      const plan = flagPlans.get(ctx) ?? (await planFlagChange(ctx.env, ctx.db, args));
-      await writeFlag(ctx.env, plan);
-      return { key: args.key, created: plan.create };
+    async apply({ env }, { key }, plan: FlagPlan) {
+      await writeFlag(env, plan);
+      return { key, created: plan.create };
     },
   }),
 
@@ -382,7 +395,7 @@ export async function runOpsAction(
   confirm: string | undefined,
   now = Date.now(),
 ) {
-  const spec = OPS_ACTIONS[name] as Action<unknown>;
+  const spec = OPS_ACTIONS[name] as Action<unknown, unknown>;
   const parsed = spec.args.safeParse(input ?? {});
   if (!parsed.success) throw new AppError("INVALID_REQUEST", { message: parsed.error.message });
   const args = parsed.data;
@@ -399,14 +412,27 @@ export async function runOpsAction(
         (await crypto.subtle.verify("HMAC", key, mac, message(window - 1))));
     if (!valid) throw new AppError("OPS_CONFIRM_INVALID");
   }
+  if (spec.once) {
+    const [done] = await ctx.db
+      .select({ at: schema.opsAudit.at })
+      .from(schema.opsAudit)
+      .where(and(eq(schema.opsAudit.action, name), eq(schema.opsAudit.args, argsJson)))
+      .limit(1);
+    if (done)
+      throw new AppError("INVALID_REQUEST", {
+        message: `This was already done on ${done.at.toISOString()}.`,
+      });
+  }
   // Run on apply too: what was true at the preview may not be now.
-  const summary = await spec.preview(ctx, args);
+  const previewed = await spec.preview(ctx, args);
+  const { summary, plan } =
+    typeof previewed === "string" ? { summary: previewed, plan: undefined } : previewed;
   if (!confirm) {
     const mac = await crypto.subtle.sign("HMAC", key, message(window));
     return { preview: summary, confirm: base64url(new Uint8Array(mac)) };
   }
 
-  const result = await spec.apply(ctx, args);
+  const result = await spec.apply(ctx, args, plan);
   await ctx.db.insert(schema.opsAudit).values({
     operatorId: ctx.operatorId,
     action: name,

@@ -11,6 +11,7 @@ import {
   rejectUnsupportedStepFields,
   retrySettingsSchema,
   runnerOrderSchema,
+  hasSpendLimit,
 } from "@relayrunner/runner-order";
 import { and, asc, count, eq, isNotNull, isNull } from "drizzle-orm";
 import { type Context, Hono } from "hono";
@@ -33,7 +34,8 @@ import {
   resolveRunnerOrder,
   saveRepoRunnerOrder,
 } from "../routing/runner-orders.ts";
-import { HOSTED_PROVIDER_IDS } from "@relayrunner/providers";
+import { HOSTED_PROVIDER_IDS, type HostedProviderId } from "@relayrunner/providers";
+import { resetProviderSpend, workspaceSpendTotals } from "../providers/prices/provider-spend.ts";
 import { workspaceProviderApps } from "../providers/connections/provider-apps.ts";
 import { present } from "./github.ts";
 import { AppError } from "@relayrunner/errors";
@@ -492,6 +494,33 @@ export const workspaceRoutes = new Hono<AppEnv>()
     });
     return c.json({ enabled, previous });
   })
+  // What the workspace's GitHub account has spent against a one-time limit (a spend limit with
+  // `once`) on each priced provider since it was last reset, in dollars
+  // (src/providers/prices/provider-spend.ts).
+  .get("/:id/spend-totals", requireUser, requireMember, async (c) => {
+    const installationId = await workspaceInstallation(c.var.db, c.req.param("id"));
+    return c.json({ totals: await workspaceSpendTotals(c.var.db, installationId) });
+  })
+  // Starts a provider's one-time limit over at $0, for a new sign-up credit or after raising one. Owners
+  // and admins, like the order. The Router's cached spend catches up within a minute.
+  .post(
+    "/:id/spend-totals/:provider/reset",
+    requireUser,
+    requireMember,
+    requireManager,
+    async (c) => {
+      const provider = c.req.param("provider") as HostedProviderId;
+      if (!hasSpendLimit(provider)) throw new AppError("NOT_FOUND");
+      const id = c.req.param("id");
+      const installationId = await workspaceInstallation(c.var.db, id);
+      const { previousUsd } = await resetProviderSpend(c.var.db, installationId, provider);
+      await recordChange(c, id, {
+        type: "settings.provider_spend_reset",
+        data: { provider, previousUsd },
+      });
+      return c.json({ provider, previousUsd });
+    },
+  )
   // When the workspace turned off AI features (src/ai), or null while they're on (the default), and
   // whether AI has answers saved.
   .get("/:id/ai", requireUser, requireMember, async (c) => {
@@ -613,3 +642,14 @@ const runnerOrderBody = z
   .unknown()
   .superRefine(rejectUnsupportedStepFields)
   .pipe(runnerOrderSchema.extend({ version: z.string().optional() }));
+
+/** The GitHub installation a workspace is. */
+async function workspaceInstallation(db: Db, workspaceId: string) {
+  const [row] = await db
+    .select({ installationId: schema.workspace.installationId })
+    .from(schema.workspace)
+    .where(eq(schema.workspace.id, workspaceId))
+    .limit(1);
+  if (!row) throw new AppError("NOT_FOUND");
+  return row.installationId;
+}

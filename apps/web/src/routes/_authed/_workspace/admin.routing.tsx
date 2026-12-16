@@ -50,12 +50,12 @@ function RoutingPage() {
 
   return (
     <section>
-      <PageHeader className="max-w-5xl" title="Routing">
+      <PageHeader title="Routing">
         How relays ended across every workspace: whether each job got a runner right away, queued
         for a busy machine, or had nowhere to run. Our own workspaces and test accounts are left
         out.
       </PageHeader>
-      <div className="grid max-w-5xl grid-cols-[minmax(0,1fr)] gap-6">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
         <TimeRangePicker presets={ROUTING_RANGES} value={range} onChange={chooseRange} />
 
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">

@@ -8,6 +8,7 @@ export {
   type RenderedEmail,
 } from "./card.ts";
 export { renderFeedbackEmail } from "./feedback.ts";
+export { renderFeedbackReplyEmail } from "./feedback-reply.ts";
 export { renderDeadLetterAlertEmail } from "./dead-letter-alert.ts";
 export { renderHealthAlertEmail } from "./health-alert.ts";
 export {

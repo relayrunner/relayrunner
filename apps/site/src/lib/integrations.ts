@@ -69,6 +69,8 @@ const INTROS: Record<IntegrationId, string> = {
   homemade:
     "Homemade runs each GitHub Actions job in a fresh VM that's deleted when the job ends, under your Homemade account.",
   jog: "Jog runs each GitHub Actions job in a fresh Ubuntu 24.04 VM, under your Jog account.",
+  heaven:
+    "Heaven runs each GitHub Actions job on a fresh Computer, deleted when the job ends, and bills only while jobs run.",
   github: "GitHub-hosted runners work in every repository with nothing to set up.",
 };
 
@@ -172,6 +174,22 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
       {
         q: "What's on a Homemade runner?",
         a: "Ubuntu 24.04 with Docker, git and the basics. Unlike GitHub's image, Node, Python and Go aren't preinstalled, so add actions/setup-node and the like to jobs that need them.",
+      },
+    ],
+  },
+  heaven: {
+    faqs: [
+      {
+        q: "How does Heaven bill runners?",
+        a: "Per job, while it runs. Each job runs in a pool Heaven makes for it and deletes when the job ends, at $0.04 an hour per 2 vCPU and 8 GB, billed per second with a minute at least. Your balance must hold an hour of a job's price when it starts. You can also keep a pool of your own with runners waiting, so jobs start in about a second, and pay for that pool whether jobs run or not.",
+      },
+      {
+        q: "How do I set Heaven up?",
+        a: "Run heaven runner connect with your GitHub organization and have an owner approve the link it shows, which installs the Heaven Runners GitHub App. For a personal account, connect GitHub to Heaven, install the Heaven GitHub App on your repos, and run heaven runner connect with your username. Add funds first if the $5 welcome credit runs low.",
+      },
+      {
+        q: "What's on a Heaven runner?",
+        a: "Ubuntu 24.04 on x64 with Docker, in four sizes: 2, 4, 8 or 16 vCPU with 4 GB of memory and 50 GB of disk a vCPU. There's one image, and a job can run for 6 hours.",
       },
     ],
   },

@@ -92,6 +92,7 @@ import { providerInfo } from "@/lib/provider-catalog";
 import { Seal } from "@/components/provider-trust";
 import { previewRoute, type StepVerdict } from "@/lib/route-preview";
 import { saveRunnerOrder } from "@/lib/runner-order";
+import { type ProviderSpend, resetProviderSpend, stepSpend } from "@/lib/provider-spend";
 import { cn } from "@/lib/utils";
 
 type SaveStatus =
@@ -116,6 +117,7 @@ export function RunnerOrderEditor({
   accounts,
   freeMinutes = {},
   rejectedTokens = [],
+  lowBalance = [],
   installedApps = null,
   spend = null,
   above = null,
@@ -144,13 +146,15 @@ export function RunnerOrderEditor({
   freeMinutes?: FreeMinutesByProvider;
   /** Providers whose account link's token they stopped accepting. */
   rejectedTokens?: readonly string[];
+  /** Partner providers whose runner the balance can't cover, so their steps warn. */
+  lowBalance?: readonly string[];
   /** The providers whose GitHub App the org has installed, or null when we can't tell. */
   installedApps?: HostedProviderId[] | null;
   /**
    * What the workspace spent on each usage-billed provider this UTC month, in dollars at list
    * prices, or null when it couldn't be read (those steps then show no spend).
    */
-  spend?: Partial<Record<HostedProviderId, number>> | null;
+  spend?: ProviderSpend | null;
   /** Over the order and the aside: which order it is. */
   above?: ReactNode;
   /** Under the order, in its column: the page's jobs. */
@@ -291,6 +295,7 @@ export function RunnerOrderEditor({
                       machines={machines}
                       freeMinutes={freeMinutes}
                       tokenRejected={rejectedTokens.includes(step.key)}
+                      balanceLow={lowBalance.includes(step.key)}
                       spend={spend}
                       appMissing={appMissing(step.key, installedApps)}
                       onChange={(next) =>
@@ -298,6 +303,11 @@ export function RunnerOrderEditor({
                           items.map((item, i) =>
                             i === index ? { id: item.id, step: next } : item,
                           ),
+                        )
+                      }
+                      onResetSpend={() =>
+                        resetProviderSpend(workspaceId, step.key as HostedProviderId).then(() =>
+                          router.invalidate(),
                         )
                       }
                       onMove={(by) => change(arrayMove(items, index, index + by))}
@@ -636,9 +646,11 @@ function StepRow({
   machines,
   freeMinutes,
   tokenRejected,
+  balanceLow,
   spend,
   appMissing,
   onChange,
+  onResetSpend,
   onMove,
   onRemove,
 }: {
@@ -662,10 +674,14 @@ function StepRow({
   freeMinutes: FreeMinutesByProvider;
   /** The provider stopped accepting its account link's token. */
   tokenRejected: boolean;
-  spend: Partial<Record<HostedProviderId, number>> | null;
+  /** A partner provider whose runner the workspace's balance can't cover, so the Router skips it. */
+  balanceLow: boolean;
+  spend: ProviderSpend | null;
   /** A hosted provider whose GitHub App the org doesn't have, so its runners never start. */
   appMissing: boolean;
   onChange: (step: RunnerStep) => void;
+  /** Starts the step's provider's one-time limit over at $0. */
+  onResetSpend: () => Promise<unknown>;
   onMove: (by: -1 | 1) => void;
   onRemove: () => void;
 }) {
@@ -753,7 +769,9 @@ function StepRow({
             account={account}
             limits={limits}
             free={free}
+            total={spend ? (spend.totals[step.key as HostedProviderId] ?? 0) : null}
             onChange={onChange}
+            onResetSpend={onResetSpend}
           />
         </div>
         {editable ? (
@@ -798,7 +816,7 @@ function StepRow({
           <span />
         )}
       </div>
-      {(notes.length > 0 || warning || unapplied) && (
+      {(notes.length > 0 || warning || unapplied || balanceLow) && (
         <div className="grid gap-1 pr-3 pb-2.5 pl-[4.5rem] text-xs text-muted-foreground">
           {notes.map((note) => (
             <p key={note}>{note}</p>
@@ -824,6 +842,20 @@ function StepRow({
                     </Link>
                   </>
                 )}
+              </span>
+            </p>
+          )}
+          {balanceLow && (
+            <p className="flex items-start gap-1.5">
+              <TriangleAlertIcon
+                aria-hidden
+                className="mt-px size-3.5 shrink-0 text-[var(--rr-run)]"
+              />
+              <span>
+                {`Your balance is too low for ${label}, so the Router skips it.`}{" "}
+                <Link to="/settings/balance" className="text-go hover:text-go-hover">
+                  Add funds
+                </Link>
               </span>
             </p>
           )}
@@ -1011,7 +1043,7 @@ function UsageCell({
   account: AccountUsage | null;
   machines: Machine[] | null;
   free: FreeMinutes | null;
-  spend: Partial<Record<HostedProviderId, number>> | null;
+  spend: ProviderSpend | null;
 }) {
   if (step.key === "machine") return <Slots machines={machines} runners={step.runners} />;
   const cap = capOf(step);
@@ -1024,7 +1056,7 @@ function UsageCell({
       return <MinutesBar used={account.usedMinutes} quota={quota} />;
     return <Spent spent={billed} included={quota} />;
   }
-  const spent = spend && !isSandboxProvider(step.key) ? (spend[step.key] ?? 0) : null;
+  const spent = spend && !isSandboxProvider(step.key) ? (stepSpend(spend, step) ?? 0) : null;
   if (isFreeMinutesProvider(step.key)) {
     const reason = free?.reason;
     // Boat's included VM time reads in dollars.
@@ -1125,7 +1157,7 @@ type Cap =
   | { kind: "free" }
   | { kind: "zero" }
   | { kind: "percent"; percent: number }
-  | { kind: "usd"; usd: number }
+  | { kind: "usd"; usd: number; once?: true }
   | { kind: "none" };
 
 function capOf(step: RunnerStep): Cap {
@@ -1134,7 +1166,10 @@ function capOf(step: RunnerStep): Cap {
     return step.limit.percent >= 100
       ? { kind: "zero" }
       : { kind: "percent", percent: step.limit.percent };
-  if ("spendLimit" in step && step.spendLimit) return { kind: "usd", usd: step.spendLimit.usd };
+  if ("spendLimit" in step && step.spendLimit) {
+    const { usd, once } = step.spendLimit;
+    return { kind: "usd", usd, once };
+  }
   return { kind: "none" };
 }
 
@@ -1146,7 +1181,8 @@ function withCap(step: HostedStep | Extract<RunnerStep, { key: "github" }>, cap:
   };
   if (cap.kind === "zero") return { ...base, limit: { percent: 100 } } as RunnerStep;
   if (cap.kind === "percent") return { ...base, limit: { percent: cap.percent } } as RunnerStep;
-  if (cap.kind === "usd") return { ...base, spendLimit: { usd: cap.usd } } as RunnerStep;
+  if (cap.kind === "usd")
+    return { ...base, spendLimit: { usd: cap.usd, ...(cap.once && { once: true }) } } as RunnerStep;
   return base as RunnerStep;
 }
 
@@ -1158,7 +1194,7 @@ function capLabel(cap: Cap, step?: RunnerStep) {
   if (cap.kind === "zero") return "$0";
   // Boat's included VM time is counted in dollars, so its share reads "80% of incl.".
   if (cap.kind === "percent") return `${cap.percent}% of ${step?.key === "boat" ? "incl." : "min"}`;
-  if (cap.kind === "usd") return `$${cap.usd.toLocaleString("en-US")}`;
+  if (cap.kind === "usd") return `$${cap.usd.toLocaleString("en-US")}${cap.once ? " total" : ""}`;
   return "Unlimited";
 }
 
@@ -1168,14 +1204,19 @@ function CapCell({
   account,
   limits,
   free,
+  total,
   onChange,
+  onResetSpend,
 }: {
   step: RunnerStep;
   editable: boolean;
   account: AccountUsage | null;
   limits: LimitAvailability;
   free: FreeMinutes | null;
+  /** What the provider's one-time limit has used since its last reset, or null when unread. */
+  total: number | null;
   onChange: (step: RunnerStep) => void;
+  onResetSpend: () => Promise<unknown>;
 }) {
   const cap = capOf(step);
   const text = (
@@ -1200,7 +1241,9 @@ function CapCell({
           step={step}
           cap={cap}
           options={options}
+          total={total}
           onPick={(next) => onChange(withCap(step, next))}
+          onResetSpend={onResetSpend}
         />
       </PopoverContent>
     </Popover>
@@ -1280,19 +1323,34 @@ function capOptions(
 
 const PRESETS = [10, 50, 100];
 
-/** The spend cap menu: a dollar amount a month, presets, and no cap. */
+/**
+ * The spend cap menu: a dollar amount a month or a one-time limit, presets, and no cap. A one-time limit
+ * can be started over at $0 here.
+ */
 function CapMenu({
   step,
   cap,
   options,
+  total,
   onPick,
+  onResetSpend,
 }: {
   step: RunnerStep;
   cap: Cap;
   options: CapOptions;
+  total: number | null;
   onPick: (cap: Cap) => void;
+  onResetSpend: () => Promise<unknown>;
 }) {
   const label = RUNNER_LABELS[step.key];
+  // GitHub-hosted spend is its monthly bill, so it has no one-time limit.
+  const canOnce = options.usd && step.key !== "github";
+  const once = cap.kind === "usd" && cap.once === true;
+  const usdCap = (amount: number, oneTime = once): Cap => ({
+    kind: "usd",
+    usd: amount,
+    once: oneTime || undefined,
+  });
   const [text, setText] = useState(
     cap.kind === "usd" ? String(cap.usd) : cap.kind === "zero" ? "0" : "",
   );
@@ -1301,7 +1359,7 @@ function CapMenu({
     const value = Number.parseInt(raw, 10);
     if (Number.isNaN(value)) return;
     if (value === 0 && options.zero.allowed) onPick({ kind: "zero" });
-    else if (value >= 1 && options.usd) onPick({ kind: "usd", usd: Math.min(100_000, value) });
+    else if (value >= 1 && options.usd) onPick(usdCap(Math.min(100_000, value)));
   }
   const chip = (
     on: boolean,
@@ -1348,13 +1406,27 @@ function CapMenu({
               max={100_000}
               value={text}
               placeholder={options.soon ? "0" : "None"}
-              aria-label={`${label} spend cap, dollars a month`}
+              aria-label={`${label} spend cap, dollars ${once ? "in total" : "a month"}`}
               disabled={!options.usd}
               onChange={(event) => typed(event.target.value)}
               className="w-full bg-transparent tabular-nums [appearance:textfield] focus-visible:outline-none disabled:opacity-60 [&::-webkit-inner-spin-button]:appearance-none"
             />
           </span>
-          <span className="text-xs text-muted-foreground">a month</span>
+          <span className="text-xs text-muted-foreground">{once ? "in total" : "a month"}</span>
+        </label>
+      )}
+      {canOnce && !options.soon && (
+        <label className="flex items-center gap-2 text-xs">
+          <input
+            type="checkbox"
+            className="size-3.5 accent-[var(--color-go)]"
+            checked={once}
+            disabled={cap.kind !== "usd"}
+            onChange={(event) =>
+              cap.kind === "usd" && onPick(usdCap(cap.usd, event.target.checked))
+            }
+          />
+          One-time limit, never resets by itself
         </label>
       )}
       <div role="radiogroup" aria-label={`${label} spend cap`} className="flex flex-wrap gap-1.5">
@@ -1370,15 +1442,15 @@ function CapMenu({
           )}
         {cap.kind === "percent" && chip(true, capLabel(cap, step), () => undefined, "percent")}
         {options.usd &&
-          PRESETS.map((usdCap) =>
+          PRESETS.map((preset) =>
             chip(
-              cap.kind === "usd" && cap.usd === usdCap,
-              `$${usdCap}`,
+              cap.kind === "usd" && cap.usd === preset,
+              `$${preset}`,
               () => {
-                setText(String(usdCap));
-                onPick({ kind: "usd", usd: usdCap });
+                setText(String(preset));
+                onPick(usdCap(preset));
               },
-              String(usdCap),
+              String(preset),
               !options.usd,
             ),
           )}
@@ -1392,6 +1464,7 @@ function CapMenu({
           "none",
         )}
       </div>
+      {once && <SpendReset spent={total} onReset={onResetSpend} />}
       {options.soon && (
         <span className="flex items-center gap-2 text-xs text-muted-foreground">
           Dollar amounts
@@ -1419,6 +1492,39 @@ function CapMenu({
           )}
         </span>
       ) : null}
+    </div>
+  );
+}
+
+/** A one-time limit's spend so far, and a button that starts it over at $0. */
+function SpendReset({ spent, onReset }: { spent: number | null; onReset: () => Promise<unknown> }) {
+  const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
+  async function reset() {
+    setState("busy");
+    try {
+      await onReset();
+      setState("idle");
+    } catch {
+      setState("failed");
+    }
+  }
+  return (
+    <div className="flex items-center justify-between gap-2 border-t pt-2 text-xs text-muted-foreground">
+      <span>
+        {state === "failed"
+          ? "Couldn't reset. Try again."
+          : spent === null
+            ? "Spent so far: —"
+            : `Spent so far: ${usd(spent)}`}
+      </span>
+      <Button
+        size="xs"
+        variant="outline"
+        disabled={state === "busy" || spent === 0}
+        onClick={reset}
+      >
+        Reset to $0
+      </Button>
     </div>
   );
 }

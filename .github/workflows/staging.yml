@@ -88,6 +88,8 @@ jobs:
         run: pnpm --filter @relayrunner/web deploy:staging
       - name: Make production's operators operators on staging
         run: pnpm --filter @relayrunner/api staging:sync --operators
+      - name: Top up staging balances for partner jobs
+        run: pnpm --filter @relayrunner/api staging:sync --credits
       - name: Hand staging to this PR
         if: github.event_name == 'pull_request'
         run: |

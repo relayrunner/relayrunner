@@ -79,13 +79,15 @@ relayrunner share              # show who can run jobs here
 relayrunner workspaces --json  # which workspaces this machine takes jobs from
 relayrunner workspaces add     # or remove; takes a name, slug or id
 relayrunner history --json     # the jobs this machine ran, newest first
+relayrunner jobs --json        # the same from the gateway, with steps and failures by id
+relayrunner jobs --workspace --json  # every job in the workspace, wherever it ran
 ```
 
 `relayrunner blacksmith connect` connects the user's Blacksmith organization so the dashboard shows its real usage. It opens their browser to approve an org token as a Blacksmith org admin, so ask before running it, and let the user run it in their own terminal if they're not at the computer. In the browser they approve it for the GitHub organization their workspace is on; a token for another organization is refused. It needs `relayrunner login` first. `--workspace <slug>` picks the workspace when they run more than one.
 
 `relayrunner benchmark <provider>` evaluates a hosted provider, such as `depot` or `boat`, on one of the user's workflows: five runs from the default branch on that provider, compared with the workflow's recent runs. It's the dashboard's Evaluate page, so the user can watch it there too. The runs bill to the user's provider account, so ask before starting one. In a clone it uses that repo; pass `--workflow ci.yml` (and `--repo OWNER/NAME`, `--vcpus N`, `--workspace <slug>` when needed). When the workflow doesn't go through a relay on the default branch, run it in a clone of the repo: it routes the workflow on a branch named `relayrunner/benchmark-<provider>`, adds a push trigger for that branch, pushes it, and runs the evaluation from that push, so the default branch doesn't change. Pushing changes to workflow files over HTTPS needs a GitHub sign-in with the `workflow` scope. For an agent, `--yes --detach --json` starts it and prints `{id, url, branch}`, and `relayrunner benchmark watch <id> --json` waits and prints the result. Once it's over, delete the branch with `git push origin --delete <branch>`. Exit code 3 means the user has a step to do first, such as installing the provider's GitHub App or adding `workflow_dispatch` to a workflow the default branch already routes; the output says which. `relayrunner benchmark list` and `relayrunner benchmark stop <id>` list and stop evaluations. It needs `relayrunner login` first, and only workspace owners and admins can start one. `relayrunner eval` is its old name and still works.
 
-`relayrunner feedback "…"` sends a message to the RelayRunner team from the machine's account (`--category bug|confusing|feature_request|other`, `--file PATH`, `--anonymous` to leave out their name and email). Show the user what you'll send and ask first, since by default it goes out with their name and email.
+`relayrunner feedback "…"` sends a message to the RelayRunner team from the machine's account (`--category bug|confusing|feature_request|other`, `--file PATH`, `--anonymous` to leave out their name and email). Show the user what you'll send and ask first, since by default it goes out with their name and email. If they'd like to follow progress or add more context, mention they can also open a GitHub issue at https://github.com/relayrunner/relayrunner/issues.
 
 ## Manage the runner order
 
@@ -98,7 +100,7 @@ relayrunner order set github:80% groundbox:80%:skip github --repo acme/web --wor
 relayrunner order reset --repo acme/web --workspace ws_123
 ```
 
-The first `order` command signs the CLI in with a code the user approves in their browser, where they pick the workspaces it may use. This sign-in is separate from the machine's: it shows in Settings › Agents, where the user can disconnect it. Changing an order also needs Allow changes turned on for it there. Leave both steps to the user. The sign-in is kept in `~/.relayrunner/agent.json` and refreshes itself. On an Intel Mac or a Linux machine without the sandbox, where jobs use the host, sign-in warns that those jobs can use it once Allow changes is on.
+The first `order` or `jobs --workspace` command signs the CLI in with a code the user approves in their browser, where they pick the workspaces it may use. This sign-in is separate from the machine's: it shows in Settings › Agents, where the user can disconnect it. Changing an order also needs Allow changes turned on for it there. Leave both steps to the user. The sign-in is kept in `~/.relayrunner/agent.json` and refreshes itself. On an Intel Mac or a Linux machine without the sandbox, where jobs use the host, sign-in warns that those jobs can use it once Allow changes is on.
 
 `order` shows the steps from top to bottom, their caps, whether each is skipped, the order's version and whether a repository inherits the workspace's order. `--json` prints the API's full answer. `--workspace` takes an id and defaults to the only workspace the sign-in covers; name it when there are several.
 

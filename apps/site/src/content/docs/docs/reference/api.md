@@ -33,6 +33,8 @@ Send the access token as `Authorization: Bearer <token>`. Tokens last 15 minutes
 | `GET /runs`                                              | Workflow runs, by workflow, person, branch, trigger or agent           |
 | `GET /runs/{repositoryId}/{runId}/{runAttempt}/jobs`     | One run's jobs and where each ran                                      |
 | `GET /runs/{repositoryId}/{runId}/{runAttempt}/failures` | Why a run's jobs failed, with the end of each log                      |
+| `GET /jobs`                                              | Jobs that finished, by repo, workflow or result, and where each ran    |
+| `GET /jobs/{jobId}`                                      | One job with its steps and, when it failed, why                        |
 | `GET /activity`                                          | The activity log, including where each job was routed and why          |
 | `GET /usage`, `/usage/checks`, `/usage/actions`          | Short jobs and round-up cost, optimized check savings, Actions minutes |
 | `GET /usage/pull-requests`                               | CI minutes per pull request                                            |

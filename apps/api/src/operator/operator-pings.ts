@@ -30,11 +30,20 @@ import { parseGithubIds, testUserIds } from "./test-accounts.ts";
 import { deliverWebhookEvents } from "./event-webhooks.ts";
 import { feedbackRoutine, fireRoutine, triageText } from "./feedback-routine.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
-import { esc, opsSlack, type OperatorNotice, postToWebhook, slackLink } from "./notify.ts";
+import {
+  adminWorkspaceUrl,
+  esc,
+  opsSlack,
+  type OperatorNotice,
+  postToWebhook,
+  slackLink,
+  workspaceLink,
+} from "./notify.ts";
 import { type OperatorPingMessage, enqueueOperatorPing } from "./ping-queue.ts";
 import { retryDelaySeconds } from "../queue-retry.ts";
 import { leadReason, setupReason } from "../reports/unroutable.ts";
 import { noRunnerLead } from "../routing/routing.ts";
+import { dashboardUrl } from "../email.ts";
 import { log } from "../log.ts";
 import { DAY_MS } from "../time.ts";
 
@@ -179,7 +188,9 @@ export async function renderOperatorPing(
   message: OperatorPingMessage,
   now: number,
   exclusions: () => Promise<Exclusions>,
+  dashboard?: string,
 ): Promise<string | null> {
+  const named = (id: string, name: string) => workspaceLink({ id, name }, dashboard);
   const fresh = (at: Date) => at.getTime() >= now - FIRST_FRESH_MS;
   switch (message.kind) {
     case "text":
@@ -192,7 +203,7 @@ export async function renderOperatorPing(
     case "usage_limited": {
       const name = await workspaceName(db, message.workspaceId, exclusions);
       if (!name) return null;
-      return `:no_entry: *${esc(name)}* passed its limit of ${relaysPerWindow(message)}: its jobs run on GitHub-hosted until the window resets`;
+      return `:no_entry: ${named(message.workspaceId, name)} passed its limit of ${relaysPerWindow(message)}: its jobs run on GitHub-hosted until the window resets`;
     }
 
     case "outsized": {
@@ -202,7 +213,7 @@ export async function renderOperatorPing(
       if (message.routed === undefined) return null;
       const share = Math.round((message.routed / message.totalRouted) * 100);
       const n = (value: number) => value.toLocaleString("en-US");
-      return `:elephant: *${esc(name)}* routed ${share}% of all routed jobs in the last 24 hours (${n(message.routed)} of ${n(message.totalRouted)}; ${n(message.jobs)} jobs seen in all)`;
+      return `:elephant: ${named(message.workspaceId, name)} routed ${share}% of all routed jobs in the last 24 hours (${n(message.routed)} of ${n(message.totalRouted)}; ${n(message.jobs)} jobs seen in all)`;
     }
 
     case "signup": {
@@ -241,7 +252,10 @@ export async function renderOperatorPing(
         return null;
       const kind = install.type === "Organization" ? "org" : "personal account";
       const repos = install.selection === "all" ? "all repos" : "selected repos";
-      return `:electric_plug: App installed on the ${kind} *${githubLink(install.login, install.login)}* (${repos})`;
+      const admin = dashboard
+        ? `, ${slackLink(adminWorkspaceUrl(dashboard, install.id), "admin page")}`
+        : "";
+      return `:electric_plug: App installed on the ${kind} *${githubLink(install.login, install.login)}* (${repos}${admin})`;
     }
 
     // The workspace's first machine: its earliest arrival, while that's fresh.
@@ -275,7 +289,7 @@ export async function renderOperatorPing(
       const about = [arrival.deviceModel, arrival.os].filter(Boolean).join(", ");
       const what =
         arrival.source === "github" ? "first self-hosted runner added" : "first machine connected";
-      return `:computer: *${esc(arrival.workspace)}*: ${what}, ${esc(name)}${about ? ` (${esc(about)})` : ""}`;
+      return `:computer: ${named(message.workspaceId, arrival.workspace)}: ${what}, ${esc(name)}${about ? ` (${esc(about)})` : ""}`;
     }
 
     // The workspace's first run routed to a machine, while that's fresh.
@@ -301,7 +315,7 @@ export async function renderOperatorPing(
         ? ` in ${githubLink(`${run.repository}/actions/runs/${run.runId}`, run.repository)}`
         : "";
       const who = run.startedBy ? `, started by ${esc(run.startedBy)}` : "";
-      return `:tada: *${esc(run.workspace)}*: first run routed to a machine${where}${who}`;
+      return `:tada: ${named(message.workspaceId, run.workspace)}: first run routed to a machine${where}${who}`;
     }
 
     // The workspace's first run routed to this cloud provider, while that's fresh. An evaluation's
@@ -356,7 +370,7 @@ export async function renderOperatorPing(
         : "";
       const first = earlier ? "" : " (first cloud runner)";
       const who = run.startedBy ? `, started by ${esc(run.startedBy)}` : "";
-      return `:cloud: *${esc(run.workspace)}*: first run routed to *${esc(providerName(message.provider))}*${first}${where}${who}`;
+      return `:cloud: ${named(message.workspaceId, run.workspace)}: first run routed to *${esc(providerName(message.provider))}*${first}${where}${who}`;
     }
 
     // Someone's first Mac app hello (mac_app_first_use, written by MachineLink). Quiet for
@@ -400,7 +414,7 @@ export async function renderOperatorPing(
         ? ` on ${esc(first.machine)}${first.deviceModel ? ` (${esc(first.deviceModel)})` : ""}`
         : "";
       const where = theirs.length
-        ? ` for ${theirs.map((workspace) => `*${esc(workspace.name)}*`).join(", ")}`
+        ? ` for ${theirs.map((workspace) => named(workspace.id, workspace.name)).join(", ")}`
         : "";
       return `:apple: *${esc(first.person)}* started using the Mac app ${esc(first.version)}${on}${where}`;
     }
@@ -436,7 +450,7 @@ export async function renderOperatorPing(
         `${evaluation.repository} › ${evaluation.workflowName ?? evaluation.workflowPath}`,
       );
       const who = evaluation.person ? `, started by ${esc(evaluation.person)}` : "";
-      return `:test_tube: *${esc(evaluation.workspace)}* started evaluating *${esc(providerName(evaluation.provider))}* (${evaluation.vcpus} vCPU, ${evaluation.runs} runs) on ${workflow}${who}`;
+      return `:test_tube: ${named(evaluation.workspaceId, evaluation.workspace)} started evaluating *${esc(providerName(evaluation.provider))}* (${evaluation.vcpus} vCPU, ${evaluation.runs} runs) on ${workflow}${who}`;
     }
 
     // Feedback from the dashboard, an agent (send_feedback) or a machine (`relayrunner feedback`,
@@ -444,7 +458,7 @@ export async function renderOperatorPing(
     // operators and test accounts.
     case "feedback": {
       const row = await feedbackRow(db, message.feedbackId, exclusions);
-      return row && feedbackText(row);
+      return row && feedbackText(row, dashboard);
     }
 
     // Plain text for the triage routine, not Slack's mrkdwn.
@@ -472,6 +486,7 @@ async function feedbackRow(db: Db, feedbackId: string, exclusions: () => Promise
       person: schema.user.name,
       email: schema.user.email,
       role: schema.user.role,
+      workspaceId: schema.workspace.id,
       workspace: schema.workspace.name,
       agent: schema.oauthClient.name,
       machine: schema.machine.name,
@@ -493,7 +508,7 @@ export type FeedbackRow = NonNullable<Awaited<ReturnType<typeof feedbackRow>>>;
 // Enough of a long message (a crash report's stack) to read in the channel; the email has it all.
 const FEEDBACK_PING_CHARS = 1500;
 
-function feedbackText(row: FeedbackRow) {
+function feedbackText(row: FeedbackRow, dashboard?: string) {
   const from = row.person
     ? `*${esc(row.person)}*${row.email ? ` (${esc(row.email)})` : ""}`
     : "someone anonymous";
@@ -504,7 +519,9 @@ function feedbackText(row: FeedbackRow) {
         ? ` from ${row.machine ? `the machine ${esc(row.machine)}` : "a machine"}`
         : "";
   const about = [
-    row.workspace && `in *${esc(row.workspace)}*`,
+    row.workspaceId &&
+      row.workspace &&
+      `in ${workspaceLink({ id: row.workspaceId, name: row.workspace }, dashboard)}`,
     row.page && `on ${esc(row.page)}`,
     row.source !== "dashboard" && row.category !== "other" && esc(row.category),
     row.tool && `tool ${esc(row.tool)}`,
@@ -544,6 +561,7 @@ export async function handleOperatorPingBatch(
     return slack ? (text: string) => postToWebhook(slack, text, fetcher) : null;
   };
   const db = createDb(env.DB);
+  const dashboard = dashboardUrl(env);
   let loaded: Promise<Exclusions> | undefined;
   const exclusions = () =>
     (loaded ??= loadExclusions(db, parseGithubIds(env.OPERATOR_PINGS_IGNORE_GITHUB_IDS)));
@@ -584,7 +602,7 @@ export async function handleOperatorPingBatch(
           continue;
         }
       }
-      const text = await renderOperatorPing(db, message.body, now, exclusions);
+      const text = await renderOperatorPing(db, message.body, now, exclusions, dashboard);
       if (text === null) {
         message.ack();
         continue;
@@ -659,7 +677,10 @@ export async function collectOperatorPings(
   since: Date,
   until: Date,
   ignoredGithubIds: number[] = [],
+  dashboard?: string,
 ): Promise<WindowPing[]> {
+  const named = (row: { workspaceId: string; workspace: string }) =>
+    workspaceLink({ id: row.workspaceId, name: row.workspace }, dashboard);
   const { ours } = await loadExclusions(db, ignoredGithubIds);
   const pings: (WindowPing & { at: number })[] = [];
   const events = schema.activityEvent;
@@ -703,7 +724,7 @@ export async function collectOperatorPings(
     pings.push({
       at: latest.occurredAt.getTime(),
       key: `unroutable:${workspaceId}:${day}:${reasons.join(",")}`,
-      text: `:warning: *${esc(latest.workspace)}*: ${runs} couldn't be routed in the last 15 minutes${detail ? `. Latest ${detail}` : ""}`,
+      text: `:warning: ${named(latest)}: ${runs} couldn't be routed in the last 15 minutes${detail ? `. Latest ${detail}` : ""}`,
     });
   }
 
@@ -722,7 +743,7 @@ export async function collectOperatorPings(
     pings.push({
       at: first.occurredAt.getTime(),
       key: `unroutable:${first.workspaceId}:${month}:${first.lead}`,
-      text: `:information_source: *${esc(first.workspace)}*: jobs stopped routing${where ? ` in ${where}` : ""}${reason ? `: "${esc(reason)}"` : ""}. No more pings for this reason this month`,
+      text: `:information_source: ${named(first)}: jobs stopped routing${where ? ` in ${where}` : ""}${reason ? `: "${esc(reason)}"` : ""}. No more pings for this reason this month`,
     });
   }
 
@@ -828,6 +849,7 @@ export async function sendOperatorPings(
     since,
     until,
     parseGithubIds(env.OPERATOR_PINGS_IGNORE_GITHUB_IDS),
+    dashboardUrl(env),
   );
   const sentTable = schema.operatorPingSent;
   let sent = 0;

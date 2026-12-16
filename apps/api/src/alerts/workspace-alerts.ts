@@ -41,12 +41,12 @@ const PROBLEM_TYPES = {
 } as const satisfies Record<WorkspaceProblem["kind"], NotificationType>;
 
 /** The health alert sweep's next step: tells each workspace what's due for it. */
-export async function alertWorkspaces(env: Env, db: Db, alerts: HealthAlert[]) {
+export async function alertWorkspaces(env: Env, db: Db, alerts: HealthAlert[], now = new Date()) {
   const due = await Promise.all([
     integrationAlerts(db, alerts),
     machineAlerts(env, db, alerts),
     runnerAlerts(db, alerts),
-    unroutableAlerts(alerts),
+    unroutableAlerts(db, alerts, now),
     usageLimitAlerts(alerts),
   ]);
   await sendWorkspaceAlerts(env, db, due.flat());

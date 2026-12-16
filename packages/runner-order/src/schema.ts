@@ -44,6 +44,11 @@ export type MinutesLimit = z.infer<typeof minutesLimitSchema>;
  * `usd` on that provider this calendar month (UTC), at list prices. Only providers with list
  * prices (SPEND_LIMIT_PROVIDERS) can count spend. On GitHub-hosted it's what GitHub billed the
  * account for Actions this month, as its billing reports it.
+ *
+ * With `once`, it's a one-time limit, such as for a credit a provider gives at sign-up: spend counts from
+ * when the provider's spend was last reset (or from the first job RelayRunner counted) and never
+ * starts over by itself, so once it's used the step stays skipped until someone resets the
+ * spend or removes the limit. Not for GitHub-hosted, whose spend is its monthly bill.
  */
 export const spendLimitSchema = z.object({
   usd: z
@@ -51,6 +56,7 @@ export const spendLimitSchema = z.object({
     .int("Use whole dollars.")
     .min(1, "Pick a limit from $1 to $100,000.")
     .max(100_000, "Pick a limit from $1 to $100,000."),
+  once: z.literal(true).optional(),
 });
 export type SpendLimit = z.infer<typeof spendLimitSchema>;
 
@@ -139,6 +145,12 @@ export const runnerOrderSchema = z.object({
             code: "custom",
             path: [index, "spendLimit"],
             message: `${RUNNER_LABELS[step.key]} has no list prices, so its spend can't be counted.`,
+          });
+        if (step.key === "github" && step.spendLimit?.once)
+          ctx.addIssue({
+            code: "custom",
+            path: [index, "spendLimit", "once"],
+            message: "GitHub-hosted spend is its monthly bill, so it can't be a one-time limit.",
           });
       });
     }),

@@ -6,6 +6,7 @@
  */
 import {
   renderFeedbackEmail,
+  renderFeedbackReplyEmail,
   renderDeadLetterAlertEmail,
   renderHealthAlertEmail,
   renderMachineConnectedEmail,
@@ -87,6 +88,11 @@ export type EmailArgs = (
       template: "feedback";
       context: Parameters<typeof renderFeedbackEmail>[0];
     }
+  | {
+      to: string;
+      template: "feedback-reply";
+      context: Parameters<typeof renderFeedbackReplyEmail>[0];
+    }
 ) & {
   replyTo?: string;
   /** The recipient's user id. Set it and the email skips anyone who turned this type off. */
@@ -139,6 +145,8 @@ function render(env: Env, args: EmailArgs): RenderedEmail {
     }
     case "feedback":
       return renderFeedbackEmail(args.context);
+    case "feedback-reply":
+      return renderFeedbackReplyEmail(args.context);
     case "weekly-digest": {
       const { slug, ...digest } = args.context;
       // Links open the digest's workspace, whichever one the reader had open last.
@@ -153,11 +161,12 @@ function render(env: Env, args: EmailArgs): RenderedEmail {
   }
 }
 
-export async function sendEmail(env: Env, args: EmailArgs): Promise<void> {
+/** Sends one email, and says whether it went out (false when skipped or failed). */
+export async function sendEmail(env: Env, args: EmailArgs): Promise<boolean> {
   if (args.userId && isNotificationType(args.template)) {
     // If the setting can't be read, send: a missed notice is worse than an unwanted one.
     const wanted = await wantsEmail(createDb(env.DB), args.userId, args.template).catch(() => true);
-    if (!wanted) return;
+    if (!wanted) return false;
   }
   let rendered: RenderedEmail;
   try {
@@ -167,11 +176,11 @@ export async function sendEmail(env: Env, args: EmailArgs): Promise<void> {
       template: args.template,
       error: message(error),
     });
-    return;
+    return false;
   }
   if (!env.EMAIL) {
     log.warn("email.no_binding", "email not sent: no EMAIL binding", { template: args.template });
-    return;
+    return false;
   }
   try {
     const { subject, text, html, headers } = rendered;
@@ -185,11 +194,13 @@ export async function sendEmail(env: Env, args: EmailArgs): Promise<void> {
       html,
     });
     log.info("email.sent", "email sent", { template: args.template });
+    return true;
   } catch (error) {
     log.error("email.send_failed", "email send failed", {
       template: args.template,
       error: message(error),
     });
+    return false;
   }
 }
 

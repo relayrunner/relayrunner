@@ -145,6 +145,21 @@ relayrunner history --json
 
 Lists the jobs `connect` ran on this machine, newest first, with each one's result and how long it took. They're kept in `~/.relayrunner/history.jsonl`, the newest 500 at least. `~/.relayrunner/totals.json` counts the older jobs trimmed off it, and the Mac app reads both for its lifetime totals.
 
+## `jobs`
+
+```sh
+relayrunner jobs                                   # the jobs this machine ran in the last week
+relayrunner jobs --repo acme/web --result failed
+relayrunner jobs 123456789                         # one job's steps, and why it failed
+relayrunner jobs --workspace                       # every job in the workspace, wherever it ran
+relayrunner jobs --workspace --workflow CI --json
+relayrunner jobs 123456789 --workspace
+```
+
+Lists finished jobs newest first, with running and queued ones on top, as the gateway has them. Unlike [`history`](#history), which reads this computer's own file, they come with GitHub's steps and, for a failed job, the failed step, its annotations and the end of its log. `--limit` sets how many to show (default 50, at most 100), `--before` and `--since` take a time in milliseconds, and the list ends with the `--before` that shows older jobs.
+
+Without `--workspace` it shows this machine's jobs and needs the machine's sign-in. With `--workspace` it shows every job in a workspace, on any runner, and each one names the runner it ran on. It takes the same filters and uses the same agent sign-in as [`order`](#order). `--workspace <id>` picks a workspace when that sign-in covers several.
+
 ## `order`
 
 ```sh
@@ -158,7 +173,7 @@ relayrunner order reset --repo acme/web            # back on the workspace's ord
 
 Shows or replaces a [runner order](/docs/concepts/runner-order). `--repo` works on [one repo's own order](/docs/concepts/runner-order#one-repos-own-order), and `reset --repo` puts that repo back on the workspace's.
 
-`order set` replaces every step. Write each step as `provider[:cap][:skip]`: `github:80%` stops at 80% of GitHub's included minutes, `'runloft:$5'` stops at $5 of spend this month, and `:skip` keeps a step in the order without sending it jobs. `machine` takes both kinds of self-hosted runner, and `machine:personal` or `machine:shared` takes one. Quote steps with `$` so your shell keeps it. Before saving, `set` and `reset` show the change and ask you to confirm; `--yes` skips the question.
+`order set` replaces every step. Write each step as `provider[:cap][:once][:skip]`: `github:80%` stops at 80% of GitHub's included minutes, `'runloft:$5'` stops at $5 of spend this month, `'celesto:$10:once'` stops once a $10 [one-time limit](/docs/concepts/runner-order#one-time-limits) is used, and `:skip` keeps a step in the order without sending it jobs. `machine` takes both kinds of self-hosted runner, and `machine:personal` or `machine:shared` takes one. Quote steps with `$` so your shell keeps it. Before saving, `set` and `reset` show the change and ask you to confirm; `--yes` skips the question.
 
 The first `order` command signs the CLI in as an agent: approve the code in your browser and pick the workspaces it may use. It then shows in Settings › Agents, where you turn on **Allow changes** before `set` or `reset` can save, and where you can disconnect it. `--workspace <id>` picks a workspace when the sign-in covers several. This sign-in is separate from the machine's, and is kept in `~/.relayrunner/agent.json`. See [Security](/docs/reference/security#the-clis-agent-sign-in).
 
@@ -219,6 +234,8 @@ relayrunner feedback --anonymous "The menu icon stays faded"
 ```
 
 Sends a message to the RelayRunner team with your name and email, so we can reply. `--anonymous` sends it without them. `--category` is `bug`, `confusing`, `feature_request` or `other` (the default). Anything that looks like a token or password is replaced before it's stored. The Mac app sends crash reports this way, after you've seen what's in them, and anonymously unless you choose to include your name and email.
+
+To follow progress or add more context later, you can also open a [GitHub issue](https://github.com/relayrunner/relayrunner/issues).
 
 ## `cache`
 

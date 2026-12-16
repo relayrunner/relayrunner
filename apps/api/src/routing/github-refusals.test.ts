@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import { relayInputs, type RunnerOrder } from "@relayrunner/runner-order";
 import {
   billingRefused,
+  freeOnGitHub,
   noteRefusal,
   REFUSAL_TRIAL_MS,
   refusalGate,
@@ -18,6 +19,19 @@ describe("billingRefused", () => {
     expect(billingRefused([MESSAGE])).toBe(true);
     expect(billingRefused(["Process completed with exit code 1."])).toBe(false);
     expect(billingRefused([])).toBe(false);
+  });
+});
+
+describe("freeOnGitHub", () => {
+  test("only a public repo's standard runners skip the billing pause", () => {
+    expect(freeOnGitHub({ private: false, github: ["ubuntu-latest"] })).toBe(true);
+    expect(freeOnGitHub({ private: false, github: ["windows-11-arm"] })).toBe(true);
+    expect(freeOnGitHub({ private: false, github: ["macos-15"] })).toBe(true);
+    expect(freeOnGitHub({ private: true, github: ["ubuntu-latest"] })).toBe(false);
+    // Larger runners are billed in public repos too.
+    expect(freeOnGitHub({ private: false, github: ["macos-15-xlarge"] })).toBe(false);
+    expect(freeOnGitHub({ private: false, github: ["ubuntu-24-16core"] })).toBe(false);
+    expect(freeOnGitHub({ private: false, github: [] })).toBe(false);
   });
 });
 

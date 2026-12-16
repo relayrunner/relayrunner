@@ -81,13 +81,19 @@ When no other step can take a job, the Router still sends it to the machine rath
 
 A hosted provider only runs jobs from repos its GitHub App can access. If its app is installed on **Selected repositories** without this repo, a job sent there would wait with nothing to pick it up.
 
-If a hosted provider doesn't pick a job up within a minute, the Router ends the job with a message that names the provider. Once the run finishes, it re-runs the relay, so the job goes to the next step in your runner order. The Activity page shows each of these retries.
+If a hosted provider doesn't pick a job up within a minute, the Router ends the job with a message that names the provider. Once the run finishes, it re-runs the relay, so the job goes to the next step in your runner order. The Activity page shows each of these retries. In a run with several relays, it re-runs only when one relay routed jobs and the others found no runner. Otherwise the job's message asks you to use **Re-run all jobs**.
 
 The Router then skips that provider for that repo until a later job tries it and a runner picks it up. A provider that has already run jobs in the repo gets up to 10 minutes before the Router moves the job.
 
 The Router also skips Blacksmith and Groundbox for an organization that hasn't installed their GitHub App.
 
 To fix it, give the provider's GitHub App access to the repo in your GitHub settings.
+
+### When a provider's own spend limit is reached
+
+Blacksmith lets an admin set a spend limit that blocks new jobs once it's reached. Blacksmith then fails each new job before its first step, and doesn't queue it or bill for it. When a job fails this way, the Router skips Blacksmith for your workspace and re-runs the relay once the run finishes, so the job goes to the next step in your runner order. This happens whether or not automatic retries are on, and the Activity page shows each of these retries.
+
+After 10 minutes, one job goes to Blacksmith as a test. If Blacksmith refuses it too, the wait doubles, up to an hour. Once you raise or remove the limit in Blacksmith, or its next billing period starts, the next test job goes through and Blacksmith takes jobs again. These refusals don't count against Blacksmith's health, since Blacksmith is still taking jobs.
 
 Skipping is on by default. To keep sending jobs to providers and machines however they've been doing, turn off **Skip runners that stop picking up jobs** under **Settings** on the Router page.
 

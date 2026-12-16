@@ -26,6 +26,7 @@ import type { Env } from "../env.ts";
 import { forgetInstallation } from "../operator/admin-delete.ts";
 import { pingUninstall, readUninstall } from "../operator/operator-pings.ts";
 import { queueRunHistory } from "./run-history.ts";
+import { routeHoldLabels } from "../holds.ts";
 import {
   ensureWorkspace,
   findInstallationAndWorkspace,
@@ -37,6 +38,7 @@ import { recordWorkflowJob, runHasPick, setJobMachine } from "./jobs.ts";
 import { storesJob, storesRun } from "./live-rows.ts";
 import { noteMachineJob } from "./machine-outcomes.ts";
 import { noteGitHubRefusal } from "./github-refusals.ts";
+import { noteProviderSpendLimit } from "./provider-spend-limits.ts";
 import { containerRunnerAllowed, usesContainerRunner } from "../routing/container-runner.ts";
 import { sandboxAdapter } from "../sandboxes/index.ts";
 import { recordPullRequest } from "./pull-requests.ts";
@@ -295,7 +297,8 @@ export async function processWebhook(
       };
       const fields = await routeJob(env, message, lookup.workspaceId, isPick, retry);
       // A finished job on one of the workspace's machines says whether the machine is healthy.
-      // A GitHub-hosted job GitHub refused for billing turns GitHub steps off for the account.
+      // A GitHub-hosted job GitHub refused for billing turns GitHub steps off for the account,
+      // and a hosted provider's job it refused for its spend limit turns that provider's steps off.
       await Promise.all([
         noteMachineJob(
           env,
@@ -305,6 +308,7 @@ export async function processWebhook(
           fields.machineId as string | undefined,
         ),
         noteGitHubRefusal(env, message, lookup.workspaceId),
+        noteProviderSpendLimit(env, message, lookup.workspaceId),
       ]);
       return { ...job, ...routed, ...fields };
     }
@@ -323,6 +327,7 @@ export async function processWebhook(
       await Promise.all([
         advanceEvaluation(env, db, message),
         resumeWaitingEvaluations(env, db, message),
+        releaseRouteHolds(env, db, message),
       ]);
       return { handler: "workflow_run" };
     case "installation":
@@ -719,8 +724,9 @@ async function startSandboxRunner(
 }
 
 // Tells the ProviderRunner for a Provider API runner's label (src/durable-objects/provider-runner.ts)
-// what its job did. The pick already asked the provider for a runner; a job that queues after that
-// runner was given up on gets a fresh one from the ProviderRunner.
+// what its job did. A queue-time route asks the provider for its runner when its job queues; a pick
+// that already asked hands the job to that runner, and a job that queues after that runner was
+// given up on gets a fresh one from the ProviderRunner.
 async function trackProviderRunner(
   env: Env,
   message: Extract<WebhookMessage, { event: "workflow_job" }>,
@@ -748,6 +754,27 @@ async function trackProviderRunner(
       completedAt: timeOf(job.completedAt),
     });
   return handled;
+}
+
+// A finished run's queue-time routes whose job never queued give their holds back
+// (ProviderRunner.runCompleted). Only the workspace's routes still holding money are asked, so a
+// run with none costs one indexed read.
+export async function releaseRouteHolds(
+  env: Env,
+  db: Db,
+  message: Extract<WebhookMessage, { event: "workflow_run" }>,
+) {
+  const namespace = env.PROVIDER_RUNNER;
+  if (message.action !== "completed" || !message.installationId || !namespace) return;
+  const { workspaceId } = await findInstallationAndWorkspace(db, message.installationId);
+  if (!workspaceId) return;
+  const labels = await routeHoldLabels(db, workspaceId);
+  const run = {
+    repositoryId: message.repository.id,
+    runId: message.run.id,
+    runAttempt: message.run.runAttempt,
+  };
+  await Promise.all(labels.map((label) => namespace.getByName(label).runCompleted(run)));
 }
 
 // A time GitHub sent, as epoch ms, or null when it sent none.

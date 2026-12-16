@@ -81,7 +81,8 @@ async function rescueStuckRelays(env: Env, now: number) {
  * How many relays have waited past STUCK_AFTER_MS with nobody claiming them: one line every sweep,
  * even when there are none, so Grafana can chart it. Relays that used up their attempts (a runner
  * group that leaves the repo out, or given up on) are counted apart: nothing more will be tried for
- * them, and the workspace was already told. Relays still being tried, or rescued now, are a health
+ * them, and the workspace was already told. So are relays a runner found already started or gone
+ * on GitHub (`settled`), whose later webhooks never reached us. Relays still being tried, or rescued now, are a health
  * issue: two sweeps in a row with any reach operators (src/operator/health-issues.ts).
  */
 export async function reportWaitingRelays(
@@ -89,7 +90,7 @@ export async function reportWaitingRelays(
   results: { job: { installationId: number; queuedAt: Date }; result: RescueResult }[],
   now: number,
 ) {
-  const waiting = results.filter(({ result }) => result !== "exhausted");
+  const waiting = results.filter(({ result }) => result === "rescued" || result === "active");
   const oldestWaitMs = waiting.length
     ? now - Math.min(...waiting.map(({ job }) => job.queuedAt.getTime()))
     : 0;
@@ -100,6 +101,7 @@ export async function reportWaitingRelays(
     rescued: count("rescued"),
     active: count("active"),
     exhausted: count("exhausted"),
+    settled: count("settled"),
     installations,
     oldestWaitMs,
   });

@@ -18,7 +18,7 @@ type Route = { slack: boolean; email: boolean };
 
 export const OPERATOR_ROUTES = {
   // Problems: something of ours needs an operator, so they go to both.
-  "health-alert": { slack: true, email: true }, // failing crons and tasks (health-issues.ts)
+  "health-alert": { slack: true, email: true }, // failing crons, tasks, relays; email only for ours (health-issues.ts)
   "dead-letter-alert": { slack: true, email: true }, // webhook dead letters rising
   "price-check": { slack: true, email: true }, // new prices, or a price page that stopped reading
   feedback: { slack: true, email: true }, // from the dashboard, agents and machines
@@ -40,6 +40,21 @@ export function esc(text: string) {
 /** A Slack mrkdwn link, with `|` and `>` in the URL encoded so they can't end it early. */
 export function slackLink(url: string, text: string) {
   return `<${url.replace(/[|>]/g, encodeURIComponent)}|${esc(text)}>`;
+}
+
+/** A workspace's page in the operator admin. */
+export const adminWorkspaceUrl = (dashboard: string, workspaceId: string) =>
+  `${dashboard}/admin/workspaces/${encodeURIComponent(workspaceId)}`;
+
+/**
+ * A workspace's name in bold for Slack, linked to its admin page when the dashboard's address is
+ * given, so an operator can open the account a notice is about.
+ */
+export function workspaceLink(workspace: { id: string; name: string }, dashboard?: string) {
+  const name = dashboard
+    ? slackLink(adminWorkspaceUrl(dashboard, workspace.id), workspace.name)
+    : esc(workspace.name);
+  return `*${name}*`;
 }
 
 /** Posts `text` to a Slack (`text`) or Discord (`content`) incoming webhook. Throws on a non-2xx. */
@@ -83,11 +98,12 @@ export async function emailOperators(env: Env, args: DistributiveOmit<OperatorEm
 
 /**
  * Sends a problem to everywhere its kind goes: `slack` as the Slack message, `email` as the email.
- * Never throws; a failed post is logged and the email still goes.
+ * `slackOnly` keeps this one out of email, for a notice nobody has to act on. Never throws; a
+ * failed post is logged and the email still goes.
  */
 export async function notifyOperators(
   env: Env,
-  notice: { slack: string; email: DistributiveOmit<OperatorEmail, "to"> },
+  notice: { slack: string; email: DistributiveOmit<OperatorEmail, "to">; slackOnly?: boolean },
   fetcher: typeof fetch = fetch,
 ) {
   const kind = notice.email.template;
@@ -97,6 +113,6 @@ export async function notifyOperators(
       postToWebhook(url, notice.slack, fetcher).catch((error) =>
         log.error("operator.notice_not_posted", "operator notice not posted", { kind, error }),
       ),
-    emailOperators(env, notice.email),
+    !notice.slackOnly && emailOperators(env, notice.email),
   ]);
 }

@@ -36,6 +36,7 @@ import {
   publicRepoText,
   BATCH_RELAY_TEXT,
   GITHUB_REFUSED_TEXT,
+  providerSpendLimitText,
   RUNNER_KEYS,
   RUNNER_LABELS,
   type RelayInputs,
@@ -754,7 +755,8 @@ export interface SkippedStep {
   // minutes_limit and minutes_runway: the job's GitHub account and its usage at the pick, or for
   // Blacksmith the workspace's Blacksmith organization and its free minutes.
   minutes?: Omit<MinutesSkip, "reason">;
-  // spend_limit: the job's GitHub account's spend on the provider this month.
+  // spend_limit: the job's GitHub account's spend on the provider this month, or against its
+  // one-time limit (`once`).
   spend?: SpendUsage;
   // start_limit: the provider plan's window with no job starts left.
   starts?: StartLimit;
@@ -766,7 +768,15 @@ export interface SkippedStep {
   sandbox?: { running: number; max: number };
   // provider_refused: what the provider's API answered when the Router asked for a runner.
   refused?: {
-    outcome: "full" | "cannot_serve" | "payment_required" | "unauthorized" | "no_answer" | "failed";
+    // balance_low: the workspace's spendable balance can't cover the hold, so it was never asked.
+    outcome:
+      | "full"
+      | "cannot_serve"
+      | "payment_required"
+      | "unauthorized"
+      | "no_answer"
+      | "failed"
+      | "balance_low";
     code?: string;
   };
   unhealthy?: Unhealthy;
@@ -778,23 +788,32 @@ export interface SkippedStep {
   usage?: UsageOver;
   // github_refused: when GitHub first refused the account's jobs, and when the next trial goes.
   githubRefused?: { at: number; retryAt: number };
+  // provider_spend_limit: when the provider first refused a job for its spend limit, and when the
+  // next trial goes.
+  providerSpendLimit?: { at: number; retryAt: number };
 }
 
 /**
  * The order a pick walks: a runner order whose steps may also be `limited`, set when the workspace
  * passed its relay limit (src/routing/usage-limits.ts), so the step sits the job out, or
  * `githubRefused`, set on GitHub steps while GitHub refuses the job's account's jobs
- * (src/routing/github-refusals.ts).
+ * (src/routing/github-refusals.ts), or `providerSpendLimit`, set on a hosted provider's steps while
+ * the provider refuses jobs for the spend limit set there (src/routing/provider-spend-limits.ts).
  */
 export type WalkOrder = Omit<RunnerOrder, "steps"> & {
   steps: (RunnerOrder["steps"][number] & {
     limited?: UsageOver;
     githubRefused?: { at: number; retryAt: number };
+    providerSpendLimit?: { at: number; retryAt: number };
   })[];
 };
 
-// What the job's GitHub account has spent on a hosted provider this month (src/providers/prices/provider-spend.ts).
-export type SpendCheck = (key: HostedProviderId) => Promise<{ account: string; spentUsd: number }>;
+// What the job's GitHub account has spent on a hosted provider this month, or with `once` against
+// its one-time limit (src/providers/prices/provider-spend.ts).
+export type SpendCheck = (
+  key: HostedProviderId,
+  once: boolean,
+) => Promise<{ account: string; spentUsd: number }>;
 
 // Whether a hosted provider's plan has job starts left (src/providers/connections/boat-limits.ts): null when it does or
 // can't be read, or the window that ran out. Only providers whose plans cap starts ever say no.
@@ -1087,6 +1106,13 @@ export async function decideRoute(
       else if (labels.length > 1) skipped.push({ key, reason: "too_many_labels" });
       else if (!isProviderLabel(key, labels[0]))
         skipped.push({ key, reason: "not_provider_label" });
+      // The provider would fail the job at once, so it's never a fallback either (below).
+      else if (step.providerSpendLimit)
+        skipped.push({
+          key,
+          reason: "provider_spend_limit",
+          providerSpendLimit: step.providerSpendLimit,
+        });
       else {
         // A provider that can't see the repo would leave the job queued until RelayRunner moves it.
         // A provider that only missed the repo lately is checked against its limits too, so it
@@ -1105,10 +1131,11 @@ export async function decideRoute(
           }
         }
         if ("spendLimit" in step && step.spendLimit) {
-          const { account, spentUsd } = await spend(key);
-          const limitUsd = step.spendLimit.usd;
+          const { usd: limitUsd, once } = step.spendLimit;
+          const { account, spentUsd } = await spend(key, once ?? false);
           if (spentUsd >= limitUsd) {
-            skipped.push({ key, reason: "spend_limit", spend: { account, spentUsd, limitUsd } });
+            const usage = { account, spentUsd, limitUsd, once };
+            skipped.push({ key, reason: "spend_limit", spend: usage });
             continue;
           }
         }
@@ -1271,6 +1298,8 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
           return refusedText(RUNNER_LABELS[key], refused);
         case "github_refused":
           return GITHUB_REFUSED_TEXT;
+        case "provider_spend_limit":
+          return providerSpendLimitText(RUNNER_LABELS[key]);
       }
     },
   );
@@ -1330,6 +1359,8 @@ function refusedText(name: string, refused: ProviderRefusal | undefined) {
       return `${name} refused RelayRunner's key`;
     case "no_answer":
       return `${name} didn't answer in 10 seconds`;
+    case "balance_low":
+      return `the workspace's balance is too low for ${name}`;
     default:
       return `${name} couldn't start a runner${code}`;
   }

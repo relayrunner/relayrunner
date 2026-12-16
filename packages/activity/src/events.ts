@@ -119,6 +119,10 @@ export const SKIP_REASONS = [
   // the Router skips GitHub until a trial job goes through or a new billing month starts
   // (apps/api/src/routing/github-refusals.ts; in the step's `githubRefused`).
   "github_refused",
+  // A hosted provider (Blacksmith) refused a job because the customer's own spend limit there was
+  // reached, so the Router skips that provider until a trial job goes through
+  // (apps/api/src/routing/provider-spend-limits.ts; in the step's `providerSpendLimit`).
+  "provider_spend_limit",
 ] as const;
 export type SkipReason = (typeof SKIP_REASONS)[number];
 
@@ -154,6 +158,7 @@ export const MOVE_REASONS: Record<SkipReason, MoveReason | null> = {
   sandbox_full: "limit",
   provider_refused: "limit",
   github_refused: "limit",
+  provider_spend_limit: "limit",
 };
 
 // Why RelayRunner retried a job: its runner failed it, not its own steps.
@@ -173,6 +178,10 @@ export const RETRY_KINDS = [
   // the relay, which picks another provider (apps/api/src/routing/provider-takeover.ts). Retried whatever the
   // retry settings say.
   "provider_missed",
+  // A hosted provider refused the job because the customer's own spend limit there was reached,
+  // so RelayRunner re-ran the relay, which skips that provider
+  // (apps/api/src/routing/provider-spend-limits.ts). Re-run whatever the retry settings say.
+  "provider_spend_limit",
 ] as const;
 export type RetryKind = (typeof RETRY_KINDS)[number];
 
@@ -226,11 +235,13 @@ export const ProviderAccess = z.object({
 });
 export type ProviderAccess = z.infer<typeof ProviderAccess>;
 
-// spend_limit: what the job's account spent on the provider this month, and the step's limit.
+// spend_limit: what the job's account spent on the provider this month, and the step's limit. With
+// `once` the limit is a one-time limit, and the spend is everything since it was last reset.
 export const SpendUsage = z.object({
   account: z.string(),
   spentUsd: z.number(),
   limitUsd: z.number(),
+  once: z.boolean().optional(),
 });
 export type SpendUsage = z.infer<typeof SpendUsage>;
 
@@ -315,6 +326,7 @@ export const RouteWalk = z.object({
             "unauthorized",
             "no_answer",
             "failed",
+            "balance_low",
           ]),
           code: z.string().optional(),
         })
@@ -323,6 +335,9 @@ export const RouteWalk = z.object({
       access: ProviderAccess.optional(),
       // github_refused: when GitHub first refused the account's jobs, and when the next trial goes.
       githubRefused: z.object({ at: z.number(), retryAt: z.number() }).optional(),
+      // provider_spend_limit: when the provider first refused a job for its spend limit, and when
+      // the next trial goes.
+      providerSpendLimit: z.object({ at: z.number(), retryAt: z.number() }).optional(),
       // provider_unhealthy: how many jobs in a row weren't picked up, and when the next trial goes.
       unhealthy: z.object({ misses: z.number(), retryAt: z.number() }).optional(),
       // machine_unhealthy: the machines that fit but keep failing jobs in setup.
@@ -455,6 +470,12 @@ export const ActivityEvent = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("settings.ai"),
     data: z.object({ ...changeData, enabled: z.boolean() }),
+  }),
+  // An owner or admin started a provider's one-time limit over (a spend limit with `once`): what
+  // the account had spent against it, in dollars, stops counting.
+  z.object({
+    type: z.literal("settings.provider_spend_reset"),
+    data: z.object({ ...changeData, provider: z.string(), previousUsd: z.number() }),
   }),
   // Whether the Router skips hosted runner types that stop picking up jobs.
   z.object({

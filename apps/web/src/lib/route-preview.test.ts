@@ -28,6 +28,7 @@ const used = (usedMinutes: number): AccountUsage[] =>
   sampleRouterAccounts("team").map((account) => ({ ...account, usedMinutes }));
 
 const now = new Date("2026-11-30T12:00:00Z");
+const month = (spend: Record<string, number>) => ({ month: spend, totals: {} });
 
 describe("previewRoute", () => {
   test("an idle machine takes the job ahead of GitHub", () => {
@@ -165,17 +166,45 @@ describe("previewRoute", () => {
 
   test("a step past its spend limit is skipped until the month resets", () => {
     const steps = [{ key: "depot" as const, spendLimit: { usd: 20 } }, { key: "github" as const }];
-    const past = previewRoute(steps, [], [], {}, { spend: { depot: 24 }, now });
+    const past = previewRoute(steps, [], [], {}, { spend: month({ depot: 24 }), now });
     expect(past.steps[0]).toEqual({
       state: "skipped",
       reason: "This workspace has spent $24 on Depot this month, past its $20 limit",
       skip: "Skipped until Dec 1",
     });
     expect(past.next?.title).toBe("GitHub-hosted");
-    const under = previewRoute(steps, [], [], {}, { spend: { depot: 12 }, now });
+    const under = previewRoute(steps, [], [], {}, { spend: month({ depot: 12 }), now });
     expect(under.steps[0]?.state).toBe("next");
     // Spend that couldn't be read never blocks.
     expect(previewRoute(steps, [], [], {}, { spend: null }).steps[0]?.state).toBe("next");
+  });
+
+  test("a used-up one-time limit reads its own spend and doesn't wait for the month", () => {
+    const steps = [
+      { key: "depot" as const, spendLimit: { usd: 10, once: true as const } },
+      { key: "github" as const },
+    ];
+    // This month's spend is under the limit, but the spend since its reset has reached it.
+    const used = previewRoute(
+      steps,
+      [],
+      [],
+      {},
+      { spend: { month: { depot: 4 }, totals: { depot: 10 } }, now },
+    );
+    expect(used.steps[0]).toEqual({
+      state: "skipped",
+      reason: "This workspace has spent $10 on Depot, reaching its $10 one-time limit",
+      skip: "Skipped · limit used",
+    });
+    const left = previewRoute(
+      steps,
+      [],
+      [],
+      {},
+      { spend: { month: { depot: 40 }, totals: { depot: 3 } }, now },
+    );
+    expect(left.steps[0]?.state).toBe("next");
   });
 
   test("a provider whose GitHub App isn't installed is skipped", () => {
@@ -196,13 +225,13 @@ describe("previewRoute", () => {
     const steps = [{ key: "github" as const }, { key: "depot" as const, spendLimit: { usd: 20 } }];
     const below = (context: Parameters<typeof previewRoute>[4]) =>
       previewRoute(steps, [], [], {}, { now, ...context }).steps[1];
-    expect(below({ spend: { depot: 24 } })).toEqual({
+    expect(below({ spend: month({ depot: 24 }) })).toEqual({
       state: "unreached",
       reason: "",
       skip: "Skipped until Dec 1",
     });
     expect(below({ installedApps: [] })?.skip).toBe("Skipped · app not installed");
-    expect(below({ spend: { depot: 2 } })?.skip).toBeUndefined();
+    expect(below({ spend: month({ depot: 2 }) })?.skip).toBeUndefined();
   });
 
   test("a step turned off passes the job on, wherever it sits", () => {
