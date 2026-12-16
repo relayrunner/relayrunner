@@ -232,6 +232,22 @@ lse-01jfb3xq7m9k2c4d6e8g0h1j2k,cus-7f2a9c41d0b3e8a51c6f0d92,lease,machine,exampl
 - A row matches when its quantity equals the final usage and its amount is within $0.000001.
 - RelayRunner raises a dispute by lease id within 30 days, and a settled dispute adjusts the next invoice. A partner discount is one invoice-level line.
 
+## Check your implementation
+
+Run the conformance check against your own base URL with a test key from your own account:
+
+```sh
+PROVIDER_API_KEY=sk_test_… npx @relayrunner/provider-check --base https://api.example.dev
+```
+
+It prints a pass or fail line for each rule on this page, with a link to the section a failure comes from, and exits non-zero if any rule fails. Add `--json` to read the report in CI.
+
+- **What it starts.** One runner, with a JIT config no runner can register with, cancelled within seconds. Every other rule uses lease ids that never start. `--no-start` skips that runner too.
+- **A real job.** Add `--repo owner/name`, a repo you admin. Run `npx @relayrunner/provider-check init` once and commit what it prints as `.github/workflows/rr-provider-check.yml`. The check mints a one-job runner there with the `gh` CLI, starts it through your API, runs a 20-second job on it, and checks the lease ends `completed` with usage inside the bound.
+- **Usage finality.** The check waits for final usage up to your price file's `usage_final_within_seconds` plus two minutes. Change that with `--usage-wait <seconds>`.
+
+The check prints the lease ids it used, so you can find them in your own records.
+
 ## Versions
 
 The major version is in the path. A new minor version adds optional fields or new values of `item`, `unit`, `basis`, `shape.os`, `shape.arch`, `shape.image`, the cancel reason or `end_reason`, so handle values you don't know. A new lease status, usage status, error code or `outcome` needs `/v2`.

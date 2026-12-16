@@ -43,6 +43,13 @@ export interface ProviderPlans {
   connectUrl?: string;
   /** USD for a 2 vCPU Linux minute, for providers the price list doesn't have. */
   perMinute?: number;
+  /**
+   * What you get without paying anything, recurring or once ("3,000 min a month", "$10 once, at
+   * sign-up"). Left out when there's nothing free beyond a trial.
+   */
+  free?: string;
+  /** Days of free trial on a paid plan, when there is one. */
+  trialDays?: number;
   /** The page these were read from, and when. */
   source: string;
   checked: string;
@@ -61,6 +68,7 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     note: "No concurrency limits on any plan.",
     platforms: ["x64", "arm", "mac", "win"],
     connectUrl: "https://app.blacksmith.sh",
+    free: "3,000 min a month",
     source: "https://www.blacksmith.sh/pricing",
     checked: "2026-11-29",
   },
@@ -73,6 +81,7 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     note: "Paid plans start with a 7-day trial. Concurrency is unlimited on every plan.",
     platforms: ["x64", "arm", "mac", "win"],
     connectUrl: "https://depot.dev/sign-up",
+    trialDays: 7,
     source: "https://depot.dev/pricing",
     checked: "2026-11-29",
   },
@@ -90,6 +99,7 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     // Its standard 2 vCPU shape (2x4, 2 unit minutes) on the pay-as-you-go Developer plan; minutes
     // inside a paid plan cost a third less. https://namespace.so/docs/architecture/compute/machine-shapes
     perMinute: 0.003,
+    trialDays: 30,
     source: "https://namespace.so/pricing",
     checked: "2026-11-29",
   },
@@ -101,6 +111,7 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     note: "Job concurrency is unlimited.",
     platforms: ["x64", "arm", "mac", "win"],
     connectUrl: "https://app.warpbuild.com",
+    free: "$10 once, at sign-up",
     source: "https://www.warpbuild.com/pricing",
     checked: "2026-11-29",
   },
@@ -109,6 +120,7 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     note: "Needs a card on file before it runs anything. New accounts get premium x64 runners by default, which cost more than standard, so RelayRunner prices x64 at premium. Premium can be turned off in Ubicloud's settings.",
     platforms: ["x64", "arm"],
     connectUrl: "https://console.ubicloud.com/?setup=github_actions",
+    free: "$2.50 a month",
     source: "https://www.ubicloud.com/docs/about/pricing",
     checked: "2026-11-29",
   },
@@ -143,6 +155,7 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     note: "CI needs the $20 plan or higher. The first plan starts with a 7-day trial that needs a card (25 hours, 2 at once, no large sizes). Each plan's fee comes back as VM time at machine prices, and unused time ends with the month. Starts past the plan's cost $0.03 to $0.07 each. boat-xlarge needs $100 or more.",
     platforms: ["x64"],
     connectUrl: "https://boat.dev/dashboard?tab=ci",
+    trialDays: 7,
     source: "https://docs.boat.dev/pricing",
     checked: "2026-11-29",
   },
@@ -152,6 +165,7 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     note: "Concurrency is unlimited. GPU runners are available on request.",
     platforms: ["x64"],
     connectUrl: "https://runners.starsling.dev/login",
+    free: "2,000 min, first month",
     source: "https://starsling.dev/pricing",
     checked: "2026-11-29",
   },
@@ -165,6 +179,7 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     note: "Builds stop when the trial ends. Users are unlimited. GitHub organizations only.",
     platforms: ["x64"],
     connectUrl: "https://app.monkci.com",
+    trialDays: 14,
     source: "https://monkci.com/pricing",
     checked: "2026-11-29",
   },
@@ -173,6 +188,7 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     note: "Credit is prepaid from $5. Linux x64 and Arm run up to 32 vCPU on every account, up to 200 jobs at once. Windows and macOS are turned on per account on request, and free minutes don't cover them.",
     platforms: ["x64", "arm", "mac", "win"],
     connectUrl: "https://runloft.dev/app/",
+    free: "3,000 Linux min a month",
     source: "https://runloft.dev/pricing/",
     checked: "2026-11-29",
   },
@@ -202,6 +218,7 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     note: "Launch has a 30-day trial. Minutes count as latchkey-small minutes. Extra seats are $5 each. GitHub organizations only.",
     platforms: ["x64"],
     connectUrl: "https://github.com/apps/latchkey-app",
+    trialDays: 30,
     source: "https://latchkey.dev/pricing",
     checked: "2026-11-29",
   },
@@ -224,6 +241,7 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     note: "Credit is prepaid from $2.01. The trial credit lasts 30 days.",
     platforms: ["x64"],
     connectUrl: "https://celesto.ai/sign-up",
+    free: "$5 once, for 30 days",
     source: "https://celesto.ai/pricing",
     checked: "2026-11-29",
   },
@@ -281,6 +299,7 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     note: "Plans cover all of Lizard (apps, databases, Sandboxes), and usage past the plan's is pay as you go, per second. The trial needs a card and runs one small at a time; medium and large start after the first payment. GitHub organizations only.",
     platforms: ["x64"],
     connectUrl: "https://lizard.build/ci",
+    trialDays: 7,
     source: "https://lizard.build/pricing",
     checked: "2026-11-29",
   },
@@ -297,6 +316,7 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     note: "Minutes count in 2 vCPU minutes, so a 4 vCPU minute uses 2. Usage past the plan's is pay as you go, billed per second, and Pro is also $200 a year. The Free plan's usage is one-time: $5 to start, $5 more for connecting GitHub and $10 more for the first CI job. Linux x64, Linux arm64, Windows and macOS, in public and private repos, for organizations and personal accounts. On the Free plan a Windows minute uses free minutes at 2x its size, so a 4 vCPU minute uses 4, and a macOS minute uses 15.",
     platforms: ["x64", "arm", "mac", "win"],
     connectUrl: "https://app.groundbox.dev",
+    free: "3,000 min a month",
     source: "https://groundbox.dev/pricing",
     checked: "2026-11-29",
   },
@@ -313,6 +333,7 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     note: "Minutes count in 2 vCPU minutes, so a 4 vCPU minute uses 2, and they need no card. Past them, jobs run on prepaid credit (from $50, it doesn't expire); with neither left, new jobs wait in the queue. Linux x64 only, for organizations and personal accounts.",
     platforms: ["x64"],
     connectUrl: "https://checklane.sh/docs",
+    free: "3,000 min a month",
     source: "https://checklane.sh/docs/billing",
     checked: "2026-11-29",
   },
@@ -324,6 +345,7 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     note: "Billed per second, with no per-seat fees. Concurrency caps start lower on the free credit and rise with paid usage. For organizations and personal accounts.",
     platforms: ["x64", "arm", "mac", "win"],
     connectUrl: "https://console.avrea.com",
+    free: "$12 a month",
     source: "https://avrea.com/pricing",
     checked: "2026-11-29",
   },
@@ -346,6 +368,7 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     note: "Billed per second. Team is $200 a month billed yearly. Linux x64 and macOS, no Arm.",
     platforms: ["x64", "mac"],
     connectUrl: "https://luxor.ai/docs/runners/quickstart",
+    free: "$100 once, with a card",
     source: "https://luxor.ai/docs/pricing",
     checked: "2026-11-29",
   },
@@ -380,6 +403,7 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     note: "Runners count toward the plan's VM limits, and a job over a limit waits in the queue. Billed per second. Linux x64 only, for organizations.",
     platforms: ["x64"],
     connectUrl: "https://docs.homemade.dev/ci-runners",
+    free: "25 VM-hours a month, 1 VM",
     source: "https://docs.homemade.dev/pricing",
     checked: "2026-11-29",
   },
@@ -395,6 +419,7 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     note: "Minutes count in 2 vCPU minutes, so a 4 vCPU minute uses 2 and Jog Max uses twice its size, and they need credit loaded. Billed per second from prepaid credit; out of credit, jobs fail at start. Jog Max runs the same sizes on faster CPUs at twice the price. Linux x64 on Ubuntu 24.04 only, for organizations and personal accounts. New organizations may wait on a waitlist.",
     platforms: ["x64"],
     connectUrl: "https://usejog.com/account",
+    free: "5,000 min a month",
     source: "https://usejog.com/pricing.md",
     checked: "2026-12-08",
   },
@@ -422,6 +447,7 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     ],
     note: "Each plan includes a dollar amount of runner time in private repositories, reset every billing cycle. Standard runners are free in public repositories.",
     platforms: ["x64", "arm", "mac", "win"],
+    free: "2,000 min a month",
     source: "https://docs.github.com/en/billing/concepts/product-billing/github-actions",
     checked: "2026-11-29",
   },
