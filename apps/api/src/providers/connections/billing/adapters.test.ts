@@ -7,6 +7,7 @@ import { depot } from "./depot.ts";
 import { groundbox, groundboxAccount, parseAccount } from "./groundbox.ts";
 import { connectStream, envelope, namespace } from "./namespace.ts";
 import { type AdapterContext, ProviderApiError, ProviderAuthError } from "./types.ts";
+import { ubicloud } from "./ubicloud.ts";
 import { warpbuild } from "./warpbuild.ts";
 
 // The fixtures follow each provider's published schema (Depot's OpenAPI spec, Namespace's protos,
@@ -131,6 +132,7 @@ describe("Namespace", () => {
     const { fetcher, calls } = fakeFetch([
       json({ perDay: [] }),
       new Response(streamBody([])),
+      json({ profiles: [] }),
       json({ perDay: [] }),
     ]);
     await namespace.usage(ctx(fetcher, { region: "us" }), {
@@ -150,10 +152,11 @@ describe("Namespace", () => {
     ]);
   });
 
-  test("usage reads unit minutes per day and each instance's GitHub job", async () => {
+  test("usage reads unit minutes per day, each instance's GitHub job and each profile's shape", async () => {
     const { fetcher, calls } = fakeFetch([
       json(fixture("namespace-usage.json")),
       new Response(streamBody(fixture("namespace-report.json") as unknown[])),
+      json(fixture("namespace-profiles.json")),
     ]);
     const usage = await namespace.usage(ctx(fetcher, { region: "us" }), window);
 
@@ -192,6 +195,25 @@ describe("Namespace", () => {
       },
       expect.objectContaining({ jobId: "42000000002", billableSeconds: 120, queueSeconds: 7 }),
     ]);
+
+    expect(calls[2]!.url).toBe(
+      "https://global.namespaceapis.com/namespace.cloud.github.v1beta.ProfileService/ListProfiles",
+    );
+    // A profile without a shape is left out.
+    expect(usage.shapes).toEqual([
+      { label: "namespace-profile-default", platform: "linux", vcpus: 4, memoryGb: 16 },
+      { label: "namespace-profile-ios", platform: "macos", vcpus: 6, memoryGb: 14 },
+    ]);
+  });
+
+  test("usage still syncs when Namespace won't list profiles", async () => {
+    const { fetcher } = fakeFetch([
+      json({ perDay: [] }),
+      new Response(streamBody([])),
+      json({ code: "permission_denied" }, 403),
+    ]);
+    const usage = await namespace.usage(ctx(fetcher, { region: "us" }), window);
+    expect(usage.shapes).toBeUndefined();
   });
 
   test("an error in the stream's end message is thrown, refused tokens as ProviderAuthError", async () => {
@@ -251,6 +273,56 @@ describe("WarpBuild", () => {
   test("a refused key is a ProviderAuthError", async () => {
     const { fetcher } = fakeFetch([json({ error: "invalid api key" }, 401)]);
     await expect(warpbuild.verify(ctx(fetcher))).rejects.toBeInstanceOf(ProviderAuthError);
+  });
+});
+
+describe("Ubicloud", () => {
+  const project = "pjkkmx0f2vke4h36nk9cm8v8q0";
+  const current = () => fixture("ubicloud-invoice-current.json");
+
+  test("verify names the project and checks the token can see billing", async () => {
+    const { fetcher, calls } = fakeFetch([
+      json({ id: project, name: "acme-ci" }),
+      json({ items: [] }),
+    ]);
+    expect(await ubicloud.verify(ctx(fetcher, { project }))).toEqual({ accountName: "acme-ci" });
+    expect(calls.map((call) => call.url)).toEqual([
+      `https://api.ubicloud.com/project/${project}`,
+      `https://api.ubicloud.com/project/${project}/billing/invoice`,
+    ]);
+    expect(calls[0]!.headers.get("authorization")).toBe("Bearer tok_secret");
+  });
+
+  test("usage keeps this month's runner minutes and their cost after the runner credit", async () => {
+    const { fetcher, calls } = fakeFetch([json(current())]);
+    const usage = await ubicloud.usage(ctx(fetcher, { project }), window);
+    expect(calls).toHaveLength(1);
+    expect(usage).toEqual({
+      jobs: [],
+      // 3,500 runner minutes at $7.50, less the $2.50 credit, plus $0.40 of cache. Not the VM.
+      days: [
+        {
+          day: new Date("2026-11-01T00:00:00Z"),
+          unit: "runner_minutes_month",
+          quantity: 3500,
+          costUsd: 5.4,
+        },
+      ],
+    });
+  });
+
+  test("an invalid token is a ProviderAuthError", async () => {
+    const { fetcher } = fakeFetch([json({ error: { code: 419 } }, 419), json({ items: [] })]);
+    await expect(ubicloud.verify(ctx(fetcher, { project }))).rejects.toBeInstanceOf(
+      ProviderAuthError,
+    );
+  });
+
+  test("a self-hosted Ubicloud without billing says so", async () => {
+    const { fetcher } = fakeFetch([json({ error: { type: "BillingNotEnabled" } }, 501)]);
+    await expect(ubicloud.usage(ctx(fetcher, { project }), window)).rejects.toThrow(
+      /Billing isn't enabled/,
+    );
   });
 });
 

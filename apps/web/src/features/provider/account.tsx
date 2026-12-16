@@ -1,7 +1,11 @@
 // A runner cloud's account link on its provider page's Connection tab: what it reads, its sign-in
 // ("Connect with Boat") or token, and Test, Replace and Remove once it's connected.
 import { AppError, ERRORS, isErrorCode } from "@relayrunner/errors";
-import { BILLING_PROVIDERS, type BillingProviderInfo } from "@relayrunner/providers";
+import {
+  BILLING_PROVIDERS,
+  type BillingProviderInfo,
+  billingOptionValue,
+} from "@relayrunner/providers";
 import { heldText } from "@relayrunner/activity";
 import {
   type FreeMinutesProvider,
@@ -233,7 +237,7 @@ export function AccountConnection({
 }
 
 function ConnectionStatus({ connection, name }: { connection: ProviderConnection; name: string }) {
-  const { accountName, tokenHint, lastSyncedAt, failure, error, recent } = connection;
+  const { accountName, tokenHint, lastSyncedAt, failure, error, recent, thisMonth } = connection;
   const facts = [
     accountName,
     // A key the provider's own sign-in made has no characters to show, only how it was made.
@@ -246,6 +250,14 @@ function ConnectionStatus({ connection, name }: { connection: ProviderConnection
       <p className="text-muted-foreground">{facts.join(" · ")}</p>
       {BILLING_PROVIDERS[connection.provider].limitsOnly ? (
         <p>{BILLING_PROVIDERS[connection.provider].reads}</p>
+      ) : thisMonth ? (
+        // The provider bills by the month, with nothing per job.
+        lastSyncedAt && (
+          <p>
+            {minutes(thisMonth.minutes)} runner minutes this month
+            {thisMonth.costUsd != null && `, ${money(thisMonth.costUsd)} billed so far`}.
+          </p>
+        )
       ) : BILLING_PROVIDERS[connection.provider].costOnly ? (
         // The provider says what each job cost, not how long it ran.
         lastSyncedAt && (
@@ -323,30 +335,46 @@ function TokenForm({
             placeholder={`Paste your ${name} token`}
           />
         </Field>
-        {billing.options?.map((option) => (
-          <Field key={option.key} label={option.label}>
-            <Select
-              value={options[option.key]}
-              onValueChange={(value) => setOptions({ ...options, [option.key]: value })}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {option.choices.map((choice) => (
-                  <SelectItem key={choice.value} value={choice.value}>
-                    {choice.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
-        ))}
+        {billing.options?.map((option) =>
+          "choices" in option ? (
+            <Field key={option.key} label={option.label}>
+              <Select
+                value={options[option.key]}
+                onValueChange={(value) => setOptions({ ...options, [option.key]: value })}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {option.choices.map((choice) => (
+                    <SelectItem key={choice.value} value={choice.value}>
+                      {choice.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+          ) : (
+            <Field key={option.key} label={option.label} className="min-w-0 basis-48">
+              <Input
+                autoComplete="off"
+                spellCheck={false}
+                value={options[option.key] ?? ""}
+                onChange={(e) => setOptions({ ...options, [option.key]: e.target.value })}
+                placeholder={option.placeholder}
+              />
+            </Field>
+          ),
+        )}
         <div className="flex gap-2">
           <Button
             type="submit"
             variant={secondary ? "outline" : "default"}
-            disabled={pending || !token.trim()}
+            disabled={
+              pending ||
+              !token.trim() ||
+              !!billing.options?.some((o) => !billingOptionValue(o, options[o.key] ?? ""))
+            }
           >
             {replacing ? "Save" : "Connect"}
           </Button>

@@ -33,7 +33,7 @@ The cap only helps if there's a next step. Connect at least one machine, share i
 
 ## Cap other providers too
 
-Hosted provider steps, apart from Namespace and RunsOn, can have a monthly spend cap the same way, and a provider can come back later in the order with a higher cap. A cap can also be a [one-time limit](/docs/concepts/runner-order#one-time-limits), for a provider's sign-up credit. See [Spend limits](/docs/concepts/runner-order#spend-limits).
+Hosted provider steps, apart from RunsOn, can have a monthly spend cap the same way, and a provider can come back later in the order with a higher cap. A cap can also be a [one-time limit](/docs/concepts/runner-order#one-time-limits), for a provider's sign-up credit. See [Spend limits](/docs/concepts/runner-order#spend-limits).
 
 ## Watch it
 

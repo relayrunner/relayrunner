@@ -239,6 +239,7 @@ export async function recordJobTiming(
       }
       await addProviderSpend(db, {
         installationId,
+        workspaceId: lookup.workspaceId,
         runner: hostedRunner(job.labels, job.runnerGroupName ?? null),
         startedAt,
         completedAt,
