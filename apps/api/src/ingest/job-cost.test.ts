@@ -76,13 +76,37 @@ describe("estimateJobCost", () => {
     });
   });
 
-  test("GitHub's runners in a public repo are free", async () => {
+  test("GitHub's standard runners in a public repo are free", async () => {
     expect(await estimate({ repositoryId: PUBLIC_REPO })).toEqual({
       usageType: USAGE_TYPE.github,
       provider: "github",
       costMicros: 0,
       costBasis: COST_BASIS.free,
     });
+  });
+
+  test.each([
+    [["ubuntu-24.04-16core"], "linux-16-core"],
+    [["windows-8-cores"], "windows-8-core"],
+    [["macos-latest-xlarge"], "macos-xl"],
+  ])("a larger runner (%j) pays its rate, in a public repo too", async (labels, rate) => {
+    const book = await loadPriceBook(db);
+    const perMinute = book.usd("github", rate, completedAt.getTime())!;
+    expect(perMinute).toBeGreaterThan(0);
+    for (const repositoryId of [PUBLIC_REPO, PRIVATE_REPO])
+      expect(await estimate({ labels, repositoryId })).toEqual({
+        usageType: USAGE_TYPE.github,
+        provider: "github",
+        costMicros: Math.round(3 * perMinute * 1_000_000),
+        costBasis: COST_BASIS.estimated,
+      });
+  });
+
+  test("a hosted label nothing prices is never free: the ubuntu-latest floor", async () => {
+    const floor = await estimate({ labels: ["ubuntu-latest"] });
+    expect(await estimate({ labels: ["ubuntu-custom-image"], repositoryId: PUBLIC_REPO })).toEqual(
+      floor,
+    );
   });
 
   test("a provider's runner on the workspace's own account: its list price", async () => {

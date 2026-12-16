@@ -563,6 +563,7 @@ export {
   priceAt,
   GITHUB_LABELS,
   type GitHubRunner,
+  githubLargerRate,
   githubRate,
   hasListPrices,
   isRate,

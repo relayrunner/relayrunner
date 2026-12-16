@@ -464,7 +464,7 @@ export function registerTools(server: McpServer, context: ToolContext) {
     {
       title: "Send feedback",
       description:
-        "Tell the RelayRunner team about a problem: a tool that errors or answers something that looks wrong, a result that's confusing, or something the person needs that no tool does. Say what you called, what you expected and what happened. Leave out secrets, tokens and personal data (anything that looks like a credential is redacted anyway). It's stored and emailed to the team, who may reply to the person; up to 10 an hour.",
+        "Tell the RelayRunner team about a problem: a tool that errors or answers something that looks wrong, a result that's confusing, or something the person needs that no tool does. Say what you called, what you expected and what happened. Leave out secrets, tokens and personal data (anything that looks like a credential is redacted anyway). It's stored and emailed to the team, who may reply to the person; up to 10 an hour. If the person wants to follow progress or add more context later, they can also open a GitHub issue at https://github.com/relayrunner/relayrunner/issues.",
       inputSchema: z.object({
         category: z
           .enum(FEEDBACK_CATEGORIES)

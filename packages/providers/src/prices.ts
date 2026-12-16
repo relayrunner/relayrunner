@@ -573,6 +573,26 @@ export const rateText = (perMinute: number | null) =>
 export const githubRate = (book: PriceBook, runner: GitHubRunner, at = Date.now()) =>
   book.usd("github", runner, at);
 
+/**
+ * The larger runner rate (GITHUB_LARGER) a GitHub-hosted job's label names, or null when it names
+ * none RelayRunner can price. The larger macOS sizes have fixed labels (`macos-latest-xlarge`);
+ * Linux and Windows ones are named by their org, so only a label with its size in it counts,
+ * such as `ubuntu-24.04-16core` or `windows-8-cores`.
+ */
+export function githubLargerRate(label: string): string | null {
+  const lower = label.toLowerCase();
+  if (/^macos-.+-xlarge$/.test(lower)) return "macos-xl";
+  if (/^macos-.+-large$/.test(lower)) return "macos-l";
+  const cores = count(NAMED_SIZE.exec(lower));
+  const platform = platformOf(lower);
+  if (!cores || platform === "macos") return null;
+  const os = platform === "windows" ? "windows" : "linux";
+  const arm = lower.includes("arm") ? "-arm" : "";
+  const gpu = lower.includes("gpu") ? "-gpu" : "";
+  const rate = `${os}${arm}-${cores}-core${gpu}`;
+  return GITHUB_LARGER.some((runner) => runner.rate === rate) ? rate : null;
+}
+
 // A sized service's rate for a label: macOS, Windows, Arm, or Linux on x64.
 /** The platform a lowercase runner label names: macos, windows, arm or (otherwise) linux. */
 export const platformOf = (label: string) => {
