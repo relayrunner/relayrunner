@@ -42,6 +42,32 @@ const coreLadder = (os: "linux" | "windows", arm: boolean, prices: [number, numb
  * https://docs.github.com/en/billing/reference/actions-runner-pricing (checked 2026-11-20)
  */
 export const GITHUB_LARGER: GitHubLargerRunner[] = [
+  // 2-core larger runners. Their rates are named apart from the standard 2-core runners', which
+  // share these SKUs' names but not always their prices (Windows Arm is $0.010 standard).
+  {
+    rate: "linux-2-core-advanced",
+    sku: "linux_2_core_advanced",
+    name: "Linux Advanced 2-core",
+    platform: "linux",
+    size: { vcpus: 2, memoryGb: 8 },
+    usd: 0.006,
+  },
+  {
+    rate: "linux-arm-2-core-larger",
+    sku: "linux_2_core_arm",
+    name: "Linux Arm 2-core",
+    platform: "arm",
+    size: { vcpus: 2, memoryGb: 8 },
+    usd: 0.005,
+  },
+  {
+    rate: "windows-arm-2-core-larger",
+    sku: "windows_2_core_arm",
+    name: "Windows Arm 2-core",
+    platform: "windows-arm",
+    size: { vcpus: 2, memoryGb: 8 },
+    usd: 0.008,
+  },
   ...coreLadder("linux", false, [
     [4, 0.012],
     [8, 0.022],
@@ -83,7 +109,7 @@ export const GITHUB_LARGER: GitHubLargerRunner[] = [
   {
     rate: "macos-l",
     sku: "macos_l",
-    name: "macOS 12-core Intel",
+    name: "macOS 12-core",
     platform: "macos",
     size: { vcpus: 12, memoryGb: 30 },
     usd: 0.077,
@@ -165,6 +191,7 @@ export const RATES = {
     "lizard-small": "runner",
     "lizard-medium": "runner",
     "lizard-large": "runner",
+    "lizard-big": "runner",
   },
   groundbox: {
     "groundbox-2vcpu": "runner",
@@ -176,6 +203,7 @@ export const RATES = {
     "groundbox-flex-8vcpu": "runner",
     "groundbox-flex-16vcpu": "runner",
     macos: "runner",
+    "macos-6vcpu": "runner",
     "groundbox-windows-2vcpu": "runner",
     "groundbox-windows-4vcpu": "runner",
     "groundbox-windows-8vcpu": "runner",
@@ -390,6 +418,8 @@ export const BASE_PRICES: PriceRow[] = [
   { provider: "lizard", rate: "lizard-small", usd: 0.0162 / 60, from: "2026-11-18" },
   { provider: "lizard", rate: "lizard-medium", usd: 0.0324 / 60, from: "2026-11-18" },
   { provider: "lizard", rate: "lizard-large", usd: 0.0648 / 60, from: "2026-11-18" },
+  // Big (16/32) $0.1296 an hour, on paid plans only. https://lizard.build/pricing
+  { provider: "lizard", rate: "lizard-big", usd: 0.1296 / 60, from: "2026-12-16" },
   // Groundbox: per minute 2vcpu (2/8) $0.003, 4vcpu (4/16) $0.006, 8vcpu (8/32) $0.011, 16vcpu
   // (16/64) $0.021. Flex runners are the same sizes at half price. https://groundbox.dev/pricing
   { provider: "groundbox", rate: "groundbox-2vcpu", usd: 0.003, from: "2026-11-21" },
@@ -411,8 +441,10 @@ export const BASE_PRICES: PriceRow[] = [
   { provider: "groundbox", rate: "groundbox-flex-4vcpu", usd: 0.0035, from: "2026-12-01" },
   { provider: "groundbox", rate: "groundbox-flex-8vcpu", usd: 0.0065, from: "2026-12-01" },
   { provider: "groundbox", rate: "groundbox-flex-16vcpu", usd: 0.01225, from: "2026-12-01" },
-  // Groundbox macOS: $0.05 a minute, one size (12 vCPU M6, 12 GB). https://groundbox.dev/macos-ci
+  // Groundbox macOS: $0.05 a minute for groundbox-macos (12 vCPU M6, 12 GB), $0.025 for
+  // groundbox-macos-6vcpu (6 vCPU, 7 GB). https://groundbox.dev/docs/ci/macos.md
   { provider: "groundbox", rate: "macos", usd: 0.05, from: "2026-11-22" },
+  { provider: "groundbox", rate: "macos-6vcpu", usd: 0.025, from: "2026-12-16" },
   // Groundbox Windows Server 2025: per minute 2vcpu (2/8) $0.006, 4vcpu (4/16) $0.012, 8vcpu (8/32)
   // $0.022, 16vcpu (16/64) $0.042. https://groundbox.dev/windows-ci
   { provider: "groundbox", rate: "groundbox-windows-2vcpu", usd: 0.006, from: "2026-11-22" },
@@ -750,6 +782,7 @@ const NAMED_RUNNERS: Partial<Record<string, RunnerSize>> = {
   "lizard-small": { vcpus: 2, memoryGb: 4 },
   "lizard-medium": { vcpus: 4, memoryGb: 8 },
   "lizard-large": { vcpus: 8, memoryGb: 16 },
+  "lizard-big": { vcpus: 16, memoryGb: 32 },
   // https://docs.homemade.dev/ci-runners (nano is half a shared vCPU)
   "homemade-nano": { vcpus: 0.5, memoryGb: 1 },
   "homemade-tiny": { vcpus: 2, memoryGb: 4 },
@@ -843,6 +876,7 @@ const GROUNDBOX_VCPUS = [2, 4, 8, 16];
 
 // Groundbox's one macOS size, a 12 vCPU M6 with 12 GB. https://groundbox.dev/macos-ci
 const GROUNDBOX_MACOS: RunnerSize = { vcpus: 12, memoryGb: 12 };
+const GROUNDBOX_MACOS_6: RunnerSize = { vcpus: 6, memoryGb: 7 };
 
 // The Groundbox rate a label asks for: `groundbox-4vcpu-ubuntu-2404` is groundbox-4vcpu, a bare
 // `groundbox-flex` is groundbox-flex-4vcpu, a bare `groundbox-windows` is groundbox-windows-4vcpu,
@@ -851,10 +885,11 @@ const GROUNDBOX_MACOS: RunnerSize = { vcpus: 12, memoryGb: 12 };
 // which picks a size per job, so the label doesn't say.
 function groundboxRate(label: string): { rate: string; vcpus: number } | null {
   if (label === "groundbox-macos") return { rate: "macos", vcpus: GROUNDBOX_MACOS.vcpus };
+  if (label === "groundbox-macos-6vcpu") return { rate: "macos-6vcpu", vcpus: 6 };
   if (label === "groundbox-flex") return { rate: "groundbox-flex-4vcpu", vcpus: 4 };
   if (label === "groundbox-windows") return { rate: "groundbox-windows-4vcpu", vcpus: 4 };
   if (label === "groundbox-arm") return { rate: "groundbox-4vcpu-arm", vcpus: 4 };
-  const arm = /^groundbox-(\d+)vcpu(?:-ubuntu-2404)?-arm$/.exec(label);
+  const arm = /^groundbox-(\d+)vcpu(?:-ubuntu-2[46]04)?-arm$/.exec(label);
   if (arm) {
     const vcpus = Number(arm[1]);
     return GROUNDBOX_VCPUS.includes(vcpus) ? { rate: `groundbox-${vcpus}vcpu-arm`, vcpus } : null;
@@ -866,7 +901,7 @@ function groundboxRate(label: string): { rate: string; vcpus: number } | null {
       ? { rate: `groundbox-windows-${vcpus}vcpu`, vcpus }
       : null;
   }
-  const match = /^groundbox-(flex-)?(\d+)vcpu(?:-ubuntu-2404)?$/.exec(label);
+  const match = /^groundbox-(flex-)?(\d+)vcpu(?:-ubuntu-2[46]04)?$/.exec(label);
   const vcpus = Number(match?.[2]);
   return match && GROUNDBOX_VCPUS.includes(vcpus)
     ? { rate: `groundbox-${match[1] ?? ""}${vcpus}vcpu`, vcpus }
@@ -1128,6 +1163,7 @@ export function runnerSize(provider: string, label: string): RunnerSize | null {
     // The auto size doesn't say.
     case "groundbox": {
       if (label === "groundbox-macos") return GROUNDBOX_MACOS;
+      if (label === "groundbox-macos-6vcpu") return GROUNDBOX_MACOS_6;
       const vcpus = groundboxRate(label)?.vcpus;
       return vcpus ? { vcpus, memoryGb: vcpus * 4 } : null;
     }

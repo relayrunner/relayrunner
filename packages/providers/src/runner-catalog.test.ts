@@ -25,7 +25,7 @@ describe("runnerCatalog", () => {
       size: { vcpus: 96, memoryGb: 384 },
       larger: true,
     });
-    expect(rows.flatMap((row) => row.runners)).toHaveLength(32);
+    expect(rows.flatMap((row) => row.runners)).toHaveLength(35);
   });
 
   // GitHub's catalog lists rates rather than labels, so only its prices are checked.

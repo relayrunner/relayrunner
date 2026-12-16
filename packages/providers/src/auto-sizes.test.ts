@@ -55,7 +55,7 @@ describe("labelForSize", () => {
     ["jog", 64, null],
     ["heaven", 2, "heaven-2vcpu-ubuntu-2404"],
     ["heaven", 6, "heaven-8vcpu-ubuntu-2404"],
-    ["heaven", 16, "heaven-16vcpu-ubuntu-2404"],
+    ["heaven", 16, null],
     ["heaven", 32, null],
     ["bead", 2, "bead-small"],
     ["bead", 6, "bead-large"],

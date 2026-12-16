@@ -169,6 +169,13 @@ describe("price sources", () => {
     expect(github.filter((p) => p.rate === "windows-arm-2-core")).toEqual([
       { rate: "windows-arm-2-core", usd: 0.01 },
     ]);
+    // The 2-core larger runners are read under rates of their own.
+    expect(github).toEqual(
+      expect.arrayContaining([
+        { rate: "linux-arm-2-core-larger", usd: 0.005 },
+        { rate: "windows-arm-2-core-larger", usd: 0.008 },
+      ]),
+    );
   });
 
   test("throw when a page no longer looks as expected", () => {
