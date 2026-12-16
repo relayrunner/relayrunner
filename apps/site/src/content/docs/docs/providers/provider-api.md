@@ -1,11 +1,15 @@
 ---
-title: Provider API v1
-description: Run RelayRunner's jobs on your machines through four HTTPS endpoints, billed to RelayRunner's partner account.
+title: Provider API guide
+description: Build the four endpoints that let RelayRunner start your machines on demand, one job at a time.
 ---
 
-If you run machines that can start a GitHub Actions runner, you can take jobs from RelayRunner through the Provider API. RelayRunner registers a one-job GitHub runner, sends you its JIT config, and you start a machine with it. RelayRunner's partner account pays you, so the people whose jobs you run never need an account with you.
+The Provider API is the [on-demand way](/docs/providers/overview#on-demand) to take jobs from RelayRunner. The customer has no account with you: RelayRunner asks your API for a machine for one job, you start it with a one-job GitHub runner, and you invoice RelayRunner monthly. If your customers already have accounts with you, [listing your labels](/docs/providers/get-listed) is the simpler path.
 
-You implement four endpoints under a base URL you choose. Every path starts with `/v1`.
+This guide walks through what to build, in the order a job uses it. Every field, answer and error is in the [Provider API reference](/docs/providers/api).
+
+## What you build
+
+Four endpoints under a base URL you choose. Every path starts with `/v1`.
 
 | Endpoint                                | What it does                                                                    |
 | --------------------------------------- | ------------------------------------------------------------------------------- |
@@ -14,10 +18,24 @@ You implement four endpoints under a base URL you choose. Every path starts with
 | `DELETE /v1/runners/{lease_id}?reason=` | Stops the runner.                                                               |
 | `GET /v1/runners/{lease_id}/usage`      | Reports what the runner used, as lines RelayRunner prices from your price file. |
 
+You also publish a version 2 price file, which says what you run, what it costs, and how you bill it.
+
 The same contract is published as machine-readable files you can generate a server or tests from:
 
 - [OpenAPI 3.1 spec](https://relayrunner.dev/schemas/provider-api-v1.openapi.json) for the four endpoints, with an example of each request and answer.
 - [Price file JSON Schema](https://relayrunner.dev/schemas/runner-prices.json) for versions 1 and 2 of the price file.
+
+## How a lease works
+
+Each start is a **lease**: one machine for one job. RelayRunner picks its id, and every call about that runner uses it.
+
+1. **Start.** RelayRunner registers a one-job runner with GitHub and calls `POST /v1/runners` with its JIT config, the shape the job needs, and the rates you may bill. You answer `202` within 10 seconds and boot the machine. The lease is `starting`.
+2. **Run.** Your machine starts the runner, which shows online in GitHub within 3 minutes and takes the job. The lease is `running`.
+3. **End.** The job finishes and you stop the machine. The lease is `ended`. If RelayRunner no longer needs the runner, it sends a `DELETE` and the lease is `cancelled`. If you couldn't start it, it's `failed`.
+4. **Usage.** RelayRunner reads the lease's usage until you mark it `final`, then prices it from your price file.
+5. **Invoice.** Each month you invoice RelayRunner for the month's leases, and RelayRunner matches each row against the final usage.
+
+If you can't take a lease, answer with an error. The job moves to the next step in the customer's runner order.
 
 ## Conventions
 
@@ -29,7 +47,49 @@ The same contract is published as machine-readable files you can generate a serv
 - **JIT configs** are secrets. Don't log them, don't keep them after the runner starts, and never send them back.
 - **Unknown fields.** Answer `400 invalid_request` to a request field you don't know: RelayRunner only sends the fields of the minor version your price file names. In your answers, name any extra fields `x-<your id>-<name>`. RelayRunner ignores fields it doesn't know.
 
-## Start a runner
+## Build it
+
+### Price file
+
+Publish your rates at `/.well-known/runner-prices.json` in version 2 of the [price file](/docs/providers/publish-prices):
+
+```json
+{
+  "$schema": "https://relayrunner.dev/schemas/runner-prices.json",
+  "version": 2,
+  "api": {
+    "spec_version": "1.0",
+    "usage_final_within_seconds": 3600,
+    "max_runtime_seconds": 21600
+  },
+  "prices": [
+    {
+      "rate": "example-4vcpu-ubuntu-2404",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_hour",
+      "price_usd": "0.48",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "images": ["ubuntu-24.04"],
+        "cpus": 4,
+        "memory_gib": 16
+      },
+      "minimum_seconds": 60,
+      "increment_seconds": 1
+    }
+  ]
+}
+```
+
+- `api` says you take jobs through the Provider API. `spec_version` is the minor version you speak. `usage_final_within_seconds` is your finality deadline: how long after a lease ends its usage turns `final`, at most 86400, and 3600 when left out. `max_runtime_seconds` is the longest lease you run.
+- A routed rate's `minimum_seconds` can be at most 300, and its `increment_seconds` at most 60.
+- `unit` is one of `machine_hour`, `machine_second`, `vcpu_hour`, `vcpu_second`, `gib_hour`, `gib_second`, `gib_month`, `gb`, `each` or `month`. Version 1 routes `machine`, `cpu` and `memory` rows priced per `fixed` or `allocated` unit, scoped to a lease.
+- RelayRunner skips a row it can't use, such as one with an item it doesn't route yet, and reads the rest.
+- A price increase needs a `from` day at least 7 days after RelayRunner first reads it.
+
+### Start a runner
 
 `POST /v1/runners` with `Idempotency-Key: <lease_id>`
 
@@ -85,7 +145,7 @@ Answer within 10 seconds, before the machine boots:
 - RelayRunner sends a `DELETE` after every answer but a `202`, except `lease_cancelled`, so a start you half made is stopped.
 - The runner must show online in GitHub within 3 minutes of your `202`, or RelayRunner cancels it with `not_online`.
 
-## Status
+### Status
 
 `GET /v1/runners/{lease_id}`
 
@@ -106,7 +166,7 @@ Answer within 10 seconds, before the machine boots:
 
 `status` is one of `starting`, `running`, `ended`, `cancelled` or `failed`. `end_reason` is one of `completed`, `max_runtime`, `cancelled`, `expired` or `error`, or `null` while the lease runs.
 
-## Cancel
+### Cancel
 
 `DELETE /v1/runners/{lease_id}?reason=not_online`
 
@@ -114,7 +174,7 @@ The reason is one of `not_online`, `not_needed`, `job_cancelled` or `job_taken`.
 
 Answer `200` with the status body. A lease that already ended keeps its status. A lease you've never seen also gets `200` with `status` `cancelled`: remember it, so a start that arrives after its cancel is refused with `lease_cancelled`. Its usage is `final` with no lines. RelayRunner retries a cancel with backoff, from 30 seconds to an hour apart, for 24 hours.
 
-## Usage
+### Usage
 
 `GET /v1/runners/{lease_id}/usage`
 
@@ -142,14 +202,31 @@ Answer `200` with the status body. A lease that already ended keeps its status. 
 - A line's `rate` must be one of the rates in your `202`. RelayRunner doesn't owe other lines.
 - RelayRunner reads usage 30 seconds after a lease ends, every 5 minutes for an hour, then hourly until it's final or your finality deadline passes.
 
-## What RelayRunner owes
+## Getting paid
+
+### What RelayRunner owes
 
 - Each line is priced from the price file row for its rate in force on the UTC day of `accepted_at`: `quantity × price_usd` (divided by 3600 for an hour price), exact, rounded half-up to a millionth of a dollar once per line.
 - Any lease where your machine started is billable, including one whose runner never took a job.
 - A line is owed up to its bound: `allocated × B` seconds, where `B = min(roundup(max(minimum_seconds, T + 120), increment_seconds), roundup(max_runtime_seconds, increment_seconds))`. `T` is the time from `accepted_at` to the job's completion in GitHub, or, for a runner that took no job, to RelayRunner's first `DELETE`.
 - When usage misses your finality deadline, the lease settles at its bound, and you can invoice at most that.
 
+### Invoice
+
+Invoice RelayRunner monthly as a CSV. RelayRunner matches columns by header and ignores columns it doesn't know.
+
+```csv
+lease_id,customer,scope,item,rate,quantity,unit,amount_usd,period_end
+lse-01jfb3xq7m9k2c4d6e8g0h1j2k,cus-7f2a9c41d0b3e8a51c6f0d92,lease,machine,example-4vcpu-ubuntu-2404,384,machine_second,0.0512,2026-12-31
+```
+
+- One row per lease, item and rate, in the UTC month its usage ended.
+- A row matches when its quantity equals the final usage and its amount is within $0.000001.
+- RelayRunner raises a dispute by lease id within 30 days, and a settled dispute adjusts the next invoice. A partner discount is one invoice-level line.
+
 ## Errors
+
+Answer every failure with an error body:
 
 ```json
 {
@@ -163,74 +240,7 @@ Answer `200` with the status body. A lease that already ended keeps its status. 
 }
 ```
 
-| Code              | Status | When                                                 |
-| ----------------- | ------ | ---------------------------------------------------- |
-| `invalid_request` | 400    | The body or a field is wrong.                        |
-| `unauthenticated` | 401    | The key is missing or unknown.                       |
-| `forbidden`       | 403    | The key can't do this.                               |
-| `not_found`       | 404    | No such lease. Never for a `DELETE`.                 |
-| `conflict`        | 409    | `key_reused` or `lease_cancelled`.                   |
-| `unsupported`     | 422    | You don't offer this shape, image or rate.           |
-| `quota_exceeded`  | 402    | The customer or the partner account is over a limit. |
-| `rate_limited`    | 429    | RelayRunner is calling too often.                    |
-| `unavailable`     | 503    | You have no capacity right now.                      |
-| `timeout`         | 504    | You couldn't finish in time.                         |
-| `provider_error`  | 500    | Anything else on your side.                          |
-
-`outcome` is `failed` when nothing started and nothing will be billed, or `unknown` when something may have started. `detail_code` is your own finer reason, shown to the workspace's owner.
-
-## Price file
-
-Publish your rates at `/.well-known/runner-prices.json` in version 2 of the [price file](/docs/providers/publish-prices):
-
-```json
-{
-  "$schema": "https://relayrunner.dev/schemas/runner-prices.json",
-  "version": 2,
-  "api": {
-    "spec_version": "1.0",
-    "usage_final_within_seconds": 3600,
-    "max_runtime_seconds": 21600
-  },
-  "prices": [
-    {
-      "rate": "example-4vcpu-ubuntu-2404",
-      "item": "machine",
-      "basis": "fixed",
-      "unit": "machine_hour",
-      "price_usd": "0.48",
-      "shape": {
-        "os": "linux",
-        "arch": "x64",
-        "images": ["ubuntu-24.04"],
-        "cpus": 4,
-        "memory_gib": 16
-      },
-      "minimum_seconds": 60,
-      "increment_seconds": 1
-    }
-  ]
-}
-```
-
-- `api` says you take jobs through the Provider API. `spec_version` is the minor version you speak. `usage_final_within_seconds` is your finality deadline: how long after a lease ends its usage turns `final`, at most 86400, and 3600 when left out. `max_runtime_seconds` is the longest lease you run.
-- A routed rate's `minimum_seconds` can be at most 300, and its `increment_seconds` at most 60.
-- `unit` is one of `machine_hour`, `machine_second`, `vcpu_hour`, `vcpu_second`, `gib_hour`, `gib_second`, `gib_month`, `gb`, `each` or `month`. Version 1 routes `machine`, `cpu` and `memory` rows priced per `fixed` or `allocated` unit, scoped to a lease.
-- RelayRunner skips a row it can't use, such as one with an item it doesn't route yet, and reads the rest.
-- A price increase needs a `from` day at least 7 days after RelayRunner first reads it.
-
-## Invoice
-
-Invoice RelayRunner monthly as a CSV. RelayRunner matches columns by header and ignores columns it doesn't know.
-
-```csv
-lease_id,customer,scope,item,rate,quantity,unit,amount_usd,period_end
-lse-01jfb3xq7m9k2c4d6e8g0h1j2k,cus-7f2a9c41d0b3e8a51c6f0d92,lease,machine,example-4vcpu-ubuntu-2404,384,machine_second,0.0512,2026-12-31
-```
-
-- One row per lease, item and rate, in the UTC month its usage ended.
-- A row matches when its quantity equals the final usage and its amount is within $0.000001.
-- RelayRunner raises a dispute by lease id within 30 days, and a settled dispute adjusts the next invoice. A partner discount is one invoice-level line.
+`outcome` is `failed` when nothing started and nothing will be billed, or `unknown` when something may have started. `detail_code` is your own finer reason, shown to the workspace's owner. Only `unavailable`, `timeout` and `provider_error` count against your health. The [reference](/docs/providers/api) lists every code with its status and an example.
 
 ## Check your implementation
 
@@ -247,6 +257,10 @@ It prints a pass or fail line for each rule on this page, with a link to the sec
 - **Usage finality.** The check waits for final usage up to your price file's `usage_final_within_seconds` plus two minutes. Change that with `--usage-wait <seconds>`.
 
 The check prints the lease ids it used, so you can find them in your own records.
+
+## Go live
+
+Once the check passes, including a real job with `--repo`, email [feedback@relayrunner.app](mailto:feedback@relayrunner.app) with your base URL, your price file URL and the check's output. A maintainer sets up RelayRunner's partner account with you, runs a job through your API, and then turns on your step for every workspace.
 
 ## Versions
 

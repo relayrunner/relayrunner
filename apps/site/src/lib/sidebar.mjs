@@ -41,9 +41,14 @@ export const SIDEBAR = [
   {
     label: "For providers",
     items: [
+      "docs/providers/overview",
+      // On the customer's own account.
       "docs/providers/get-listed",
       "docs/providers/publish-prices",
+      // On demand.
       "docs/providers/provider-api",
+      // An Astro page, not a docs file: Scalar renders the Provider API spec there.
+      { label: "Provider API reference", link: "/docs/providers/api" },
     ],
   },
   // Collapsed groups start closed, but the one holding the current page always opens.

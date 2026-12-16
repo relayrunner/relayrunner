@@ -5,7 +5,7 @@
   "info": {
     "title": "RelayRunner Provider API",
     "version": "1.0.0",
-    "description": "The four endpoints a runner provider implements to take GitHub Actions jobs from RelayRunner. RelayRunner registers a one-job GitHub runner and sends its JIT config; you start a machine with it, report usage, and invoice RelayRunner monthly. The guide: https://relayrunner.dev/docs/providers/provider-api. Your Provider API facts (spec_version, usage_final_within_seconds) live in the api block of your price file: https://relayrunner.dev/schemas/runner-prices.json",
+    "description": "The four endpoints a runner provider implements to take GitHub Actions jobs from RelayRunner **on demand**: RelayRunner registers a one-job GitHub runner and sends you its JIT config, you start a machine with it and report usage, and you invoice RelayRunner monthly. The customer never needs an account with you.\n\nRead [Ways to work with RelayRunner](https://relayrunner.dev/docs/providers/overview) for how this differs from a listing on the customer's own account, and the [Provider API guide](https://relayrunner.dev/docs/providers/provider-api) for how to build it step by step. Your Provider API facts (`spec_version`, `usage_final_within_seconds`, `max_runtime_seconds`) live in the `api` block of your [price file](https://relayrunner.dev/schemas/runner-prices.json).\n\n## Conventions\n\n- **Auth.** Every call carries `Authorization: Bearer <key>`, a key you issue to RelayRunner's partner account. Answer `401 unauthenticated` to any other key.\n- **Times** are RFC 3339 in UTC, such as `2026-12-16T18:04:11Z`.\n- **Quantities and prices** are decimal strings with no sign or exponent and at most 12 decimals, such as `\"384\"` or `\"0.216\"`.\n- **Lease ids** are chosen by RelayRunner: `lse-` and a lowercase ULID. The start sends it as the `Idempotency-Key` too. Keep each lease id for 24 hours after its lease ends, and keep the lease and its usage readable for 90 days.\n- **Customers** are opaque, stable ids, one per RelayRunner workspace. Scope caches and limits by them. Never bill or key anything on the `github` object.\n- **JIT configs** are secrets: never log them, keep them after the runner starts, or send them back.\n- **Unknown fields.** Answer `400 invalid_request` to a request field you don't know. Name extra fields in your answers `x-<your id>-<name>`; RelayRunner ignores fields it doesn't know.\n- **Versions.** The major version is in the path. A minor version only adds optional fields or new values of open enums, so handle values you don't know. A new lease status, usage status, error code or `outcome` needs `/v2`.\n\n## Errors\n\nEvery answer but a `2xx` carries an `Error` body. `outcome` is `failed` when nothing started and nothing is billed, or `unknown` when something may have started. `unavailable`, `timeout` and `provider_error` count against your health; the rest don't.\n\n| Code | Status | When |\n| --- | --- | --- |\n| `invalid_request` | 400 | The body or a field is wrong. |\n| `unauthenticated` | 401 | The key is missing or unknown. |\n| `quota_exceeded` | 402 | The customer or the partner account is over a limit. |\n| `forbidden` | 403 | The key can't do this. |\n| `not_found` | 404 | No such lease. Never for a `DELETE`. |\n| `conflict` | 409 | `key_reused` or `lease_cancelled`. |\n| `unsupported` | 422 | You don't offer this shape, image or rate. |\n| `rate_limited` | 429 | RelayRunner is calling too often. |\n| `provider_error` | 500 | Anything else on your side. |\n| `unavailable` | 503 | You have no capacity right now. |\n| `timeout` | 504 | You couldn't finish in time. |\n",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
@@ -113,6 +113,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "invalid_request",
+                    "message": "Unknown field shape.gpu.",
+                    "outcome": "failed",
+                    "field": "shape.gpu"
+                  }
                 }
               }
             }
@@ -123,6 +131,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "quota_exceeded",
+                    "message": "The partner account is at its 200 vCPU limit.",
+                    "outcome": "failed",
+                    "detail_code": "concurrency"
+                  }
                 }
               }
             }
@@ -133,6 +149,13 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "forbidden",
+                    "message": "This key can't start runners.",
+                    "outcome": "failed"
+                  }
                 }
               }
             }
@@ -143,6 +166,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "conflict",
+                    "message": "lse-01jfb3xq7m9k2c4d6e8g0h1j2k was started with another body.",
+                    "outcome": "failed",
+                    "detail_code": "key_reused"
+                  }
                 }
               }
             }
@@ -153,6 +184,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "unsupported",
+                    "message": "No accepted rate runs macos arm64.",
+                    "outcome": "failed",
+                    "field": "shape.os"
+                  }
                 }
               }
             }
@@ -163,6 +202,13 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "timeout",
+                    "message": "The machine API didn't answer in time.",
+                    "outcome": "unknown"
+                  }
                 }
               }
             }
@@ -173,6 +219,13 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "unauthenticated",
+                    "message": "The key is missing or unknown.",
+                    "outcome": "failed"
+                  }
                 }
               }
             }
@@ -183,6 +236,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "rate_limited",
+                    "message": "Too many calls.",
+                    "outcome": "failed",
+                    "retry_after_seconds": 5
+                  }
                 }
               }
             }
@@ -193,6 +254,13 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "provider_error",
+                    "message": "Machine API returned an unexpected answer.",
+                    "outcome": "unknown"
+                  }
                 }
               }
             }
@@ -216,7 +284,8 @@
               }
             }
           }
-        }
+        },
+        "tags": ["Runners"]
       }
     },
     "/runners/{lease_id}": {
@@ -268,6 +337,13 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_found",
+                    "message": "No lease lse-01jfb3xq7m9k2c4d6e8g0h1j2k.",
+                    "outcome": "failed"
+                  }
                 }
               }
             }
@@ -278,6 +354,13 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "unauthenticated",
+                    "message": "The key is missing or unknown.",
+                    "outcome": "failed"
+                  }
                 }
               }
             }
@@ -288,6 +371,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "rate_limited",
+                    "message": "Too many calls.",
+                    "outcome": "failed",
+                    "retry_after_seconds": 5
+                  }
                 }
               }
             }
@@ -298,6 +389,13 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "provider_error",
+                    "message": "Machine API returned an unexpected answer.",
+                    "outcome": "unknown"
+                  }
                 }
               }
             }
@@ -308,11 +406,21 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "unavailable",
+                    "message": "No 4-vCPU Linux machine free right now.",
+                    "outcome": "failed",
+                    "detail_code": "capacity",
+                    "retry_after_seconds": 30
+                  }
                 }
               }
             }
           }
-        }
+        },
+        "tags": ["Runners"]
       },
       "delete": {
         "operationId": "cancelRunner",
@@ -347,6 +455,13 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "unauthenticated",
+                    "message": "The key is missing or unknown.",
+                    "outcome": "failed"
+                  }
                 }
               }
             }
@@ -357,6 +472,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "rate_limited",
+                    "message": "Too many calls.",
+                    "outcome": "failed",
+                    "retry_after_seconds": 5
+                  }
                 }
               }
             }
@@ -367,6 +490,13 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "provider_error",
+                    "message": "Machine API returned an unexpected answer.",
+                    "outcome": "unknown"
+                  }
                 }
               }
             }
@@ -377,11 +507,21 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "unavailable",
+                    "message": "No 4-vCPU Linux machine free right now.",
+                    "outcome": "failed",
+                    "detail_code": "capacity",
+                    "retry_after_seconds": 30
+                  }
                 }
               }
             }
           }
-        }
+        },
+        "tags": ["Runners"]
       }
     },
     "/runners/{lease_id}/usage": {
@@ -432,6 +572,13 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_found",
+                    "message": "No lease lse-01jfb3xq7m9k2c4d6e8g0h1j2k.",
+                    "outcome": "failed"
+                  }
                 }
               }
             }
@@ -442,6 +589,13 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "unauthenticated",
+                    "message": "The key is missing or unknown.",
+                    "outcome": "failed"
+                  }
                 }
               }
             }
@@ -452,6 +606,14 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "rate_limited",
+                    "message": "Too many calls.",
+                    "outcome": "failed",
+                    "retry_after_seconds": 5
+                  }
                 }
               }
             }
@@ -462,6 +624,13 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "provider_error",
+                    "message": "Machine API returned an unexpected answer.",
+                    "outcome": "unknown"
+                  }
                 }
               }
             }
@@ -472,11 +641,21 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "unavailable",
+                    "message": "No 4-vCPU Linux machine free right now.",
+                    "outcome": "failed",
+                    "detail_code": "capacity",
+                    "retry_after_seconds": 30
+                  }
                 }
               }
             }
           }
-        }
+        },
+        "tags": ["Usage"]
       }
     }
   },
@@ -524,20 +703,23 @@
           },
           "image": {
             "type": "string",
-            "description": "A GitHub runner image label. Open: a minor version can add values, so handle ones you don't know.",
+            "description": "A GitHub runner image label, such as ubuntu-24.04. RelayRunner may leave it out. Answer 422 unsupported to one you don't offer. Open: a minor version can add values.",
             "examples": ["ubuntu-24.04", "ubuntu-22.04"]
           },
           "cpus": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 1,
+            "description": "The fewest vCPUs the machine may have."
           },
           "memory_gib": {
             "type": "number",
-            "minimum": 0
+            "minimum": 0,
+            "description": "The least memory the machine may have, in GiB."
           },
           "disk_gib": {
             "type": "number",
-            "minimum": 0
+            "minimum": 0,
+            "description": "The least free disk the machine may have, in GiB. RelayRunner may leave it out."
           }
         }
       },
@@ -549,23 +731,28 @@
         "properties": {
           "repository": {
             "type": "string",
-            "pattern": "^[\\w.-]+/[\\w.-]+$"
+            "pattern": "^[\\w.-]+/[\\w.-]+$",
+            "description": "owner/name of the repository the job belongs to."
           },
           "workflow_run_id": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "The workflow run's id in GitHub."
           },
           "run_attempt": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Which attempt of the run this is, from 1."
           },
           "workflow_job_id": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "The job's id in GitHub. Several leases can share one, such as when a job is re-run."
           },
           "runner_name": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "description": "The name the runner registers with. Unique per lease."
           },
           "jit_config": {
             "type": "string",
@@ -586,7 +773,8 @@
         "required": ["item", "rates"],
         "properties": {
           "item": {
-            "$ref": "#/components/schemas/Item"
+            "$ref": "#/components/schemas/Item",
+            "description": "What the rates price."
           },
           "rates": {
             "type": "array",
@@ -594,7 +782,8 @@
             "items": {
               "type": "string",
               "minLength": 1
-            }
+            },
+            "description": "Rate ids from your price file. Serve the lease at one of them."
           }
         }
       },
@@ -604,16 +793,20 @@
         "required": ["lease_id", "customer", "shape", "github", "accept", "max_runtime_seconds"],
         "properties": {
           "lease_id": {
-            "$ref": "#/components/schemas/LeaseId"
+            "$ref": "#/components/schemas/LeaseId",
+            "description": "The lease this start is for. Equal to the Idempotency-Key header."
           },
           "customer": {
-            "$ref": "#/components/schemas/Customer"
+            "$ref": "#/components/schemas/Customer",
+            "description": "The workspace the job comes from."
           },
           "shape": {
-            "$ref": "#/components/schemas/Shape"
+            "$ref": "#/components/schemas/Shape",
+            "description": "The machine the job needs."
           },
           "github": {
-            "$ref": "#/components/schemas/GitHub"
+            "$ref": "#/components/schemas/GitHub",
+            "description": "The job, for your logs, and the JIT config to start the runner with."
           },
           "accept": {
             "type": "array",
@@ -640,11 +833,13 @@
         "required": ["item", "rate", "allocated"],
         "properties": {
           "item": {
-            "$ref": "#/components/schemas/Item"
+            "$ref": "#/components/schemas/Item",
+            "description": "What the rate prices."
           },
           "rate": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "description": "A rate id from the start's accept list."
           },
           "allocated": {
             "type": "string",
@@ -663,13 +858,16 @@
         "required": ["lease_id", "customer", "status", "rates", "accepted_at"],
         "properties": {
           "lease_id": {
-            "$ref": "#/components/schemas/LeaseId"
+            "$ref": "#/components/schemas/LeaseId",
+            "description": "The lease you accepted."
           },
           "customer": {
-            "$ref": "#/components/schemas/Customer"
+            "$ref": "#/components/schemas/Customer",
+            "description": "The workspace the lease is for, as sent."
           },
           "status": {
-            "$ref": "#/components/schemas/LeaseStatus"
+            "$ref": "#/components/schemas/LeaseStatus",
+            "description": "starting until the runner is up."
           },
           "rates": {
             "type": "array",
@@ -680,7 +878,8 @@
             "description": "Each rate must be one RelayRunner accepted."
           },
           "provider_ref": {
-            "type": ["string", "null"]
+            "type": ["string", "null"],
+            "description": "Your own id for the machine, shown in RelayRunner's logs."
           },
           "accepted_at": {
             "type": "string",
@@ -707,31 +906,38 @@
             "$ref": "#/components/schemas/LeaseId"
           },
           "customer": {
-            "type": "string"
+            "type": "string",
+            "description": "The workspace the lease is for."
           },
           "status": {
-            "$ref": "#/components/schemas/LeaseStatus"
+            "$ref": "#/components/schemas/LeaseStatus",
+            "description": "Where the lease is: starting, running, ended, cancelled or failed."
           },
           "rates": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/RateLine"
-            }
+            },
+            "description": "The rates from your 202."
           },
           "provider_ref": {
-            "type": ["string", "null"]
+            "type": ["string", "null"],
+            "description": "Your own id for the machine."
           },
           "accepted_at": {
             "type": ["string", "null"],
-            "format": "date-time"
+            "format": "date-time",
+            "description": "When you accepted the lease. Prices are stamped from the price file row in force on this UTC day."
           },
           "started_at": {
             "type": ["string", "null"],
-            "format": "date-time"
+            "format": "date-time",
+            "description": "When the runner came up, or null."
           },
           "ended_at": {
             "type": ["string", "null"],
-            "format": "date-time"
+            "format": "date-time",
+            "description": "When the lease ended, or null while it runs."
           },
           "end_reason": {
             "anyOf": [
@@ -743,7 +949,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Why the lease ended, or null while it runs: completed, max_runtime, cancelled, expired or error. Open: a minor version can add values."
           },
           "error": {
             "anyOf": [
@@ -762,7 +969,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "What went wrong, when status is failed. A lease that missed expires_at has code timeout."
           }
         }
       },
@@ -771,7 +979,8 @@
         "required": ["item", "rate", "quantity", "unit"],
         "properties": {
           "item": {
-            "$ref": "#/components/schemas/Item"
+            "$ref": "#/components/schemas/Item",
+            "description": "What the line prices."
           },
           "rate": {
             "type": "string",
@@ -789,11 +998,13 @@
           },
           "start": {
             "type": ["string", "null"],
-            "format": "date-time"
+            "format": "date-time",
+            "description": "When this line's usage started."
           },
           "end": {
             "type": ["string", "null"],
-            "format": "date-time"
+            "format": "date-time",
+            "description": "When this line's usage ended, or null while accruing."
           }
         }
       },
@@ -802,15 +1013,17 @@
         "required": ["lease_id", "customer", "status", "lines"],
         "properties": {
           "lease_id": {
-            "$ref": "#/components/schemas/LeaseId"
+            "$ref": "#/components/schemas/LeaseId",
+            "description": "The lease the usage is for."
           },
           "customer": {
-            "type": "string"
+            "type": "string",
+            "description": "The workspace the lease is for."
           },
           "status": {
             "type": "string",
             "enum": ["accruing", "final"],
-            "description": "Closed."
+            "description": "accruing while quantities can still grow; final once the lease is ended, cancelled or failed. A final report never changes."
           },
           "as_of": {
             "type": "string",
@@ -852,7 +1065,8 @@
                 "description": "Closed: a new code needs /v2."
               },
               "message": {
-                "type": "string"
+                "type": "string",
+                "description": "A sentence for people, shown to the workspace's owner."
               },
               "outcome": {
                 "type": "string",
@@ -861,18 +1075,21 @@
               },
               "retry_after_seconds": {
                 "type": "integer",
-                "minimum": 0
+                "minimum": 0,
+                "description": "When to try again, for rate_limited and unavailable."
               },
               "detail_code": {
                 "type": "string",
-                "description": "Your finer reason, such as capacity, key_reused or lease_cancelled."
+                "description": "Your finer reason, such as capacity, or key_reused and lease_cancelled for a conflict. Shown to the workspace's owner."
               },
               "field": {
-                "type": "string"
+                "type": "string",
+                "description": "The request field at fault, for invalid_request and unsupported."
               },
               "doc_url": {
                 "type": "string",
-                "format": "uri"
+                "format": "uri",
+                "description": "A page of yours that explains the error."
               }
             }
           }
@@ -888,5 +1105,15 @@
         }
       }
     }
-  }
+  },
+  "tags": [
+    {
+      "name": "Runners",
+      "description": "Start, read and stop the runner for one lease."
+    },
+    {
+      "name": "Usage",
+      "description": "What a lease used, as lines RelayRunner prices from your price file."
+    }
+  ]
 }
