@@ -134,14 +134,17 @@ describe("connecting a provider", () => {
     expect(response.status).toBe(200);
     const { connections } = (await response.json()) as { connections: { provider: string }[] };
     expect(connections.map((c) => c.provider)).toEqual([
+      "avrea",
       "blacksmith",
       "boat",
       "depot",
       "groundbox",
+      "jog",
       "namespace",
+      "ubicloud",
       "warpbuild",
     ]);
-    expect(connections[4]).toMatchObject({ connected: false, options: { region: "us" } });
+    expect(connections[6]).toMatchObject({ connected: false, options: { region: "us" } });
   });
 
   test("an owner saves a token that works: encrypted, hinted, never returned, and synced", async () => {
@@ -458,6 +461,78 @@ describe("syncing", () => {
       lastSyncedAt: now.toISOString(),
       recent: { jobs: 2, billableMinutes: 4, costUsd: null },
     });
+  });
+
+  test("a Ubicloud connection needs its project, and shows this month's invoice", async () => {
+    const project = "pjkkmx0f2vke4h36nk9cm8v8q0";
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const path = new URL(String(input)).pathname;
+      if (path === `/project/${project}`) return json({ id: project, name: "acme-ci" });
+      if (path.endsWith("/billing/invoice")) return json({ items: [] });
+      if (path.endsWith("/billing/invoice/current"))
+        return json(fixture("ubicloud-invoice-current.json"));
+      throw new Error(`unexpected ${path}`);
+    });
+    const { workspace, cookie } = await owner();
+    const missing = await connect(cookie, "ubicloud", { token: "pat-abc-1234" });
+    expect(missing.status).toBe(400);
+    // The project's console URL carries its ID.
+    const url = `https://console.ubicloud.com/project/${project}/github`;
+    const saved = await connect(cookie, "ubicloud", {
+      token: "pat-abc-1234",
+      options: { project: url },
+    });
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toMatchObject({ options: { project }, accountName: "acme-ci" });
+
+    await syncConnection(env, workspace.id, "ubicloud", new Date("2026-11-13T00:00:00Z"));
+    // The sync passes the workspace's GitHub account, so its own share is kept too.
+    const units = await env.DB.prepare(
+      "select unit from provider_daily_usage where workspace_id = ? and provider = 'ubicloud' order by unit",
+    )
+      .bind(workspace.id)
+      .all<{ unit: string }>();
+    expect(units.results.map((row) => row.unit)).toEqual([
+      "account_runner_minutes_month",
+      "runner_minutes_month",
+    ]);
+    const connections = await listConnections(
+      createDb(env.DB),
+      workspace.id,
+      new Date("2026-11-13T01:00:00Z"),
+    );
+    expect(connections.find((c) => c.provider === "ubicloud")).toMatchObject({
+      recent: { jobs: 0 },
+      thisMonth: { minutes: 4000, costUsd: 5.8 },
+    });
+    expect(connections.find((c) => c.provider === "depot")).toMatchObject({ thisMonth: null });
+  });
+
+  test("a sync that lists profiles replaces the shapes it had", async () => {
+    const { workspace } = await owner();
+    const db = createDb(env.DB);
+    const shape = (label: string) => ({
+      label,
+      platform: "linux" as const,
+      vcpus: 4,
+      memoryGb: 16,
+    });
+    const save = (shapes?: ReturnType<typeof shape>[]) =>
+      saveUsage(db, workspace.id, "namespace", { jobs: [], days: [], shapes }, new Date());
+    const labels = async () =>
+      (
+        await db
+          .select({ label: schema.providerRunnerShape.label })
+          .from(schema.providerRunnerShape)
+          .where(eq(schema.providerRunnerShape.workspaceId, workspace.id))
+      ).map((row) => row.label);
+
+    await save([shape("namespace-profile-a"), shape("namespace-profile-b")]);
+    await save([shape("namespace-profile-b")]);
+    expect(await labels()).toEqual(["namespace-profile-b"]);
+    // A sync that couldn't list them keeps the last ones.
+    await save();
+    expect(await labels()).toEqual(["namespace-profile-b"]);
   });
 
   test("a refused token is recorded on the connection instead of thrown", async () => {

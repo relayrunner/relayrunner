@@ -32,6 +32,22 @@ vi.mock("../github/runners-api.ts", async (importOriginal) => ({
   deleteRunner: github.deleteRunner,
 }));
 
+// The runner minted for a job sent to the machine: tests can act while it's minted.
+const minting = vi.hoisted(() => ({ during: vi.fn() }));
+vi.mock("../routing/machine-runner.ts", () => ({
+  mintMachineRunner: async () => {
+    minting.during();
+    return {
+      jit: { runnerId: 99, encodedJitConfig: "jit" },
+      scope: { kind: "repo", repo: "leonel/cabal" },
+    };
+  },
+}));
+vi.mock("../github/workspace-token.ts", () => ({
+  workspaceInstallationToken: async () => "ghs_test",
+}));
+vi.mock("../reports/run-job.ts", () => ({ runJob: async () => undefined }));
+
 const { MachineLink, CLAIM_CHECK_MS } = await import("./machine-link.ts");
 
 function memoryCtx() {
@@ -416,5 +432,73 @@ describe("MachineLink: sockets the gateway closed", () => {
     );
     expect(ws.deserializeAttachment()).toEqual(before);
     expect(activity.record).not.toHaveBeenCalled();
+  });
+});
+
+describe("MachineLink: sending a job to the machine", () => {
+  const socket = () => ({
+    readyState: WebSocket.OPEN as number,
+    send: vi.fn(),
+    deserializeAttachment: () => ({
+      machineId: "m1",
+      connectedAt: Date.now(),
+      lastHeardAt: Date.now(),
+      hello: { os: "macos", arch: "arm64", runnerVersion: "2.330.0" },
+    }),
+  });
+  const route = {
+    id: "r1",
+    machineId: "m1",
+    machineName: "Mac",
+    installationId: 7,
+    repo: "leonel/cabal",
+    repositoryId: 1,
+    runId: 5,
+    createdAt: Date.now(),
+    state: "dispatched" as const,
+    jobId: 42,
+  };
+
+  beforeEach(() => {
+    minting.during.mockReset();
+    github.deleteRunner.mockReset();
+  });
+
+  test("a machine that drops while its runner is minted is offline, and the next try sends", async () => {
+    const ws = socket();
+    const state = memoryCtx();
+    const ctx = { ...state.ctx, getWebSockets: () => [ws] };
+    const link = new MachineLink(ctx as never, (await createTestEnv()) as never);
+    minting.during.mockImplementationOnce(() => {
+      ws.readyState = WebSocket.CLOSED;
+      ws.send.mockImplementation(() => {
+        throw new TypeError("Can't call WebSocket send() after close().");
+      });
+    });
+
+    expect(await link.run({ route, workspaceId: "w1" })).toBe("offline");
+    expect(ws.send).not.toHaveBeenCalled();
+    expect(state.data.has("sent:r1")).toBe(false);
+    expect(github.deleteRunner).toHaveBeenCalledWith("ghs_test", expect.anything(), 99);
+
+    // Back online: the job isn't taken for one already sent.
+    ws.readyState = WebSocket.OPEN;
+    ws.send.mockReset();
+    expect(await link.run({ route, workspaceId: "w1" })).toBe("sent");
+    expect(ws.send).toHaveBeenCalledTimes(1);
+  });
+
+  test("a send that throws is offline and leaves nothing behind", async () => {
+    const ws = socket();
+    const state = memoryCtx();
+    const ctx = { ...state.ctx, getWebSockets: () => [ws] };
+    const link = new MachineLink(ctx as never, (await createTestEnv()) as never);
+    ws.send.mockImplementationOnce(() => {
+      throw new TypeError("Can't call WebSocket send() after close().");
+    });
+
+    expect(await link.run({ route, workspaceId: "w1" })).toBe("offline");
+    expect(state.data.has("sent:r1")).toBe(false);
+    expect(github.deleteRunner).toHaveBeenCalledTimes(1);
   });
 });

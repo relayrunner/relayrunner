@@ -30,7 +30,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { EVALUABLE_PROVIDERS, jobRate, median } from "./evaluations.ts";
 import { type Environment, FEW_RUNS } from "./job-times.ts";
-import { loadPriceBook } from "../providers/prices/prices.ts";
+import { loadWorkspacePriceBook } from "../providers/prices/prices.ts";
 import { type Window, windowDays } from "./report-window.ts";
 
 const timing = schema.jobTiming;
@@ -151,7 +151,7 @@ export async function workflowCosts(
 ): Promise<Map<string, WorkflowCost>> {
   const [parts, book] = await Promise.all([
     db.all<RunPart>(runPartsQuery(workspaceId, window, filters)),
-    loadPriceBook(db),
+    loadWorkspacePriceBook(db, { workspaceId }),
   ]);
   const privacy = await repoPrivacy(db, [...new Set(parts.map((part) => part.repository_id))]);
 
@@ -259,7 +259,7 @@ export async function workflowReport(
       )
       .orderBy(sql`${timing.completedAt} desc`)
       .limit(JOB_LIMIT + 1),
-    loadPriceBook(db),
+    loadWorkspacePriceBook(db, { workspaceId }),
     db
       .select({ private: schema.githubRepository.private })
       .from(schema.githubRepository)

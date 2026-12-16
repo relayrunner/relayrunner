@@ -946,6 +946,13 @@
       "when": 1797382800000,
       "tag": "20261216010000_provider_spend_total",
       "breakpoints": true
+    },
+    {
+      "idx": 135,
+      "version": "6",
+      "when": 1797386400000,
+      "tag": "20261216020000_provider_runner_shape",
+      "breakpoints": true
     }
   ]
 }

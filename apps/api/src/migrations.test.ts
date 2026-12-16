@@ -16,4 +16,17 @@ describe("D1 migrations", () => {
   test("match the drizzle journal, in order", () => {
     expect(files.sort()).toEqual(journal.entries.map((entry) => `${entry.tag}.sql`));
   });
+
+  // D1 refuses a LIKE or GLOB pattern over 50 bytes ("pattern too complex"), which local SQLite
+  // allows, so only the remote apply would fail.
+  test("keep LIKE and GLOB patterns within D1's 50 bytes", () => {
+    for (const file of files) {
+      const sql = readFileSync(new URL(file, dir), "utf8");
+      for (const [, pattern] of sql.matchAll(/\b(?:LIKE|GLOB)\s+'((?:[^']|'')*)'/gi))
+        expect(
+          new TextEncoder().encode(pattern!).length,
+          `${file}: ${pattern}`,
+        ).toBeLessThanOrEqual(50);
+    }
+  });
 });

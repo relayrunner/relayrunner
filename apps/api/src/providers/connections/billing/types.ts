@@ -2,6 +2,7 @@
 // provider's public API with the workspace's read-only token and turns its answer into these rows;
 // src/providers/connections/provider-sync.ts stores them.
 import type { CliRequest, CliResponse } from "@relayrunner/blacksmith-cli/protocol";
+import type { NamespaceShape } from "@relayrunner/providers";
 
 /** One job the provider ran, keyed by GitHub's job id. */
 export interface JobUsage {
@@ -25,9 +26,14 @@ export interface DailyUsage {
   costUsd: number | null;
 }
 
+/** The platform and size behind a label that doesn't say them, such as a Namespace profile. */
+export type RunnerShape = NamespaceShape & { label: string };
+
 export interface Usage {
   jobs: JobUsage[];
   days: DailyUsage[];
+  /** Every such label the account has, when the provider reports them. */
+  shapes?: RunnerShape[];
 }
 
 export interface UsageWindow {
@@ -45,6 +51,8 @@ export interface BillingAdapter {
 export interface AdapterContext {
   token: string;
   options: Record<string, string>;
+  /** The workspace's GitHub account login, for a bill that splits by account. */
+  account?: string;
   fetch: typeof fetch;
   /**
    * Runs a provider's own CLI in a container, for providers without a usable API (Blacksmith).
@@ -61,11 +69,29 @@ export class ProviderApiError extends Error {}
 
 const TIMEOUT_MS = 20_000;
 
-/** POST or GET JSON with the token as a bearer, mapping refusals to ProviderAuthError. */
+/** The unit of a provider's month-to-date row, kept on the first day of its month. */
+export const MONTH_TOTAL_UNIT = "runner_minutes_month";
+
+/**
+ * The unit of the month-to-date row for the workspace's own GitHub account alone, from a provider
+ * whose bill names each account (Ubicloud) or is for that account alone (Jog). Monthly spend
+ * limits count its cost.
+ */
+export const ACCOUNT_MONTH_UNIT = "account_runner_minutes_month";
+
+/**
+ * POST or GET JSON with the token as a bearer, mapping refusals to ProviderAuthError. A provider
+ * with its own status codes maps them first with `statusError`.
+ */
 export async function requestJson<T>(
   ctx: AdapterContext,
   url: string,
-  init: { method?: string; headers?: Record<string, string>; body?: string } = {},
+  init: {
+    method?: string;
+    headers?: Record<string, string>;
+    body?: string;
+    statusError?: (status: number) => Error | undefined;
+  } = {},
 ): Promise<T> {
   // Called unbound: as `ctx.fetch(...)` the Workers runtime's fetch throws "Illegal invocation",
   // since its `this` would be the context object.
@@ -76,7 +102,7 @@ export async function requestJson<T>(
     body: init.body,
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
-  if (!response.ok) throw await responseError(response);
+  if (!response.ok) throw init.statusError?.(response.status) ?? (await responseError(response));
   return (await response.json()) as T;
 }
 

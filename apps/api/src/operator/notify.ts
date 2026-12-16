@@ -1,7 +1,7 @@
 /**
  * Where operator notices go. Every notice for RelayRunner's own operators, problems and news alike,
- * takes its destinations from OPERATOR_ROUTES: the ops Slack (OPERATOR_SLACK_WEBHOOK_URL), the
- * operator inbox (OPERATOR_ALERT_EMAIL, or FEEDBACK_EMAIL for feedback, plus each operator who
+ * takes its destinations from OPERATOR_ROUTES: the ops Slack (OPERATOR_SLACK_WEBHOOK_URL, or
+ * FEEDBACK_SLACK_WEBHOOK_URL for feedback when that's set), the operator inbox (OPERATOR_ALERT_EMAIL, or FEEDBACK_EMAIL for feedback, plus each operator who
  * turned the type on in Account settings), or both. To move a kind, change its line there.
  *
  * Alerts to a workspace's own people (src/alerts) and the event webhooks operators subscribe to
@@ -67,9 +67,20 @@ export async function postToWebhook(url: string, text: string, fetcher: typeof f
   if (!response.ok) throw new Error(`webhook answered ${response.status}`);
 }
 
-/** The ops Slack webhook for a kind, or null when that kind doesn't go to Slack or none is set. */
-export function opsSlack(env: Pick<Env, "OPERATOR_SLACK_WEBHOOK_URL">, kind: OperatorNotice) {
-  return (OPERATOR_ROUTES[kind].slack && env.OPERATOR_SLACK_WEBHOOK_URL) || null;
+/**
+ * The Slack webhook for a kind, or null when that kind doesn't go to Slack or none is set. Feedback
+ * goes to its own channel (FEEDBACK_SLACK_WEBHOOK_URL) when that's set, else to the ops Slack.
+ */
+export function opsSlack(
+  env: Pick<Env, "OPERATOR_SLACK_WEBHOOK_URL" | "FEEDBACK_SLACK_WEBHOOK_URL">,
+  kind: OperatorNotice,
+) {
+  if (!OPERATOR_ROUTES[kind].slack) return null;
+  return (
+    (kind === "feedback" && env.FEEDBACK_SLACK_WEBHOOK_URL) ||
+    env.OPERATOR_SLACK_WEBHOOK_URL ||
+    null
+  );
 }
 
 /**
@@ -80,7 +91,9 @@ export function opsSlack(env: Pick<Env, "OPERATOR_SLACK_WEBHOOK_URL">, kind: Ope
 export async function emailOperators(env: Env, args: DistributiveOmit<OperatorEmail, "to">) {
   if (!OPERATOR_ROUTES[args.template].email) return;
   if (!env.EMAIL) {
-    log.warn("email.no_binding", "email not sent: no EMAIL binding", { template: args.template });
+    log.warn("email.no_binding", "email not sent: no EMAIL binding", {
+      template: args.template,
+    });
     return;
   }
   const inbox = args.template === "feedback" ? env.FEEDBACK_EMAIL : env.OPERATOR_ALERT_EMAIL;
@@ -103,7 +116,11 @@ export async function emailOperators(env: Env, args: DistributiveOmit<OperatorEm
  */
 export async function notifyOperators(
   env: Env,
-  notice: { slack: string; email: DistributiveOmit<OperatorEmail, "to">; slackOnly?: boolean },
+  notice: {
+    slack: string;
+    email: DistributiveOmit<OperatorEmail, "to">;
+    slackOnly?: boolean;
+  },
   fetcher: typeof fetch = fetch,
 ) {
   const kind = notice.email.template;
@@ -111,7 +128,10 @@ export async function notifyOperators(
   await Promise.all([
     url &&
       postToWebhook(url, notice.slack, fetcher).catch((error) =>
-        log.error("operator.notice_not_posted", "operator notice not posted", { kind, error }),
+        log.error("operator.notice_not_posted", "operator notice not posted", {
+          kind,
+          error,
+        }),
       ),
     !notice.slackOnly && emailOperators(env, notice.email),
   ]);

@@ -1,0 +1,28 @@
+{
+  "data": {
+    "period_start": "2026-12-01T00:00:00Z",
+    "period_end": "2027-01-01T00:00:00Z",
+    "subtotal_cents": 2150,
+    "credit_cents": 1200,
+    "tax_cents": 228,
+    "total_cents": 1178,
+    "usage_lines": [
+      {
+        "description": "Linux x64 runners",
+        "unit": "minutes",
+        "quantity": 4200,
+        "amount_cents": 1680
+      },
+      {
+        "description": "Linux arm64 runners",
+        "unit": "minutes",
+        "quantity": 300,
+        "amount_cents": 470
+      }
+    ],
+    "free_tier_minutes_total": 3000,
+    "free_tier_minutes_remaining": 0,
+    "free_tier_cents_total": 1200,
+    "free_tier_cents_remaining": 0
+  }
+}

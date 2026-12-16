@@ -5,16 +5,20 @@ import {
   BILLING_PROVIDER_IDS,
   BILLING_PROVIDERS,
   type BillingProviderId,
+  billingOptionValue,
   defaultBillingOptions,
 } from "@relayrunner/providers";
 import { canManage } from "@relayrunner/api-types";
-import { and, count, eq, gte, sum } from "drizzle-orm";
+import { and, count, eq, gte, inArray, sum } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { type Db, schema } from "../../db/index.ts";
 import type { Env } from "../../env.ts";
 import { enqueueInstallationTasks } from "../../github/installation-queue.ts";
 import { type AdapterContext, ADAPTERS, ProviderAuthError } from "./billing/index.ts";
+import { MONTH_TOTAL_UNIT } from "./billing/types.ts";
+import { cycleStart } from "../minutes/actions-billing.ts";
 import { adapterTools, byConnection, NO_FAILURE, syncTask } from "./provider-sync.ts";
+import { workspaceLogin } from "../../github/installations.ts";
 import { sealToken, tokenHint } from "./provider-tokens.ts";
 import { connectionBearer } from "./boat-oauth.ts";
 import { errorMessage } from "../../errors.ts";
@@ -39,7 +43,16 @@ export interface ProviderConnectionView {
   failedAt: string | null;
   // The last SUMMARY_DAYS days of synced jobs. costUsd is null when the provider reports only time.
   recent: { jobs: number; billableMinutes: number; costUsd: number | null };
+  // This UTC month so far, from a provider that reports only month totals (monthTotals), else null.
+  thisMonth: MonthTotal | null;
 }
+
+type MonthTotal = { minutes: number; costUsd: number | null };
+
+// Providers whose card shows this month's total rather than recent jobs.
+const MONTH_TOTAL_PROVIDERS = BILLING_PROVIDER_IDS.filter(
+  (id) => BILLING_PROVIDERS[id].monthTotals,
+);
 
 type ConnectionRow = typeof schema.providerConnection.$inferSelect;
 
@@ -52,7 +65,9 @@ export async function listConnections(
 ): Promise<ProviderConnectionView[]> {
   const since = new Date(now.getTime() - SUMMARY_DAYS * DAY_MS);
   const ofProvider = (column: SQLiteColumn) => (only ? eq(column, only) : undefined);
-  const [rows, totals] = await Promise.all([
+  const days = schema.providerDailyUsage;
+  const monthProviders = MONTH_TOTAL_PROVIDERS.filter((id) => !only || id === only);
+  const [rows, totals, months] = await Promise.all([
     db
       .select()
       .from(schema.providerConnection)
@@ -78,15 +93,34 @@ export async function listConnections(
         ),
       )
       .groupBy(schema.providerJobUsage.provider),
+    monthProviders.length === 0
+      ? []
+      : db
+          .select({ provider: days.provider, minutes: days.quantity, costUsd: days.costUsd })
+          .from(days)
+          .where(
+            and(
+              eq(days.workspaceId, workspaceId),
+              inArray(days.provider, monthProviders),
+              eq(days.day, cycleStart(now)),
+              eq(days.unit, MONTH_TOTAL_UNIT),
+            ),
+          ),
   ]);
   return (only ? [only] : BILLING_PROVIDER_IDS).map((provider) => {
     const row = rows.find((r) => r.provider === provider);
     const total = totals.find((t) => t.provider === provider);
-    return present(provider, row, {
-      jobs: total?.jobs ?? 0,
-      billableMinutes: Math.round(Number(total?.billableSeconds ?? 0) / 60),
-      costUsd: total?.costUsd == null ? null : Number(total.costUsd),
-    });
+    const month = months.find((m) => m.provider === provider);
+    return present(
+      provider,
+      row,
+      {
+        jobs: total?.jobs ?? 0,
+        billableMinutes: Math.round(Number(total?.billableSeconds ?? 0) / 60),
+        costUsd: total?.costUsd == null ? null : Number(total.costUsd),
+      },
+      month,
+    );
   });
 }
 
@@ -94,6 +128,7 @@ function present(
   provider: BillingProviderId,
   row: ConnectionRow | undefined,
   recent: ProviderConnectionView["recent"],
+  month?: MonthTotal,
 ): ProviderConnectionView {
   return {
     provider,
@@ -106,6 +141,9 @@ function present(
     error: row?.error ?? null,
     failedAt: row?.failedAt?.toISOString() ?? null,
     recent,
+    thisMonth: BILLING_PROVIDERS[provider].monthTotals
+      ? { minutes: month?.minutes ?? 0, costUsd: month?.costUsd ?? null }
+      : null,
   };
 }
 
@@ -132,24 +170,13 @@ export function parseOptions(
       continue;
     }
     const option = info.options?.find((o) => o.key === key);
-    if (!option?.choices.some((choice) => choice.value === raw)) return null;
-    options[key] = raw;
+    const value = option && billingOptionValue(option, raw);
+    if (!value) return null;
+    options[key] = value;
   }
+  // A typed option has no default, so it must be given.
+  if (info.options?.some((option) => !options[option.key])) return null;
   return options;
-}
-
-/** The GitHub account a workspace is installed on. */
-export async function workspaceLogin(db: Db, workspaceId: string): Promise<string | null> {
-  const [row] = await db
-    .select({ login: schema.githubInstallation.accountLogin })
-    .from(schema.workspace)
-    .innerJoin(
-      schema.githubInstallation,
-      eq(schema.githubInstallation.id, schema.workspace.installationId),
-    )
-    .where(eq(schema.workspace.id, workspaceId))
-    .limit(1);
-  return row?.login ?? null;
 }
 
 const sameLogin = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -315,6 +342,9 @@ export async function disconnectProvider(db: Db, workspaceId: string, provider: 
     db
       .delete(schema.providerDailyUsage)
       .where(byConnection(schema.providerDailyUsage, workspaceId, provider)),
+    db
+      .delete(schema.providerRunnerShape)
+      .where(byConnection(schema.providerRunnerShape, workspaceId, provider)),
   ]);
   return {
     view: present(provider, undefined, { jobs: 0, billableMinutes: 0, costUsd: null }),

@@ -28,7 +28,7 @@ import { type AdapterContext, ProviderAuthError } from "./billing/index.ts";
 import type { MinutesUsage } from "../../routing/minutes-rule.ts";
 import { cycleStart } from "../minutes/actions-billing.ts";
 import { connectionBearer, type OAuthEnv } from "./boat-oauth.ts";
-import { workspaceLogin } from "./provider-connections.ts";
+import { workspaceLogin } from "../../github/installations.ts";
 import { log } from "../../log.ts";
 
 // The windows whose full cap pauses a job, shortest first.

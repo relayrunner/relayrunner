@@ -1,18 +1,24 @@
 import type { BillingProviderId } from "@relayrunner/providers";
+import { avrea } from "./avrea.ts";
 import { blacksmith } from "./blacksmith.ts";
 import { boat } from "./boat.ts";
 import { depot } from "./depot.ts";
 import { groundbox } from "./groundbox.ts";
+import { jog } from "./jog.ts";
 import { namespace } from "./namespace.ts";
 import type { BillingAdapter } from "./types.ts";
+import { ubicloud } from "./ubicloud.ts";
 import { warpbuild } from "./warpbuild.ts";
 
 export const ADAPTERS: Record<BillingProviderId, BillingAdapter> = {
+  avrea,
   blacksmith,
   boat,
   depot,
   groundbox,
+  jog,
   namespace,
+  ubicloud,
   warpbuild,
 };
 

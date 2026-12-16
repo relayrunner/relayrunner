@@ -5,6 +5,7 @@
 // The docs page "Publish your prices" (apps/site) describes it for providers.
 import { type FoundPrice, found, type PriceSource } from "./price-sources.ts";
 import { isDay, rateUnit } from "./prices.ts";
+import { DECIMAL, ROUTED_INCREMENT_SECONDS, ROUTED_MINIMUM_SECONDS } from "./lease-terms.ts";
 
 /** Where the docs suggest a provider puts its file. */
 export const PRICE_FILE_PATH = "/.well-known/runner-prices.json";
@@ -12,6 +13,8 @@ export const PRICE_FILE_PATH = "/.well-known/runner-prices.json";
 // The JSON Schema for the file, published by the site (apps/site/public/schemas/runner-prices.json) so a
 // provider's editor or CI can check it. A file may name it in `$schema`. Keep the two in step.
 const ROOT_KEYS = new Set(["$schema", "version", "prices"]);
+// Version 2 adds `api`: the Provider API facts of a provider that takes jobs through it.
+const ROOT_KEYS_V2 = new Set([...ROOT_KEYS, "api"]);
 const PRICE_KEYS = new Set(["rate", "per", "usd_per_minute", "from"]);
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -35,9 +38,12 @@ export function parsePriceFile(provider: string, body: string): FoundPrice[] {
     throw new Error("not JSON");
   }
   if (!isObject(file)) throw new Error("not a JSON object");
+  if (file.version === 2) return parseVersion2(provider, file);
   onlyKeys(file, ROOT_KEYS, "file");
   if (file.version !== 1)
-    throw new Error(`version is ${JSON.stringify(file.version)}, but only version 1 is supported`);
+    throw new Error(
+      `version is ${JSON.stringify(file.version)}, but only versions 1 and 2 are supported`,
+    );
   if (!Array.isArray(file.prices) || file.prices.length === 0)
     throw new Error("prices must be a list with at least one price");
 
@@ -64,6 +70,147 @@ export function parsePriceFile(provider: string, body: string): FoundPrice[] {
     if (unit !== per) throw new Error(`${where}: ${rate} is priced per ${unit}, not per ${per}`);
     return [found(rate, Number(usd), from)];
   });
+}
+
+// Version 2 (Provider API v1): one row per rate and item, priced per unit, with the provider's
+// minimum and increment. A row RelayRunner can't use (an unknown field or value, an item it doesn't
+// route yet, or terms past the routed caps) is dropped on its own, so a provider can add to its
+// file before RelayRunner reads the new parts. The file is still rejected when it isn't a list of
+// rows, or one rate is listed twice for the same day.
+const ROW_KEYS = new Set([
+  "rate",
+  "item",
+  "basis",
+  "unit",
+  "price_usd",
+  "shape",
+  "minimum_seconds",
+  "increment_seconds",
+  "included",
+  "scope",
+  "from",
+]);
+const SHAPE_KEYS = new Set(["os", "arch", "images", "cpus", "memory_gib"]);
+// Seconds a unit stands for, for the units a v1 route can be priced in, by the item it prices.
+const UNIT_SECONDS: Record<string, Record<string, number>> = {
+  machine: { machine_hour: 3600, machine_second: 1 },
+  cpu: { vcpu_hour: 3600, vcpu_second: 1 },
+};
+const ITEM_PER: Record<string, "runner" | "vcpu"> = { machine: "runner", cpu: "vcpu" };
+
+/** What a version 2 row is, or why RelayRunner drops it. */
+function priceRow(
+  provider: string,
+  entry: unknown,
+): { price: FoundPrice; minimumSeconds: number; incrementSeconds: number } | { dropped: string } {
+  if (!isObject(entry)) return { dropped: "not an object" };
+  const extra = Object.keys(entry).find((key) => !ROW_KEYS.has(key));
+  if (extra) return { dropped: `unknown field "${extra}"` };
+  const { rate, item, basis, unit, price_usd: usd, shape, from, scope, included } = entry;
+  const minimum = entry.minimum_seconds;
+  const increment = entry.increment_seconds;
+  if (typeof rate !== "string" || !rate) return { dropped: "rate must be a string" };
+  if (typeof item !== "string" || !ITEM_PER[item])
+    return { dropped: `item ${String(item)} isn't routed` };
+  if (basis !== "fixed" && basis !== "allocated")
+    return { dropped: `basis ${String(basis)} isn't routed` };
+  const seconds = typeof unit === "string" ? UNIT_SECONDS[item]![unit] : undefined;
+  if (!seconds) return { dropped: `unit ${String(unit)} doesn't price ${item}` };
+  if (typeof usd !== "string" || !DECIMAL.test(usd))
+    return { dropped: "price_usd must be a decimal string" };
+  if (!isObject(shape) || Object.keys(shape).some((key) => !SHAPE_KEYS.has(key)))
+    return { dropped: "shape must be an object of os, arch, images, cpus, memory_gib" };
+  if (scope !== undefined && scope !== "lease")
+    return { dropped: `scope ${String(scope)} isn't routed` };
+  if (included !== undefined || Number(usd) === 0)
+    return { dropped: "included usage isn't priced" };
+  if (
+    !Number.isSafeInteger(minimum) ||
+    (minimum as number) < 0 ||
+    (minimum as number) > ROUTED_MINIMUM_SECONDS
+  )
+    return { dropped: `minimum_seconds must be 0 to ${ROUTED_MINIMUM_SECONDS}` };
+  if (
+    !Number.isSafeInteger(increment) ||
+    (increment as number) < 1 ||
+    (increment as number) > ROUTED_INCREMENT_SECONDS
+  )
+    return { dropped: `increment_seconds must be 1 to ${ROUTED_INCREMENT_SECONDS}` };
+  if (from !== undefined && (typeof from !== "string" || !isDay(from)))
+    return { dropped: "from must be a day" };
+  const per = ITEM_PER[item]!;
+  if (rateUnit(provider, rate) !== per) return { dropped: `${rate} isn't a ${per} rate we know` };
+  // The book holds dollars a minute.
+  const perMinute = (Number(usd) * 60) / seconds;
+  try {
+    return {
+      price: found(rate, perMinute, from as string | undefined),
+      minimumSeconds: minimum as number,
+      incrementSeconds: increment as number,
+    };
+  } catch (error) {
+    return { dropped: error instanceof Error ? error.message : "unlikely price" };
+  }
+}
+
+function parseVersion2(provider: string, file: Record<string, unknown>): FoundPrice[] {
+  onlyKeys(file, ROOT_KEYS_V2, "file");
+  if (file.api !== undefined && !isObject(file.api)) throw new Error("api must be an object");
+  if (!Array.isArray(file.prices) || file.prices.length === 0)
+    throw new Error("prices must be a list with at least one row");
+  const seen = new Set<string>();
+  const prices = file.prices.flatMap((entry: unknown, i): FoundPrice[] => {
+    const row = priceRow(provider, entry);
+    if ("dropped" in row) return [];
+    const key = `${row.price.rate} ${row.price.from ?? ""}`;
+    if (seen.has(key))
+      throw new Error(`prices[${i}]: ${row.price.rate} is listed twice for the same day`);
+    seen.add(key);
+    return [row.price];
+  });
+  if (prices.length === 0) throw new Error("no row RelayRunner can use");
+  return prices;
+}
+
+// [CONFIRM] How long after a lease ends a provider may take to make its usage final: what its price
+// file's `api` block says, at most the ceiling, else the default.
+export const FINAL_WITHIN_DEFAULT_SECONDS = 3600;
+export const FINAL_WITHIN_CEILING_SECONDS = 24 * 3600;
+
+/** The Provider API facts a version 2 price file's `api` block states. */
+export interface PriceFileApi {
+  specVersion: string;
+  finalWithinSeconds: number;
+  maxRuntimeSeconds: number | null;
+}
+
+const positive = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+
+/**
+ * A price file's `api` block, read with defaults: null when the file has none, isn't version 2, or
+ * names a spec version other than 1.x. Fields it doesn't know are ignored, so a provider can add
+ * ones a later minor version reads.
+ */
+export function priceFileApi(body: string): PriceFileApi | null {
+  let file: unknown;
+  try {
+    file = JSON.parse(body);
+  } catch {
+    return null;
+  }
+  if (!isObject(file) || file.version !== 2 || !isObject(file.api)) return null;
+  const { spec_version: spec } = file.api;
+  if (typeof spec !== "string" || !/^1\.\d+$/.test(spec)) return null;
+  const within = positive(file.api.usage_final_within_seconds);
+  return {
+    specVersion: spec,
+    finalWithinSeconds:
+      within === null
+        ? FINAL_WITHIN_DEFAULT_SECONDS
+        : Math.min(within, FINAL_WITHIN_CEILING_SECONDS),
+    maxRuntimeSeconds: positive(file.api.max_runtime_seconds),
+  };
 }
 
 /** The price check's source for a provider's price file. */

@@ -1,5 +1,15 @@
 # relayrunner
 
+## 0.36.0
+
+### Minor Changes
+
+- 262756f: `relayrunner order set` takes `:once` after a `$N` cap, such as `celesto:$10:once`, for a one-time limit that never resets by itself.
+
+### Patch Changes
+
+- 01a24cf: `relayrunner feedback --help` mentions that you can also open a GitHub issue to follow progress.
+
 ## 0.35.0
 
 ### Minor Changes

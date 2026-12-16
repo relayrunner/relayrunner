@@ -40,7 +40,11 @@ export const SIDEBAR = [
   },
   {
     label: "For providers",
-    items: ["docs/providers/get-listed", "docs/providers/publish-prices"],
+    items: [
+      "docs/providers/get-listed",
+      "docs/providers/publish-prices",
+      "docs/providers/provider-api",
+    ],
   },
   // Collapsed groups start closed, but the one holding the current page always opens.
   {

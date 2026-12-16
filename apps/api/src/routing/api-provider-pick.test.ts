@@ -118,16 +118,30 @@ describe("ProviderBackoff", () => {
 describe("startRefusal", () => {
   test.each([
     [null, null, { outcome: "no_answer" }],
-    [503, null, { outcome: "full" }],
+    [
+      503,
+      { error: { code: "unavailable", outcome: "failed" } },
+      { outcome: "full", code: "unavailable" },
+    ],
+    [429, null, { outcome: "full", code: "rate_limited" }],
     [
       422,
-      { error: { code: "size_unavailable" } },
+      { error: { code: "unsupported", outcome: "failed", detail_code: "size_unavailable" } },
       { outcome: "cannot_serve", code: "size_unavailable" },
     ],
-    [402, null, { outcome: "payment_required" }],
-    [401, null, { outcome: "unauthorized" }],
-    [500, null, { outcome: "failed", code: "500" }],
-    [202, {}, { outcome: "failed" }],
+    [
+      402,
+      { error: { code: "quota_exceeded", outcome: "failed" } },
+      { outcome: "payment_required", code: "quota_exceeded" },
+    ],
+    [401, null, { outcome: "unauthorized", code: "unauthenticated" }],
+    [500, null, { outcome: "failed", code: "provider_error" }],
+    [
+      504,
+      { error: { code: "timeout", outcome: "unknown" } },
+      { outcome: "failed", code: "timeout" },
+    ],
+    [202, {}, { outcome: "failed", code: "rate_not_accepted" }],
   ])("%s", (status, body, refusal) => {
     expect(startRefusal(status, body)).toEqual(refusal);
   });

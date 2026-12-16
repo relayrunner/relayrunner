@@ -229,3 +229,17 @@ export async function installationRunnerScope(db: Db, installationId: number, re
     .limit(1);
   return runnerScope(row?.accountType, repo);
 }
+
+/** The GitHub account a workspace is installed on. */
+export async function workspaceLogin(db: Db, workspaceId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ login: schema.githubInstallation.accountLogin })
+    .from(schema.workspace)
+    .innerJoin(
+      schema.githubInstallation,
+      eq(schema.githubInstallation.id, schema.workspace.installationId),
+    )
+    .where(eq(schema.workspace.id, workspaceId))
+    .limit(1);
+  return row?.login ?? null;
+}

@@ -1,0 +1,892 @@
+{
+  "openapi": "3.1.0",
+  "$id": "https://relayrunner.dev/schemas/provider-api-v1.openapi.json",
+  "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
+  "info": {
+    "title": "RelayRunner Provider API",
+    "version": "1.0.0",
+    "description": "The four endpoints a runner provider implements to take GitHub Actions jobs from RelayRunner. RelayRunner registers a one-job GitHub runner and sends its JIT config; you start a machine with it, report usage, and invoice RelayRunner monthly. The guide: https://relayrunner.dev/docs/providers/provider-api. Your Provider API facts (spec_version, usage_final_within_seconds) live in the api block of your price file: https://relayrunner.dev/schemas/runner-prices.json",
+    "license": {
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
+    }
+  },
+  "servers": [
+    {
+      "url": "{base}/v1",
+      "variables": {
+        "base": {
+          "default": "https://api.example.com",
+          "description": "Your HTTPS base URL."
+        }
+      }
+    }
+  ],
+  "security": [
+    {
+      "bearer": []
+    }
+  ],
+  "paths": {
+    "/runners": {
+      "post": {
+        "operationId": "startRunner",
+        "summary": "Start a runner for one job",
+        "description": "Answer within 10 seconds, before the machine boots. A repeat with the same body gets the first answer. The runner must show online in GitHub within 3 minutes of your 202. RelayRunner sends a DELETE after every answer but a 202, except conflict/lease_cancelled.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LeaseId"
+            },
+            "description": "Equal to lease_id."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartRequest"
+              },
+              "example": {
+                "lease_id": "lse-01jfb3xq7m9k2c4d6e8g0h1j2k",
+                "customer": "cus-7f2a9c41d0b3e8a51c6f0d92",
+                "shape": {
+                  "os": "linux",
+                  "arch": "x64",
+                  "image": "ubuntu-24.04",
+                  "cpus": 4,
+                  "memory_gib": 8,
+                  "disk_gib": 14
+                },
+                "github": {
+                  "repository": "acme/api",
+                  "workflow_run_id": 12345678901,
+                  "run_attempt": 1,
+                  "workflow_job_id": 34567890123,
+                  "runner_name": "relayrunner-example-4cpu-a1b2c3d4e5f6",
+                  "jit_config": "eyJydW5uZXIiOn..."
+                },
+                "accept": [
+                  {
+                    "item": "machine",
+                    "rates": ["example-4vcpu-ubuntu-2404", "example-8vcpu-ubuntu-2404"]
+                  }
+                ],
+                "expires_at": "2026-12-16T18:09:11Z",
+                "max_runtime_seconds": 3600
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Accepted"
+                },
+                "example": {
+                  "lease_id": "lse-01jfb3xq7m9k2c4d6e8g0h1j2k",
+                  "customer": "cus-7f2a9c41d0b3e8a51c6f0d92",
+                  "status": "starting",
+                  "rates": [
+                    {
+                      "item": "machine",
+                      "rate": "example-4vcpu-ubuntu-2404",
+                      "allocated": "1"
+                    }
+                  ],
+                  "provider_ref": "vm-8812",
+                  "accepted_at": "2026-12-16T18:04:12Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_request, including an unknown field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "quota_exceeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "conflict: detail_code key_reused (same lease id, another body) or lease_cancelled.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "unsupported: no shape, image or accepted rate fits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "timeout.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthenticated: the key is missing or unknown.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "rate_limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "provider_error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "unavailable",
+                    "outcome": "failed",
+                    "message": "No 4-vCPU Linux machine free right now.",
+                    "detail_code": "capacity",
+                    "retry_after_seconds": 30
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/runners/{lease_id}": {
+      "parameters": [
+        {
+          "name": "lease_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/LeaseId"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getRunner",
+        "summary": "Report where the runner is",
+        "responses": {
+          "200": {
+            "description": "The lease.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Lease"
+                },
+                "example": {
+                  "lease_id": "lse-01jfb3xq7m9k2c4d6e8g0h1j2k",
+                  "customer": "cus-7f2a9c41d0b3e8a51c6f0d92",
+                  "status": "ended",
+                  "rates": [
+                    {
+                      "item": "machine",
+                      "rate": "example-4vcpu-ubuntu-2404",
+                      "allocated": "1"
+                    }
+                  ],
+                  "provider_ref": "vm-8812",
+                  "accepted_at": "2026-12-16T18:04:12Z",
+                  "started_at": "2026-12-16T18:04:31Z",
+                  "ended_at": "2026-12-16T18:10:55Z",
+                  "end_reason": "completed",
+                  "error": null
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthenticated: the key is missing or unknown.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "rate_limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "provider_error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "cancelRunner",
+        "summary": "Stop the runner",
+        "description": "Answer 200 with the lease. A lease that already ended keeps its status. A lease you've never seen gets 200 with status cancelled and is remembered (a tombstone), so a later start for it gets conflict/lease_cancelled; its usage is final with no lines. Never 404.",
+        "parameters": [
+          {
+            "name": "reason",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Why RelayRunner cancels. Treat a value you don't know as not_needed. Open: a minor version can add values, so handle ones you don't know.",
+              "examples": ["not_online", "not_needed", "job_cancelled", "job_taken"]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The lease, now cancelled or as it ended.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Lease"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthenticated: the key is missing or unknown.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "rate_limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "provider_error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/runners/{lease_id}/usage": {
+      "parameters": [
+        {
+          "name": "lease_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/LeaseId"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getUsage",
+        "summary": "Report what the runner used",
+        "description": "Accruing quantities never go down. Final only once the lease is ended, cancelled or failed, and never changes after. RelayRunner reads 30 s after a lease ends, every 5 minutes for an hour, then hourly until final or your finality deadline.",
+        "responses": {
+          "200": {
+            "description": "The lease's usage.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Usage"
+                },
+                "example": {
+                  "lease_id": "lse-01jfb3xq7m9k2c4d6e8g0h1j2k",
+                  "customer": "cus-7f2a9c41d0b3e8a51c6f0d92",
+                  "status": "final",
+                  "as_of": "2026-12-16T18:11:30Z",
+                  "lines": [
+                    {
+                      "item": "machine",
+                      "rate": "example-4vcpu-ubuntu-2404",
+                      "quantity": "384",
+                      "unit": "machine_second",
+                      "start": "2026-12-16T18:04:31Z",
+                      "end": "2026-12-16T18:10:55Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthenticated: the key is missing or unknown.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "rate_limited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "provider_error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "A key you issue to RelayRunner's partner account."
+      }
+    },
+    "schemas": {
+      "LeaseId": {
+        "type": "string",
+        "pattern": "^lse-[0-9a-hjkmnp-tv-z]{26}$",
+        "description": "Chosen by RelayRunner: lse- and a lowercase ULID. Also the start's Idempotency-Key.",
+        "example": "lse-01jfb3xq7m9k2c4d6e8g0h1j2k"
+      },
+      "Customer": {
+        "type": "string",
+        "minLength": 1,
+        "description": "An opaque, stable id for one RelayRunner workspace. Scope caches, disks and limits by it. Never bill or key on the github object.",
+        "example": "cus-7f2a9c41d0b3e8a51c6f0d92"
+      },
+      "Decimal": {
+        "type": "string",
+        "pattern": "^\\d+(\\.\\d{1,12})?$",
+        "description": "A decimal string: no sign, no exponent, at most 12 decimals."
+      },
+      "Shape": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["os", "arch"],
+        "description": "The machine the job needs. cpus, memory_gib and disk_gib are minimums.",
+        "properties": {
+          "os": {
+            "type": "string",
+            "description": "Operating system. Open: a minor version can add values, so handle ones you don't know.",
+            "examples": ["linux", "windows", "macos"]
+          },
+          "arch": {
+            "type": "string",
+            "description": "CPU architecture. Open: a minor version can add values, so handle ones you don't know.",
+            "examples": ["x64", "arm64"]
+          },
+          "image": {
+            "type": "string",
+            "description": "A GitHub runner image label. Open: a minor version can add values, so handle ones you don't know.",
+            "examples": ["ubuntu-24.04", "ubuntu-22.04"]
+          },
+          "cpus": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "memory_gib": {
+            "type": "number",
+            "minimum": 0
+          },
+          "disk_gib": {
+            "type": "number",
+            "minimum": 0
+          }
+        }
+      },
+      "GitHub": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["repository", "jit_config"],
+        "description": "The job, for your logs. Several leases can share a workflow_job_id; runner_name is unique.",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "pattern": "^[\\w.-]+/[\\w.-]+$"
+          },
+          "workflow_run_id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "run_attempt": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "workflow_job_id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "runner_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "jit_config": {
+            "type": "string",
+            "minLength": 1,
+            "writeOnly": true,
+            "description": "A secret: start the runner with ./run.sh --jitconfig. Never log it, keep it, or send it back."
+          }
+        }
+      },
+      "Item": {
+        "type": "string",
+        "description": "What a rate prices. Open: a minor version can add values, so handle ones you don't know.",
+        "examples": ["machine", "cpu", "memory"]
+      },
+      "AcceptItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["item", "rates"],
+        "properties": {
+          "item": {
+            "$ref": "#/components/schemas/Item"
+          },
+          "rates": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      },
+      "StartRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["lease_id", "customer", "shape", "github", "accept", "max_runtime_seconds"],
+        "properties": {
+          "lease_id": {
+            "$ref": "#/components/schemas/LeaseId"
+          },
+          "customer": {
+            "$ref": "#/components/schemas/Customer"
+          },
+          "shape": {
+            "$ref": "#/components/schemas/Shape"
+          },
+          "github": {
+            "$ref": "#/components/schemas/GitHub"
+          },
+          "accept": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/AcceptItem"
+            },
+            "description": "The only rates you may serve and bill the lease at."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Start the runner before this, or fail the lease with error.code timeout."
+          },
+          "max_runtime_seconds": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Stop the machine at this runtime."
+          }
+        }
+      },
+      "RateLine": {
+        "type": "object",
+        "required": ["item", "rate", "allocated"],
+        "properties": {
+          "item": {
+            "$ref": "#/components/schemas/Item"
+          },
+          "rate": {
+            "type": "string",
+            "minLength": 1
+          },
+          "allocated": {
+            "type": "string",
+            "pattern": "^\\d+(\\.\\d{1,12})?$",
+            "description": "Units of the rate the lease uses each second: \"1\" for a machine."
+          }
+        }
+      },
+      "LeaseStatus": {
+        "type": "string",
+        "enum": ["starting", "running", "ended", "cancelled", "failed"],
+        "description": "Closed: a new value needs /v2."
+      },
+      "Accepted": {
+        "type": "object",
+        "required": ["lease_id", "customer", "status", "rates", "accepted_at"],
+        "properties": {
+          "lease_id": {
+            "$ref": "#/components/schemas/LeaseId"
+          },
+          "customer": {
+            "$ref": "#/components/schemas/Customer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/LeaseStatus"
+          },
+          "rates": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/RateLine"
+            },
+            "description": "Each rate must be one RelayRunner accepted."
+          },
+          "provider_ref": {
+            "type": ["string", "null"]
+          },
+          "accepted_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "RFC 3339, UTC."
+          }
+        }
+      },
+      "Lease": {
+        "type": "object",
+        "required": [
+          "lease_id",
+          "customer",
+          "status",
+          "rates",
+          "accepted_at",
+          "started_at",
+          "ended_at",
+          "end_reason",
+          "error"
+        ],
+        "properties": {
+          "lease_id": {
+            "$ref": "#/components/schemas/LeaseId"
+          },
+          "customer": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/LeaseStatus"
+          },
+          "rates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RateLine"
+            }
+          },
+          "provider_ref": {
+            "type": ["string", "null"]
+          },
+          "accepted_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "started_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "ended_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "end_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Why the lease ended. Open: a minor version can add values, so handle ones you don't know.",
+                "examples": ["completed", "max_runtime", "cancelled", "expired", "error"]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": ["code", "message"],
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "UsageLine": {
+        "type": "object",
+        "required": ["item", "rate", "quantity", "unit"],
+        "properties": {
+          "item": {
+            "$ref": "#/components/schemas/Item"
+          },
+          "rate": {
+            "type": "string",
+            "description": "One of the rates in your 202; other lines aren't owed."
+          },
+          "quantity": {
+            "type": "string",
+            "pattern": "^\\d+(\\.\\d{1,12})?$",
+            "description": "After your minimum and increment. \"0\" is a true zero."
+          },
+          "unit": {
+            "type": "string",
+            "description": "The unit the quantity counts. Open: a minor version can add values, so handle ones you don't know.",
+            "examples": ["machine_second", "vcpu_second", "gib_second"]
+          },
+          "start": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "end": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          }
+        }
+      },
+      "Usage": {
+        "type": "object",
+        "required": ["lease_id", "customer", "status", "lines"],
+        "properties": {
+          "lease_id": {
+            "$ref": "#/components/schemas/LeaseId"
+          },
+          "customer": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["accruing", "final"],
+            "description": "Closed."
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "description": "RFC 3339, UTC."
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsageLine"
+            },
+            "description": "Empty when nothing started."
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": ["code", "message", "outcome"],
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "invalid_request",
+                  "unauthenticated",
+                  "forbidden",
+                  "not_found",
+                  "conflict",
+                  "unsupported",
+                  "quota_exceeded",
+                  "rate_limited",
+                  "unavailable",
+                  "timeout",
+                  "provider_error"
+                ],
+                "description": "Closed: a new code needs /v2."
+              },
+              "message": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": "string",
+                "enum": ["failed", "unknown"],
+                "description": "failed: nothing started and nothing is billed. unknown: something may have started."
+              },
+              "retry_after_seconds": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "detail_code": {
+                "type": "string",
+                "description": "Your finer reason, such as capacity, key_reused or lease_cancelled."
+              },
+              "field": {
+                "type": "string"
+              },
+              "doc_url": {
+                "type": "string",
+                "format": "uri"
+              }
+            }
+          }
+        },
+        "example": {
+          "error": {
+            "code": "unavailable",
+            "message": "No 4 vCPU machines in us-east right now",
+            "outcome": "failed",
+            "retry_after_seconds": 30,
+            "detail_code": "capacity"
+          }
+        }
+      }
+    }
+  }
+}
