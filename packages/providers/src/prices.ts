@@ -504,6 +504,10 @@ export interface PriceBook {
   shapeOf?(provider: string, label: string): NamespaceShape | undefined;
 }
 
+/** A Namespace runner profile's label, which doesn't say the runner's size. */
+export const isNamespaceProfile = (label: string) =>
+  label.toLowerCase().startsWith("namespace-profile-");
+
 /**
  * A book that also prices the labels whose shapes a workspace's connections reported, keyed by
  * lowercase label. Namespace profiles are the only such labels today.
@@ -639,7 +643,7 @@ export const platformOf = (label: string) => {
 export function runnerPlatform(provider: string, label: string): RunnerPlatform | null {
   const lower = label.toLowerCase();
   if (provider === "github" && !Object.hasOwn(RATES.github, lower)) return null;
-  if (provider === "namespace" && lower.startsWith("namespace-profile-")) return null;
+  if (provider === "namespace" && isNamespaceProfile(lower)) return null;
   if (provider === "ubicloud") return lower.includes("gpu") ? null : platformOf(lower);
   // FlameWill runs Linux Arm only, and its labels don't say so.
   if (provider === "flamewill") return "arm";
@@ -835,7 +839,7 @@ function namespaceShape(label: string): NamespaceShape | null {
 }
 
 /** What a minute on a Namespace shape costs at list price at `at`, or null without a price. */
-function namespaceRate(book: PriceBook, shape: NamespaceShape, at = Date.now()) {
+function namespaceRate(book: PriceBook, shape: NamespaceShape, at: number) {
   const usd = book.usd("namespace", shape.platform, at);
   return usd === null ? null : usd * namespaceUnits(shape);
 }
@@ -956,8 +960,9 @@ export function labelRate(
 /**
  * What a minute cost on a runner type at `at` (epoch ms, now by default), at list price, by the
  * label that names it (as the Job times environment carries it, lowercase), or null when
- * RelayRunner doesn't know: Namespace profiles, Groundbox's auto size and RunsOn don't say their
- * size in the label, and GitHub's runners are priced by githubRate.
+ * RelayRunner doesn't know: Groundbox's auto size and RunsOn don't say their size in the label,
+ * a Namespace profile is priced only from a workspace's book (withRunnerShapes), and GitHub's
+ * runners are priced by githubRate.
  */
 export function listRate(
   book: PriceBook,

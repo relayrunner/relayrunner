@@ -566,6 +566,7 @@ export {
   githubLargerRate,
   githubRate,
   hasListPrices,
+  isNamespaceProfile,
   isRate,
   listRate,
   withRunnerShapes,

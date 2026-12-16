@@ -37,7 +37,7 @@ import {
 import { type SQL, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { cachedPrior } from "../report-cache.ts";
-import { loadWorkspacePriceBook } from "../providers/prices/prices.ts";
+import { loadPriceBook, loadWorkspacePriceBook } from "../providers/prices/prices.ts";
 import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
 import {
   type Buckets,
@@ -329,7 +329,8 @@ export async function providerReport(
   const [all, workflows, book] = await Promise.all([
     runnerGroups(db, workspaceId, window, now),
     busiestWorkflows(db, workspaceId, provider, window),
-    loadWorkspacePriceBook(db, { workspaceId }, now),
+    // Only for the provider's list prices, which no reported shape changes.
+    loadPriceBook(db, now),
   ]);
   const groups = all.filter((group) => group.provider === provider);
   return {

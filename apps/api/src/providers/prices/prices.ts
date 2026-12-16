@@ -6,9 +6,10 @@ import {
   type PriceBook,
   priceBook,
   type PricedProvider,
+  isNamespaceProfile,
   withRunnerShapes,
 } from "@relayrunner/providers";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { cachedRead } from "../../d1-cache.ts";
 import { type Db, isMissingTable, schema } from "../../db/index.ts";
 
@@ -31,7 +32,7 @@ export const loadPriceBook = priceBookCache.load;
 export const forgetPriceBook = priceBookCache.forget;
 
 /** A workspace, by its id or its GitHub installation's. */
-export type PriceScope = { workspaceId: string } | { installationId: number };
+type PriceScope = { workspaceId: string } | { installationId: number };
 
 /**
  * The price book for one workspace's reports: loadPriceBook, plus the shapes its connected
@@ -58,12 +59,20 @@ async function runnerShapes(db: Db, scope: PriceScope) {
   try {
     const rows =
       "workspaceId" in scope
-        ? await db.select(columns).from(shapes).where(eq(shapes.workspaceId, scope.workspaceId))
+        ? await db
+            .select(columns)
+            .from(shapes)
+            .where(and(eq(shapes.workspaceId, scope.workspaceId), eq(shapes.provider, "namespace")))
         : await db
             .select(columns)
             .from(shapes)
             .innerJoin(schema.workspace, eq(schema.workspace.id, shapes.workspaceId))
-            .where(eq(schema.workspace.installationId, scope.installationId));
+            .where(
+              and(
+                eq(schema.workspace.installationId, scope.installationId),
+                eq(shapes.provider, "namespace"),
+              ),
+            );
     return new Map(rows.map(({ label, ...shape }) => [label, shape]));
   } catch (error) {
     // Before the provider_runner_shape migration has run, no label has a reported shape.
@@ -77,7 +86,7 @@ async function runnerShapes(db: Db, scope: PriceScope) {
  * Namespace profile), otherwise the shared one, so most jobs don't read provider_runner_shape.
  */
 export function loadJobPriceBook(db: Db, workspaceId: string | null, labels: string[]) {
-  return workspaceId && labels.some((label) => /^namespace-profile-/i.test(label))
+  return workspaceId && labels.some(isNamespaceProfile)
     ? loadWorkspacePriceBook(db, { workspaceId })
     : loadPriceBook(db);
 }
