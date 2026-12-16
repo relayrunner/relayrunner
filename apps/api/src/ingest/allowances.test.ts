@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { createDb, type Db, schema } from "../db/index.ts";
 import { LINUX_MINUTE_USD } from "../providers/minutes/actions-billing.ts";
 import * as testing from "../testing.ts";
-import { allocateIncluded, allowanceMicros } from "./allowances.ts";
+import { allocateIncluded, allowanceMicros, takesAllowance } from "./allowances.ts";
 import { COST_BASIS, USAGE_TYPE } from "./job-cost.ts";
 
 const INSTALLATION = 7_200;
@@ -154,5 +154,25 @@ describe("allocateIncluded", () => {
     for (const job of [reported, credits])
       expect(await split(job.jobId)).toEqual({ cost: 1_000_000, included: null });
     expect(await db.select().from(schema.allowanceMonth)).toEqual([]);
+  });
+});
+
+describe("takesAllowance", () => {
+  const cost = (usageType: number, costBasis: number = COST_BASIS.estimated) => ({
+    usageType,
+    provider: "github",
+    costMicros: 1_000,
+    costBasis,
+  });
+  test("GitHub's standard runners and provider subscriptions; never larger runners", () => {
+    const hosted = "GitHub Actions";
+    expect(takesAllowance(cost(USAGE_TYPE.github), ["ubuntu-latest"], hosted)).toBe(true);
+    expect(takesAllowance(cost(USAGE_TYPE.github), ["macos-15-large"], hosted)).toBe(false);
+    expect(takesAllowance(cost(USAGE_TYPE.github), ["ubuntu-24.04-16core"], hosted)).toBe(false);
+    expect(takesAllowance(cost(USAGE_TYPE.subscription), ["jog-2vcpu"], null)).toBe(true);
+    expect(takesAllowance(cost(USAGE_TYPE.credits), ["x"], null)).toBe(false);
+    expect(
+      takesAllowance(cost(USAGE_TYPE.subscription, COST_BASIS.reported), ["jog-2vcpu"], null),
+    ).toBe(false);
   });
 });

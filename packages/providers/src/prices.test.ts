@@ -1,5 +1,13 @@
 import { describe, expect, test } from "vitest";
-import { BASE_PRICES, isRate, labelRate, listRate, priceBook, RATES } from "./prices.ts";
+import {
+  BASE_PRICES,
+  githubLargerRate,
+  isRate,
+  labelRate,
+  listRate,
+  priceBook,
+  RATES,
+} from "./prices.ts";
 
 // These tests check which rate a label is priced at, never the price itself: prices change through
 // price files and Admin › Prices without a code change, and the tests shouldn't need one either.
@@ -72,5 +80,22 @@ describe("every provider", () => {
   test("prices only rates it has", () => {
     const unknown = BASE_PRICES.filter((row) => !isRate(row.provider, row.rate));
     expect(unknown.map((row) => `${row.provider} ${row.rate}`)).toEqual([]);
+  });
+});
+
+describe("githubLargerRate", () => {
+  test.each([
+    ["macos-latest-xlarge", "macos-xl"],
+    ["macos-15-large", "macos-l"],
+    ["ubuntu-24.04-16core", "linux-16-core"],
+    ["linux-arm-8-cores", "linux-arm-8-core"],
+    ["windows-2025-32core", "windows-32-core"],
+    ["gpu-4core", "linux-4-core-gpu"],
+    ["ubuntu-latest", null],
+    ["macos-latest", null],
+    ["ubuntu-24.04-6core", null],
+    ["my-runner", null],
+  ])("%s", (label, rate) => {
+    expect(githubLargerRate(label)).toBe(rate);
   });
 });

@@ -10,7 +10,8 @@
 // worth the provider's 2-vCPU minute, as spend-minutes.ts counts them):
 // - GitHub's standard runners: the account's plan quota (actions_billing.plan), at the Linux
 //   2-core minute. Enterprise quotas are pooled across orgs, which one account's total can't judge,
-//   so those, like an unknown plan, count as unknown. Larger runners ("other") are never covered.
+//   so those, like an unknown plan, count as unknown. Larger runners are never covered: they
+//   don't take a share at all (takesAllowance).
 // - Blacksmith, Checklane and Jog: their free minutes (FREE_MINUTES).
 // Everything else is unknown: nothing is covered and cost is the list price. Groundbox reports
 // its own minutes, which its provider sync picks up later (REL-57) rather than a guess here.
@@ -23,7 +24,7 @@ import { eq } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { monthOf } from "../providers/prices/provider-spend.ts";
 import { LINUX_MINUTE_USD, PLAN_QUOTA_MINUTES } from "../providers/minutes/actions-billing.ts";
-import { COST_BASIS, type JobCost, USAGE_TYPE } from "./job-cost.ts";
+import { COST_BASIS, githubStandardRunner, type JobCost, USAGE_TYPE } from "./job-cost.ts";
 
 const MICROS = 1_000_000;
 
@@ -72,11 +73,15 @@ const SPLIT_SQL = `
   update job_timing set included_micros = ${SHARE}, cost_micros = cost_micros - ${SHARE}
   where ${UNALLOCATED}`;
 
-/** Whether a job's cost takes a share of an allowance: an estimated Subscription or GitHub cost. */
-export const takesAllowance = (cost: JobCost) =>
+/**
+ * Whether a job's cost takes a share of an allowance: an estimated Subscription cost, or an
+ * estimated GitHub cost on one of GitHub's standard runners (larger runners are never included).
+ */
+export const takesAllowance = (cost: JobCost, labels: string[], runnerGroupName: string | null) =>
   cost.costBasis === COST_BASIS.estimated &&
   cost.costMicros !== null &&
-  (cost.usageType === USAGE_TYPE.subscription || cost.usageType === USAGE_TYPE.github);
+  (cost.usageType === USAGE_TYPE.subscription ||
+    (cost.usageType === USAGE_TYPE.github && githubStandardRunner(labels, runnerGroupName)));
 
 export interface AllocatedJob {
   jobId: number;

@@ -4,14 +4,20 @@
 // final from a better source (a Credits receipt, a provider's usage report) and never let an
 // estimate overwrite one. The cost is always what the job cost the workspace: on Credits the sale
 // at sellPrice, never what RelayRunner paid its supplier.
-import { dayOf, type PriceBook, providerOfEnvironment, sellPrice } from "@relayrunner/providers";
+import {
+  dayOf,
+  githubLargerRate,
+  type PriceBook,
+  providerOfEnvironment,
+  sellPrice,
+} from "@relayrunner/providers";
 import { isApiProvider, sandboxOfLabels } from "@relayrunner/providers/sandbox";
 import { desc, eq } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
 import { environmentFor } from "../reports/environments.ts";
 import { minuteRate } from "../reports/provider-report.ts";
-import { billedMinutes, runnerClass } from "../reports/runner-rates.ts";
+import { billedMinutes, classRate, runnerClass } from "../reports/runner-rates.ts";
 import { usesRelayRunner } from "../routing/labels.ts";
 
 /** How a job was paid for. Stored as an integer; byok is reserved, nothing writes it yet. */
@@ -38,7 +44,7 @@ export const COST_BASIS = {
   reported: 3,
   /** The Credits receipt: what the balance was charged. */
   receipt: 4,
-  /** Nothing to pay: a machine, or GitHub's runners in a public repo. */
+  /** Nothing to pay: a machine, or GitHub's standard runners in a public repo. */
   free: 5,
 } as const;
 
@@ -96,9 +102,8 @@ export async function estimateJobCost(
   const provider = providerOfEnvironment(env.key, isCatalogProvider);
   // A connected machine or a runner the workspace hosts: `self-hosted` labels, or a runner group
   // of its own (a machine route's `rr-` label names no provider).
-  const selfHosted =
-    provider === "machine" ||
-    (provider === "other" && runnerClass(labels, runnerGroupName) === "self-hosted");
+  const cls = runnerClass(labels, runnerGroupName);
+  const selfHosted = provider === "machine" || (provider === "other" && cls === "self-hosted");
   if (selfHosted)
     return {
       usageType: USAGE_TYPE.machine,
@@ -107,20 +112,54 @@ export async function estimateJobCost(
       costBasis: COST_BASIS.free,
     };
 
+  if (provider !== "github" && provider !== "other")
+    return {
+      usageType: USAGE_TYPE.subscription,
+      provider,
+      costMicros: Math.round(
+        billedMinutes(runMs) * minuteRate(book, labels, runnerGroupName, null, at) * MICROS,
+      ),
+      costBasis: COST_BASIS.estimated,
+    };
+
   // GitHub's runners, and labels nothing else claims, which the usage report also prices as
-  // GitHub's (minuteRate's floor).
-  const github = provider === "github" || provider === "other";
-  const isPrivate = github ? await repositoryPrivate(db, job.repositoryId) : null;
-  if (github && isPrivate === false)
+  // GitHub's. Only the standard runners are free in a public repo
+  // (https://docs.github.com/en/billing/concepts/product-billing/github-actions): a larger runner
+  // pays its own rate anywhere, and a label nothing prices pays the ubuntu-latest floor.
+  const larger = githubLarger(provider, labels);
+  const standard = !larger && cls !== "other" && cls !== "self-hosted";
+  if (standard && (await repositoryPrivate(db, job.repositoryId)) === false)
     return { usageType: USAGE_TYPE.github, provider, costMicros: 0, costBasis: COST_BASIS.free };
-  const perMinute = minuteRate(book, labels, runnerGroupName, isPrivate, at);
+  const perMinute = (larger ? book.usd("github", larger, at) : null) ?? classRate(book, cls, at);
   return {
-    usageType: github ? USAGE_TYPE.github : USAGE_TYPE.subscription,
+    usageType: USAGE_TYPE.github,
     provider,
     costMicros: Math.round(billedMinutes(runMs) * perMinute * MICROS),
     costBasis: COST_BASIS.estimated,
   };
 }
+
+// A larger GitHub runner's price label, or null for a standard runner (or another provider's).
+const githubLarger = (provider: string, labels: string[]) =>
+  provider === "github"
+    ? (labels.map(githubLargerRate).find((rate) => rate !== null) ?? null)
+    : null;
+
+/**
+ * Whether a GitHub job ran on one of GitHub's standard runners, the only ones a plan's included
+ * minutes cover (and the only ones free in a public repo).
+ */
+export const githubStandardRunner = (labels: string[], runnerGroupName: string | null) => {
+  const env = environmentFor(labels, runnerGroupName, null);
+  const provider = providerOfEnvironment(env.key, isCatalogProvider);
+  const cls = runnerClass(labels, runnerGroupName);
+  return (
+    provider === "github" &&
+    !githubLarger(provider, labels) &&
+    cls !== "other" &&
+    cls !== "self-hosted"
+  );
+};
 
 // The rate the provider quoted for the label's latest lease, or null without one.
 async function leaseRate(db: Db, label: string): Promise<string | null> {

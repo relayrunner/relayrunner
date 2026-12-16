@@ -233,7 +233,7 @@ export async function recordJobTiming(
   if (written && completedAt && !usesRelayRunner(job.labels)) {
     try {
       // First, since it's guarded to run once: a retry after the spend failed skips it.
-      if (cost && takesAllowance(cost)) {
+      if (cost && takesAllowance(cost, job.labels, values.runnerGroupName ?? null)) {
         const { provider } = cost;
         await allocateIncluded(db, { jobId: job.id, installationId, provider, completedAt });
       }

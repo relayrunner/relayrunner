@@ -335,7 +335,7 @@ const COMMANDS: &[Command] = &[
     ),
     (
         "feedback",
-        "Send a message to the RelayRunner team. It goes with your name and email, so we can reply, unless you pass --anonymous.",
+        "Send a message to the RelayRunner team. It goes with your name and email, so we can reply, unless you pass --anonymous. To follow progress or add more later, you can also open an issue at https://github.com/relayrunner/relayrunner/issues.",
         "relayrunner feedback \"MESSAGE\" [--category bug|confusing|feature_request|other] [--anonymous] | relayrunner feedback --file PATH",
         &[
             ("--file PATH", "Send what's in this file instead"),

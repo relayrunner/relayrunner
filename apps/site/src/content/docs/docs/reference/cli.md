@@ -235,6 +235,8 @@ relayrunner feedback --anonymous "The menu icon stays faded"
 
 Sends a message to the RelayRunner team with your name and email, so we can reply. `--anonymous` sends it without them. `--category` is `bug`, `confusing`, `feature_request` or `other` (the default). Anything that looks like a token or password is replaced before it's stored. The Mac app sends crash reports this way, after you've seen what's in them, and anonymously unless you choose to include your name and email.
 
+To follow progress or add more context later, you can also open a [GitHub issue](https://github.com/relayrunner/relayrunner/issues).
+
 ## `cache`
 
 ```sh
