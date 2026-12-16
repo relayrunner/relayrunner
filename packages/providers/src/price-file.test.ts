@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { parsePriceFile } from "./price-file.ts";
+import { parsePriceFile, priceFileApi } from "./price-file.ts";
 
 const row = (over: Record<string, unknown> = {}) => ({
   rate: "mock-2vcpu-linux",
@@ -63,5 +63,42 @@ describe("parsePriceFile version 2", () => {
       prices: [{ rate: "mock-2vcpu-linux", per: "runner", usd_per_minute: "0.0036" }],
     });
     expect(parsePriceFile("mock", v1)).toEqual([{ rate: "mock-2vcpu-linux", usd: 0.0036 }]);
+  });
+});
+
+describe("priceFileApi", () => {
+  const withApi = (api: unknown) => JSON.stringify({ version: 2, api, prices: [row()] });
+
+  test("reads the api block, with the finality deadline within the ceiling", () => {
+    expect(
+      priceFileApi(
+        withApi({
+          spec_version: "1.0",
+          usage_final_within_seconds: 600,
+          max_runtime_seconds: 21600,
+        }),
+      ),
+    ).toEqual({ specVersion: "1.0", finalWithinSeconds: 600, maxRuntimeSeconds: 21600 });
+    expect(
+      priceFileApi(withApi({ spec_version: "1.2", usage_final_within_seconds: 999_999 })),
+    ).toEqual({
+      specVersion: "1.2",
+      finalWithinSeconds: 86400,
+      maxRuntimeSeconds: null,
+    });
+    expect(priceFileApi(withApi({ spec_version: "1.0", x_later: true }))?.finalWithinSeconds).toBe(
+      3600,
+    );
+  });
+
+  test("is null without a v1 api block", () => {
+    expect(priceFileApi(file(row()))).toBeNull();
+    expect(priceFileApi(withApi({ spec_version: "2.0" }))).toBeNull();
+    expect(priceFileApi("not json")).toBeNull();
+  });
+
+  test("a file with an api block still parses its prices", () => {
+    expect(parsePriceFile("mock", withApi({ spec_version: "1.0" }))).toHaveLength(1);
+    expect(() => parsePriceFile("mock", withApi("nope"))).toThrow(/api/);
   });
 });

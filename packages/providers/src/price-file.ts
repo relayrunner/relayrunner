@@ -13,6 +13,8 @@ export const PRICE_FILE_PATH = "/.well-known/runner-prices.json";
 // The JSON Schema for the file, published by the site (apps/site/public/schemas/runner-prices.json) so a
 // provider's editor or CI can check it. A file may name it in `$schema`. Keep the two in step.
 const ROOT_KEYS = new Set(["$schema", "version", "prices"]);
+// Version 2 adds `api`: the Provider API facts of a provider that takes jobs through it.
+const ROOT_KEYS_V2 = new Set([...ROOT_KEYS, "api"]);
 const PRICE_KEYS = new Set(["rate", "per", "usd_per_minute", "from"]);
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -36,8 +38,8 @@ export function parsePriceFile(provider: string, body: string): FoundPrice[] {
     throw new Error("not JSON");
   }
   if (!isObject(file)) throw new Error("not a JSON object");
-  onlyKeys(file, ROOT_KEYS, "file");
   if (file.version === 2) return parseVersion2(provider, file);
+  onlyKeys(file, ROOT_KEYS, "file");
   if (file.version !== 1)
     throw new Error(
       `version is ${JSON.stringify(file.version)}, but only versions 1 and 2 are supported`,
@@ -152,7 +154,8 @@ function priceRow(
 }
 
 function parseVersion2(provider: string, file: Record<string, unknown>): FoundPrice[] {
-  onlyKeys(file, ROOT_KEYS, "file");
+  onlyKeys(file, ROOT_KEYS_V2, "file");
+  if (file.api !== undefined && !isObject(file.api)) throw new Error("api must be an object");
   if (!Array.isArray(file.prices) || file.prices.length === 0)
     throw new Error("prices must be a list with at least one row");
   const seen = new Set<string>();
@@ -167,6 +170,47 @@ function parseVersion2(provider: string, file: Record<string, unknown>): FoundPr
   });
   if (prices.length === 0) throw new Error("no row RelayRunner can use");
   return prices;
+}
+
+// [CONFIRM] How long after a lease ends a provider may take to make its usage final: what its price
+// file's `api` block says, at most the ceiling, else the default.
+export const FINAL_WITHIN_DEFAULT_SECONDS = 3600;
+export const FINAL_WITHIN_CEILING_SECONDS = 24 * 3600;
+
+/** The Provider API facts a version 2 price file's `api` block states. */
+export interface PriceFileApi {
+  specVersion: string;
+  finalWithinSeconds: number;
+  maxRuntimeSeconds: number | null;
+}
+
+const positive = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+
+/**
+ * A price file's `api` block, read with defaults: null when the file has none, isn't version 2, or
+ * names a spec version other than 1.x. Fields it doesn't know are ignored, so a provider can add
+ * ones a later minor version reads.
+ */
+export function priceFileApi(body: string): PriceFileApi | null {
+  let file: unknown;
+  try {
+    file = JSON.parse(body);
+  } catch {
+    return null;
+  }
+  if (!isObject(file) || file.version !== 2 || !isObject(file.api)) return null;
+  const { spec_version: spec } = file.api;
+  if (typeof spec !== "string" || !/^1\.\d+$/.test(spec)) return null;
+  const within = positive(file.api.usage_final_within_seconds);
+  return {
+    specVersion: spec,
+    finalWithinSeconds:
+      within === null
+        ? FINAL_WITHIN_DEFAULT_SECONDS
+        : Math.min(within, FINAL_WITHIN_CEILING_SECONDS),
+    maxRuntimeSeconds: positive(file.api.max_runtime_seconds),
+  };
 }
 
 /** The price check's source for a provider's price file. */

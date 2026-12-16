@@ -17,7 +17,7 @@ const api = vi.hoisted(() => ({
   cancelRunner: vi.fn(),
   runnerUsage: vi.fn(),
   runnerStatus: vi.fn(),
-  discovery: vi.fn(),
+  providerApiTerms: vi.fn(),
 }));
 vi.mock("../github/workspace-token.ts", () => ({
   workspaceInstallationToken: github.token,
@@ -69,7 +69,7 @@ vi.mock("../sandboxes/provider-api.ts", async (importOriginal) => ({
   cancelRunner: api.cancelRunner,
   runnerUsage: api.runnerUsage,
   runnerStatus: api.runnerStatus,
-  discovery: api.discovery,
+  providerApiTerms: api.providerApiTerms,
 }));
 
 const { ProviderRunner, ONLINE_DEADLINE_MS, cancelRetryMs } = await import("./provider-runner.ts");
@@ -141,7 +141,7 @@ describe("ProviderRunner", () => {
     api.startRunner.mockResolvedValue(accepted);
     api.cancelRunner.mockResolvedValue("cancelled");
     api.runnerUsage.mockResolvedValue(finalUsage);
-    api.discovery.mockResolvedValue(null);
+    api.providerApiTerms.mockResolvedValue(null);
     receipts.fail = 0;
     purchases.fail = 0;
     api.runnerStatus.mockResolvedValue("running");
@@ -290,7 +290,7 @@ describe("ProviderRunner", () => {
   });
 
   test("usage that misses its finality deadline settles at bound B", async () => {
-    api.discovery.mockResolvedValue({
+    api.providerApiTerms.mockResolvedValue({
       specVersion: "1.0",
       finalWithinSeconds: 600,
       maxRuntimeSeconds: null,

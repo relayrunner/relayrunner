@@ -19,8 +19,7 @@ import { memoryFor, SANDBOX_TIMEOUT_MS } from "../routing/sandbox-runner.ts";
 import {
   type CancelReason,
   cancelRunner,
-  discovery,
-  FINAL_WITHIN_DEFAULT_SECONDS,
+  providerApiTerms,
   leaseCancelled,
   newRequestId,
   providerApiAdapter,
@@ -32,6 +31,7 @@ import {
 import { recordRequest, updateRequest } from "../sandboxes/provider-api-store.ts";
 import {
   billingTerms,
+  FINAL_WITHIN_DEFAULT_SECONDS,
   boundSeconds,
   ceilSeconds,
   dayOf,
@@ -82,8 +82,8 @@ const CANCEL_FOR_MS = 24 * 60 * 60_000;
 // this long: past the JIT config's 5-minute expiry, so a slow start can't still land.
 const UNANSWERED_SETTLES_MS = 10 * 60_000;
 // Usage is read 30 s after the runner is done, every 5 minutes for an hour, then hourly, until the
-// provider says it's final or its finality deadline passes (its discovery's
-// usage_final_within_seconds, at most a day). Every runner is read, since the provider bills us for
+// provider says it's final or its finality deadline passes (usage_final_within_seconds in its
+// price file's api block, at most a day). Every runner is read, since the provider bills us for
 // runners that never took a job too.
 const USAGE_FIRST_MS = 30_000;
 // Reads keep going this long past the deadline, for a report that was on its way.
@@ -146,7 +146,7 @@ interface Request {
     nextAt: number;
     tries: number;
     last?: string;
-    // How long the provider may take to make usage final, from its discovery.
+    // How long the provider may take to make usage final, from its price file.
     finalWithinMs?: number;
   };
   // The purchase (every runner) and receipt (a runner that took its job) to write, from the
@@ -737,8 +737,8 @@ export class ProviderRunner extends DurableObject<Env> {
     const account = await this.account(job);
     const finalWithinMs =
       state.finalWithinMs ??
-      ((account ? await discovery(account).catch(() => null) : null)?.finalWithinSeconds ??
-        FINAL_WITHIN_DEFAULT_SECONDS) * 1000;
+      ((await providerApiTerms(createDb(this.env.DB), job.provider).catch(() => null))
+        ?.finalWithinSeconds ?? FINAL_WITHIN_DEFAULT_SECONDS) * 1000;
     const usage = account ? await runnerUsage(account, request.requestId).catch(() => null) : null;
     const tries = state.tries + 1;
     // Saved when it changes, not on every read. runner_request.usage is a record; the charge

@@ -1,15 +1,14 @@
 ---
 title: Provider API v1
-description: Run RelayRunner's jobs on your machines through five HTTPS endpoints, billed to RelayRunner's partner account.
+description: Run RelayRunner's jobs on your machines through four HTTPS endpoints, billed to RelayRunner's partner account.
 ---
 
 If you run machines that can start a GitHub Actions runner, you can take jobs from RelayRunner through the Provider API. RelayRunner registers a one-job GitHub runner, sends you its JIT config, and you start a machine with it. RelayRunner's partner account pays you, so the people whose jobs you run never need an account with you.
 
-You implement five endpoints under a base URL you choose. Every path starts with `/v1`.
+You implement four endpoints under a base URL you choose. Every path starts with `/v1`.
 
 | Endpoint                                | What it does                                                                    |
 | --------------------------------------- | ------------------------------------------------------------------------------- |
-| `GET /v1/discovery`                     | Says which version you speak and how long your usage takes to turn final.       |
 | `POST /v1/runners`                      | Starts a runner for one job.                                                    |
 | `GET /v1/runners/{lease_id}`            | Reports where the runner is.                                                    |
 | `DELETE /v1/runners/{lease_id}?reason=` | Stops the runner.                                                               |
@@ -23,24 +22,7 @@ You implement five endpoints under a base URL you choose. Every path starts with
 - **Lease ids** are chosen by RelayRunner: `lse-` and a lowercase ULID, such as `lse-01jfb3xq7m9k2c4d6e8g0h1j2k`. Every call about one runner uses its lease id. The start sends it as the `Idempotency-Key` too. Keep each lease id for 24 hours after its lease ends, and keep the lease and its usage readable for 90 days.
 - **Customers** are opaque ids, such as `cus-7f2a9c41d0b3e8a51c6f0d92`. Each stands for one RelayRunner workspace and never changes. Use it to separate one customer's caches and limits from another's. The `github` object describes the job for your logs; don't bill or key anything on it. Several leases can share a `workflow_job_id`, such as when a job is re-run.
 - **JIT configs** are secrets. Don't log them, don't keep them after the runner starts, and never send them back.
-- **Unknown fields.** Answer `400 invalid_request` to a request field you don't know: RelayRunner only sends the fields of the minor version your discovery names. In your answers, name any extra fields `x-<your id>-<name>`. RelayRunner ignores fields it doesn't know.
-
-## Discovery
-
-`GET /v1/discovery`
-
-```json
-{
-  "spec_version": "1.0",
-  "provider": { "id": "example", "name": "Example Cloud" },
-  "limits": {
-    "usage_final_within_seconds": 3600,
-    "max_runtime_seconds": 21600
-  }
-}
-```
-
-`usage_final_within_seconds` is your finality deadline: how long after a lease ends its usage turns `final`. It can be at most 86400. Left out, it's 3600.
+- **Unknown fields.** Answer `400 invalid_request` to a request field you don't know: RelayRunner only sends the fields of the minor version your price file names. In your answers, name any extra fields `x-<your id>-<name>`. RelayRunner ignores fields it doesn't know.
 
 ## Start a runner
 
@@ -200,6 +182,11 @@ Publish your rates at `/.well-known/runner-prices.json` in version 2 of the [pri
 {
   "$schema": "https://relayrunner.dev/schemas/runner-prices.json",
   "version": 2,
+  "api": {
+    "spec_version": "1.0",
+    "usage_final_within_seconds": 3600,
+    "max_runtime_seconds": 21600
+  },
   "prices": [
     {
       "rate": "example-4vcpu-ubuntu-2404",
@@ -221,6 +208,7 @@ Publish your rates at `/.well-known/runner-prices.json` in version 2 of the [pri
 }
 ```
 
+- `api` says you take jobs through the Provider API. `spec_version` is the minor version you speak. `usage_final_within_seconds` is your finality deadline: how long after a lease ends its usage turns `final`, at most 86400, and 3600 when left out. `max_runtime_seconds` is the longest lease you run.
 - A routed rate's `minimum_seconds` can be at most 300, and its `increment_seconds` at most 60.
 - `unit` is one of `machine_hour`, `machine_second`, `vcpu_hour`, `vcpu_second`, `gib_hour`, `gib_second`, `gib_month`, `gb`, `each` or `month`. Version 1 routes `machine`, `cpu` and `memory` rows priced per `fixed` or `allocated` unit, scoped to a lease.
 - RelayRunner skips a row it can't use, such as one with an item it doesn't route yet, and reads the rest.

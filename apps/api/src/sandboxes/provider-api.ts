@@ -1,4 +1,4 @@
-// Providers that implement RelayRunner's Provider API v1: five endpoints under {base}/v1, called with a key the provider issued to RelayRunner's partner account. RelayRunner mints
+// Providers that implement RelayRunner's Provider API v1: four endpoints under {base}/v1, called with a key the provider issued to RelayRunner's partner account. RelayRunner mints
 // the one-job runner and the provider starts a VM with it, like any sandbox provider, except the
 // account is RelayRunner's own rather than the workspace's: each workspace is an opaque `customer`
 // inside it.
@@ -8,9 +8,16 @@
 // (src/routing/api-provider-pick.ts) and a ProviderRunner watches it after
 // (src/durable-objects/provider-runner.ts), charging a runner that took its job from its final usage
 // (src/receipts.ts).
-import { acceptRates, DECIMAL, dayOf } from "@relayrunner/providers";
+import {
+  acceptRates,
+  DECIMAL,
+  dayOf,
+  type PriceFileApi,
+  priceFileApi,
+} from "@relayrunner/providers";
+import { eq } from "drizzle-orm";
 import type { SandboxProviderId } from "@relayrunner/providers/sandbox";
-import type { Db } from "../db/index.ts";
+import { type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import {
   hasProviderApi,
@@ -427,44 +434,33 @@ export async function runnerUsage(
   return usage as RunnerUsage;
 }
 
-// [CONFIRM] How long after a lease ends a provider may take to make its usage final: what its
-// discovery says, at most the ceiling, else the default.
-export const FINAL_WITHIN_DEFAULT_SECONDS = 3600;
-export const FINAL_WITHIN_CEILING_SECONDS = 24 * 3600;
-
-export interface Discovery {
-  specVersion: string;
-  finalWithinSeconds: number;
-  maxRuntimeSeconds: number | null;
-}
-
-/** GET /v1/discovery, read with defaults; null when the provider doesn't answer it. */
-export async function discovery(
-  account: Pick<ProviderApiAccount, "baseUrl" | "key">,
+/**
+ * The Provider API facts in the provider's price file (its `api` block): the URL an operator set in
+ * Admin › Providers, read like the daily price check reads it. Null when there's no file or block.
+ */
+export async function providerApiTerms(
+  db: Db,
+  provider: string,
   fetcher: Fetch = fetch,
-): Promise<Discovery | null> {
-  const { status, body } = await call(fetcher, account, "GET", "/discovery", {
-    timeoutMs: READ_TIMEOUT_MS,
-  });
-  if (status !== 200) return null;
-  const doc = body as {
-    spec_version?: unknown;
-    limits?: { usage_final_within_seconds?: unknown; max_runtime_seconds?: unknown };
-  } | null;
-  if (typeof doc?.spec_version !== "string" || !doc.spec_version.startsWith("1.")) return null;
-  const within = doc.limits?.usage_final_within_seconds;
-  const maxRuntime = doc.limits?.max_runtime_seconds;
-  return {
-    specVersion: doc.spec_version,
-    finalWithinSeconds:
-      typeof within === "number" && Number.isFinite(within) && within > 0
-        ? Math.min(within, FINAL_WITHIN_CEILING_SECONDS)
-        : FINAL_WITHIN_DEFAULT_SECONDS,
-    maxRuntimeSeconds:
-      typeof maxRuntime === "number" && Number.isFinite(maxRuntime) && maxRuntime > 0
-        ? maxRuntime
-        : null,
-  };
+): Promise<PriceFileApi | null> {
+  const [row] = await db
+    .select({ priceUrl: schema.provider.priceUrl })
+    .from(schema.provider)
+    .where(eq(schema.provider.id, provider))
+    .limit(1);
+  if (!row?.priceUrl?.startsWith("https://")) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), READ_TIMEOUT_MS);
+  try {
+    const response = await fetcher(row.priceUrl, {
+      headers: { accept: "application/json" },
+      signal: controller.signal,
+    });
+    if (!response.ok) return null;
+    return priceFileApi(await boundedText(response, MAX_BODY_BYTES));
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** An adapter for one Provider API provider (src/sandboxes/adapter.ts). */
