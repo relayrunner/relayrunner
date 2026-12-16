@@ -7,7 +7,7 @@ use crate::ui;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-const USAGE: &str = "Usage: relayrunner order [--workspace ID] [--repo OWNER/NAME] [--json]\n       relayrunner order set <step>... [--workspace ID] [--repo OWNER/NAME] [--version V] [--yes]\n       relayrunner order reset --repo OWNER/NAME [--workspace ID] [--yes]\nSteps: provider[:cap][:skip], such as github:80%, runloft:$5 or groundbox:80%:skip. Caps use N% or $N in whole numbers; the API checks provider support and ranges. Use machine for both kinds of self-hosted runner, or machine:personal and machine:shared, each optionally followed by :skip. Include each kind at most once. Quote steps containing $ in your shell.";
+const USAGE: &str = "Usage: relayrunner order [--workspace ID] [--repo OWNER/NAME] [--json]\n       relayrunner order set <step>... [--workspace ID] [--repo OWNER/NAME] [--version V] [--yes]\n       relayrunner order reset --repo OWNER/NAME [--workspace ID] [--yes]\nSteps: provider[:cap][:once][:skip], such as github:80%, runloft:$5, celesto:$10:once or groundbox:80%:skip. Caps use N% or $N in whole numbers; :once makes a $N cap a one-time limit that never resets by itself; the API checks provider support and ranges. Use machine for both kinds of self-hosted runner, or machine:personal and machine:shared, each optionally followed by :skip. Include each kind at most once. Quote steps containing $ in your shell.";
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -34,6 +34,9 @@ struct MinutesLimit {
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
 struct SpendLimit {
     usd: u64,
+    // A one-time limit: spend counts since its last reset, never starting over by itself.
+    #[serde(default, skip_serializing_if = "is_false")]
+    once: bool,
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
@@ -81,6 +84,11 @@ fn parse_step(value: &str) -> Result<Step, Error> {
     for part in parts {
         if part == "skip" && !step.skipped {
             step.skipped = true;
+        } else if part == "once" {
+            match step.spend_limit.as_mut() {
+                Some(limit) if !limit.once => limit.once = true,
+                _ => return Err(usage("Put :once after a $N spend cap.")),
+            }
         } else if key == "machine" {
             if step.runners.is_some() {
                 return Err(usage(format!("Invalid step {value:?}.\n{USAGE}")));
@@ -105,6 +113,7 @@ fn parse_step(value: &str) -> Result<Step, Error> {
             step.spend_limit = Some(SpendLimit {
                 usd: number(usd)
                     .ok_or_else(|| usage("Use $ followed by a whole number for a spend cap."))?,
+                once: false,
             });
         } else {
             return Err(usage(format!("Invalid step {value:?}.\n{USAGE}")));
@@ -232,7 +241,8 @@ fn describe_steps(steps: &[Step]) -> String {
             let cap = if let Some(limit) = &step.limit {
                 format!("while under {}%", limit.percent)
             } else if let Some(limit) = &step.spend_limit {
-                format!("while under ${}/mo", limit.usd)
+                let per = if limit.once { " total" } else { "/mo" };
+                format!("while under ${}{per}", limit.usd)
             } else if step.key == "machine" {
                 "when available".into()
             } else {
@@ -574,6 +584,36 @@ mod tests {
         assert_eq!(parse_step("github:0%").unwrap().limit.unwrap().percent, 0);
         assert_eq!(parse_step("github:$0").unwrap().spend_limit.unwrap().usd, 0);
         assert!(args(&["set", "future-provider:80%", "future-provider:$5:skip"]).is_ok());
+    }
+
+    #[test]
+    fn one_time_limits_parse_round_trip_and_display() {
+        let step = parse_step("celesto:$10:once:skip").unwrap();
+        assert_eq!(
+            step.spend_limit,
+            Some(SpendLimit {
+                usd: 10,
+                once: true
+            })
+        );
+        assert!(step.skipped);
+        assert_eq!(
+            serde_json::to_value(&step).unwrap(),
+            json!({ "key": "celesto", "spendLimit": { "usd": 10, "once": true }, "skipped": true })
+        );
+        assert_eq!(
+            serde_json::to_value(parse_step("celesto:$10").unwrap()).unwrap(),
+            json!({ "key": "celesto", "spendLimit": { "usd": 10 } })
+        );
+        assert!(describe_steps(&[step]).contains("while under $10 total"));
+        for bad in [
+            "celesto:once",
+            "celesto:once:$10",
+            "celesto:$10:once:once",
+            "github:80%:once",
+        ] {
+            assert!(parse_step(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -18,7 +18,7 @@ import {
   testConnection,
 } from "../connections/provider-connections.ts";
 import { providerReport, providersOverview } from "../../reports/provider-report.ts";
-import { workspaceSpend } from "../prices/provider-spend.ts";
+import { workspaceSpendTotals, workspaceSpend } from "../prices/provider-spend.ts";
 import { providerTrends } from "../../reports/provider-trends.ts";
 import { chartBuckets, requireWindow } from "../../reports/report-window.ts";
 import { RAW_RETENTION_DAYS } from "../../time.ts";
@@ -139,13 +139,17 @@ export const providerRoutes = new Hono<AppEnv>()
     c.json(groundboxMinutesView(await readGroundboxAccount(c.env, c.var.db, c.var.workspace.id))),
   )
   // The Router's spend bars: what the workspace's GitHub account has spent on each priced
-  // provider this month, at list prices, in dollars. GitHub-hosted's comes from its own billing
-  // (GET /api/usage/actions netAmount), not from here.
-  .get("/spend", requireUser, requireWorkspace, async (c) =>
-    c.json({
-      spend: await workspaceSpend(c.var.db, c.var.workspace.installationId),
-    }),
-  )
+  // provider this month, at list prices, in dollars, and against each one-time limit (`totals`,
+  // since it was last reset). GitHub-hosted's comes from its own billing (GET /api/usage/actions
+  // netAmount), not from here.
+  .get("/spend", requireUser, requireWorkspace, async (c) => {
+    const { db, workspace } = c.var;
+    const [spend, totals] = await Promise.all([
+      workspaceSpend(db, workspace.installationId),
+      workspaceSpendTotals(db, workspace.installationId),
+    ]);
+    return c.json({ spend, totals });
+  })
   // Evaluate's Boat Connect step: whether Boat can run the workspace's jobs yet, read live.
   .get("/boat/readiness", requireUser, requireWorkspace, async (c) =>
     c.json(await boatReadiness(c.env, c.var.db, c.var.workspace.id)),

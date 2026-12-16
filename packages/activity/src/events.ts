@@ -235,11 +235,13 @@ export const ProviderAccess = z.object({
 });
 export type ProviderAccess = z.infer<typeof ProviderAccess>;
 
-// spend_limit: what the job's account spent on the provider this month, and the step's limit.
+// spend_limit: what the job's account spent on the provider this month, and the step's limit. With
+// `once` the limit is a one-time limit, and the spend is everything since it was last reset.
 export const SpendUsage = z.object({
   account: z.string(),
   spentUsd: z.number(),
   limitUsd: z.number(),
+  once: z.boolean().optional(),
 });
 export type SpendUsage = z.infer<typeof SpendUsage>;
 
@@ -468,6 +470,12 @@ export const ActivityEvent = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("settings.ai"),
     data: z.object({ ...changeData, enabled: z.boolean() }),
+  }),
+  // An owner or admin started a provider's one-time limit over (a spend limit with `once`): what
+  // the account had spent against it, in dollars, stops counting.
+  z.object({
+    type: z.literal("settings.provider_spend_reset"),
+    data: z.object({ ...changeData, provider: z.string(), previousUsd: z.number() }),
   }),
   // Whether the Router skips hosted runner types that stop picking up jobs.
   z.object({

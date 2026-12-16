@@ -851,6 +851,26 @@ export const providerSpendMonth = sqliteTable(
   ],
 );
 
+/**
+ * Every dollar a GitHub account has spent on each priced provider, kept alongside
+ * provider_spend_month and never purged, for spend limits set as a one-time limit
+ * (src/providers/prices/provider-spend.ts). Resetting the limit sets reset_micros to the total so
+ * far: the spend that counts is usd_micros minus reset_micros.
+ */
+export const providerSpendTotal = sqliteTable(
+  "provider_spend_total",
+  {
+    installationId: integer("installation_id")
+      .notNull()
+      .references(() => githubInstallation.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    // Millionths of a dollar, like provider_spend_month.
+    usdMicros: integer("usd_micros").notNull().default(0),
+    resetMicros: integer("reset_micros").notNull().default(0),
+  },
+  (table) => [primaryKey({ columns: [table.installationId, table.provider] })],
+);
+
 // Included minutes per GitHub account, UTC month and provider (src/ingest/allowances.ts): what the
 // account's finished Subscription and GitHub jobs there were worth at list price, and what the
 // provider's allowance is worth (null when unknown). Each job takes its share of what's left as

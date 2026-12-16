@@ -561,9 +561,11 @@ export class Router extends DurableObject<Env> {
         : (key, label) => this.checkHealth(healthId(key, label)),
       // Also per account: a provider bills each GitHub org on its own.
       // Spend only grows as jobs finish, and a limit is a soft cap, so a minute-old read will do.
-      (key) =>
-        this.spend.get(`${job.installationId}:${key}`, SPEND_TTL_MS, () =>
-          accountSpend(db, job.installationId, key),
+      (key, once) =>
+        this.spend.get(
+          `${job.installationId}:${key}:${once ? "once" : "month"}`,
+          SPEND_TTL_MS,
+          () => accountSpend(db, job.installationId, key, Date.now(), once),
         ),
       // Blacksmith's count only changes when the hourly sync lands; Groundbox's is read live.
       // Checklane's and Jog's are the job's own account's, from its spend, which a minute-old read

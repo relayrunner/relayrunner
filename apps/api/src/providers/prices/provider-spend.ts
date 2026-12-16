@@ -5,16 +5,20 @@
  * spend limit passes a job on once the job's account has spent its limit, judged per account like
  * the GitHub minutes limit (src/routing/minutes-rule.ts). Jobs still running aren't counted until they
  * finish, so a busy month can go a little past the limit.
+ *
+ * A limit set as a one-time limit (`once`) counts provider_spend_total instead: every dollar the
+ * account has spent on the provider since someone last reset it, never starting over.
  */
 import { billedMinutes } from "../../reports/runner-rates.ts";
 import { hasListPrices, type HostedProviderId, listRate } from "@relayrunner/providers";
 import { and, eq, sql } from "drizzle-orm";
 import { cycleStart } from "../minutes/actions-billing.ts";
-import { type Db, schema } from "../../db/index.ts";
+import { type Db, isMissingTable, schema } from "../../db/index.ts";
 import { loadPriceBook } from "./prices.ts";
 import type { HostedRunner } from "../../ingest/runner-waits.ts";
 
 const table = schema.providerSpendMonth;
+const totals = schema.providerSpendTotal;
 const MICROS = 1_000_000;
 
 /** The UTC midnight starting `at`'s month: the same month the GitHub minutes limit counts. */
@@ -37,29 +41,93 @@ export async function addProviderSpend(db: Db, job: FinishedJob) {
   const rate = listRate(book, runner.provider as HostedProviderId, runner.label.toLowerCase(), at);
   if (!rate) return;
   const usdMicros = Math.round(billedMinutes(at - startedAt.getTime()) * rate * MICROS);
-  await db
+  const { installationId } = job;
+  const provider = runner.provider;
+  const month = db
     .insert(table)
-    .values({
-      installationId: job.installationId,
-      month: monthOf(at),
-      provider: runner.provider,
-      usdMicros,
-      jobs: 1,
-    })
+    .values({ installationId, month: monthOf(at), provider, usdMicros, jobs: 1 })
     .onConflictDoUpdate({
       target: [table.installationId, table.month, table.provider],
       set: { usdMicros: sql`${table.usdMicros} + ${usdMicros}`, jobs: sql`${table.jobs} + 1` },
     });
+  const total = db
+    .insert(totals)
+    .values({ installationId, provider, usdMicros })
+    .onConflictDoUpdate({
+      target: [totals.installationId, totals.provider],
+      set: { usdMicros: sql`${totals.usdMicros} + ${usdMicros}` },
+    });
+  try {
+    await db.batch([month, total]);
+  } catch (error) {
+    // Before the provider_spend_total migration has run: keep counting the month.
+    if (!isMissingTable(error)) throw error;
+    await month;
+  }
 }
 
-/** What a GitHub account has spent on a provider this month, in dollars, with its login. */
+const totalColumns = { usdMicros: totals.usdMicros, resetMicros: totals.resetMicros };
+
+/** A one-time limit's spend, in dollars: everything since it was last reset. */
+const totalUsd = (row: { usdMicros: number | null; resetMicros: number | null } | undefined) =>
+  Math.max(0, (row?.usdMicros ?? 0) - (row?.resetMicros ?? 0)) / MICROS;
+
+/**
+ * Starts a workspace's one-time limit on a provider over: what its GitHub account has spent so
+ * far stops counting. Answers what had been spent, in dollars.
+ */
+export async function resetProviderSpend(
+  db: Db,
+  installationId: number,
+  provider: HostedProviderId,
+): Promise<{ previousUsd: number }> {
+  const [[before]] = await db.batch([
+    db
+      .select(totalColumns)
+      .from(totals)
+      .where(and(eq(totals.installationId, installationId), eq(totals.provider, provider)))
+      .limit(1),
+    db
+      .insert(totals)
+      .values({ installationId, provider })
+      .onConflictDoUpdate({
+        target: [totals.installationId, totals.provider],
+        set: { resetMicros: sql`${totals.usdMicros}` },
+      }),
+  ]);
+  return { previousUsd: totalUsd(before) };
+}
+
+/**
+ * What a GitHub account has spent on a provider this month, in dollars, with its login. With
+ * `once`, what it has spent against its one-time limit since it was last reset.
+ */
 export async function accountSpend(
   db: Db,
   installationId: number,
   provider: HostedProviderId,
   now = Date.now(),
+  once = false,
 ): Promise<{ account: string; spentUsd: number }> {
   const installation = schema.githubInstallation;
+  if (once) {
+    try {
+      const [row] = await db
+        .select({ account: installation.accountLogin, ...totalColumns })
+        .from(installation)
+        .leftJoin(
+          totals,
+          and(eq(totals.installationId, installation.id), eq(totals.provider, provider)),
+        )
+        .where(eq(installation.id, installationId))
+        .limit(1);
+      return { account: row?.account ?? "", spentUsd: totalUsd(row) };
+    } catch (error) {
+      // Before the provider_spend_total migration has run, nothing counts yet.
+      if (!isMissingTable(error)) throw error;
+      return { account: "", spentUsd: 0 };
+    }
+  }
   const [row] = await db
     .select({ account: installation.accountLogin, usdMicros: table.usdMicros })
     .from(installation)
@@ -90,4 +158,24 @@ export async function workspaceSpend(
     .from(table)
     .where(and(eq(table.installationId, installationId), eq(table.month, monthOf(now))));
   return Object.fromEntries(rows.map((row) => [row.provider, row.usdMicros / MICROS]));
+}
+
+/**
+ * What a workspace's GitHub account has spent against a one-time limit on each priced provider,
+ * in dollars, for the Router's one-time limit bars. Providers it never used are left out.
+ */
+export async function workspaceSpendTotals(
+  db: Db,
+  installationId: number,
+): Promise<Partial<Record<HostedProviderId, number>>> {
+  try {
+    const rows = await db
+      .select({ provider: totals.provider, ...totalColumns })
+      .from(totals)
+      .where(eq(totals.installationId, installationId));
+    return Object.fromEntries(rows.map((row) => [row.provider, totalUsd(row)]));
+  } catch (error) {
+    if (isMissingTable(error)) return {};
+    throw error;
+  }
 }

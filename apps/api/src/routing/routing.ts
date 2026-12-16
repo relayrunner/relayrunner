@@ -755,7 +755,8 @@ export interface SkippedStep {
   // minutes_limit and minutes_runway: the job's GitHub account and its usage at the pick, or for
   // Blacksmith the workspace's Blacksmith organization and its free minutes.
   minutes?: Omit<MinutesSkip, "reason">;
-  // spend_limit: the job's GitHub account's spend on the provider this month.
+  // spend_limit: the job's GitHub account's spend on the provider this month, or against its
+  // one-time limit (`once`).
   spend?: SpendUsage;
   // start_limit: the provider plan's window with no job starts left.
   starts?: StartLimit;
@@ -807,8 +808,12 @@ export type WalkOrder = Omit<RunnerOrder, "steps"> & {
   })[];
 };
 
-// What the job's GitHub account has spent on a hosted provider this month (src/providers/prices/provider-spend.ts).
-export type SpendCheck = (key: HostedProviderId) => Promise<{ account: string; spentUsd: number }>;
+// What the job's GitHub account has spent on a hosted provider this month, or with `once` against
+// its one-time limit (src/providers/prices/provider-spend.ts).
+export type SpendCheck = (
+  key: HostedProviderId,
+  once: boolean,
+) => Promise<{ account: string; spentUsd: number }>;
 
 // Whether a hosted provider's plan has job starts left (src/providers/connections/boat-limits.ts): null when it does or
 // can't be read, or the window that ran out. Only providers whose plans cap starts ever say no.
@@ -1126,10 +1131,11 @@ export async function decideRoute(
           }
         }
         if ("spendLimit" in step && step.spendLimit) {
-          const { account, spentUsd } = await spend(key);
-          const limitUsd = step.spendLimit.usd;
+          const { usd: limitUsd, once } = step.spendLimit;
+          const { account, spentUsd } = await spend(key, once ?? false);
           if (spentUsd >= limitUsd) {
-            skipped.push({ key, reason: "spend_limit", spend: { account, spentUsd, limitUsd } });
+            const usage = { account, spentUsd, limitUsd, once };
+            skipped.push({ key, reason: "spend_limit", spend: usage });
             continue;
           }
         }
