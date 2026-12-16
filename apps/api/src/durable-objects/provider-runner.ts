@@ -19,6 +19,8 @@ import { memoryFor, SANDBOX_TIMEOUT_MS } from "../routing/sandbox-runner.ts";
 import {
   type CancelReason,
   cancelRunner,
+  providerApiTerms,
+  leaseCancelled,
   newRequestId,
   providerApiAdapter,
   type ProviderApiAccount,
@@ -27,7 +29,16 @@ import {
   startRunner,
 } from "../sandboxes/provider-api.ts";
 import { recordRequest, updateRequest } from "../sandboxes/provider-api-store.ts";
-import { dayOf, sellPrice } from "@relayrunner/providers";
+import {
+  billingTerms,
+  FINAL_WITHIN_DEFAULT_SECONDS,
+  boundSeconds,
+  ceilSeconds,
+  dayOf,
+  decimalUnits,
+  secondsDecimal,
+  sellPrice,
+} from "@relayrunner/providers";
 import {
   chargeMicros,
   type FinalUsage,
@@ -44,7 +55,6 @@ import {
   linkHold,
   placeHold,
   routeHoldId,
-  USAGE_FOR_MS,
 } from "../holds.ts";
 import { insertPurchase, purchaseRow } from "../purchases.ts";
 import type { SandboxSpec } from "../sandboxes/adapter.ts";
@@ -71,11 +81,16 @@ const CANCEL_FOR_MS = 24 * 60 * 60_000;
 // A cancel for a start the provider never answered treats "no such runner" as final only after
 // this long: past the JIT config's 5-minute expiry, so a slow start can't still land.
 const UNANSWERED_SETTLES_MS = 10 * 60_000;
-// Usage is read 30 s after the runner is done, every 5 minutes for an hour, then hourly, for up to
-// a week, until the provider says it's final. Every runner is read until then, since the provider
-// bills us for runners that never took a job too. Usage that never turns final records nothing
-// and is logged for an operator.
+// Usage is read 30 s after the runner is done, every 5 minutes for an hour, then hourly, until the
+// provider says it's final or its finality deadline passes (usage_final_within_seconds in its
+// price file's api block, at most a day). Every runner is read, since the provider bills us for
+// runners that never took a job too.
 const USAGE_FIRST_MS = 30_000;
+// Reads keep going this long past the deadline, for a report that was on its way.
+const USAGE_GRACE_MS = 10 * 60_000;
+// [CONFIRM] A lease whose usage misses the deadline settles at bound B, the most the provider may
+// invoice for it. Off: it records nothing and is logged for an operator, as before v1.
+export const LATE_USAGE_SETTLES_AT_BOUND = true;
 // The purchase and receipt are retried with the cancel's backoff until they land, and logged as an
 // error for an operator once they have failed for this long.
 const RECEIPT_ALERT_MS = 24 * 60 * 60_000;
@@ -126,7 +141,14 @@ interface Request {
     tries: number;
     unanswered?: true;
   };
-  usage?: { doneAt: number; nextAt: number; tries: number; last?: string };
+  usage?: {
+    doneAt: number;
+    nextAt: number;
+    tries: number;
+    last?: string;
+    // How long the provider may take to make usage final, from its price file.
+    finalWithinMs?: number;
+  };
   // The purchase (every runner) and receipt (a runner that took its job) to write, from the
   // provider's final usage, retried until both inserts land.
   receipt?: {
@@ -368,6 +390,7 @@ export class ProviderRunner extends DurableObject<Env> {
       repo: job.repo,
       runId: job.runId,
       runAttempt: job.runAttempt,
+      runnerName,
     };
     // The lease's money is set aside before anything starts, so the provider is never asked for a
     // runner the workspace can't pay for. A route's first request takes the hold its pick placed.
@@ -420,6 +443,9 @@ export class ProviderRunner extends DurableObject<Env> {
     const answeredAt = Date.now();
     const waitMs = answeredAt - startedAt;
     if (outcome.ok) {
+      // The provider's accepted_at, kept within the call: bound B counts from it.
+      const said = outcome.acceptedAt ? Date.parse(outcome.acceptedAt) : answeredAt;
+      const acceptedAt = Math.min(Math.max(said, startedAt), answeredAt);
       await updateRequest(db, requestId, {
         state: "accepted",
         rate: outcome.rate,
@@ -430,7 +456,7 @@ export class ProviderRunner extends DurableObject<Env> {
           ? {
               phase: "waiting",
               rate: outcome.rate,
-              acceptedAt: answeredAt,
+              acceptedAt,
               deadlineAt: answeredAt + ONLINE_DEADLINE_MS,
               busyTries: 0,
             }
@@ -451,17 +477,19 @@ export class ProviderRunner extends DurableObject<Env> {
       ...(answer && { answeredAt: new Date(answeredAt) }),
     });
     await this.releaseHold(requestId, answeredAt);
-    // No answer: the provider may have started it anyway, so it's told to stop.
+    // Every answer but a 202 is followed by a DELETE, so a start the provider half made is
+    // stopped; only a lease it already cancelled isn't. No answer: it may have started anyway.
+    const unanswered = refused.outcome === "no_answer";
     await this.patch(requestId, () => ({
       phase: "done",
       deadlineAt: undefined,
-      ...(refused.outcome === "no_answer" && {
+      ...(!leaseCancelled(answer) && {
         cancel: {
-          reason: "not_online" as const,
+          reason: unanswered ? ("not_online" as const) : ("not_needed" as const),
           firstAt: answeredAt,
           nextAt: answeredAt,
           tries: 0,
-          unanswered: true as const,
+          ...(unanswered && { unanswered: true as const }),
         },
       }),
     }));
@@ -707,6 +735,10 @@ export class ProviderRunner extends DurableObject<Env> {
   private async readUsage(job: LabelJob, request: Request, now: number) {
     const state = request.usage!;
     const account = await this.account(job);
+    const finalWithinMs =
+      state.finalWithinMs ??
+      ((await providerApiTerms(createDb(this.env.DB), job.provider).catch(() => null))
+        ?.finalWithinSeconds ?? FINAL_WITHIN_DEFAULT_SECONDS) * 1000;
     const usage = account ? await runnerUsage(account, request.requestId).catch(() => null) : null;
     const tries = state.tries + 1;
     // Saved when it changes, not on every read. runner_request.usage is a record; the charge
@@ -719,35 +751,54 @@ export class ProviderRunner extends DurableObject<Env> {
     const final = usage?.status === "final";
     const sinceDone = now - state.doneAt;
     const charged = request.took === true;
-    const facts = finalUsage(usage);
-    if (final && !facts)
+    const reported = finalUsage(usage, request.rate);
+    if (final && !reported)
       log.error("provider_api.usage", "provider's final usage can't be recorded from", {
         ...ids(job, request),
         usage,
       });
-    if (facts || sinceDone >= USAGE_FOR_MS) {
+    if (reported?.ignored)
+      log.warn(
+        "provider_api.rate_mismatch",
+        "usage has lines at a rate the provider didn't accept",
+        {
+          ...ids(job, request),
+          acceptedRate: request.rate,
+          ignored: reported.ignored,
+        },
+      );
+    const late = !reported && sinceDone >= finalWithinMs + USAGE_GRACE_MS;
+    if (reported || late) {
+      const bound = this.bound(job, request, state.doneAt);
+      const facts = reported
+        ? capAtBound(reported, bound)
+        : LATE_USAGE_SETTLES_AT_BOUND && request.rate && bound !== null
+          ? settleAtBound(request.rate, bound, request.acceptedAt ?? null, state.doneAt)
+          : null;
       log.info("provider_api.usage", "provider runner usage", {
         ...ids(job, request),
         jobId: request.job?.jobId,
-        quotedRate: request.rate,
+        acceptedRate: request.rate,
         usage,
         final,
+        settled: facts?.settled ?? "reported",
+        boundSeconds: bound,
         tries,
       });
-      if (!facts) {
-        log.error("provider_api.unbilled", "provider runner usage never turned final", {
+      if (facts?.settled === "capped")
+        log.warn("provider_api.over_bound", "provider reported more usage than the lease can owe", {
+          ...ids(job, request),
+          reportedSeconds: reported?.quantity,
+          boundSeconds: bound,
+        });
+      if (late)
+        log.error("provider_api.late_usage", "provider usage missed its finality deadline", {
           ...ids(job, request),
           charged,
+          settledAtBound: facts !== null,
           usage,
         });
-        await this.releaseHold(request.requestId, now);
-      }
-      if (facts && facts.rate !== request.rate)
-        log.warn("provider_api.rate_mismatch", "usage names a rate the provider didn't quote", {
-          ...ids(job, request),
-          quotedRate: request.rate,
-          rate: facts.rate,
-        });
+      if (!facts) await this.releaseHold(request.requestId, now);
       // The usage read ends here for good, so later usage can't record again. The purchase and
       // receipt wait in storage until their inserts land.
       return this.patch(request.requestId, () => ({
@@ -756,8 +807,26 @@ export class ProviderRunner extends DurableObject<Env> {
       }));
     }
     await this.patch(request.requestId, () => ({
-      usage: { ...state, tries, nextAt: now + usageRetryMs(sinceDone), ...(last && { last }) },
+      usage: {
+        ...state,
+        tries,
+        finalWithinMs,
+        nextAt: now + usageRetryMs(sinceDone),
+        ...(last && { last }),
+      },
     }));
+  }
+
+  // Bound B in machine-seconds for an accepted lease (null when it was never accepted). The lease
+  // ends at GitHub's completed_at for its job, else when RelayRunner was done with it.
+  private bound(job: LabelJob, request: Request, doneAt: number) {
+    if (!request.rate || request.acceptedAt === undefined) return null;
+    return boundSeconds({
+      terms: billingTerms(job.provider),
+      maxRuntimeSeconds: Math.floor(SANDBOX_TIMEOUT_MS / 1000),
+      acceptedAt: request.acceptedAt,
+      endRef: request.evidence?.completedAt ?? doneAt,
+    });
   }
 
   // Writes the purchase for every runner, the receipt for a runner that took its job, and closes
@@ -795,7 +864,7 @@ export class ProviderRunner extends DurableObject<Env> {
         : null;
       const cap = Math.min(
         held ?? Infinity,
-        quoted && priced ? chargeMicros(priced.billedSeconds, quoted.microsPerMinute) : Infinity,
+        quoted && priced ? chargeMicros(pending.usage.quantity, quoted.microsPerMinute) : Infinity,
       );
       const sold =
         priced && priced.amountMicros > cap
@@ -962,6 +1031,33 @@ export class ProviderRunner extends DurableObject<Env> {
 }
 
 const due = (at: number | undefined, now: number) => at !== undefined && at <= now;
+
+// Reported usage above bound B isn't owed: it's recorded at the bound.
+function capAtBound(usage: FinalUsage, bound: number | null): FinalUsage {
+  const { ignored: _ignored, ...facts } = usage as FinalUsage & { ignored?: number };
+  if (bound === null) return facts;
+  const max = decimalUnits(secondsDecimal(bound))!;
+  if ((decimalUnits(facts.quantity) ?? 0n) <= max) return facts;
+  return { ...facts, quantity: secondsDecimal(bound), billedSeconds: bound, settled: "capped" };
+}
+
+// A lease whose usage never turned final settles at bound B, at the rate the provider accepted.
+function settleAtBound(
+  rate: string,
+  bound: number,
+  acceptedAt: number | null,
+  doneAt: number,
+): FinalUsage {
+  const quantity = secondsDecimal(bound);
+  return {
+    rate,
+    quantity,
+    billedSeconds: ceilSeconds(quantity),
+    usageStartedAt: acceptedAt,
+    usageEndedAt: doneAt,
+    settled: "bound",
+  };
+}
 
 function ids(job: LabelJob, request: Pick<Request, "requestId">) {
   return {

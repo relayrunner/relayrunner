@@ -39,7 +39,7 @@ export function purchaseRow(input: {
     rate: usage.rate,
     billedSeconds: usage.billedSeconds,
     microsPerMinute: price.microsPerMinute,
-    amountMicros: chargeMicros(usage.billedSeconds, price.microsPerMinute),
+    amountMicros: chargeMicros(usage.quantity, price.microsPerMinute),
     tookJob: input.tookJob,
     usageStartedAt: date(usage.usageStartedAt),
     usageEndedAt: date(usage.usageEndedAt),

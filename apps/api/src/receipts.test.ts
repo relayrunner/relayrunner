@@ -9,6 +9,7 @@ import { createTestEnv } from "./testing.ts";
 const accepted = Date.parse("2026-12-15T10:00:00Z");
 const usage = {
   rate: "mock-2vcpu-linux",
+  quantity: "125",
   billedSeconds: 125,
   usageStartedAt: accepted + 5_000,
   usageEndedAt: accepted + 130_000,
@@ -25,38 +26,79 @@ const row = (requestId: string, workspaceId = "w-receipts") =>
     job: { jobId: 42, startedAt: accepted + 6_000, completedAt: accepted + 129_000 },
   })!;
 
+const line = (over: Record<string, unknown> = {}) => ({
+  item: "machine",
+  rate: "mock-2vcpu-linux",
+  quantity: "60",
+  unit: "machine_second",
+  start: "2026-12-15T10:00:00Z",
+  end: null,
+  ...over,
+});
+
 describe("finalUsage", () => {
-  test("reads a final report", () => {
+  test("sums the owed lines of a final report at the accepted rate", () => {
     expect(
-      finalUsage({
-        status: "final",
-        rate: "mock-2vcpu-linux",
-        billed_seconds: 60,
-        start: "2026-12-15T10:00:00Z",
-        end: null,
-      }),
+      finalUsage(
+        {
+          status: "final",
+          lines: [line(), line({ quantity: "0.5", start: null, end: "2026-12-15T10:01:00Z" })],
+        },
+        "mock-2vcpu-linux",
+      ),
     ).toEqual({
       rate: "mock-2vcpu-linux",
-      billedSeconds: 60,
+      quantity: "60.5",
+      billedSeconds: 61,
       usageStartedAt: accepted,
-      usageEndedAt: null,
+      usageEndedAt: accepted + 60_000,
+      ignored: 0,
+    });
+  });
+
+  test("leaves out lines at another rate, item or unit, and reads hours as seconds", () => {
+    const facts = finalUsage(
+      {
+        status: "final",
+        lines: [
+          line({ rate: "mock-4vcpu-linux" }),
+          line({ item: "egress", unit: "gb" }),
+          line({ unit: "machine_hour", quantity: "0.01" }),
+        ],
+      },
+      "mock-2vcpu-linux",
+    );
+    expect(facts).toMatchObject({ quantity: "36", billedSeconds: 36, ignored: 2 });
+  });
+
+  test("a final report with no lines owes nothing", () => {
+    expect(finalUsage({ status: "final", lines: [] }, "r")).toMatchObject({
+      quantity: "0",
+      billedSeconds: 0,
     });
   });
 
   test("is null for usage still accruing or a report it can't charge from", () => {
-    expect(finalUsage(null)).toBeNull();
-    expect(finalUsage({ status: "accruing", rate: "r", billed_seconds: 60 })).toBeNull();
-    expect(finalUsage({ status: "final", rate: "", billed_seconds: 60 })).toBeNull();
-    expect(finalUsage({ status: "final", rate: "r", billed_seconds: -1 })).toBeNull();
-    expect(finalUsage({ status: "final", rate: "r", billed_seconds: 1.5 })).toBeNull();
+    expect(finalUsage(null, "r")).toBeNull();
+    expect(finalUsage({ status: "accruing", lines: [line()] }, "mock-2vcpu-linux")).toBeNull();
+    expect(finalUsage({ status: "final", lines: [line()] }, undefined)).toBeNull();
+    expect(
+      finalUsage({ status: "final", lines: [line({ quantity: "-1" })] }, "mock-2vcpu-linux"),
+    ).toBeNull();
+    expect(
+      finalUsage({ status: "final", lines: [line({ quantity: 60 })] }, "mock-2vcpu-linux"),
+    ).toBeNull();
   });
 });
 
 describe("chargeMicros", () => {
-  test("is billed seconds at the price a minute, rounded up to a whole micro-dollar", () => {
+  test("is the quantity at the price a minute, exact, rounded half-up to a micro-dollar", () => {
     expect(chargeMicros(60, 3600)).toBe(3600);
     expect(chargeMicros(125, 3600)).toBe(7500);
     expect(chargeMicros(1, 1250)).toBe(21);
+    expect(chargeMicros(1, 1230)).toBe(21);
+    expect(chargeMicros(1, 1200)).toBe(20);
+    expect(chargeMicros("0.5", 3600)).toBe(30);
     expect(chargeMicros(0, 3600)).toBe(0);
   });
 });

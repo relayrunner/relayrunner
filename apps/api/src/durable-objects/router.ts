@@ -29,6 +29,12 @@ import {
   type GroundboxReading,
   readGroundboxAccount,
 } from "../providers/connections/groundbox-account.ts";
+import {
+  jogHeld,
+  jogMinutes,
+  type JogReading,
+  readJogBalance,
+} from "../providers/connections/jog-account.ts";
 import { DurableObject } from "cloudflare:workers";
 import { and, eq, isNotNull, isNull, or } from "drizzle-orm";
 import { createDb, type Db, schema } from "../db/index.ts";
@@ -331,6 +337,7 @@ export class Router extends DurableObject<Env> {
   private boatPublic = new Recent<string, BoatPublicRepos | null>(1_000);
   // Groundbox's account (free minutes, holds), from the workspace's connection.
   private groundbox = new Recent<string, GroundboxReading>(1_000);
+  private jog = new Recent<string, JogReading>(1_000);
   // The hosted providers whose GitHub App is installed on an org, by installation id; null when
   // GitHub couldn't say.
   private providerApps = new Recent<number, HostedProviderId[] | null>(1_000);
@@ -507,6 +514,14 @@ export class Router extends DurableObject<Env> {
         () => readGroundboxAccount(this.env, db, job.workspaceId),
         (reading) => reading.ok || reading.reason !== "read_failed",
       );
+    // The same for Jog's balance, when the workspace connected Jog.
+    const jogBalance = () =>
+      this.jog.get(
+        job.workspaceId,
+        ACCOUNT_TTL_MS,
+        () => readJogBalance(this.env, db, job.workspaceId),
+        (reading) => reading.ok || reading.reason !== "read_failed",
+      );
     // The full machines the Self-hosted steps found, if the walk got that far, to tell them when a
     // later step takes the job.
     const spilled: string[] = [];
@@ -567,26 +582,35 @@ export class Router extends DurableObject<Env> {
           SPEND_TTL_MS,
           () => accountSpend(db, job.installationId, key, Date.now(), once),
         ),
-      // Blacksmith's count only changes when the hourly sync lands; Groundbox's is read live.
-      // Checklane's and Jog's are the job's own account's, from its spend, which a minute-old read
-      // covers.
-      async (key) =>
-        key === "groundbox"
-          ? groundboxMinutes(await groundboxAccount())
-          : key === "checklane" || key === "jog"
-            ? this.spendMinutes.get(`${job.installationId}:${key}`, SPEND_TTL_MS, () =>
-                spendMinutes(db, job.installationId, key),
-              )
-            : this.freeMinutes.get(job.workspaceId, SPEND_TTL_MS, () =>
-                blacksmithMinutes(db, job.workspaceId),
-              ),
+      // Blacksmith's count only changes when the hourly sync lands; Groundbox's is read live, and
+      // so is Jog's when the workspace connected it. Checklane's, and Jog's without a connection,
+      // are the job's own account's, from its spend, which a minute-old read covers.
+      async (key) => {
+        if (key === "groundbox") return groundboxMinutes(await groundboxAccount());
+        if (key === "jog") {
+          const live = jogMinutes(await jogBalance());
+          if (live) return live;
+        }
+        if (key === "checklane" || key === "jog")
+          return this.spendMinutes.get(`${job.installationId}:${key}`, SPEND_TTL_MS, () =>
+            spendMinutes(db, job.installationId, key),
+          );
+        return this.freeMinutes.get(job.workspaceId, SPEND_TTL_MS, () =>
+          blacksmithMinutes(db, job.workspaceId),
+        );
+      },
       // Only Boat's plans cap job starts, and only its connection can say how many are left.
       async (key) =>
         key === "boat"
           ? this.boatStarts.check(() => readBoatStarts(this.env, db, job.workspaceId))
           : null,
-      // Only Groundbox's connection says when it would hold a job.
-      async (key) => (key === "groundbox" ? groundboxHeld(await groundboxAccount()) : null),
+      // Only Groundbox's and Jog's connections say when the provider wouldn't run a job.
+      async (key) =>
+        key === "groundbox"
+          ? groundboxHeld(await groundboxAccount())
+          : key === "jog"
+            ? jogHeld(await jogBalance())
+            : null,
       (key) =>
         this.checkAccess(key, job, workspace?.accountType ?? null, workspace?.accountLogin ?? null),
       // A sandbox provider takes the job once the workspace connected it, on a label made for this

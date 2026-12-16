@@ -1,0 +1,22 @@
+{
+  "now": "2026-11-12T17:20:00Z",
+  "balance": 56580000,
+  "running": 120000,
+  "held": 250000,
+  "available": 56210000,
+  "creditLine": null,
+  "freeMinutes": {
+    "month": 5000,
+    "used": 4200,
+    "left": 800,
+    "pocket": { "granted": 2000, "used": 1250, "left": 750 }
+  },
+  "prepaid": null,
+  "totals": {
+    "charges": -183420000,
+    "topups": 250000000,
+    "refunds": -20000000,
+    "disputes": 0,
+    "credits": 10000000
+  }
+}

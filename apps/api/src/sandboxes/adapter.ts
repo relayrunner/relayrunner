@@ -28,6 +28,8 @@ export interface SandboxSpec {
   // The job's workflow run, for providers that log it (src/sandboxes/provider-api.ts).
   runId?: number;
   runAttempt?: number;
+  // The GitHub runner's name, for providers that show it (src/sandboxes/provider-api.ts).
+  runnerName?: string;
 }
 
 export type SandboxFailure = {

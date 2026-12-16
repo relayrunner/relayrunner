@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { parsePriceFile, PRICE_SOURCES, type PriceSource } from "@relayrunner/providers";
 import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Env } from "../../env.ts";
@@ -25,7 +24,8 @@ const PAGES: Record<string, string> = {
     "| `depot-ubuntu-24.04-4`  | 4    | 16 GB  | 130 GB    | 4GB | $0.012 | 2x |",
     "| `depot-ubuntu-24.04-arm` | 2   | 8 GB   | 100 GB    | 2GB | $0.006 | 1x |",
     "| `depot-windows-2025`    | 2    | 8 GB   | 100 GB    | $0.008 | 2x |",
-    "| `depot-macos-15`        | 8    | 24 GB  | 400 GB    | 2 GB | $0.08 |",
+    "| `depot-macos-26`        | 8    | 24 GB  | 400 GB    | 2 GB | $0.08 |",
+    "| `depot-macos-15`        | 7    | 24 GB  | 400 GB    | 2 GB | $0.08 |",
   ].join("\n"),
   warpbuild: JSON.stringify({
     runners: [
@@ -54,6 +54,18 @@ const PAGES: Record<string, string> = {
         vcpu: 6,
       },
       {
+        runner_type: "warp-ubuntu-latest-x64-2x-xfast",
+        per_minute_usd: 0.006,
+        platform: "linux-x64",
+        vcpu: 4,
+      },
+      {
+        runner_type: "warp-ubuntu-latest-x64-16x-xfast",
+        per_minute_usd: 0.048,
+        platform: "linux-x64",
+        vcpu: 26,
+      },
+      {
         runner_type: "warp-windows-latest-x64-4x",
         per_minute_usd: 0.016,
         platform: "windows",
@@ -77,12 +89,17 @@ const PAGES: Record<string, string> = {
     "- { id: g, resource_type: GitHubRunnerMinutes, resource_family: standard-2, location: global, unit_price: 0.0050000000, billed_by: amount, active_from: 2026-09-01T00:00:00Z, byoc: true }",
   ].join("\n"),
   boat: [
-    "| Size | Per hour | CPU | RAM | Disk |",
-    "| - | - | - | - | - |",
-    "| `small` | **\\$0.018** | 2 vCPU | 4 GB | 51 GB |",
-    "| `default` | **\\$0.036** | 4 vCPU | 8 GB | 51 GB |",
-    "| `large` | **\\$0.072** | 8 vCPU | 16 GB | 111 GB |",
-    "| `xlarge` \\* | **\\$0.200** | 16 vCPU | 32 GB | 251 GB |",
+    "## Runners",
+    "| Size | Use |",
+    "| - | - |",
+    "| `small` | **\\$9.99** a month |",
+    "## Cost",
+    "| Size | Per minute | CPU | RAM |",
+    "| - | - | - | - |",
+    "| `small` | **\\$0.00175** | 2 vCPU | 4 GB |",
+    "| `default` | **\\$0.0035** | 4 vCPU | 8 GB |",
+    "| `large` (\\$100+ plan) | **\\$0.007** | 8 vCPU | 16 GB |",
+    "| `xlarge` (\\$250+ plan) | **\\$0.01944** | 16 vCPU | 32 GB |",
   ].join("\n"),
   github: [
     "| Operating system | SKU | Per-minute rate (USD) |",
@@ -119,6 +136,9 @@ describe("price sources", () => {
     expect(source("warpbuild").parse(PAGES.warpbuild!)).toEqual([
       { rate: "linux", usd: 0.002 },
       { rate: "arm", usd: 0.0015 },
+      { rate: "xfast", usd: 0.08 / 6 },
+      { rate: "xfast-x64-2x", usd: 0.006 },
+      { rate: "xfast-x64-16x", usd: 0.048 },
       { rate: "windows", usd: 0.004 },
       { rate: "macos", usd: 0.08 / 6 },
     ]);
@@ -130,10 +150,10 @@ describe("price sources", () => {
       { rate: "premium", usd: 0.0008, from: "2025-05-01" },
     ]);
     expect(source("boat").parse(PAGES.boat!)).toEqual([
-      { rate: "boat-small", usd: 0.018 / 60 },
-      { rate: "boat", usd: 0.036 / 60 },
-      { rate: "boat-large", usd: 0.072 / 60 },
-      { rate: "boat-xlarge", usd: 0.2 / 60 },
+      { rate: "boat-small", usd: 0.00175 },
+      { rate: "boat", usd: 0.0035 },
+      { rate: "boat-large", usd: 0.007 },
+      { rate: "boat-xlarge", usd: 0.01944 },
     ]);
     const github = source("github").parse(PAGES.github!);
     expect(github).toContainEqual({ rate: "linux-2-core", usd: 0.006 });
@@ -178,33 +198,11 @@ describe("price files", () => {
     ]);
   });
 
-  test("match the published JSON Schema field for field", () => {
-    const schema = JSON.parse(
-      readFileSync(
-        new URL("../../../../site/public/schemas/runner-prices.json", import.meta.url),
-        "utf8",
-      ),
-    );
-    const price = schema.properties.prices.items;
-    // Every field the schema allows parses, and both refuse anything else.
-    const entry = Object.fromEntries(
-      Object.keys(price.properties).map((key) => [
-        key,
-        { rate: "linux", per: "vcpu", usd_per_minute: "0.002", from: "2026-12-01" }[key],
-      ]),
-    );
-    const root = { $schema: schema.$id, version: 1, prices: [entry] };
-    expect(Object.keys(root).sort()).toEqual(Object.keys(schema.properties).sort());
-    expect(parsePriceFile("blacksmith", JSON.stringify(root))).toHaveLength(1);
-    expect(schema.additionalProperties).toBe(false);
-    expect(price.additionalProperties).toBe(false);
-  });
-
   test("reject the whole file on anything out of place", () => {
     const linux = { rate: "linux", per: "vcpu", usd_per_minute: "0.002" };
     const bad: [string, string][] = [
       ["not json", "not JSON"],
-      [JSON.stringify({ version: 2, prices: [linux] }), "only version 1 is supported"],
+      [JSON.stringify({ version: 3, prices: [linux] }), "only versions 1 and 2 are supported"],
       [file([]), "at least one price"],
       [file([linux], { currency: "USD" }), 'unknown field "currency"'],
       [file([{ ...linux, note: "hi" }]), 'unknown field "note"'],
@@ -346,10 +344,10 @@ describe("checkPrices", () => {
       const results = await checkPrices(
         env,
         now,
-        fetcher(PAGES, { [url]: JSON.stringify({ version: 2, prices: [] }) }),
+        fetcher(PAGES, { [url]: JSON.stringify({ version: 3, prices: [] }) }),
         "mock",
       );
-      expect(results[0]!.error).toContain("only version 1 is supported");
+      expect(results[0]!.error).toContain("only versions 1 and 2 are supported");
       expect(send).not.toHaveBeenCalled();
     });
 

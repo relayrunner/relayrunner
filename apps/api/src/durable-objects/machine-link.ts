@@ -481,9 +481,9 @@ export class MachineLink extends DurableObject<Env> {
             });
             return undefined;
           });
-    let jit, scope;
+    let jit, scope, token: string;
     try {
-      const token = await workspaceInstallationToken(this.env, workspaceId, route.installationId);
+      token = await workspaceInstallationToken(this.env, workspaceId, route.installationId);
       ({ jit, scope } = await mintMachineRunner(token, route, () =>
         installationRunnerScope(createDb(this.env.DB), route.installationId, route.repo),
       ));
@@ -493,25 +493,43 @@ export class MachineLink extends DurableObject<Env> {
       throw error;
     }
     const details = await job;
-    // The socket may have closed while minting; the runner then expires unused.
-    const live = this.onlineSocket() ?? socket;
+    // Nothing reached the machine: forget the send, so the job's next try isn't "already_sent",
+    // and remove the runner minted for it, so a machine that wakes up later can't take the job too.
+    const unsent = async (result: "offline" | "wrong_place") => {
+      await this.ctx.storage.delete(key);
+      try {
+        await deleteRunner(token, scope, jit.runnerId);
+      } catch (error) {
+        log.warn("machine.unsent_runner_not_removed", "unsent job's runner not removed", {
+          routeId: route.id,
+          runnerId: jit.runnerId,
+          error,
+        });
+      }
+      return result;
+    };
+    // The socket may have closed while minting: the job goes back in line (#71).
+    const live = this.onlineSocket();
+    if (!live) return unsent("offline");
     // It may also have reconnected as something else. A job routed to a VM is never sent to a
     // machine that would run it on itself.
     const place = placeOn(live, route);
-    if (!place) {
-      await this.ctx.storage.delete(key);
-      return "wrong_place";
+    if (!place) return unsent("wrong_place");
+    try {
+      live.send(
+        encodeMessage({
+          v: PROTOCOL_VERSION,
+          type: "run",
+          routeId: route.id,
+          jitConfig: jit.encodedJitConfig,
+          ...(place === "vm" ? { isolated: true } : {}),
+          ...(details ? { job: details } : {}),
+        }),
+      );
+    } catch {
+      // Closed since: send() throws on a socket that's closing.
+      return unsent("offline");
     }
-    live.send(
-      encodeMessage({
-        v: PROTOCOL_VERSION,
-        type: "run",
-        routeId: route.id,
-        jitConfig: jit.encodedJitConfig,
-        ...(place === "vm" ? { isolated: true } : {}),
-        ...(details ? { job: details } : {}),
-      }),
-    );
     await this.ctx.storage.put<SentRoute>(key, {
       workspaceId,
       jobId: route.jobId,

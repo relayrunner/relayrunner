@@ -2,44 +2,208 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://relayrunner.dev/schemas/runner-prices.json",
   "title": "Runner price file",
-  "description": "List prices a CI runner service publishes on its own site, usually at /.well-known/runner-prices.json, for tools that estimate what jobs cost. See https://relayrunner.dev/docs/providers/publish-prices",
-  "type": "object",
-  "additionalProperties": false,
-  "required": ["version", "prices"],
-  "properties": {
-    "$schema": { "type": "string" },
-    "version": {
-      "enum": [1],
-      "description": "The format version. Every version this schema accepts is listed."
+  "description": "List prices a CI runner service publishes on its own site, usually at /.well-known/runner-prices.json. Version 1 lists a price a minute per rate. Version 2 prices each item of a rate per unit with its shape, minimum and increment, and its api block states the Provider API facts of a provider that takes jobs through it. See https://relayrunner.dev/docs/providers/publish-prices and https://relayrunner.dev/docs/providers/provider-api",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/version1"
     },
-    "prices": {
-      "type": "array",
-      "minItems": 1,
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["rate", "per", "usd_per_minute"],
-        "properties": {
-          "rate": {
-            "type": "string",
-            "minLength": 1,
-            "description": "The rate's id: a runner size or platform, such as linux or acme-4vcpu."
-          },
-          "per": {
-            "enum": ["vcpu", "runner"],
-            "description": "What one minute of the rate is priced per."
-          },
-          "usd_per_minute": {
-            "type": "string",
-            "pattern": "^\\d+(\\.\\d+)?$",
-            "description": "The list price of one minute in US dollars, as a decimal string."
-          },
-          "from": {
-            "type": "string",
-            "format": "date",
-            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
-            "description": "The UTC day the price starts. Leave it out for a price that applies now."
+    {
+      "$ref": "#/$defs/version2"
+    }
+  ],
+  "$defs": {
+    "version1": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "prices"],
+      "properties": {
+        "$schema": {
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "description": "The format version."
+        },
+        "prices": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["rate", "per", "usd_per_minute"],
+            "properties": {
+              "rate": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The rate's id: a runner size or platform, such as linux or acme-4vcpu."
+              },
+              "per": {
+                "enum": ["vcpu", "runner"],
+                "description": "What one minute of the rate is priced per."
+              },
+              "usd_per_minute": {
+                "type": "string",
+                "pattern": "^\\d+(\\.\\d+)?$",
+                "description": "The list price of one minute in US dollars, as a decimal string."
+              },
+              "from": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "description": "The UTC day the price starts. Leave it out for a price that applies now."
+              }
+            }
           }
+        }
+      }
+    },
+    "version2": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "prices"],
+      "properties": {
+        "$schema": {
+          "type": "string"
+        },
+        "version": {
+          "const": 2,
+          "description": "The format version."
+        },
+        "api": {
+          "type": "object",
+          "required": ["spec_version"],
+          "description": "For a provider that takes jobs through the Provider API. Fields it doesn't know are ignored.",
+          "properties": {
+            "spec_version": {
+              "type": "string",
+              "pattern": "^1\\.\\d+$",
+              "description": "The Provider API minor version you speak, such as 1.0."
+            },
+            "usage_final_within_seconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 86400,
+              "description": "How long after a lease ends its usage turns final. 3600 when left out."
+            },
+            "max_runtime_seconds": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "The longest lease you run."
+            }
+          }
+        },
+        "prices": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/row"
+          },
+          "description": "A row RelayRunner can't use, such as one with an item it doesn't route yet, is skipped on its own."
+        }
+      }
+    },
+    "row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rate",
+        "item",
+        "basis",
+        "unit",
+        "price_usd",
+        "shape",
+        "minimum_seconds",
+        "increment_seconds"
+      ],
+      "properties": {
+        "rate": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The rate's id, as RelayRunner offers it in accept and you name it in usage."
+        },
+        "item": {
+          "type": "string",
+          "description": "What the row prices: machine, cpu or memory for compute. Open: later versions add more.",
+          "examples": ["machine", "cpu", "memory"]
+        },
+        "basis": {
+          "type": "string",
+          "description": "fixed: one unit per lease, such as a whole machine. allocated: per unit allocated, such as per vCPU.",
+          "examples": ["fixed", "allocated"]
+        },
+        "unit": {
+          "type": "string",
+          "description": "What price_usd is per.",
+          "examples": [
+            "machine_hour",
+            "machine_second",
+            "vcpu_hour",
+            "vcpu_second",
+            "gib_hour",
+            "gib_second",
+            "gib_month",
+            "gb",
+            "each",
+            "month"
+          ]
+        },
+        "price_usd": {
+          "type": "string",
+          "pattern": "^\\d+(\\.\\d{1,12})?$",
+          "description": "The list price of one unit in US dollars, as a decimal string."
+        },
+        "shape": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The machine the rate runs, named like the start request's shape.",
+          "properties": {
+            "os": {
+              "type": "string"
+            },
+            "arch": {
+              "type": "string"
+            },
+            "images": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Every GitHub runner image label the rate offers."
+            },
+            "cpus": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "memory_gib": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        },
+        "minimum_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The shortest charge. Routed rates allow at most 300."
+        },
+        "increment_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The step a charge rounds up to. Routed rates allow at most 60."
+        },
+        "included": {
+          "type": "string",
+          "description": "Usage included at no charge, with price_usd \"0\"."
+        },
+        "scope": {
+          "type": "string",
+          "description": "lease (the default) or customer, for standing costs. Version 1 of the API routes lease only.",
+          "examples": ["lease", "customer"]
+        },
+        "from": {
+          "type": "string",
+          "format": "date",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "The UTC day the price starts. Leave it out for a price that applies now."
         }
       }
     }

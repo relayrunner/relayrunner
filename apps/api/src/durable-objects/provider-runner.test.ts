@@ -17,6 +17,7 @@ const api = vi.hoisted(() => ({
   cancelRunner: vi.fn(),
   runnerUsage: vi.fn(),
   runnerStatus: vi.fn(),
+  providerApiTerms: vi.fn(),
 }));
 vi.mock("../github/workspace-token.ts", () => ({
   workspaceInstallationToken: github.token,
@@ -68,6 +69,7 @@ vi.mock("../sandboxes/provider-api.ts", async (importOriginal) => ({
   cancelRunner: api.cancelRunner,
   runnerUsage: api.runnerUsage,
   runnerStatus: api.runnerStatus,
+  providerApiTerms: api.providerApiTerms,
 }));
 
 const { ProviderRunner, ONLINE_DEADLINE_MS, cancelRetryMs } = await import("./provider-runner.ts");
@@ -96,10 +98,14 @@ const queued = {
   queuedAt: 1,
 };
 const rate = "mock-2vcpu-linux";
-const finalUsage = { status: "final", rate, billed_seconds: 90 };
+const usage = (status: "final" | "accruing", seconds: number, at = rate) => ({
+  status,
+  lines: [{ item: "machine", rate: at, quantity: String(seconds), unit: "machine_second" }],
+});
+const finalUsage = usage("final", 90);
 const accepted = {
-  answer: { status: 202, body: { rate: "r" } },
-  outcome: { ok: true, rate: "r", runnerId: null },
+  answer: { status: 202, body: {} },
+  outcome: { ok: true, rate, allocated: "1", providerRef: null, acceptedAt: null },
 };
 const noAnswer = {
   answer: null,
@@ -135,6 +141,7 @@ describe("ProviderRunner", () => {
     api.startRunner.mockResolvedValue(accepted);
     api.cancelRunner.mockResolvedValue("cancelled");
     api.runnerUsage.mockResolvedValue(finalUsage);
+    api.providerApiTerms.mockResolvedValue(null);
     receipts.fail = 0;
     purchases.fail = 0;
     api.runnerStatus.mockResolvedValue("running");
@@ -201,7 +208,7 @@ describe("ProviderRunner", () => {
     await start();
     expect(await row()).toMatchObject({
       state: "accepted",
-      rate: "r",
+      rate,
       githubRunnerId: 6,
       jobId: 42,
     });
@@ -241,10 +248,7 @@ describe("ProviderRunner", () => {
     at(now + 90_000);
     await runner.alarm();
     expect(api.cancelRunner).not.toHaveBeenCalled();
-    expect((await row())?.usage).toMatchObject({
-      status: "final",
-      billed_seconds: 90,
-    });
+    expect((await row())?.usage).toMatchObject(finalUsage);
     expect(state.alarm()).toBeNull();
   });
 
@@ -276,7 +280,7 @@ describe("ProviderRunner", () => {
   });
 
   test("waits for usage to turn final before charging", async () => {
-    api.runnerUsage.mockResolvedValueOnce({ status: "accruing", rate, billed_seconds: 30 });
+    api.runnerUsage.mockResolvedValueOnce(usage("accruing", 30));
     await runToUsage();
     expect(await receipts_()).toEqual([]);
     const next = state.alarm()!;
@@ -285,16 +289,25 @@ describe("ProviderRunner", () => {
     expect(await receipts_()).toEqual([expect.objectContaining({ billedSeconds: 90 })]);
   });
 
-  test("usage that never turns final charges nothing after a week", async () => {
-    api.runnerUsage.mockResolvedValue({ status: "accruing", rate, billed_seconds: 30 });
+  test("usage that misses its finality deadline settles at bound B", async () => {
+    api.providerApiTerms.mockResolvedValue({
+      specVersion: "1.0",
+      finalWithinSeconds: 600,
+      maxRuntimeSeconds: null,
+    });
+    api.runnerUsage.mockResolvedValue(usage("accruing", 30));
     await runToUsage();
     for (let i = 0; i < 300 && state.alarm() !== null; i++) {
       at(state.alarm()!);
       await runner.alarm();
     }
     expect(state.alarm()).toBeNull();
-    expect(Date.now() - (now + 60_000)).toBeGreaterThanOrEqual(7 * 24 * 60 * 60_000);
-    expect(await receipts_()).toEqual([]);
+    // Read past 10 minutes and the 10-minute grace, not for a week.
+    expect(Date.now() - (now + 60_000)).toBeGreaterThanOrEqual(20 * 60_000);
+    expect(Date.now() - (now + 60_000)).toBeLessThan(2 * 60 * 60_000);
+    // Accepted at `now`, done at +60 s: max(60 s minimum, 60 s + 120 s) = 180 s.
+    expect(await receipts_()).toEqual([expect.objectContaining({ billedSeconds: 180 })]);
+    expect(await purchases_()).toEqual([expect.objectContaining({ billedSeconds: 180 })]);
   });
 
   test("retries a receipt D1 refuses until it lands, and charges once", async () => {
@@ -309,7 +322,7 @@ describe("ProviderRunner", () => {
     expect(await receipts_()).toHaveLength(1);
     expect(state.alarm()).toBeNull();
     // Later usage, or another alarm, can't charge again.
-    api.runnerUsage.mockResolvedValue({ ...finalUsage, billed_seconds: 900 });
+    api.runnerUsage.mockResolvedValue(usage("final", 900));
     await runner.alarm();
     expect(await receipts_()).toEqual([expect.objectContaining({ billedSeconds: 90 })]);
   });
@@ -462,33 +475,20 @@ describe("ProviderRunner", () => {
       expect(await receipts_()).toHaveLength(1);
     });
 
-    test("a charge never passes its hold", async () => {
-      api.runnerUsage.mockResolvedValue({ ...finalUsage, billed_seconds: 3 * 60 * 60 });
+    test("usage above bound B is recorded at the bound, bought and sold", async () => {
+      api.runnerUsage.mockResolvedValue(usage("final", 3 * 60 * 60));
       await runToUsage();
-      expect(await receipts_()).toEqual([
-        expect.objectContaining({
-          billedSeconds: 3 * 60 * 60,
-          amountMicros: held(),
-          preCapMicros: (await purchases_())[0]!.amountMicros,
-        }),
-      ]);
-      // The purchase is what the provider billed, whatever the customer was charged.
-      expect((await purchases_())[0]!.amountMicros).toBeGreaterThan(held());
+      // The job ended 60 s after the provider accepted: 60 s + 120 s grace.
+      expect(await receipts_()).toEqual([expect.objectContaining({ billedSeconds: 180 })]);
+      expect(await purchases_()).toEqual([expect.objectContaining({ billedSeconds: 180 })]);
+      expect((await receipts_())[0]!.amountMicros).toBeLessThanOrEqual(held());
     });
 
-    test("a charge never passes the price of the rate the provider quoted", async () => {
-      api.startRunner.mockResolvedValue({
-        answer: { status: 202, body: { rate } },
-        outcome: { ok: true, rate, runnerId: null },
-      });
-      api.runnerUsage.mockResolvedValue({ ...finalUsage, rate: "mock-4vcpu-linux" });
+    test("lines at a rate the provider didn't accept aren't owed", async () => {
+      api.runnerUsage.mockResolvedValue(usage("final", 90, "mock-4vcpu-linux"));
       await runToUsage();
-      const quoted = sellPrice("mock", rate, "1970-01-01")!.microsPerMinute;
       expect(await receipts_()).toEqual([
-        expect.objectContaining({
-          rate: "mock-4vcpu-linux",
-          amountMicros: chargeMicros(90, quoted),
-        }),
+        expect.objectContaining({ rate, billedSeconds: 0, amountMicros: 0 }),
       ]);
     });
 
@@ -726,6 +726,33 @@ describe("ProviderRunner", () => {
     await runner.alarm();
     expect(api.cancelRunner).toHaveBeenCalledTimes(2);
     expect((await row())?.cancelledAt).not.toBeNull();
+  });
+
+  test("an answered refusal is followed by a DELETE, unless the provider already cancelled the lease", async () => {
+    api.startRunner.mockResolvedValue({
+      answer: { status: 504, body: { error: { code: "timeout", outcome: "unknown" } } },
+      outcome: { ok: false, reason: "error", message: "504" },
+    });
+    await start();
+    await runner.alarm();
+    expect(api.cancelRunner).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.any(String),
+      "not_needed",
+    );
+    expect((await row())?.cancelledAt).not.toBeNull();
+
+    api.cancelRunner.mockClear();
+    const body = { error: { code: "conflict", outcome: "failed", detail_code: "lease_cancelled" } };
+    api.startRunner.mockResolvedValue({
+      answer: { status: 409, body },
+      outcome: { ok: false, reason: "error", message: "409" },
+    });
+    const other = new ProviderRunner(memoryState().ctx as never, env);
+    await other.route(job);
+    await other.queued(queued);
+    await other.alarm();
+    expect(api.cancelRunner).not.toHaveBeenCalled();
   });
 
   test("a start whose call never came back is settled by the dead-man timer", async () => {
