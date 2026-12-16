@@ -5,6 +5,7 @@
 import type { ProviderId } from "./index.ts";
 
 export const BILLING_PROVIDER_IDS = [
+  "avrea",
   "blacksmith",
   "boat",
   "depot",
@@ -66,6 +67,16 @@ export interface BillingProviderInfo {
 }
 
 export const BILLING_PROVIDERS: Record<BillingProviderId, BillingProviderInfo> = {
+  avrea: {
+    token: "Service token",
+    tokenUrl: "https://console.avrea.com",
+    tokenHelp:
+      "As a billing admin, run `avr service-token create --name relayrunner --billing-usage`, or make an organization access token in Avrea's console with only the billing usage grant, and paste it. It starts with `avt_`.",
+    scopes: [{ scope: "billing_usage", for: "your usage and cost this billing period" }],
+    reads:
+      "Avrea's own bill for this billing period so far: runner minutes and what they cost after the free tier and credits.",
+    monthTotals: true,
+  },
   blacksmith: {
     token: "Organization token",
     tokenUrl: "https://docs.blacksmith.sh/blacksmith-cli/overview",

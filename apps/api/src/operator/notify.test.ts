@@ -17,6 +17,31 @@ describe("operator notices", () => {
     );
   });
 
+  test("feedback goes to its own webhook when set, else the ops Slack", () => {
+    const ops = "https://hooks.example/ops";
+    const feedback = "https://hooks.example/feedback";
+    expect(opsSlack({ OPERATOR_SLACK_WEBHOOK_URL: ops }, "feedback")).toBe(ops);
+    expect(
+      opsSlack(
+        {
+          OPERATOR_SLACK_WEBHOOK_URL: ops,
+          FEEDBACK_SLACK_WEBHOOK_URL: feedback,
+        },
+        "feedback",
+      ),
+    ).toBe(feedback);
+    expect(opsSlack({ FEEDBACK_SLACK_WEBHOOK_URL: feedback }, "feedback")).toBe(feedback);
+    expect(
+      opsSlack(
+        {
+          OPERATOR_SLACK_WEBHOOK_URL: ops,
+          FEEDBACK_SLACK_WEBHOOK_URL: feedback,
+        },
+        "milestone",
+      ),
+    ).toBe(ops);
+  });
+
   test("notifyOperators posts and emails, and a failed post doesn't stop the email", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const send = vi.fn(async () => ({ messageId: "m" }));
@@ -30,7 +55,10 @@ describe("operator notices", () => {
       },
       {
         slack: "3 dead letters",
-        email: { template: "dead-letter-alert", context: { count: 3, threshold: 2 } },
+        email: {
+          template: "dead-letter-alert",
+          context: { count: 3, threshold: 2 },
+        },
       },
       post,
     );

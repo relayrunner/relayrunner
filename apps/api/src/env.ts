@@ -39,6 +39,9 @@ export interface Env extends AccessEnv {
   // Optional: the ops Slack, an incoming webhook for operator notices; src/operator/notify.ts says
   // which kinds go here. A Worker secret.
   OPERATOR_SLACK_WEBHOOK_URL?: string;
+  // Optional: a Slack incoming webhook for feedback alone (#relayrunner-feedback). Unset, feedback
+  // goes to the ops Slack. A Worker secret.
+  FEEDBACK_SLACK_WEBHOOK_URL?: string;
   // Test accounts that aren't operators, left out of operator pings: GitHub user ids,
   // comma-separated (wrangler.jsonc vars).
   OPERATOR_PINGS_IGNORE_GITHUB_IDS?: string;

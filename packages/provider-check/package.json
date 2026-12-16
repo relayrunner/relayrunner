@@ -1,0 +1,25 @@
+{
+  "name": "@relayrunner/provider-check",
+  "version": "0.1.0",
+  "description": "Checks a RelayRunner Provider API v1 implementation against the contract, one rule at a time.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/relayrunner/relayrunner.git",
+    "directory": "packages/provider-check"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "provider-check": "./dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "check": "node src/cli.ts"
+  }
+}
