@@ -280,7 +280,7 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     name: "Luxor",
     summary:
       "Linux x64 runners for GitHub Actions on bare-metal AMD Ryzen, and Apple silicon macOS runners, billed per second.",
-    labels: "luxor-ubuntu-small-2c-4g, -medium-4c-8g, -large-8c-16g, luxor-macos-26-*",
+    labels: "luxor-ubuntu-small-2c-4g, -medium-4c-8g, -large-8c-16g, luxor-macos-26-half, -full",
     example: "luxor-ubuntu-medium-4c-8g",
     setup:
       "Sign up for Luxor Agent Cloud, open Runners and connect your GitHub organization. The free credit needs a card on file.",

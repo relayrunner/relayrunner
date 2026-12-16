@@ -21,7 +21,6 @@ export type TableSize = (typeof TABLE_SIZES)[number];
 // The macOS runner a row shows, where it isn't the first one the provider's catalog lists. Null
 // leaves macOS out: Runloft turns it on per account on request.
 const TABLE_MACOS: Partial<Record<ProviderId, string | null>> = {
-  luxor: "luxor-macos-26-small",
   runloft: null,
 };
 
