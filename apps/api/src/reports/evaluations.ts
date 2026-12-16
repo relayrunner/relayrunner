@@ -27,7 +27,8 @@
 // `requested` event (resumeWaitingEvaluations), its first relay job (evaluationRunner), or GitHub's
 // run list when it started before the evaluation (startEvaluation). Steps 2 to 4 are the same.
 
-import { billedMinutes, rateFor, runnerClass } from "./runner-rates.ts";
+import { minuteRate } from "./provider-report.ts";
+import { billedMinutes } from "./runner-rates.ts";
 import { inWorkspace, PICK } from "./job-sql.ts";
 import {
   HOSTED_PROVIDER_IDS,
@@ -1114,7 +1115,7 @@ export function jobRate(
   const hosted = hostedRunner(job.labels, job.runnerGroupName);
   return hosted && hosted.provider !== "github"
     ? providerRate(book, hosted.provider, hosted.label.toLowerCase(), at)
-    : rateFor(book, runnerClass(job.labels, job.runnerGroupName), isPrivate, at);
+    : minuteRate(book, job.labels, job.runnerGroupName, isPrivate, at);
 }
 
 function providerRate(book: PriceBook, provider: string, label: string, at: number) {

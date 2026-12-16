@@ -351,6 +351,30 @@ export const openApi = {
         }),
       ),
     },
+    "/workspaces/{workspaceId}/spend-totals": read(
+      "getSpendTotals",
+      "Get one-time limits",
+      "What the workspace's GitHub account has spent on each priced provider since its one-time limit (a spendLimit with once) was last reset, in dollars.",
+      object("Each provider's spend since its last reset.", { totals: record }),
+      [workspacePath],
+    ),
+    "/workspaces/{workspaceId}/spend-totals/{provider}/reset": change(
+      "resetProviderSpend",
+      "Reset a one-time limit",
+      "Starts a provider's one-time limit over at $0, so a step that used it up takes jobs again. Owners and admins.",
+      {},
+      object("The provider, and what had been spent.", {
+        provider: { type: "string" },
+        previousUsd: { type: "number" },
+      }),
+      {
+        method: "post",
+        parameters: [
+          workspacePath,
+          { name: "provider", in: "path", required: true, schema: { type: "string" } },
+        ],
+      },
+    ),
     "/workspaces/{workspaceId}/router-setup": read(
       "listWorkflows",
       "List workflows",

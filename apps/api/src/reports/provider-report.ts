@@ -7,7 +7,15 @@
 // workspace's installations, completed in the window), grouped by the columns environmentFor reads.
 // The provider is worked out from each group's labels afterwards, since it's derived and not stored.
 import { environmentFor } from "./environments.ts";
-import { cents, classRate, pricePeriods, rateFor, runnerClass } from "./runner-rates.ts";
+import {
+  cents,
+  classRate,
+  freeInPublicRepos,
+  largerRunnerRate,
+  pricePeriods,
+  rateFor,
+  runnerClass,
+} from "./runner-rates.ts";
 import {
   FAILED,
   OK,
@@ -133,13 +141,15 @@ function perMinuteOf(
   // Providers operators added have one price a minute for any runner (admin Prices).
   if (!isProviderId(provider)) return book.usd(provider, ADDED_RATE, at);
   if (provider !== "github") return listRate(book, provider, env.label, at);
+  const larger = largerRunnerRate(labels);
+  if (larger) return book.usd("github", larger, at);
   const cls = runnerClass(labels, runnerGroupName);
   return cls === "other" || cls === "self-hosted" ? null : classRate(book, cls, at);
 }
 
 /**
- * What a minute of one job cost: nothing on machines and self-hosted runners, or on GitHub's runners
- * in a public repo; otherwise as perMinuteOf. Null when unknown.
+ * What a minute of one job cost: nothing on machines and self-hosted runners, or on GitHub's
+ * standard runners in a public repo; otherwise as perMinuteOf. Null when unknown.
  */
 export function jobPerMinute(
   book: PriceBook,
@@ -150,15 +160,16 @@ export function jobPerMinute(
   at: number,
   isPublic: boolean,
 ) {
-  if (provider === "machine" || (provider === "github" && isPublic)) return 0;
+  if (provider === "machine") return 0;
+  if (provider === "github" && isPublic && freeInPublicRepos(labels, runnerGroupName)) return 0;
   if (provider === "other") return null;
   return perMinuteOf(book, provider, env, labels, runnerGroupName, at);
 }
 
 /**
  * What a minute of a job on these labels cost in a repo: a provider's runners at their list
- * price, GitHub's at its rates (free in public repos), self-hosted runners free. A runner nothing
- * prices (a larger GitHub runner, an unknown label) falls back to rateFor's ubuntu-latest floor.
+ * price, GitHub's at its rates (standard runners free in public repos), self-hosted runners free.
+ * A runner nothing prices (an unknown label) falls back to rateFor's ubuntu-latest floor.
  */
 export function minuteRate(
   book: PriceBook,
@@ -204,9 +215,12 @@ async function runnerGroups(db: Db, workspaceId: string, window: Window, now: nu
       perMinuteOf(book, provider, env, labels, row.runner_group_name, at);
     const perMinute = rateAt(prices.at(Number(row.period)));
     const billedMinutes = Number(row.billed_minutes);
-    // GitHub's standard runners are free in public repos; the services charge either way.
+    // GitHub's standard runners are free in public repos; larger runners and the services charge
+    // either way.
     const charged =
-      provider === "github" ? billedMinutes - Number(row.public_billed_minutes) : billedMinutes;
+      provider === "github" && freeInPublicRepos(labels, row.runner_group_name)
+        ? billedMinutes - Number(row.public_billed_minutes)
+        : billedMinutes;
     // Shown at today's price.
     const group = groups.get(env.key) ?? {
       provider,

@@ -506,6 +506,29 @@ describe("skipping runners that stop picking up jobs", () => {
     expect(bad.status).toBe(400);
   });
 
+  test("an owner resets a provider's one-time limit, logged in Activity", async () => {
+    const { cookie } = await signIn();
+    const { workspace, cookie: jar } = await createWorkspace(cookie, "Once", "spend-reset");
+    const reset = await request(`${workspace.id}/spend-totals/depot/reset`, jar, "POST");
+    expect(await reset.json()).toEqual({ provider: "depot", previousUsd: 0 });
+    expect(await (await request(`${workspace.id}/spend-totals`, jar)).json()).toEqual({
+      totals: { depot: 0 },
+    });
+    const logged = await env.DB.prepare(
+      "select data from activity_event where workspace_id = ? and type = 'settings.provider_spend_reset'",
+    )
+      .bind(workspace.id)
+      .first<{ data: string }>();
+    expect(JSON.parse(logged!.data)).toMatchObject({ provider: "depot", previousUsd: 0 });
+
+    // Only priced providers have spend to reset, and only owners and admins reset one.
+    const unpriced = await request(`${workspace.id}/spend-totals/namespace/reset`, jar, "POST");
+    expect(unpriced.status).toBe(404);
+    const member = await testing.joinWorkspace(env, workspace.id, "member");
+    const denied = await request(`${workspace.id}/spend-totals/depot/reset`, member.cookie, "POST");
+    expect(denied.status).toBe(403);
+  });
+
   test("AI is on by default, an owner turns it off, and members can't change it", async () => {
     const { cookie } = await signIn();
     const { workspace, cookie: jar } = await createWorkspace(cookie, "Ai", "ai-on");

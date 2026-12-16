@@ -97,6 +97,12 @@ A GitHub-hosted step can have a monthly spend cap too. It uses what GitHub has b
 
 Put another step after a capped one, such as GitHub-hosted or your machines, so jobs past the cap still have somewhere to go.
 
+### One-time limits
+
+Some providers give a credit once, such as at sign-up, instead of every month. To use only that credit, set a one-time limit: open the step's spend cap on the **Router** page, enter the amount and check **One-time limit**. The step then counts everything the account has spent on the provider and never starts over at the start of a month. Once the limit is reached, the step stays skipped until you reset it or remove the cap.
+
+When the provider gives you a new credit, choose **Reset to $0** in the same menu. Spend from before the reset stops counting, and the step takes jobs again within a minute. Owners and admins can reset the spend, and each reset shows in **Activity**. GitHub-hosted steps can't be a one-time limit, since their spend is GitHub's monthly bill.
+
 A spend limit you set in Blacksmith itself works too: once Blacksmith refuses a job for it, the Router skips Blacksmith and sends the job on. See [When a provider's own spend limit is reached](/docs/concepts/routing#when-a-providers-own-spend-limit-is-reached).
 
 ## Relay limits
