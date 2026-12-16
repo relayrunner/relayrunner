@@ -122,7 +122,9 @@ jobs:
   mac-kit:
     name: Test the Mac app's CLI contract
     runs-on: ubuntu-latest
-    container: swift:6.1-noble
+    # Docker Hub's official image through Google's mirror: anonymous pulls from Docker Hub hit its
+    # rate limit (429) on shared runner IPs and fail the job before it starts.
+    container: mirror.gcr.io/library/swift:6.1-noble
     steps:
       - uses: actions/checkout@v5
         with:
