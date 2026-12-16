@@ -120,6 +120,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   actions_usage_reading: "own",
   actions_billing: "own",
   provider_spend_month: "own",
+  provider_spend_total: "own",
   provider_job_usage: "own",
   provider_daily_usage: "own",
   ai_usage_day: "own",

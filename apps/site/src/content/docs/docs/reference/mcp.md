@@ -126,31 +126,32 @@ The server also offers ready-made questions as MCP prompts. In Claude Code they'
 
 ## Tools
 
-| Tool                  | What it reads                                                           |
-| --------------------- | ----------------------------------------------------------------------- |
-| `list_workspaces`     | The workspaces this connection can read                                 |
-| `get_workspace`       | One workspace, your role and its GitHub installation                    |
-| `list_runners`        | Runners, their status, labels, pause state and current job              |
-| `get_runner_order`    | The providers jobs are tried on, in order                               |
-| `list_workflows`      | Recent workflows and which ones are routed                              |
-| `list_runs`           | Workflow runs, by repo, workflow, person, branch, trigger or agent      |
-| `get_run_jobs`        | One run's jobs and where each ran                                       |
-| `get_run_failures`    | Why a run's jobs failed, with the end of each log (read from GitHub)    |
-| `list_activity`       | The activity log, including where each job was routed and why           |
-| `get_usage`           | Short jobs, round-up cost, check savings, Actions minutes, PR minutes   |
-| `get_job_times`       | Typical job durations per runner                                        |
-| `get_signals`         | What's making CI slow, costly or busier than it needs to be             |
-| `get_breakdown`       | Runs, minutes, cost and failures by workflow, person, agent and more    |
-| `get_providers`       | How each provider performed, and where the Router sent jobs             |
-| `get_router_settings` | Auto jobs' sizes, the default size, retries, AI and stalled runners     |
-| `get_notifications`   | Which emails you get, and in which workspaces                           |
-| `send_feedback`       | Reports a bug, confusing result or missing tool to the RelayRunner team |
+| Tool                  | What it reads                                                                             |
+| --------------------- | ----------------------------------------------------------------------------------------- |
+| `list_workspaces`     | The workspaces this connection can read                                                   |
+| `get_workspace`       | One workspace, your role and its GitHub installation                                      |
+| `list_runners`        | Runners, their status, labels, pause state and current job                                |
+| `get_runner_order`    | The providers jobs are tried on, in order                                                 |
+| `list_workflows`      | Recent workflows and which ones are routed                                                |
+| `list_runs`           | Workflow runs, by repo, workflow, person, branch, trigger or agent                        |
+| `get_run_jobs`        | One run's jobs and where each ran                                                         |
+| `get_run_failures`    | Why a run's jobs failed, with the end of each log (read from GitHub)                      |
+| `list_activity`       | The activity log, including where each job was routed and why                             |
+| `get_usage`           | Short jobs, round-up cost, check savings, Actions minutes, PR minutes                     |
+| `get_job_times`       | Typical job durations per runner                                                          |
+| `get_signals`         | What's making CI slow, costly or busier than it needs to be                               |
+| `get_breakdown`       | Runs, minutes, cost and failures by workflow, person, agent and more                      |
+| `get_providers`       | How each provider performed, and where the Router sent jobs                               |
+| `get_router_settings` | Auto jobs' sizes, the default size, retries, AI, stalled runners and one-time limits used |
+| `get_notifications`   | Which emails you get, and in which workspaces                                             |
+| `send_feedback`       | Reports a bug, confusing result or missing tool to the RelayRunner team                   |
 
 These change settings, with Allow changes on:
 
 | Tool                            | What it changes                                                         |
 | ------------------------------- | ----------------------------------------------------------------------- |
 | `set_runner_order`              | The providers jobs are tried on, their limits, and which are turned off |
+| `reset_provider_spend`          | Starts a provider's one-time limit over at $0                           |
 | `set_default_size`              | The size auto jobs get unless they have their own                       |
 | `set_job_size`                  | One auto job's size and the provider it tries first                     |
 | `set_retries`                   | Automatic retries, on or off                                            |
