@@ -61,7 +61,7 @@ import { changedRows, jsonStatements } from "../db/changed-rows.ts";
 import { type Db, createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { enqueueInstallationTasks } from "../github/installation-queue.ts";
-import { loadPriceBook } from "../providers/prices/prices.ts";
+import { loadWorkspacePriceBook } from "../providers/prices/prices.ts";
 import type { ReportWindow } from "./report-window.ts";
 import { LIVE_DAYS, DAY_MS, utcDay } from "../time.ts";
 import { routeIdFromLabels } from "../routing/routing.ts";
@@ -284,7 +284,7 @@ async function addAll(scope: Scope) {
 // The price book and repo privacy a scope prices minutes with.
 async function pricing(db: Db, installationId: number, now: number) {
   const [book, repos] = await Promise.all([
-    loadPriceBook(db, now),
+    loadWorkspacePriceBook(db, { installationId }, now),
     db
       .select({ id: schema.githubRepository.id, private: schema.githubRepository.private })
       .from(schema.githubRepository)

@@ -55,7 +55,7 @@ import {
 import { appInstallationToken } from "../github/github-app.ts";
 import { repoDefaultBranch, userCanReadRepo } from "../github/repos-api.ts";
 import { inWorkspace as machineInWorkspace } from "../machines/machines.ts";
-import { loadPriceBook } from "../providers/prices/prices.ts";
+import { loadWorkspacePriceBook } from "../providers/prices/prices.ts";
 import { hostedRunner } from "../ingest/runner-waits.ts";
 import { DAY_MS } from "../time.ts";
 import type { JobContext } from "../routing/routing.ts";
@@ -1134,7 +1134,7 @@ export async function evaluationReport(
           .where(and(eq(jobs.repositoryId, row.repositoryId), eq(jobs.runId, row.runId)))
       : Promise.resolve([] as JobRow[]),
     baselineSpans(db, workspaceId, row.repositoryId, row.workflowPath, row.createdAt.getTime()),
-    loadPriceBook(db),
+    loadWorkspacePriceBook(db, { workspaceId }),
     routedRunsSince(db, workspaceId, {
       repositoryId: row.repositoryId,
       workflow: row.workflowName,

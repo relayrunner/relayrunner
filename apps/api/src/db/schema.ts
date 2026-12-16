@@ -2124,8 +2124,8 @@ export const providerDailyUsage = sqliteTable(
 
 // The size behind a runner label that doesn't say it, as a connected provider reports it: each
 // Namespace runner profile (`namespace-profile-<tag>`, lowercase) with its platform and shape.
-// Spend limits price those jobs from it (src/providers/prices/provider-spend.ts). Replaced on
-// every sync that reads them.
+// Spend limits, job cost and the reports price those jobs from it (loadWorkspacePriceBook in
+// src/providers/prices/prices.ts). Replaced on every sync that reads them.
 export const providerRunnerShape = sqliteTable(
   "provider_runner_shape",
   {

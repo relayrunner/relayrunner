@@ -22,7 +22,7 @@ import {
 import { providerOfEnvironment } from "@relayrunner/providers";
 import { sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
-import { loadPriceBook } from "../providers/prices/prices.ts";
+import { loadWorkspacePriceBook } from "../providers/prices/prices.ts";
 import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
 import { DAY_MS, RAW_RETENTION_DAYS } from "../time.ts";
 import { environmentFor, MACHINE, nameMachines } from "./environments.ts";
@@ -69,7 +69,7 @@ export async function routerFlow(
 ): Promise<RouterFlow> {
   const to = window.to;
   const from = Math.max(window.from, to - RAW_RETENTION_DAYS * DAY_MS);
-  const book = await loadPriceBook(db, now);
+  const book = await loadWorkspacePriceBook(db, { workspaceId }, now);
   const prices = pricePeriods(book, job.completedAt, from, to);
   const rows = await db.all<Row>(sql`
     with jobs as (
