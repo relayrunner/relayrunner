@@ -687,6 +687,10 @@ const BEAD_VCPUS: Partial<Record<string, number>> = {
   "bead-xlarge": 16,
 };
 
+// A bead label, or one started from a prepared snapshot (bead-small-snapshot-ci-compiler), runs
+// on the size before -snapshot-. https://docs.bead.run/use-cases/ci-cd#start-jobs-from-a-prepared-snapshot
+const beadVcpus = (label: string) => BEAD_VCPUS[label.replace(/-snapshot-.+$/, "")];
+
 const NAMED_RUNNERS: Partial<Record<string, RunnerSize>> = {
   // https://latchkey.dev/pricing
   "latchkey-small": { vcpus: 2, memoryGb: 8 },
@@ -946,7 +950,7 @@ export function labelRate(
       return jogRate(label);
     // bead-small, bead, bead-large, bead-xlarge
     case "bead": {
-      const vcpus = BEAD_VCPUS[label];
+      const vcpus = beadVcpus(label);
       return vcpus ? { rate: "linux", vcpus } : null;
     }
     // flamewill-4vcpu-16gb-ubuntu-2404
@@ -1080,7 +1084,7 @@ export function runnerSize(provider: string, label: string): RunnerSize | null {
     }
     // bead-large is 8 vCPU · 16 GB: 2 GB a vCPU. https://docs.bead.run/use-cases/ci-cd
     case "bead": {
-      const vcpus = BEAD_VCPUS[label];
+      const vcpus = beadVcpus(label);
       return vcpus ? { vcpus, memoryGb: vcpus * 2 } : null;
     }
     // The runner= part of its labels, such as 2cpu-linux-x64.

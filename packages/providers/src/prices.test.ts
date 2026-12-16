@@ -56,6 +56,8 @@ describe("labelRate", () => {
     ["bead", "bead-small", "linux", 2],
     ["bead", "bead", "linux", 4],
     ["bead", "bead-xlarge", "linux", 16],
+    ["bead", "bead-small-snapshot-ci-compiler", "linux", 2],
+    ["bead", "bead-snapshot-ci-tools", "linux", 4],
   ] as const)("%s %s is priced at %s, %d vCPU", (provider, label, rate, vcpus) => {
     expect(labelRate(provider, label)).toEqual({ rate, vcpus });
   });
@@ -67,6 +69,7 @@ describe("labelRate", () => {
     expect(labelRate("groundbox", "groundbox")).toBeNull();
     expect(labelRate("jog", "jog-64vcpu")).toBeNull();
     expect(labelRate("bead", "bead-medium")).toBeNull();
+    expect(labelRate("bead", "bead-medium-snapshot-ci-x")).toBeNull();
   });
 });
 
