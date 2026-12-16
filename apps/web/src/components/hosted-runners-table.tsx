@@ -103,13 +103,11 @@ export function HostedRunnersTable({
         <TableCell
           className={cn(
             "truncate",
-            row.included === "None"
-              ? "text-muted-foreground"
-              : "text-emerald-700 dark:text-emerald-400",
+            row.free === "None" ? "text-muted-foreground" : "text-ink-2",
             PHONE_HIDDEN,
           )}
         >
-          {row.included}
+          {row.free}
         </TableCell>
         {statusCell(row.id)}
       </TableRow>

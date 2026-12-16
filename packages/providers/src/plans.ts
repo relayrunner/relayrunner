@@ -164,7 +164,7 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     note: "Concurrency is unlimited. GPU runners are available on request.",
     platforms: ["x64"],
     connectUrl: "https://runners.starsling.dev/login",
-    free: "2,000 min in the first month",
+    free: "2,000 min, first month",
     source: "https://starsling.dev/pricing",
     checked: "2026-11-29",
   },
