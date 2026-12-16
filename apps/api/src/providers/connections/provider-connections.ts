@@ -18,6 +18,7 @@ import { type AdapterContext, ADAPTERS, ProviderAuthError } from "./billing/inde
 import { MONTH_TOTAL_UNIT } from "./billing/types.ts";
 import { cycleStart } from "../minutes/actions-billing.ts";
 import { adapterTools, byConnection, NO_FAILURE, syncTask } from "./provider-sync.ts";
+import { workspaceLogin } from "../../github/installations.ts";
 import { sealToken, tokenHint } from "./provider-tokens.ts";
 import { connectionBearer } from "./boat-oauth.ts";
 import { errorMessage } from "../../errors.ts";
@@ -176,20 +177,6 @@ export function parseOptions(
   // A typed option has no default, so it must be given.
   if (info.options?.some((option) => !options[option.key])) return null;
   return options;
-}
-
-/** The GitHub account a workspace is installed on. */
-export async function workspaceLogin(db: Db, workspaceId: string): Promise<string | null> {
-  const [row] = await db
-    .select({ login: schema.githubInstallation.accountLogin })
-    .from(schema.workspace)
-    .innerJoin(
-      schema.githubInstallation,
-      eq(schema.githubInstallation.id, schema.workspace.installationId),
-    )
-    .where(eq(schema.workspace.id, workspaceId))
-    .limit(1);
-  return row?.login ?? null;
 }
 
 const sameLogin = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();

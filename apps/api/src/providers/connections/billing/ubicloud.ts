@@ -25,9 +25,16 @@ const BASE = "https://api.ubicloud.com";
 // Every project gets this much runner credit a month, taken off runner minutes first.
 const MONTHLY_RUNNER_CREDIT_USD = 2.5;
 
+interface UbicloudItem {
+  resource_type?: string;
+  resource_name?: string;
+  amount?: number;
+  cost?: number;
+}
+
 interface UbicloudInvoice {
   begin_time?: string;
-  items?: { resource_type?: string; resource_name?: string; amount?: number; cost?: number }[];
+  items?: UbicloudItem[];
 }
 
 // The GitHub account a CI line is for. Runner minutes are named "Daily Usage <day> (<account>)",
@@ -71,27 +78,28 @@ function ubicloudMonth(invoice: UbicloudInvoice, account?: string): DailyUsage[]
   const project = tally();
   const own = tally();
   const login = account?.toLowerCase();
+  const add = (into: Tally, item: UbicloudItem, cost: number) => {
+    if (item.resource_type === "GitHubRunnerMinutes") {
+      into.minutes += num(item.amount) ?? 0;
+      into.minutesCost += cost;
+    } else into.otherCost += cost;
+  };
   for (const item of invoice.items ?? []) {
     if (!item.resource_type?.startsWith("GitHub")) continue;
     const cost = num(item.cost) ?? 0;
-    const tallies = login && itemAccount(item.resource_name) === login ? [project, own] : [project];
-    for (const each of tallies)
-      if (item.resource_type === "GitHubRunnerMinutes") {
-        each.minutes += num(item.amount) ?? 0;
-        each.minutesCost += cost;
-      } else each.otherCost += cost;
+    add(project, item, cost);
+    if (login && itemAccount(item.resource_name) === login) add(own, item, cost);
   }
   const credit = Math.min(MONTHLY_RUNNER_CREDIT_USD, project.minutesCost);
-  const row = (unit: string, { minutes, minutesCost, otherCost }: Tally) => ({
+  const row = (unit: string, { minutes, minutesCost, otherCost }: Tally, creditUsd: number) => ({
     day: utcDay(begin),
     unit,
     quantity: Math.round(minutes),
-    costUsd:
-      Math.round(
-        (minutesCost - (credit * minutesCost) / (project.minutesCost || 1) + otherCost) * 1000,
-      ) / 1000,
+    costUsd: Math.round((minutesCost - creditUsd + otherCost) * 1000) / 1000,
   });
-  return [row(MONTH_TOTAL_UNIT, project), ...(login ? [row(ACCOUNT_MONTH_UNIT, own)] : [])];
+  if (!login) return [row(MONTH_TOTAL_UNIT, project, credit)];
+  const share = project.minutesCost ? own.minutesCost / project.minutesCost : 0;
+  return [row(MONTH_TOTAL_UNIT, project, credit), row(ACCOUNT_MONTH_UNIT, own, credit * share)];
 }
 
 export const ubicloud: BillingAdapter = {
