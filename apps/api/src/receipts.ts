@@ -4,7 +4,14 @@
 // the provider's billed seconds at sellPrice(), the meter the provider invoices from; GitHub's job
 // times ride along as evidence. Holds and a ledger come later, so one running job can take the
 // balance a little below zero.
-import { dayOf, sellPrice } from "@relayrunner/providers";
+import {
+  amountMicros,
+  ceilSeconds,
+  dayOf,
+  decimalUnits,
+  sellPrice,
+  unitsDecimal,
+} from "@relayrunner/providers";
 import { eq } from "drizzle-orm";
 import type { RunnerUsage } from "./sandboxes/provider-api.ts";
 import { type Db, schema } from "./db/index.ts";
@@ -16,9 +23,15 @@ export type ReceiptRow = typeof table.$inferInsert;
 /** What the provider's final usage report said, kept until the receipt is written. */
 export interface FinalUsage {
   rate: string;
+  // Machine-seconds owed at the rate: the owed lines' exact sum, as a decimal string.
+  quantity: string;
+  // The quantity rounded up to whole seconds, for the integer billed_seconds columns.
   billedSeconds: number;
   usageStartedAt: number | null;
   usageEndedAt: number | null;
+  // bound: the provider missed its finality deadline, so the lease settled at bound B.
+  // capped: the provider reported more than bound B, which isn't owed.
+  settled?: "bound" | "capped";
 }
 
 /** GitHub's word on the job this runner ran, as evidence. */
@@ -33,23 +46,54 @@ const time = (value: string | null | undefined) => {
   return Number.isFinite(at) ? at : null;
 };
 
-/** A final usage report's facts, or null when it isn't one RelayRunner can charge from. */
-export function finalUsage(usage: RunnerUsage | null): FinalUsage | null {
-  if (usage?.status !== "final") return null;
-  const { rate, billed_seconds: seconds } = usage;
-  if (typeof rate !== "string" || !rate || !Number.isSafeInteger(seconds) || seconds < 0)
-    return null;
+// Usage line units RelayRunner owes for a machine rate, as seconds per unit.
+const MACHINE_UNITS: Record<string, bigint> = { machine_second: 1n, machine_hour: 3600n };
+
+/**
+ * A final usage report's facts for the rate the provider accepted, or null when it isn't one
+ * RelayRunner can charge from. Only lines at the accepted rate, in a machine unit, are owed; the
+ * rest are left out and returned as `ignored` to log. A final report with no lines owes nothing.
+ */
+export function finalUsage(
+  usage: RunnerUsage | null,
+  rate: string | undefined,
+): (FinalUsage & { ignored: number }) | null {
+  if (usage?.status !== "final" || !rate || !Array.isArray(usage.lines)) return null;
+  let total = 0n;
+  let ignored = 0;
+  let start: number | null = null;
+  let end: number | null = null;
+  for (const line of usage.lines) {
+    const units = decimalUnits(line?.quantity);
+    const per = MACHINE_UNITS[line?.unit];
+    if (units === null) return null;
+    if (line.rate !== rate || line.item !== "machine" || !per) {
+      ignored++;
+      continue;
+    }
+    total += units * per;
+    const from = time(line.start);
+    const to = time(line.end);
+    if (from !== null) start = start === null ? from : Math.min(start, from);
+    if (to !== null) end = end === null ? to : Math.max(end, to);
+  }
+  const quantity = unitsDecimal(total);
   return {
     rate,
-    billedSeconds: seconds,
-    usageStartedAt: time(usage.start),
-    usageEndedAt: time(usage.end),
+    quantity,
+    billedSeconds: ceilSeconds(quantity),
+    usageStartedAt: start,
+    usageEndedAt: end,
+    ignored,
   };
 }
 
-/** Millionths of a dollar for `seconds` at a price a minute, rounded up to a whole micro-dollar. */
-export const chargeMicros = (seconds: number, microsPerMinute: number) =>
-  Math.ceil((seconds * microsPerMinute) / 60);
+/** Micro-dollars for `seconds` (a number or exact decimal string) at a price a minute, half-up. */
+export const chargeMicros = (seconds: number | string, microsPerMinute: number) =>
+  amountMicros(
+    typeof seconds === "number" ? String(Math.max(0, seconds)) : seconds,
+    microsPerMinute,
+  );
 
 /**
  * The receipt for a runner, priced at sellPrice() on the UTC day the provider accepted it. Null
@@ -78,7 +122,7 @@ export function receiptRow(input: {
     rate: usage.rate,
     billedSeconds: usage.billedSeconds,
     microsPerMinute: price.microsPerMinute,
-    amountMicros: chargeMicros(usage.billedSeconds, price.microsPerMinute),
+    amountMicros: chargeMicros(usage.quantity, price.microsPerMinute),
     usageStartedAt: date(usage.usageStartedAt),
     usageEndedAt: date(usage.usageEndedAt),
     jobId: job?.jobId ?? null,

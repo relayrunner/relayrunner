@@ -204,7 +204,7 @@ describe("price files", () => {
     const linux = { rate: "linux", per: "vcpu", usd_per_minute: "0.002" };
     const bad: [string, string][] = [
       ["not json", "not JSON"],
-      [JSON.stringify({ version: 2, prices: [linux] }), "only version 1 is supported"],
+      [JSON.stringify({ version: 3, prices: [linux] }), "only versions 1 and 2 are supported"],
       [file([]), "at least one price"],
       [file([linux], { currency: "USD" }), 'unknown field "currency"'],
       [file([{ ...linux, note: "hi" }]), 'unknown field "note"'],
@@ -346,10 +346,10 @@ describe("checkPrices", () => {
       const results = await checkPrices(
         env,
         now,
-        fetcher(PAGES, { [url]: JSON.stringify({ version: 2, prices: [] }) }),
+        fetcher(PAGES, { [url]: JSON.stringify({ version: 3, prices: [] }) }),
         "mock",
       );
-      expect(results[0]!.error).toContain("only version 1 is supported");
+      expect(results[0]!.error).toContain("only versions 1 and 2 are supported");
       expect(send).not.toHaveBeenCalled();
     });
 

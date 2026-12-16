@@ -595,6 +595,20 @@ export { type CatalogRow, type CatalogRunner, runnerCatalog } from "./runner-cat
 export { type FoundPrice, PRICE_SOURCES, type PriceSource } from "./price-sources.ts";
 export { parsePriceFile, PRICE_FILE_PATH, priceFileSource } from "./price-file.ts";
 export {
+  acceptRates,
+  amountMicros,
+  type BillingTerms,
+  billingTerms,
+  boundSeconds,
+  ceilSeconds,
+  DECIMAL,
+  decimalUnits,
+  ROUTED_INCREMENT_SECONDS,
+  ROUTED_MINIMUM_SECONDS,
+  secondsDecimal,
+  unitsDecimal,
+} from "./lease-terms.ts";
+export {
   BILLING_PROVIDER_IDS,
   BILLING_PROVIDERS,
   type BillingOption,

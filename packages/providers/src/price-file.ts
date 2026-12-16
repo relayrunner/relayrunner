@@ -5,6 +5,7 @@
 // The docs page "Publish your prices" (apps/site) describes it for providers.
 import { type FoundPrice, found, type PriceSource } from "./price-sources.ts";
 import { isDay, rateUnit } from "./prices.ts";
+import { DECIMAL, ROUTED_INCREMENT_SECONDS, ROUTED_MINIMUM_SECONDS } from "./lease-terms.ts";
 
 /** Where the docs suggest a provider puts its file. */
 export const PRICE_FILE_PATH = "/.well-known/runner-prices.json";
@@ -36,8 +37,11 @@ export function parsePriceFile(provider: string, body: string): FoundPrice[] {
   }
   if (!isObject(file)) throw new Error("not a JSON object");
   onlyKeys(file, ROOT_KEYS, "file");
+  if (file.version === 2) return parseVersion2(provider, file);
   if (file.version !== 1)
-    throw new Error(`version is ${JSON.stringify(file.version)}, but only version 1 is supported`);
+    throw new Error(
+      `version is ${JSON.stringify(file.version)}, but only versions 1 and 2 are supported`,
+    );
   if (!Array.isArray(file.prices) || file.prices.length === 0)
     throw new Error("prices must be a list with at least one price");
 
@@ -64,6 +68,105 @@ export function parsePriceFile(provider: string, body: string): FoundPrice[] {
     if (unit !== per) throw new Error(`${where}: ${rate} is priced per ${unit}, not per ${per}`);
     return [found(rate, Number(usd), from)];
   });
+}
+
+// Version 2 (Provider API v1): one row per rate and item, priced per unit, with the provider's
+// minimum and increment. A row RelayRunner can't use (an unknown field or value, an item it doesn't
+// route yet, or terms past the routed caps) is dropped on its own, so a provider can add to its
+// file before RelayRunner reads the new parts. The file is still rejected when it isn't a list of
+// rows, or one rate is listed twice for the same day.
+const ROW_KEYS = new Set([
+  "rate",
+  "item",
+  "basis",
+  "unit",
+  "price_usd",
+  "size",
+  "minimum_seconds",
+  "increment_seconds",
+  "included",
+  "scope",
+  "from",
+]);
+const SIZE_KEYS = new Set(["os", "arch", "images", "cpus", "memory_gib"]);
+// Seconds a unit stands for, for the units a v1 route can be priced in, by the item it prices.
+const UNIT_SECONDS: Record<string, Record<string, number>> = {
+  machine: { machine_hour: 3600, machine_second: 1 },
+  cpu: { vcpu_hour: 3600, vcpu_second: 1 },
+};
+const ITEM_PER: Record<string, "runner" | "vcpu"> = { machine: "runner", cpu: "vcpu" };
+
+/** What a version 2 row is, or why RelayRunner drops it. */
+function priceRow(
+  provider: string,
+  entry: unknown,
+): { price: FoundPrice; minimumSeconds: number; incrementSeconds: number } | { dropped: string } {
+  if (!isObject(entry)) return { dropped: "not an object" };
+  const extra = Object.keys(entry).find((key) => !ROW_KEYS.has(key));
+  if (extra) return { dropped: `unknown field "${extra}"` };
+  const { rate, item, basis, unit, price_usd: usd, size, from, scope, included } = entry;
+  const minimum = entry.minimum_seconds;
+  const increment = entry.increment_seconds;
+  if (typeof rate !== "string" || !rate) return { dropped: "rate must be a string" };
+  if (typeof item !== "string" || !ITEM_PER[item])
+    return { dropped: `item ${String(item)} isn't routed` };
+  if (basis !== "fixed" && basis !== "allocated")
+    return { dropped: `basis ${String(basis)} isn't routed` };
+  const seconds = typeof unit === "string" ? UNIT_SECONDS[item]![unit] : undefined;
+  if (!seconds) return { dropped: `unit ${String(unit)} doesn't price ${item}` };
+  if (typeof usd !== "string" || !DECIMAL.test(usd))
+    return { dropped: "price_usd must be a decimal string" };
+  if (!isObject(size) || Object.keys(size).some((key) => !SIZE_KEYS.has(key)))
+    return { dropped: "size must be an object of os, arch, images, cpus, memory_gib" };
+  if (scope !== undefined && scope !== "lease")
+    return { dropped: `scope ${String(scope)} isn't routed` };
+  if (included !== undefined || Number(usd) === 0)
+    return { dropped: "included usage isn't priced" };
+  if (
+    !Number.isSafeInteger(minimum) ||
+    (minimum as number) < 0 ||
+    (minimum as number) > ROUTED_MINIMUM_SECONDS
+  )
+    return { dropped: `minimum_seconds must be 0 to ${ROUTED_MINIMUM_SECONDS}` };
+  if (
+    !Number.isSafeInteger(increment) ||
+    (increment as number) < 1 ||
+    (increment as number) > ROUTED_INCREMENT_SECONDS
+  )
+    return { dropped: `increment_seconds must be 1 to ${ROUTED_INCREMENT_SECONDS}` };
+  if (from !== undefined && (typeof from !== "string" || !isDay(from)))
+    return { dropped: "from must be a day" };
+  const per = ITEM_PER[item]!;
+  if (rateUnit(provider, rate) !== per) return { dropped: `${rate} isn't a ${per} rate we know` };
+  // The book holds dollars a minute.
+  const perMinute = (Number(usd) * 60) / seconds;
+  try {
+    return {
+      price: found(rate, perMinute, from as string | undefined),
+      minimumSeconds: minimum as number,
+      incrementSeconds: increment as number,
+    };
+  } catch (error) {
+    return { dropped: error instanceof Error ? error.message : "unlikely price" };
+  }
+}
+
+function parseVersion2(provider: string, file: Record<string, unknown>): FoundPrice[] {
+  onlyKeys(file, ROOT_KEYS, "file");
+  if (!Array.isArray(file.prices) || file.prices.length === 0)
+    throw new Error("prices must be a list with at least one row");
+  const seen = new Set<string>();
+  const prices = file.prices.flatMap((entry: unknown, i): FoundPrice[] => {
+    const row = priceRow(provider, entry);
+    if ("dropped" in row) return [];
+    const key = `${row.price.rate} ${row.price.from ?? ""}`;
+    if (seen.has(key))
+      throw new Error(`prices[${i}]: ${row.price.rate} is listed twice for the same day`);
+    seen.add(key);
+    return [row.price];
+  });
+  if (prices.length === 0) throw new Error("no row RelayRunner can use");
+  return prices;
 }
 
 /** The price check's source for a provider's price file. */
