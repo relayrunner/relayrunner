@@ -5,6 +5,7 @@ import {
   isRate,
   labelRate,
   listRate,
+  namespaceRate,
   priceBook,
   RATES,
 } from "./prices.ts";
@@ -44,6 +45,14 @@ describe("labelRate", () => {
     ["jog", "jog-8vcpu", "jog-8vcpu", 8],
     ["jog", "jog-max", "jog-max-2vcpu", 2],
     ["jog", "jog-max-32vcpu", "jog-max-32vcpu", 32],
+    // Namespace counts unit minutes: the larger of vCPUs and half the memory in GB.
+    ["namespace", "nscloud-ubuntu-24.04-amd64-4x8", "linux", 4],
+    ["namespace", "nscloud-ubuntu-24.04-amd64-4x16", "linux", 8],
+    ["namespace", "nscloud-ubuntu-24.04-arm64-8x16", "arm", 8],
+    ["namespace", "nscloud-ubuntu-24.04-amd64-64x128", "linux", 80],
+    ["namespace", "nscloud-windows-2022-amd64-4x8", "windows", 4],
+    ["namespace", "nscloud-macos-sequoia-arm64-6x14", "macos", 6],
+    ["namespace", "nscloud-macos-sequoia-arm64-12x56", "macos", 18],
   ] as const)("%s %s is priced at %s, %d vCPU", (provider, label, rate, vcpus) => {
     expect(labelRate(provider, label)).toEqual({ rate, vcpus });
   });
@@ -65,6 +74,12 @@ test("a per-vCPU rate is multiplied by the label's vCPUs, a per-runner rate isn'
   expect(listRate(book, "depot", "depot-ubuntu-24.04-8")).toBeCloseTo(0.008, 6);
   expect(listRate(book, "boat", "boat-large")).toBeCloseTo(0.01, 6);
   expect(listRate(book, "depot", "depot-macos-15")).toBeNull();
+});
+
+test("a Namespace profile is priced from the shape its connection reports", () => {
+  const book = priceBook([{ provider: "namespace", rate: "macos", usd: 0.01, from: "2026-01-01" }]);
+  expect(namespaceRate(book, { platform: "macos", vcpus: 6, memoryGb: 14 })).toBeCloseTo(0.06, 6);
+  expect(namespaceRate(book, { platform: "linux", vcpus: 4, memoryGb: 8 })).toBeNull();
 });
 
 describe("every provider", () => {

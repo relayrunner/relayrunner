@@ -5,6 +5,7 @@ import { depot } from "./depot.ts";
 import { groundbox } from "./groundbox.ts";
 import { namespace } from "./namespace.ts";
 import type { BillingAdapter } from "./types.ts";
+import { ubicloud } from "./ubicloud.ts";
 import { warpbuild } from "./warpbuild.ts";
 
 export const ADAPTERS: Record<BillingProviderId, BillingAdapter> = {
@@ -13,6 +14,7 @@ export const ADAPTERS: Record<BillingProviderId, BillingAdapter> = {
   depot,
   groundbox,
   namespace,
+  ubicloud,
   warpbuild,
 };
 

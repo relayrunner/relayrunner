@@ -859,7 +859,7 @@ mod tests {
                 "message": "The runner order isn't valid.",
                 "details": { "issues": [
                     { "path": ["steps", 0, "limit", "percent"], "message": "Pick a limit from 1 to 100%." },
-                    { "path": ["steps", 1, "spendLimit"], "message": "Namespace has no list prices, so its spend can't be counted." },
+                    { "path": ["steps", 1, "spendLimit"], "message": "RunsOn has no list prices, so its spend can't be counted." },
                     { "path": [], "message": "Check the order." }
                 ] }
             }
@@ -867,7 +867,7 @@ mod tests {
         assert_eq!(error.code, "RUNNER_ORDER_INVALID");
         assert_eq!(
             error.to_string(),
-            "The runner order isn't valid.\n  steps.0.limit.percent: Pick a limit from 1 to 100%.\n  steps.1.spendLimit: Namespace has no list prices, so its spend can't be counted.\n  Check the order."
+            "The runner order isn't valid.\n  steps.0.limit.percent: Pick a limit from 1 to 100%.\n  steps.1.spendLimit: RunsOn has no list prices, so its spend can't be counted.\n  Check the order."
         );
         let error = reply(
             "https://x",

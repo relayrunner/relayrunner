@@ -13,6 +13,8 @@ export type ProviderConnection = {
   error: string | null;
   failedAt: string | null;
   recent: { jobs: number; billableMinutes: number; costUsd: number | null };
+  /** This month so far, from a provider that reports only month totals; null for the others. */
+  thisMonth: { minutes: number; costUsd: number | null } | null;
 };
 
 export type TestResult = {

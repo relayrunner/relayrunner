@@ -2046,7 +2046,7 @@ describe("decideRoute with a spend limit", () => {
       runnerOrderSchema.safeParse({ steps: [{ key: "depot", spendLimit: { usd: 50 } }] }).success,
     ).toBe(true);
     const unpriced = runnerOrderSchema.safeParse({
-      steps: [{ key: "namespace", spendLimit: { usd: 50 } }],
+      steps: [{ key: "runs-on", spendLimit: { usd: 50 } }],
     });
     expect(unpriced.success).toBe(false);
   });

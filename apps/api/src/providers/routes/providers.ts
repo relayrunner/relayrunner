@@ -293,7 +293,9 @@ export const providerRoutes = new Hono<AppEnv>()
       throw new AppError("INVALID_REQUEST", { message: "Paste the whole token." });
     const options = parseOptions(provider, parsed.data.options);
     if (!options)
-      throw new AppError("INVALID_REQUEST", { message: "Choose one of the listed options." });
+      throw new AppError("INVALID_REQUEST", {
+        message: "Fill in every field, and choose one of the listed options.",
+      });
     const result = await connectProvider(c.env, c.var.db, {
       workspaceId: c.var.workspace.id,
       provider,

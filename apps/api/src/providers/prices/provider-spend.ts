@@ -10,7 +10,13 @@
  * account has spent on the provider since someone last reset it, never starting over.
  */
 import { billedMinutes } from "../../reports/runner-rates.ts";
-import { hasListPrices, type HostedProviderId, listRate } from "@relayrunner/providers";
+import {
+  hasListPrices,
+  type HostedProviderId,
+  listRate,
+  namespaceRate,
+  type PriceBook,
+} from "@relayrunner/providers";
 import { and, eq, sql } from "drizzle-orm";
 import { cycleStart } from "../minutes/actions-billing.ts";
 import { type Db, isMissingTable, schema } from "../../db/index.ts";
@@ -27,21 +33,59 @@ export const monthOf = (at: number) => cycleStart(new Date(at));
 /** A job that just finished, as its spend reads it. */
 export interface FinishedJob {
   installationId: number;
+  /** The installation's workspace, whose connections report its runner profiles' shapes. */
+  workspaceId: string | null;
   runner: HostedRunner | null;
   startedAt: Date | null;
   completedAt: Date;
 }
 
+/**
+ * A minute's list price on a Namespace runner profile, from the shape the account's connected
+ * Namespace reported for it (provider_runner_shape). Null when no connection has reported it.
+ */
+async function profileRate(
+  db: Db,
+  book: PriceBook,
+  workspaceId: string,
+  label: string,
+  at: number,
+) {
+  const shapes = schema.providerRunnerShape;
+  try {
+    const [shape] = await db
+      .select({ platform: shapes.platform, vcpus: shapes.vcpus, memoryGb: shapes.memoryGb })
+      .from(shapes)
+      .where(
+        and(
+          eq(shapes.workspaceId, workspaceId),
+          eq(shapes.provider, "namespace"),
+          eq(shapes.label, label),
+        ),
+      )
+      .limit(1);
+    return shape ? namespaceRate(book, shape, at) : null;
+  } catch (error) {
+    // Before the provider_runner_shape migration has run, profiles have no price.
+    if (!isMissingTable(error)) throw error;
+    return null;
+  }
+}
+
 /** Adds a finished job to its account's month on its provider. Does nothing without a price. */
 export async function addProviderSpend(db: Db, job: FinishedJob) {
-  const { runner, startedAt } = job;
+  const { runner, startedAt, installationId, workspaceId } = job;
   if (!runner || !startedAt || !hasListPrices(runner.provider)) return;
   const at = job.completedAt.getTime();
   const book = await loadPriceBook(db);
-  const rate = listRate(book, runner.provider as HostedProviderId, runner.label.toLowerCase(), at);
+  const label = runner.label.toLowerCase();
+  const rate =
+    listRate(book, runner.provider as HostedProviderId, label, at) ??
+    (workspaceId && label.startsWith("namespace-profile-")
+      ? await profileRate(db, book, workspaceId, label, at)
+      : null);
   if (!rate) return;
   const usdMicros = Math.round(billedMinutes(at - startedAt.getTime()) * rate * MICROS);
-  const { installationId } = job;
   const provider = runner.provider;
   const month = db
     .insert(table)

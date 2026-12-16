@@ -116,6 +116,9 @@ export const RATES = {
   depot: { linux: "vcpu", arm: "vcpu", windows: "vcpu", macos: "vcpu" },
   warpbuild: { linux: "vcpu", arm: "vcpu", xfast: "vcpu", windows: "vcpu", macos: "vcpu" },
   ubicloud: { standard: "vcpu", premium: "vcpu" },
+  // Per unit minute, which is a vCPU minute on Namespace's standard shapes (2 GB a vCPU); see
+  // namespaceUnits for the others.
+  namespace: { linux: "vcpu", arm: "vcpu", windows: "vcpu", macos: "vcpu" },
   // Per runner, by label: boat-xlarge costs more per vCPU than the other sizes.
   boat: { "boat-small": "runner", boat: "runner", "boat-large": "runner", "boat-xlarge": "runner" },
   // Runner clouds added 2026-11-17.
@@ -311,6 +314,12 @@ export const BASE_PRICES: PriceRow[] = [
   { provider: "ubicloud", rate: "standard", usd: vcpu(0.00125, 2), from: "2026-09-01" },
   { provider: "ubicloud", rate: "premium", usd: vcpu(0.0016, 2), from: "2025-05-01" },
   { provider: "ubicloud", rate: "premium", usd: vcpu(0.002, 2), from: "2026-09-01" },
+  // Namespace: $0.0015 a unit minute on the pay-as-you-go plan (a third less inside a paid plan's
+  // minutes), times 2 on Windows and 10 on macOS. https://namespace.so/pricing
+  { provider: "namespace", rate: "linux", usd: 0.0015, from: "2026-12-16" },
+  { provider: "namespace", rate: "arm", usd: 0.0015, from: "2026-12-16" },
+  { provider: "namespace", rate: "windows", usd: 0.003, from: "2026-12-16" },
+  { provider: "namespace", rate: "macos", usd: 0.015, from: "2026-12-16" },
   // Boat, per hour billed by the second: $0.018 small, $0.036 default, $0.072 large, $0.20 xlarge.
   // CI needs its $20 plan or higher. https://docs.boat.dev/pricing
   { provider: "boat", rate: "boat-small", usd: 0.018 / 60, from: "2026-11-16" },
@@ -764,6 +773,52 @@ function groundboxRate(label: string): { rate: string; vcpus: number } | null {
     : null;
 }
 
+/** A runner's platform and size, as a Namespace label or profile gives it. */
+export interface NamespaceShape {
+  platform: ReturnType<typeof platformOf>;
+  vcpus: number;
+  memoryGb: number;
+}
+
+// Shapes Namespace prices off its formula, in unit minutes a minute before the platform's
+// multiplier. https://namespace.so/pricing#shape-unit-minutes
+const NAMESPACE_UNITS: Partial<Record<string, number>> = {
+  "linux-64x128": 80,
+  "linux-64x256": 160,
+  "linux-64x512": 320,
+  "arm-64x128": 80,
+  "arm-64x256": 160,
+  "arm-64x512": 320,
+  "macos-6x28": 7.5,
+  "macos-12x56": 18,
+  "macos-16x56": 20,
+};
+
+/**
+ * Unit minutes a minute of a Namespace shape uses, before the platform's multiplier: the larger
+ * of its vCPUs and half its memory in GB. macOS counts vCPUs only, and a few shapes have their
+ * own number.
+ */
+export function namespaceUnits({ platform, vcpus, memoryGb }: NamespaceShape) {
+  const listed = NAMESPACE_UNITS[`${platform}-${vcpus}x${memoryGb}`];
+  if (listed !== undefined) return listed;
+  return platform === "macos" ? vcpus : Math.max(vcpus, memoryGb / 2);
+}
+
+// nscloud-ubuntu-24.04-amd64-4x16, nscloud-ubuntu-24.04-arm64-8x32, nscloud-macos-sequoia-arm64-6x14.
+// A runner profile (namespace-profile-<name>) doesn't say its shape.
+function namespaceShape(label: string): NamespaceShape | null {
+  const match = /^nscloud-.*-(\d+)x(\d+)$/.exec(label);
+  if (!match) return null;
+  return { platform: platformOf(label), vcpus: Number(match[1]), memoryGb: Number(match[2]) };
+}
+
+/** What a minute on a Namespace shape costs at list price at `at`, or null without a price. */
+export function namespaceRate(book: PriceBook, shape: NamespaceShape, at = Date.now()) {
+  const usd = book.usd("namespace", shape.platform, at);
+  return usd === null ? null : usd * namespaceUnits(shape);
+}
+
 // The size-named runner a label asks for: `celesto` is micro, `instabox-medium-snapshot-x` medium.
 const namedRunner = (label: string) => {
   if (label === "celesto") return "celesto-micro";
@@ -856,6 +911,11 @@ export function labelRate(
     case "flamewill": {
       const size = flamewillSize(label);
       return size ? { rate: `flamewill-${size.vcpus}vcpu`, vcpus: size.vcpus } : null;
+    }
+    // nscloud-ubuntu-24.04-amd64-4x16. Priced per unit minute, so `vcpus` is the shape's units.
+    case "namespace": {
+      const shape = namespaceShape(label);
+      return shape ? { rate: shape.platform, vcpus: namespaceUnits(shape) } : null;
     }
     // ubicloud, ubicloud-standard-4, ubicloud-standard-2-arm, ubicloud-premium-8-ubuntu-2404.
     // New accounts get premium x64 runners by default, even for -standard- labels, so x64 is
