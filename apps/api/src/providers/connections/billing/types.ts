@@ -61,11 +61,22 @@ export class ProviderApiError extends Error {}
 
 const TIMEOUT_MS = 20_000;
 
-/** POST or GET JSON with the token as a bearer, mapping refusals to ProviderAuthError. */
+/** The unit of a provider's month-to-date row, kept on the first day of its month. */
+export const MONTH_TOTAL_UNIT = "runner_minutes_month";
+
+/**
+ * POST or GET JSON with the token as a bearer, mapping refusals to ProviderAuthError. A provider
+ * with its own status codes maps them first with `statusError`.
+ */
 export async function requestJson<T>(
   ctx: AdapterContext,
   url: string,
-  init: { method?: string; headers?: Record<string, string>; body?: string } = {},
+  init: {
+    method?: string;
+    headers?: Record<string, string>;
+    body?: string;
+    statusError?: (status: number) => Error | undefined;
+  } = {},
 ): Promise<T> {
   // Called unbound: as `ctx.fetch(...)` the Workers runtime's fetch throws "Illegal invocation",
   // since its `this` would be the context object.
@@ -76,7 +87,7 @@ export async function requestJson<T>(
     body: init.body,
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
-  if (!response.ok) throw await responseError(response);
+  if (!response.ok) throw init.statusError?.(response.status) ?? (await responseError(response));
   return (await response.json()) as T;
 }
 

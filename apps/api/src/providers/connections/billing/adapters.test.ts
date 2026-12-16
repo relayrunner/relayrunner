@@ -290,36 +290,6 @@ describe("Ubicloud", () => {
     });
   });
 
-  test("a window that starts last month reads that month's invoice too", async () => {
-    const lastMonth = {
-      ...(fixture("ubicloud-invoices.json") as { items: object[] }).items[0],
-      items: [{ resource_type: "GitHubRunnerMinutes", amount: 750, cost: 1.5 }],
-    };
-    const { fetcher, calls } = fakeFetch([
-      json(current()),
-      json(fixture("ubicloud-invoices.json")),
-      json(lastMonth),
-    ]);
-    const usage = await ubicloud.usage(ctx(fetcher, { project }), {
-      start: new Date("2026-10-20T00:00:00Z"),
-      end: window.end,
-    });
-    expect(calls.map((call) => new URL(call.url).pathname)).toEqual([
-      `/project/${project}/billing/invoice/current`,
-      `/project/${project}/billing/invoice`,
-      `/project/${project}/billing/invoice/1vb0000000000000000000000a`,
-    ]);
-    expect(usage.days).toEqual([
-      {
-        day: new Date("2026-10-01T00:00:00Z"),
-        unit: "runner_minutes_month",
-        quantity: 750,
-        costUsd: 0,
-      },
-      expect.objectContaining({ day: new Date("2026-11-01T00:00:00Z") }),
-    ]);
-  });
-
   test("an invalid token is a ProviderAuthError", async () => {
     const { fetcher } = fakeFetch([json({ error: { code: 419 } }, 419), json({ items: [] })]);
     await expect(ubicloud.verify(ctx(fetcher, { project }))).rejects.toBeInstanceOf(

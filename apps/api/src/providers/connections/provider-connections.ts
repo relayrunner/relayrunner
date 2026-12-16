@@ -7,15 +7,16 @@ import {
   type BillingProviderId,
   billingOptionValue,
   defaultBillingOptions,
-  MONTH_TOTAL_UNIT,
 } from "@relayrunner/providers";
 import { canManage } from "@relayrunner/api-types";
-import { and, count, eq, gte, sum } from "drizzle-orm";
+import { and, count, eq, gte, inArray, sum } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { type Db, schema } from "../../db/index.ts";
 import type { Env } from "../../env.ts";
 import { enqueueInstallationTasks } from "../../github/installation-queue.ts";
 import { type AdapterContext, ADAPTERS, ProviderAuthError } from "./billing/index.ts";
+import { MONTH_TOTAL_UNIT } from "./billing/types.ts";
+import { cycleStart } from "../minutes/actions-billing.ts";
 import { adapterTools, byConnection, NO_FAILURE, syncTask } from "./provider-sync.ts";
 import { sealToken, tokenHint } from "./provider-tokens.ts";
 import { connectionBearer } from "./boat-oauth.ts";
@@ -42,8 +43,15 @@ export interface ProviderConnectionView {
   // The last SUMMARY_DAYS days of synced jobs. costUsd is null when the provider reports only time.
   recent: { jobs: number; billableMinutes: number; costUsd: number | null };
   // This UTC month so far, from a provider that reports only month totals (monthTotals), else null.
-  thisMonth: { minutes: number; costUsd: number | null } | null;
+  thisMonth: MonthTotal | null;
 }
+
+type MonthTotal = { minutes: number; costUsd: number | null };
+
+// Providers whose card shows this month's total rather than recent jobs.
+const MONTH_TOTAL_PROVIDERS = BILLING_PROVIDER_IDS.filter(
+  (id) => BILLING_PROVIDERS[id].monthTotals,
+);
 
 type ConnectionRow = typeof schema.providerConnection.$inferSelect;
 
@@ -55,9 +63,9 @@ export async function listConnections(
   only?: BillingProviderId,
 ): Promise<ProviderConnectionView[]> {
   const since = new Date(now.getTime() - SUMMARY_DAYS * DAY_MS);
-  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
   const ofProvider = (column: SQLiteColumn) => (only ? eq(column, only) : undefined);
   const days = schema.providerDailyUsage;
+  const monthProviders = MONTH_TOTAL_PROVIDERS.filter((id) => !only || id === only);
   const [rows, totals, months] = await Promise.all([
     db
       .select()
@@ -84,17 +92,19 @@ export async function listConnections(
         ),
       )
       .groupBy(schema.providerJobUsage.provider),
-    db
-      .select({ provider: days.provider, minutes: days.quantity, costUsd: days.costUsd })
-      .from(days)
-      .where(
-        and(
-          eq(days.workspaceId, workspaceId),
-          eq(days.unit, MONTH_TOTAL_UNIT),
-          eq(days.day, monthStart),
-          ofProvider(days.provider),
-        ),
-      ),
+    monthProviders.length === 0
+      ? []
+      : db
+          .select({ provider: days.provider, minutes: days.quantity, costUsd: days.costUsd })
+          .from(days)
+          .where(
+            and(
+              eq(days.workspaceId, workspaceId),
+              inArray(days.provider, monthProviders),
+              eq(days.day, cycleStart(now)),
+              eq(days.unit, MONTH_TOTAL_UNIT),
+            ),
+          ),
   ]);
   return (only ? [only] : BILLING_PROVIDER_IDS).map((provider) => {
     const row = rows.find((r) => r.provider === provider);
@@ -117,7 +127,7 @@ function present(
   provider: BillingProviderId,
   row: ConnectionRow | undefined,
   recent: ProviderConnectionView["recent"],
-  month?: { minutes: number; costUsd: number | null },
+  month?: MonthTotal,
 ): ProviderConnectionView {
   return {
     provider,

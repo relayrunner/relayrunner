@@ -60,13 +60,10 @@ export interface BillingProviderInfo {
   costOnly?: boolean;
   /**
    * The provider reports a month's total, not each job: the card shows this month's minutes and
-   * spend (MONTH_TOTAL_UNIT rows) instead of the last 30 days' jobs.
+   * spend instead of the last 30 days' jobs.
    */
   monthTotals?: boolean;
 }
-
-/** The unit of a provider's month-to-date row, kept on the first day of its month. */
-export const MONTH_TOTAL_UNIT = "runner_minutes_month";
 
 export const BILLING_PROVIDERS: Record<BillingProviderId, BillingProviderInfo> = {
   blacksmith: {
@@ -163,5 +160,5 @@ export function defaultBillingOptions(id: BillingProviderId): Record<string, str
 export function billingOptionValue(option: BillingOption, raw: string): string | null {
   if ("choices" in option) return option.choices.some((c) => c.value === raw) ? raw : null;
   const match = option.pattern.exec(raw.trim());
-  return match ? (match[1] ?? match[0]) : null;
+  return match?.[1] ?? null;
 }

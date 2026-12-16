@@ -1,7 +1,11 @@
 // A runner cloud's account link on its provider page's Connection tab: what it reads, its sign-in
 // ("Connect with Boat") or token, and Test, Replace and Remove once it's connected.
 import { AppError, ERRORS, isErrorCode } from "@relayrunner/errors";
-import { BILLING_PROVIDERS, type BillingProviderInfo } from "@relayrunner/providers";
+import {
+  BILLING_PROVIDERS,
+  type BillingProviderInfo,
+  billingOptionValue,
+} from "@relayrunner/providers";
 import { heldText } from "@relayrunner/activity";
 import {
   type FreeMinutesProvider,
@@ -369,7 +373,7 @@ function TokenForm({
             disabled={
               pending ||
               !token.trim() ||
-              !!billing.options?.some((o) => !("choices" in o) && !options[o.key]?.trim())
+              !!billing.options?.some((o) => !billingOptionValue(o, options[o.key] ?? ""))
             }
           >
             {replacing ? "Save" : "Connect"}

@@ -6,70 +6,58 @@
 // they cost so far.
 //
 // A self-hosted Ubicloud has no billing: its billing routes answer 501 BillingNotEnabled.
-import { MONTH_TOTAL_UNIT } from "@relayrunner/providers";
 import {
   type AdapterContext,
   type BillingAdapter,
   type DailyUsage,
   date,
+  MONTH_TOTAL_UNIT,
   num,
   ProviderApiError,
   ProviderAuthError,
-  responseError,
+  requestJson,
   text,
   utcDay,
-  type UsageWindow,
 } from "./types.ts";
 
 const BASE = "https://api.ubicloud.com";
-const TIMEOUT_MS = 20_000;
 // Every project gets this much runner credit a month, taken off runner minutes first.
 const MONTHLY_RUNNER_CREDIT_USD = 2.5;
 
-interface InvoiceItem {
-  resource_type?: string;
-  amount?: number;
-  cost?: number;
-}
-
-export interface UbicloudInvoice {
-  id?: string;
-  status?: string;
+interface UbicloudInvoice {
   begin_time?: string;
-  end_time?: string;
-  items?: InvoiceItem[];
+  items?: { resource_type?: string; amount?: number; cost?: number }[];
 }
 
-async function get<T>(ctx: AdapterContext, path: string): Promise<T> {
+function statusError(status: number) {
+  // Ubicloud answers an unknown or expired token with 419.
+  if (status === 419) return new ProviderAuthError("419 from api.ubicloud.com: invalid token");
+  if (status === 501)
+    return new ProviderApiError("Billing isn't enabled on this Ubicloud, as on a self-hosted one.");
+  return undefined;
+}
+
+function get<T>(ctx: AdapterContext, path: string) {
   const project = ctx.options.project;
   if (!project) throw new ProviderApiError("Add the Ubicloud project ID.");
-  // Called unbound: as `ctx.fetch(...)` the Workers runtime's fetch throws "Illegal invocation".
-  const send = ctx.fetch;
-  const response = await send(`${BASE}/project/${project}${path}`, {
-    headers: { authorization: `Bearer ${ctx.token}`, accept: "application/json" },
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  });
-  if (response.ok) return (await response.json()) as T;
-  // Ubicloud answers an unknown or expired token with 419.
-  if (response.status === 419)
-    throw new ProviderAuthError(`419 from api.ubicloud.com: invalid token`);
-  if (response.status === 501)
-    throw new ProviderApiError("Billing isn't enabled on this Ubicloud, as on a self-hosted one.");
-  throw await responseError(response);
+  return requestJson<T>(ctx, `${BASE}/project/${project}${path}`, { statusError });
 }
 
-/** A month's runner minutes and what they cost after the monthly runner credit. */
-export function ubicloudMonth(invoice: UbicloudInvoice): DailyUsage | null {
+/** A month's runner minutes and what CI cost, after the monthly runner credit. */
+function ubicloudMonth(invoice: UbicloudInvoice): DailyUsage | null {
   const begin = date(invoice.begin_time);
   if (!begin) return null;
-  const items = invoice.items ?? [];
-  const runner = items.filter((item) => item.resource_type === "GitHubRunnerMinutes");
-  const minutes = runner.reduce((sum, item) => sum + (num(item.amount) ?? 0), 0);
-  const minutesCost = runner.reduce((sum, item) => sum + (num(item.cost) ?? 0), 0);
+  let minutes = 0;
+  let minutesCost = 0;
   // Concurrency and cache storage are part of the CI bill too.
-  const otherCost = items
-    .filter((item) => item.resource_type?.startsWith("GitHub") && !runner.includes(item))
-    .reduce((sum, item) => sum + (num(item.cost) ?? 0), 0);
+  let otherCost = 0;
+  for (const item of invoice.items ?? []) {
+    const cost = num(item.cost) ?? 0;
+    if (item.resource_type === "GitHubRunnerMinutes") {
+      minutes += num(item.amount) ?? 0;
+      minutesCost += cost;
+    } else if (item.resource_type?.startsWith("GitHub")) otherCost += cost;
+  }
   const credit = Math.min(MONTHLY_RUNNER_CREDIT_USD, minutesCost);
   return {
     day: utcDay(begin),
@@ -77,21 +65,6 @@ export function ubicloudMonth(invoice: UbicloudInvoice): DailyUsage | null {
     quantity: Math.round(minutes),
     costUsd: Math.round((minutesCost - credit + otherCost) * 1000) / 1000,
   };
-}
-
-/** The finished invoices for months the window reaches into before the current one. */
-async function earlierInvoices(ctx: AdapterContext, window: UsageWindow, before: Date) {
-  if (window.start >= before) return [];
-  const { items } = await get<{ items?: UbicloudInvoice[] }>(ctx, "/billing/invoice");
-  const wanted = (items ?? []).filter((invoice) => {
-    const begin = date(invoice.begin_time);
-    const end = date(invoice.end_time);
-    return text(invoice.id) && begin && end && begin < before && end > window.start;
-  });
-  // The list has no line items: each invoice is read on its own.
-  return Promise.all(
-    wanted.map((invoice) => get<UbicloudInvoice>(ctx, `/billing/invoice/${invoice.id}`)),
-  );
 }
 
 export const ubicloud: BillingAdapter = {
@@ -104,10 +77,9 @@ export const ubicloud: BillingAdapter = {
     return { accountName: text(project.name) };
   },
 
-  async usage(ctx, window: UsageWindow) {
+  // Only this month: the dashboard shows nothing older, and a finished month never changes.
+  async usage(ctx) {
     const current = await get<UbicloudInvoice>(ctx, "/billing/invoice/current");
-    const begin = date(current.begin_time) ?? window.end;
-    const invoices = [...(await earlierInvoices(ctx, window, begin)), current];
-    return { jobs: [], days: invoices.flatMap((invoice) => ubicloudMonth(invoice) ?? []) };
+    return { jobs: [], days: [ubicloudMonth(current)].flatMap((month) => month ?? []) };
   },
 };
