@@ -138,11 +138,12 @@ describe("connecting a provider", () => {
       "boat",
       "depot",
       "groundbox",
+      "jog",
       "namespace",
       "ubicloud",
       "warpbuild",
     ]);
-    expect(connections[4]).toMatchObject({ connected: false, options: { region: "us" } });
+    expect(connections[5]).toMatchObject({ connected: false, options: { region: "us" } });
   });
 
   test("an owner saves a token that works: encrypted, hinted, never returned, and synced", async () => {

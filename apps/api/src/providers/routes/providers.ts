@@ -7,6 +7,7 @@ import { blacksmithDirectMinutes, blacksmithMinutes } from "../minutes/blacksmit
 import { spendMinutes } from "../minutes/spend-minutes.ts";
 import { createDb, schema } from "../../db/index.ts";
 import { groundboxMinutesView, readGroundboxAccount } from "../connections/groundbox-account.ts";
+import { jogMinutesView, readJogBalance } from "../connections/jog-account.ts";
 import { requireUser } from "../../middleware/session.ts";
 import { requireWorkspace } from "../../middleware/workspace.ts";
 import { isCatalogProvider, loadCatalog } from "../catalog/provider-catalog.ts";
@@ -126,13 +127,19 @@ export const providerRoutes = new Hono<AppEnv>()
     });
   })
   // The Router's Checklane and Jog steps: the workspace's GitHub account's free minutes there this
-  // month, counted from the jobs RelayRunner has seen finish. Nothing to connect.
+  // month, counted from the jobs RelayRunner has seen finish. Nothing to connect, though a Jog
+  // connection gives Jog's own count.
   .get("/checklane/minutes", requireUser, requireWorkspace, async (c) =>
     c.json(await spendMinutes(c.var.db, c.var.workspace.installationId, "checklane")),
   )
-  .get("/jog/minutes", requireUser, requireWorkspace, async (c) =>
-    c.json(await spendMinutes(c.var.db, c.var.workspace.installationId, "jog")),
-  )
+  // Jog's own count when the workspace connected Jog, else RelayRunner's estimate.
+  .get("/jog/minutes", requireUser, requireWorkspace, async (c) => {
+    const [reading, estimate] = await Promise.all([
+      readJogBalance(c.env, c.var.db, c.var.workspace.id),
+      spendMinutes(c.var.db, c.var.workspace.installationId, "jog"),
+    ]);
+    return c.json(jogMinutesView(reading, estimate));
+  })
   // The Router's Groundbox step: its free minutes this month and whether it's holding jobs, read
   // live from the workspace's Groundbox connection, or why they can't be.
   .get("/groundbox/minutes", requireUser, requireWorkspace, async (c) =>

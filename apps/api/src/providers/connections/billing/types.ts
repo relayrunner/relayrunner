@@ -74,7 +74,8 @@ export const MONTH_TOTAL_UNIT = "runner_minutes_month";
 
 /**
  * The unit of the month-to-date row for the workspace's own GitHub account alone, from a provider
- * whose bill names each account (Ubicloud). Monthly spend limits count its cost.
+ * whose bill names each account (Ubicloud) or is for that account alone (Jog). Monthly spend
+ * limits count its cost.
  */
 export const ACCOUNT_MONTH_UNIT = "account_runner_minutes_month";
 
