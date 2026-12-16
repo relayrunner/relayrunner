@@ -48,3 +48,7 @@ From then on the file is the only place you need to change. Your workspace gets 
 A change applies on its own when it starts today or later and is between half and double the current price. A bigger jump, or a price for a day that has already passed, waits for a maintainer to approve it, so a typo can't reprice everyone's jobs.
 
 A rate that isn't in `RATES` yet is skipped. To add a new size, see [Get listed](/docs/providers/get-listed).
+
+## Version 2
+
+If you take jobs through the [Provider API](/docs/providers/provider-api), publish version 2 instead. Each row prices one item of a rate per unit, such as a machine-hour, and adds the rate's size, minimum and increment. RelayRunner still reads version 1 files.
