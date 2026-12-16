@@ -568,7 +568,7 @@ export {
   hasListPrices,
   isRate,
   listRate,
-  namespaceRate,
+  withRunnerShapes,
   type NamespaceShape,
   type PriceBook,
   priceBook,

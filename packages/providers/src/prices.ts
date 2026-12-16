@@ -497,6 +497,27 @@ export interface PriceBook {
    * fixed, so a report can sum minutes per stretch and price each stretch once.
    */
   changes: number[];
+  /**
+   * The shape behind a label that doesn't say it, as a workspace's connected provider reported
+   * it (a Namespace runner profile). Only a workspace's book has it: see withRunnerShapes.
+   */
+  shapeOf?(provider: string, label: string): NamespaceShape | undefined;
+}
+
+/**
+ * A book that also prices the labels whose shapes a workspace's connections reported, keyed by
+ * lowercase label. Namespace profiles are the only such labels today.
+ */
+export function withRunnerShapes(
+  book: PriceBook,
+  shapes: ReadonlyMap<string, NamespaceShape>,
+): PriceBook {
+  if (!shapes.size) return book;
+  return {
+    ...book,
+    shapeOf: (provider, label) =>
+      provider === "namespace" ? shapes.get(label.toLowerCase()) : undefined,
+  };
 }
 
 /**
@@ -814,7 +835,7 @@ function namespaceShape(label: string): NamespaceShape | null {
 }
 
 /** What a minute on a Namespace shape costs at list price at `at`, or null without a price. */
-export function namespaceRate(book: PriceBook, shape: NamespaceShape, at = Date.now()) {
+function namespaceRate(book: PriceBook, shape: NamespaceShape, at = Date.now()) {
   const usd = book.usd("namespace", shape.platform, at);
   return usd === null ? null : usd * namespaceUnits(shape);
 }
@@ -945,7 +966,10 @@ export function listRate(
   at = Date.now(),
 ): number | null {
   const sized = labelRate(provider, label);
-  if (!sized) return null;
+  if (!sized) {
+    const shape = book.shapeOf?.(provider, label);
+    return shape ? namespaceRate(book, shape, at) : null;
+  }
   const usd = book.usd(provider, sized.rate, at);
   if (usd === null) return null;
   return isRunnerRate(provider, sized.rate) ? usd : usd * sized.vcpus;

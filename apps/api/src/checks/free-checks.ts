@@ -11,7 +11,7 @@ import { and, eq, gte, isNull, lt, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { createCheckRun } from "../github/repos-api.ts";
 import { workspaceIdForInstallation } from "../github/installations.ts";
-import { loadPriceBook } from "../providers/prices/prices.ts";
+import { loadWorkspacePriceBook } from "../providers/prices/prices.ts";
 import { type Window, windowDays } from "../reports/report-window.ts";
 import type { FreeCheckSavings } from "@relayrunner/api-types";
 
@@ -99,7 +99,7 @@ export async function freeCheckSavings(
   window: Window,
 ): Promise<FreeCheckSavings> {
   const now = Date.now();
-  const book = await loadPriceBook(db, now);
+  const book = await loadWorkspacePriceBook(db, { workspaceId }, now);
   const prices = pricePeriods(book, table.occurredAt, window.from, window.to);
   const repositoryId = sql<number>`json_extract(${table.data}, '$.repositoryId')`;
   const check = sql<string>`json_extract(${table.data}, '$.check')`;
