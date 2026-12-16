@@ -183,7 +183,8 @@ jobs:
           fi
 
   # @relayrunner/provider-check (packages/provider-check), the Provider API conformance check.
-  # Versioned by hand in its package.json: publishes whenever npm doesn't have that version yet.
+  # Versioned with changesets like the CLI: once the "version packages" PR bumps its package.json,
+  # this publishes whenever npm doesn't have that version yet.
   provider-check:
     name: Publish provider-check
     # GitHub-hosted, for npm provenance (see publish).
