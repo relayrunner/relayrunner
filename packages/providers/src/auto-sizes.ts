@@ -95,8 +95,9 @@ const LABELS: Partial<Record<ProviderId, Sized>> = {
     sizes: [2, 4, 8, 16, 32],
     label: (n) => `monkci-ubuntu-24.04-${n}`,
   },
+  // Runloft serves 2 and 4 vCPU only for now; bigger sizes are listed but not served.
   runloft: {
-    sizes: [2, 4, 8, 16, 32],
+    sizes: [2, 4],
     label: (n) => (n === 2 ? "runloft-ubuntu-24.04" : `runloft-ubuntu-24.04-${n}cpu`),
   },
   latchkey: {
@@ -156,7 +157,7 @@ const LABELS: Partial<Record<ProviderId, Sized>> = {
     label: (n) => `jog-${n}vcpu`,
   },
   heaven: {
-    sizes: [2, 4, 8, 16],
+    sizes: [2, 4, 8],
     label: (n) => `heaven-${n}vcpu-ubuntu-2404`,
   },
   // GitHub's standard runners. Bigger ones are larger runners each org names itself. Pinned to
@@ -182,10 +183,6 @@ const OTHER_LABELS: Partial<Record<ShapePlatform, Partial<Record<ProviderId, Siz
     },
     warpbuild: { sizes: UP_TO_16, label: (n) => `warp-ubuntu-latest-arm64-${n}x` },
     ubicloud: { sizes: UP_TO_16, label: (n) => `ubicloud-standard-${n}-arm` },
-    runloft: {
-      sizes: UP_TO_16,
-      label: (n) => (n === 2 ? "runloft-ubuntu-24.04-arm" : `runloft-ubuntu-24.04-arm-${n}cpu`),
-    },
     "runs-on": {
       sizes: [2, 4, 8, 16, 32, 64],
       label: (n, runId) => `runs-on=${runId}/runner=${n}cpu-linux-arm64`,

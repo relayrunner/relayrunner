@@ -71,6 +71,9 @@ const GITHUB_LARGER_LABELS: Partial<Record<string, string>> = {
 const GITHUB_NOTES: Partial<Record<string, string>> = {
   "macos-xl": "M2 Pro",
   "macos-l": "Intel",
+  "linux-2-core-advanced": "Advanced",
+  "linux-arm-2-core-larger": "Larger runner",
+  "windows-arm-2-core-larger": "Larger runner",
   "linux-4-core-gpu": "Linux",
   "windows-4-core-gpu": "Windows",
 };
@@ -143,15 +146,8 @@ const CATALOG: Partial<Record<ProviderId, Row[]>> = {
   // https://monkci.com/pricing
   monkci: [{ platform: "linux", runners: sizes(UP_TO_32, (n) => `monkci-ubuntu-24.04-${n}`) }],
   // https://runloft.dev/pricing/
-  runloft: [
-    { platform: "linux", runners: sizes(UP_TO_32, (n) => runloftLabel("ubuntu-24.04", n)) },
-    { platform: "arm", runners: sizes(UP_TO_32, (n) => runloftLabel("ubuntu-24.04-arm", n)) },
-    { platform: "windows", runners: sizes(UP_TO_32, (n) => runloftLabel("windows-2025", n)) },
-    {
-      platform: "macos",
-      runners: [{ label: "runloft-macos-15", size: { vcpus: 6, memoryGb: 24 } }],
-    },
-  ],
+  // Only Linux x64 at 2 and 4 vCPU is served today; the rest is priced but "not yet available".
+  runloft: [{ platform: "linux", runners: sizes([2, 4], (n) => runloftLabel("ubuntu-24.04", n)) }],
   // https://docs.berrybox.io/docs/teams-and-billing/billing
   berrybox: [
     { platform: "linux", runners: sizes([2, 4, 8, 16], (n) => `berrybox-${n}vcpu-ubuntu-2404`) },
@@ -196,7 +192,7 @@ const CATALOG: Partial<Record<ProviderId, Row[]>> = {
   lizard: [
     {
       platform: "linux",
-      runners: ["small", "medium", "large"].map((size) => ({
+      runners: ["small", "medium", "large", "big"].map((size) => ({
         label: `lizard-${size}-ubuntu-2404`,
       })),
     },
@@ -296,7 +292,7 @@ const CATALOG: Partial<Record<ProviderId, Row[]>> = {
   heaven: [
     {
       platform: "linux",
-      runners: [2, 4, 8, 16].map((n) => ({ label: `heaven-${n}vcpu-ubuntu-2404` })),
+      runners: [2, 4, 8].map((n) => ({ label: `heaven-${n}vcpu-ubuntu-2404` })),
     },
   ],
 };
