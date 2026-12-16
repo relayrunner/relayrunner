@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { parsePriceFile, PRICE_SOURCES, type PriceSource } from "@relayrunner/providers";
 import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Env } from "../../env.ts";
@@ -178,33 +177,11 @@ describe("price files", () => {
     ]);
   });
 
-  test("match the published JSON Schema field for field", () => {
-    const schema = JSON.parse(
-      readFileSync(
-        new URL("../../../../site/public/schemas/runner-prices.json", import.meta.url),
-        "utf8",
-      ),
-    );
-    const price = schema.properties.prices.items;
-    // Every field the schema allows parses, and both refuse anything else.
-    const entry = Object.fromEntries(
-      Object.keys(price.properties).map((key) => [
-        key,
-        { rate: "linux", per: "vcpu", usd_per_minute: "0.002", from: "2026-12-01" }[key],
-      ]),
-    );
-    const root = { $schema: schema.$id, version: 1, prices: [entry] };
-    expect(Object.keys(root).sort()).toEqual(Object.keys(schema.properties).sort());
-    expect(parsePriceFile("blacksmith", JSON.stringify(root))).toHaveLength(1);
-    expect(schema.additionalProperties).toBe(false);
-    expect(price.additionalProperties).toBe(false);
-  });
-
   test("reject the whole file on anything out of place", () => {
     const linux = { rate: "linux", per: "vcpu", usd_per_minute: "0.002" };
     const bad: [string, string][] = [
       ["not json", "not JSON"],
-      [JSON.stringify({ version: 2, prices: [linux] }), "only version 1 is supported"],
+      [JSON.stringify({ version: 3, prices: [linux] }), "only versions 1 and 2 are supported"],
       [file([]), "at least one price"],
       [file([linux], { currency: "USD" }), 'unknown field "currency"'],
       [file([{ ...linux, note: "hi" }]), 'unknown field "note"'],
@@ -346,10 +323,10 @@ describe("checkPrices", () => {
       const results = await checkPrices(
         env,
         now,
-        fetcher(PAGES, { [url]: JSON.stringify({ version: 2, prices: [] }) }),
+        fetcher(PAGES, { [url]: JSON.stringify({ version: 3, prices: [] }) }),
         "mock",
       );
-      expect(results[0]!.error).toContain("only version 1 is supported");
+      expect(results[0]!.error).toContain("only versions 1 and 2 are supported");
       expect(send).not.toHaveBeenCalled();
     });
 

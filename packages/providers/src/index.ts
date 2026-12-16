@@ -593,7 +593,29 @@ export { type CostPrice, costPrice } from "./cost-price.ts";
 export { type SellPrice, sellPrice } from "./sell-price.ts";
 export { type CatalogRow, type CatalogRunner, runnerCatalog } from "./runner-catalog.ts";
 export { type FoundPrice, PRICE_SOURCES, type PriceSource } from "./price-sources.ts";
-export { parsePriceFile, PRICE_FILE_PATH, priceFileSource } from "./price-file.ts";
+export {
+  FINAL_WITHIN_CEILING_SECONDS,
+  FINAL_WITHIN_DEFAULT_SECONDS,
+  parsePriceFile,
+  PRICE_FILE_PATH,
+  type PriceFileApi,
+  priceFileApi,
+  priceFileSource,
+} from "./price-file.ts";
+export {
+  acceptRates,
+  amountMicros,
+  type BillingTerms,
+  billingTerms,
+  boundSeconds,
+  ceilSeconds,
+  DECIMAL,
+  decimalUnits,
+  ROUTED_INCREMENT_SECONDS,
+  ROUTED_MINIMUM_SECONDS,
+  secondsDecimal,
+  unitsDecimal,
+} from "./lease-terms.ts";
 export {
   BILLING_PROVIDER_IDS,
   BILLING_PROVIDERS,
