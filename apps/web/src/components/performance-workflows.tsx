@@ -176,8 +176,8 @@ const columns = column.columns([
       info: (
         <p>
           The median successful run at list prices: each job's billed minutes times its runner's
-          price. Machines, self-hosted runners and public repos on GitHub are free. Free minutes and
-          discounts aren't counted.
+          price. Machines, self-hosted runners and GitHub's standard runners in public repos are
+          free. Free minutes and discounts aren't counted.
         </p>
       ),
     },

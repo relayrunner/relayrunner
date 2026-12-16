@@ -4,20 +4,14 @@
 // final from a better source (a Credits receipt, a provider's usage report) and never let an
 // estimate overwrite one. The cost is always what the job cost the workspace: on Credits the sale
 // at sellPrice, never what RelayRunner paid its supplier.
-import {
-  dayOf,
-  githubLargerRate,
-  type PriceBook,
-  providerOfEnvironment,
-  sellPrice,
-} from "@relayrunner/providers";
+import { dayOf, type PriceBook, providerOfEnvironment, sellPrice } from "@relayrunner/providers";
 import { isApiProvider, sandboxOfLabels } from "@relayrunner/providers/sandbox";
 import { desc, eq } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
 import { environmentFor } from "../reports/environments.ts";
 import { minuteRate } from "../reports/provider-report.ts";
-import { billedMinutes, classRate, runnerClass } from "../reports/runner-rates.ts";
+import { billedMinutes, freeInPublicRepos, runnerClass } from "../reports/runner-rates.ts";
 import { usesRelayRunner } from "../routing/labels.ts";
 
 /** How a job was paid for. Stored as an integer; byok is reserved, nothing writes it yet. */
@@ -112,28 +106,18 @@ export async function estimateJobCost(
       costBasis: COST_BASIS.free,
     };
 
-  if (provider !== "github" && provider !== "other")
-    return {
-      usageType: USAGE_TYPE.subscription,
-      provider,
-      costMicros: Math.round(
-        billedMinutes(runMs) * minuteRate(book, labels, runnerGroupName, null, at) * MICROS,
-      ),
-      costBasis: COST_BASIS.estimated,
-    };
-
-  // GitHub's runners, and labels nothing else claims, which the usage report also prices as
-  // GitHub's. Only the standard runners are free in a public repo
-  // (https://docs.github.com/en/billing/concepts/product-billing/github-actions): a larger runner
-  // pays its own rate anywhere, and a label nothing prices pays the ubuntu-latest floor.
-  const larger =
-    provider === "github" ? labels.map(githubLargerRate).find((rate) => rate !== null) : null;
-  const standard = !larger && cls !== "other" && cls !== "self-hosted";
-  if (standard && (await repositoryPrivate(db, job.repositoryId)) === false)
+  // GitHub's standard runners are free in a public repo; a larger runner, a label nothing prices
+  // and the services pay either way. Unknown visibility counts as private.
+  const github = provider === "github" || provider === "other";
+  if (
+    provider === "github" &&
+    freeInPublicRepos(labels, runnerGroupName) &&
+    (await repositoryPrivate(db, job.repositoryId)) === false
+  )
     return { usageType: USAGE_TYPE.github, provider, costMicros: 0, costBasis: COST_BASIS.free };
-  const perMinute = (larger ? book.usd("github", larger, at) : null) ?? classRate(book, cls, at);
+  const perMinute = minuteRate(book, labels, runnerGroupName, null, at);
   return {
-    usageType: USAGE_TYPE.github,
+    usageType: github ? USAGE_TYPE.github : USAGE_TYPE.subscription,
     provider,
     costMicros: Math.round(billedMinutes(runMs) * perMinute * MICROS),
     costBasis: COST_BASIS.estimated,

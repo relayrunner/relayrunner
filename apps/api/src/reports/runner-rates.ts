@@ -5,6 +5,7 @@ import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import {
   GITHUB_LABELS,
   type GitHubRunner,
+  githubLargerRate,
   githubRate,
   type PriceBook,
 } from "@relayrunner/providers";
@@ -38,7 +39,8 @@ export function classRate(book: PriceBook, cls: RunnerClass, at = Date.now()) {
 
 /**
  * What a minute cost on a runner class in a repo: standard runners are free in public repos, and
- * unknown visibility counts as private, so a missing mirror row never hides a cost.
+ * unknown visibility counts as private, so a missing mirror row never hides a cost. A label
+ * nothing prices (`other`) is never assumed free: it pays the floor in public repos too.
  */
 export function rateFor(
   book: PriceBook,
@@ -46,7 +48,21 @@ export function rateFor(
   isPrivate: boolean | null | undefined,
   at = Date.now(),
 ) {
-  return isPrivate === false ? 0 : classRate(book, cls, at);
+  return isPrivate === false && cls !== "other" ? 0 : classRate(book, cls, at);
+}
+
+/** The larger runner rate (GITHUB_LARGER) a job's labels name, or null. */
+export const largerRunnerRate = (labels: string[]) =>
+  labels.map(githubLargerRate).find((rate) => rate !== null) ?? null;
+
+/**
+ * Whether GitHub gives a job's minutes away in a public repo: only on its standard runners, never
+ * a larger runner or a label nothing prices.
+ * https://docs.github.com/en/billing/concepts/product-billing/github-actions
+ */
+export function freeInPublicRepos(labels: string[], runnerGroupName?: string | null) {
+  const cls = runnerClass(labels, runnerGroupName);
+  return cls !== "other" && cls !== "self-hosted" && !largerRunnerRate(labels);
 }
 
 /**
