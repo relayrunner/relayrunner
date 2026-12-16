@@ -299,15 +299,28 @@ describe("Ubicloud", () => {
     expect(calls).toHaveLength(1);
     expect(usage).toEqual({
       jobs: [],
-      // 3,500 runner minutes at $7.50, less the $2.50 credit, plus $0.40 of cache. Not the VM.
+      // 4,000 runner minutes at $7.90, less the $2.50 credit, plus $0.40 of cache. Not the VM.
       days: [
         {
           day: new Date("2026-11-01T00:00:00Z"),
           unit: "runner_minutes_month",
-          quantity: 3500,
-          costUsd: 5.4,
+          quantity: 4000,
+          costUsd: 5.8,
         },
       ],
+    });
+  });
+
+  test("usage also keeps the workspace's own GitHub account's share", async () => {
+    const { fetcher } = fakeFetch([json(current())]);
+    const usage = await ubicloud.usage({ ...ctx(fetcher, { project }), account: "Acme" }, window);
+    // acme's 3,500 minutes cost $7.50 of the $7.90, so it gets that share of the $2.50 credit,
+    // plus its repo's $0.40 of cache.
+    expect(usage.days[1]).toEqual({
+      day: new Date("2026-11-01T00:00:00Z"),
+      unit: "account_runner_minutes_month",
+      quantity: 3500,
+      costUsd: Math.round((7.5 - (2.5 * 7.5) / 7.9 + 0.4) * 1000) / 1000,
     });
   });
 

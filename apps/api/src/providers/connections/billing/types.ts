@@ -51,6 +51,8 @@ export interface BillingAdapter {
 export interface AdapterContext {
   token: string;
   options: Record<string, string>;
+  /** The workspace's GitHub account login, for a bill that splits by account. */
+  account?: string;
   fetch: typeof fetch;
   /**
    * Runs a provider's own CLI in a container, for providers without a usable API (Blacksmith).
@@ -69,6 +71,12 @@ const TIMEOUT_MS = 20_000;
 
 /** The unit of a provider's month-to-date row, kept on the first day of its month. */
 export const MONTH_TOTAL_UNIT = "runner_minutes_month";
+
+/**
+ * The unit of the month-to-date row for the workspace's own GitHub account alone, from a provider
+ * whose bill names each account (Ubicloud). Monthly spend limits count its cost.
+ */
+export const ACCOUNT_MONTH_UNIT = "account_runner_minutes_month";
 
 /**
  * POST or GET JSON with the token as a bearer, mapping refusals to ProviderAuthError. A provider

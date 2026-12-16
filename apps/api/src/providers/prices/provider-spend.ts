@@ -20,6 +20,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { cycleStart } from "../minutes/actions-billing.ts";
 import { type Db, isMissingTable, schema } from "../../db/index.ts";
 import type { HostedRunner } from "../../ingest/runner-waits.ts";
+import { ACCOUNT_MONTH_UNIT } from "../connections/billing/types.ts";
 
 const table = schema.providerSpendMonth;
 const totals = schema.providerSpendTotal;
@@ -130,20 +131,52 @@ export async function accountSpend(
       return { account: "", spentUsd: 0 };
     }
   }
-  const [row] = await db
-    .select({ account: installation.accountLogin, usdMicros: table.usdMicros })
-    .from(installation)
-    .leftJoin(
-      table,
+  const [[row], billed] = await Promise.all([
+    db
+      .select({ account: installation.accountLogin, usdMicros: table.usdMicros })
+      .from(installation)
+      .leftJoin(
+        table,
+        and(
+          eq(table.installationId, installation.id),
+          eq(table.month, monthOf(now)),
+          eq(table.provider, provider),
+        ),
+      )
+      .where(eq(installation.id, installationId))
+      .limit(1),
+    billedThisMonth(db, installationId, now, provider),
+  ]);
+  const counted = (row?.usdMicros ?? 0) / MICROS;
+  return { account: row?.account ?? "", spentUsd: Math.max(counted, billed[provider] ?? 0) };
+}
+
+/**
+ * What the account's connected providers billed it this month so far, in dollars, from a
+ * provider whose bill names each GitHub account (Ubicloud's ACCOUNT_MONTH_UNIT row). A monthly
+ * limit counts the larger of this and RelayRunner's own count at list prices: the bill also
+ * holds jobs RelayRunner never routed, but lags by up to the hourly sync.
+ */
+async function billedThisMonth(
+  db: Db,
+  installationId: number,
+  now: number,
+  provider?: HostedProviderId,
+): Promise<Partial<Record<string, number>>> {
+  const days = schema.providerDailyUsage;
+  const rows = await db
+    .select({ provider: days.provider, costUsd: days.costUsd })
+    .from(days)
+    .innerJoin(schema.workspace, eq(schema.workspace.id, days.workspaceId))
+    .where(
       and(
-        eq(table.installationId, installation.id),
-        eq(table.month, monthOf(now)),
-        eq(table.provider, provider),
+        eq(schema.workspace.installationId, installationId),
+        eq(days.unit, ACCOUNT_MONTH_UNIT),
+        eq(days.day, monthOf(now)),
+        provider && eq(days.provider, provider),
       ),
-    )
-    .where(eq(installation.id, installationId))
-    .limit(1);
-  return { account: row?.account ?? "", spentUsd: (row?.usdMicros ?? 0) / MICROS };
+    );
+  return Object.fromEntries(rows.map((row) => [row.provider, row.costUsd ?? 0]));
 }
 
 /**
@@ -155,11 +188,17 @@ export async function workspaceSpend(
   installationId: number,
   now = Date.now(),
 ): Promise<Partial<Record<HostedProviderId, number>>> {
-  const rows = await db
-    .select({ provider: table.provider, usdMicros: table.usdMicros })
-    .from(table)
-    .where(and(eq(table.installationId, installationId), eq(table.month, monthOf(now))));
-  return Object.fromEntries(rows.map((row) => [row.provider, row.usdMicros / MICROS]));
+  const [rows, billed] = await Promise.all([
+    db
+      .select({ provider: table.provider, usdMicros: table.usdMicros })
+      .from(table)
+      .where(and(eq(table.installationId, installationId), eq(table.month, monthOf(now)))),
+    billedThisMonth(db, installationId, now),
+  ]);
+  const spend: Partial<Record<string, number>> = { ...billed };
+  for (const row of rows)
+    spend[row.provider] = Math.max(row.usdMicros / MICROS, spend[row.provider] ?? 0);
+  return spend as Partial<Record<HostedProviderId, number>>;
 }
 
 /**

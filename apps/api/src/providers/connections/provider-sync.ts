@@ -6,7 +6,7 @@
 // again.
 import { purgeBefore } from "../../ingest/purge.ts";
 import { isBillingProvider, type BillingProviderId } from "@relayrunner/providers";
-import { and, eq, isNull, ne, or, type SQL } from "drizzle-orm";
+import { and, eq, getTableColumns, isNull, ne, or, type SQL } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { createDb, type Db, schema } from "../../db/index.ts";
 import type { Env } from "../../env.ts";
@@ -99,7 +99,19 @@ export async function syncConnection(
 ): Promise<void> {
   const db = createDb(env.DB);
   const key = byConnection(schema.providerConnection, workspaceId, provider);
-  const [connection] = await db.select().from(schema.providerConnection).where(key).limit(1);
+  const [connection] = await db
+    .select({
+      ...getTableColumns(schema.providerConnection),
+      account: schema.githubInstallation.accountLogin,
+    })
+    .from(schema.providerConnection)
+    .leftJoin(schema.workspace, eq(schema.workspace.id, schema.providerConnection.workspaceId))
+    .leftJoin(
+      schema.githubInstallation,
+      eq(schema.githubInstallation.id, schema.workspace.installationId),
+    )
+    .where(key)
+    .limit(1);
   // Removed since the task was queued, or a provider this version doesn't know.
   if (!connection || !isBillingProvider(provider)) return;
 
@@ -107,7 +119,12 @@ export async function syncConnection(
     const token = await connectionBearer(env, db, workspaceId, provider, connection.token, fetcher);
     const window = syncWindow(connection.syncedThrough, now);
     const usage = await ADAPTERS[provider].usage(
-      { token, options: connection.options, ...adapterTools(env, workspaceId, fetcher) },
+      {
+        token,
+        options: connection.options,
+        account: connection.account ?? undefined,
+        ...adapterTools(env, workspaceId, fetcher),
+      },
       window,
     );
     // The cursor moves in the same batch as the last rows it covers.

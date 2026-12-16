@@ -484,6 +484,16 @@ describe("syncing", () => {
     expect(await saved.json()).toMatchObject({ options: { project }, accountName: "acme-ci" });
 
     await syncConnection(env, workspace.id, "ubicloud", new Date("2026-11-13T00:00:00Z"));
+    // The sync passes the workspace's GitHub account, so its own share is kept too.
+    const units = await env.DB.prepare(
+      "select unit from provider_daily_usage where workspace_id = ? and provider = 'ubicloud' order by unit",
+    )
+      .bind(workspace.id)
+      .all<{ unit: string }>();
+    expect(units.results.map((row) => row.unit)).toEqual([
+      "account_runner_minutes_month",
+      "runner_minutes_month",
+    ]);
     const connections = await listConnections(
       createDb(env.DB),
       workspace.id,
@@ -491,7 +501,7 @@ describe("syncing", () => {
     );
     expect(connections.find((c) => c.provider === "ubicloud")).toMatchObject({
       recent: { jobs: 0 },
-      thisMonth: { minutes: 3500, costUsd: 5.4 },
+      thisMonth: { minutes: 4000, costUsd: 5.8 },
     });
     expect(connections.find((c) => c.provider === "depot")).toMatchObject({ thisMonth: null });
   });

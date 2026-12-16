@@ -2,11 +2,12 @@
 // GET /project/{id}/billing/invoice/current, from https://api.ubicloud.com (schema in
 // openapi/openapi.yml in the ubicloud/ubicloud repo). An invoice lists what the project used this
 // month, by GitHub installation (or repository) and runner size, with minutes and USD, but
-// nothing per job or per day. So a sync keeps one row per month: its runner minutes and what
-// they cost so far.
+// nothing per job. So a sync keeps one row per month: its runner minutes and what they cost so
+// far, and the same for the workspace's own GitHub account, which each line names.
 //
 // A self-hosted Ubicloud has no billing: its billing routes answer 501 BillingNotEnabled.
 import {
+  ACCOUNT_MONTH_UNIT,
   type AdapterContext,
   type BillingAdapter,
   type DailyUsage,
@@ -26,7 +27,14 @@ const MONTHLY_RUNNER_CREDIT_USD = 2.5;
 
 interface UbicloudInvoice {
   begin_time?: string;
-  items?: { resource_type?: string; amount?: number; cost?: number }[];
+  items?: { resource_type?: string; resource_name?: string; amount?: number; cost?: number }[];
+}
+
+// The GitHub account a CI line is for. Runner minutes are named "Daily Usage <day> (<account>)",
+// or "(<account>/<repo>)" on a project billed by repository; cache storage by "<account>/<repo>".
+function itemAccount(name: string | undefined) {
+  const named = /\(([^()]+)\)\s*$/.exec(name ?? "")?.[1] ?? name ?? "";
+  return named.split("/")[0]!.toLowerCase();
 }
 
 function statusError(status: number) {
@@ -43,28 +51,47 @@ function get<T>(ctx: AdapterContext, path: string) {
   return requestJson<T>(ctx, `${BASE}/project/${project}${path}`, { statusError });
 }
 
-/** A month's runner minutes and what CI cost, after the monthly runner credit. */
-function ubicloudMonth(invoice: UbicloudInvoice): DailyUsage | null {
-  const begin = date(invoice.begin_time);
-  if (!begin) return null;
-  let minutes = 0;
-  let minutesCost = 0;
+interface Tally {
+  minutes: number;
+  minutesCost: number;
   // Concurrency and cache storage are part of the CI bill too.
-  let otherCost = 0;
+  otherCost: number;
+}
+
+const tally = (): Tally => ({ minutes: 0, minutesCost: 0, otherCost: 0 });
+
+/**
+ * This month's runner minutes and what CI cost after the monthly runner credit: for the whole
+ * project, and for `account` alone when given. The credit comes off the project's runner minutes,
+ * so an account gets its share of it.
+ */
+function ubicloudMonth(invoice: UbicloudInvoice, account?: string): DailyUsage[] {
+  const begin = date(invoice.begin_time);
+  if (!begin) return [];
+  const project = tally();
+  const own = tally();
+  const login = account?.toLowerCase();
   for (const item of invoice.items ?? []) {
+    if (!item.resource_type?.startsWith("GitHub")) continue;
     const cost = num(item.cost) ?? 0;
-    if (item.resource_type === "GitHubRunnerMinutes") {
-      minutes += num(item.amount) ?? 0;
-      minutesCost += cost;
-    } else if (item.resource_type?.startsWith("GitHub")) otherCost += cost;
+    const tallies = login && itemAccount(item.resource_name) === login ? [project, own] : [project];
+    for (const each of tallies)
+      if (item.resource_type === "GitHubRunnerMinutes") {
+        each.minutes += num(item.amount) ?? 0;
+        each.minutesCost += cost;
+      } else each.otherCost += cost;
   }
-  const credit = Math.min(MONTHLY_RUNNER_CREDIT_USD, minutesCost);
-  return {
+  const credit = Math.min(MONTHLY_RUNNER_CREDIT_USD, project.minutesCost);
+  const row = (unit: string, { minutes, minutesCost, otherCost }: Tally) => ({
     day: utcDay(begin),
-    unit: MONTH_TOTAL_UNIT,
+    unit,
     quantity: Math.round(minutes),
-    costUsd: Math.round((minutesCost - credit + otherCost) * 1000) / 1000,
-  };
+    costUsd:
+      Math.round(
+        (minutesCost - (credit * minutesCost) / (project.minutesCost || 1) + otherCost) * 1000,
+      ) / 1000,
+  });
+  return [row(MONTH_TOTAL_UNIT, project), ...(login ? [row(ACCOUNT_MONTH_UNIT, own)] : [])];
 }
 
 export const ubicloud: BillingAdapter = {
@@ -80,6 +107,6 @@ export const ubicloud: BillingAdapter = {
   // Only this month: the dashboard shows nothing older, and a finished month never changes.
   async usage(ctx) {
     const current = await get<UbicloudInvoice>(ctx, "/billing/invoice/current");
-    return { jobs: [], days: [ubicloudMonth(current)].flatMap((month) => month ?? []) };
+    return { jobs: [], days: ubicloudMonth(current, ctx.account) };
   },
 };

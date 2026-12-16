@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, test } from "vitest";
-import { createDb, type Db } from "../db/index.ts";
+import { createDb, type Db, schema } from "../db/index.ts";
+import { ACCOUNT_MONTH_UNIT } from "../providers/connections/billing/types.ts";
 import type { Env } from "../env.ts";
 import { failedStep, recordJobTiming } from "./job-timings.ts";
 import { findInstallationAndWorkspace } from "../github/installations.ts";
@@ -213,6 +214,35 @@ describe("runner waits", () => {
     expect(Object.keys(all)).toEqual(["blacksmith"]);
     expect(all.blacksmith).toBeCloseTo(2 * rate, 6);
     expect(monthOf(Date.UTC(2026, 10, 14, 23)).toISOString()).toBe("2026-11-01T00:00:00.000Z");
+  });
+
+  test("a monthly limit counts a connected provider's bill for the account when it's more", async () => {
+    const db = createDb(env.DB);
+    const { id: workspaceId, installationId } = await workspace();
+    const label = "ubicloud-standard-2";
+    const rate = listRate(BASE_BOOK, "ubicloud", label)!;
+    await deliver(installationId, { labels: [label], runnerGroupName: null });
+    expect((await accountSpend(db, installationId, "ubicloud")).spentUsd).toBeCloseTo(rate, 6);
+    const billed = (day: Date, costUsd: number) =>
+      db.insert(schema.providerDailyUsage).values({
+        workspaceId,
+        provider: "ubicloud",
+        day,
+        unit: ACCOUNT_MONTH_UNIT,
+        quantity: 1000,
+        costUsd,
+        syncedAt: new Date(),
+      });
+    // Last month's bill doesn't count; this month's does, being more than the jobs counted.
+    await billed(new Date(monthOf(Date.now()).getTime() - DAY_MS), 9);
+    expect((await accountSpend(db, installationId, "ubicloud")).spentUsd).toBeCloseTo(rate, 6);
+    await billed(monthOf(Date.now()), 3);
+    expect((await accountSpend(db, installationId, "ubicloud")).spentUsd).toBe(3);
+    expect((await workspaceSpend(db, installationId)).ubicloud).toBe(3);
+    // A one-time limit keeps RelayRunner's own count: the bill covers only this month.
+    expect(
+      (await accountSpend(db, installationId, "ubicloud", Date.now(), true)).spentUsd,
+    ).toBeCloseTo(rate, 6);
   });
 
   test("counts a one-time limit across months until it's reset", async () => {
