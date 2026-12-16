@@ -261,7 +261,7 @@ const CATALOG: Partial<Record<ProviderId, Row[]>> = {
     },
     {
       platform: "macos",
-      runners: ["mini", "small", "medium", "large", "xlarge"].map((size) => ({
+      runners: ["half", "full"].map((size) => ({
         label: `luxor-macos-26-${size}`,
         note: "M4 Pro",
       })),

@@ -26,6 +26,10 @@ describe("labelRate", () => {
     ["warpbuild", "warp-ubuntu-latest-arm64-2x", "arm", 2],
     ["warpbuild", "warp-macos-15-arm64-6x", "macos", 6],
     ["warpbuild", "warp-ubuntu-2604-arm64-12x-xfast", "xfast", 12],
+    ["warpbuild", "warp-ubuntu-latest-x64-4x-xfast", "xfast-x64-4x", 8],
+    ["warpbuild", "warp-ubuntu-latest-x64-16x-xfast", "xfast-x64-16x", 26],
+    ["luxor", "luxor-macos-26-small", "macos-half", 9],
+    ["luxor", "tenki-macos-latest-full", "macos-full", 18],
     // New Ubicloud accounts run x64 on premium by default, whatever the label says.
     ["ubicloud", "ubicloud", "premium", 2],
     ["ubicloud", "ubicloud-standard-4", "premium", 4],

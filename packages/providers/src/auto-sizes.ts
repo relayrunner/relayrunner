@@ -211,11 +211,8 @@ const OTHER_LABELS: Partial<Record<ShapePlatform, Partial<Record<ProviderId, Siz
     warpbuild: one(6, "warp-macos-latest-arm64-6x"),
     groundbox: one(12, "groundbox-macos"),
     avrea: one(8, "avrea-macos-26-8-vcpu"),
-    // Luxor's Starter plan runs up to 4 cores.
-    luxor: {
-      sizes: [2, 4],
-      label: (n) => (n === 2 ? "luxor-macos-26-mini" : "luxor-macos-26-small"),
-    },
+    // Luxor's Full macOS size (18 vCPU) is past the Starter plan's 16 cores.
+    luxor: one(9, "luxor-macos-26-half"),
     // InstaBox's macOS runners need a paid plan; the Free plan leaves them queued.
     instabox: {
       sizes: [6, 12],

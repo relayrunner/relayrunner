@@ -114,7 +114,18 @@ const JOG_TIERS = ["jog", "jog-max"] as const;
 export const RATES = {
   blacksmith: { linux: "vcpu", arm: "vcpu", windows: "vcpu", macos: "vcpu" },
   depot: { linux: "vcpu", arm: "vcpu", windows: "vcpu", macos: "vcpu" },
-  warpbuild: { linux: "vcpu", arm: "vcpu", xfast: "vcpu", windows: "vcpu", macos: "vcpu" },
+  // Arm "xfast" is per vCPU; x64 xfast is per runner, since its sizes aren't priced per vCPU.
+  warpbuild: {
+    linux: "vcpu",
+    arm: "vcpu",
+    xfast: "vcpu",
+    "xfast-x64-2x": "runner",
+    "xfast-x64-4x": "runner",
+    "xfast-x64-8x": "runner",
+    "xfast-x64-16x": "runner",
+    windows: "vcpu",
+    macos: "vcpu",
+  },
   ubicloud: { standard: "vcpu", premium: "vcpu" },
   // Per unit minute, which is a vCPU minute on Namespace's standard shapes (2 GB a vCPU); see
   // namespaceUnits for the others.
@@ -187,7 +198,8 @@ export const RATES = {
     windows: "vcpu",
     macos: "vcpu",
   },
-  luxor: { linux: "vcpu", macos: "vcpu" },
+  // macOS comes in two sizes, Half and Full, priced per runner.
+  luxor: { linux: "vcpu", "macos-half": "runner", "macos-full": "runner" },
   // Per runner: FlameWill's sizes aren't priced per vCPU.
   flamewill: {
     "flamewill-2vcpu": "runner",
@@ -305,6 +317,11 @@ export const BASE_PRICES: PriceRow[] = [
   // WarpBuild's "xfast" Arm runners (Linux on Apple Silicon), such as
   // warp-ubuntu-2604-arm64-6x-xfast: $0.08 per 6 vCPU.
   { provider: "warpbuild", rate: "xfast", usd: vcpu(0.08, 6), from: "2026-11-27" },
+  // x64 "xfast" runners, such as warp-ubuntu-latest-x64-4x-xfast (8 vCPU): $0.012 a minute.
+  { provider: "warpbuild", rate: "xfast-x64-2x", usd: 0.006, from: "2026-11-27" },
+  { provider: "warpbuild", rate: "xfast-x64-4x", usd: 0.012, from: "2026-11-27" },
+  { provider: "warpbuild", rate: "xfast-x64-8x", usd: 0.024, from: "2026-11-27" },
+  { provider: "warpbuild", rate: "xfast-x64-16x", usd: 0.048, from: "2026-11-27" },
   { provider: "warpbuild", rate: "windows", usd: vcpu(0.016, 4), from: "2026-11-11" },
   { provider: "warpbuild", rate: "macos", usd: vcpu(0.08, 6), from: "2026-11-11" },
   // Ubicloud, x64 and Arm alike, from the dated rates its billing reads:
@@ -320,12 +337,13 @@ export const BASE_PRICES: PriceRow[] = [
   { provider: "namespace", rate: "arm", usd: 0.0015, from: "2026-12-16" },
   { provider: "namespace", rate: "windows", usd: 0.003, from: "2026-12-16" },
   { provider: "namespace", rate: "macos", usd: 0.015, from: "2026-12-16" },
-  // Boat, per hour billed by the second: $0.018 small, $0.036 default, $0.072 large, $0.20 xlarge.
-  // CI needs its $20 plan or higher. https://docs.boat.dev/pricing
-  { provider: "boat", rate: "boat-small", usd: 0.018 / 60, from: "2026-11-16" },
-  { provider: "boat", rate: "boat", usd: 0.036 / 60, from: "2026-11-16" },
-  { provider: "boat", rate: "boat-large", usd: 0.072 / 60, from: "2026-11-16" },
-  { provider: "boat", rate: "boat-xlarge", usd: 0.2 / 60, from: "2026-11-16" },
+  // Boat bills a `runs-on: boat` job at its CI rate per minute, not the sandbox hourly rate on its
+  // pricing page: $0.00175 small, $0.0035 default, $0.007 large, $0.01944 xlarge. CI needs its $20
+  // plan or higher. https://docs.boat.dev/ci#cost
+  { provider: "boat", rate: "boat-small", usd: 0.00175, from: "2026-11-16" },
+  { provider: "boat", rate: "boat", usd: 0.0035, from: "2026-11-16" },
+  { provider: "boat", rate: "boat-large", usd: 0.007, from: "2026-11-16" },
+  { provider: "boat", rate: "boat-xlarge", usd: 0.01944, from: "2026-11-16" },
   // StarSling: $0.004 per 2 vCPU, linear to 64 vCPU. https://starsling.dev/pricing
   { provider: "starsling", rate: "linux", usd: vcpu(0.004, 2), from: "2026-11-17" },
   // Monk CI: $0.002 per vCPU-minute past the plan's minutes. https://monkci.com/pricing
@@ -426,7 +444,9 @@ export const BASE_PRICES: PriceRow[] = [
   // Luxor: $0.002 per vCPU-minute on Linux x64, $0.02 on macOS, billed per second.
   // https://luxor.ai/docs/pricing
   { provider: "luxor", rate: "linux", usd: 0.002, from: "2026-11-29" },
-  { provider: "luxor", rate: "macos", usd: 0.02, from: "2026-11-29" },
+  // macOS Half (9 vCPU) and Full (18 vCPU), per runner. https://luxor.ai/docs/runners/sizes
+  { provider: "luxor", rate: "macos-half", usd: 0.08, from: "2026-11-29" },
+  { provider: "luxor", rate: "macos-full", usd: 0.16, from: "2026-11-29" },
   // FlameWill (Linux Arm): 2 vCPU $0.0009, 4 vCPU $0.0022, 8 vCPU $0.005, 16 vCPU $0.0096 a minute,
   // billed per minute. https://flamewill.com/pricing/
   { provider: "flamewill", rate: "flamewill-2vcpu", usd: 0.0009, from: "2026-11-29" },
@@ -453,13 +473,27 @@ export const BASE_PRICES: PriceRow[] = [
     { provider: "jog" as const, rate: `jog-${n}vcpu`, usd, from: "2026-12-08" },
     { provider: "jog" as const, rate: `jog-max-${n}vcpu`, usd: usd * 2, from: "2026-12-08" },
   ]),
-  // Heaven: $0.04 an hour per 2 vCPU while a job runs, billed per second with a minute at least.
-  // https://heaven.dev/pricing, https://heaven.dev/.well-known/runner-prices.json
+  // Heaven's old pool service, closing 2026-12-24: $0.04 an hour per 2 vCPU while a job runs.
+  // https://pools.heaven.dev/pricing
   ...([2, 4, 8, 16] as const).map((n) => ({
     provider: "heaven" as const,
     rate: `heaven-${n}vcpu`,
     usd: (0.04 * (n / 2)) / 60,
     from: "2026-12-14",
+  })),
+  // Heaven Runtime, from 2026-12-16: $0.018, $0.0324 and $0.0648 an hour for 2, 4 and 8 vCPU,
+  // billed per second. https://heaven.dev/docs/spending, https://heaven.dev/.well-known/runner-prices.json
+  ...(
+    [
+      [2, 0.018],
+      [4, 0.0324],
+      [8, 0.0648],
+    ] as const
+  ).map(([n, hourly]) => ({
+    provider: "heaven" as const,
+    rate: `heaven-${n}vcpu`,
+    usd: hourly / 60,
+    from: "2026-12-16",
   })),
   // GitHub, in a private repo; standard runners are free in public ones.
   // https://docs.github.com/en/billing/reference/actions-runner-pricing
@@ -706,10 +740,10 @@ const NAMED_RUNNERS: Partial<Record<string, RunnerSize>> = {
   "homemade-small": { vcpus: 4, memoryGb: 8 },
   "homemade-medium": { vcpus: 8, memoryGb: 16 },
   "homemade-large": { vcpus: 16, memoryGb: 32 },
-  // https://heaven.dev/docs/github-actions-runners
-  "heaven-2vcpu": { vcpus: 2, memoryGb: 8 },
-  "heaven-4vcpu": { vcpus: 4, memoryGb: 16 },
-  "heaven-8vcpu": { vcpus: 8, memoryGb: 32 },
+  // https://heaven.dev/docs/spending (2 GiB a vCPU). 16 vCPU was the old pool service's only.
+  "heaven-2vcpu": { vcpus: 2, memoryGb: 4 },
+  "heaven-4vcpu": { vcpus: 4, memoryGb: 8 },
+  "heaven-8vcpu": { vcpus: 8, memoryGb: 16 },
   "heaven-16vcpu": { vcpus: 16, memoryGb: 64 },
 };
 
@@ -726,22 +760,47 @@ function avreaRunner(label: string): { rate: string; size: RunnerSize } {
   return { rate: half ? `${platform}-half-memory` : platform, size: { vcpus, memoryGb } };
 }
 
-// Luxor's macOS sizes, by label. https://luxor.ai/docs/runners/sizes
-const LUXOR_MACOS: Partial<Record<string, RunnerSize>> = {
-  mini: { vcpus: 2, memoryGb: 4 },
-  small: { vcpus: 4, memoryGb: 8 },
-  medium: { vcpus: 6, memoryGb: 16 },
-  large: { vcpus: 8, memoryGb: 32 },
-  xlarge: { vcpus: 14, memoryGb: 38 },
+// Luxor's two macOS sizes. The older mini, small and medium labels run as Half, large and xlarge
+// as Full. https://luxor.ai/docs/runners/sizes
+const LUXOR_MACOS = {
+  "macos-half": { vcpus: 9, memoryGb: 19 },
+  "macos-full": { vcpus: 18, memoryGb: 38 },
+} as const satisfies Record<string, RunnerSize>;
+const LUXOR_MACOS_LABELS: Partial<Record<string, keyof typeof LUXOR_MACOS>> = {
+  half: "macos-half",
+  mini: "macos-half",
+  small: "macos-half",
+  medium: "macos-half",
+  full: "macos-full",
+  large: "macos-full",
+  xlarge: "macos-full",
 };
 
+// The macOS size a Luxor label asks for: luxor-macos-26-half, luxor-macos-latest-full, or the
+// older tenki- spelling.
+function luxorMacos(label: string): keyof typeof LUXOR_MACOS | null {
+  const match = /^(?:luxor|tenki)-macos-(?:[\d.]+|latest)-([a-z]+)$/.exec(label);
+  return match ? (LUXOR_MACOS_LABELS[match[1]!] ?? null) : null;
+}
+
 // A Luxor label's size: luxor-ubuntu-medium-4c-8g (or the older tenki-standard-medium-4c-8g) says
-// its vCPUs and memory; luxor-macos-26-small names a macOS size.
+// its vCPUs and memory; luxor-macos-26-half names a macOS size.
 function luxorSize(label: string): RunnerSize | null {
   const linux = /-(\d+)c-(\d+)g$/.exec(label);
   if (linux) return { vcpus: Number(linux[1]), memoryGb: Number(linux[2]) };
-  const macos = /^luxor-macos-[\d.]+-([a-z]+)$/.exec(label);
-  return macos ? (LUXOR_MACOS[macos[1]!] ?? null) : null;
+  const macos = luxorMacos(label);
+  return macos ? LUXOR_MACOS[macos] : null;
+}
+
+// WarpBuild's x64 "xfast" runners: vCPUs by the size in the label (warp-ubuntu-latest-x64-4x-xfast).
+const WARPBUILD_XFAST_X64: Partial<Record<string, number>> = { 2: 4, 4: 8, 8: 16, 16: 26 };
+
+function warpbuildRate(label: string): { rate: string; vcpus: number } | null {
+  const size = vcpusIn(label, /-(\d+)x(?=-|$)/, 2);
+  if (!label.endsWith("-xfast")) return { rate: platformOf(label), vcpus: size };
+  if (!label.includes("x64")) return { rate: "xfast", vcpus: size };
+  const vcpus = WARPBUILD_XFAST_X64[size];
+  return vcpus ? { rate: `xfast-x64-${size}x`, vcpus } : null;
 }
 
 // A FlameWill label's size. Its sizes have 4 GB a vCPU, and the older 2vcpu-16gb and 4vcpu-32gb
@@ -871,12 +930,10 @@ export function labelRate(
         rate: platformOf(label),
         vcpus: label.includes("macos") ? 8 : vcpusIn(label, /-(\d{1,2})$/, 2),
       };
-    // warp-ubuntu-latest-x64-4x, warp-ubuntu-2404-arm64-2x-spot, warp-macos-15-arm64-6x
+    // warp-ubuntu-latest-x64-4x, warp-ubuntu-2404-arm64-2x-spot, warp-macos-15-arm64-6x,
+    // warp-ubuntu-latest-x64-4x-xfast
     case "warpbuild":
-      return {
-        rate: label.endsWith("-xfast") ? "xfast" : platformOf(label),
-        vcpus: vcpusIn(label, /-(\d+)x(?=-|$)/, 2),
-      };
+      return warpbuildRate(label);
     // boat-small, boat, boat-large, boat-xlarge, each optionally followed by /options.
     case "boat": {
       const size = label.split("/")[0]!;
@@ -924,10 +981,12 @@ export function labelRate(
       const { rate, size } = avreaRunner(label);
       return { rate, vcpus: size.vcpus };
     }
-    // luxor-ubuntu-medium-4c-8g, luxor-macos-26-small
+    // luxor-ubuntu-medium-4c-8g, luxor-macos-26-half
     case "luxor": {
+      const macos = luxorMacos(label);
+      if (macos) return { rate: macos, vcpus: LUXOR_MACOS[macos].vcpus };
       const size = luxorSize(label);
-      return size ? { rate: platformOf(label), vcpus: size.vcpus } : null;
+      return size && platformOf(label) === "linux" ? { rate: "linux", vcpus: size.vcpus } : null;
     }
     // jog, jog-8vcpu, jog-max, jog-max-8vcpu. A bare `jog` or `jog-max` is 2 vCPU.
     case "jog":
