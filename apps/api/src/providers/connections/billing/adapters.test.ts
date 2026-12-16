@@ -6,6 +6,7 @@ import { boat, boatLimits } from "./boat.ts";
 import { depot } from "./depot.ts";
 import { groundbox, groundboxAccount, parseAccount } from "./groundbox.ts";
 import { connectStream, envelope, namespace } from "./namespace.ts";
+import { avrea } from "./avrea.ts";
 import { type AdapterContext, ProviderApiError, ProviderAuthError } from "./types.ts";
 import { ubicloud } from "./ubicloud.ts";
 import { warpbuild } from "./warpbuild.ts";
@@ -336,6 +337,57 @@ describe("Ubicloud", () => {
     await expect(ubicloud.usage(ctx(fetcher, { project }), window)).rejects.toThrow(
       /Billing isn't enabled/,
     );
+  });
+});
+
+describe("Avrea", () => {
+  // Shaped from a customer's report of a real current-usage answer; not a captured response yet.
+  const current = () => fixture("avrea-current-usage.json");
+  const org = "org-019a0000000070008000000000000001";
+  const self = (
+    grants = [{ resource_type: "billing_usage", resource_id: null, access_level: "read" }],
+  ) => json({ organization_id: org, api_key_id: "key-1", grants });
+
+  test("verify finds the token's organization, then reads its current usage", async () => {
+    const { fetcher, calls } = fakeFetch([self(), json(current())]);
+    expect(await avrea.verify(ctx(fetcher))).toEqual({ accountName: null });
+    expect(calls.map((call) => call.url)).toEqual([
+      "https://api.avrea.com/service-tokens/self",
+      `https://api.avrea.com/orgs/${org}/billing/current-usage`,
+    ]);
+    expect(calls[1]!.headers.get("authorization")).toBe("Bearer tok_secret");
+  });
+
+  test("usage keeps the period's minutes and its cost after credits, before tax", async () => {
+    const { fetcher } = fakeFetch([self(), json(current())]);
+    const row = { day: new Date("2026-12-01T00:00:00Z"), quantity: 4500, costUsd: 9.5 };
+    expect(await avrea.usage(ctx(fetcher), window)).toEqual({
+      jobs: [],
+      days: [
+        { ...row, unit: "runner_minutes_month" },
+        { ...row, unit: "account_runner_minutes_month" },
+      ],
+    });
+  });
+
+  test("a token without the billing usage grant is a ProviderAuthError", async () => {
+    const { fetcher } = fakeFetch([
+      self([{ resource_type: "analytics", resource_id: null, access_level: "read" }]),
+    ]);
+    await expect(avrea.verify(ctx(fetcher))).rejects.toBeInstanceOf(ProviderAuthError);
+  });
+
+  test("Avrea's 404 for a route the token can't reach is a ProviderAuthError", async () => {
+    const { fetcher } = fakeFetch([
+      json({ organization_id: org }),
+      json({ error: "not found" }, 404),
+    ]);
+    await expect(avrea.usage(ctx(fetcher), window)).rejects.toBeInstanceOf(ProviderAuthError);
+  });
+
+  test("a personal key, which can't read /service-tokens/self, is a ProviderAuthError", async () => {
+    const { fetcher } = fakeFetch([json({ error: "forbidden" }, 403)]);
+    await expect(avrea.verify(ctx(fetcher))).rejects.toThrow(/service token/);
   });
 });
 
