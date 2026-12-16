@@ -5,6 +5,7 @@ import { blacksmith } from "./blacksmith.ts";
 import { boat, boatLimits } from "./boat.ts";
 import { depot } from "./depot.ts";
 import { groundbox, groundboxAccount, parseAccount } from "./groundbox.ts";
+import { jog, jogBalance, parseBalance } from "./jog.ts";
 import { connectStream, envelope, namespace } from "./namespace.ts";
 import { avrea } from "./avrea.ts";
 import { type AdapterContext, ProviderApiError, ProviderAuthError } from "./types.ts";
@@ -667,5 +668,91 @@ describe("calling fetch", () => {
     await expect(connectStream(context, "https://example.test", {})).rejects.not.toThrow(
       "Illegal invocation",
     );
+  });
+});
+
+describe("Jog", () => {
+  const jogCtx = (fetcher: typeof fetch) => ctx(fetcher, { organization: "acme" });
+
+  test("reads the balance for the workspace's account with the route version Jog asks for", async () => {
+    const { fetcher, calls } = fakeFetch([json(fixture("jog-balance.json"))]);
+    expect(await jogBalance(jogCtx(fetcher))).toEqual({
+      availableUsd: 56.21,
+      creditLineUsd: 0,
+      freeMinutes: { month: 5000, used: 4200, left: 800, pocketLeft: 750 },
+    });
+    expect(calls[0]!.url).toBe("https://usejog.com/api/orgs/acme/billing/balance");
+    expect(calls[0]!.headers.get("authorization")).toBe("Bearer tok_secret");
+    expect(calls[0]!.headers.get("jog-route-version")).toBe("1");
+  });
+
+  test("a field Jog leaves out never blocks", () => {
+    expect(parseBalance({})).toEqual({ availableUsd: null, creditLineUsd: 0, freeMinutes: null });
+    expect(parseBalance({ available: -1_000_000, creditLine: 5_000_000 }).creditLineUsd).toBe(5);
+  });
+
+  test("verify needs a billing token and names the account", async () => {
+    const { fetcher } = fakeFetch([json(fixture("jog-balance.json"))]);
+    expect(await jog.verify(jogCtx(fetcher))).toEqual({ accountName: "acme" });
+    const refused = fakeFetch([
+      json({ error: "key_not_allowed", message: "This token can't read billing." }, 403),
+    ]);
+    await expect(jog.verify(jogCtx(refused.fetcher))).rejects.toBeInstanceOf(ProviderAuthError);
+  });
+
+  test("usage reads last month's and this month's days again, and each run's billed time", async () => {
+    const urls: string[] = [];
+    const headers: Record<string, string | null> = {};
+    const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      urls.push(url);
+      headers[new URL(url).pathname] = new Headers(init?.headers).get("jog-route-version");
+      return url.includes("/billing/days")
+        ? json(fixture("jog-days.json"))
+        : json(fixture("jog-runs.json"));
+    }) as typeof fetch;
+    const usage = await jog.usage(jogCtx(fetcher), window);
+
+    const days = new URL(urls.find((u) => u.includes("/billing/days"))!);
+    expect(Object.fromEntries(days.searchParams)).toEqual({
+      from: "2026-10-01",
+      to: "2026-11-13",
+      tz: "UTC",
+    });
+    const runs = new URL(urls.find((u) => u.includes("/advice/runs"))!);
+    expect(runs.searchParams.get("until")).toBe("2026-11-13T00:00:00.000Z");
+    expect(headers).toEqual({
+      "/api/orgs/acme/billing/days": "1",
+      "/api/orgs/acme/advice/runs": "4",
+    });
+
+    expect(usage.days).toContainEqual({
+      day: new Date("2026-11-01T00:00:00Z"),
+      unit: "jobs",
+      quantity: 212,
+      costUsd: 4.18,
+    });
+    // The month so far, for the step's spend limit: November's days, not October's.
+    expect(usage.days.at(-1)).toEqual({
+      day: new Date("2026-11-01T00:00:00Z"),
+      unit: "account_runner_minutes_month",
+      quantity: 231,
+      costUsd: 4.79,
+    });
+    // Only the run charged in the window, with its billed time; its cost is before free minutes.
+    expect(usage.jobs).toEqual([
+      {
+        jobId: "31415926535",
+        runId: null,
+        repository: "acme/web",
+        jobName: "test",
+        runnerLabel: "jog-4vcpu",
+        startedAt: null,
+        finishedAt: new Date("2026-11-12T16:02:10Z"),
+        billableSeconds: 312,
+        queueSeconds: null,
+        costUsd: null,
+      },
+    ]);
   });
 });

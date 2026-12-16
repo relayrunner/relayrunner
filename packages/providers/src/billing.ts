@@ -10,6 +10,7 @@ export const BILLING_PROVIDER_IDS = [
   "boat",
   "depot",
   "groundbox",
+  "jog",
   "namespace",
   "ubicloud",
   "warpbuild",
@@ -113,6 +114,15 @@ export const BILLING_PROVIDERS: Record<BillingProviderId, BillingProviderInfo> =
     reads:
       "Your Groundbox usage from Groundbox's own billing: minutes used this month, what each job cost, your spend, and whether Groundbox is holding jobs.",
     costOnly: true,
+  },
+  jog: {
+    token: "API token",
+    tokenUrl: "https://usejog.com/account",
+    tokenHelp:
+      "As an owner of this workspace's account on Jog, open the account's API page, create a token, and paste it. It starts with jog_pat_. Only an owner's token can read billing.",
+    reads:
+      "What Jog charged each day, each job's billed time, and your credit and free minutes left. When your Jog credit runs out, jobs go to the next step in your runner order instead of failing.",
+    githubOrganization: true,
   },
   namespace: {
     token: "Revokable token",

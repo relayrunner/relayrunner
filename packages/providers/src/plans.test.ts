@@ -62,7 +62,7 @@ describe("plans", () => {
     expect(twoVcpuMinute("blacksmith")).toBeCloseTo(0.004);
     expect(twoVcpuMinute("depot")).toBeCloseTo(0.006);
     expect(twoVcpuMinute("boat")).toBeCloseTo(0.0003);
-    expect(twoVcpuMinute("namespace")).toBe(0.006);
+    expect(twoVcpuMinute("namespace")).toBe(0.003);
     expect(twoVcpuMinute("berrybox")).toBe(0.002);
     // Listed runner clouds come from the price list, at a 2 vCPU size.
     expect(twoVcpuMinute("latchkey")).toBe(0.0025);

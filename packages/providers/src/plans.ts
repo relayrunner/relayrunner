@@ -96,8 +96,9 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     note: "A unit minute is 1 vCPU and 2 GB for a minute, so a 2 vCPU Linux runner uses 2 a minute. Windows counts double and macOS ten times, and Windows runners need Team or higher. New accounts get a 30-day trial with no card.",
     platforms: ["x64", "arm", "mac", "win"],
     connectUrl: "https://cloud.namespace.so",
-    // 2 vCPU, 8 GB on the pay-as-you-go Developer plan; minutes inside a paid plan cost a third less.
-    perMinute: 0.006,
+    // Its standard 2 vCPU shape (2x4, 2 unit minutes) on the pay-as-you-go Developer plan; minutes
+    // inside a paid plan cost a third less. https://namespace.so/docs/architecture/compute/machine-shapes
+    perMinute: 0.003,
     trialDays: 30,
     source: "https://namespace.so/pricing",
     checked: "2026-11-29",

@@ -139,6 +139,7 @@ describe("connecting a provider", () => {
       "boat",
       "depot",
       "groundbox",
+      "jog",
       "namespace",
       "ubicloud",
       "warpbuild",
