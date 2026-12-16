@@ -142,10 +142,20 @@ export async function saveUsage(
   db: Db,
   workspaceId: string,
   provider: BillingProviderId,
-  { jobs, days }: Usage,
+  { jobs, days, shapes }: Usage,
   now: Date,
   after: Statement[] = [],
 ) {
+  const shapeTable = schema.providerRunnerShape;
+  // The provider listed every such label, so the ones it no longer has go.
+  const shapeStatements: Statement[] = shapes
+    ? [
+        db.delete(shapeTable).where(byConnection(shapeTable, workspaceId, provider)),
+        ...shapes.map((shape) =>
+          db.insert(shapeTable).values({ workspaceId, provider, ...shape, syncedAt: now }),
+        ),
+      ]
+    : [];
   const statements = [
     ...jobs.map((job) => {
       const { jobId, ...values } = job;
@@ -175,6 +185,7 @@ export async function saveUsage(
           set: { quantity: day.quantity, costUsd: day.costUsd, syncedAt: now },
         }),
     ),
+    ...shapeStatements,
     ...after,
   ];
   for (let i = 0; i < statements.length; i += BATCH) {

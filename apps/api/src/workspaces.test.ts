@@ -522,7 +522,7 @@ describe("skipping runners that stop picking up jobs", () => {
     expect(JSON.parse(logged!.data)).toMatchObject({ provider: "depot", previousUsd: 0 });
 
     // Only priced providers have spend to reset, and only owners and admins reset one.
-    const unpriced = await request(`${workspace.id}/spend-totals/namespace/reset`, jar, "POST");
+    const unpriced = await request(`${workspace.id}/spend-totals/runs-on/reset`, jar, "POST");
     expect(unpriced.status).toBe(404);
     const member = await testing.joinWorkspace(env, workspace.id, "member");
     const denied = await request(`${workspace.id}/spend-totals/depot/reset`, member.cookie, "POST");

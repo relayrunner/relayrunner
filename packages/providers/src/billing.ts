@@ -10,6 +10,7 @@ export const BILLING_PROVIDER_IDS = [
   "depot",
   "groundbox",
   "namespace",
+  "ubicloud",
   "warpbuild",
 ] as const satisfies readonly ProviderId[];
 
@@ -18,11 +19,18 @@ export type BillingProviderId = (typeof BILLING_PROVIDER_IDS)[number];
 export const isBillingProvider = (id: string): id is BillingProviderId =>
   (BILLING_PROVIDER_IDS as readonly string[]).includes(id);
 
-export interface BillingOption {
+/** A setting a connection takes besides the token: one of a few choices, or a typed value. */
+export type BillingOption = {
   key: string;
   label: string;
-  choices: readonly { value: string; label: string }[];
-}
+} & (
+  | { choices: readonly { value: string; label: string }[] }
+  | {
+      /** Required. The value is the pattern's first group, so a pasted URL can carry it. */
+      pattern: RegExp;
+      placeholder: string;
+    }
+);
 
 export interface BillingProviderInfo {
   /** What kind of token to paste, in the provider's own words. */
@@ -50,6 +58,11 @@ export interface BillingProviderInfo {
   limitsOnly?: boolean;
   /** The synced jobs carry what they cost but not how long they ran, so the card names no minutes. */
   costOnly?: boolean;
+  /**
+   * The provider reports a month's total, not each job: the card shows this month's minutes and
+   * spend instead of the last 30 days' jobs.
+   */
+  monthTotals?: boolean;
 }
 
 export const BILLING_PROVIDERS: Record<BillingProviderId, BillingProviderInfo> = {
@@ -106,6 +119,23 @@ export const BILLING_PROVIDERS: Record<BillingProviderId, BillingProviderInfo> =
       },
     ],
   },
+  ubicloud: {
+    token: "Personal access token",
+    tokenUrl: "https://www.ubicloud.com/docs/api-reference/overview#authentication",
+    tokenHelp:
+      "On your Ubicloud project's Tokens page, create a personal access token and paste it. For the project ID, paste the project's console URL or its ID (it starts with pj). The token needs to see billing, which Admin can by default.",
+    reads:
+      "Ubicloud's own invoice for this month so far: runner minutes and what they cost, including the monthly credit and premium runners.",
+    options: [
+      {
+        key: "project",
+        label: "Project ID",
+        pattern: /(?:^|\/project\/)(pj[0-9a-hj-km-np-tv-z]{24})(?:$|[/?#])/,
+        placeholder: "pj…",
+      },
+    ],
+    monthTotals: true,
+  },
   warpbuild: {
     token: "API key",
     tokenUrl: "https://app.warpbuild.com",
@@ -114,9 +144,21 @@ export const BILLING_PROVIDERS: Record<BillingProviderId, BillingProviderInfo> =
   },
 };
 
-/** Each option's first choice, as a provider's defaults. */
+/** Each choice option's first choice, as a provider's defaults. Typed options have none. */
 export function defaultBillingOptions(id: BillingProviderId): Record<string, string> {
   return Object.fromEntries(
-    (BILLING_PROVIDERS[id].options ?? []).map((option) => [option.key, option.choices[0]!.value]),
+    (BILLING_PROVIDERS[id].options ?? []).flatMap((option) =>
+      "choices" in option ? [[option.key, option.choices[0]!.value]] : [],
+    ),
   );
+}
+
+/**
+ * The value a typed option takes from what someone entered, or null when it doesn't fit. A choice
+ * option takes only one of its choices.
+ */
+export function billingOptionValue(option: BillingOption, raw: string): string | null {
+  if ("choices" in option) return option.choices.some((c) => c.value === raw) ? raw : null;
+  const match = option.pattern.exec(raw.trim());
+  return match?.[1] ?? null;
 }

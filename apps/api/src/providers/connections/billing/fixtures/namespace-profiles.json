@@ -1,0 +1,31 @@
+{
+  "profiles": [
+    {
+      "profileId": "prof_1",
+      "spec": {
+        "tag": "Default",
+        "os": "ubuntu-24.04",
+        "instanceShape": {
+          "virtualCpu": 4,
+          "memoryMegabytes": 16384,
+          "machineArch": "amd64",
+          "os": "linux"
+        }
+      }
+    },
+    {
+      "profileId": "prof_2",
+      "spec": {
+        "tag": "ios",
+        "os": "macos-sequoia",
+        "instanceShape": {
+          "virtualCpu": 6,
+          "memoryMegabytes": 14336,
+          "machineArch": "arm64",
+          "os": "macos"
+        }
+      }
+    },
+    { "profileId": "prof_3", "spec": { "tag": "no-shape" } }
+  ]
+}

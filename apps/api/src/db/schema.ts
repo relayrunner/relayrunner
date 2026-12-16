@@ -5,7 +5,7 @@
 import { JOB_LOG_CHOICES, type MachineSharing } from "@relayrunner/activity";
 import { EVALUATION_STATES } from "@relayrunner/api-types";
 import type { JobUsage } from "@relayrunner/machine-protocol";
-import type { HostedProviderId } from "@relayrunner/providers";
+import type { HostedProviderId, NamespaceShape } from "@relayrunner/providers";
 import type {
   ProviderRegion,
   ProviderStatus,
@@ -2107,7 +2107,8 @@ export const providerJobUsage = sqliteTable(
 
 // A connected provider's own daily totals, for providers that report usage per day rather than (or
 // as well as) per job. `unit` says what `quantity` counts, such as "unit_minutes" for Namespace.
-// Replaced on every sync that reads the day, and purged after 90 days.
+// A provider that reports only a month's total (Ubicloud) keeps it as one MONTH_TOTAL_UNIT row on
+// the month's first day. Replaced on every sync that reads the day, and purged after 90 days.
 export const providerDailyUsage = sqliteTable(
   "provider_daily_usage",
   {
@@ -2128,6 +2129,26 @@ export const providerDailyUsage = sqliteTable(
     // The retention purge, across all workspaces.
     index("provider_daily_usage_day_idx").on(table.day),
   ],
+);
+
+// The size behind a runner label that doesn't say it, as a connected provider reports it: each
+// Namespace runner profile (`namespace-profile-<tag>`, lowercase) with its platform and shape.
+// Spend limits price those jobs from it (src/providers/prices/provider-spend.ts). Replaced on
+// every sync that reads them.
+export const providerRunnerShape = sqliteTable(
+  "provider_runner_shape",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    label: text("label").notNull(),
+    platform: text("platform").$type<NamespaceShape["platform"]>().notNull(),
+    vcpus: real("vcpus").notNull(),
+    memoryGb: real("memory_gb").notNull(),
+    syncedAt: integer("synced_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.workspaceId, table.provider, table.label] })],
 );
 
 // Where a workspace sends its CI traces (Settings → Telemetry, src/telemetry): each finished run

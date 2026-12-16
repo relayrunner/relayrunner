@@ -568,6 +568,8 @@ export {
   hasListPrices,
   isRate,
   listRate,
+  namespaceRate,
+  type NamespaceShape,
   type PriceBook,
   priceBook,
   type PricedProvider,
@@ -597,6 +599,7 @@ export {
   type BillingOption,
   type BillingProviderId,
   type BillingProviderInfo,
+  billingOptionValue,
   defaultBillingOptions,
   isBillingProvider,
 } from "./billing.ts";
