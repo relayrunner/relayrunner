@@ -144,7 +144,10 @@ describe("connecting a provider", () => {
       "ubicloud",
       "warpbuild",
     ]);
-    expect(connections[5]).toMatchObject({ connected: false, options: { region: "us" } });
+    expect(connections.find((c) => c.provider === "namespace")).toMatchObject({
+      connected: false,
+      options: { region: "us" },
+    });
   });
 
   test("an owner saves a token that works: encrypted, hinted, never returned, and synced", async () => {
