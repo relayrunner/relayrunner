@@ -49,6 +49,7 @@ export const SIDEBAR = [
       "docs/providers/provider-api",
       // An Astro page, not a docs file: ApiReference.astro renders the Provider API spec there.
       { label: "Provider API reference", link: "/docs/providers/api" },
+      "docs/providers/price-file",
     ],
   },
   // Collapsed groups start closed, but the one holding the current page always opens.

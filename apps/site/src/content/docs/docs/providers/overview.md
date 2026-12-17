@@ -14,16 +14,16 @@ You can offer one or both. A service that does both shows up once in the dashboa
 
 ## Side by side
 
-|                           | On the customer's own account                                                             | On demand                                                                                                    |
-| ------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| **Who has the account**   | The customer, with you.                                                                   | RelayRunner, with you. The customer needs none.                                                              |
-| **Who pays you**          | The customer, on your plan, credits and discounts.                                        | RelayRunner, from a monthly invoice.                                                                         |
-| **How a job reaches you** | The job's `runs-on` gets one of your labels, and your GitHub App picks it up.             | RelayRunner calls `POST /v1/runners` with a one-job JIT runner config.                                       |
-| **What you build**        | Nothing new. Optionally, a read-only usage API so customers see what they paid.           | Four HTTPS endpoints: start, status, cancel and usage.                                                       |
-| **What you publish**      | Your labels and list prices, in a [version 1 price file](/docs/providers/publish-prices). | Your rates, shapes and billing rules, in a [version 2 price file](/docs/providers/publish-prices#version-2). |
-| **Who starts the runner** | Your service, when GitHub sends your App the job.                                         | Your service, when RelayRunner calls your API.                                                               |
-| **What customers set up** | Install your GitHub App and add your step to their runner order.                          | Add your step to their runner order.                                                                         |
-| **Dashboard cost**        | An estimate at your list price, or your real bill if they connect a usage token.          | What RelayRunner charges them, from the usage you report.                                                    |
+|                           | On the customer's own account                                                             | On demand                                                                                      |
+| ------------------------- | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| **Who has the account**   | The customer, with you.                                                                   | RelayRunner, with you. The customer needs none.                                                |
+| **Who pays you**          | The customer, on your plan, credits and discounts.                                        | RelayRunner, from a monthly invoice.                                                           |
+| **How a job reaches you** | The job's `runs-on` gets one of your labels, and your GitHub App picks it up.             | RelayRunner calls `POST /v1/runners` with a one-job JIT runner config.                         |
+| **What you build**        | Nothing new. Optionally, a read-only usage API so customers see what they paid.           | Four HTTPS endpoints: start, status, cancel and usage.                                         |
+| **What you publish**      | Your labels and list prices, in a [version 1 price file](/docs/providers/publish-prices). | Your rates, shapes and billing rules, in a [version 2 price file](/docs/providers/price-file). |
+| **Who starts the runner** | Your service, when GitHub sends your App the job.                                         | Your service, when RelayRunner calls your API.                                                 |
+| **What customers set up** | Install your GitHub App and add your step to their runner order.                          | Add your step to their runner order.                                                           |
+| **Dashboard cost**        | An estimate at your list price, or your real bill if they connect a usage token.          | What RelayRunner charges them, from the usage you report.                                      |
 
 ## On the customer's own account
 

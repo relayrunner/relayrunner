@@ -23,7 +23,7 @@ You also publish a version 2 price file, which says what you run, what it costs,
 The same contract is published as machine-readable files you can generate a server or tests from:
 
 - [OpenAPI 3.1 spec](https://relayrunner.dev/schemas/provider-api-v1.openapi.json) for the four endpoints, with an example of each request and answer.
-- [Price file JSON Schema](https://relayrunner.dev/schemas/runner-prices.json) for versions 1 and 2 of the price file.
+- [Price file JSON Schema](https://relayrunner.dev/schemas/runner-prices.json) for versions 1 and 2 of the price file. The [price file reference](/docs/providers/price-file) explains version 2 field by field.
 
 For a working example, [relayrunner/mock-provider](https://github.com/relayrunner/mock-provider) implements the whole contract on Cloudflare Workers and Containers. It's the provider RelayRunner tests against, and it passes the [conformance check](#check-your-implementation).
 
@@ -85,11 +85,11 @@ Publish your rates at `/.well-known/runner-prices.json` in version 2 of the [pri
 }
 ```
 
-- `api` says you take jobs through the Provider API. `spec_version` is the minor version you speak. `usage_final_within_seconds` is your finality deadline: how long after a lease ends its usage turns `final`, at most 86400, and 3600 when left out. `max_runtime_seconds` is the longest lease you run.
-- A routed rate's `minimum_seconds` can be at most 300, and its `increment_seconds` at most 60.
-- `unit` is one of `machine_hour`, `machine_second`, `vcpu_hour`, `vcpu_second`, `gib_hour`, `gib_second`, `gib_month`, `gb`, `each` or `month`. Version 1 routes `machine`, `cpu` and `memory` rows priced per `fixed` or `allocated` unit, scoped to a lease.
-- RelayRunner skips a row it can't use, such as one with an item it doesn't route yet, and reads the rest.
-- A price increase needs a `from` day at least 7 days after RelayRunner first reads it.
+- `api` says you take jobs through the Provider API: the minor version you speak, your finality deadline, and the longest lease you run.
+- Each row prices one item of a rate per unit, such as a machine-hour, with the machine's shape and your minimum and increment. A routed rate's `minimum_seconds` can be at most 300, and its `increment_seconds` at most 60.
+- Publish a `machine` row for each machine you offer. RelayRunner picks a lease's machine from them.
+
+The [price file reference](/docs/providers/price-file) defines every field and lists the values RelayRunner reads today.
 
 ### Start a runner
 
