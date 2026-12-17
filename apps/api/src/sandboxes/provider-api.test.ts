@@ -33,7 +33,6 @@ const spec: SandboxSpec = {
   runId: 99,
   runAttempt: 2,
 };
-const ACCEPT = { accept: ["mock-2vcpu-linux", "mock-4vcpu-linux"] };
 
 const account: ProviderApiAccount = {
   provider: "mock",
@@ -94,8 +93,6 @@ describe("newRequestId", () => {
   });
 });
 
-const accept = ["mock-2vcpu-linux", "mock-4vcpu-linux"];
-
 describe("startBody", () => {
   it("sends the shape and the GitHub runner, never rates or a billing object", () => {
     const body = startBody(
@@ -126,35 +123,26 @@ const accepted = (over: Record<string, unknown> = {}) => ({
   lease_id: "lse-1",
   customer: "cus-abc",
   status: "starting",
-  rates: [{ item: "machine", rate: "mock-4vcpu-linux", allocated: "1" }],
   provider_ref: "vm_1",
   accepted_at: "2026-12-16T00:00:01Z",
   ...over,
 });
 
 describe("startOutcome", () => {
-  it("refuses a rate other than the cheapest row that fits, when we know it", () => {
-    expect(startOutcome(202, accepted(), accept, ["mock-4vcpu-linux"])).toMatchObject({ ok: true });
-    expect(startOutcome(202, accepted(), accept, ["mock-2vcpu-linux"])).toMatchObject({
-      ok: false,
-      message: expect.stringContaining("cheapest row that fits"),
+  it("accepts a 202 without a rate: the lease is priced before the provider is asked", () => {
+    expect(startOutcome(202, accepted())).toEqual({
+      ok: true,
+      providerRef: "vm_1",
+      acceptedAt: "2026-12-16T00:00:01Z",
     });
+    // A provider still on the earlier draft may name rates: they're ignored.
+    const older = accepted({ rates: [{ item: "machine", rate: "other", allocated: "1" }] });
+    expect(startOutcome(202, older)).toMatchObject({ ok: true });
   });
 
   it.each([
-    [202, accepted(), { ok: true, rate: "mock-4vcpu-linux", allocated: "1", providerRef: "vm_1" }],
-    [202, { status: "starting" }, { ok: false, reason: "error" }],
-    [202, accepted({ rates: [{ item: "machine", rate: "other", allocated: "1" }] }), { ok: false }],
-    [
-      202,
-      accepted({ rates: [{ item: "cpu", rate: "mock-4vcpu-linux", allocated: "4" }] }),
-      { ok: false },
-    ],
-    [
-      202,
-      accepted({ rates: [{ item: "machine", rate: "mock-4vcpu-linux", allocated: 1 }] }),
-      { ok: false },
-    ],
+    [202, accepted(), { ok: true, providerRef: "vm_1" }],
+    [202, null, { ok: true, providerRef: null, acceptedAt: null }],
     [503, { error: { code: "unavailable", outcome: "failed" } }, { ok: false, reason: "full" }],
     [429, null, { ok: false, reason: "full" }],
     [422, { error: { code: "unsupported", outcome: "failed" } }, { ok: false, reason: "error" }],
@@ -163,15 +151,13 @@ describe("startOutcome", () => {
     [403, { error: { code: "forbidden", outcome: "failed" } }, { ok: false, reason: "auth" }],
     [500, null, { ok: false, reason: "error" }],
   ])("maps %i", (status, body, expected) => {
-    expect(startOutcome(status, body, accept)).toMatchObject(expected);
+    expect(startOutcome(status, body)).toMatchObject(expected);
   });
 
   it("names the provider's detail code, else its code", () => {
-    const detail = startOutcome(
-      422,
-      { error: { code: "unsupported", outcome: "failed", detail_code: "image_unavailable" } },
-      accept,
-    );
+    const detail = startOutcome(422, {
+      error: { code: "unsupported", outcome: "failed", detail_code: "image_unavailable" },
+    });
     expect(!detail.ok && detail.message).toContain("image_unavailable");
   });
 });
@@ -211,11 +197,9 @@ describe("apiError", () => {
 describe("startRunner", () => {
   it("sends the key and the request id as the idempotency key", async () => {
     const { calls, fetcher } = fake(json(202, accepted()));
-    const result = await startRunner(account, spec, { fetcher, requestId: "req_1", ...ACCEPT });
+    const result = await startRunner(account, spec, { fetcher, requestId: "req_1" });
     expect(result.outcome).toEqual({
       ok: true,
-      rate: "mock-4vcpu-linux",
-      allocated: "1",
       providerRef: "vm_1",
       acceptedAt: "2026-12-16T00:00:01Z",
     });
@@ -228,7 +212,7 @@ describe("startRunner", () => {
 
   it("retries once with the same request id when the first try drops", async () => {
     const { calls, fetcher } = fake(new Error("reset"), json(202, accepted()));
-    const result = await startRunner(account, spec, { fetcher, requestId: "req_1", ...ACCEPT });
+    const result = await startRunner(account, spec, { fetcher, requestId: "req_1" });
     expect(result.outcome.ok).toBe(true);
     expect(calls).toHaveLength(2);
     expect(calls.map((c) => (c.init.headers as Record<string, string>)["idempotency-key"])).toEqual(
@@ -313,7 +297,7 @@ describe("reads and cancel", () => {
     const usage = {
       lease_id: "req_1",
       status: "final",
-      lines: [{ item: "machine", rate: "r", quantity: "384", unit: "machine_second" }],
+      lines: [{ item: "machine", quantity: "384", unit: "machine_second" }],
     };
     const { calls, fetcher } = fake(
       json(200, usage),

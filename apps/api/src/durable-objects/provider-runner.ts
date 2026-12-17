@@ -394,16 +394,20 @@ export class ProviderRunner extends DurableObject<Env> {
       runAttempt: job.runAttempt,
       runnerName,
     };
-    // The provider must serve the lease at its cheapest price-file row that fits the shape. When
-    // its price file can't be read quickly, any rate we can buy and sell is taken instead.
+    // The lease is priced at the provider's cheapest price-file row that fits the shape, picked
+    // before asking: the provider names no rate. No readable price file, no lease.
     const shapes = await providerRowShapes(db, job.provider, fetch, EXPECTED_READ_MS).catch(
       () => null,
     );
-    const expected = shapes
-      ? cheapestFit(job.provider, dayOf(new Date(startedAt)), shapes, leaseShape(job))
-      : null;
-    if (expected?.length === 0)
-      return { ok: false, refused: { outcome: "cannot_serve", code: "no_fitting_rate" } };
+    if (!shapes) {
+      log.warn("provider_api.no_price", "couldn't read the provider's price file", {
+        provider: job.provider,
+        label: job.label,
+      });
+      return { ok: false, refused: { outcome: "failed", code: "no_price" } };
+    }
+    const rate = cheapestFit(job.provider, dayOf(new Date(startedAt)), shapes, leaseShape(job))[0];
+    if (!rate) return { ok: false, refused: { outcome: "cannot_serve", code: "no_fitting_rate" } };
     // The lease's money is set aside before anything starts, so the provider is never asked for a
     // runner the workspace can't pay for. A route's first request takes the hold its pick placed.
     const hold = await this.leaseHold(job, requestId, startedAt, !!queued);
@@ -451,10 +455,7 @@ export class ProviderRunner extends DurableObject<Env> {
     const state = (await this.read()) ?? { job, requests: [] };
     await this.write({ ...state, requests: [...state.requests, request] });
 
-    const { answer, outcome } = await startRunner(account, spec, {
-      requestId,
-      ...(expected && { expected }),
-    });
+    const { answer, outcome } = await startRunner(account, spec, { requestId });
     const answeredAt = Date.now();
     const waitMs = answeredAt - startedAt;
     if (outcome.ok) {
@@ -463,14 +464,14 @@ export class ProviderRunner extends DurableObject<Env> {
       const acceptedAt = Math.min(Math.max(said, startedAt), answeredAt);
       await updateRequest(db, requestId, {
         state: "accepted",
-        rate: outcome.rate,
+        rate,
         answeredAt: new Date(answeredAt),
       });
       await this.patch(requestId, (current) =>
         current.phase === "starting"
           ? {
               phase: "waiting",
-              rate: outcome.rate,
+              rate,
               acceptedAt,
               deadlineAt: answeredAt + ONLINE_DEADLINE_MS,
               busyTries: 0,
@@ -479,11 +480,11 @@ export class ProviderRunner extends DurableObject<Env> {
       );
       log.info("provider_api.start", "provider accepted a runner", {
         ...ids(job, request),
-        rate: outcome.rate,
+        rate,
         late: !!queued,
         waitMs,
       });
-      return { ok: true, rate: outcome.rate };
+      return { ok: true, rate };
     }
     const refused = startRefusal(answer?.status ?? null, answer?.body ?? null);
     await updateRequest(db, requestId, {
@@ -773,15 +774,11 @@ export class ProviderRunner extends DurableObject<Env> {
         usage,
       });
     if (reported?.ignored)
-      log.warn(
-        "provider_api.rate_mismatch",
-        "usage has lines at a rate the provider didn't accept",
-        {
-          ...ids(job, request),
-          acceptedRate: request.rate,
-          ignored: reported.ignored,
-        },
-      );
+      log.warn("provider_api.usage_ignored", "usage has lines RelayRunner doesn't price", {
+        ...ids(job, request),
+        rate: request.rate,
+        ignored: reported.ignored,
+      });
     const late = !reported && sinceDone >= finalWithinMs + USAGE_GRACE_MS;
     // We pay at most the cheapest price-file rate that fits the lease's shape, whichever rate the
     // provider served it at. No fitting row at all means the usage isn't owed.

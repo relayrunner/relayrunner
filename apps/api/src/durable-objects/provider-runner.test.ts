@@ -100,14 +100,23 @@ const queued = {
   queuedAt: 1,
 };
 const rate = "mock-2vcpu-linux";
-const usage = (status: "final" | "accruing", seconds: number, at = rate) => ({
+const usage = (status: "final" | "accruing", seconds: number, item = "machine") => ({
   status,
-  lines: [{ item: "machine", rate: at, quantity: String(seconds), unit: "machine_second" }],
+  lines: [{ item, quantity: String(seconds), unit: "machine_second" }],
 });
+// Price-file machine rows by rate, each with this many cpus (and 4 GiB per cpu).
+const shapes = (rows: Record<string, number>) =>
+  new Map(
+    Object.entries(rows).map(([r, cpus]) => [
+      r,
+      { os: "linux", arch: "x64", cpus, memoryGib: cpus * 4 },
+    ]),
+  );
+const MOCK_ROWS = { [rate]: 2, "mock-4vcpu-linux": 4 };
 const finalUsage = usage("final", 90);
 const accepted = {
   answer: { status: 202, body: {} },
-  outcome: { ok: true, rate, allocated: "1", providerRef: null, acceptedAt: null },
+  outcome: { ok: true, providerRef: null, acceptedAt: null },
 };
 const noAnswer = {
   answer: null,
@@ -144,7 +153,7 @@ describe("ProviderRunner", () => {
     api.cancelRunner.mockResolvedValue("cancelled");
     api.runnerUsage.mockResolvedValue(finalUsage);
     api.providerApiTerms.mockResolvedValue(null);
-    api.providerRowShapes.mockResolvedValue(null);
+    api.providerRowShapes.mockResolvedValue(shapes(MOCK_ROWS));
     receipts.fail = 0;
     purchases.fail = 0;
     api.runnerStatus.mockResolvedValue("running");
@@ -487,30 +496,24 @@ describe("ProviderRunner", () => {
       expect((await receipts_())[0]!.amountMicros).toBeLessThanOrEqual(held());
     });
 
-    test("lines at a rate the provider didn't accept aren't owed", async () => {
-      api.runnerUsage.mockResolvedValue(usage("final", 90, "mock-4vcpu-linux"));
+    test("lines of another item aren't owed", async () => {
+      api.runnerUsage.mockResolvedValue(usage("final", 90, "cpu"));
       await runToUsage();
       expect(await receipts_()).toEqual([
         expect.objectContaining({ rate, billedSeconds: 0, amountMicros: 0 }),
       ]);
     });
 
-    const shapes = (rows: Record<string, number>) =>
-      new Map(
-        Object.entries(rows).map(([r, cpus]) => [
-          r,
-          { os: "linux", arch: "x64", cpus, memoryGib: cpus * 4 },
-        ]),
-      );
-
-    test("a start asks for the cheapest row that fits the shape", async () => {
-      api.providerRowShapes.mockResolvedValue(shapes({ [rate]: 2, "mock-4vcpu-linux": 4 }));
+    test("a start is priced at the cheapest row that fits the shape", async () => {
+      api.providerRowShapes.mockResolvedValue(shapes({ "mock-4vcpu-linux": 4, [rate]: 2 }));
       await start();
-      expect(api.startRunner).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.anything(),
-        expect.objectContaining({ expected: [rate] }),
-      );
+      expect(await row()).toMatchObject({ state: "accepted", rate });
+    });
+
+    test("a start whose price file can't be read is refused before the provider is asked", async () => {
+      api.providerRowShapes.mockResolvedValue(null);
+      await start();
+      expect(api.startRunner).not.toHaveBeenCalled();
     });
 
     test("a start no row fits is refused before the provider is asked", async () => {
@@ -528,13 +531,10 @@ describe("ProviderRunner", () => {
       expect(await purchases_()).toEqual([]);
     });
 
-    test("a lease served at a pricier rate settles at the cheapest rate that fits", async () => {
-      api.startRunner.mockResolvedValue({
-        ...accepted,
-        outcome: { ...accepted.outcome, rate: "mock-4vcpu-linux" },
-      });
-      api.runnerUsage.mockResolvedValue(usage("final", 90, "mock-4vcpu-linux"));
-      api.providerRowShapes.mockResolvedValue(shapes({ [rate]: 2, "mock-4vcpu-linux": 4 }));
+    test("a lease priced at a row a cheaper one now fits settles at the cheaper one", async () => {
+      api.providerRowShapes
+        .mockResolvedValueOnce(shapes({ "mock-4vcpu-linux": 4 }))
+        .mockResolvedValue(shapes(MOCK_ROWS));
       await runToUsage();
       expect(await receipts_()).toEqual([
         expect.objectContaining({

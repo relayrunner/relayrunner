@@ -50,9 +50,10 @@ const time = (value: string | null | undefined) => {
 const MACHINE_UNITS: Record<string, bigint> = { machine_second: 1n, machine_hour: 3600n };
 
 /**
- * A final usage report's facts for the rate the provider accepted, or null when it isn't one
- * RelayRunner can charge from. Only lines at the accepted rate, in a machine unit, are owed; the
- * rest are left out and returned as `ignored` to log. A final report with no lines owes nothing.
+ * A final usage report's facts at the lease's rate (the row RelayRunner picked before asking), or
+ * null when it isn't one RelayRunner can charge from. Only machine lines in a machine unit are
+ * owed; the rest are left out and returned as `ignored` to log. A final report with no lines owes
+ * nothing.
  */
 export function finalUsage(
   usage: RunnerUsage | null,
@@ -67,7 +68,7 @@ export function finalUsage(
     const units = decimalUnits(line?.quantity);
     const per = MACHINE_UNITS[line?.unit];
     if (units === null) return null;
-    if (line.rate !== rate || line.item !== "machine" || !per) {
+    if (line.item !== "machine" || !per) {
       ignored++;
       continue;
     }

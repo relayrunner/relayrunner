@@ -99,16 +99,8 @@ describe("Provider API v1 OpenAPI file", () => {
   });
 
   it("shows answers our client reads the way the guide says", () => {
-    const accepted = startOutcome(202, example("POST /runners 202"), [
-      "example-4vcpu-ubuntu-2404",
-      "example-8vcpu-ubuntu-2404",
-    ]);
-    expect(accepted).toMatchObject({
-      ok: true,
-      rate: "example-4vcpu-ubuntu-2404",
-      allocated: "1",
-      providerRef: "vm-8812",
-    });
+    const accepted = startOutcome(202, example("POST /runners 202"));
+    expect(accepted).toMatchObject({ ok: true, providerRef: "vm-8812" });
 
     const usage = finalUsage(
       example("GET /runners/{lease_id}/usage 200") as RunnerUsage,
