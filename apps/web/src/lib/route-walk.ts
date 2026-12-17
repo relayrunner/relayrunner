@@ -3,6 +3,7 @@ import {
   accessText,
   fullText,
   minutesText,
+  minutesUnknownText,
   notSharedText,
   usedPercent,
   heldText,
@@ -67,6 +68,10 @@ function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
         ? `${minutes.account || "this workspace"} near its ${kind} limit`
         : `near the ${kind} limit`;
     }
+    case "minutes_unknown":
+      return key === "github"
+        ? "GitHub minutes unknown, strict limit"
+        : `free ${RUNNER_LABELS[key]} minutes unknown, strict limit`;
     case "machine_paused":
       return pausedText(paused);
     case "machine_not_shared":
@@ -135,6 +140,8 @@ function longSkip(walk: RouteWalk, step: SkippedStep): string {
     case "minutes_limit":
     case "minutes_runway":
       return minutesText(reason, minutes, key);
+    case "minutes_unknown":
+      return minutesUnknownText(step.unknownMinutes, key);
     case "machine_paused": {
       const labels = machineLabels(walk);
       const fits = labels ? `with ${labels}` : "that fits";

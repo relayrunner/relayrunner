@@ -1126,8 +1126,9 @@ function Slots({ machines, runners }: { machines: Machine[] | null; runners?: Ma
  */
 type Cap =
   | { kind: "free" }
-  | { kind: "zero" }
-  | { kind: "percent"; percent: number }
+  // `strict`: the step also passes jobs on while its minutes can't be read.
+  | { kind: "zero"; strict?: true }
+  | { kind: "percent"; percent: number; strict?: true }
   | { kind: "usd"; usd: number; once?: true }
   | { kind: "none" };
 
@@ -1135,8 +1136,8 @@ function capOf(step: RunnerStep): Cap {
   if (step.key === "machine") return { kind: "free" };
   if ("limit" in step && step.limit)
     return step.limit.percent >= 100
-      ? { kind: "zero" }
-      : { kind: "percent", percent: step.limit.percent };
+      ? { kind: "zero", strict: step.limit.strict }
+      : { kind: "percent", percent: step.limit.percent, strict: step.limit.strict };
   if ("spendLimit" in step && step.spendLimit) {
     const { usd, once } = step.spendLimit;
     return { kind: "usd", usd, once };
@@ -1150,8 +1151,10 @@ function withCap(step: HostedStep | Extract<RunnerStep, { key: "github" }>, cap:
     key: step.key,
     ...(step.skipped ? { skipped: true as const } : {}),
   };
-  if (cap.kind === "zero") return { ...base, limit: { percent: 100 } } as RunnerStep;
-  if (cap.kind === "percent") return { ...base, limit: { percent: cap.percent } } as RunnerStep;
+  const strict = "strict" in cap && cap.strict ? { strict: true as const } : {};
+  if (cap.kind === "zero") return { ...base, limit: { percent: 100, ...strict } } as RunnerStep;
+  if (cap.kind === "percent")
+    return { ...base, limit: { percent: cap.percent, ...strict } } as RunnerStep;
   if (cap.kind === "usd")
     return { ...base, spendLimit: { usd: cap.usd, ...(cap.once && { once: true }) } } as RunnerStep;
   return base as RunnerStep;
@@ -1162,8 +1165,9 @@ type HostedStep = Exclude<RunnerStep, { key: "machine" | "github" }>;
 /** A cap as its cell reads: "$0", "$10", "80% of min", or "Free" for Self-hosted. */
 function capLabel(cap: Cap) {
   if (cap.kind === "free") return "Free";
-  if (cap.kind === "zero") return "$0";
-  if (cap.kind === "percent") return `${cap.percent}% of min`;
+  const strict = "strict" in cap && cap.strict ? " · strict" : "";
+  if (cap.kind === "zero") return `$0${strict}`;
+  if (cap.kind === "percent") return `${cap.percent}% of min${strict}`;
   if (cap.kind === "usd") return `$${cap.usd.toLocaleString("en-US")}${cap.once ? " total" : ""}`;
   return "Unlimited";
 }
@@ -1311,6 +1315,9 @@ function CapMenu({
   // GitHub-hosted spend is its monthly bill, so it has no one-time limit.
   const canOnce = options.usd && step.key !== "github";
   const once = cap.kind === "usd" && cap.once === true;
+  // A minutes limit can be strict: no count, no jobs.
+  const minutesCap = cap.kind === "zero" || cap.kind === "percent";
+  const strict = minutesCap && cap.strict === true;
   const usdCap = (amount: number, oneTime = once): Cap => ({
     kind: "usd",
     usd: amount,
@@ -1323,7 +1330,7 @@ function CapMenu({
     setText(raw);
     const value = Number.parseInt(raw, 10);
     if (Number.isNaN(value)) return;
-    if (value === 0 && options.zero.allowed) onPick({ kind: "zero" });
+    if (value === 0 && options.zero.allowed) onPick({ kind: "zero", strict: strict || undefined });
     else if (value >= 1 && options.usd) onPick(usdCap(Math.min(100_000, value)));
   }
   const chip = (
@@ -1401,7 +1408,7 @@ function CapMenu({
             "$0",
             () => {
               setText("0");
-              onPick({ kind: "zero" });
+              onPick({ kind: "zero", strict: strict || undefined });
             },
             "zero",
           )}
@@ -1429,6 +1436,17 @@ function CapMenu({
           "none",
         )}
       </div>
+      {minutesCap && (
+        <label className="flex items-center gap-2 text-xs">
+          <input
+            type="checkbox"
+            className="size-3.5 accent-[var(--color-go)]"
+            checked={strict}
+            onChange={(event) => onPick({ ...cap, strict: event.target.checked || undefined })}
+          />
+          Skip {label} while its usage can't be read
+        </label>
+      )}
       {once && <SpendReset spent={total} onReset={onResetSpend} />}
       {options.soon && (
         <span className="flex items-center gap-2 text-xs text-muted-foreground">

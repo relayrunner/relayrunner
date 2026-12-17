@@ -347,7 +347,7 @@ async function limitsReached(db: Db, workspaceId: string, week: Window): Promise
         eq(decisions.workspaceId, workspaceId),
         gte(decisions.createdAt, new Date(week.from)),
         lt(decisions.createdAt, new Date(week.to)),
-        sql`${reason} in ('minutes_limit', 'minutes_runway', 'spend_limit', 'start_limit')`,
+        sql`${reason} in ('minutes_limit', 'minutes_runway', 'minutes_unknown', 'spend_limit', 'start_limit')`,
       ),
     )
     .groupBy(sql`1`, sql`2`)

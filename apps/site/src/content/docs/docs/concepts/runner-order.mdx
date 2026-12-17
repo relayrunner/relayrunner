@@ -79,6 +79,12 @@ A Blacksmith step can be capped at a share of Blacksmith's 3,000 free minutes a 
 
 Until the first sync, or if Blacksmith stops accepting the token, the cap never blocks and the Router page says so. Put a step after it, such as your machines, GitHub-hosted or Blacksmith again with no cap, for the jobs past it.
 
+## Strict minutes limits
+
+A minutes limit normally lets jobs through while RelayRunner can't read the usage it checks: before the first read, after a read fails, or while a provider isn't connected. That keeps CI moving, but jobs can then run past a limit you meant to keep.
+
+To pass jobs on instead, make the limit strict: open the step's cap on the **Router** page and check the box to skip it while its usage can't be read, or add `:strict` to the step in the CLI, such as `github:80%:strict`. A strict step also passes jobs on when its usage was last read more than 6 hours ago, such as when Blacksmith's hourly sync stops. Jobs then go to the next step, and when no step takes them, the relay fails with the reason. The step takes jobs again once a fresh count shows room under the limit.
+
 ## Checklane's free minutes
 
 A Checklane step can be capped at a share of Checklane's 3,000 free minutes a month, such as 90%. There's nothing to connect: RelayRunner counts them from the Checklane jobs it sees finish on the job's GitHub account, at Checklane's list price, in the 2-vCPU minutes Checklane counts its free minutes in, so a 4-vCPU minute uses two. That includes jobs that didn't go through a relay, in every repo the RelayRunner App is installed on. Jobs in other repos aren't seen, so the count can run a little behind Checklane's.

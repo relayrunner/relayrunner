@@ -1,6 +1,6 @@
 // How a skipped step's machines and minutes read, shared by the Router's failure message (the API)
 // and the Activity page's explanations (the dashboard).
-import { RUNNER_LABELS, type RunnerKey } from "@relayrunner/runner-order";
+import { RUNNER_LABELS, type RunnerKey, STALE_MINUTES_HOURS } from "@relayrunner/runner-order";
 import type { FullMachine, MinutesUsage, NotSharedMachine } from "./events.ts";
 
 /** "a, b and c". */
@@ -39,6 +39,22 @@ const count = (n: number) => Math.round(n).toLocaleString("en-US");
 /** 82, for 1,640 of 2,000 minutes. */
 export const usedPercent = (minutes: Pick<MinutesUsage, "usedMinutes" | "quotaMinutes">) =>
   Math.floor((minutes.usedMinutes / minutes.quotaMinutes) * 100);
+
+/**
+ * Why a strict minutes limit skipped its step: "relayrunner's included minutes can't be read yet,
+ * so the strict limit skips GitHub-hosted until they are", or "… were last read over 6 hours ago,
+ * so the strict limit skips Blacksmith until they're read again".
+ */
+export function minutesUnknownText(
+  unknown: { account: string; readAt: string | null } | undefined,
+  key: RunnerKey = "github",
+): string {
+  const kind = key === "github" ? "included minutes" : `free ${RUNNER_LABELS[key]} minutes`;
+  const who = unknown?.account ? `${unknown.account}'s` : "this workspace's";
+  return unknown?.readAt
+    ? `${who} ${kind} were last read over ${STALE_MINUTES_HOURS} hours ago, so the strict limit skips ${RUNNER_LABELS[key]} until they're read again`
+    : `${who} ${kind} can't be read yet, so the strict limit skips ${RUNNER_LABELS[key]} until they are`;
+}
 
 /**
  * "relayrunner has used 1,640 of its 2,000 included minutes (82%), past the 80% limit", or for

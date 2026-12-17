@@ -227,7 +227,7 @@ const COMMANDS: &[Command] = &[
             ("--yes", "Save or reset without asking for confirmation"),
             (
                 "<step>",
-                "Use provider[:cap][:skip], such as github:80% or runloft:$5:skip. Caps use N% or $N in whole numbers; the API checks provider support and ranges. Use machine for both kinds of self-hosted runner, or machine:personal and machine:shared, each optionally followed by :skip. Include each kind at most once. Quote steps containing $.",
+                "Use provider[:cap][:once|:strict][:skip], such as github:80%, github:80%:strict or runloft:$5:skip. Caps use N% or $N in whole numbers; :once makes a $N cap a one-time limit, and :strict makes an N% cap skip the step while its usage can't be read; the API checks provider support and ranges. Use machine for both kinds of self-hosted runner, or machine:personal and machine:shared, each optionally followed by :skip. Include each kind at most once. Quote steps containing $.",
             ),
         ],
     ),

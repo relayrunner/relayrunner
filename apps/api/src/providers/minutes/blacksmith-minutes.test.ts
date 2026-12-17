@@ -107,6 +107,7 @@ describe("blacksmithMinutes", () => {
       burnRatePerHour: 60,
       cycleStart: "2026-11-01T00:00:00.000Z",
       syncedAt: new Date(now - hour).toISOString(),
+      readAt: new Date(now - hour).toISOString(),
     });
   });
 

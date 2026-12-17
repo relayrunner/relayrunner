@@ -107,6 +107,15 @@ export const FREE_MINUTES: Record<FreeMinutesProvider, number> = {
 /** A step's minutes limit, if it's a provider that takes one and has one. */
 export const minutesLimitOf = (step: RunnerStep) => ("limit" in step ? step.limit : undefined);
 
+/**
+ * Whether a step's minutes limit is strict: it also passes jobs on while the usage is unknown or
+ * older than STALE_MINUTES_HOURS.
+ */
+export const isStrictLimit = (step: RunnerStep) => minutesLimitOf(step)?.strict === true;
+
+/** How old a minutes count may be before a strict limit stops trusting it. */
+export const STALE_MINUTES_HOURS = 6;
+
 /** How the dashboard names each provider. */
 export const RUNNER_LABELS = byRunnerKey((key) =>
   key === "machine" ? "Self-hosted" : key === "github" ? "GitHub-hosted" : PROVIDERS[key].name,
@@ -180,6 +189,7 @@ export function stepText(step: RunnerStep) {
   const limited = ("limit" in step && step.limit) || ("spendLimit" in step && step.spendLimit);
   const notes = [
     ...(limited ? [ruleText(step).toLowerCase()] : []),
+    ...(isStrictLimit(step) ? ["skipped while usage is unknown"] : []),
     ...(step.skipped ? ["turned off"] : []),
   ];
   return notes.length ? `${label} (${notes.join(", ")})` : label;

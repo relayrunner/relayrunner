@@ -75,6 +75,10 @@ export const SKIP_REASONS = [
   // A GitHub step with a minutes limit: under the limit, but fewer quota minutes are left than
   // about two hours of the account's recent burn, which billing's lag could use up (#117).
   "minutes_runway",
+  // A step with a strict minutes limit: the usage it checks couldn't be read, or its last read is
+  // more than STALE_MINUTES_HOURS old, so the step passes the job on rather than guess (in the
+  // step's `unknownMinutes`).
+  "minutes_unknown",
   // A hosted provider's runner type that stopped picking up jobs: its last few jobs waited with no
   // runner, so the Router skips it until a trial job starts (apps/api/src/routing/provider-health.ts).
   "provider_unhealthy",
@@ -146,6 +150,7 @@ export const MOVE_REASONS: Record<SkipReason, MoveReason | null> = {
   not_provider_label: null,
   minutes_limit: "limit",
   minutes_runway: "limit",
+  minutes_unknown: "limit",
   provider_unhealthy: "unhealthy",
   machine_unhealthy: "machines",
   spend_limit: "limit",
@@ -306,6 +311,9 @@ export const RouteWalk = z.object({
       full: z.array(FullMachine).optional(),
       // minutes_limit and minutes_runway: the job's GitHub account and its usage at the pick.
       minutes: MinutesUsage.optional(),
+      // minutes_unknown: whose usage a strict limit couldn't read (blank when it never was), and
+      // when it was last read (ISO), if ever.
+      unknownMinutes: z.object({ account: z.string(), readAt: z.string().nullable() }).optional(),
       // spend_limit: the job's account's spend on the provider this month.
       spend: SpendUsage.optional(),
       // start_limit: the plan window with no job starts left.

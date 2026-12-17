@@ -67,6 +67,8 @@ export async function blacksmithMinutes(
     burnRatePerHour: null,
     cycleStart: month.toISOString(),
     syncedAt: connection?.lastSyncedAt?.toISOString() ?? null,
+    // A strict limit stops trusting the count once the hourly sync falls behind.
+    readAt: connection?.lastSyncedAt?.toISOString() ?? null,
   };
   if (!connection) return { ...base, status: "not_available", reason: "not_connected" };
   if (connection.failure === "token_rejected")

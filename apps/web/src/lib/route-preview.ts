@@ -10,6 +10,8 @@ import { type HostedProviderId, isSandboxProvider } from "@relayrunner/providers
 import {
   isOneTimeLimit,
   isFreeMinutesProvider,
+  isStrictLimit,
+  STALE_MINUTES_HOURS,
   MACHINE_RUNNER_NOUNS,
   machineRunnersOf,
   machineStepLabel,
@@ -132,6 +134,17 @@ function minutesVerdict(
 }
 
 const APP_MISSING = "Skipped · app not installed";
+const USAGE_UNKNOWN = "Skipped · usage unknown";
+
+/**
+ * Like the Router's minutesCheck: a strict limit doesn't trust a count read more than
+ * STALE_MINUTES_HOURS ago, or one never read.
+ */
+const staleRead = (readAt: string | null, now: Date) =>
+  readAt === null || now.getTime() - Date.parse(readAt) > STALE_MINUTES_HOURS * 60 * 60_000;
+
+const unknownText = (label: string) =>
+  `${label}'s usage can't be read or is over ${STALE_MINUTES_HOURS} hours old, so its strict limit skips it`;
 const TURNED_OFF = "Skipped · turned off";
 
 /** The rest of what the Router page knows about the workspace, for the steps that use it. */
@@ -209,7 +222,11 @@ export function previewRoute(
       reason = accessText(label, { cause: "not_installed" });
       skip = APP_MISSING;
     } else if (step.key === "github" && step.limit) {
-      if (!worst) reason = "No minutes quota to check against, so GitHub takes it";
+      if (isStrictLimit(step) && (!worst || staleRead(worst.account.readAt, now))) {
+        takes = false;
+        reason = unknownText(label);
+        skip = USAGE_UNKNOWN;
+      } else if (!worst) reason = "No minutes quota to check against, so GitHub takes it";
       else {
         const who = many ? `${worst.account.accountLogin} has used` : "Used";
         const quota = worst.account.quotaMinutes!;
@@ -230,7 +247,15 @@ export function previewRoute(
       reason = "Past the included minutes, so GitHub bills overage";
     } else if (isFreeMinutesProvider(step.key) && "limit" in step && step.limit) {
       const count = free[step.key];
-      if (!counted(count))
+      // Only Blacksmith's count lags, behind its hourly sync; the others are read when asked.
+      if (
+        isStrictLimit(step) &&
+        (!counted(count) || (step.key === "blacksmith" && staleRead(count.syncedAt, now)))
+      ) {
+        takes = false;
+        reason = unknownText(label);
+        skip = USAGE_UNKNOWN;
+      } else if (!counted(count))
         reason = `${label}'s free minutes aren't counted yet, so ${label} takes it`;
       else {
         const check = minutesVerdict(count, step.limit.percent, until);
