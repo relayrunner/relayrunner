@@ -207,6 +207,7 @@ const API_EVENTS = [
   "provider_api.receipt_failed",
   "provider_api.unbilled",
   "provider_api.rate_mismatch",
+  "provider_api.repriced",
   "provider_api.over_bound",
   "provider_api.late_usage",
   "provider_api.hold",

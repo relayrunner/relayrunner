@@ -617,10 +617,13 @@ export {
   PRICE_FILE_PATH,
   type PriceFileApi,
   priceFileApi,
+  priceFileShapes,
   priceFileSource,
+  type RowShape,
+  shapeFits,
 } from "./price-file.ts";
 export {
-  acceptRates,
+  servableRates,
   amountMicros,
   type BillingTerms,
   billingTerms,

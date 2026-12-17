@@ -20,15 +20,31 @@ import { type Context, expectError, leaseProblems, type Options, startBody } fro
 
 export type { Options };
 
-/** Problems with a 202's rates against what `accept` allowed. */
-function rateProblems(rates: unknown, accept: { item: string; rates: string[] }[]): string[] {
+/** Whether a price row's machine fits a start's shape: same os and arch, at least its cpus and memory. */
+function fits(row: Row, shape: Record<string, unknown>): boolean {
+  return (
+    row.shape.os === shape.os &&
+    row.shape.arch === shape.arch &&
+    (typeof shape.cpus !== "number" ||
+      row.shape.cpus === undefined ||
+      row.shape.cpus >= shape.cpus) &&
+    (typeof shape.memory_gib !== "number" ||
+      row.shape.memory_gib === undefined ||
+      row.shape.memory_gib >= shape.memory_gib)
+  );
+}
+
+/** Problems with a 202's rates: each must be a routed machine row of the price file that fits. */
+function rateProblems(rates: unknown, routed: Row[], shape: Record<string, unknown>): string[] {
   if (!Array.isArray(rates) || rates.length === 0) return ["rates must be a non-empty list"];
   return rates.flatMap((line, i) => {
     if (!isObject(line)) return [`rates[${i}] isn't an object`];
-    const allowed = accept.find((a) => a.item === line.item)?.rates ?? [];
+    const row = routed.find((r) => r.item === line.item && r.rate === line.rate);
     const problems: string[] = [];
-    if (!allowed.includes(line.rate as string))
-      problems.push(`rates[${i}] ${line.item}/${line.rate} isn't in accept`);
+    if (!row)
+      problems.push(`rates[${i}] ${line.item}/${line.rate} isn't a routed row of your price file`);
+    else if (!fits(row, shape))
+      problems.push(`rates[${i}] ${line.rate}'s shape doesn't fit the shape sent`);
     if (typeof line.allocated !== "string" || !DECIMAL.test(line.allocated))
       problems.push(`rates[${i}].allocated must be a decimal string`);
     return problems;
@@ -160,13 +176,11 @@ export async function run(options: Options): Promise<Report> {
   });
   await ctx.rule(
     "VA4",
-    "Only unknown rates in accept → 422 unsupported",
+    "Shape bigger than any row → 422 unsupported",
     "start-a-runner",
     async () => {
-      await badStart(
-        startBody(ctx, row, facts, { rate: "provider-check-no-such-rate" }),
-        "unsupported",
-      );
+      const most = Math.max(0, ...routed.map((r) => r.shape.cpus ?? 0));
+      await badStart(startBody(ctx, row, facts, { cpus: most + 1024 }), "unsupported");
     },
   );
 
@@ -246,7 +260,7 @@ export async function run(options: Options): Promise<Report> {
     ])
       results.push({ id, title, outcome: "skip", detail: "--no-start", doc: "start-a-runner" });
   } else {
-    await startAndCancel(ctx, row, facts);
+    await startAndCancel(ctx, row, facts, routed);
   }
 
   if (options.repo) {
@@ -294,7 +308,12 @@ export async function run(options: Options): Promise<Report> {
 }
 
 /** ST1–ST6 and US1–US5 on one lease started with a fake JIT config. */
-async function startAndCancel(ctx: Context, row: Row | null, facts: ApiFacts | null) {
+async function startAndCancel(
+  ctx: Context,
+  row: Row | null,
+  facts: ApiFacts | null,
+  routed: Row[],
+) {
   const { client } = ctx;
   if (!row) {
     ctx.results.push({
@@ -323,7 +342,7 @@ async function startAndCancel(ctx: Context, row: Row | null, facts: ApiFacts | n
     if (typeof accepted!.provider_ref !== "string") problems.push("no provider_ref");
     if (!RFC3339.test(String(accepted!.accepted_at)))
       problems.push("accepted_at isn't an RFC 3339 UTC time");
-    problems.push(...rateProblems(accepted!.rates, body.accept));
+    problems.push(...rateProblems(accepted!.rates, routed, body.shape));
     if (problems.length) fail(problems.join("; "));
     if (answer.ms > START_BUDGET_MS) fail(`answered in ${answer.ms} ms`);
   });

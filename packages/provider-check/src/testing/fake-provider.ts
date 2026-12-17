@@ -22,7 +22,6 @@ const START_KEYS = new Set([
   "customer",
   "shape",
   "github",
-  "accept",
   "expires_at",
   "max_runtime_seconds",
 ]);
@@ -106,7 +105,7 @@ export function fakeProvider(breaks: Break[] = []) {
       if (!has("accepts-unknown-fields") && Object.keys(body).some((k) => !START_KEYS.has(k)))
         return error(400, "invalid_request");
       if (body.shape?.os !== "linux") return error(422, "unsupported");
-      if (!body.accept?.some((a: any) => a.rates.includes(RATE))) return error(422, "unsupported");
+      if ((body.shape?.cpus ?? 0) > 2) return error(422, "unsupported");
       const fingerprint = JSON.stringify(body);
       const existing = leases.get(body.lease_id);
       if (existing?.tombstone) return error(409, "conflict", { detail_code: "lease_cancelled" });

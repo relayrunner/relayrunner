@@ -213,6 +213,57 @@ export function priceFileApi(body: string): PriceFileApi | null {
   };
 }
 
+/** The machine a version 2 price row offers, as its `shape` states it. */
+export interface RowShape {
+  os: string | null;
+  arch: string | null;
+  cpus: number | null;
+  memoryGib: number | null;
+}
+
+/**
+ * The shape of each `machine` row in a version 2 price file, by rate: what a lease accepted at that
+ * rate runs on. Null when the file isn't version 2.
+ */
+export function priceFileShapes(body: string): Map<string, RowShape> | null {
+  let file: unknown;
+  try {
+    file = JSON.parse(body);
+  } catch {
+    return null;
+  }
+  if (!isObject(file) || file.version !== 2 || !Array.isArray(file.prices)) return null;
+  const shapes = new Map<string, RowShape>();
+  for (const row of file.prices) {
+    if (!isObject(row) || row.item !== "machine" || typeof row.rate !== "string") continue;
+    if (!isObject(row.shape)) continue;
+    const { os, arch } = row.shape;
+    shapes.set(row.rate, {
+      os: typeof os === "string" ? os : null,
+      arch: typeof arch === "string" ? arch : null,
+      cpus: positive(row.shape.cpus),
+      memoryGib: positive(row.shape.memory_gib),
+    });
+  }
+  return shapes;
+}
+
+/**
+ * Whether a row's machine fits what a lease asked for: the same os and arch, and at least the
+ * cpus and memory it named. A row that leaves cpus or memory out fits any amount.
+ */
+export function shapeFits(
+  row: RowShape,
+  want: { os: string; arch: string; cpus?: number; memoryGib?: number },
+): boolean {
+  return (
+    row.os === want.os &&
+    row.arch === want.arch &&
+    (want.cpus === undefined || row.cpus === null || row.cpus >= want.cpus) &&
+    (want.memoryGib === undefined || row.memoryGib === null || row.memoryGib >= want.memoryGib)
+  );
+}
+
 /** The price check's source for a provider's price file. */
 export const priceFileSource = (provider: string, url: string): PriceSource => ({
   provider,

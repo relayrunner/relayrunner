@@ -97,12 +97,11 @@ describe("newRequestId", () => {
 const accept = ["mock-2vcpu-linux", "mock-4vcpu-linux"];
 
 describe("startBody", () => {
-  it("sends the shape, the GitHub runner and the rates we accept, never a billing object", () => {
+  it("sends the shape and the GitHub runner, never rates or a billing object", () => {
     const body = startBody(
       { ...spec, runnerName: "relayrunner-mock-abc" },
       "lse-1",
       "cus-abc",
-      accept,
       Date.parse("2026-12-11T00:00:00Z"),
     );
     expect(body).toEqual({
@@ -117,7 +116,6 @@ describe("startBody", () => {
         runner_name: "relayrunner-mock-abc",
         jit_config: "jit-secret",
       },
-      accept: [{ item: "machine", rates: accept }],
       expires_at: "2026-12-11T00:05:00.000Z",
       max_runtime_seconds: 3600,
     });

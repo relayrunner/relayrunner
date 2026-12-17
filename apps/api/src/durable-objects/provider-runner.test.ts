@@ -18,6 +18,7 @@ const api = vi.hoisted(() => ({
   runnerUsage: vi.fn(),
   runnerStatus: vi.fn(),
   providerApiTerms: vi.fn(),
+  providerRowShapes: vi.fn(),
 }));
 vi.mock("../github/workspace-token.ts", () => ({
   workspaceInstallationToken: github.token,
@@ -70,6 +71,7 @@ vi.mock("../sandboxes/provider-api.ts", async (importOriginal) => ({
   runnerUsage: api.runnerUsage,
   runnerStatus: api.runnerStatus,
   providerApiTerms: api.providerApiTerms,
+  providerRowShapes: api.providerRowShapes,
 }));
 
 const { ProviderRunner, ONLINE_DEADLINE_MS, cancelRetryMs } = await import("./provider-runner.ts");
@@ -142,6 +144,7 @@ describe("ProviderRunner", () => {
     api.cancelRunner.mockResolvedValue("cancelled");
     api.runnerUsage.mockResolvedValue(finalUsage);
     api.providerApiTerms.mockResolvedValue(null);
+    api.providerRowShapes.mockResolvedValue(null);
     receipts.fail = 0;
     purchases.fail = 0;
     api.runnerStatus.mockResolvedValue("running");
@@ -490,6 +493,46 @@ describe("ProviderRunner", () => {
       expect(await receipts_()).toEqual([
         expect.objectContaining({ rate, billedSeconds: 0, amountMicros: 0 }),
       ]);
+    });
+
+    const shapes = (rows: Record<string, number>) =>
+      new Map(
+        Object.entries(rows).map(([r, cpus]) => [
+          r,
+          { os: "linux", arch: "x64", cpus, memoryGib: cpus * 4 },
+        ]),
+      );
+
+    test("usage isn't owed when no row of the price file fits the lease", async () => {
+      api.providerRowShapes.mockResolvedValue(shapes({ [rate]: 1, "mock-4vcpu-linux": 1 }));
+      await runToUsage();
+      expect(api.providerRowShapes).toHaveBeenCalledWith(expect.anything(), "mock");
+      expect(await receipts_()).toEqual([]);
+      expect(await purchases_()).toEqual([]);
+    });
+
+    test("a lease served at a pricier rate settles at the cheapest rate that fits", async () => {
+      api.startRunner.mockResolvedValue({
+        ...accepted,
+        outcome: { ...accepted.outcome, rate: "mock-4vcpu-linux" },
+      });
+      api.runnerUsage.mockResolvedValue(usage("final", 90, "mock-4vcpu-linux"));
+      api.providerRowShapes.mockResolvedValue(shapes({ [rate]: 2, "mock-4vcpu-linux": 4 }));
+      await runToUsage();
+      expect(await receipts_()).toEqual([
+        expect.objectContaining({
+          rate,
+          billedSeconds: 90,
+          amountMicros: chargeMicros(90, sellPrice("mock", rate, "2026-12-16")!.microsPerMinute),
+        }),
+      ]);
+      expect(await purchases_()).toEqual([expect.objectContaining({ rate, billedSeconds: 90 })]);
+    });
+
+    test("a lease served at the cheapest fitting rate is charged at it", async () => {
+      api.providerRowShapes.mockResolvedValue(shapes({ [rate]: 2, "mock-4vcpu-linux": 4 }));
+      await runToUsage();
+      expect(await receipts_()).toEqual([expect.objectContaining({ rate, billedSeconds: 90 })]);
     });
 
     test("a late job the balance can't cover is handed to a takeover", async () => {

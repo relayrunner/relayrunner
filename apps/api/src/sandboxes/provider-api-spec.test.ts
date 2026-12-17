@@ -83,9 +83,7 @@ describe("Provider API v1 OpenAPI file", () => {
   });
 
   it("matches the start body our client really sends", () => {
-    const body = startBody(spec, newRequestId(), "cus-7f2a9c41d0b3e8a51c6f0d92", [
-      "mock-2vcpu-linux",
-    ]);
+    const body = startBody(spec, newRequestId(), "cus-7f2a9c41d0b3e8a51c6f0d92");
     expect(valid("StartRequest", body)).toBeNull();
     // And a body with a field the spec doesn't name is refused, as providers are told to.
     expect(valid("StartRequest", { ...body, billing: {} })).not.toBeNull();

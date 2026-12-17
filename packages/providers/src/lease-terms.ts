@@ -1,5 +1,5 @@
 // Provider API v1 money rules that aren't a price: the decimal strings usage and prices travel as,
-// exact amounts from them, the rates RelayRunner offers a provider in `accept`, and the billable
+// exact amounts from them, the rates a provider may accept a lease at, and the billable
 // bound B on a lease's usage. The contract lives in /mnt/project-files/provider-api-v1/contract-v1.md
 // until the partner guide replaces it.
 import { RATES } from "./prices.ts";
@@ -103,11 +103,11 @@ export function boundSeconds(input: {
 }
 
 /**
- * The rates RelayRunner offers in a POST's `accept`: the provider's per-machine rates that have
- * both a cost and a sell price on `day`, so whichever it picks can be bought and sold. v1 sends
- * compute only, as item `machine`.
+ * The rates a provider may accept a lease at: its per-machine rates that have both a cost and a
+ * sell price on `day`, so whichever it picks can be bought and sold. A 202 at any other rate is
+ * refused and the lease cancelled. v1 routes compute only, as item `machine`.
  */
-export function acceptRates(provider: string, day: string): string[] {
+export function servableRates(provider: string, day: string): string[] {
   return Object.entries((RATES as Record<string, Record<string, string>>)[provider] ?? {})
     .filter(([, unit]) => unit === "runner")
     .map(([rate]) => rate)
