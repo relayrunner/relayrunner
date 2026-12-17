@@ -22,7 +22,7 @@ import { sandboxAdapter } from "../sandboxes/index.ts";
 import type { SandboxSpec } from "../sandboxes/adapter.ts";
 import { log } from "../log.ts";
 
-// One queued job on a sandbox provider's label (providers/catalog/src/sandbox.ts).
+// One queued job on a sandbox provider's label (packages/providers/src/sandbox.ts).
 export interface SandboxWork {
   provider: SandboxProviderId;
   // The label the Router answered for this job.

@@ -27,7 +27,7 @@ export const RUNNER_KEYS = [
   "github",
   ...HOSTED_PROVIDER_IDS,
   // Sandbox providers: RelayRunner starts the runner in the workspace's own account
-  // (providers/catalog/src/sandbox.ts).
+  // (packages/providers/src/sandbox.ts).
   ...SANDBOX_PROVIDER_IDS,
 ] as const;
 export type RunnerKey = (typeof RUNNER_KEYS)[number];

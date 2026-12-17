@@ -27,7 +27,7 @@ use yaml_rust2::{Yaml, YamlLoader, yaml::Hash};
 /// What the CLI shares with @relayrunner/providers: the relay version `init` writes, the relay
 /// workflow, and how each hosted provider's labels start. Bump the version with each
 /// relayrunner/actions release, along with the skills and agent guide that show it (a test in
-/// providers/catalog checks them).
+/// packages/providers checks them).
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Relay {
@@ -38,7 +38,7 @@ struct Relay {
 
 static RELAY: LazyLock<Relay> = LazyLock::new(|| {
     serde_json::from_str(include_str!(
-        "../../../../providers/catalog/src/relay.json"
+        "../../../../packages/providers/src/relay.json"
     ))
     .expect("relay.json parses")
 });
