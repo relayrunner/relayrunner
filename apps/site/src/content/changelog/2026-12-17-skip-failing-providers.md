@@ -1,5 +1,5 @@
 ---
-title: The Router skips providers that fail jobs in setup or start them late
+title: Skipping providers that fail jobs in setup
 date: 2026-12-17
 type: Reliability
 description: Hosted providers that fail jobs before their first step, or leave a repo's jobs waiting 10 minutes, now get skipped until a later job works there.
