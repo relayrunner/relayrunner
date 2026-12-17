@@ -5,7 +5,7 @@
   "info": {
     "title": "RelayRunner Provider API",
     "version": "1.0.0",
-    "description": "The four endpoints a runner provider implements to take GitHub Actions jobs from RelayRunner **on demand**: RelayRunner registers a one-job GitHub runner and sends you its JIT config, you start a machine with it and report usage, and you invoice RelayRunner monthly. The customer never needs an account with you.\n\nRead [Ways to work with RelayRunner](https://relayrunner.dev/docs/providers/overview) for how this differs from a listing on the customer's own account, and the [Provider API guide](https://relayrunner.dev/docs/providers/provider-api) for how to build it step by step. Your Provider API facts (`spec_version`, `usage_final_within_seconds`, `max_runtime_seconds`) live in the `api` block of your [price file](https://relayrunner.dev/schemas/runner-prices.json).\n\n## Conventions\n\n- **Auth.** Every call carries `Authorization: Bearer <key>`, a key you issue to RelayRunner's partner account. Answer `401 unauthenticated` to any other key.\n- **Times** are RFC 3339 in UTC, such as `2026-12-16T18:04:11Z`.\n- **Quantities and prices** are decimal strings with no sign or exponent and at most 12 decimals, such as `\"384\"` or `\"0.216\"`.\n- **Lease ids** are chosen by RelayRunner: `lse-` and a lowercase ULID. The start sends it as the `Idempotency-Key` too. Keep each lease id for 24 hours after its lease ends, and keep the lease and its usage readable for 90 days.\n- **Customers** are opaque, stable ids, one per RelayRunner workspace. Scope caches and limits by them. Never bill or key anything on the `github` object.\n- **JIT configs** are secrets: never log them, keep them after the runner starts, or send them back.\n- **Unknown fields.** Answer `400 invalid_request` to a request field you don't know. Name extra fields in your answers `x-<your id>-<name>`; RelayRunner ignores fields it doesn't know.\n- **Versions.** The major version is in the path. A minor version only adds optional fields or new values of open enums, so handle values you don't know. A new lease status, usage status, error code or `outcome` needs `/v2`.\n\n## Errors\n\nEvery answer but a `2xx` carries an `Error` body. `outcome` is `failed` when nothing started and nothing is billed, or `unknown` when something may have started. `unavailable`, `timeout` and `provider_error` count against your health; the rest don't.\n\n| Code | Status | When |\n| --- | --- | --- |\n| `invalid_request` | 400 | The body or a field is wrong. |\n| `unauthenticated` | 401 | The key is missing or unknown. |\n| `quota_exceeded` | 402 | The customer or the partner account is over a limit. |\n| `forbidden` | 403 | The key can't do this. |\n| `not_found` | 404 | No such lease. Never for a `DELETE`. |\n| `conflict` | 409 | `key_reused` or `lease_cancelled`. |\n| `unsupported` | 422 | You don't offer this shape, image or rate. |\n| `rate_limited` | 429 | RelayRunner is calling too often. |\n| `provider_error` | 500 | Anything else on your side. |\n| `unavailable` | 503 | You have no capacity right now. |\n| `timeout` | 504 | You couldn't finish in time. |\n",
+    "description": "The four endpoints a runner provider implements to take GitHub Actions jobs from RelayRunner **on demand**: RelayRunner registers a one-job GitHub runner and sends you its JIT config, you start a machine with it and report usage, and you invoice RelayRunner monthly. The customer never needs an account with you.\n\nRead [Ways to work with RelayRunner](https://relayrunner.dev/docs/providers/overview) for how this differs from a listing on the customer's own account, and the [Provider API guide](https://relayrunner.dev/docs/providers/provider-api) for how to build it step by step. Your Provider API facts (`spec_version`, `usage_final_within_seconds`, `max_runtime_seconds`) live in the `api` block of your [price file](https://relayrunner.dev/docs/providers/api#price-file).\n\n## Conventions\n\n- **Auth.** Every call carries `Authorization: Bearer <key>`, a key you issue to RelayRunner's partner account. Answer `401 unauthenticated` to any other key.\n- **Times** are RFC 3339 in UTC, such as `2026-12-16T18:04:11Z`.\n- **Quantities and prices** are decimal strings with no sign or exponent and at most 12 decimals, such as `\"384\"` or `\"0.216\"`.\n- **Lease ids** are chosen by RelayRunner: `lse-` and a lowercase ULID. The start sends it as the `Idempotency-Key` too. Keep each lease id for 24 hours after its lease ends, and keep the lease and its usage readable for 90 days.\n- **Customers** are opaque, stable ids, one per RelayRunner workspace. Scope caches and limits by them. Never bill or key anything on the `github` object.\n- **JIT configs** are secrets: never log them, keep them after the runner starts, or send them back.\n- **Unknown fields.** Answer `400 invalid_request` to a request field you don't know. Name extra fields in your answers `x-<your id>-<name>`; RelayRunner ignores fields it doesn't know.\n- **Versions.** The major version is in the path. A minor version only adds optional fields or new values of open enums, so handle values you don't know. A new lease status, usage status, error code or `outcome` needs `/v2`.\n\n## Errors\n\nEvery answer but a `2xx` carries an `Error` body. `outcome` is `failed` when nothing started and nothing is billed, or `unknown` when something may have started. `unavailable`, `timeout` and `provider_error` count against your health; the rest don't.\n\n| Code | Status | When |\n| --- | --- | --- |\n| `invalid_request` | 400 | The body or a field is wrong. |\n| `unauthenticated` | 401 | The key is missing or unknown. |\n| `quota_exceeded` | 402 | The customer or the partner account is over a limit. |\n| `forbidden` | 403 | The key can't do this. |\n| `not_found` | 404 | No such lease. Never for a `DELETE`. |\n| `conflict` | 409 | `key_reused` or `lease_cancelled`. |\n| `unsupported` | 422 | You don't offer this shape, image or rate. |\n| `rate_limited` | 429 | RelayRunner is calling too often. |\n| `provider_error` | 500 | Anything else on your side. |\n| `unavailable` | 503 | You have no capacity right now. |\n| `timeout` | 504 | You couldn't finish in time. |\n",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
@@ -70,12 +70,6 @@
                   "runner_name": "relayrunner-example-4cpu-a1b2c3d4e5f6",
                   "jit_config": "eyJydW5uZXIiOn..."
                 },
-                "accept": [
-                  {
-                    "item": "machine",
-                    "rates": ["example-4vcpu-ubuntu-2404", "example-8vcpu-ubuntu-2404"]
-                  }
-                ],
                 "expires_at": "2026-12-16T18:09:11Z",
                 "max_runtime_seconds": 3600
               }
@@ -94,13 +88,6 @@
                   "lease_id": "lse-01jfb3xq7m9k2c4d6e8g0h1j2k",
                   "customer": "cus-7f2a9c41d0b3e8a51c6f0d92",
                   "status": "starting",
-                  "rates": [
-                    {
-                      "item": "machine",
-                      "rate": "example-4vcpu-ubuntu-2404",
-                      "allocated": "1"
-                    }
-                  ],
                   "provider_ref": "vm-8812",
                   "accepted_at": "2026-12-16T18:04:12Z"
                 }
@@ -179,7 +166,7 @@
             }
           },
           "422": {
-            "description": "unsupported: no shape, image or accepted rate fits.",
+            "description": "unsupported: no price row of yours fits the shape or image.",
             "content": {
               "application/json": {
                 "schema": {
@@ -188,7 +175,7 @@
                 "example": {
                   "error": {
                     "code": "unsupported",
-                    "message": "No accepted rate runs macos arm64.",
+                    "message": "No rate of ours runs macos arm64.",
                     "outcome": "failed",
                     "field": "shape.os"
                   }
@@ -301,7 +288,7 @@
       ],
       "get": {
         "operationId": "getRunner",
-        "summary": "Report where the runner is",
+        "summary": "Get a runner's status",
         "responses": {
           "200": {
             "description": "The lease.",
@@ -314,13 +301,6 @@
                   "lease_id": "lse-01jfb3xq7m9k2c4d6e8g0h1j2k",
                   "customer": "cus-7f2a9c41d0b3e8a51c6f0d92",
                   "status": "ended",
-                  "rates": [
-                    {
-                      "item": "machine",
-                      "rate": "example-4vcpu-ubuntu-2404",
-                      "allocated": "1"
-                    }
-                  ],
                   "provider_ref": "vm-8812",
                   "accepted_at": "2026-12-16T18:04:12Z",
                   "started_at": "2026-12-16T18:04:31Z",
@@ -420,7 +400,8 @@
             }
           }
         },
-        "tags": ["Runners"]
+        "tags": ["Runners"],
+        "description": "Returns where the runner is in its lifecycle, from starting to ended, and why it stopped if it did."
       },
       "delete": {
         "operationId": "cancelRunner",
@@ -555,7 +536,6 @@
                   "lines": [
                     {
                       "item": "machine",
-                      "rate": "example-4vcpu-ubuntu-2404",
                       "quantity": "384",
                       "unit": "machine_second",
                       "start": "2026-12-16T18:04:31Z",
@@ -689,7 +669,7 @@
         "type": "object",
         "additionalProperties": false,
         "required": ["os", "arch"],
-        "description": "The machine the job needs. cpus, memory_gib and disk_gib are minimums.",
+        "description": "The machine the job needs. cpus, memory_gib and disk_gib are minimums: the machine needs at least that many. Serve it at the cheapest machine row of your price file whose shape fits.",
         "properties": {
           "os": {
             "type": "string",
@@ -767,30 +747,10 @@
         "description": "What a rate prices. Open: a minor version can add values, so handle ones you don't know.",
         "examples": ["machine", "cpu", "memory"]
       },
-      "AcceptItem": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["item", "rates"],
-        "properties": {
-          "item": {
-            "$ref": "#/components/schemas/Item",
-            "description": "What the rates price."
-          },
-          "rates": {
-            "type": "array",
-            "minItems": 1,
-            "items": {
-              "type": "string",
-              "minLength": 1
-            },
-            "description": "Rate ids from your price file. Serve the lease at one of them."
-          }
-        }
-      },
       "StartRequest": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["lease_id", "customer", "shape", "github", "accept", "max_runtime_seconds"],
+        "required": ["lease_id", "customer", "shape", "github", "max_runtime_seconds"],
         "properties": {
           "lease_id": {
             "$ref": "#/components/schemas/LeaseId",
@@ -808,14 +768,6 @@
             "$ref": "#/components/schemas/GitHub",
             "description": "The job, for your logs, and the JIT config to start the runner with."
           },
-          "accept": {
-            "type": "array",
-            "minItems": 1,
-            "items": {
-              "$ref": "#/components/schemas/AcceptItem"
-            },
-            "description": "The only rates you may serve and bill the lease at."
-          },
           "expires_at": {
             "type": "string",
             "format": "date-time",
@@ -828,26 +780,6 @@
           }
         }
       },
-      "RateLine": {
-        "type": "object",
-        "required": ["item", "rate", "allocated"],
-        "properties": {
-          "item": {
-            "$ref": "#/components/schemas/Item",
-            "description": "What the rate prices."
-          },
-          "rate": {
-            "type": "string",
-            "minLength": 1,
-            "description": "A rate id from the start's accept list."
-          },
-          "allocated": {
-            "type": "string",
-            "pattern": "^\\d+(\\.\\d{1,12})?$",
-            "description": "Units of the rate the lease uses each second: \"1\" for a machine."
-          }
-        }
-      },
       "LeaseStatus": {
         "type": "string",
         "enum": ["starting", "running", "ended", "cancelled", "failed"],
@@ -855,7 +787,7 @@
       },
       "Accepted": {
         "type": "object",
-        "required": ["lease_id", "customer", "status", "rates", "accepted_at"],
+        "required": ["lease_id", "customer", "status", "accepted_at"],
         "properties": {
           "lease_id": {
             "$ref": "#/components/schemas/LeaseId",
@@ -868,14 +800,6 @@
           "status": {
             "$ref": "#/components/schemas/LeaseStatus",
             "description": "starting until the runner is up."
-          },
-          "rates": {
-            "type": "array",
-            "minItems": 1,
-            "items": {
-              "$ref": "#/components/schemas/RateLine"
-            },
-            "description": "Each rate must be one RelayRunner accepted."
           },
           "provider_ref": {
             "type": ["string", "null"],
@@ -894,7 +818,6 @@
           "lease_id",
           "customer",
           "status",
-          "rates",
           "accepted_at",
           "started_at",
           "ended_at",
@@ -913,13 +836,6 @@
             "$ref": "#/components/schemas/LeaseStatus",
             "description": "Where the lease is: starting, running, ended, cancelled or failed."
           },
-          "rates": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/RateLine"
-            },
-            "description": "The rates from your 202."
-          },
           "provider_ref": {
             "type": ["string", "null"],
             "description": "Your own id for the machine."
@@ -927,7 +843,7 @@
           "accepted_at": {
             "type": ["string", "null"],
             "format": "date-time",
-            "description": "When you accepted the lease. Prices are stamped from the price file row in force on this UTC day."
+            "description": "When you accepted the lease."
           },
           "started_at": {
             "type": ["string", "null"],
@@ -976,15 +892,11 @@
       },
       "UsageLine": {
         "type": "object",
-        "required": ["item", "rate", "quantity", "unit"],
+        "required": ["item", "quantity", "unit"],
         "properties": {
           "item": {
             "$ref": "#/components/schemas/Item",
-            "description": "What the line prices."
-          },
-          "rate": {
-            "type": "string",
-            "description": "One of the rates in your 202; other lines aren't owed."
+            "description": "What the line counts. RelayRunner prices it at the price-file row it picked for the lease when it asked."
           },
           "quantity": {
             "type": "string",

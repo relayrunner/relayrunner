@@ -59,6 +59,7 @@ Unlike machines, hosted providers also run public repos' jobs. The Router skips 
 | Homemade   | `homemade`   |
 | Jog        | `jog`        |
 | Heaven     | `heaven`     |
+| Tuist      | `tuist`      |
 
 Each provider's card shows the list price of its example runner, and its page under [Integrations](/integrations) lists every size with its price.
 
@@ -155,6 +156,10 @@ Jog runs Linux x64 on Ubuntu 24.04 in five sizes with 4 GB a vCPU: `jog-2vcpu` (
 <Provider id="heaven" />
 
 Heaven runs Linux x64 on Ubuntu 24.04 with Docker in four sizes with 4 GB of memory and 50 GB of disk a vCPU: `heaven-2vcpu-ubuntu-2404`, `-4vcpu-`, `-8vcpu-` and `-16vcpu-`, on a fresh Heaven Computer that's deleted when the job ends. You pay only while jobs run: each job gets a pool Heaven makes for it, at $0.04 an hour per 2 vCPU, billed per second with a minute at least, and your balance must hold an hour of the job's price when it starts. The first job in a pool takes about 20 seconds to start; a pool of your own with runners waiting starts jobs in about a second, and you pay for it whether jobs run or not. To set it up, run `heaven runner connect` with your GitHub organization and have an owner approve the link, which installs the Heaven Runners GitHub App. A personal account installs the Heaven GitHub App on its repos and connects with its username instead.
+
+<Provider id="tuist" />
+
+Tuist runs macOS on Apple silicon and Linux x64 next to its build cache. Every account starts with `tuist-macos`, 8 vCPU and 24 GB on an M5 Pro, and `tuist-linux`, 2 vCPU and 8 GB on Ubuntu 24.04. Other sizes and Xcode versions are profiles you make in Tuist, each with its own `tuist-<name>` label; RelayRunner prices only the two defaults, at their default sizes. Every plan includes 100 macOS minutes and 2,500 Linux minutes a month. On the free Air plan, jobs stop at the free minutes. To set it up, create an organization at tuist.dev, install the Tuist GitHub App on your GitHub organization from its Integrations tab, and connect a Tuist project to the repository. Tuist runs only organizations' repos, so the Router skips it for personal accounts.
 
 ## Good to know
 

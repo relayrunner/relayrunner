@@ -42,6 +42,8 @@ describe("hosted provider labels", () => {
     ["jog-max-16vcpu", "jog"],
     ["heaven-4vcpu-ubuntu-2404", "heaven"],
     ["heaven-16vcpu-ubuntu-2404", "heaven"],
+    ["tuist-macos", "tuist"],
+    ["tuist-xcode-26-4", "tuist"],
     ["groundbox-macos", "groundbox"],
     ["groundbox-windows", "groundbox"],
     ["groundbox-windows-8vcpu", "groundbox"],

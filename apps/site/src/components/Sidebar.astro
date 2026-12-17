@@ -26,7 +26,7 @@ const { sidebar } = Astro.locals.starlightRoute;
   {
     sidebar.map((entry) =>
       entry.type === "link" ? (
-        <a href={entry.href} aria-current={entry.isCurrent ? "page" : undefined}>
+        <a href={entry.href} aria-current={entry.isCurrent ? "page" : undefined} {...entry.attrs}>
           {entry.label}
         </a>
       ) : (
@@ -162,6 +162,20 @@ const { sidebar } = Astro.locals.starlightRoute;
     background: var(--sl-color-accent-low);
     color: var(--sl-color-accent-high);
     font-weight: 600;
+  }
+  /* The API reference's own nav (ApiReference.astro): resources, then their object and endpoints. */
+  a[data-api="back"] {
+    margin-bottom: 10px;
+    color: var(--sl-color-gray-3);
+  }
+  a[data-api="resource"] {
+    margin-top: 10px;
+    font-weight: 600;
+    color: var(--sl-color-white);
+  }
+  a[data-api="child"] {
+    margin-left: 10px;
+    padding-block: 3px;
   }
   a:focus-visible {
     outline: 2px solid var(--sl-color-accent);

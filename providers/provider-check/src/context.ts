@@ -67,7 +67,7 @@ export function startBody(
     jit?: string;
     runnerName?: string;
     repository?: string;
-    rate?: string;
+    cpus?: number;
   } = {},
 ) {
   const leaseId = extra.leaseId ?? newLeaseId();
@@ -78,7 +78,7 @@ export function startBody(
     arch: row?.shape.arch ?? "x64",
   };
   if (row?.shape.images?.[0]) shape.image = row.shape.images[0];
-  if (row?.shape.cpus) shape.cpus = row.shape.cpus;
+  if (extra.cpus ?? row?.shape.cpus) shape.cpus = extra.cpus ?? row?.shape.cpus;
   if (row?.shape.memory_gib) shape.memory_gib = row.shape.memory_gib;
   return {
     lease_id: leaseId,
@@ -92,12 +92,6 @@ export function startBody(
       runner_name: extra.runnerName ?? `provider-check-${leaseId.slice(-8)}`,
       jit_config: jit,
     },
-    accept: [
-      {
-        item: row?.item ?? "machine",
-        rates: [extra.rate ?? row?.rate ?? "provider-check-unknown"],
-      },
-    ],
     expires_at: new Date(ctx.now() + 5 * 60_000).toISOString().replace(/\.\d+Z$/, "Z"),
     max_runtime_seconds: Math.min(facts?.maxRuntimeSeconds ?? 900, 900),
   };

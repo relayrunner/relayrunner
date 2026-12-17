@@ -6,6 +6,7 @@ import { INTEGRATIONS, integrationPath } from "./integrations";
 import { SOLUTIONS, solutionPath } from "./solutions";
 import { CHANGELOG_ID } from "./changelog";
 import { SIDEBAR } from "./sidebar.mjs";
+import { API_REFERENCE_PAGES } from "./api-reference/pages";
 
 /*
  * Plain-text versions of every docs page, for agents and crawlers. Each page at /docs/<slug> also
@@ -79,16 +80,31 @@ export function toMarkdown(entry: DocsEntry) {
 }
 
 export function toText(entry: DocsEntry, all: DocsEntry[], site: URL) {
-  const abs = (path: string) => new URL(path, site).href;
-  const index = all
-    .map(
-      (e) => `- ${e.data.title}: ${abs(markdownPath(e))}${e.id === entry.id ? " (this page)" : ""}`,
-    )
+  return textPage(entry.data.title, pagePath(entry), toMarkdown(entry), all, site);
+}
+
+/**
+ * A page's .txt version: its Markdown under a header that tells an agent where it is and lists the
+ * other pages. Also used by the API reference pages (src/lib/api-reference/pages.ts).
+ */
+export function textPage(
+  title: string,
+  path: string,
+  markdown: string,
+  all: DocsEntry[],
+  site: URL,
+) {
+  const abs = (p: string) => new URL(p, site).href;
+  const index = [
+    ...all.map((e) => ({ title: e.data.title, path: pagePath(e) })),
+    ...API_REFERENCE_PAGES.map((p) => ({ title: p.title, path: `/${p.id}` })),
+  ]
+    .map((p) => `- ${p.title}: ${abs(`${p.path}.md`)}${p.path === path ? " (this page)" : ""}`)
     .join("\n");
   return [
-    `RelayRunner docs: ${entry.data.title}`,
-    `Page: ${abs(pagePath(entry))}`,
-    `Markdown: ${abs(markdownPath(entry))}`,
+    `RelayRunner docs: ${title}`,
+    `Page: ${abs(path)}`,
+    `Markdown: ${abs(`${path}.md`)}`,
     `All pages: ${abs("/docs/llms.txt")}`,
     "",
     "Other pages (Markdown):",
@@ -96,7 +112,7 @@ export function toText(entry: DocsEntry, all: DocsEntry[], site: URL) {
     "",
     "---",
     "",
-    toMarkdown(entry),
+    markdown,
   ].join("\n");
 }
 
@@ -147,6 +163,8 @@ export function llmsIndex(all: DocsEntry[], site: URL) {
     "",
     `- [MCP server](${abs("/docs/reference/mcp.md")}): ${MCP_URL}, Streamable HTTP with OAuth sign-in. Discovery: ${abs("/.well-known/ai-catalog.json")}`,
     `- [API](${abs("/docs/reference/api.md")}): the read-only API behind the MCP server, for your own OAuth clients, described by ${abs("/openapi.json")}`,
+    `- [API reference](${abs("/docs/reference/api/routes.md")}): every API route with its parameters, example request and response`,
+    `- [Provider API reference](${abs("/docs/providers/api.md")}): the endpoints a runner provider implements to take jobs on demand`,
     `- [CLI](${abs("/docs/reference/cli.md")}): the \`relayrunner\` npm package, https://www.npmjs.com/package/relayrunner`,
     `- [Mac app](${abs("/docs/get-started/mac-app.md")}): a menu bar app that runs \`connect\` for you, ${abs("/mac/download")}`,
     "- [Source code](https://github.com/relayrunner/relayrunner): the GitHub repository",

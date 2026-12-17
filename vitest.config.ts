@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
 // Vitest's default glob walks the whole repo, including agent worktrees under `.claude/`.
-const testFiles = ["apps", "packages", "tests"].flatMap((dir) =>
+const testFiles = ["apps", "packages", "providers", "tests"].flatMap((dir) =>
   globSync(`${dir}/**/*.{test,spec}.{ts,tsx,mts,cts,js,mjs}`, {
     exclude: (path) => path.includes("node_modules"),
   }),

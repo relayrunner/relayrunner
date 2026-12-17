@@ -14,15 +14,8 @@ import type { ApiFacts, Row } from "./prices.ts";
 import { fail, warn } from "./report.ts";
 import type { Context } from "./context.ts";
 
-export interface RateLine {
-  item: string;
-  rate: string;
-  allocated: string;
-}
-
 interface UsageLine {
   item: string;
-  rate: string;
   quantity: string;
   unit: string;
   start: string;
@@ -30,7 +23,7 @@ interface UsageLine {
 }
 
 /** Problems with one usage body. */
-export function usageProblems(body: unknown, leaseId: string, rates: RateLine[]): string[] {
+export function usageProblems(body: unknown, leaseId: string): string[] {
   if (!isObject(body)) return ["not a JSON object"];
   const problems: string[] = [];
   if (body.lease_id !== leaseId) problems.push("lease_id isn't this lease");
@@ -40,8 +33,8 @@ export function usageProblems(body: unknown, leaseId: string, rates: RateLine[])
   if (!Array.isArray(body.lines)) return [...problems, "lines must be a list"];
   body.lines.forEach((line, i) => {
     if (!isObject(line)) return problems.push(`lines[${i}] isn't an object`);
-    if (!rates.some((r) => r.item === line.item && r.rate === line.rate))
-      problems.push(`lines[${i}] ${line.item}/${line.rate} isn't one of the 202's rates`);
+    if (typeof line.item !== "string" || !line.item)
+      problems.push(`lines[${i}].item must be a non-empty string`);
     if (typeof line.quantity !== "string" || !DECIMAL.test(line.quantity))
       problems.push(`lines[${i}].quantity must be a decimal string`);
     if (!UNITS.includes(line.unit as string))
@@ -54,16 +47,16 @@ export function usageProblems(body: unknown, leaseId: string, rates: RateLine[])
   return problems;
 }
 
-const lineKey = (line: UsageLine) => `${line.item}/${line.rate}/${line.unit}`;
+const lineKey = (line: UsageLine) => `${line.item}/${line.unit}`;
 
 export interface UsageTarget {
   /** Rule id prefix: US for the cancelled lease, JU for the real job's. */
   prefix: string;
   leaseId: string;
-  rates: RateLine[];
   acceptedAt: number;
   /** When the job completed, or when the run first cancelled the lease. */
   endRef: number;
+  /** The row RelayRunner prices the lease at: the cheapest machine row that fits the shape. */
   row: Row | null;
   facts: ApiFacts | null;
   maxRuntimeSeconds: number;
@@ -71,7 +64,7 @@ export interface UsageTarget {
 
 /** Reads usage until it's final and checks it as it goes. */
 export async function checkUsage(ctx: Context, target: UsageTarget) {
-  const { prefix, leaseId, rates } = target;
+  const { prefix, leaseId } = target;
   const finalWithin = target.facts?.finalWithinSeconds ?? FINAL_WITHIN_DEFAULT_SECONDS;
   const waitMs = (ctx.options.usageWaitSeconds ?? finalWithin + 120) * 1000;
   const reads: { body: Record<string, unknown>; at: number }[] = [];
@@ -84,7 +77,7 @@ export async function checkUsage(ctx: Context, target: UsageTarget) {
     if (answer.status !== 200) {
       shapeProblems.add(`GET usage ${describe(answer)}`);
     } else {
-      usageProblems(answer.body, leaseId, rates).forEach((p) => shapeProblems.add(p));
+      usageProblems(answer.body, leaseId).forEach((p) => shapeProblems.add(p));
       const body = answer.body as Record<string, unknown>;
       reads.push({ body, at: ctx.now() });
       if (body.status === "final") {
@@ -139,20 +132,24 @@ export async function checkUsage(ctx: Context, target: UsageTarget) {
         target.maxRuntimeSeconds,
       );
       const over: string[] = [];
+      const other: string[] = [];
       for (const line of final!.lines as UsageLine[]) {
         const unitSeconds = UNIT_SECONDS[line.unit];
-        const allocated = Number(
-          rates.find((r) => r.item === line.item && r.rate === line.rate)?.allocated ?? 0,
-        );
-        if (!unitSeconds) continue;
-        const seconds =
-          (Number(line.quantity) * unitSeconds) / Math.max(allocated, Number.MIN_VALUE);
+        if (line.item !== "machine" || !unitSeconds) {
+          other.push(lineKey(line));
+          continue;
+        }
+        const seconds = Number(line.quantity) * unitSeconds;
         if (seconds > bound)
-          over.push(
-            `${lineKey(line)} bills ${seconds.toFixed(0)} s per allocated unit; bound is ${bound} s`,
-          );
+          over.push(`${lineKey(line)} bills ${seconds.toFixed(0)} s; bound is ${bound} s`);
       }
-      if (over.length) warn(`above the bound is not owed: ${over.join("; ")}`);
+      const notes = [
+        ...(over.length ? [`above the bound is not owed: ${over.join("; ")}`] : []),
+        ...(other.length
+          ? [`RelayRunner prices machine lines only; not owed: ${other.join("; ")}`]
+          : []),
+      ];
+      if (notes.length) warn(notes.join("\n       "));
     },
   );
 }
