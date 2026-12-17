@@ -741,7 +741,8 @@ const navItem =
 
 /** A page in the sidebar: icon and name, or just the icon with the name on hover when collapsed. */
 function NavLink({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
-  const awaiting = useAwaitingSetup(item.setup);
+  const { current } = Route.useRouteContext();
+  const awaiting = useAwaitingSetup(current.workspace.id, item.setup);
   if (item.tabs && !collapsed) return <NavLinkWithTabs item={item} tabs={item.tabs} />;
   const { to, label, icon: Icon } = item;
   return (
@@ -765,7 +766,8 @@ function NavLink({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
 
 /**
  * Marks a page whose setup step isn't done yet: no runner, or no job through the Router. Blue, so it
- * stays apart from green (live and actions) and reads as a next step rather than a warning.
+ * stays apart from green (live and actions) and reads as a next step rather than a warning. Hiding
+ * the page's setup cards hides it too.
  */
 function SetupCue() {
   return (

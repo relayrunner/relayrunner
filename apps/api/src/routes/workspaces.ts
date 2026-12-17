@@ -13,7 +13,7 @@ import {
   runnerOrderSchema,
   hasSpendLimit,
 } from "@relayrunner/runner-order";
-import { and, asc, count, eq, isNotNull, isNull } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { createMiddleware } from "hono/factory";
@@ -138,12 +138,13 @@ export const workspaceRoutes = new Hono<AppEnv>()
     return c.json({ counts });
   })
   // What's left to set up, for the sidebar's cue on Runners and Router: whether the workspace has a
-  // runner (same filter as GET /api/machines), and whether any job has gone through the Router yet.
-  // Each is one row read off an index.
+  // runner, and whether any job has gone through the Router yet. A runner is a machine (same filter
+  // as GET /api/machines) or a runner cloud the Router has sent a job to: a workspace that runs only
+  // in the cloud has its runners. Each is one row read off an index.
   .get("/current/setup", requireUser, requireWorkspace, async (c) => {
     const { db } = c.var;
     const workspaceId = c.var.workspace.id;
-    const [runner, routed] = await Promise.all([
+    const [runner, cloud, routed] = await Promise.all([
       db
         .select({ id: schema.machine.id })
         .from(schema.machine)
@@ -158,10 +159,20 @@ export const workspaceRoutes = new Hono<AppEnv>()
       db
         .select({ id: schema.routeDecision.id })
         .from(schema.routeDecision)
+        .where(
+          and(
+            inArray(schema.routeDecision.step, HOSTED_PROVIDER_IDS),
+            eq(schema.routeDecision.workspaceId, workspaceId),
+          ),
+        )
+        .limit(1),
+      db
+        .select({ id: schema.routeDecision.id })
+        .from(schema.routeDecision)
         .where(eq(schema.routeDecision.workspaceId, workspaceId))
         .limit(1),
     ]);
-    return c.json({ runners: runner.length > 0, routed: routed.length > 0 });
+    return c.json({ runners: runner.length > 0 || cloud.length > 0, routed: routed.length > 0 });
   })
   // The workspace's runner order (#110), or with `?repo=owner/name` the order that repo's jobs walk:
   // its own (#709), or the workspace's when it has none (`scope` says which). The workspace's also

@@ -465,6 +465,34 @@ describe("setup status", () => {
       });
     expect(await read()).toEqual({ runners: true, routed: true });
   });
+
+  test("counts a runner cloud the Router sent a job to as a runner", async () => {
+    const { cookie } = await signIn();
+    const { workspace, cookie: jar } = await createWorkspace(cookie, "Cloud", "setup-cloud");
+    const read = async () => (await call("/workspaces/current/setup", jar)).json();
+    const decide = (runId: number, step: string | null) =>
+      createDb(env.DB)
+        .insert(schema.routeDecision)
+        .values({
+          workspaceId: workspace.id,
+          repositoryId: 1,
+          runId,
+          runAttempt: 1,
+          step,
+          skipped: [],
+          notInOrder: [],
+          machine: [],
+          github: ["ubuntu-latest"],
+        });
+
+    // GitHub's own runners, or nothing that fit, aren't a runner the workspace set up.
+    await decide(1, "github");
+    await decide(2, null);
+    expect(await read()).toEqual({ runners: false, routed: true });
+
+    await decide(3, "namespace");
+    expect(await read()).toEqual({ runners: true, routed: true });
+  });
 });
 
 describe("skipping runners that stop picking up jobs", () => {
