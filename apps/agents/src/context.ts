@@ -1,5 +1,6 @@
 import { type InputRequiredResult, isInputRequiredResult } from "@modelcontextprotocol/server";
 import { AppError, describeError } from "@relayrunner/errors";
+import { RUNNER_KEYS } from "@relayrunner/runner-order";
 import { z } from "zod";
 import type { Workspace, WorkspaceApi } from "./api.ts";
 
@@ -29,6 +30,9 @@ export const workspaceArg = z
   .describe(
     "Which workspace, by id or name (see list_workspaces). Needed only when this connection reads more than one.",
   );
+
+/** A runner cloud: every provider but self-hosted and GitHub-hosted, which have nothing to connect. */
+export const cloudArg = z.enum(RUNNER_KEYS).exclude(["machine", "github"]);
 
 export const repositoryArg = z
   .string()

@@ -8,9 +8,8 @@ import {
 } from "@modelcontextprotocol/server";
 import type { ProviderSetup, ProviderSetupStatus } from "@relayrunner/api-types";
 import { AppError } from "@relayrunner/errors";
-import { RUNNER_KEYS } from "@relayrunner/runner-order";
 import { z } from "zod";
-import { answer, type ToolContext, workspaceArg } from "./context.ts";
+import { answer, cloudArg, type ToolContext, workspaceArg } from "./context.ts";
 
 // Setting up a runner cloud: its GitHub App, the account RelayRunner reads its billing and limits
 // through, and a step in the runner order. An agent adds the step itself (set_runner_order); the
@@ -20,8 +19,6 @@ import { answer, type ToolContext, workspaceArg } from "./context.ts";
 // elicitation, 2026-07-28 revision) show it; every other client, and sessions where nobody sees
 // prompts, gets the link in the answer to pass on. Either way the agent checks get_provider_setup
 // after the person says they're done.
-
-const CLOUD_KEYS = z.enum(RUNNER_KEYS).exclude(["machine", "github"]);
 
 const SETUP_FIELDS =
   "app (its GitHub App: installed, false, or null when GitHub can't say, as for a personal account), account (connected, rejected when the provider stopped accepting the token, or none), steps (its places in the workspace's runner order), repoOrders (repositories whose own order has it), todo (what's left: install_app, connect_account, add_step) and url (the dashboard page where the person installs the app and links the account).";
@@ -49,7 +46,7 @@ export function registerSetupTools(server: McpServer, context: ToolContext) {
       description: `How far the workspace has set up each runner cloud (hosted runner providers and sandbox providers such as Modal): with no provider, every one with any part set up; with provider, that one. Each answers ${SETUP_FIELDS} add_step you can do with set_runner_order; the others need the person (connect_provider).`,
       inputSchema: z.object({
         workspace: workspaceArg,
-        provider: CLOUD_KEYS.optional().describe("One provider's id, such as depot."),
+        provider: cloudArg.optional().describe("One provider's id, such as depot."),
       }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
@@ -63,7 +60,7 @@ export function registerSetupTools(server: McpServer, context: ToolContext) {
       description: `Sends the person to the dashboard to install a runner cloud's GitHub App or link its account (a token they paste, or the provider's own sign-in), which only they can do: you never see the token. Where your client can show a link to open, it asks the person to open it; otherwise, or with link_only, it answers the link for you to pass on. Pass link_only: true when nobody sees your client's prompts, such as in a cloud or background session. Answers the provider's setup as get_provider_setup does, and what to do next. Adding it to the runner order is yours to do with set_runner_order; the dashboard page needs an owner or admin for the account.`,
       inputSchema: z.object({
         workspace: workspaceArg,
-        provider: CLOUD_KEYS.describe("The provider's id, such as depot."),
+        provider: cloudArg.describe("The provider's id, such as depot."),
         link_only: z
           .boolean()
           .optional()
@@ -95,15 +92,13 @@ export function registerSetupTools(server: McpServer, context: ToolContext) {
             },
           });
         }
-        // The page may be done already; read it again.
-        const now = await one(read(workspace, provider));
         if (reply.kind === "elicit" && reply.action === "accept") {
           return {
-            ...now,
+            ...status,
             next: "The person is opening the page. When they say they're done, call get_provider_setup to check.",
           };
         }
-        return { ...now, next: `The person didn't open the page. ${LINK_ONLY}` };
+        return { ...status, next: `The person didn't open the page. ${LINK_ONLY}` };
       }),
   );
 }

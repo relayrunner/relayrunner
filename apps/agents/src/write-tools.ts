@@ -11,7 +11,14 @@ import {
   SPEND_LIMIT_PROVIDERS,
 } from "@relayrunner/runner-order";
 import { z } from "zod";
-import { answer, findNamed, repositoryArg, type ToolContext, workspaceArg } from "./context.ts";
+import {
+  answer,
+  cloudArg,
+  findNamed,
+  repositoryArg,
+  type ToolContext,
+  workspaceArg,
+} from "./context.ts";
 
 // Tools that change a workspace's routing settings, each through the same API route the dashboard
 // uses, so the API checks the person's role and logs the change in Activity with the agent's name.
@@ -35,9 +42,6 @@ const EMAIL_LIST = Object.entries(NOTIFICATION_TYPES)
   .filter(([, email]) => !email.operator)
   .map(([type, email]) => `${type}: ${email.description}`)
   .join(" ");
-
-// The runner clouds a workspace can disconnect: every provider but self-hosted and GitHub-hosted.
-const disconnectableArg = z.enum(RUNNER_KEYS).exclude(["machine", "github"]);
 
 const sizeArg = z.number().int().refine(isAutoSize, { message: AUTO_SIZE_MESSAGE });
 
@@ -144,7 +148,7 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
       description: `Disconnects a runner cloud the workspace no longer uses: its steps leave the workspace's runner order and every repository's own, auto jobs set to try it first go back to the order as it is, and the token or sign-in kept for it is deleted. Past jobs, reports and synced usage stay. Jobs whose relay names its labels stop going there (pinnedJobs; with only: true the job can't route until its relay changes). Its GitHub App stays installed until someone uninstalls it on GitHub, so jobs that name its labels in runs-on directly still run there. Refused (PROVIDER_LAST_STEP) while it's the only step turned on in an order. Call with preview: true first to see what would change, and tell the person. Owners and admins. A token has to be connected again in the dashboard to undo. ${ALLOW_CHANGES}`,
       inputSchema: z.object({
         workspace: workspaceArg,
-        provider: disconnectableArg.describe(
+        provider: cloudArg.describe(
           "The provider's id, as in the runner order. Not 'machine' or 'github'.",
         ),
         preview: z

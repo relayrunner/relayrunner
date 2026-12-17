@@ -15,7 +15,7 @@ import {
   providerName,
 } from "@relayrunner/providers";
 import { type DisconnectableKey, isDisconnectable, RUNNER_KEYS } from "@relayrunner/runner-order";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { type Db, schema } from "../../db/index.ts";
 import { dashboardUrl } from "../../email.ts";
 import type { Env } from "../../env.ts";
@@ -48,6 +48,12 @@ export function connectionUrl(env: Env, workspaceId: string, provider: string, u
   return url.href;
 }
 
+/** Providers that link their account through their own sign-in here, besides a pasted token. */
+export const signInProviders = (env: Env) => [
+  ...(boatOAuthConfigured(env) ? (["boat"] as const) : []),
+  ...(groundboxOAuthConfigured(env) ? (["groundbox"] as const) : []),
+];
+
 /**
  * Where `provider`, or each provider with any part set up, stands in the workspace. Unknown ids and
  * self-hosted or GitHub-hosted runners, which have nothing to connect, answer an empty list.
@@ -61,60 +67,60 @@ export async function providerSetup(
   now = Date.now(),
 ): Promise<ProviderSetup> {
   if (provider !== undefined && !isDisconnectable(provider)) return { providers: [] };
+  // A sandbox provider has no GitHub App, and only a sandbox provider has a Modal account.
+  const sandboxOnly = provider !== undefined && isSandboxProvider(provider);
+  const hostedOnly = provider !== undefined && !sandboxOnly;
+  const connection = schema.providerConnection;
   const [apps, orders, ran, connections, modal] = await Promise.all([
-    workspaceProviderApps(env, db, workspaceId),
+    sandboxOnly ? null : workspaceProviderApps(env, db, workspaceId),
     savedOrders(db, workspaceId),
-    hostedLabelUse(db, workspaceId, now - RAN_DAYS * DAY_MS),
-    db
-      .select({
-        provider: schema.providerConnection.provider,
-        failure: schema.providerConnection.failure,
-      })
-      .from(schema.providerConnection)
-      .where(eq(schema.providerConnection.workspaceId, workspaceId)),
-    hasModalConnection(db, workspaceId),
+    sandboxOnly ? [] : hostedLabelUse(db, workspaceId, now - RAN_DAYS * DAY_MS),
+    sandboxOnly
+      ? []
+      : db
+          .select({ provider: connection.provider, failure: connection.failure })
+          .from(connection)
+          .where(
+            and(
+              eq(connection.workspaceId, workspaceId),
+              provider ? eq(connection.provider, provider) : undefined,
+            ),
+          ),
+    hostedOnly ? false : hasModalConnection(db, workspaceId),
   ]);
-  const signIn = new Set<string>([
-    ...(boatOAuthConfigured(env) ? ["boat"] : []),
-    ...(groundboxOAuthConfigured(env) ? ["groundbox"] : []),
-  ]);
+  const signIn: string[] = signInProviders(env);
   const ranOn = new Set<string>(ran.map((use) => use.key));
   const workspaceSteps = orders.find((order) => order.repository === null)?.order.steps ?? [];
 
   const status = (key: DisconnectableKey): ProviderSetupStatus => {
-    const sandbox = isSandboxProvider(key);
-    const app = sandbox
-      ? undefined
-      : ranOn.has(key) || apps.installed?.includes(key as HostedProviderId)
-        ? true
-        : apps.installed && false;
-    const connection = connections.find((row) => row.provider === key);
-    const account = sandbox
-      ? modal
-        ? "connected"
-        : "none"
-      : isBillingProvider(key)
-        ? connection
-          ? connection.failure === "token_rejected"
-            ? "rejected"
-            : "connected"
-          : "none"
-        : undefined;
+    let app: boolean | null | undefined;
+    let account: ProviderSetupStatus["account"];
+    if (isSandboxProvider(key)) {
+      account = modal ? "connected" : "none";
+    } else {
+      const installed = apps?.installed ?? null;
+      // null: GitHub can't say, such as for a personal account.
+      if (ranOn.has(key) || installed?.includes(key as HostedProviderId)) app = true;
+      else app = installed ? false : null;
+      if (isBillingProvider(key)) {
+        const row = connections.find((c) => c.provider === key);
+        account = !row ? "none" : row.failure === "token_rejected" ? "rejected" : "connected";
+      }
+    }
     const steps = workspaceSteps.flatMap((step, i) => (step.key === key ? [i + 1] : []));
     const repoOrders = orders.flatMap(({ repository, order }) =>
       repository && order.steps.some((step) => step.key === key) ? [repository] : [],
     );
-    const todo: ProviderSetupStep[] = [
-      ...(app === false ? (["install_app"] as const) : []),
-      ...(account && account !== "connected" ? (["connect_account"] as const) : []),
-      ...(steps.length === 0 && repoOrders.length === 0 ? (["add_step"] as const) : []),
-    ];
+    const todo: ProviderSetupStep[] = [];
+    if (app === false) todo.push("install_app");
+    if (account && account !== "connected") todo.push("connect_account");
+    if (steps.length === 0 && repoOrders.length === 0) todo.push("add_step");
     return {
       provider: key,
       name: providerName(key),
       ...(app !== undefined && { app }),
       ...(account && { account }),
-      ...(signIn.has(key) && { signIn: true }),
+      ...(signIn.includes(key) && { signIn: true }),
       steps,
       repoOrders,
       todo,
@@ -127,7 +133,8 @@ export async function providerSetup(
     providers: CLOUDS.map(status).filter(
       (s) =>
         s.app === true ||
-        (s.account !== undefined && s.account !== "none") ||
+        s.account === "connected" ||
+        s.account === "rejected" ||
         s.steps.length > 0 ||
         s.repoOrders.length > 0,
     ),
