@@ -25,6 +25,8 @@ The same contract is published as machine-readable files you can generate a serv
 - [OpenAPI 3.1 spec](https://relayrunner.dev/schemas/provider-api-v1.openapi.json) for the four endpoints, with an example of each request and answer.
 - [Price file JSON Schema](https://relayrunner.dev/schemas/runner-prices.json) for versions 1 and 2 of the price file.
 
+For a working example, [relayrunner/mock-provider](https://github.com/relayrunner/mock-provider) implements the whole contract on Cloudflare Workers and Containers. It's the provider RelayRunner tests against, and it passes the [conformance check](#check-your-implementation).
+
 ## How a lease works
 
 Each start is a **lease**: one machine for one job. RelayRunner picks its id, and every call about that runner uses it.
