@@ -47,7 +47,7 @@ export const SIDEBAR = [
       "docs/providers/publish-prices",
       // On demand.
       "docs/providers/provider-api",
-      // An Astro page, not a docs file: Scalar renders the Provider API spec there.
+      // An Astro page, not a docs file: ApiReference.astro renders the Provider API spec there.
       { label: "Provider API reference", link: "/docs/providers/api" },
     ],
   },
@@ -90,7 +90,7 @@ export const SIDEBAR = [
       "docs/reference/repo-config",
       "docs/reference/mcp",
       "docs/reference/api",
-      // An Astro page, not a docs file: Scalar renders /openapi.json there.
+      // An Astro page, not a docs file: ApiReference.astro renders /openapi.json there.
       { label: "API routes", link: "/docs/reference/api/routes" },
     ],
   },

@@ -165,7 +165,7 @@ const change = (
 
 const autoSize = { type: "integer", enum: AUTO_SIZES };
 
-export const openApi = {
+const spec = {
   openapi: "3.1.0",
   info: {
     title: "RelayRunner API",
@@ -826,4 +826,86 @@ export const openApi = {
       },
     },
   },
+};
+
+/*
+ * The resources the API reference groups routes under, in the order it shows them. Every path
+ * names its resource below; the build fails on a path that doesn't, so a new route can't go missing
+ * from the reference.
+ */
+const TAGS = [
+  {
+    name: "Account",
+    description: "You, the workspaces your token may read, and which emails you get.",
+  },
+  {
+    name: "Workspaces",
+    description:
+      "A workspace's details and its settings for AI, automatic retries and stalled runners.",
+  },
+  {
+    name: "Routing",
+    description:
+      "Where jobs run: the runner order, auto job sizes, which workflows are routed, and how routed runs went.",
+  },
+  {
+    name: "Runners",
+    description: "Connected machines and self-hosted runners, and pausing or sharing them.",
+  },
+  { name: "Runs", description: "Workflow runs, their jobs and why they failed." },
+  { name: "Jobs", description: "Finished jobs, where each ran, and typical job times per runner." },
+  {
+    name: "Activity",
+    description: "The workspace's activity log, including where each job was routed and why.",
+  },
+  {
+    name: "Usage",
+    description: "CI minutes, cost, spend limits and signals about what makes CI slow or costly.",
+  },
+  {
+    name: "Providers",
+    description: "How each provider and its runner types performed, and disconnecting one.",
+  },
+  { name: "Feedback", description: "Report a bug, a confusing result or a missing feature." },
+];
+
+const TAG_BY_PATH: [RegExp, string][] = [
+  [/^\/me(\/|$)/, "Account"],
+  [/^\/workspaces\/current$/, "Workspaces"],
+  [/^\/workspaces\/\{workspaceId\}\/(ai|retry-settings|provider-health)$/, "Workspaces"],
+  [
+    /^\/workspaces\/\{workspaceId\}\/(runner-order|auto-jobs|auto-size|router-setup|route-outcomes|unroutable)/,
+    "Routing",
+  ],
+  [/^\/workspaces\/\{workspaceId\}\/spend-totals/, "Usage"],
+  [/^\/workspaces\/\{workspaceId\}\/providers\//, "Providers"],
+  [/^\/machines/, "Runners"],
+  [/^\/runs/, "Runs"],
+  [/^\/(jobs|job-times)/, "Jobs"],
+  [/^\/activity/, "Activity"],
+  [/^\/(usage|signals)/, "Usage"],
+  [/^\/providers/, "Providers"],
+  [/^\/feedback/, "Feedback"],
+];
+
+const tagFor = (path: string): string => {
+  const tag = TAG_BY_PATH.find(([pattern]) => pattern.test(path))?.[1];
+  if (!tag) throw new Error(`openapi.ts: no resource tag for ${path}; add it to TAG_BY_PATH`);
+  return tag;
+};
+
+export const openApi = {
+  ...spec,
+  tags: TAGS,
+  paths: Object.fromEntries(
+    Object.entries(spec.paths).map(([path, item]) => [
+      path,
+      Object.fromEntries(
+        Object.entries(item as Record<string, object>).map(([method, op]) => [
+          method,
+          method === "parameters" ? op : { tags: [tagFor(path)], ...op },
+        ]),
+      ),
+    ]),
+  ),
 };

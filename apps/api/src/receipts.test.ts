@@ -28,7 +28,6 @@ const row = (requestId: string, workspaceId = "w-receipts") =>
 
 const line = (over: Record<string, unknown> = {}) => ({
   item: "machine",
-  rate: "mock-2vcpu-linux",
   quantity: "60",
   unit: "machine_second",
   start: "2026-12-15T10:00:00Z",
@@ -56,13 +55,13 @@ describe("finalUsage", () => {
     });
   });
 
-  test("leaves out lines at another rate, item or unit, and reads hours as seconds", () => {
+  test("counts machine lines at the lease's rate, leaves out other items or units, and reads hours as seconds", () => {
     const facts = finalUsage(
       {
         status: "final",
         lines: [
-          line({ rate: "mock-4vcpu-linux" }),
           line({ item: "egress", unit: "gb" }),
+          line({ item: "cpu" }),
           line({ unit: "machine_hour", quantity: "0.01" }),
         ],
       },

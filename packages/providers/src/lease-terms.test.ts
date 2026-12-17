@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
-  acceptRates,
+  servableRates,
   amountMicros,
   billingTerms,
   boundSeconds,
@@ -59,9 +59,9 @@ describe("boundSeconds", () => {
   });
 });
 
-describe("acceptRates", () => {
+describe("servableRates", () => {
   test("offers the mock's machine rates that have a cost and a sell price", () => {
-    expect(acceptRates("mock", "2026-12-16")).toEqual(["mock-2vcpu-linux", "mock-4vcpu-linux"]);
-    expect(acceptRates("nobody", "2026-12-16")).toEqual([]);
+    expect(servableRates("mock", "2026-12-16")).toEqual(["mock-2vcpu-linux", "mock-4vcpu-linux"]);
+    expect(servableRates("nobody", "2026-12-16")).toEqual([]);
   });
 });

@@ -436,6 +436,30 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     source: "https://heaven.dev/pricing",
     checked: "2026-12-16",
   },
+  tuist: {
+    plans: [
+      {
+        name: "Air",
+        feeUsd: 0,
+        included: "100 macOS and 2,500 Linux min a month",
+        limits:
+          "Stops at the free minutes, with no card. 2 macOS jobs and 16 vCPU on Linux at once",
+      },
+      {
+        name: "Pro",
+        feeUsd: 0,
+        included: "100 macOS and 2,500 Linux min a month",
+        limits:
+          "Then per minute: from $0.05 on macOS and $0.001 on Linux. 6 macOS jobs and 64 vCPU on Linux at once to start, growing with use",
+      },
+    ],
+    note: "macOS and Linux have separate free minutes. Linux minutes count on a 2 vCPU · 8 GB runner, so a bigger one uses them faster. Billed per minute of job time; booting and cleanup are free. 100 GB of cache volumes free, then $0.10 per GB-month. Runners take labels from profiles, tuist-macos (8 vCPU, M5 Pro, Xcode picked on the profile) and tuist-linux (2 vCPU, Ubuntu 24.04) to start; other sizes are profiles you make. An account can resize its default profiles, so these prices assume the default sizes. Apple silicon macOS and Linux x64, for GitHub organizations only.",
+    platforms: ["x64", "mac"],
+    connectUrl: "https://tuist.dev",
+    free: "100 macOS and 2,500 Linux min a month",
+    source: "https://tuist.dev/pricing",
+    checked: "2026-12-17",
+  },
   github: {
     plans: [
       { name: "Free", included: "$12 a month, about 2,000 Linux min" },
@@ -483,6 +507,8 @@ const TWO_VCPU_LABEL: Partial<Record<ProviderId, string>> = {
   homemade: "homemade-tiny",
   jog: "jog-2vcpu",
   heaven: "heaven-2vcpu-ubuntu-2404",
+  // A 2 vCPU · 8 GB runner; Tuist's smaller Linux shapes need a profile of their own.
+  tuist: "tuist-linux",
 };
 
 /** USD for a 2 vCPU Linux minute at list price, or null when unknown. */

@@ -1,5 +1,11 @@
 # relayrunner
 
+## 0.37.0
+
+### Minor Changes
+
+- 40a5f90: `relayrunner init` recognises Tuist labels, such as `tuist-macos`, and keeps them as a job's fallback.
+
 ## 0.36.0
 
 ### Minor Changes

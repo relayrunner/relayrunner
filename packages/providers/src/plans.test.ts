@@ -30,6 +30,7 @@ describe("plans", () => {
       "homemade",
       "jog",
       "heaven",
+      "tuist",
     ]);
   });
 
@@ -56,6 +57,7 @@ describe("plans", () => {
     expect(startsAt(PLANS.homemade!)).toBe("$20/mo");
     expect(startsAt(PLANS.jog!)).toBe("Pay as you go");
     expect(startsAt(PLANS.heaven!)).toBe("Pay as you go");
+    expect(startsAt(PLANS.tuist!)).toBe("Pay as you go");
   });
 
   it("prices a 2 vCPU Linux minute from the price list, or the plan where the list has none", () => {
@@ -78,6 +80,7 @@ describe("plans", () => {
     expect(twoVcpuMinute("homemade")).toBeCloseTo(0.00027, 6);
     expect(twoVcpuMinute("jog")).toBe(0.0012);
     expect(twoVcpuMinute("heaven")).toBeCloseTo(0.000667, 6);
+    expect(twoVcpuMinute("tuist")).toBeCloseTo(0.0024, 6);
     expect(twoVcpuMinute("other")).toBeNull();
   });
 

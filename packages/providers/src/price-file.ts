@@ -10,7 +10,7 @@ import { DECIMAL, ROUTED_INCREMENT_SECONDS, ROUTED_MINIMUM_SECONDS } from "./lea
 /** Where the docs suggest a provider puts its file. */
 export const PRICE_FILE_PATH = "/.well-known/runner-prices.json";
 
-// The JSON Schema for the file, published by the site (apps/site/public/schemas/runner-prices.json) so a
+// The JSON Schema for the file, in providers/api/runner-prices.json and published by the site at /schemas/runner-prices.json so a
 // provider's editor or CI can check it. A file may name it in `$schema`. Keep the two in step.
 const ROOT_KEYS = new Set(["$schema", "version", "prices"]);
 // Version 2 adds `api`: the Provider API facts of a provider that takes jobs through it.
@@ -100,7 +100,7 @@ const ITEM_PER: Record<string, "runner" | "vcpu"> = { machine: "runner", cpu: "v
 
 /** What a version 2 row is, or why RelayRunner drops it. */
 function priceRow(
-  provider: string,
+  provider: string | null,
   entry: unknown,
 ): { price: FoundPrice; minimumSeconds: number; incrementSeconds: number } | { dropped: string } {
   if (!isObject(entry)) return { dropped: "not an object" };
@@ -139,7 +139,10 @@ function priceRow(
   if (from !== undefined && (typeof from !== "string" || !isDay(from)))
     return { dropped: "from must be a day" };
   const per = ITEM_PER[item]!;
-  if (rateUnit(provider, rate) !== per) return { dropped: `${rate} isn't a ${per} rate we know` };
+  // The daily check prices rates in code, so it needs the rate there too. A lease (provider null)
+  // is priced from the file alone.
+  if (provider !== null && rateUnit(provider, rate) !== per)
+    return { dropped: `${rate} isn't a ${per} rate we know` };
   // The book holds dollars a minute.
   const perMinute = (Number(usd) * 60) / seconds;
   try {
@@ -211,6 +214,122 @@ export function priceFileApi(body: string): PriceFileApi | null {
         : Math.min(within, FINAL_WITHIN_CEILING_SECONDS),
     maxRuntimeSeconds: positive(file.api.max_runtime_seconds),
   };
+}
+
+/** The machine a version 2 price row offers, as its `shape` states it. */
+export interface RowShape {
+  os: string | null;
+  arch: string | null;
+  cpus: number | null;
+  memoryGib: number | null;
+}
+
+/**
+ * The shape of each `machine` row in a version 2 price file, by rate: what a lease accepted at that
+ * rate runs on. Null when the file isn't version 2.
+ */
+export function priceFileShapes(body: string): Map<string, RowShape> | null {
+  let file: unknown;
+  try {
+    file = JSON.parse(body);
+  } catch {
+    return null;
+  }
+  if (!isObject(file) || file.version !== 2 || !Array.isArray(file.prices)) return null;
+  const shapes = new Map<string, RowShape>();
+  for (const row of file.prices) {
+    if (!isObject(row) || row.item !== "machine" || typeof row.rate !== "string") continue;
+    if (!isObject(row.shape)) continue;
+    const { os, arch } = row.shape;
+    shapes.set(row.rate, {
+      os: typeof os === "string" ? os : null,
+      arch: typeof arch === "string" ? arch : null,
+      cpus: positive(row.shape.cpus),
+      memoryGib: positive(row.shape.memory_gib),
+    });
+  }
+  return shapes;
+}
+
+/**
+ * A `machine` row of a version 2 price file, as a Provider API lease is priced from it. `entry` is
+ * the row exactly as the file wrote it, so a copy kept for a lease holds fields RelayRunner doesn't
+ * read yet.
+ */
+export interface LeaseRow {
+  rate: string;
+  item: "machine";
+  basis: "fixed" | "allocated";
+  unit: "machine_hour" | "machine_second";
+  /** USD for one `unit`, as the file writes it. */
+  priceUsd: string;
+  shape: RowShape;
+  minimumSeconds: number;
+  incrementSeconds: number;
+  /** The day the row takes effect, or null for an undated row. */
+  from: string | null;
+  entry: Record<string, unknown>;
+}
+
+/**
+ * The `machine` rows of a version 2 price file in force on `day` (a UTC day): for each rate, its
+ * latest dated row from `day` or before, else its undated row. A row RelayRunner can't use is left
+ * out, as the daily check leaves it out. Null when the body isn't a version 2 file.
+ */
+export function priceFileLeaseRows(body: string, day: string): LeaseRow[] | null {
+  let file: unknown;
+  try {
+    file = JSON.parse(body);
+  } catch {
+    return null;
+  }
+  if (!isObject(file) || file.version !== 2 || !Array.isArray(file.prices)) return null;
+  const byRate = new Map<string, LeaseRow>();
+  for (const entry of file.prices) {
+    if (!isObject(entry) || entry.item !== "machine") continue;
+    const read = priceRow(null, entry);
+    if ("dropped" in read) continue;
+    const from = read.price.from ?? null;
+    if (from !== null && from > day) continue;
+    const shape = entry.shape as Record<string, unknown>;
+    const row: LeaseRow = {
+      rate: read.price.rate,
+      item: "machine",
+      basis: entry.basis as LeaseRow["basis"],
+      unit: entry.unit as LeaseRow["unit"],
+      priceUsd: entry.price_usd as string,
+      shape: {
+        os: typeof shape.os === "string" ? shape.os : null,
+        arch: typeof shape.arch === "string" ? shape.arch : null,
+        cpus: positive(shape.cpus),
+        memoryGib: positive(shape.memory_gib),
+      },
+      minimumSeconds: read.minimumSeconds,
+      incrementSeconds: read.incrementSeconds,
+      from,
+      entry,
+    };
+    // An undated row counts as the earliest, so a dated row that has started replaces it.
+    const kept = byRate.get(row.rate);
+    if (!kept || (row.from ?? "") >= (kept.from ?? "")) byRate.set(row.rate, row);
+  }
+  return [...byRate.values()];
+}
+
+/**
+ * Whether a row's machine fits what a lease asked for: the same os and arch, and at least the
+ * cpus and memory it named. A row that leaves cpus or memory out fits any amount.
+ */
+export function shapeFits(
+  row: RowShape,
+  want: { os: string; arch: string; cpus?: number; memoryGib?: number },
+): boolean {
+  return (
+    row.os === want.os &&
+    row.arch === want.arch &&
+    (want.cpus === undefined || row.cpus === null || row.cpus >= want.cpus) &&
+    (want.memoryGib === undefined || row.memoryGib === null || row.memoryGib >= want.memoryGib)
+  );
 }
 
 /** The price check's source for a provider's price file. */
