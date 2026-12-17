@@ -1,6 +1,6 @@
 {
   "name": "@relayrunner/provider-check",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Checks a RelayRunner Provider API v1 implementation against the contract, one rule at a time.",
   "license": "Apache-2.0",
   "repository": {
