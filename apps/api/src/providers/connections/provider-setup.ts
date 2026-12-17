@@ -1,6 +1,6 @@
 // How far a workspace has set up each runner cloud, for agents (GET /api/workspaces/:id/provider-setup
-// and the MCP tools get_provider_setup and connect_provider). The dashboard's provider pages work
-// the same out in the browser (apps/web/src/features/provider/setup.ts).
+// and the MCP tools get_provider_setup and connect_provider). The app and account rules are
+// setupParts in @relayrunner/providers, which the dashboard's provider pages use too.
 //
 // Setting one up is three parts: its GitHub App on the org, the account link RelayRunner reads its
 // billing and limits through (or, for a sandbox provider, starts runners in), and a step in the
@@ -8,12 +8,7 @@
 // a browser, so each answer carries the dashboard page where they do it: secrets go straight from
 // the person to the dashboard and never through the agent.
 import type { ProviderSetup, ProviderSetupStatus, ProviderSetupStep } from "@relayrunner/api-types";
-import {
-  isBillingProvider,
-  isSandboxProvider,
-  type HostedProviderId,
-  providerName,
-} from "@relayrunner/providers";
+import { isSandboxProvider, providerName, setupParts } from "@relayrunner/providers";
 import { type DisconnectableKey, isDisconnectable, RUNNER_KEYS } from "@relayrunner/runner-order";
 import { and, eq } from "drizzle-orm";
 import { type Db, schema } from "../../db/index.ts";
@@ -93,20 +88,13 @@ export async function providerSetup(
   const workspaceSteps = orders.find((order) => order.repository === null)?.order.steps ?? [];
 
   const status = (key: DisconnectableKey): ProviderSetupStatus => {
-    let app: boolean | null | undefined;
-    let account: ProviderSetupStatus["account"];
-    if (isSandboxProvider(key)) {
-      account = modal ? "connected" : "none";
-    } else {
-      const installed = apps?.installed ?? null;
-      // null: GitHub can't say, such as for a personal account.
-      if (ranOn.has(key) || installed?.includes(key as HostedProviderId)) app = true;
-      else app = installed ? false : null;
-      if (isBillingProvider(key)) {
-        const row = connections.find((c) => c.provider === key);
-        account = !row ? "none" : row.failure === "token_rejected" ? "rejected" : "connected";
-      }
-    }
+    const row = connections.find((c) => c.provider === key);
+    const { app, account } = setupParts(key, {
+      apps: apps?.installed ?? null,
+      ran: ranOn.has(key),
+      connection: row && { connected: true, failure: row.failure },
+      sandboxConnected: modal,
+    });
     const steps = workspaceSteps.flatMap((step, i) => (step.key === key ? [i + 1] : []));
     const repoOrders = orders.flatMap(({ repository, order }) =>
       repository && order.steps.some((step) => step.key === key) ? [repository] : [],

@@ -638,3 +638,4 @@ export {
   twoVcpuMinute,
 } from "./plans.ts";
 export { isSandboxProvider, SANDBOX_PROVIDER_IDS, type SandboxProviderId } from "./sandbox-ids.ts";
+export { type AccountState, type SetupFacts, type SetupParts, setupParts } from "./setup.ts";

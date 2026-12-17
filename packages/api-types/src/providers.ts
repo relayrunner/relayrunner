@@ -1,6 +1,6 @@
 // GET /api/providers and /api/providers/:provider (apps/api/src/reports/provider-report.ts and
 // provider-trends.ts), as the dashboard reads them. Times are epoch ms; money is estimated USD.
-import type { RatePrices } from "@relayrunner/providers";
+import type { AccountState, RatePrices } from "@relayrunner/providers";
 import type { Environment, Stat } from "./job-times.ts";
 
 /** The percentiles a provider's trend charts. */
@@ -152,7 +152,7 @@ export interface ProviderSetupStatus {
    * The account RelayRunner reads its billing and limits through, or starts runners in: connected,
    * rejected (the provider stopped accepting the token), or none. Absent when it has none to link.
    */
-  account?: "connected" | "rejected" | "none";
+  account?: AccountState;
   /** Its account links through the provider's own sign-in, besides a pasted token. */
   signIn?: boolean;
   /** Its steps in the workspace's runner order, 1-based. */
