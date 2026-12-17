@@ -53,7 +53,6 @@ export function fakeProvider(breaks: Break[] = []) {
         ...extra,
       },
     });
-  const rates = [{ item: "machine", rate: RATE, allocated: "1" }];
   const statusBody = (id: string, l: Lease) => ({
     lease_id: id,
     customer: l.body.customer ?? null,
@@ -121,7 +120,7 @@ export function fakeProvider(breaks: Break[] = []) {
       };
       leases.set(body.lease_id, lease);
       if (has("slow-start")) clock += 11_000;
-      const answer = { ...statusBody(body.lease_id, lease), status: "starting", rates };
+      const answer = { ...statusBody(body.lease_id, lease), status: "starting" };
       return json(202, has("echoes-jit") ? { ...answer, jit: body.github.jit_config } : answer);
     }
     if (!id) return error(404, "not_found");
@@ -172,7 +171,6 @@ export function fakeProvider(breaks: Break[] = []) {
       lines: [
         {
           item: "machine",
-          rate: RATE,
           quantity: String(quantity),
           unit: "machine_second",
           start: iso(lease.acceptedAt),

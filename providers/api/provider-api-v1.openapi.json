@@ -88,13 +88,6 @@
                   "lease_id": "lse-01jfb3xq7m9k2c4d6e8g0h1j2k",
                   "customer": "cus-7f2a9c41d0b3e8a51c6f0d92",
                   "status": "starting",
-                  "rates": [
-                    {
-                      "item": "machine",
-                      "rate": "example-4vcpu-ubuntu-2404",
-                      "allocated": "1"
-                    }
-                  ],
                   "provider_ref": "vm-8812",
                   "accepted_at": "2026-12-16T18:04:12Z"
                 }
@@ -543,7 +536,6 @@
                   "lines": [
                     {
                       "item": "machine",
-                      "rate": "example-4vcpu-ubuntu-2404",
                       "quantity": "384",
                       "unit": "machine_second",
                       "start": "2026-12-16T18:04:31Z",
@@ -788,26 +780,6 @@
           }
         }
       },
-      "RateLine": {
-        "type": "object",
-        "required": ["item", "rate", "allocated"],
-        "properties": {
-          "item": {
-            "$ref": "#/components/schemas/Item",
-            "description": "What the rate prices."
-          },
-          "rate": {
-            "type": "string",
-            "minLength": 1,
-            "description": "The rate id of the cheapest machine row in your price file whose shape fits the start's shape."
-          },
-          "allocated": {
-            "type": "string",
-            "pattern": "^\\d+(\\.\\d{1,12})?$",
-            "description": "Units of the rate the lease uses each second: \"1\" for a machine."
-          }
-        }
-      },
       "LeaseStatus": {
         "type": "string",
         "enum": ["starting", "running", "ended", "cancelled", "failed"],
@@ -815,7 +787,7 @@
       },
       "Accepted": {
         "type": "object",
-        "required": ["lease_id", "customer", "status", "rates", "accepted_at"],
+        "required": ["lease_id", "customer", "status", "accepted_at"],
         "properties": {
           "lease_id": {
             "$ref": "#/components/schemas/LeaseId",
@@ -828,14 +800,6 @@
           "status": {
             "$ref": "#/components/schemas/LeaseStatus",
             "description": "starting until the runner is up."
-          },
-          "rates": {
-            "type": "array",
-            "minItems": 1,
-            "items": {
-              "$ref": "#/components/schemas/RateLine"
-            },
-            "description": "The rate you serve the lease at: your cheapest price-file row that fits the shape. RelayRunner works out the same row and cancels the lease at any other rate."
           },
           "provider_ref": {
             "type": ["string", "null"],
@@ -879,7 +843,7 @@
           "accepted_at": {
             "type": ["string", "null"],
             "format": "date-time",
-            "description": "When you accepted the lease. Prices are stamped from the price file row in force on this UTC day."
+            "description": "When you accepted the lease."
           },
           "started_at": {
             "type": ["string", "null"],
@@ -928,15 +892,11 @@
       },
       "UsageLine": {
         "type": "object",
-        "required": ["item", "rate", "quantity", "unit"],
+        "required": ["item", "quantity", "unit"],
         "properties": {
           "item": {
             "$ref": "#/components/schemas/Item",
-            "description": "What the line prices."
-          },
-          "rate": {
-            "type": "string",
-            "description": "One of the rates in your 202; other lines aren't owed."
+            "description": "What the line counts. RelayRunner prices it at the price-file row it picked for the lease when it asked."
           },
           "quantity": {
             "type": "string",

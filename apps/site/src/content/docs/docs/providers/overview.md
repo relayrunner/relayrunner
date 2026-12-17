@@ -42,10 +42,10 @@ To start, [get listed](/docs/providers/get-listed) and [publish your prices](/do
 Here the account with you belongs to RelayRunner, and each job buys one machine from you. Any workspace can add your step the day you go live, and you send one invoice a month instead of billing each customer.
 
 1. A job's relay asks RelayRunner where to run it, and RelayRunner picks your step.
-2. RelayRunner registers a one-job runner with GitHub and calls `POST /v1/runners` with its JIT config, the shape the job needs and the rates you may bill.
+2. RelayRunner prices the lease at the cheapest row of your price file that fits the shape the job needs, registers a one-job runner with GitHub, and calls `POST /v1/runners` with its JIT config and that shape.
 3. You answer `202` within 10 seconds and boot a machine that starts the runner.
 4. The runner takes the job and runs it. When it ends, you stop the machine.
-5. RelayRunner reads the lease's usage from your API and prices it from your price file.
+5. RelayRunner reads the lease's usage from your API and prices it at the row it picked in step 2.
 6. Each month you invoice RelayRunner, and RelayRunner matches your invoice against the usage you reported.
 
 Each start is a **lease**: one machine for one job, with an id RelayRunner chooses. If you can't take it, you say why, and the job moves to the next step in the customer's order.
