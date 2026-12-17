@@ -50,17 +50,21 @@ async function loadSetup(workspaceId: string): Promise<ProviderSetup> {
 
 /**
  * The workspace's provider setup, read after the page loads: undefined until it arrives. `update`
- * swaps in a connection the Connection tab just changed, `updateModal` the Modal account.
+ * swaps in a connection the Connection tab just changed, `updateModal` the Modal account, and
+ * `reload` reads everything again (after a disconnect).
  */
 export function useProviderSetup(workspaceId: string) {
   const [setup, setSetup] = useState<ProviderSetup | undefined>(undefined);
+  // Bumped to read it all again, after a change that touches more than one part.
+  const [reads, setReads] = useState(0);
   useEffect(() => {
     let live = true;
     void loadSetup(workspaceId).then((next) => live && setSetup(next));
     return () => {
       live = false;
     };
-  }, [workspaceId]);
+  }, [workspaceId, reads]);
+  const reload = useCallback(() => setReads((n) => n + 1), []);
   const update = useCallback(
     (connection: ProviderConnection) =>
       setSetup(
@@ -78,7 +82,7 @@ export function useProviderSetup(workspaceId: string) {
     (modal: ModalConnection) => setSetup((current) => current && { ...current, modal }),
     [],
   );
-  return { setup, update, updateModal };
+  return { setup, update, updateModal, reload };
 }
 
 export type SetupStatus = {

@@ -106,3 +106,28 @@ export interface ProviderTrends {
   /** The busiest TREND_RUNNERS runner types, busiest first. */
   runners: TrendRunner[];
 }
+
+/**
+ * What disconnecting a provider changes in a workspace (GET and POST
+ * /api/workspaces/:id/providers/:provider/disconnect). Past jobs, reports and synced usage stay.
+ */
+export interface ProviderDisconnect {
+  provider: string;
+  /** The runner orders with a step for it: the workspace's (repository null) and repos' own. */
+  orders: {
+    repository: string | null;
+    /** Its steps there, which go. */
+    steps: number;
+    /** No step would be left on without it, so it can't go until another step is added. */
+    lastOn: boolean;
+  }[];
+  /** Auto jobs set to try it first, which go back to the order as it is. */
+  firstJobs: number;
+  /**
+   * Jobs whose relay names its labels, which the Router stops sending there. `only`: the relay
+   * names no other provider, so the job can't route until its relay changes.
+   */
+  pinnedJobs: { repository: string; workflow: string | null; job: string; only: boolean }[];
+  /** A token or sign-in RelayRunner keeps for it, which is deleted. */
+  account: boolean;
+}

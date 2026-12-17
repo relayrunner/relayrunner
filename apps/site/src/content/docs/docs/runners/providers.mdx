@@ -32,6 +32,20 @@ To see what a provider actually billed, connect your account to it on the provid
 - **Ubicloud**: this month's invoice so far, with runner minutes and what they cost after the monthly credit, for the project and for the workspace's own GitHub account. A monthly spend limit on a Ubicloud step counts the account's bill when it's more than the estimate. A self-hosted Ubicloud has no billing to read.
 - **WarpBuild**: what each job cost.
 
+## Disconnect a provider
+
+To stop using a provider, open its page in the dashboard, go to **Connection** and choose **Disconnect**. Owners and admins can do this. The dialog lists what changes before you confirm:
+
+- Its steps leave the workspace's runner order and every repo's own order, so the Router stops sending it jobs.
+- Jobs set to try it first go back to the runner order as it is.
+- The token or sign-in you connected for it is deleted.
+
+Jobs that already ran there stay in History, Usage and the provider's page, along with the usage its connection synced.
+
+A job whose relay names only that provider's labels can't be routed until you change the relay. The provider's GitHub App stays installed until you uninstall it on GitHub, so jobs that use its labels in `runs-on` directly still run there. If the provider is the only step turned on in a runner order, add or turn on another step first.
+
+To stop a provider for a while instead, choose **Skip for now** on its step on the **Router** page. The step keeps its place and limits.
+
 ## Recognized providers
 
 The dashboard reads where a job ran from its `runs-on` labels, including jobs you didn't route. It recognizes these providers. Jobs with any other labels show up as Other. The dashboard's **Providers** page shows how much of your CI ran on each, with cost estimates at list prices.

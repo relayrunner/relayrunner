@@ -33,6 +33,7 @@ If no RelayRunner MCP tools are available, help the user add the remote server `
 | Auto jobs' sizes, the default size, retries, AI, stalled runners  | `get_router_settings`                                     |
 | Reorder providers, change their limits, or turn one off for now   | `set_runner_order` (`version` from `get_runner_order`)    |
 | Start a provider's one-time limit over (a new sign-up credit)     | `reset_provider_spend`                                    |
+| Stop using a runner cloud and delete its token                    | `disconnect_provider` (`preview: true` first)             |
 | Put a repo with its own order back on the workspace's             | `use_workspace_order`                                     |
 | The size auto jobs get unless they have their own                 | `set_default_size`                                        |
 | One auto job's size or the provider it tries first                | `set_job_size` (`job` id from `get_router_settings`)      |

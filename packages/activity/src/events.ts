@@ -477,6 +477,19 @@ export const ActivityEvent = z.discriminatedUnion("type", [
     type: z.literal("settings.provider_spend_reset"),
     data: z.object({ ...changeData, provider: z.string(), previousUsd: z.number() }),
   }),
+  // An owner or admin disconnected a runner cloud: its steps left the runner orders named
+  // (null is the workspace's own), `firstJobs` auto jobs stopped trying it first, and `account`
+  // says whether a token or sign-in was deleted. Past jobs and synced usage stay.
+  z.object({
+    type: z.literal("settings.provider_disconnected"),
+    data: z.object({
+      ...changeData,
+      provider: z.string(),
+      orders: z.array(z.string().nullable()),
+      firstJobs: z.number(),
+      account: z.boolean(),
+    }),
+  }),
   // Whether the Router skips hosted runner types that stop picking up jobs.
   z.object({
     type: z.literal("settings.skip_unhealthy"),

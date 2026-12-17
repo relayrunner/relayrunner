@@ -152,6 +152,7 @@ These change settings, with Allow changes on:
 | ------------------------------- | ----------------------------------------------------------------------- |
 | `set_runner_order`              | The providers jobs are tried on, their limits, and which are turned off |
 | `reset_provider_spend`          | Starts a provider's one-time limit over at $0                           |
+| `disconnect_provider`           | Takes a runner cloud out of every runner order and deletes its token    |
 | `set_default_size`              | The size auto jobs get unless they have their own                       |
 | `set_job_size`                  | One auto job's size and the provider it tries first                     |
 | `set_retries`                   | Automatic retries, on or off                                            |

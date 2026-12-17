@@ -254,19 +254,34 @@ describe("connecting a provider", () => {
     expect(notConnected.status).toBe(404);
   });
 
-  test("removing a connection forgets the token and what it synced", async () => {
+  test("removing a connection forgets the token and keeps what it synced", async () => {
     stubDepot();
     const { workspace, cookie } = await owner();
     await connect(cookie, "depot", { token: "good-token-1234" });
     await syncConnection(env, workspace.id, "depot");
     const removed = await testing.call(env, "/providers/depot/connection", cookie, {}, "DELETE");
-    expect(await removed.json()).toMatchObject({ connected: false, recent: { jobs: 0 } });
-    for (const table of ["provider_connection", "provider_job_usage"]) {
-      const row = await env.DB.prepare(`select 1 from ${table} where workspace_id = ?`)
+    expect(await removed.json()).toMatchObject({ connected: false, tokenHint: null });
+    const count = (table: string) =>
+      env.DB.prepare(`select count(*) as n from ${table} where workspace_id = ?`)
         .bind(workspace.id)
-        .first();
-      expect(row).toBeNull();
-    }
+        .first<{ n: number }>();
+    expect((await count("provider_connection"))!.n).toBe(0);
+    // Reports still count the jobs it synced.
+    expect((await count("provider_job_usage"))!.n).toBeGreaterThan(0);
+  });
+
+  test("disconnecting the provider deletes its token too", async () => {
+    stubDepot();
+    const { workspace, cookie } = await owner();
+    await connect(cookie, "depot", { token: "good-token-1234" });
+    const path = `/workspaces/${workspace.id}/providers/depot/disconnect`;
+    expect(await (await testing.call(env, path, cookie)).json()).toMatchObject({ account: true });
+    const done = await testing.call(env, path, cookie, {});
+    expect(await done.json()).toMatchObject({ account: true });
+    const row = await env.DB.prepare("select 1 from provider_connection where workspace_id = ?")
+      .bind(workspace.id)
+      .first();
+    expect(row).toBeNull();
   });
 
   test("connecting, replacing and removing a token each show in Activity, without the token", async () => {

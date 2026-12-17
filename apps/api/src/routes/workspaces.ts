@@ -12,6 +12,7 @@ import {
   retrySettingsSchema,
   runnerOrderSchema,
   hasSpendLimit,
+  isDisconnectable,
 } from "@relayrunner/runner-order";
 import { and, asc, count, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { type Context, Hono } from "hono";
@@ -37,6 +38,7 @@ import {
 import { HOSTED_PROVIDER_IDS, type HostedProviderId } from "@relayrunner/providers";
 import { resetProviderSpend, workspaceSpendTotals } from "../providers/prices/provider-spend.ts";
 import { workspaceProviderApps } from "../providers/connections/provider-apps.ts";
+import { disconnect, planDisconnect } from "../providers/connections/disconnect.ts";
 import { present } from "./github.ts";
 import { AppError } from "@relayrunner/errors";
 import { annotate } from "../tracing.ts";
@@ -530,6 +532,47 @@ export const workspaceRoutes = new Hono<AppEnv>()
         data: { provider, previousUsd },
       });
       return c.json({ provider, previousUsd });
+    },
+  )
+  // What disconnecting a runner cloud would change (src/providers/connections/disconnect.ts): its
+  // steps in each runner order, auto jobs that try it first, jobs whose relay names its labels, and
+  // whether a token or sign-in is kept for it. Any member can look.
+  .get("/:id/providers/:provider/disconnect", requireUser, requireMember, async (c) => {
+    const provider = c.req.param("provider");
+    if (!isDisconnectable(provider)) throw new AppError("NOT_FOUND");
+    const { plan } = await planDisconnect(c.var.db, c.req.param("id"), provider);
+    return c.json(plan);
+  })
+  // Disconnects it: takes it out of every runner order, puts jobs that tried it first back on the
+  // order, and deletes its token or sign-in. Past jobs and synced usage stay. Owners and admins.
+  // Refused, with nothing changed, while it's the only step turned on in an order.
+  .post(
+    "/:id/providers/:provider/disconnect",
+    requireUser,
+    requireMember,
+    requireManager,
+    async (c) => {
+      const provider = c.req.param("provider");
+      if (!isDisconnectable(provider)) throw new AppError("NOT_FOUND");
+      const id = c.req.param("id");
+      const { plan, done } = await disconnect(c.env, c.var.db, id, provider, c.var.user!.id);
+      if (!done)
+        throw new AppError("PROVIDER_LAST_STEP", {
+          details: {
+            orders: plan.orders.filter((order) => order.lastOn).map((order) => order.repository),
+          },
+        });
+      if (plan.orders.length > 0 || plan.firstJobs > 0 || plan.account)
+        await recordChange(c, id, {
+          type: "settings.provider_disconnected",
+          data: {
+            provider,
+            orders: plan.orders.map((order) => order.repository),
+            firstJobs: plan.firstJobs,
+            account: plan.account,
+          },
+        });
+      return c.json(plan);
     },
   )
   // When the workspace turned off AI features (src/ai), or null while they're on (the default), and

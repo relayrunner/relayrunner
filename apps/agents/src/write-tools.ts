@@ -36,6 +36,9 @@ const EMAIL_LIST = Object.entries(NOTIFICATION_TYPES)
   .map(([type, email]) => `${type}: ${email.description}`)
   .join(" ");
 
+// The runner clouds a workspace can disconnect: every provider but self-hosted and GitHub-hosted.
+const disconnectableArg = z.enum(RUNNER_KEYS).exclude(["machine", "github"]);
+
 const sizeArg = z.number().int().refine(isAutoSize, { message: AUTO_SIZE_MESSAGE });
 
 const ALLOW_CHANGES =
@@ -131,6 +134,30 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
     ({ workspace, provider }) =>
       answer(async () => {
         return request(route(workspace, `spend-totals/${provider}/reset`), { method: "POST" });
+      }),
+  );
+
+  server.registerTool(
+    "disconnect_provider",
+    {
+      title: "Disconnect a provider",
+      description: `Disconnects a runner cloud the workspace no longer uses: its steps leave the workspace's runner order and every repository's own, auto jobs set to try it first go back to the order as it is, and the token or sign-in kept for it is deleted. Past jobs, reports and synced usage stay. Jobs whose relay names its labels stop going there (pinnedJobs; with only: true the job can't route until its relay changes). Its GitHub App stays installed until someone uninstalls it on GitHub, so jobs that name its labels in runs-on directly still run there. Refused (PROVIDER_LAST_STEP) while it's the only step turned on in an order. Call with preview: true first to see what would change, and tell the person. Owners and admins. A token has to be connected again in the dashboard to undo. ${ALLOW_CHANGES}`,
+      inputSchema: z.object({
+        workspace: workspaceArg,
+        provider: disconnectableArg.describe(
+          "The provider's id, as in the runner order. Not 'machine' or 'github'.",
+        ),
+        preview: z
+          .boolean()
+          .optional()
+          .describe("true answers what would change and changes nothing."),
+      }),
+      annotations: CHANGES,
+    },
+    ({ workspace, provider, preview }) =>
+      answer(async () => {
+        const path = route(workspace, `providers/${provider}/disconnect`);
+        return preview ? request(path) : request(path, { method: "POST" });
       }),
   );
 

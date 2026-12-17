@@ -211,6 +211,7 @@ describe("mcp server", () => {
       "send_feedback",
       "set_runner_order",
       "reset_provider_spend",
+      "disconnect_provider",
       "use_workspace_order",
       "set_default_size",
       "set_job_size",

@@ -161,7 +161,7 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
   // Hosted providers with a label per size can run a workflow as an evaluation.
   const evaluable = provider !== "github" && evaluationSizes(provider).length > 0;
   const { current } = Route.useRouteContext();
-  const { setup, update, updateModal } = useProviderSetup(current.workspace.id);
+  const { setup, update, updateModal, reload } = useProviderSetup(current.workspace.id);
   const status = setup && setupStatus(setup, provider, report.jobs > 0 || !unused);
   // A sandbox provider bills by the second in the workspace's own account: no runner prices here.
   const tabs = TABS.filter(
@@ -220,13 +220,15 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
 
         {view === "connection" && (
           <ConnectionTab
+            workspaceId={current.workspace.id}
             provider={provider}
             setup={setup}
             ran={report.jobs > 0 || !unused}
             manager={canManage(current.role)}
-            organization={current.installations[0]?.accountLogin ?? null}
+            account={current.installations[0]}
             onConnection={update}
             onModal={updateModal}
+            onDisconnected={reload}
           />
         )}
 

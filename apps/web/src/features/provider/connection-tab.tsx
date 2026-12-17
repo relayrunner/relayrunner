@@ -11,10 +11,15 @@ import { IncludedMinutes } from "@/components/actions-minutes";
 import { SectionBoundary } from "@/components/error-boundary";
 import { Button } from "@/components/ui/button";
 import { providerInfo } from "@/lib/provider-catalog";
-import { type ProviderConnection, signInConnectUrl } from "@/lib/provider-connections";
+import {
+  githubAppsUrl,
+  type ProviderConnection,
+  signInConnectUrl,
+} from "@/lib/provider-connections";
 import { cn } from "@/lib/utils";
 import type { ModalConnection } from "@/lib/modal";
 import { AccountConnection } from "./account";
+import { DisconnectRow } from "./disconnect";
 import { ModalSettings } from "./modal-settings";
 import { type ProviderSetup, type SetupStatus, setupStatus } from "./setup";
 
@@ -138,14 +143,17 @@ function limitsText(step: RunnerStep) {
 }
 
 export function ConnectionTab({
+  workspaceId,
   provider,
   setup,
   ran,
   manager,
-  organization,
+  account: githubAccount,
   onConnection,
   onModal,
+  onDisconnected,
 }: {
+  workspaceId: string;
   provider: string;
   /** Undefined while it loads. */
   setup: ProviderSetup | undefined;
@@ -153,16 +161,23 @@ export function ConnectionTab({
   /** An owner or admin, who can connect and disconnect. */
   manager: boolean;
   /** The GitHub account this workspace is installed on. */
-  organization: string | null;
+  account: { accountLogin: string; accountType: string } | undefined;
   onConnection: (connection: ProviderConnection) => void;
   /** After the Modal account changes. */
   onModal: (connection: ModalConnection) => void;
+  /** After it's disconnected, to read the setup again. */
+  onDisconnected: () => void;
 }) {
+  const organization = githubAccount?.accountLogin ?? null;
   const info = providerInfo(provider);
   const { name } = info;
   if (!setup) return null;
   const status = setupStatus(setup, provider, ran);
   const connectUrl = providerPlans(provider)?.connectUrl;
+  const appsUrl = githubAppsUrl(githubAccount);
+  // Something here to undo: a step, a token or sign-in, or a sandbox account.
+  const inUse =
+    status.steps.length > 0 || !!status.account?.connected || !!status.sandbox?.connected;
   return (
     <div className="grid max-w-4xl">
       {status.sandbox && (
@@ -188,6 +203,17 @@ export function ConnectionTab({
           )}
           {status.app !== true && connectUrl && (
             <ExternalButton href={connectUrl}>Set up {name}</ExternalButton>
+          )}
+          {status.app === true && manager && (
+            <a
+              href={appsUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex w-fit items-center gap-0.5 text-sm text-go hover:text-go-hover"
+            >
+              Manage on GitHub
+              <ArrowUpRightIcon aria-hidden className="size-3.5" />
+            </a>
           )}
         </Row>
       )}
@@ -247,6 +273,16 @@ export function ConnectionTab({
           {status.steps.length ? "Edit in Router" : "Add it in Router"}
         </Link>
       </Row>
+
+      {manager && provider !== "github" && inUse && (
+        <DisconnectRow
+          workspaceId={workspaceId}
+          provider={provider}
+          appInstalled={!status.sandbox && status.app === true}
+          appsUrl={appsUrl}
+          onDisconnected={onDisconnected}
+        />
+      )}
     </div>
   );
 }

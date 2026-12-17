@@ -323,7 +323,7 @@ export const providerRoutes = new Hono<AppEnv>()
     if (!result) throw new AppError("PROVIDER_NOT_CONNECTED");
     return c.json(result);
   })
-  // Forget the token and everything synced with it.
+  // Forget the token. Usage it already synced stays for reports.
   .delete("/:provider/connection", async (c) => {
     const provider = c.req.param("provider");
     if (!isBillingProvider(provider)) throw new AppError("NOT_FOUND");

@@ -143,6 +143,11 @@ export const ERRORS = {
   },
   WORKSPACE_UNKNOWN: { status: 404, message: "There's no workspace with that slug." },
   PROVIDER_NOT_CONNECTED: { status: 404, message: "That provider isn't connected." },
+  PROVIDER_LAST_STEP: {
+    status: 409,
+    message:
+      "That provider is the only step turned on in a runner order. Add or turn on another step there first.",
+  },
   PROVIDER_SIGN_IN_UNAVAILABLE: {
     status: 404,
     message:

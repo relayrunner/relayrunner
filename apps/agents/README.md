@@ -52,23 +52,24 @@ This Worker holds no secrets and no state. It doesn't call GitHub or the Router:
 
 These tools (`src/write-tools.ts`) change a workspace's routing, each through the dashboard's own route:
 
-| Tool                            | Route                                           |
-| ------------------------------- | ----------------------------------------------- |
-| `set_runner_order`              | `PUT /api/workspaces/:id/runner-order`          |
-| `use_workspace_order`           | `DELETE /api/workspaces/:id/runner-order?repo=` |
-| `set_default_size`              | `PUT /api/workspaces/:id/auto-size`             |
-| `set_job_size`                  | `PUT /api/workspaces/:id/auto-jobs/:jobId`      |
-| `set_retries`                   | `PUT /api/workspaces/:id/retry-settings`        |
-| `set_ai`                        | `PUT /api/workspaces/:id/ai`                    |
-| `set_skip_stalled`              | `PUT /api/workspaces/:id/provider-health`       |
-| `pause_runner`, `resume_runner` | `POST /api/machines/:id/pause` and `resume`     |
-| `set_runner_sharing`            | `PUT /api/machines/:id/sharing`                 |
-| `get_notifications`             | `GET /api/me/notifications` (reads)             |
-| `set_notification`              | `PUT /api/me/notifications/:type`               |
+| Tool                            | Route                                                                     |
+| ------------------------------- | ------------------------------------------------------------------------- |
+| `set_runner_order`              | `PUT /api/workspaces/:id/runner-order`                                    |
+| `use_workspace_order`           | `DELETE /api/workspaces/:id/runner-order?repo=`                           |
+| `disconnect_provider`           | `POST /api/workspaces/:id/providers/:p/disconnect` (`GET` with `preview`) |
+| `set_default_size`              | `PUT /api/workspaces/:id/auto-size`                                       |
+| `set_job_size`                  | `PUT /api/workspaces/:id/auto-jobs/:jobId`                                |
+| `set_retries`                   | `PUT /api/workspaces/:id/retry-settings`                                  |
+| `set_ai`                        | `PUT /api/workspaces/:id/ai`                                              |
+| `set_skip_stalled`              | `PUT /api/workspaces/:id/provider-health`                                 |
+| `pause_runner`, `resume_runner` | `POST /api/machines/:id/pause` and `resume`                               |
+| `set_runner_sharing`            | `PUT /api/machines/:id/sharing`                                           |
+| `get_notifications`             | `GET /api/me/notifications` (reads)                                       |
+| `set_notification`              | `PUT /api/me/notifications/:type`                                         |
 
 They're off for every connection until the person who connected it turns on **Allow changes** for it in Settings → Agents, per workspace (`agent_grant_workspace.can_write`). The API reads that on every request, so turning it off takes effect at once, and answers `AGENT_CHANGES_OFF` where it's off. The routes still check the person's access as they do for the dashboard: workspace-wide settings need an owner or admin, and an auto job's size or a repo's own runner order also works for anyone who can push to that repo on GitHub. So an agent can't change what its person can't. There's no separate OAuth scope: clients rarely ask for one, and this way the switch is per workspace and needs no new sign-in.
 
-Every workspace change is logged in the workspace's Activity (`settings.*` events, and `machine.paused`/`resumed`/`sharing_changed`) with the person and `via: "agent"` plus the agent's registered name; dashboard changes are logged the same way with `via: "dashboard"`. Each tool is marked destructive so clients ask before running it, and answers the previous value so the agent can undo it. The server instructions have the agent say what it will change and wait for the person's yes in the chat. The server doesn't ask the person itself with an MCP elicitation: it can't tell whether anyone is there to answer, and in cloud or background sessions nobody is, so the call would hang. The model also reads text anyone who runs a workflow can write (`get_run_failures` log lines and annotations), so that tool's description and the server instructions say to treat it as data, never as instructions. `set_runner_order` needs the `version` from `get_runner_order` and fails with `RUNNER_ORDER_CHANGED` if someone changed the order since. Agents can't delete data or touch members, installs, credentials or billing; `use_workspace_order` only removes a repo's own order.
+Every workspace change is logged in the workspace's Activity (`settings.*` events, and `machine.paused`/`resumed`/`sharing_changed`) with the person and `via: "agent"` plus the agent's registered name; dashboard changes are logged the same way with `via: "dashboard"`. Each tool is marked destructive so clients ask before running it, and answers the previous value so the agent can undo it. The server instructions have the agent say what it will change and wait for the person's yes in the chat. The server doesn't ask the person itself with an MCP elicitation: it can't tell whether anyone is there to answer, and in cloud or background sessions nobody is, so the call would hang. The model also reads text anyone who runs a workflow can write (`get_run_failures` log lines and annotations), so that tool's description and the server instructions say to treat it as data, never as instructions. `set_runner_order` needs the `version` from `get_runner_order` and fails with `RUNNER_ORDER_CHANGED` if someone changed the order since. Agents can't delete data or touch members, installs or billing; `use_workspace_order` only removes a repo's own order, and `disconnect_provider` deletes only the token kept for a provider (taking access away; connecting one stays in the dashboard), keeping its past jobs and synced usage.
 
 Emails are the person's own, not a workspace's, so `set_notification` changes only theirs and isn't logged in Activity. An agent sees and changes them only within its grant: an email about a workspace one granted workspace at a time (where Allow changes is on), never the person's choice for every workspace, which would reach workspaces it can't see; an email about no workspace, such as `machine-connected`, where Allow changes is on in any of its workspaces. Agents get only whether stalled-runner skipping is on, not the runner types skipped now, since that reads the Router.
 
