@@ -301,7 +301,7 @@
       ],
       "get": {
         "operationId": "getRunner",
-        "summary": "Report where the runner is",
+        "summary": "Get a runner's status",
         "responses": {
           "200": {
             "description": "The lease.",
@@ -420,7 +420,8 @@
             }
           }
         },
-        "tags": ["Runners"]
+        "tags": ["Runners"],
+        "description": "Returns where the runner is in its lifecycle, from starting to ended, and why it stopped if it did."
       },
       "delete": {
         "operationId": "cancelRunner",

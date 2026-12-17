@@ -141,45 +141,51 @@ export async function runJob(ctx: Context, repo: string, row: Row | null, facts:
     if (!online || !leaseId || !accepted) return;
 
     let completedAt: number | null = null;
-    await ctx.rule("JB2", "Job runs and the lease ends completed", "status", async () => {
-      ctx.log("Waiting for the job to finish…");
-      const deadline = ctx.now() + 12 * 60_000;
-      let status = "";
-      let body: Record<string, unknown> = {};
-      while (!TERMINAL.includes(status)) {
-        if (ctx.now() > deadline) fail(`lease still ${status} 12 min after the job was dispatched`);
-        await ctx.sleep(10_000);
-        const answer = await client.call("GET", `/runners/${leaseId}`);
-        body = isObject(answer.body) ? answer.body : {};
-        status = String(body.status ?? "");
-      }
-      // The job's completed_at is the end the bound is measured from.
-      const runs = (await gh([
-        `repos/${repo}/actions/workflows/${WORKFLOW_FILE}/runs?event=workflow_dispatch&per_page=10`,
-      ])) as {
-        workflow_runs: { id: number; created_at: string }[];
-      };
-      for (const r of runs.workflow_runs.filter(
-        (r) => Date.parse(r.created_at) >= dispatchedAt - 60_000,
-      )) {
-        const jobs = (await gh([`repos/${repo}/actions/runs/${r.id}/jobs`])) as {
-          jobs: {
-            runner_name: string | null;
-            completed_at: string | null;
-            conclusion: string | null;
-          }[];
-        };
-        const job = jobs.jobs.find((j) => j.runner_name === label);
-        if (job) {
-          if (job.conclusion !== "success")
-            fail(`the job ran on ${label} but concluded ${job.conclusion}`);
-          completedAt = job.completed_at ? Date.parse(job.completed_at) : null;
+    await ctx.rule(
+      "JB2",
+      "Job runs and the lease ends completed",
+      "get-a-runners-status",
+      async () => {
+        ctx.log("Waiting for the job to finish…");
+        const deadline = ctx.now() + 12 * 60_000;
+        let status = "";
+        let body: Record<string, unknown> = {};
+        while (!TERMINAL.includes(status)) {
+          if (ctx.now() > deadline)
+            fail(`lease still ${status} 12 min after the job was dispatched`);
+          await ctx.sleep(10_000);
+          const answer = await client.call("GET", `/runners/${leaseId}`);
+          body = isObject(answer.body) ? answer.body : {};
+          status = String(body.status ?? "");
         }
-      }
-      if (completedAt === null) fail(`no job ran on ${label}`);
-      if (status !== "ended" || body.end_reason !== "completed")
-        fail(`lease is ${status}/${String(body.end_reason)}, expected ended/completed`);
-    });
+        // The job's completed_at is the end the bound is measured from.
+        const runs = (await gh([
+          `repos/${repo}/actions/workflows/${WORKFLOW_FILE}/runs?event=workflow_dispatch&per_page=10`,
+        ])) as {
+          workflow_runs: { id: number; created_at: string }[];
+        };
+        for (const r of runs.workflow_runs.filter(
+          (r) => Date.parse(r.created_at) >= dispatchedAt - 60_000,
+        )) {
+          const jobs = (await gh([`repos/${repo}/actions/runs/${r.id}/jobs`])) as {
+            jobs: {
+              runner_name: string | null;
+              completed_at: string | null;
+              conclusion: string | null;
+            }[];
+          };
+          const job = jobs.jobs.find((j) => j.runner_name === label);
+          if (job) {
+            if (job.conclusion !== "success")
+              fail(`the job ran on ${label} but concluded ${job.conclusion}`);
+            completedAt = job.completed_at ? Date.parse(job.completed_at) : null;
+          }
+        }
+        if (completedAt === null) fail(`no job ran on ${label}`);
+        if (status !== "ended" || body.end_reason !== "completed")
+          fail(`lease is ${status}/${String(body.end_reason)}, expected ended/completed`);
+      },
+    );
 
     const first = accepted as Record<string, unknown>;
     await checkUsage(ctx, {

@@ -133,7 +133,7 @@ export async function run(options: Options): Promise<Report> {
       "unauthenticated",
     );
   });
-  await ctx.rule("GT1", "Unknown lease → 404 not_found", "status", async () => {
+  await ctx.rule("GT1", "Unknown lease → 404 not_found", "get-a-runners-status", async () => {
     expectError(await client.call("GET", `/runners/${newLeaseId()}`), "not_found");
   });
 
@@ -360,7 +360,7 @@ async function startAndCancel(ctx: Context, row: Row | null, facts: ApiFacts | n
       );
     },
   );
-  await ctx.rule("ST4", "Status reads back the lease", "status", async () => {
+  await ctx.rule("ST4", "Status reads back the lease", "get-a-runners-status", async () => {
     const answer = await client.call("GET", `/runners/${leaseId}`);
     if (answer.status !== 200) fail(`expected 200, ${describe(answer)}`);
     const problems = leaseProblems(answer.body, leaseId);

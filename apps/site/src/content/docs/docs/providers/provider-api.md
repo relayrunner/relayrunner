@@ -14,7 +14,7 @@ Four endpoints under a base URL you choose. Every path starts with `/v1`.
 | Endpoint                                | What it does                                                                    |
 | --------------------------------------- | ------------------------------------------------------------------------------- |
 | `POST /v1/runners`                      | Starts a runner for one job.                                                    |
-| `GET /v1/runners/{lease_id}`            | Reports where the runner is.                                                    |
+| `GET /v1/runners/{lease_id}`            | Gets a runner's status.                                                         |
 | `DELETE /v1/runners/{lease_id}?reason=` | Stops the runner.                                                               |
 | `GET /v1/runners/{lease_id}/usage`      | Reports what the runner used, as lines RelayRunner prices from your price file. |
 
@@ -145,9 +145,9 @@ Answer within 10 seconds, before the machine boots:
 - RelayRunner sends a `DELETE` after every answer but a `202`, except `lease_cancelled`, so a start you half made is stopped.
 - The runner must show online in GitHub within 3 minutes of your `202`, or RelayRunner cancels it with `not_online`.
 
-### Status
+### Get a runner's status
 
-`GET /v1/runners/{lease_id}`
+`GET /v1/runners/{lease_id}` returns where the runner is in its lifecycle, from starting to ended, and why it stopped if it did.
 
 ```json
 {
