@@ -34,9 +34,15 @@ function fits(row: Row, shape: Record<string, unknown>): boolean {
   );
 }
 
-/** Problems with a 202's rates: each must be a routed machine row of the price file that fits. */
+/** A row's price for one second of its unit, to compare rows priced per hour and per second. */
+const perSecond = (row: Row) => Number(row.priceUsd) / (row.unit.endsWith("_hour") ? 3600 : 1);
+
+/** Problems with a 202's rates: each must be the cheapest routed machine row that fits the shape. */
 function rateProblems(rates: unknown, routed: Row[], shape: Record<string, unknown>): string[] {
   if (!Array.isArray(rates) || rates.length === 0) return ["rates must be a non-empty list"];
+  const fitting = routed.filter((r) => r.item === "machine" && fits(r, shape));
+  const least = Math.min(...fitting.map(perSecond));
+  const cheapest = fitting.filter((r) => perSecond(r) === least).map((r) => r.rate);
   return rates.flatMap((line, i) => {
     if (!isObject(line)) return [`rates[${i}] isn't an object`];
     const row = routed.find((r) => r.item === line.item && r.rate === line.rate);
@@ -45,6 +51,10 @@ function rateProblems(rates: unknown, routed: Row[], shape: Record<string, unkno
       problems.push(`rates[${i}] ${line.item}/${line.rate} isn't a routed row of your price file`);
     else if (!fits(row, shape))
       problems.push(`rates[${i}] ${line.rate}'s shape doesn't fit the shape sent`);
+    else if (!cheapest.includes(row.rate))
+      problems.push(
+        `rates[${i}] ${line.rate} isn't your cheapest row that fits (${cheapest.join(" or ")})`,
+      );
     if (typeof line.allocated !== "string" || !DECIMAL.test(line.allocated))
       problems.push(`rates[${i}].allocated must be a decimal string`);
     return problems;

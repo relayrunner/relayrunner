@@ -133,6 +133,14 @@ const accepted = (over: Record<string, unknown> = {}) => ({
 });
 
 describe("startOutcome", () => {
+  it("refuses a rate other than the cheapest row that fits, when we know it", () => {
+    expect(startOutcome(202, accepted(), accept, ["mock-4vcpu-linux"])).toMatchObject({ ok: true });
+    expect(startOutcome(202, accepted(), accept, ["mock-2vcpu-linux"])).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("cheapest row that fits"),
+    });
+  });
+
   it.each([
     [202, accepted(), { ok: true, rate: "mock-4vcpu-linux", allocated: "1", providerRef: "vm_1" }],
     [202, { status: "starting" }, { ok: false, reason: "error" }],

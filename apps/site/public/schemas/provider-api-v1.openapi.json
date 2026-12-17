@@ -684,7 +684,7 @@
         "type": "object",
         "additionalProperties": false,
         "required": ["os", "arch"],
-        "description": "The machine the job needs. cpus, memory_gib and disk_gib are minimums. Serve it at any machine row of your price file that fits; RelayRunner pays at most the cheapest one that fits.",
+        "description": "The machine the job needs. cpus, memory_gib and disk_gib are minimums: the machine needs at least that many. Serve it at the cheapest machine row of your price file whose shape fits.",
         "properties": {
           "os": {
             "type": "string",
@@ -806,7 +806,7 @@
           "rate": {
             "type": "string",
             "minLength": 1,
-            "description": "A machine row's rate id from your price file whose shape fits the start's shape."
+            "description": "The rate id of the cheapest machine row in your price file whose shape fits the start's shape."
           },
           "allocated": {
             "type": "string",
@@ -842,7 +842,7 @@
             "items": {
               "$ref": "#/components/schemas/RateLine"
             },
-            "description": "The rate you serve the lease at. RelayRunner cancels the lease if it isn't a routed machine row of your price file, and pays at most the cheapest row that fits the shape."
+            "description": "The rate you serve the lease at: your cheapest price-file row that fits the shape. RelayRunner works out the same row and cancels the lease at any other rate."
           },
           "provider_ref": {
             "type": ["string", "null"],

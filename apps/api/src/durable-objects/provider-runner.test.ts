@@ -503,10 +503,27 @@ describe("ProviderRunner", () => {
         ]),
       );
 
-    test("usage isn't owed when no row of the price file fits the lease", async () => {
+    test("a start asks for the cheapest row that fits the shape", async () => {
+      api.providerRowShapes.mockResolvedValue(shapes({ [rate]: 2, "mock-4vcpu-linux": 4 }));
+      await start();
+      expect(api.startRunner).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        expect.objectContaining({ expected: [rate] }),
+      );
+    });
+
+    test("a start no row fits is refused before the provider is asked", async () => {
       api.providerRowShapes.mockResolvedValue(shapes({ [rate]: 1, "mock-4vcpu-linux": 1 }));
+      await start();
+      expect(api.startRunner).not.toHaveBeenCalled();
+    });
+
+    test("usage isn't owed when no row of the price file fits the lease any more", async () => {
+      api.providerRowShapes
+        .mockResolvedValueOnce(shapes({ [rate]: 2 }))
+        .mockResolvedValue(shapes({ [rate]: 1, "mock-4vcpu-linux": 1 }));
       await runToUsage();
-      expect(api.providerRowShapes).toHaveBeenCalledWith(expect.anything(), "mock");
       expect(await receipts_()).toEqual([]);
       expect(await purchases_()).toEqual([]);
     });

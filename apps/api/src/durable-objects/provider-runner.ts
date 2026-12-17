@@ -20,6 +20,7 @@ import {
   type CancelReason,
   cancelRunner,
   providerApiTerms,
+  cheapestFit,
   providerRowShapes,
   leaseCancelled,
   newRequestId,
@@ -35,13 +36,10 @@ import {
   FINAL_WITHIN_DEFAULT_SECONDS,
   boundSeconds,
   ceilSeconds,
-  costPrice,
   dayOf,
   decimalUnits,
   secondsDecimal,
   sellPrice,
-  servableRates,
-  shapeFits,
 } from "@relayrunner/providers";
 import {
   chargeMicros,
@@ -396,6 +394,16 @@ export class ProviderRunner extends DurableObject<Env> {
       runAttempt: job.runAttempt,
       runnerName,
     };
+    // The provider must serve the lease at its cheapest price-file row that fits the shape. When
+    // its price file can't be read quickly, any rate we can buy and sell is taken instead.
+    const shapes = await providerRowShapes(db, job.provider, fetch, EXPECTED_READ_MS).catch(
+      () => null,
+    );
+    const expected = shapes
+      ? cheapestFit(job.provider, dayOf(new Date(startedAt)), shapes, leaseShape(job))
+      : null;
+    if (expected?.length === 0)
+      return { ok: false, refused: { outcome: "cannot_serve", code: "no_fitting_rate" } };
     // The lease's money is set aside before anything starts, so the provider is never asked for a
     // runner the workspace can't pay for. A route's first request takes the hold its pick placed.
     const hold = await this.leaseHold(job, requestId, startedAt, !!queued);
@@ -443,7 +451,10 @@ export class ProviderRunner extends DurableObject<Env> {
     const state = (await this.read()) ?? { job, requests: [] };
     await this.write({ ...state, requests: [...state.requests, request] });
 
-    const { answer, outcome } = await startRunner(account, spec, { requestId });
+    const { answer, outcome } = await startRunner(account, spec, {
+      requestId,
+      ...(expected && { expected }),
+    });
     const answeredAt = Date.now();
     const waitMs = answeredAt - startedAt;
     if (outcome.ok) {
@@ -849,23 +860,15 @@ export class ProviderRunner extends DurableObject<Env> {
     const accepted = request.rate!;
     const shapes = await providerRowShapes(createDb(this.env.DB), job.provider).catch(() => null);
     if (!shapes) return { rate: accepted };
-    const day = dayOf(new Date(request.acceptedAt ?? request.startedAt));
-    const want = {
-      os: "linux",
-      arch: "x64",
-      cpus: job.cpus,
-      memoryGib: Math.round(memoryFor(job.cpus) / 1024),
-    };
-    const cost = (rate: string) => costPrice(job.provider, rate, day)?.microsPerMinute ?? Infinity;
-    const fitting = servableRates(job.provider, day).filter((rate) => {
-      const row = shapes.get(rate);
-      return row !== undefined && shapeFits(row, want);
-    });
-    if (fitting.length === 0) return { misfit: `no machine row fits ${JSON.stringify(want)}` };
-    const cheapest = fitting.reduce((a, b) => (cost(b) < cost(a) ? b : a));
-    return fitting.includes(accepted) && cost(accepted) <= cost(cheapest)
-      ? { rate: accepted }
-      : { rate: cheapest };
+    const want = leaseShape(job);
+    const cheapest = cheapestFit(
+      job.provider,
+      dayOf(new Date(request.acceptedAt ?? request.startedAt)),
+      shapes,
+      want,
+    );
+    if (cheapest.length === 0) return { misfit: `no machine row fits ${JSON.stringify(want)}` };
+    return { rate: cheapest.includes(accepted) ? accepted : cheapest[0]! };
   }
 
   // Bound B in machine-seconds for an accepted lease (null when it was never accepted). The lease
@@ -1116,5 +1119,18 @@ function ids(job: LabelJob, request: Pick<Request, "requestId">) {
     requestId: request.requestId,
     label: job.label,
     workspaceId: job.workspaceId,
+  };
+}
+
+// How long a start waits for the provider's price file before it skips the cheapest-row check.
+const EXPECTED_READ_MS = 2_000;
+
+/** What a lease asks a machine for. Every relay asks for Linux x64 today. */
+function leaseShape(job: LabelJob) {
+  return {
+    os: "linux",
+    arch: "x64",
+    cpus: job.cpus,
+    memoryGib: Math.round(memoryFor(job.cpus) / 1024),
   };
 }
