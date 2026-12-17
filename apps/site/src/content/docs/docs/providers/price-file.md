@@ -82,7 +82,7 @@ A job that asks for 3 vCPUs on Linux x64 runs at `example-4vcpu-ubuntu-2404`, be
 | --------- | -------- | ----------------------------------------------------------------------------------- |
 | `$schema` | No       | `https://relayrunner.dev/schemas/runner-prices.json`, for your editor.              |
 | `version` | Yes      | Always `2`.                                                                         |
-| `api`     | Yes      | Your [Provider API facts](#api). Without it, RelayRunner won't send you leases.     |
+| `api`     | Yes      | Your [Provider API facts](#api).                                                    |
 | `prices`  | Yes      | A list of [rows](#rows), at least one. Each row prices one item of a rate per unit. |
 
 No other fields are allowed at the top level of the file.
