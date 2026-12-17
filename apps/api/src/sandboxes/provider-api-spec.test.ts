@@ -13,14 +13,13 @@ import {
   type RunnerUsage,
 } from "./provider-api.ts";
 
-// The machine-readable spec we hand providers lives on the site. These tests keep it honest: what
-// our client sends must match it, and what it shows a provider answering must parse here.
-const published = (name: string) =>
-  JSON.parse(
-    readFileSync(new URL(`../../../site/public/schemas/${name}`, import.meta.url), "utf8"),
-  );
-const openapi = published("provider-api-v1.openapi.json");
-const prices = published("runner-prices.json");
+// The machine-readable spec we hand providers lives in providers/api, and the site publishes it at
+// /schemas/. These tests keep it honest: what our client sends must match it, and what it shows a
+// provider answering must parse here.
+const contract = (name: string) =>
+  JSON.parse(readFileSync(new URL(`../../../../providers/api/${name}`, import.meta.url), "utf8"));
+const openapi = contract("provider-api-v1.openapi.json");
+const prices = contract("runner-prices.json");
 
 const ajv = new Ajv2020({ strict: false, allErrors: true });
 addFormats(ajv);
@@ -170,6 +169,14 @@ describe("runner price file schema", () => {
       specVersion: "1.0",
       finalWithinSeconds: 60,
     });
+  });
+
+  it("accepts the example files providers copy", () => {
+    const v1Example = contract("examples/runner-prices.v1.json");
+    const v2Example = contract("examples/runner-prices.v2.json");
+    for (const file of [v1Example, v2Example])
+      expect(checkPrices(file), ajv.errorsText(checkPrices.errors)).toBe(true);
+    expect(priceFileApi(JSON.stringify(v2Example))).toMatchObject({ specVersion: "1.0" });
   });
 
   it("refuses what the parser refuses for the whole file", () => {

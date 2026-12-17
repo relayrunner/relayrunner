@@ -33,6 +33,6 @@ Use a test key on your own account. The run starts one runner with a JIT config 
 | ER1              | Every error body is `{"error":{code,message,outcome}}` with the code's status.                                                                |
 | SE1              | No answer sends a JIT config back.                                                                                                            |
 
-Develop: `pnpm vitest run packages/provider-check` runs the rules against an in-memory provider that follows the contract and against broken variants of it.
+Develop: `pnpm vitest run providers/provider-check` runs the rules against an in-memory provider that follows the contract and against broken variants of it.
 
 Release: add a changeset naming `@relayrunner/provider-check` (`pnpm changeset`). The "version packages" PR bumps it, and `publish-npm.yml` publishes the new version once that PR merges.

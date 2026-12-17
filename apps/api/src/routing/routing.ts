@@ -825,7 +825,7 @@ export type HeldCheck = (key: HostedProviderId) => Promise<ProviderHeld | null>;
 
 // Whether a hosted provider can run the job's repo (src/routing/provider-takeover.ts): null when it can or
 // that can't be told, or why it can't. Asking may let the job through as the repo's trial.
-// Whether a sandbox provider (packages/providers/src/sandbox.ts) can take the job: the label its
+// Whether a sandbox provider (providers/catalog/src/sandbox.ts) can take the job: the label its
 // step answers, made for this job; that label with the pool's count when the workspace's pool is
 // full; or null when the workspace hasn't connected it.
 // An API provider (API_PROVIDER_IDS) is asked for a runner during the pick, and says no with

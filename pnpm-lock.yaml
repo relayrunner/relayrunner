@@ -108,7 +108,7 @@ importers:
         version: link:../../packages/errors
       '@relayrunner/providers':
         specifier: workspace:*
-        version: link:../../packages/providers
+        version: link:../../providers/catalog
       '@relayrunner/runner-order':
         specifier: workspace:*
         version: link:../../packages/runner-order
@@ -172,7 +172,7 @@ importers:
         version: link:../../packages/modal-launcher
       '@relayrunner/providers':
         specifier: workspace:*
-        version: link:../../packages/providers
+        version: link:../../providers/catalog
       '@relayrunner/runner-order':
         specifier: workspace:*
         version: link:../../packages/runner-order
@@ -275,9 +275,12 @@ importers:
       '@relayrunner/posthog-proxy':
         specifier: workspace:*
         version: link:../../packages/posthog-proxy
+      '@relayrunner/provider-api':
+        specifier: workspace:*
+        version: link:../../providers/api
       '@relayrunner/providers':
         specifier: workspace:*
-        version: link:../../packages/providers
+        version: link:../../providers/catalog
       '@relayrunner/runner-order':
         specifier: workspace:*
         version: link:../../packages/runner-order
@@ -341,7 +344,7 @@ importers:
         version: link:../../packages/posthog-proxy
       '@relayrunner/providers':
         specifier: workspace:*
-        version: link:../../packages/providers
+        version: link:../../providers/catalog
       '@relayrunner/runner-order':
         specifier: workspace:*
         version: link:../../packages/runner-order
@@ -460,7 +463,7 @@ importers:
     dependencies:
       '@relayrunner/providers':
         specifier: workspace:*
-        version: link:../providers
+        version: link:../../providers/catalog
       '@relayrunner/runner-order':
         specifier: workspace:*
         version: link:../runner-order
@@ -478,7 +481,7 @@ importers:
         version: link:../machine-protocol
       '@relayrunner/providers':
         specifier: workspace:*
-        version: link:../providers
+        version: link:../../providers/catalog
       '@relayrunner/runner-order':
         specifier: workspace:*
         version: link:../runner-order
@@ -521,18 +524,20 @@ importers:
 
   packages/posthog-proxy: {}
 
-  packages/provider-check: {}
-
-  packages/providers: {}
-
   packages/runner-order:
     dependencies:
       '@relayrunner/providers':
         specifier: workspace:*
-        version: link:../providers
+        version: link:../../providers/catalog
       zod:
         specifier: 'catalog:'
         version: 4.6.7
+
+  providers/api: {}
+
+  providers/catalog: {}
+
+  providers/provider-check: {}
 
 packages:
 

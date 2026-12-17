@@ -26,7 +26,7 @@ RELAYRUNNER_URL=https://staging.relayrunner.dev npx relayrunner connect
 
 Staging keeps its own data and copies only the settings operators keep on top of the code. [`src/db/table-kinds.ts`](../apps/api/src/db/table-kinds.ts) lists every table as `operator` (copied from production) or `own` (staging's own). Its test fails when a new table isn't listed.
 
-- **Copied on reset:** `provider`, `provider_price`, `price_finding` and `ai_setting`. Most provider setup lives in code (`packages/providers`), so staging already has it.
+- **Copied on reset:** `provider`, `provider_price`, `price_finding` and `ai_setting`. Most provider setup lives in code (`providers/catalog`), so staging already has it.
 - **Never copied:** users, workspaces, installations, machines, jobs and everything else. Those rows belong to the production GitHub App, provider tokens are sealed with production's key, and customer data stays out of an environment that runs unreviewed branches.
 - **Operators:** after each deploy, staging users whose GitHub account is an operator in production become operators. Sign in to staging once, then deploy again (or run the step below) to see Admin.
 

@@ -14,7 +14,7 @@ use std::process::Command;
 const BIN: &str = env!("CARGO_BIN_EXE_relayrunner");
 
 fn relay_ref() -> String {
-    let json = include_str!("../../../packages/providers/src/relay.json");
+    let json = include_str!("../../../providers/catalog/src/relay.json");
     let value: serde_json::Value = serde_json::from_str(json).unwrap();
     value["relayRef"].as_str().unwrap().to_string()
 }

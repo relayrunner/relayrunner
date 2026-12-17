@@ -28,6 +28,7 @@
     "@relayrunner/api-types": "workspace:*",
     "@relayrunner/errors": "workspace:*",
     "@relayrunner/posthog-proxy": "workspace:*",
+    "@relayrunner/provider-api": "workspace:*",
     "@relayrunner/providers": "workspace:*",
     "@relayrunner/runner-order": "workspace:*",
     "@resvg/resvg-js": "^2.6.2",

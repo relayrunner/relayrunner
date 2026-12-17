@@ -3,7 +3,7 @@
  * .md and a .txt version built from the same spec (src/pages/docs/**\/*.md.ts and *.txt.ts), like
  * the docs pages do (src/lib/agent-docs.ts).
  */
-import providerSpec from "../../../public/schemas/provider-api-v1.openapi.json";
+import providerSpec from "@relayrunner/provider-api/provider-api-v1.openapi.json";
 import { openApi } from "../openapi";
 import type { Options } from "./model";
 

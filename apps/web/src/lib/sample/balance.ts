@@ -5,7 +5,7 @@ import { sampleParam } from "./param.ts";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MINUTE_MS = 60 * 1000;
 
-// The mock's prices a minute, in micro-dollars (packages/providers/src/prices.ts).
+// The mock's prices a minute, in micro-dollars (providers/catalog/src/prices.ts).
 const RATES = { "mock-2vcpu-linux": 3600, "mock-4vcpu-linux": 6600 } as const;
 const JOBS = ["build", "test (ubuntu)", "e2e", "typecheck", "docs"];
 

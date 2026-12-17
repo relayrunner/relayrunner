@@ -10,7 +10,7 @@ import { DECIMAL, ROUTED_INCREMENT_SECONDS, ROUTED_MINIMUM_SECONDS } from "./lea
 /** Where the docs suggest a provider puts its file. */
 export const PRICE_FILE_PATH = "/.well-known/runner-prices.json";
 
-// The JSON Schema for the file, published by the site (apps/site/public/schemas/runner-prices.json) so a
+// The JSON Schema for the file, in providers/api/runner-prices.json and published by the site at /schemas/runner-prices.json so a
 // provider's editor or CI can check it. A file may name it in `$schema`. Keep the two in step.
 const ROOT_KEYS = new Set(["$schema", "version", "prices"]);
 // Version 2 adds `api`: the Provider API facts of a provider that takes jobs through it.

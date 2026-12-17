@@ -1,4 +1,4 @@
-// What a sandbox provider (packages/providers/src/sandbox.ts) has to do for RelayRunner. The API
+// What a sandbox provider (providers/catalog/src/sandbox.ts) has to do for RelayRunner. The API
 // owns everything GitHub-side and the job's lifecycle (src/durable-objects/sandbox-runner.ts): it
 // mints the one-job runner, decides the sandbox's size and whether the job may save the cache,
 // watches the job and deletes the runner. An adapter only connects to the workspace's own account

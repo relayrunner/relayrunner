@@ -1,0 +1,27 @@
+{
+  "$schema": "https://relayrunner.dev/schemas/runner-prices.json",
+  "version": 2,
+  "api": {
+    "spec_version": "1.0",
+    "usage_final_within_seconds": 3600,
+    "max_runtime_seconds": 21600
+  },
+  "prices": [
+    {
+      "rate": "example-4vcpu-ubuntu-2404",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_hour",
+      "price_usd": "0.48",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "images": ["ubuntu-24.04"],
+        "cpus": 4,
+        "memory_gib": 16
+      },
+      "minimum_seconds": 60,
+      "increment_seconds": 1
+    }
+  ]
+}

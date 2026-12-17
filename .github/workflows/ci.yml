@@ -86,7 +86,7 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           if git diff --quiet HEAD^1 HEAD -- apps/cli packages/machine-protocol/fixtures.json \
-            packages/providers/src scripts/npm-packages.mjs scripts/smoke-npm-package.sh \
+            providers/catalog/src scripts/npm-packages.mjs scripts/smoke-npm-package.sh \
             scripts/smoke-cli-binary.sh .github/workflows/ci.yml; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
