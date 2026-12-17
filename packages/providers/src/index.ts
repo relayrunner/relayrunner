@@ -331,12 +331,12 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
   heaven: {
     name: "Heaven",
     summary:
-      "Linux x64 runners for GitHub Actions on a fresh Heaven Computer per job, billed per second while jobs run.",
-    labels: "heaven-<n>vcpu-ubuntu-2404",
-    example: "heaven-4vcpu-ubuntu-2404",
+      "Heaven runs each job on a fresh Linux x64 VM and bills the project by the second while the job runs.",
+    labels: "heaven-<repository label>, self-hosted, linux, x64",
+    example: "heaven-example",
     setup:
-      "Sign up for Heaven and add funds, then run heaven runner connect with your GitHub organization or username. An organization approves the link it shows and installs the Heaven Runners GitHub App; a personal account installs the Heaven GitHub App on its repos.",
-    dashboardUrl: "https://heaven.dev",
+      "Open GitHub Actions in a funded Heaven project as its owner. Choose a size, install the GitHub App on your private repository and enter owner/repository. As a repository admin, choose Connect with GitHub, then Copy runs-on under Connected repositories.",
+    dashboardUrl: "https://heaven.dev/projects",
     docsUrl: "https://heaven.dev/docs/github-actions-runners",
     hidden: true,
   },
@@ -385,6 +385,23 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     summary: "Labels RelayRunner doesn't recognise yet: another service, or a custom runner.",
     labels: "anything else",
   },
+};
+
+/** The relay returns one label. Only a job routed to Heaven needs the full connection label set. */
+export const HEAVEN_RELAY = {
+  inputs: [
+    "machine: self-hosted, linux, x64",
+    `heaven: ${PROVIDERS.heaven.example}`,
+    "github: ubuntu-latest",
+  ],
+  runsOn: [
+    "runs-on: >-",
+    "  ${{ startsWith(needs.relay.outputs.runner, 'heaven-')",
+    `      && fromJSON(format('[{0},"self-hosted","linux","x64"]', toJSON(needs.relay.outputs.runner)))`,
+    "      || needs.relay.outputs.runner }}",
+  ],
+  instruction:
+    "Replace heaven-example with the heaven- label from Copy runs-on. Copy the new label if you reconnect the repository.",
 };
 
 export const isProviderId = (value: string): value is ProviderId =>
@@ -443,8 +460,14 @@ const matches = (provider: HostedProviderId, lower: string) =>
   matchesPrefix(LABEL_PREFIXES[provider], lower);
 
 /** Whether `label` asks for one of `provider`'s runners. */
-export const isProviderLabel = (provider: HostedProviderId, label: string) =>
-  matches(provider, label.toLowerCase());
+export function isProviderLabel(provider: HostedProviderId, label: string) {
+  const lower = label.toLowerCase();
+  // An unedited example or a price feed ID would leave the job queued forever. Keep accepting
+  // explicit legacy pool labels while existing workflows still use them.
+  if (provider === "heaven")
+    return lower !== PROVIDERS.heaven.example && /^heaven-(?!\d+vcpu$).+/.test(lower);
+  return matches(provider, lower);
+}
 
 /** The hosted provider whose runners a label asks for, or null. */
 export function hostedProviderOf(label: string): HostedProviderId | null {
@@ -487,9 +510,15 @@ export const APP_SLUG_PATTERNS: Record<HostedProviderId, RegExp> = {
  * (https://docs.boat.dev/ci#public-repositories, apps/api/src/providers/connections/boat-public-repos.ts); BerryBox runs private repos only
  * (https://docs.berrybox.io/docs/getting-started/availability). Jog refuses a public repo's runs
  * that someone without write access caused, such as fork pull requests, and never hands them back
- * to GitHub's runners (https://usejog.com/docs/runners/#public-repositories).
+ * to GitHub's runners (https://usejog.com/docs/runners/#public-repositories). Heaven connects
+ * private repositories only (https://heaven.dev/docs/github-actions-runners).
  */
-export const SKIPS_PUBLIC_REPOS: readonly HostedProviderId[] = ["boat", "berrybox", "jog"];
+export const SKIPS_PUBLIC_REPOS: readonly HostedProviderId[] = [
+  "boat",
+  "berrybox",
+  "jog",
+  "heaven",
+];
 
 /**
  * Hosted providers whose runners only serve GitHub organizations, so the Router skips them for a

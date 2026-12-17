@@ -7,6 +7,8 @@ import {
   PROVIDER_IDS,
   PROVIDERS,
   rateText,
+  providerPlans,
+  runnerCatalog,
   type ProviderId,
 } from "@relayrunner/providers";
 import { isSandboxProvider } from "@relayrunner/providers/sandbox";
@@ -23,20 +25,29 @@ export const KNOWN_PROVIDERS = PROVIDER_IDS.filter(
 );
 
 // "November 2026": when the list prices were last checked.
-const pricesMonth = new Date(`${PRICES_CHECKED}T00:00:00Z`).toLocaleDateString("en-US", {
-  month: "long",
-  year: "numeric",
-  timeZone: "UTC",
-});
+const pricesMonth = (id: ProviderId) =>
+  new Date(
+    `${id === "heaven" ? (providerPlans(id)?.checked ?? PRICES_CHECKED) : PRICES_CHECKED}T00:00:00Z`,
+  ).toLocaleDateString("en-US", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
 
 /** "As of November 2026", shown on hover where a list price appears. */
-export const PRICES_AS_OF = `As of ${pricesMonth}`;
+export const pricesAsOf = (id: ProviderId) => `As of ${pricesMonth(id)}`;
 
 /** The provider's tile in public/providers/, or undefined for "other", which has none. */
 export const logoOf = (id: ProviderId) => (id === "other" ? undefined : `/providers/${id}.svg`);
 
 /** List price for a minute on the provider's example runner, e.g. "$0.008/min", or "—". */
 export function examplePrice(id: ProviderId): string {
+  // A Heaven connection label doesn't identify its size. Show each published rate.
+  if (id === "heaven")
+    return runnerCatalog(BASE_BOOK, id)
+      .flatMap((row) => row.runners)
+      .map((runner) => `${runner.name} ${rateText(runner.usd)}`)
+      .join(", ");
   const example = PROVIDERS[id].example;
   return rateText(example ? listRate(BASE_BOOK, id, example.toLowerCase()) : null);
 }
@@ -50,14 +61,15 @@ export type ProviderFact =
 export function providerFacts(id: ProviderId): ProviderFact[] {
   const { labels, example, docsUrl, dashboardUrl } = PROVIDERS[id];
   const price = examplePrice(id);
+  const runsOn = id === "heaven" ? `[${example}, self-hosted, linux, x64]` : example;
   const links = [
     docsUrl ? { label: "Docs", href: docsUrl } : undefined,
     dashboardUrl ? { label: "Dashboard", href: dashboardUrl } : undefined,
   ].filter((link) => link !== undefined);
   const facts: (ProviderFact | undefined)[] = [
     { term: "Labels", code: labels },
-    example ? { term: "Example", code: `runs-on: ${example}` } : undefined,
-    price === "—" ? undefined : { term: "List price", text: price, title: PRICES_AS_OF },
+    example ? { term: "Example", code: `runs-on: ${runsOn}` } : undefined,
+    price === "—" ? undefined : { term: "List price", text: price, title: pricesAsOf(id) },
     links.length > 0 ? { term: "Links", links } : undefined,
   ];
   return facts.filter((fact) => fact !== undefined);
@@ -72,7 +84,7 @@ export function providerMarkdown(id: ProviderId): string {
         ? `\`${fact.code}\``
         : "text" in fact
           ? fact.title
-            ? `${fact.text} (as of ${pricesMonth})`
+            ? `${fact.text} (as of ${pricesMonth(id)})`
             : fact.text
           : fact.links.map((link) => `[${link.label}](${link.href})`).join(", ");
     return `- ${fact.term}: ${value}`;
@@ -91,6 +103,6 @@ export function providerTableMarkdown(): string {
     "| --- | --- | --- |",
     ...rows,
     "",
-    `List prices for each provider's example runner, as of ${pricesMonth}.`,
+    "Prices refer to each provider's example runner. Heaven lists each size because the label alone doesn't identify it.",
   ].join("\n");
 }

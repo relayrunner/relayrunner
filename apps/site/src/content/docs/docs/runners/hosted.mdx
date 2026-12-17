@@ -24,13 +24,13 @@ relay-test:
 
 Each job has its own relay, so each job picks its own size, such as `blacksmith-2vcpu-ubuntu-2404` for lint and `blacksmith-4vcpu-ubuntu-2404` for tests. Or write `auto`, such as `depot: auto`, and pick each job's size on the Router page. See [Auto sizes](/docs/reference/relay-inputs#auto-sizes).
 
-For a job already on a hosted provider, `relayrunner init` writes what the job needs, so any provider in your order can take it. Add `--exact` to keep the job on its old label.
+For [Heaven](#heaven), use the repository label from your project. For a job already on another hosted provider, `relayrunner init` writes what the job needs, so any provider in your order can take it. Add `--exact` to keep the job on its old label.
 
 ## Where it sits in the order
 
 A provider's step always takes a job that names one of its labels. There's no way to see a provider's capacity, so steps below it only run for jobs that don't name one. A common order is your machines, then a hosted provider, then GitHub-hosted.
 
-Unlike machines, hosted providers also run public repos' jobs. The Router skips a provider where it would refuse the job: BerryBox and Jog for public repos, Boat for public repos its account doesn't allow, and StarSling, Monk CI, Latchkey, BerryBox and Lizard for personal accounts.
+Unlike machines, hosted providers also run public repos' jobs. The Router skips a provider where it would refuse the job: BerryBox, Heaven and Jog for public repos, Boat for public repos its account doesn't allow, and StarSling, Monk CI, Latchkey, BerryBox and Lizard for personal accounts.
 
 ## The providers
 
@@ -152,9 +152,38 @@ Homemade runs Linux x64 on `homemade-nano` (half a vCPU), `-tiny` (2 vCPU), `-sm
 
 Jog runs Linux x64 on Ubuntu 24.04 in five sizes with 4 GB a vCPU: `jog-2vcpu` (or bare `jog`), `-4vcpu`, `-8vcpu`, `-16vcpu` and `-32vcpu`, billed per second from prepaid credit. Jog Max (`jog-max`, `jog-max-4vcpu` and so on) runs the same sizes on faster CPUs at twice the price; `auto` uses plain Jog, so name a `jog-max` label in the `jog` input to use it. Each month comes with 5,000 free minutes while the account has credit, counted on 2 vCPU, and Jog Max uses them twice as fast. A job that starts with no credit left fails, so keep auto top-up on. The Router skips Jog for public repos, since Jog refuses runs from people without write access, such as fork pull requests, and never hands them back to GitHub. Personal accounts start right away, and new organizations may wait on Jog's waitlist.
 
+## Heaven
+
 <Provider id="heaven" />
 
-Heaven runs Linux x64 on Ubuntu 24.04 with Docker in four sizes with 4 GB of memory and 50 GB of disk a vCPU: `heaven-2vcpu-ubuntu-2404`, `-4vcpu-`, `-8vcpu-` and `-16vcpu-`, on a fresh Heaven Computer that's deleted when the job ends. You pay only while jobs run: each job gets a pool Heaven makes for it, at $0.04 an hour per 2 vCPU, billed per second with a minute at least, and your balance must hold an hour of the job's price when it starts. The first job in a pool takes about 20 seconds to start; a pool of your own with runners waiting starts jobs in about a second, and you pay for it whether jobs run or not. To set it up, run `heaven runner connect` with your GitHub organization and have an owner approve the link, which installs the Heaven Runners GitHub App. A personal account installs the Heaven GitHub App on its repos and connects with its username instead.
+As a project owner, open **GitHub Actions** in a funded [Heaven project](https://heaven.dev/projects). Choose Small (2 vCPU, 4 GiB RAM, 25 GiB disk), Medium (4 vCPU, 8 GiB, 50 GiB, the default) or Large (8 vCPU, 16 GiB, 100 GiB). Install the GitHub App on your private repository. Enter `owner/repository` and choose **Connect with GitHub** as a repository admin.
+
+Under **Connected repositories**, choose **Copy runs-on**. Replace `heaven-example` below with just the `heaven-` label from that line. If you reconnect, copy the new label. Each repository has its own label, so `auto` and `cpus` alone can't select Heaven.
+
+The relay returns one label. The job adds the other three labels only when Heaven wins, so your machines and GitHub-hosted runners still work.
+
+```yaml
+name: Test
+on: workflow_dispatch
+jobs:
+  relay:
+    uses: relayrunner/actions/.github/workflows/relay.yml@v1
+    with:
+      machine: self-hosted, linux, x64
+      heaven: heaven-example
+      github: ubuntu-latest
+
+  test:
+    needs: relay
+    runs-on: >-
+      ${{ startsWith(needs.relay.outputs.runner, 'heaven-')
+          && fromJSON(format('[{0},"self-hosted","linux","x64"]', toJSON(needs.relay.outputs.runner)))
+          || needs.relay.outputs.runner }}
+    steps:
+      - run: uname -s
+```
+
+Heaven charges by the second at the [connection's rate](https://heaven.dev/docs/spending#prices). Queue time is free. Check the job's cost in your project because the label doesn't identify the size. Upload artifacts before the job ends. Heaven discards the runner disk after each job.
 
 ## Good to know
 

@@ -1290,6 +1290,32 @@ describe("decideRoute", () => {
       });
     });
 
+    test("Heaven takes a private repository's connection label and skips public repos", async () => {
+      const label = "heaven-0123456789abcdef01234567";
+      const job = { ...both, machine: [], heaven: [label], private: true };
+      const steps = order("heaven", "github");
+      expect(await decideRoute(steps, job, free)).toMatchObject({ runner: label, step: "heaven" });
+      expect(await decideRoute(steps, { ...job, heaven: ["auto"], size: 4 }, free)).toMatchObject({
+        step: "github",
+        skipped: [{ key: "heaven", reason: "no_size" }],
+      });
+      expect(await decideRoute(steps, { ...job, private: false }, free)).toMatchObject({
+        step: "github",
+        skipped: [{ key: "heaven", reason: "public_repo" }],
+      });
+    });
+
+    test.each(["heaven", "heaven-example", "heaven-4vcpu"])(
+      "skips %s because it isn't a Heaven connection label",
+      async (input) => {
+        const job = { ...both, machine: [], heaven: [input], private: true };
+        expect(await decideRoute(order("heaven", "github"), job, free)).toMatchObject({
+          step: "github",
+          skipped: [{ key: "heaven", reason: "not_provider_label" }],
+        });
+      },
+    );
+
     test("BerryBox skips public repos too", async () => {
       const job = {
         ...both,

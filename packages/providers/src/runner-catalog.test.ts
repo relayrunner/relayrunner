@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { BASE_BOOK, BASE_PRICES, hasListPrices, labelRate, priceBook, rateName } from "./prices.ts";
 import { runnerCatalog } from "./runner-catalog.ts";
-import { RUNNER_TABLE_ROWS } from "./runner-table.ts";
+import { hourText, minuteText, RUNNER_TABLE_ROWS } from "./runner-table.ts";
 
 describe("runnerCatalog", () => {
   test("lists GitHub's larger runners next to its standard ones", () => {
@@ -49,6 +49,25 @@ describe("runnerCatalog", () => {
     const linux = runnerCatalog(book, "depot", Date.parse("2026-11-16"))[0]!.runners;
     expect(linux.map((runner) => runner.size?.vcpus)).toEqual([2, 4, 8, 16, 32, 64]);
     expect(linux[1]).toMatchObject({ label: "depot-ubuntu-24.04-4", usd: 0.016 });
+  });
+
+  test("shows Heaven's three project sizes at their exact rates", () => {
+    const runners = runnerCatalog(BASE_BOOK, "heaven", Date.parse("2026-12-17"))[0]!.runners;
+    expect(
+      runners.map(({ name, size, usd }) => [
+        name,
+        size?.vcpus,
+        size?.memoryGb,
+        minuteText(usd!),
+        hourText(usd!),
+      ]),
+    ).toEqual([
+      ["Small", 2, 4, "$0.0003", "$0.0180"],
+      ["Medium", 4, 8, "$0.00054", "$0.0324"],
+      ["Large", 8, 16, "$0.00108", "$0.0648"],
+    ]);
+    expect(hourText(0.004)).toBe("$0.24");
+    expect(labelRate("heaven", "heaven-0123456789abcdef01234567")).toBeNull();
   });
 
   test("lists nothing for a provider without list prices", () => {

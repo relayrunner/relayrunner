@@ -70,7 +70,7 @@ const INTROS: Record<IntegrationId, string> = {
     "Homemade runs each GitHub Actions job in a fresh VM that's deleted when the job ends, under your Homemade account.",
   jog: "Jog runs each GitHub Actions job in a fresh Ubuntu 24.04 VM, under your Jog account.",
   heaven:
-    "Heaven runs each GitHub Actions job on a fresh Computer, deleted when the job ends, and bills only while jobs run.",
+    "Heaven runs each job from a connected private repository on a fresh Linux x64 VM. You choose the runner size in your project.",
   github: "GitHub-hosted runners work in every repository with nothing to set up.",
 };
 
@@ -178,18 +178,20 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
     ],
   },
   heaven: {
+    publicRepos:
+      "No. Heaven connects private repositories only. Jobs from public repositories go to the next step in your runner order.",
     faqs: [
       {
         q: "How does Heaven bill runners?",
-        a: "Per job, while it runs. Each job runs in a pool Heaven makes for it and deletes when the job ends, at $0.04 an hour per 2 vCPU and 8 GB, billed per second with a minute at least. Your balance must hold an hour of a job's price when it starts. You can also keep a pool of your own with runners waiting, so jobs start in about a second, and pay for that pool whether jobs run or not.",
+        a: "Heaven charges your project for the seconds the assigned job runs at the size you selected. Waiting in the queue is free.",
       },
       {
-        q: "How do I set Heaven up?",
-        a: "Run heaven runner connect with your GitHub organization and have an owner approve the link it shows, which installs the Heaven Runners GitHub App. For a personal account, connect GitHub to Heaven, install the Heaven GitHub App on your repos, and run heaven runner connect with your username. Add funds first if the $5 welcome credit runs low.",
+        q: "How do I choose the runner size?",
+        a: "Choose Small, Medium or Large when you connect the repository in Heaven. New connections default to Medium. The repository label stays independent of the size, so you can check the rate in your Heaven project.",
       },
       {
-        q: "What's on a Heaven runner?",
-        a: "Ubuntu 24.04 on x64 with Docker, in four sizes: 2, 4, 8 or 16 vCPU with 4 GB of memory and 50 GB of disk a vCPU. There's one image, and a job can run for 6 hours.",
+        q: "What happens to my files after a job?",
+        a: "Heaven discards the entire runner disk when the job ends. Upload artifacts or push your changes before the last step finishes.",
       },
     ],
   },
@@ -288,6 +290,8 @@ export interface Integration {
 export function integration(id: IntegrationId): Integration {
   const { name, summary, labels, example, setup, docsUrl, dashboardUrl } = PROVIDERS[id];
   const prices = ratePrices(BASE_BOOK, id).flatMap(({ rate, per, history }) => {
+    // Keep the retired pool rate available for historical reports only.
+    if (id === "heaven" && rate === "heaven-16vcpu") return [];
     // The price on the day the site was built; a dated row that hasn't started isn't shown.
     const today = priceAt(history);
     if (!today) return [];

@@ -1,5 +1,6 @@
 import {
   BILLING_PROVIDER_IDS,
+  HEAVEN_RELAY,
   dayMs,
   priceAt,
   providerPlans,
@@ -322,7 +323,7 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
                   when {info.name} is next in your runner order. Its jobs show up here a minute
                   after they finish.
                 </p>
-                <RelayYaml os={relayOs(catalog)} />
+                <RelayYaml provider={provider} os={relayOs(catalog)} />
               </div>
             )}
           </div>
@@ -340,23 +341,29 @@ function relayOs(catalog: ReturnType<typeof reportCatalog>) {
 }
 
 /** A job routed through RelayRunner's reusable relay workflow, as in the getting-started docs. */
-function RelayYaml({ os }: { os: string }) {
+function RelayYaml({ os, provider }: { os: string; provider?: string }) {
+  const heaven = provider === "heaven";
+  const inputs = heaven ? HEAVEN_RELAY.inputs : [`os: ${os}`];
+  const runsOn = heaven ? HEAVEN_RELAY.runsOn : ["runs-on: ${{ needs.relay.outputs.runner }}"];
   return (
-    <CodeBlock
-      code={[
-        "jobs:",
-        "  relay:",
-        "    uses: relayrunner/actions/.github/workflows/relay.yml@v1",
-        "    with:",
-        `      os: ${os}`,
-        "",
-        "  test:",
-        "    needs: relay",
-        "    runs-on: ${{ needs.relay.outputs.runner }}",
-      ].join("\n")}
-      lang="yaml"
-      className="rounded-lg"
-    />
+    <>
+      {heaven && <p className="text-sm text-muted-foreground">{HEAVEN_RELAY.instruction}</p>}
+      <CodeBlock
+        code={[
+          "jobs:",
+          "  relay:",
+          "    uses: relayrunner/actions/.github/workflows/relay.yml@v1",
+          "    with:",
+          ...inputs.map((line) => `      ${line}`),
+          "",
+          "  test:",
+          "    needs: relay",
+          ...runsOn.map((line) => `    ${line}`),
+        ].join("\n")}
+        lang="yaml"
+        className="rounded-lg"
+      />
+    </>
   );
 }
 
@@ -387,7 +394,9 @@ function SetUp({
           <div className="grid gap-0.5">
             <span className="font-medium">Connect {name}</span>
             <span className="text-sm text-muted-foreground">
-              Install its GitHub App on your organization to start sending it jobs.
+              {provider === "heaven"
+                ? "Connect a private repository in your Heaven project."
+                : "Install its GitHub App on your organization to start sending it jobs."}
             </span>
           </div>
           <ExternalLink href={connectUrl} primary>
@@ -408,10 +417,14 @@ function SetUp({
           <li>
             <div className="grid gap-2.5">
               <span>Add a relay job in front of the job, and run the job from its output.</span>
-              <RelayYaml os={os} />
+              <RelayYaml provider={provider} os={os} />
             </div>
           </li>
-          <li>Its jobs show up here, with their cost, a minute after they finish.</li>
+          <li>
+            {provider === "heaven"
+              ? "Check job costs in your Heaven project. The label doesn't identify the size."
+              : "Its jobs show up here, with their cost, a minute after they finish."}
+          </li>
         </ol>
       </div>
     </div>

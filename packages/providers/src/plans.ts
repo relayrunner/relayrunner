@@ -430,10 +430,10 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
         limits: "Billed per second from your balance",
       },
     ],
-    note: "Each job runs on a fresh Linux VM, billed per second at its size's rate while it runs; waiting in the queue is free. Sizes are 2, 4 or 8 vCPU with 2 GiB a vCPU, at $0.018, $0.0324 and $0.0648 an hour, and new connections default to 4 vCPU. Each connected repository gets its own runs-on label from Heaven's dashboard, with its size set on the connection. Private repositories only, in a funded project. Linux x64 only. Heaven's older pool service closes on December 24, 2026.",
+    note: "Heaven bills each fresh Linux x64 VM by the second while the job runs. Queue time is free. Choose Small (2 vCPU, 4 GiB), Medium (4 vCPU, 8 GiB, the default) or Large (8 vCPU, 16 GiB) when you connect a private repository to a funded project. The repository label doesn't tell you which size you chose.",
     platforms: ["x64"],
     connectUrl: "https://heaven.dev/docs/github-actions-runners",
-    source: "https://heaven.dev/pricing",
+    source: "https://heaven.dev/docs/spending#prices",
     checked: "2026-12-16",
   },
   github: {
@@ -482,7 +482,7 @@ const TWO_VCPU_LABEL: Partial<Record<ProviderId, string>> = {
   flamewill: "flamewill-2vcpu-8gb-ubuntu-2404",
   homemade: "homemade-tiny",
   jog: "jog-2vcpu",
-  heaven: "heaven-2vcpu-ubuntu-2404",
+  heaven: "heaven-2vcpu",
 };
 
 /** USD for a 2 vCPU Linux minute at list price, or null when unknown. */

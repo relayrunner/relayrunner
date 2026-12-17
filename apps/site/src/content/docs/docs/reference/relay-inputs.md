@@ -20,7 +20,7 @@ jobs:
 
 ## What the job needs
 
-Say what the job needs, and every provider in your runner order can take it. Each hosted provider gets its smallest runner that fits, and a machine fits when it has the OS and enough cores.
+Say what the job needs, and providers in your runner order can take it when they have a matching label. Each hosted provider gets its smallest runner that fits, and a machine fits when it has the OS and enough cores.
 
 | Input  | Default             | What it is                                                                                                                                                       |
 | ------ | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -46,7 +46,7 @@ To use a specific runner, name its label in the provider's input.
 - **With `os`, `arch` or `cpus` set**, that provider uses your label as written, and the other providers are still sized for the job.
 - **Without them**, only the providers you name can take the job, even if others are in your runner order.
 
-Any input can say `auto` instead of a label. The Router then picks that provider's label for the job's size, which you set on the dashboard's Router page. See [Auto sizes](#auto-sizes).
+Every provider input except `heaven` accepts `auto` in place of a label. Heaven needs the repository label from your project. The Router then picks that provider's label for the job's size, which you set on the dashboard's Router page. See [Auto sizes](#auto-sizes).
 
 | Input        | Default | What it is                                                                                                                                                                                                   |
 | ------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -73,7 +73,7 @@ Any input can say `auto` instead of a label. The Router then picks that provider
 | `flamewill`  | none    | One FlameWill label, such as `flamewill-4vcpu-16gb-ubuntu-2404`. Linux Arm only, organizations' repos only.                                                                                                  |
 | `homemade`   | none    | One Homemade label, such as `homemade-small`. Organizations' repos only.                                                                                                                                     |
 | `jog`        | none    | One Jog label, such as `jog-4vcpu` or `jog-max`. Private repos only.                                                                                                                                         |
-| `heaven`     | none    | A Heaven label, such as `heaven-4vcpu-ubuntu-2404`: 2, 4 or 8 vCPU.                                                                                                                                          |
+| `heaven`     | none    | The `heaven-` label from a private repository's connection. Use the [Heaven workflow example](/docs/runners/hosted#heaven) to pass all four labels to the job.                                               |
 | `runs-on`    | none    | One RunsOn label, such as `runs-on=${{ github.run_id }}/runner=2cpu-linux-x64`.                                                                                                                              |
 
 ## Auto sizes

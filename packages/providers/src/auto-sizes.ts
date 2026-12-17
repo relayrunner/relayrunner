@@ -156,10 +156,7 @@ const LABELS: Partial<Record<ProviderId, Sized>> = {
     sizes: [2, 4, 8, 16, 32],
     label: (n) => `jog-${n}vcpu`,
   },
-  heaven: {
-    sizes: [2, 4, 8],
-    label: (n) => `heaven-${n}vcpu-ubuntu-2404`,
-  },
+  // Heaven requires the repository's connection label, which a shape can't supply.
   // GitHub's standard runners. Bigger ones are larger runners each org names itself. Pinned to
   // Ubuntu 24.04 like the other providers: ubuntu-latest moved to 26.04 in November 2026, and a job
   // shouldn't change image when it moves between providers.

@@ -5,6 +5,7 @@
  * own versus with your machines, plans, machines and prices, setup, and questions, which also go
  * out as FAQPage structured data. The numbers come from src/lib/provider-page.ts.
  */
+import { BASE_BOOK, HEAVEN_RELAY, runnerCatalog } from "@relayrunner/providers";
 import LandingPage from "../../layouts/LandingPage.astro";
 import ProviderTrust from "../../components/ProviderTrust.astro";
 import {
@@ -28,8 +29,8 @@ import {
   statCards,
   type BenchRow,
 } from "../../lib/provider-page";
-import { minuteText, TABLE_SIZES } from "../../lib/provider-table";
-import { logoOf, PRICES_AS_OF } from "../../lib/providers";
+import { hourText, minuteText, TABLE_SIZES } from "../../lib/provider-table";
+import { logoOf, pricesAsOf } from "../../lib/providers";
 import { alsoGoodAt, brandColor, strengthChips } from "../../lib/strengths";
 import "../../styles/provider-page.css";
 
@@ -43,6 +44,8 @@ interface Props {
 const { integration: p } = Astro.props;
 const { id, name } = p;
 const github = id === "github";
+const heaven = id === "heaven";
+const sizes = heaven ? runnerCatalog(BASE_BOOK, id).flatMap((row) => row.runners) : [];
 const logo = logoOf(id)!;
 const others = INTEGRATIONS.filter((other) => other.id !== id);
 const who = github ? "GitHub-hosted runners" : name;
@@ -75,7 +78,9 @@ const diff: ["ctx" | "add" | "del", string][] = [
   ["ctx", "   test:"],
   ["add", "+    needs: relay"],
   ["del", "-    runs-on: ubuntu-latest"],
-  ["add", "+    runs-on: ${{ needs.relay.outputs.runner }}"],
+  ...(heaven ? HEAVEN_RELAY.runsOn : ["runs-on: ${{ needs.relay.outputs.runner }}"]).map(
+    (line): ["add", string] => ["add", `+    ${line}`],
+  ),
 ];
 
 const heading = github
@@ -108,12 +113,16 @@ const routed = github
 const faqs = [
   {
     q: `Do I have to change my workflows to use ${name}?`,
-    a: `Once, to add a relay to each job you pick. After that, you add, move or remove ${name} in the dashboard.`,
+    a: heaven
+      ? "Yes. Add a relay with the label from your repository's GitHub Actions connection in Heaven. Update the label if you reconnect the repository."
+      : `Once, to add a relay to each job you pick. After that, you add, move or remove ${name} in the dashboard.`,
   },
   {
     q: `Which jobs go to ${name}?`,
     a: github
       ? "Jobs whose relay allows GitHub-hosted runners, when nothing above GitHub in your runner order is free."
+      : heaven
+        ? "Jobs from private repositories that pass their connection label to the heaven input reach Heaven when earlier steps skip them. A CPU count or auto alone can't select that connection."
       : `Jobs whose relay asks for a shape ${name} sells, or names a ${name} label, when nothing above ${name} in your runner order is free.`,
   },
   github
@@ -348,48 +357,82 @@ if (throughputFirst) groups.reverse();
       machines.length > 0 && (
         <section class="section wrap" aria-labelledby="machines-h">
           <h2 id="machines-h">Machines and prices</h2>
-          <p class="pp-sub">
-            List prices a minute. {PRICES_AS_OF}. {name} bills you directly, so your
-            plan and credits apply.
-          </p>
-          <div class="pp-table">
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">Per minute, by vCPU</th>
-                  {TABLE_SIZES.map((size) => (
-                    <th scope="col">{size} vCPU</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {machines.map((row) => (
-                  <tr>
-                    <th scope="row">{row.platform}</th>
-                    {Array.isArray(row.cells) ? (
-                      row.cells.map((cell) =>
-                        cell ? (
-                          <td>
-                            {minuteText(cell.usd)}
-                            <small>{cell.label}</small>
-                          </td>
+          {heaven ? (
+            <>
+              <p class="pp-sub">
+                <a href="https://heaven.dev/docs/spending#prices">Heaven charges by the second</a> for each Linux x64 job. New connections default to Medium.
+              </p>
+              <div class="pp-table">
+                <table>
+                  <thead>
+                    <tr>
+                      <th scope="col">Size</th>
+                      <th scope="col">vCPU</th>
+                      <th scope="col">RAM</th>
+                      <th scope="col">Per minute</th>
+                      <th scope="col">Per hour</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sizes.map((runner) => (
+                      <tr>
+                        <th scope="row">{runner.name}</th>
+                        <td>{runner.size?.vcpus}</td>
+                        <td>{runner.size?.memoryGb} GiB</td>
+                        <td>{runner.usd == null ? "—" : minuteText(runner.usd)}</td>
+                        <td>{runner.usd == null ? "—" : hourText(runner.usd)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          ) : (
+            <>
+              <p class="pp-sub">
+                List prices a minute. {pricesAsOf(id)}. {name} bills you directly, so your
+                plan and credits apply.
+              </p>
+              <div class="pp-table">
+                <table>
+                  <thead>
+                    <tr>
+                      <th scope="col">Per minute, by vCPU</th>
+                      {TABLE_SIZES.map((size) => (
+                        <th scope="col">{size} vCPU</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {machines.map((row) => (
+                      <tr>
+                        <th scope="row">{row.platform}</th>
+                        {Array.isArray(row.cells) ? (
+                          row.cells.map((cell) =>
+                            cell ? (
+                              <td>
+                                {minuteText(cell.usd)}
+                                <small>{cell.label}</small>
+                              </td>
+                            ) : (
+                              <td class="pp-none">—</td>
+                            ),
+                          )
                         ) : (
-                          <td class="pp-none">—</td>
-                        ),
-                      )
-                    ) : (
-                      <td colspan={TABLE_SIZES.length} class="pp-mac">
-                        {minuteText(row.cells.usd)}
-                        <small>
-                          {row.cells.label}, {row.cells.vcpus} vCPU
-                        </small>
-                      </td>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                          <td colspan={TABLE_SIZES.length} class="pp-mac">
+                            {minuteText(row.cells.usd)}
+                            <small>
+                              {row.cells.label}, {row.cells.vcpus} vCPU
+                            </small>
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
           {p.quirks.priceNote && <p class="pp-note">{p.quirks.priceNote}</p>}
         </section>
       )
@@ -410,7 +453,9 @@ if (throughputFirst) groups.reverse();
           <li>
             <h3>Add relays to your jobs</h3>
             <p>
-              Run <code>npx relayrunner init</code> in your repo to add a relay to each job you pick.
+              {heaven ? HEAVEN_RELAY.instruction : (
+                <>Run <code>npx relayrunner init</code> in your repo to add a relay to each job you pick.</>
+              )}
             </p>
           </li>
         </ol>

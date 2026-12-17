@@ -27,7 +27,7 @@ const PLATFORM_NAMES: Record<CatalogPlatform, string> = {
 };
 
 interface Entry {
-  /** The runs-on label, or for GitHub the rate (larger runners have no fixed label). */
+  /** The runs-on label, or for GitHub and Heaven the rate (larger runners have no fixed label). */
   label: string;
   /** The label people know it by, when it isn't `label` (GitHub's `ubuntu-latest`). */
   name?: string;
@@ -292,7 +292,12 @@ const CATALOG: Partial<Record<ProviderId, Row[]>> = {
   heaven: [
     {
       platform: "linux",
-      runners: [2, 4, 8].map((n) => ({ label: `heaven-${n}vcpu-ubuntu-2404` })),
+      // Heaven assigns each repository a label independent of its size. Look up the feed's rates.
+      runners: [
+        { label: "heaven-2vcpu", name: "Small", note: "25 GiB disk" },
+        { label: "heaven-4vcpu", name: "Medium", note: "50 GiB disk · default" },
+        { label: "heaven-8vcpu", name: "Large", note: "100 GiB disk" },
+      ],
     },
   ],
 };
@@ -306,9 +311,9 @@ function runloftLabel(image: string, n: number) {
 }
 
 export interface CatalogRunner {
-  /** The runs-on label, or for GitHub the rate, the key a provider report's runner goes by. */
+  /** The runs-on label, or for GitHub and Heaven the rate, the key a provider report's runner goes by. */
   label: string;
-  /** What to call it: its label, or the name GitHub's docs give it. Null for a larger runner. */
+  /** What to call it: its label, or the provider's name for the size. Null for a larger runner. */
   name: string | null;
   size: RunnerSize | null;
   /** USD a minute at list price, or null when the book has no price for it. */
@@ -338,7 +343,7 @@ export function runnerCatalog(book: PriceBook, provider: string, at = Date.now()
     name: variant ? `${PLATFORM_NAMES[platform]} · ${variant}` : PLATFORM_NAMES[platform],
     runners: runners.map((entry) => ({
       label: entry.label,
-      name: provider === "github" ? (entry.name ?? null) : entry.label,
+      name: entry.name ?? (provider === "github" ? null : entry.label),
       size: entry.size ?? runnerSize(provider, entry.label),
       usd:
         provider === "github"

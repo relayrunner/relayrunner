@@ -5,7 +5,7 @@
  *
  *   <ProviderTable />
  */
-import { examplePrice, KNOWN_PROVIDERS, PRICES_AS_OF, PROVIDERS } from "../../lib/providers";
+import { examplePrice, KNOWN_PROVIDERS, pricesAsOf, PROVIDERS } from "../../lib/providers";
 import ProviderLogo from "./ProviderLogo.astro";
 ---
 
@@ -33,7 +33,7 @@ import ProviderLogo from "./ProviderLogo.astro";
             <td>
               <code>{labels}</code>
             </td>
-            <td title={PRICES_AS_OF}>{examplePrice(id)}</td>
+            <td title={pricesAsOf(id)}>{examplePrice(id)}</td>
           </tr>
         );
       })

@@ -199,7 +199,9 @@ export const RUNNER_EXAMPLES = byRunnerKey((key) =>
  * input's name: "takes a Depot label such as depot-ubuntu-24.04, not ubuntu-latest".
  */
 export const notProviderLabelText = (key: RunnerKey, labels: string[]) =>
-  `takes a ${RUNNER_LABELS[key]} label such as ${RUNNER_EXAMPLES[key]}, not ${labels.join(", ")}`;
+  key === "heaven"
+    ? "needs the repository's heaven- label from Copy runs-on in your Heaven project"
+    : `takes a ${RUNNER_LABELS[key]} label such as ${RUNNER_EXAMPLES[key]}, not ${labels.join(", ")}`;
 
 /** Why a GitHub step skipped a job while GitHub refuses the account's jobs (github_refused). */
 export const GITHUB_REFUSED_TEXT =
@@ -335,6 +337,8 @@ export function preferFirst(order: RunnerOrder, first: RunnerKey | null | undefi
 
 /** Why an `auto` provider skipped a job: "GitHub-hosted has no runner with 8 vCPU or more". */
 export function noSizeText(key: RunnerKey, vcpus: number | undefined, platform?: ShapePlatform) {
+  if (key === "heaven")
+    return "Heaven needs the repository label from its GitHub Actions connection";
   const runner = platform ? `${SHAPE_PLATFORM_NAMES[platform]} runner` : "runner";
   if (vcpus) return `${RUNNER_LABELS[key]} has no ${runner} with ${vcpus} vCPU or more`;
   return `${RUNNER_LABELS[key]} has no ${runner}${platform ? "" : " that size"}`;

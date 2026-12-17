@@ -121,8 +121,8 @@ export const UNPRICED_TABLE_ROWS: { id: ProviderId; why: string }[] = [
 /** "$0.004", "$0.0003": a minute's price without trailing zeros. */
 export const minuteText = (usd: number) => `$${Number(usd.toFixed(5))}`;
 
-/** "$0.24": an hour's price, to the cent. */
-export const hourText = (usd: number) => `$${(usd * 60).toFixed(2)}`;
+/** "$0.24" or "$0.0324": keep fractions of a cent when the hourly price needs them. */
+export const hourText = (usd: number) => `$${(usd * 60).toFixed(4).replace(/00$/, "")}`;
 
 /** The rows with a runner for a platform and size, by name or by that runner's price. */
 export function rowsFor(

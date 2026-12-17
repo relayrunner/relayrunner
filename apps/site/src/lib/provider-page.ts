@@ -2,7 +2,7 @@
 // against GitHub-hosted, plan cards, its machines and prices, and how it behaves on its own versus
 // with your machines. Built from @relayrunner/providers, the RunnersBench snapshot in
 // src/data/runnersbench.json and the strengths in ./strengths.ts.
-import { providerPlans, type ProviderPlan } from "@relayrunner/providers";
+import { HEAVEN_RELAY, providerPlans, type ProviderPlan } from "@relayrunner/providers";
 import {
   cellKey,
   entryPlan,
@@ -307,6 +307,7 @@ export function planCards(id: IntegrationId): {
 
 /** What the YAML diff asks the relay for, and which of the provider's runners that gets. */
 export function shapeExample(id: IntegrationId) {
+  if (id === "heaven") return { inputs: HEAVEN_RELAY.inputs, label: null };
   const linux = cellOf(id, "linux", 4) ?? cellOf(id, "linux", 2);
   if (linux)
     return {
@@ -350,7 +351,7 @@ export const NEEDS_FIRST: Partial<Record<IntegrationId, string>> = {
   latchkey: "Needs a GitHub organization",
   lizard: "Needs a GitHub organization",
   homemade: "Needs a GitHub organization",
-  heaven: "Needs funds in your Heaven balance",
+  heaven: "Needs a funded project and a private repository",
   berrybox: "Needs a GitHub organization and a private repo",
   jog: "Needs prepaid credit and a private repo",
 };
