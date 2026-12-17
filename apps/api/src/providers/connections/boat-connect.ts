@@ -18,11 +18,8 @@ import {
 } from "./billing/boat.ts";
 import { ProviderAuthError } from "./billing/types.ts";
 import { type BoatGrant, boatOAuthConfigured, connectionBearer } from "./boat-oauth.ts";
-import {
-  type ConnectionChange,
-  hasProviderConnection,
-  workspaceLogin,
-} from "./provider-connections.ts";
+import { workspaceLogin } from "../../github/installations.ts";
+import { type ConnectionChange, hasProviderConnection } from "./provider-connections.ts";
 import { byConnection, NO_FAILURE, syncTask } from "./provider-sync.ts";
 import { sealToken } from "./provider-tokens.ts";
 

@@ -658,16 +658,16 @@ ol.sol-steps h3 {
   font-size: 15px;
 }
 .int-col-provider {
-  width: 36%;
+  width: 32%;
 }
 .int-col-price {
-  width: 10%;
+  width: 9%;
 }
 .int-col-plan {
-  width: 21%;
+  width: 25%;
 }
-.int-col-included {
-  width: 18%;
+.int-col-free {
+  width: 20%;
 }
 .int-col-go {
   width: 52px;
@@ -766,6 +766,11 @@ ol.sol-steps h3 {
 .int-table thead .num {
   font-family: var(--sans);
   font-size: 13px;
+}
+.int-table .int-trial {
+  display: block;
+  font-size: 12px;
+  color: var(--mute);
 }
 .int-table .int-mute {
   color: var(--ink-2);

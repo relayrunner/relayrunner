@@ -5,6 +5,7 @@ import {
   BILLING_PROVIDER_IDS,
   type BillingProviderId,
   isSandboxProvider,
+  setupParts,
 } from "@relayrunner/providers";
 import type { RunnerStep } from "@relayrunner/runner-order";
 import { useCallback, useEffect, useState } from "react";
@@ -50,17 +51,21 @@ async function loadSetup(workspaceId: string): Promise<ProviderSetup> {
 
 /**
  * The workspace's provider setup, read after the page loads: undefined until it arrives. `update`
- * swaps in a connection the Connection tab just changed, `updateModal` the Modal account.
+ * swaps in a connection the Connection tab just changed, `updateModal` the Modal account, and
+ * `reload` reads everything again (after a disconnect).
  */
 export function useProviderSetup(workspaceId: string) {
   const [setup, setSetup] = useState<ProviderSetup | undefined>(undefined);
+  // Bumped to read it all again, after a change that touches more than one part.
+  const [reads, setReads] = useState(0);
   useEffect(() => {
     let live = true;
     void loadSetup(workspaceId).then((next) => live && setSetup(next));
     return () => {
       live = false;
     };
-  }, [workspaceId]);
+  }, [workspaceId, reads]);
+  const reload = useCallback(() => setReads((n) => n + 1), []);
   const update = useCallback(
     (connection: ProviderConnection) =>
       setSetup(
@@ -78,7 +83,7 @@ export function useProviderSetup(workspaceId: string) {
     (modal: ModalConnection) => setSetup((current) => current && { ...current, modal }),
     [],
   );
-  return { setup, update, updateModal };
+  return { setup, update, updateModal, reload };
 }
 
 export type SetupStatus = {
@@ -98,32 +103,35 @@ export type SetupStatus = {
 
 /** Where a provider's setup stands. `ran`: jobs already ran on it, so its app must be there. */
 export function setupStatus(setup: ProviderSetup, provider: string, ran: boolean): SetupStatus {
-  // GitHub's own runners need no app, and RelayRunner starts a sandbox provider's runners itself.
-  const sandbox = isSandboxProvider(provider)
-    ? { connected: setup.modal?.connected ?? false }
-    : undefined;
-  const needsApp = provider !== "github" && !sandbox;
-  const app = !needsApp || ran || setup.apps?.includes(provider) ? true : setup.apps && false;
   const account = isBillingProvider(provider)
     ? setup.connections.find((c) => c.provider === provider)
     : undefined;
-  const rejected = account?.failure === "token_rejected";
+  const sandbox = isSandboxProvider(provider)
+    ? { connected: setup.modal?.connected ?? false }
+    : undefined;
+  // The same rules the agents' setup status uses (@relayrunner/providers setupParts).
+  const parts = setupParts(provider, {
+    apps: setup.apps,
+    ran,
+    connection: account,
+    sandboxConnected: sandbox?.connected,
+  });
   const steps = setup.steps.flatMap((step, i) =>
     step.key === provider ? [{ position: i + 1, step }] : [],
   );
-  const parts = [
-    ...(needsApp ? [app === true] : []),
-    ...(account ? [account.connected && !rejected] : []),
-    ...(sandbox ? [sandbox.connected] : []),
+  const done = [
+    ...(parts.app !== undefined ? [parts.app === true] : []),
+    // An account the connections list didn't load isn't counted either way.
+    ...(account || sandbox ? [parts.account === "connected"] : []),
     steps.length > 0,
   ];
   return {
-    app,
+    app: parts.app === undefined ? true : parts.app,
     account,
     sandbox,
-    rejected,
+    rejected: parts.account === "rejected",
     steps,
-    done: parts.filter(Boolean).length,
-    total: parts.length,
+    done: done.filter(Boolean).length,
+    total: done.length,
   };
 }

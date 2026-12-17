@@ -92,8 +92,23 @@ export function HostedRunnersTable({
         >
           {hourText(cell.usd)}
         </TableCell>
-        <TableCell className={cn("truncate pl-10", PHONE_HIDDEN)}>{row.plan}</TableCell>
-        <TableCell className={cn("truncate text-ink-2", PHONE_HIDDEN)}>{row.included}</TableCell>
+        <TableCell className={cn("pl-10", PHONE_HIDDEN)}>
+          <span className="grid leading-tight">
+            <span className="truncate">{row.plan}</span>
+            {row.trial && (
+              <span className="truncate text-xs text-muted-foreground">{row.trial}</span>
+            )}
+          </span>
+        </TableCell>
+        <TableCell
+          className={cn(
+            "truncate",
+            row.free === "None" ? "text-muted-foreground" : "text-ink-2",
+            PHONE_HIDDEN,
+          )}
+        >
+          {row.free}
+        </TableCell>
         {statusCell(row.id)}
       </TableRow>
     ));
@@ -144,12 +159,12 @@ export function HostedRunnersTable({
           the provider and its per-minute price; its page has the plan and a way to connect. */}
       <Table className="tabular-nums sm:table-fixed">
         <colgroup>
-          <col className="sm:w-[29%]" />
-          <col className="sm:w-[9%]" />
-          <col className="sm:w-[9%]" />
+          <col className="sm:w-[25%]" />
+          <col className="sm:w-[8%]" />
+          <col className="sm:w-[8%]" />
+          <col className="sm:w-[25%]" />
           <col className="sm:w-[19%]" />
-          <col className="sm:w-[18%]" />
-          <col className="sm:w-[16%]" />
+          <col className="sm:w-[15%]" />
         </colgroup>
         <TableHeader>
           <TableRow>
@@ -157,7 +172,7 @@ export function HostedRunnersTable({
             <TableHead className="text-right">Per minute</TableHead>
             <TableHead className={cn("text-right", PHONE_HIDDEN)}>Per hour</TableHead>
             <TableHead className={cn("pl-10", PHONE_HIDDEN)}>Plan</TableHead>
-            <TableHead className={PHONE_HIDDEN}>Included</TableHead>
+            <TableHead className={PHONE_HIDDEN}>Free</TableHead>
             <TableHead className={PHONE_HIDDEN}>
               <span className="sr-only">Connect</span>
             </TableHead>

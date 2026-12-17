@@ -5,9 +5,9 @@ import {
   isRate,
   labelRate,
   listRate,
-  namespaceRate,
   priceBook,
   RATES,
+  withRunnerShapes,
 } from "./prices.ts";
 
 // These tests check which rate a label is priced at, never the price itself: prices change through
@@ -26,6 +26,14 @@ describe("labelRate", () => {
     ["warpbuild", "warp-ubuntu-latest-arm64-2x", "arm", 2],
     ["warpbuild", "warp-macos-15-arm64-6x", "macos", 6],
     ["warpbuild", "warp-ubuntu-2604-arm64-12x-xfast", "xfast", 12],
+    ["groundbox", "groundbox-macos-6vcpu", "macos-6vcpu", 6],
+    ["groundbox", "groundbox-8vcpu-ubuntu-2604", "groundbox-8vcpu", 8],
+    ["groundbox", "groundbox-4vcpu-ubuntu-2604-arm", "groundbox-4vcpu-arm", 4],
+    ["lizard", "lizard-big-ubuntu-2404", "lizard-big", 16],
+    ["warpbuild", "warp-ubuntu-latest-x64-4x-xfast", "xfast-x64-4x", 8],
+    ["warpbuild", "warp-ubuntu-latest-x64-16x-xfast", "xfast-x64-16x", 26],
+    ["luxor", "luxor-macos-26-small", "macos-half", 9],
+    ["luxor", "tenki-macos-latest-full", "macos-full", 18],
     // New Ubicloud accounts run x64 on premium by default, whatever the label says.
     ["ubicloud", "ubicloud", "premium", 2],
     ["ubicloud", "ubicloud-standard-4", "premium", 4],
@@ -77,9 +85,20 @@ test("a per-vCPU rate is multiplied by the label's vCPUs, a per-runner rate isn'
 });
 
 test("a Namespace profile is priced from the shape its connection reports", () => {
-  const book = priceBook([{ provider: "namespace", rate: "macos", usd: 0.01, from: "2026-01-01" }]);
-  expect(namespaceRate(book, { platform: "macos", vcpus: 6, memoryGb: 14 })).toBeCloseTo(0.06, 6);
-  expect(namespaceRate(book, { platform: "linux", vcpus: 4, memoryGb: 8 })).toBeNull();
+  const base = priceBook([{ provider: "namespace", rate: "macos", usd: 0.01, from: "2026-01-01" }]);
+  const book = withRunnerShapes(
+    base,
+    new Map([
+      ["namespace-profile-ios", { platform: "macos", vcpus: 6, memoryGb: 14 }],
+      ["namespace-profile-linux", { platform: "linux", vcpus: 4, memoryGb: 8 }],
+    ] as const),
+  );
+  expect(listRate(base, "namespace", "namespace-profile-ios")).toBeNull();
+  expect(listRate(book, "namespace", "Namespace-Profile-iOS")).toBeCloseTo(0.06, 6);
+  // No Linux price in this book.
+  expect(listRate(book, "namespace", "namespace-profile-linux")).toBeNull();
+  // Only Namespace reads profile shapes.
+  expect(listRate(book, "depot", "namespace-profile-ios")).toBeNull();
 });
 
 describe("every provider", () => {

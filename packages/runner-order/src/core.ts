@@ -32,6 +32,16 @@ export const RUNNER_KEYS = [
 ] as const;
 export type RunnerKey = (typeof RUNNER_KEYS)[number];
 
+/** Whether a value names a provider a step can take. */
+export const isRunnerKey = (key: unknown): key is RunnerKey =>
+  (RUNNER_KEYS as readonly unknown[]).includes(key);
+
+/** The providers a workspace can disconnect: every runner cloud, not self-hosted or GitHub's own. */
+export type DisconnectableKey = Exclude<RunnerKey, "machine" | "github">;
+
+export const isDisconnectable = (key: unknown): key is DisconnectableKey =>
+  key !== "machine" && key !== "github" && isRunnerKey(key);
+
 /** A record with an entry for every provider. */
 export function byRunnerKey<T>(value: (key: RunnerKey) => T): Record<RunnerKey, T> {
   return Object.fromEntries(RUNNER_KEYS.map((key) => [key, value(key)])) as Record<RunnerKey, T>;

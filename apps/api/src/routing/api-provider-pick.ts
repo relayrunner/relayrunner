@@ -16,7 +16,11 @@ import { installationRunnerScope } from "../github/installations.ts";
 import { log } from "../log.ts";
 import { mintRepoFirst } from "./repo-runner.ts";
 import { newRouteId, type ProviderRefusal } from "./routing.ts";
-import { providerApiAdapter, type ProviderApiAccount } from "../sandboxes/provider-api.ts";
+import {
+  apiError,
+  providerApiAdapter,
+  type ProviderApiAccount,
+} from "../sandboxes/provider-api.ts";
 
 /** The job a label was picked for, and the size picked. */
 export interface LabelJob {
@@ -67,21 +71,22 @@ export async function mintLabelRunner(
   };
 }
 
-/** What a refused POST /runners means to the Router: an outcome, and the code the provider gave. */
+/**
+ * What a refused POST /v1/runners means to the Router: an outcome, and the code the provider gave
+ * (its detail_code when it names one). A 2xx is only here when it named a rate we didn't offer.
+ */
 export function startRefusal(status: number | null, body: unknown): ProviderRefusal {
-  const code = (body as { error?: { code?: unknown } } | null)?.error?.code;
-  const withCode = typeof code === "string" && code ? { code } : {};
   if (status === null) return { outcome: "no_answer" };
-  if (status === 429 || status === 503) return { outcome: "full", ...withCode };
-  if (status === 422) return { outcome: "cannot_serve", ...withCode };
-  if (status === 402) return { outcome: "payment_required", ...withCode };
-  if (status === 401 || status === 403) return { outcome: "unauthorized", ...withCode };
-  // A 2xx without a rate is a broken answer, not an acceptance.
-  return {
-    outcome: "failed",
-    ...(status >= 200 && status < 300 ? {} : { code: `${status}` }),
-    ...withCode,
-  };
+  if (status >= 200 && status < 300) return { outcome: "failed", code: "rate_not_accepted" };
+  const error = apiError(status, body);
+  const code = { code: error.detailCode ?? error.code };
+  if (error.code === "unavailable" || error.code === "rate_limited")
+    return { outcome: "full", ...code };
+  if (error.code === "unsupported") return { outcome: "cannot_serve", ...code };
+  if (error.code === "quota_exceeded") return { outcome: "payment_required", ...code };
+  if (error.code === "unauthenticated" || error.code === "forbidden")
+    return { outcome: "unauthorized", ...code };
+  return { outcome: "failed", ...code };
 }
 
 // After this many failures in a row (no answer, an error, a refused key), the Router stops asking

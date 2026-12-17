@@ -280,7 +280,7 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     name: "Luxor",
     summary:
       "Linux x64 runners for GitHub Actions on bare-metal AMD Ryzen, and Apple silicon macOS runners, billed per second.",
-    labels: "luxor-ubuntu-small-2c-4g, -medium-4c-8g, -large-8c-16g, luxor-macos-26-*",
+    labels: "luxor-ubuntu-small-2c-4g, -medium-4c-8g, -large-8c-16g, luxor-macos-26-half, -full",
     example: "luxor-ubuntu-medium-4c-8g",
     setup:
       "Sign up for Luxor Agent Cloud, open Runners and connect your GitHub organization. The free credit needs a card on file.",
@@ -566,9 +566,10 @@ export {
   githubLargerRate,
   githubRate,
   hasListPrices,
+  isNamespaceProfile,
   isRate,
   listRate,
-  namespaceRate,
+  withRunnerShapes,
   type NamespaceShape,
   type PriceBook,
   priceBook,
@@ -592,7 +593,29 @@ export { type CostPrice, costPrice } from "./cost-price.ts";
 export { type SellPrice, sellPrice } from "./sell-price.ts";
 export { type CatalogRow, type CatalogRunner, runnerCatalog } from "./runner-catalog.ts";
 export { type FoundPrice, PRICE_SOURCES, type PriceSource } from "./price-sources.ts";
-export { parsePriceFile, PRICE_FILE_PATH, priceFileSource } from "./price-file.ts";
+export {
+  FINAL_WITHIN_CEILING_SECONDS,
+  FINAL_WITHIN_DEFAULT_SECONDS,
+  parsePriceFile,
+  PRICE_FILE_PATH,
+  type PriceFileApi,
+  priceFileApi,
+  priceFileSource,
+} from "./price-file.ts";
+export {
+  acceptRates,
+  amountMicros,
+  type BillingTerms,
+  billingTerms,
+  boundSeconds,
+  ceilSeconds,
+  DECIMAL,
+  decimalUnits,
+  ROUTED_INCREMENT_SECONDS,
+  ROUTED_MINIMUM_SECONDS,
+  secondsDecimal,
+  unitsDecimal,
+} from "./lease-terms.ts";
 export {
   BILLING_PROVIDER_IDS,
   BILLING_PROVIDERS,
@@ -615,3 +638,4 @@ export {
   twoVcpuMinute,
 } from "./plans.ts";
 export { isSandboxProvider, SANDBOX_PROVIDER_IDS, type SandboxProviderId } from "./sandbox-ids.ts";
+export { type AccountState, type SetupFacts, type SetupParts, setupParts } from "./setup.ts";

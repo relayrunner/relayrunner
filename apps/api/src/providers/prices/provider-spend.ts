@@ -14,14 +14,13 @@ import {
   hasListPrices,
   type HostedProviderId,
   listRate,
-  namespaceRate,
   type PriceBook,
 } from "@relayrunner/providers";
 import { and, eq, sql } from "drizzle-orm";
 import { cycleStart } from "../minutes/actions-billing.ts";
 import { type Db, isMissingTable, schema } from "../../db/index.ts";
-import { loadPriceBook } from "./prices.ts";
 import type { HostedRunner } from "../../ingest/runner-waits.ts";
+import { ACCOUNT_MONTH_UNIT } from "../connections/billing/types.ts";
 
 const table = schema.providerSpendMonth;
 const totals = schema.providerSpendTotal;
@@ -33,57 +32,17 @@ export const monthOf = (at: number) => cycleStart(new Date(at));
 /** A job that just finished, as its spend reads it. */
 export interface FinishedJob {
   installationId: number;
-  /** The installation's workspace, whose connections report its runner profiles' shapes. */
-  workspaceId: string | null;
   runner: HostedRunner | null;
   startedAt: Date | null;
   completedAt: Date;
 }
 
-/**
- * A minute's list price on a Namespace runner profile, from the shape the account's connected
- * Namespace reported for it (provider_runner_shape). Null when no connection has reported it.
- */
-async function profileRate(
-  db: Db,
-  book: PriceBook,
-  workspaceId: string,
-  label: string,
-  at: number,
-) {
-  const shapes = schema.providerRunnerShape;
-  try {
-    const [shape] = await db
-      .select({ platform: shapes.platform, vcpus: shapes.vcpus, memoryGb: shapes.memoryGb })
-      .from(shapes)
-      .where(
-        and(
-          eq(shapes.workspaceId, workspaceId),
-          eq(shapes.provider, "namespace"),
-          eq(shapes.label, label),
-        ),
-      )
-      .limit(1);
-    return shape ? namespaceRate(book, shape, at) : null;
-  } catch (error) {
-    // Before the provider_runner_shape migration has run, profiles have no price.
-    if (!isMissingTable(error)) throw error;
-    return null;
-  }
-}
-
 /** Adds a finished job to its account's month on its provider. Does nothing without a price. */
-export async function addProviderSpend(db: Db, job: FinishedJob) {
-  const { runner, startedAt, installationId, workspaceId } = job;
+export async function addProviderSpend(db: Db, book: PriceBook, job: FinishedJob) {
+  const { runner, startedAt, installationId } = job;
   if (!runner || !startedAt || !hasListPrices(runner.provider)) return;
   const at = job.completedAt.getTime();
-  const book = await loadPriceBook(db);
-  const label = runner.label.toLowerCase();
-  const rate =
-    listRate(book, runner.provider as HostedProviderId, label, at) ??
-    (workspaceId && label.startsWith("namespace-profile-")
-      ? await profileRate(db, book, workspaceId, label, at)
-      : null);
+  const rate = listRate(book, runner.provider as HostedProviderId, runner.label.toLowerCase(), at);
   if (!rate) return;
   const usdMicros = Math.round(billedMinutes(at - startedAt.getTime()) * rate * MICROS);
   const provider = runner.provider;
@@ -172,8 +131,15 @@ export async function accountSpend(
       return { account: "", spentUsd: 0 };
     }
   }
+  const days = schema.providerDailyUsage;
+  // What the provider billed the account this month, when its connection reports that
+  // (billedThisMonth): the larger of the two counts.
   const [row] = await db
-    .select({ account: installation.accountLogin, usdMicros: table.usdMicros })
+    .select({
+      account: installation.accountLogin,
+      usdMicros: table.usdMicros,
+      billedUsd: days.costUsd,
+    })
     .from(installation)
     .leftJoin(
       table,
@@ -183,9 +149,36 @@ export async function accountSpend(
         eq(table.provider, provider),
       ),
     )
+    .leftJoin(schema.workspace, eq(schema.workspace.installationId, installation.id))
+    .leftJoin(days, and(billedRow(now), eq(days.provider, provider)))
     .where(eq(installation.id, installationId))
     .limit(1);
-  return { account: row?.account ?? "", spentUsd: (row?.usdMicros ?? 0) / MICROS };
+  const counted = (row?.usdMicros ?? 0) / MICROS;
+  return { account: row?.account ?? "", spentUsd: Math.max(counted, row?.billedUsd ?? 0) };
+}
+
+// A workspace's month-to-date bill row, from a provider whose bill names each GitHub account
+// (Ubicloud's ACCOUNT_MONTH_UNIT row).
+const billedRow = (now: number) =>
+  and(
+    eq(schema.providerDailyUsage.workspaceId, schema.workspace.id),
+    eq(schema.providerDailyUsage.unit, ACCOUNT_MONTH_UNIT),
+    eq(schema.providerDailyUsage.day, monthOf(now)),
+  );
+
+/**
+ * What the account's connected providers billed it this month so far, in dollars. A monthly
+ * limit counts the larger of this and RelayRunner's own count at list prices: the bill also
+ * holds jobs RelayRunner never routed, but lags by up to the hourly sync.
+ */
+async function billedThisMonth(db: Db, installationId: number, now: number) {
+  const days = schema.providerDailyUsage;
+  const rows = await db
+    .select({ provider: days.provider, costUsd: days.costUsd })
+    .from(days)
+    .innerJoin(schema.workspace, billedRow(now))
+    .where(eq(schema.workspace.installationId, installationId));
+  return rows.map((row) => ({ provider: row.provider as HostedProviderId, usd: row.costUsd ?? 0 }));
 }
 
 /**
@@ -197,11 +190,20 @@ export async function workspaceSpend(
   installationId: number,
   now = Date.now(),
 ): Promise<Partial<Record<HostedProviderId, number>>> {
-  const rows = await db
-    .select({ provider: table.provider, usdMicros: table.usdMicros })
-    .from(table)
-    .where(and(eq(table.installationId, installationId), eq(table.month, monthOf(now))));
-  return Object.fromEntries(rows.map((row) => [row.provider, row.usdMicros / MICROS]));
+  const [rows, billed] = await Promise.all([
+    db
+      .select({ provider: table.provider, usdMicros: table.usdMicros })
+      .from(table)
+      .where(and(eq(table.installationId, installationId), eq(table.month, monthOf(now)))),
+    billedThisMonth(db, installationId, now),
+  ]);
+  const spend: Partial<Record<HostedProviderId, number>> = {};
+  const add = (provider: HostedProviderId, usd: number) => {
+    spend[provider] = Math.max(usd, spend[provider] ?? 0);
+  };
+  for (const row of rows) add(row.provider as HostedProviderId, row.usdMicros / MICROS);
+  for (const row of billed) add(row.provider, row.usd);
+  return spend;
 }
 
 /**

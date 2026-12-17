@@ -54,6 +54,7 @@ import {
 import { unlessDefault } from "@/lib/search-params";
 import { rangePhrase } from "@/lib/time-range";
 import { readFlag, saveFlag } from "@/lib/stored-flag";
+import { hideSetup, useSetupHidden } from "@/lib/workspace-setup";
 import {
   RunnerGroup,
   CardSkeletons,
@@ -284,8 +285,12 @@ function RunnersPage() {
   );
 
   const empty = machinesLoaded !== null && rows.length === 0;
+  // The ways to add a runner, which a user who doesn't want one of their own can hide (along with
+  // the sidebar's Set up cue). Add runner in the header still has them.
+  const landingHidden = useSetupHidden(workspaceId, "runners");
+  const landing = empty && !landingHidden;
   // A new workspace: no runners and no cloud jobs yet, so the page is only the ways to add one.
-  const brandNew = empty && cloud !== null && cloud.length === 0;
+  const brandNew = landing && cloud !== null && cloud.length === 0;
   const showFound = addable.length > 0 && !dismissed;
   // The user hasn't connected a computer with the CLI anywhere yet: the page shows the command.
   const [connectDismissed, setConnectDismissed] = useState(() => readFlag(CONNECT_DISMISSED_KEY));
@@ -401,7 +406,7 @@ function RunnersPage() {
       <PageHeader
         title="Runners"
         action={
-          !machinesLoaded || (empty && others.length === 0) ? undefined : (
+          !machinesLoaded || (landing && others.length === 0) ? undefined : (
             <div className="flex items-center gap-4">
               {!empty && <RunnersFreshness machines={allMachines} updatedAt={updatedAt} />}
               <AddRunner
@@ -462,16 +467,17 @@ function RunnersPage() {
             <RunnerGroup title="Personal runners">
               <CardSkeletons count={3} />
             </RunnerGroup>
-          ) : empty ? (
+          ) : landing ? (
             <SectionBoundary>
               <ConnectLanding
                 fallback={order ? fallbackAfterMachine(order.order.steps) : null}
                 found={editable ? addable : []}
                 onAddFound={addFound}
                 onAddExisting={editable ? () => setGithubOpen(true) : undefined}
+                onHide={() => hideSetup(workspaceId, "runners")}
               />
             </SectionBoundary>
-          ) : (
+          ) : empty ? null : (
             <>
               {/* The filter, specs and view controls sit on the first section; the footnote on the last. */}
               {showPersonal && (

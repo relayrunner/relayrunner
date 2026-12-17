@@ -12,8 +12,9 @@ import {
   retrySettingsSchema,
   runnerOrderSchema,
   hasSpendLimit,
+  isDisconnectable,
 } from "@relayrunner/runner-order";
-import { and, asc, count, eq, isNotNull, isNull } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { createMiddleware } from "hono/factory";
@@ -37,6 +38,8 @@ import {
 import { HOSTED_PROVIDER_IDS, type HostedProviderId } from "@relayrunner/providers";
 import { resetProviderSpend, workspaceSpendTotals } from "../providers/prices/provider-spend.ts";
 import { workspaceProviderApps } from "../providers/connections/provider-apps.ts";
+import { providerSetup } from "../providers/connections/provider-setup.ts";
+import { disconnect, planDisconnect } from "../providers/connections/disconnect.ts";
 import { present } from "./github.ts";
 import { AppError } from "@relayrunner/errors";
 import { annotate } from "../tracing.ts";
@@ -139,12 +142,13 @@ export const workspaceRoutes = new Hono<AppEnv>()
     return c.json({ counts });
   })
   // What's left to set up, for the sidebar's cue on Runners and Router: whether the workspace has a
-  // runner (same filter as GET /api/machines), and whether any job has gone through the Router yet.
-  // Each is one row read off an index.
+  // runner, and whether any job has gone through the Router yet. A runner is a machine (same filter
+  // as GET /api/machines) or a runner cloud the Router has sent a job to: a workspace that runs only
+  // in the cloud has its runners. Each is one row read off an index.
   .get("/current/setup", requireUser, requireWorkspace, async (c) => {
     const { db } = c.var;
     const workspaceId = c.var.workspace.id;
-    const [runner, routed] = await Promise.all([
+    const [runner, cloud, routed] = await Promise.all([
       db
         .select({ id: schema.machine.id })
         .from(schema.machine)
@@ -159,10 +163,20 @@ export const workspaceRoutes = new Hono<AppEnv>()
       db
         .select({ id: schema.routeDecision.id })
         .from(schema.routeDecision)
+        .where(
+          and(
+            inArray(schema.routeDecision.step, HOSTED_PROVIDER_IDS),
+            eq(schema.routeDecision.workspaceId, workspaceId),
+          ),
+        )
+        .limit(1),
+      db
+        .select({ id: schema.routeDecision.id })
+        .from(schema.routeDecision)
         .where(eq(schema.routeDecision.workspaceId, workspaceId))
         .limit(1),
     ]);
-    return c.json({ runners: runner.length > 0, routed: routed.length > 0 });
+    return c.json({ runners: runner.length > 0 || cloud.length > 0, routed: routed.length > 0 });
   })
   // The workspace's runner order (#110), or with `?repo=owner/name` the order that repo's jobs walk:
   // its own (#709), or the workspace's when it has none (`scope` says which). The workspace's also
@@ -255,6 +269,20 @@ export const workspaceRoutes = new Hono<AppEnv>()
     const { installed } = await workspaceProviderApps(c.env, c.var.db, c.req.param("id"));
     return c.json({ installed });
   })
+  // How far each runner cloud is set up (its app, account link and Router steps) with the dashboard
+  // page that finishes it, for agents (src/providers/connections/provider-setup.ts). `provider`
+  // narrows it to one. Any member can look.
+  .get("/:id/provider-setup", requireUser, requireMember, async (c) =>
+    c.json(
+      await providerSetup(
+        c.env,
+        c.var.db,
+        c.req.param("id"),
+        c.var.user!.id,
+        c.req.query("provider") || undefined,
+      ),
+    ),
+  )
   // The Router page's setup panel: recent workflows, routed or not, and the hosted labels jobs
   // ran on (src/reports/router-setup.ts).
   // An account's repos are read from GitHub again in the background once the last read is over an
@@ -532,6 +560,47 @@ export const workspaceRoutes = new Hono<AppEnv>()
         data: { provider, previousUsd },
       });
       return c.json({ provider, previousUsd });
+    },
+  )
+  // What disconnecting a runner cloud would change (src/providers/connections/disconnect.ts): its
+  // steps in each runner order, auto jobs that try it first, jobs whose relay names its labels, and
+  // whether a token or sign-in is kept for it. Any member can look.
+  .get("/:id/providers/:provider/disconnect", requireUser, requireMember, async (c) => {
+    const provider = c.req.param("provider");
+    if (!isDisconnectable(provider)) throw new AppError("NOT_FOUND");
+    const { plan } = await planDisconnect(c.var.db, c.req.param("id"), provider);
+    return c.json(plan);
+  })
+  // Disconnects it: takes it out of every runner order, puts jobs that tried it first back on the
+  // order, and deletes its token or sign-in. Past jobs and synced usage stay. Owners and admins.
+  // Refused, with nothing changed, while it's the only step turned on in an order.
+  .post(
+    "/:id/providers/:provider/disconnect",
+    requireUser,
+    requireMember,
+    requireManager,
+    async (c) => {
+      const provider = c.req.param("provider");
+      if (!isDisconnectable(provider)) throw new AppError("NOT_FOUND");
+      const id = c.req.param("id");
+      const { plan, done } = await disconnect(c.env, c.var.db, id, provider, c.var.user!.id);
+      if (!done)
+        throw new AppError("PROVIDER_LAST_STEP", {
+          details: {
+            orders: plan.orders.filter((order) => order.lastOn).map((order) => order.repository),
+          },
+        });
+      if (plan.orders.length > 0 || plan.firstJobs > 0 || plan.account)
+        await recordChange(c, id, {
+          type: "settings.provider_disconnected",
+          data: {
+            provider,
+            orders: plan.orders.map((order) => order.repository),
+            firstJobs: plan.firstJobs,
+            account: plan.account,
+          },
+        });
+      return c.json(plan);
     },
   )
   // When the workspace turned off AI features (src/ai), or null while they're on (the default), and

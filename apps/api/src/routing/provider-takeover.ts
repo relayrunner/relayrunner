@@ -9,7 +9,11 @@
 //
 // A provider that ran a job of the repo lately can see it, so a job still queued there after a
 // minute is a slow start (a burst of jobs, a cold pool), not a missing App: the takeover waits up
-// to SLOW_START_MS for it before ending it, and only then skips the provider for the repo.
+// to SLOW_START_MS for it before ending it, and only then skips the provider for the repo. That
+// skip is a slow one: the provider still sees the repo (its next job gets the slow-start wait
+// too), and its runners starting jobs that queued before it don't end it, since a provider working
+// through a backlog one job at a time starts some jobs while others wait. Only a job sent after the
+// miss (the trial, or one that names the label itself) starting there does.
 //
 // Before a job ever goes there, the Router also skips a provider whose GitHub App isn't installed
 // on the job's account at all (Router.checkAccess).
@@ -80,14 +84,6 @@ export function sandboxFailedMessage(key: SandboxProviderId, reason: string, rer
 /** The ProviderTakeover for a job. One per job, so a redelivered webhook can't take it twice. */
 export const takeoverName = (jobId: number) => `takeover:${jobId}`;
 
-const TAKEOVER_RUNNER_PREFIX = "relayrunner-move-";
-
-/** The name of the runner that takes a job over. */
-export const takeoverRunnerName = (jobId: number) => `${TAKEOVER_RUNNER_PREFIX}${jobId}`;
-
-/** Whether a runner is one a takeover registered (for this job or another). */
-export const isTakeoverRunner = (name: string) => name.startsWith(TAKEOVER_RUNNER_PREFIX);
-
 /** The Router's storage id for a provider's misses in one repo. */
 export const missId = (key: string, repositoryId: number) => `${key}:${repositoryId}`;
 
@@ -97,6 +93,8 @@ export const seenId = (key: string, repositoryId: number) => `${key}:${repositor
 /** A provider that missed a job of one repo: skipped there until `retryAt`, then one trial. */
 export interface RepoMiss {
   missedAt: number;
+  // It could see the repo but didn't start the job within SLOW_START_MS. Absent before Dec 2026.
+  slow?: boolean;
   retryAt: number;
   backoffMs: number;
   // When the trial job went, or null while none is out.
@@ -104,10 +102,17 @@ export interface RepoMiss {
 }
 
 /** The state after a miss: the first starts the backoff, a missed trial doubles it. */
-export function missed(state: RepoMiss | undefined, now: number): RepoMiss {
+export function missed(state: RepoMiss | undefined, now: number, slow: boolean): RepoMiss {
   const backoffMs = state ? Math.min(state.backoffMs * 2, MAX_BACKOFF_MS) : FIRST_BACKOFF_MS;
-  return { missedAt: now, retryAt: now + backoffMs, backoffMs, trialAt: null };
+  return { missedAt: now, slow, retryAt: now + backoffMs, backoffMs, trialAt: null };
 }
+
+/**
+ * Whether a runner picking up a job of the repo that queued at `queuedAt` ends a miss: always for
+ * one where the provider couldn't see the repo, but for a slow one only a job queued since.
+ */
+export const pickupEnds = (state: RepoMiss, queuedAt: number) =>
+  !state.slow || queuedAt >= state.missedAt;
 
 /** What a pick does with a provider for a repo: take it, take it as the trial, or skip it. */
 export function missGate(
@@ -117,5 +122,5 @@ export function missGate(
   if (!state) return "ok";
   if (now >= state.retryAt && (state.trialAt === null || now - state.trialAt >= TRIAL_TIMEOUT_MS))
     return "trial";
-  return { cause: "missed", retryAt: state.retryAt };
+  return { cause: state.slow ? "slow" : "missed", retryAt: state.retryAt };
 }

@@ -39,7 +39,7 @@ import { costDayRollup } from "./cost-days.ts";
 import { hostedRunner } from "./runner-waits.ts";
 import type { InstallationLookup } from "../github/installations.ts";
 import { parseDate } from "./jobs.ts";
-import { loadPriceBook } from "../providers/prices/prices.ts";
+import { loadJobPriceBook, loadWorkspacePriceBook } from "../providers/prices/prices.ts";
 import { archiveJobDay, type ArchiveStreams } from "./archive.ts";
 import {
   DAY_MS,
@@ -171,16 +171,18 @@ export async function recordJobTiming(
     message.job,
   );
   // A finished job's cost estimate goes in the same write (src/ingest/job-cost.ts).
-  const cost = completedAt
-    ? await estimateJobCost(db, await loadPriceBook(db), {
-        labels: job.labels,
-        runnerName: values.runnerName,
-        runnerGroupName: values.runnerGroupName,
-        repositoryId: repository.id,
-        startedAt,
-        completedAt,
-      })
-    : null;
+  const book = completedAt ? await loadJobPriceBook(db, lookup.workspaceId, job.labels) : null;
+  const cost =
+    book && completedAt
+      ? await estimateJobCost(db, book, {
+          labels: job.labels,
+          runnerName: values.runnerName,
+          runnerGroupName: values.runnerGroupName,
+          repositoryId: repository.id,
+          startedAt,
+          completedAt,
+        })
+      : null;
   // A final cost (a receipt or a provider's report) can land before a late `completed`: keep it.
   const final = sql`${table.costBasis} in (${sql.join(
     FINAL_BASES.map((basis) => sql`${basis}`),
@@ -226,11 +228,10 @@ export async function recordJobTiming(
     // finished rows by the crons (rebuildJobCounts, rebuildRunnerWaits); spend is added here,
     // since spend limits read it as jobs finish. Picks only route their run, so they don't count.
     .returning({ id: table.id });
-  if (written && completedAt && !usesRelayRunner(job.labels)) {
+  if (written && book && completedAt && !usesRelayRunner(job.labels)) {
     try {
-      await addProviderSpend(db, {
+      await addProviderSpend(db, book, {
         installationId,
-        workspaceId: lookup.workspaceId,
         runner: hostedRunner(job.labels, job.runnerGroupName ?? null),
         startedAt,
         completedAt,
@@ -448,7 +449,7 @@ export async function usageReport(
   filters: RunFilters = {},
 ): Promise<Omit<UsageReport, "routed">> {
   const now = Date.now();
-  const book = await loadPriceBook(db, now);
+  const book = await loadWorkspacePriceBook(db, { workspaceId }, now);
   // The daily sums don't know who or what started a job, so a filtered report reads jobs' own rows
   // only, the last RAW_RETENTION_DAYS.
   const filtered = hasRunFilters(filters);

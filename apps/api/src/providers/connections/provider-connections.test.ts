@@ -134,15 +134,20 @@ describe("connecting a provider", () => {
     expect(response.status).toBe(200);
     const { connections } = (await response.json()) as { connections: { provider: string }[] };
     expect(connections.map((c) => c.provider)).toEqual([
+      "avrea",
       "blacksmith",
       "boat",
       "depot",
       "groundbox",
+      "jog",
       "namespace",
       "ubicloud",
       "warpbuild",
     ]);
-    expect(connections[4]).toMatchObject({ connected: false, options: { region: "us" } });
+    expect(connections.find((c) => c.provider === "namespace")).toMatchObject({
+      connected: false,
+      options: { region: "us" },
+    });
   });
 
   test("an owner saves a token that works: encrypted, hinted, never returned, and synced", async () => {
@@ -249,19 +254,34 @@ describe("connecting a provider", () => {
     expect(notConnected.status).toBe(404);
   });
 
-  test("removing a connection forgets the token and what it synced", async () => {
+  test("removing a connection forgets the token and keeps what it synced", async () => {
     stubDepot();
     const { workspace, cookie } = await owner();
     await connect(cookie, "depot", { token: "good-token-1234" });
     await syncConnection(env, workspace.id, "depot");
     const removed = await testing.call(env, "/providers/depot/connection", cookie, {}, "DELETE");
-    expect(await removed.json()).toMatchObject({ connected: false, recent: { jobs: 0 } });
-    for (const table of ["provider_connection", "provider_job_usage"]) {
-      const row = await env.DB.prepare(`select 1 from ${table} where workspace_id = ?`)
+    expect(await removed.json()).toMatchObject({ connected: false, tokenHint: null });
+    const count = (table: string) =>
+      env.DB.prepare(`select count(*) as n from ${table} where workspace_id = ?`)
         .bind(workspace.id)
-        .first();
-      expect(row).toBeNull();
-    }
+        .first<{ n: number }>();
+    expect((await count("provider_connection"))!.n).toBe(0);
+    // Reports still count the jobs it synced.
+    expect((await count("provider_job_usage"))!.n).toBeGreaterThan(0);
+  });
+
+  test("disconnecting the provider deletes its token too", async () => {
+    stubDepot();
+    const { workspace, cookie } = await owner();
+    await connect(cookie, "depot", { token: "good-token-1234" });
+    const path = `/workspaces/${workspace.id}/providers/depot/disconnect`;
+    expect(await (await testing.call(env, path, cookie)).json()).toMatchObject({ account: true });
+    const done = await testing.call(env, path, cookie, {});
+    expect(await done.json()).toMatchObject({ account: true });
+    const row = await env.DB.prepare("select 1 from provider_connection where workspace_id = ?")
+      .bind(workspace.id)
+      .first();
+    expect(row).toBeNull();
   });
 
   test("connecting, replacing and removing a token each show in Activity, without the token", async () => {
@@ -484,6 +504,16 @@ describe("syncing", () => {
     expect(await saved.json()).toMatchObject({ options: { project }, accountName: "acme-ci" });
 
     await syncConnection(env, workspace.id, "ubicloud", new Date("2026-11-13T00:00:00Z"));
+    // The sync passes the workspace's GitHub account, so its own share is kept too.
+    const units = await env.DB.prepare(
+      "select unit from provider_daily_usage where workspace_id = ? and provider = 'ubicloud' order by unit",
+    )
+      .bind(workspace.id)
+      .all<{ unit: string }>();
+    expect(units.results.map((row) => row.unit)).toEqual([
+      "account_runner_minutes_month",
+      "runner_minutes_month",
+    ]);
     const connections = await listConnections(
       createDb(env.DB),
       workspace.id,
@@ -491,7 +521,7 @@ describe("syncing", () => {
     );
     expect(connections.find((c) => c.provider === "ubicloud")).toMatchObject({
       recent: { jobs: 0 },
-      thisMonth: { minutes: 3500, costUsd: 5.4 },
+      thisMonth: { minutes: 4000, costUsd: 5.8 },
     });
     expect(connections.find((c) => c.provider === "depot")).toMatchObject({ thisMonth: null });
   });

@@ -1,0 +1,40 @@
+{
+  "now": "2026-11-13T00:00:00Z",
+  "window": { "start": "2026-10-14T00:00:00Z", "end": "2026-11-13T00:00:00Z" },
+  "coverage": { "all": true },
+  "runs": [
+    {
+      "jobId": 31415926535,
+      "job": {
+        "repo": "acme/web",
+        "repoId": 1,
+        "workflow": "CI",
+        "workflowFile": ".github/workflows/ci.yml",
+        "name": "test"
+      },
+      "at": "2026-11-12T16:02:10Z",
+      "size": "jog-4vcpu",
+      "seconds": 312,
+      "cost": 12480,
+      "counted": "counted",
+      "outcome": "passed"
+    },
+    {
+      "jobId": 27182818284,
+      "job": {
+        "repo": "acme/web",
+        "repoId": 1,
+        "workflow": "CI",
+        "workflowFile": ".github/workflows/ci.yml",
+        "name": "lint"
+      },
+      "at": "2026-11-11T09:00:00Z",
+      "size": "jog",
+      "seconds": 61,
+      "cost": 1220,
+      "counted": "counted",
+      "outcome": "passed"
+    }
+  ],
+  "next": null
+}

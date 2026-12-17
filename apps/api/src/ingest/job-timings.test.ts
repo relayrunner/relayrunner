@@ -270,7 +270,7 @@ describe("usage report", () => {
     expect(counted?.n).toBe(1);
   });
 
-  test("counts Namespace spend by shape, and a profile's once its connection reports the shape", async () => {
+  test("prices Namespace jobs by shape, and a profile's once its connection reports the shape", async () => {
     const { workspaceId, installationId } = await connectedWorkspace();
     const spent = async () =>
       (await env.DB.prepare(
@@ -305,6 +305,13 @@ describe("usage report", () => {
     expect(after.jobs).toBe(2);
     // A minute of a 6 vCPU macOS profile costs more than one of the 4x16 Linux shape.
     expect(after.usd - sized.usd).toBeGreaterThan(sized.usd);
+    // The job's own cost estimate prices it from the same shape.
+    const cost = await env.DB.prepare(
+      "select max(cost_micros) as micros from job_timing where installation_id = ?",
+    )
+      .bind(installationId)
+      .first<{ micros: number }>();
+    expect(cost?.micros).toBe(after.usd - sized.usd);
   });
 
   test("follows a job through its webhooks, counting it once it finishes", async () => {

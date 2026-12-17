@@ -1,5 +1,4 @@
-// Providers that implement RelayRunner's Provider API (draft v0.2): four endpoints under one base
-// URL, called with a key the provider issued to RelayRunner's partner account. RelayRunner mints
+// Providers that implement RelayRunner's Provider API v1: four endpoints under {base}/v1, called with a key the provider issued to RelayRunner's partner account. RelayRunner mints
 // the one-job runner and the provider starts a VM with it, like any sandbox provider, except the
 // account is RelayRunner's own rather than the workspace's: each workspace is an opaque `customer`
 // inside it.
@@ -9,15 +8,22 @@
 // (src/routing/api-provider-pick.ts) and a ProviderRunner watches it after
 // (src/durable-objects/provider-runner.ts), charging a runner that took its job from its final usage
 // (src/receipts.ts).
+import {
+  acceptRates,
+  DECIMAL,
+  dayOf,
+  type PriceFileApi,
+  priceFileApi,
+} from "@relayrunner/providers";
+import { eq } from "drizzle-orm";
 import type { SandboxProviderId } from "@relayrunner/providers/sandbox";
-import type { Db } from "../db/index.ts";
+import { type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import {
   hasProviderApi,
   providerApiCredentials,
 } from "../providers/connections/provider-api-config.ts";
 import { errorMessage } from "../errors.ts";
-import { log } from "../log.ts";
 import type { SandboxAdapter, SandboxFailure, SandboxSpec } from "./adapter.ts";
 
 // Answer POST /runners within this long, a retry included.
@@ -75,36 +81,69 @@ export async function customerId(provider: string, workspaceId: string) {
     new TextEncoder().encode(`relayrunner-customer:${provider}:${workspaceId}`),
   );
   const hex = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-  return `cus_${hex.slice(0, 24)}`;
+  return `cus-${hex.slice(0, 24)}`;
 }
 
-/** A new request id, which names the runner in every later call. */
-export const newRequestId = () => `req_${crypto.randomUUID().replaceAll("-", "")}`;
+// Crockford base32, lowercase: the contract's lease id alphabet.
+const ULID_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
 
-/** The body of POST /runners for one job. */
+/** A lowercase ULID: 10 characters of milliseconds, then 16 random ones. */
+export function ulid(now = Date.now()) {
+  let time = "";
+  let ms = now;
+  for (let i = 0; i < 10; i++) {
+    time = ULID_ALPHABET[ms % 32] + time;
+    ms = Math.floor(ms / 32);
+  }
+  const random = crypto.getRandomValues(new Uint8Array(16));
+  return time + [...random].map((b) => ULID_ALPHABET[b % 32]).join("");
+}
+
+/** A lease id matches this. It's also the start's Idempotency-Key. */
+export const LEASE_ID = /^lse-[0-9a-hjkmnp-tv-z]{26}$/;
+
+/**
+ * A new lease id (`lse-` + lowercase ULID), which names the runner in every later call. The
+ * database keeps calling it the request id (runner_request.request_id).
+ */
+export const newRequestId = (now = Date.now()) => `lse-${ulid(now)}`;
+
+/** The body of POST /v1/runners for one job. */
 export function startBody(
   spec: SandboxSpec,
   requestId: string,
   customer: string,
+  accept: string[],
   now = Date.now(),
 ) {
   return {
-    request_id: requestId,
+    lease_id: requestId,
     customer,
-    os: "linux",
-    arch: "x64",
-    cpus: spec.cpus,
-    memory_gb: Math.round(spec.memoryMiB / 1024),
-    repository: spec.repo,
-    ...(spec.runId !== undefined && { workflow_run_id: spec.runId }),
-    ...(spec.runAttempt !== undefined && { run_attempt: spec.runAttempt }),
-    jit_config: spec.jitConfig,
+    shape: {
+      // Every relay asks for Linux x64 today; os/arch from the job come with #538.
+      os: "linux",
+      arch: "x64",
+      cpus: spec.cpus,
+      memory_gib: Math.round(spec.memoryMiB / 1024),
+    },
+    github: {
+      repository: spec.repo,
+      ...(spec.runId !== undefined && { workflow_run_id: spec.runId }),
+      ...(spec.runAttempt !== undefined && { run_attempt: spec.runAttempt }),
+      ...(spec.jobId ? { workflow_job_id: spec.jobId } : {}),
+      ...(spec.runnerName && { runner_name: spec.runnerName }),
+      jit_config: spec.jitConfig,
+    },
+    accept: [{ item: "machine", rates: accept }],
     expires_at: new Date(now + EXPIRES_MS).toISOString(),
     max_runtime_seconds: Math.floor(spec.timeoutMs / 1000),
   };
 }
 
 type Fetch = typeof fetch;
+
+/** Every v1 path sits under {base}/v1; a base URL saved with /v1 on the end already has it. */
+export const v1Root = (baseUrl: string) => (baseUrl.endsWith("/v1") ? baseUrl : `${baseUrl}/v1`);
 
 // The most of a provider's answer RelayRunner reads: every answer in the guide is a few hundred
 // bytes, and a larger one is cut off (and then fails to parse) rather than held in memory.
@@ -134,32 +173,98 @@ async function boundedText(response: Response, max: number) {
   return new TextDecoder().decode(bytes);
 }
 
-interface ApiError {
-  error?: { code?: string; message?: string };
+// The contract's error codes (closed: a new one needs v2). outcome failed: nothing started and
+// nothing is billed; unknown: something may have started.
+const ERROR_CODES = new Set([
+  "invalid_request",
+  "unauthenticated",
+  "forbidden",
+  "not_found",
+  "conflict",
+  "unsupported",
+  "quota_exceeded",
+  "rate_limited",
+  "unavailable",
+  "timeout",
+  "provider_error",
+]);
+
+export interface ApiError {
+  code: string;
+  outcome: "failed" | "unknown";
+  detailCode: string | null;
+  retryAfterSeconds: number | null;
 }
 
-const errorCode = (body: unknown) => (body as ApiError | null)?.error?.code;
+/** The error in an answer, by the contract's shape; a body without one reads as provider_error. */
+export function apiError(status: number, body: unknown): ApiError {
+  const error = (body as { error?: Record<string, unknown> } | null)?.error;
+  const code = typeof error?.code === "string" && ERROR_CODES.has(error.code) ? error.code : null;
+  const retry = error?.retry_after_seconds;
+  return {
+    code:
+      code ??
+      (status === 401 ? "unauthenticated" : status === 429 ? "rate_limited" : "provider_error"),
+    outcome: code && error?.outcome === "failed" ? "failed" : "unknown",
+    detailCode: typeof error?.detail_code === "string" ? error.detail_code : null,
+    retryAfterSeconds: typeof retry === "number" && retry >= 0 ? retry : null,
+  };
+}
 
-/** What an answer to POST /runners means to the Router. */
+/** The rate a provider accepted a lease at, from its 202. */
+export interface Accepted {
+  rate: string;
+  allocated: string;
+  providerRef: string | null;
+  acceptedAt: string | null;
+}
+
+/**
+ * What an answer to POST /v1/runners means to the Router. A 202 counts only when it names exactly
+ * one machine rate from `accept`: anything else is refused, and the lease cancelled.
+ */
 export function startOutcome(
   status: number,
   body: unknown,
-): { ok: true; rate: string; runnerId: string | null } | SandboxFailure {
-  const code = errorCode(body);
-  const said = code ? ` (${code})` : "";
+  accept: string[],
+): ({ ok: true } & Accepted) | SandboxFailure {
   if (status === 202 || status === 200) {
-    const rate = (body as { rate?: unknown } | null)?.rate;
-    if (typeof rate !== "string" || !rate)
-      return { ok: false, reason: "error", message: "the provider accepted without a rate" };
-    const runnerId = (body as { runner_id?: unknown }).runner_id;
-    return { ok: true, rate, runnerId: typeof runnerId === "string" ? runnerId : null };
+    const rates = (body as { rates?: unknown } | null)?.rates;
+    const lines = Array.isArray(rates) ? (rates as Record<string, unknown>[]) : [];
+    const line = lines.length === 1 ? lines[0] : null;
+    if (
+      !line ||
+      line.item !== "machine" ||
+      typeof line.rate !== "string" ||
+      !accept.includes(line.rate) ||
+      typeof line.allocated !== "string" ||
+      !DECIMAL.test(line.allocated)
+    )
+      return {
+        ok: false,
+        reason: "error",
+        message: "the provider accepted at a rate we didn't offer",
+      };
+    const ref = (body as { provider_ref?: unknown }).provider_ref;
+    const at = (body as { accepted_at?: unknown }).accepted_at;
+    return {
+      ok: true,
+      rate: line.rate,
+      allocated: line.allocated,
+      providerRef: typeof ref === "string" ? ref : null,
+      acceptedAt: typeof at === "string" && Number.isFinite(Date.parse(at)) ? at : null,
+    };
   }
-  if (status === 429 || status === 503)
+  const { code, detailCode } = apiError(status, body);
+  // A 2xx other than 200/202 still isn't an acceptance.
+  const said = ` (${detailCode ?? code})`;
+  if (code === "unavailable" || code === "rate_limited")
     return { ok: false, reason: "full", message: `the provider is full${said}` };
-  if (status === 401) return { ok: false, reason: "auth", message: "the provider refused our key" };
-  if (status === 422)
+  if (code === "unauthenticated" || code === "forbidden")
+    return { ok: false, reason: "auth", message: "the provider refused our key" };
+  if (code === "unsupported")
     return { ok: false, reason: "error", message: `the provider can't serve this job${said}` };
-  if (status === 402)
+  if (code === "quota_exceeded")
     return { ok: false, reason: "error", message: `the partner account can't pay${said}` };
   return { ok: false, reason: "error", message: `the provider answered ${status}${said}` };
 }
@@ -193,7 +298,7 @@ async function send(
   options: { body?: unknown; idempotencyKey?: string },
   signal: AbortSignal,
 ) {
-  const response = await fetcher(`${account.baseUrl}${path}`, {
+  const response = await fetcher(`${v1Root(account.baseUrl)}${path}`, {
     method,
     headers: {
       authorization: `Bearer ${account.key}`,
@@ -215,18 +320,19 @@ async function send(
 }
 
 /**
- * Calls POST /runners, retrying once with the same Idempotency-Key when the first try times out or
+ * Calls POST /v1/runners, retrying once with the same Idempotency-Key when the first try times out or
  * the connection drops, all inside START_BUDGET_MS.
  */
 export async function startRunner(
   account: ProviderApiAccount,
   spec: SandboxSpec,
-  options: { fetcher?: Fetch; requestId?: string; now?: () => number } = {},
+  options: { fetcher?: Fetch; requestId?: string; now?: () => number; accept?: string[] } = {},
 ) {
   const fetcher = options.fetcher ?? fetch;
   const now = options.now ?? Date.now;
   const requestId = options.requestId ?? newRequestId();
-  const body = startBody(spec, requestId, account.customer, now());
+  const accept = options.accept ?? acceptRates(account.provider, dayOf(new Date(now())));
+  const body = startBody(spec, requestId, account.customer, accept, now());
   const deadline = now() + START_BUDGET_MS;
   let lastError = "";
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -238,7 +344,7 @@ export async function startRunner(
         idempotencyKey: requestId,
         timeoutMs: left,
       });
-      return { requestId, answer, outcome: startOutcome(answer.status, answer.body) };
+      return { requestId, answer, outcome: startOutcome(answer.status, answer.body, accept) };
     } catch (error) {
       lastError = errorMessage(error);
     }
@@ -256,13 +362,20 @@ export async function startRunner(
 
 export type RunnerStatus = "starting" | "running" | "ended" | "cancelled" | "failed";
 
-export interface RunnerUsage {
-  status: "accruing" | "final";
+/** One line of a lease's usage: a quantity of one rate's unit, after the provider's minimum. */
+export interface UsageLine {
+  item: string;
   rate: string;
-  billed_seconds: number;
+  quantity: string;
+  unit: string;
   start?: string | null;
   end?: string | null;
+}
+
+export interface RunnerUsage {
+  status: "accruing" | "final";
   as_of?: string;
+  lines: UsageLine[];
 }
 
 export async function runnerStatus(
@@ -278,6 +391,12 @@ export async function runnerStatus(
   return (body as { status: RunnerStatus }).status;
 }
 
+/** The provider already cancelled the lease (conflict/lease_cancelled): no DELETE follows. */
+export const leaseCancelled = (answer: { status: number; body: unknown } | null) =>
+  !!answer &&
+  apiError(answer.status, answer.body).code === "conflict" &&
+  apiError(answer.status, answer.body).detailCode === "lease_cancelled";
+
 /** Why RelayRunner cancels a runner (DELETE /runners/{id}). */
 export type CancelReason = "not_online" | "not_needed" | "job_cancelled" | "job_taken";
 
@@ -287,24 +406,16 @@ export async function cancelRunner(
   reason: CancelReason,
   fetcher: Fetch = fetch,
 ) {
-  const path = `/runners/${requestId}`;
-  let { status, body } = await call(fetcher, account, "DELETE", path, {
-    body: { reason },
-    timeoutMs: READ_TIMEOUT_MS,
-  });
-  // A provider that refuses the cancel, likely over a reason it doesn't know, gets it again without
-  // one: stopping the machine matters more than the reason.
-  if (status >= 400 && status < 500 && status !== 404) {
-    log.error("provider_api.cancel", "provider refused a cancel, sending it without a reason", {
-      provider: account.provider,
-      requestId,
-      reason,
-      status,
-      code: errorCode(body),
-    });
-    ({ status } = await call(fetcher, account, "DELETE", path, { timeoutMs: READ_TIMEOUT_MS }));
-  }
-  // 404: the provider has no such runner, which may only mean a start it hasn't finished yet.
+  // The provider remembers a lease it never saw (a tombstone) and answers 200, so a start that
+  // arrives after its cancel is refused. A provider takes a reason it doesn't know as not_needed.
+  const { status } = await call(
+    fetcher,
+    account,
+    "DELETE",
+    `/runners/${requestId}?reason=${encodeURIComponent(reason)}`,
+    { timeoutMs: READ_TIMEOUT_MS },
+  );
+  // 404 breaks the contract, but may only mean a start the provider hasn't finished yet.
   return status === 200 ? "cancelled" : status === 404 ? "unknown" : false;
 }
 
@@ -317,7 +428,39 @@ export async function runnerUsage(
     timeoutMs: READ_TIMEOUT_MS,
   });
   if (status !== 200) return null;
-  return body as RunnerUsage;
+  const usage = body as Partial<RunnerUsage> | null;
+  if ((usage?.status !== "accruing" && usage?.status !== "final") || !Array.isArray(usage.lines))
+    return null;
+  return usage as RunnerUsage;
+}
+
+/**
+ * The Provider API facts in the provider's price file (its `api` block): the URL an operator set in
+ * Admin › Providers, read like the daily price check reads it. Null when there's no file or block.
+ */
+export async function providerApiTerms(
+  db: Db,
+  provider: string,
+  fetcher: Fetch = fetch,
+): Promise<PriceFileApi | null> {
+  const [row] = await db
+    .select({ priceUrl: schema.provider.priceUrl })
+    .from(schema.provider)
+    .where(eq(schema.provider.id, provider))
+    .limit(1);
+  if (!row?.priceUrl?.startsWith("https://")) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), READ_TIMEOUT_MS);
+  try {
+    const response = await fetcher(row.priceUrl, {
+      headers: { accept: "application/json" },
+      signal: controller.signal,
+    });
+    if (!response.ok) return null;
+    return priceFileApi(await boundedText(response, MAX_BODY_BYTES));
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** An adapter for one Provider API provider (src/sandboxes/adapter.ts). */
@@ -342,8 +485,8 @@ export function providerApiAdapter(id: SandboxProviderId): SandboxAdapter<Provid
     },
     async start(_env, account, spec) {
       const { requestId, answer, outcome } = await startRunner(account, spec);
-      // No answer in time: the provider may still have started it, so tell it to stop.
-      if (!outcome.ok && answer === null)
+      // Anything but a 202 is cancelled, so a start the provider half made is stopped.
+      if (!outcome.ok && !leaseCancelled(answer))
         await cancelRunner(account, requestId, "not_online").catch(() => undefined);
       if (!outcome.ok) return outcome;
       return { ok: true, sandboxId: requestId, rate: outcome.rate };
