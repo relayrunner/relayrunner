@@ -20,6 +20,7 @@ const missed = (queuedAgo: number): JobSignal => ({
   label,
   queuedAt: now - queuedAgo * MIN,
   startedAt: null,
+  failedAt: null,
   missed: true,
 });
 const started = (queuedAgo: number, startedAgo = queuedAgo - 1): JobSignal => ({
@@ -27,6 +28,7 @@ const started = (queuedAgo: number, startedAgo = queuedAgo - 1): JobSignal => ({
   label,
   queuedAt: now - queuedAgo * MIN,
   startedAt: now - startedAgo * MIN,
+  failedAt: null,
   missed: false,
 });
 
@@ -105,7 +107,7 @@ describe("jobSignals", () => {
     completedAt: null,
     runnerName: null,
     conclusion: null,
-    ranSteps: null,
+    runnerFailed: null,
   };
 
   test("reads hosted provider jobs, still waiting or finished without a runner", () => {
@@ -131,8 +133,8 @@ describe("jobSignals", () => {
     const ran = { ...row, startedAt: new Date(now - 14 * MIN), runnerName: "depot-1" };
     const signals = jobSignals(
       [
-        { ...ran, completedAt: new Date(now - 13 * MIN), conclusion: "failure", ranSteps: false },
-        { ...ran, completedAt: new Date(now - 13 * MIN), conclusion: "failure", ranSteps: true },
+        { ...ran, completedAt: new Date(now - 13 * MIN), conclusion: "failure", runnerFailed: 1 },
+        { ...ran, completedAt: new Date(now - 13 * MIN), conclusion: "failure", runnerFailed: 0 },
       ],
       now,
     );

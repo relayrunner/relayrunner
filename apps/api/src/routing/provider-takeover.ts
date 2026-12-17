@@ -93,8 +93,8 @@ export const seenId = (key: string, repositoryId: number) => `${key}:${repositor
 /** A provider that missed a job of one repo: skipped there until `retryAt`, then one trial. */
 export interface RepoMiss {
   missedAt: number;
-  // It could see the repo but didn't start the job within SLOW_START_MS.
-  slow?: true;
+  // It could see the repo but didn't start the job within SLOW_START_MS. Absent before Dec 2026.
+  slow?: boolean;
   retryAt: number;
   backoffMs: number;
   // When the trial job went, or null while none is out.
@@ -102,15 +102,9 @@ export interface RepoMiss {
 }
 
 /** The state after a miss: the first starts the backoff, a missed trial doubles it. */
-export function missed(state: RepoMiss | undefined, now: number, slow = false): RepoMiss {
+export function missed(state: RepoMiss | undefined, now: number, slow: boolean): RepoMiss {
   const backoffMs = state ? Math.min(state.backoffMs * 2, MAX_BACKOFF_MS) : FIRST_BACKOFF_MS;
-  return {
-    missedAt: now,
-    ...(slow && { slow: true }),
-    retryAt: now + backoffMs,
-    backoffMs,
-    trialAt: null,
-  };
+  return { missedAt: now, slow, retryAt: now + backoffMs, backoffMs, trialAt: null };
 }
 
 /**

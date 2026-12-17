@@ -11,7 +11,7 @@
 // The 15-minute sweep (sweepProviderHealth) reads each workspace's recent jobs on hosted provider
 // labels and hands them to the workspace's Router, which keeps the state (updateHealth).
 
-import { MISSED_AFTER_MS } from "../reports/job-sql.ts";
+import { MISSED_AFTER_MS, RUNNER_FAILED } from "../reports/job-sql.ts";
 import { isTakeoverRunner, takeoverRunnerName } from "./labels.ts";
 import { hostedProviderOf, type HostedProviderId } from "@relayrunner/providers";
 import { and, eq, gte, isNull, or, sql } from "drizzle-orm";
@@ -56,7 +56,7 @@ export interface JobSignal {
   // When a runner started it and it got past setup, or null.
   startedAt: number | null;
   // When it failed in setup, before any of its own steps, or null.
-  failedAt?: number | null;
+  failedAt: number | null;
   // It failed in setup, or finished or was still waiting MISSED_AFTER_MS after it queued with no
   // runner.
   missed: boolean;
@@ -157,7 +157,8 @@ type SweepRow = {
   completedAt: Date | null;
   runnerName: string | null;
   conclusion: string | null;
-  ranSteps: boolean | null;
+  // It failed before any of its own steps ran (RUNNER_FAILED).
+  runnerFailed: boolean | number | null;
 };
 
 /**
@@ -172,11 +173,11 @@ export function jobSignals(rows: SweepRow[], now: number): Map<string, JobSignal
     const [label] = row.labels;
     const key = hostedProviderOf(label);
     if (!key) continue;
-    const takenOver = row.runnerName === takeoverRunnerName(row.id);
-    if (!takenOver && row.runnerName && isTakeoverRunner(row.runnerName)) continue;
+    const takeover = row.runnerName !== null && isTakeoverRunner(row.runnerName);
+    if (takeover && row.runnerName !== takeoverRunnerName(row.id)) continue;
     const queuedAt = row.queuedAt.getTime();
-    const ran = row.startedAt !== null && row.runnerName !== null && !takenOver;
-    const failedSetup = ran && row.conclusion === "failure" && row.ranSteps === false;
+    const ran = row.startedAt !== null && row.runnerName !== null && !takeover;
+    const failedSetup = ran && !!row.runnerFailed;
     const signal: JobSignal = {
       key,
       label,
@@ -209,7 +210,7 @@ export async function sweepProviderHealth(env: Env, now = Date.now()) {
       completedAt: table.completedAt,
       runnerName: table.runnerName,
       conclusion: table.conclusion,
-      ranSteps: table.ranSteps,
+      runnerFailed: sql<number | null>`${RUNNER_FAILED}`,
     })
     .from(table)
     .innerJoin(schema.workspace, eq(schema.workspace.installationId, table.installationId))
