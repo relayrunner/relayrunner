@@ -58,7 +58,6 @@ export function fakeProvider(breaks: Break[] = []) {
     lease_id: id,
     customer: l.body.customer ?? null,
     status: l.status,
-    rates: l.tombstone ? [] : rates,
     provider_ref: l.tombstone ? null : `vm-${id.slice(-6)}`,
     accepted_at: l.tombstone ? null : iso(l.acceptedAt),
     started_at: null,
@@ -122,7 +121,7 @@ export function fakeProvider(breaks: Break[] = []) {
       };
       leases.set(body.lease_id, lease);
       if (has("slow-start")) clock += 11_000;
-      const answer = { ...statusBody(body.lease_id, lease), status: "starting" };
+      const answer = { ...statusBody(body.lease_id, lease), status: "starting", rates };
       return json(202, has("echoes-jit") ? { ...answer, jit: body.github.jit_config } : answer);
     }
     if (!id) return error(404, "not_found");
