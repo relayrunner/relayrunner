@@ -100,7 +100,7 @@ const ITEM_PER: Record<string, "runner" | "vcpu"> = { machine: "runner", cpu: "v
 
 /** What a version 2 row is, or why RelayRunner drops it. */
 function priceRow(
-  provider: string,
+  provider: string | null,
   entry: unknown,
 ): { price: FoundPrice; minimumSeconds: number; incrementSeconds: number } | { dropped: string } {
   if (!isObject(entry)) return { dropped: "not an object" };
@@ -139,7 +139,10 @@ function priceRow(
   if (from !== undefined && (typeof from !== "string" || !isDay(from)))
     return { dropped: "from must be a day" };
   const per = ITEM_PER[item]!;
-  if (rateUnit(provider, rate) !== per) return { dropped: `${rate} isn't a ${per} rate we know` };
+  // The daily check prices rates in code, so it needs the rate there too. A lease (provider null)
+  // is priced from the file alone.
+  if (provider !== null && rateUnit(provider, rate) !== per)
+    return { dropped: `${rate} isn't a ${per} rate we know` };
   // The book holds dollars a minute.
   const perMinute = (Number(usd) * 60) / seconds;
   try {
@@ -246,6 +249,71 @@ export function priceFileShapes(body: string): Map<string, RowShape> | null {
     });
   }
   return shapes;
+}
+
+/**
+ * A `machine` row of a version 2 price file, as a Provider API lease is priced from it. `entry` is
+ * the row exactly as the file wrote it, so a copy kept for a lease holds fields RelayRunner doesn't
+ * read yet.
+ */
+export interface LeaseRow {
+  rate: string;
+  item: "machine";
+  basis: "fixed" | "allocated";
+  unit: "machine_hour" | "machine_second";
+  /** USD for one `unit`, as the file writes it. */
+  priceUsd: string;
+  shape: RowShape;
+  minimumSeconds: number;
+  incrementSeconds: number;
+  /** The day the row takes effect, or null for an undated row. */
+  from: string | null;
+  entry: Record<string, unknown>;
+}
+
+/**
+ * The `machine` rows of a version 2 price file in force on `day` (a UTC day): for each rate, its
+ * latest dated row from `day` or before, else its undated row. A row RelayRunner can't use is left
+ * out, as the daily check leaves it out. Null when the body isn't a version 2 file.
+ */
+export function priceFileLeaseRows(body: string, day: string): LeaseRow[] | null {
+  let file: unknown;
+  try {
+    file = JSON.parse(body);
+  } catch {
+    return null;
+  }
+  if (!isObject(file) || file.version !== 2 || !Array.isArray(file.prices)) return null;
+  const byRate = new Map<string, LeaseRow>();
+  for (const entry of file.prices) {
+    if (!isObject(entry) || entry.item !== "machine") continue;
+    const read = priceRow(null, entry);
+    if ("dropped" in read) continue;
+    const from = read.price.from ?? null;
+    if (from !== null && from > day) continue;
+    const shape = entry.shape as Record<string, unknown>;
+    const row: LeaseRow = {
+      rate: read.price.rate,
+      item: "machine",
+      basis: entry.basis as LeaseRow["basis"],
+      unit: entry.unit as LeaseRow["unit"],
+      priceUsd: entry.price_usd as string,
+      shape: {
+        os: typeof shape.os === "string" ? shape.os : null,
+        arch: typeof shape.arch === "string" ? shape.arch : null,
+        cpus: positive(shape.cpus),
+        memoryGib: positive(shape.memory_gib),
+      },
+      minimumSeconds: read.minimumSeconds,
+      incrementSeconds: read.incrementSeconds,
+      from,
+      entry,
+    };
+    // An undated row counts as the earliest, so a dated row that has started replaces it.
+    const kept = byRate.get(row.rate);
+    if (!kept || (row.from ?? "") >= (kept.from ?? "")) byRate.set(row.rate, row);
+  }
+  return [...byRate.values()];
 }
 
 /**

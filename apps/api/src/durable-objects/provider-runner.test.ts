@@ -19,6 +19,7 @@ const api = vi.hoisted(() => ({
   runnerStatus: vi.fn(),
   providerApiTerms: vi.fn(),
   providerRowShapes: vi.fn(),
+  providerLeaseRows: vi.fn(),
 }));
 vi.mock("../github/workspace-token.ts", () => ({
   workspaceInstallationToken: github.token,
@@ -72,6 +73,7 @@ vi.mock("../sandboxes/provider-api.ts", async (importOriginal) => ({
   runnerStatus: api.runnerStatus,
   providerApiTerms: api.providerApiTerms,
   providerRowShapes: api.providerRowShapes,
+  providerLeaseRows: api.providerLeaseRows,
 }));
 
 const { ProviderRunner, ONLINE_DEADLINE_MS, cancelRetryMs } = await import("./provider-runner.ts");
@@ -113,6 +115,32 @@ const shapes = (rows: Record<string, number>) =>
     ]),
   );
 const MOCK_ROWS = { [rate]: 2, "mock-4vcpu-linux": 4 };
+// The same rows as a price file's machine rows, at $0.108 an hour per cpu.
+const leaseRows = (rows: Map<string, { cpus: number; memoryGib: number }>) =>
+  [...rows].map(([r, shape]) => {
+    const entry = {
+      rate: r,
+      item: "machine",
+      basis: "fixed",
+      unit: "machine_hour",
+      price_usd: (shape.cpus * 0.108).toFixed(3),
+      shape: { os: "linux", arch: "x64", cpus: shape.cpus, memory_gib: shape.memoryGib },
+      minimum_seconds: 60,
+      increment_seconds: 1,
+    };
+    return {
+      rate: r,
+      item: "machine" as const,
+      basis: "fixed" as const,
+      unit: "machine_hour" as const,
+      priceUsd: entry.price_usd,
+      shape: { os: "linux", arch: "x64", cpus: shape.cpus, memoryGib: shape.memoryGib },
+      minimumSeconds: 60,
+      incrementSeconds: 1,
+      from: null,
+      entry,
+    };
+  });
 const finalUsage = usage("final", 90);
 const accepted = {
   answer: { status: 202, body: {} },
@@ -154,6 +182,11 @@ describe("ProviderRunner", () => {
     api.runnerUsage.mockResolvedValue(finalUsage);
     api.providerApiTerms.mockResolvedValue(null);
     api.providerRowShapes.mockResolvedValue(shapes(MOCK_ROWS));
+    // The pick reads the same rows the settle does, so one mock drives both.
+    api.providerLeaseRows.mockImplementation(async () => {
+      const read = await api.providerRowShapes();
+      return read ? leaseRows(read) : null;
+    });
     receipts.fail = 0;
     purchases.fail = 0;
     api.runnerStatus.mockResolvedValue("running");
@@ -508,6 +541,24 @@ describe("ProviderRunner", () => {
       api.providerRowShapes.mockResolvedValue(shapes({ "mock-4vcpu-linux": 4, [rate]: 2 }));
       await start();
       expect(await row()).toMatchObject({ state: "accepted", rate });
+      // The row is kept as read and linked to the lease, for its item.
+      const db = createDb(env.DB);
+      const [link] = await db.select().from(schema.leasePrice);
+      expect(link).toMatchObject({ requestId: (await row())!.requestId, item: "machine" });
+      expect(await db.select().from(schema.priceRow)).toEqual([
+        expect.objectContaining({
+          id: link!.priceRowId,
+          provider: "mock",
+          rate,
+          item: "machine",
+          unit: "machine_hour",
+          priceUsd: "0.216",
+          minimumSeconds: 60,
+          incrementSeconds: 1,
+          from: null,
+          entry: expect.objectContaining({ rate, price_usd: "0.216" }),
+        }),
+      ]);
     });
 
     test("a start whose price file can't be read is refused before the provider is asked", async () => {

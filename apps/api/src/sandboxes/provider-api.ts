@@ -14,7 +14,9 @@ import {
   shapeFits,
   type PriceFileApi,
   priceFileApi,
+  priceFileLeaseRows,
   priceFileShapes,
+  type LeaseRow,
   type RowShape,
 } from "@relayrunner/providers";
 import { eq } from "drizzle-orm";
@@ -469,6 +471,21 @@ export async function providerRowShapes(
 ): Promise<Map<string, RowShape> | null> {
   const body = await providerPriceFile(db, provider, fetcher, timeoutMs);
   return body === null ? null : priceFileShapes(body);
+}
+
+/**
+ * The machine rows of a provider's price file in force on `day`, or null when it can't be read now
+ * or isn't version 2.
+ */
+export async function providerLeaseRows(
+  db: Db,
+  provider: string,
+  day: string,
+  fetcher: Fetch = fetch,
+  timeoutMs = READ_TIMEOUT_MS,
+): Promise<LeaseRow[] | null> {
+  const body = await providerPriceFile(db, provider, fetcher, timeoutMs);
+  return body === null ? null : priceFileLeaseRows(body, day);
 }
 
 /** What a lease asks a machine for: os and arch, and at least these cpus and GiB of memory. */

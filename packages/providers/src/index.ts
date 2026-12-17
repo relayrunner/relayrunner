@@ -608,15 +608,18 @@ export {
 } from "./prices.ts";
 export { type CostPrice, costPrice } from "./cost-price.ts";
 export { type SellPrice, sellPrice } from "./sell-price.ts";
+export { cheapestRow } from "./lease-price.ts";
 export { type CatalogRow, type CatalogRunner, runnerCatalog } from "./runner-catalog.ts";
 export { type FoundPrice, PRICE_SOURCES, type PriceSource } from "./price-sources.ts";
 export {
   FINAL_WITHIN_CEILING_SECONDS,
   FINAL_WITHIN_DEFAULT_SECONDS,
+  type LeaseRow,
   parsePriceFile,
   PRICE_FILE_PATH,
   type PriceFileApi,
   priceFileApi,
+  priceFileLeaseRows,
   priceFileShapes,
   priceFileSource,
   type RowShape,

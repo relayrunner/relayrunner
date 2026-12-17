@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { parsePriceFile, priceFileApi } from "./price-file.ts";
+import { parsePriceFile, priceFileApi, priceFileLeaseRows } from "./price-file.ts";
 
 const row = (over: Record<string, unknown> = {}) => ({
   rate: "mock-2vcpu-linux",
@@ -100,5 +100,52 @@ describe("priceFileApi", () => {
   test("a file with an api block still parses its prices", () => {
     expect(parsePriceFile("mock", withApi({ spec_version: "1.0" }))).toHaveLength(1);
     expect(() => parsePriceFile("mock", withApi("nope"))).toThrow(/api/);
+  });
+});
+
+describe("priceFileLeaseRows", () => {
+  test("reads machine rows from the file alone, with their price, shape, terms and entry", () => {
+    const entry = row({ rate: "anything-2vcpu" });
+    expect(priceFileLeaseRows(file(entry), "2026-12-17")).toEqual([
+      {
+        rate: "anything-2vcpu",
+        item: "machine",
+        basis: entry.basis,
+        priceUsd: entry.price_usd,
+        unit: entry.unit,
+        shape: {
+          os: "linux",
+          arch: "x64",
+          cpus: entry.shape.cpus ?? null,
+          memoryGib: entry.shape.memory_gib ?? null,
+        },
+        minimumSeconds: entry.minimum_seconds,
+        incrementSeconds: entry.increment_seconds,
+        from: null,
+        entry,
+      },
+    ]);
+  });
+
+  test("keeps the row in force on the day: a dated row from then replaces the undated one", () => {
+    const body = file(
+      row({ rate: "a", price_usd: "0.2" }),
+      row({ rate: "a", price_usd: "0.3", from: "2026-12-10" }),
+      row({ rate: "a", price_usd: "0.4", from: "2026-12-20" }),
+    );
+    expect(priceFileLeaseRows(body, "2026-12-01")?.map((r) => r.priceUsd)).toEqual(["0.2"]);
+    expect(priceFileLeaseRows(body, "2026-12-17")?.map((r) => r.priceUsd)).toEqual(["0.3"]);
+    expect(priceFileLeaseRows(body, "2026-12-20")?.map((r) => r.priceUsd)).toEqual(["0.4"]);
+  });
+
+  test("leaves out rows it can't use, and is null for a file that isn't version 2", () => {
+    const body = file(
+      row({ rate: "a" }),
+      row({ rate: "b", minimum_seconds: 600 }),
+      row({ rate: "c", item: "cpu", unit: "vcpu_hour" }),
+    );
+    expect(priceFileLeaseRows(body, "2026-12-17")?.map((r) => r.rate)).toEqual(["a"]);
+    expect(priceFileLeaseRows(JSON.stringify({ version: 1, prices: [] }), "2026-12-17")).toBeNull();
+    expect(priceFileLeaseRows("not json", "2026-12-17")).toBeNull();
   });
 });

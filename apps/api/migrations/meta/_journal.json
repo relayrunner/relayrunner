@@ -960,6 +960,13 @@
       "when": 1797530400000,
       "tag": "20261217180000_feedback_slack_message",
       "breakpoints": true
+    },
+    {
+      "idx": 137,
+      "version": "6",
+      "when": 1797548400000,
+      "tag": "20261217230000_price_row_lease_price",
+      "breakpoints": true
     }
   ]
 }

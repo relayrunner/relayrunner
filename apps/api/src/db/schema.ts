@@ -1863,7 +1863,7 @@ export const runnerRequest = sqliteTable(
     }).notNull(),
     /** Why it was refused (full, cannot_serve, payment_required, unauthorized, no_answer, failed). */
     refusal: text("refusal"),
-    /** The rate the 202 named, a ceiling for what it bills. */
+    /** The price-file rate the lease is priced at, picked before asking (see lease_price). */
     rate: text("rate"),
     /** not_needed: no job queued on the label in time; a later job gets a runner of its own. */
     cancelReason: text("cancel_reason", {
@@ -1884,6 +1884,53 @@ export const runnerRequest = sqliteTable(
     index("runner_request_provider_idx").on(table.provider, table.requestedAt),
     index("runner_request_label_idx").on(table.label),
   ],
+);
+
+/**
+ * One row of a Provider API provider's version 2 price file, as RelayRunner read it when it priced
+ * a lease. Never edited: a changed row in the file is a new row here, so a lease keeps the price it
+ * was requested at. `id` is a hash of the provider and the row as written, so a row read again is
+ * the same row, and every lease at one price points at it.
+ */
+export const priceRow = sqliteTable(
+  "price_row",
+  {
+    id: text("id").primaryKey(),
+    provider: text("provider").notNull(),
+    rate: text("rate").notNull(),
+    /** What the row prices: machine today; cpu, memory, storage and the like later. */
+    item: text("item").notNull(),
+    basis: text("basis").notNull(),
+    unit: text("unit").notNull(),
+    /** USD for one `unit`, the decimal string as the file wrote it. */
+    priceUsd: text("price_usd").notNull(),
+    minimumSeconds: integer("minimum_seconds").notNull(),
+    incrementSeconds: integer("increment_seconds").notNull(),
+    /** The day the row takes effect, or null for an undated row. */
+    from: text("effective_from"),
+    /** The row exactly as the file wrote it, shape and any fields RelayRunner doesn't read yet included. */
+    entry: text("entry", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
+    firstSeenAt: integer("first_seen_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [index("price_row_provider_rate_idx").on(table.provider, table.rate)],
+);
+
+/**
+ * The price rows a lease is priced at, one per item, linked when RelayRunner asks the provider for
+ * it. A new priced item is a new row here, not a new column on runner_request.
+ */
+export const leasePrice = sqliteTable(
+  "lease_price",
+  {
+    requestId: text("request_id")
+      .notNull()
+      .references(() => runnerRequest.requestId, { onDelete: "cascade" }),
+    item: text("item").notNull(),
+    priceRowId: text("price_row_id")
+      .notNull()
+      .references(() => priceRow.id),
+  },
+  (table) => [primaryKey({ columns: [table.requestId, table.item] })],
 );
 
 export const priceCheck = sqliteTable("price_check", {

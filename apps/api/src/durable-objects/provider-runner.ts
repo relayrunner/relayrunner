@@ -21,6 +21,7 @@ import {
   cancelRunner,
   providerApiTerms,
   cheapestFit,
+  providerLeaseRows,
   providerRowShapes,
   leaseCancelled,
   newRequestId,
@@ -33,6 +34,7 @@ import {
 import { recordRequest, updateRequest } from "../sandboxes/provider-api-store.ts";
 import {
   billingTerms,
+  cheapestRow,
   FINAL_WITHIN_DEFAULT_SECONDS,
   boundSeconds,
   ceilSeconds,
@@ -40,6 +42,7 @@ import {
   decimalUnits,
   secondsDecimal,
   sellPrice,
+  servableRates,
 } from "@relayrunner/providers";
 import {
   chargeMicros,
@@ -395,42 +398,53 @@ export class ProviderRunner extends DurableObject<Env> {
       runnerName,
     };
     // The lease is priced at the provider's cheapest price-file row that fits the shape, picked
-    // before asking: the provider names no rate. No readable price file, no lease.
-    const shapes = await providerRowShapes(db, job.provider, fetch, EXPECTED_READ_MS).catch(
+    // before asking: the provider names no rate. No readable price file, no lease. Until leases are
+    // charged from the row itself, only rows RelayRunner has a code price for can be picked.
+    const day = dayOf(new Date(startedAt));
+    const rows = await providerLeaseRows(db, job.provider, day, fetch, EXPECTED_READ_MS).catch(
       () => null,
     );
-    if (!shapes) {
+    if (!rows) {
       log.warn("provider_api.no_price", "couldn't read the provider's price file", {
         provider: job.provider,
         label: job.label,
       });
       return { ok: false, refused: { outcome: "failed", code: "no_price" } };
     }
-    const rate = cheapestFit(job.provider, dayOf(new Date(startedAt)), shapes, leaseShape(job))[0];
-    if (!rate) return { ok: false, refused: { outcome: "cannot_serve", code: "no_fitting_rate" } };
+    const priced = servableRates(job.provider, day);
+    const price = cheapestRow(
+      rows.filter((row) => priced.includes(row.rate)),
+      leaseShape(job),
+    );
+    if (!price) return { ok: false, refused: { outcome: "cannot_serve", code: "no_fitting_rate" } };
+    const rate = price.rate;
     // The lease's money is set aside before anything starts, so the provider is never asked for a
     // runner the workspace can't pay for. A route's first request takes the hold its pick placed.
     const hold = await this.leaseHold(job, requestId, startedAt, !!queued);
     if ("refused" in hold) return { ok: false, refused: hold.refused };
     try {
-      await recordRequest(db, {
-        requestId,
-        provider: job.provider,
-        workspaceId: job.workspaceId,
-        repositoryId: job.repositoryId,
-        repo: job.repo,
-        runId: job.runId,
-        runAttempt: job.runAttempt,
-        label: job.label,
-        githubRunnerId: runner.runnerId,
-        jobId: queued?.jobId ?? null,
-        cpus: job.cpus,
-        memoryGb: Math.round(spec.memoryMiB / 1024),
-        maxRuntimeSeconds: Math.floor(spec.timeoutMs / 1000),
-        customer: account.customer,
-        state: "requested",
-        requestedAt: new Date(startedAt),
-      });
+      await recordRequest(
+        db,
+        {
+          requestId,
+          provider: job.provider,
+          workspaceId: job.workspaceId,
+          repositoryId: job.repositoryId,
+          repo: job.repo,
+          runId: job.runId,
+          runAttempt: job.runAttempt,
+          label: job.label,
+          githubRunnerId: runner.runnerId,
+          jobId: queued?.jobId ?? null,
+          cpus: job.cpus,
+          memoryGb: Math.round(spec.memoryMiB / 1024),
+          maxRuntimeSeconds: Math.floor(spec.timeoutMs / 1000),
+          customer: account.customer,
+          state: "requested",
+          requestedAt: new Date(startedAt),
+        },
+        price,
+      );
     } catch (error) {
       // Nothing started yet, so refusing costs nothing.
       log.warn("provider_api.record_failed", "couldn't record a runner request", {
