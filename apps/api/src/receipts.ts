@@ -1,15 +1,15 @@
 // Receipts: what a workspace paid for each partner runner that took its job (schema.receipt). The
 // ProviderRunner (src/durable-objects/provider-runner.ts) builds one when the provider reports the
 // runner's usage as final, and writes it through writeReceipt until the insert lands. The charge is
-// the provider's billed seconds at sellPrice(), the meter the provider invoices from; GitHub's job
-// times ride along as evidence. Holds and a ledger come later, so one running job can take the
-// balance a little below zero.
+// the provider's billed seconds at the sell price of the price-file row the lease is priced at,
+// the meter the provider invoices from; GitHub's job times ride along as evidence.
 import {
-  amountMicros,
   ceilSeconds,
-  dayOf,
   decimalUnits,
-  sellPrice,
+  type LeasePrice,
+  leaseCostMicros,
+  microsPerMinute,
+  sellMicros,
   unitsDecimal,
 } from "@relayrunner/providers";
 import { eq } from "drizzle-orm";
@@ -22,6 +22,7 @@ export type ReceiptRow = typeof table.$inferInsert;
 
 /** What the provider's final usage report said, kept until the receipt is written. */
 export interface FinalUsage {
+  // The price-file rate the lease is priced at (lease_price).
   rate: string;
   // Machine-seconds owed at the rate: the owed lines' exact sum, as a decimal string.
   quantity: string;
@@ -50,10 +51,10 @@ const time = (value: string | null | undefined) => {
 const MACHINE_UNITS: Record<string, bigint> = { machine_second: 1n, machine_hour: 3600n };
 
 /**
- * A final usage report's facts at the lease's rate (the row RelayRunner picked before asking), or
- * null when it isn't one RelayRunner can charge from. Only machine lines in a machine unit are
- * owed; the rest are left out and returned as `ignored` to log. A final report with no lines owes
- * nothing.
+ * A final usage report's facts for a lease priced at `rate`, or null when it isn't one
+ * RelayRunner can charge from. Lines name only an item and a quantity: `machine` lines in a machine
+ * unit are owed at the lease's row, and the rest are left out and returned as `ignored` to log. A
+ * final report with no lines owes nothing.
  */
 export function finalUsage(
   usage: RunnerUsage | null,
@@ -89,17 +90,9 @@ export function finalUsage(
   };
 }
 
-/** Micro-dollars for `seconds` (a number or exact decimal string) at a price a minute, half-up. */
-export const chargeMicros = (seconds: number | string, microsPerMinute: number) =>
-  amountMicros(
-    typeof seconds === "number" ? String(Math.max(0, seconds)) : seconds,
-    microsPerMinute,
-  );
-
 /**
- * The receipt for a runner, priced at sellPrice() on the UTC day the provider accepted it. Null
- * when the rate has no sell price. Every input is fixed once the usage is final, so building it
- * again for a retry gives the same row.
+ * The receipt for a runner, at the sell price of the row the lease is priced at. Every input
+ * is fixed once the usage is final, so building it again for a retry gives the same row.
  */
 export function receiptRow(input: {
   requestId: string;
@@ -109,11 +102,10 @@ export function receiptRow(input: {
   acceptedAt: number;
   createdAt: number;
   usage: FinalUsage;
+  price: LeasePrice;
   job: JobEvidence | null;
-}): ReceiptRow | null {
-  const { usage, job } = input;
-  const price = sellPrice(input.provider, usage.rate, dayOf(new Date(input.acceptedAt)));
-  if (!price) return null;
+}): ReceiptRow {
+  const { usage, job, price } = input;
   const date = (at: number | null | undefined) => (at == null ? null : new Date(at));
   return {
     requestId: input.requestId,
@@ -122,8 +114,8 @@ export function receiptRow(input: {
     provider: input.provider,
     rate: usage.rate,
     billedSeconds: usage.billedSeconds,
-    microsPerMinute: price.microsPerMinute,
-    amountMicros: chargeMicros(usage.quantity, price.microsPerMinute),
+    microsPerMinute: sellMicros(microsPerMinute(price)),
+    amountMicros: sellMicros(leaseCostMicros(usage.quantity, price)),
     usageStartedAt: date(usage.usageStartedAt),
     usageEndedAt: date(usage.usageEndedAt),
     jobId: job?.jobId ?? null,

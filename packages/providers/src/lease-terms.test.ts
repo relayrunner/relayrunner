@@ -1,8 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
-  servableRates,
   amountMicros,
-  billingTerms,
   boundSeconds,
   ceilSeconds,
   decimalUnits,
@@ -52,16 +50,5 @@ describe("boundSeconds", () => {
     expect(boundSeconds({ terms, maxRuntimeSeconds: 3601, acceptedAt: at, endRef: null })).toBe(
       3660,
     );
-  });
-
-  test("an unknown provider is bounded at the routed caps", () => {
-    expect(billingTerms("luxor")).toEqual({ minimumSeconds: 300, incrementSeconds: 60 });
-  });
-});
-
-describe("servableRates", () => {
-  test("offers the mock's machine rates that have a cost and a sell price", () => {
-    expect(servableRates("mock", "2026-12-16")).toEqual(["mock-2vcpu-linux", "mock-4vcpu-linux"]);
-    expect(servableRates("nobody", "2026-12-16")).toEqual([]);
   });
 });

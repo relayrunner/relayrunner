@@ -2087,7 +2087,7 @@ export class Router extends DurableObject<Env> {
         // The provider is asked once GitHub queues the job, by the label's ProviderRunner.
         route: (picked) => runners.getByName(picked.label).route(picked),
         backoff: this.providerBackoff,
-        fits: (provider, workspace) => holdFits(db, workspace, provider, Date.now()),
+        fits: (_provider, workspace) => holdFits(db, workspace),
       });
     }
     const max = await sandboxAdapter(key).limit(db, workspaceId, this.env);

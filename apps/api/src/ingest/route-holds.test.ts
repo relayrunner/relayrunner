@@ -54,6 +54,7 @@ describe("releaseRouteHolds", () => {
         workspaceId,
         provider: "mock",
         label,
+        amountMicros: 216_000,
         at: Date.now(),
       });
     await hold(workspace.id, "route:label-a", "label-a");

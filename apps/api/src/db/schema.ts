@@ -2631,7 +2631,7 @@ export const balanceCredit = sqliteTable(
 // What RelayRunner owes a partner provider for one runner lease (src/purchases.ts): one row per
 // runner it asked for, keyed by its request, whether or not the runner took a job. Written by
 // ProviderRunner once the provider reports the runner's usage as final, and never updated or
-// deleted. The amount is the provider's billed seconds at costPrice(). It's the supplier side of the
+// deleted. The amount is the provider's billed seconds at the lease's price row (lease_price). It's the supplier side of the
 // lease; the receipt is the customer side, and only runners that took their job have one. Like
 // receipt, workspaceId has no foreign key, so a purchase outlives a deleted workspace.
 export const purchase = sqliteTable(
@@ -2641,12 +2641,12 @@ export const purchase = sqliteTable(
     workspaceId: text("workspace_id").notNull(),
     githubAccountId: integer("github_account_id").notNull(),
     provider: text("provider").notNull(),
-    // The rate the provider's usage report named.
+    // The price-file rate the lease is priced at.
     rate: text("rate").notNull(),
     billedSeconds: integer("billed_seconds").notNull(),
-    // costPrice() for the rate on the UTC day the provider accepted the runner.
+    // The price row's price a minute, rounded (the amount is exact).
     microsPerMinute: integer("micros_per_minute").notNull(),
-    // Millionths of a US dollar: billed seconds times the price a minute, rounded up. A runner the
+    // Millionths of a US dollar: billed seconds at the price row, exact and rounded half-up once. A runner the
     // provider billed nothing for has a row with 0, so a known zero never reads as a missing one.
     amountMicros: integer("amount_micros").notNull(),
     // The runner took its job, so the lease also has a receipt.
@@ -2699,7 +2699,7 @@ export const balanceHold = sqliteTable(
 // What a workspace paid for a partner runner that took its job (src/receipts.ts): one row per
 // runner, keyed by its request, written by ProviderRunner once the provider reports the runner's
 // usage as final, and never updated or deleted. The amount is the provider's billed seconds at
-// sellPrice(), so a user pays from the same meter the provider invoices from. GitHub's job id and
+// the lease's price row, sold (sellMicros), so a user pays from the same meter the provider invoices from. GitHub's job id and
 // times are copied as evidence only and never set an amount. The balance is a workspace's credits
 // minus its receipts, read when needed. Like balance_credit, workspaceId has no foreign key, so a
 // charge outlives a deleted workspace; an operator finds it again by githubAccountId.
@@ -2710,12 +2710,12 @@ export const receipt = sqliteTable(
     workspaceId: text("workspace_id").notNull(),
     githubAccountId: integer("github_account_id").notNull(),
     provider: text("provider").notNull(),
-    // The rate the provider's usage report named.
+    // The price-file rate the lease is priced at.
     rate: text("rate").notNull(),
     billedSeconds: integer("billed_seconds").notNull(),
-    // sellPrice() for the rate on the UTC day the provider accepted the runner.
+    // The price row's sale price a minute, rounded (the amount is exact).
     microsPerMinute: integer("micros_per_minute").notNull(),
-    // Millionths of a US dollar: billed seconds times the price a minute, rounded up.
+    // Millionths of a US dollar: billed seconds at the price row, sold, exact and rounded half-up once.
     amountMicros: integer("amount_micros").notNull(),
     // What the usage priced at before the charge was capped at the lease's hold or quoted rate.
     // Null when no cap applied, so amount_micros is the uncapped price.

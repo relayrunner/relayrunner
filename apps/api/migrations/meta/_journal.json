@@ -967,6 +967,13 @@
       "when": 1797548400000,
       "tag": "20261217230000_price_row_lease_price",
       "breakpoints": true
+    },
+    {
+      "idx": 138,
+      "version": "6",
+      "when": 1797552000000,
+      "tag": "20261218000000_lease_price_backfill",
+      "breakpoints": true
     }
   ]
 }
