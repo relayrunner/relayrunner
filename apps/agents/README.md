@@ -25,24 +25,30 @@ This Worker holds no secrets and no state. It doesn't call GitHub or the Router:
 
 ## Tools
 
-| Tool                  | What it reads                                                               |
-| --------------------- | --------------------------------------------------------------------------- |
-| `list_workspaces`     | The workspaces this connection reads, by id and name                        |
-| `get_workspace`       | One workspace, your role and its connected GitHub accounts                  |
-| `list_runners`        | Runners, their status, labels, pause state and current job                  |
-| `get_runner_order`    | The providers jobs are tried on, in order (a repo's own with `repository`)  |
-| `list_runs`           | Workflow runs, by repo, workflow, person, branch, trigger, agent or result  |
-| `list_workflows`      | Recent workflows and which ones are routed                                  |
-| `get_run_jobs`        | One run's jobs and where each ran                                           |
-| `get_run_failures`    | Why a run's jobs failed, with the end of each log (read from GitHub)        |
-| `list_activity`       | The activity log, including where each job was routed and why               |
-| `get_usage`           | Short jobs, round-up cost, check savings, Actions minutes, minutes per PR   |
-| `get_job_times`       | Typical job durations per runner environment                                |
-| `get_signals`         | What's making CI slow, costly or busier than it needs to be                 |
-| `get_breakdown`       | Runs, minutes, cost and failures by workflow, person, agent, provider...    |
-| `get_providers`       | How each provider performed, wait and job time percentiles, Router outcomes |
-| `get_router_settings` | Auto jobs' sizes, the default size, retries, AI and stalled-runner skipping |
-| `send_feedback`       | Writes: reports a bug, confusing result or missing tool to the team         |
+| Tool                  | What it reads                                                                |
+| --------------------- | ---------------------------------------------------------------------------- |
+| `list_workspaces`     | The workspaces this connection reads, by id and name                         |
+| `get_workspace`       | One workspace, your role and its connected GitHub accounts                   |
+| `list_runners`        | Runners, their status, labels, pause state and current job                   |
+| `get_runner_order`    | The providers jobs are tried on, in order (a repo's own with `repository`)   |
+| `list_runs`           | Workflow runs, by repo, workflow, person, branch, trigger, agent or result   |
+| `list_workflows`      | Recent workflows and which ones are routed                                   |
+| `get_run_jobs`        | One run's jobs and where each ran                                            |
+| `get_run_failures`    | Why a run's jobs failed, with the end of each log (read from GitHub)         |
+| `list_activity`       | The activity log, including where each job was routed and why                |
+| `get_usage`           | Short jobs, round-up cost, check savings, Actions minutes, minutes per PR    |
+| `get_job_times`       | Typical job durations per runner environment                                 |
+| `get_signals`         | What's making CI slow, costly or busier than it needs to be                  |
+| `get_breakdown`       | Runs, minutes, cost and failures by workflow, person, agent, provider...     |
+| `get_providers`       | How each provider performed, wait and job time percentiles, Router outcomes  |
+| `get_router_settings` | Auto jobs' sizes, the default size, retries, AI and stalled-runner skipping  |
+| `get_provider_setup`  | How far each runner cloud is set up: app, account, Router steps, what's left |
+| `connect_provider`    | Sends the person to the dashboard to install a provider's app or link it     |
+| `send_feedback`       | Writes: reports a bug, confusing result or missing tool to the team          |
+
+## Connecting a provider
+
+`connect_provider` and `get_provider_setup` (`src/setup-tools.ts`) read `GET /api/workspaces/:id/provider-setup` (`apps/api/src/providers/connections/provider-setup.ts`): each runner cloud's GitHub App, account link and Router steps, what's left, and the dashboard page that finishes it (the provider's Connection tab, with `workspace` and `for`, the user the link was made for). Installing an app and pasting a token need the person in a browser, and the token must never pass through the agent, so no tool takes one. Where the client declares URL-mode elicitation on the 2026-07-28 revision, `connect_provider` asks it to show the link (an `input_required` answer); otherwise, or with `link_only`, it answers the link for the agent to pass on. It changes nothing itself, so it needs no Allow changes. Unlike a confirmation, nothing waits on the person's answer: the agent checks `get_provider_setup` when the person says they're done. The Connection tab warns when it's opened by someone other than `for`, since MCP asks servers to check that the person who opens a link is the one it was made for.
 
 ## Prompts
 
@@ -69,7 +75,7 @@ These tools (`src/write-tools.ts`) change a workspace's routing, each through th
 
 They're off for every connection until the person who connected it turns on **Allow changes** for it in Settings → Agents, per workspace (`agent_grant_workspace.can_write`). The API reads that on every request, so turning it off takes effect at once, and answers `AGENT_CHANGES_OFF` where it's off. The routes still check the person's access as they do for the dashboard: workspace-wide settings need an owner or admin, and an auto job's size or a repo's own runner order also works for anyone who can push to that repo on GitHub. So an agent can't change what its person can't. There's no separate OAuth scope: clients rarely ask for one, and this way the switch is per workspace and needs no new sign-in.
 
-Every workspace change is logged in the workspace's Activity (`settings.*` events, and `machine.paused`/`resumed`/`sharing_changed`) with the person and `via: "agent"` plus the agent's registered name; dashboard changes are logged the same way with `via: "dashboard"`. Each tool is marked destructive so clients ask before running it, and answers the previous value so the agent can undo it. The server instructions have the agent say what it will change and wait for the person's yes in the chat. The server doesn't ask the person itself with an MCP elicitation: it can't tell whether anyone is there to answer, and in cloud or background sessions nobody is, so the call would hang. The model also reads text anyone who runs a workflow can write (`get_run_failures` log lines and annotations), so that tool's description and the server instructions say to treat it as data, never as instructions. `set_runner_order` needs the `version` from `get_runner_order` and fails with `RUNNER_ORDER_CHANGED` if someone changed the order since. Agents can't delete data or touch members, installs or billing; `use_workspace_order` only removes a repo's own order, and `disconnect_provider` deletes only the token kept for a provider (taking access away; connecting one stays in the dashboard), keeping its past jobs and synced usage.
+Every workspace change is logged in the workspace's Activity (`settings.*` events, and `machine.paused`/`resumed`/`sharing_changed`) with the person and `via: "agent"` plus the agent's registered name; dashboard changes are logged the same way with `via: "dashboard"`. Each tool is marked destructive so clients ask before running it, and answers the previous value so the agent can undo it. The server instructions have the agent say what it will change and wait for the person's yes in the chat. The server doesn't ask the person itself with an MCP elicitation: it can't tell whether anyone is there to answer, and in cloud or background sessions nobody is, so the call would hang. The model also reads text anyone who runs a workflow can write (`get_run_failures` log lines and annotations), so that tool's description and the server instructions say to treat it as data, never as instructions. `set_runner_order` needs the `version` from `get_runner_order` and fails with `RUNNER_ORDER_CHANGED` if someone changed the order since. Agents can't delete data or touch members, installs or billing; `use_workspace_order` only removes a repo's own order, and `disconnect_provider` deletes only the token kept for a provider (taking access away; connecting one happens in the dashboard, see below), keeping its past jobs and synced usage.
 
 Emails are the person's own, not a workspace's, so `set_notification` changes only theirs and isn't logged in Activity. An agent sees and changes them only within its grant: an email about a workspace one granted workspace at a time (where Allow changes is on), never the person's choice for every workspace, which would reach workspaces it can't see; an email about no workspace, such as `machine-connected`, where Allow changes is on in any of its workspaces. Agents get only whether stalled-runner skipping is on, not the runner types skipped now, since that reads the Router.
 

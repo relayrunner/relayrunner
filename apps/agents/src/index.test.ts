@@ -864,6 +864,86 @@ describe("mcp server", () => {
     }
   });
 
+  test("connect_provider hands the person the dashboard page, as a link to open where it can", async () => {
+    const url = "https://app.relayrunner.dev/providers/depot?view=connection&workspace=w1&for=u1";
+    const depot = {
+      provider: "depot",
+      name: "Depot",
+      app: false,
+      account: "none",
+      steps: [],
+      repoOrders: [],
+      todo: ["install_app", "connect_account", "add_step"],
+      url,
+    };
+    let setup: object = depot;
+    const { env, asked } = fakeEnv({
+      "/api/workspaces/w1/provider-setup": () => ({ providers: [setup] }),
+    });
+    const text = (body: Awaited<ReturnType<typeof modernRpc>>) =>
+      JSON.parse(body.result.content[0].text);
+    const call = async (name: string, args: object) =>
+      text(
+        (await (
+          await rpc(env, { method: "tools/call", params: { name, arguments: args } })
+        ).json()) as { result: { content: { text: string }[] } },
+      );
+
+    expect(await call("get_provider_setup", {})).toEqual({ providers: [depot] });
+    expect(asked).toContain("/api/workspaces/w1/provider-setup");
+
+    // A 2025 client can't show a link mid-call: the agent gets it to pass on.
+    const linked = await call("connect_provider", { provider: "depot" });
+    expect(linked).toMatchObject({ url, next: expect.stringContaining("Give the person the url") });
+    expect(asked).toContain("/api/workspaces/w1/provider-setup?provider=depot");
+
+    // One that opens links asks the person to open it, then reads the setup again.
+    const opens = { elicitation: { url: {} } };
+    const connect = { name: "connect_provider", arguments: { provider: "depot" } };
+    const question = await modernRpc(env, "tools/call", connect, opens);
+    expect(question.result.resultType).toBe("input_required");
+    expect(question.result.inputRequests.connect.params).toMatchObject({
+      mode: "url",
+      url,
+      message:
+        "Open RelayRunner to finish setting up Depot: install its GitHub App and link its account.",
+    });
+    setup = { ...depot, app: true, todo: ["connect_account", "add_step"] };
+    const opened = await modernRpc(
+      env,
+      "tools/call",
+      { ...connect, inputResponses: { connect: { action: "accept" } } },
+      opens,
+    );
+    expect(text(opened)).toMatchObject({
+      app: true,
+      next: expect.stringContaining("get_provider_setup"),
+    });
+    const declined = await modernRpc(
+      env,
+      "tools/call",
+      { ...connect, inputResponses: { connect: { action: "decline" } } },
+      opens,
+    );
+    expect(text(declined).next).toContain("didn't open the page");
+
+    // link_only skips the prompt, for sessions where nobody sees one; a form-only client gets the link.
+    const skipped = await modernRpc(
+      env,
+      "tools/call",
+      { name: "connect_provider", arguments: { provider: "depot", link_only: true } },
+      opens,
+    );
+    expect(text(skipped).next).toContain("Give the person the url");
+    const formOnly = await modernRpc(env, "tools/call", connect, { elicitation: {} });
+    expect(text(formOnly).next).toContain("Give the person the url");
+
+    // Nothing to do in the dashboard: no link to open.
+    setup = { ...depot, app: true, account: "connected", todo: ["add_step"] };
+    const done = await modernRpc(env, "tools/call", connect, opens);
+    expect(text(done).next).toContain("set_runner_order");
+  });
+
   test("rate limits per user and workspace, and only takes POST", async () => {
     const { env } = fakeEnv({}, { limited: true });
     expect((await rpc(env, { method: "tools/list" })).status).toBe(429);

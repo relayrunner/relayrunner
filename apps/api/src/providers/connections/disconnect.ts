@@ -27,7 +27,7 @@ interface SavedOrder {
 }
 
 /** The workspace's saved order and repos' own. A default order names no cloud, so it's left out. */
-async function savedOrders(db: Db, workspaceId: string): Promise<SavedOrder[]> {
+export async function savedOrders(db: Db, workspaceId: string): Promise<SavedOrder[]> {
   const own = schema.repoRunnerOrder;
   const [[workspace], repos] = await Promise.all([
     db

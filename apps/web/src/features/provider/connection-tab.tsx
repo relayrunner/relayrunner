@@ -63,6 +63,29 @@ export function SetupChip({ provider, status }: { provider: string; status: Setu
 }
 
 /**
+ * Above the Connection tab when an agent's link to it (connect_provider on the agents MCP server)
+ * was made for another account, so a person sent someone else's link doesn't set up a provider for
+ * them by mistake.
+ */
+export function OtherAccountNotice() {
+  return (
+    <div
+      role="alert"
+      className="mt-6 flex items-start gap-3 rounded-xl border border-run/40 bg-run/10 px-4 py-3 text-sm"
+    >
+      <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-run" />
+      <div className="grid min-w-0 gap-0.5">
+        <p className="font-medium">This link was made for another account</p>
+        <p className="text-muted-foreground">
+          An agent made it for someone else. Only connect this provider if you meant to set it up
+          for this workspace yourself.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/**
  * Across the top of a provider's Overview while the provider refuses its token, so nobody has to
  * find the Connection tab to fix it. Null otherwise.
  */

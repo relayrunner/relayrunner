@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { expect, test } from "vitest";
 import { SKILL_FILES } from "./skills.ts";
 import { toolContext } from "./context.ts";
+import { registerSetupTools } from "./setup-tools.ts";
 import { registerTools } from "./tools.ts";
 import { registerWriteTools } from "./write-tools.ts";
 
@@ -18,6 +19,7 @@ test("the ci-insights skill names every MCP tool, and only those", () => {
   const context = toolContext(notCalled, []);
   registerTools(server as unknown as McpServer, context);
   registerWriteTools(server as unknown as McpServer, context);
+  registerSetupTools(server as unknown as McpServer, context);
 
   const table = skill.slice(skill.indexOf("## Tools"), skill.indexOf("## Common questions"));
   const named = [...table.matchAll(/`([a-z]+(?:_[a-z]+)+)`/g)].map((match) => match[1]);

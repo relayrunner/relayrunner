@@ -38,6 +38,7 @@ import {
 import { HOSTED_PROVIDER_IDS, type HostedProviderId } from "@relayrunner/providers";
 import { resetProviderSpend, workspaceSpendTotals } from "../providers/prices/provider-spend.ts";
 import { workspaceProviderApps } from "../providers/connections/provider-apps.ts";
+import { providerSetup } from "../providers/connections/provider-setup.ts";
 import { disconnect, planDisconnect } from "../providers/connections/disconnect.ts";
 import { present } from "./github.ts";
 import { AppError } from "@relayrunner/errors";
@@ -267,6 +268,20 @@ export const workspaceRoutes = new Hono<AppEnv>()
     const { installed } = await workspaceProviderApps(c.env, c.var.db, c.req.param("id"));
     return c.json({ installed });
   })
+  // How far each runner cloud is set up (its app, account link and Router steps) with the dashboard
+  // page that finishes it, for agents (src/providers/connections/provider-setup.ts). `provider`
+  // narrows it to one. Any member can look.
+  .get("/:id/provider-setup", requireUser, requireMember, async (c) =>
+    c.json(
+      await providerSetup(
+        c.env,
+        c.var.db,
+        c.req.param("id"),
+        c.var.user!.id,
+        c.req.query("provider") || undefined,
+      ),
+    ),
+  )
   // The Router page's setup panel: recent workflows, routed or not, and the hosted labels jobs
   // ran on (src/reports/router-setup.ts).
   .get("/:id/router-setup", requireUser, requireMember, async (c) =>

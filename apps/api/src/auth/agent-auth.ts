@@ -355,7 +355,7 @@ const AGENT_ROUTES: RegExp[] = [
   // The person's own email choices, limited to the grant's workspaces (routes/me.ts).
   /^\/api\/me\/notifications$/,
   /^\/api\/workspaces\/current$/,
-  /^\/api\/workspaces\/[^/]+\/(runner-order|router-setup|auto-jobs|retry-settings|ai|provider-health|route-outcomes|unroutable|spend-totals)$/,
+  /^\/api\/workspaces\/[^/]+\/(runner-order|router-setup|auto-jobs|retry-settings|ai|provider-health|route-outcomes|unroutable|spend-totals|provider-setup)$/,
   // What disconnecting a provider would change, read before the agent asks the person.
   /^\/api\/workspaces\/[^/]+\/providers\/[a-z0-9-]+\/disconnect$/,
   /^\/api\/machines$/,
@@ -380,7 +380,8 @@ const AGENT_ROUTES: RegExp[] = [
 // change in Activity, apart from the person's own emails (agentMayChooseEmail), which belong to no
 // workspace's log. None deletes data or touches members, installs or billing: the one DELETE puts a
 // repo back on the workspace's runner order. Disconnecting a provider deletes the token kept for it,
-// which only takes access away; connecting one stays in the dashboard.
+// which only takes access away. Connecting one stays in the dashboard: an agent can only read how
+// far it's set up (provider-setup) and hand the person the page that finishes it.
 const AGENT_WRITE_ROUTES: Record<string, RegExp[]> = {
   PUT: [
     /^\/api\/workspaces\/[^/]+\/(runner-order|auto-size|auto-jobs\/\d+|retry-settings|ai|provider-health)$/,

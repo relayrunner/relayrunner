@@ -53,6 +53,7 @@ import { evaluationSizes } from "@/lib/evaluations";
 import { cn } from "@/lib/utils";
 import {
   optionParam,
+  textParam,
   type RangeSearch,
   unlessDefault,
   rangeSearch,
@@ -63,7 +64,12 @@ import { usePageTitle } from "@/lib/page-title";
 import { PageTabs, type Tab, viewOf } from "@/components/page-tabs";
 import { canManage } from "@/lib/roles";
 import { useFlag } from "@/lib/use-flag";
-import { ConnectionTab, ReconnectBanner, SetupChip } from "@/features/provider/connection-tab";
+import {
+  ConnectionTab,
+  OtherAccountNotice,
+  ReconnectBanner,
+  SetupChip,
+} from "@/features/provider/connection-tab";
 import { EvaluationsTab } from "@/features/provider/evaluations-tab";
 import { setupStatus, useProviderSetup } from "@/features/provider/setup";
 
@@ -75,6 +81,8 @@ type ProviderSearch = RangeSearch & {
   prices?: PriceView;
   chart?: TrendMetric;
   p?: Percentile;
+  /** The user an agent's connect link was made for (the agents MCP server's connect_provider). */
+  for?: string;
   /** What "Connect with <provider>" came back with, as `?boat=connected`, for the Connection tab. */
   [outcome: string]: unknown;
 };
@@ -102,6 +110,7 @@ const validateSearch = (search: Record<string, unknown>): ProviderSearch => ({
     TREND_METRICS.map((metric) => metric.value),
   ),
   p: PERCENTILE_OPTIONS.slice(1).find((option) => option.value === Number(search.p))?.value,
+  for: textParam(search.for),
   ...Object.fromEntries(
     BILLING_PROVIDER_IDS.flatMap((id) =>
       typeof search[id] === "string" ? [[id, search[id]]] : [],
@@ -160,7 +169,7 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
   const connectUrl = providerPlans(provider)?.connectUrl;
   // Hosted providers with a label per size can run a workflow as an evaluation.
   const evaluable = provider !== "github" && evaluationSizes(provider).length > 0;
-  const { current } = Route.useRouteContext();
+  const { current, user } = Route.useRouteContext();
   const { setup, update, updateModal, reload } = useProviderSetup(current.workspace.id);
   const status = setup && setupStatus(setup, provider, report.jobs > 0 || !unused);
   // A sandbox provider bills by the second in the workspace's own account: no runner prices here.
@@ -218,6 +227,9 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
           </SectionBoundary>
         )}
 
+        {view === "connection" && search.for && user && search.for !== user.id && (
+          <OtherAccountNotice />
+        )}
         {view === "connection" && (
           <ConnectionTab
             workspaceId={current.workspace.id}

@@ -651,6 +651,77 @@ describe("skipping runners that stop picking up jobs", () => {
     expect(order).toMatchObject({ order: { steps } });
   });
 
+  test("provider setup lists what's left for each provider with the page that finishes it", async () => {
+    const { cookie, user } = await signIn();
+    const { workspace, cookie: jar } = await createWorkspace(cookie, "Setup", "provider-setup");
+    const id = workspace.id;
+    await request(`${id}/runner-order`, jar, "PUT", {
+      steps: [{ key: "github" }, { key: "blacksmith" }],
+    });
+    const now = Date.now();
+    await env.DB.batch([
+      env.DB.prepare(
+        "insert into repo_runner_order (workspace_id, repository_id, repository, runner_order, updated_at) values (?, 7, 'acme/app', ?, ?)",
+      ).bind(id, JSON.stringify({ steps: [{ key: "runs-on" }] }), now),
+      env.DB.prepare(
+        "insert into provider_connection (workspace_id, provider, token, token_hint, options, failure, created_at, updated_at) values (?, 'depot', 'v1.x.y', 'abcd', '{}', 'token_rejected', ?, ?)",
+      ).bind(id, now, now),
+    ]);
+    const url = (provider: string) =>
+      `https://app.relayrunner.dev/providers/${provider}?view=connection&workspace=${id}&for=${user.id}`;
+
+    const all = await request(`${id}/provider-setup`, jar);
+    expect(all.status).toBe(200);
+    // A personal account: GitHub can't say which apps it installed.
+    expect(await all.json()).toEqual({
+      providers: [
+        {
+          provider: "blacksmith",
+          name: "Blacksmith",
+          app: null,
+          account: "none",
+          steps: [2],
+          repoOrders: [],
+          todo: ["connect_account"],
+          url: url("blacksmith"),
+        },
+        {
+          provider: "depot",
+          name: "Depot",
+          app: null,
+          account: "rejected",
+          steps: [],
+          repoOrders: [],
+          todo: ["connect_account", "add_step"],
+          url: url("depot"),
+        },
+        {
+          provider: "runs-on",
+          name: "RunsOn",
+          app: null,
+          steps: [],
+          repoOrders: ["acme/app"],
+          todo: [],
+          url: url("runs-on"),
+        },
+      ],
+    });
+
+    // One provider, set up or not; nothing for runners with nothing to connect.
+    const one = await request(`${id}/provider-setup?provider=warpbuild`, jar);
+    expect(await one.json()).toMatchObject({
+      providers: [
+        { provider: "warpbuild", account: "none", todo: ["connect_account", "add_step"] },
+      ],
+    });
+    const github = await request(`${id}/provider-setup?provider=github`, jar);
+    expect(await github.json()).toEqual({ providers: [] });
+
+    // Any member can look.
+    const member = await testing.joinWorkspace(env, id, "member");
+    expect((await request(`${id}/provider-setup`, member.cookie)).status).toBe(200);
+  });
+
   test("AI is on by default, an owner turns it off, and members can't change it", async () => {
     const { cookie } = await signIn();
     const { workspace, cookie: jar } = await createWorkspace(cookie, "Ai", "ai-on");
