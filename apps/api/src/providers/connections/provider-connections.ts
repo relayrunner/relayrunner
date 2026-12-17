@@ -327,27 +327,21 @@ export async function hasProviderConnection(db: Db, workspaceId: string, provide
 }
 
 /**
- * Forget a provider's token and everything synced with it. `removed` says whether there was one,
- * for Activity.
+ * Deletes a provider's saved token, as a statement to run or batch. Only the token goes: usage it
+ * already synced stays for reports, and ages out like the rest.
  */
+export const deleteToken = (db: Db, workspaceId: string, provider: string) =>
+  db
+    .delete(schema.providerConnection)
+    .where(byConnection(schema.providerConnection, workspaceId, provider));
+
+/** Forget a provider's token (deleteToken). `removed` says whether there was one, for Activity. */
 export async function disconnectProvider(db: Db, workspaceId: string, provider: BillingProviderId) {
-  const [deleted] = await db.batch([
-    db
-      .delete(schema.providerConnection)
-      .where(byConnection(schema.providerConnection, workspaceId, provider))
-      .returning({ provider: schema.providerConnection.provider }),
-    db
-      .delete(schema.providerJobUsage)
-      .where(byConnection(schema.providerJobUsage, workspaceId, provider)),
-    db
-      .delete(schema.providerDailyUsage)
-      .where(byConnection(schema.providerDailyUsage, workspaceId, provider)),
-    db
-      .delete(schema.providerRunnerShape)
-      .where(byConnection(schema.providerRunnerShape, workspaceId, provider)),
-  ]);
+  const deleted = await deleteToken(db, workspaceId, provider).returning({
+    provider: schema.providerConnection.provider,
+  });
   return {
-    view: present(provider, undefined, { jobs: 0, billableMinutes: 0, costUsd: null }),
+    view: (await listConnections(db, workspaceId, new Date(), provider))[0]!,
     removed: deleted.length > 0,
   };
 }

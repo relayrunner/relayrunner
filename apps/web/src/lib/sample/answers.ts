@@ -399,6 +399,21 @@ const ANSWERS: [RegExp, Answer][] = [
               ),
     }),
   ],
+  // A provider page's Disconnect dialog: in the runner order and one repo's own, with a job that
+  // tries it first and one whose relay names only its labels.
+  [
+    /^\/workspaces\/[^/]+\/providers\/([a-z0-9-]+)\/disconnect$/,
+    (match) => ({
+      provider: match[1],
+      orders: [
+        { repository: null, steps: 1, lastOn: false },
+        { repository: "acme/api", steps: 1, lastOn: false },
+      ],
+      firstJobs: 1,
+      pinnedJobs: [{ repository: "acme/web", workflow: "E2E", job: "relay-e2e", only: true }],
+      account: true,
+    }),
+  ],
   [/^\/workspaces\/[^/]+\/route-outcomes$/, () => sampleRouteOutcomes()],
   [/^\/workspaces\/[^/]+\/unroutable$/, () => sampleUnroutable()],
   [/^\/workspaces\/[^/]+\/router-setup$/, () => sampleRouterSetup()],

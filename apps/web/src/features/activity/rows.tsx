@@ -54,6 +54,8 @@ import { minutes, money, type FreeCheckSavings } from "@/lib/usage";
 import { typeLabel } from "@/lib/job-types";
 import { failureText, jobNames, walkSummary } from "@/lib/route-walk";
 import { formatDateTime } from "@/lib/time-zone";
+import { plural } from "@/lib/job-times";
+import { ordersText } from "@/features/provider/disconnect";
 
 const usd = (amount: number) =>
   amount.toLocaleString("en-US", { style: "currency", currency: "USD" });
@@ -160,6 +162,17 @@ function settingsSentence(item: ActivityItem) {
       const name = RUNNER_LABELS[provider as keyof typeof RUNNER_LABELS] ?? provider;
       return `reset ${name} spend to $0 for its one-time limit (it had been ${money(previousUsd)})`;
     }
+    case "settings.provider_disconnected": {
+      const { provider, orders, firstJobs, account } = item.data;
+      const name = RUNNER_LABELS[provider as keyof typeof RUNNER_LABELS] ?? provider;
+      const from = ordersText(orders);
+      const parts = [
+        ...(from ? [`took it out of ${from}`] : []),
+        ...(firstJobs > 0 ? [`stopped ${plural(firstJobs, "job")} trying it first`] : []),
+        ...(account ? ["deleted its token"] : []),
+      ];
+      return parts.length ? `disconnected ${name}: ${parts.join(", ")}` : `disconnected ${name}`;
+    }
     case "settings.skip_unhealthy":
       return item.data.enabled
         ? "turned on skipping hosted runners that stop picking up jobs"
@@ -253,6 +266,7 @@ const EVENT_ICONS = {
   "settings.ai": Sparkles,
   "settings.ai_answers_deleted": Trash2,
   "settings.provider_spend_reset": RotateCcw,
+  "settings.provider_disconnected": Unplug,
   "settings.skip_unhealthy": SkipForward,
   "settings.agent_writes": Bot,
   "settings.agent_platform": Bot,

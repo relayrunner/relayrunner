@@ -11,8 +11,8 @@ export function PageHeader({
   title: string;
   /** Rendered at the end of the title row, e.g. the page's primary button. */
   action?: ReactNode;
-  /** A narrower page's max width (settings pages use `max-w-3xl`), so the action lines up with the content's
-   * edge. Report pages fill the window and leave it out. The subtitle stays at a readable width either way. */
+  /** Extra classes for the header. Every page fills the window, so leave out a max width; the
+   * subtitle stays at a readable width on its own. */
   className?: string;
   children?: ReactNode;
 }) {

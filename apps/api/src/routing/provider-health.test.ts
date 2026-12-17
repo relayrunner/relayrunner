@@ -20,6 +20,7 @@ const missed = (queuedAgo: number): JobSignal => ({
   label,
   queuedAt: now - queuedAgo * MIN,
   startedAt: null,
+  failedAt: null,
   missed: true,
 });
 const started = (queuedAgo: number, startedAgo = queuedAgo - 1): JobSignal => ({
@@ -27,6 +28,7 @@ const started = (queuedAgo: number, startedAgo = queuedAgo - 1): JobSignal => ({
   label,
   queuedAt: now - queuedAgo * MIN,
   startedAt: now - startedAgo * MIN,
+  failedAt: null,
   missed: false,
 });
 
@@ -42,7 +44,7 @@ const tripped: LabelHealth = {
 };
 
 describe("updateHealth", () => {
-  test("trips after 3 jobs in a row weren't picked up", () => {
+  test("trips after 3 jobs in a row didn't start", () => {
     const changes = updateHealth(new Map(), [missed(20), missed(15), missed(12)], now);
     expect(changes.get(id)).toMatchObject({
       trippedAt: now,
@@ -97,6 +99,7 @@ describe("healthGate", () => {
 
 describe("jobSignals", () => {
   const row = {
+    id: 7,
     workspaceId: "w1",
     labels: [label],
     queuedAt: new Date(now - 15 * MIN),
@@ -104,6 +107,7 @@ describe("jobSignals", () => {
     completedAt: null,
     runnerName: null,
     conclusion: null,
+    runnerFailed: null,
   };
 
   test("reads hosted provider jobs, still waiting or finished without a runner", () => {
@@ -123,5 +127,46 @@ describe("jobSignals", () => {
       { missed: false, startedAt: null },
       { missed: false, startedAt: now - 14 * MIN },
     ]);
+  });
+
+  test("a job that failed in setup counts as a miss, one that ran its steps doesn't", () => {
+    const ran = { ...row, startedAt: new Date(now - 14 * MIN), runnerName: "depot-1" };
+    const signals = jobSignals(
+      [
+        { ...ran, completedAt: new Date(now - 13 * MIN), conclusion: "failure", runnerFailed: 1 },
+        { ...ran, completedAt: new Date(now - 13 * MIN), conclusion: "failure", runnerFailed: 0 },
+      ],
+      now,
+    );
+    expect(signals.get("w1")).toMatchObject([
+      { missed: true, startedAt: null, failedAt: now - 13 * MIN },
+      { missed: false, startedAt: now - 14 * MIN },
+    ]);
+  });
+
+  test("a job RelayRunner took over didn't start; one taken in place of another says nothing", () => {
+    const ended = {
+      ...row,
+      startedAt: new Date(now - 5 * MIN),
+      completedAt: new Date(now - 5 * MIN),
+      conclusion: "failure",
+    };
+    const signals = jobSignals(
+      [
+        { ...ended, runnerName: "relayrunner-move-7" },
+        { ...ended, id: 8, runnerName: "relayrunner-move-7" },
+      ],
+      now,
+    );
+    expect(signals.get("w1")).toMatchObject([{ missed: true, startedAt: null }]);
+  });
+
+  test("setup failures trip a runner type that keeps starting jobs late", () => {
+    const failed = (agoMin: number): JobSignal => ({
+      ...missed(agoMin + 1),
+      failedAt: now - agoMin * MIN,
+    });
+    const changes = updateHealth(new Map(), [started(25), failed(9), failed(6), failed(3)], now);
+    expect(changes.get(id)).toMatchObject({ trippedAt: now, misses: 3 });
   });
 });

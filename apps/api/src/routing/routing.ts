@@ -849,7 +849,7 @@ export type PublicRepoCheck = (key: HostedProviderId) => Promise<boolean>;
 // A provider's free minutes this month, from the workspace's connection, for its step's limit.
 export type FreeMinutesCheck = (key: FreeMinutesProvider) => Promise<MinutesUsage | null>;
 
-// provider_unhealthy: how many jobs in a row weren't picked up, and when the next trial goes.
+// provider_unhealthy: how many jobs in a row didn't start, and when the next trial goes.
 export type Unhealthy = NonNullable<RouteWalk["skipped"][number]["unhealthy"]>;
 
 // Whether a hosted provider's runner type may take the job (src/routing/provider-health.ts): null, or
@@ -1115,10 +1115,10 @@ export async function decideRoute(
         });
       else {
         // A provider that can't see the repo would leave the job queued until RelayRunner moves it.
-        // A provider that only missed the repo lately is checked against its limits too, so it
-        // can still take the job when nothing else can (below).
+        // A provider that only missed the repo lately (or was slow to start its job) is checked
+        // against its limits too, so it can still take the job when nothing else can (below).
         const cannot = await access(key);
-        if (cannot && cannot.cause !== "missed") {
+        if (cannot && cannot.cause === "not_installed") {
           skipped.push({ key, reason: "provider_no_access", access: cannot });
           continue;
         }
@@ -1184,7 +1184,7 @@ export async function decideRoute(
   }
   if (fallback < 0)
     fallback = skipped.findIndex(
-      (step) => step.reason === "provider_no_access" && step.access?.cause === "missed",
+      (step) => step.reason === "provider_no_access" && step.access?.cause !== "not_installed",
     );
   if (fallback >= 0) {
     const { key } = skipped[fallback];
@@ -1284,7 +1284,7 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
           return accessText(RUNNER_LABELS[key], cannot);
         // Never the reason nothing fit: an unhealthy step takes the job when no other can.
         case "provider_unhealthy":
-          return `${RUNNER_LABELS[key]} isn't picking up jobs`;
+          return `${RUNNER_LABELS[key]} isn't starting jobs`;
         case "no_size":
           return noSizeText(key, vcpus, platform);
         case "turned_off":

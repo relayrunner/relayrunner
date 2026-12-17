@@ -36,11 +36,11 @@ function MembersPage() {
 
   return (
     <section>
-      <PageHeader className="max-w-3xl" title="Members">
+      <PageHeader title="Members">
         Everyone here shares {workspace.name}'s machines. Owners and admins manage the runner order
         and roles.
       </PageHeader>
-      <div className="grid max-w-3xl gap-4">
+      <div className="grid gap-4">
         <Card className="py-4">
           <CardHeader className="px-4">
             <CardTitle className="text-sm">

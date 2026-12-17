@@ -48,10 +48,10 @@ function GitHubSettingsPage() {
 
   return (
     <section>
-      <PageHeader className="max-w-3xl" title="GitHub">
+      <PageHeader title="GitHub">
         Where the RelayRunner GitHub App is installed, and the checks it runs on pull requests.
       </PageHeader>
-      <div className="grid max-w-3xl gap-4">
+      <div className="grid gap-4">
         {github && <GitHubNotice outcome={github} />}
         {minutes && installation && (
           <OverageBanner

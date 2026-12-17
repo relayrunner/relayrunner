@@ -51,4 +51,4 @@ A rate that isn't in `RATES` yet is skipped. To add a new size, see [Get listed]
 
 ## Version 2
 
-If you take jobs through the [Provider API](/docs/providers/provider-api), publish version 2 instead. Each row prices one item of a rate per unit, such as a machine-hour, and adds the rate's shape, minimum and increment. RelayRunner still reads version 1 files.
+If you take jobs [on demand](/docs/providers/overview#on-demand) through the [Provider API](/docs/providers/provider-api), publish version 2 instead. Each row prices one item of a rate per unit, such as a machine-hour, and adds the rate's shape, minimum and increment. Its `api` block says you take jobs through the Provider API. The [Provider API guide](/docs/providers/provider-api#price-file) walks through each field, and the [JSON Schema](https://relayrunner.dev/schemas/runner-prices.json) describes them all. Version 1 files still work for listings on the customer's own account.

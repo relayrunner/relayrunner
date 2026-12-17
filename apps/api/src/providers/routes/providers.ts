@@ -35,6 +35,7 @@ import {
 } from "../connections/boat-oauth.ts";
 import { boatReadiness, saveBoatGrant } from "../connections/boat-connect.ts";
 import { boatMinutesView, readBoatAccount } from "../connections/boat-limits.ts";
+import { signInProviders } from "../connections/provider-setup.ts";
 import {
   GROUNDBOX_SIGN_IN_HINT,
   authorizeUrl as groundboxAuthorizeUrl,
@@ -108,10 +109,7 @@ export const providerRoutes = new Hono<AppEnv>()
     c.json({
       connections: await listConnections(c.var.db, c.var.workspace.id),
       // Providers that connect in one trip through their own sign-in here, besides a pasted token.
-      signIn: [
-        ...(boatOAuthConfigured(c.env) ? (["boat"] as const) : []),
-        ...(groundboxOAuthConfigured(c.env) ? (["groundbox"] as const) : []),
-      ],
+      signIn: signInProviders(c.env),
     }),
   )
   // The Router's Blacksmith step: the workspace's free Blacksmith minutes this month, counted from
@@ -329,7 +327,7 @@ export const providerRoutes = new Hono<AppEnv>()
     if (!result) throw new AppError("PROVIDER_NOT_CONNECTED");
     return c.json(result);
   })
-  // Forget the token and everything synced with it.
+  // Forget the token. Usage it already synced stays for reports.
   .delete("/:provider/connection", async (c) => {
     const provider = c.req.param("provider");
     if (!isBillingProvider(provider)) throw new AppError("NOT_FOUND");

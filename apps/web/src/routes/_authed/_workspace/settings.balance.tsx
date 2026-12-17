@@ -60,11 +60,11 @@ function BalancePage() {
 
   return (
     <section>
-      <PageHeader className="max-w-3xl" title="Balance">
+      <PageHeader title="Balance">
         Money you add here pays for jobs that run on partner runners. You pay by card through
         Stripe, from $1 to $500 at a time.
       </PageHeader>
-      <div className="grid max-w-3xl gap-4">
+      <div className="grid gap-4">
         {data ? (
           <>
             <BalanceCard balance={data.balance} />

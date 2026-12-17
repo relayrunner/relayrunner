@@ -57,9 +57,9 @@ A runner you added from GitHub also takes jobs whose `runs-on` names its labels 
 
 ## When a provider stops picking up jobs
 
-If a hosted provider's runner type leaves 3 jobs in a row waiting 10 minutes with no runner, the Router skips it and sends jobs to the next step instead. This covers outages, network trouble, and an account that hit its spend cap. A job that runs and fails doesn't count.
+If a hosted provider's runner type leaves 3 jobs in a row waiting 10 minutes with no runner, or fails them in **Set up job** before any of their steps, the Router skips it and sends jobs to the next step instead. This covers outages, network trouble, and an account that ran out of free minutes or hit its spend cap. A job that runs its steps and fails doesn't count.
 
-After 10 minutes, the Router sends one job back to try it. If a runner picks it up, the runner type is back in use. If not, the Router waits twice as long before the next try, up to an hour.
+After 10 minutes, the Router sends one job back to try it. If that job gets past setup, the runner type is back in use. If not, the Router waits twice as long before the next try, up to an hour.
 
 The Router page shows each runner type it's skipping, with a **Try again now** button for owners and admins. When no other step can take a job, the Router still sends it to the skipped runner type rather than failing the relay.
 
@@ -83,7 +83,7 @@ A hosted provider only runs jobs from repos its GitHub App can access. If its ap
 
 If a hosted provider doesn't pick a job up within a minute, the Router ends the job with a message that names the provider. Once the run finishes, it re-runs the relay, so the job goes to the next step in your runner order. The Activity page shows each of these retries. In a run with several relays, it re-runs only when one relay routed jobs and the others found no runner. Otherwise the job's message asks you to use **Re-run all jobs**.
 
-The Router then skips that provider for that repo until a later job tries it and a runner picks it up. A provider that has already run jobs in the repo gets up to 10 minutes before the Router moves the job.
+The Router then skips that provider for that repo until a later job tries it and a runner picks it up. A provider that has already run jobs in the repo gets up to 10 minutes before the Router moves the job. If it still hasn't started it by then, the Router skips the provider for that repo the same way, and only a job sent there afterward puts it back in use. Jobs that were already waiting there and start late don't count, since a provider that starts jobs one at a time can keep a few going while others wait.
 
 The Router also skips Blacksmith and Groundbox for an organization that hasn't installed their GitHub App.
 
@@ -93,7 +93,7 @@ To fix it, give the provider's GitHub App access to the repo in your GitHub sett
 
 Blacksmith lets an admin set a spend limit that blocks new jobs once it's reached. Blacksmith then fails each new job before its first step, and doesn't queue it or bill for it. When a job fails this way, the Router skips Blacksmith for your workspace and re-runs the relay once the run finishes, so the job goes to the next step in your runner order. This happens whether or not automatic retries are on, and the Activity page shows each of these retries.
 
-After 10 minutes, one job goes to Blacksmith as a test. If Blacksmith refuses it too, the wait doubles, up to an hour. Once you raise or remove the limit in Blacksmith, or its next billing period starts, the next test job goes through and Blacksmith takes jobs again. These refusals don't count against Blacksmith's health, since Blacksmith is still taking jobs.
+After 10 minutes, one job goes to Blacksmith as a test. If Blacksmith refuses it too, the wait doubles, up to an hour. Once you raise or remove the limit in Blacksmith, or its next billing period starts, the next test job goes through and Blacksmith takes jobs again. Since Blacksmith fails these jobs in setup, a few in a row also count against its health, as above.
 
 Skipping is on by default. To keep sending jobs to providers and machines however they've been doing, turn off **Skip runners that stop picking up jobs** under **Settings** on the Router page.
 

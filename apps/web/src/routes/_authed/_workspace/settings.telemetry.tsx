@@ -71,7 +71,7 @@ function TelemetrySettingsPage() {
 
   return (
     <section>
-      <PageHeader className="max-w-3xl" title="Telemetry">
+      <PageHeader title="Telemetry">
         Send traces and job logs to an OpenTelemetry endpoint, and keep job logs in your own bucket.{" "}
         <a
           href={`${DOCS_URL}/dashboard/telemetry`}
@@ -81,7 +81,7 @@ function TelemetrySettingsPage() {
           <ArrowUpRightIcon aria-hidden className="size-3" />
         </a>
       </PageHeader>
-      <div className="grid max-w-3xl gap-8">
+      <div className="grid gap-8">
         <div className="grid gap-2">
           <h2 className="text-base font-medium">OpenTelemetry endpoint</h2>
           <p className="text-sm text-muted-foreground">
