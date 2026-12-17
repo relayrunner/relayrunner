@@ -30,7 +30,7 @@ import {
 } from "../routing/usage-limits.ts";
 import { setWorkspacePlan, workspacePlan } from "../workspace-plan.ts";
 import { FEEDBACK_STATUSES, feedbackStatuses, setFeedbackStatus } from "./feedback-review.ts";
-import { syncDoneReactions } from "./slack-feedback.ts";
+import { syncStatusReactions } from "./slack-feedback.ts";
 import { type FlagPlan, planFlagChange, SetFlagArgs, writeFlag } from "./flag-admin.ts";
 import { FeedbackReplyArgs, planFeedbackReply, sendFeedbackReply } from "./feedback-reply.ts";
 
@@ -332,7 +332,7 @@ export const OPS_ACTIONS = {
     },
     async apply({ env, db, operatorId }, { ids, status, note }) {
       await setFeedbackStatus(db, ids, { status, note: note ?? null, operatorId });
-      await syncDoneReactions(env, db, ids, status);
+      await syncStatusReactions(env, db, ids, status);
       return { ids, status };
     },
   }),

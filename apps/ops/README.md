@@ -78,11 +78,11 @@ With either secret unset, nothing is sent. A routine takes up to 30 runs an hour
 
 ## Feedback in Slack
 
-New feedback posts to #relayrunner-feedback as the RelayRunner Ops Slack app's bot, and the ✅ on each message stays in step with `set_feedback_status` (`apps/api/src/operator/slack-feedback.ts`):
+New feedback posts to #relayrunner-feedback as the RelayRunner Ops Slack app's bot, and the emoji on each message stay in step with `set_feedback_status` (`apps/api/src/operator/slack-feedback.ts`):
 
-- When an operator adds ✅ to a feedback message, the feedback is marked addressed under that operator. An operator is a Slack account whose email matches a RelayRunner operator's.
-- The feedback stays addressed while any ✅ is on the message, the bot's included. Taking off the last one opens it again.
-- When `set_feedback_status` marks feedback addressed, the bot adds its ✅. Marking it open or won't fix takes the bot's ✅ back off.
+- When an operator adds ✅ to a feedback message, the feedback is marked addressed under that operator. When they add 🚫, it's marked won't fix. An operator is a Slack account whose email matches a RelayRunner operator's.
+- When one comes off, what's left decides: addressed while any ✅ remains (the bot's included), otherwise won't fix while any 🚫 remains, otherwise open.
+- `set_feedback_status` puts the bot's ✅ (addressed) or 🚫 (won't fix) on the message and takes the other one off. Opening it again takes both off.
 
 To set it up:
 

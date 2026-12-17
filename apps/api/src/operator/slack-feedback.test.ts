@@ -5,16 +5,18 @@ import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import * as testing from "../testing.ts";
 import {
-  DONE_REACTION,
   handleReaction,
   postFeedback,
-  SLACK_NOTE,
-  syncDoneReactions,
+  slackNote,
+  STATUS_REACTIONS,
+  syncStatusReactions,
   verifySlackRequest,
 } from "./slack-feedback.ts";
 
 let env: Env;
 const CHANNEL = "C0FEEDBACK";
+const DONE = STATUS_REACTIONS.addressed;
+const WONT = STATUS_REACTIONS.wont_fix;
 
 beforeAll(async () => {
   env = {
@@ -88,10 +90,10 @@ const reaction = (
   type: "reaction_added" | "reaction_removed",
   user: string,
   ts: string,
-  name = DONE_REACTION,
+  name: string = DONE,
 ) => ({ type, user, reaction: name, item: { type: "message", channel: CHANNEL, ts } });
 
-describe("✅ on a feedback ping", () => {
+describe("✅ and 🚫 on a feedback ping", () => {
   test("an operator's ✅ marks it addressed; it opens again when the last ✅ comes off", async () => {
     const op = await testing.signInOperator(env);
     const { id, ts } = await postedFeedback();
@@ -101,7 +103,7 @@ describe("✅ on a feedback ping", () => {
       ...people(op.user.email),
       "reactions.get": () => ({
         ok: true,
-        message: { reactions: left ? [{ name: DONE_REACTION, count: left }] : [] },
+        message: { reactions: left ? [{ name: DONE, count: left }] : [] },
       }),
     });
 
@@ -110,7 +112,7 @@ describe("✅ on a feedback ping", () => {
     ).toBe("addressed");
     expect(await status(id)).toMatchObject({
       status: "addressed",
-      note: SLACK_NOTE,
+      note: slackNote("addressed"),
       operatorId: op.user.id,
     });
 
@@ -150,23 +152,50 @@ describe("✅ on a feedback ping", () => {
     expect(await status(id)).toBeNull();
   });
 
-  test("set_feedback_status puts the bot's ✅ on and takes it back", async () => {
+  test("🚫 marks it won't fix; what's left decides the status when one comes off", async () => {
+    const op = await testing.signInOperator(env);
     const { id, ts } = await postedFeedback();
     const db = createDb(env.DB);
+    let left: { name: string; count: number }[] = [];
+    const slack = fakeSlack({
+      ...people(op.user.email),
+      "reactions.get": () => ({ ok: true, message: { reactions: left } }),
+    });
+    const react = (type: "reaction_added" | "reaction_removed", name: string) =>
+      handleReaction(env, db, reaction(type, "UOP", ts, name), slack.fetcher);
+
+    expect(await react("reaction_added", WONT)).toBe("wont_fix");
+    expect(await status(id)).toMatchObject({ status: "wont_fix", note: slackNote("wont_fix") });
+    expect(await react("reaction_added", DONE)).toBe("addressed");
+
+    // The ✅ comes off and a 🚫 is still there: back to won't fix.
+    left = [{ name: WONT, count: 1 }];
+    expect(await react("reaction_removed", DONE)).toBe("wont_fix");
+    left = [];
+    expect(await react("reaction_removed", WONT)).toBe("opened");
+    expect(await status(id)).toBeNull();
+  });
+
+  test("set_feedback_status puts the bot's emoji on to match and takes the other off", async () => {
+    const { id } = await postedFeedback();
+    const db = createDb(env.DB);
     const slack = fakeSlack({ "reactions.remove": () => ({ ok: false, error: "no_reaction" }) });
-    await syncDoneReactions(env, db, [id, "fb-never-posted"], "addressed", slack.fetcher);
-    await syncDoneReactions(env, db, [id], "wont_fix", slack.fetcher);
-    expect(slack.calls).toEqual([
-      { method: "reactions.add", body: { channel: CHANNEL, timestamp: ts, name: DONE_REACTION } },
-      {
-        method: "reactions.remove",
-        body: { channel: CHANNEL, timestamp: ts, name: DONE_REACTION },
-      },
-    ]);
+    const calls = () =>
+      slack.calls
+        .splice(0)
+        .map((call) => `${call.method} ${String(call.body.name)}`)
+        .sort();
+
+    await syncStatusReactions(env, db, [id, "fb-never-posted"], "addressed", slack.fetcher);
+    expect(calls()).toEqual([`reactions.add ${DONE}`, `reactions.remove ${WONT}`]);
+    await syncStatusReactions(env, db, [id], "wont_fix", slack.fetcher);
+    expect(calls()).toEqual([`reactions.add ${WONT}`, `reactions.remove ${DONE}`]);
+    await syncStatusReactions(env, db, [id], "open", slack.fetcher);
+    expect(calls()).toEqual([`reactions.remove ${WONT}`, `reactions.remove ${DONE}`]);
 
     // Without the bot set up, nothing is sent.
     const off = fakeSlack();
-    await syncDoneReactions(
+    await syncStatusReactions(
       { ...env, SLACK_BOT_TOKEN: undefined },
       db,
       [id],
