@@ -395,8 +395,6 @@ async function startAndCancel(
     const problems = leaseProblems(answer.body, leaseId);
     const b = answer.body as Record<string, unknown>;
     if (b?.customer !== ctx.customer) problems.push("customer isn't the one sent");
-    if (JSON.stringify(b?.rates) !== JSON.stringify(first.rates))
-      problems.push("rates differ from the 202's");
     if (problems.length) fail(problems.join("; "));
   });
   let cancelledAt = ctx.now();

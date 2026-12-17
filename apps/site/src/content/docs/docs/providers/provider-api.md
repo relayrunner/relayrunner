@@ -153,7 +153,6 @@ Answer within 10 seconds, before the machine boots:
   "lease_id": "lse-01jfb3xq7m9k2c4d6e8g0h1j2k",
   "customer": "cus-7f2a9c41d0b3e8a51c6f0d92",
   "status": "ended",
-  "rates": [{ "item": "machine", "rate": "example-4vcpu-ubuntu-2404", "allocated": "1" }],
   "provider_ref": "vm-8812",
   "accepted_at": "2026-12-16T18:04:12Z",
   "started_at": "2026-12-16T18:04:31Z",
