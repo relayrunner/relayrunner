@@ -76,6 +76,23 @@ To turn it on:
 
 With either secret unset, nothing is sent. A routine takes up to 30 runs an hour, so a burst past that retries with backoff. To change the routine's prompt, edit it on claude.ai. Generating a new token revokes the old one, so update the secret after you do.
 
+## Feedback in Slack
+
+New feedback posts to #relayrunner-feedback as the RelayRunner Ops Slack app's bot, and the ✅ on each message stays in step with `set_feedback_status` (`apps/api/src/operator/slack-feedback.ts`):
+
+- When an operator adds ✅ to a feedback message, the feedback is marked addressed under that operator. An operator is a Slack account whose email matches a RelayRunner operator's.
+- The feedback stays addressed while any ✅ is on the message, the bot's included. Taking off the last one opens it again.
+- When `set_feedback_status` marks feedback addressed, the bot adds its ✅. Marking it open or won't fix takes the bot's ✅ back off.
+
+To set it up:
+
+1. In the RelayRunner Ops app at api.slack.com/apps, add the bot scopes `chat:write`, `reactions:read`, `reactions:write`, `users:read` and `users:read.email`, then reinstall it.
+2. Set `SLACK_BOT_TOKEN` (the Bot User OAuth Token) and `SLACK_SIGNING_SECRET` (Basic Information) as secrets on `relayrunner-api`. `FEEDBACK_SLACK_CHANNEL` in `apps/api/wrangler.jsonc` names the channel.
+3. Invite the bot to the channel: `/invite @RelayRunner Ops`.
+4. Under Event Subscriptions, turn events on with the Request URL `https://app.relayrunner.dev/api/slack/events`, and subscribe to the bot events `reaction_added` and `reaction_removed`.
+
+Without the token, feedback goes through `FEEDBACK_SLACK_WEBHOOK_URL` as before, and nothing syncs. Feedback posted before the bot took over has no saved message, so a ✅ on it does nothing.
+
 ## Setup
 
 Add a Workers Builds trigger for `relayrunner-ops`, like the other Workers. Deploy the API first, so the auth server knows the ops resource.
