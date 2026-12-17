@@ -16,8 +16,8 @@ import {
 import { workspaceInstallationToken } from "../github/workspace-token.ts";
 import { deleteRunner } from "../github/runners-api.ts";
 import { installationRunnerScope } from "../github/installations.ts";
+import { isTakeoverRunner, takeoverRunnerName } from "../routing/labels.ts";
 import {
-  isTakeoverRunner,
   MAX_TAKEOVER_ATTEMPT,
   MAX_TAKEOVER_TRIES,
   RERUN_GIVE_UP_MS,
@@ -30,7 +30,6 @@ import {
   takenByMistakeMessage,
   takeoverMessage,
   takeoverName,
-  takeoverRunnerName,
 } from "../routing/provider-takeover.ts";
 import { mintRepoFirst } from "../routing/repo-runner.ts";
 import { missedRelay } from "../routing/retries.ts";
@@ -176,7 +175,7 @@ export class ProviderTakeover extends DurableObject<Env> {
       // A runner took it, so the provider can see the repo. One cancelled while queued says
       // nothing either way.
       if (job?.runnerName && !isSandboxProvider(work.key))
-        await router.providerPicked(work.key, work.repositoryId);
+        await router.providerPicked(work.key, work.repositoryId, work.queuedAt);
       return job ? "picked_up" : "gone";
     }
     if (work.failed) {
@@ -209,7 +208,7 @@ export class ProviderTakeover extends DurableObject<Env> {
       return "took_other";
     }
     if (ended !== "ended") return ended;
-    await router.providerMissed(key, work.repositoryId);
+    await router.providerMissed(key, work.repositoryId, slow);
     return this.toRerun(work, relay);
   }
 

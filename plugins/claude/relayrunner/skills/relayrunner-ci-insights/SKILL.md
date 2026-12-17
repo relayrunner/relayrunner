@@ -75,7 +75,7 @@ Every tool takes an optional `workspace` (id or name), needed only when the conn
 
 **"Make this job faster" / "Send these jobs to another provider."** For an auto job (one whose relay lets RelayRunner pick the runner), `get_router_settings`, then `set_job_size` with a bigger size or a `first` provider. For every job, `get_runner_order`, then `set_runner_order` with its `version`. For one repo's jobs only, pass `repository` to both: the repo gets its own order, and `use_workspace_order` undoes that. Say what you'll change and wait for the person's yes in the chat before you do it, and give the previous value from the answer so the person can ask you to undo it.
 
-**"Stop the weekly digest" / "Don't email me about offline runners."** `get_notifications`, then `set_notification` with the `type`. Emails about a workspace change one workspace at a time: pass `workspace`, and call it once per workspace the person means. They only ever change the person's own emails. To check what the Router does with hosted runners that stop picking up jobs, `get_router_settings` (`skipStalled`); `set_skip_stalled` turns it on or off.
+**"Stop the weekly digest" / "Don't email me about offline runners."** `get_notifications`, then `set_notification` with the `type`. Emails about a workspace change one workspace at a time: pass `workspace`, and call it once per workspace the person means. They only ever change the person's own emails. To check what the Router does with hosted runners that stop picking up jobs or keep failing them in setup, `get_router_settings` (`skipStalled`); `set_skip_stalled` turns it on or off.
 
 ## Good practice
 
