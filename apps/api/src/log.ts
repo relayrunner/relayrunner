@@ -80,6 +80,8 @@ const API_EVENTS = [
   "loops.contact_added",
   "loops.contact_failed",
   "evaluation.cancel_failed",
+  "feedback.slack_reaction",
+  "feedback.slack_reaction_failed",
   "evaluation.workflow_not_started",
   "evaluation.workflow_not_stopped",
   "github.enterprise_read_failed",
