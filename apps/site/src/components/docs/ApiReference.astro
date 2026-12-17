@@ -1,84 +1,560 @@
 ---
 /*
- * An interactive API reference inside the docs layout: Scalar renders an OpenAPI spec in the
- * site's colors and fonts. Client render mode so it mounts after the docs' client-side
- * navigation, not only on a full page load. Used by /docs/reference/api/routes (the agent API)
- * and /docs/providers/api (the Provider API).
+ * An API reference rendered from an OpenAPI document at build time, laid out like Stripe's: the
+ * docs sidebar becomes the API's own nav (each resource, its object and its endpoints), and the
+ * page uses the full width. Each resource opens with its endpoints as rows, then its object, then
+ * one section per endpoint with the parameters on the left and the request and response on the
+ * right. Used by /docs/reference/api/routes (the agent API) and /docs/providers/api (the Provider API).
  */
 import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
-import { ScalarComponent } from "@scalar/astro";
+import CodePanel from "./api/CodePanel.astro";
+import Fields from "./api/Fields.astro";
+import { markdown } from "@/lib/api-reference/markdown";
+import { buildReference, type Options } from "@/lib/api-reference/model";
 
 interface Props {
-  /** The OpenAPI spec to render, such as /openapi.json. */
-  spec: string;
+  doc: any;
+  /** Where the raw spec is served, such as /openapi.json. */
+  specUrl: string;
   title: string;
   description: string;
+  /** The guide this reference belongs to, linked at the top of the nav. */
+  back: { label: string; href: string };
+  options?: Options;
 }
 
-const { spec, title, description } = Astro.props;
+const { doc, specUrl, title, description, back, options } = Astro.props;
+const ref = buildReference(doc, options);
+
+const here = Astro.url.pathname.replace(/\/$/, "");
+const sidebar = [
+  { label: `← ${back.label}`, link: back.href, attrs: { "data-api": "back" } },
+  { label: "Introduction", link: `${here}#introduction`, attrs: { "data-api": "resource" } },
+  ...ref.resources.flatMap((r) => [
+    { label: r.name, link: `${here}#${r.id}`, attrs: { "data-api": "resource" } },
+    ...(r.model ? [{ label: `The ${r.model.name} object`, link: `${here}#${r.model.id}`, attrs: { "data-api": "child" } }] : []),
+    ...r.endpoints.map((e) => ({ label: e.summary, link: `${here}#${e.id}`, attrs: { "data-api": "child" } })),
+  ]),
+];
+
+const host = ref.baseUrl;
 ---
 
+<StarlightPage frontmatter={{ title, description, tableOfContents: false }} sidebar={sidebar}>
+  <div class="rr-api not-content">
+    <section id="introduction" class="api-section">
+      <div class="col-text prose" set:html={markdown(ref.description, 2)} />
+      <aside class="col-code">
+        <div class="base">
+          <div class="base-label">Base URL</div>
+          <code>{host}</code>
+        </div>
+        <a class="spec-link" href={specUrl}>OpenAPI spec (JSON)</a>
+      </aside>
+    </section>
 
-<StarlightPage
-  frontmatter={{ title, description, template: "splash" }}
->
-  <ScalarComponent
-    renderMode="client"
-    configuration={{
-      url: spec,
-      // Pinned so a new Scalar release can't change the page under us.
-      cdn: "https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.78.1",
-      theme: "none",
-      withDefaultFonts: false,
-      hideDarkModeToggle: true,
-      hideClientButton: true,
-      showDeveloperTools: "never",
-      agent: { disabled: true },
-      mcp: { disabled: true },
-      telemetry: false,
-    }}
-  />
+    {
+      ref.resources.map((r) => (
+        <>
+          <section id={r.id} class="api-section resource">
+            <div class="col-text">
+              <h2 class="resource-title">{r.name}</h2>
+              {r.description && <div class="prose" set:html={markdown(r.description)} />}
+              <ul class="routes" aria-label={`${r.name} endpoints`}>
+                {r.model && (
+                  <li>
+                    <a href={`#${r.model.id}`}>
+                      <span class="route-title">The {r.model.name} object</span>
+                      <span class="route-path">Attributes and an example</span>
+                      <svg class="chev" viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="M6 4l4 4-4 4" />
+                      </svg>
+                    </a>
+                  </li>
+                )}
+                {r.endpoints.map((e) => (
+                  <li>
+                    <a href={`#${e.id}`}>
+                      <span class="route-title">{e.summary}</span>
+                      <span class="route-path">
+                        <span class={`method m-${e.method.toLowerCase()}`}>{e.method}</span>
+                        <code>{e.path}</code>
+                      </span>
+                      <svg class="chev" viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="M6 4l4 4-4 4" />
+                      </svg>
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <aside class="col-code" />
+          </section>
+
+          {r.model && (
+            <section id={r.model.id} class="api-section">
+              <div class="col-text">
+                <h3 class="endpoint-title">The {r.model.name} object</h3>
+                {r.model.description && <div class="prose" set:html={markdown(r.model.description)} />}
+                <h4 class="block-title">Attributes</h4>
+                <Fields fields={r.model.fields} />
+              </div>
+              <aside class="col-code">
+                <div class="sticky">
+                  <CodePanel label={`The ${r.model.name} object`} code={r.model.example} />
+                </div>
+              </aside>
+            </section>
+          )}
+
+          {r.endpoints.map((e) => (
+            <section id={e.id} class="api-section">
+              <div class="col-text">
+                <h3 class="endpoint-title">{e.summary}</h3>
+                <div class="route-line">
+                  <span class={`method m-${e.method.toLowerCase()}`}>{e.method}</span>
+                  <code>{e.path}</code>
+                </div>
+                {e.description && <div class="prose" set:html={markdown(e.description)} />}
+                {e.params.map((g) => (
+                  <>
+                    <h4 class="block-title">{g.label}</h4>
+                    <Fields fields={g.fields} />
+                  </>
+                ))}
+                {e.body.length > 0 && (
+                  <>
+                    <h4 class="block-title">Body</h4>
+                    <Fields fields={e.body} />
+                  </>
+                )}
+                {e.returns && (
+                  <>
+                    <h4 class="block-title">
+                      Returns <span class="status">{e.returns.status}</span>
+                    </h4>
+                    <div class="prose" set:html={markdown(e.returns.description)} />
+                    {e.returns.fields.length > 0 && <Fields fields={e.returns.fields} />}
+                  </>
+                )}
+                {e.errors.length > 0 && (
+                  <details class="errors">
+                    <summary>Errors</summary>
+                    <ul>
+                      {e.errors.map((x) => (
+                        <li>
+                          <span class="status err">{x.status}</span>
+                          <span set:html={markdown(x.description).replace(/^<p>|<\/p>$/g, "")} />
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+              </div>
+              <aside class="col-code">
+                <div class="sticky">
+                  <CodePanel method={e.method} label={e.path} code={e.request} />
+                  {e.response && <CodePanel label={`Response ${e.response.status}`} code={e.response.example} />}
+                </div>
+              </aside>
+            </section>
+          ))}
+        </>
+      ))
+    }
+  </div>
 </StarlightPage>
 
-<script is:inline>
-  // Scalar picks light or dark from a class on <body>; follow the site's theme toggle instead.
-  (() => {
-    const sync = () => {
-      const dark = document.documentElement.dataset.theme === "dark";
-      document.body.classList.toggle("dark-mode", dark);
-      document.body.classList.toggle("light-mode", !dark);
-    };
-    sync();
-    new MutationObserver(sync).observe(document.documentElement, { attributeFilter: ["data-theme"] });
-    new MutationObserver(() => {
-      const dark = document.documentElement.dataset.theme === "dark";
-      if (document.body.classList.contains("dark-mode") !== dark) sync();
-    }).observe(document.body, { attributeFilter: ["class"] });
-  })();
+<script>
+  // Copy buttons on the code panels.
+  for (const button of document.querySelectorAll<HTMLButtonElement>(".rr-api [data-copy]")) {
+    button.addEventListener("click", async () => {
+      const code = button.closest("figure")?.querySelector("pre")?.textContent ?? "";
+      await navigator.clipboard.writeText(code);
+      button.textContent = "Copied";
+      setTimeout(() => (button.textContent = "Copy"), 1500);
+    });
+  }
+
+  // Mark the section in view in the sidebar, and keep the address on it, as Stripe does.
+  const links = new Map<string, HTMLAnchorElement>();
+  for (const a of document.querySelectorAll<HTMLAnchorElement>(".rr-sidebar a[data-api]")) {
+    const url = new URL(a.href);
+    const strip = (p: string) => p.replace(/\/$/, "");
+    if (url.hash && strip(url.pathname) === strip(location.pathname)) links.set(url.hash.slice(1), a);
+  }
+  const sections = [...document.querySelectorAll<HTMLElement>(".rr-api .api-section")];
+  let current = "";
+  const update = () => {
+    const line = 200;
+    let active = sections[0];
+    for (const s of sections) if (s.getBoundingClientRect().top <= line) active = s;
+    if (!active || active.id === current) return;
+    current = active.id;
+    for (const [id, a] of links) {
+      if (id === current) {
+        a.setAttribute("aria-current", "page");
+        const nav = a.closest(".sidebar-pane, nav");
+        const box = a.getBoundingClientRect();
+        if (nav && (box.top < 80 || box.bottom > window.innerHeight - 20)) a.scrollIntoView({ block: "nearest" });
+      } else a.removeAttribute("aria-current");
+    }
+    if (userScrolled) history.replaceState(history.state, "", `#${current}`);
+  };
+  // Only a scroll the reader makes moves the address; the first pass just marks the nav.
+  let userScrolled = false;
+  for (const type of ["wheel", "touchmove", "keydown"]) addEventListener(type, () => (userScrolled = true), { passive: true });
+  let queued = false;
+  addEventListener(
+    "scroll",
+    () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => {
+        queued = false;
+        update();
+      });
+    },
+    { passive: true },
+  );
+  update();
+  addEventListener("hashchange", update);
+  addEventListener("load", () => setTimeout(update, 50));
 </script>
 
 <style is:global>
-  /* theme: "none" leaves Scalar's colors to us: map them onto the site's tokens (tokens.css). */
-  .scalar-app {
-    --scalar-font: var(--sans);
-    --scalar-font-code: var(--mono);
-    --scalar-background-1: var(--bg);
-    --scalar-background-2: var(--bg-soft);
-    --scalar-background-3: var(--line-soft);
-    --scalar-background-accent: var(--go-soft);
-    --scalar-color-1: var(--ink);
-    --scalar-color-2: var(--ink-2);
-    --scalar-color-3: var(--mute);
-    --scalar-color-accent: var(--go-text);
-    --scalar-border-color: var(--line);
-    --scalar-color-green: var(--go-text);
-    --scalar-button-1: var(--ink);
-    --scalar-button-1-color: var(--bg);
-    --scalar-button-1-hover: var(--ink-2);
+  /* The reference uses the whole width beside the sidebar, and has no "On this page" column. */
+  :root:has(.rr-api) {
+    --sl-content-width: 100%;
   }
-  /* The "Powered by Scalar" line at the foot of Scalar's sidebar. Scalar's own .flex rule loads
-     later with the same specificity, hence !important. */
-  .scalar-app .darklight-reference {
-    display: none !important;
+  :root:has(.rr-api) .main-pane .sl-container {
+    max-width: 1440px;
+  }
+  /* not-content opts the reference out of Starlight's Markdown styles; these replace the few it needs. */
+  .rr-api :where(.prose, .desc, .values, .default) code {
+    padding: 1px 5px;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: var(--bg-soft);
+    font-family: var(--mono);
+    font-size: 0.86em;
+    overflow-wrap: anywhere;
+  }
+  .rr-api :where(.prose, .desc) a {
+    color: var(--go-text);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .rr-api :where(.prose, .desc) strong {
+    color: var(--ink);
+    font-weight: 650;
+  }
+  .rr-api .method {
+    display: inline-block;
+    min-width: 46px;
+    padding: 1px 6px;
+    border-radius: 5px;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    text-align: center;
+  }
+  .rr-api .m-get {
+    color: #2f6fda;
+    background: rgba(47, 111, 218, 0.12);
+  }
+  .rr-api .m-post {
+    color: var(--go-text);
+    background: var(--go-soft);
+  }
+  .rr-api .m-put,
+  .rr-api .m-patch {
+    color: var(--run-text);
+    background: rgba(201, 138, 18, 0.14);
+  }
+  .rr-api .m-delete {
+    color: #c93c37;
+    background: rgba(201, 60, 55, 0.12);
+  }
+  :root[data-theme="dark"] .rr-api .m-get,
+  .rr-code .m-get {
+    color: #79b8ff;
+  }
+  :root[data-theme="dark"] .rr-api .m-delete,
+  .rr-code .m-delete {
+    color: #ff7b72;
+  }
+  .rr-code .m-post {
+    color: #3fb950;
+  }
+  .rr-code .m-put,
+  .rr-code .m-patch {
+    color: #d29922;
+  }
+</style>
+
+<style>
+  .rr-api {
+    --gap: clamp(32px, 4vw, 64px);
+  }
+  .rr-api :global(:where(h2, h3, h4)) {
+    margin: 0;
+  }
+  .api-section {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--gap);
+    margin: 0;
+    padding: 48px 0;
+    border-top: 1px solid var(--line);
+    scroll-margin-top: calc(var(--sl-nav-height, 64px) + 8px);
+  }
+  #introduction .col-code {
+    align-self: start;
+    position: sticky;
+    top: calc(var(--sl-nav-height, 64px) + 24px);
+  }
+  .api-section:first-child {
+    padding-top: 8px;
+    border-top: 0;
+  }
+  .api-section.resource {
+    padding-top: 64px;
+  }
+  .api-section.resource > .col-text {
+    grid-column: 1 / -1;
+    max-width: calc(50% - var(--gap) / 2);
+  }
+  .api-section.resource > .col-code {
+    display: none;
+  }
+  .col-text > * + * {
+    margin-top: 16px;
+  }
+  .sticky {
+    position: sticky;
+    top: calc(var(--sl-nav-height, 64px) + 24px);
+  }
+  .resource-title {
+    font-size: 28px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: var(--ink);
+  }
+  .endpoint-title {
+    font-size: 22px;
+    font-weight: 650;
+    color: var(--ink);
+  }
+  .block-title {
+    margin-top: 32px !important;
+    font-size: 15px;
+    font-weight: 650;
+    color: var(--ink);
+  }
+  .block-title + :global(*) {
+    margin-top: 10px;
+  }
+  .status {
+    margin-inline-start: 6px;
+    padding: 1px 6px;
+    border-radius: 5px;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--go-text);
+    background: var(--go-soft);
+  }
+  .status.err {
+    margin: 0;
+    color: var(--mute);
+    background: var(--line-soft);
+  }
+  .route-line {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px !important;
+  }
+  .route-line code {
+    padding: 0;
+    background: none;
+    border: 0;
+    font-size: 13px;
+    color: var(--ink-2);
+  }
+  .prose {
+    font-size: 15px;
+    line-height: 1.65;
+    color: var(--ink-2);
+  }
+  .prose :global(p),
+  .prose :global(ul),
+  .prose :global(table) {
+    margin: 0;
+  }
+  .prose > :global(* + *) {
+    margin-top: 12px;
+  }
+  .prose :global(h2) {
+    margin-top: 32px;
+    font-size: 20px;
+    color: var(--ink);
+  }
+  .prose :global(h3) {
+    margin-top: 24px;
+    font-size: 17px;
+    color: var(--ink);
+  }
+  .prose :global(ul) {
+    padding-inline-start: 20px;
+  }
+  .prose :global(li + li) {
+    margin-top: 6px;
+  }
+  .prose :global(table) {
+    width: 100%;
+    font-size: 13px;
+    border-collapse: collapse;
+  }
+  .prose :global(th),
+  .prose :global(td) {
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--line);
+    text-align: left;
+  }
+
+  /* A resource's endpoints as rows, each a link to its section. */
+  .routes {
+    margin-top: 24px !important;
+    padding: 0;
+    list-style: none;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .routes li {
+    margin: 0;
+  }
+  .routes li + li {
+    border-top: 1px solid var(--line);
+  }
+  .routes a {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "title chev" "path chev";
+    align-items: center;
+    gap: 4px 16px;
+    padding: 12px 16px;
+    color: inherit;
+    text-decoration: none;
+  }
+  .routes a:hover {
+    background: var(--bg-soft);
+  }
+  .route-title {
+    grid-area: title;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .route-path {
+    grid-area: path;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    font-size: 12px;
+    color: var(--mute);
+  }
+  .route-path code {
+    overflow: hidden;
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: 12px;
+    color: var(--ink-2);
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .chev {
+    grid-area: chev;
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: var(--mute);
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .routes a:hover .chev {
+    stroke: var(--ink);
+  }
+
+  .base {
+    padding: 14px 16px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--bg-soft);
+  }
+  .base-label {
+    margin-bottom: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--mute);
+  }
+  .base code {
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: 13px;
+    word-break: break-all;
+  }
+  .spec-link {
+    display: inline-block;
+    color: var(--go-text);
+    margin-top: 12px;
+    font-size: 13px;
+  }
+
+  .errors {
+    margin-top: 24px !important;
+    border-top: 1px solid var(--line);
+    padding-top: 12px;
+  }
+  .errors summary {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .errors ul {
+    margin: 10px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .errors li {
+    display: grid;
+    grid-template-columns: 44px 1fr;
+    gap: 10px;
+    padding: 6px 0;
+    font-size: 13px;
+    color: var(--ink-2);
+  }
+
+  @media (max-width: 1100px) {
+    .api-section {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 24px;
+    }
+    .api-section.resource > .col-text {
+      max-width: none;
+    }
+    .sticky {
+      position: static;
+    }
   }
 </style>
