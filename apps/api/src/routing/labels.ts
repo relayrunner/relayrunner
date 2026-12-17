@@ -1,5 +1,5 @@
-// The labels that send a job through RelayRunner, shared by routing, the reports and the webhook
-// consumer.
+// The labels that send a job through RelayRunner, and the names of RelayRunner's own runners,
+// shared by routing, the reports and the webhook consumer.
 
 /** The `runs-on` label that routes a job through RelayRunner. */
 export const RELAYRUNNER_LABEL = "relayrunner";
@@ -8,3 +8,12 @@ export const RELAYRUNNER_LABEL = "relayrunner";
 export function usesRelayRunner(labels: string[]) {
   return labels.some((label) => label.toLowerCase() === RELAYRUNNER_LABEL);
 }
+
+// The runners that take a stuck job off a hosted provider (src/routing/provider-takeover.ts).
+const TAKEOVER_RUNNER_PREFIX = "relayrunner-move-";
+
+/** The name of the runner that takes a job over. */
+export const takeoverRunnerName = (jobId: number) => `${TAKEOVER_RUNNER_PREFIX}${jobId}`;
+
+/** Whether a runner is one a takeover registered (for this job or another). */
+export const isTakeoverRunner = (name: string) => name.startsWith(TAKEOVER_RUNNER_PREFIX);

@@ -16,7 +16,7 @@ import {
   hasSpendLimit,
   isFreeMinutesProvider,
   RETRY_RUNNERS,
-  RUNNER_KEYS,
+  isRunnerKey,
   RUNNER_LABELS,
   type RunnerKey,
 } from "./core.ts";
@@ -169,7 +169,7 @@ export function rejectUnsupportedStepFields(value: unknown, ctx: z.RefinementCtx
   steps.forEach((step: unknown, index) => {
     if (!step || typeof step !== "object") return;
     const { key, limit, spendLimit, runners } = step as Record<string, unknown>;
-    if (!(RUNNER_KEYS as readonly unknown[]).includes(key)) return;
+    if (!isRunnerKey(key)) return;
     const label = RUNNER_LABELS[key as RunnerKey];
     const flag = (field: string, message: string) =>
       ctx.addIssue({ code: "custom", path: ["steps", index, field], message });

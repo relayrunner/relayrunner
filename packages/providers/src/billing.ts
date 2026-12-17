@@ -5,10 +5,12 @@
 import type { ProviderId } from "./index.ts";
 
 export const BILLING_PROVIDER_IDS = [
+  "avrea",
   "blacksmith",
   "boat",
   "depot",
   "groundbox",
+  "jog",
   "namespace",
   "ubicloud",
   "warpbuild",
@@ -66,6 +68,16 @@ export interface BillingProviderInfo {
 }
 
 export const BILLING_PROVIDERS: Record<BillingProviderId, BillingProviderInfo> = {
+  avrea: {
+    token: "Service token",
+    tokenUrl: "https://console.avrea.com",
+    tokenHelp:
+      "As a billing admin, run `avr service-token create --name relayrunner --billing-usage`, or make an organization access token in Avrea's console with only the billing usage grant, and paste it. It starts with `avt_`.",
+    scopes: [{ scope: "billing_usage", for: "your usage and cost this billing period" }],
+    reads:
+      "Avrea's own bill for this billing period so far: runner minutes and what they cost after the free tier and credits.",
+    monthTotals: true,
+  },
   blacksmith: {
     token: "Organization token",
     tokenUrl: "https://docs.blacksmith.sh/blacksmith-cli/overview",
@@ -102,6 +114,15 @@ export const BILLING_PROVIDERS: Record<BillingProviderId, BillingProviderInfo> =
     reads:
       "Your Groundbox usage from Groundbox's own billing: minutes used this month, what each job cost, your spend, and whether Groundbox is holding jobs.",
     costOnly: true,
+  },
+  jog: {
+    token: "API token",
+    tokenUrl: "https://usejog.com/account",
+    tokenHelp:
+      "As an owner of this workspace's account on Jog, open the account's API page, create a token, and paste it. It starts with jog_pat_. Only an owner's token can read billing.",
+    reads:
+      "What Jog charged each day, each job's billed time, and your credit and free minutes left. When your Jog credit runs out, jobs go to the next step in your runner order instead of failing.",
+    githubOrganization: true,
   },
   namespace: {
     token: "Revokable token",

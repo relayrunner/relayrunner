@@ -67,6 +67,7 @@ export default defineConfig({
         ThemeSelect: "./src/components/ThemeSelect.astro",
         ThemeProvider: "./src/components/ThemeProvider.astro",
         Pagination: "./src/components/Pagination.astro",
+        MobileMenuToggle: "./src/components/MobileMenuToggle.astro",
       },
     }),
   ],

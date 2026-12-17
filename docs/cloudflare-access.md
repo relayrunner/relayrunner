@@ -83,7 +83,7 @@ Replaying acts on production. Fix the cause first, then replay what failed. An h
 
 ## Operator notices
 
-Everything the API tells operators goes to the ops Slack (`OPERATOR_SLACK_WEBHOOK_URL`, a Slack incoming webhook), the operator inbox (`OPERATOR_ALERT_EMAIL`, or `FEEDBACK_EMAIL` for feedback), or both. Both are Worker secrets set with `cf workers secrets update`. Operators can also get their own email copy of each alert in Account settings. One table, `OPERATOR_ROUTES` in `apps/api/src/operator/notify.ts`, decides where each kind goes; change a kind's line there to move it.
+Everything the API tells operators goes to the ops Slack (`OPERATOR_SLACK_WEBHOOK_URL`, a Slack incoming webhook; feedback goes to `FEEDBACK_SLACK_WEBHOOK_URL` instead when that's set), the operator inbox (`OPERATOR_ALERT_EMAIL`, or `FEEDBACK_EMAIL` for feedback), or both. All of these are Worker secrets set with `cf workers secrets update`. Operators can also get their own email copy of each alert in Account settings. One table, `OPERATOR_ROUTES` in `apps/api/src/operator/notify.ts`, decides where each kind goes; change a kind's line there to move it.
 
 | Kind                                                | Slack | Email |
 | --------------------------------------------------- | ----- | ----- |

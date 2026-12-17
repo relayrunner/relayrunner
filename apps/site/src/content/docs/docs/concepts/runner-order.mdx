@@ -95,6 +95,8 @@ A hosted provider's step, apart from RunsOn, can be capped at a monthly spend, s
 
 Namespace prices a minute in unit minutes, so a step counts its pay-as-you-go price for the runner's shape. Labels like `nscloud-ubuntu-24.04-amd64-4x16` say their shape. A runner profile (`namespace-profile-<name>`) doesn't, so its jobs count only once you connect Namespace on its provider page, which reports each profile's shape. Until then, a cap on a Namespace step doesn't count profile jobs.
 
+With Ubicloud connected on its provider page, a monthly cap on a Ubicloud step uses what Ubicloud billed the GitHub account this month when that's more than RelayRunner's own count. Ubicloud's invoice names the GitHub account on each line, so the bill covers that account's jobs, including ones you don't route, less its share of the monthly credit. It's read every hour. A one-time limit keeps RelayRunner's own count, since the invoice covers only this month.
+
 A GitHub-hosted step can have a monthly spend cap too. It uses what GitHub has billed the account for Actions this month, as GitHub's billing reports it. That covers every repo on the account, including ones you don't route, and GitHub's billing can lag behind by up to a couple of hours. If GitHub won't share the account's billing, the cap never blocks its jobs.
 
 Put another step after a capped one, such as GitHub-hosted or your machines, so jobs past the cap still have somewhere to go.

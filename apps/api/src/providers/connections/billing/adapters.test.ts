@@ -5,7 +5,9 @@ import { blacksmith } from "./blacksmith.ts";
 import { boat, boatLimits } from "./boat.ts";
 import { depot } from "./depot.ts";
 import { groundbox, groundboxAccount, parseAccount } from "./groundbox.ts";
+import { jog, jogBalance, parseBalance } from "./jog.ts";
 import { connectStream, envelope, namespace } from "./namespace.ts";
+import { avrea } from "./avrea.ts";
 import { type AdapterContext, ProviderApiError, ProviderAuthError } from "./types.ts";
 import { ubicloud } from "./ubicloud.ts";
 import { warpbuild } from "./warpbuild.ts";
@@ -299,15 +301,28 @@ describe("Ubicloud", () => {
     expect(calls).toHaveLength(1);
     expect(usage).toEqual({
       jobs: [],
-      // 3,500 runner minutes at $7.50, less the $2.50 credit, plus $0.40 of cache. Not the VM.
+      // 4,000 runner minutes at $7.90, less the $2.50 credit, plus $0.40 of cache. Not the VM.
       days: [
         {
           day: new Date("2026-11-01T00:00:00Z"),
           unit: "runner_minutes_month",
-          quantity: 3500,
-          costUsd: 5.4,
+          quantity: 4000,
+          costUsd: 5.8,
         },
       ],
+    });
+  });
+
+  test("usage also keeps the workspace's own GitHub account's share", async () => {
+    const { fetcher } = fakeFetch([json(current())]);
+    const usage = await ubicloud.usage({ ...ctx(fetcher, { project }), account: "Acme" }, window);
+    // acme's 3,500 minutes cost $7.50 of the $7.90, so it gets that share of the $2.50 credit,
+    // plus its repo's $0.40 of cache.
+    expect(usage.days[1]).toEqual({
+      day: new Date("2026-11-01T00:00:00Z"),
+      unit: "account_runner_minutes_month",
+      quantity: 3500,
+      costUsd: Math.round((7.5 - (2.5 * 7.5) / 7.9 + 0.4) * 1000) / 1000,
     });
   });
 
@@ -323,6 +338,78 @@ describe("Ubicloud", () => {
     await expect(ubicloud.usage(ctx(fetcher, { project }), window)).rejects.toThrow(
       /Billing isn't enabled/,
     );
+  });
+});
+
+describe("Avrea", () => {
+  // Shaped like a real answer, with usage lines guessed: the captured one had none yet.
+  const current = () => fixture("avrea-current-usage.json");
+  const org = "org-019a0000000070008000000000000001";
+  const self = (
+    grants = [{ resource_type: "billing_usage", resource_id: null, access_level: "read" }],
+  ) => json({ organization_id: org, api_key_id: "key-1", grants });
+
+  test("verify finds the token's organization, then reads its current usage", async () => {
+    const { fetcher, calls } = fakeFetch([self(), json(current())]);
+    expect(await avrea.verify(ctx(fetcher))).toEqual({ accountName: null });
+    expect(calls.map((call) => call.url)).toEqual([
+      "https://api.avrea.com/service-tokens/self",
+      `https://api.avrea.com/orgs/${org}/billing/current-usage`,
+    ]);
+    expect(calls[1]!.headers.get("authorization")).toBe("Bearer tok_secret");
+  });
+
+  test("usage keeps the period's minutes and its cost after credits, before tax", async () => {
+    const { fetcher } = fakeFetch([self(), json(current())]);
+    const row = { day: new Date("2026-12-01T00:00:00Z"), quantity: 4500, costUsd: 9.5 };
+    expect(await avrea.usage(ctx(fetcher), window)).toEqual({
+      jobs: [],
+      days: [
+        { ...row, unit: "runner_minutes_month" },
+        { ...row, unit: "account_runner_minutes_month" },
+      ],
+    });
+  });
+
+  test("an organization with no usage yet counts its free-tier minutes and nothing spent", async () => {
+    // Captured from a real token with only the billing_usage grant, 2026-12-16.
+    const { fetcher } = fakeFetch([self(), json(fixture("avrea-current-usage-empty.json"))]);
+    const { days } = await avrea.usage(ctx(fetcher), window);
+    expect(days[0]).toEqual({
+      day: new Date("2026-12-01T00:00:00Z"),
+      unit: "runner_minutes_month",
+      quantity: 0,
+      costUsd: 0,
+    });
+  });
+
+  test("free-tier minutes used count even without a usage line", async () => {
+    const body = fixture("avrea-current-usage-empty.json") as { data: Record<string, unknown> };
+    const { fetcher } = fakeFetch([
+      self(),
+      json({ data: { ...body.data, free_tier_minutes_remaining: 2_250 } }),
+    ]);
+    expect((await avrea.usage(ctx(fetcher), window)).days[0]!.quantity).toBe(750);
+  });
+
+  test("a token without the billing usage grant is a ProviderAuthError", async () => {
+    const { fetcher } = fakeFetch([
+      self([{ resource_type: "analytics", resource_id: null, access_level: "read" }]),
+    ]);
+    await expect(avrea.verify(ctx(fetcher))).rejects.toBeInstanceOf(ProviderAuthError);
+  });
+
+  test("Avrea's 404 for a route the token can't reach is a ProviderAuthError", async () => {
+    const { fetcher } = fakeFetch([
+      json({ organization_id: org }),
+      json({ error: "not found" }, 404),
+    ]);
+    await expect(avrea.usage(ctx(fetcher), window)).rejects.toBeInstanceOf(ProviderAuthError);
+  });
+
+  test("a personal key, which can't read /service-tokens/self, is a ProviderAuthError", async () => {
+    const { fetcher } = fakeFetch([json({ error: "forbidden" }, 403)]);
+    await expect(avrea.verify(ctx(fetcher))).rejects.toThrow(/service token/);
   });
 });
 
@@ -581,5 +668,91 @@ describe("calling fetch", () => {
     await expect(connectStream(context, "https://example.test", {})).rejects.not.toThrow(
       "Illegal invocation",
     );
+  });
+});
+
+describe("Jog", () => {
+  const jogCtx = (fetcher: typeof fetch) => ctx(fetcher, { organization: "acme" });
+
+  test("reads the balance for the workspace's account with the route version Jog asks for", async () => {
+    const { fetcher, calls } = fakeFetch([json(fixture("jog-balance.json"))]);
+    expect(await jogBalance(jogCtx(fetcher))).toEqual({
+      availableUsd: 56.21,
+      creditLineUsd: 0,
+      freeMinutes: { month: 5000, used: 4200, left: 800, pocketLeft: 750 },
+    });
+    expect(calls[0]!.url).toBe("https://usejog.com/api/orgs/acme/billing/balance");
+    expect(calls[0]!.headers.get("authorization")).toBe("Bearer tok_secret");
+    expect(calls[0]!.headers.get("jog-route-version")).toBe("1");
+  });
+
+  test("a field Jog leaves out never blocks", () => {
+    expect(parseBalance({})).toEqual({ availableUsd: null, creditLineUsd: 0, freeMinutes: null });
+    expect(parseBalance({ available: -1_000_000, creditLine: 5_000_000 }).creditLineUsd).toBe(5);
+  });
+
+  test("verify needs a billing token and names the account", async () => {
+    const { fetcher } = fakeFetch([json(fixture("jog-balance.json"))]);
+    expect(await jog.verify(jogCtx(fetcher))).toEqual({ accountName: "acme" });
+    const refused = fakeFetch([
+      json({ error: "key_not_allowed", message: "This token can't read billing." }, 403),
+    ]);
+    await expect(jog.verify(jogCtx(refused.fetcher))).rejects.toBeInstanceOf(ProviderAuthError);
+  });
+
+  test("usage reads last month's and this month's days again, and each run's billed time", async () => {
+    const urls: string[] = [];
+    const headers: Record<string, string | null> = {};
+    const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      urls.push(url);
+      headers[new URL(url).pathname] = new Headers(init?.headers).get("jog-route-version");
+      return url.includes("/billing/days")
+        ? json(fixture("jog-days.json"))
+        : json(fixture("jog-runs.json"));
+    }) as typeof fetch;
+    const usage = await jog.usage(jogCtx(fetcher), window);
+
+    const days = new URL(urls.find((u) => u.includes("/billing/days"))!);
+    expect(Object.fromEntries(days.searchParams)).toEqual({
+      from: "2026-10-01",
+      to: "2026-11-13",
+      tz: "UTC",
+    });
+    const runs = new URL(urls.find((u) => u.includes("/advice/runs"))!);
+    expect(runs.searchParams.get("until")).toBe("2026-11-13T00:00:00.000Z");
+    expect(headers).toEqual({
+      "/api/orgs/acme/billing/days": "1",
+      "/api/orgs/acme/advice/runs": "4",
+    });
+
+    expect(usage.days).toContainEqual({
+      day: new Date("2026-11-01T00:00:00Z"),
+      unit: "jobs",
+      quantity: 212,
+      costUsd: 4.18,
+    });
+    // The month so far, for the step's spend limit: November's days, not October's.
+    expect(usage.days.at(-1)).toEqual({
+      day: new Date("2026-11-01T00:00:00Z"),
+      unit: "account_runner_minutes_month",
+      quantity: 231,
+      costUsd: 4.79,
+    });
+    // Only the run charged in the window, with its billed time; its cost is before free minutes.
+    expect(usage.jobs).toEqual([
+      {
+        jobId: "31415926535",
+        runId: null,
+        repository: "acme/web",
+        jobName: "test",
+        runnerLabel: "jog-4vcpu",
+        startedAt: null,
+        finishedAt: new Date("2026-11-12T16:02:10Z"),
+        billableSeconds: 312,
+        queueSeconds: null,
+        costUsd: null,
+      },
+    ]);
   });
 });

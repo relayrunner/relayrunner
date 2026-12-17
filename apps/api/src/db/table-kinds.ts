@@ -83,6 +83,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   log_bucket: "own",
   feedback: "own",
   feedback_review: "own",
+  feedback_slack_message: "own",
   ops_audit: "own",
   ops_event_subscription: "own",
 

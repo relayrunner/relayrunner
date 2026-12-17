@@ -1242,13 +1242,28 @@ describe("Router: hosted providers that can't see the repo", () => {
     expect((await router.route({ ...groundboxJob, repositoryId: 2 })).runner).toBe(
       "groundbox-2vcpu",
     );
-    await router.providerPicked("groundbox", 1);
+    await router.providerPicked("groundbox", 1, Date.now() - 60_000);
+    expect((await router.route(groundboxJob)).runner).toBe("groundbox-2vcpu");
+  });
+
+  test("a slow start keeps skipping the repo while older jobs start, and keeps it seen", async () => {
+    await router.providerPicked("groundbox", 1, Date.now() - 60_000);
+    await router.providerMissed("groundbox", 1, true);
+    expect(await router.providerSeen("groundbox", 1)).toBe(true);
+    // A job that queued before the miss starting there doesn't end it: it was in the backlog.
+    await router.providerPicked("groundbox", 1, Date.now() - 60_000);
+    expect(await router.route(groundboxJob)).toMatchObject({
+      runner: "ubuntu-latest",
+      skipped: [{ key: "groundbox", reason: "provider_no_access", access: { cause: "slow" } }],
+    });
+    // One that queued since does.
+    await router.providerPicked("groundbox", 1, Date.now());
     expect((await router.route(groundboxJob)).runner).toBe("groundbox-2vcpu");
   });
 
   test("a provider that picked up a job of the repo is seen there until it misses again", async () => {
     expect(await router.providerSeen("groundbox", 1)).toBe(false);
-    await router.providerPicked("groundbox", 1);
+    await router.providerPicked("groundbox", 1, Date.now());
     expect(await router.providerSeen("groundbox", 1)).toBe(true);
     expect(await router.providerSeen("groundbox", 2)).toBe(false);
     await router.providerMissed("groundbox", 1);

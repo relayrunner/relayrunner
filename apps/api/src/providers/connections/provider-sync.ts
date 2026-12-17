@@ -5,12 +5,17 @@
 // failure is recorded on the connection for the dashboard rather than thrown: the next hour tries
 // again.
 import { purgeBefore } from "../../ingest/purge.ts";
-import { isBillingProvider, type BillingProviderId } from "@relayrunner/providers";
+import {
+  BILLING_PROVIDERS,
+  isBillingProvider,
+  type BillingProviderId,
+} from "@relayrunner/providers";
 import { and, eq, isNull, ne, or, type SQL } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { createDb, type Db, schema } from "../../db/index.ts";
 import type { Env } from "../../env.ts";
 import { enqueueInstallationTasks } from "../../github/installation-queue.ts";
+import { workspaceLogin } from "../../github/installations.ts";
 import { blacksmithSyncer } from "../../durable-objects/blacksmith-syncer.ts";
 import {
   type AdapterContext,
@@ -107,7 +112,15 @@ export async function syncConnection(
     const token = await connectionBearer(env, db, workspaceId, provider, connection.token, fetcher);
     const window = syncWindow(connection.syncedThrough, now);
     const usage = await ADAPTERS[provider].usage(
-      { token, options: connection.options, ...adapterTools(env, workspaceId, fetcher) },
+      {
+        token,
+        options: connection.options,
+        // A bill that names each GitHub account (Ubicloud's) keeps the workspace's own share too.
+        account: BILLING_PROVIDERS[provider].monthTotals
+          ? ((await workspaceLogin(db, workspaceId)) ?? undefined)
+          : undefined,
+        ...adapterTools(env, workspaceId, fetcher),
+      },
       window,
     );
     // The cursor moves in the same batch as the last rows it covers.

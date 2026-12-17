@@ -1,28 +1,37 @@
 import { describe, expect, test } from "vitest";
 import { FIRST_BACKOFF_MS, MAX_BACKOFF_MS, TRIAL_TIMEOUT_MS } from "./provider-health.ts";
-import { missed, missGate, takeoverMessage } from "./provider-takeover.ts";
+import { missed, missGate, pickupEnds, takeoverMessage } from "./provider-takeover.ts";
 
 describe("provider misses per repo", () => {
   test("the first miss skips the provider for the repo, and a missed trial backs off further", () => {
-    const first = missed(undefined, 0);
+    const first = missed(undefined, 0, false);
     expect(first).toEqual({
       missedAt: 0,
+      slow: false,
       retryAt: FIRST_BACKOFF_MS,
       backoffMs: FIRST_BACKOFF_MS,
       trialAt: null,
     });
     expect(missGate(first, 1)).toEqual({ cause: "missed", retryAt: FIRST_BACKOFF_MS });
-    const again = missed(first, 100);
+    const again = missed(first, 100, false);
     expect(again.backoffMs).toBe(FIRST_BACKOFF_MS * 2);
     expect(again.retryAt).toBe(100 + FIRST_BACKOFF_MS * 2);
     let state = again;
-    for (let i = 0; i < 10; i++) state = missed(state, 0);
+    for (let i = 0; i < 10; i++) state = missed(state, 0, false);
     expect(state.backoffMs).toBe(MAX_BACKOFF_MS);
+  });
+
+  test("a slow miss is ended only by a job that queued since", () => {
+    const slow = missed(undefined, 100, true);
+    expect(missGate(slow, 101)).toMatchObject({ cause: "slow" });
+    expect(pickupEnds(slow, 99)).toBe(false);
+    expect(pickupEnds(slow, 100)).toBe(true);
+    expect(pickupEnds(missed(undefined, 100, false), 99)).toBe(true);
   });
 
   test("once the wait is over one job goes as the trial, then the rest wait for it", () => {
     expect(missGate(undefined, 0)).toBe("ok");
-    const state = missed(undefined, 0);
+    const state = missed(undefined, 0, false);
     expect(missGate(state, state.retryAt)).toBe("trial");
     const out = { ...state, trialAt: state.retryAt };
     expect(missGate(out, state.retryAt + 1)).toMatchObject({ cause: "missed" });

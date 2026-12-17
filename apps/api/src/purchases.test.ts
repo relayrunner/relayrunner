@@ -9,6 +9,7 @@ import { createTestEnv } from "./testing.ts";
 const accepted = Date.parse("2026-12-15T10:00:00Z");
 const usage = {
   rate: "mock-2vcpu-linux",
+  quantity: "125",
   billedSeconds: 125,
   usageStartedAt: accepted + 5_000,
   usageEndedAt: accepted + 130_000,
@@ -21,7 +22,7 @@ const row = (requestId: string, tookJob = true, billedSeconds = usage.billedSeco
     provider: "mock",
     acceptedAt: accepted,
     createdAt: accepted + 200_000,
-    usage: { ...usage, billedSeconds },
+    usage: { ...usage, billedSeconds, quantity: String(billedSeconds) },
     tookJob,
   })!;
 

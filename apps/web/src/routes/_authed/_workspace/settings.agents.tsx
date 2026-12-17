@@ -38,7 +38,7 @@ function AgentSettingsPage() {
   const { current } = Route.useRouteContext();
   return (
     <section>
-      <PageHeader className="max-w-3xl" title="Agents">
+      <PageHeader title="Agents">
         Ask an AI agent about your runners, runs and usage. It reads only the workspaces you pick,
         and changes settings only where you allow it.{" "}
         <a
@@ -49,7 +49,7 @@ function AgentSettingsPage() {
         </a>
         .
       </PageHeader>
-      <div className="grid max-w-3xl gap-4">
+      <div className="grid gap-4">
         <ConnectGuide mcpUrl={mcpUrl} />
         <SectionBoundary>
           <SkillsCard />

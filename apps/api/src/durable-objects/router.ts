@@ -29,6 +29,12 @@ import {
   type GroundboxReading,
   readGroundboxAccount,
 } from "../providers/connections/groundbox-account.ts";
+import {
+  jogHeld,
+  jogMinutes,
+  type JogReading,
+  readJogBalance,
+} from "../providers/connections/jog-account.ts";
 import { DurableObject } from "cloudflare:workers";
 import { and, eq, isNotNull, isNull, or } from "drizzle-orm";
 import { createDb, type Db, schema } from "../db/index.ts";
@@ -126,6 +132,7 @@ import {
   APPS_TTL_MS,
   missed,
   missGate,
+  pickupEnds,
   SEEN_TTL_MS,
   seenId,
   missId,
@@ -331,6 +338,7 @@ export class Router extends DurableObject<Env> {
   private boatPublic = new Recent<string, BoatPublicRepos | null>(1_000);
   // Groundbox's account (free minutes, holds), from the workspace's connection.
   private groundbox = new Recent<string, GroundboxReading>(1_000);
+  private jog = new Recent<string, JogReading>(1_000);
   // The hosted providers whose GitHub App is installed on an org, by installation id; null when
   // GitHub couldn't say.
   private providerApps = new Recent<number, HostedProviderId[] | null>(1_000);
@@ -507,6 +515,14 @@ export class Router extends DurableObject<Env> {
         () => readGroundboxAccount(this.env, db, job.workspaceId),
         (reading) => reading.ok || reading.reason !== "read_failed",
       );
+    // The same for Jog's balance, when the workspace connected Jog.
+    const jogBalance = () =>
+      this.jog.get(
+        job.workspaceId,
+        ACCOUNT_TTL_MS,
+        () => readJogBalance(this.env, db, job.workspaceId),
+        (reading) => reading.ok || reading.reason !== "read_failed",
+      );
     // The full machines the Self-hosted steps found, if the walk got that far, to tell them when a
     // later step takes the job.
     const spilled: string[] = [];
@@ -567,26 +583,35 @@ export class Router extends DurableObject<Env> {
           SPEND_TTL_MS,
           () => accountSpend(db, job.installationId, key, Date.now(), once),
         ),
-      // Blacksmith's count only changes when the hourly sync lands; Groundbox's is read live.
-      // Checklane's and Jog's are the job's own account's, from its spend, which a minute-old read
-      // covers.
-      async (key) =>
-        key === "groundbox"
-          ? groundboxMinutes(await groundboxAccount())
-          : key === "checklane" || key === "jog"
-            ? this.spendMinutes.get(`${job.installationId}:${key}`, SPEND_TTL_MS, () =>
-                spendMinutes(db, job.installationId, key),
-              )
-            : this.freeMinutes.get(job.workspaceId, SPEND_TTL_MS, () =>
-                blacksmithMinutes(db, job.workspaceId),
-              ),
+      // Blacksmith's count only changes when the hourly sync lands; Groundbox's is read live, and
+      // so is Jog's when the workspace connected it. Checklane's, and Jog's without a connection,
+      // are the job's own account's, from its spend, which a minute-old read covers.
+      async (key) => {
+        if (key === "groundbox") return groundboxMinutes(await groundboxAccount());
+        if (key === "jog") {
+          const live = jogMinutes(await jogBalance());
+          if (live) return live;
+        }
+        if (key === "checklane" || key === "jog")
+          return this.spendMinutes.get(`${job.installationId}:${key}`, SPEND_TTL_MS, () =>
+            spendMinutes(db, job.installationId, key),
+          );
+        return this.freeMinutes.get(job.workspaceId, SPEND_TTL_MS, () =>
+          blacksmithMinutes(db, job.workspaceId),
+        );
+      },
       // Only Boat's plans cap job starts, and only its connection can say how many are left.
       async (key) =>
         key === "boat"
           ? this.boatStarts.check(() => readBoatStarts(this.env, db, job.workspaceId))
           : null,
-      // Only Groundbox's connection says when it would hold a job.
-      async (key) => (key === "groundbox" ? groundboxHeld(await groundboxAccount()) : null),
+      // Only Groundbox's and Jog's connections say when the provider wouldn't run a job.
+      async (key) =>
+        key === "groundbox"
+          ? groundboxHeld(await groundboxAccount())
+          : key === "jog"
+            ? jogHeld(await jogBalance())
+            : null,
       (key) =>
         this.checkAccess(key, job, workspace?.accountType ?? null, workspace?.accountLogin ?? null),
       // A sandbox provider takes the job once the workspace connected it, on a label made for this
@@ -1044,29 +1069,42 @@ export class Router extends DurableObject<Env> {
     return gate;
   }
 
-  /** A job of the repo waited on the provider with no runner and was taken over. */
-  async providerMissed(key: HostedProviderId, repositoryId: number): Promise<void> {
+  /**
+   * A job of the repo waited on the provider with no runner and was taken over. `slow`: the
+   * provider can see the repo, and didn't start the job within the slow-start wait.
+   */
+  async providerMissed(key: HostedProviderId, repositoryId: number, slow = false): Promise<void> {
     const id = MISS_KEY + missId(key, repositoryId);
-    const state = missed(await this.ctx.storage.get<RepoMiss>(id), Date.now());
+    const state = missed(await this.ctx.storage.get<RepoMiss>(id), Date.now(), slow);
     await this.ctx.storage.put(id, state);
-    // Its next job there gets the minute again, not the slow-start wait.
-    await this.ctx.storage.delete(SEEN_KEY + seenId(key, repositoryId));
+    // One that may not see the repo gets the minute again on its next job, not the slow-start wait.
+    if (!slow) await this.ctx.storage.delete(SEEN_KEY + seenId(key, repositoryId));
     this.log.info("provider.repo_missed", "provider missed a job of the repo", {
       provider: key,
       repositoryId,
+      slow,
       retryAt: state.retryAt,
     });
   }
 
-  /** A runner picked up a job of the repo on the provider: it can see the repo again. */
-  async providerPicked(key: HostedProviderId, repositoryId: number): Promise<void> {
+  /**
+   * A runner picked up a job of the repo on the provider that queued at `queuedAt`: it can see the
+   * repo, and a miss ends unless it was a slow one and the job queued before it (pickupEnds).
+   */
+  async providerPicked(
+    key: HostedProviderId,
+    repositoryId: number,
+    queuedAt: number,
+  ): Promise<void> {
     await this.ctx.storage.put(SEEN_KEY + seenId(key, repositoryId), Date.now());
     const id = MISS_KEY + missId(key, repositoryId);
-    if (await this.ctx.storage.delete(id))
-      this.log.info("provider.repo_recovered", "provider picked up a job of the repo again", {
-        provider: key,
-        repositoryId,
-      });
+    const state = await this.ctx.storage.get<RepoMiss>(id);
+    if (!state || !pickupEnds(state, queuedAt)) return;
+    await this.ctx.storage.delete(id);
+    this.log.info("provider.repo_recovered", "provider picked up a job of the repo again", {
+      provider: key,
+      repositoryId,
+    });
   }
 
   /** Whether the provider picked up a job of the repo within SEEN_TTL_MS, so it can see it. */

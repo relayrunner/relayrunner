@@ -1,0 +1,94 @@
+---
+/*
+ * Starlight's mobile menu button, moved out of the header into the "On this page" row, at its left.
+ * Pages without that row (no headings) keep the button at the header's right, as Starlight has it.
+ * The sidebar menu opens below the row, so the button stays in view to close it.
+ */
+import { Icon } from "@astrojs/starlight/components";
+---
+
+<button
+  popovertarget="starlight__sidebar"
+  class="sl-menu-button sl-flex md:sl-hidden print:hidden"
+>
+  <Icon name="bars" class="open-menu" />
+  <Icon name="close" class="close-menu" />
+  <span class="sr-only">{Astro.locals.t("menuButton.accessibleLabel")}</span>
+</button>
+
+<style>
+  button {
+    position: fixed;
+    z-index: var(--sl-z-index-navbar);
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+
+  button:has(~ :popover-open) .open-menu,
+  button:not(:has(~ :popover-open)) .close-menu {
+    display: none;
+  }
+
+  /* In the "On this page" row: a square button shaped like the row's toggle. */
+  :global(:root[data-has-toc]) button {
+    top: calc(var(--sl-nav-height) + (var(--sl-mobile-toc-height) - 2.125rem) / 2);
+    inset-inline-start: 1rem;
+    width: 2.125rem;
+    height: 2.125rem;
+    padding: 0;
+    border: 1px solid var(--sl-color-gray-5);
+    border-radius: 0.5rem;
+    background-color: var(--sl-color-black);
+    color: var(--sl-color-gray-2);
+  }
+  :global(:root[data-has-toc]) button:hover,
+  :global(:root[data-has-toc]) button:has(~ :popover-open) {
+    color: var(--sl-color-white);
+    border-color: var(--sl-color-gray-2);
+  }
+
+  /* No "On this page" row: Starlight's round button at the header's right. */
+  :global(:root:not([data-has-toc])) button {
+    top: calc((var(--sl-nav-height) - var(--sl-menu-button-size)) / 2);
+    inset-inline-end: var(--sl-nav-pad-x);
+    border: 0;
+    border-radius: 50%;
+    width: var(--sl-menu-button-size);
+    height: var(--sl-menu-button-size);
+    padding: 0.5rem;
+    background-color: var(--sl-color-white);
+    color: var(--sl-color-black);
+    box-shadow: var(--sl-shadow-md);
+  }
+  :global(:root[data-theme="light"]:not([data-has-toc])) button {
+    background-color: var(--sl-color-black);
+    color: var(--sl-color-white);
+  }
+</style>
+
+<style is:global>
+  body:has(#starlight__sidebar:popover-open) {
+    overflow: hidden;
+  }
+  @media (min-width: 50rem) {
+    body:has(#starlight__sidebar:popover-open) {
+      overflow: auto;
+    }
+  }
+
+  @media (max-width: 49.99rem) {
+    /* The row's toggle moves right to make room for the menu button. */
+    :root[data-has-toc] #starlight__on-this-page--mobile {
+      padding-inline-start: calc(1rem + 2.125rem + 0.5rem);
+    }
+    /* The menu opens below the row, leaving the button there to close it. */
+    :root[data-has-toc] #starlight__sidebar {
+      inset-block-start: calc(var(--sl-nav-height) + var(--sl-mobile-toc-height));
+    }
+    /* The header no longer holds the button, so it needs no room for it. */
+    :root[data-has-toc][data-has-sidebar] header.header {
+      padding-inline-end: var(--sl-nav-pad-x);
+    }
+  }
+</style>

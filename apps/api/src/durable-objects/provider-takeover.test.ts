@@ -121,7 +121,7 @@ describe("ProviderTakeover", () => {
     await takeover.start(work);
     github.workflowJobRunner.mockResolvedValue({ status: "in_progress", runnerName: "gbx-1" });
     await takeover.alarm();
-    expect(providerPicked).toHaveBeenCalledWith("groundbox", 1);
+    expect(providerPicked).toHaveBeenCalledWith("groundbox", 1, work.queuedAt);
     expect(runner.complete).not.toHaveBeenCalled();
   });
 
@@ -132,7 +132,7 @@ describe("ProviderTakeover", () => {
     expect(runner.complete).toHaveBeenCalledWith(expect.anything(), "failed", {
       error: expect.stringContaining("Groundbox didn't pick up this job within a minute"),
     });
-    expect(providerMissed).toHaveBeenCalledWith("groundbox", 1);
+    expect(providerMissed).toHaveBeenCalledWith("groundbox", 1, false);
     expect(state.data.get("phase")).toBe("rerun");
 
     // GitHub refuses a re-run while the run is still going.
@@ -199,7 +199,7 @@ describe("ProviderTakeover", () => {
     // Picked up on a later check.
     github.workflowJobRunner.mockResolvedValue({ status: "in_progress", runnerName: "gbx-1" });
     await takeover.alarm();
-    expect(providerPicked).toHaveBeenCalledWith("groundbox", 1);
+    expect(providerPicked).toHaveBeenCalledWith("groundbox", 1, queuedAt);
     expect(runner.complete).not.toHaveBeenCalled();
   });
 
@@ -211,7 +211,7 @@ describe("ProviderTakeover", () => {
     expect(runner.complete).toHaveBeenCalledWith(expect.anything(), "failed", {
       error: expect.stringContaining("Groundbox didn't start this job within 10 minutes"),
     });
-    expect(providerMissed).toHaveBeenCalledWith("groundbox", 1);
+    expect(providerMissed).toHaveBeenCalledWith("groundbox", 1, true);
     expect(state.data.get("phase")).toBe("rerun");
   });
 
@@ -354,7 +354,7 @@ describe("ProviderTakeover", () => {
 
     github.workflowJobRunner.mockResolvedValue({ status: "in_progress", runnerName: "gbx-1" });
     await takeover.alarm();
-    expect(providerPicked).toHaveBeenCalledWith("groundbox", 1);
+    expect(providerPicked).toHaveBeenCalledWith("groundbox", 1, work.queuedAt);
     expect(state.data.get("failures")).toBe(0);
 
     github.workflowJobRunner.mockRejectedValue(new Error("GitHub is down"));

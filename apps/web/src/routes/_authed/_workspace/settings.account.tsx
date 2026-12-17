@@ -51,10 +51,10 @@ function AccountSettingsPage() {
 
   return (
     <section>
-      <PageHeader className="max-w-3xl" title="Profile">
+      <PageHeader title="Profile">
         You sign in with GitHub, so your name, email and avatar come from your GitHub account.
       </PageHeader>
-      <div className="grid max-w-3xl gap-4">
+      <div className="grid gap-4">
         <Card className="py-4">
           <CardHeader className="px-4">
             <CardTitle className="flex items-center gap-3 text-sm">

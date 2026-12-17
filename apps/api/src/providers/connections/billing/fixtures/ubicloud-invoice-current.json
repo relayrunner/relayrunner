@@ -13,7 +13,7 @@
   "items": [
     {
       "resource_id": "1vaz0q3vbrpa7pkg7zbmah9csn",
-      "resource_name": "acme",
+      "resource_name": "Daily Usage 2026-11-12 (acme)",
       "location": "global",
       "resource_type": "GitHubRunnerMinutes",
       "resource_family": "premium-2",
@@ -24,7 +24,7 @@
     },
     {
       "resource_id": "1vaz0q3vbrpa7pkg7zbmah9csn",
-      "resource_name": "acme",
+      "resource_name": "Daily Usage 2026-11-11 (acme)",
       "location": "global",
       "resource_type": "GitHubRunnerMinutes",
       "resource_family": "standard-4",
@@ -34,8 +34,19 @@
       "cost": 2.5
     },
     {
-      "resource_id": "1vaz0q3vbrpa7pkg7zbmah9csn",
-      "resource_name": "acme",
+      "resource_id": "1vbz0q3vbrpa7pkg7zbmah9csn",
+      "resource_name": "Daily Usage 2026-11-12 (other-org/web)",
+      "location": "global",
+      "resource_type": "GitHubRunnerMinutes",
+      "resource_family": "standard-2",
+      "description": "standard-2 GitHub Runner",
+      "amount": 500,
+      "duration": 0,
+      "cost": 0.4
+    },
+    {
+      "resource_id": "ghrepo0q3vbrpa7pkg7zbmah9cs",
+      "resource_name": "acme/app",
       "location": "global",
       "resource_type": "GitHubCacheStorage",
       "resource_family": "standard",

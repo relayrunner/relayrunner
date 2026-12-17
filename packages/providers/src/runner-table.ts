@@ -21,21 +21,13 @@ export type TableSize = (typeof TABLE_SIZES)[number];
 // The macOS runner a row shows, where it isn't the first one the provider's catalog lists. Null
 // leaves macOS out: Runloft turns it on per account on request.
 const TABLE_MACOS: Partial<Record<ProviderId, string | null>> = {
-  luxor: "luxor-macos-26-small",
   runloft: null,
 };
 
 /**
- * A plan's allowance as the table words it: Linux minutes when the plan is a dollar amount of
- * runner time (GitHub's "$12 a month, about 2,000 Linux min" is "2,000 min a month"), and a
- * pay-as-you-go credit in dollars ("$2.50 credit a month" is "$2.50 a month").
+ * A provider's cheapest plan for real CI, trials and one-machine free tiers left out: its price,
+ * what that price includes, its free trial, and what you get without paying anything.
  */
-export const includedText = (text: string) =>
-  text
-    .replace(/^\$[\d.,]+ a month, about ([\d,]+) Linux min$/, "$1 min a month")
-    .replace(" credit", "");
-
-/** A provider's cheapest plan for real CI, trials and one-machine free tiers left out. */
 export function entryPlan(id: ProviderId) {
   const plans = providerPlans(id);
   if (!plans) return null;
@@ -43,7 +35,10 @@ export function entryPlan(id: ProviderId) {
   return {
     // GitHub's minutes come with a GitHub plan; you don't buy one for CI.
     plan: id === "github" ? "With your GitHub plan" : startsAt(plans),
-    included: includedText(plan.included),
+    // A paid plan's allowance, without "a month" since its price already says /mo.
+    includes: plan.feeUsd ? plan.included.replace(/ a month$/, "") : null,
+    trial: plans.trialDays ? `${plans.trialDays}-day free trial` : null,
+    free: plans.free ?? "None",
   };
 }
 
@@ -56,8 +51,12 @@ export interface RunnerCell {
 export interface RunnerTableRow {
   id: ProviderId;
   name: string;
+  /** The cheapest plan for real CI and what it includes: "$20/mo · 2,000 min", "Pay as you go". */
   plan: string;
-  included: string;
+  /** Its free trial, such as "7-day free trial". */
+  trial: string | null;
+  /** What you get without paying anything, recurring or once, or "None". */
+  free: string;
   /** The runner and its price for each platform and size, keyed `linux-2`, `macos`. */
   cells: Record<string, RunnerCell>;
 }
@@ -101,8 +100,9 @@ function tableRow(id: ProviderId): RunnerTableRow {
   return {
     id,
     name: PROVIDERS[id].name,
-    plan: entry?.plan ?? "—",
-    included: entry?.included ?? "—",
+    plan: entry ? [entry.plan, entry.includes].filter(Boolean).join(" · ") : "—",
+    trial: entry?.trial ?? null,
+    free: entry?.free ?? "—",
     cells,
   };
 }

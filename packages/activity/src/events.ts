@@ -229,8 +229,9 @@ export type ProviderHeld = z.infer<typeof ProviderHeld>;
 // - not_installed: the provider's GitHub App isn't installed on the job's account.
 // - missed: a job of this repo waited a minute there with no runner; `retryAt` is when the next
 //   job may try it again.
+// - slow: the provider runs this repo's jobs, but left one waiting 10 minutes without starting it.
 export const ProviderAccess = z.object({
-  cause: z.enum(["not_installed", "missed"]),
+  cause: z.enum(["not_installed", "missed", "slow"]),
   retryAt: z.number().optional(),
 });
 export type ProviderAccess = z.infer<typeof ProviderAccess>;
@@ -338,7 +339,7 @@ export const RouteWalk = z.object({
       // provider_spend_limit: when the provider first refused a job for its spend limit, and when
       // the next trial goes.
       providerSpendLimit: z.object({ at: z.number(), retryAt: z.number() }).optional(),
-      // provider_unhealthy: how many jobs in a row weren't picked up, and when the next trial goes.
+      // provider_unhealthy: how many jobs in a row didn't start, and when the next trial goes.
       unhealthy: z.object({ misses: z.number(), retryAt: z.number() }).optional(),
       // machine_unhealthy: the machines that fit but keep failing jobs in setup.
       unhealthyMachines: z.array(MachineUnhealthy).optional(),
@@ -476,6 +477,19 @@ export const ActivityEvent = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("settings.provider_spend_reset"),
     data: z.object({ ...changeData, provider: z.string(), previousUsd: z.number() }),
+  }),
+  // An owner or admin disconnected a runner cloud: its steps left the runner orders named
+  // (null is the workspace's own), `firstJobs` auto jobs stopped trying it first, and `account`
+  // says whether a token or sign-in was deleted. Past jobs and synced usage stay.
+  z.object({
+    type: z.literal("settings.provider_disconnected"),
+    data: z.object({
+      ...changeData,
+      provider: z.string(),
+      orders: z.array(z.string().nullable()),
+      firstJobs: z.number(),
+      account: z.boolean(),
+    }),
   }),
   // Whether the Router skips hosted runner types that stop picking up jobs.
   z.object({

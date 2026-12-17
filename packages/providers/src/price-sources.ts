@@ -79,7 +79,8 @@ export const PRICE_SOURCES: PriceSource[] = [
     provider: "depot",
     url: "https://depot.dev/docs/github-actions/runner-types.md",
     page: "https://depot.dev/docs/github-actions/runner-types",
-    // A table per platform: label, CPUs, ..., price a minute.
+    // A table per platform: label, CPUs, ..., price a minute. macOS 26 sets the macOS rate: it's
+    // the full 8 CPUs, where macOS 15 shows 7 at the same price.
     parse(md) {
       const perVcpu = (rate: string, label: string) => {
         const cells = tableRow(md, runnerIs(label));
@@ -89,7 +90,7 @@ export const PRICE_SOURCES: PriceSource[] = [
         perVcpu("linux", "depot-ubuntu-24.04"),
         perVcpu("arm", "depot-ubuntu-24.04-arm"),
         perVcpu("windows", "depot-windows-2025"),
-        perVcpu("macos", "depot-macos-15"),
+        perVcpu("macos", "depot-macos-26"),
       ];
     },
   },
@@ -98,7 +99,8 @@ export const PRICE_SOURCES: PriceSource[] = [
     url: "https://www.warpbuild.com/pricing.json",
     page: "https://www.warpbuild.com/pricing",
     // Every runner type with its platform, vCPUs and price; the smallest of each platform sets
-    // the rate. Arm's "xfast" types are a separate, pricier line RelayRunner doesn't price.
+    // the rate. "xfast" types are a separate, pricier line: Arm's smallest sets its per-vCPU
+    // rate, and each x64 size has its own.
     parse(json) {
       const { runners } = JSON.parse(json) as {
         runners: { runner_type: string; per_minute_usd: number; platform: string; vcpu: number }[];
@@ -110,9 +112,22 @@ export const PRICE_SOURCES: PriceSource[] = [
         if (!runner) throw new Error(`no ${platform} runner`);
         return found(rate, runner.per_minute_usd / runner.vcpu);
       };
+      const armXfast = runners
+        .filter((r) => r.platform === "linux-arm64" && r.runner_type.endsWith("-xfast"))
+        .sort((a, b) => a.vcpu - b.vcpu)[0];
+      if (!armXfast) throw new Error("no Arm xfast runner");
+      const x64Xfast = new Map<string, number>();
+      for (const runner of runners) {
+        const size = /-x64-(\d+)x-xfast$/.exec(runner.runner_type)?.[1];
+        if (runner.platform === "linux-x64" && size)
+          x64Xfast.set(`xfast-x64-${size}x`, runner.per_minute_usd);
+      }
+      if (x64Xfast.size === 0) throw new Error("no x64 xfast runner");
       return [
         smallest("linux", "linux-x64"),
         smallest("arm", "linux-arm64"),
+        found("xfast", armXfast.per_minute_usd / armXfast.vcpu),
+        ...[...x64Xfast].map(([rate, usd]) => found(rate, usd)),
         smallest("windows", "windows"),
         smallest("macos", "macos"),
       ];
@@ -144,10 +159,14 @@ export const PRICE_SOURCES: PriceSource[] = [
   },
   {
     provider: "boat",
-    url: "https://docs.boat.dev/pricing.md",
-    page: "https://docs.boat.dev/pricing",
-    // The cost per hour table: size, price an hour, CPU, RAM, disk. Each size has its own rate.
+    url: "https://docs.boat.dev/ci.md",
+    page: "https://docs.boat.dev/ci",
+    // The CI runners' Cost table: size, price a minute, CPU, RAM. Each size has its own rate.
+    // (pricing.md prices sandboxes, which cost less an hour than CI runners.)
     parse(md) {
+      const at = md.indexOf("## Cost");
+      if (at < 0) throw new Error("Cost section not found");
+      const cost = md.slice(at);
       const sizes: Record<string, string> = {
         small: "boat-small",
         default: "boat",
@@ -155,7 +174,7 @@ export const PRICE_SOURCES: PriceSource[] = [
         xlarge: "boat-xlarge",
       };
       return Object.entries(sizes).map(([size, rate]) =>
-        found(rate, dollars(tableRow(md, runnerIs(size))[1]!) / 60),
+        found(rate, dollars(tableRow(cost, runnerIs(size))[1]!)),
       );
     },
   },

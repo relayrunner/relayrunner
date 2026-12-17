@@ -33,6 +33,8 @@ The dashboard's **Runners** page shows each connected machine, the jobs running 
   sizes="(min-width: 50rem) 45rem, 100vw"
 />
 
+Until the workspace has a runner, or the Router has sent a job to a runner cloud, the sidebar marks Runners with **Set up** and the page shows the ways to add one. If you don't want a runner of your own, **Hide** takes both away. **Add runner** still has them.
+
 ## Labels
 
 Every machine has the label `self-hosted`, plus the OS and architecture its jobs run on: `macOS` or `Linux`, and `ARM64` or `X64`. A Mac that runs jobs in Linux VMs has the label `Linux`, and `macOS` too when you connect it with `--macos`. A relay's `machine` input lists the labels a machine must have, all of them:

@@ -33,10 +33,10 @@ function NotificationSettingsPage() {
 
   return (
     <section>
-      <PageHeader className="max-w-3xl" title="Email">
+      <PageHeader title="Email">
         Choose which emails you get{user ? ` at ${user.email}` : ""}. Security emails always send.
       </PageHeader>
-      <div className="grid max-w-3xl gap-4">
+      <div className="grid gap-4">
         <EmailCard title="Your account" settings={yours} />
         {operator.length > 0 && (
           <EmailCard

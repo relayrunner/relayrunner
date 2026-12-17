@@ -37,10 +37,8 @@ function PlanSettingsPage() {
 
   return (
     <section>
-      <PageHeader className="max-w-3xl" title="Plan">
-        Your workspace's plan, limits, and usage this month.
-      </PageHeader>
-      <div className="grid max-w-3xl gap-4">
+      <PageHeader title="Plan">Your workspace's plan, limits, and usage this month.</PageHeader>
+      <div className="grid gap-4">
         <Card className="py-4">
           <CardHeader className="flex flex-wrap items-center justify-between gap-3 px-4">
             <div className="grid gap-1.5">
