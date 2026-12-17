@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://relayrunner.dev/schemas/runner-prices.json",
   "title": "Runner price file",
-  "description": "List prices a CI runner service publishes on its own site, usually at /.well-known/runner-prices.json. Version 1 lists a price a minute per rate. Version 2 prices each item of a rate per unit with its shape, minimum and increment, and its api block states the Provider API facts of a provider that takes jobs through it. See https://relayrunner.dev/docs/providers/publish-prices and https://relayrunner.dev/docs/providers/price-file",
+  "description": "List prices a CI runner service publishes on its own site, usually at /.well-known/runner-prices.json. Version 1 lists a price a minute per rate. Version 2 prices each item of a rate per unit with its shape, minimum and increment, and its api block states the Provider API facts of a provider that takes jobs through it. See https://relayrunner.dev/docs/providers/publish-prices and https://relayrunner.dev/docs/providers/api#price-file",
   "oneOf": [
     {
       "$ref": "#/$defs/version1"
@@ -63,32 +63,33 @@
       "required": ["version", "prices"],
       "properties": {
         "$schema": {
-          "type": "string"
+          "type": "string",
+          "description": "https://relayrunner.dev/schemas/runner-prices.json, for your editor."
         },
         "version": {
           "const": 2,
-          "description": "The format version."
+          "description": "The format version: always 2."
         },
         "api": {
           "type": "object",
           "required": ["spec_version"],
-          "description": "For a provider that takes jobs through the Provider API. Fields it doesn't know are ignored.",
+          "description": "Your Provider API facts. RelayRunner ignores fields here it doesn't know, so a later minor version can add some.",
           "properties": {
             "spec_version": {
               "type": "string",
               "pattern": "^1\\.\\d+$",
-              "description": "The Provider API minor version you speak, such as 1.0."
+              "description": "The Provider API minor version you speak, such as 1.0. RelayRunner only sends the request fields of that minor version."
             },
             "usage_final_within_seconds": {
               "type": "integer",
               "minimum": 1,
               "maximum": 86400,
-              "description": "How long after a lease ends its usage turns final. 3600 when left out."
+              "description": "Your finality deadline: how long after a lease ends its usage turns final, 1 to 86400. 3600 when left out. A lease whose usage misses it settles at its bound."
             },
             "max_runtime_seconds": {
               "type": "integer",
               "minimum": 1,
-              "description": "The longest lease you run."
+              "description": "The longest lease you run. RelayRunner never asks for more in a start's max_runtime_seconds."
             }
           }
         },
@@ -98,9 +99,10 @@
           "items": {
             "$ref": "#/$defs/row"
           },
-          "description": "A row RelayRunner can't use, such as one with an item it doesn't route yet, is skipped on its own."
+          "description": "The rows, at least one. Each prices one item of a rate per unit. RelayRunner skips a row it can't use and reads the rest."
         }
-      }
+      },
+      "description": "Version 2 of the price file, for a provider that takes jobs through the Provider API. It says what machines you run, what each costs and how you bill it, and its api block states the Provider API facts RelayRunner needs before it calls you. No other top-level fields are allowed."
     },
     "row": {
       "type": "object",
@@ -119,21 +121,21 @@
         "rate": {
           "type": "string",
           "minLength": 1,
-          "description": "Your id for the rate. You name it in a 202 and in usage lines."
+          "description": "Your id for the rate, such as example-4vcpu-ubuntu-2404. You name it in a 202 and in usage lines. A maintainer registers your rate ids when you go live; a row with a rate id that isn't registered is skipped."
         },
         "item": {
           "type": "string",
-          "description": "What the row prices: machine, cpu or memory for compute. Open: later versions add more.",
+          "description": "What the row prices: machine (a whole machine of the row's shape), cpu (a vCPU) or memory (a GiB of memory). RelayRunner routes machine and cpu today, and picks a lease's machine from machine rows, so publish one machine row for each machine you offer. Open: a minor version can add items.",
           "examples": ["machine", "cpu", "memory"]
         },
         "basis": {
           "type": "string",
-          "description": "fixed: one unit per lease, such as a whole machine. allocated: per unit allocated, such as per vCPU.",
+          "description": "How the quantity is counted: fixed (one unit per lease, such as a whole machine) or allocated (per unit allocated to the lease, such as per vCPU). Both are routed.",
           "examples": ["fixed", "allocated"]
         },
         "unit": {
           "type": "string",
-          "description": "What price_usd is per.",
+          "description": "What price_usd is per, and it has to fit the item: machine_hour or machine_second for machine; vcpu_hour or vcpu_second for cpu; gib_hour or gib_second for memory; gib_month, gb, each and month for items RelayRunner doesn't route yet. Usage is in seconds, so an hour price is divided by 3600.",
           "examples": [
             "machine_hour",
             "machine_second",
@@ -150,18 +152,20 @@
         "price_usd": {
           "type": "string",
           "pattern": "^\\d+(\\.\\d{1,12})?$",
-          "description": "The list price of one unit in US dollars, as a decimal string."
+          "description": "The list price of one unit in US dollars, as a decimal string with at most 12 decimals, such as \"0.48\"."
         },
         "shape": {
           "type": "object",
           "additionalProperties": false,
-          "description": "The machine the rate runs, named like the start request's shape.",
+          "description": "The machine the rate runs, named like a start request's shape. A row fits a lease when it has the same os and arch and at least the cpus and memory_gib asked for; a row that leaves cpus or memory_gib out fits any amount. You serve each lease at the cheapest fitting machine row.",
           "properties": {
             "os": {
-              "type": "string"
+              "type": "string",
+              "description": "linux, windows or macos. Open: a minor version can add values."
             },
             "arch": {
-              "type": "string"
+              "type": "string",
+              "description": "x64 or arm64. Open: a minor version can add values."
             },
             "images": {
               "type": "array",
@@ -172,40 +176,43 @@
             },
             "cpus": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 1,
+              "description": "The machine's vCPUs."
             },
             "memory_gib": {
               "type": "number",
-              "minimum": 0
+              "minimum": 0,
+              "description": "The machine's memory in GiB."
             }
           }
         },
         "minimum_seconds": {
           "type": "integer",
           "minimum": 0,
-          "description": "The shortest charge. Routed rates allow at most 300."
+          "description": "The shortest time you charge for. RelayRunner routes a row only when it's at most 300."
         },
         "increment_seconds": {
           "type": "integer",
           "minimum": 1,
-          "description": "The step a charge rounds up to. Routed rates allow at most 60."
+          "description": "The step a charge rounds up to. RelayRunner routes a row only when it's at most 60."
         },
         "included": {
           "type": "string",
-          "description": "Usage included at no charge, with price_usd \"0\"."
+          "description": "Usage included at no charge, with price_usd \"0\". Reserved: RelayRunner skips these rows today."
         },
         "scope": {
           "type": "string",
-          "description": "lease (the default) or customer, for standing costs. Version 1 of the API routes lease only.",
+          "description": "What the charge belongs to: lease (one lease, the default) or customer (a standing charge, such as storage kept between leases). RelayRunner routes lease only.",
           "examples": ["lease", "customer"]
         },
         "from": {
           "type": "string",
           "format": "date",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
-          "description": "The UTC day the price starts. Leave it out for a price that applies now."
+          "description": "The UTC day the price starts, such as 2027-02-01. Leave it out for a price that applies now."
         }
-      }
+      },
+      "description": "One item of one rate, priced per unit. No other fields are allowed."
     }
   }
 }

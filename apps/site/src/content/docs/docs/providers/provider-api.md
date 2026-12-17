@@ -23,7 +23,7 @@ You also publish a version 2 price file, which says what you run, what it costs,
 The same contract is published as machine-readable files you can generate a server or tests from:
 
 - [OpenAPI 3.1 spec](https://relayrunner.dev/schemas/provider-api-v1.openapi.json) for the four endpoints, with an example of each request and answer.
-- [Price file JSON Schema](https://relayrunner.dev/schemas/runner-prices.json) for versions 1 and 2 of the price file. The [price file reference](/docs/providers/price-file) explains version 2 field by field.
+- [Price file JSON Schema](https://relayrunner.dev/schemas/runner-prices.json) for versions 1 and 2 of the price file. The [price file in the API reference](/docs/providers/api#price-file) explains version 2 field by field.
 
 For a working example, [relayrunner/mock-provider](https://github.com/relayrunner/mock-provider) implements the whole contract on Cloudflare Workers and Containers. It's the provider RelayRunner tests against, and it passes the [conformance check](#check-your-implementation).
 
@@ -89,7 +89,7 @@ Publish your rates at `/.well-known/runner-prices.json` in version 2 of the [pri
 - Each row prices one item of a rate per unit, such as a machine-hour, with the machine's shape and your minimum and increment. A routed rate's `minimum_seconds` can be at most 300, and its `increment_seconds` at most 60.
 - Publish a `machine` row for each machine you offer. RelayRunner picks a lease's machine from them.
 
-The [price file reference](/docs/providers/price-file) defines every field and lists the values RelayRunner reads today.
+The [price file in the API reference](/docs/providers/api#price-file) defines every field and lists the values RelayRunner reads today.
 
 ### Start a runner
 
