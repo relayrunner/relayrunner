@@ -3,7 +3,8 @@ import { AppError } from "@relayrunner/errors";
  * RelayRunner's MCP server, at https://agents.relayrunner.dev/mcp. Agents sign in with OAuth
  * against the dashboard (apps/api/src/auth/agent-auth.ts) and get a token for the workspaces they pick.
  * They read (tools.ts), and change routing settings where the person allows it
- * (write-tools.ts). Example prompts (prompts.ts) give clients ready-made questions.
+ * (write-tools.ts), and hand the person the dashboard page that connects a provider
+ * (setup-tools.ts). Example prompts (prompts.ts) give clients ready-made questions.
  * This Worker holds no state and no secrets: it answers each MCP request with a fresh server whose
  * tools call relayrunner-api with the agent's own token, and the API decides what that token sees.
  * The server also serves the agent skills in skills/ (skills.ts), and speaks both the 2025 protocol
@@ -23,6 +24,7 @@ import { registerPrompts } from "./prompts.ts";
 import { skillCatalog } from "./skills.ts";
 import { toolContext } from "./context.ts";
 import { registerTools } from "./tools.ts";
+import { registerSetupTools } from "./setup-tools.ts";
 import { registerWriteTools } from "./write-tools.ts";
 
 const RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource";
@@ -74,6 +76,7 @@ export default {
       const context = toolContext(api, me.agent.workspaces);
       registerTools(server, context);
       registerWriteTools(server, context);
+      registerSetupTools(server, context);
       registerPrompts(server);
       skills.attach(server);
       return server;

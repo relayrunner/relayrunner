@@ -28,6 +28,7 @@ import type { Env } from "../env.ts";
 import { clip } from "./feedback.ts";
 import { parseGithubIds, testUserIds } from "./test-accounts.ts";
 import { deliverWebhookEvents } from "./event-webhooks.ts";
+import { feedbackBot, postFeedback } from "./slack-feedback.ts";
 import { feedbackRoutine, fireRoutine, triageText } from "./feedback-routine.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
 import {
@@ -552,15 +553,19 @@ export async function handleOperatorPingBatch(
   fetcher: typeof fetch = fetch,
 ) {
   const routine = feedbackRoutine(env);
-  // Where a message goes: the triage routine for `feedback_triage`, the ops Slack for the rest when
-  // their kind goes there (notify.ts). Null when that destination isn't set up.
+  const bot = feedbackBot(env);
+  const db = createDb(env.DB);
+  // Where a message goes: the triage routine for `feedback_triage`; feedback as the Slack bot when
+  // it's set up (slack-feedback.ts), so a ✅ on it can mark it addressed; the ops Slack for the rest
+  // when their kind goes there (notify.ts). Null when that destination isn't set up.
   const deliver = (message: Exclude<OperatorPingMessage, { kind: "event_delivery" }>) => {
     if (message.kind === "feedback_triage")
       return routine ? (text: string) => fireRoutine(routine, text, fetcher) : null;
+    if (message.kind === "feedback" && bot)
+      return (text: string) => postFeedback(bot, db, message.feedbackId, text, fetcher);
     const slack = opsSlack(env, noticeKind(message));
     return slack ? (text: string) => postToWebhook(slack, text, fetcher) : null;
   };
-  const db = createDb(env.DB);
   const dashboard = dashboardUrl(env);
   let loaded: Promise<Exclusions> | undefined;
   const exclusions = () =>

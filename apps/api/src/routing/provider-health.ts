@@ -1,15 +1,18 @@
-// Skipping a hosted provider's runner type while it isn't picking up jobs, kept free of Durable
+// Skipping a hosted provider's runner type while it isn't starting jobs, kept free of Durable
 // Object APIs so it can be tested on its own.
 //
 // A runner type (a provider and one of its labels, such as depot's `depot-ubuntu-24.04`) trips
-// when its last few jobs in a workspace weren't picked up. The Router then skips that step until
-// a timer runs out, lets one job through as a trial, and clears it once a runner starts. Only
-// infra counts: a job that ran and failed says nothing about the runner's health.
+// when its last few jobs in a workspace didn't get going: no runner picked them up, or the job
+// failed in "Set up job" before any of its own steps (the provider refusing it, say, once its
+// free minutes ran out). The Router then skips that step until a timer runs out, lets one job
+// through as a trial, and clears it once a job gets past setup there. A job that ran its steps
+// and failed says nothing about the runner's health.
 //
 // The 15-minute sweep (sweepProviderHealth) reads each workspace's recent jobs on hosted provider
 // labels and hands them to the workspace's Router, which keeps the state (updateHealth).
 
-import { MISSED_AFTER_MS } from "../reports/job-sql.ts";
+import { MISSED_AFTER_MS, RUNNER_FAILED } from "../reports/job-sql.ts";
+import { isTakeoverRunner, takeoverRunnerName } from "./labels.ts";
 import { hostedProviderOf, type HostedProviderId } from "@relayrunner/providers";
 import { and, eq, gte, isNull, or, sql } from "drizzle-orm";
 import { createDb, schema } from "../db/index.ts";
@@ -17,7 +20,7 @@ import type { Env } from "../env.ts";
 import type { Unhealthy } from "./routing.ts";
 import { log } from "../log.ts";
 
-// This many jobs in a row not picked up trips a runner type.
+// This many jobs in a row that didn't get going trip a runner type.
 export const TRIP_AFTER = 3;
 // Only jobs whose outcome is this recent count toward a trip.
 export const WINDOW_MS = 30 * 60_000;
@@ -34,7 +37,7 @@ export interface LabelHealth {
   label: string;
   // When it tripped, or null once it's healthy again.
   trippedAt: number | null;
-  // How many jobs in a row weren't picked up when it tripped.
+  // How many jobs in a row didn't get going when it tripped.
   misses: number;
   // When the next trial job may go.
   retryAt: number;
@@ -50,9 +53,12 @@ export interface JobSignal {
   key: HostedProviderId;
   label: string;
   queuedAt: number;
-  // When a runner started it, or null.
+  // When a runner started it and it got past setup, or null.
   startedAt: number | null;
-  // Finished or still waiting MISSED_AFTER_MS after it queued, with no runner.
+  // When it failed in setup, before any of its own steps, or null.
+  failedAt: number | null;
+  // It failed in setup, or finished or was still waiting MISSED_AFTER_MS after it queued with no
+  // runner.
   missed: boolean;
 }
 
@@ -73,12 +79,14 @@ function append<K, V>(map: Map<K, V[]>, key: K, value: V) {
   else map.set(key, [value]);
 }
 
-// When a job's outcome was known: a runner started it, or it had waited long enough to count.
-const outcomeAt = (job: JobSignal) => job.startedAt ?? job.queuedAt + MISSED_AFTER_MS;
+// When a job's outcome was known: it got going, it failed in setup, or it had waited long enough
+// to count.
+const outcomeAt = (job: JobSignal) =>
+  job.startedAt ?? job.failedAt ?? job.queuedAt + MISSED_AFTER_MS;
 
 /**
  * The next state of every runner type with recent jobs or a state: trips one whose last TRIP_AFTER
- * outcomes were all misses, clears one a runner started a job on after it tripped, and backs off
+ * outcomes were all misses, clears one a job got going on after it tripped, and backs off
  * again when the trial job missed. Returns only the entries that changed (null: delete it).
  */
 export function updateHealth(
@@ -141,6 +149,7 @@ export function healthGate(state: LabelHealth | undefined, now: number): HealthG
 }
 
 type SweepRow = {
+  id: number;
   workspaceId: string;
   labels: string[];
   queuedAt: Date | null;
@@ -148,9 +157,15 @@ type SweepRow = {
   completedAt: Date | null;
   runnerName: string | null;
   conclusion: string | null;
+  // It failed before any of its own steps ran (RUNNER_FAILED).
+  runnerFailed: boolean | number | null;
 };
 
-/** The sweep's rows as signals: single-label jobs on a hosted provider's label. */
+/**
+ * The sweep's rows as signals: single-label jobs on a hosted provider's label. A job RelayRunner
+ * took over (src/routing/provider-takeover.ts) ran on our runner, not the provider's, so it counts
+ * by how long it waited. One a takeover's runner took in place of another job says nothing.
+ */
 export function jobSignals(rows: SweepRow[], now: number): Map<string, JobSignal[]> {
   const byWorkspace = new Map<string, JobSignal[]>();
   for (const row of rows) {
@@ -158,14 +173,19 @@ export function jobSignals(rows: SweepRow[], now: number): Map<string, JobSignal
     const [label] = row.labels;
     const key = hostedProviderOf(label);
     if (!key) continue;
+    const takeover = row.runnerName !== null && isTakeoverRunner(row.runnerName);
+    if (takeover && row.runnerName !== takeoverRunnerName(row.id)) continue;
     const queuedAt = row.queuedAt.getTime();
-    const started = row.startedAt !== null && row.runnerName !== null;
+    const ran = row.startedAt !== null && row.runnerName !== null && !takeover;
+    const failedSetup = ran && !!row.runnerFailed;
     const signal: JobSignal = {
       key,
       label,
       queuedAt,
-      startedAt: started ? row.startedAt!.getTime() : null,
-      missed: !started && (row.completedAt?.getTime() ?? now) - queuedAt >= MISSED_AFTER_MS,
+      startedAt: ran && !failedSetup ? row.startedAt!.getTime() : null,
+      failedAt: failedSetup ? (row.completedAt ?? row.startedAt!).getTime() : null,
+      missed:
+        failedSetup || (!ran && (row.completedAt?.getTime() ?? now) - queuedAt >= MISSED_AFTER_MS),
     };
     append(byWorkspace, row.workspaceId, signal);
   }
@@ -182,6 +202,7 @@ export async function sweepProviderHealth(env: Env, now = Date.now()) {
   const since = new Date(now - WINDOW_MS - MISSED_AFTER_MS);
   const rows = await db
     .select({
+      id: table.id,
       workspaceId: schema.workspace.id,
       labels: table.labels,
       queuedAt: table.queuedAt,
@@ -189,6 +210,7 @@ export async function sweepProviderHealth(env: Env, now = Date.now()) {
       completedAt: table.completedAt,
       runnerName: table.runnerName,
       conclusion: table.conclusion,
+      runnerFailed: sql<number | null>`${RUNNER_FAILED}`,
     })
     .from(table)
     .innerJoin(schema.workspace, eq(schema.workspace.installationId, table.installationId))

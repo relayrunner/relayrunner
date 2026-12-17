@@ -132,6 +132,7 @@ import {
   APPS_TTL_MS,
   missed,
   missGate,
+  pickupEnds,
   SEEN_TTL_MS,
   seenId,
   missId,
@@ -1068,29 +1069,42 @@ export class Router extends DurableObject<Env> {
     return gate;
   }
 
-  /** A job of the repo waited on the provider with no runner and was taken over. */
-  async providerMissed(key: HostedProviderId, repositoryId: number): Promise<void> {
+  /**
+   * A job of the repo waited on the provider with no runner and was taken over. `slow`: the
+   * provider can see the repo, and didn't start the job within the slow-start wait.
+   */
+  async providerMissed(key: HostedProviderId, repositoryId: number, slow = false): Promise<void> {
     const id = MISS_KEY + missId(key, repositoryId);
-    const state = missed(await this.ctx.storage.get<RepoMiss>(id), Date.now());
+    const state = missed(await this.ctx.storage.get<RepoMiss>(id), Date.now(), slow);
     await this.ctx.storage.put(id, state);
-    // Its next job there gets the minute again, not the slow-start wait.
-    await this.ctx.storage.delete(SEEN_KEY + seenId(key, repositoryId));
+    // One that may not see the repo gets the minute again on its next job, not the slow-start wait.
+    if (!slow) await this.ctx.storage.delete(SEEN_KEY + seenId(key, repositoryId));
     this.log.info("provider.repo_missed", "provider missed a job of the repo", {
       provider: key,
       repositoryId,
+      slow,
       retryAt: state.retryAt,
     });
   }
 
-  /** A runner picked up a job of the repo on the provider: it can see the repo again. */
-  async providerPicked(key: HostedProviderId, repositoryId: number): Promise<void> {
+  /**
+   * A runner picked up a job of the repo on the provider that queued at `queuedAt`: it can see the
+   * repo, and a miss ends unless it was a slow one and the job queued before it (pickupEnds).
+   */
+  async providerPicked(
+    key: HostedProviderId,
+    repositoryId: number,
+    queuedAt: number,
+  ): Promise<void> {
     await this.ctx.storage.put(SEEN_KEY + seenId(key, repositoryId), Date.now());
     const id = MISS_KEY + missId(key, repositoryId);
-    if (await this.ctx.storage.delete(id))
-      this.log.info("provider.repo_recovered", "provider picked up a job of the repo again", {
-        provider: key,
-        repositoryId,
-      });
+    const state = await this.ctx.storage.get<RepoMiss>(id);
+    if (!state || !pickupEnds(state, queuedAt)) return;
+    await this.ctx.storage.delete(id);
+    this.log.info("provider.repo_recovered", "provider picked up a job of the repo again", {
+      provider: key,
+      repositoryId,
+    });
   }
 
   /** Whether the provider picked up a job of the repo within SEEN_TTL_MS, so it can see it. */

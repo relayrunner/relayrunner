@@ -1,6 +1,6 @@
 // GET /api/providers and /api/providers/:provider (apps/api/src/reports/provider-report.ts and
 // provider-trends.ts), as the dashboard reads them. Times are epoch ms; money is estimated USD.
-import type { RatePrices } from "@relayrunner/providers";
+import type { AccountState, RatePrices } from "@relayrunner/providers";
 import type { Environment, Stat } from "./job-times.ts";
 
 /** The percentiles a provider's trend charts. */
@@ -105,4 +105,70 @@ export interface ProviderTrends {
   bucketMs: number;
   /** The busiest TREND_RUNNERS runner types, busiest first. */
   runners: TrendRunner[];
+}
+
+/**
+ * What disconnecting a provider changes in a workspace (GET and POST
+ * /api/workspaces/:id/providers/:provider/disconnect). Past jobs, reports and synced usage stay.
+ */
+export interface ProviderDisconnect {
+  provider: string;
+  /** The runner orders with a step for it: the workspace's (repository null) and repos' own. */
+  orders: {
+    repository: string | null;
+    /** Its steps there, which go. */
+    steps: number;
+    /** No step would be left on without it, so it can't go until another step is added. */
+    lastOn: boolean;
+  }[];
+  /** Auto jobs set to try it first, which go back to the order as it is. */
+  firstJobs: number;
+  /**
+   * Jobs whose relay names its labels, which the Router stops sending there. `only`: the relay
+   * names no other provider, so the job can't route until its relay changes.
+   */
+  pinnedJobs: { repository: string; workflow: string | null; job: string; only: boolean }[];
+  /** A token or sign-in RelayRunner keeps for it, which is deleted. */
+  account: boolean;
+}
+
+/** A step left in setting a provider up, in the order a person does them. */
+export type ProviderSetupStep = "install_app" | "connect_account" | "add_step";
+
+/**
+ * How far a workspace has set up one runner cloud (GET /api/workspaces/:id/provider-setup), for
+ * agents. The dashboard's provider pages work it out themselves (apps/web/src/features/provider).
+ */
+export interface ProviderSetupStatus {
+  provider: string;
+  name: string;
+  /**
+   * Its GitHub App: true when the org installed it or jobs ran there lately, false when not, null
+   * when GitHub can't say (a personal account). Absent for a provider with no app, such as Modal,
+   * which RelayRunner starts runners in itself.
+   */
+  app?: boolean | null;
+  /**
+   * The account RelayRunner reads its billing and limits through, or starts runners in: connected,
+   * rejected (the provider stopped accepting the token), or none. Absent when it has none to link.
+   */
+  account?: AccountState;
+  /** Its account links through the provider's own sign-in, besides a pasted token. */
+  signIn?: boolean;
+  /** Its steps in the workspace's runner order, 1-based. */
+  steps: number[];
+  /** Repositories whose own runner order has a step for it. */
+  repoOrders: string[];
+  /** What's left, first to last. */
+  todo: ProviderSetupStep[];
+  /** The dashboard page where a person installs its app and links its account. */
+  url: string;
+}
+
+export interface ProviderSetup {
+  /**
+   * One provider when the request named it; otherwise each provider with any part set up: its app,
+   * its account, a step in an order, or jobs there lately.
+   */
+  providers: ProviderSetupStatus[];
 }

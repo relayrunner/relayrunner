@@ -144,7 +144,11 @@ The server also offers ready-made questions as MCP prompts. In Claude Code they'
 | `get_providers`       | How each provider performed, and where the Router sent jobs                               |
 | `get_router_settings` | Auto jobs' sizes, the default size, retries, AI, stalled runners and one-time limits used |
 | `get_notifications`   | Which emails you get, and in which workspaces                                             |
+| `get_provider_setup`  | How far each runner cloud is set up, and what's left                                      |
+| `connect_provider`    | Opens a provider's page in the dashboard, where you install its app or paste its token    |
 | `send_feedback`       | Reports a bug, confusing result or missing tool to the RelayRunner team                   |
+
+When you ask an agent to connect a provider, it never asks for the token. `connect_provider` gives you a link to the provider's page in the dashboard, or asks your agent app to open it. You install the provider's GitHub App or paste its token there yourself, then tell the agent you're done. The agent can add the provider to the runner order once you agree.
 
 These change settings, with Allow changes on:
 
@@ -152,6 +156,7 @@ These change settings, with Allow changes on:
 | ------------------------------- | ----------------------------------------------------------------------- |
 | `set_runner_order`              | The providers jobs are tried on, their limits, and which are turned off |
 | `reset_provider_spend`          | Starts a provider's one-time limit over at $0                           |
+| `disconnect_provider`           | Takes a runner cloud out of every runner order and deletes its token    |
 | `set_default_size`              | The size auto jobs get unless they have their own                       |
 | `set_job_size`                  | One auto job's size and the provider it tries first                     |
 | `set_retries`                   | Automatic retries, on or off                                            |

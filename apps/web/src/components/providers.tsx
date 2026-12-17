@@ -59,6 +59,7 @@ const LOGO_PROVIDERS = [
   "homemade",
   "jog",
   "heaven",
+  "tuist",
   "bead",
 ] as const satisfies readonly ProviderId[];
 

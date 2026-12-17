@@ -44,12 +44,15 @@ export function heldText(provider: string, held: ProviderHeld | undefined): stri
 }
 
 /**
- * "Groundbox's GitHub App isn't installed on this account", or "Groundbox didn't pick up this
- * repo's last job, so its GitHub App may not have access to the repo", for a provider_no_access skip.
+ * "Groundbox's GitHub App isn't installed on this account", "Groundbox didn't start this repo's
+ * last job within 10 minutes", or "Groundbox didn't pick up this repo's last job, so its GitHub App
+ * may not have access to the repo", for a provider_no_access skip.
  */
 export function accessText(provider: string, access: ProviderAccess | undefined): string {
   if (access?.cause === "not_installed")
     return `${provider}'s GitHub App isn't installed on this account`;
+  if (access?.cause === "slow")
+    return `${provider} didn't start this repo's last job within 10 minutes`;
   return `${provider} didn't pick up this repo's last job, so its GitHub App may not have access to the repo`;
 }
 

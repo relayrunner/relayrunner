@@ -288,6 +288,11 @@ const CATALOG: Partial<Record<ProviderId, Row[]>> = {
       runners: sizes([2, 4, 8, 16, 32], (n) => `jog-max-${n}vcpu`),
     },
   ],
+  // The profiles every Tuist account starts with. https://tuist.dev/en/docs/guides/features/runners/profiles
+  tuist: [
+    { platform: "linux", runners: [{ label: "tuist-linux" }] },
+    { platform: "macos", runners: [{ label: "tuist-macos", note: "M5 Pro" }] },
+  ],
   // https://heaven.dev/docs/github-actions-runners
   heaven: [
     {

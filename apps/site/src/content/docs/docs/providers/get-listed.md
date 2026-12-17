@@ -3,6 +3,8 @@ title: Get listed
 description: Get a runner service recognized, routed to, and priced correctly.
 ---
 
+This page is for the [customer's own account](/docs/providers/overview#on-the-customers-own-account) path: your customers sign up with you, and jobs reach you through your labels and your GitHub App. To take jobs from teams without an account with you, see the [Provider API guide](/docs/providers/provider-api).
+
 Already listed? [Publish your prices](/docs/providers/publish-prices) so price changes reach everyone without a pull request.
 
 If you run a GitHub Actions runner service, or use one that shows up as **Other**, it can be listed in two ways:

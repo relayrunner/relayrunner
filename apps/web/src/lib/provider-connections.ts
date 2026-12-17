@@ -1,4 +1,5 @@
 import type { BillingProviderId } from "@relayrunner/providers";
+import type { ProviderDisconnect } from "@relayrunner/api-types";
 import { queryOptions } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 /** One provider on Settings → Providers (GET /api/providers/connections). Never the token. */
@@ -62,3 +63,25 @@ export function testConnection(provider: string) {
 export function removeConnection(provider: string) {
   return api<ProviderConnection>(`/providers/${provider}/connection`, { method: "DELETE" });
 }
+
+const disconnectPath = (workspaceId: string, provider: string) =>
+  `/workspaces/${encodeURIComponent(workspaceId)}/providers/${provider}/disconnect`;
+
+/** What disconnecting a provider would change, without changing it. */
+export function previewDisconnect(workspaceId: string, provider: string) {
+  return api<ProviderDisconnect>(disconnectPath(workspaceId, provider));
+}
+
+/** Takes a provider out of every runner order and deletes its token. Past jobs stay. */
+export function disconnectProvider(workspaceId: string, provider: string) {
+  return api<ProviderDisconnect>(disconnectPath(workspaceId, provider), {
+    method: "POST",
+    body: "{}",
+  });
+}
+
+/** Where the GitHub account's installed apps are listed, to uninstall a provider's. */
+export const githubAppsUrl = (account: { accountLogin: string; accountType: string } | undefined) =>
+  account?.accountType === "Organization"
+    ? `https://github.com/organizations/${encodeURIComponent(account.accountLogin)}/settings/installations`
+    : "https://github.com/settings/installations";

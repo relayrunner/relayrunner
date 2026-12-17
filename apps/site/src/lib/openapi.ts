@@ -375,6 +375,39 @@ export const openApi = {
         ],
       },
     ),
+    "/workspaces/{workspaceId}/providers/{provider}/disconnect": (() => {
+      const parameters = [
+        workspacePath,
+        { name: "provider", in: "path", required: true, schema: { type: "string" } },
+      ];
+      const plan = object(
+        "Where its steps are (orders, repository null for the workspace's own), auto jobs that try it first, jobs whose relay names its labels (only: no other provider), and whether a token is kept for it.",
+        {
+          provider: { type: "string" },
+          orders: list,
+          firstJobs: { type: "integer" },
+          pinnedJobs: list,
+          account: { type: "boolean" },
+        },
+      );
+      return {
+        ...read(
+          "previewProviderDisconnect",
+          "Preview disconnecting a provider",
+          "What disconnecting a runner cloud would change, without changing it.",
+          plan,
+          parameters,
+        ),
+        ...change(
+          "disconnectProvider",
+          "Disconnect a provider",
+          "Takes a runner cloud out of the workspace's runner order and every repository's own, puts auto jobs that try it first back on the order, and deletes the token or sign-in kept for it. Past jobs and synced usage stay. 409 PROVIDER_LAST_STEP while it's the only step turned on in an order. Owners and admins.",
+          {},
+          plan,
+          { method: "post", parameters },
+        ),
+      };
+    })(),
     "/workspaces/{workspaceId}/router-setup": read(
       "listWorkflows",
       "List workflows",

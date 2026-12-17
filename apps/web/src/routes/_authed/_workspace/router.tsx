@@ -333,7 +333,7 @@ function useProviderHealth(workspaceId: string) {
   return { health, tryAgain, setEnabled };
 }
 
-// Hosted runner types the Router is skipping because their last jobs weren't picked up, each with
+// Hosted runner types the Router is skipping because their last jobs didn't start, each with
 // "Try again now". Nothing when every one is healthy or skipping is off.
 function UnhealthyRunners({ health: state, editable }: { health: HealthState; editable: boolean }) {
   const [clearing, setClearing] = useState<UnhealthyRunner | null>(null);
@@ -369,7 +369,7 @@ function UnhealthyRunners({ health: state, editable }: { health: HealthState; ed
               .
             </span>{" "}
             <span className="text-muted-foreground">
-              The last {runner.misses} jobs on it weren't picked up.{" "}
+              The last {runner.misses} jobs on it didn't start.{" "}
               {runner.retryAt > Date.now()
                 ? `The Router tries it again at ${clock(runner.retryAt)}.`
                 : "The Router sends it the next job to see if it's back."}
@@ -431,7 +431,7 @@ function SkipUnhealthyToggle({
       <span className="grid gap-1">
         <span className="font-medium">Skip runners that stop picking up jobs</span>
         <span className="text-muted-foreground">
-          When 3 jobs in a row on a hosted provider's runner wait 10 minutes and none starts, or a
+          When 3 jobs in a row on a hosted provider's runner wait 10 minutes or fail in setup, or a
           machine's jobs keep failing in setup (such as with a full disk), the Router sends jobs to
           the next step until that runner works again. Turn this off to keep sending jobs there.
         </span>

@@ -29,6 +29,7 @@ export const PROVIDER_IDS = [
   "homemade",
   "jog",
   "heaven",
+  "tuist",
   "bead",
   "github",
   "cloudflare",
@@ -341,6 +342,18 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     docsUrl: "https://heaven.dev/docs/github-actions-runners",
     hidden: true,
   },
+  tuist: {
+    name: "Tuist",
+    summary:
+      "Apple silicon macOS and Linux x64 runners for GitHub Actions, next to Tuist's build cache, billed per minute.",
+    labels: "tuist-<profile>, such as tuist-macos or tuist-linux",
+    example: "tuist-macos",
+    setup:
+      "Create a Tuist organization at tuist.dev, install the Tuist GitHub App on your GitHub organization from its Integrations tab, and connect a Tuist project to the repository. Every organization starts with the tuist-macos and tuist-linux profiles.",
+    dashboardUrl: "https://tuist.dev",
+    docsUrl: "https://tuist.dev/en/docs/guides/features/runners/ci-providers/github-actions",
+    hidden: true,
+  },
   bead: {
     name: "bead",
     summary:
@@ -433,6 +446,7 @@ export const HOSTED_PROVIDER_IDS = [
   "homemade",
   "jog",
   "heaven",
+  "tuist",
   "bead",
 ] as const satisfies readonly ProviderId[];
 
@@ -492,6 +506,7 @@ export const APP_SLUG_PATTERNS: Record<HostedProviderId, RegExp> = {
   homemade: /homemade/,
   jog: /jog/,
   heaven: /heaven/,
+  tuist: /tuist/,
   bead: /bead-run-ci/,
 };
 
@@ -514,7 +529,8 @@ export const SKIPS_PUBLIC_REPOS: readonly HostedProviderId[] = ["boat", "berrybo
  * https://docs.starsling.dev, https://monkci.com/docs/quickstart,
  * https://latchkey.dev/documentation/install-the-github-app,
  * https://docs.berrybox.io/docs/getting-started/availability, https://lizard.build/ci,
- * https://flamewill.com/docs/, https://docs.homemade.dev/ci-runners
+ * https://flamewill.com/docs/, https://docs.homemade.dev/ci-runners,
+ * https://tuist.dev/en/docs/guides/features/runners/ci-providers/github-actions
  */
 export const SKIPS_PERSONAL_ACCOUNTS: readonly HostedProviderId[] = [
   "starsling",
@@ -524,6 +540,7 @@ export const SKIPS_PERSONAL_ACCOUNTS: readonly HostedProviderId[] = [
   "lizard",
   "flamewill",
   "homemade",
+  "tuist",
 ];
 
 /** The hosted providers whose GitHub App is among these installed app slugs. */
@@ -655,3 +672,4 @@ export {
   twoVcpuMinute,
 } from "./plans.ts";
 export { isSandboxProvider, SANDBOX_PROVIDER_IDS, type SandboxProviderId } from "./sandbox-ids.ts";
+export { type AccountState, type SetupFacts, type SetupParts, setupParts } from "./setup.ts";

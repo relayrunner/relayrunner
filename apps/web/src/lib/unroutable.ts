@@ -42,7 +42,7 @@ const ROUTING_REASONS: Record<SkipReason | "not_in_order", string> = {
   not_provider_label: "label isn't the provider's",
   minutes_limit: "over the minutes limit",
   minutes_runway: "minutes running out",
-  provider_unhealthy: "not picking up jobs",
+  provider_unhealthy: "not starting jobs",
   spend_limit: "over the spend limit",
   start_limit: "out of job starts",
   provider_held: "provider would hold it",

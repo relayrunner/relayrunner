@@ -1738,6 +1738,21 @@ export const feedbackReview = sqliteTable("feedback_review", {
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
 });
 
+// The Slack message each piece of feedback was posted as, when the RelayRunner Ops bot posted it
+// (src/operator/slack-feedback.ts), so a ✅ on that message can mark the feedback addressed and
+// set_feedback_status can add or take back the bot's ✅. Feedback posted through the webhook has none.
+export const feedbackSlackMessage = sqliteTable(
+  "feedback_slack_message",
+  {
+    feedbackId: text("feedback_id")
+      .primaryKey()
+      .references(() => feedback.id, { onDelete: "cascade" }),
+    channel: text("channel").notNull(),
+    ts: text("ts").notNull(),
+  },
+  (table) => [uniqueIndex("feedback_slack_message_ts_idx").on(table.channel, table.ts)],
+);
+
 // Webhook subscriptions to the operator MCP server's events (MCP Events extension, webhook mode;
 // src/operator/event-webhooks.ts). The id is derived from (operator, url, name, arguments), so
 // subscribing again refreshes the same row. The signing secret is sealed like provider tokens.

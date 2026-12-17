@@ -465,6 +465,34 @@ describe("setup status", () => {
       });
     expect(await read()).toEqual({ runners: true, routed: true });
   });
+
+  test("counts a runner cloud the Router sent a job to as a runner", async () => {
+    const { cookie } = await signIn();
+    const { workspace, cookie: jar } = await createWorkspace(cookie, "Cloud", "setup-cloud");
+    const read = async () => (await call("/workspaces/current/setup", jar)).json();
+    const decide = (runId: number, step: string | null) =>
+      createDb(env.DB)
+        .insert(schema.routeDecision)
+        .values({
+          workspaceId: workspace.id,
+          repositoryId: 1,
+          runId,
+          runAttempt: 1,
+          step,
+          skipped: [],
+          notInOrder: [],
+          machine: [],
+          github: ["ubuntu-latest"],
+        });
+
+    // GitHub's own runners, or nothing that fit, aren't a runner the workspace set up.
+    await decide(1, "github");
+    await decide(2, null);
+    expect(await read()).toEqual({ runners: false, routed: true });
+
+    await decide(3, "namespace");
+    expect(await read()).toEqual({ runners: true, routed: true });
+  });
 });
 
 describe("skipping runners that stop picking up jobs", () => {
@@ -527,6 +555,171 @@ describe("skipping runners that stop picking up jobs", () => {
     const member = await testing.joinWorkspace(env, workspace.id, "member");
     const denied = await request(`${workspace.id}/spend-totals/depot/reset`, member.cookie, "POST");
     expect(denied.status).toBe(403);
+  });
+
+  test("an owner disconnects a provider: orders, first picks and token go, history stays", async () => {
+    const { cookie } = await signIn();
+    const { workspace, cookie: jar } = await createWorkspace(cookie, "Unplug", "disconnect");
+    const id = workspace.id;
+    const steps = [{ key: "depot" }, { key: "github" }, { key: "depot", skipped: true }];
+    await request(`${id}/runner-order`, jar, "PUT", { steps });
+    const now = Date.now();
+    await env.DB.batch([
+      env.DB.prepare(
+        "insert into repo_runner_order (workspace_id, repository_id, repository, runner_order, updated_at) values (?, 7, 'acme/app', ?, ?)",
+      ).bind(id, JSON.stringify({ steps: [{ key: "machine" }, { key: "depot" }] }), now),
+      env.DB.prepare(
+        "insert into auto_job (workspace_id, repository_id, repository, workflow_path, relay_job, first, last_seen_at) values (?, 7, 'acme/app', 'ci.yml', 'relay-test', 'depot', ?)",
+      ).bind(id, now),
+      env.DB.prepare(
+        `insert into auto_job (workspace_id, repository_id, repository, workflow_path, relay_job, pinned, last_seen_at) values (?, 7, 'acme/app', 'ci.yml', 'relay-build', '["depot"]', ?)`,
+      ).bind(id, now),
+      env.DB.prepare(
+        "insert into provider_daily_usage (workspace_id, provider, day, unit, quantity, synced_at) values (?, 'depot', ?, 'billable_minutes', 12, ?)",
+      ).bind(id, now, now),
+    ]);
+
+    const preview = await request(`${id}/providers/depot/disconnect`, jar);
+    const plan = {
+      provider: "depot",
+      orders: [
+        { repository: null, steps: 2, lastOn: false },
+        { repository: "acme/app", steps: 1, lastOn: false },
+      ],
+      firstJobs: 1,
+      pinnedJobs: [{ repository: "acme/app", workflow: null, job: "relay-build", only: true }],
+      account: false,
+    };
+    expect(await preview.json()).toEqual(plan);
+
+    // Members can look, but only owners and admins disconnect.
+    const member = await testing.joinWorkspace(env, id, "member");
+    expect((await request(`${id}/providers/depot/disconnect`, member.cookie)).status).toBe(200);
+    expect((await request(`${id}/providers/depot/disconnect`, member.cookie, "POST")).status).toBe(
+      403,
+    );
+
+    const done = await request(`${id}/providers/depot/disconnect`, jar, "POST");
+    expect(await done.json()).toEqual(plan);
+    const order = await (await request(`${id}/runner-order`, jar)).json();
+    expect(order).toMatchObject({ order: { steps: [{ key: "github" }] } });
+    const repoOrder = await env.DB.prepare(
+      "select runner_order from repo_runner_order where workspace_id = ?",
+    )
+      .bind(id)
+      .first<{ runner_order: string }>();
+    expect(JSON.parse(repoOrder!.runner_order)).toEqual({ steps: [{ key: "machine" }] });
+    const first = await env.DB.prepare(
+      "select count(*) as n from auto_job where workspace_id = ? and first = 'depot'",
+    )
+      .bind(id)
+      .first<{ n: number }>();
+    expect(first!.n).toBe(0);
+    const usage = await env.DB.prepare(
+      "select count(*) as n from provider_daily_usage where workspace_id = ?",
+    )
+      .bind(id)
+      .first<{ n: number }>();
+    expect(usage!.n).toBe(1);
+    const logged = await env.DB.prepare(
+      "select data from activity_event where workspace_id = ? and type = 'settings.provider_disconnected'",
+    )
+      .bind(id)
+      .first<{ data: string }>();
+    expect(JSON.parse(logged!.data)).toMatchObject({
+      provider: "depot",
+      orders: [null, "acme/app"],
+      firstJobs: 1,
+      account: false,
+    });
+
+    // GitHub-hosted and self-hosted aren't providers to disconnect.
+    expect((await request(`${id}/providers/github/disconnect`, jar, "POST")).status).toBe(404);
+  });
+
+  test("a provider that's the only step turned on can't be disconnected", async () => {
+    const { cookie } = await signIn();
+    const { workspace, cookie: jar } = await createWorkspace(cookie, "Only", "disconnect-only");
+    const steps = [{ key: "depot" }, { key: "github", skipped: true }];
+    await request(`${workspace.id}/runner-order`, jar, "PUT", { steps });
+    const refused = await request(`${workspace.id}/providers/depot/disconnect`, jar, "POST");
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({
+      error: { code: "PROVIDER_LAST_STEP", details: { orders: [null] } },
+    });
+    const order = await (await request(`${workspace.id}/runner-order`, jar)).json();
+    expect(order).toMatchObject({ order: { steps } });
+  });
+
+  test("provider setup lists what's left for each provider with the page that finishes it", async () => {
+    const { cookie, user } = await signIn();
+    const { workspace, cookie: jar } = await createWorkspace(cookie, "Setup", "provider-setup");
+    const id = workspace.id;
+    await request(`${id}/runner-order`, jar, "PUT", {
+      steps: [{ key: "github" }, { key: "blacksmith" }],
+    });
+    const now = Date.now();
+    await env.DB.batch([
+      env.DB.prepare(
+        "insert into repo_runner_order (workspace_id, repository_id, repository, runner_order, updated_at) values (?, 7, 'acme/app', ?, ?)",
+      ).bind(id, JSON.stringify({ steps: [{ key: "runs-on" }] }), now),
+      env.DB.prepare(
+        "insert into provider_connection (workspace_id, provider, token, token_hint, options, failure, created_at, updated_at) values (?, 'depot', 'v1.x.y', 'abcd', '{}', 'token_rejected', ?, ?)",
+      ).bind(id, now, now),
+    ]);
+    const url = (provider: string) =>
+      `https://app.relayrunner.dev/providers/${provider}?view=connection&workspace=${id}&for=${user.id}`;
+
+    const all = await request(`${id}/provider-setup`, jar);
+    expect(all.status).toBe(200);
+    // A personal account: GitHub can't say which apps it installed.
+    expect(await all.json()).toEqual({
+      providers: [
+        {
+          provider: "blacksmith",
+          name: "Blacksmith",
+          app: null,
+          account: "none",
+          steps: [2],
+          repoOrders: [],
+          todo: ["connect_account"],
+          url: url("blacksmith"),
+        },
+        {
+          provider: "depot",
+          name: "Depot",
+          app: null,
+          account: "rejected",
+          steps: [],
+          repoOrders: [],
+          todo: ["connect_account", "add_step"],
+          url: url("depot"),
+        },
+        {
+          provider: "runs-on",
+          name: "RunsOn",
+          app: null,
+          steps: [],
+          repoOrders: ["acme/app"],
+          todo: [],
+          url: url("runs-on"),
+        },
+      ],
+    });
+
+    // One provider, set up or not; nothing for runners with nothing to connect.
+    const one = await request(`${id}/provider-setup?provider=warpbuild`, jar);
+    expect(await one.json()).toMatchObject({
+      providers: [
+        { provider: "warpbuild", account: "none", todo: ["connect_account", "add_step"] },
+      ],
+    });
+    const github = await request(`${id}/provider-setup?provider=github`, jar);
+    expect(await github.json()).toEqual({ providers: [] });
+
+    // Any member can look.
+    const member = await testing.joinWorkspace(env, id, "member");
+    expect((await request(`${id}/provider-setup`, member.cookie)).status).toBe(200);
   });
 
   test("AI is on by default, an owner turns it off, and members can't change it", async () => {

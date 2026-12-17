@@ -78,12 +78,12 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
       { name: "Startup", feeUsd: 200, included: "20,000 min a month" },
       { name: "Business", feeUsd: null, included: "Custom" },
     ],
-    note: "Paid plans start with a 7-day trial. Developer is for 1 user. Concurrency is unlimited on every plan.",
+    note: "No free tier: paid plans start with a 7-day trial, and minutes come only with a plan. Developer is for 1 user. Concurrency is unlimited on every plan.",
     platforms: ["x64", "arm", "mac", "win"],
     connectUrl: "https://depot.dev/sign-up",
     trialDays: 7,
     source: "https://depot.dev/pricing",
-    checked: "2026-11-29",
+    checked: "2026-12-17",
   },
   namespace: {
     plans: [
@@ -157,12 +157,12 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
       { name: "Max", feeUsd: 100, included: "20,000 min a month" },
       { name: "Custom", feeUsd: null, included: "Custom" },
     ],
-    note: "Builds stop when the trial ends, and on a paid plan once its included minutes are used, unless you upgrade. Pro shows $25 struck through next to $20, so $20 may be an offer. Users are unlimited. GitHub organizations only.",
+    note: "The free plan is a 14-day trial, not a monthly allowance: builds stop when it ends or its minutes run out, unless you upgrade. On Pro and Max, jobs keep running past the included minutes and the rest is billed as extra usage. Pro shows $25 struck through next to $20, so $20 may be an offer. Users are unlimited. GitHub organizations only.",
     platforms: ["x64"],
     connectUrl: "https://app.monkci.com",
     trialDays: 14,
     source: "https://monkci.com/pricing",
-    checked: "2026-11-29",
+    checked: "2026-12-17",
   },
   runloft: {
     plans: [{ name: "Pay as you go", feeUsd: 0, included: "3,000 Linux min a month" }],
@@ -196,12 +196,12 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
       { name: "Enterprise", feeUsd: null, included: "Custom", limits: "Custom" },
     ],
     limitsLabel: "Jobs at once, repos, seats",
-    note: "Launch has a 30-day trial. Minutes count as latchkey-small minutes. Extra seats are $5 each. GitHub organizations only.",
+    note: "No free tier: new accounts get a 30-day trial on Launch with no card, then need a plan, and minutes come only with a plan. Minutes count as latchkey-small minutes. Extra seats are $5 each. GitHub organizations only.",
     platforms: ["x64"],
     connectUrl: "https://github.com/apps/latchkey-app",
     trialDays: 30,
     source: "https://latchkey.dev/pricing",
-    checked: "2026-11-29",
+    checked: "2026-12-17",
   },
   berrybox: {
     plans: [
@@ -436,6 +436,30 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     source: "https://heaven.dev/pricing",
     checked: "2026-12-16",
   },
+  tuist: {
+    plans: [
+      {
+        name: "Air",
+        feeUsd: 0,
+        included: "100 macOS and 2,500 Linux min a month",
+        limits:
+          "Stops at the free minutes, with no card. 2 macOS jobs and 16 vCPU on Linux at once",
+      },
+      {
+        name: "Pro",
+        feeUsd: 0,
+        included: "100 macOS and 2,500 Linux min a month",
+        limits:
+          "Then per minute: from $0.05 on macOS and $0.001 on Linux. 6 macOS jobs and 64 vCPU on Linux at once to start, growing with use",
+      },
+    ],
+    note: "macOS and Linux have separate free minutes. Linux minutes count on a 2 vCPU · 8 GB runner, so a bigger one uses them faster. Billed per minute of job time; booting and cleanup are free. 100 GB of cache volumes free, then $0.10 per GB-month. Runners take labels from profiles, tuist-macos (8 vCPU, M5 Pro, Xcode picked on the profile) and tuist-linux (2 vCPU, Ubuntu 24.04) to start; other sizes are profiles you make. An account can resize its default profiles, so these prices assume the default sizes. Apple silicon macOS and Linux x64, for GitHub organizations only.",
+    platforms: ["x64", "mac"],
+    connectUrl: "https://tuist.dev",
+    free: "100 macOS and 2,500 Linux min a month",
+    source: "https://tuist.dev/pricing",
+    checked: "2026-12-17",
+  },
   bead: {
     plans: [{ name: "Pay as you go", feeUsd: 0, included: "None", limits: "Needs prepaid credit" }],
     note: "Billed per second from prepaid credit, with no minimum per job; RAM and disk are included in the per-vCPU price. A job starts once the organization's credit covers its full time limit. Linux x64 only, for organizations and personal accounts.",
@@ -491,6 +515,8 @@ const TWO_VCPU_LABEL: Partial<Record<ProviderId, string>> = {
   homemade: "homemade-tiny",
   jog: "jog-2vcpu",
   heaven: "heaven-2vcpu-ubuntu-2404",
+  // A 2 vCPU · 8 GB runner; Tuist's smaller Linux shapes need a profile of their own.
+  tuist: "tuist-linux",
   bead: "bead-small",
 };
 

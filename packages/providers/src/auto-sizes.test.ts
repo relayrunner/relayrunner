@@ -57,6 +57,8 @@ describe("labelForSize", () => {
     ["heaven", 6, "heaven-8vcpu-ubuntu-2404"],
     ["heaven", 16, null],
     ["heaven", 32, null],
+    ["tuist", 2, "tuist-linux"],
+    ["tuist", 4, null],
     ["bead", 2, "bead-small"],
     ["bead", 6, "bead-large"],
     ["bead", 16, "bead-xlarge"],
@@ -197,6 +199,7 @@ describe("labelForShape", () => {
       "homemade",
       "jog",
       "heaven",
+      "tuist",
       "bead",
     ] as const)
       for (const vcpus of [1, 2, 4, 8, 16, 32, 64]) {

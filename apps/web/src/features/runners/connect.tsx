@@ -28,6 +28,7 @@ export function ConnectLanding({
   found,
   onAddFound,
   onAddExisting,
+  onHide,
 }: {
   fallback: RunnerKey | null;
   /** Runners already on GitHub that could be added. */
@@ -35,6 +36,8 @@ export function ConnectLanding({
   onAddFound: (runner: AddableRunner) => Promise<void>;
   /** Missing for members, who can't add runners from GitHub. */
   onAddExisting?: () => void;
+  /** Hides these cards for a user who doesn't want a runner of their own. */
+  onHide: () => void;
 }) {
   const clouds = catalogProviders().filter(
     (provider) => provider.status === "live" && !FIXED_STATUS.has(provider.id),
@@ -43,15 +46,26 @@ export function ConnectLanding({
   const more = clouds.length - shown.length;
   return (
     <div className="grid gap-3">
-      {fallback === "github" && (
-        <p className="flex items-center gap-2 text-sm text-muted-foreground">
-          <GithubIcon className="size-4 text-foreground" />
-          <span>
-            <span className="font-medium text-foreground">GitHub runners</span> run your jobs until
-            you add a runner.
-          </span>
-        </p>
-      )}
+      <div className="flex min-h-7 items-center gap-2 text-sm text-muted-foreground">
+        {fallback === "github" && (
+          <>
+            <GithubIcon className="size-4 text-foreground" />
+            <span>
+              <span className="font-medium text-foreground">GitHub runners</span> run your jobs
+              until you add a runner.
+            </span>
+          </>
+        )}
+        <Button
+          variant="ghost"
+          size="xs"
+          className="ml-auto text-muted-foreground"
+          onClick={onHide}
+        >
+          <XIcon aria-hidden />
+          Hide
+        </Button>
+      </div>
       <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,19rem),1fr))] gap-3">
         <LandingCard
           icon={

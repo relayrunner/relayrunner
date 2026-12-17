@@ -254,6 +254,9 @@ export const RATES = {
     "heaven-8vcpu": "runner",
     "heaven-16vcpu": "runner",
   },
+  // Per runner, for the two profiles every Tuist account starts with. A profile of the account's
+  // own (tuist-<name>) can be any size, so it isn't priced.
+  tuist: { "tuist-linux": "runner", "tuist-macos": "runner" },
   bead: { linux: "vcpu" },
   github: {
     "linux-1-core": "runner",
@@ -528,6 +531,10 @@ export const BASE_PRICES: PriceRow[] = [
     usd: hourly / 60,
     from: "2026-12-16",
   })),
+  // Tuist: tuist-linux (2 vCPU · 8 GB) $0.0024 a minute, tuist-macos (8 vCPU · 24 GB, half an
+  // M5 Pro) $0.05, per minute of job time. https://tuist.dev/pricing
+  { provider: "tuist", rate: "tuist-linux", usd: 0.0024, from: "2026-12-17" },
+  { provider: "tuist", rate: "tuist-macos", usd: 0.05, from: "2026-12-17" },
   // bead: $0.0015 per vCPU-minute at every size (2, 4, 8, 16 vCPU), billed per second.
   // https://bead.run/pricing
   { provider: "bead", rate: "linux", usd: 0.0015, from: "2026-12-12" },
@@ -794,6 +801,9 @@ const NAMED_RUNNERS: Partial<Record<string, RunnerSize>> = {
   "heaven-4vcpu": { vcpus: 4, memoryGb: 8 },
   "heaven-8vcpu": { vcpus: 8, memoryGb: 16 },
   "heaven-16vcpu": { vcpus: 16, memoryGb: 64 },
+  // Tuist's default profiles. https://tuist.dev/en/docs/guides/features/runners/profiles
+  "tuist-linux": { vcpus: 2, memoryGb: 8 },
+  "tuist-macos": { vcpus: 8, memoryGb: 24 },
 };
 
 // An Avrea label's size: avrea-ubuntu-24.04-4-vcpu is 4 vCPU · 16 GB (4 GB a vCPU),
@@ -954,6 +964,10 @@ function namespaceRate(book: PriceBook, shape: NamespaceShape, at: number) {
   return usd === null ? null : usd * namespaceUnits(shape);
 }
 
+// A Tuist default profile's size, or null for a profile the account made, which can be any size.
+const tuistRunner = (label: string) =>
+  label === "tuist-linux" || label === "tuist-macos" ? (NAMED_RUNNERS[label] ?? null) : null;
+
 // The size-named runner a label asks for: `celesto` is micro, `instabox-medium-snapshot-x` medium.
 const namedRunner = (label: string) => {
   if (label === "celesto") return "celesto-micro";
@@ -1023,6 +1037,11 @@ export function labelRate(
     // groundbox-macos; the auto size isn't priced here.
     case "groundbox":
       return groundboxRate(label);
+    // tuist-linux and tuist-macos, the default profiles. Another profile doesn't say its size.
+    case "tuist": {
+      const size = tuistRunner(label);
+      return size ? { rate: label, vcpus: size.vcpus } : null;
+    }
     // checklane-8vcpu[-ubuntu-2404][-kvm]. A bare `checklane` is the org's default runner, 4 vCPU
     // until an admin picks another.
     case "checklane":
@@ -1155,6 +1174,8 @@ export function runnerSize(provider: string, label: string): RunnerSize | null {
       return NAMED_RUNNERS[namedRunner(label)] ?? null;
     case "avrea":
       return avreaRunner(label).size;
+    case "tuist":
+      return tuistRunner(label);
     case "luxor":
       return luxorSize(label);
     case "flamewill":

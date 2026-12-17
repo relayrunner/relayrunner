@@ -92,7 +92,7 @@ function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
     case "not_provider_label":
       return `not a ${RUNNER_LABELS[key]} label`;
     case "provider_unhealthy":
-      return `${runnerOf(walk, key)} isn't picking up jobs`;
+      return `${runnerOf(walk, key)} isn't starting jobs`;
     case "spend_limit":
       return step.spend
         ? `${step.spend.account} past its ${dollars(step.spend.limitUsd)} ${RUNNER_LABELS[key]} limit`
@@ -108,8 +108,10 @@ function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
     case "provider_refused":
       return refusedShort(RUNNER_LABELS[key], step.refused?.outcome);
     case "provider_no_access":
-      return step.access?.cause === "not_installed"
-        ? `${RUNNER_LABELS[key]}'s app isn't installed`
+      if (step.access?.cause === "not_installed")
+        return `${RUNNER_LABELS[key]}'s app isn't installed`;
+      return step.access?.cause === "slow"
+        ? `${RUNNER_LABELS[key]} slow to start jobs`
         : `${RUNNER_LABELS[key]} can't see this repo`;
     case "no_size":
       return noSizeText(key, step.vcpus, step.platform);
@@ -168,7 +170,7 @@ function longSkip(walk: RouteWalk, step: SkippedStep): string {
       return `${key} ${notProviderLabelText(key, walk[key])}`;
     case "provider_unhealthy": {
       const jobs = step.unhealthy ? `the last ${step.unhealthy.misses} jobs` : "recent jobs";
-      return `${jobs} on ${runnerOf(walk, key)} weren't picked up, so the Router is skipping it for now`;
+      return `${jobs} on ${runnerOf(walk, key)} didn't start, so the Router is skipping it for now`;
     }
     case "spend_limit":
       return spendText(RUNNER_LABELS[key], step.spend);

@@ -44,12 +44,7 @@ export async function routerSetup(
         sum(routed) as routed_runs
       from runs
       group by repository_id, workflow`),
-    db.all<{ labels: string; jobs: number }>(sql`
-      select ${table.labels} as labels, count(*) as jobs
-      from ${table}
-      where ${inWorkspace(workspaceId)} and ${table.completedAt} >= ${since}
-        and json_array_length(${table.labels}) = 1 and coalesce(${table.conclusion}, '') <> 'skipped'
-      group by ${table.labels}`),
+    hostedLabelUse(db, workspaceId, since),
     db.all<{
       repository_id: number;
       workflow: string;
@@ -109,16 +104,30 @@ export async function routerSetup(
           a.repository.localeCompare(b.repository) ||
           a.workflow.localeCompare(b.workflow),
       ),
-    labels: labels
-      .flatMap((row) => {
-        const [label] = JSON.parse(row.labels) as string[];
-        const key = hostedProviderOf(label);
-        return key ? [{ key, label, jobs: Number(row.jobs) }] : [];
-      })
-      .sort((a, b) => b.jobs - a.jobs || a.label.localeCompare(b.label)),
+    labels,
     repos: repos.sort((a, b) => a.fullName.localeCompare(b.fullName)),
     accessUrl: installation ? installationSettingsUrl(installation) : null,
   };
+}
+
+/**
+ * The hosted provider labels the workspace's jobs ran on since `since` (epoch ms), busiest first.
+ * Only jobs that asked for one label, as a relay's pick does.
+ */
+export async function hostedLabelUse(db: Db, workspaceId: string, since: number) {
+  const rows = await db.all<{ labels: string; jobs: number }>(sql`
+    select ${table.labels} as labels, count(*) as jobs
+    from ${table}
+    where ${inWorkspace(workspaceId)} and ${table.completedAt} >= ${since}
+      and json_array_length(${table.labels}) = 1 and coalesce(${table.conclusion}, '') <> 'skipped'
+    group by ${table.labels}`);
+  return rows
+    .flatMap((row) => {
+      const [label] = JSON.parse(row.labels) as string[];
+      const key = hostedProviderOf(label);
+      return key ? [{ key, label, jobs: Number(row.jobs) }] : [];
+    })
+    .sort((a, b) => b.jobs - a.jobs || a.label.localeCompare(b.label));
 }
 
 function setupJobs(
