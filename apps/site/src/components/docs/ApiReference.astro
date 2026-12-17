@@ -10,20 +10,15 @@ import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
 import CodePanel from "./api/CodePanel.astro";
 import Fields from "./api/Fields.astro";
 import { markdown } from "@/lib/api-reference/markdown";
-import { buildReference, type Options } from "@/lib/api-reference/model";
+import { buildReference } from "@/lib/api-reference/model";
+import type { ApiReferencePage } from "@/lib/api-reference/pages";
 
 interface Props {
-  doc: any;
-  /** Where the raw spec is served, such as /openapi.json. */
-  specUrl: string;
-  title: string;
-  description: string;
-  /** The guide this reference belongs to, linked at the top of the nav. */
-  back: { label: string; href: string };
-  options?: Options;
+  page: ApiReferencePage;
 }
 
-const { doc, specUrl, title, description, back, options } = Astro.props;
+const { page } = Astro.props;
+const { doc, specUrl, title, description, back, options } = page;
 const ref = buildReference(doc, options);
 
 const here = Astro.url.pathname.replace(/\/$/, "");
@@ -394,7 +389,7 @@ const host = ref.baseUrl;
   .prose :global(table) {
     margin: 0;
   }
-  .prose > :global(* + *) {
+  .prose > :global(:not(:first-child)) {
     margin-top: 12px;
   }
   .prose :global(h2) {

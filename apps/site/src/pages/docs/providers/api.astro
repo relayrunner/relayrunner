@@ -1,15 +1,7 @@
 ---
-// The Provider API reference at /docs/providers/api: the published spec in
-// public/schemas/provider-api-v1.openapi.json, which apps/api/src/sandboxes/provider-api-spec.test.ts keeps honest.
+// The API reference at /docs/providers/api, rendered from its OpenAPI spec (src/lib/api-reference/pages.ts).
 import ApiReference from "@/components/docs/ApiReference.astro";
-import spec from "../../../../public/schemas/provider-api-v1.openapi.json";
+import { PROVIDER_API_REFERENCE } from "@/lib/api-reference/pages";
 ---
 
-<ApiReference
-  doc={spec}
-  specUrl="/schemas/provider-api-v1.openapi.json"
-  title="Provider API reference"
-  description="Every Provider API v1 endpoint, with its schemas, answers and errors."
-  back={{ label: "Provider API guide", href: "/docs/providers/provider-api" }}
-  options={{ models: { Runners: "Lease", Usage: "Usage" }, headers: ["Authorization: Bearer $PROVIDER_KEY"] }}
-/>
+<ApiReference page={PROVIDER_API_REFERENCE} />

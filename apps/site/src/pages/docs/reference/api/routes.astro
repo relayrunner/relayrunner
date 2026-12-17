@@ -1,13 +1,7 @@
 ---
-// The agent API reference at /docs/reference/api/routes, rendered from /openapi.json (src/lib/openapi.ts).
+// The API reference at /docs/reference/api/routes, rendered from its OpenAPI spec (src/lib/api-reference/pages.ts).
 import ApiReference from "@/components/docs/ApiReference.astro";
-import { openApi } from "@/lib/openapi";
+import { AGENT_API_REFERENCE } from "@/lib/api-reference/pages";
 ---
 
-<ApiReference
-  doc={openApi}
-  specUrl="/openapi.json"
-  title="API reference"
-  description="Every route in the RelayRunner API, with its parameters and responses."
-  back={{ label: "RelayRunner API", href: "/docs/reference/api" }}
-/>
+<ApiReference page={AGENT_API_REFERENCE} />
