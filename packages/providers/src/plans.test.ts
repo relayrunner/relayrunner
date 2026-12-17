@@ -80,4 +80,11 @@ describe("plans", () => {
     expect(twoVcpuMinute("heaven")).toBeCloseTo(0.000667, 6);
     expect(twoVcpuMinute("other")).toBeNull();
   });
+
+  it("lists trial-only providers with a trial and nothing free", () => {
+    for (const id of ["depot", "latchkey", "monkci"] as const) {
+      expect(PLANS[id]?.free).toBeUndefined();
+      expect(PLANS[id]?.trialDays).toBeGreaterThan(0);
+    }
+  });
 });

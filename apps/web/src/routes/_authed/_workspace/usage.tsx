@@ -148,21 +148,18 @@ function UsagePage() {
   const view = Route.useSearch({ select: (search) => search.view ?? "overview" });
   return (
     <section>
-      <PageHeader className="max-w-4xl" title="Usage">
+      <PageHeader title="Usage">
         Every job in your connected repos, whichever runner took it. GitHub rounds each job up to a
         whole minute.
       </PageHeader>
-      {/* The pull requests table takes the full width; the overview's charts read better narrower. */}
-      <div className={view === "pull-requests" ? undefined : "max-w-4xl"}>
-        <PageTabs tabs={TABS} value={view} />
-        {view === "pull-requests" ? (
-          <PullRequestsTab
-            loaded={loaded.view === "pull-requests" ? loaded.pullRequests : undefined}
-          />
-        ) : (
-          <OverviewTab loaded={loaded.view === "overview" ? loaded.usage : undefined} />
-        )}
-      </div>
+      <PageTabs tabs={TABS} value={view} />
+      {view === "pull-requests" ? (
+        <PullRequestsTab
+          loaded={loaded.view === "pull-requests" ? loaded.pullRequests : undefined}
+        />
+      ) : (
+        <OverviewTab loaded={loaded.view === "overview" ? loaded.usage : undefined} />
+      )}
     </section>
   );
 }
