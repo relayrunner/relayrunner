@@ -31,10 +31,10 @@ For a working example, [relayrunner/mock-provider](https://github.com/relayrunne
 
 Each start is a **lease**: one machine for one job. RelayRunner picks its id, and every call about that runner uses it.
 
-1. **Start.** RelayRunner registers a one-job runner with GitHub and calls `POST /v1/runners` with its JIT config and the shape the job needs. You serve it at the cheapest row of your price file that fits the shape, answer `202` within 10 seconds, and boot the machine. The lease is `starting`.
+1. **Start.** RelayRunner prices the lease at the cheapest row of your price file that fits the shape the job needs, registers a one-job runner with GitHub, and calls `POST /v1/runners` with its JIT config and that shape. You answer `202` within 10 seconds and boot a machine that fits the shape. The lease is `starting`.
 2. **Run.** Your machine starts the runner, which shows online in GitHub within 3 minutes and takes the job. The lease is `running`.
 3. **End.** The job finishes and you stop the machine. The lease is `ended`. If RelayRunner no longer needs the runner, it sends a `DELETE` and the lease is `cancelled`. If you couldn't start it, it's `failed`.
-4. **Usage.** RelayRunner reads the lease's usage until you mark it `final`, then prices it from your price file.
+4. **Usage.** RelayRunner reads the lease's usage until you mark it `final`, then prices it at the row it picked when it asked.
 5. **Invoice.** Each month you invoice RelayRunner for the month's leases, and RelayRunner matches each row against the final usage.
 
 If you can't take a lease, answer with an error. The job moves to the next step in the customer's runner order.
@@ -87,7 +87,7 @@ Publish your rates at `/.well-known/runner-prices.json` in version 2 of the [pri
 
 - `api` says you take jobs through the Provider API: the minor version you speak, your finality deadline, and the longest lease you run.
 - Each row prices one item of a rate per unit, such as a machine-hour, with the machine's shape and your minimum and increment. A routed rate's `minimum_seconds` can be at most 300, and its `increment_seconds` at most 60.
-- Publish a `machine` row for each machine you offer. RelayRunner picks a lease's machine from them.
+- Publish a `machine` row for each machine you offer. RelayRunner prices each lease at the cheapest one that fits its shape, before it asks you.
 
 The [price file in the API reference](/docs/providers/api#price-file) defines every field and lists the values RelayRunner reads today.
 
@@ -133,13 +133,12 @@ Answer within 10 seconds, before the machine boots:
   "lease_id": "lse-01jfb3xq7m9k2c4d6e8g0h1j2k",
   "customer": "cus-7f2a9c41d0b3e8a51c6f0d92",
   "status": "starting",
-  "rates": [{ "item": "machine", "rate": "example-4vcpu-ubuntu-2404", "allocated": "1" }],
   "provider_ref": "vm-8812",
   "accepted_at": "2026-12-16T18:04:12Z"
 }
 ```
 
-- `202` is the only answer that accepts a lease. Name that row's rate in `rates`. If it's any other rate, RelayRunner cancels the lease. `allocated` is how many units of the rate the lease uses each second: `"1"` for a machine.
+- `202` is the only answer that accepts a lease. Don't name a rate: RelayRunner already priced the lease from your price file when it asked.
 - A start repeated with the same body gets the first answer, also while the runner is still starting. A start with the same lease id and another body gets `409 conflict` with `detail_code` `key_reused`. A start for a lease you already cancelled gets `409 conflict` with `detail_code` `lease_cancelled`.
 - RelayRunner sends a `DELETE` after every answer but a `202`, except `lease_cancelled`, so a start you half made is stopped.
 - The runner must show online in GitHub within 3 minutes of your `202`, or RelayRunner cancels it with `not_online`.
@@ -185,7 +184,6 @@ Answer `200` with the status body. A lease that already ended keeps its status. 
   "lines": [
     {
       "item": "machine",
-      "rate": "example-4vcpu-ubuntu-2404",
       "quantity": "384",
       "unit": "machine_second",
       "start": "2026-12-16T18:04:31Z",
@@ -197,17 +195,17 @@ Answer `200` with the status body. A lease that already ended keeps its status. 
 
 - Each line's `quantity` comes after your minimum and increment. `"0"` is a true zero. A lease where nothing started has no lines.
 - `accruing` quantities never go down. Usage turns `final` only once the lease is `ended`, `cancelled` or `failed`, and a final report never changes.
-- A line's `rate` must be one of the rates in your `202`. RelayRunner doesn't owe other lines.
+- A line names only what it counts, as an item and a unit. RelayRunner prices it, so don't name a rate.
 - RelayRunner reads usage 30 seconds after a lease ends, every 5 minutes for an hour, then hourly until it's final or your finality deadline passes.
 
 ## Getting paid
 
 ### What RelayRunner owes
 
-- Each line is priced from the price file row for its rate in force on the UTC day of `accepted_at`, and never above the cheapest row that fits the lease's shape: `quantity × price_usd` (divided by 3600 for an hour price), exact, rounded half-up to a millionth of a dollar once per line.
-- If no row of your price file fits the lease's shape, its usage isn't owed.
+- RelayRunner prices a lease when it asks for it, at the cheapest `machine` row of your price file in force that day that fits the lease's shape. The lease keeps that price, even if your file changes before it ends. If no row fits, or your file can't be read, RelayRunner doesn't ask.
+- Each `machine` line is priced at that row: `quantity × price_usd` (divided by 3600 for an hour price), exact, rounded half-up to a millionth of a dollar once per line. Lines of other items aren't owed yet.
 - Any lease where your machine started is billable, including one whose runner never took a job.
-- A line is owed up to its bound: `allocated × B` seconds, where `B = min(roundup(max(minimum_seconds, T + 120), increment_seconds), roundup(max_runtime_seconds, increment_seconds))`. `T` is the time from `accepted_at` to the job's completion in GitHub, or, for a runner that took no job, to RelayRunner's first `DELETE`.
+- A line is owed up to its bound: `B` seconds, where `B = min(roundup(max(minimum_seconds, T + 120), increment_seconds), roundup(max_runtime_seconds, increment_seconds))`. `T` is the time from `accepted_at` to the job's completion in GitHub, or, for a runner that took no job, to RelayRunner's first `DELETE`.
 - When usage misses your finality deadline, the lease settles at its bound, and you can invoice at most that.
 
 ### Invoice
@@ -215,11 +213,11 @@ Answer `200` with the status body. A lease that already ended keeps its status. 
 Invoice RelayRunner monthly as a CSV. RelayRunner matches columns by header and ignores columns it doesn't know.
 
 ```csv
-lease_id,customer,scope,item,rate,quantity,unit,amount_usd,period_end
-lse-01jfb3xq7m9k2c4d6e8g0h1j2k,cus-7f2a9c41d0b3e8a51c6f0d92,lease,machine,example-4vcpu-ubuntu-2404,384,machine_second,0.0512,2026-12-31
+lease_id,customer,scope,item,quantity,unit,amount_usd,period_end
+lse-01jfb3xq7m9k2c4d6e8g0h1j2k,cus-7f2a9c41d0b3e8a51c6f0d92,lease,machine,384,machine_second,0.0512,2026-12-31
 ```
 
-- One row per lease, item and rate, in the UTC month its usage ended.
+- One row per lease and item, in the UTC month its usage ended.
 - A row matches when its quantity equals the final usage and its amount is within $0.000001.
 - RelayRunner raises a dispute by lease id within 30 days, and a settled dispute adjusts the next invoice. A partner discount is one invoice-level line.
 

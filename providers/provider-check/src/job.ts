@@ -7,7 +7,7 @@ import { ONLINE_BUDGET_MS, TERMINAL } from "./contract.ts";
 import type { ApiFacts, Row } from "./prices.ts";
 import { fail } from "./report.ts";
 import { type Context, type Gh, startBody } from "./context.ts";
-import { checkUsage, type RateLine } from "./usage.ts";
+import { checkUsage } from "./usage.ts";
 
 const run = promisify(execFile);
 export const ghCli: Gh = async (args) => {
@@ -191,7 +191,6 @@ export async function runJob(ctx: Context, repo: string, row: Row | null, facts:
     await checkUsage(ctx, {
       prefix: "JU",
       leaseId,
-      rates: first.rates as RateLine[],
       acceptedAt: Date.parse(String(first.accepted_at)),
       endRef: completedAt ?? ctx.now(),
       row,

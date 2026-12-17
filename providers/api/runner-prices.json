@@ -121,7 +121,7 @@
         "rate": {
           "type": "string",
           "minLength": 1,
-          "description": "Your id for the rate, such as example-4vcpu-ubuntu-2404. You name it in a 202 and in usage lines. A maintainer registers your rate ids when you go live; a row with a rate id that isn't registered is skipped."
+          "description": "Your id for the rate, such as example-4vcpu-ubuntu-2404. RelayRunner records it on each lease it prices at the row. For a provider listed by label rather than the Provider API, a row with a rate id RelayRunner doesn't know is skipped."
         },
         "item": {
           "type": "string",
@@ -157,7 +157,7 @@
         "shape": {
           "type": "object",
           "additionalProperties": false,
-          "description": "The machine the rate runs, named like a start request's shape. A row fits a lease when it has the same os and arch and at least the cpus and memory_gib asked for; a row that leaves cpus or memory_gib out fits any amount. You serve each lease at the cheapest fitting machine row.",
+          "description": "The machine the rate runs, named like a start request's shape. A row fits a lease when it has the same os and arch and at least the cpus and memory_gib asked for; a row that leaves cpus or memory_gib out fits any amount. RelayRunner prices each lease at the cheapest fitting machine row before it asks you, so serve a machine that fits.",
           "properties": {
             "os": {
               "type": "string",

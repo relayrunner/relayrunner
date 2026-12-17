@@ -1,7 +1,6 @@
 // Runs every rule against one provider, in order, and returns the report.
 import { type Answer, Client, describe, isObject } from "./client.ts";
 import {
-  DECIMAL,
   END_REASONS,
   ERROR_STATUS,
   OUTCOMES,
@@ -14,7 +13,7 @@ import {
 } from "./contract.ts";
 import { type ApiFacts, pickRow, readApi, readRows, type Row } from "./prices.ts";
 import { fail, type Report, type RuleResult, skip, Verdict, warn } from "./report.ts";
-import { checkUsage, type RateLine } from "./usage.ts";
+import { checkUsage } from "./usage.ts";
 import { runJob } from "./job.ts";
 import { type Context, expectError, leaseProblems, type Options, startBody } from "./context.ts";
 
@@ -37,28 +36,15 @@ function fits(row: Row, shape: Record<string, unknown>): boolean {
 /** A row's price for one second of its unit, to compare rows priced per hour and per second. */
 const perSecond = (row: Row) => Number(row.priceUsd) / (row.unit.endsWith("_hour") ? 3600 : 1);
 
-/** Problems with a 202's rates: each must be the cheapest routed machine row that fits the shape. */
-function rateProblems(rates: unknown, routed: Row[], shape: Record<string, unknown>): string[] {
-  if (!Array.isArray(rates) || rates.length === 0) return ["rates must be a non-empty list"];
+/** The row RelayRunner prices a lease at: the cheapest routed machine row that fits the shape. */
+function cheapestFit(routed: Row[], shape: Record<string, unknown>): Row | null {
   const fitting = routed.filter((r) => r.item === "machine" && fits(r, shape));
-  const least = Math.min(...fitting.map(perSecond));
-  const cheapest = fitting.filter((r) => perSecond(r) === least).map((r) => r.rate);
-  return rates.flatMap((line, i) => {
-    if (!isObject(line)) return [`rates[${i}] isn't an object`];
-    const row = routed.find((r) => r.item === line.item && r.rate === line.rate);
-    const problems: string[] = [];
-    if (!row)
-      problems.push(`rates[${i}] ${line.item}/${line.rate} isn't a routed row of your price file`);
-    else if (!fits(row, shape))
-      problems.push(`rates[${i}] ${line.rate}'s shape doesn't fit the shape sent`);
-    else if (!cheapest.includes(row.rate))
-      problems.push(
-        `rates[${i}] ${line.rate} isn't your cheapest row that fits (${cheapest.join(" or ")})`,
-      );
-    if (typeof line.allocated !== "string" || !DECIMAL.test(line.allocated))
-      problems.push(`rates[${i}].allocated must be a decimal string`);
-    return problems;
-  });
+  if (fitting.length === 0) return null;
+  return fitting.reduce((best, r) =>
+    perSecond(r) < perSecond(best) || (perSecond(r) === perSecond(best) && r.rate < best.rate)
+      ? r
+      : best,
+  );
 }
 
 export async function run(options: Options): Promise<Report> {
@@ -352,7 +338,6 @@ async function startAndCancel(
     if (typeof accepted!.provider_ref !== "string") problems.push("no provider_ref");
     if (!RFC3339.test(String(accepted!.accepted_at)))
       problems.push("accepted_at isn't an RFC 3339 UTC time");
-    problems.push(...rateProblems(accepted!.rates, routed, body.shape));
     if (problems.length) fail(problems.join("; "));
     if (answer.ms > START_BUDGET_MS) fail(`answered in ${answer.ms} ms`);
   });
@@ -374,7 +359,6 @@ async function startAndCancel(
     for (const key of ["lease_id", "customer", "provider_ref", "accepted_at"])
       if (b?.[key] !== first[key])
         fail(`${key} changed: ${JSON.stringify(first[key])} → ${JSON.stringify(b?.[key])}`);
-    if (JSON.stringify(b.rates) !== JSON.stringify(first.rates)) fail("rates changed");
   });
   await ctx.rule(
     "ST3",
@@ -427,10 +411,9 @@ async function startAndCancel(
   await checkUsage(ctx, {
     prefix: "US",
     leaseId,
-    rates: first.rates as RateLine[],
     acceptedAt: Date.parse(String(first.accepted_at)),
     endRef: cancelledAt,
-    row,
+    row: cheapestFit(routed, body.shape) ?? row,
     facts,
     maxRuntimeSeconds: body.max_runtime_seconds,
   });
