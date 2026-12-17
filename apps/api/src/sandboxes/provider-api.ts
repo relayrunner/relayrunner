@@ -9,15 +9,11 @@
 // (src/durable-objects/provider-runner.ts), charging a runner that took its job from its final usage
 // (src/receipts.ts).
 import {
-  costPrice,
-  servableRates,
-  shapeFits,
-  DECIMAL,
-  dayOf,
+  cheapestRow,
+  type LeasePrice,
   type PriceFileApi,
   priceFileApi,
-  priceFileShapes,
-  type RowShape,
+  priceFileLeaseRows,
 } from "@relayrunner/providers";
 import { eq } from "drizzle-orm";
 import type { SandboxProviderId } from "@relayrunner/providers/sandbox";
@@ -213,54 +209,25 @@ export function apiError(status: number, body: unknown): ApiError {
   };
 }
 
-/** The rate a provider accepted a lease at, from its 202. */
+/** What a provider's 202 says about the lease it accepted. */
 export interface Accepted {
-  rate: string;
-  allocated: string;
   providerRef: string | null;
   acceptedAt: string | null;
 }
 
 /**
- * What an answer to POST /v1/runners means to the Router. A 202 counts only when it names exactly
- * one machine rate we can buy and sell for the provider: anything else is refused, and the lease
- * cancelled.
+ * What an answer to POST /v1/runners means to the Router. A 202 accepts the lease at the price
+ * RelayRunner picked from the price file before asking: the provider names no price.
  */
 export function startOutcome(
   status: number,
   body: unknown,
-  servable: string[],
-  expected?: string[],
 ): ({ ok: true } & Accepted) | SandboxFailure {
   if (status === 202 || status === 200) {
-    const rates = (body as { rates?: unknown } | null)?.rates;
-    const lines = Array.isArray(rates) ? (rates as Record<string, unknown>[]) : [];
-    const line = lines.length === 1 ? lines[0] : null;
-    if (
-      !line ||
-      line.item !== "machine" ||
-      typeof line.rate !== "string" ||
-      !servable.includes(line.rate) ||
-      typeof line.allocated !== "string" ||
-      !DECIMAL.test(line.allocated)
-    )
-      return {
-        ok: false,
-        reason: "error",
-        message: "the provider accepted at a rate we can't serve",
-      };
-    if (expected && !expected.includes(line.rate))
-      return {
-        ok: false,
-        reason: "error",
-        message: `the provider served ${line.rate}, not its cheapest row that fits (${expected.join(" or ")})`,
-      };
-    const ref = (body as { provider_ref?: unknown }).provider_ref;
-    const at = (body as { accepted_at?: unknown }).accepted_at;
+    const ref = (body as { provider_ref?: unknown } | null)?.provider_ref;
+    const at = (body as { accepted_at?: unknown } | null)?.accepted_at;
     return {
       ok: true,
-      rate: line.rate,
-      allocated: line.allocated,
       providerRef: typeof ref === "string" ? ref : null,
       acceptedAt: typeof at === "string" && Number.isFinite(Date.parse(at)) ? at : null,
     };
@@ -340,15 +307,11 @@ export async function startRunner(
     fetcher?: Fetch;
     requestId?: string;
     now?: () => number;
-    servable?: string[];
-    // The cheapest fitting rows, when we could read the price file: any other rate is refused.
-    expected?: string[];
   } = {},
 ) {
   const fetcher = options.fetcher ?? fetch;
   const now = options.now ?? Date.now;
   const requestId = options.requestId ?? newRequestId();
-  const servable = options.servable ?? servableRates(account.provider, dayOf(new Date(now())));
   const body = startBody(spec, requestId, account.customer, now());
   const deadline = now() + START_BUDGET_MS;
   let lastError = "";
@@ -364,7 +327,7 @@ export async function startRunner(
       return {
         requestId,
         answer,
-        outcome: startOutcome(answer.status, answer.body, servable, options.expected),
+        outcome: startOutcome(answer.status, answer.body),
       };
     } catch (error) {
       lastError = errorMessage(error);
@@ -383,10 +346,12 @@ export async function startRunner(
 
 export type RunnerStatus = "starting" | "running" | "ended" | "cancelled" | "failed";
 
-/** One line of a lease's usage: a quantity of one rate's unit, after the provider's minimum. */
+/**
+ * One line of a lease's usage: a quantity of one item's unit, after the provider's minimum. It names
+ * no rate: RelayRunner prices it at the row it stamped on the lease.
+ */
 export interface UsageLine {
   item: string;
-  rate: string;
   quantity: string;
   unit: string;
   start?: string | null;
@@ -496,17 +461,6 @@ export async function providerApiTerms(
   return body === null ? null : priceFileApi(body);
 }
 
-/** The machine each rate of a provider's price file runs on, or null when it can't be read now. */
-export async function providerRowShapes(
-  db: Db,
-  provider: string,
-  fetcher: Fetch = fetch,
-  timeoutMs = READ_TIMEOUT_MS,
-): Promise<Map<string, RowShape> | null> {
-  const body = await providerPriceFile(db, provider, fetcher, timeoutMs);
-  return body === null ? null : priceFileShapes(body);
-}
-
 /** What a lease asks a machine for: os and arch, and at least these cpus and GiB of memory. */
 export interface LeaseShape {
   os: string;
@@ -516,23 +470,26 @@ export interface LeaseShape {
 }
 
 /**
- * The rates a provider may serve a lease at: the cheapest rows of its price file that we can buy
- * and sell and whose shape meets every minimum (more than one only when they tie on price). Empty
- * when no row fits.
+ * The price a lease asking for `want` gets: the cheapest row of the provider's price file in force
+ * on `day` whose machine fits. `misfit` when no row fits; null when the file can't be read now.
  */
-export function cheapestFit(
+export async function providerLeasePrice(
+  db: Db,
   provider: string,
-  day: string,
-  shapes: Map<string, RowShape>,
   want: LeaseShape,
-): string[] {
-  const cost = (rate: string) => costPrice(provider, rate, day)?.microsPerMinute ?? Infinity;
-  const fitting = servableRates(provider, day).filter((rate) => {
-    const row = shapes.get(rate);
-    return row !== undefined && shapeFits(row, want);
-  });
-  const least = Math.min(...fitting.map(cost));
-  return fitting.filter((rate) => cost(rate) === least);
+  day: string,
+  options: { fetcher?: Fetch; timeoutMs?: number } = {},
+): Promise<{ price: LeasePrice } | { misfit: true } | null> {
+  const body = await providerPriceFile(
+    db,
+    provider,
+    options.fetcher ?? fetch,
+    options.timeoutMs ?? READ_TIMEOUT_MS,
+  );
+  const rows = body === null ? null : priceFileLeaseRows(body, day);
+  if (!rows) return null;
+  const price = cheapestRow(rows, want);
+  return price ? { price } : { misfit: true };
 }
 
 /** An adapter for one Provider API provider (src/sandboxes/adapter.ts). */
@@ -561,7 +518,7 @@ export function providerApiAdapter(id: SandboxProviderId): SandboxAdapter<Provid
       if (!outcome.ok && !leaseCancelled(answer))
         await cancelRunner(account, requestId, "not_online").catch(() => undefined);
       if (!outcome.ok) return outcome;
-      return { ok: true, sandboxId: requestId, rate: outcome.rate };
+      return { ok: true, sandboxId: requestId };
     },
     async status(_env, account, { sandboxId }) {
       try {

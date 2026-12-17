@@ -1863,8 +1863,17 @@ export const runnerRequest = sqliteTable(
     }).notNull(),
     /** Why it was refused (full, cannot_serve, payment_required, unauthorized, no_answer, failed). */
     refusal: text("refusal"),
-    /** The rate the 202 named, a ceiling for what it bills. */
+    /**
+     * The price-file row RelayRunner priced the lease at, picked from the shape when it asked, so
+     * the lease settles at the price in force then. Older leases kept the rate the provider's 202
+     * named, and their migration filled in its price.
+     */
     rate: text("rate"),
+    /** The row's price_usd, per `priceUnit`, as the price file wrote it. */
+    priceUsd: text("price_usd"),
+    priceUnit: text("price_unit", { enum: ["machine_hour", "machine_second"] }),
+    minimumSeconds: integer("minimum_seconds"),
+    incrementSeconds: integer("increment_seconds"),
     /** not_needed: no job queued on the label in time; a later job gets a runner of its own. */
     cancelReason: text("cancel_reason", {
       enum: ["not_online", "not_needed", "job_cancelled", "job_taken"],

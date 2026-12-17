@@ -11,11 +11,10 @@ import {
   type TopUpRefusal,
 } from "@relayrunner/billing";
 import type { Balance } from "@relayrunner/api-types";
-import { dayOf } from "@relayrunner/providers";
 import { API_PROVIDER_IDS } from "@relayrunner/providers/sandbox";
 import { eq, sql } from "drizzle-orm";
 import { schema, type Db } from "./db/index.ts";
-import { heldMicros, holdMicros } from "./holds.ts";
+import { heldMicros } from "./holds.ts";
 import { stripeCustomerId } from "./stripe-customer.ts";
 import { log } from "./log.ts";
 
@@ -46,19 +45,15 @@ export async function balanceMicros(db: Db, workspaceId: string): Promise<number
 export async function readBalance(
   db: Db,
   workspaceId: string,
-  at = Date.now(),
 ): Promise<Omit<Balance, "minTopUpUsd" | "maxTopUpUsd">> {
   const [balance, held] = await Promise.all([
     balanceMicros(db, workspaceId),
     heldMicros(db, workspaceId),
   ]);
   const spendable = balance - held;
-  const day = dayOf(new Date(at));
-  // The same test placeHold makes (src/holds.ts), so the Router page warns about what it skips.
-  const lowFor = API_PROVIDER_IDS.filter((provider) => {
-    const hold = holdMicros(provider, day);
-    return hold !== null && spendable < hold;
-  });
+  // The same test the pick makes before pricing a lease (holdFits in src/holds.ts), so the Router
+  // page warns about what it skips. A hold's size depends on the job's shape, so this is the floor.
+  const lowFor = spendable > 0 ? [] : [...API_PROVIDER_IDS];
   return { balanceMicros: balance, heldMicros: held, spendableMicros: spendable, lowFor };
 }
 

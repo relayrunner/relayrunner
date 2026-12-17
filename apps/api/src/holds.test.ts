@@ -14,10 +14,10 @@ import {
   spendableMicros,
   sweepHolds,
 } from "./holds.ts";
-import { createTestEnv } from "./testing.ts";
+import { createTestEnv, MOCK_PRICE } from "./testing.ts";
 
 const at = Date.parse("2026-12-15T10:00:00Z");
-const day = "2026-12-15";
+const amount = holdMicros(MOCK_PRICE);
 
 async function setup(creditMicros: number) {
   const db = createDb((await createTestEnv()).DB);
@@ -39,25 +39,26 @@ const hold = (requestId: string, when = at) => ({
   workspaceId: "w-holds",
   provider: "mock",
   label: `label-${requestId}`,
+  amountMicros: amount,
   at: when,
 });
 
 describe("holds", () => {
-  test("a hold is 60 minutes at the provider's priciest runner rate", () => {
-    expect(holdMicros("mock", day)).toBeGreaterThan(0);
-    expect(holdMicros("blacksmith", day)).toBeNull();
+  test("a hold is 60 minutes at the sell price of the lease's row", () => {
+    // $0.216 an hour.
+    expect(amount).toBe(216_000);
+    expect(holdMicros({ priceUsd: "0.00006", unit: "machine_second" })).toBe(216_000);
   });
 
   test("places holds while the spendable balance covers them, and placing again changes nothing", async () => {
-    const amount = holdMicros("mock", day)!;
     const db = await setup(amount * 2);
     expect(await placeHold(db, hold("a"))).toEqual({ placed: true, amountMicros: amount });
     expect(await placeHold(db, hold("a"))).toEqual({ placed: true, amountMicros: amount });
     expect(await placeHold(db, hold("b"))).toEqual({ placed: true, amountMicros: amount });
-    expect(await holdFits(db, "w-holds", "mock", at)).toBe(false);
-    expect(await placeHold(db, hold("c"))).toEqual({ placed: false, reason: "balance_low" });
+    expect(await holdFits(db, "w-holds")).toBe(false);
+    expect(await placeHold(db, hold("c"))).toEqual({ placed: false });
     expect(await spendableMicros(db, "w-holds")).toBe(0);
-    expect(await readBalance(db, "w-holds", at)).toEqual({
+    expect(await readBalance(db, "w-holds")).toEqual({
       balanceMicros: amount * 2,
       heldMicros: amount * 2,
       spendableMicros: 0,
@@ -65,8 +66,8 @@ describe("holds", () => {
     });
 
     await closeHold(db, "a", "released", at);
-    expect(await holdFits(db, "w-holds", "mock", at)).toBe(true);
-    expect((await readBalance(db, "w-holds", at)).lowFor).toEqual([]);
+    expect(await holdFits(db, "w-holds")).toBe(true);
+    expect((await readBalance(db, "w-holds")).lowFor).toEqual([]);
     expect(await placeHold(db, hold("c"))).toMatchObject({ placed: true });
   });
 
@@ -98,7 +99,6 @@ describe("holds", () => {
 
   test("linking a route hold keeps its id, and settling finds it by the request", async () => {
     const db = await setup(10_000_000);
-    const amount = holdMicros("mock", day)!;
     await placeHold(db, { ...hold("route:l:1"), requestId: null });
     expect(await linkHold(db, "route:l:1", "req-1")).toBe(true);
     // Linked once: a second request can't take the same hold.
