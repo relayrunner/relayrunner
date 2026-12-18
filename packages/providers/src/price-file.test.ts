@@ -7,6 +7,7 @@ import {
   machinePricesOf,
   parsePriceFile,
   priceFileApi,
+  priceFileExample,
   priceKey,
   pricesAt,
   type StoredPrice,
@@ -387,5 +388,31 @@ describe("listedLabelFor", () => {
     expect(listedLabelFor(prices, "macos", 1)).toBe("l-macos-arm64-6");
     expect(listedLabelFor(prices, "linux", 16)).toBe(null);
     expect(listedLabelFor(prices, "windows", 2)).toBe(null);
+  });
+});
+
+describe("priceFileExample", () => {
+  test("fills a version 2 file with the provider's own labels and shapes", () => {
+    const file = priceFileExample("groundbox", [
+      { rate: "groundbox-4vcpu-arm", per: "runner", history: [{ usd: 0.005, from: "2026-11-21" }] },
+    ]);
+    expect(file.version).toBe(2);
+    expect(file.prices).toEqual([
+      {
+        labels: ["groundbox-4vcpu-arm"],
+        item: "machine",
+        basis: "fixed",
+        unit: "machine_minute",
+        price_usd: "0.005",
+        shape: expect.objectContaining({ os: "linux", arch: "arm64", cpus: 4 }),
+      },
+    ]);
+    expect(listedPrices(JSON.stringify(file))).toHaveLength(1);
+  });
+
+  test("falls back to sample prices that parse", () => {
+    const file = priceFileExample("groundbox", []);
+    expect(file.prices[0]!.labels).toEqual(["example-4vcpu-ubuntu-2404"]);
+    expect(listedPrices(JSON.stringify(file))).toHaveLength(2);
   });
 });

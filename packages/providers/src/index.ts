@@ -633,6 +633,7 @@ export {
   type StoredPrice,
   type StoredPriceFile,
   withListedPrices,
+  priceFileExample,
   priceFileSource,
   type MachineShape,
   shapeFits,

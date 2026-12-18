@@ -11,6 +11,8 @@ import {
   isDay,
   labelRate,
   type PriceBook,
+  priceAt,
+  type RatePrices,
   rateUnit,
   runnerPlatform,
   runnerSize,
@@ -609,3 +611,52 @@ export const priceFileSource = (provider: string, url: string): PriceSource => (
   parse: (body) => parsePriceFile(provider, body),
   fromProvider: true,
 });
+
+const SAMPLE_PRICES = [
+  {
+    label: "example-4vcpu-ubuntu-2404",
+    usd: "0.006",
+    os: "linux",
+    arch: "x64",
+    cpus: 4,
+    memoryGib: 16,
+  },
+  {
+    label: "example-4vcpu-ubuntu-2404-arm",
+    usd: "0.005",
+    os: "linux",
+    arch: "arm64",
+    cpus: 4,
+    memoryGib: 16,
+  },
+] as const;
+
+/**
+ * A version 2 price file to show a provider, filled with up to three of its own current prices
+ * whose machine its labels describe, or with sample prices when none do.
+ */
+export function priceFileExample(provider: string, prices: RatePrices[]) {
+  const own = prices.flatMap(({ rate, history }) => {
+    const usd = priceAt(history)?.usd;
+    const platform = runnerPlatform(provider, rate);
+    const shape = platform === null ? undefined : PLATFORM_SHAPE[platform];
+    const size = runnerSize(provider, rate);
+    if (usd === undefined || !shape || !size) return [];
+    return [
+      { label: rate, usd: String(usd), ...shape, cpus: size.vcpus, memoryGib: size.memoryGb },
+    ];
+  });
+  const rows = own.length > 0 ? own.slice(0, 3) : SAMPLE_PRICES;
+  return {
+    $schema: "https://relayrunner.dev/schemas/runner-prices.json",
+    version: 2,
+    prices: rows.map(({ label, usd, os, arch, cpus, memoryGib }) => ({
+      labels: [label],
+      item: "machine",
+      basis: "fixed",
+      unit: "machine_minute",
+      price_usd: usd,
+      shape: { os, arch, cpus, ...(memoryGib === undefined ? {} : { memory_gib: memoryGib }) },
+    })),
+  };
+}
