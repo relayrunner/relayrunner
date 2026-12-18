@@ -35,7 +35,7 @@ const GITHUB_RUNNERS = Object.keys(RATES.github)
  * A minute on the GitHub-hosted runner a job compares with: the same system, and the fewest vCPUs
  * that still has as many as the job's runner. Null when GitHub has no such runner.
  */
-function githubPerMinute(system: RunnerPlatform | "gpu", vcpus: number, at: number) {
+export function githubPerMinute(system: RunnerPlatform | "gpu", vcpus: number, at: number) {
   const match = GITHUB_RUNNERS.find((r) => r.system === system && r.vcpus >= vcpus);
   return match ? BASE_BOOK.usd("github", match.rate, at) : null;
 }
