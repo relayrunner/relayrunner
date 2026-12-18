@@ -51,9 +51,12 @@ export interface LedgerTopUp extends LedgerEntryBase {
 export interface LedgerCharge extends LedgerEntryBase {
   kind: "charge";
   provider: string;
-  /** The provider's rate id, such as mock-2vcpu-linux. */
-  rate: string;
-  /** Millionths of a US dollar a minute, at the rate's price on the day the runner started. */
+  /**
+   * The machine, as the listed price it was charged at names it, such as linux-x64-2cpu-8gib. Null
+   * for a charge with no listed price linked.
+   */
+  machine: string | null;
+  /** Millionths of a US dollar a minute, at the listed price the runner was charged at. */
   microsPerMinute: number;
   /** How long the provider billed the runner for. */
   billedSeconds: number;

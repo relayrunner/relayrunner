@@ -1,4 +1,4 @@
-// The provider's price file, version 2: the `api` block and the rows RelayRunner can route.
+// The provider's price file, version 2: the `api` block and the prices RelayRunner can route.
 import {
   DAY,
   DECIMAL,
@@ -18,8 +18,8 @@ export interface ApiFacts {
   maxRuntimeSeconds: number | null;
 }
 
-export interface Row {
-  /** The row's name, from its item, shape and tier, such as linux-x64-4cpu-16gib (see rowKey). */
+export interface ListedPrice {
+  /** Its key, from its item, shape and tier, such as linux-x64-4cpu-16gib (see priceKey). */
   key: string;
   item: string;
   unit: string;
@@ -27,7 +27,7 @@ export interface Row {
   shape: { os: string; arch: string; images?: string[]; cpus?: number; memory_gib?: number };
   minimumSeconds: number;
   incrementSeconds: number;
-  /** The row's tier, or null for a standard row. RelayRunner leases standard rows only. */
+  /** Its tier, or null for a standard machine. RelayRunner leases standard machines only. */
   tier: string | null;
 }
 
@@ -48,10 +48,14 @@ const ROW_KEYS = new Set([
 const SHAPE_KEYS = new Set(["os", "arch", "images", "cpus", "memory_gib"]);
 
 /**
- * A row's name: its item (left out for a machine), shape and tier, as RelayRunner names it, such as
+ * A listed price's key: its item (left out for a machine), shape and tier, as RelayRunner names it, such as
  * linux-x64-4cpu-16gib or linux-x64-4cpu-16gib-flex.
  */
-export function rowKey(item: string, shape: Record<string, unknown>, tier: string | null): string {
+export function priceKey(
+  item: string,
+  shape: Record<string, unknown>,
+  tier: string | null,
+): string {
   const part = (value: unknown, unit: string) =>
     typeof value === "number" ? [`${value}${unit}`] : [];
   return [
@@ -108,9 +112,13 @@ export function readApi(file: Record<string, unknown>): {
   };
 }
 
-/** Each row's format problems (a broken row) and why a well-formed row isn't routed. */
-export function readRows(prices: unknown[]): { rows: Row[]; broken: string[]; unrouted: string[] } {
-  const rows: Row[] = [];
+/** Each price's format problems (a broken price) and why a well-formed price isn't routed. */
+export function readPrices(prices: unknown[]): {
+  listed: ListedPrice[];
+  broken: string[];
+  unrouted: string[];
+} {
+  const listed: ListedPrice[] = [];
   const broken: string[] = [];
   const unrouted: string[] = [];
   const seen = new Set<string>();
@@ -118,14 +126,14 @@ export function readRows(prices: unknown[]): { rows: Row[]; broken: string[]; un
     if (!isObject(entry)) return broken.push(`prices[${i}]: not an object`);
     const { labels, tier } = entry;
     const where = isObject(entry.shape)
-      ? `${rowKey(String(entry.item), entry.shape, typeof tier === "string" ? tier : null)}`
+      ? `${priceKey(String(entry.item), entry.shape, typeof tier === "string" ? tier : null)}`
       : `prices[${i}]`;
     const extra = Object.keys(entry).filter((key) => !ROW_KEYS.has(key));
-    // An unknown field drops the row alone; RelayRunner reads the rest of the file.
+    // An unknown field drops the price alone; RelayRunner reads the rest of the file.
     if (extra.length)
       return unrouted.push(`${where}: unknown field ${extra.map((k) => `"${k}"`).join(", ")}`);
     const { item, basis, unit, price_usd: usd, shape, scope, included, from } = entry;
-    // Left out, a row bills per second with no minimum.
+    // Left out, a price bills per second with no minimum.
     const minimum = entry.minimum_seconds ?? 0;
     const increment = entry.increment_seconds ?? 1;
     const problems: string[] = [];
@@ -160,7 +168,7 @@ export function readRows(prices: unknown[]): { rows: Row[]; broken: string[]; un
     seen.add(key);
     for (const label of Array.isArray(labels) ? labels : []) {
       if (seen.has(`label ${label} ${String(from ?? "")}`))
-        problems.push(`label ${label} is on another row for the same day`);
+        problems.push(`label ${label} is on another price for the same day`);
       seen.add(`label ${label} ${String(from ?? "")}`);
     }
     if (problems.length) return broken.push(`${where}: ${problems.join("; ")}`);
@@ -177,28 +185,29 @@ export function readRows(prices: unknown[]): { rows: Row[]; broken: string[]; un
     if ((increment as number) > ROUTED_INCREMENT_SECONDS)
       why.push(`increment_seconds ${increment} is above ${ROUTED_INCREMENT_SECONDS}`);
     if (why.length) return unrouted.push(`${where}: ${why.join("; ")}`);
-    rows.push({
+    listed.push({
       key: where,
       item: item as string,
       unit: unit as string,
       priceUsd: usd as string,
-      shape: shape as Row["shape"],
+      shape: shape as ListedPrice["shape"],
       minimumSeconds: minimum as number,
       incrementSeconds: increment as number,
       tier: (tier as string | undefined) ?? null,
     });
   });
-  return { rows, broken, unrouted };
+  return { listed, broken, unrouted };
 }
 
 /**
- * The row the run starts its leases at: the one named `key` when given, else the cheapest standard
- * machine row (or cpu row), as RelayRunner leases a tiered row by label alone.
+ * The price the run starts its leases at: the one named `key` when given, else the cheapest standard
+ * machine price (or cpu price), as RelayRunner leases a tiered price by label alone.
  */
-export function pickRow(rows: Row[], key?: string): Row | null {
-  if (key) return rows.find((row) => row.key === key) ?? null;
-  const perSecond = (row: Row) => Number(row.priceUsd) / (UNIT_SECONDS[row.unit] ?? 1);
-  const machines = rows.filter((row) => row.item === "machine" && row.tier === null);
-  const pool = machines.length ? machines : rows;
+export function pickPrice(listed: ListedPrice[], key?: string): ListedPrice | null {
+  if (key) return listed.find((price) => price.key === key) ?? null;
+  const perSecond = (price: ListedPrice) =>
+    Number(price.priceUsd) / (UNIT_SECONDS[price.unit] ?? 1);
+  const machines = listed.filter((price) => price.item === "machine" && price.tier === null);
+  const pool = machines.length ? machines : listed;
   return [...pool].sort((a, b) => perSecond(a) - perSecond(b))[0] ?? null;
 }

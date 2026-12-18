@@ -154,12 +154,13 @@ async function chargeRows(
   const receipt = schema.receipt;
   const request = schema.runnerRequest;
   const job = schema.workflowJob;
+  const listed = schema.providerListedPrice;
   const rows = await db
     .select({
       requestId: receipt.requestId,
       createdAt: receipt.createdAt,
       provider: receipt.provider,
-      rate: receipt.rate,
+      machine: listed.priceKey,
       microsPerMinute: receipt.microsPerMinute,
       billedSeconds: receipt.billedSeconds,
       amountMicros: receipt.amountMicros,
@@ -173,6 +174,7 @@ async function chargeRows(
     .from(receipt)
     .leftJoin(request, eq(request.requestId, receipt.requestId))
     .leftJoin(job, eq(job.id, receipt.jobId))
+    .leftJoin(listed, eq(listed.id, receipt.listedPriceId))
     .where(
       and(
         eq(receipt.workspaceId, workspaceId),
@@ -190,7 +192,7 @@ async function chargeRows(
     // A charge takes from the balance. `0 -` keeps a free charge at 0 rather than -0.
     amountMicros: 0 - row.amountMicros,
     provider: row.provider,
-    rate: row.rate,
+    machine: row.machine,
     microsPerMinute: row.microsPerMinute,
     billedSeconds: row.billedSeconds,
     run:

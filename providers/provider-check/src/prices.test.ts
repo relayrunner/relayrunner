@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
-import { pickRow, readRows } from "./prices.ts";
+import { pickPrice, readPrices } from "./prices.ts";
 
-const row = (over: Record<string, unknown> = {}) => ({
+const price = (over: Record<string, unknown> = {}) => ({
   item: "machine",
   basis: "fixed",
   unit: "machine_minute",
@@ -10,42 +10,42 @@ const row = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-describe("readRows", () => {
-  test("reads labels and tier, and leases at the cheapest standard row", () => {
-    const { rows, broken } = readRows([
-      row({ labels: ["example-4vcpu"] }),
-      row({ price_usd: "0.0035", tier: "flex" }),
+describe("readPrices", () => {
+  test("reads labels and tier, and leases at the cheapest standard price", () => {
+    const { listed, broken } = readPrices([
+      price({ labels: ["example-4vcpu"] }),
+      price({ price_usd: "0.0035", tier: "flex" }),
     ]);
     expect(broken).toEqual([]);
-    expect(rows.map((r) => [r.key, r.tier])).toEqual([
+    expect(listed.map((r) => [r.key, r.tier])).toEqual([
       ["linux-x64-4cpu", null],
       ["linux-x64-4cpu-flex", "flex"],
     ]);
-    expect(pickRow(rows)?.key).toBe("linux-x64-4cpu");
-    expect(pickRow(rows, "linux-x64-4cpu-flex")?.key).toBe("linux-x64-4cpu-flex");
+    expect(pickPrice(listed)?.key).toBe("linux-x64-4cpu");
+    expect(pickPrice(listed, "linux-x64-4cpu-flex")?.key).toBe("linux-x64-4cpu-flex");
   });
 
-  test("a malformed labels list or tier breaks the row", () => {
-    const { broken } = readRows([row({ labels: "example-4vcpu" }), row({ tier: "" })]);
+  test("a malformed labels list or tier breaks that price", () => {
+    const { broken } = readPrices([price({ labels: "example-4vcpu" }), price({ tier: "" })]);
     expect(broken).toHaveLength(2);
   });
 });
 
-describe("readRows identity", () => {
-  test("a machine listed twice, or a label on two rows, breaks the row", () => {
+describe("readPrices identity", () => {
+  test("a machine listed twice, or a label on two prices, breaks the file", () => {
     const shape = { os: "linux", arch: "x64", cpus: 4 };
     const base = { item: "machine", basis: "fixed", unit: "machine_minute", price_usd: "0.007" };
     expect(
-      readRows([
+      readPrices([
         { ...base, shape },
         { ...base, shape },
       ]).broken,
     ).toHaveLength(1);
-    const two = readRows([
+    const two = readPrices([
       { ...base, shape, labels: ["a"] },
       { ...base, shape: { ...shape, cpus: 8 }, labels: ["a"] },
     ]);
     expect(two.broken).toHaveLength(1);
-    expect(readRows([{ ...base, shape, rate: "x" }]).unrouted).toHaveLength(1);
+    expect(readPrices([{ ...base, shape, rate: "x" }]).unrouted).toHaveLength(1);
   });
 });

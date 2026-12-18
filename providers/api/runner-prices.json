@@ -99,14 +99,14 @@
           "type": "array",
           "minItems": 1,
           "items": {
-            "$ref": "#/$defs/row"
+            "$ref": "#/$defs/price"
           },
           "description": "The prices, at least one. Each prices one machine (or other item) per unit. RelayRunner skips a price it can't use and reads the rest."
         }
       },
       "description": "Version 2 of the price file, for every provider: one taking jobs by runs-on label, through the Provider API, or both. It says what machines you run, what each costs at list price and how you bill it. Prices carry labels for jobs that name a label; the api block, when present, states the Provider API facts RelayRunner needs before it leases from you. No other top-level fields are allowed."
     },
-    "row": {
+    "price": {
       "type": "object",
       "additionalProperties": false,
       "required": ["item", "basis", "unit", "price_usd", "shape"],

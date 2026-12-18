@@ -4,9 +4,9 @@
  * operator set one in Admin › Providers, and finds each price that differs from the one jobs are
  * priced at. A change from a provider's own file applies at once when it passes autoApplies; any
  * other change is saved as a price_finding, for an operator to approve into provider_price or
- * dismiss in Admin → Prices. A version 2 file's rows are also stored as read (price_row, with
- * provider_published_price saying which rows each read held), so prices are read live only here. Tells operators (src/operator/notify.ts) when it finds a change, or a
- * page stops reading or reads again.
+ * dismiss in Admin → Prices. A version 2 file's prices are also stored as read
+ * (provider_listed_price, with when each was last read), so prices are read live only here. Tells
+ * operators (src/operator/notify.ts) when it finds a change, or a page stops reading or reads again.
  */
 import {
   dayMs,
@@ -15,8 +15,8 @@ import {
   isRate,
   PRICE_SOURCES,
   type PriceBook,
-  type PriceFileRow,
-  priceFileRows,
+  type ListedPrice,
+  listedPrices,
   priceFileSource,
   type PriceSource,
   providerName,
@@ -31,7 +31,7 @@ import type { Env } from "../../env.ts";
 import { forgetPriceBook, readPriceBook } from "./prices.ts";
 import { loadCatalog } from "../catalog/provider-catalog.ts";
 import { errorMessage } from "../../errors.ts";
-import { priceRowId } from "../../sandboxes/provider-api-store.ts";
+import { listedPriceId } from "../../sandboxes/provider-api-store.ts";
 import { log } from "../../log.ts";
 
 const FETCH_TIMEOUT_MS = 15_000;
@@ -49,13 +49,13 @@ export interface PriceCheckResult {
   /** Changes from the provider's own price file that applied without an operator. */
   applied: Finding[];
   /**
-   * The rows of the provider's version 2 price file as read, stored whatever the book makes of
+   * The prices in the provider's version 2 price file as read, stored whatever the book makes of
    * them; null when nothing was read or the file isn't version 2.
    */
-  rows: PriceFileRow[] | null;
+  listed: ListedPrice[] | null;
 }
 
-/** Who a price row from a provider's price file is recorded as created by. */
+/** Who a book price from a provider's price file is recorded as created by. */
 export const PRICE_FILE_AUTHOR = "price file";
 
 // How far a provider's own file can move a price before an operator has to look: catches a typo
@@ -191,12 +191,12 @@ export async function checkPrices(
           error: null,
           found: [],
           applied: [],
-          rows: null,
+          listed: null,
         };
         try {
           const body = await fetchBody(source, fetcher);
-          // A whole file that's broken throws here, so its rows are only kept when the file reads.
-          if (source.fromProvider) result.rows = priceFileRows(body);
+          // A whole file that's broken throws here, so its prices are only kept when the file reads.
+          if (source.fromProvider) result.listed = listedPrices(body);
           const prices = inEffect(source.parse(body), today);
           for (const change of newFindings(source, prices, book, earlier, now)) {
             const auto = source.fromProvider && autoApplies(change, today);
@@ -213,12 +213,13 @@ export async function checkPrices(
   if (!results.length) return [];
   const found = results.flatMap((result) => result.found);
   const applied = results.flatMap((result) => result.applied);
-  const stored = await Promise.all(results.map((result) => storedRows(result, now)));
+  const stored = await Promise.all(results.map((result) => storedPrices(result, now)));
   const [first, ...rest] = [
-    ...results.map(({ provider, error, rows }) => {
-      // Rows read now are in force; a file read without rows has none; a failed read keeps the
-      // rows it last read.
-      const read = rows !== null ? { rowsReadAt: now } : error === null ? { rowsReadAt: null } : {};
+    ...results.map(({ provider, error, listed }) => {
+      // Prices read now are in force; a file read without them has none; a failed read keeps the
+      // prices it last read.
+      const read =
+        listed !== null ? { pricesReadAt: now } : error === null ? { pricesReadAt: null } : {};
       return db
         .insert(schema.priceCheck)
         .values({ provider, checkedAt: now, error, ...read })
@@ -227,19 +228,12 @@ export async function checkPrices(
           set: { checkedAt: now, error, ...read },
         });
     }),
-    ...stored.flat().flatMap(({ row, link }) => [
-      db.insert(schema.priceRow).values(row).onConflictDoNothing(),
+    ...stored.flat().map((price) =>
       db
-        .insert(schema.providerPublishedPrice)
-        .values(link)
-        .onConflictDoUpdate({
-          target: [
-            schema.providerPublishedPrice.provider,
-            schema.providerPublishedPrice.priceRowId,
-          ],
-          set: { lastReadAt: now },
-        }),
-    ]),
+        .insert(schema.providerListedPrice)
+        .values(price)
+        .onConflictDoUpdate({ target: schema.providerListedPrice.id, set: { lastReadAt: now } }),
+    ),
     // A statement a row keeps each under D1's bound-parameter limit.
     ...found.map((finding) => db.insert(schema.priceFinding).values(finding)),
     // A provider can change a price its file set for a day still to come, so its newest one wins.
@@ -320,27 +314,25 @@ export async function checkPrices(
   return results;
 }
 
-/** The price_row and provider_published_price a read's version 2 rows are stored as. */
-async function storedRows({ provider, rows }: PriceCheckResult, now: Date) {
+/** The provider_listed_price rows a read's version 2 prices are stored as. */
+async function storedPrices({ provider, listed }: PriceCheckResult, now: Date) {
   return Promise.all(
-    (rows ?? []).map(async (read) => {
-      const id = await priceRowId(provider, read.entry);
+    (listed ?? []).map(async (read) => {
+      const id = await listedPriceId(provider, read.entry);
       return {
-        row: {
-          id,
-          provider,
-          rate: read.rate,
-          item: read.item,
-          basis: read.basis,
-          unit: read.unit,
-          priceUsd: read.priceUsd,
-          minimumSeconds: read.minimumSeconds,
-          incrementSeconds: read.incrementSeconds,
-          from: read.from,
-          entry: read.entry,
-          firstSeenAt: now,
-        },
-        link: { provider, priceRowId: id, firstReadAt: now, lastReadAt: now },
+        id,
+        provider,
+        priceKey: read.key,
+        item: read.item,
+        basis: read.basis,
+        unit: read.unit,
+        priceUsd: read.priceUsd,
+        minimumSeconds: read.minimumSeconds,
+        incrementSeconds: read.incrementSeconds,
+        from: read.from,
+        entry: read.entry,
+        firstReadAt: now,
+        lastReadAt: now,
       };
     }),
   );
