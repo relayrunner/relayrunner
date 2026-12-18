@@ -5,7 +5,15 @@
  * Prices the daily check finds (price-check.ts, price_finding) wait here until an operator approves
  * one into provider_price or dismisses it.
  */
-import { ADDED_RATE, dayMs, isDay, isProviderId, RATES, rateUnit } from "@relayrunner/providers";
+import {
+  ADDED_RATE,
+  dayMs,
+  isDay,
+  isProviderId,
+  pricesAt,
+  RATES,
+  rateUnit,
+} from "@relayrunner/providers";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
@@ -14,6 +22,7 @@ import { createDb, schema } from "../db/index.ts";
 import { who } from "../middleware/admin.ts";
 import { checkPrices, PRICE_FILE_AUTHOR } from "../providers/prices/price-check.ts";
 import { forgetPriceBook, readPriceBook } from "../providers/prices/prices.ts";
+import { applyHeldRead, readStoredPriceFiles } from "../providers/prices/listed-prices.ts";
 import { readCatalog } from "../providers/catalog/provider-catalog.ts";
 import { AppError } from "@relayrunner/errors";
 import { log } from "../log.ts";
@@ -84,7 +93,7 @@ export const adminPriceRoutes = new Hono<AppEnv>()
   .get("/", async (c) => {
     // Read fresh, so the page shows what was just added.
     const db = createDb(c.env.DB);
-    const [book, pendingRows, checks, priced] = await Promise.all([
+    const [book, pendingRows, checks, priced, files] = await Promise.all([
       readPriceBook(db),
       db
         .select()
@@ -97,6 +106,7 @@ export const adminPriceRoutes = new Hono<AppEnv>()
         ),
       db.select().from(schema.priceCheck).orderBy(asc(schema.priceCheck.provider)),
       allRates(c),
+      readStoredPriceFiles(db),
     ]);
     const now = Date.now();
     const rates: AdminRate[] = priced.map(({ provider, rate, per }) => ({
@@ -113,7 +123,26 @@ export const adminPriceRoutes = new Hono<AppEnv>()
       })),
     }));
     const pending: PendingPrice[] = pendingRows.flatMap(
-      ({ id, provider, rate, usd, from, source }) => {
+      ({ id, provider, rate, usd, from, source, listedPriceId }) => {
+        if (listedPriceId) {
+          // A listed price that held its file's read, next to the one in force for its machine.
+          const file = files.get(provider);
+          const current = file
+            ? (pricesAt(file.prices, file.readAt, now).find((price) => price.key === rate) ?? null)
+            : null;
+          return [
+            {
+              id,
+              provider,
+              rate,
+              per: current?.per ?? "runner",
+              usd,
+              from,
+              source,
+              current: current?.usdPerMinute ?? null,
+            },
+          ];
+        }
         const per = rateUnit(provider, rate);
         if (!per) return [];
         return [
@@ -152,6 +181,16 @@ export const adminPriceRoutes = new Hono<AppEnv>()
       ),
     });
     if (!finding) throw new AppError("NOT_FOUND");
+    // A price that held a price file's read: approving it puts that whole read in force.
+    if (finding.listedPriceId) {
+      if (!(await applyHeldRead(db, finding.provider))) throw new AppError("NOT_FOUND");
+      forgetPriceBook();
+      log.info("admin.price_read_approved", "held price file read approved", {
+        userId: c.var.user!.id,
+        provider: finding.provider,
+      });
+      return c.json({ price: null });
+    }
     const { provider, rate, usd, from, source } = finding;
     const row = await recordPrice(c, { provider, rate, usd, from, source });
     if (!row) throw new AppError("PRICE_EXISTS");

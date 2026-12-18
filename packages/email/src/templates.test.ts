@@ -348,6 +348,18 @@ describe("templates", () => {
     expect(email.text).toContain("https://app.example/admin/prices");
   });
 
+  it("price check lists the labels a provider's price file doesn't price", () => {
+    const email = renderPriceCheckEmail({
+      changes: [],
+      applied: [],
+      failures: [],
+      unpriced: [{ name: "Groundbox", labels: ["groundbox-16vcpu", "groundbox-gpu"] }],
+      pricesUrl: "https://app.example/admin/prices",
+    });
+    expect(email.subject).toBe("[prices] 2 labels without a listed price");
+    expect(email.text).toContain("Groundbox: groundbox-16vcpu, groundbox-gpu");
+  });
+
   it("price check gives what to act on for a page that stopped reading", () => {
     const email = renderPriceCheckEmail({
       changes: [],

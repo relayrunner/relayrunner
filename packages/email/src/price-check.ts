@@ -24,6 +24,12 @@ export type PriceRecovery = {
   consoleUrl: string;
 };
 
+/** A provider's runs-on labels that jobs used but its price file doesn't price. */
+export type UnpricedLabelsNews = {
+  name: string;
+  labels: string[];
+};
+
 const stoppedReading = (name: string) => `${name}'s prices stopped reading`;
 
 const changeLine = ({ name, price, from }: Change) => `${name}: ${price} from ${from}`;
@@ -53,6 +59,8 @@ type PriceCheckEmail = {
   /** Changes from a provider's own price file that already apply. */
   applied: Change[];
   failures: PriceFailure[];
+  /** Labels jobs used in the last day that the provider's own price file doesn't price. */
+  unpriced?: UnpricedLabelsNews[];
   pricesUrl: string;
 };
 
@@ -67,7 +75,7 @@ export function renderPriceCheckEmail(
   ctx: PriceCheckEmail | { recovered: PriceRecovery },
 ): RenderedEmail {
   if ("recovered" in ctx) return renderRecoveredEmail(ctx.recovered);
-  const { changes, applied, failures } = ctx;
+  const { changes, applied, failures, unpriced = [] } = ctx;
   const sections: { text: string[]; html: string[] }[] = [];
   const plain = (lines: string[]) => ({ text: lines, html: lines.map(escapeHtml) });
   if (changes.length)
@@ -82,17 +90,30 @@ export function renderPriceCheckEmail(
       plain(["Applied from the providers' own price files:", ...applied.map(changeLine)]),
     );
   sections.push(...failures.map(failureLines));
+  if (unpriced.length)
+    sections.push(
+      plain([
+        "Labels jobs used in the last day that the provider's price file doesn't price, by name or by machine, so those jobs went unpriced:",
+        ...unpriced.map(({ name, labels }) => `${name}: ${labels.join(", ")}`),
+      ]),
+    );
 
   const count = changes.length + applied.length;
   const [only] = failures.length === 1 && !count ? failures : [];
+  const onlyUnpriced = !count && !failures.length && unpriced.length > 0;
+  const unpricedCount = unpriced.reduce((sum, { labels }) => sum + labels.length, 0);
   const title = count
     ? `${count === 1 ? "1 price" : `${count} prices`} changed`
-    : only
-      ? stoppedReading(only.name)
-      : `${failures.length} price pages stopped reading`;
+    : onlyUnpriced
+      ? `${unpricedCount === 1 ? "1 label" : `${unpricedCount} labels`} without a listed price`
+      : only
+        ? stoppedReading(only.name)
+        : `${failures.length} price pages stopped reading`;
   const intro = count
     ? "The daily price check found new prices."
-    : "The price check couldn't read a provider's prices, so price changes there go unnoticed until it's fixed.";
+    : onlyUnpriced
+      ? "Jobs asked for labels their provider's price file doesn't price, so what they cost isn't counted."
+      : "The price check couldn't read a provider's prices, so price changes there go unnoticed until it's fixed.";
   // One broken page: straight to its Pricing page, which shows the error and can check again.
   const cta = only
     ? { url: only.consoleUrl, label: `Open ${only.name} pricing →` }

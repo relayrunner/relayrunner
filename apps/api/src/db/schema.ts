@@ -1983,7 +1983,22 @@ export const priceCheck = sqliteTable("price_check", {
    * none. Kept like prices_read_at: a failed read leaves it as it was.
    */
   api: text("api", { mode: "json" }).$type<PriceFileApi>(),
+  /**
+   * The newest read held for an operator because a price moved more than 2x against the one in
+   * force: when it was read, the listed prices it held, and its `api` block. The prices last read
+   * stay in force until an operator approves it in Admin › Prices; a read that passes clears it.
+   */
+  held: text("held", { mode: "json" }).$type<HeldRead>(),
 });
+
+/** A price file read the 2x guard held (price_check.held). */
+export interface HeldRead {
+  /** Epoch ms of the read. */
+  at: number;
+  /** The provider_listed_price ids it listed. */
+  ids: string[];
+  api: PriceFileApi | null;
+}
 
 /**
  * A price the daily check found that differs from the one jobs are priced at. It prices nothing:
@@ -1999,6 +2014,12 @@ export const priceFinding = sqliteTable("price_finding", {
   source: text("source").notNull(),
   foundAt: integer("found_at", { mode: "timestamp_ms" }).notNull(),
   dismissedAt: integer("dismissed_at", { mode: "timestamp_ms" }),
+  /**
+   * For a price in a version 2 file's read held by the 2x guard: the listed price that moved, whose
+   * key is `rate`. Approving it puts the held read in force (price_check.held); null for a book
+   * price.
+   */
+  listedPriceId: text("listed_price_id"),
 });
 
 /**
