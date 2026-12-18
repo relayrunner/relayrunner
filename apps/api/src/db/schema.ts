@@ -1911,9 +1911,9 @@ export const runnerRequest = sqliteTable(
 );
 
 /**
- * One row of a Provider API provider's version 2 price file, as RelayRunner read it when it priced
- * a lease. Never edited: a changed row in the file is a new row here, so a lease keeps the price it
- * was requested at. `id` is a hash of the provider and the row as written, so a row read again is
+ * One row of a provider's version 2 price file, as RelayRunner read it: when the daily check read
+ * the file (see price_file_row) or when it priced a lease. Never edited: a changed row in the file
+ * is a new row here, so a lease keeps the price it was requested at. `id` is a hash of the provider and the row as written, so a row read again is
  * the same row, and every lease at one price points at it.
  */
 export const priceRow = sqliteTable(
@@ -1957,11 +1957,38 @@ export const leasePrice = sqliteTable(
   (table) => [primaryKey({ columns: [table.requestId, table.item] })],
 );
 
+/**
+ * Which rows a provider's version 2 price file held each time the daily check read it: one row per
+ * price row, with the first and last read it was in the file. The rows in force are those last read
+ * at the provider's price_check.rows_read_at; the rest are its history.
+ */
+export const priceFileRow = sqliteTable(
+  "price_file_row",
+  {
+    provider: text("provider").notNull(),
+    priceRowId: text("price_row_id")
+      .notNull()
+      .references(() => priceRow.id),
+    firstReadAt: integer("first_read_at", { mode: "timestamp_ms" }).notNull(),
+    lastReadAt: integer("last_read_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.provider, table.priceRowId] }),
+    index("price_file_row_read_idx").on(table.provider, table.lastReadAt),
+  ],
+);
+
 export const priceCheck = sqliteTable("price_check", {
   provider: text("provider").primaryKey(),
   checkedAt: integer("checked_at", { mode: "timestamp_ms" }).notNull(),
   /** Why the last check couldn't read the page; null when it could. */
   error: text("error"),
+  /**
+   * When the check last read a version 2 price file's rows into price_file_row, or null when the
+   * provider's last read file had none (a version 1 file, a page, or no file). A failed read leaves
+   * it as it was, so the rows last read stay in force.
+   */
+  rowsReadAt: integer("rows_read_at", { mode: "timestamp_ms" }),
 });
 
 /**

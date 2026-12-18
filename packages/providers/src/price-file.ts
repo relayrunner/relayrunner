@@ -226,12 +226,19 @@ function codePrices(provider: string, row: ReadRow): FoundPrice[] {
 // a per-vCPU price worked out from different sizes can differ in the last float digits.
 const agree = (a: number, b: number) => Math.abs(a - b) < 1e-8;
 
-function parseVersion2(provider: string, file: Record<string, unknown>): FoundPrice[] {
+/**
+ * The rows of a version 2 file RelayRunner can use, each with the entry it came from. Throws when the
+ * file as a whole is broken: a top-level field out of place, no rows, one machine listed twice for a
+ * day, or one label on two rows for a day.
+ */
+function readVersion2(
+  file: Record<string, unknown>,
+): (ReadRow & { entry: Record<string, unknown> })[] {
   onlyKeys(file, ROOT_KEYS_V2, "file");
   if (file.api !== undefined && !isObject(file.api)) throw new Error("api must be an object");
   if (!Array.isArray(file.prices) || file.prices.length === 0)
     throw new Error("prices must be a list with at least one row");
-  const rows: ReadRow[] = [];
+  const rows: (ReadRow & { entry: Record<string, unknown> })[] = [];
   const seen = new Set<string>();
   file.prices.forEach((entry: unknown, i) => {
     const row = priceRow(entry);
@@ -246,8 +253,13 @@ function parseVersion2(provider: string, file: Record<string, unknown>): FoundPr
         throw new Error(`prices[${i}]: ${label} is on two rows for the same day`);
       seen.add(`label ${label} ${day}`);
     }
-    rows.push(row);
+    rows.push({ ...row, entry: entry as Record<string, unknown> });
   });
+  return rows;
+}
+
+function parseVersion2(provider: string, file: Record<string, unknown>): FoundPrice[] {
+  const rows = readVersion2(file);
   // A Provider API provider (its file has an `api` block) is priced from its file alone: the file
   // is the record of truth, and its rates needn't be in code.
   const prices = file.api === undefined ? labelPrices(provider, rows) : rows.map((r) => r.price);
@@ -320,21 +332,24 @@ export interface RowShape {
 }
 
 /**
- * A `machine` row of a version 2 price file, as a Provider API lease is priced from it. `entry` is
- * the row exactly as the file wrote it, so a copy kept for a lease holds fields RelayRunner doesn't
- * read yet.
+ * A row of a version 2 price file RelayRunner can use, as the daily check stores it. `entry` is the
+ * row exactly as the file wrote it, so a stored copy holds fields RelayRunner doesn't read yet.
  */
-export interface LeaseRow {
+export interface PriceFileRow {
   /** The row's key (rowKey): RelayRunner's name for the row, kept on each lease priced at it. */
   rate: string;
-  item: "machine";
+  /** What the row prices: machine, or cpu (a vCPU). */
+  item: string;
   basis: "fixed" | "allocated";
-  unit: "machine_minute" | "machine_second";
+  /** What `priceUsd` is per, such as machine_minute. */
+  unit: string;
   /** USD for one `unit`, as the file writes it. */
   priceUsd: string;
   shape: RowShape;
   /** The row's tier, or null for the standard machine of its shape. */
   tier: string | null;
+  /** The runs-on labels the row prices, empty for a row leased only through the Provider API. */
+  labels: string[];
   minimumSeconds: number;
   incrementSeconds: number;
   /** The day the row takes effect, or null for an undated row. */
@@ -342,32 +357,33 @@ export interface LeaseRow {
   entry: Record<string, unknown>;
 }
 
+/** A `machine` row of a version 2 price file, as a Provider API lease is priced from it. */
+export interface LeaseRow extends Omit<PriceFileRow, "item" | "unit" | "labels"> {
+  item: "machine";
+  unit: "machine_minute" | "machine_second";
+}
+
 /**
- * The `machine` rows of a version 2 price file in force on `day` (a UTC day): for each key (rowKey), its
- * latest dated row from `day` or before, else its undated row. A row RelayRunner can't use is left
- * out, as the daily check leaves it out. Null when the body isn't a version 2 file.
+ * Every row of a version 2 price file RelayRunner can use, dated or not, in file order. Null when
+ * the body isn't a version 2 file; throws when the file as a whole is broken, as the daily check
+ * ignores it then.
  */
-export function priceFileLeaseRows(body: string, day: string): LeaseRow[] | null {
+export function priceFileRows(body: string): PriceFileRow[] | null {
   let file: unknown;
   try {
     file = JSON.parse(body);
   } catch {
     return null;
   }
-  if (!isObject(file) || file.version !== 2 || !Array.isArray(file.prices)) return null;
-  const byRate = new Map<string, LeaseRow>();
-  for (const entry of file.prices) {
-    if (!isObject(entry) || entry.item !== "machine") continue;
-    const read = priceRow(entry);
-    if ("dropped" in read) continue;
-    const from = read.price.from ?? null;
-    if (from !== null && from > day) continue;
+  if (!isObject(file) || file.version !== 2) return null;
+  return readVersion2(file).map((read) => {
+    const { entry } = read;
     const shape = entry.shape as Record<string, unknown>;
-    const row: LeaseRow = {
+    return {
       rate: read.price.rate,
-      item: "machine",
-      basis: entry.basis as LeaseRow["basis"],
-      unit: entry.unit as LeaseRow["unit"],
+      item: entry.item as string,
+      basis: entry.basis as PriceFileRow["basis"],
+      unit: entry.unit as string,
       priceUsd: entry.price_usd as string,
       shape: {
         os: typeof shape.os === "string" ? shape.os : null,
@@ -376,14 +392,36 @@ export function priceFileLeaseRows(body: string, day: string): LeaseRow[] | null
         memoryGib: positive(shape.memory_gib),
       },
       tier: read.tier,
+      labels: read.labels,
       minimumSeconds: read.minimumSeconds,
       incrementSeconds: read.incrementSeconds,
-      from,
+      from: read.price.from ?? null,
       entry,
     };
+  });
+}
+
+/**
+ * The `machine` rows of a version 2 price file in force on `day` (a UTC day): for each key
+ * (rowKey), its latest dated row from `day` or before, else its undated row. A row RelayRunner
+ * can't use is left out, as the daily check leaves it out. Null when the body isn't a version 2
+ * file, or the file as a whole is broken.
+ */
+export function priceFileLeaseRows(body: string, day: string): LeaseRow[] | null {
+  let rows: PriceFileRow[] | null;
+  try {
+    rows = priceFileRows(body);
+  } catch {
+    return null;
+  }
+  if (rows === null) return null;
+  const byRate = new Map<string, LeaseRow>();
+  for (const { labels: _labels, ...row } of rows) {
+    if (row.item !== "machine" || (row.from !== null && row.from > day)) continue;
+    const lease = row as LeaseRow;
     // An undated row counts as the earliest, so a dated row that has started replaces it.
-    const kept = byRate.get(row.rate);
-    if (!kept || (row.from ?? "") >= (kept.from ?? "")) byRate.set(row.rate, row);
+    const kept = byRate.get(lease.rate);
+    if (!kept || (lease.from ?? "") >= (kept.from ?? "")) byRate.set(lease.rate, lease);
   }
   return [...byRate.values()];
 }

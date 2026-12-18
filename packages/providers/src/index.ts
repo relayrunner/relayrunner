@@ -624,6 +624,8 @@ export {
   priceFileApi,
   type LeaseRow,
   priceFileLeaseRows,
+  type PriceFileRow,
+  priceFileRows,
   priceFileSource,
   type RowShape,
   shapeFits,

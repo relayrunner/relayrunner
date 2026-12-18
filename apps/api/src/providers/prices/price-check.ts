@@ -4,7 +4,8 @@
  * operator set one in Admin › Providers, and finds each price that differs from the one jobs are
  * priced at. A change from a provider's own file applies at once when it passes autoApplies; any
  * other change is saved as a price_finding, for an operator to approve into provider_price or
- * dismiss in Admin → Prices. Tells operators (src/operator/notify.ts) when it finds a change, or a
+ * dismiss in Admin → Prices. A version 2 file's rows are also stored as read (price_row, with
+ * price_file_row saying which rows each read held), so prices are read live only here. Tells operators (src/operator/notify.ts) when it finds a change, or a
  * page stops reading or reads again.
  */
 import {
@@ -14,6 +15,8 @@ import {
   isRate,
   PRICE_SOURCES,
   type PriceBook,
+  type PriceFileRow,
+  priceFileRows,
   priceFileSource,
   type PriceSource,
   providerName,
@@ -28,6 +31,7 @@ import type { Env } from "../../env.ts";
 import { forgetPriceBook, readPriceBook } from "./prices.ts";
 import { loadCatalog } from "../catalog/provider-catalog.ts";
 import { errorMessage } from "../../errors.ts";
+import { priceRowId } from "../../sandboxes/provider-api-store.ts";
 import { log } from "../../log.ts";
 
 const FETCH_TIMEOUT_MS = 15_000;
@@ -44,6 +48,11 @@ export interface PriceCheckResult {
   found: Finding[];
   /** Changes from the provider's own price file that applied without an operator. */
   applied: Finding[];
+  /**
+   * The rows of the provider's version 2 price file as read, stored whatever the book makes of
+   * them; null when nothing was read or the file isn't version 2.
+   */
+  rows: PriceFileRow[] | null;
 }
 
 /** Who a price row from a provider's price file is recorded as created by. */
@@ -55,13 +64,13 @@ const MAX_STEP = 2;
 
 const same = (a: number, b: number) => Math.abs(a - b) < 1e-9;
 
-async function read(source: PriceSource, fetcher: typeof fetch): Promise<FoundPrice[]> {
+async function fetchBody(source: PriceSource, fetcher: typeof fetch): Promise<string> {
   const response = await fetcher(source.url, {
     headers: { "user-agent": "RelayRunner price check (+https://relayrunner.dev)" },
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   if (!response.ok) throw new Error(`answered ${response.status}`);
-  return source.parse(await response.text());
+  return response.text();
 }
 
 /**
@@ -176,17 +185,27 @@ export async function checkPrices(
       .filter((source) => !only || source.provider === only)
       .map(async (source): Promise<PriceCheckResult> => {
         const { provider, url } = source;
+        const result: PriceCheckResult = {
+          provider,
+          url,
+          error: null,
+          found: [],
+          applied: [],
+          rows: null,
+        };
         try {
-          const prices = inEffect(await read(source, fetcher), today);
-          const result: PriceCheckResult = { provider, url, error: null, found: [], applied: [] };
+          const body = await fetchBody(source, fetcher);
+          // A whole file that's broken throws here, so its rows are only kept when the file reads.
+          if (source.fromProvider) result.rows = priceFileRows(body);
+          const prices = inEffect(source.parse(body), today);
           for (const change of newFindings(source, prices, book, earlier, now)) {
             const auto = source.fromProvider && autoApplies(change, today);
             (auto ? result.applied : result.found).push(change.finding);
           }
-          return result;
         } catch (error) {
-          return { provider, url, error: errorMessage(error), found: [], applied: [] };
+          result.error = errorMessage(error);
         }
+        return result;
       }),
   );
 
@@ -194,13 +213,30 @@ export async function checkPrices(
   if (!results.length) return [];
   const found = results.flatMap((result) => result.found);
   const applied = results.flatMap((result) => result.applied);
+  const stored = await Promise.all(results.map((result) => storedRows(result, now)));
   const [first, ...rest] = [
-    ...results.map(({ provider, error }) =>
-      db
+    ...results.map(({ provider, error, rows }) => {
+      // Rows read now are in force; a file read without rows has none; a failed read keeps the
+      // rows it last read.
+      const read = rows !== null ? { rowsReadAt: now } : error === null ? { rowsReadAt: null } : {};
+      return db
         .insert(schema.priceCheck)
-        .values({ provider, checkedAt: now, error })
-        .onConflictDoUpdate({ target: schema.priceCheck.provider, set: { checkedAt: now, error } }),
-    ),
+        .values({ provider, checkedAt: now, error, ...read })
+        .onConflictDoUpdate({
+          target: schema.priceCheck.provider,
+          set: { checkedAt: now, error, ...read },
+        });
+    }),
+    ...stored.flat().flatMap(({ row, link }) => [
+      db.insert(schema.priceRow).values(row).onConflictDoNothing(),
+      db
+        .insert(schema.priceFileRow)
+        .values(link)
+        .onConflictDoUpdate({
+          target: [schema.priceFileRow.provider, schema.priceFileRow.priceRowId],
+          set: { lastReadAt: now },
+        }),
+    ]),
     // A statement a row keeps each under D1's bound-parameter limit.
     ...found.map((finding) => db.insert(schema.priceFinding).values(finding)),
     // A provider can change a price its file set for a day still to come, so its newest one wins.
@@ -279,6 +315,32 @@ export async function checkPrices(
     });
   }
   return results;
+}
+
+/** The price_row and price_file_row a read's version 2 rows are stored as. */
+async function storedRows({ provider, rows }: PriceCheckResult, now: Date) {
+  return Promise.all(
+    (rows ?? []).map(async (read) => {
+      const id = await priceRowId(provider, read.entry);
+      return {
+        row: {
+          id,
+          provider,
+          rate: read.rate,
+          item: read.item,
+          basis: read.basis,
+          unit: read.unit,
+          priceUsd: read.priceUsd,
+          minimumSeconds: read.minimumSeconds,
+          incrementSeconds: read.incrementSeconds,
+          from: read.from,
+          entry: read.entry,
+          firstSeenAt: now,
+        },
+        link: { provider, priceRowId: id, firstReadAt: now, lastReadAt: now },
+      };
+    }),
+  );
 }
 
 /** The price check's news as one Slack message, with the same links as its email. */

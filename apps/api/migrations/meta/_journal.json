@@ -995,6 +995,13 @@
       "when": 1797573600000,
       "tag": "20261218180000_price_row_minute_units",
       "breakpoints": true
+    },
+    {
+      "idx": 142,
+      "version": "6",
+      "when": 1797627600000,
+      "tag": "20261218210000_price_file_row",
+      "breakpoints": true
     }
   ]
 }
