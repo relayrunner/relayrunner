@@ -33,11 +33,11 @@ export const USAGE_STATUSES = ["accruing", "final"];
 // Open in v1 (a minor version can add values), so an unknown one is a warning, not a failure.
 export const END_REASONS = ["completed", "max_runtime", "cancelled", "expired", "error"];
 export const UNITS = [
-  "machine_hour",
+  "machine_minute",
   "machine_second",
-  "vcpu_hour",
+  "vcpu_minute",
   "vcpu_second",
-  "gib_hour",
+  "gib_minute",
   "gib_second",
   "gib_month",
   "gb",
@@ -46,18 +46,18 @@ export const UNITS = [
 ];
 /** Seconds one unit stands for, for the units a usage line's quantity can be bounded in. */
 export const UNIT_SECONDS: Record<string, number> = {
-  machine_hour: 3600,
+  machine_minute: 60,
   machine_second: 1,
-  vcpu_hour: 3600,
+  vcpu_minute: 60,
   vcpu_second: 1,
-  gib_hour: 3600,
+  gib_minute: 60,
   gib_second: 1,
 };
 
 // What RelayRunner routes in v1, and the caps on a routed row's terms.
 export const ROUTED_ITEMS: Record<string, string[]> = {
-  machine: ["machine_hour", "machine_second"],
-  cpu: ["vcpu_hour", "vcpu_second"],
+  machine: ["machine_minute", "machine_second"],
+  cpu: ["vcpu_minute", "vcpu_second"],
 };
 export const ROUTED_MINIMUM_SECONDS = 300;
 export const ROUTED_INCREMENT_SECONDS = 60;

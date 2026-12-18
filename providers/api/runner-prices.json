@@ -107,16 +107,7 @@
     "row": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "rate",
-        "item",
-        "basis",
-        "unit",
-        "price_usd",
-        "shape",
-        "minimum_seconds",
-        "increment_seconds"
-      ],
+      "required": ["rate", "item", "basis", "unit", "price_usd", "shape"],
       "properties": {
         "rate": {
           "type": "string",
@@ -124,47 +115,79 @@
           "description": "Your id for the rate, such as example-4vcpu-ubuntu-2404. RelayRunner records it on each lease it prices at the row. For a provider listed by label rather than the Provider API, a row with a rate id RelayRunner doesn't know is skipped."
         },
         "item": {
-          "type": "string",
-          "description": "What the row prices: machine (a whole machine of the row's shape), cpu (a vCPU) or memory (a GiB of memory). RelayRunner routes machine and cpu today, and picks a lease's machine from machine rows, so publish one machine row for each machine you offer. Open: a minor version can add items.",
-          "examples": ["machine", "cpu", "memory"]
+          "anyOf": [
+            {
+              "enum": ["machine", "cpu", "memory"]
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "What the row prices: machine (a whole machine of the row's shape), cpu (a vCPU) or memory (a GiB of memory). RelayRunner routes machine and cpu today, and picks a lease's machine from machine rows, so publish one machine row for each machine you offer. Open: a minor version can add items."
         },
         "basis": {
-          "type": "string",
-          "description": "How the quantity is counted: fixed (one unit per lease, such as a whole machine) or allocated (per unit allocated to the lease, such as per vCPU). Both are routed.",
-          "examples": ["fixed", "allocated"]
+          "anyOf": [
+            {
+              "enum": ["fixed", "allocated"]
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "How the quantity is counted: fixed (one unit per lease, such as a whole machine) or allocated (per unit allocated to the lease, such as per vCPU). Both are routed."
         },
         "unit": {
-          "type": "string",
-          "description": "What price_usd is per, and it has to fit the item: machine_hour or machine_second for machine; vcpu_hour or vcpu_second for cpu; gib_hour or gib_second for memory; gib_month, gb, each and month for items RelayRunner doesn't route yet. Usage is in seconds, so an hour price is divided by 3600.",
-          "examples": [
-            "machine_hour",
-            "machine_second",
-            "vcpu_hour",
-            "vcpu_second",
-            "gib_hour",
-            "gib_second",
-            "gib_month",
-            "gb",
-            "each",
-            "month"
-          ]
+          "anyOf": [
+            {
+              "enum": [
+                "machine_minute",
+                "machine_second",
+                "vcpu_minute",
+                "vcpu_second",
+                "gib_minute",
+                "gib_second",
+                "gib_month",
+                "gb",
+                "each",
+                "month"
+              ]
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "What price_usd is per, and it has to fit the item: machine_minute or machine_second for machine; vcpu_minute or vcpu_second for cpu; gib_minute or gib_second for memory; gib_month, gb, each and month for items RelayRunner doesn't route yet. Use the unit your pricing page lists, usually a minute. Usage is in seconds, so a minute price is divided by 60."
         },
         "price_usd": {
           "type": "string",
           "pattern": "^\\d+(\\.\\d{1,12})?$",
-          "description": "The list price of one unit in US dollars, as a decimal string with at most 12 decimals, such as \"0.48\"."
+          "description": "The list price of one unit in US dollars, as a decimal string with at most 12 decimals, such as \"0.008\"."
         },
         "shape": {
           "type": "object",
           "additionalProperties": false,
-          "description": "The machine the rate runs, named like a start request's shape. A row fits a lease when it has the same os and arch and at least the cpus and memory_gib asked for; a row that leaves cpus or memory_gib out fits any amount. RelayRunner prices each lease at the cheapest fitting machine row before it asks you, so serve a machine that fits.",
+          "description": "The machine the rate runs, named like a start request's shape. A row fits a lease when it has the same os and arch and at least the cpus and memory_gib asked for; a row that leaves cpus or memory_gib out fits any amount. RelayRunner prices each lease at the cheapest fitting machine row before it asks you. Serve a machine that fits; a bigger one is still charged at that row's rate.",
           "properties": {
             "os": {
-              "type": "string",
+              "anyOf": [
+                {
+                  "enum": ["linux", "windows", "macos"]
+                },
+                {
+                  "type": "string"
+                }
+              ],
               "description": "linux, windows or macos. Open: a minor version can add values."
             },
             "arch": {
-              "type": "string",
+              "anyOf": [
+                {
+                  "enum": ["x64", "arm64"]
+                },
+                {
+                  "type": "string"
+                }
+              ],
               "description": "x64 or arm64. Open: a minor version can add values."
             },
             "images": {
@@ -189,21 +212,27 @@
         "minimum_seconds": {
           "type": "integer",
           "minimum": 0,
-          "description": "The shortest time you charge for. RelayRunner routes a row only when it's at most 300."
+          "description": "The shortest time you charge for, 0 when left out. RelayRunner routes a row only when it's at most 300."
         },
         "increment_seconds": {
           "type": "integer",
           "minimum": 1,
-          "description": "The step a charge rounds up to. RelayRunner routes a row only when it's at most 60."
+          "description": "The step a charge rounds up to, 1 (per second) when left out. RelayRunner routes a row only when it's at most 60."
         },
         "included": {
           "type": "string",
           "description": "Usage included at no charge, with price_usd \"0\". Reserved: RelayRunner skips these rows today."
         },
         "scope": {
-          "type": "string",
-          "description": "What the charge belongs to: lease (one lease, the default) or customer (a standing charge, such as storage kept between leases). RelayRunner routes lease only.",
-          "examples": ["lease", "customer"]
+          "anyOf": [
+            {
+              "enum": ["lease", "customer"]
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "What the charge belongs to: lease (one lease, the default) or customer (a standing charge, such as storage kept between leases). RelayRunner routes lease only."
         },
         "from": {
           "type": "string",

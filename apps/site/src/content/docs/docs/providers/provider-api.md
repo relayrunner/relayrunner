@@ -43,7 +43,7 @@ If you can't take a lease, answer with an error. The job moves to the next step 
 
 - **Auth.** Every call carries `Authorization: Bearer <key>`, a key you issue to RelayRunner's partner account. Answer `401 unauthenticated` to any other key.
 - **Times** are RFC 3339 in UTC, such as `2026-12-16T18:04:11Z`.
-- **Quantities and prices** are decimal strings with no sign or exponent and at most 12 decimals, such as `"384"` or `"0.216"`. Strings keep every digit exact on the way through JSON.
+- **Quantities and prices** are decimal strings with no sign or exponent and at most 12 decimals, such as `"384"` or `"0.0036"`. Strings keep every digit exact on the way through JSON.
 - **Lease ids** are chosen by RelayRunner: `lse-` and a lowercase ULID, such as `lse-01jfb3xq7m9k2c4d6e8g0h1j2k`. Every call about one runner uses its lease id. The start sends it as the `Idempotency-Key` too. Keep each lease id for 24 hours after its lease ends, and keep the lease and its usage readable for 90 days.
 - **Customers** are opaque ids, such as `cus-7f2a9c41d0b3e8a51c6f0d92`. Each stands for one RelayRunner workspace and never changes. Use it to separate one customer's caches and limits from another's. The `github` object describes the job for your logs; don't bill or key anything on it. Several leases can share a `workflow_job_id`, such as when a job is re-run.
 - **JIT configs** are secrets. Don't log them, don't keep them after the runner starts, and never send them back.
@@ -69,8 +69,8 @@ Publish your rates at `/.well-known/runner-prices.json` in version 2 of the [pri
       "rate": "example-4vcpu-ubuntu-2404",
       "item": "machine",
       "basis": "fixed",
-      "unit": "machine_hour",
-      "price_usd": "0.48",
+      "unit": "machine_minute",
+      "price_usd": "0.008",
       "shape": {
         "os": "linux",
         "arch": "x64",
@@ -78,15 +78,15 @@ Publish your rates at `/.well-known/runner-prices.json` in version 2 of the [pri
         "cpus": 4,
         "memory_gib": 16
       },
-      "minimum_seconds": 60,
-      "increment_seconds": 1
+      "minimum_seconds": 60
     }
   ]
 }
 ```
 
 - `api` says you take jobs through the Provider API: the minor version you speak, your finality deadline, and the longest lease you run.
-- Each row prices one item of a rate per unit, such as a machine-hour, with the machine's shape and your minimum and increment. A routed rate's `minimum_seconds` can be at most 300, and its `increment_seconds` at most 60.
+- Each row prices one item of a rate per unit, such as a machine-minute, with the machine's shape. Price it in the unit your pricing page uses: `machine_minute` for a price a minute, `machine_second` for a price a second.
+- `minimum_seconds` and `increment_seconds` say how you bill. Leave them out to bill per second with no minimum; the example bills at least a minute, then per second. A routed rate's `minimum_seconds` can be at most 300, and its `increment_seconds` at most 60.
 - Publish a `machine` row for each machine you offer. RelayRunner prices each lease at the cheapest one that fits its shape, before it asks you.
 
 The [price file in the API reference](/docs/providers/api#price-file) defines every field and lists the values RelayRunner reads today.
@@ -121,7 +121,7 @@ The [price file in the API reference](/docs/providers/api#price-file) defines ev
 ```
 
 - `cpus`, `memory_gib` and `disk_gib` are minimums: the machine needs at least that many. `image` uses GitHub's label names, such as `ubuntu-24.04`. RelayRunner may leave out `image` and `disk_gib`.
-- Serve the lease at the cheapest `machine` row of your price file whose shape fits: the same `os` and `arch`, and at least the `cpus` and `memory_gib` asked for. RelayRunner works out the same row from your price file, so you both know the machine and its price before it starts. If no row fits, answer `422 unsupported`.
+- **Honor the shape and its rate.** RelayRunner maps each job to the cheapest `machine` row of your price file whose shape fits: the same `os` and `arch`, and at least the `cpus` and `memory_gib` asked for. That row's price is what the lease pays. Answering `202` agrees to serve the shape at that rate. You can run it on a bigger machine, but it's still charged at the rate for the shape asked for. If no row fits, answer `422 unsupported`.
 - Your image must contain a version of the Actions runner that GitHub still accepts, started with `./run.sh --jitconfig <jit_config>`.
 - Start the runner before `expires_at`, or fail the lease with `error.code` `timeout`.
 - Stop the machine at `max_runtime_seconds`.
@@ -202,8 +202,8 @@ Answer `200` with the status body. A lease that already ended keeps its status. 
 
 ### What RelayRunner owes
 
-- RelayRunner prices a lease when it asks for it, at the cheapest `machine` row of your price file in force that day that fits the lease's shape. The lease keeps that price, even if your file changes before it ends. If no row fits, or your file can't be read, RelayRunner doesn't ask.
-- Each `machine` line is priced at that row: `quantity × price_usd` (divided by 3600 for an hour price), exact, rounded half-up to a millionth of a dollar once per line. Lines of other items aren't owed yet.
+- RelayRunner prices a lease when it asks for it, at the cheapest `machine` row of your price file in force that day that fits the lease's shape. The lease keeps that price, even if your file changes before it ends or you ran it on a bigger machine. If no row fits, or your file can't be read, RelayRunner doesn't ask.
+- Each `machine` line is priced at that row: `quantity × price_usd` (divided by 60 for a minute price), exact, rounded half-up to a millionth of a dollar once per line. Lines of other items aren't owed yet.
 - Any lease where your machine started is billable, including one whose runner never took a job.
 - A line is owed up to its bound: `B` seconds, where `B = min(roundup(max(minimum_seconds, T + 120), increment_seconds), roundup(max_runtime_seconds, increment_seconds))`. `T` is the time from `accepted_at` to the job's completion in GitHub, or, for a runner that took no job, to RelayRunner's first `DELETE`.
 - When usage misses your finality deadline, the lease settles at its bound, and you can invoice at most that.

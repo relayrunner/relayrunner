@@ -47,8 +47,8 @@ const time = (value: string | null | undefined) => {
   return Number.isFinite(at) ? at : null;
 };
 
-// Usage line units RelayRunner owes for a machine rate, as seconds per unit.
-const MACHINE_UNITS: Record<string, bigint> = { machine_second: 1n, machine_hour: 3600n };
+// Usage line units RelayRunner owes for a machine rate, as seconds per unit: usage is in seconds.
+const MACHINE_UNITS: Record<string, bigint> = { machine_second: 1n };
 
 /**
  * A final usage report's facts for a lease priced at `rate`, or null when it isn't one

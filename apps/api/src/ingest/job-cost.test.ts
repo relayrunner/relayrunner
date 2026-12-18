@@ -158,7 +158,7 @@ describe("estimateJobCost", () => {
     expect(await estimate({ labels: [label], runnerGroupName: "Default" })).toEqual({
       usageType: USAGE_TYPE.credits,
       provider: "mock",
-      // 150 s at $0.216 an hour.
+      // 150 s at $0.0036 a minute.
       costMicros: 9000,
       costBasis: COST_BASIS.estimated,
     });

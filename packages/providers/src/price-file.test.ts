@@ -5,8 +5,8 @@ const row = (over: Record<string, unknown> = {}) => ({
   rate: "groundbox-2vcpu",
   item: "machine",
   basis: "fixed",
-  unit: "machine_hour",
-  price_usd: "0.216",
+  unit: "machine_minute",
+  price_usd: "0.0036",
   shape: { os: "linux", arch: "x64", images: ["ubuntu-24.04"], cpus: 2, memory_gib: 8 },
   minimum_seconds: 60,
   increment_seconds: 1,
@@ -15,7 +15,7 @@ const row = (over: Record<string, unknown> = {}) => ({
 const file = (...prices: unknown[]) => JSON.stringify({ version: 2, prices });
 
 describe("parsePriceFile version 2", () => {
-  test("reads hour and second prices as dollars a minute", () => {
+  test("reads minute and second prices as dollars a minute", () => {
     const prices = parsePriceFile(
       "groundbox",
       file(
@@ -44,6 +44,7 @@ describe("parsePriceFile version 2", () => {
         row({ rate: "groundbox-4vcpu", minimum_seconds: 600 }),
         row({ rate: "groundbox-4vcpu", increment_seconds: 3600 }),
         row({ rate: "groundbox-4vcpu", scope: "customer" }),
+        row({ rate: "groundbox-4vcpu", unit: "machine_hour", price_usd: "0.396" }),
         row({ rate: "groundbox-4vcpu", price_usd: "0", included: "3000" }),
         row({ rate: "unknown-rate" }),
       ),
@@ -99,6 +100,17 @@ describe("priceFileApi", () => {
     expect(priceFileApi("not json")).toBeNull();
   });
 
+  test("a Provider API file is read from the file alone, with rates code doesn't know", () => {
+    const body = JSON.stringify({
+      version: 2,
+      api: { spec_version: "1.0" },
+      prices: [row({ rate: "mock-2vcpu-linux" })],
+    });
+    expect(parsePriceFile("mock", body).map((p) => p.rate)).toEqual(["mock-2vcpu-linux"]);
+    // Without the api block, the provider is listed by label and its rates must be in code.
+    expect(() => parsePriceFile("mock", file(row({ rate: "mock-2vcpu-linux" })))).toThrow(/no row/);
+  });
+
   test("a file with an api block still parses its prices", () => {
     expect(parsePriceFile("groundbox", withApi({ spec_version: "1.0" }))).toHaveLength(1);
     expect(() => parsePriceFile("groundbox", withApi("nope"))).toThrow(/api/);
@@ -129,6 +141,13 @@ describe("priceFileLeaseRows", () => {
     ]);
   });
 
+  test("a row that leaves out its minimum and increment bills per second", () => {
+    const { minimum_seconds: _m, increment_seconds: _i, ...entry } = row({ rate: "a" });
+    expect(priceFileLeaseRows(file(entry), "2026-12-17")).toMatchObject([
+      { rate: "a", minimumSeconds: 0, incrementSeconds: 1 },
+    ]);
+  });
+
   test("keeps the row in force on the day: a dated row from then replaces the undated one", () => {
     const body = file(
       row({ rate: "a", price_usd: "0.2" }),
@@ -144,7 +163,7 @@ describe("priceFileLeaseRows", () => {
     const body = file(
       row({ rate: "a" }),
       row({ rate: "b", minimum_seconds: 600 }),
-      row({ rate: "c", item: "cpu", unit: "vcpu_hour" }),
+      row({ rate: "c", item: "cpu", unit: "vcpu_minute" }),
     );
     expect(priceFileLeaseRows(body, "2026-12-17")?.map((r) => r.rate)).toEqual(["a"]);
     expect(priceFileLeaseRows(JSON.stringify({ version: 1, prices: [] }), "2026-12-17")).toBeNull();

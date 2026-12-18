@@ -45,7 +45,7 @@ const hold = (requestId: string, when = at) => ({
 
 describe("holds", () => {
   test("a hold is 60 minutes at the sell price of the lease's row", () => {
-    // $0.216 an hour.
+    // $0.0036 a minute.
     expect(amount).toBe(216_000);
     expect(holdMicros({ priceUsd: "0.00006", unit: "machine_second" })).toBe(216_000);
   });
