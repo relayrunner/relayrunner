@@ -92,7 +92,14 @@ const flatten = (doc: Json, raw: Json): { schema: Json; nullable: boolean } => {
       const parts = schema[key].map((p: Json) => deref(doc, p));
       const real = parts.filter((p: Json) => p.type !== "null");
       if (real.length < parts.length) nullable = true;
-      if (real.length === 1) {
+      // An open enum, `anyOf: [{ enum }, { type: "string" }]`: the known values of a set a minor
+      // version can add to. Shown as an enum, like a closed one.
+      const known = real.find((p: Json) => Array.isArray(p.enum));
+      const other = real.find((p: Json) => p !== known);
+      if (real.length === 2 && known && other?.type === "string" && !other.enum && !other.const) {
+        const { [key]: _, ...rest } = schema;
+        schema = { type: "string", ...known, ...rest };
+      } else if (real.length === 1) {
         const { [key]: _, ...rest } = schema;
         schema = { ...real[0], ...rest };
       }

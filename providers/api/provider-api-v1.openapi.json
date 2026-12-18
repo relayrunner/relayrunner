@@ -413,9 +413,15 @@
             "in": "query",
             "required": true,
             "schema": {
-              "type": "string",
-              "description": "Why RelayRunner cancels. Treat a value you don't know as not_needed. Open: a minor version can add values, so handle ones you don't know.",
-              "examples": ["not_online", "not_needed", "job_cancelled", "job_taken"]
+              "anyOf": [
+                {
+                  "enum": ["not_online", "not_needed", "job_cancelled", "job_taken"]
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "description": "Why RelayRunner cancels. Treat a value you don't know as not_needed. Open: a minor version can add values, so handle ones you don't know."
             }
           }
         ],
@@ -672,14 +678,26 @@
         "description": "The machine the job needs. cpus, memory_gib and disk_gib are minimums: the machine needs at least that many. Serve it at the cheapest machine row of your price file whose shape fits.",
         "properties": {
           "os": {
-            "type": "string",
-            "description": "Operating system. Open: a minor version can add values, so handle ones you don't know.",
-            "examples": ["linux", "windows", "macos"]
+            "anyOf": [
+              {
+                "enum": ["linux", "windows", "macos"]
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Operating system. Open: a minor version can add values, so handle ones you don't know."
           },
           "arch": {
-            "type": "string",
-            "description": "CPU architecture. Open: a minor version can add values, so handle ones you don't know.",
-            "examples": ["x64", "arm64"]
+            "anyOf": [
+              {
+                "enum": ["x64", "arm64"]
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "CPU architecture. Open: a minor version can add values, so handle ones you don't know."
           },
           "image": {
             "type": "string",
@@ -743,9 +761,15 @@
         }
       },
       "Item": {
-        "type": "string",
-        "description": "What a rate prices. Open: a minor version can add values, so handle ones you don't know.",
-        "examples": ["machine", "cpu", "memory"]
+        "anyOf": [
+          {
+            "enum": ["machine", "cpu", "memory"]
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What a rate prices. Open: a minor version can add values, so handle ones you don't know."
       },
       "StartRequest": {
         "type": "object",
@@ -858,9 +882,10 @@
           "end_reason": {
             "anyOf": [
               {
-                "type": "string",
-                "description": "Why the lease ended. Open: a minor version can add values, so handle ones you don't know.",
-                "examples": ["completed", "max_runtime", "cancelled", "expired", "error"]
+                "enum": ["completed", "max_runtime", "cancelled", "expired", "error"]
+              },
+              {
+                "type": "string"
               },
               {
                 "type": "null"
@@ -904,9 +929,15 @@
             "description": "After your minimum and increment. \"0\" is a true zero."
           },
           "unit": {
-            "type": "string",
-            "description": "The unit the quantity counts. Open: a minor version can add values, so handle ones you don't know.",
-            "examples": ["machine_second", "vcpu_second", "gib_second"]
+            "anyOf": [
+              {
+                "enum": ["machine_second", "vcpu_second", "gib_second"]
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "The unit the quantity counts. Open: a minor version can add values, so handle ones you don't know."
           },
           "start": {
             "type": ["string", "null"],
