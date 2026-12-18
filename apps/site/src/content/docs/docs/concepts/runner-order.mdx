@@ -152,7 +152,7 @@ That job walks the config's order instead of its repo's own or the workspace's, 
 
 To add one, pick **New router config** in the picker above the order on the Router page and give it a name. It starts with a copy of the workspace order, which you then change like any other. Pick it in the same menu to edit it later, or **Remove config** to delete it.
 
-Caps count across the workspace, as with a repo's own order. Owners and admins can add, change and remove router configs. Agents can do the same by passing `router` to `set_runner_order`, and remove one with `remove_router_config`.
+Caps count across the workspace, as with a repo's own order. Owners and admins can add, change and remove router configs. Agents can do the same by passing `router` to `set_runner_order`, and remove one with `remove_router_config`. From a terminal, [`relayrunner order --router lite`](/docs/reference/cli#order) shows one, `order set --router lite` adds or replaces it, and `order remove --router lite` deletes it.
 
 ## Changes take effect at once
 

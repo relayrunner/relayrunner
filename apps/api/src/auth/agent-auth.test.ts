@@ -904,6 +904,53 @@ describe("agent device sign-in", () => {
     expect((await send(`${workspaceOrder}?repo=someone%2Felse`, "GET")).status).toBe(404);
   });
 
+  // What `relayrunner order --router` sends: a missing config answers NOT_FOUND, which `set` takes
+  // as a new one and saves with version "new"; `remove` deletes it.
+  test("a router config: read, added and removed with ?router=", async () => {
+    const { cookie } = await testing.signIn(env);
+    const { workspace, cookie: jar } = await testing.createWorkspace(
+      env,
+      cookie,
+      "Device router",
+      "agents-device-router",
+    );
+    const { access_token } = await signInCli(jar, [workspace.id]);
+    const listed = (await (await testing.call(env, "/agents", jar, undefined, "GET")).json()) as {
+      agents: { id: string }[];
+    };
+    await testing.call(
+      env,
+      `/agents/${listed.agents[0].id}/changes`,
+      jar,
+      { enabled: true },
+      "PUT",
+    );
+    const config = `/workspaces/${workspace.id}/runner-order?router=lite`;
+    const send = (method: string, body?: unknown) =>
+      asAgent(config, access_token, {
+        method,
+        ...(body !== undefined && {
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      });
+
+    const missing = await send("GET");
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toMatchObject({ error: { code: "NOT_FOUND" } });
+
+    const steps = [{ key: "github" }];
+    const added = await send("PUT", { steps, version: "new" });
+    expect(added.status, await added.clone().text()).toBe(200);
+    expect(await added.json()).toMatchObject({ scope: "router", order: { steps }, previous: null });
+    expect(await (await send("GET")).json()).toMatchObject({ scope: "router", order: { steps } });
+
+    const removed = await send("DELETE");
+    expect(removed.status).toBe(200);
+    expect(await removed.json()).toMatchObject({ router: "lite", previous: { steps } });
+    expect((await send("GET")).status).toBe(404);
+  });
+
   test("signing in again replaces the client's grant", async () => {
     const { cookie } = await testing.signIn(env);
     const { workspace, cookie: jar } = await testing.createWorkspace(
