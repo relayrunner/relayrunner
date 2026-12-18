@@ -3,16 +3,22 @@
 // ./job-timings.ts): an estimate from the runner's price and the job's time. Later steps make it
 // final from a better source (a Credits receipt, a provider's usage report) and never let an
 // estimate overwrite one. The cost is always what the job cost the workspace: on Credits the sale
-// at sellPrice, never what RelayRunner paid its supplier.
-import { dayOf, type PriceBook, providerOfEnvironment, sellPrice } from "@relayrunner/providers";
+// at the lease's price row, never what RelayRunner paid its supplier.
+import {
+  leaseCostMicros,
+  type PriceBook,
+  providerOfEnvironment,
+  sellMicros,
+} from "@relayrunner/providers";
 import { isApiProvider, sandboxOfLabels } from "@relayrunner/providers/sandbox";
-import { desc, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
 import { environmentFor } from "../reports/environments.ts";
 import { minuteRate } from "../reports/provider-report.ts";
 import { billedMinutes, freeInPublicRepos, runnerClass } from "../reports/runner-rates.ts";
 import { usesRelayRunner } from "../routing/labels.ts";
+import { labelPrice } from "../sandboxes/provider-api-store.ts";
 
 /** How a job was paid for. Stored as an integer; byok is reserved, nothing writes it yet. */
 export const USAGE_TYPE = {
@@ -67,7 +73,7 @@ const MICROS = 1_000_000;
 /**
  * The estimate for a finished job, or null for one no runner ran (cancelled while queued) and for
  * the Router's pick jobs, which only route their run. Reads the repository's visibility for
- * GitHub's runners, and the lease's quoted rate for a Credits job.
+ * GitHub's runners, and the lease's price row for a Credits job.
  */
 export async function estimateJobCost(
   db: Db,
@@ -81,13 +87,14 @@ export async function estimateJobCost(
 
   const sandbox = sandboxOfLabels(labels);
   if (sandbox && isApiProvider(sandbox.provider)) {
-    // A Credits job: its lease's rate, at the sell price, for the seconds it ran.
-    const rate = await leaseRate(db, sandbox.label);
-    const price = rate ? sellPrice(sandbox.provider, rate, dayOf(completedAt)) : null;
+    // A Credits job: its lease's price row, sold, for the seconds it ran.
+    const price = await labelPrice(db, sandbox.label);
     return {
       usageType: USAGE_TYPE.credits,
       provider: sandbox.provider,
-      costMicros: price ? Math.ceil(((runMs / 1000) * price.microsPerMinute) / 60) : null,
+      costMicros: price
+        ? sellMicros(leaseCostMicros(String(Math.ceil(runMs / 1000)), price))
+        : null,
       costBasis: COST_BASIS.estimated,
     };
   }
@@ -122,18 +129,6 @@ export async function estimateJobCost(
     costMicros: Math.round(billedMinutes(runMs) * perMinute * MICROS),
     costBasis: COST_BASIS.estimated,
   };
-}
-
-// The rate the provider quoted for the label's latest lease, or null without one.
-async function leaseRate(db: Db, label: string): Promise<string | null> {
-  const request = schema.runnerRequest;
-  const [row] = await db
-    .select({ rate: request.rate })
-    .from(request)
-    .where(eq(request.label, label))
-    .orderBy(desc(request.requestedAt))
-    .limit(1);
-  return row?.rate ?? null;
 }
 
 // Whether the repository is private, or null when RelayRunner has no row for it.

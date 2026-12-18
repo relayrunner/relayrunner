@@ -14,7 +14,7 @@
 // Every entry walks the runner order on its own when the relay runs. Machines are left out: a
 // machine is held for its job from the walk until the job queues, so a relay that routes a whole
 // run up front would hold machines for jobs that start much later.
-import { AUTO, RUNNER_KEYS } from "@relayrunner/runner-order";
+import { AUTO, ROUTER_INPUT, RUNNER_KEYS } from "@relayrunner/runner-order";
 import { parse } from "yaml";
 import { errorMessage } from "../errors.ts";
 import { context, isRecord, scalar } from "./pipeline-context.ts";
@@ -25,7 +25,7 @@ export const BATCH_INPUT = "jobs";
 export const MAX_BATCH_RUNNERS = 256;
 
 const SHAPE_INPUTS = ["os", "arch", "cpus"];
-const ENTRY_INPUTS = new Set<string>([...RUNNER_KEYS, ...SHAPE_INPUTS, "count"]);
+const ENTRY_INPUTS = new Set<string>([...RUNNER_KEYS, ...SHAPE_INPUTS, ROUTER_INPUT, "count"]);
 // GitHub's rule for job ids, which entries usually match.
 const ENTRY_NAME = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 

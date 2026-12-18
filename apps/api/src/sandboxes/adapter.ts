@@ -40,7 +40,7 @@ export type SandboxFailure = {
   message: string;
 };
 
-// rate: the price-file rate the provider said it bills the runner at (Provider API providers).
+// rate: the price-file rate RelayRunner priced the lease at (Provider API providers).
 export type SandboxStart =
   | { ok: true; sandboxId: string; running?: number; rate?: string }
   | SandboxFailure;

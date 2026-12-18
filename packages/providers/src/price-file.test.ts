@@ -1,8 +1,8 @@
 import { describe, expect, test } from "vitest";
-import { parsePriceFile, priceFileApi } from "./price-file.ts";
+import { parsePriceFile, priceFileApi, priceFileLeaseRows } from "./price-file.ts";
 
 const row = (over: Record<string, unknown> = {}) => ({
-  rate: "mock-2vcpu-linux",
+  rate: "groundbox-2vcpu",
   item: "machine",
   basis: "fixed",
   unit: "machine_hour",
@@ -17,52 +17,54 @@ const file = (...prices: unknown[]) => JSON.stringify({ version: 2, prices });
 describe("parsePriceFile version 2", () => {
   test("reads hour and second prices as dollars a minute", () => {
     const prices = parsePriceFile(
-      "mock",
+      "groundbox",
       file(
         row(),
         row({
-          rate: "mock-4vcpu-linux",
+          rate: "groundbox-4vcpu",
           unit: "machine_second",
           price_usd: "0.00011",
           from: "2026-12-20",
         }),
       ),
     );
-    expect(prices[0]).toMatchObject({ rate: "mock-2vcpu-linux" });
+    expect(prices[0]).toMatchObject({ rate: "groundbox-2vcpu" });
     expect(prices[0]!.usd).toBeCloseTo(0.0036, 10);
-    expect(prices[1]).toMatchObject({ rate: "mock-4vcpu-linux", from: "2026-12-20" });
+    expect(prices[1]).toMatchObject({ rate: "groundbox-4vcpu", from: "2026-12-20" });
     expect(prices[1]!.usd).toBeCloseTo(0.0066, 10);
   });
 
   test("drops a row it can't use, alone", () => {
     const prices = parsePriceFile(
-      "mock",
+      "groundbox",
       file(
         row(),
-        row({ rate: "mock-4vcpu-linux", x_luxor_tier: "gold" }),
-        row({ rate: "mock-4vcpu-linux", item: "egress", unit: "gb" }),
-        row({ rate: "mock-4vcpu-linux", minimum_seconds: 600 }),
-        row({ rate: "mock-4vcpu-linux", increment_seconds: 3600 }),
-        row({ rate: "mock-4vcpu-linux", scope: "customer" }),
-        row({ rate: "mock-4vcpu-linux", price_usd: "0", included: "3000" }),
+        row({ rate: "groundbox-4vcpu", x_luxor_tier: "gold" }),
+        row({ rate: "groundbox-4vcpu", item: "egress", unit: "gb" }),
+        row({ rate: "groundbox-4vcpu", minimum_seconds: 600 }),
+        row({ rate: "groundbox-4vcpu", increment_seconds: 3600 }),
+        row({ rate: "groundbox-4vcpu", scope: "customer" }),
+        row({ rate: "groundbox-4vcpu", price_usd: "0", included: "3000" }),
         row({ rate: "unknown-rate" }),
       ),
     );
-    expect(prices.map((p) => p.rate)).toEqual(["mock-2vcpu-linux"]);
+    expect(prices.map((p) => p.rate)).toEqual(["groundbox-2vcpu"]);
   });
 
   test("still rejects a file that isn't a list of rows, or lists a rate twice", () => {
-    expect(() => parsePriceFile("mock", JSON.stringify({ version: 2, prices: [] }))).toThrow();
-    expect(() => parsePriceFile("mock", file(row(), row()))).toThrow(/twice/);
-    expect(() => parsePriceFile("mock", JSON.stringify({ version: 3, prices: [row()] }))).toThrow();
+    expect(() => parsePriceFile("groundbox", JSON.stringify({ version: 2, prices: [] }))).toThrow();
+    expect(() => parsePriceFile("groundbox", file(row(), row()))).toThrow(/twice/);
+    expect(() =>
+      parsePriceFile("groundbox", JSON.stringify({ version: 3, prices: [row()] })),
+    ).toThrow();
   });
 
   test("version 1 files are read as before", () => {
     const v1 = JSON.stringify({
       version: 1,
-      prices: [{ rate: "mock-2vcpu-linux", per: "runner", usd_per_minute: "0.0036" }],
+      prices: [{ rate: "groundbox-2vcpu", per: "runner", usd_per_minute: "0.0036" }],
     });
-    expect(parsePriceFile("mock", v1)).toEqual([{ rate: "mock-2vcpu-linux", usd: 0.0036 }]);
+    expect(parsePriceFile("groundbox", v1)).toEqual([{ rate: "groundbox-2vcpu", usd: 0.0036 }]);
   });
 });
 
@@ -98,7 +100,54 @@ describe("priceFileApi", () => {
   });
 
   test("a file with an api block still parses its prices", () => {
-    expect(parsePriceFile("mock", withApi({ spec_version: "1.0" }))).toHaveLength(1);
-    expect(() => parsePriceFile("mock", withApi("nope"))).toThrow(/api/);
+    expect(parsePriceFile("groundbox", withApi({ spec_version: "1.0" }))).toHaveLength(1);
+    expect(() => parsePriceFile("groundbox", withApi("nope"))).toThrow(/api/);
+  });
+});
+
+describe("priceFileLeaseRows", () => {
+  test("reads machine rows from the file alone, with their price, shape, terms and entry", () => {
+    const entry = row({ rate: "anything-2vcpu" });
+    expect(priceFileLeaseRows(file(entry), "2026-12-17")).toEqual([
+      {
+        rate: "anything-2vcpu",
+        item: "machine",
+        basis: entry.basis,
+        priceUsd: entry.price_usd,
+        unit: entry.unit,
+        shape: {
+          os: "linux",
+          arch: "x64",
+          cpus: entry.shape.cpus ?? null,
+          memoryGib: entry.shape.memory_gib ?? null,
+        },
+        minimumSeconds: entry.minimum_seconds,
+        incrementSeconds: entry.increment_seconds,
+        from: null,
+        entry,
+      },
+    ]);
+  });
+
+  test("keeps the row in force on the day: a dated row from then replaces the undated one", () => {
+    const body = file(
+      row({ rate: "a", price_usd: "0.2" }),
+      row({ rate: "a", price_usd: "0.3", from: "2026-12-10" }),
+      row({ rate: "a", price_usd: "0.4", from: "2026-12-20" }),
+    );
+    expect(priceFileLeaseRows(body, "2026-12-01")?.map((r) => r.priceUsd)).toEqual(["0.2"]);
+    expect(priceFileLeaseRows(body, "2026-12-17")?.map((r) => r.priceUsd)).toEqual(["0.3"]);
+    expect(priceFileLeaseRows(body, "2026-12-20")?.map((r) => r.priceUsd)).toEqual(["0.4"]);
+  });
+
+  test("leaves out rows it can't use, and is null for a file that isn't version 2", () => {
+    const body = file(
+      row({ rate: "a" }),
+      row({ rate: "b", minimum_seconds: 600 }),
+      row({ rate: "c", item: "cpu", unit: "vcpu_hour" }),
+    );
+    expect(priceFileLeaseRows(body, "2026-12-17")?.map((r) => r.rate)).toEqual(["a"]);
+    expect(priceFileLeaseRows(JSON.stringify({ version: 1, prices: [] }), "2026-12-17")).toBeNull();
+    expect(priceFileLeaseRows("not json", "2026-12-17")).toBeNull();
   });
 });

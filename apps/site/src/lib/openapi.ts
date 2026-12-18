@@ -129,6 +129,15 @@ const repoQuery = {
   schema: { type: "string" },
 };
 
+const routerNameQuery = {
+  name: "router",
+  in: "query",
+  required: false,
+  description:
+    "A router config's name, such as `lite`, which relays ask for with `router: lite`. Not with `repo`.",
+  schema: { type: "string" },
+};
+
 /**
  * A route that changes a setting. It works only where the person allowed the agent changes, and
  * only for a change they could make in the dashboard; it's logged in the workspace's Activity.
@@ -165,7 +174,7 @@ const change = (
 
 const autoSize = { type: "integer", enum: AUTO_SIZES };
 
-export const openApi = {
+const spec = {
   openapi: "3.1.0",
   info: {
     title: "RelayRunner API",
@@ -218,37 +227,40 @@ export const openApi = {
       ...read(
         "getRunnerOrder",
         "Get the runner order",
-        "The providers jobs are tried on, top to bottom. With `repo`, the order that repo's jobs walk: its own (`scope` is `repository`) or the workspace's. Without it, `ownOrders` lists the repos with their own. `version` changes whenever the order does.",
+        "The providers jobs are tried on, top to bottom. With `repo`, the order that repo's jobs walk: its own (`scope` is `repository`) or the workspace's. With `router`, that router config's order (`scope` is `router`), or 404 when there's none. Without either, `ownOrders` lists the repos with their own and `routerConfigs` the router configs. `version` changes whenever the order does.",
         object("The runner order.", {
           order: record,
-          scope: { type: "string", enum: ["workspace", "repository"] },
+          scope: { type: "string", enum: ["workspace", "repository", "router"] },
           isDefault: { type: "boolean" },
           version: { type: "string" },
         }),
-        [workspacePath, repoQuery],
+        [workspacePath, repoQuery, routerNameQuery],
       ),
       ...change(
         "setRunnerOrder",
         "Set the runner order",
-        "Replaces the workspace's runner order, or with `repo` gives that repo its own, which it keeps when the workspace's changes. With `version`, it fails with 409 RUNNER_ORDER_CHANGED if the order changed since that version was read. The workspace's order needs an owner or admin; a repo's, also anyone who can push to it on GitHub.",
+        "Replaces the workspace's runner order, or with `repo` gives that repo its own, which it keeps when the workspace's changes, or with `router` adds or replaces that router config's order. With `version`, it fails with 409 RUNNER_ORDER_CHANGED if the order changed since that version was read; `new` saves a router config only if it doesn't exist yet. The workspace's order and router configs need an owner or admin; a repo's, also anyone who can push to it on GitHub.",
         { steps: list, version: { type: "string" } },
         object("The new order and the one it replaced.", {
           order: record,
           version: { type: "string" },
           previous: record,
         }),
-        { required: ["steps"], parameters: [workspacePath, repoQuery] },
+        { required: ["steps"], parameters: [workspacePath, repoQuery, routerNameQuery] },
       ),
       ...change(
         "useWorkspaceOrder",
         "Use the workspace's runner order",
-        "Puts `repo` back on the workspace's runner order. The same people as setting the repo's order.",
+        "Puts `repo` back on the workspace's runner order, or removes the router config `router`, whose relays then fail. The same people as setting that order.",
         {},
-        object("The order the repo walks now and the one it had.", {
-          order: record,
-          previous: record,
-        }),
-        { method: "delete", parameters: [workspacePath, { ...repoQuery, required: true }] },
+        object(
+          "The order the repo walks now and the one it had, or the router config's order that went.",
+          {
+            order: record,
+            previous: record,
+          },
+        ),
+        { method: "delete", parameters: [workspacePath, repoQuery, routerNameQuery] },
       ),
     },
     "/workspaces/{workspaceId}/auto-jobs": read(
@@ -826,4 +838,86 @@ export const openApi = {
       },
     },
   },
+};
+
+/*
+ * The resources the API reference groups routes under, in the order it shows them. Every path
+ * names its resource below; the build fails on a path that doesn't, so a new route can't go missing
+ * from the reference.
+ */
+const TAGS = [
+  {
+    name: "Account",
+    description: "You, the workspaces your token may read, and which emails you get.",
+  },
+  {
+    name: "Workspaces",
+    description:
+      "A workspace's details and its settings for AI, automatic retries and stalled runners.",
+  },
+  {
+    name: "Routing",
+    description:
+      "Where jobs run: the runner order, auto job sizes, which workflows are routed, and how routed runs went.",
+  },
+  {
+    name: "Runners",
+    description: "Connected machines and self-hosted runners, and pausing or sharing them.",
+  },
+  { name: "Runs", description: "Workflow runs, their jobs and why they failed." },
+  { name: "Jobs", description: "Finished jobs, where each ran, and typical job times per runner." },
+  {
+    name: "Activity",
+    description: "The workspace's activity log, including where each job was routed and why.",
+  },
+  {
+    name: "Usage",
+    description: "CI minutes, cost, spend limits and signals about what makes CI slow or costly.",
+  },
+  {
+    name: "Providers",
+    description: "How each provider and its runner types performed, and disconnecting one.",
+  },
+  { name: "Feedback", description: "Report a bug, a confusing result or a missing feature." },
+];
+
+const TAG_BY_PATH: [RegExp, string][] = [
+  [/^\/me(\/|$)/, "Account"],
+  [/^\/workspaces\/current$/, "Workspaces"],
+  [/^\/workspaces\/\{workspaceId\}\/(ai|retry-settings|provider-health)$/, "Workspaces"],
+  [
+    /^\/workspaces\/\{workspaceId\}\/(runner-order|auto-jobs|auto-size|router-setup|route-outcomes|unroutable)/,
+    "Routing",
+  ],
+  [/^\/workspaces\/\{workspaceId\}\/spend-totals/, "Usage"],
+  [/^\/workspaces\/\{workspaceId\}\/providers\//, "Providers"],
+  [/^\/machines/, "Runners"],
+  [/^\/runs/, "Runs"],
+  [/^\/(jobs|job-times)/, "Jobs"],
+  [/^\/activity/, "Activity"],
+  [/^\/(usage|signals)/, "Usage"],
+  [/^\/providers/, "Providers"],
+  [/^\/feedback/, "Feedback"],
+];
+
+const tagFor = (path: string): string => {
+  const tag = TAG_BY_PATH.find(([pattern]) => pattern.test(path))?.[1];
+  if (!tag) throw new Error(`openapi.ts: no resource tag for ${path}; add it to TAG_BY_PATH`);
+  return tag;
+};
+
+export const openApi = {
+  ...spec,
+  tags: TAGS,
+  paths: Object.fromEntries(
+    Object.entries(spec.paths).map(([path, item]) => [
+      path,
+      Object.fromEntries(
+        Object.entries(item as Record<string, object>).map(([method, op]) => [
+          method,
+          method === "parameters" ? op : { tags: [tagFor(path)], ...op },
+        ]),
+      ),
+    ]),
+  ),
 };

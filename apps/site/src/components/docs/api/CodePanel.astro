@@ -1,0 +1,102 @@
+---
+/*
+ * A dark code panel in the API reference's right column: a title bar (the request's method and
+ * path, or the response's status) with a copy button, then the code.
+ */
+import { highlight } from "@/lib/api-reference/highlight";
+
+interface Props {
+  label: string;
+  code: string;
+  /** A method badge before the label, for a request. */
+  method?: string;
+}
+
+const { label, code, method } = Astro.props;
+---
+
+<figure class="rr-code">
+  <figcaption>
+    {method && <span class={`method m-${method.toLowerCase()}`}>{method}</span>}
+    <span class="label">{label}</span>
+    <button type="button" class="copy" data-copy aria-label="Copy">Copy</button>
+  </figcaption>
+  <pre><code set:html={highlight(code)} /></pre>
+</figure>
+
+<style>
+  .rr-code {
+    margin: 0;
+    overflow: hidden;
+    border: 1px solid #243047;
+    border-radius: 10px;
+    background: #0e1420;
+    color: #d0d7de;
+  }
+  .rr-code + .rr-code {
+    margin-top: 16px;
+  }
+  figcaption {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px 8px 14px;
+    border-bottom: 1px solid #243047;
+    background: #151c2a;
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+  .label {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    color: #b4bcc6;
+  }
+  .copy {
+    margin-inline-start: auto;
+    padding: 2px 8px;
+    border: 1px solid #243047;
+    border-radius: 6px;
+    background: transparent;
+    color: #8b949e;
+    font: inherit;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .copy:hover {
+    color: #e6edf3;
+    border-color: #4a515c;
+  }
+  pre {
+    margin: 0;
+    padding: 14px;
+    max-height: 520px;
+    overflow: auto;
+    border: 0;
+    background: none;
+    font-family: var(--mono);
+    font-size: 12.5px;
+    line-height: 1.6;
+  }
+  pre code {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font-size: inherit;
+  }
+  pre :global(.t-key) {
+    color: #9ecbff;
+  }
+  pre :global(.t-str) {
+    color: #a8ebb3;
+  }
+  pre :global(.t-num),
+  pre :global(.t-lit) {
+    color: #f2c97d;
+  }
+  pre :global(.t-flag) {
+    color: #8b949e;
+  }
+</style>

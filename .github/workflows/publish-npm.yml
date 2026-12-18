@@ -182,7 +182,7 @@ jobs:
               --notes "${notes:-relayrunner $VERSION}"
           fi
 
-  # @relayrunner/provider-check (packages/provider-check), the Provider API conformance check.
+  # @relayrunner/provider-check (providers/provider-check), the Provider API conformance check.
   # Versioned with changesets like the CLI: once the "version packages" PR bumps its package.json,
   # this publishes whenever npm doesn't have that version yet.
   provider-check:
@@ -209,7 +209,7 @@ jobs:
         id: version
         shell: bash
         run: |
-          name="@relayrunner/provider-check@$(node -p 'require("./packages/provider-check/package.json").version')"
+          name="@relayrunner/provider-check@$(node -p 'require("./providers/provider-check/package.json").version')"
           if npm view "$name" version >/dev/null 2>&1; then
             echo "$name is already on npm."
             echo "publish=false" >> "$GITHUB_OUTPUT"
@@ -220,7 +220,7 @@ jobs:
         run: pnpm install --frozen-lockfile
       - if: steps.version.outputs.publish == 'true'
         name: Build and publish
-        working-directory: packages/provider-check
+        working-directory: providers/provider-check
         run: |
           pnpm build
           node dist/cli.js --help >/dev/null

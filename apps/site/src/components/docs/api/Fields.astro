@@ -1,0 +1,151 @@
+---
+/*
+ * An attribute or parameter list in the API reference: name, type and Required on one line, the
+ * description under it, and an object's own fields behind "Show child attributes".
+ */
+import type { Field } from "@/lib/api-reference/model";
+import { markdown } from "@/lib/api-reference/markdown";
+
+interface Props {
+  fields: Field[];
+  nested?: boolean;
+}
+
+const { fields, nested = false } = Astro.props;
+---
+
+<ul class:list={["rr-fields", { nested }]}>
+  {
+    fields.map((f) => (
+      <li>
+        <div class="head">
+          <code class="name">{f.name}</code>
+          <span class="type">{f.type}</span>
+          {f.required && <span class="req">Required</span>}
+        </div>
+        {f.description && <div class="desc" set:html={markdown(f.description)} />}
+        {f.values && f.values.length > 0 && (
+          <div class="values">
+            {f.values.map((v) => (
+              <code>{v}</code>
+            ))}
+          </div>
+        )}
+        {f.default && (
+          <div class="default">
+            Default <code>{f.default}</code>
+          </div>
+        )}
+        {f.children.length > 0 && (
+          <details class="children">
+            <summary>Show child attributes</summary>
+            <Astro.self fields={f.children} nested />
+          </details>
+        )}
+      </li>
+    ))
+  }
+</ul>
+
+<style>
+  .rr-fields {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .rr-fields > li {
+    margin: 0;
+    padding: 14px 0;
+    border-top: 1px solid var(--line-soft);
+  }
+  .rr-fields > li:first-child {
+    border-top: 1px solid var(--line);
+  }
+  .head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 8px;
+  }
+  .name {
+    padding: 0;
+    background: none;
+    border: 0;
+    font-family: var(--mono);
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .type {
+    font-size: 12px;
+    color: var(--mute);
+  }
+  .req {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--run-text);
+  }
+  .desc {
+    margin-top: 4px;
+    font-size: 14px;
+    line-height: 1.55;
+    color: var(--ink-2);
+  }
+  .desc :global(p) {
+    margin: 0;
+  }
+  .desc :global(p + p) {
+    margin-top: 6px;
+  }
+  .values {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 8px;
+  }
+  .values code,
+  .default code {
+    font-size: 12px;
+  }
+  .default {
+    margin-top: 6px;
+    font-size: 12px;
+    color: var(--mute);
+  }
+  .children {
+    margin-top: 10px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    width: fit-content;
+  }
+  .children[open] {
+    width: 100%;
+    border-radius: 10px;
+  }
+  .children > summary {
+    padding: 3px 12px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--ink-2);
+    cursor: pointer;
+    list-style: none;
+  }
+  .children > summary::-webkit-details-marker {
+    display: none;
+  }
+  .children > summary::before {
+    content: "+ ";
+  }
+  .children[open] > summary {
+    border-bottom: 1px solid var(--line);
+  }
+  .children[open] > summary::before {
+    content: "− ";
+  }
+  .nested {
+    padding: 0 14px;
+  }
+  .nested > li:first-child {
+    border-top: 0;
+  }
+</style>

@@ -18,7 +18,7 @@ Usage:
 Options:
   --base <url>          Your Provider API base URL (paths go under <url>/v1).
   --prices <url>        Your price file. Default: <origin of base>/.well-known/runner-prices.json
-  --rate <id>           The price row to start leases at. Default: the cheapest routed machine row.
+  --rate <id>           The price row whose shape the check asks for. Default: the cheapest routed machine row.
   --repo <owner/name>   Run one real job: mints a JIT runner there with \`gh\` (needs admin).
   --no-start            Only the rules that start nothing.
   --usage-wait <s>      How long to wait for final usage. Default: your price file's window + 120 s.

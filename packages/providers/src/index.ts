@@ -623,8 +623,13 @@ export {
   runnerSize,
   sizeText,
 } from "./prices.ts";
-export { type CostPrice, costPrice } from "./cost-price.ts";
-export { type SellPrice, sellPrice } from "./sell-price.ts";
+export {
+  cheapestRow,
+  type LeasePrice,
+  leaseCostMicros,
+  microsPerMinute,
+  sellMicros,
+} from "./lease-price.ts";
 export { type CatalogRow, type CatalogRunner, runnerCatalog } from "./runner-catalog.ts";
 export { type FoundPrice, PRICE_SOURCES, type PriceSource } from "./price-sources.ts";
 export {
@@ -634,13 +639,15 @@ export {
   PRICE_FILE_PATH,
   type PriceFileApi,
   priceFileApi,
+  type LeaseRow,
+  priceFileLeaseRows,
   priceFileSource,
+  type RowShape,
+  shapeFits,
 } from "./price-file.ts";
 export {
-  acceptRates,
   amountMicros,
   type BillingTerms,
-  billingTerms,
   boundSeconds,
   ceilSeconds,
   DECIMAL,
