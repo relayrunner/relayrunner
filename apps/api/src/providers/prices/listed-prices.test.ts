@@ -3,7 +3,12 @@ import { createDb } from "../../db/index.ts";
 import { providerApiTerms, providerLeasePrice } from "../../sandboxes/provider-api.ts";
 import { createTestEnv } from "../../testing.ts";
 import { checkPrices } from "./price-check.ts";
-import { applyHeldRead, unpricedLabels } from "./listed-prices.ts";
+import {
+  applyHeldRead,
+  providerLabelForSize,
+  readStoredPriceFiles,
+  unpricedLabels,
+} from "./listed-prices.ts";
 import { BASE_CATALOG } from "@relayrunner/providers/catalog";
 import { forgetCatalog } from "../catalog/provider-catalog.ts";
 import { loadPriceBook, forgetPriceBook } from "./prices.ts";
@@ -203,5 +208,19 @@ describe("unpricedLabels", () => {
     expect(await unpricedLabels(db, BASE_CATALOG, now)).toEqual([
       { provider: "groundbox", labels: ["groundbox-16vcpu"] },
     ]);
+  });
+});
+
+describe("evaluations", () => {
+  test("run a provider with a stored file on a label it lists", async () => {
+    await sync(
+      "groundbox",
+      { version: 2, prices: [price(4, "0.02", { labels: ["groundbox-listed-4"] })] },
+      day("2026-12-18"),
+    );
+    const files = await readStoredPriceFiles(db);
+    expect(providerLabelForSize(files, "groundbox", 2)).toBe("groundbox-listed-4");
+    expect(providerLabelForSize(files, "groundbox", 8)).toBe(null);
+    expect(providerLabelForSize(files, "depot", 4)).toBe("depot-ubuntu-24.04-4");
   });
 });

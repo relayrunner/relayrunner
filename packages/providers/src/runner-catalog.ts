@@ -201,15 +201,21 @@ const CATALOG: Partial<Record<ProviderId, Row[]>> = {
   // https://groundbox.dev/docs/ci/arm64, https://groundbox.dev/windows-ci and
   // https://groundbox.dev/macos-ci
   groundbox: [
-    { platform: "linux", runners: sizes([2, 4, 8, 16], (n) => `groundbox-${n}vcpu-ubuntu-2404`) },
+    {
+      platform: "linux",
+      runners: sizes(UP_TO_32, (n) => `groundbox-${n}vcpu-ubuntu-2404`),
+    },
     {
       platform: "linux",
       variant: "Flex",
       runners: sizes([2, 4, 8, 16], (n) => `groundbox-flex-${n}vcpu`),
     },
-    { platform: "arm", runners: sizes([2, 4, 8, 16], (n) => `groundbox-${n}vcpu-arm`) },
+    { platform: "arm", runners: sizes(UP_TO_32, (n) => `groundbox-${n}vcpu-arm`) },
     { platform: "windows", runners: sizes([2, 4, 8, 16], (n) => `groundbox-windows-${n}vcpu`) },
-    { platform: "macos", runners: [{ label: "groundbox-macos", note: "M6" }] },
+    {
+      platform: "macos",
+      runners: [{ label: "groundbox-macos-6vcpu" }, { label: "groundbox-macos", note: "M6" }],
+    },
   ],
   // https://checklane.sh/docs/runners
   checklane: [

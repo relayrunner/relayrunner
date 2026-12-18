@@ -3,8 +3,14 @@
 // file reads them here: the file itself is read live only by the check (price-check.ts).
 import type { CatalogProvider } from "@relayrunner/providers/catalog";
 import {
+  labelForSize,
+  listedLabelFor,
   listedLabelRate,
   listedPrice,
+  listedRatePrices,
+  type PriceBook,
+  type RatePrices,
+  ratePrices,
   type PriceFileApi,
   pricesAt,
   type StoredPrice,
@@ -13,6 +19,7 @@ import {
 import { and, eq, gte, inArray, isNotNull, isNull } from "drizzle-orm";
 import { type Db, schema } from "../../db/index.ts";
 import { cloudProviderFor } from "../catalog/cloud-providers.ts";
+import { cachedRead } from "../../d1-cache.ts";
 
 /**
  * Each provider's stored price file, for the providers whose last read file was version 2 (all of
@@ -67,6 +74,18 @@ export async function readStoredPriceFiles(
   return files;
 }
 
+const storedFilesCache = cachedRead(
+  "stored price files",
+  (db) => readStoredPriceFiles(db),
+  () => new Map<string, StoredPriceFile>(),
+);
+
+/** readStoredPriceFiles for every provider, cached per isolate (d1-cache.ts), for the Router. */
+export const loadStoredPriceFiles = storedFilesCache.load;
+
+/** Drops this isolate's cached stored price files, after the check or an operator changes them. */
+export const forgetStoredPriceFiles = storedFilesCache.forget;
+
 /** The Provider API facts (`api` block) of the provider's last read price file, or null. */
 export async function storedApiTerms(db: Db, provider: string): Promise<PriceFileApi | null> {
   const [row] = await db
@@ -114,6 +133,7 @@ export async function applyHeldRead(db: Db, provider: string): Promise<boolean> 
         ),
       ),
   ]);
+  forgetStoredPriceFiles();
   return true;
 }
 
@@ -165,3 +185,31 @@ export async function unpricedLabels(
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * A provider's prices as its pages show them: its stored price file's listed prices when it has
+ * one, else the book's rates.
+ */
+export function providerPrices(
+  book: PriceBook,
+  files: ReadonlyMap<string, StoredPriceFile>,
+  provider: string,
+): RatePrices[] {
+  const file = files.get(provider);
+  return file ? listedRatePrices(file) : ratePrices(book, provider);
+}
+
+/**
+ * The Linux x64 label of a provider's machine with at least `vcpus` vCPUs, as an evaluation runs
+ * it: one its stored price file lists when it has one (listedLabelFor), else the size table's.
+ */
+export function providerLabelForSize(
+  files: ReadonlyMap<string, StoredPriceFile>,
+  provider: string,
+  vcpus: number,
+  at = Date.now(),
+): string | null {
+  const file = files.get(provider);
+  if (!file) return labelForSize(provider, vcpus, 0);
+  return listedLabelFor(pricesAt(file.prices, file.readAt, at), "linux", vcpus);
+}

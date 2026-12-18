@@ -59,6 +59,10 @@ export interface BillingTerms {
 const roundUp = (seconds: number, step: number) =>
   step > 0 ? Math.ceil(seconds / step) * step : Math.ceil(seconds);
 
+/** The seconds a provider bills for `seconds` of use: at least the minimum, rounded up to the increment. */
+export const billableSeconds = (seconds: number, terms: BillingTerms) =>
+  roundUp(Math.max(terms.minimumSeconds, seconds), terms.incrementSeconds);
+
 /**
  * Bound B: the most seconds per allocated unit a lease can owe.
  * B = min(roundup(max(minimum, T + grace), increment), roundup(max_runtime, increment)),

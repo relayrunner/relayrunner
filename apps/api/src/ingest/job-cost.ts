@@ -5,6 +5,7 @@
 // estimate overwrite one. The cost is always what the job cost the workspace: on Credits the sale
 // at the lease's listed price, never what RelayRunner paid its supplier.
 import {
+  billableSeconds,
   leaseCostMicros,
   type PriceBook,
   providerOfEnvironment,
@@ -60,6 +61,8 @@ export interface JobCost {
 
 /** A finished job as its cost reads it. */
 export interface CostedJob {
+  /** GitHub's job id. */
+  id: number;
   labels: string[];
   runnerName: string | null;
   runnerGroupName: string | null;
@@ -87,14 +90,23 @@ export async function estimateJobCost(
 
   const sandbox = sandboxOfLabels(labels);
   if (sandbox && isApiProvider(sandbox.provider)) {
-    // A Credits job: its lease's listed price, sold, for the seconds it ran.
+    // A Credits job: what its receipt charged, when the receipt landed first (receiptJobCost
+    // writes it onto the job otherwise). Until then, its lease's listed price, sold, for the
+    // seconds it ran, billed as the provider bills them: at least the minimum, in whole increments.
+    const charged = await receiptAmount(db, job.id);
+    if (charged !== null)
+      return {
+        usageType: USAGE_TYPE.credits,
+        provider: sandbox.provider,
+        costMicros: charged,
+        costBasis: COST_BASIS.receipt,
+      };
     const price = await labelPrice(db, sandbox.label);
+    const seconds = price ? billableSeconds(Math.ceil(runMs / 1000), price) : 0;
     return {
       usageType: USAGE_TYPE.credits,
       provider: sandbox.provider,
-      costMicros: price
-        ? sellMicros(leaseCostMicros(String(Math.ceil(runMs / 1000)), price))
-        : null,
+      costMicros: price ? sellMicros(leaseCostMicros(String(seconds), price)) : null,
       costBasis: COST_BASIS.estimated,
     };
   }
@@ -130,6 +142,35 @@ export async function estimateJobCost(
     costBasis: COST_BASIS.estimated,
   };
 }
+
+// What the job's receipt charged, or null when it has none yet.
+async function receiptAmount(db: Db, jobId: number): Promise<number | null> {
+  const [row] = await db
+    .select({ amountMicros: schema.receipt.amountMicros })
+    .from(schema.receipt)
+    .where(eq(schema.receipt.jobId, jobId))
+    .limit(1);
+  return row?.amountMicros ?? null;
+}
+
+/**
+ * Puts a receipt's charge on its job as the job's final cost, for the batch that writes the
+ * receipt. Does nothing when the job has no row yet: estimateJobCost reads the receipt when its
+ * `completed` arrives. Safe to repeat.
+ */
+export const receiptJobCost = (
+  db: Db,
+  receipt: { jobId: number; provider: string; amountMicros: number },
+) =>
+  db
+    .update(schema.jobTiming)
+    .set({
+      usageType: USAGE_TYPE.credits,
+      provider: receipt.provider,
+      costMicros: receipt.amountMicros,
+      costBasis: COST_BASIS.receipt,
+    })
+    .where(eq(schema.jobTiming.id, receipt.jobId));
 
 // Whether the repository is private, or null when RelayRunner has no row for it.
 async function repositoryPrivate(db: Db, repositoryId: number): Promise<boolean | null> {

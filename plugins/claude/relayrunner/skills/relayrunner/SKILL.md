@@ -96,7 +96,7 @@ relayrunner order --workspace ws_123 --json
 relayrunner order --workspace ws_123 --repo acme/web
 relayrunner order set machine blacksmith:80% 'runloft:$5' github --workspace ws_123
 relayrunner order set machine:personal blacksmith:80% machine:shared:skip github --workspace ws_123
-relayrunner order set github:80% groundbox:80%:skip github --repo acme/web --workspace ws_123 --version VERSION --yes
+relayrunner order set github:80% groundbox:80%:skip github --repo acme/web --workspace ws_123 --version VERSION --yes --json
 relayrunner order reset --repo acme/web --workspace ws_123
 relayrunner order set github --router lite --workspace ws_123
 relayrunner order remove --router lite --workspace ws_123
@@ -104,7 +104,7 @@ relayrunner order remove --router lite --workspace ws_123
 
 The first `order` or `jobs --workspace` command signs the CLI in with a code the user approves in their browser, where they pick the workspaces it may use. This sign-in is separate from the machine's: it shows in Settings › Agents, where the user can disconnect it. Changing an order also needs Allow changes turned on for it there. Leave both steps to the user. The sign-in is kept in `~/.relayrunner/agent.json` and refreshes itself. On an Intel Mac or a Linux machine without the sandbox, where jobs use the host, sign-in warns that those jobs can use it once Allow changes is on.
 
-`order` shows the steps from top to bottom, their caps, whether each is skipped, the order's version and whether a repository inherits the workspace's order. The workspace's order also lists its router configs. `--json` prints the API's full answer. `--workspace` takes an id and defaults to the only workspace the sign-in covers; name it when there are several.
+`order` shows the steps from top to bottom, their caps, whether each is skipped, the order's version and whether a repository inherits the workspace's order. The workspace's order also lists its router configs. `--json` prints the API's full answer. With `set` or `reset`, add `--yes --json` to save without a prompt and get only the saved order back as JSON, in the same shape; `--json` without `--yes` is refused there, and `remove` doesn't take it. `--workspace` takes an id and defaults to the only workspace the sign-in covers; name it when there are several.
 
 `order set` replaces the whole order. A step uses `provider[:cap][:skip]`: `blacksmith`, `github:80%`, `'runloft:$5'` or `groundbox:80%:skip`. Quote steps containing `$` so the shell keeps the dollar sign. Caps use `N%` for minutes or `$N` for spend in whole numbers. The CLI accepts provider keys without a built-in list; the API checks providers, cap ranges and which caps each provider takes. If the API rejects an order, the CLI prints its message and each issue's path and detail. A step may have one cap and may also be skipped. Use `machine` for both kinds of self-hosted runner, `machine:personal` for Personal runners or `machine:shared` for Shared runners. You can append `:skip`, such as `machine:shared:skip`. Include each kind at most once: use one `machine` step or one step per kind. You may repeat other providers. Keep at least one step on. Providers left out get no jobs.
 

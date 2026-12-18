@@ -58,6 +58,7 @@ import {
   routeHoldId,
 } from "../holds.ts";
 import { insertPurchase, purchaseRow } from "../purchases.ts";
+import { receiptJobCost } from "../ingest/job-cost.ts";
 import type { SandboxSpec } from "../sandboxes/adapter.ts";
 
 // A runner the provider accepted has this long to come online in GitHub with its job. A label with
@@ -937,11 +938,14 @@ export class ProviderRunner extends DurableObject<Env> {
           chargedMicros: sold.amountMicros,
         });
       if (bought && (sold || !charged)) {
-        // One batch, so the purchase, the receipt and the hold close land together or not at all.
+        // One batch, so the purchase, the receipt, the job's cost and the hold close land together
+        // or not at all.
         // Each statement is safe to repeat, so a retry after a failed batch is too.
         await db.batch([
           insertPurchase(db, bought),
           ...(sold ? [insertReceipt(db, sold)] : []),
+          // The receipt is the job's final cost, in place of the estimate its `completed` wrote.
+          ...(sold?.jobId != null ? [receiptJobCost(db, { ...sold, jobId: sold.jobId })] : []),
           closeHoldQuery(db, request.requestId, sold ? "settled" : "released", now),
         ]);
         log.info("provider_api.receipt", "recorded a provider runner", {

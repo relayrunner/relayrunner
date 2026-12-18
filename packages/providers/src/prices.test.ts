@@ -137,3 +137,17 @@ describe("githubLargerRate", () => {
     expect(githubLargerRate(label)).toBe(rate);
   });
 });
+
+describe("Groundbox 32 vCPU", () => {
+  test("prices standard Linux x64 and arm64 at 32 vCPU, but not flex or Windows", () => {
+    expect(labelRate("groundbox", "groundbox-32vcpu-ubuntu-2404")).toEqual({
+      rate: "groundbox-32vcpu",
+      vcpus: 32,
+    });
+    expect(labelRate("groundbox", "groundbox-32vcpu-arm")?.rate).toBe("groundbox-32vcpu-arm");
+    expect(labelRate("groundbox", "groundbox-flex-32vcpu")).toBeNull();
+    expect(labelRate("groundbox", "groundbox-windows-32vcpu")).toBeNull();
+    expect(isRate("groundbox", "groundbox-32vcpu")).toBe(true);
+    expect(isRate("groundbox", "groundbox-32vcpu-arm")).toBe(true);
+  });
+});

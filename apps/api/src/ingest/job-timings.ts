@@ -175,6 +175,7 @@ export async function recordJobTiming(
   const cost =
     book && completedAt
       ? await estimateJobCost(db, book, {
+          id: job.id,
           labels: job.labels,
           runnerName: values.runnerName,
           runnerGroupName: values.runnerGroupName,

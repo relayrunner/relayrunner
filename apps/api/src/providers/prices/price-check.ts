@@ -33,7 +33,7 @@ import { esc, notifyOperators, slackLink } from "../../operator/notify.ts";
 import type { PriceFailure, PriceRecovery, UnpricedLabelsNews } from "@relayrunner/email";
 import type { Env } from "../../env.ts";
 import { forgetPriceBook, readPriceBook } from "./prices.ts";
-import { readStoredPriceFiles, unpricedLabels } from "./listed-prices.ts";
+import { forgetStoredPriceFiles, readStoredPriceFiles, unpricedLabels } from "./listed-prices.ts";
 import { loadCatalog } from "../catalog/provider-catalog.ts";
 import { errorMessage } from "../../errors.ts";
 import { listedPriceId } from "../../sandboxes/provider-api-store.ts";
@@ -301,7 +301,8 @@ export async function checkPrices(
     ),
   ];
   await db.batch([first!, ...rest]);
-  if (applied.length) forgetPriceBook();
+  if (applied.length || results.some((result) => result.listed !== null)) forgetPriceBook();
+  forgetStoredPriceFiles();
 
   log.info("provider.price_check", "price check", {
     found: found.length,
