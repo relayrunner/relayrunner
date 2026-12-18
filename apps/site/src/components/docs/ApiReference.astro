@@ -92,7 +92,7 @@ const host = ref.baseUrl;
                 <h3 class="endpoint-title">The {r.model.name} object</h3>
                 {r.model.description && <div class="prose" set:html={markdown(r.model.description)} />}
                 <h4 class="block-title">Attributes</h4>
-                <Fields fields={r.model.fields} />
+                <Fields fields={r.model.fields} open={r.model.expanded} />
               </div>
               <aside class="col-code">
                 <div class="sticky">

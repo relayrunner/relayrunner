@@ -10,7 +10,7 @@ import {
   UNITS,
   USAGE_STATUSES,
 } from "./contract.ts";
-import type { ApiFacts, Row } from "./prices.ts";
+import type { ApiFacts, ListedPrice } from "./prices.ts";
 import { fail, warn } from "./report.ts";
 import type { Context } from "./context.ts";
 
@@ -56,8 +56,8 @@ export interface UsageTarget {
   acceptedAt: number;
   /** When the job completed, or when the run first cancelled the lease. */
   endRef: number;
-  /** The row RelayRunner prices the lease at: the cheapest machine row that fits the shape. */
-  row: Row | null;
+  /** The price the lease gets: the cheapest listed machine that fits the shape. */
+  price: ListedPrice | null;
   facts: ApiFacts | null;
   maxRuntimeSeconds: number;
 }
@@ -89,10 +89,10 @@ export async function checkUsage(ctx: Context, target: UsageTarget) {
     await ctx.sleep(i < 12 ? 10_000 : 60_000);
   }
 
-  await ctx.rule(`${prefix}1`, "Usage has the v1 shape", "usage", () => {
+  await ctx.rule(`${prefix}1`, "Usage has the v1 shape", "getusage", () => {
     if (shapeProblems.size) fail([...shapeProblems].join("\n       "));
   });
-  await ctx.rule(`${prefix}2`, "Accruing quantities never go down", "usage", () => {
+  await ctx.rule(`${prefix}2`, "Accruing quantities never go down", "getusage", () => {
     const last = new Map<string, number>();
     for (const { body } of reads) {
       for (const line of (Array.isArray(body.lines) ? body.lines : []) as UsageLine[]) {
@@ -104,13 +104,13 @@ export async function checkUsage(ctx: Context, target: UsageTarget) {
       }
     }
   });
-  await ctx.rule(`${prefix}3`, `Usage is final within ${finalWithin} s`, "usage", () => {
+  await ctx.rule(`${prefix}3`, `Usage is final within ${finalWithin} s`, "getusage", () => {
     if (!final)
       fail(
         `not final after ${Math.round((ctx.now() - started) / 1000)} s; rerun with a longer --usage-wait to keep waiting`,
       );
   });
-  await ctx.rule(`${prefix}4`, "Final usage never changes", "usage", async () => {
+  await ctx.rule(`${prefix}4`, "Final usage never changes", "getusage", async () => {
     if (!final) fail("never final");
     const again = await ctx.client.call("GET", `/runners/${leaseId}/usage`);
     const { as_of: _a, ...before } = final!;
@@ -118,38 +118,33 @@ export async function checkUsage(ctx: Context, target: UsageTarget) {
     if (again.status !== 200 || JSON.stringify(before) !== JSON.stringify(after))
       fail(`re-read differs: ${describe(again)}`);
   });
-  await ctx.rule(
-    `${prefix}5`,
-    "Quantities stay within the billable bound",
-    "what-relayrunner-owes",
-    () => {
-      if (!final) fail("never final");
-      if (!target.row) warn("no price row for the bound");
-      const bound = billableBound(
-        target.acceptedAt,
-        target.endRef,
-        target.row!,
-        target.maxRuntimeSeconds,
-      );
-      const over: string[] = [];
-      const other: string[] = [];
-      for (const line of final!.lines as UsageLine[]) {
-        const unitSeconds = UNIT_SECONDS[line.unit];
-        if (line.item !== "machine" || !unitSeconds) {
-          other.push(lineKey(line));
-          continue;
-        }
-        const seconds = Number(line.quantity) * unitSeconds;
-        if (seconds > bound)
-          over.push(`${lineKey(line)} bills ${seconds.toFixed(0)} s; bound is ${bound} s`);
+  await ctx.rule(`${prefix}5`, "Quantities stay within the usage ceiling", "introduction", () => {
+    if (!final) fail("never final");
+    if (!target.price) warn("no price for the bound");
+    const bound = billableBound(
+      target.acceptedAt,
+      target.endRef,
+      target.price!,
+      target.maxRuntimeSeconds,
+    );
+    const over: string[] = [];
+    const other: string[] = [];
+    for (const line of final!.lines as UsageLine[]) {
+      const unitSeconds = UNIT_SECONDS[line.unit];
+      if (line.item !== "machine" || !unitSeconds) {
+        other.push(lineKey(line));
+        continue;
       }
-      const notes = [
-        ...(over.length ? [`above the bound is not owed: ${over.join("; ")}`] : []),
-        ...(other.length
-          ? [`RelayRunner prices machine lines only; not owed: ${other.join("; ")}`]
-          : []),
-      ];
-      if (notes.length) warn(notes.join("\n       "));
-    },
-  );
+      const seconds = Number(line.quantity) * unitSeconds;
+      if (seconds > bound)
+        over.push(`${lineKey(line)} bills ${seconds.toFixed(0)} s; bound is ${bound} s`);
+    }
+    const notes = [
+      ...(over.length ? [`above the bound is not owed: ${over.join("; ")}`] : []),
+      ...(other.length
+        ? [`RelayRunner prices machine lines only; not owed: ${other.join("; ")}`]
+        : []),
+    ];
+    if (notes.length) warn(notes.join("\n       "));
+  });
 }

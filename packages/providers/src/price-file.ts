@@ -4,7 +4,8 @@
 // field out of place and the whole file is ignored, so a broken file never applies half its prices.
 // The docs page "Publish your prices" (apps/site) describes it for providers.
 import { type FoundPrice, found, type PriceSource } from "./price-sources.ts";
-import { isDay, rateUnit } from "./prices.ts";
+import type { ProviderId } from "./index.ts";
+import { isDay, labelRate, rateUnit } from "./prices.ts";
 import { DECIMAL, ROUTED_INCREMENT_SECONDS, ROUTED_MINIMUM_SECONDS } from "./lease-terms.ts";
 
 /** Where the docs suggest a provider puts its file. */
@@ -72,13 +73,17 @@ export function parsePriceFile(provider: string, body: string): FoundPrice[] {
   });
 }
 
-// Version 2 (Provider API v1): one row per rate and item, priced per unit, with the provider's
-// minimum and increment. A row RelayRunner can't use (an unknown field or value, an item it doesn't
-// route yet, or terms past the routed caps) is dropped on its own, so a provider can add to its
-// file before RelayRunner reads the new parts. The file is still rejected when it isn't a list of
-// rows, or one rate is listed twice for the same day.
-const ROW_KEYS = new Set([
-  "rate",
+// Version 2, the one format for every provider: one listed price per machine (or other item),
+// priced per unit, with the machine's shape and the provider's minimum and increment. A price has
+// no id of its own: its shape and `tier` say which machine it is (its key, see priceKey). `labels`
+// lists the runs-on labels a price covers, for a provider that takes jobs by label; `tier` marks a
+// price that isn't for the standard machine of its shape (cheaper interruptible capacity, a premium
+// line), so a lease, which asks for a shape, never lands on it. A price RelayRunner can't use (an
+// unknown field or value, an item it doesn't route yet, or terms past the routed caps) is dropped on
+// its own, so a provider can add to its file before RelayRunner reads the new parts. The file is
+// still rejected when it isn't a list of prices, lists one machine twice for the same day, or puts
+// one label on two prices for the same day.
+const PRICE_KEYS_V2 = new Set([
   "item",
   "basis",
   "unit",
@@ -89,6 +94,8 @@ const ROW_KEYS = new Set([
   "included",
   "scope",
   "from",
+  "labels",
+  "tier",
 ]);
 const SHAPE_KEYS = new Set(["os", "arch", "images", "cpus", "memory_gib"]);
 // Seconds a unit stands for, for the units a v1 route can be priced in, by the item it prices.
@@ -98,23 +105,58 @@ const UNIT_SECONDS: Record<string, Record<string, number>> = {
   machine: { machine_minute: 60, machine_second: 1 },
   cpu: { vcpu_minute: 60, vcpu_second: 1 },
 };
-/** A row's billing terms when it leaves them out: per second, with no minimum. */
+/** A price's billing terms when it leaves them out: per second, with no minimum. */
 export const DEFAULT_MINIMUM_SECONDS = 0;
 export const DEFAULT_INCREMENT_SECONDS = 1;
 const ITEM_PER: Record<string, "runner" | "vcpu"> = { machine: "runner", cpu: "vcpu" };
 
-/** What a version 2 row is, or why RelayRunner drops it. */
-function priceRow(
-  provider: string | null,
-  entry: unknown,
-): { price: FoundPrice; minimumSeconds: number; incrementSeconds: number } | { dropped: string } {
+/**
+ * A listed price's key: its item (left out for a machine), shape and tier, such as
+ * `linux-x64-4cpu-16gib` or `linux-x64-4cpu-16gib-flex`. Two prices with one key are for the same
+ * machine, so a dated price replaces an undated one with the same key.
+ */
+export function priceKey(
+  item: string,
+  shape: Record<string, unknown>,
+  tier: string | null,
+): string {
+  const part = (value: unknown, unit: string) =>
+    typeof value === "number" ? [`${value}${unit}`] : [];
+  return [
+    ...(item === "machine" ? [] : [item]),
+    typeof shape.os === "string" ? shape.os : "any",
+    typeof shape.arch === "string" ? shape.arch : "any",
+    ...part(shape.cpus, "cpu"),
+    ...part(shape.memory_gib, "gib"),
+    ...(tier ? [tier] : []),
+  ].join("-");
+}
+
+interface ReadPrice {
+  /** The price in dollars a minute of its item, under its key (priceKey). */
+  price: FoundPrice;
+  per: "runner" | "vcpu";
+  labels: string[];
+  tier: string | null;
+  minimumSeconds: number;
+  incrementSeconds: number;
+}
+
+const isLabels = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((label) => typeof label === "string" && label.length > 0);
+
+/** What a version 2 price is, or why RelayRunner drops it. */
+function readPrice(entry: unknown): ReadPrice | { dropped: string } {
   if (!isObject(entry)) return { dropped: "not an object" };
-  const extra = Object.keys(entry).find((key) => !ROW_KEYS.has(key));
+  const extra = Object.keys(entry).find((key) => !PRICE_KEYS_V2.has(key));
   if (extra) return { dropped: `unknown field "${extra}"` };
-  const { rate, item, basis, unit, price_usd: usd, shape, from, scope, included } = entry;
+  const { item, basis, unit, price_usd: usd, shape, from, scope, included } = entry;
+  const { labels = [], tier = null } = entry;
+  if (!isLabels(labels)) return { dropped: "labels must be a list of labels" };
+  if (tier !== null && (typeof tier !== "string" || !tier))
+    return { dropped: "tier must be a string" };
   const minimum = entry.minimum_seconds ?? DEFAULT_MINIMUM_SECONDS;
   const increment = entry.increment_seconds ?? DEFAULT_INCREMENT_SECONDS;
-  if (typeof rate !== "string" || !rate) return { dropped: "rate must be a string" };
   if (typeof item !== "string" || !ITEM_PER[item])
     return { dropped: `item ${String(item)} isn't routed` };
   if (basis !== "fixed" && basis !== "allocated")
@@ -143,16 +185,18 @@ function priceRow(
     return { dropped: `increment_seconds must be 1 to ${ROUTED_INCREMENT_SECONDS}` };
   if (from !== undefined && (typeof from !== "string" || !isDay(from)))
     return { dropped: "from must be a day" };
-  const per = ITEM_PER[item]!;
-  // The daily check prices rates in code, so it needs the rate there too. A lease (provider null)
-  // is priced from the file alone.
-  if (provider !== null && rateUnit(provider, rate) !== per)
-    return { dropped: `${rate} isn't a ${per} rate we know` };
-  // The book holds dollars a minute.
+  // Dollars a minute, as the book holds prices.
   const perMinute = (Number(usd) * 60) / seconds;
   try {
     return {
-      price: found(rate, perMinute, from as string | undefined),
+      price: found(
+        priceKey(item, shape, tier as string | null),
+        perMinute,
+        from as string | undefined,
+      ),
+      per: ITEM_PER[item]!,
+      labels,
+      tier: tier as string | null,
       minimumSeconds: minimum as number,
       incrementSeconds: increment as number,
     };
@@ -161,27 +205,73 @@ function priceRow(
   }
 }
 
+/**
+ * What a version 2 price gives the rates a label provider is priced at in code (RATES): each of its
+ * `labels` prices the rate the label parses to, per runner or per vCPU as that rate is priced.
+ * Empty for a price without labels, or whose labels code doesn't know, so it's left to leases.
+ */
+function codePrices(provider: string, row: ReadPrice): FoundPrice[] {
+  const { usd, from } = row.price;
+  return row.labels.flatMap((label): FoundPrice[] => {
+    const sized = labelRate(provider as ProviderId, label);
+    if (!sized || !(sized.vcpus > 0)) return [];
+    const unit = rateUnit(provider, sized.rate);
+    if (unit === null) return [];
+    const machine = row.per === "runner" ? usd : usd * sized.vcpus;
+    try {
+      return [found(sized.rate, unit === "runner" ? machine : machine / sized.vcpus, from)];
+    } catch {
+      return [];
+    }
+  });
+}
+
+// Two prices for one rate in code agree when they differ by under a millionth of a cent a minute:
+// a per-vCPU price worked out from different sizes can differ in the last float digits.
+const agree = (a: number, b: number) => Math.abs(a - b) < 1e-8;
+
 function parseVersion2(provider: string, file: Record<string, unknown>): FoundPrice[] {
   onlyKeys(file, ROOT_KEYS_V2, "file");
   if (file.api !== undefined && !isObject(file.api)) throw new Error("api must be an object");
   if (!Array.isArray(file.prices) || file.prices.length === 0)
-    throw new Error("prices must be a list with at least one row");
-  // A Provider API provider (its file has an `api` block) is priced from its file alone: the file is
-  // the record of truth, and its rates needn't be in code. A provider listed by label is priced in
-  // code, so its rows need their rate there too.
-  const pricedBy = file.api === undefined ? provider : null;
+    throw new Error("prices must be a list with at least one price");
+  const rows: ReadPrice[] = [];
   const seen = new Set<string>();
-  const prices = file.prices.flatMap((entry: unknown, i): FoundPrice[] => {
-    const row = priceRow(pricedBy, entry);
-    if ("dropped" in row) return [];
-    const key = `${row.price.rate} ${row.price.from ?? ""}`;
+  file.prices.forEach((entry: unknown, i) => {
+    const row = readPrice(entry);
+    if ("dropped" in row) return;
+    const day = row.price.from ?? "";
+    const key = `${row.price.rate} ${day}`;
     if (seen.has(key))
       throw new Error(`prices[${i}]: ${row.price.rate} is listed twice for the same day`);
     seen.add(key);
-    return [row.price];
+    for (const label of row.labels) {
+      if (seen.has(`label ${label} ${day}`))
+        throw new Error(`prices[${i}]: ${label} is on two prices for the same day`);
+      seen.add(`label ${label} ${day}`);
+    }
+    rows.push(row);
   });
-  if (prices.length === 0) throw new Error("no row RelayRunner can use");
+  // A Provider API provider (its file has an `api` block) is priced from its file alone: the file
+  // is the record of truth, and its rates needn't be in code.
+  const prices = file.api === undefined ? labelPrices(provider, rows) : rows.map((r) => r.price);
+  if (prices.length === 0) throw new Error("no price RelayRunner can use");
   return prices;
+}
+
+// A label provider's jobs are priced at the rates in code, so its listed prices are read onto
+// those. Prices that agree on a rate (2 and 4 vCPU at the same per-vCPU price) give it one price;
+// prices that disagree leave the rate out, since one price per rate can't say which is right, and
+// the rate keeps the price it has.
+function labelPrices(provider: string, rows: ReadPrice[]): FoundPrice[] {
+  const byKey = new Map<string, FoundPrice | null>();
+  for (const price of rows.flatMap((row) => codePrices(provider, row))) {
+    const key = `${price.rate} ${price.from ?? ""}`;
+    const kept = byKey.get(key);
+    if (kept === undefined) byKey.set(key, price);
+    else if (kept !== null && !agree(kept.usd, price.usd)) byKey.set(key, null);
+  }
+  return [...byKey.values()].filter((price): price is FoundPrice => price !== null);
 }
 
 // [CONFIRM] How long after a lease ends a provider may take to make its usage final: what its price
@@ -225,8 +315,8 @@ export function priceFileApi(body: string): PriceFileApi | null {
   };
 }
 
-/** The machine a version 2 price row offers, as its `shape` states it. */
-export interface RowShape {
+/** The machine a listed price is for, as its `shape` states it. */
+export interface MachineShape {
   os: string | null;
   arch: string | null;
   cpus: number | null;
@@ -234,31 +324,35 @@ export interface RowShape {
 }
 
 /**
- * A `machine` row of a version 2 price file, as a Provider API lease is priced from it. `entry` is
- * the row exactly as the file wrote it, so a copy kept for a lease holds fields RelayRunner doesn't
- * read yet.
+ * A listed price for a `machine` in a version 2 price file, as a Provider API lease is priced from
+ * it. `entry` is the price exactly as the file wrote it, so a copy kept for a lease holds fields
+ * RelayRunner doesn't read yet.
  */
-export interface LeaseRow {
-  rate: string;
+export interface MachinePrice {
+  /** Its key (priceKey): which machine it prices, such as linux-x64-4cpu-16gib. */
+  key: string;
   item: "machine";
   basis: "fixed" | "allocated";
   unit: "machine_minute" | "machine_second";
   /** USD for one `unit`, as the file writes it. */
   priceUsd: string;
-  shape: RowShape;
+  shape: MachineShape;
+  /** Its tier, or null for the standard machine of its shape. */
+  tier: string | null;
   minimumSeconds: number;
   incrementSeconds: number;
-  /** The day the row takes effect, or null for an undated row. */
+  /** The day it takes effect, or null for an undated price. */
   from: string | null;
   entry: Record<string, unknown>;
 }
 
 /**
- * The `machine` rows of a version 2 price file in force on `day` (a UTC day): for each rate, its
- * latest dated row from `day` or before, else its undated row. A row RelayRunner can't use is left
- * out, as the daily check leaves it out. Null when the body isn't a version 2 file.
+ * The `machine` prices of a version 2 price file in force on `day` (a UTC day): for each key
+ * (priceKey), its latest dated price from `day` or before, else its undated price. A price
+ * RelayRunner can't use is left out, as the daily check leaves it out. Null when the body isn't a
+ * version 2 file.
  */
-export function priceFileLeaseRows(body: string, day: string): LeaseRow[] | null {
+export function machinePrices(body: string, day: string): MachinePrice[] | null {
   let file: unknown;
   try {
     file = JSON.parse(body);
@@ -266,19 +360,19 @@ export function priceFileLeaseRows(body: string, day: string): LeaseRow[] | null
     return null;
   }
   if (!isObject(file) || file.version !== 2 || !Array.isArray(file.prices)) return null;
-  const byRate = new Map<string, LeaseRow>();
+  const byKey = new Map<string, MachinePrice>();
   for (const entry of file.prices) {
     if (!isObject(entry) || entry.item !== "machine") continue;
-    const read = priceRow(null, entry);
+    const read = readPrice(entry);
     if ("dropped" in read) continue;
     const from = read.price.from ?? null;
     if (from !== null && from > day) continue;
     const shape = entry.shape as Record<string, unknown>;
-    const row: LeaseRow = {
-      rate: read.price.rate,
+    const price: MachinePrice = {
+      key: read.price.rate,
       item: "machine",
-      basis: entry.basis as LeaseRow["basis"],
-      unit: entry.unit as LeaseRow["unit"],
+      basis: entry.basis as MachinePrice["basis"],
+      unit: entry.unit as MachinePrice["unit"],
       priceUsd: entry.price_usd as string,
       shape: {
         os: typeof shape.os === "string" ? shape.os : null,
@@ -286,31 +380,34 @@ export function priceFileLeaseRows(body: string, day: string): LeaseRow[] | null
         cpus: positive(shape.cpus),
         memoryGib: positive(shape.memory_gib),
       },
+      tier: read.tier,
       minimumSeconds: read.minimumSeconds,
       incrementSeconds: read.incrementSeconds,
       from,
       entry,
     };
-    // An undated row counts as the earliest, so a dated row that has started replaces it.
-    const kept = byRate.get(row.rate);
-    if (!kept || (row.from ?? "") >= (kept.from ?? "")) byRate.set(row.rate, row);
+    // An undated price counts as the earliest, so a dated price that has started replaces it.
+    const kept = byKey.get(price.key);
+    if (!kept || (price.from ?? "") >= (kept.from ?? "")) byKey.set(price.key, price);
   }
-  return [...byRate.values()];
+  return [...byKey.values()];
 }
 
 /**
- * Whether a row's machine fits what a lease asked for: the same os and arch, and at least the
- * cpus and memory it named. A row that leaves cpus or memory out fits any amount.
+ * Whether a listed price's machine fits what a lease asked for: the same os and arch, and at least
+ * the cpus and memory it named. A price that leaves cpus or memory out fits any amount.
  */
 export function shapeFits(
-  row: RowShape,
+  machine: MachineShape,
   want: { os: string; arch: string; cpus?: number; memoryGib?: number },
 ): boolean {
   return (
-    row.os === want.os &&
-    row.arch === want.arch &&
-    (want.cpus === undefined || row.cpus === null || row.cpus >= want.cpus) &&
-    (want.memoryGib === undefined || row.memoryGib === null || row.memoryGib >= want.memoryGib)
+    machine.os === want.os &&
+    machine.arch === want.arch &&
+    (want.cpus === undefined || machine.cpus === null || machine.cpus >= want.cpus) &&
+    (want.memoryGib === undefined ||
+      machine.memoryGib === null ||
+      machine.memoryGib >= want.memoryGib)
   );
 }
 

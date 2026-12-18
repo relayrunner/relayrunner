@@ -44,6 +44,8 @@ export interface Model {
   description?: string;
   fields: Field[];
   example: string;
+  /** Show the top-level fields' child attributes open. Deeper levels stay closed. */
+  expanded?: boolean;
 }
 
 export interface Resource {
@@ -229,6 +231,8 @@ export interface Options {
     doc: Json;
     schema: string;
     example: Json;
+    /** Show the top-level fields' child attributes open. Deeper levels stay closed. */
+    expanded?: boolean;
   }[];
 }
 
@@ -380,6 +384,7 @@ export const buildReference = (doc: Json, options: Options = {}): Reference => {
         description: raw.description,
         fields: fieldsOf(o.doc, raw),
         example: json(o.example),
+        expanded: o.expanded,
       },
       endpoints: [],
     });

@@ -44,13 +44,13 @@ export function amountMicros(quantity: string, microsPerMinute: number): number 
   return Number((numerator * 2n + denominator) / (denominator * 2n));
 }
 
-// [CONFIRM] Price file caps for routed rates: a provider's minimum and increment can't be longer.
+// [CONFIRM] Price file caps for routed prices: a provider's minimum and increment can't be longer.
 export const ROUTED_MINIMUM_SECONDS = 300;
 export const ROUTED_INCREMENT_SECONDS = 60;
 // Seconds RelayRunner adds to a lease's own time before the bound, for boot and teardown.
 export const BOUND_GRACE_SECONDS = 120;
 
-/** How a provider bills one rate, from its price file row: the shortest charge and the step it rounds up to. */
+/** How a provider bills one listed price: the shortest charge and the step it rounds up to. */
 export interface BillingTerms {
   minimumSeconds: number;
   incrementSeconds: number;

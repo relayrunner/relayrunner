@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { describe, isObject } from "./client.ts";
 import { ONLINE_BUDGET_MS, TERMINAL } from "./contract.ts";
-import type { ApiFacts, Row } from "./prices.ts";
+import type { ApiFacts, ListedPrice } from "./prices.ts";
 import { fail } from "./report.ts";
 import { type Context, type Gh, startBody } from "./context.ts";
 import { checkUsage } from "./usage.ts";
@@ -43,16 +43,21 @@ const notFound = (error: unknown) =>
       : String(error),
   );
 
-export async function runJob(ctx: Context, repo: string, row: Row | null, facts: ApiFacts | null) {
+export async function runJob(
+  ctx: Context,
+  repo: string,
+  price: ListedPrice | null,
+  facts: ApiFacts | null,
+) {
   const gh = ctx.options.gh ?? ghCli;
   const { client } = ctx;
   let branch = "main";
   const ready = await ctx.rule(
     "JB0",
     `Repo ${repo} is ready for a real job`,
-    "start-a-runner",
+    "startrunner",
     async () => {
-      if (!row) fail("no routed price row to start at");
+      if (!price) fail("no routed price to start at");
       try {
         branch = String(
           ((await gh([`repos/${repo}`])) as { default_branch?: string })?.default_branch ?? "main",
@@ -82,7 +87,7 @@ export async function runJob(ctx: Context, repo: string, row: Row | null, facts:
     const online = await ctx.rule(
       "JB1",
       "Real runner: 202, then online in GitHub within 3 min",
-      "start-a-runner",
+      "startrunner",
       async () => {
         const jit = (await gh([
           "-X",
@@ -96,7 +101,7 @@ export async function runJob(ctx: Context, repo: string, row: Row | null, facts:
           `labels[]=${label}`,
         ])) as { runner: { id: number }; encoded_jit_config: string };
         runnerId = jit.runner.id;
-        const body = startBody(ctx, row, facts, {
+        const body = startBody(ctx, price, facts, {
           jit: jit.encoded_jit_config,
           runnerName: label,
           repository: repo,
@@ -141,51 +146,45 @@ export async function runJob(ctx: Context, repo: string, row: Row | null, facts:
     if (!online || !leaseId || !accepted) return;
 
     let completedAt: number | null = null;
-    await ctx.rule(
-      "JB2",
-      "Job runs and the lease ends completed",
-      "get-a-runners-status",
-      async () => {
-        ctx.log("Waiting for the job to finish…");
-        const deadline = ctx.now() + 12 * 60_000;
-        let status = "";
-        let body: Record<string, unknown> = {};
-        while (!TERMINAL.includes(status)) {
-          if (ctx.now() > deadline)
-            fail(`lease still ${status} 12 min after the job was dispatched`);
-          await ctx.sleep(10_000);
-          const answer = await client.call("GET", `/runners/${leaseId}`);
-          body = isObject(answer.body) ? answer.body : {};
-          status = String(body.status ?? "");
-        }
-        // The job's completed_at is the end the bound is measured from.
-        const runs = (await gh([
-          `repos/${repo}/actions/workflows/${WORKFLOW_FILE}/runs?event=workflow_dispatch&per_page=10`,
-        ])) as {
-          workflow_runs: { id: number; created_at: string }[];
+    await ctx.rule("JB2", "Job runs and the lease ends completed", "getrunner", async () => {
+      ctx.log("Waiting for the job to finish…");
+      const deadline = ctx.now() + 12 * 60_000;
+      let status = "";
+      let body: Record<string, unknown> = {};
+      while (!TERMINAL.includes(status)) {
+        if (ctx.now() > deadline) fail(`lease still ${status} 12 min after the job was dispatched`);
+        await ctx.sleep(10_000);
+        const answer = await client.call("GET", `/runners/${leaseId}`);
+        body = isObject(answer.body) ? answer.body : {};
+        status = String(body.status ?? "");
+      }
+      // The job's completed_at is the end the bound is measured from.
+      const runs = (await gh([
+        `repos/${repo}/actions/workflows/${WORKFLOW_FILE}/runs?event=workflow_dispatch&per_page=10`,
+      ])) as {
+        workflow_runs: { id: number; created_at: string }[];
+      };
+      for (const r of runs.workflow_runs.filter(
+        (r) => Date.parse(r.created_at) >= dispatchedAt - 60_000,
+      )) {
+        const jobs = (await gh([`repos/${repo}/actions/runs/${r.id}/jobs`])) as {
+          jobs: {
+            runner_name: string | null;
+            completed_at: string | null;
+            conclusion: string | null;
+          }[];
         };
-        for (const r of runs.workflow_runs.filter(
-          (r) => Date.parse(r.created_at) >= dispatchedAt - 60_000,
-        )) {
-          const jobs = (await gh([`repos/${repo}/actions/runs/${r.id}/jobs`])) as {
-            jobs: {
-              runner_name: string | null;
-              completed_at: string | null;
-              conclusion: string | null;
-            }[];
-          };
-          const job = jobs.jobs.find((j) => j.runner_name === label);
-          if (job) {
-            if (job.conclusion !== "success")
-              fail(`the job ran on ${label} but concluded ${job.conclusion}`);
-            completedAt = job.completed_at ? Date.parse(job.completed_at) : null;
-          }
+        const job = jobs.jobs.find((j) => j.runner_name === label);
+        if (job) {
+          if (job.conclusion !== "success")
+            fail(`the job ran on ${label} but concluded ${job.conclusion}`);
+          completedAt = job.completed_at ? Date.parse(job.completed_at) : null;
         }
-        if (completedAt === null) fail(`no job ran on ${label}`);
-        if (status !== "ended" || body.end_reason !== "completed")
-          fail(`lease is ${status}/${String(body.end_reason)}, expected ended/completed`);
-      },
-    );
+      }
+      if (completedAt === null) fail(`no job ran on ${label}`);
+      if (status !== "ended" || body.end_reason !== "completed")
+        fail(`lease is ${status}/${String(body.end_reason)}, expected ended/completed`);
+    });
 
     const first = accepted as Record<string, unknown>;
     await checkUsage(ctx, {
@@ -193,7 +192,7 @@ export async function runJob(ctx: Context, repo: string, row: Row | null, facts:
       leaseId,
       acceptedAt: Date.parse(String(first.accepted_at)),
       endRef: completedAt ?? ctx.now(),
-      row,
+      price,
       facts,
       maxRuntimeSeconds: Math.min(facts?.maxRuntimeSeconds ?? 900, 900),
     });
