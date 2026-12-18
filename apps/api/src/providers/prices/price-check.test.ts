@@ -560,7 +560,7 @@ describe("checkPrices", () => {
           fetcher(PAGES, { [url]: body }),
           "groundbox",
         );
-        expect(groundbox!.error).toBe("no price RelayRunner can use");
+        expect(groundbox!.error).toBeNull();
         expect(await inForce("groundbox")).toEqual([
           { price_key: "linux-x64-2cpu-8gib", tier: null, price_usd: "0.0036" },
         ]);

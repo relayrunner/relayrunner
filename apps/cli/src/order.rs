@@ -7,7 +7,7 @@ use crate::ui;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-const USAGE: &str = "Usage: relayrunner order [--workspace ID] [--repo OWNER/NAME | --router NAME] [--json]\n       relayrunner order set <step>... [--workspace ID] [--repo OWNER/NAME | --router NAME] [--version V] [--yes]\n       relayrunner order reset --repo OWNER/NAME [--workspace ID] [--yes]\n       relayrunner order remove --router NAME [--workspace ID] [--yes]\nSteps: provider[:cap][:once][:skip], such as github:80%, runloft:$5, celesto:$10:once or groundbox:80%:skip. Caps use N% or $N in whole numbers; :once makes a $N cap a one-time limit that never resets by itself; the API checks provider support and ranges. Use machine for both kinds of self-hosted runner, or machine:personal and machine:shared, each optionally followed by :skip. Include each kind at most once. Quote steps containing $ in your shell.";
+const USAGE: &str = "Usage: relayrunner order [--workspace ID] [--repo OWNER/NAME | --router NAME] [--json]\n       relayrunner order set <step>... [--workspace ID] [--repo OWNER/NAME | --router NAME] [--version V] [--yes] [--json]\n       relayrunner order reset --repo OWNER/NAME [--workspace ID] [--yes] [--json]\n       relayrunner order remove --router NAME [--workspace ID] [--yes]\nSteps: provider[:cap][:once][:skip], such as github:80%, runloft:$5, celesto:$10:once or groundbox:80%:skip. Caps use N% or $N in whole numbers; :once makes a $N cap a one-time limit that never resets by itself; the API checks provider support and ranges. Use machine for both kinds of self-hosted runner, or machine:personal and machine:shared, each optionally followed by :skip. Include each kind at most once. Quote steps containing $ in your shell.";
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -194,7 +194,7 @@ impl Args {
                 "--yes" | "-y" if args.action != Action::Show && inline.is_none() => {
                     args.yes = true
                 }
-                "--json" if args.action == Action::Show && inline.is_none() => args.json = true,
+                "--json" if args.action != Action::Remove && inline.is_none() => args.json = true,
                 step if args.action == Action::Set && !step.starts_with('-') => {
                     args.steps.push(parse_step(step)?);
                 }
@@ -205,6 +205,11 @@ impl Args {
             && !matches!(repo.split_once('/'), Some((owner, name)) if !owner.is_empty() && !name.is_empty() && !name.contains('/') && !repo.chars().any(char::is_whitespace))
         {
             return Err(usage("--repo takes OWNER/NAME, such as acme/web."));
+        }
+        if args.json && args.action != Action::Show && !args.yes {
+            return Err(usage(
+                "Add --yes with --json: set and reset can't ask before saving when they print JSON.",
+            ));
         }
         if args.repo.is_some() && args.router.is_some() {
             return Err(usage("Give --repo or --router, not both."));
@@ -475,6 +480,10 @@ fn changes_off(workspace: &Granted) -> Error {
 
 pub fn command(rest: &[String]) -> Result<(), Error> {
     let args = Args::parse(rest)?;
+    if args.json {
+        // Sign-in and other prose go to stderr, so stdout carries only the JSON.
+        ui::use_stderr();
+    }
     let (mut session, chosen) = agent_auth::workspace_session(args.workspace.as_deref())?;
     if args.action != Action::Show && !chosen.can_write {
         return Err(changes_off(&chosen));
@@ -504,13 +513,20 @@ pub fn command(rest: &[String]) -> Result<(), Error> {
         return Ok(());
     }
     let current = body.as_ref().map(read_current).transpose()?;
+    // With --json, set and reset print one thing on stdout: the order the API saved.
+    let prose = !args.json;
     match &current {
-        Some(current) => println!("{}", describe(current, &target)),
-        None if args.action == Action::Set => println!(
-            "{} has no router config named {}. Saving adds it.",
-            chosen.name,
-            router.unwrap_or_default()
-        ),
+        Some(current) if prose => println!("{}", describe(current, &target)),
+        Some(_) => {}
+        None if args.action == Action::Set => {
+            if prose {
+                println!(
+                    "{} has no router config named {}. Saving adds it.",
+                    chosen.name,
+                    router.unwrap_or_default()
+                );
+            }
+        }
         None => return Err(missing()),
     }
     if args.action == Action::Show {
@@ -519,18 +535,20 @@ pub fn command(rest: &[String]) -> Result<(), Error> {
 
     let (method, body, question) = match args.action {
         Action::Set => {
-            let scope = match (&args.repo, router) {
-                (Some(_), _) => "repository",
-                (_, Some(_)) => "router config",
-                _ => "workspace",
-            };
-            println!(
-                "\nThe new {scope} order will use:\n{}",
-                describe_steps(&args.steps)
-            );
-            println!("Providers left out get no jobs.");
-            if let Some(version) = &args.version {
-                println!("Save only if the version is {version}.");
+            if prose {
+                let scope = match (&args.repo, router) {
+                    (Some(_), _) => "repository",
+                    (_, Some(_)) => "router config",
+                    _ => "workspace",
+                };
+                println!(
+                    "\nThe new {scope} order will use:\n{}",
+                    describe_steps(&args.steps)
+                );
+                println!("Providers left out get no jobs.");
+                if let Some(version) = &args.version {
+                    println!("Save only if the version is {version}.");
+                }
             }
             let question = match (router, &current) {
                 (Some(name), None) => format!("Add router config {name}?"),
@@ -549,17 +567,19 @@ pub fn command(rest: &[String]) -> Result<(), Error> {
             )
         }
         _ => {
-            let inherited = request(
-                &mut session,
-                "GET",
-                &order_path(&workspace, None, None),
-                ws,
-                None,
-            )?;
-            println!(
-                "\nAfter the reset, {}",
-                describe(&read_current(&inherited)?, &target)
-            );
+            if prose {
+                let inherited = request(
+                    &mut session,
+                    "GET",
+                    &order_path(&workspace, None, None),
+                    ws,
+                    None,
+                )?;
+                println!(
+                    "\nAfter the reset, {}",
+                    describe(&read_current(&inherited)?, &target)
+                );
+            }
             (
                 "DELETE",
                 None,
@@ -577,7 +597,14 @@ pub fn command(rest: &[String]) -> Result<(), Error> {
         return Ok(());
     }
     let changed = read_current(&answer)?;
-    println!("\n{}", describe(&changed, &target));
+    if prose {
+        println!("\n{}", describe(&changed, &target));
+    } else {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&answer).expect("serializes")
+        );
+    }
     if args.action == Action::Set {
         for warning in dropped(&args.steps, &changed.order.steps) {
             eprintln!("{warning}");
@@ -849,6 +876,18 @@ mod tests {
         assert_eq!(parsed.version.as_deref(), Some("default"));
         assert!(parsed.yes);
         assert!(args(&["--json"]).unwrap().json);
+        // set and reset print JSON only when they don't have to ask first.
+        let saved = args(&["set", "github", "--yes", "--json"]).unwrap();
+        assert!(saved.json && saved.yes && saved.action == Action::Set);
+        assert!(
+            args(&["reset", "--repo", "acme/web", "--json", "-y"])
+                .unwrap()
+                .json
+        );
+        assert!(!args(&["set", "github", "--yes"]).unwrap().json);
+        let unasked = args(&["set", "github", "--json"]).unwrap_err();
+        assert_eq!(unasked.code, "USAGE");
+        assert!(unasked.message.contains("--yes"), "{}", unasked.message);
         assert_eq!(
             args(&["reset", "--repo=acme/web", "-y"]).unwrap().action,
             Action::Reset
@@ -856,6 +895,8 @@ mod tests {
         for values in [
             vec!["reset"],
             vec!["set", "github", "--json"],
+            vec!["reset", "--repo", "acme/web", "--json"],
+            vec!["set", "github", "--yes", "--json=true"],
             vec!["reset", "--repo", "acme/web", "--version", "v"],
             vec!["--yes"],
             vec!["--json=true"],
@@ -968,6 +1009,7 @@ mod tests {
             vec!["remove"],
             vec!["remove", "--repo", "acme/web"],
             vec!["remove", "--router", "lite", "--json"],
+            vec!["remove", "--router", "lite", "--yes", "--json"],
             vec!["remove", "--router", "lite", "github"],
         ] {
             assert!(args(&values).is_err(), "{values:?}");

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { asc, eq } from "drizzle-orm";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import { COST_BASIS, USAGE_TYPE } from "../ingest/job-cost.ts";
 import type { LeasePrice, MachinePrice } from "@relayrunner/providers";
 import { createTestEnv, MOCK_PRICE } from "../testing.ts";
 import { memoryState } from "./test-state.ts";
@@ -301,6 +302,29 @@ describe("ProviderRunner", () => {
       }),
     ]);
     expect(state.alarm()).toBeNull();
+  });
+
+  test("the receipt becomes the job's final cost, in place of its estimate", async () => {
+    const db = createDb(env.DB);
+    await db.insert(schema.jobTiming).values({
+      id: 42,
+      installationId: 7,
+      repositoryId: 1,
+      repositoryFullName: "acme/app",
+      runId: 1,
+      runAttempt: 1,
+      name: "test",
+      labels: ["mock"],
+      startedAt: new Date(now + 1_000),
+      completedAt: new Date(now + 60_000),
+      usageType: USAGE_TYPE.credits,
+      provider: "mock",
+      costMicros: 3540,
+      costBasis: COST_BASIS.estimated,
+    });
+    await runToUsage();
+    const [job] = await db.select().from(schema.jobTiming).where(eq(schema.jobTiming.id, 42));
+    expect(job).toMatchObject({ costMicros: 5400, costBasis: COST_BASIS.receipt });
   });
 
   test("a user who cancels a running job still pays for the time it ran", async () => {

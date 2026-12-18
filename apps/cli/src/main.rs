@@ -206,7 +206,7 @@ const COMMANDS: &[Command] = &[
     (
         "order",
         "Show or replace the runner order for a workspace, a repository or a router config, reset a repository to the workspace's order, or remove a router config. The first time, you approve the CLI in your browser and pick the workspaces it may use; changes need Allow changes for it in Settings › Agents.",
-        "relayrunner order [--workspace ID] [--repo OWNER/NAME | --router NAME] [--json] | relayrunner order set <step>... [--workspace ID] [--repo OWNER/NAME | --router NAME] [--version V] [--yes] | relayrunner order reset --repo OWNER/NAME [--workspace ID] [--yes] | relayrunner order remove --router NAME [--workspace ID] [--yes]",
+        "relayrunner order [--workspace ID] [--repo OWNER/NAME | --router NAME] [--json] | relayrunner order set <step>... [--workspace ID] [--repo OWNER/NAME | --router NAME] [--version V] [--yes] [--json] | relayrunner order reset --repo OWNER/NAME [--workspace ID] [--yes] [--json] | relayrunner order remove --router NAME [--workspace ID] [--yes]",
         &[
             (
                 "--workspace ID",
@@ -222,7 +222,7 @@ const COMMANDS: &[Command] = &[
             ),
             (
                 "--json",
-                "Print the API's answer as JSON when reading the order",
+                "Print the API's answer as JSON: the order it read, or with set or reset and --yes, the order it saved",
             ),
             (
                 "--version V",
