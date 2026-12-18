@@ -225,33 +225,6 @@ export interface RowShape {
 }
 
 /**
- * The shape of each `machine` row in a version 2 price file, by rate: what a lease accepted at that
- * rate runs on. Null when the file isn't version 2.
- */
-export function priceFileShapes(body: string): Map<string, RowShape> | null {
-  let file: unknown;
-  try {
-    file = JSON.parse(body);
-  } catch {
-    return null;
-  }
-  if (!isObject(file) || file.version !== 2 || !Array.isArray(file.prices)) return null;
-  const shapes = new Map<string, RowShape>();
-  for (const row of file.prices) {
-    if (!isObject(row) || row.item !== "machine" || typeof row.rate !== "string") continue;
-    if (!isObject(row.shape)) continue;
-    const { os, arch } = row.shape;
-    shapes.set(row.rate, {
-      os: typeof os === "string" ? os : null,
-      arch: typeof arch === "string" ? arch : null,
-      cpus: positive(row.shape.cpus),
-      memoryGib: positive(row.shape.memory_gib),
-    });
-  }
-  return shapes;
-}
-
-/**
  * A `machine` row of a version 2 price file, as a Provider API lease is priced from it. `entry` is
  * the row exactly as the file wrote it, so a copy kept for a lease holds fields RelayRunner doesn't
  * read yet.

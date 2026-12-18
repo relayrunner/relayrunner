@@ -1,4 +1,3 @@
-import { sellPrice } from "@relayrunner/providers";
 import { sandboxLabel } from "@relayrunner/providers/sandbox";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, test } from "vitest";
@@ -135,7 +134,7 @@ describe("estimateJobCost", () => {
     });
   });
 
-  test("a Credits job: the seconds it ran at the sell price of its lease's rate", async () => {
+  test("a Credits job: the seconds it ran at the sell price of its lease's price row", async () => {
     const label = sandboxLabel("mock", 2, "abcdef0123456789");
     await db.insert(schema.runnerRequest).values({
       requestId: "req_cost",
@@ -155,11 +154,12 @@ describe("estimateJobCost", () => {
       requestedAt: startedAt,
       updatedAt: completedAt,
     });
-    const price = sellPrice("mock", "mock-2vcpu-linux", "2026-12-15")!.microsPerMinute;
+    await testing.linkLeasePrice(db, "req_cost");
     expect(await estimate({ labels: [label], runnerGroupName: "Default" })).toEqual({
       usageType: USAGE_TYPE.credits,
       provider: "mock",
-      costMicros: Math.ceil((150 * price) / 60),
+      // 150 s at $0.216 an hour.
+      costMicros: 9000,
       costBasis: COST_BASIS.estimated,
     });
   });

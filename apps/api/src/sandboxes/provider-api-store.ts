@@ -1,7 +1,7 @@
 // What RelayRunner asked Provider API providers for: runner_request, one row per runner, kept
 // current as it goes. See src/sandboxes/provider-api.ts for the calls themselves.
-import type { LeaseRow } from "@relayrunner/providers";
-import { eq } from "drizzle-orm";
+import type { LeasePrice, LeaseRow } from "@relayrunner/providers";
+import { and, desc, eq } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { errorMessage } from "../errors.ts";
 import { log } from "../log.ts";
@@ -37,7 +37,7 @@ export async function recordRequest(db: Db, row: Omit<RequestRow, "updatedAt">, 
   const at = new Date();
   const id = await priceRowId(row.provider, price.entry);
   await db.batch([
-    db.insert(schema.runnerRequest).values({ ...row, updatedAt: at }),
+    db.insert(schema.runnerRequest).values({ ...row, rate: price.rate, updatedAt: at }),
     db
       .insert(schema.priceRow)
       .values({
@@ -59,6 +59,51 @@ export async function recordRequest(db: Db, row: Omit<RequestRow, "updatedAt">, 
       .insert(schema.leasePrice)
       .values({ requestId: row.requestId, item: price.item, priceRowId: id }),
   ]);
+}
+
+// A lease's machine price: its machine link's price row.
+const machinePrice = {
+  rate: schema.priceRow.rate,
+  priceUsd: schema.priceRow.priceUsd,
+  unit: schema.priceRow.unit,
+  minimumSeconds: schema.priceRow.minimumSeconds,
+  incrementSeconds: schema.priceRow.incrementSeconds,
+};
+type MachinePrice = { [K in keyof typeof machinePrice]: (typeof machinePrice)[K]["_"]["data"] };
+
+function leasePrice(row: MachinePrice | undefined): LeasePrice | null {
+  if (!row || (row.unit !== "machine_hour" && row.unit !== "machine_second")) return null;
+  return { ...row, unit: row.unit };
+}
+
+/** The machine price a lease is charged at, or null when it has none. */
+export async function requestPrice(db: Db, requestId: string): Promise<LeasePrice | null> {
+  const [row] = await db
+    .select(machinePrice)
+    .from(schema.leasePrice)
+    .innerJoin(schema.priceRow, eq(schema.priceRow.id, schema.leasePrice.priceRowId))
+    .where(and(eq(schema.leasePrice.requestId, requestId), eq(schema.leasePrice.item, "machine")))
+    .limit(1);
+  return leasePrice(row);
+}
+
+/** The machine price of the label's latest lease, or null without one. */
+export async function labelPrice(db: Db, label: string): Promise<LeasePrice | null> {
+  const [row] = await db
+    .select(machinePrice)
+    .from(schema.runnerRequest)
+    .innerJoin(
+      schema.leasePrice,
+      and(
+        eq(schema.leasePrice.requestId, schema.runnerRequest.requestId),
+        eq(schema.leasePrice.item, "machine"),
+      ),
+    )
+    .innerJoin(schema.priceRow, eq(schema.priceRow.id, schema.leasePrice.priceRowId))
+    .where(eq(schema.runnerRequest.label, label))
+    .orderBy(desc(schema.runnerRequest.requestedAt))
+    .limit(1);
+  return leasePrice(row);
 }
 
 /** Moves a request along. Never fails the caller: the request row is a record, not a lock. */
