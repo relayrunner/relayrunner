@@ -1,0 +1,104 @@
+---
+title: Provider API guide
+description: How the Provider API fits together, so RelayRunner can start your machines on demand, one job at a time.
+---
+
+import ProviderApiLoop from "@/components/docs/ProviderApiLoop.astro";
+
+The Provider API is the [on-demand way](/docs/providers/overview#on-demand) to take jobs from RelayRunner. The customer never needs an account with you. RelayRunner asks your API for a machine for one job, you start it with a one-job GitHub runner, you report what it used, and you invoice RelayRunner monthly. If your customers already have accounts with you, [listing your labels](/docs/providers/get-listed) is the simpler path.
+
+This guide explains how the pieces fit. Every field, answer and error is in the [Provider API reference](/docs/providers/api).
+
+## The pieces
+
+| Piece          | Who owns it          | What it does                                                                                                                                       |
+| -------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Price file** | You publish it       | Lists the machines you run, what each costs and how you bill it. RelayRunner syncs it each day.                                                    |
+| **Router**     | RelayRunner          | Picks a provider for each job in the customer's runner order, and maps the job to the cheapest of your machines that fits.                         |
+| **Your API**   | You build it         | Four endpoints under a base URL you choose, such as `https://api.example.com/v1`: start a runner, get its status, cancel it, and report its usage. |
+| **Runner**     | Your machine runs it | A one-job GitHub Actions runner, registered by RelayRunner and started on your machine with a JIT config.                                          |
+| **Invoice**    | You send it          | One CSV a month for the month's leases, matched against the usage you reported.                                                                    |
+
+A working example of all of it is [relayrunner/mock-provider](https://github.com/relayrunner/mock-provider), which RelayRunner tests against.
+
+## How a job reaches you
+
+Each start is a **lease**: one machine for one job, named by an id RelayRunner chooses.
+
+<ProviderApiLoop />
+
+1. **Match.** A job is queued in a workspace whose runner order includes you. RelayRunner maps it to the cheapest machine in your price file that fits its shape, and that machine's price is what the lease pays.
+2. **Start.** RelayRunner registers a one-job runner with GitHub and calls [`POST /runners`](/docs/providers/api#startrunner) with the shape and the runner's JIT config. You accept with `202` and boot the machine.
+3. **Run.** Your machine starts the runner, it shows online in GitHub, and it takes the job.
+4. **End.** The job finishes and you stop the machine. If RelayRunner no longer needs the runner, such as when another runner took the job first, it [cancels](/docs/providers/api#cancelrunner) the lease.
+5. **Usage.** RelayRunner reads the lease's [usage](/docs/providers/api#getusage) until you mark it final, and prices it at the row it matched in step 1.
+6. **Invoice.** Each month you invoice RelayRunner, and it matches each row against the final usage.
+
+If you can't take a lease, answer with an error. The job moves on to the next step in the customer's runner order, so a refusal never strands a job.
+
+## Starting a lease
+
+RelayRunner sends the shape the job needs and the runner to start:
+
+```http
+POST /runners
+Idempotency-Key: lse-01jfb3xq7m9k2c4d6e8g0h1j2k
+
+{
+  "lease_id": "lse-01jfb3xq7m9k2c4d6e8g0h1j2k",
+  "customer": "cus-7f2a9c41d0b3e8a51c6f0d92",
+  "shape": { "os": "linux", "arch": "x64", "image": "ubuntu-24.04", "cpus": 4, "memory_gib": 8 },
+  "github": { "repository": "acme/api", "jit_config": "eyJydW5uZXIiOn..." },
+  "expires_at": "2026-12-16T18:09:11Z",
+  "max_runtime_seconds": 3600
+}
+```
+
+You answer `202` right away, before the machine boots, and start the runner with `./run.sh --jitconfig <jit_config>`.
+
+Accepting a lease means you agree to its terms: you serve the shape asked for, at the price your file publishes for it. You can run it on a bigger machine, but it's still charged at the rate for the shape asked for. The runner has to come online within a few minutes, or RelayRunner cancels the lease and moves the job on.
+
+## Reporting usage
+
+Once the job is done, you report what the lease used as quantities. RelayRunner does the pricing:
+
+```http
+GET /runners/lse-01jfb3xq7m9k2c4d6e8g0h1j2k/usage
+
+{
+  "lease_id": "lse-01jfb3xq7m9k2c4d6e8g0h1j2k",
+  "status": "final",
+  "lines": [
+    { "item": "machine", "quantity": "384", "unit": "machine_second",
+      "start": "2026-12-16T18:04:31Z", "end": "2026-12-16T18:10:55Z" }
+  ]
+}
+```
+
+Usage is `accruing` while the lease runs and turns `final` once it ends. A final report never changes, and it's what your invoice is checked against.
+
+## Getting paid
+
+- **Every started machine is billable**, including one whose runner never took a job.
+- **The price is locked when the lease starts.** A lease keeps the price of the row it was matched to, even if your file changes before it ends.
+- **Usage has a ceiling.** A lease is owed up to roughly the job's own runtime plus a short allowance, so a machine left running past its job isn't billed. The [reference](/docs/providers/api) has the exact bound.
+- **You invoice monthly** as a CSV, one row per lease. RelayRunner matches each row to the final usage and raises any dispute by lease id.
+
+## Check your implementation
+
+Run the conformance check against your own API with a test key from your own account:
+
+```sh
+PROVIDER_API_KEY=sk_test_… npx @relayrunner/provider-check --base https://api.example.dev/v1
+```
+
+It prints a pass or fail line for each rule, with a link to where the rule is written. Add `--repo owner/name` to run one real job through your API end to end.
+
+## Go live
+
+Once the check passes, including a real job, email [feedback@relayrunner.app](mailto:feedback@relayrunner.app) with your base URL, your price file URL and the check's output. A maintainer sets up RelayRunner's partner account with you, runs a job through your API, and then turns on your step for every workspace.
+
+## Next
+
+- [Provider API reference](/docs/providers/api): every endpoint, field, error and convention, and the price file field by field.
+- [OpenAPI spec](https://relayrunner.dev/schemas/provider-api-v1.openapi.json) and [price file JSON Schema](https://relayrunner.dev/schemas/runner-prices.json), to generate a server or tests from.
