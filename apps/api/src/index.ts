@@ -8,6 +8,8 @@ import { createDb, type Db } from "./db/index.ts";
 import type { Env } from "./env.ts";
 import { purgeOldJobTimings } from "./ingest/job-timings.ts";
 import { rebuildJobCounts } from "./ingest/job-counts.ts";
+import { refreshRoutedUsage } from "./ingest/routed-usage.ts";
+import { sendRoutedUsage } from "./operator/routed-usage-events.ts";
 import { rebuildRunnerWaits, RUNNER_WAITS_HOUR } from "./ingest/runner-waits.ts";
 import { loadCatalog } from "./providers/catalog/provider-catalog.ts";
 import { sendOperatorDigests } from "./operator/operator-digest.ts";
@@ -106,7 +108,8 @@ export default {
   // window's rolled-up operator pings to Slack (src/operator/operator-pings.ts) and its product events to PostHog
   // (src/operator/product-events.ts), check shared runners and unroutable jobs for their
   // workspace's alerts (src/alerts), then send the health alerts that are due. Hourly: alert when
-  // webhook dead letters pile up, drop job timings, workflow runs and Activity rows past retention, reconcile
+  // webhook dead letters pile up, roll up routed jobs and send them to PostHog
+  // (src/ingest/routed-usage.ts), drop job timings, workflow runs and Activity rows past retention, reconcile
   // which orgs installed the Spend App (src/github/spend-app.ts) and which enterprises installed the App
   // (src/github/enterprise.ts), and queue a sync of each connected
   // provider account and drop its old usage (src/providers/connections/provider-sync.ts), drop expired cached AI
@@ -142,6 +145,10 @@ export default {
               checkDeadLetterGrowth: checkDeadLetterGrowth(env),
               purgeOldJobTimings: purgeOldJobTimings(db, at.getTime(), archive),
               rebuildJobCounts: rebuildJobCounts(db, at.getTime()),
+              // Sends to PostHog only once the rebuild finished, so it never reads a half-written hour.
+              routedUsage: refreshRoutedUsage(db, at.getTime()).then(() =>
+                sendRoutedUsage(env, at),
+              ),
               // Rebuilds whole days before today, so once a day is enough.
               ...(at.getUTCHours() === RUNNER_WAITS_HOUR && {
                 rebuildRunnerWaits: rebuildRunnerWaits(db, at.getTime()),

@@ -724,6 +724,89 @@ export const routedJobDay = sqliteTable(
   (table) => [primaryKey({ columns: [table.installationId, table.day] })],
 );
 
+// What RelayRunner routed, per installation, UTC hour, runner order step and runner size: how many
+// jobs, how they ended, their run and billed minutes, waits and costs (src/ingest/routed-usage.ts).
+// A job counts when a pick routed it, by the same rule as routed_job_day (jobRoutingPick). The
+// hourly cron rebuilds the last few hours from job_timing, and the last few days once a day for
+// late jobs and final costs, so it costs a write per row that changed, never one per job. Any range
+// still in job_timing can be rebuilt (rebuildRoutedUsage) when a cost rule changes; past that, a
+// row's billed minutes by step and size can be priced again. Rows past ROUTED_USAGE_HOURLY_DAYS
+// move to routed_usage_day. Holds no repo, workflow or label text. Goes away with its installation.
+const routedUsageCounters = {
+  jobs: integer("jobs").notNull().default(0),
+  succeeded: integer("succeeded").notNull().default(0),
+  // Failed or timed out.
+  failed: integer("failed").notNull().default(0),
+  // Anything else that ran and ended: cancelled, mostly.
+  cancelled: integer("cancelled").notNull().default(0),
+  // Start to finish, summed.
+  runMs: integer("run_ms").notNull().default(0),
+  // Each job's run time rounded up to a whole minute, at least one, summed.
+  billedMinutes: integer("billed_minutes").notNull().default(0),
+  // Queued to started, summed over the jobs whose queue time is known (waited_jobs).
+  waitMs: integer("wait_ms").notNull().default(0),
+  waitedJobs: integer("waited_jobs").notNull().default(0),
+  // job_timing's cost_micros and included_micros, summed over the jobs that have them
+  // (costed_jobs); estimated_jobs of those are still estimates (COST_BASIS.estimated).
+  costMicros: integer("cost_micros").notNull().default(0),
+  includedMicros: integer("included_micros").notNull().default(0),
+  costedJobs: integer("costed_jobs").notNull().default(0),
+  estimatedJobs: integer("estimated_jobs").notNull().default(0),
+};
+const routedUsageKey = {
+  installationId: integer("installation_id")
+    .notNull()
+    .references(() => githubInstallation.id, { onDelete: "cascade" }),
+  // The runner order step the pick took ('machine', 'github', 'blacksmith', ...).
+  step: text("step").notNull(),
+  // The runner's platform and vCPUs as runner_wait_day keeps them: linux, arm, windows,
+  // windows-arm, macos, or other; 0 vCPUs when the label doesn't say (machines, self-hosted).
+  platform: text("platform").notNull(),
+  vcpus: integer("vcpus").notNull(),
+};
+
+export const routedUsageHour = sqliteTable(
+  "routed_usage_hour",
+  {
+    ...routedUsageKey,
+    // The UTC hour the jobs finished in.
+    hour: integer("hour", { mode: "timestamp_ms" }).notNull(),
+    ...routedUsageCounters,
+    // When the row went to PostHog as a routed_usage event (src/operator/routed-usage-events.ts).
+    // Null until then; a rebuild after that doesn't send it again.
+    sentAt: integer("sent_at", { mode: "timestamp_ms" }),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.installationId, table.hour, table.step, table.platform, table.vcpus],
+    }),
+    // Reads and rebuilds go by hour, across installations.
+    index("routed_usage_hour_hour_idx").on(table.hour),
+    // The rows not sent to PostHog yet, oldest first. Partial: almost every row was sent.
+    index("routed_usage_hour_unsent_idx")
+      .on(table.hour)
+      .where(sql`${table.sentAt} is null`),
+  ],
+);
+
+// routed_usage_hour's rows once they're older than ROUTED_USAGE_HOURLY_DAYS, one per UTC day. Kept
+// for good, like routed_job_day.
+export const routedUsageDay = sqliteTable(
+  "routed_usage_day",
+  {
+    ...routedUsageKey,
+    // The UTC midnight starting the day.
+    day: integer("day", { mode: "timestamp_ms" }).notNull(),
+    ...routedUsageCounters,
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.installationId, table.day, table.step, table.platform, table.vcpus],
+    }),
+    index("routed_usage_day_day_idx").on(table.day),
+  ],
+);
+
 // How many jobs finished, by result, for Admin › Jobs (src/ingest/job-counts.ts). The hourly cron
 // rebuilds the last few hours of job_count (each installation per hour) from job_timing, so no
 // read grows with jobs. Kept as long as job_timing_daily. job_count_hour and job_count_day are no

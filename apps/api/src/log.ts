@@ -121,6 +121,7 @@ const API_EVENTS = [
   "operator.event_subscriptions_unread",
   "operator.uninstall_ping_failed",
   "operator.product_events_not_sent",
+  "operator.routed_usage_not_sent",
   "pick.actor_not_found",
   "pick.blocked",
   "pick.check_saving_not_recorded",
