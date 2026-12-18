@@ -5,7 +5,7 @@
  * priced at. A change from a provider's own file applies at once when it passes autoApplies; any
  * other change is saved as a price_finding, for an operator to approve into provider_price or
  * dismiss in Admin → Prices. A version 2 file's rows are also stored as read (price_row, with
- * published_price saying which rows each read held), so prices are read live only here. Tells operators (src/operator/notify.ts) when it finds a change, or a
+ * provider_published_price saying which rows each read held), so prices are read live only here. Tells operators (src/operator/notify.ts) when it finds a change, or a
  * page stops reading or reads again.
  */
 import {
@@ -230,10 +230,13 @@ export async function checkPrices(
     ...stored.flat().flatMap(({ row, link }) => [
       db.insert(schema.priceRow).values(row).onConflictDoNothing(),
       db
-        .insert(schema.publishedPrice)
+        .insert(schema.providerPublishedPrice)
         .values(link)
         .onConflictDoUpdate({
-          target: [schema.publishedPrice.provider, schema.publishedPrice.priceRowId],
+          target: [
+            schema.providerPublishedPrice.provider,
+            schema.providerPublishedPrice.priceRowId,
+          ],
           set: { lastReadAt: now },
         }),
     ]),
@@ -317,7 +320,7 @@ export async function checkPrices(
   return results;
 }
 
-/** The price_row and published_price a read's version 2 rows are stored as. */
+/** The price_row and provider_published_price a read's version 2 rows are stored as. */
 async function storedRows({ provider, rows }: PriceCheckResult, now: Date) {
   return Promise.all(
     (rows ?? []).map(async (read) => {
