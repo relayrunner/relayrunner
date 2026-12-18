@@ -334,15 +334,15 @@ export function alertMessage(
 
 /**
  * Who among operators hears about an alert. Email is for our own work failing (a cron, a queued
- * task, relays nobody claims), which an operator has to fix. A problem whose owners and admins were
- * emailed (ownersEmailed) is Slack only, and nobody hears that it cleared. Work that's working
- * again goes to Slack only. A workspace's own problems never reach operators.
+ * task, relays nobody claims), which an operator has to fix, and for it working again, as a reply
+ * in the same conversation. A problem whose owners and admins were emailed (ownersEmailed) is Slack
+ * only, and nobody hears that it cleared. A workspace's own problems never reach operators.
  */
 export function operatorAudience(alert: HealthAlert): { slack: boolean; email: boolean } {
   const rules = HEALTH_ISSUE_KINDS[alert.kind] as { workspace?: true; ownersEmailed?: true };
   if (rules.workspace) return { slack: false, email: false };
   const theirs = rules.ownersEmailed === true;
-  if (alert.state === "cleared") return { slack: !theirs, email: false };
+  if (alert.state === "cleared") return { slack: !theirs, email: !theirs };
   return { slack: true, email: !theirs };
 }
 
@@ -361,16 +361,28 @@ export async function sendHealthAlerts(env: Env, now = new Date(), fetcher: type
     return new Map<string, AlertSubject>();
   });
   const dashboard = dashboardUrl(env);
-  const messages = ours.map((alert) =>
-    alertMessage(alert, subjects.get(alert.key), dashboard, now),
-  );
-  const emailed = messages.filter((_, index) => operatorAudience(ours[index]!).email);
+  const messages = ours.map((alert) => {
+    const subject = subjects.get(alert.key);
+    const { slack, text } = alertMessage(alert, subject, dashboard, now);
+    const line = { key: alert.key, name: subject?.name ?? alert.key, text };
+    return { alert, slack, line, email: operatorAudience(alert).email };
+  });
+  const emailed = messages.filter((m) => m.email);
+  const failing = emailed.filter((m) => m.alert.state === "failing").map((m) => m.line);
   await notifyOperators(
     env,
     {
+      kind: "health-alert",
       slack: messages.map((message) => message.slack).join("\n"),
-      email: { template: "health-alert", context: { lines: emailed.map((m) => m.text) } },
-      slackOnly: !emailed.length,
+      emails: [
+        ...(failing.length
+          ? [{ template: "health-alert" as const, context: { lines: failing } }]
+          : []),
+        // One each, so each answers its own "keeps failing" conversation.
+        ...emailed
+          .filter((m) => m.alert.state === "cleared")
+          .map((m) => ({ template: "health-alert" as const, context: { cleared: m.line } })),
+      ],
     },
     fetcher,
   );

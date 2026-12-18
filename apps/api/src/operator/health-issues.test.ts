@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { createDb } from "../db/index.ts";
 import {
   alertLine,
@@ -8,9 +8,11 @@ import {
   operatorAudience,
   recordOutcomes,
   runCronTasks,
+  sendHealthAlerts,
   takeHealthAlerts,
 } from "./health-issues.ts";
 import { createTestEnv } from "../testing.ts";
+import type { Env } from "../env.ts";
 
 const HOUR = 60 * 60_000;
 const at = (hours: number) => new Date(Date.UTC(2026, 10, 20) + hours * HOUR);
@@ -95,7 +97,7 @@ test("how long something lasted reads in minutes, then hours, then days", () => 
   expect(lastedFor(at(0), at(49))).toBe("2 days");
 });
 
-test("operators get email only for our own failing work", () => {
+test("operators get email only for our own work, failing or working again", () => {
   const alert = (kind: HealthIssueKind, state: HealthAlert["state"]): HealthAlert => ({
     key: kind,
     kind,
@@ -107,7 +109,7 @@ test("operators get email only for our own failing work", () => {
   });
   for (const kind of ["cron", "task", "relays", "lost"] as const) {
     expect(operatorAudience(alert(kind, "failing"))).toEqual({ slack: true, email: true });
-    expect(operatorAudience(alert(kind, "cleared"))).toEqual({ slack: true, email: false });
+    expect(operatorAudience(alert(kind, "cleared"))).toEqual({ slack: true, email: true });
   }
   // A workspace's own integration or machine: its owners were emailed.
   expect(operatorAudience(alert("offline", "failing"))).toEqual({ slack: false, email: false });
@@ -115,4 +117,27 @@ test("operators get email only for our own failing work", () => {
     expect(operatorAudience(alert(kind, "failing"))).toEqual({ slack: true, email: false });
     expect(operatorAudience(alert(kind, "cleared"))).toEqual({ slack: false, email: false });
   }
+});
+
+test("our own work that works again is emailed as a reply to its failing email", async () => {
+  const send = vi.fn();
+  const base = await createTestEnv();
+  const env = {
+    ...base,
+    OPERATOR_ALERT_EMAIL: "ops@example.com",
+    EMAIL: { send } as unknown as SendEmail,
+  } as Env;
+  const db = createDb(env.DB);
+  for (const hour of [0, 1, 2])
+    await recordOutcomes(db, [{ key: "cron:sync", kind: "cron", error: "boom" }], at(hour));
+  await sendHealthAlerts(env, at(2));
+  await recordOutcomes(db, [{ key: "cron:sync", kind: "cron" }], at(5));
+  await sendHealthAlerts(env, at(5));
+  expect(send.mock.calls.map(([email]) => email.subject)).toEqual([
+    "[health] The sync cron task keeps failing",
+    "Re: [health] The sync cron task keeps failing",
+  ]);
+  expect(send.mock.calls[1]![0].headers["In-Reply-To"]).toBe(
+    send.mock.calls[0]![0].headers.References,
+  );
 });

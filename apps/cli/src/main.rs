@@ -205,8 +205,8 @@ const COMMANDS: &[Command] = &[
     ),
     (
         "order",
-        "Show or replace the runner order for a workspace or repository, or reset a repository to the workspace's order. The first time, you approve the CLI in your browser and pick the workspaces it may use; changes need Allow changes for it in Settings › Agents.",
-        "relayrunner order [--workspace ID] [--repo OWNER/NAME] [--json] | relayrunner order set <step>... [--workspace ID] [--repo OWNER/NAME] [--version V] [--yes] | relayrunner order reset --repo OWNER/NAME [--workspace ID] [--yes]",
+        "Show or replace the runner order for a workspace, a repository or a router config, reset a repository to the workspace's order, or remove a router config. The first time, you approve the CLI in your browser and pick the workspaces it may use; changes need Allow changes for it in Settings › Agents.",
+        "relayrunner order [--workspace ID] [--repo OWNER/NAME | --router NAME] [--json] | relayrunner order set <step>... [--workspace ID] [--repo OWNER/NAME | --router NAME] [--version V] [--yes] | relayrunner order reset --repo OWNER/NAME [--workspace ID] [--yes] | relayrunner order remove --router NAME [--workspace ID] [--yes]",
         &[
             (
                 "--workspace ID",
@@ -217,6 +217,10 @@ const COMMANDS: &[Command] = &[
                 "Read or change this repository's order",
             ),
             (
+                "--router NAME",
+                "Read, add, change or remove the router config a relay picks with `router: NAME`",
+            ),
+            (
                 "--json",
                 "Print the API's answer as JSON when reading the order",
             ),
@@ -224,7 +228,10 @@ const COMMANDS: &[Command] = &[
                 "--version V",
                 "With set: save only if the order still has this version (default: read it first)",
             ),
-            ("--yes", "Save or reset without asking for confirmation"),
+            (
+                "--yes",
+                "Save, reset or remove without asking for confirmation",
+            ),
             (
                 "<step>",
                 "Use provider[:cap][:skip], such as github:80% or runloft:$5:skip. Caps use N% or $N in whole numbers; the API checks provider support and ranges. Use machine for both kinds of self-hosted runner, or machine:personal and machine:shared, each optionally followed by :skip. Include each kind at most once. Quote steps containing $.",

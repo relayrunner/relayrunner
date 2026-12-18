@@ -10,6 +10,7 @@ import {
   classifyFailure,
   effectiveSettings,
   lostRunner,
+  missedRelay,
   retryFailedRun,
   retryOf,
   type FailedJob,
@@ -290,6 +291,13 @@ describe("retryFailedRun", () => {
     );
     return calls;
   }
+
+  // "Re-run failed jobs": the run's jobs ran again as attempt 2, reusing attempt 1's relay.
+  const asRerun = (runId: number) =>
+    githubJobs.set(
+      runId,
+      githubJobs.get(runId)!.map((job) => ({ ...job, run_attempt: 2 })),
+    );
 
   const retries = (runId: number) =>
     createDb(env.DB).select().from(schema.jobRetry).where(eq(schema.jobRetry.runId, runId));
@@ -590,10 +598,7 @@ describe("retryFailedRun", () => {
         labels: ["self-hosted", label],
         routedTo: label,
       });
-      githubJobs.set(
-        runId,
-        githubJobs.get(runId)!.map((job) => ({ ...job, run_attempt: 2 })),
-      );
+      asRerun(runId);
       return { runId, machineId };
     }
 
@@ -654,6 +659,113 @@ describe("retryFailedRun", () => {
       const offCalls = stubGithub({ annotations: ["No space left on device"] });
       await retryFailedRun(env, completed(off, full.runId, { runAttempt: 2 }));
       expect(offCalls.filter((call) => call.startsWith("POST"))).toEqual([]);
+    });
+  });
+
+  describe("a re-run that went straight back to a hosted provider the Router skips", () => {
+    const label = "blacksmith-4vcpu-ubuntu-2404";
+    // A Router that skips `label` for the repo, or nothing.
+    function skipping(skips: boolean) {
+      const asked: [string, string, number][] = [];
+      const skipsProvider = async (key: string, on: string, repositoryId: number) => {
+        asked.push([key, on, repositoryId]);
+        return skips && on === label;
+      };
+      const router = { ...env, ROUTER: { getByName: () => ({ skipsProvider }) } };
+      return { env: router as unknown as Env, asked };
+    }
+
+    // "Re-run failed jobs" (attempt 2, reusing attempt 1's relay) failing `test` in setup on `label`.
+    async function rerunOnProvider(ws: Setup) {
+      const runId = await failedRun(ws, {
+        ranSteps: false,
+        labels: [label],
+        routedTo: label,
+        step: "blacksmith",
+      });
+      asRerun(runId);
+      return runId;
+    }
+
+    // Like rerunOnProvider, from a relay that routed `build` to GitHub and `test` to `label`.
+    async function batchRerunOnProvider(ws: Setup) {
+      const runId = await rerunOnProvider(ws);
+      const db = createDb(env.DB);
+      await db.delete(schema.routeDecision).where(eq(schema.routeDecision.runId, runId));
+      const decision = {
+        workspaceId: ws.workspaceId,
+        repositoryId: ws.repositoryId,
+        runId,
+        runAttempt: 1,
+        skipped: [],
+        notInOrder: [],
+        machine: [],
+        github: [],
+      };
+      await db.insert(schema.routeDecision).values([
+        { ...decision, pickJobId: `${runId + 1}:build`, step: "github", runner: "ubuntu-latest" },
+        { ...decision, pickJobId: `${runId + 1}:test`, step: "blacksmith", runner: label },
+      ]);
+      return runId;
+    }
+
+    test("re-runs the relay on another runner, retries off", async () => {
+      const ws = await setup(null);
+      const runId = await rerunOnProvider(ws);
+      const router = skipping(true);
+      const calls = stubGithub();
+      await retryFailedRun(router.env, completed(ws, runId, { runAttempt: 2 }));
+      expect(calls).toContain(`POST /repos/acme/app/actions/jobs/${runId + 1}/rerun`);
+      expect(router.asked).toEqual([["blacksmith", label, ws.repositoryId]]);
+      expect((await retries(runId))[0]).toMatchObject({
+        runAttempt: 2,
+        kind: "runner_start",
+        runner: "other",
+        failedStep: "blacksmith",
+        status: "requested",
+      });
+    });
+
+    test("re-runs a relay that routed several jobs, putting the failed job's step last", async () => {
+      const ws = await setup(null);
+      const runId = await batchRerunOnProvider(ws);
+      const calls = stubGithub();
+      await retryFailedRun(skipping(true).env, completed(ws, runId, { runAttempt: 2 }));
+      expect(calls).toContain(`POST /repos/acme/app/actions/jobs/${runId + 1}/rerun`);
+      expect((await retries(runId))[0]).toMatchObject({ failedStep: "blacksmith" });
+    });
+
+    test("leaves it while the Router still sends jobs there", async () => {
+      const ws = await setup(null);
+      const runId = await batchRerunOnProvider(ws);
+      const calls = stubGithub();
+      await retryFailedRun(skipping(false).env, completed(ws, runId, { runAttempt: 2 }));
+      expect(calls.filter((call) => call.startsWith("POST"))).toEqual([]);
+    });
+
+    test("never retries a relay that routed several jobs in its own attempt", async () => {
+      const ws = await setup();
+      const runId = await batchRerunOnProvider(ws);
+      githubJobs.set(
+        runId,
+        githubJobs.get(runId)!.map((job) => ({ ...job, run_attempt: 1 })),
+      );
+      const calls = stubGithub();
+      await retryFailedRun(skipping(true).env, completed(ws, runId));
+      expect(calls.filter((call) => call.startsWith("POST"))).toEqual([]);
+    });
+
+    test("a taken-over job re-runs the relay that routed several jobs only in a re-run", async () => {
+      const ws = await setup(null);
+      const runId = await batchRerunOnProvider(ws);
+      const db = createDb(env.DB);
+      expect(await missedRelay(db, ws.repositoryId, runId, 2, label)).toEqual({
+        id: runId + 1,
+        runAttempt: 1,
+        conclusion: "success",
+      });
+      expect(await missedRelay(db, ws.repositoryId, runId, 2, "depot-ubuntu-24.04")).toBeNull();
+      expect(await missedRelay(db, ws.repositoryId, runId, 1, label)).toBeNull();
     });
   });
 });

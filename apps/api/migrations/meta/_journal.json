@@ -985,8 +985,15 @@
     {
       "idx": 140,
       "version": "6",
-      "when": 1797566400000,
-      "tag": "20261218040000_allowance_month",
+      "when": 1797570000000,
+      "tag": "20261218170000_provider_api_base_url",
+      "breakpoints": true
+    },
+    {
+      "idx": 141,
+      "version": "6",
+      "when": 1797573600000,
+      "tag": "20261218180000_allowance_month",
       "breakpoints": true
     }
   ]

@@ -1283,6 +1283,29 @@ describe("Router: hosted providers that can't see the repo", () => {
     expect((await router.route(groundboxJob)).runner).toBe("groundbox-2vcpu");
   });
 
+  test("skipsProvider says whether a pick skips a provider's runner type for the repo", async () => {
+    const label = "blacksmith-2vcpu-ubuntu-2404";
+    expect(await router.skipsProvider("groundbox", "groundbox-2vcpu", 1)).toBe(false);
+    await router.providerMissed("groundbox", 1);
+    expect(await router.skipsProvider("groundbox", "groundbox-2vcpu", 1)).toBe(true);
+    expect(await router.skipsProvider("groundbox", "groundbox-2vcpu", 2)).toBe(false);
+    const now = Date.now();
+    const misses = [3, 2, 1].map((minutesAgo) => ({
+      key: "blacksmith" as const,
+      label,
+      queuedAt: now - minutesAgo * 60_000,
+      startedAt: null,
+      failedAt: now - minutesAgo * 60_000 + 5_000,
+      missed: true,
+    }));
+    await router.updateHealth(misses, now);
+    expect(await router.skipsProvider("blacksmith", label, 1)).toBe(true);
+    expect(await router.skipsProvider("blacksmith", "blacksmith-4vcpu-ubuntu-2404", 1)).toBe(false);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await router.providerSpendLimited("blacksmith", now);
+    expect(await router.skipsProvider("blacksmith", "blacksmith-4vcpu-ubuntu-2404", 1)).toBe(true);
+  });
+
   test("a provider that picked up a job of the repo is seen there until it misses again", async () => {
     expect(await router.providerSeen("groundbox", 1)).toBe(false);
     await router.providerPicked("groundbox", 1, Date.now());

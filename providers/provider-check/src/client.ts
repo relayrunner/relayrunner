@@ -30,7 +30,7 @@ export class Client {
     this.now = now;
   }
 
-  /** A call under `{base}/v1`. `key: null` sends no Authorization header. */
+  /** A call under the base URL. `key: null` sends no Authorization header. */
   async call(
     method: string,
     path: string,
@@ -42,7 +42,7 @@ export class Client {
     if (options.body !== undefined) headers["content-type"] = "application/json";
     if (options.idempotencyKey) headers["idempotency-key"] = options.idempotencyKey;
     const started = this.now();
-    const res = await this.fetcher(`${this.base}/v1${path}`, {
+    const res = await this.fetcher(`${this.base}${path}`, {
       method,
       headers,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),

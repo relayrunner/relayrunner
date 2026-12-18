@@ -16,6 +16,16 @@ export type PriceFailure = {
   consoleUrl: string;
 };
 
+/** A price page or file that reads again after it stopped reading. */
+export type PriceRecovery = {
+  name: string;
+  id: string;
+  /** The provider's Pricing page in the console. */
+  consoleUrl: string;
+};
+
+const stoppedReading = (name: string) => `${name}'s prices stopped reading`;
+
 const changeLine = ({ name, price, from }: Change) => `${name}: ${price} from ${from}`;
 
 /** A failure as text lines, and as the same lines in HTML. */
@@ -37,20 +47,26 @@ function failureLines(failure: PriceFailure): { text: string[]; html: string[] }
   };
 }
 
-/**
- * Operator alert from the daily price check (apps/api/src/providers/prices/price-check.ts): prices that
- * changed on a provider's page, waiting for approval; prices a provider's own price file changed,
- * already applied; and pages that stopped reading, each with what was read, the error, when it last
- * read and a link to that provider's Pricing page.
- */
-export function renderPriceCheckEmail(ctx: {
+type PriceCheckEmail = {
   /** Names and prices as shown, such as "Depot linux" and "$0.003/min". Waiting for approval. */
   changes: Change[];
   /** Changes from a provider's own price file that already apply. */
   applied: Change[];
   failures: PriceFailure[];
   pricesUrl: string;
-}): RenderedEmail {
+};
+
+/**
+ * Operator alert from the daily price check (apps/api/src/providers/prices/price-check.ts): prices that
+ * changed on a provider's page, waiting for approval; prices a provider's own price file changed,
+ * already applied; and pages that stopped reading, each with what was read, the error, when it last
+ * read and a link to that provider's Pricing page. A page that reads again (`recovered`) gets a
+ * reply in its "stopped reading" conversation.
+ */
+export function renderPriceCheckEmail(
+  ctx: PriceCheckEmail | { recovered: PriceRecovery },
+): RenderedEmail {
+  if ("recovered" in ctx) return renderRecoveredEmail(ctx.recovered);
   const { changes, applied, failures } = ctx;
   const sections: { text: string[]; html: string[] }[] = [];
   const plain = (lines: string[]) => ({ text: lines, html: lines.map(escapeHtml) });
@@ -72,7 +88,7 @@ export function renderPriceCheckEmail(ctx: {
   const title = count
     ? `${count === 1 ? "1 price" : `${count} prices`} changed`
     : only
-      ? `${only.name}'s prices stopped reading`
+      ? stoppedReading(only.name)
       : `${failures.length} price pages stopped reading`;
   const intro = count
     ? "The daily price check found new prices."
@@ -96,5 +112,22 @@ export function renderPriceCheckEmail(ctx: {
     ].join("\n\n"),
     cta,
     footNoteHtml: "Internal alert for RelayRunner operators.",
+    thread: { scope: "price-check", ids: failures.map(({ id }) => id) },
+  });
+}
+
+/** Answers the page's "stopped reading" email: same subject after "Re: ", same reference. */
+function renderRecoveredEmail({ name, id, consoleUrl }: PriceRecovery): RenderedEmail {
+  const intro = `The price check reads ${name}'s prices again, so it catches price changes there.`;
+  return renderEmailCard({
+    subject: `[prices] ${stoppedReading(name)}`,
+    preheader: intro,
+    eyebrow: "Prices",
+    title: `${name}'s prices read again`,
+    bodyHtml: escapeHtml(intro),
+    text: intro,
+    cta: { url: consoleUrl, label: `Open ${name} pricing →` },
+    footNoteHtml: "Internal alert for RelayRunner operators.",
+    thread: { scope: "price-check", ids: [id], reply: true },
   });
 }

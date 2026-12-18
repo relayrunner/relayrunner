@@ -3,14 +3,14 @@
 Checks a [RelayRunner Provider API v1](https://relayrunner.dev/docs/providers/provider-api) implementation against the contract and prints a pass or fail line per rule.
 
 ```sh
-PROVIDER_API_KEY=sk_test_… npx @relayrunner/provider-check --base https://api.example.dev
+PROVIDER_API_KEY=sk_test_… npx @relayrunner/provider-check --base https://api.example.dev/v1
 ```
 
 Use a test key on your own account. The run starts one runner with a JIT config that can't register and cancels it within seconds; `--no-start` skips it. Add `--repo owner/name` to run one real job on a repo you admin (commit the workflow `provider-check init` prints first).
 
 | Flag                  |                                                                                         |
 | --------------------- | --------------------------------------------------------------------------------------- |
-| `--base <url>`        | Your base URL. Paths go under `<url>/v1`.                                               |
+| `--base <url>`        | Your base URL, such as `https://api.example.dev/v1`. Paths go right under it.           |
 | `--prices <url>`      | Your price file. Default: `<origin>/.well-known/runner-prices.json`.                    |
 | `--rate <id>`         | The price row whose shape the check asks for. Default: the cheapest routed machine row. |
 | `--repo <owner/name>` | Run one real job there through your API (needs `gh` with admin on the repo).            |

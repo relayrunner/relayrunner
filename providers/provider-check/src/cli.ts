@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // provider-check: checks a Provider API v1 implementation, one rule at a time.
 //
-//   PROVIDER_API_KEY=… npx @relayrunner/provider-check --base https://api.example.dev
+//   PROVIDER_API_KEY=… npx @relayrunner/provider-check --base https://api.example.dev/v1
 //   npx @relayrunner/provider-check init > .github/workflows/rr-provider-check.yml
 import { parseArgs } from "node:util";
 import { WORKFLOW, WORKFLOW_FILE } from "./job.ts";
@@ -16,7 +16,7 @@ Usage:
                                           (commit it as .github/workflows/${WORKFLOW_FILE}).
 
 Options:
-  --base <url>          Your Provider API base URL (paths go under <url>/v1).
+  --base <url>          Your Provider API base URL, such as https://api.example.dev/v1.
   --prices <url>        Your price file. Default: <origin of base>/.well-known/runner-prices.json
   --rate <id>           The price row whose shape the check asks for. Default: the cheapest routed machine row.
   --repo <owner/name>   Run one real job: mints a JIT runner there with \`gh\` (needs admin).

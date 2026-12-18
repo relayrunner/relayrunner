@@ -14,7 +14,7 @@ export type Break =
   | "slow-start"
   | "no-price-api";
 
-export const BASE = "https://fake.example";
+export const BASE = "https://fake.example/v1";
 export const KEY = "sk_test";
 const RATE = "fake-2cpu-linux";
 const START_KEYS = new Set([

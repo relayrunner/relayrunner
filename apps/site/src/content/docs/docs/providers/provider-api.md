@@ -9,14 +9,14 @@ This guide walks through what to build, in the order a job uses it. Every field,
 
 ## What you build
 
-Four endpoints under a base URL you choose. Every path starts with `/v1`.
+Four endpoints under a base URL you choose, such as `https://api.example.com/v1`. RelayRunner calls each path right under it.
 
-| Endpoint                                | What it does                                                                    |
-| --------------------------------------- | ------------------------------------------------------------------------------- |
-| `POST /v1/runners`                      | Starts a runner for one job.                                                    |
-| `GET /v1/runners/{lease_id}`            | Gets a runner's status.                                                         |
-| `DELETE /v1/runners/{lease_id}?reason=` | Stops the runner.                                                               |
-| `GET /v1/runners/{lease_id}/usage`      | Reports what the runner used, as lines RelayRunner prices from your price file. |
+| Endpoint                             | What it does                                                                    |
+| ------------------------------------ | ------------------------------------------------------------------------------- |
+| `POST /runners`                      | Starts a runner for one job.                                                    |
+| `GET /runners/{lease_id}`            | Gets a runner's status.                                                         |
+| `DELETE /runners/{lease_id}?reason=` | Stops the runner.                                                               |
+| `GET /runners/{lease_id}/usage`      | Reports what the runner used, as lines RelayRunner prices from your price file. |
 
 You also publish a version 2 price file, which says what you run, what it costs, and how you bill it.
 
@@ -31,7 +31,7 @@ For a working example, [relayrunner/mock-provider](https://github.com/relayrunne
 
 Each start is a **lease**: one machine for one job. RelayRunner picks its id, and every call about that runner uses it.
 
-1. **Start.** RelayRunner prices the lease at the cheapest row of your price file that fits the shape the job needs, registers a one-job runner with GitHub, and calls `POST /v1/runners` with its JIT config and that shape. You answer `202` within 10 seconds and boot a machine that fits the shape. The lease is `starting`.
+1. **Start.** RelayRunner prices the lease at the cheapest row of your price file that fits the shape the job needs, registers a one-job runner with GitHub, and calls `POST /runners` with its JIT config and that shape. You answer `202` within 10 seconds and boot a machine that fits the shape. The lease is `starting`.
 2. **Run.** Your machine starts the runner, which shows online in GitHub within 3 minutes and takes the job. The lease is `running`.
 3. **End.** The job finishes and you stop the machine. The lease is `ended`. If RelayRunner no longer needs the runner, it sends a `DELETE` and the lease is `cancelled`. If you couldn't start it, it's `failed`.
 4. **Usage.** RelayRunner reads the lease's usage until you mark it `final`, then prices it at the row it picked when it asked.
@@ -93,7 +93,7 @@ The [price file in the API reference](/docs/providers/api#price-file) defines ev
 
 ### Start a runner
 
-`POST /v1/runners` with `Idempotency-Key: <lease_id>`
+`POST /runners` with `Idempotency-Key: <lease_id>`
 
 ```json
 {
@@ -145,7 +145,7 @@ Answer within 10 seconds, before the machine boots:
 
 ### Get a runner's status
 
-`GET /v1/runners/{lease_id}` returns where the runner is in its lifecycle, from starting to ended, and why it stopped if it did.
+`GET /runners/{lease_id}` returns where the runner is in its lifecycle, from starting to ended, and why it stopped if it did.
 
 ```json
 {
@@ -165,7 +165,7 @@ Answer within 10 seconds, before the machine boots:
 
 ### Cancel
 
-`DELETE /v1/runners/{lease_id}?reason=not_online`
+`DELETE /runners/{lease_id}?reason=not_online`
 
 The reason is one of `not_online`, `not_needed`, `job_cancelled` or `job_taken`. Treat a reason you don't know as `not_needed`.
 
@@ -173,7 +173,7 @@ Answer `200` with the status body. A lease that already ended keeps its status. 
 
 ### Usage
 
-`GET /v1/runners/{lease_id}/usage`
+`GET /runners/{lease_id}/usage`
 
 ```json
 {
@@ -261,4 +261,4 @@ Once the check passes, including a real job with `--repo`, email [feedback@relay
 
 ## Versions
 
-The major version is in the path. A new minor version adds optional fields or new values of `item`, `unit`, `basis`, `shape.os`, `shape.arch`, `shape.image`, the cancel reason or `end_reason`, so handle values you don't know. A new lease status, usage status, error code or `outcome` needs `/v2`.
+Your price file's `api.spec_version` names the version you speak. A new minor version adds optional fields or new values of `item`, `unit`, `basis`, `shape.os`, `shape.arch`, `shape.image`, the cancel reason or `end_reason`, so handle values you don't know. A new lease status, usage status, error code or `outcome` needs a new major version, which you can serve under its own base URL.

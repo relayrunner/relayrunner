@@ -1,5 +1,11 @@
 # relayrunner
 
+## 0.38.0
+
+### Minor Changes
+
+- b38e378: `relayrunner order --router NAME` reads a router config, `order set --router NAME` adds or replaces one, and `order remove --router NAME` deletes it. The workspace's order lists its router configs.
+
 ## 0.37.0
 
 ### Minor Changes

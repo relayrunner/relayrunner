@@ -7,7 +7,7 @@ use crate::ui;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-const USAGE: &str = "Usage: relayrunner order [--workspace ID] [--repo OWNER/NAME] [--json]\n       relayrunner order set <step>... [--workspace ID] [--repo OWNER/NAME] [--version V] [--yes]\n       relayrunner order reset --repo OWNER/NAME [--workspace ID] [--yes]\nSteps: provider[:cap][:once][:skip], such as github:80%, runloft:$5, celesto:$10:once or groundbox:80%:skip. Caps use N% or $N in whole numbers; :once makes a $N cap a one-time limit that never resets by itself; the API checks provider support and ranges. Use machine for both kinds of self-hosted runner, or machine:personal and machine:shared, each optionally followed by :skip. Include each kind at most once. Quote steps containing $ in your shell.";
+const USAGE: &str = "Usage: relayrunner order [--workspace ID] [--repo OWNER/NAME | --router NAME] [--json]\n       relayrunner order set <step>... [--workspace ID] [--repo OWNER/NAME | --router NAME] [--version V] [--yes]\n       relayrunner order reset --repo OWNER/NAME [--workspace ID] [--yes]\n       relayrunner order remove --router NAME [--workspace ID] [--yes]\nSteps: provider[:cap][:once][:skip], such as github:80%, runloft:$5, celesto:$10:once or groundbox:80%:skip. Caps use N% or $N in whole numbers; :once makes a $N cap a one-time limit that never resets by itself; the API checks provider support and ranges. Use machine for both kinds of self-hosted runner, or machine:personal and machine:shared, each optionally followed by :skip. Include each kind at most once. Quote steps containing $ in your shell.";
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -128,6 +128,20 @@ enum Action {
     Show,
     Set,
     Reset,
+    Remove,
+}
+
+// MAX_ROUTER_NAME_LENGTH and routerNameOf in packages/runner-order/src/core.ts.
+const MAX_ROUTER_NAME_LENGTH: usize = 40;
+
+fn router_name(raw: &str) -> Option<String> {
+    let name = raw.trim().to_ascii_lowercase();
+    let valid = !name.is_empty()
+        && name.len() <= MAX_ROUTER_NAME_LENGTH
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    valid.then_some(name)
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -135,6 +149,7 @@ struct Args {
     action: Action,
     workspace: Option<String>,
     repo: Option<String>,
+    router: Option<String>,
     version: Option<String>,
     yes: bool,
     json: bool,
@@ -148,6 +163,7 @@ impl Args {
         args.action = match rest.peek().map(|s| s.as_str()) {
             Some("set") => Action::Set,
             Some("reset") => Action::Reset,
+            Some("remove") => Action::Remove,
             _ => Action::Show,
         };
         if args.action != Action::Show {
@@ -168,6 +184,12 @@ impl Args {
             match flag {
                 "--workspace" => args.workspace = Some(value()?),
                 "--repo" => args.repo = Some(value()?),
+                "--router" => {
+                    let raw = value()?;
+                    args.router = Some(router_name(&raw).ok_or_else(|| {
+                        usage(format!("A router config's name is lowercase letters, digits and hyphens, at most {MAX_ROUTER_NAME_LENGTH} long, such as lite."))
+                    })?);
+                }
                 "--version" if args.action == Action::Set => args.version = Some(value()?),
                 "--yes" | "-y" if args.action != Action::Show && inline.is_none() => {
                     args.yes = true
@@ -184,9 +206,22 @@ impl Args {
         {
             return Err(usage("--repo takes OWNER/NAME, such as acme/web."));
         }
+        if args.repo.is_some() && args.router.is_some() {
+            return Err(usage("Give --repo or --router, not both."));
+        }
+        if args.action == Action::Reset && args.router.is_some() {
+            return Err(usage(
+                "Remove a router config with relayrunner order remove --router NAME.",
+            ));
+        }
         if args.action == Action::Reset && args.repo.is_none() {
             return Err(usage(
                 "Name the repository with --repo OWNER/NAME to reset its order.",
+            ));
+        }
+        if args.action == Action::Remove && args.router.is_none() {
+            return Err(usage(
+                "Name the router config with --router NAME to remove it.",
             ));
         }
         if args.action == Action::Set {
@@ -224,6 +259,13 @@ struct Current {
     scope: String,
     version: String,
     is_default: bool,
+    #[serde(default)]
+    router_configs: Vec<RouterConfig>,
+}
+
+#[derive(Deserialize)]
+struct RouterConfig {
+    name: String,
 }
 
 fn describe_steps(steps: &[Step]) -> String {
@@ -256,24 +298,50 @@ fn describe_steps(steps: &[Step]) -> String {
 }
 
 fn describe(current: &Current, target: &str) -> String {
-    format!(
-        "{target} uses the {} order{}.\nVersion: {}\n{}",
-        current.scope,
-        if current.is_default { " (default)" } else { "" },
+    let head = if current.scope == "router" {
+        format!("{target}:")
+    } else {
+        format!(
+            "{target} uses the {} order{}.",
+            current.scope,
+            if current.is_default { " (default)" } else { "" },
+        )
+    };
+    let mut out = format!(
+        "{head}\nVersion: {}\n{}",
         current.version,
         describe_steps(&current.order.steps)
-    )
+    );
+    if !current.router_configs.is_empty() {
+        let names: Vec<_> = current
+            .router_configs
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect();
+        out.push_str(&format!("\nRouter configs: {}", names.join(", ")));
+    }
+    out
+}
+
+/// Who a target is, as the CLI names it in its output.
+fn target_name(args: &Args, workspace: &str) -> String {
+    match (&args.repo, &args.router) {
+        (Some(repo), _) => repo.clone(),
+        (_, Some(name)) => format!("Router config {name}"),
+        _ => format!("Workspace {workspace}"),
+    }
 }
 
 fn encode(value: &str) -> String {
     url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
 }
 
-fn order_path(workspace: &str, repo: Option<&str>) -> String {
+fn order_path(workspace: &str, repo: Option<&str>, router: Option<&str>) -> String {
     let path = format!("/api/workspaces/{}/runner-order", encode(workspace));
-    match repo {
-        Some(repo) => format!("{path}?repo={}", encode(repo)),
-        None => path,
+    match (repo, router) {
+        (Some(repo), _) => format!("{path}?repo={}", encode(repo)),
+        (_, Some(name)) => format!("{path}?router={}", encode(name)),
+        _ => path,
     }
 }
 
@@ -345,10 +413,13 @@ fn read_current(body: &Value) -> Result<Current, Error> {
     })
 }
 
-fn set_body(args: &Args, current: &Current) -> Value {
+/// A new router config has no version yet: the API takes "new" to refuse saving over one someone
+/// added since.
+fn set_body(args: &Args, current: Option<&Current>) -> Value {
+    let read = current.map_or("new", |c| c.version.as_str());
     json!({
         "steps": args.steps,
-        "version": args.version.as_deref().unwrap_or(&current.version)
+        "version": args.version.as_deref().unwrap_or(read)
     })
 }
 
@@ -378,6 +449,20 @@ fn request(
     )
 }
 
+/// Reads the order, or None when the router config it names doesn't exist.
+fn read_order(
+    session: &mut Session,
+    path: &str,
+    workspace: Option<&str>,
+    router: bool,
+) -> Result<Option<Value>, Error> {
+    let server = session.server.clone();
+    match agent_auth::call(session, "GET", path, workspace, None)? {
+        Reply::Status(404, body) if router && body["error"]["code"] == "NOT_FOUND" => Ok(None),
+        answer => reply(&server, answer).map(Some),
+    }
+}
+
 fn changes_off(workspace: &Granted) -> Error {
     Error::new(
         "AGENT_CHANGES_OFF",
@@ -396,61 +481,102 @@ pub fn command(rest: &[String]) -> Result<(), Error> {
     }
     let workspace = chosen.id.clone();
     let ws = Some(workspace.as_str());
-    let path = order_path(&workspace, args.repo.as_deref());
-    let target = args
-        .repo
-        .clone()
-        .unwrap_or_else(|| format!("Workspace {}", chosen.name));
-    let body = request(&mut session, "GET", &path, ws, None)?;
+    let router = args.router.as_deref();
+    let path = order_path(&workspace, args.repo.as_deref(), router);
+    let target = target_name(&args, &chosen.name);
+    let body = read_order(&mut session, &path, ws, router.is_some())?;
+    let missing = || {
+        let name = router.unwrap_or_default();
+        Error::new(
+            "NOT_FOUND",
+            format!(
+                "{} has no router config named {name}. Add one with relayrunner order set <step>... --router {name}.",
+                chosen.name
+            ),
+        )
+    };
     if args.action == Action::Show && args.json {
+        let body = body.ok_or_else(missing)?;
         println!(
             "{}",
             serde_json::to_string_pretty(&body).expect("serializes")
         );
         return Ok(());
     }
-    let current = read_current(&body)?;
-    println!("{}", describe(&current, &target));
+    let current = body.as_ref().map(read_current).transpose()?;
+    match &current {
+        Some(current) => println!("{}", describe(current, &target)),
+        None if args.action == Action::Set => println!(
+            "{} has no router config named {}. Saving adds it.",
+            chosen.name,
+            router.unwrap_or_default()
+        ),
+        None => return Err(missing()),
+    }
     if args.action == Action::Show {
         return Ok(());
     }
 
-    let (method, body, question) = if args.action == Action::Set {
-        let scope = if args.repo.is_some() {
-            "repository"
-        } else {
-            "workspace"
-        };
-        println!(
-            "\nThe new {scope} order will use:\n{}",
-            describe_steps(&args.steps)
-        );
-        println!("Providers left out get no jobs.");
-        if let Some(version) = &args.version {
-            println!("Save only if the version is {version}.");
+    let (method, body, question) = match args.action {
+        Action::Set => {
+            let scope = match (&args.repo, router) {
+                (Some(_), _) => "repository",
+                (_, Some(_)) => "router config",
+                _ => "workspace",
+            };
+            println!(
+                "\nThe new {scope} order will use:\n{}",
+                describe_steps(&args.steps)
+            );
+            println!("Providers left out get no jobs.");
+            if let Some(version) = &args.version {
+                println!("Save only if the version is {version}.");
+            }
+            let question = match (router, &current) {
+                (Some(name), None) => format!("Add router config {name}?"),
+                _ => format!("Replace the runner order for {target}?"),
+            };
+            ("PUT", Some(set_body(&args, current.as_ref())), question)
         }
-        (
-            "PUT",
-            Some(set_body(&args, &current)),
-            format!("Replace the runner order for {target}?"),
-        )
-    } else {
-        let inherited = request(&mut session, "GET", &order_path(&workspace, None), ws, None)?;
-        println!(
-            "\nAfter the reset, {}",
-            describe(&read_current(&inherited)?, &target)
-        );
-        (
-            "DELETE",
-            None,
-            format!("Put {target} back on the workspace's runner order?"),
-        )
+        Action::Remove => {
+            let name = router.unwrap_or_default();
+            (
+                "DELETE",
+                None,
+                format!(
+                    "Remove router config {name}? Relays that set router: {name} fail until you add it again."
+                ),
+            )
+        }
+        _ => {
+            let inherited = request(
+                &mut session,
+                "GET",
+                &order_path(&workspace, None, None),
+                ws,
+                None,
+            )?;
+            println!(
+                "\nAfter the reset, {}",
+                describe(&read_current(&inherited)?, &target)
+            );
+            (
+                "DELETE",
+                None,
+                format!("Put {target} back on the workspace's runner order?"),
+            )
+        }
     };
     if !confirm(&args, &question)? {
         println!("You kept the current runner order.");
         return Ok(());
     }
-    let changed = read_current(&request(&mut session, method, &path, ws, body.as_ref())?)?;
+    let answer = request(&mut session, method, &path, ws, body.as_ref())?;
+    if args.action == Action::Remove {
+        println!("\nRemoved router config {}.", router.unwrap_or_default());
+        return Ok(());
+    }
+    let changed = read_current(&answer)?;
     println!("\n{}", describe(&changed, &target));
     if args.action == Action::Set {
         for warning in dropped(&args.steps, &changed.order.steps) {
@@ -627,7 +753,7 @@ mod tests {
         let current = read_current(&body).unwrap();
         assert_eq!(parsed.steps, current.order.steps);
         assert_eq!(
-            set_body(&parsed, &current),
+            set_body(&parsed, Some(&current)),
             json!({ "steps": expected, "version": "v" })
         );
         assert_eq!(
@@ -786,12 +912,16 @@ mod tests {
     #[test]
     fn encodes_path_and_query_components_separately() {
         assert_eq!(
-            order_path("ws_1", None),
+            order_path("ws_1", None, None),
             "/api/workspaces/ws_1/runner-order"
         );
         assert_eq!(
-            order_path("ws/1", Some("acme/web&other=x")),
+            order_path("ws/1", Some("acme/web&other=x"), None),
             "/api/workspaces/ws%2F1/runner-order?repo=acme%2Fweb%26other%3Dx"
+        );
+        assert_eq!(
+            order_path("ws_1", None, Some("lite")),
+            "/api/workspaces/ws_1/runner-order?router=lite"
         );
     }
 
@@ -800,14 +930,72 @@ mod tests {
         let current = current(json!([{ "key": "machine" }]), "workspace", true);
         let parsed = args(&["set", "github:80%", "--yes"]).unwrap();
         assert_eq!(
-            set_body(&parsed, &current),
+            set_body(&parsed, Some(&current)),
             json!({
                 "steps": [{ "key": "github", "limit": { "percent": 80 } }],
                 "version": "version-1"
             })
         );
         let parsed = args(&["set", "github", "--version", "default"]).unwrap();
-        assert_eq!(set_body(&parsed, &current)["version"], "default");
+        assert_eq!(set_body(&parsed, Some(&current))["version"], "default");
+        // A router config that doesn't exist yet is saved as new.
+        let parsed = args(&["set", "github", "--router", "lite"]).unwrap();
+        assert_eq!(set_body(&parsed, None)["version"], "new");
+    }
+
+    #[test]
+    fn parses_router_configs_like_the_api() {
+        let parsed = args(&["set", "github", "--router", " Lite-2 "]).unwrap();
+        assert_eq!(parsed.router.as_deref(), Some("lite-2"));
+        assert_eq!(
+            args(&["remove", "--router=lite", "--yes"]).unwrap().action,
+            Action::Remove
+        );
+        assert_eq!(
+            args(&["--router", "lite", "--json"])
+                .unwrap()
+                .router
+                .as_deref(),
+            Some("lite")
+        );
+        let long = "a".repeat(41);
+        for values in [
+            vec!["--router", "lite_2"],
+            vec!["--router", "lite tier"],
+            vec!["--router", long.as_str()],
+            vec!["--router", "lite", "--repo", "acme/web"],
+            vec!["reset", "--router", "lite"],
+            vec!["remove"],
+            vec!["remove", "--repo", "acme/web"],
+            vec!["remove", "--router", "lite", "--json"],
+            vec!["remove", "--router", "lite", "github"],
+        ] {
+            assert!(args(&values).is_err(), "{values:?}");
+        }
+        assert_eq!(
+            target_name(&args(&["--router", "lite"]).unwrap(), "Acme"),
+            "Router config lite"
+        );
+        assert_eq!(target_name(&args(&[]).unwrap(), "Acme"), "Workspace Acme");
+    }
+
+    #[test]
+    fn describes_router_configs_and_lists_them_for_the_workspace() {
+        let config = current(json!([{ "key": "github" }]), "router", false);
+        assert_eq!(
+            describe(&config, "Router config lite"),
+            "Router config lite:\nVersion: version-1\n  1. github: no cap; on"
+        );
+        let workspace: Current = serde_json::from_value(json!({
+            "order": { "steps": [{ "key": "github" }] }, "scope": "workspace",
+            "version": "v", "isDefault": false,
+            "routerConfigs": [{ "name": "lite" }, { "name": "standard" }]
+        }))
+        .unwrap();
+        assert_eq!(
+            describe(&workspace, "Workspace Acme").lines().last(),
+            Some("Router configs: lite, standard")
+        );
     }
 
     #[test]

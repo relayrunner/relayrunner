@@ -10,7 +10,7 @@ export {
 export { renderFeedbackEmail } from "./feedback.ts";
 export { renderFeedbackReplyEmail } from "./feedback-reply.ts";
 export { renderDeadLetterAlertEmail } from "./dead-letter-alert.ts";
-export { renderHealthAlertEmail } from "./health-alert.ts";
+export { renderHealthAlertEmail, type HealthLine } from "./health-alert.ts";
 export {
   githubMinutesFix,
   isUnreadReason,
@@ -23,7 +23,7 @@ export {
 } from "./workspace-problem.ts";
 export { renderMachineConnectedEmail } from "./machine-connected.ts";
 export { renderMachineTakenOverEmail, type ConnectionPlace } from "./machine-taken-over.ts";
-export { renderPriceCheckEmail, type PriceFailure } from "./price-check.ts";
+export { renderPriceCheckEmail, type PriceFailure, type PriceRecovery } from "./price-check.ts";
 export { renderWelcomeEmail } from "./welcome.ts";
 export {
   renderWeeklyDigestEmail,

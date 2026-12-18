@@ -48,7 +48,7 @@ function cheapestFit(routed: Row[], shape: Record<string, unknown>): Row | null 
 }
 
 export async function run(options: Options): Promise<Report> {
-  const base = options.base.replace(/\/+$/, "").replace(/\/v1$/, "");
+  const base = options.base.replace(/\/+$/, "");
   const now = options.now ?? Date.now;
   const results: RuleResult[] = [];
   const ctx: Context = {

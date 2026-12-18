@@ -265,10 +265,10 @@ describe("reads and cancel", () => {
     expect(calls).toHaveLength(3);
   });
 
-  it("puts paths under /v1 on a base URL saved without it", async () => {
+  it("calls paths under the base URL as given, without adding /v1", async () => {
     const { calls, fetcher } = fake(json(200, { status: "running" }));
-    await runnerStatus({ ...account, baseUrl: "https://mock.example.com" }, "req_1", fetcher);
-    expect(calls[0].url).toBe("https://mock.example.com/v1/runners/req_1");
+    await runnerStatus({ ...account, baseUrl: "https://mock.example.com/rr" }, "req_1", fetcher);
+    expect(calls[0].url).toBe("https://mock.example.com/rr/runners/req_1");
   });
 
   it("reads the api block of the provider's price file", async () => {
