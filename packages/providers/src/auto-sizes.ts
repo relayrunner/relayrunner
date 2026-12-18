@@ -127,7 +127,7 @@ const LABELS: Partial<Record<ProviderId, Sized>> = {
   },
   // Pinned to Ubuntu 24.04, like the rest: a label with no version can be a newer image.
   groundbox: {
-    sizes: [2, 4, 8, 16],
+    sizes: [2, 4, 8, 16, 32],
     label: (n) => `groundbox-${n}vcpu-ubuntu-2404`,
   },
   // Always a sized label: a bare `checklane` is whatever default the org picked. Pinned to Ubuntu
