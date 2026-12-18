@@ -148,8 +148,8 @@ function renderRecoveredEmail(recovered: PriceRecovery[]): RenderedEmail {
     ? `${only.name}'s prices read again`
     : `${recovered.length} price pages read again`;
   const intro = only
-    ? `The price check reads ${only.name}'s prices again, so changes there show up again.`
-    : "The price check reads these providers' prices again, so changes there show up again.";
+    ? `The price check reads ${only.name}'s prices again, so it catches price changes there.`
+    : "The price check reads these providers' prices again, so it catches price changes there.";
   const email = renderEmailCard({
     subject: only ? `Re: [prices] ${only.name}'s prices stopped reading` : `[prices] ${title}`,
     preheader: intro,
