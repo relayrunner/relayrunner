@@ -63,6 +63,8 @@ After 10 minutes, the Router sends one job back to try it. If that job gets past
 
 The Router page shows each runner type it's skipping, with a **Try again now** button for owners and admins. When no other step can take a job, the Router still sends it to the skipped runner type rather than failing the relay.
 
+**Re-run failed jobs** on GitHub sends a job straight back to the provider it had. If that provider fails it in setup again while the Router skips it, the relay runs again once the run finishes, so the job goes to the next step. This happens whether or not automatic retries are on.
+
 ### When a machine keeps failing jobs in setup
 
 A self-hosted machine can stay online and idle while every job it takes fails in GitHub's **Set up job** step, for example when its disk is full. The Router watches for that on your connected machines and on runners you added from GitHub.
@@ -81,7 +83,7 @@ When no other step can take a job, the Router still sends it to the machine rath
 
 A hosted provider only runs jobs from repos its GitHub App can access. If its app is installed on **Selected repositories** without this repo, a job sent there would wait with nothing to pick it up.
 
-If a hosted provider doesn't pick a job up within a minute, the Router ends the job with a message that names the provider. Once the run finishes, it re-runs the relay, so the job goes to the next step in your runner order. The Activity page shows each of these retries. In a run with several relays, it re-runs only when one relay routed jobs and the others found no runner. Otherwise the job's message asks you to use **Re-run all jobs**.
+If a hosted provider doesn't pick a job up within a minute, the Router ends the job with a message that names the provider. Once the run finishes, it re-runs the relay, so the job goes to the next step in your runner order. The Activity page shows each of these retries. In a run with several relays, it re-runs only when one relay routed jobs and the others found no runner. A relay that routed [several jobs](/docs/reference/relay-inputs#several-jobs-from-one-relay) runs again only after **Re-run failed jobs**. Otherwise the job's message asks you to use **Re-run all jobs**.
 
 The Router then skips that provider for that repo until a later job tries it and a runner picks it up. A provider that has already run jobs in the repo gets up to 10 minutes before the Router moves the job. If it still hasn't started it by then, the Router skips the provider for that repo the same way, and only a job sent there afterward puts it back in use. Jobs that were already waiting there and start late don't count, since a provider that starts jobs one at a time can keep a few going while others wait.
 
@@ -140,9 +142,11 @@ To take a machine out of rotation without cutting off a running job, [pause it](
 | A connected machine        | The same machine if it's free, else another machine that fits the job, else it waits for one          |
 | A runner added from GitHub | The same runner, unless it's [skipped for failing setup](#when-a-machine-keeps-failing-jobs-in-setup) |
 | GitHub-hosted              | GitHub-hosted, with the same label                                                                    |
-| A hosted provider          | The same provider, with the same label                                                                |
+| A hosted provider          | The same provider, with the same label, unless it's [skipped](#when-a-provider-stops-picking-up-jobs) |
 
-To move a failed job to a different provider, use **Re-run all jobs**.
+When the job went back to a runner the Router skips and failed setup there again, the relay runs again once the run finishes, so the job picks another runner. For a relay that routed several jobs, that re-runs all of them, the same as **Re-run all jobs**.
+
+To move a failed job to a different provider yourself, use **Re-run all jobs**.
 
 ## Automatic retries
 

@@ -4,8 +4,8 @@
  * operator set one in Admin › Providers, and finds each price that differs from the one jobs are
  * priced at. A change from a provider's own file applies at once when it passes autoApplies; any
  * other change is saved as a price_finding, for an operator to approve into provider_price or
- * dismiss in Admin → Prices. Tells operators (src/operator/notify.ts) when it finds a change or a
- * page stops reading.
+ * dismiss in Admin → Prices. Tells operators (src/operator/notify.ts) when it finds a change, or a
+ * page stops reading or reads again.
  */
 import {
   dayMs,
@@ -23,7 +23,7 @@ import { eq } from "drizzle-orm";
 import { createDb, schema } from "../../db/index.ts";
 import { dashboardUrl } from "../../email.ts";
 import { esc, notifyOperators, slackLink } from "../../operator/notify.ts";
-import type { PriceFailure } from "@relayrunner/email";
+import type { PriceFailure, PriceRecovery } from "@relayrunner/email";
 import type { Env } from "../../env.ts";
 import { forgetPriceBook, readPriceBook } from "./prices.ts";
 import { loadCatalog } from "../catalog/provider-catalog.ts";
@@ -235,24 +235,47 @@ export async function checkPrices(
   const dashboard = dashboardUrl(env);
   const changes = found.filter(listed);
   const autoApplied = applied.filter(listed);
-  // A page that stops reading is news once; it shows on the admin page until it reads again.
-  const failures = results.filter(listed).flatMap(({ provider, url, error }): PriceFailure[] => {
+  // A page that stops reading is news once, and so is reading again; in between it shows on the
+  // admin page.
+  const failures: PriceFailure[] = [];
+  const recovered: PriceRecovery[] = [];
+  for (const { provider, url, error } of results.filter(listed)) {
     const last = lastChecks.find((check) => check.provider === provider);
-    if (error === null || last?.error) return [];
+    // News only when it changed: stopped reading, or reads again.
+    const wasFailing = Boolean(last?.error);
+    if (wasFailing === (error !== null)) continue;
+    const consoleUrl = `${dashboard}/provider/${encodeURIComponent(provider)}/pricing`;
+    const name = providerName(provider);
+    if (error === null) {
+      recovered.push({ name, id: provider, consoleUrl });
+      continue;
+    }
     // Only a page that read last time is news, so the last check is when it last read.
     const lastRead = last
       ? `${last.checkedAt.toISOString().slice(0, 16).replace("T", " ")} UTC`
       : "never (first check)";
-    const consoleUrl = `${dashboard}/provider/${encodeURIComponent(provider)}/pricing`;
-    return [{ name: providerName(provider), id: provider, url, error, lastRead, consoleUrl }];
-  });
-  if (changes.length || autoApplied.length || failures.length) {
+    failures.push({ name, id: provider, url, error, lastRead, consoleUrl });
+  }
+  if (changes.length || autoApplied.length || failures.length || recovered.length) {
+    const news = changes.length || autoApplied.length || failures.length;
     await notifyOperators(env, {
-      slack: priceCheckSlack(dashboard, changes, autoApplied, failures),
-      email: {
-        template: "price-check",
-        context: { changes, applied: autoApplied, failures },
-      },
+      kind: "price-check",
+      slack: priceCheckSlack(dashboard, changes, autoApplied, failures, recovered),
+      emails: [
+        ...(news
+          ? [
+              {
+                template: "price-check" as const,
+                context: { changes, applied: autoApplied, failures },
+              },
+            ]
+          : []),
+        // One each, so each answers its own "stopped reading" conversation.
+        ...recovered.map((page) => ({
+          template: "price-check" as const,
+          context: { recovered: page },
+        })),
+      ],
     });
   }
   return results;
@@ -264,6 +287,7 @@ function priceCheckSlack(
   found: Finding[],
   applied: Finding[],
   failures: PriceFailure[],
+  recovered: PriceRecovery[],
 ) {
   const change = ({ provider, rate, usd, from }: Finding) =>
     `• ${esc(providerName(provider))} ${esc(rate)}: ${rateText(usd)} from ${from}`;
@@ -278,6 +302,10 @@ function priceCheckSlack(
   for (const { name, id, url, error, lastRead, consoleUrl } of failures)
     lines.push(
       `:warning: *${esc(name)}* (\`${esc(id)}\`) prices stopped reading: ${esc(error)}. Checked ${slackLink(url, url)}, last read ${lastRead}. ${slackLink(consoleUrl, "Open its Pricing page")}`,
+    );
+  for (const { name, id, consoleUrl } of recovered)
+    lines.push(
+      `:white_check_mark: *${esc(name)}* (\`${esc(id)}\`) prices read again. ${slackLink(consoleUrl, "Open its Pricing page")}`,
     );
   return lines.join("\n");
 }

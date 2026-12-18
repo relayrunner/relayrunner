@@ -72,7 +72,7 @@ export async function mintLabelRunner(
 }
 
 /**
- * What a refused POST /v1/runners means to the Router: an outcome, and the code the provider gave
+ * What a refused POST /runners means to the Router: an outcome, and the code the provider gave
  * (its detail_code when it names one). A 2xx is only here when it named a rate we didn't offer.
  */
 export function startRefusal(status: number | null, body: unknown): ProviderRefusal {

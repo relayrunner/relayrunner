@@ -169,13 +169,15 @@ relayrunner order --json
 relayrunner order set machine github:80% 'runloft:$5' github
 relayrunner order set machine:personal github --repo acme/web
 relayrunner order reset --repo acme/web            # back on the workspace's order
+relayrunner order set github --router lite         # add or replace the lite router config
+relayrunner order remove --router lite
 ```
 
-Shows or replaces a [runner order](/docs/concepts/runner-order). `--repo` works on [one repo's own order](/docs/concepts/runner-order#one-repos-own-order), and `reset --repo` puts that repo back on the workspace's.
+Shows or replaces a [runner order](/docs/concepts/runner-order). `--repo` works on [one repo's own order](/docs/concepts/runner-order#one-repos-own-order), and `reset --repo` puts that repo back on the workspace's. `--router` works on a [router config](/docs/concepts/runner-order#router-configs), the order a relay picks with `router: lite`: `set --router` adds it when the workspace doesn't have it yet, and `remove --router` deletes it. The workspace's order lists its router configs at the end.
 
-`order set` replaces every step. Write each step as `provider[:cap][:once][:skip]`: `github:80%` stops at 80% of GitHub's included minutes, `'runloft:$5'` stops at $5 of spend this month, `'celesto:$10:once'` stops once a $10 [one-time limit](/docs/concepts/runner-order#one-time-limits) is used, and `:skip` keeps a step in the order without sending it jobs. `machine` takes both kinds of self-hosted runner, and `machine:personal` or `machine:shared` takes one. Quote steps with `$` so your shell keeps it. Before saving, `set` and `reset` show the change and ask you to confirm; `--yes` skips the question.
+`order set` replaces every step. Write each step as `provider[:cap][:once][:skip]`: `github:80%` stops at 80% of GitHub's included minutes, `'runloft:$5'` stops at $5 of spend this month, `'celesto:$10:once'` stops once a $10 [one-time limit](/docs/concepts/runner-order#one-time-limits) is used, and `:skip` keeps a step in the order without sending it jobs. `machine` takes both kinds of self-hosted runner, and `machine:personal` or `machine:shared` takes one. Quote steps with `$` so your shell keeps it. Before saving, `set`, `reset` and `remove` show the change and ask you to confirm; `--yes` skips the question.
 
-The first `order` command signs the CLI in as an agent: approve the code in your browser and pick the workspaces it may use. It then shows in Settings › Agents, where you turn on **Allow changes** before `set` or `reset` can save, and where you can disconnect it. `--workspace <id>` picks a workspace when the sign-in covers several. This sign-in is separate from the machine's, and is kept in `~/.relayrunner/agent.json`. See [Security](/docs/reference/security#the-clis-agent-sign-in).
+The first `order` command signs the CLI in as an agent: approve the code in your browser and pick the workspaces it may use. It then shows in Settings › Agents, where you turn on **Allow changes** before `set`, `reset` or `remove` can save, and where you can disconnect it. `--workspace <id>` picks a workspace when the sign-in covers several. This sign-in is separate from the machine's, and is kept in `~/.relayrunner/agent.json`. See [Security](/docs/reference/security#the-clis-agent-sign-in).
 
 ## `benchmark`
 

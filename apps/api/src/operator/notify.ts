@@ -18,9 +18,9 @@ type Route = { slack: boolean; email: boolean };
 
 export const OPERATOR_ROUTES = {
   // Problems: something of ours needs an operator, so they go to both.
-  "health-alert": { slack: true, email: true }, // failing crons, tasks, relays; email only for ours (health-issues.ts)
+  "health-alert": { slack: true, email: true }, // failing crons, tasks, relays, and their recoveries; email only for ours (health-issues.ts)
   "dead-letter-alert": { slack: true, email: true }, // webhook dead letters rising
-  "price-check": { slack: true, email: true }, // new prices, or a price page that stopped reading
+  "price-check": { slack: true, email: true }, // new prices, or a price page that stopped reading or reads again
   feedback: { slack: true, email: true }, // from the dashboard, agents and machines
   // News: nothing to do. Emailing one needs an email template for it first.
   milestone: { slack: true, email: false }, // signups, installs, firsts, Mac app, evaluations, uninstalls
@@ -84,46 +84,59 @@ export function opsSlack(
 }
 
 /**
- * Emails an operator alert, when its kind goes to email, to the team inbox (FEEDBACK_EMAIL for
- * feedback, else OPERATOR_ALERT_EMAIL) and to each operator who asked for their own copy. Never
- * throws.
+ * Emails operator alerts, each of a kind that goes to email, to the team inbox (FEEDBACK_EMAIL for
+ * feedback, else OPERATOR_ALERT_EMAIL) and to each operator who asked for their own copy. Reads
+ * who that is once per kind. Never throws.
  */
-export async function emailOperators(env: Env, args: DistributiveOmit<OperatorEmail, "to">) {
-  if (!OPERATOR_ROUTES[args.template].email) return;
+export async function emailOperators(env: Env, ...emails: DistributiveOmit<OperatorEmail, "to">[]) {
+  const due = emails.filter((args) => OPERATOR_ROUTES[args.template].email);
+  if (!due.length) return;
   if (!env.EMAIL) {
     log.warn("email.no_binding", "email not sent: no EMAIL binding", {
-      template: args.template,
+      template: due[0]!.template,
     });
     return;
   }
-  const inbox = args.template === "feedback" ? env.FEEDBACK_EMAIL : env.OPERATOR_ALERT_EMAIL;
+  const recipients = new Map<OperatorEmail["template"], Promise<Set<string>>>();
+  const recipientsOf = (template: OperatorEmail["template"]) => {
+    let found = recipients.get(template);
+    if (!found) recipients.set(template, (found = readRecipients(env, template)));
+    return found;
+  };
+  await Promise.all(
+    due.map(async (args) => {
+      const to = await recipientsOf(args.template);
+      await Promise.all([...to].map((to) => sendEmail(env, { ...args, to } as EmailArgs)));
+    }),
+  );
+}
+
+async function readRecipients(env: Env, template: OperatorEmail["template"]) {
+  const inbox = template === "feedback" ? env.FEEDBACK_EMAIL : env.OPERATOR_ALERT_EMAIL;
   const recipients = new Set(inbox ? [inbox] : []);
   try {
-    for (const to of await operatorRecipients(createDb(env.DB), args.template)) recipients.add(to);
+    for (const to of await operatorRecipients(createDb(env.DB), template)) recipients.add(to);
   } catch (error) {
-    log.error("email.operators_not_read", "operators not read", {
-      template: args.template,
-      error,
-    });
+    log.error("email.operators_not_read", "operators not read", { template, error });
   }
-  await Promise.all([...recipients].map((to) => sendEmail(env, { ...args, to } as EmailArgs)));
+  return recipients;
 }
 
 /**
- * Sends a problem to everywhere its kind goes: `slack` as the Slack message, `email` as the email.
- * `slackOnly` keeps this one out of email, for a notice nobody has to act on. Never throws; a
- * failed post is logged and the email still goes.
+ * Sends a notice of one kind everywhere that kind goes: `slack` as the Slack message, each of
+ * `emails` as an email. No emails keeps it to Slack, for a notice nobody has to act on. Never
+ * throws; a failed post is logged and the emails still go.
  */
 export async function notifyOperators(
   env: Env,
   notice: {
+    kind: OperatorEmail["template"];
     slack: string;
-    email: DistributiveOmit<OperatorEmail, "to">;
-    slackOnly?: boolean;
+    emails: DistributiveOmit<OperatorEmail, "to">[];
   },
   fetcher: typeof fetch = fetch,
 ) {
-  const kind = notice.email.template;
+  const { kind } = notice;
   const url = opsSlack(env, kind);
   await Promise.all([
     url &&
@@ -133,6 +146,6 @@ export async function notifyOperators(
           error,
         }),
       ),
-    !notice.slackOnly && emailOperators(env, notice.email),
+    emailOperators(env, ...notice.emails),
   ]);
 }

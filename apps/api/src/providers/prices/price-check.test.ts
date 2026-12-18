@@ -330,6 +330,16 @@ describe("checkPrices", () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
+  test("says once when a page that stopped reading reads again", async () => {
+    await checkPrices(env, now, fetcher({ ...PAGES, blacksmith: null }));
+    send.mockReset();
+    await checkPrices(env, new Date("2026-11-21T06:00:00Z"), fetcher(PAGES));
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]![0].subject).toBe("Re: [prices] Blacksmith's prices stopped reading");
+    await checkPrices(env, new Date("2026-11-22T06:00:00Z"), fetcher(PAGES));
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
   describe("from a provider's price file", () => {
     const url = "https://groundbox.example/.well-known/runner-prices.json";
     const setPriceUrl = async (provider: string, status = "live") => {

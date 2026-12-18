@@ -28,6 +28,13 @@ export type EmailCardInput = {
   text: string;
   cta?: { url: string; label: string };
   footNoteHtml?: string;
+  /**
+   * Puts emails about the same things in one mail conversation. Email Sending sets each email's
+   * own Message-ID, so related emails share a made-up reference per thing (`scope` and its `ids`).
+   * A `reply` is about one thing: it names it in In-Reply-To too and takes the first email's
+   * `subject` after "Re: ", since Gmail needs both a reference and the same subject.
+   */
+  thread?: { scope: string; ids: string[]; reply?: boolean };
 };
 
 const SANS =
@@ -134,5 +141,13 @@ export function renderEmailCard(input: EmailCardInput): RenderedEmail {
 </body>
 </html>`;
 
-  return { subject: input.subject, text: input.text, html };
+  const { thread } = input;
+  const subject = thread?.reply ? `Re: ${input.subject}` : input.subject;
+  const email = { subject, text: input.text, html };
+  if (!thread?.ids.length) return email;
+  const references = thread.ids
+    .map((id) => `<${thread.scope}.${id.replace(/[^A-Za-z0-9-]/g, ".")}@relayrunner.dev>`)
+    .join(" ");
+  const replyHeader = thread.reply && { "In-Reply-To": references };
+  return { ...email, headers: { ...replyHeader, References: references } };
 }

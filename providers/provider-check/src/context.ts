@@ -9,7 +9,7 @@ import { fail, type RuleResult } from "./report.ts";
 export type Gh = (args: string[]) => Promise<unknown>;
 
 export interface Options {
-  /** The provider's base URL; paths go under `{base}/v1`. */
+  /** The provider's base URL, as given; paths go right under it. */
   base: string;
   key: string;
   /** The price file. Default: `{origin of base}/.well-known/runner-prices.json`. */

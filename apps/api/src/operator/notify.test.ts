@@ -54,11 +54,9 @@ describe("operator notices", () => {
         EMAIL: { send } as unknown as SendEmail,
       },
       {
+        kind: "dead-letter-alert",
         slack: "3 dead letters",
-        email: {
-          template: "dead-letter-alert",
-          context: { count: 3, threshold: 2 },
-        },
+        emails: [{ template: "dead-letter-alert", context: { count: 3, threshold: 2 } }],
       },
       post,
     );
