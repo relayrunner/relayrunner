@@ -10,12 +10,24 @@ import type { FreeMinutes } from "../free-minutes.ts";
 import { sampleFreeMinutes } from "./free-minutes.ts";
 import { sampleConnections } from "./provider-connections.ts";
 import type { ProviderSpend } from "../provider-spend.ts";
-import type { RepoRunnerOrder, RunnerOrderResponse } from "../runner-order.ts";
+import type { NamedRunnerOrder, RepoRunnerOrder, RunnerOrderResponse } from "../runner-order.ts";
 import { sampleParam } from "./param.ts";
 
-/** acme/site has its own order: `?repo=acme/site` shows it, another repo the workspace's. */
-export function sampleRunnerOrder(repo: string | null): RunnerOrderResponse | RepoRunnerOrder {
+/** acme/site has its own order: `?repo=acme/site` shows it, another repo the workspace's. `?name=lite` is the one named order. */
+export function sampleRunnerOrder(
+  repo: string | null,
+  name: string | null = null,
+): RunnerOrderResponse | RepoRunnerOrder | NamedRunnerOrder {
   const workspace = sampleWorkspaceOrder();
+  if (name === "lite")
+    return {
+      order: { steps: [{ key: "machine" }, { key: "github", limit: { percent: 100 } }] },
+      isDefault: false,
+      scope: "named",
+      name,
+      canEdit: true,
+    };
+  if (name) throw new Error(`No runner order named ${name}`);
   if (repo === "acme/site")
     return {
       order: { steps: [{ key: "machine", runners: "shared" }, { key: "github" }] },
@@ -27,7 +39,11 @@ export function sampleRunnerOrder(repo: string | null): RunnerOrderResponse | Re
     };
   if (repo)
     return { ...workspace, scope: "workspace", repository: repo, repositoryId: 1, canEdit: true };
-  return { ...workspace, ownOrders: [{ repositoryId: 2, repository: "acme/site" }] };
+  return {
+    ...workspace,
+    ownOrders: [{ repositoryId: 2, repository: "acme/site" }],
+    namedOrders: [{ name: "lite" }],
+  };
 }
 
 function sampleWorkspaceOrder(): RunnerOrderResponse {
