@@ -160,6 +160,8 @@ const LABELS: Partial<Record<ProviderId, Sized>> = {
     sizes: [2, 4, 8],
     label: (n) => `heaven-${n}vcpu-ubuntu-2404`,
   },
+  // Tuist's default Linux profile. Other sizes are profiles each account names itself.
+  tuist: { sizes: [2], label: () => "tuist-linux" },
   // GitHub's standard runners. Bigger ones are larger runners each org names itself. Pinned to
   // Ubuntu 24.04 like the other providers: ubuntu-latest moved to 26.04 in November 2026, and a job
   // shouldn't change image when it moves between providers.
@@ -207,6 +209,8 @@ const OTHER_LABELS: Partial<Record<ShapePlatform, Partial<Record<ProviderId, Siz
     depot: one(8, "depot-macos-15"),
     warpbuild: one(6, "warp-macos-latest-arm64-6x"),
     groundbox: one(12, "groundbox-macos"),
+    // Tuist's default macOS profile, 8 vCPU on an M5 Pro.
+    tuist: one(8, "tuist-macos"),
     avrea: one(8, "avrea-macos-26-8-vcpu"),
     // Luxor's Full macOS size (18 vCPU) is past the Starter plan's 16 cores.
     luxor: one(9, "luxor-macos-26-half"),

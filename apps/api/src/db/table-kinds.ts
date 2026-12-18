@@ -31,6 +31,8 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   // Sealed with each environment's own key.
   provider_api: "own",
   runner_request: "own",
+  price_row: "own",
+  lease_price: "own",
   health_issue: "own",
   job_count_hour: "own",
   operator_ping_sent: "own",
@@ -76,6 +78,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   notification_setting: "own",
   notification_workspace_setting: "own",
   repo_runner_order: "own",
+  router_config: "own",
   provider_workspace: "own",
   provider_connection: "own",
   modal_connection: "own",
@@ -83,6 +86,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   log_bucket: "own",
   feedback: "own",
   feedback_review: "own",
+  feedback_slack_message: "own",
   ops_audit: "own",
   ops_event_subscription: "own",
 

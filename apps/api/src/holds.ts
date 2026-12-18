@@ -4,7 +4,7 @@
 // and a receipt never takes the balance below zero. The hold is linked to its lease's request once
 // GitHub queues the job; the lease's receipt settles it and charges at most its amount; a lease
 // that ends without a charge releases it. sweepHolds releases holds whose lease never closed them.
-import { dayOf, RATES, sellPrice } from "@relayrunner/providers";
+import { type LeasePrice, leaseCostMicros, sellMicros } from "@relayrunner/providers";
 import { and, eq, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { type Db, schema } from "./db/index.ts";
 
@@ -23,18 +23,9 @@ export const USAGE_FOR_MS = 7 * 24 * 60 * 60_000;
  */
 export const LEASE_HOLD_SWEEP_MS = USAGE_FOR_MS + 24 * 60 * 60_000;
 
-/**
- * What to hold for a lease on `provider`: HOLD_MINUTES at its highest per-runner sell price on
- * `day`. The provider names its rate only once it accepts, so the hold covers its priciest one.
- * Null when the provider has no sell price.
- */
-export function holdMicros(provider: string, day: string): number | null {
-  const rates = Object.entries((RATES as Record<string, Record<string, string>>)[provider] ?? {})
-    .filter(([, unit]) => unit === "runner")
-    .map(([rate]) => sellPrice(provider, rate, day)?.microsPerMinute ?? null)
-    .filter((micros): micros is number => micros !== null);
-  return rates.length ? Math.max(...rates) * HOLD_MINUTES : null;
-}
+/** What to hold for a lease: HOLD_MINUTES at the sell price of the row it's priced at. */
+export const holdMicros = (price: Pick<LeasePrice, "priceUsd" | "unit">) =>
+  sellMicros(leaseCostMicros(String(HOLD_MINUTES * 60), price));
 
 /** Active holds on the workspace, in micros. */
 export async function heldMicros(db: Db, workspaceId: string): Promise<number> {
@@ -76,9 +67,7 @@ export async function spendableMicros(db: Db, workspaceId: string): Promise<numb
   return row?.spendable ?? 0;
 }
 
-export type PlaceHold =
-  | { placed: true; amountMicros: number }
-  | { placed: false; reason: "balance_low" | "no_price" };
+export type PlaceHold = { placed: true; amountMicros: number } | { placed: false };
 
 /**
  * Places a hold when the workspace's spendable balance covers it, in one statement so two holds
@@ -93,11 +82,11 @@ export async function placeHold(
     workspaceId: string;
     provider: string;
     label: string;
+    amountMicros: number;
     at: number;
   },
 ): Promise<PlaceHold> {
-  const amount = holdMicros(input.provider, dayOf(new Date(input.at)));
-  if (amount === null) return { placed: false, reason: "no_price" };
+  const amount = input.amountMicros;
   await db.run(sql`
     insert into ${table}
       (hold_id, request_id, workspace_id, provider, label, amount_micros, state, created_at)
@@ -110,9 +99,7 @@ export async function placeHold(
     .from(table)
     .where(eq(table.holdId, input.holdId))
     .limit(1);
-  return row
-    ? { placed: true, amountMicros: row.amountMicros }
-    : { placed: false, reason: "balance_low" };
+  return row ? { placed: true, amountMicros: row.amountMicros } : { placed: false };
 }
 
 /** The lease's hold amount, whatever its state, or null when it has none. */
@@ -180,13 +167,11 @@ export async function sweepHolds(db: Db, now: number): Promise<number> {
 }
 
 /**
- * Whether the workspace's spendable balance covers a hold on `provider` now. A cheap check before
- * the pick mints a runner; placeHold decides for real.
+ * Whether the workspace has any spendable balance. A cheap check before the pick wakes the label's
+ * ProviderRunner, which prices the lease from the provider's price file and places the hold for real.
  */
-export async function holdFits(db: Db, workspaceId: string, provider: string, at: number) {
-  const amount = holdMicros(provider, dayOf(new Date(at)));
-  if (amount === null) return false;
-  return (await spendableMicros(db, workspaceId)) >= amount;
+export async function holdFits(db: Db, workspaceId: string) {
+  return (await spendableMicros(db, workspaceId)) > 0;
 }
 
 /**

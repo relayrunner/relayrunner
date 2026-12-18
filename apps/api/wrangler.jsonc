@@ -66,6 +66,9 @@
     // Agent feedback from the MCP server's send_feedback tool (src/operator/feedback.ts) is emailed here.
     // An Email Routing rule on relayrunner.app forwards it to the team.
     "FEEDBACK_EMAIL": "feedback@relayrunner.app",
+    // #relayrunner-feedback: where the RelayRunner Ops bot posts feedback when SLACK_BOT_TOKEN is set
+    // (src/operator/slack-feedback.ts). Staging leaves it out, so its feedback goes through the webhook if any.
+    "FEEDBACK_SLACK_CHANNEL": "C0CTBQ6U86M",
     // Dashboard origins other than BETTER_AUTH_URL that may sign in through the oAuthProxy plugin:
     // previews (<alias>-relayrunner-app.relayrun.workers.dev; only this account's Workers live
     // under relayrun.workers.dev) and the old workers.dev dashboard, which older CLIs still open.

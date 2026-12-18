@@ -71,6 +71,8 @@ const INTROS: Record<IntegrationId, string> = {
   jog: "Jog runs each GitHub Actions job in a fresh Ubuntu 24.04 VM, under your Jog account.",
   heaven:
     "Heaven runs each GitHub Actions job on a fresh Computer, deleted when the job ends, and bills only while jobs run.",
+  tuist:
+    "Tuist runs GitHub Actions jobs on Apple silicon Macs and Linux machines next to its build cache, with 100 free macOS minutes a month.",
   github: "GitHub-hosted runners work in every repository with nothing to set up.",
 };
 
@@ -190,6 +192,22 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
       {
         q: "What's on a Heaven runner?",
         a: "Ubuntu 24.04 on x64 with Docker, in four sizes: 2, 4, 8 or 16 vCPU with 4 GB of memory and 50 GB of disk a vCPU. There's one image, and a job can run for 6 hours.",
+      },
+    ],
+  },
+  tuist: {
+    faqs: [
+      {
+        q: "How far do Tuist's free minutes go?",
+        a: "Every plan includes 100 macOS minutes and 2,500 Linux minutes a month. Linux minutes count on a 2 vCPU · 8 GB runner such as tuist-linux, so bigger runners use them faster. On Air, the free plan, jobs stop at the free minutes and you need no card. On Pro, minutes past them cost from $0.05 on macOS and $0.001 on Linux.",
+      },
+      {
+        q: "How do I set Tuist up?",
+        a: "Create an organization at tuist.dev, install the Tuist GitHub App from its Integrations tab on your GitHub organization, and connect a Tuist project to the repository. Tuist runs jobs only from repos that belong to a GitHub organization.",
+      },
+      {
+        q: "Which runners does Tuist have?",
+        a: "Every account starts with two profiles: tuist-macos, 8 vCPU and 24 GB on an M5 Pro with Xcode picked on the profile, and tuist-linux, 2 vCPU and 8 GB on Ubuntu 24.04 x64. Other sizes and Xcode versions are profiles you make, each with its own tuist-<name> label. RelayRunner prices only the two defaults, at their default sizes.",
       },
     ],
   },

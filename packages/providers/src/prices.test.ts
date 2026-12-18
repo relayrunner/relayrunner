@@ -43,6 +43,8 @@ describe("labelRate", () => {
     ["boat", "boat", "boat", 4],
     ["boat", "boat-large/debug", "boat-large", 8],
     ["groundbox", "groundbox-macos", "macos", 12],
+    ["tuist", "tuist-macos", "tuist-macos", 8],
+    ["tuist", "tuist-linux", "tuist-linux", 2],
     ["instabox", "instabox-macos", "instabox-macos", 6],
     ["instabox", "instabox-macos-large", "instabox-macos-large", 12],
     ["groundbox", "groundbox-windows", "groundbox-windows-4vcpu", 4],
@@ -71,6 +73,8 @@ describe("labelRate", () => {
     expect(labelRate("ubicloud", "ubicloud-gpu")).toBeNull();
     expect(labelRate("groundbox", "groundbox")).toBeNull();
     expect(labelRate("jog", "jog-64vcpu")).toBeNull();
+    // A profile the account made can be any size.
+    expect(labelRate("tuist", "tuist-linux-large")).toBeNull();
   });
 });
 

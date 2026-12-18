@@ -54,6 +54,25 @@ describe("relayBatch", () => {
     expect(jobContext(ctx, test!.inputs)).toMatchObject({ github: [], machine: [] });
   });
 
+  test("an entry uses its relay's router config unless it names its own", () => {
+    const ctx = {
+      ...withJobs("x"),
+      inputs: {
+        t: 2,
+        d: [
+          { k: "jobs", v: "x" },
+          { k: "router", v: " Lite " },
+        ],
+      },
+    };
+    const batch = relayBatch(withJobs("test: auto\nbig: { router: standard }"));
+    if (!batch || "error" in batch) throw new Error("expected entries");
+    const [test, big] = batch.entries;
+    expect(jobContext(ctx, test!.inputs)?.router).toBe("Lite");
+    expect(jobContext(ctx, big!.inputs)?.router).toBe("standard");
+    expect(jobContext(withJobs("x"), test!.inputs)?.router).toBeUndefined();
+  });
+
   test("says what's wrong with `jobs` it can't use", () => {
     const error = (jobs: string) => {
       const batch = relayBatch(withJobs(jobs));

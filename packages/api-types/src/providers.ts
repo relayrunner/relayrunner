@@ -113,9 +113,13 @@ export interface ProviderTrends {
  */
 export interface ProviderDisconnect {
   provider: string;
-  /** The runner orders with a step for it: the workspace's (repository null) and repos' own. */
+  /**
+   * The runner orders with a step for it: the workspace's (repository and router null), repos' own,
+   * and router configs' (`router`, the config's name).
+   */
   orders: {
     repository: string | null;
+    router?: string;
     /** Its steps there, which go. */
     steps: number;
     /** No step would be left on without it, so it can't go until another step is added. */

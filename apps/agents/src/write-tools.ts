@@ -15,6 +15,7 @@ import {
   answer,
   cloudArg,
   findNamed,
+  routerNameArg,
   repositoryArg,
   type ToolContext,
   workspaceArg,
@@ -102,11 +103,14 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
     "set_runner_order",
     {
       title: "Set runner order",
-      description: `Replaces the workspace's runner order with \`steps\`, top to bottom, or with \`repository\` gives that repository its own order (repositories with their own keep it when the workspace's changes). Read it first with get_runner_order (with the same \`repository\`) and pass its \`version\`: if someone changed it since, this fails and you read it again. A provider left out never gets jobs. Answers the new order, its version and the previous order. The workspace's order needs an owner or admin; a repository's, also anyone who can push to it. ${ALLOW_CHANGES}`,
+      description: `Replaces the workspace's runner order with \`steps\`, top to bottom, or with \`repository\` gives that repository its own order (repositories with their own keep it when the workspace's changes), or with \`router\` adds or replaces that router config's order, which relays ask for with \`router: <name>\`. Read it first with get_runner_order (with the same \`repository\` or \`router\`) and pass its \`version\`, or 'new' for a router config that doesn't exist yet: if someone changed it since, this fails and you read it again. A provider left out never gets jobs. Answers the new order, its version and the previous order. The workspace's order and router configs need an owner or admin; a repository's, also anyone who can push to it. ${ALLOW_CHANGES}`,
       inputSchema: z.object({
         workspace: workspaceArg,
         repository: repositoryArg,
-        version: z.string().describe("The version get_runner_order answered."),
+        router: routerNameArg,
+        version: z
+          .string()
+          .describe("The version get_runner_order answered, or 'new' for a new router config."),
         steps: z
           .array(runnerStepSchema)
           .min(1)
@@ -116,9 +120,26 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
       }),
       annotations: CHANGES,
     },
-    ({ workspace, repository, version, steps }) =>
+    ({ workspace, repository, router, version, steps }) =>
       answer(async () => {
-        return put(workspace, "runner-order", { steps, version }, { repo: repository });
+        return put(workspace, "runner-order", { steps, version }, { repo: repository, router });
+      }),
+  );
+
+  server.registerTool(
+    "remove_router_config",
+    {
+      title: "Remove a router config",
+      description: `Removes one of the workspace's router configs. Relays that ask for it with \`router: <name>\` fail from then on, until it's added again (set_runner_order with \`router\`). Read it first with get_runner_order and tell the person. Owners and admins. Answers the order that went. ${ALLOW_CHANGES}`,
+      inputSchema: z.object({
+        workspace: workspaceArg,
+        router: z.string().describe("The router config's name, such as 'lite'."),
+      }),
+      annotations: CHANGES,
+    },
+    ({ workspace, router }) =>
+      answer(async () => {
+        return request(route(workspace, "runner-order"), { method: "DELETE", query: { router } });
       }),
   );
 

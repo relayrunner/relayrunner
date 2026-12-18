@@ -29,6 +29,7 @@ export const PROVIDER_IDS = [
   "homemade",
   "jog",
   "heaven",
+  "tuist",
   "github",
   "cloudflare",
   "modal",
@@ -340,6 +341,18 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     docsUrl: "https://heaven.dev/docs/github-actions-runners",
     hidden: true,
   },
+  tuist: {
+    name: "Tuist",
+    summary:
+      "Apple silicon macOS and Linux x64 runners for GitHub Actions, next to Tuist's build cache, billed per minute.",
+    labels: "tuist-<profile>, such as tuist-macos or tuist-linux",
+    example: "tuist-macos",
+    setup:
+      "Create a Tuist organization at tuist.dev, install the Tuist GitHub App on your GitHub organization from its Integrations tab, and connect a Tuist project to the repository. Every organization starts with the tuist-macos and tuist-linux profiles.",
+    dashboardUrl: "https://tuist.dev",
+    docsUrl: "https://tuist.dev/en/docs/guides/features/runners/ci-providers/github-actions",
+    hidden: true,
+  },
   github: {
     name: "GitHub",
     summary: "GitHub's own hosted runners, billed per minute in private repos.",
@@ -420,6 +433,7 @@ export const HOSTED_PROVIDER_IDS = [
   "homemade",
   "jog",
   "heaven",
+  "tuist",
 ] as const satisfies readonly ProviderId[];
 
 export type HostedProviderId = (typeof HOSTED_PROVIDER_IDS)[number];
@@ -478,6 +492,7 @@ export const APP_SLUG_PATTERNS: Record<HostedProviderId, RegExp> = {
   homemade: /homemade/,
   jog: /jog/,
   heaven: /heaven/,
+  tuist: /tuist/,
 };
 
 /**
@@ -497,7 +512,8 @@ export const SKIPS_PUBLIC_REPOS: readonly HostedProviderId[] = ["boat", "berrybo
  * https://docs.starsling.dev, https://monkci.com/docs/quickstart,
  * https://latchkey.dev/documentation/install-the-github-app,
  * https://docs.berrybox.io/docs/getting-started/availability, https://lizard.build/ci,
- * https://flamewill.com/docs/, https://docs.homemade.dev/ci-runners
+ * https://flamewill.com/docs/, https://docs.homemade.dev/ci-runners,
+ * https://tuist.dev/en/docs/guides/features/runners/ci-providers/github-actions
  */
 export const SKIPS_PERSONAL_ACCOUNTS: readonly HostedProviderId[] = [
   "starsling",
@@ -507,6 +523,7 @@ export const SKIPS_PERSONAL_ACCOUNTS: readonly HostedProviderId[] = [
   "lizard",
   "flamewill",
   "homemade",
+  "tuist",
 ];
 
 /** The hosted providers whose GitHub App is among these installed app slugs. */
@@ -589,8 +606,13 @@ export {
   runnerSize,
   sizeText,
 } from "./prices.ts";
-export { type CostPrice, costPrice } from "./cost-price.ts";
-export { type SellPrice, sellPrice } from "./sell-price.ts";
+export {
+  cheapestRow,
+  type LeasePrice,
+  leaseCostMicros,
+  microsPerMinute,
+  sellMicros,
+} from "./lease-price.ts";
 export { type CatalogRow, type CatalogRunner, runnerCatalog } from "./runner-catalog.ts";
 export { type FoundPrice, PRICE_SOURCES, type PriceSource } from "./price-sources.ts";
 export {
@@ -600,13 +622,15 @@ export {
   PRICE_FILE_PATH,
   type PriceFileApi,
   priceFileApi,
+  type LeaseRow,
+  priceFileLeaseRows,
   priceFileSource,
+  type RowShape,
+  shapeFits,
 } from "./price-file.ts";
 export {
-  acceptRates,
   amountMicros,
   type BillingTerms,
-  billingTerms,
   boundSeconds,
   ceilSeconds,
   DECIMAL,

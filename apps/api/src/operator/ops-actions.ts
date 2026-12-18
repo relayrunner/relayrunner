@@ -30,6 +30,7 @@ import {
 } from "../routing/usage-limits.ts";
 import { setWorkspacePlan, workspacePlan } from "../workspace-plan.ts";
 import { FEEDBACK_STATUSES, feedbackStatuses, setFeedbackStatus } from "./feedback-review.ts";
+import { syncStatusReactions } from "./slack-feedback.ts";
 import { type FlagPlan, planFlagChange, SetFlagArgs, writeFlag } from "./flag-admin.ts";
 import { FeedbackReplyArgs, planFeedbackReply, sendFeedbackReply } from "./feedback-reply.ts";
 
@@ -329,8 +330,9 @@ export const OPS_ACTIONS = {
       const why = note && status !== "open" ? ` with the note "${note}"` : "";
       return `Mark ${found.length} piece${found.length === 1 ? "" : "s"} of feedback ${label}${why}, for our own records only (the sender isn't told): ${items}.`;
     },
-    async apply({ db, operatorId }, { ids, status, note }) {
+    async apply({ env, db, operatorId }, { ids, status, note }) {
       await setFeedbackStatus(db, ids, { status, note: note ?? null, operatorId });
+      await syncStatusReactions(env, db, ids, status);
       return { ids, status };
     },
   }),

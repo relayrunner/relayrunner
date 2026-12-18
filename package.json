@@ -22,7 +22,7 @@
     "relayrunner": "cargo run --quiet --manifest-path apps/cli/Cargo.toml --",
     "setup:worktree": "pnpm install --frozen-lockfile",
     "typecheck": "tsc --noEmit && pnpm --recursive --parallel --filter \"./apps/*\" typecheck",
-    "lint": "oxlint --deny-warnings --import-plugin -D import/no-cycle apps packages tests",
+    "lint": "oxlint --deny-warnings --import-plugin -D import/no-cycle apps packages providers tests",
     "knip": "knip --include exports,files --no-progress",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
@@ -44,7 +44,7 @@
     "changeset": "changeset",
     "changeset:lint": "node scripts/changeset-lint.mjs",
     "plugin-skills:sync": "node scripts/sync-plugin-skills.mjs",
-    "changeset:version": "changeset version && oxfmt apps/cli/package.json apps/cli/CHANGELOG.md apps/mac/package.json apps/mac/CHANGELOG.md packages/provider-check/package.json packages/provider-check/CHANGELOG.md --no-error-on-unmatched-pattern"
+    "changeset:version": "changeset version && oxfmt apps/cli/package.json apps/cli/CHANGELOG.md apps/mac/package.json apps/mac/CHANGELOG.md providers/provider-check/package.json providers/provider-check/CHANGELOG.md --no-error-on-unmatched-pattern"
   },
   "type": "module",
   "skills": [

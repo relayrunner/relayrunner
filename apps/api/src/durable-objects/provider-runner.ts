@@ -20,6 +20,8 @@ import {
   type CancelReason,
   cancelRunner,
   providerApiTerms,
+  type LeaseShape,
+  providerLeasePrice,
   leaseCancelled,
   newRequestId,
   providerApiAdapter,
@@ -28,19 +30,18 @@ import {
   runnerUsage,
   startRunner,
 } from "../sandboxes/provider-api.ts";
-import { recordRequest, updateRequest } from "../sandboxes/provider-api-store.ts";
+import { recordRequest, requestPrice, updateRequest } from "../sandboxes/provider-api-store.ts";
 import {
-  billingTerms,
   FINAL_WITHIN_DEFAULT_SECONDS,
   boundSeconds,
   ceilSeconds,
   dayOf,
   decimalUnits,
+  type LeasePrice,
+  type LeaseRow,
   secondsDecimal,
-  sellPrice,
 } from "@relayrunner/providers";
 import {
-  chargeMicros,
   type FinalUsage,
   finalUsage,
   githubAccountOf,
@@ -52,6 +53,7 @@ import {
   closeHold,
   closeHoldQuery,
   holdAmount,
+  holdMicros,
   linkHold,
   placeHold,
   routeHoldId,
@@ -120,7 +122,9 @@ interface Request {
   // job. done: refused, finished or cancelled.
   phase: "starting" | "waiting" | "online" | "done";
   startedAt: number;
-  rate?: string;
+  // The price-file row the lease was priced at when we asked (also linked in lease_price). Requests
+  // from before lease_price have none here; their price is read from the link the migration added.
+  price?: LeasePrice;
   acceptedAt?: number;
   job?: QueuedOnLabel;
   // The GitHub account the receipt is kept under, read when the request was recorded.
@@ -203,14 +207,23 @@ export class ProviderRunner extends DurableObject<Env> {
   async route(job: LabelJob): Promise<RouteAnswer> {
     if (await this.read()) return { ok: false, refused: { outcome: "failed", code: "duplicate" } };
     const at = Date.now();
+    const priced = await this.leasePrice(job, at);
+    if ("refused" in priced) return { ok: false, refused: priced.refused };
     const routeHold = routeHoldId(job.label, at);
-    const hold = await this.placeLeaseHold(job, { holdId: routeHold, requestId: null }, at, false);
+    const hold = await this.placeLeaseHold(
+      job,
+      { holdId: routeHold, requestId: null },
+      priced.price,
+      at,
+      false,
+    );
     if ("refused" in hold) return { ok: false, refused: hold.refused };
     await this.write({ job, requests: [], routeHold });
     log.info("provider_api.route", "held a route for its job", {
       provider: job.provider,
       label: job.label,
       workspaceId: job.workspaceId,
+      rate: priced.price.rate,
       heldMicros: hold.amountMicros,
     });
     return { ok: true };
@@ -392,29 +405,38 @@ export class ProviderRunner extends DurableObject<Env> {
       runAttempt: job.runAttempt,
       runnerName,
     };
+    // The lease is priced now, at the cheapest row of the provider's price file that fits its
+    // shape, and keeps that price whatever the file says later.
+    const priced = await this.leasePrice(job, startedAt);
+    if ("refused" in priced) return { ok: false, refused: priced.refused };
+    const { price } = priced;
     // The lease's money is set aside before anything starts, so the provider is never asked for a
     // runner the workspace can't pay for. A route's first request takes the hold its pick placed.
-    const hold = await this.leaseHold(job, requestId, startedAt, !!queued);
+    const hold = await this.leaseHold(job, requestId, price, startedAt, !!queued);
     if ("refused" in hold) return { ok: false, refused: hold.refused };
     try {
-      await recordRequest(db, {
-        requestId,
-        provider: job.provider,
-        workspaceId: job.workspaceId,
-        repositoryId: job.repositoryId,
-        repo: job.repo,
-        runId: job.runId,
-        runAttempt: job.runAttempt,
-        label: job.label,
-        githubRunnerId: runner.runnerId,
-        jobId: queued?.jobId ?? null,
-        cpus: job.cpus,
-        memoryGb: Math.round(spec.memoryMiB / 1024),
-        maxRuntimeSeconds: Math.floor(spec.timeoutMs / 1000),
-        customer: account.customer,
-        state: "requested",
-        requestedAt: new Date(startedAt),
-      });
+      await recordRequest(
+        db,
+        {
+          requestId,
+          provider: job.provider,
+          workspaceId: job.workspaceId,
+          repositoryId: job.repositoryId,
+          repo: job.repo,
+          runId: job.runId,
+          runAttempt: job.runAttempt,
+          label: job.label,
+          githubRunnerId: runner.runnerId,
+          jobId: queued?.jobId ?? null,
+          cpus: job.cpus,
+          memoryGb: Math.round(spec.memoryMiB / 1024),
+          maxRuntimeSeconds: Math.floor(spec.timeoutMs / 1000),
+          customer: account.customer,
+          state: "requested",
+          requestedAt: new Date(startedAt),
+        },
+        price,
+      );
     } catch (error) {
       // Nothing started yet, so refusing costs nothing.
       log.warn("provider_api.record_failed", "couldn't record a runner request", {
@@ -432,6 +454,14 @@ export class ProviderRunner extends DurableObject<Env> {
       runnerName,
       phase: "starting",
       startedAt,
+      // Only what the money needs: the full row is kept in price_row.
+      price: {
+        rate: price.rate,
+        priceUsd: price.priceUsd,
+        unit: price.unit,
+        minimumSeconds: price.minimumSeconds,
+        incrementSeconds: price.incrementSeconds,
+      },
       deadlineAt: startedAt + START_DEADMAN_MS,
       ...(queued && { job: queued }),
       ...(githubAccountId !== null && { githubAccountId }),
@@ -448,14 +478,12 @@ export class ProviderRunner extends DurableObject<Env> {
       const acceptedAt = Math.min(Math.max(said, startedAt), answeredAt);
       await updateRequest(db, requestId, {
         state: "accepted",
-        rate: outcome.rate,
         answeredAt: new Date(answeredAt),
       });
       await this.patch(requestId, (current) =>
         current.phase === "starting"
           ? {
               phase: "waiting",
-              rate: outcome.rate,
               acceptedAt,
               deadlineAt: answeredAt + ONLINE_DEADLINE_MS,
               busyTries: 0,
@@ -464,11 +492,11 @@ export class ProviderRunner extends DurableObject<Env> {
       );
       log.info("provider_api.start", "provider accepted a runner", {
         ...ids(job, request),
-        rate: outcome.rate,
+        rate: price.rate,
         late: !!queued,
         waitMs,
       });
-      return { ok: true, rate: outcome.rate };
+      return { ok: true, rate: price.rate };
     }
     const refused = startRefusal(answer?.status ?? null, answer?.body ?? null);
     await updateRequest(db, requestId, {
@@ -506,7 +534,13 @@ export class ProviderRunner extends DurableObject<Env> {
 
   // The request's hold: the route's, linked to the request, when the route still has one; else a
   // new one, placed only if the balance covers it.
-  private async leaseHold(job: LabelJob, requestId: string, at: number, late: boolean) {
+  private async leaseHold(
+    job: LabelJob,
+    requestId: string,
+    price: LeasePrice,
+    at: number,
+    late: boolean,
+  ) {
     const state = await this.read();
     if (state?.routeHold) {
       const routeHold = state.routeHold;
@@ -514,13 +548,43 @@ export class ProviderRunner extends DurableObject<Env> {
       const linked = await linkHold(createDb(this.env.DB), routeHold, requestId).catch(() => false);
       if (linked) return { amountMicros: 0 };
     }
-    return this.placeLeaseHold(job, { holdId: requestId, requestId }, at, late);
+    return this.placeLeaseHold(job, { holdId: requestId, requestId }, price, at, late);
+  }
+
+  // The price a lease for the job gets now: the cheapest row of the provider's price file that fits
+  // its shape. A file that can't be read, or has no fitting row, refuses the lease.
+  private async leasePrice(
+    job: LabelJob,
+    at: number,
+  ): Promise<{ price: LeaseRow } | { refused: ProviderRefusal }> {
+    const want = leaseShape(job);
+    const read = await providerLeasePrice(
+      createDb(this.env.DB),
+      job.provider,
+      want,
+      dayOf(new Date(at)),
+      { timeoutMs: PRICE_READ_MS },
+    ).catch(() => null);
+    if (read && "price" in read) return read;
+    log.warn("provider_api.no_price", "couldn't price a lease from the provider's price file", {
+      provider: job.provider,
+      label: job.label,
+      workspaceId: job.workspaceId,
+      want,
+      reason: read ? "no row fits" : "price file unreadable",
+    });
+    return {
+      refused: read
+        ? { outcome: "cannot_serve", code: "no_fitting_rate" }
+        : { outcome: "failed", code: "no_price" },
+    };
   }
 
   // Places a hold for the lease, or says why it can't. A hold that can't be read is a refusal too.
   private async placeLeaseHold(
     job: LabelJob,
     keys: { holdId: string; requestId: string | null },
+    price: LeasePrice,
     at: number,
     late: boolean,
   ): Promise<{ amountMicros: number } | { refused: ProviderRefusal }> {
@@ -529,6 +593,7 @@ export class ProviderRunner extends DurableObject<Env> {
       workspaceId: job.workspaceId,
       provider: job.provider,
       label: job.label,
+      amountMicros: holdMicros(price),
       at,
     }).catch((error: unknown) => {
       log.warn("provider_api.hold_failed", "couldn't place a hold", {
@@ -544,15 +609,9 @@ export class ProviderRunner extends DurableObject<Env> {
       provider: job.provider,
       label: job.label,
       workspaceId: job.workspaceId,
-      reason: hold.reason,
       late,
     });
-    return {
-      refused:
-        hold.reason === "balance_low"
-          ? { outcome: "balance_low" }
-          : { outcome: "failed", code: "no_price" },
-    };
+    return { refused: { outcome: "balance_low" } };
   }
 
   // A job that queued on a route, after the label's runner was cancelled, or a re-run of a job on
@@ -751,34 +810,33 @@ export class ProviderRunner extends DurableObject<Env> {
     const final = usage?.status === "final";
     const sinceDone = now - state.doneAt;
     const charged = request.took === true;
-    const reported = finalUsage(usage, request.rate);
+    const price = await this.priceOf(request);
+    const reported = finalUsage(usage, price?.rate);
     if (final && !reported)
       log.error("provider_api.usage", "provider's final usage can't be recorded from", {
         ...ids(job, request),
         usage,
+        priced: !!price,
       });
     if (reported?.ignored)
-      log.warn(
-        "provider_api.rate_mismatch",
-        "usage has lines at a rate the provider didn't accept",
-        {
-          ...ids(job, request),
-          acceptedRate: request.rate,
-          ignored: reported.ignored,
-        },
-      );
+      log.warn("provider_api.usage_ignored", "usage has lines that aren't machine time", {
+        ...ids(job, request),
+        ignored: reported.ignored,
+      });
     const late = !reported && sinceDone >= finalWithinMs + USAGE_GRACE_MS;
     if (reported || late) {
-      const bound = this.bound(job, request, state.doneAt);
-      const facts = reported
-        ? capAtBound(reported, bound)
-        : LATE_USAGE_SETTLES_AT_BOUND && request.rate && bound !== null
-          ? settleAtBound(request.rate, bound, request.acceptedAt ?? null, state.doneAt)
-          : null;
+      const bound = price ? this.bound(request, price, state.doneAt) : null;
+      const facts = !price
+        ? null
+        : reported
+          ? capAtBound(reported, bound)
+          : LATE_USAGE_SETTLES_AT_BOUND && bound !== null
+            ? settleAtBound(price.rate, bound, request.acceptedAt ?? null, state.doneAt)
+            : null;
       log.info("provider_api.usage", "provider runner usage", {
         ...ids(job, request),
         jobId: request.job?.jobId,
-        acceptedRate: request.rate,
+        rate: price?.rate,
         usage,
         final,
         settled: facts?.settled ?? "reported",
@@ -817,12 +875,20 @@ export class ProviderRunner extends DurableObject<Env> {
     }));
   }
 
-  // Bound B in machine-seconds for an accepted lease (null when it was never accepted). The lease
-  // ends at GitHub's completed_at for its job, else when RelayRunner was done with it.
-  private bound(job: LabelJob, request: Request, doneAt: number) {
-    if (!request.rate || request.acceptedAt === undefined) return null;
+  // The price the lease is charged at: kept with the request, else read from its lease_price link
+  // (a request from before the link was kept here). Null when neither has one.
+  private async priceOf(request: Request): Promise<LeasePrice | null> {
+    if (request.price) return request.price;
+    return requestPrice(createDb(this.env.DB), request.requestId).catch(() => null);
+  }
+
+  // Bound B in machine-seconds for an accepted lease (null when it was never accepted), at its
+  // price row's minimum and increment. The lease ends at GitHub's completed_at for its job, else
+  // when RelayRunner was done with it.
+  private bound(request: Request, price: LeasePrice, doneAt: number) {
+    if (request.acceptedAt === undefined) return null;
     return boundSeconds({
-      terms: billingTerms(job.provider),
+      terms: price,
       maxRuntimeSeconds: Math.floor(SANDBOX_TIMEOUT_MS / 1000),
       acceptedAt: request.acceptedAt,
       endRef: request.evidence?.completedAt ?? doneAt,
@@ -840,6 +906,8 @@ export class ProviderRunner extends DurableObject<Env> {
     try {
       const githubAccountId =
         request.githubAccountId ?? (await githubAccountOf(db, job.installationId));
+      const price = await this.priceOf(request);
+      if (!price) throw new Error(`no price row for ${request.requestId}`);
       const lease = {
         requestId: request.requestId,
         workspaceId: job.workspaceId,
@@ -847,6 +915,7 @@ export class ProviderRunner extends DurableObject<Env> {
         acceptedAt: request.acceptedAt ?? request.startedAt,
         createdAt: pending.createdAt,
         usage: pending.usage,
+        price,
       };
       const bought =
         githubAccountId === null
@@ -856,26 +925,17 @@ export class ProviderRunner extends DurableObject<Env> {
         githubAccountId === null || !charged
           ? null
           : receiptRow({ ...lease, githubAccountId, job: request.evidence ?? null });
-      // The charge never passes the lease's hold, nor the price of the rate the provider quoted
-      // when it accepted. Leases from before holds have no hold.
+      // The charge never passes the lease's hold. Leases from before holds have no hold.
       const held = priced ? await holdAmount(db, request.requestId) : null;
-      const quoted = request.rate
-        ? sellPrice(job.provider, request.rate, dayOf(new Date(lease.acceptedAt)))
-        : null;
-      const cap = Math.min(
-        held ?? Infinity,
-        quoted && priced ? chargeMicros(pending.usage.quantity, quoted.microsPerMinute) : Infinity,
-      );
       const sold =
-        priced && priced.amountMicros > cap
-          ? { ...priced, amountMicros: cap, preCapMicros: priced.amountMicros }
+        priced && held !== null && priced.amountMicros > held
+          ? { ...priced, amountMicros: held, preCapMicros: priced.amountMicros }
           : priced;
       if (priced && sold && sold.amountMicros < priced.amountMicros)
-        log.warn("provider_api.charge_capped", "a charge was capped at its hold or quoted rate", {
+        log.warn("provider_api.charge_capped", "a charge was capped at its hold", {
           ...ids(job, request),
           pricedMicros: priced.amountMicros,
           heldMicros: held,
-          quotedRate: request.rate,
           chargedMicros: sold.amountMicros,
         });
       if (bought && (sold || !charged)) {
@@ -897,12 +957,7 @@ export class ProviderRunner extends DurableObject<Env> {
         });
         return this.patch(request.requestId, () => ({ receipt: undefined }));
       }
-      problem =
-        githubAccountId === null
-          ? "the workspace's GitHub installation is gone"
-          : !bought
-            ? `no cost price for ${job.provider} ${pending.usage.rate}`
-            : `no sell price for ${job.provider} ${pending.usage.rate}`;
+      problem = "the workspace's GitHub installation is gone";
     } catch (error) {
       problem = errorMessage(error);
     }
@@ -1041,7 +1096,7 @@ function capAtBound(usage: FinalUsage, bound: number | null): FinalUsage {
   return { ...facts, quantity: secondsDecimal(bound), billedSeconds: bound, settled: "capped" };
 }
 
-// A lease whose usage never turned final settles at bound B, at the rate the provider accepted.
+// A lease whose usage never turned final settles at bound B, at its price row's rate.
 function settleAtBound(
   rate: string,
   bound: number,
@@ -1065,5 +1120,18 @@ function ids(job: LabelJob, request: Pick<Request, "requestId">) {
     requestId: request.requestId,
     label: job.label,
     workspaceId: job.workspaceId,
+  };
+}
+
+// How long pricing a lease waits for the provider's price file before it refuses the lease.
+const PRICE_READ_MS = 3_000;
+
+/** What a lease asks a machine for. Every relay asks for Linux x64 today. */
+function leaseShape(job: LabelJob): LeaseShape {
+  return {
+    os: "linux",
+    arch: "x64",
+    cpus: job.cpus,
+    memoryGib: Math.round(memoryFor(job.cpus) / 1024),
   };
 }
