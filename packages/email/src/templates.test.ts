@@ -330,6 +330,30 @@ describe("templates", () => {
     expect(email.html).toContain("Open Acme pricing");
   });
 
+  it("price check answers a page that reads again in its stopped-reading conversation", () => {
+    const failed = renderPriceCheckEmail({
+      changes: [],
+      applied: [],
+      failures: [failure],
+      pricesUrl: "https://app.example/admin/prices",
+    });
+    const back = renderPriceCheckEmail({
+      changes: [],
+      applied: [],
+      failures: [],
+      recovered: [{ name: "Acme", id: "acme", consoleUrl: failure.consoleUrl }],
+      pricesUrl: "https://app.example/admin/prices",
+    });
+    expect(back.subject).toBe(`Re: ${failed.subject}`);
+    expect(back.text).toContain("reads Acme's prices again");
+    expect(back.html).toContain("Open Acme pricing");
+    expect(failed.headers).toEqual({ References: "<price-check.acme@relayrunner.dev>" });
+    expect(back.headers).toEqual({
+      "In-Reply-To": "<price-check.acme@relayrunner.dev>",
+      References: "<price-check.acme@relayrunner.dev>",
+    });
+  });
+
   it("price check separates prices that already apply from ones waiting", () => {
     const email = renderPriceCheckEmail({
       changes: [],

@@ -20,7 +20,7 @@ export const OPERATOR_ROUTES = {
   // Problems: something of ours needs an operator, so they go to both.
   "health-alert": { slack: true, email: true }, // failing crons, tasks, relays; email only for ours (health-issues.ts)
   "dead-letter-alert": { slack: true, email: true }, // webhook dead letters rising
-  "price-check": { slack: true, email: true }, // new prices, or a price page that stopped reading
+  "price-check": { slack: true, email: true }, // new prices, or a price page that stopped reading or reads again
   feedback: { slack: true, email: true }, // from the dashboard, agents and machines
   // News: nothing to do. Emailing one needs an email template for it first.
   milestone: { slack: true, email: false }, // signups, installs, firsts, Mac app, evaluations, uninstalls

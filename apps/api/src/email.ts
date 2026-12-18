@@ -17,6 +17,7 @@ import {
   renderWorkspaceProblemEmail,
   type ConnectionPlace,
   type PriceFailure,
+  type PriceRecovery,
   type RenderedEmail,
   type WorkspaceProblemEmailInput,
 } from "@relayrunner/email";
@@ -76,6 +77,7 @@ export type EmailArgs = (
         changes: PriceChange[];
         applied: PriceChange[];
         failures: PriceFailure[];
+        recovered: PriceRecovery[];
       };
     }
   | {
@@ -140,6 +142,7 @@ function render(env: Env, args: EmailArgs): RenderedEmail {
         changes: args.context.changes.map(change),
         applied: args.context.applied.map(change),
         failures: args.context.failures,
+        recovered: args.context.recovered,
         pricesUrl: `${dashboard}/admin/prices`,
       });
     }

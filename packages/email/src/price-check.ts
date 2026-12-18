@@ -16,6 +16,20 @@ export type PriceFailure = {
   consoleUrl: string;
 };
 
+/** A price page or file that reads again after it stopped reading. */
+export type PriceRecovery = {
+  name: string;
+  id: string;
+  /** The provider's Pricing page in the console. */
+  consoleUrl: string;
+};
+
+/**
+ * A stable reference shared by a provider's "stopped reading" and "read again" emails, so mail
+ * clients put the second in the same conversation as the first instead of starting a new one.
+ */
+const priceThreadId = (id: string) => `<price-check.${id}@relayrunner.dev>`;
+
 const changeLine = ({ name, price, from }: Change) => `${name}: ${price} from ${from}`;
 
 /** A failure as text lines, and as the same lines in HTML. */
@@ -49,9 +63,13 @@ export function renderPriceCheckEmail(ctx: {
   /** Changes from a provider's own price file that already apply. */
   applied: Change[];
   failures: PriceFailure[];
+  /** Pages that read again after they stopped reading. */
+  recovered?: PriceRecovery[];
   pricesUrl: string;
 }): RenderedEmail {
-  const { changes, applied, failures } = ctx;
+  const { changes, applied, failures, recovered = [] } = ctx;
+  if (!changes.length && !applied.length && !failures.length && recovered.length)
+    return renderRecoveredEmail(recovered);
   const sections: { text: string[]; html: string[] }[] = [];
   const plain = (lines: string[]) => ({ text: lines, html: lines.map(escapeHtml) });
   if (changes.length)
@@ -66,6 +84,14 @@ export function renderPriceCheckEmail(ctx: {
       plain(["Applied from the providers' own price files:", ...applied.map(changeLine)]),
     );
   sections.push(...failures.map(failureLines));
+  if (recovered.length)
+    sections.push({
+      text: [
+        "Reading again:",
+        ...recovered.map(({ name, consoleUrl }) => `${name}: ${consoleUrl}`),
+      ],
+      html: ["Reading again:", ...recovered.map(({ name, consoleUrl }) => link(consoleUrl, name))],
+    });
 
   const count = changes.length + applied.length;
   const [only] = failures.length === 1 && !count ? failures : [];
@@ -81,7 +107,7 @@ export function renderPriceCheckEmail(ctx: {
   const cta = only
     ? { url: only.consoleUrl, label: `Open ${only.name} pricing →` }
     : { url: ctx.pricesUrl, label: "Review prices →" };
-  return renderEmailCard({
+  const email = renderEmailCard({
     subject: `[prices] ${title}`,
     preheader: intro,
     eyebrow: "Prices",
@@ -97,4 +123,49 @@ export function renderPriceCheckEmail(ctx: {
     cta,
     footNoteHtml: "Internal alert for RelayRunner operators.",
   });
+  return { ...email, headers: threadHeaders([...failures, ...recovered]) };
+}
+
+/** References each provider's conversation, so its later "read again" email joins it. */
+function threadHeaders(
+  providers: { id: string }[],
+  reply = false,
+): Record<string, string> | undefined {
+  if (!providers.length) return undefined;
+  const references = providers.map(({ id }) => priceThreadId(id)).join(" ");
+  return reply && providers.length === 1
+    ? { "In-Reply-To": references, References: references }
+    : { References: references };
+}
+
+/**
+ * Only pages that read again. One page answers its "stopped reading" email: same subject after
+ * "Re:" and the same reference, so Gmail and other clients show it in that conversation.
+ */
+function renderRecoveredEmail(recovered: PriceRecovery[]): RenderedEmail {
+  const [only] = recovered.length === 1 ? recovered : [];
+  const title = only
+    ? `${only.name}'s prices read again`
+    : `${recovered.length} price pages read again`;
+  const intro = only
+    ? `The price check reads ${only.name}'s prices again, so changes there show up again.`
+    : "The price check reads these providers' prices again, so changes there show up again.";
+  const email = renderEmailCard({
+    subject: only ? `Re: [prices] ${only.name}'s prices stopped reading` : `[prices] ${title}`,
+    preheader: intro,
+    eyebrow: "Prices",
+    title,
+    bodyHtml: [
+      escapeHtml(intro),
+      ...(only
+        ? []
+        : [recovered.map(({ name, consoleUrl }) => link(consoleUrl, name)).join("<br>")]),
+    ].join("<br><br>"),
+    text: [intro, ...recovered.map(({ name, consoleUrl }) => `${name}: ${consoleUrl}`)].join(
+      "\n\n",
+    ),
+    ...(only && { cta: { url: only.consoleUrl, label: `Open ${only.name} pricing →` } }),
+    footNoteHtml: "Internal alert for RelayRunner operators.",
+  });
+  return { ...email, headers: threadHeaders(recovered, true) };
 }
