@@ -139,6 +139,19 @@ A repo can walk its own order instead of the workspace's. On the **Router** page
 
 Caps still count across the workspace, so a repo with its own order uses the same included minutes, free minutes and spend as every other repo. Owners, admins and anyone who can push to the repo can change its order. Agents can do the same by passing `repository` to `set_runner_order`, and undo it with `use_workspace_order`.
 
+## Named orders
+
+A workspace can keep orders by name, such as `lite` with only free and included steps, or `standard` with paid fallbacks. A job walks one when its relay asks for it with [`order`](/docs/reference/relay-inputs#which-runner-order):
+
+```yaml
+with:
+  order: lite
+```
+
+That job walks the named order instead of its repo's own or the workspace's, so a whole kind of job, such as low-value checks or agents' runs, can stay off paid steps without listing every free provider's label in each workflow. If the workspace has no order by that name, the relay fails with the reason instead of walking another order.
+
+Caps count across the workspace, as with a repo's own order. Owners and admins can add, change and remove named orders. Agents can do the same by passing `name` to `set_runner_order`, and remove one with `remove_runner_order`.
+
 ## Changes take effect at once
 
 A new order or size applies to the next relay. Nothing in your workflows changes.

@@ -1200,6 +1200,28 @@ describe("Router: hosted providers that can't see the repo", () => {
     });
   });
 
+  test("a relay that names an order walks it over the repo's own, and fails on a name not kept", async () => {
+    const now = Date.now();
+    await env.DB.prepare(
+      `insert into repo_runner_order (workspace_id, repository_id, repository, runner_order, updated_at) values ('w1', 2, 'acme/two', '{"steps":[{"key":"groundbox"}]}', ?1)`,
+    )
+      .bind(now)
+      .run();
+    await env.DB.prepare(
+      `insert into named_runner_order (workspace_id, name, runner_order, updated_at) values ('w1', 'lite', '{"steps":[{"key":"github"}]}', ?1)`,
+    )
+      .bind(now)
+      .run();
+    expect(await router.route({ ...groundboxJob, repositoryId: 2, order: "lite" })).toMatchObject({
+      runner: "ubuntu-latest",
+      skipped: [],
+      orderName: "lite",
+    });
+    const missing = await router.route({ ...groundboxJob, order: "free" });
+    expect(missing).toMatchObject({ runner: null, skipped: [], orderName: "free" });
+    expect(missing.runner === null && missing.reason).toContain("no runner order named `free`");
+  });
+
   test("a provider refusing jobs at its spend limit is skipped until a trial goes through", async () => {
     await env.DB.prepare(
       `update workspace set runner_order = '{"steps":[{"key":"blacksmith"},{"key":"github"}]}' where id = 'w1'`,

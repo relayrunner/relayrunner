@@ -820,6 +820,7 @@ async function routeJob(
         first: auto?.first,
         platform: auto?.platform,
         cpus: context.shape?.cpus,
+        ...(context.order && { order: context.order }),
         ...(batch && { batch: true as const }),
         ...(!counts && { uncounted: true as const }),
       }),

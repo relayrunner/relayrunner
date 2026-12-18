@@ -13,6 +13,8 @@ import {
   runnerOrderSchema,
   hasSpendLimit,
   isDisconnectable,
+  MAX_ORDER_NAME_LENGTH,
+  orderNameOf,
 } from "@relayrunner/runner-order";
 import { and, asc, count, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { type Context, Hono } from "hono";
@@ -29,10 +31,14 @@ import { canManage, requireManager } from "../auth/roles.ts";
 import { assertCanEditRepo, canEditRepo, editableRepos } from "../github/repo-access.ts";
 import { findRepo, publicRepos } from "../github/repositories.ts";
 import {
+  listNamedRunnerOrders,
   listRepoRunnerOrders,
+  namedRunnerOrder,
   presentRunnerOrder,
+  removeNamedRunnerOrder,
   removeRepoRunnerOrder,
   resolveRunnerOrder,
+  saveNamedRunnerOrder,
   saveRepoRunnerOrder,
 } from "../routing/runner-orders.ts";
 import { HOSTED_PROVIDER_IDS, type HostedProviderId } from "@relayrunner/providers";
@@ -65,7 +71,7 @@ import {
 import { log } from "../log.ts";
 import { workspaceEnterprises } from "../github/enterprise.ts";
 import { linkedProvider } from "../providers/catalog/provider-listing.ts";
-import type { AutoJobs } from "@relayrunner/api-types";
+import type { AutoJobs, ProviderDisconnect } from "@relayrunner/api-types";
 
 // Any member of the workspace in the path. Someone outside it gets a 404, so ids don't leak.
 // An agent token (agent-auth.ts) only reaches the workspaces it was granted, and changes one only
@@ -178,14 +184,21 @@ export const workspaceRoutes = new Hono<AppEnv>()
     return c.json({ runners: runner.length > 0 || cloud.length > 0, routed: routed.length > 0 });
   })
   // The workspace's runner order (#110), or with `?repo=owner/name` the order that repo's jobs walk:
-  // its own (#709), or the workspace's when it has none (`scope` says which). The workspace's also
-  // lists the repos with their own order (`ownOrders`); a repo's says whether the signed-in user may
-  // change it (`canEdit`).
+  // its own (#709), or the workspace's when it has none (`scope` says which). With `?name=lite`, the
+  // workspace's order by that name, which relays ask for with `order: lite`. The workspace's also
+  // lists the repos with their own order (`ownOrders`) and the named ones (`namedOrders`); a repo's
+  // says whether the signed-in user may change it (`canEdit`).
   // `version` changes whenever the order does: pass it back to the PUT to refuse saving over a change
   // made since.
   .get("/:id/runner-order", requireUser, requireMember, async (c) => {
     const id = c.req.param("id");
-    const repo = await orderRepo(c.var.db, id, c.req.query("repo"));
+    const target = await orderTarget(c.var.db, id, c.req.query("repo"), c.req.query("name"));
+    if (target.name) {
+      const order = await namedRunnerOrder(c.var.db, id, target.name);
+      if (!order) throw noOrderNamed(target.name);
+      return c.json({ ...(await presentRunnerOrder(order)), canEdit: canManage(c.var.role) });
+    }
+    const { repo } = target;
     if (repo) {
       const [order, canEdit] = await Promise.all([
         resolveRunnerOrder(c.var.db, id, repo.id).then(presentRunnerOrder),
@@ -193,18 +206,21 @@ export const workspaceRoutes = new Hono<AppEnv>()
       ]);
       return c.json({ ...order, repository: repo.fullName, repositoryId: repo.id, canEdit });
     }
-    const [order, ownOrders] = await Promise.all([
+    const [order, ownOrders, namedOrders] = await Promise.all([
       resolveRunnerOrder(c.var.db, id).then(presentRunnerOrder),
       listRepoRunnerOrders(c.var.db, id),
+      listNamedRunnerOrders(c.var.db, id),
     ]);
-    return c.json({ ...order, ownOrders });
+    return c.json({ ...order, ownOrders, namedOrders });
   })
   // Saves the workspace's order, which repos with their own keep theirs through, or with `?repo=` gives
-  // that repo its own. The workspace's: owners and admins; a repo's: they too, and anyone who can push
-  // to the repo. Members can read either. Answers the new order and the one it replaced.
+  // that repo its own, or with `?name=` adds or replaces a named order. The workspace's and named
+  // ones: owners and admins; a repo's: they too, and anyone who can push to the repo. Members can
+  // read any. Answers the new order and the one it replaced (null for a new named order).
   .put("/:id/runner-order", requireUser, requireMember, async (c) => {
     const id = c.req.param("id");
-    const repo = await orderRepo(c.var.db, id, c.req.query("repo"));
+    const target = await orderTarget(c.var.db, id, c.req.query("repo"), c.req.query("name"));
+    const { repo, name } = target;
     await assertCanChangeOrder(c, repo);
     const parsed = runnerOrderBody.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
@@ -215,37 +231,69 @@ export const workspaceRoutes = new Hono<AppEnv>()
       });
     }
     const { version, ...order } = parsed.data;
-    const previous = await presentRunnerOrder(await resolveRunnerOrder(c.var.db, id, repo?.id));
-    if (version !== undefined && version !== previous.version) {
+    const replaced = name
+      ? await namedRunnerOrder(c.var.db, id, name)
+      : await resolveRunnerOrder(c.var.db, id, repo?.id);
+    const previous = replaced && (await presentRunnerOrder(replaced));
+    // A named order that doesn't exist yet has no version to compare.
+    if (version !== undefined && version !== (previous?.version ?? "new")) {
       throw new AppError("RUNNER_ORDER_CHANGED");
     }
+    if (name && !previous) await assertRoomForNamedOrder(c.var.db, id);
     const stored = JSON.stringify(order);
-    const scope = repo ? "repository" : "workspace";
+    const scope = name ? "named" : repo ? "repository" : "workspace";
     await changeSetting(c, id, {
       // A repo taking the workspace's steps as its own is still a change.
-      previous: { scope: previous.scope, order: previous.order },
+      previous: previous && { scope: previous.scope, order: previous.order },
       next: { scope, order },
       write: () =>
-        repo
-          ? saveRepoRunnerOrder(c.var.db, id, repo, stored, c.var.user!.id)
-          : setWorkspace(c.var.db, id, { runnerOrder: stored }),
+        name
+          ? saveNamedRunnerOrder(c.var.db, id, name, stored, c.var.user!.id)
+          : repo
+            ? saveRepoRunnerOrder(c.var.db, id, repo, stored, c.var.user!.id)
+            : setWorkspace(c.var.db, id, { runnerOrder: stored }),
       event: {
         type: "settings.runner_order",
-        data: { steps: order.steps, ...(repo && { repository: repo.fullName }) },
+        data: {
+          steps: order.steps,
+          ...(repo && { repository: repo.fullName }),
+          ...(name && { name }),
+        },
       },
     });
     return c.json({
-      ...(await presentRunnerOrder({ order, scope, stored })),
+      ...(await presentRunnerOrder({ order, scope, stored, ...(name && { name }) })),
       ...(repo && { repository: repo.fullName }),
-      previous: previous.order,
+      previous: previous?.order ?? null,
     });
   })
-  // Puts `?repo=` back on the workspace's order. The same people as saving the repo's order. Answers
-  // the order the repo walks now and the one it had.
+  // Puts `?repo=` back on the workspace's order, or removes the order `?name=`, whose relays then
+  // fail until it's added again. The same people as saving it. Answers the order the repo walks now
+  // and the one it had, or the named order that went.
   .delete("/:id/runner-order", requireUser, requireMember, async (c) => {
     const id = c.req.param("id");
-    const repo = await orderRepo(c.var.db, id, c.req.query("repo"));
-    if (!repo) throw new AppError("INVALID_REQUEST", { message: "Say which repo with ?repo=." });
+    const { repo, name } = await orderTarget(
+      c.var.db,
+      id,
+      c.req.query("repo"),
+      c.req.query("name"),
+    );
+    if (name) {
+      await assertCanChangeOrder(c);
+      const previous = await namedRunnerOrder(c.var.db, id, name);
+      if (!previous) throw noOrderNamed(name);
+      await changeSetting(c, id, {
+        previous: previous.order,
+        next: null,
+        write: () => removeNamedRunnerOrder(c.var.db, id, name),
+        event: { type: "settings.runner_order_removed", data: { name } },
+      });
+      return c.json({ name, previous: previous.order });
+    }
+    if (!repo)
+      throw new AppError("INVALID_REQUEST", {
+        message: "Say which repo with ?repo=, or which named order with ?name=.",
+      });
     await assertCanChangeOrder(c, repo);
     const previous = await resolveRunnerOrder(c.var.db, id, repo.id);
     await changeSetting(c, id, {
@@ -573,16 +621,14 @@ export const workspaceRoutes = new Hono<AppEnv>()
       const { plan, done } = await disconnect(c.env, c.var.db, id, provider, c.var.user!.id);
       if (!done)
         throw new AppError("PROVIDER_LAST_STEP", {
-          details: {
-            orders: plan.orders.filter((order) => order.lastOn).map((order) => order.repository),
-          },
+          details: ordersOf(plan.orders.filter((order) => order.lastOn)),
         });
       if (plan.orders.length > 0 || plan.firstJobs > 0 || plan.account)
         await recordChange(c, id, {
           type: "settings.provider_disconnected",
           data: {
             provider,
-            orders: plan.orders.map((order) => order.repository),
+            ...ordersOf(plan.orders),
             firstJobs: plan.firstJobs,
             account: plan.account,
           },
@@ -687,16 +733,55 @@ function setWorkspace(
   return db.update(schema.workspace).set(values).where(eq(schema.workspace.id, workspaceId));
 }
 
-// The repo a runner order request names with `?repo=owner/name` (any case), among the workspace's,
-// or undefined when it names none.
-async function orderRepo(db: Db, workspaceId: string, name: string | undefined) {
-  if (!name) return undefined;
-  const found = await findRepo(db, { workspaceId }, name);
-  if (!found) throw new AppError("NOT_FOUND", { message: `No repo ${name} in this workspace.` });
-  return found;
+// The order a runner order request is for: a repo with `?repo=owner/name` (any case), among the
+// workspace's, a named order with `?name=`, or the workspace's when it gives neither.
+async function orderTarget(
+  db: Db,
+  workspaceId: string,
+  repoName: string | undefined,
+  orderName: string | undefined,
+): Promise<{ repo?: NonNullable<Awaited<ReturnType<typeof findRepo>>>; name?: string }> {
+  if (repoName && orderName)
+    throw new AppError("INVALID_REQUEST", { message: "Give ?repo= or ?name=, not both." });
+  if (orderName) {
+    const name = orderNameOf(orderName);
+    if (!name)
+      throw new AppError("INVALID_REQUEST", {
+        message: `An order's name is lowercase letters, digits and hyphens, at most ${MAX_ORDER_NAME_LENGTH} long, such as lite.`,
+      });
+    return { name };
+  }
+  if (!repoName) return {};
+  const found = await findRepo(db, { workspaceId }, repoName);
+  if (!found)
+    throw new AppError("NOT_FOUND", { message: `No repo ${repoName} in this workspace.` });
+  return { repo: found };
 }
 
-// The workspace's order is owners' and admins'. A repo's is theirs too, and anyone's who can push to
+const noOrderNamed = (name: string) =>
+  new AppError("NOT_FOUND", { message: `No runner order named ${name} in this workspace.` });
+
+// Named orders a workspace can keep: enough for tiers of jobs, few enough to read on one page.
+const MAX_NAMED_ORDERS = 20;
+
+async function assertRoomForNamedOrder(db: Db, workspaceId: string) {
+  if ((await listNamedRunnerOrders(db, workspaceId)).length >= MAX_NAMED_ORDERS)
+    throw new AppError("INVALID_REQUEST", {
+      message: `A workspace can keep ${MAX_NAMED_ORDERS} named orders. Remove one first.`,
+    });
+}
+
+// The orders a provider's disconnect changed, for Activity: the workspace's (null) and repos' own
+// in `orders`, named ones in `names`.
+function ordersOf(orders: ProviderDisconnect["orders"]) {
+  const names = orders.flatMap((order) => (order.name ? [order.name] : []));
+  return {
+    orders: orders.filter((order) => !order.name).map((order) => order.repository),
+    ...(names.length > 0 && { names }),
+  };
+}
+
+// The workspace's order and named ones are owners' and admins'. A repo's is theirs too, and anyone's who can push to
 // the repo, like its jobs' sizes: they could set its runners in the workflow files anyway.
 function assertCanChangeOrder(c: Context<AppEnv>, repo?: { id: number; fullName: string }) {
   if (repo) return assertCanEditRepo(c, repo, "its runner order");

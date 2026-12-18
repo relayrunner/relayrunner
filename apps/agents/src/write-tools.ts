@@ -15,6 +15,7 @@ import {
   answer,
   cloudArg,
   findNamed,
+  orderNameArg,
   repositoryArg,
   type ToolContext,
   workspaceArg,
@@ -102,11 +103,14 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
     "set_runner_order",
     {
       title: "Set runner order",
-      description: `Replaces the workspace's runner order with \`steps\`, top to bottom, or with \`repository\` gives that repository its own order (repositories with their own keep it when the workspace's changes). Read it first with get_runner_order (with the same \`repository\`) and pass its \`version\`: if someone changed it since, this fails and you read it again. A provider left out never gets jobs. Answers the new order, its version and the previous order. The workspace's order needs an owner or admin; a repository's, also anyone who can push to it. ${ALLOW_CHANGES}`,
+      description: `Replaces the workspace's runner order with \`steps\`, top to bottom, or with \`repository\` gives that repository its own order (repositories with their own keep it when the workspace's changes), or with \`name\` adds or replaces a named order, which relays ask for with \`order: <name>\`. Read it first with get_runner_order (with the same \`repository\` or \`name\`) and pass its \`version\`, or 'new' for a named order that doesn't exist yet: if someone changed it since, this fails and you read it again. A provider left out never gets jobs. Answers the new order, its version and the previous order. The workspace's order and named ones need an owner or admin; a repository's, also anyone who can push to it. ${ALLOW_CHANGES}`,
       inputSchema: z.object({
         workspace: workspaceArg,
         repository: repositoryArg,
-        version: z.string().describe("The version get_runner_order answered."),
+        name: orderNameArg,
+        version: z
+          .string()
+          .describe("The version get_runner_order answered, or 'new' for a new named order."),
         steps: z
           .array(runnerStepSchema)
           .min(1)
@@ -116,9 +120,26 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
       }),
       annotations: CHANGES,
     },
-    ({ workspace, repository, version, steps }) =>
+    ({ workspace, repository, name, version, steps }) =>
       answer(async () => {
-        return put(workspace, "runner-order", { steps, version }, { repo: repository });
+        return put(workspace, "runner-order", { steps, version }, { repo: repository, name });
+      }),
+  );
+
+  server.registerTool(
+    "remove_runner_order",
+    {
+      title: "Remove a named order",
+      description: `Removes one of the workspace's named runner orders. Relays that ask for it with \`order: <name>\` fail from then on, until it's added again (set_runner_order with \`name\`). Read it first with get_runner_order and tell the person. Owners and admins. Answers the order that went. ${ALLOW_CHANGES}`,
+      inputSchema: z.object({
+        workspace: workspaceArg,
+        name: z.string().describe("The named order, such as 'lite'."),
+      }),
+      annotations: CHANGES,
+    },
+    ({ workspace, name }) =>
+      answer(async () => {
+        return request(route(workspace, "runner-order"), { method: "DELETE", query: { name } });
       }),
   );
 

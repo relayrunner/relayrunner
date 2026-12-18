@@ -2,29 +2,70 @@
 // (src/durable-objects/router.ts) and the order routes (src/routes/workspaces.ts) alike.
 //
 // Each workspace has an order, workspace.runner_order, and a repository can have its own
-// (repo_runner_order, #709): a full copy its jobs walk instead. Caps don't depend on the order:
+// (repo_runner_order, #709): a full copy its jobs walk instead. A workspace can also keep orders by
+// name (named_runner_order), which a relay asks for with `order: <name>`; that job walks the named
+// order whatever its repository's. Caps don't depend on the order:
 // GitHub minutes and provider spend are counted per GitHub account, and free minutes per
 // workspace, so a repository with its own order shares them with the rest of the workspace.
 import { minutesLimitOf, readRunnerOrder, type RunnerOrder } from "@relayrunner/runner-order";
 import { and, asc, eq, inArray } from "drizzle-orm";
-import { type Db, schema } from "../db/index.ts";
+import { type Db, isMissingTable, schema } from "../db/index.ts";
 import { sha256Hex } from "../machines/machines.ts";
 
-/** Where an order came from: the workspace's, or the repository's own. */
-export type RunnerOrderScope = "workspace" | "repository";
+/** Where an order came from: the workspace's, the repository's own, or one kept by name. */
+export type RunnerOrderScope = "workspace" | "repository" | "named";
 
 export interface ResolvedRunnerOrder {
   order: RunnerOrder;
   scope: RunnerOrderScope;
   // The order as saved, or null when nobody saved one and the default applies.
   stored: string | null;
+  // A named order's name.
+  name?: string;
+}
+
+/** A job's ask for a named order the workspace doesn't have. Its relay fails. */
+export interface MissingRunnerOrder {
+  missing: string;
 }
 
 const own = schema.repoRunnerOrder;
+const named = schema.namedRunnerOrder;
 
 /**
- * The order a repository's jobs walk: its own if it has one, else the workspace's. The
- * workspace's when no repository is given.
+ * The order a job walks: the named order its relay asked for (`order: <name>`), or else its
+ * repository's own, or else the workspace's. `{ missing }` when it asked for a name the workspace
+ * doesn't have, since walking another order could put its jobs where they were kept from.
+ */
+export async function jobRunnerOrder(
+  db: Db,
+  workspaceId: string,
+  repositoryId: number,
+  name?: string | null,
+): Promise<ResolvedRunnerOrder | MissingRunnerOrder> {
+  if (!name) return resolveRunnerOrder(db, workspaceId, repositoryId);
+  return (await namedRunnerOrder(db, workspaceId, name)) ?? { missing: name };
+}
+
+/** A named order, or null when the workspace has none by that name. */
+export async function namedRunnerOrder(
+  db: Db,
+  workspaceId: string,
+  name: string,
+): Promise<ResolvedRunnerOrder | null> {
+  const [row] = await db
+    .select({ order: named.runnerOrder })
+    .from(named)
+    .where(and(eq(named.workspaceId, workspaceId), eq(named.name, name)))
+    .limit(1);
+  return row
+    ? { order: readRunnerOrder(row.order), scope: "named", stored: row.order, name }
+    : null;
+}
+
+/**
+ * The order a repository's jobs walk when their relay names none: its own if it has one, else the
+ * workspace's. The workspace's when no repository is given.
  */
 export async function resolveRunnerOrder(
   db: Db,
@@ -57,11 +98,17 @@ export async function resolveRunnerOrder(
  * own order hashes differently from the same steps inherited, so giving a repository its own order
  * changes its version.
  */
-export async function presentRunnerOrder({ order, scope, stored }: ResolvedRunnerOrder) {
-  const hashed = scope === "repository" ? `repository:${stored}` : stored;
+export async function presentRunnerOrder({ order, scope, stored, name }: ResolvedRunnerOrder) {
+  const hashed =
+    scope === "repository"
+      ? `repository:${stored}`
+      : scope === "named"
+        ? `named:${name}:${stored}`
+        : stored;
   return {
     order,
     scope,
+    ...(name && { name }),
     isDefault: !stored,
     version: hashed ? (await sha256Hex(hashed)).slice(0, 16) : "default",
   };
@@ -103,6 +150,35 @@ export function removeRepoRunnerOrder(db: Db, workspaceId: string, repositoryId:
     .where(and(eq(own.workspaceId, workspaceId), eq(own.repositoryId, repositoryId)));
 }
 
+/** The workspace's named orders, by name. */
+export function listNamedRunnerOrders(db: Db, workspaceId: string) {
+  return db
+    .select({ name: named.name })
+    .from(named)
+    .where(eq(named.workspaceId, workspaceId))
+    .orderBy(asc(named.name));
+}
+
+/** Adds a named order, or replaces the one by that name. */
+export function saveNamedRunnerOrder(
+  db: Db,
+  workspaceId: string,
+  name: string,
+  stored: string,
+  userId: string,
+) {
+  const values = { runnerOrder: stored, updatedBy: userId, updatedAt: new Date() };
+  return db
+    .insert(named)
+    .values({ workspaceId, name, ...values })
+    .onConflictDoUpdate({ target: [named.workspaceId, named.name], set: values });
+}
+
+/** Removes a named order. Relays that ask for it fail from then on. */
+export function removeNamedRunnerOrder(db: Db, workspaceId: string, name: string) {
+  return db.delete(named).where(and(eq(named.workspaceId, workspaceId), eq(named.name, name)));
+}
+
 /** Whether a stored order has a GitHub step that's on with a minutes limit. */
 const limitsGitHubMinutes = (stored: string | null) =>
   readRunnerOrder(stored).steps.some(
@@ -110,12 +186,12 @@ const limitsGitHubMinutes = (stored: string | null) =>
   );
 
 /**
- * The workspaces, of those given, whose order or any repository's own limits the GitHub step's
- * minutes. Callers pass the few workspaces whose GitHub minutes can't be read.
+ * The workspaces, of those given, whose order, any repository's own or any named one limits the
+ * GitHub step's minutes. Callers pass the few workspaces whose GitHub minutes can't be read.
  */
 export async function workspacesLimitingGitHubMinutes(db: Db, workspaceIds: string[]) {
   if (!workspaceIds.length) return new Set<string>();
-  const [workspaces, repos] = await Promise.all([
+  const [workspaces, repos, names] = await Promise.all([
     db
       .select({ id: schema.workspace.id, order: schema.workspace.runnerOrder })
       .from(schema.workspace)
@@ -124,8 +200,19 @@ export async function workspacesLimitingGitHubMinutes(db: Db, workspaceIds: stri
       .select({ id: own.workspaceId, order: own.runnerOrder })
       .from(own)
       .where(inArray(own.workspaceId, workspaceIds)),
+    db
+      .select({ id: named.workspaceId, order: named.runnerOrder })
+      .from(named)
+      .where(inArray(named.workspaceId, workspaceIds))
+      // Until its migration has run, no workspace has a named order.
+      .catch((error: unknown) => {
+        if (isMissingTable(error)) return [];
+        throw error;
+      }),
   ]);
   return new Set(
-    [...workspaces, ...repos].filter((row) => limitsGitHubMinutes(row.order)).map((row) => row.id),
+    [...workspaces, ...repos, ...names]
+      .filter((row) => limitsGitHubMinutes(row.order))
+      .map((row) => row.id),
   );
 }

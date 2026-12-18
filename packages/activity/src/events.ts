@@ -354,6 +354,9 @@ export const RouteWalk = z.object({
   notInOrder: z.array(z.enum(RUNNER_KEYS)),
   // The walk was the repo's own runner order, not the workspace's (#709).
   ownOrder: z.literal(true).optional(),
+  // The named runner order the relay asked for with `order`. With no steps walked, the workspace
+  // had no order by that name.
+  orderName: z.string().optional(),
   ...relayInputsShape(),
 });
 export type RouteWalk = z.infer<typeof RouteWalk>;
@@ -422,19 +425,24 @@ export const ActivityEvent = z.discriminatedUnion("type", [
   }),
   // Someone changed a routing setting on the Router page or through an agent (`via`). Each holds the
   // new value. Actor: that person.
-  // The workspace's runner order, or one repo's own (`repository`, #709).
+  // The workspace's runner order, one repo's own (`repository`, #709), or a named one (`name`).
   z.object({
     type: z.literal("settings.runner_order"),
     data: z.object({
       ...changeData,
       steps: z.array(runnerStepSchema),
       repository: z.string().optional(),
+      name: z.string().optional(),
     }),
   }),
-  // A repo went back to the workspace's runner order.
+  // A repo went back to the workspace's runner order (`repository`), or a named order went (`name`).
   z.object({
     type: z.literal("settings.runner_order_removed"),
-    data: z.object({ ...changeData, repository: z.string() }),
+    data: z.object({
+      ...changeData,
+      repository: z.string().optional(),
+      name: z.string().optional(),
+    }),
   }),
   // The size, in vCPUs, of auto jobs with no size of their own.
   z.object({
@@ -486,7 +494,10 @@ export const ActivityEvent = z.discriminatedUnion("type", [
     data: z.object({
       ...changeData,
       provider: z.string(),
+      // The workspace's order (null) and repos' own, by repository.
       orders: z.array(z.string().nullable()),
+      // Named orders, by name.
+      names: z.array(z.string()).optional(),
       firstJobs: z.number(),
       account: z.boolean(),
     }),

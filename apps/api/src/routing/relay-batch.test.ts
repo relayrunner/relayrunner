@@ -54,6 +54,25 @@ describe("relayBatch", () => {
     expect(jobContext(ctx, test!.inputs)).toMatchObject({ github: [], machine: [] });
   });
 
+  test("an entry walks its relay's named order unless it names its own", () => {
+    const ctx = {
+      ...withJobs("x"),
+      inputs: {
+        t: 2,
+        d: [
+          { k: "jobs", v: "x" },
+          { k: "order", v: " Lite " },
+        ],
+      },
+    };
+    const batch = relayBatch(withJobs("test: auto\nbig: { order: standard }"));
+    if (!batch || "error" in batch) throw new Error("expected entries");
+    const [test, big] = batch.entries;
+    expect(jobContext(ctx, test!.inputs)?.order).toBe("lite");
+    expect(jobContext(ctx, big!.inputs)?.order).toBe("standard");
+    expect(jobContext(withJobs("x"), test!.inputs)?.order).toBeUndefined();
+  });
+
   test("says what's wrong with `jobs` it can't use", () => {
     const error = (jobs: string) => {
       const batch = relayBatch(withJobs(jobs));

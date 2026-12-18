@@ -65,6 +65,9 @@ export async function recordPick(db: Db, pick: PickRecord) {
             skipped: decision.skipped,
             notInOrder: decision.notInOrder,
             ownOrder: Boolean(decision.ownOrder),
+            // Left out when the relay asked for no named order, so a pick before the column's
+            // migration still saves.
+            ...(decision.orderName && { orderName: decision.orderName }),
             machine: context.machine,
             github: context.github,
             hosted: hostedInputs(context),
@@ -110,6 +113,7 @@ function walkOf(decision: RouteDecision, context: JobContext): RouteWalk {
     skipped: decision.skipped,
     notInOrder: decision.notInOrder,
     ...(decision.ownOrder && { ownOrder: true }),
+    ...(decision.orderName && { orderName: decision.orderName }),
     ...relayInputs(context),
   };
 }
@@ -190,6 +194,7 @@ export async function picksForJobs(db: Db, jobs: PickJob[]): Promise<Map<string,
       skipped: best.skipped,
       notInOrder: best.notInOrder,
       ...(best.ownOrder && { ownOrder: true }),
+      ...(best.orderName && { orderName: best.orderName }),
       machine: best.machine,
       github: best.github,
       ...best.hosted,
@@ -230,6 +235,7 @@ export async function earlierPick(db: Db, job: JobKey & { label: string }) {
       startedByLogin: table.startedByLogin,
       triggeredById: table.triggeredById,
       triggeredByLogin: table.triggeredByLogin,
+      orderName: table.orderName,
     })
     .from(table)
     .where(
@@ -248,6 +254,7 @@ export async function earlierPick(db: Db, job: JobKey & { label: string }) {
     inputs: relayInputs({ machine: row.machine, github: row.github, ...row.hosted }),
     startedBy: actor(row.startedById, row.startedByLogin),
     triggeredBy: actor(row.triggeredById, row.triggeredByLogin),
+    orderName: row.orderName,
   };
 }
 

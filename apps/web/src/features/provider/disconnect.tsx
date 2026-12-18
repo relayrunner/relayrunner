@@ -23,11 +23,14 @@ import { Row } from "./row";
  * The orders a provider's steps are in, by repository (null for the workspace's): "the runner
  * order and 2 repos' own orders". Activity says the same.
  */
-export function ordersText(repositories: (string | null)[]) {
+export function ordersText(repositories: (string | null)[], names: string[] = []) {
   const repos = repositories.filter((repo) => repo !== null).length;
   return [
     ...(repositories.includes(null) ? ["the runner order"] : []),
     ...(repos > 0 ? [repos === 1 ? "1 repo's own order" : `${repos} repos' own orders`] : []),
+    ...(names.length > 0
+      ? [names.length === 1 ? `the ${names[0]} order` : `${names.length} named orders`]
+      : []),
   ].join(" and ");
 }
 
@@ -118,7 +121,10 @@ function DisconnectDialog({
   const changes = plan && [
     ...(plan.orders.length
       ? [
-          `Its steps leave ${ordersText(plan.orders.map((o) => o.repository))}, so the Router stops sending it jobs.`,
+          `Its steps leave ${ordersText(
+            plan.orders.filter((o) => !o.name).map((o) => o.repository),
+            plan.orders.flatMap((o) => (o.name ? [o.name] : [])),
+          )}, so the Router stops sending it jobs.`,
         ]
       : []),
     ...(plan.firstJobs
@@ -185,7 +191,11 @@ function DisconnectDialog({
                 {name} is the only step turned on in{" "}
                 {blocked
                   .map((order) =>
-                    order.repository ? `${order.repository}'s own order` : "the runner order",
+                    order.name
+                      ? `the ${order.name} order`
+                      : order.repository
+                        ? `${order.repository}'s own order`
+                        : "the runner order",
                   )
                   .join(", ")}
                 . Add or turn on another step there first.
