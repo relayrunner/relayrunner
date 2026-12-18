@@ -83,7 +83,8 @@ export const NOTIFICATION_TYPES = {
     on: false,
     workspace: false,
     label: "Failing tasks",
-    description: "When our own background work keeps failing and needs a fix.",
+    description:
+      "When our own background work keeps failing and needs a fix, and when it works again.",
   },
   "price-check": {
     operator: true,

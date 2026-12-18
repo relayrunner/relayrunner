@@ -10,7 +10,7 @@ export {
 export { renderFeedbackEmail } from "./feedback.ts";
 export { renderFeedbackReplyEmail } from "./feedback-reply.ts";
 export { renderDeadLetterAlertEmail } from "./dead-letter-alert.ts";
-export { renderHealthAlertEmail } from "./health-alert.ts";
+export { renderHealthAlertEmail, type HealthLine } from "./health-alert.ts";
 export {
   githubMinutesFix,
   isUnreadReason,

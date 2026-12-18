@@ -241,13 +241,15 @@ export async function checkPrices(
   const recovered: PriceRecovery[] = [];
   for (const { provider, url, error } of results.filter(listed)) {
     const last = lastChecks.find((check) => check.provider === provider);
+    // News only when it changed: stopped reading, or reads again.
+    const wasFailing = Boolean(last?.error);
+    if (wasFailing === (error !== null)) continue;
     const consoleUrl = `${dashboard}/provider/${encodeURIComponent(provider)}/pricing`;
     const name = providerName(provider);
     if (error === null) {
-      if (last?.error) recovered.push({ name, id: provider, consoleUrl });
+      recovered.push({ name, id: provider, consoleUrl });
       continue;
     }
-    if (last?.error) continue;
     // Only a page that read last time is news, so the last check is when it last read.
     const lastRead = last
       ? `${last.checkedAt.toISOString().slice(0, 16).replace("T", " ")} UTC`
@@ -255,12 +257,25 @@ export async function checkPrices(
     failures.push({ name, id: provider, url, error, lastRead, consoleUrl });
   }
   if (changes.length || autoApplied.length || failures.length || recovered.length) {
+    const news = changes.length || autoApplied.length || failures.length;
     await notifyOperators(env, {
+      kind: "price-check",
       slack: priceCheckSlack(dashboard, changes, autoApplied, failures, recovered),
-      email: {
-        template: "price-check",
-        context: { changes, applied: autoApplied, failures, recovered },
-      },
+      emails: [
+        ...(news
+          ? [
+              {
+                template: "price-check" as const,
+                context: { changes, applied: autoApplied, failures },
+              },
+            ]
+          : []),
+        // One each, so each answers its own "stopped reading" conversation.
+        ...recovered.map((page) => ({
+          template: "price-check" as const,
+          context: { recovered: page },
+        })),
+      ],
     });
   }
   return results;

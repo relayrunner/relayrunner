@@ -139,12 +139,44 @@ describe("templates", () => {
     expect(email.text).toContain("https://app.example/admin/webhooks");
   });
 
-  it("health alert shows the lines it's given", () => {
+  const cronLine = (text: string) => ({
+    key: "cron:syncRunnerReleases",
+    name: "The syncRunnerReleases cron task",
+    text,
+  });
+
+  it("health alert names one failing thing and shows its line", () => {
     const email = renderHealthAlertEmail({
-      lines: ["The syncRunnerReleases cron task failed 3 times in a row over 30 minutes: 403"],
+      lines: [
+        cronLine("The syncRunnerReleases cron task failed 3 times in a row over 30 minutes: 403"),
+      ],
     });
-    expect(email.subject).toBe("[health] 1 thing keeps failing");
+    expect(email.subject).toBe("[health] The syncRunnerReleases cron task keeps failing");
     expect(email.text).toContain("syncRunnerReleases cron task failed 3 times in a row");
+    expect(email.headers).toEqual({
+      References: "<health.cron.syncRunnerReleases@relayrunner.dev>",
+    });
+  });
+
+  it("health alert counts several failing things", () => {
+    const email = renderHealthAlertEmail({
+      lines: [cronLine("a"), { key: "relays:unclaimed", name: "Claiming relay jobs", text: "b" }],
+    });
+    expect(email.subject).toBe("[health] 2 things keep failing");
+    expect(email.headers?.References).toContain("<health.relays.unclaimed@relayrunner.dev>");
+  });
+
+  it("health alert answers the failing email when it works again", () => {
+    const failing = renderHealthAlertEmail({ lines: [cronLine("failed")] });
+    const back = renderHealthAlertEmail({
+      cleared: cronLine("The syncRunnerReleases cron task works again, after 2 hours of failures."),
+    });
+    expect(back.subject).toBe(`Re: ${failing.subject}`);
+    expect(back.text).toContain("works again, after 2 hours");
+    expect(back.headers).toEqual({
+      "In-Reply-To": "<health.cron.syncRunnerReleases@relayrunner.dev>",
+      References: "<health.cron.syncRunnerReleases@relayrunner.dev>",
+    });
   });
 
   it("integration problem names the provider and links to its fix, escaping the workspace", () => {
@@ -338,11 +370,7 @@ describe("templates", () => {
       pricesUrl: "https://app.example/admin/prices",
     });
     const back = renderPriceCheckEmail({
-      changes: [],
-      applied: [],
-      failures: [],
-      recovered: [{ name: "Acme", id: "acme", consoleUrl: failure.consoleUrl }],
-      pricesUrl: "https://app.example/admin/prices",
+      recovered: { name: "Acme", id: "acme", consoleUrl: failure.consoleUrl },
     });
     expect(back.subject).toBe(`Re: ${failed.subject}`);
     expect(back.text).toContain("reads Acme's prices again");
