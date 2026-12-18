@@ -1,5 +1,11 @@
 # relayrunner
 
+## 0.39.0
+
+### Minor Changes
+
+- b3f35d8: `relayrunner order set` and `order reset` take `--json` with `--yes`: they save without a prompt and print only the order the API saved, as JSON in the same shape `order --json` reads.
+
 ## 0.38.1
 
 ### Patch Changes
