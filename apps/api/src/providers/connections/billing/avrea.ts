@@ -136,6 +136,31 @@ function avreaMonth(usage: AvreaCurrentUsage): DailyUsage[] {
   return [row(MONTH_TOTAL_UNIT), row(ACCOUNT_MONTH_UNIT)];
 }
 
+/** Avrea's free-tier minutes this billing period, as its connection reports them. */
+export interface AvreaFreeMinutes {
+  total: number;
+  used: number;
+  periodStart: string | null;
+}
+
+/** The free-tier minutes in an Avrea usage answer, or null when it doesn't say. */
+export function freeMinutesOf(usage: AvreaCurrentUsage): AvreaFreeMinutes | null {
+  const total = num(usage.free_tier_minutes_total);
+  const left = num(usage.free_tier_minutes_remaining);
+  if (total === null || left === null || total <= 0) return null;
+  const start = date(usage.period_start);
+  return {
+    total,
+    used: Math.max(0, total - left),
+    periodStart: start ? start.toISOString() : null,
+  };
+}
+
+/** Avrea's free-tier minutes right now, read live, for the Router's Avrea step. */
+export async function avreaFreeMinutes(ctx: AdapterContext) {
+  return freeMinutesOf(await currentUsage(ctx));
+}
+
 export const avrea: BillingAdapter = {
   async verify(ctx) {
     // Reading the usage proves the token has the grant. Avrea names no account to a service token.
