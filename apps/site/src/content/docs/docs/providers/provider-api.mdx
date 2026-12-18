@@ -38,27 +38,23 @@ If you can't take a lease, answer with an error. The job moves on to the next st
 
 ## Starting a lease
 
-RelayRunner sends the shape the job needs and the runner to start. `{base}` is your API's base URL, such as `https://api.example.com/v1`:
+RelayRunner sends the shape the job needs and the runner to start, with the lease id as its `Idempotency-Key` header. `{base}` is your API's base URL, such as `https://api.example.com/v1`:
 
-```sh title="Request" frame="code"
-curl -X POST {base}/runners \
-  -H "Authorization: Bearer <key>" \
-  -H "Idempotency-Key: lse-01jfb3xq7m9k2c4d6e8g0h1j2k" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "lease_id": "lse-01jfb3xq7m9k2c4d6e8g0h1j2k",
-    "customer": "cus-7f2a9c41d0b3e8a51c6f0d92",
-    "shape": {
-      "os": "linux",
-      "arch": "x64",
-      "image": "ubuntu-24.04",
-      "cpus": 4,
-      "memory_gib": 8
-    },
-    "github": { "repository": "acme/api", "jit_config": "eyJydW5uZXIiOn..." },
-    "expires_at": "2026-12-16T18:09:11Z",
-    "max_runtime_seconds": 3600
-  }'
+```json title="POST {base}/runners"
+{
+  "lease_id": "lse-01jfb3xq7m9k2c4d6e8g0h1j2k",
+  "customer": "cus-7f2a9c41d0b3e8a51c6f0d92",
+  "shape": {
+    "os": "linux",
+    "arch": "x64",
+    "image": "ubuntu-24.04",
+    "cpus": 4,
+    "memory_gib": 8
+  },
+  "github": { "repository": "acme/api", "jit_config": "eyJydW5uZXIiOn..." },
+  "expires_at": "2026-12-16T18:09:11Z",
+  "max_runtime_seconds": 3600
+}
 ```
 
 ```json title="Response · 202"
@@ -77,12 +73,7 @@ Accepting a lease means you agree to its terms: you serve the shape asked for, a
 
 ## Reporting usage
 
-Once the job is done, you report what the lease used as quantities. RelayRunner does the pricing:
-
-```sh title="Request" frame="code"
-curl {base}/runners/lse-01jfb3xq7m9k2c4d6e8g0h1j2k/usage \
-  -H "Authorization: Bearer <key>"
-```
+Once the job is done, you report what the lease used as quantities, and RelayRunner does the pricing. RelayRunner asks with `GET {base}/runners/lse-01jfb3xq7m9k2c4d6e8g0h1j2k/usage`:
 
 ```json title="Response · 200"
 {
