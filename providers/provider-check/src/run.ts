@@ -42,7 +42,7 @@ function cheapestFit(routed: Row[], shape: Record<string, unknown>): Row | null 
   const fitting = routed.filter((r) => r.item === "machine" && r.tier === null && fits(r, shape));
   if (fitting.length === 0) return null;
   return fitting.reduce((best, r) =>
-    perSecond(r) < perSecond(best) || (perSecond(r) === perSecond(best) && r.rate < best.rate)
+    perSecond(r) < perSecond(best) || (perSecond(r) === perSecond(best) && r.key < best.key)
       ? r
       : best,
   );
@@ -128,9 +128,9 @@ export async function run(options: Options): Promise<Report> {
       fail(
         `no row RelayRunner can route${read.unrouted.length ? `:\n       ${read.unrouted.join("\n       ")}` : ""}`,
       );
-    row = pickRow(routed, options.rate);
-    if (!row) fail(`--rate ${options.rate} isn't a routed row in the price file`);
-    if (read.unrouted.length) warn(`using ${row!.rate}; not routed: ${read.unrouted.join("; ")}`);
+    row = pickRow(routed, options.row);
+    if (!row) fail(`--row ${options.row} isn't a routed row in the price file`);
+    if (read.unrouted.length) warn(`using ${row!.key}; not routed: ${read.unrouted.join("; ")}`);
   });
 
   // Auth and lookups. These use lease ids nobody has started.

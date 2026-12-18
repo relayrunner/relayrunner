@@ -19,7 +19,8 @@ export interface ApiFacts {
 }
 
 export interface Row {
-  rate: string;
+  /** The row's name, from its item, shape and tier, such as linux-x64-4cpu-16gib (see rowKey). */
+  key: string;
   item: string;
   unit: string;
   priceUsd: string;
@@ -31,7 +32,6 @@ export interface Row {
 }
 
 const ROW_KEYS = new Set([
-  "rate",
   "item",
   "basis",
   "unit",
@@ -46,6 +46,23 @@ const ROW_KEYS = new Set([
   "tier",
 ]);
 const SHAPE_KEYS = new Set(["os", "arch", "images", "cpus", "memory_gib"]);
+
+/**
+ * A row's name: its item (left out for a machine), shape and tier, as RelayRunner names it, such as
+ * linux-x64-4cpu-16gib or linux-x64-4cpu-16gib-flex.
+ */
+export function rowKey(item: string, shape: Record<string, unknown>, tier: string | null): string {
+  const part = (value: unknown, unit: string) =>
+    typeof value === "number" ? [`${value}${unit}`] : [];
+  return [
+    ...(item === "machine" ? [] : [item]),
+    typeof shape.os === "string" ? shape.os : "any",
+    typeof shape.arch === "string" ? shape.arch : "any",
+    ...part(shape.cpus, "cpu"),
+    ...part(shape.memory_gib, "gib"),
+    ...(tier ? [tier] : []),
+  ].join("-");
+}
 
 /** Problems with the `api` block, and its facts read with defaults. */
 export function readApi(file: Record<string, unknown>): {
@@ -98,20 +115,20 @@ export function readRows(prices: unknown[]): { rows: Row[]; broken: string[]; un
   const unrouted: string[] = [];
   const seen = new Set<string>();
   prices.forEach((entry, i) => {
-    const where =
-      isObject(entry) && typeof entry.rate === "string" ? `${entry.rate}` : `prices[${i}]`;
-    if (!isObject(entry)) return broken.push(`${where}: not an object`);
+    if (!isObject(entry)) return broken.push(`prices[${i}]: not an object`);
+    const { labels, tier } = entry;
+    const where = isObject(entry.shape)
+      ? `${rowKey(String(entry.item), entry.shape, typeof tier === "string" ? tier : null)}`
+      : `prices[${i}]`;
     const extra = Object.keys(entry).filter((key) => !ROW_KEYS.has(key));
     // An unknown field drops the row alone; RelayRunner reads the rest of the file.
     if (extra.length)
       return unrouted.push(`${where}: unknown field ${extra.map((k) => `"${k}"`).join(", ")}`);
-    const { rate, item, basis, unit, price_usd: usd, shape, scope, included, from } = entry;
-    const { labels, tier } = entry;
+    const { item, basis, unit, price_usd: usd, shape, scope, included, from } = entry;
     // Left out, a row bills per second with no minimum.
     const minimum = entry.minimum_seconds ?? 0;
     const increment = entry.increment_seconds ?? 1;
     const problems: string[] = [];
-    if (typeof rate !== "string" || !rate) problems.push("rate must be a non-empty string");
     if (typeof item !== "string" || !item) problems.push("item must be a string");
     if (basis !== "fixed" && basis !== "allocated")
       problems.push(`basis ${JSON.stringify(basis)} isn't fixed or allocated`);
@@ -138,9 +155,14 @@ export function readRows(prices: unknown[]): { rows: Row[]; broken: string[]; un
       problems.push("tier must be a non-empty string");
     if (from !== undefined && (typeof from !== "string" || !DAY.test(from)))
       problems.push('from must be a day, like "2026-12-01"');
-    const key = `${String(rate)} ${String(item)} ${String(from ?? "")}`;
-    if (seen.has(key)) problems.push("listed twice for the same item and day");
+    const key = `${where} ${String(from ?? "")}`;
+    if (seen.has(key)) problems.push("listed twice for the same day");
     seen.add(key);
+    for (const label of Array.isArray(labels) ? labels : []) {
+      if (seen.has(`label ${label} ${String(from ?? "")}`))
+        problems.push(`label ${label} is on another row for the same day`);
+      seen.add(`label ${label} ${String(from ?? "")}`);
+    }
     if (problems.length) return broken.push(`${where}: ${problems.join("; ")}`);
 
     const why: string[] = [];
@@ -156,7 +178,7 @@ export function readRows(prices: unknown[]): { rows: Row[]; broken: string[]; un
       why.push(`increment_seconds ${increment} is above ${ROUTED_INCREMENT_SECONDS}`);
     if (why.length) return unrouted.push(`${where}: ${why.join("; ")}`);
     rows.push({
-      rate: rate as string,
+      key: where,
       item: item as string,
       unit: unit as string,
       priceUsd: usd as string,
@@ -170,11 +192,11 @@ export function readRows(prices: unknown[]): { rows: Row[]; broken: string[]; un
 }
 
 /**
- * The row the run starts its leases at: `rate` when given, else the cheapest standard machine row
- * (or cpu row), as RelayRunner leases a tiered row by label alone.
+ * The row the run starts its leases at: the one named `key` when given, else the cheapest standard
+ * machine row (or cpu row), as RelayRunner leases a tiered row by label alone.
  */
-export function pickRow(rows: Row[], rate?: string): Row | null {
-  if (rate) return rows.find((row) => row.rate === rate) ?? null;
+export function pickRow(rows: Row[], key?: string): Row | null {
+  if (key) return rows.find((row) => row.key === key) ?? null;
   const perSecond = (row: Row) => Number(row.priceUsd) / (UNIT_SECONDS[row.unit] ?? 1);
   const machines = rows.filter((row) => row.item === "machine" && row.tier === null);
   const pool = machines.length ? machines : rows;

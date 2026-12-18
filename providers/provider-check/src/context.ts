@@ -14,8 +14,8 @@ export interface Options {
   key: string;
   /** The price file. Default: `{origin of base}/.well-known/runner-prices.json`. */
   pricesUrl?: string;
-  /** The rate to start leases at. Default: the cheapest routed machine row. */
-  rate?: string;
+  /** The row to start leases at, by its key (such as linux-x64-4cpu-16gib). Default: the cheapest routed standard machine row. */
+  row?: string;
   /** Skip every rule that starts compute. */
   noStart?: boolean;
   /** A repo the caller admins, for the real-job rules. Leave out to skip them. */
