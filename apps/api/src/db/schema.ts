@@ -1938,14 +1938,24 @@ export const providerListedPrice = sqliteTable(
     priceUsd: text("price_usd").notNull(),
     minimumSeconds: integer("minimum_seconds").notNull(),
     incrementSeconds: integer("increment_seconds").notNull(),
+    /** Its tier, such as flex, or null for the standard machine of its shape. */
+    tier: text("tier"),
     /** The day it takes effect, or null for an undated price. */
     from: text("effective_from"),
     /** The price exactly as the file wrote it, shape and any fields RelayRunner doesn't read yet included. */
     entry: text("entry", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
     /** When RelayRunner first read it. */
     firstReadAt: integer("first_read_at", { mode: "timestamp_ms" }).notNull(),
+    /**
+     * When the daily check last read it in the provider's price file, or null when only a lease
+     * pick has read it. It is in force while this is the provider's price_check.prices_read_at.
+     */
+    lastReadAt: integer("last_read_at", { mode: "timestamp_ms" }),
   },
-  (table) => [index("provider_listed_price_key_idx").on(table.provider, table.priceKey)],
+  (table) => [
+    index("provider_listed_price_key_idx").on(table.provider, table.priceKey),
+    index("provider_listed_price_read_idx").on(table.provider, table.lastReadAt),
+  ],
 );
 
 /**
@@ -1971,6 +1981,12 @@ export const priceCheck = sqliteTable("price_check", {
   checkedAt: integer("checked_at", { mode: "timestamp_ms" }).notNull(),
   /** Why the last check couldn't read the page; null when it could. */
   error: text("error"),
+  /**
+   * When the check last read a version 2 price file's prices into provider_listed_price, or null
+   * when the provider's last read file had none (a version 1 file, a page, or no file). A failed
+   * read leaves it as it was, so the prices last read stay in force.
+   */
+  pricesReadAt: integer("prices_read_at", { mode: "timestamp_ms" }),
 });
 
 /**

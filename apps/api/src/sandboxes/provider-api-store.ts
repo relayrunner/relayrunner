@@ -55,6 +55,7 @@ export async function recordRequest(
         priceUsd: price.priceUsd,
         minimumSeconds: price.minimumSeconds,
         incrementSeconds: price.incrementSeconds,
+        tier: price.tier,
         from: price.from,
         entry: price.entry,
         firstReadAt: at,

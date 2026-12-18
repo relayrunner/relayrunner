@@ -4,8 +4,10 @@
  * operator set one in Admin › Providers, and finds each price that differs from the one jobs are
  * priced at. A change from a provider's own file applies at once when it passes autoApplies; any
  * other change is saved as a price_finding, for an operator to approve into provider_price or
- * dismiss in Admin → Prices. Tells operators (src/operator/notify.ts) when it finds a change, or a
- * page stops reading or reads again.
+ * dismiss in Admin → Prices. The prices a version 2 file lists are also stored as read
+ * (provider_listed_price, with when each was last read), so price files are read live only here.
+ * Tells operators (src/operator/notify.ts) when it finds a change, or a page stops reading or reads
+ * again.
  */
 import {
   dayMs,
@@ -14,6 +16,8 @@ import {
   isRate,
   PRICE_SOURCES,
   type PriceBook,
+  type ListedPrice,
+  listedPrices,
   priceFileSource,
   type PriceSource,
   providerName,
@@ -28,6 +32,7 @@ import type { Env } from "../../env.ts";
 import { forgetPriceBook, readPriceBook } from "./prices.ts";
 import { loadCatalog } from "../catalog/provider-catalog.ts";
 import { errorMessage } from "../../errors.ts";
+import { listedPriceId } from "../../sandboxes/provider-api-store.ts";
 import { log } from "../../log.ts";
 
 const FETCH_TIMEOUT_MS = 15_000;
@@ -44,6 +49,11 @@ export interface PriceCheckResult {
   found: Finding[];
   /** Changes from the provider's own price file that applied without an operator. */
   applied: Finding[];
+  /**
+   * The prices the provider's version 2 price file lists, as read, stored whatever the book makes
+   * of them; null when nothing was read or the file isn't version 2.
+   */
+  listed: ListedPrice[] | null;
 }
 
 /** Who a book price from a provider's price file is recorded as created by. */
@@ -55,13 +65,13 @@ const MAX_STEP = 2;
 
 const same = (a: number, b: number) => Math.abs(a - b) < 1e-9;
 
-async function read(source: PriceSource, fetcher: typeof fetch): Promise<FoundPrice[]> {
+async function fetchBody(source: PriceSource, fetcher: typeof fetch): Promise<string> {
   const response = await fetcher(source.url, {
     headers: { "user-agent": "RelayRunner price check (+https://relayrunner.dev)" },
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   if (!response.ok) throw new Error(`answered ${response.status}`);
-  return source.parse(await response.text());
+  return response.text();
 }
 
 /**
@@ -176,17 +186,27 @@ export async function checkPrices(
       .filter((source) => !only || source.provider === only)
       .map(async (source): Promise<PriceCheckResult> => {
         const { provider, url } = source;
+        const result: PriceCheckResult = {
+          provider,
+          url,
+          error: null,
+          found: [],
+          applied: [],
+          listed: null,
+        };
         try {
-          const prices = inEffect(await read(source, fetcher), today);
-          const result: PriceCheckResult = { provider, url, error: null, found: [], applied: [] };
+          const body = await fetchBody(source, fetcher);
+          // A whole file that's broken throws here, so its prices are only kept when the file reads.
+          if (source.fromProvider) result.listed = listedPrices(body);
+          const prices = inEffect(source.parse(body), today);
           for (const change of newFindings(source, prices, book, earlier, now)) {
             const auto = source.fromProvider && autoApplies(change, today);
             (auto ? result.applied : result.found).push(change.finding);
           }
-          return result;
         } catch (error) {
-          return { provider, url, error: errorMessage(error), found: [], applied: [] };
+          result.error = errorMessage(error);
         }
+        return result;
       }),
   );
 
@@ -194,12 +214,29 @@ export async function checkPrices(
   if (!results.length) return [];
   const found = results.flatMap((result) => result.found);
   const applied = results.flatMap((result) => result.applied);
+  const stored = await Promise.all(results.map((result) => storedPrices(result, now)));
   const [first, ...rest] = [
-    ...results.map(({ provider, error }) =>
-      db
+    ...results.map(({ provider, error, listed }) => {
+      // Prices read now are in force; a file read without prices has none; a failed read keeps the
+      // prices it last read.
+      const read =
+        listed !== null ? { pricesReadAt: now } : error === null ? { pricesReadAt: null } : {};
+      return db
         .insert(schema.priceCheck)
-        .values({ provider, checkedAt: now, error })
-        .onConflictDoUpdate({ target: schema.priceCheck.provider, set: { checkedAt: now, error } }),
+        .values({ provider, checkedAt: now, error, ...read })
+        .onConflictDoUpdate({
+          target: schema.priceCheck.provider,
+          set: { checkedAt: now, error, ...read },
+        });
+    }),
+    ...stored.flat().map((price) =>
+      db
+        .insert(schema.providerListedPrice)
+        .values(price)
+        .onConflictDoUpdate({
+          target: schema.providerListedPrice.id,
+          set: { lastReadAt: now },
+        }),
     ),
     // A statement a row keeps each under D1's bound-parameter limit.
     ...found.map((finding) => db.insert(schema.priceFinding).values(finding)),
@@ -279,6 +316,28 @@ export async function checkPrices(
     });
   }
   return results;
+}
+
+/** The provider_listed_price rows a read's version 2 prices are stored as. */
+async function storedPrices({ provider, listed }: PriceCheckResult, now: Date) {
+  return Promise.all(
+    (listed ?? []).map(async (price) => ({
+      id: await listedPriceId(provider, price.entry),
+      provider,
+      priceKey: price.key,
+      item: price.item,
+      basis: price.basis,
+      unit: price.unit,
+      priceUsd: price.priceUsd,
+      minimumSeconds: price.minimumSeconds,
+      incrementSeconds: price.incrementSeconds,
+      tier: price.tier,
+      from: price.from,
+      entry: price.entry,
+      firstReadAt: now,
+      lastReadAt: now,
+    })),
+  );
 }
 
 /** The price check's news as one Slack message, with the same links as its email. */
