@@ -115,6 +115,14 @@ describe("parsePriceFile version 2", () => {
     expect(prices.map((p) => p.rate)).toEqual(["linux-x64-2cpu-8gib", "linux-x64-2cpu-8gib-flex"]);
   });
 
+  test("a version 1 file may name a rate by its runs-on label", () => {
+    const v1 = JSON.stringify({
+      version: 1,
+      prices: [{ rate: "groundbox-macos-6vcpu", per: "runner", usd_per_minute: "0.025" }],
+    });
+    expect(parsePriceFile("groundbox", v1)).toEqual([{ rate: "macos-6vcpu", usd: 0.025 }]);
+  });
+
   test("version 1 files are read as before", () => {
     const v1 = JSON.stringify({
       version: 1,

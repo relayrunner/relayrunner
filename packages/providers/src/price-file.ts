@@ -3,11 +3,13 @@
 // daily price check reads it (apps/api/src/providers/prices/price-check.ts). The format is strict: one
 // field out of place and the whole file is ignored, so a broken file never applies half its prices.
 // The docs page "Publish your prices" (apps/site) describes it for providers.
+import type { ProviderId } from "./index.ts";
 import { type FoundPrice, found, type PriceSource } from "./price-sources.ts";
 import {
   dayMs,
   dayOf,
   isDay,
+  labelRate,
   type PriceBook,
   type RatePrices,
   rateUnit,
@@ -74,10 +76,14 @@ export function parsePriceFile(provider: string, body: string): FoundPrice[] {
     if (seen.has(key)) throw new Error(`${where}: ${rate} is listed twice for the same day`);
     seen.add(key);
 
-    const unit = rateUnit(provider, rate);
+    // A provider may name a rate by its runs-on label (groundbox-macos-6vcpu for macos-6vcpu).
+    const known =
+      rateUnit(provider, rate) === null ? labelRate(provider as ProviderId, rate)?.rate : rate;
+    if (known === undefined) return [];
+    const unit = rateUnit(provider, known);
     if (unit === null) return [];
     if (unit !== per) throw new Error(`${where}: ${rate} is priced per ${unit}, not per ${per}`);
-    return [found(rate, Number(usd), from)];
+    return [found(known, Number(usd), from)];
   });
 }
 
