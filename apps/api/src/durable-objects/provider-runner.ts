@@ -35,7 +35,6 @@ import {
   FINAL_WITHIN_DEFAULT_SECONDS,
   boundSeconds,
   ceilSeconds,
-  dayOf,
   decimalUnits,
   type LeasePrice,
   type MachinePrice,
@@ -561,13 +560,9 @@ export class ProviderRunner extends DurableObject<Env> {
     at: number,
   ): Promise<{ price: MachinePrice } | { refused: ProviderRefusal }> {
     const want = leaseShape(job);
-    const read = await providerLeasePrice(
-      createDb(this.env.DB),
-      job.provider,
-      want,
-      dayOf(new Date(at)),
-      { timeoutMs: PRICE_READ_MS },
-    ).catch(() => null);
+    const read = await providerLeasePrice(createDb(this.env.DB), job.provider, want, at).catch(
+      () => null,
+    );
     if (read && "price" in read) return read;
     log.warn("provider_api.no_price", "couldn't price a lease from the provider's price file", {
       provider: job.provider,
@@ -1119,9 +1114,6 @@ function ids(job: LabelJob, request: Pick<Request, "requestId">) {
     workspaceId: job.workspaceId,
   };
 }
-
-// How long pricing a lease waits for the provider's price file before it refuses the lease.
-const PRICE_READ_MS = 3_000;
 
 /** What a lease asks a machine for. Every relay asks for Linux x64 today. */
 function leaseShape(job: LabelJob): LeaseShape {

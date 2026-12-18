@@ -570,6 +570,12 @@ export interface PriceBook {
    * it (a Namespace runner profile). Only a workspace's book has it: see withRunnerShapes.
    */
   shapeOf?(provider: string, label: string): NamespaceShape | undefined;
+  /**
+   * Dollars a minute of a label at a provider that publishes a price file, from the prices it
+   * listed at `at`: null when the file lists neither the label nor its machine, undefined when the
+   * provider has no stored file. See withListedPrices.
+   */
+  listedRate?(provider: string, label: string, at: number): number | null | undefined;
 }
 
 /** A Namespace runner profile's label, which doesn't say the runner's size. */
@@ -1078,6 +1084,9 @@ export function listRate(
   label: string,
   at = Date.now(),
 ): number | null {
+  // A provider's price file is the record of its prices: code prices only one without a file.
+  const listed = book.listedRate?.(provider, label, at);
+  if (listed !== undefined) return listed;
   const sized = labelRate(provider, label);
   if (!sized) {
     const shape = book.shapeOf?.(provider, label);

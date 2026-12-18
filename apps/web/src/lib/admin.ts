@@ -111,7 +111,8 @@ export function listPrices() {
 }
 
 export function approvePrice(id: string) {
-  return api<{ price: AdminPriceRow }>(`/admin/prices/${encodeURIComponent(id)}/approve`, {
+  // null when it put a held price file read in force, rather than recording one price.
+  return api<{ price: AdminPriceRow | null }>(`/admin/prices/${encodeURIComponent(id)}/approve`, {
     method: "POST",
   });
 }

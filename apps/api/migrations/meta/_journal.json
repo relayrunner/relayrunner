@@ -1013,7 +1013,14 @@
     {
       "idx": 144,
       "version": "6",
-      "when": 1797638400000,
+      "when": 1797636600000,
+      "tag": "20261218233000_stored_price_reads",
+      "breakpoints": true
+    },
+    {
+      "idx": 145,
+      "version": "6",
+      "when": 1797640200000,
       "tag": "20261219000000_allowance_month",
       "breakpoints": true
     }

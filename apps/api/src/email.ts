@@ -18,6 +18,7 @@ import {
   type ConnectionPlace,
   type PriceFailure,
   type PriceRecovery,
+  type UnpricedLabelsNews,
   type RenderedEmail,
   type WorkspaceProblemEmailInput,
 } from "@relayrunner/email";
@@ -74,7 +75,12 @@ export type EmailArgs = (
       to: string;
       template: "price-check";
       context:
-        | { changes: PriceChange[]; applied: PriceChange[]; failures: PriceFailure[] }
+        | {
+            changes: PriceChange[];
+            applied: PriceChange[];
+            failures: PriceFailure[];
+            unpriced?: UnpricedLabelsNews[];
+          }
         | { recovered: PriceRecovery };
     }
   | {
@@ -140,6 +146,7 @@ function render(env: Env, args: EmailArgs): RenderedEmail {
         changes: args.context.changes.map(change),
         applied: args.context.applied.map(change),
         failures: args.context.failures,
+        unpriced: args.context.unpriced,
         pricesUrl: `${dashboard}/admin/prices`,
       });
     }

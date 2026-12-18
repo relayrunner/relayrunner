@@ -18,6 +18,9 @@ import {
   type PriceBook,
   type ListedPrice,
   listedPrices,
+  pricesAt,
+  type PriceFileApi,
+  priceFileApi,
   priceFileSource,
   type PriceSource,
   providerName,
@@ -27,9 +30,10 @@ import { eq } from "drizzle-orm";
 import { createDb, schema } from "../../db/index.ts";
 import { dashboardUrl } from "../../email.ts";
 import { esc, notifyOperators, slackLink } from "../../operator/notify.ts";
-import type { PriceFailure, PriceRecovery } from "@relayrunner/email";
+import type { PriceFailure, PriceRecovery, UnpricedLabelsNews } from "@relayrunner/email";
 import type { Env } from "../../env.ts";
 import { forgetPriceBook, readPriceBook } from "./prices.ts";
+import { readStoredPriceFiles, unpricedLabels } from "./listed-prices.ts";
 import { loadCatalog } from "../catalog/provider-catalog.ts";
 import { errorMessage } from "../../errors.ts";
 import { listedPriceId } from "../../sandboxes/provider-api-store.ts";
@@ -54,6 +58,13 @@ export interface PriceCheckResult {
    * of them; null when nothing was read or the file isn't version 2.
    */
   listed: ListedPrice[] | null;
+  /** The file's Provider API facts (`api` block), kept with its prices; null without one. */
+  api: PriceFileApi | null;
+  /**
+   * The listed prices that moved more than 2x against the ones in force, which hold the whole read
+   * for an operator; empty when the read applies.
+   */
+  jumped: ListedPrice[];
 }
 
 /** Who a book price from a provider's price file is recorded as created by. */
@@ -127,6 +138,7 @@ function newFindings(
       source: source.page,
       foundAt: now,
       dismissedAt: null,
+      listedPriceId: null,
     };
     return [{ finding, current }];
   });
@@ -167,7 +179,7 @@ export async function checkPrices(
   only?: string,
 ): Promise<PriceCheckResult[]> {
   const db = createDb(env.DB);
-  const [book, earlier, lastChecks, catalog] = await Promise.all([
+  const [book, earlier, lastChecks, catalog, files] = await Promise.all([
     readPriceBook(db),
     db
       .select()
@@ -178,6 +190,7 @@ export async function checkPrices(
       .from(schema.priceCheck)
       .where(only ? eq(schema.priceCheck.provider, only) : undefined),
     loadCatalog(db),
+    readStoredPriceFiles(db, only),
   ]);
   const today = dayOf(now);
 
@@ -193,11 +206,22 @@ export async function checkPrices(
           found: [],
           applied: [],
           listed: null,
+          api: null,
+          jumped: [],
         };
         try {
           const body = await fetchBody(source, fetcher);
           // A whole file that's broken throws here, so its prices are only kept when the file reads.
-          if (source.fromProvider) result.listed = listedPrices(body);
+          if (source.fromProvider) {
+            result.listed = listedPrices(body);
+            result.api = priceFileApi(body);
+            const before = files.get(provider);
+            if (result.listed && before)
+              result.jumped = jumps(
+                result.listed,
+                pricesAt(before.prices, before.readAt, now.getTime()),
+              );
+          }
           const prices = inEffect(source.parse(body), today);
           for (const change of newFindings(source, prices, book, earlier, now)) {
             const auto = source.fromProvider && autoApplies(change, today);
@@ -212,15 +236,26 @@ export async function checkPrices(
 
   // A provider with neither a price file nor a page to read has nothing to check.
   if (!results.length) return [];
+  const stored = await Promise.all(results.map((result) => storedPrices(result, now)));
+  results.forEach((result, i) => {
+    result.found.push(...heldFindings(result, stored[i]!, earlier, now));
+  });
   const found = results.flatMap((result) => result.found);
   const applied = results.flatMap((result) => result.applied);
-  const stored = await Promise.all(results.map((result) => storedPrices(result, now)));
   const [first, ...rest] = [
-    ...results.map(({ provider, error, listed }) => {
-      // Prices read now are in force; a file read without prices has none; a failed read keeps the
-      // prices it last read.
+    ...results.map(({ provider, error, listed, api, jumped }, i) => {
+      // Prices read now are in force; a read the 2x guard held waits for an operator, the prices
+      // last read staying in force; a file read without prices has none; a failed read keeps
+      // everything as it was.
+      const held = { at: now.getTime(), ids: stored[i]!.map((price) => price.id), api };
       const read =
-        listed !== null ? { pricesReadAt: now } : error === null ? { pricesReadAt: null } : {};
+        listed !== null
+          ? jumped.length
+            ? { held }
+            : { pricesReadAt: now, api, held: null }
+          : error === null
+            ? { pricesReadAt: null, api: null, held: null }
+            : {};
       return db
         .insert(schema.priceCheck)
         .values({ provider, checkedAt: now, error, ...read })
@@ -229,14 +264,22 @@ export async function checkPrices(
           set: { checkedAt: now, error, ...read },
         });
     }),
-    ...stored.flat().map((price) =>
-      db
-        .insert(schema.providerListedPrice)
-        .values(price)
-        .onConflictDoUpdate({
-          target: schema.providerListedPrice.id,
-          set: { lastReadAt: now },
-        }),
+    ...stored.flatMap((prices, i) =>
+      prices.map((price) =>
+        // A held read's prices are kept, but not as read, so they're not in force.
+        results[i]!.jumped.length
+          ? db
+              .insert(schema.providerListedPrice)
+              .values({ ...price, lastReadAt: null })
+              .onConflictDoNothing()
+          : db
+              .insert(schema.providerListedPrice)
+              .values(price)
+              .onConflictDoUpdate({
+                target: schema.providerListedPrice.id,
+                set: { lastReadAt: now },
+              }),
+      ),
     ),
     // A statement a row keeps each under D1's bound-parameter limit.
     ...found.map((finding) => db.insert(schema.priceFinding).values(finding)),
@@ -293,17 +336,35 @@ export async function checkPrices(
       : "never (first check)";
     failures.push({ name, id: provider, url, error, lastRead, consoleUrl });
   }
-  if (changes.length || autoApplied.length || failures.length || recovered.length) {
-    const news = changes.length || autoApplied.length || failures.length;
+  // Once a day, the labels jobs asked a provider for that its price file doesn't price. Not on a
+  // provider's Check now, so the digest goes out once.
+  const unpriced = only
+    ? []
+    : (
+        await unpricedLabels(db, catalog, now).catch((error: unknown) => {
+          log.warn("provider.unpriced_labels", "couldn't list unpriced labels", { error });
+          return [];
+        })
+      )
+        .filter(listed)
+        .map(({ provider, labels }) => ({ name: providerName(provider), labels }));
+  if (
+    changes.length ||
+    autoApplied.length ||
+    failures.length ||
+    recovered.length ||
+    unpriced.length
+  ) {
+    const news = changes.length || autoApplied.length || failures.length || unpriced.length;
     await notifyOperators(env, {
       kind: "price-check",
-      slack: priceCheckSlack(dashboard, changes, autoApplied, failures, recovered),
+      slack: priceCheckSlack(dashboard, changes, autoApplied, failures, recovered, unpriced),
       emails: [
         ...(news
           ? [
               {
                 template: "price-check" as const,
-                context: { changes, applied: autoApplied, failures },
+                context: { changes, applied: autoApplied, failures, unpriced },
               },
             ]
           : []),
@@ -340,6 +401,49 @@ async function storedPrices({ provider, listed }: PriceCheckResult, now: Date) {
   );
 }
 
+/**
+ * The listed prices in a read that moved more than 2x (either way) against the price in force for
+ * the same machine: a likely typo, like a missing zero, that an operator should see first.
+ */
+function jumps(listed: ListedPrice[], inForce: ListedPrice[]): ListedPrice[] {
+  return listed.filter((price) => {
+    const current = inForce.find((each) => each.key === price.key);
+    if (!current || !(current.usdPerMinute > 0)) return false;
+    const step = price.usdPerMinute / current.usdPerMinute;
+    return step > MAX_STEP || step < 1 / MAX_STEP;
+  });
+}
+
+/**
+ * A finding for each price that held a read, for operators to approve in Admin › Prices. One
+ * raised before, pending or dismissed, isn't raised again, so a held file alerts once.
+ */
+function heldFindings(
+  { provider, url, listed, jumped }: PriceCheckResult,
+  stored: { id: string; priceKey: string }[],
+  earlier: Finding[],
+  now: Date,
+): Finding[] {
+  if (!listed) return [];
+  return jumped.flatMap((price) => {
+    const id = stored[listed.indexOf(price)]!.id;
+    if (earlier.some((row) => row.listedPriceId === id)) return [];
+    return [
+      {
+        id: crypto.randomUUID(),
+        provider,
+        rate: price.key,
+        usd: price.usdPerMinute,
+        from: price.from ?? dayOf(now),
+        source: url,
+        foundAt: now,
+        dismissedAt: null,
+        listedPriceId: id,
+      },
+    ];
+  });
+}
+
 /** The price check's news as one Slack message, with the same links as its email. */
 function priceCheckSlack(
   dashboard: string,
@@ -347,6 +451,7 @@ function priceCheckSlack(
   applied: Finding[],
   failures: PriceFailure[],
   recovered: PriceRecovery[],
+  unpriced: UnpricedLabelsNews[],
 ) {
   const change = ({ provider, rate, usd, from }: Finding) =>
     `• ${esc(providerName(provider))} ${esc(rate)}: ${rateText(usd)} from ${from}`;
@@ -361,6 +466,11 @@ function priceCheckSlack(
   for (const { name, id, url, error, lastRead, consoleUrl } of failures)
     lines.push(
       `:warning: *${esc(name)}* (\`${esc(id)}\`) prices stopped reading: ${esc(error)}. Checked ${slackLink(url, url)}, last read ${lastRead}. ${slackLink(consoleUrl, "Open its Pricing page")}`,
+    );
+  if (unpriced.length)
+    lines.push(
+      ":grey_question: Labels jobs used in the last day that the provider's price file doesn't price, so those jobs went unpriced:",
+      ...unpriced.map(({ name, labels }) => `• ${esc(name)}: ${labels.map(esc).join(", ")}`),
     );
   for (const { name, id, consoleUrl } of recovered)
     lines.push(
