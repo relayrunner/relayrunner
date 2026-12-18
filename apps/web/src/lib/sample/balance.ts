@@ -6,7 +6,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const MINUTE_MS = 60 * 1000;
 
 // The mock's prices a minute, in micro-dollars (packages/providers/src/prices.ts).
-const RATES = { "mock-2vcpu-linux": 3600, "mock-4vcpu-linux": 6600 } as const;
+const PRICES = { "linux-x64-2cpu-8gib": 3600, "linux-x64-4cpu-16gib": 6600 } as const;
 const JOBS = ["build", "test (ubuntu)", "e2e", "typecheck", "docs"];
 
 /** An entry before its running balance is worked out. */
@@ -19,17 +19,17 @@ type Unbalanced<T = LedgerEntry> = T extends LedgerEntry ? Omit<T, "balanceAfter
 function sampleCharges(now: number): Unbalanced[] {
   return Array.from({ length: 40 }, (_, i): Unbalanced => {
     const short = i % 4 === 1;
-    const rate = !short && i % 3 === 0 ? "mock-4vcpu-linux" : "mock-2vcpu-linux";
+    const machine = !short && i % 3 === 0 ? "linux-x64-4cpu-16gib" : "linux-x64-2cpu-8gib";
     const billedSeconds = short ? 4 + ((i * 13) % 57) : 240 + ((i * 233) % 2100);
     return {
       kind: "charge",
       id: `request-${40 - i}`,
       createdAt: new Date(now - (i * 97 + 14) * MINUTE_MS).toISOString(),
       provider: "mock",
-      rate,
-      microsPerMinute: RATES[rate],
+      machine,
+      microsPerMinute: PRICES[machine],
       billedSeconds,
-      amountMicros: -Math.ceil((billedSeconds * RATES[rate]) / 60),
+      amountMicros: -Math.ceil((billedSeconds * PRICES[machine]) / 60),
       run:
         // One whose request is gone, and one whose job GitHub never named.
         i === 7
@@ -77,7 +77,7 @@ function sampleLedger(now: number): LedgerEntry[] {
 }
 
 /** 60 minutes at the mock's priciest rate (apps/api/src/holds.ts). */
-const HOLD_MICROS = 60 * RATES["mock-4vcpu-linux"];
+const HOLD_MICROS = 60 * PRICES["linux-x64-4cpu-16gib"];
 
 /** Two jobs still running on the mock, and one routed that GitHub hasn't queued yet. */
 function sampleHolds(now: number): LedgerHold[] {

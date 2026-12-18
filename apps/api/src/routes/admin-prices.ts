@@ -28,7 +28,7 @@ const PriceBody = z.object({
   source: z.string().trim().max(500).optional(),
 });
 
-// A price row change, for the audit log.
+// A book price change, for the audit log.
 function logPrice(
   c: Context<AppEnv>,
   msg: string,
@@ -56,7 +56,7 @@ async function allRates(c: Context<AppEnv>) {
   return [...inCode, ...added];
 }
 
-// Records a price row; null when the rate already has one from that day. A row a price file set
+// Records a book price; null when the rate already has one from that day. A price a price file set
 // for that day gives way: the operator's call wins over the file's.
 async function recordPrice(
   c: Context<AppEnv>,

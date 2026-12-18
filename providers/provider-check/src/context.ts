@@ -2,7 +2,7 @@
 // and read answers.
 import { type Answer, type Client, describe, type Fetch, isObject } from "./client.ts";
 import { ERROR_STATUS, LEASE_STATUSES, newLeaseId, RFC3339 } from "./contract.ts";
-import type { ApiFacts, Row } from "./prices.ts";
+import type { ApiFacts, ListedPrice } from "./prices.ts";
 import { fail, type RuleResult } from "./report.ts";
 
 /** `gh api <args>`, parsed as JSON (null for an empty answer). Rejects on a non-2xx. */
@@ -14,8 +14,8 @@ export interface Options {
   key: string;
   /** The price file. Default: `{origin of base}/.well-known/runner-prices.json`. */
   pricesUrl?: string;
-  /** The row to start leases at, by its key (such as linux-x64-4cpu-16gib). Default: the cheapest routed standard machine row. */
-  row?: string;
+  /** The price to start leases at, by its key (such as linux-x64-4cpu-16gib). Default: the cheapest routed standard machine price. */
+  price?: string;
   /** Skip every rule that starts compute. */
   noStart?: boolean;
   /** A repo the caller admins, for the real-job rules. Leave out to skip them. */
@@ -60,7 +60,7 @@ const fakeJit = () =>
 
 export function startBody(
   ctx: Context,
-  row: Row | null,
+  price: ListedPrice | null,
   facts: ApiFacts | null,
   extra: {
     leaseId?: string;
@@ -74,12 +74,12 @@ export function startBody(
   const jit = extra.jit ?? fakeJit();
   ctx.secrets.push(jit);
   const shape: Record<string, unknown> = {
-    os: row?.shape.os ?? "linux",
-    arch: row?.shape.arch ?? "x64",
+    os: price?.shape.os ?? "linux",
+    arch: price?.shape.arch ?? "x64",
   };
-  if (row?.shape.images?.[0]) shape.image = row.shape.images[0];
-  if (extra.cpus ?? row?.shape.cpus) shape.cpus = extra.cpus ?? row?.shape.cpus;
-  if (row?.shape.memory_gib) shape.memory_gib = row.shape.memory_gib;
+  if (price?.shape.images?.[0]) shape.image = price.shape.images[0];
+  if (extra.cpus ?? price?.shape.cpus) shape.cpus = extra.cpus ?? price?.shape.cpus;
+  if (price?.shape.memory_gib) shape.memory_gib = price.shape.memory_gib;
   return {
     lease_id: leaseId,
     customer: ctx.customer,

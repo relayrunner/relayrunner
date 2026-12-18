@@ -1,5 +1,11 @@
 # @relayrunner/provider-check
 
+## 0.5.1
+
+### Patch Changes
+
+- 25ded26: Call the bound on usage quantities the usage ceiling, as the Provider API reference does.
+
 ## 0.5.0
 
 ### Minor Changes

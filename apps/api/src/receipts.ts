@@ -1,7 +1,7 @@
 // Receipts: what a workspace paid for each partner runner that took its job (schema.receipt). The
 // ProviderRunner (src/durable-objects/provider-runner.ts) builds one when the provider reports the
 // runner's usage as final, and writes it through writeReceipt until the insert lands. The charge is
-// the provider's billed seconds at the sell price of the price-file row the lease is priced at,
+// the provider's billed seconds at the sell price of the listed price the lease is priced at,
 // the meter the provider invoices from; GitHub's job times ride along as evidence.
 import {
   ceilSeconds,
@@ -22,9 +22,7 @@ export type ReceiptRow = typeof table.$inferInsert;
 
 /** What the provider's final usage report said, kept until the receipt is written. */
 export interface FinalUsage {
-  // The price-file rate the lease is priced at (lease_price).
-  rate: string;
-  // Machine-seconds owed at the rate: the owed lines' exact sum, as a decimal string.
+  // Machine-seconds owed at the lease's listed price: the owed lines' exact sum, as a decimal string.
   quantity: string;
   // The quantity rounded up to whole seconds, for the integer billed_seconds columns.
   billedSeconds: number;
@@ -47,20 +45,17 @@ const time = (value: string | null | undefined) => {
   return Number.isFinite(at) ? at : null;
 };
 
-// Usage line units RelayRunner owes for a machine rate, as seconds per unit: usage is in seconds.
+// Usage line units RelayRunner owes for a machine, as seconds per unit: usage is in seconds.
 const MACHINE_UNITS: Record<string, bigint> = { machine_second: 1n };
 
 /**
- * A final usage report's facts for a lease priced at `rate`, or null when it isn't one
- * RelayRunner can charge from. Lines name only an item and a quantity: `machine` lines in a machine
- * unit are owed at the lease's row, and the rest are left out and returned as `ignored` to log. A
- * final report with no lines owes nothing.
+ * A final usage report's facts, or null when it isn't one RelayRunner can charge from. Lines name
+ * only an item and a quantity: `machine` lines in a machine unit are owed at the lease's listed
+ * price, and the rest are left out and returned as `ignored` to log. A final report with no lines
+ * owes nothing.
  */
-export function finalUsage(
-  usage: RunnerUsage | null,
-  rate: string | undefined,
-): (FinalUsage & { ignored: number }) | null {
-  if (usage?.status !== "final" || !rate || !Array.isArray(usage.lines)) return null;
+export function finalUsage(usage: RunnerUsage | null): (FinalUsage & { ignored: number }) | null {
+  if (usage?.status !== "final" || !Array.isArray(usage.lines)) return null;
   let total = 0n;
   let ignored = 0;
   let start: number | null = null;
@@ -81,7 +76,6 @@ export function finalUsage(
   }
   const quantity = unitsDecimal(total);
   return {
-    rate,
     quantity,
     billedSeconds: ceilSeconds(quantity),
     usageStartedAt: start,
@@ -91,7 +85,7 @@ export function finalUsage(
 }
 
 /**
- * The receipt for a runner, at the sell price of the row the lease is priced at. Every input
+ * The receipt for a runner, at the sell price of the listed price the lease is priced at. Every input
  * is fixed once the usage is final, so building it again for a retry gives the same row.
  */
 export function receiptRow(input: {
@@ -112,7 +106,7 @@ export function receiptRow(input: {
     workspaceId: input.workspaceId,
     githubAccountId: input.githubAccountId,
     provider: input.provider,
-    rate: usage.rate,
+    listedPriceId: price.listedPriceId,
     billedSeconds: usage.billedSeconds,
     microsPerMinute: sellMicros(microsPerMinute(price)),
     amountMicros: sellMicros(leaseCostMicros(usage.quantity, price)),

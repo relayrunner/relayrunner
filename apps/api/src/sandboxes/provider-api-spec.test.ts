@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
-import { parsePriceFile, priceFileApi, priceFileLeaseRows } from "@relayrunner/providers";
+import { parsePriceFile, priceFileApi, machinePrices } from "@relayrunner/providers";
 import { describe, expect, it } from "vitest";
 import { finalUsage } from "../receipts.ts";
 import type { SandboxSpec } from "./adapter.ts";
@@ -102,10 +102,7 @@ describe("Provider API v1 OpenAPI file", () => {
     const accepted = startOutcome(202, example("POST /runners 202"));
     expect(accepted).toMatchObject({ ok: true, providerRef: "vm-8812" });
 
-    const usage = finalUsage(
-      example("GET /runners/{lease_id}/usage 200") as RunnerUsage,
-      "example-4vcpu-ubuntu-2404",
-    );
+    const usage = finalUsage(example("GET /runners/{lease_id}/usage 200") as RunnerUsage);
     expect(usage).toMatchObject({ quantity: "384", ignored: 0 });
 
     expect(apiError(503, example("POST /runners 503"))).toEqual({
@@ -153,7 +150,7 @@ describe("runner price file schema", () => {
     for (const file of [v1, v2])
       expect(checkPrices(file), ajv.errorsText(checkPrices.errors)).toBe(true);
     expect(parsePriceFile("blacksmith", JSON.stringify(v1)).length).toBeGreaterThan(0);
-    expect(priceFileLeaseRows(JSON.stringify(v2), "2026-12-17")).toHaveLength(1);
+    expect(machinePrices(JSON.stringify(v2), "2026-12-17")).toHaveLength(1);
     expect(priceFileApi(JSON.stringify(v2))).toMatchObject({
       specVersion: "1.0",
       finalWithinSeconds: 60,

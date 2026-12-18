@@ -18,22 +18,22 @@ Usage:
 Options:
   --base <url>          Your Provider API base URL, such as https://api.example.dev/v1.
   --prices <url>        Your price file. Default: <origin of base>/.well-known/runner-prices.json
-  --row <key>           The price row whose shape the check asks for, by its key, such as linux-x64-4cpu-16gib.
-                        Default: the cheapest routed standard machine row.
+  --price <key>         The price whose machine the check asks for, by its key, such as linux-x64-4cpu-16gib.
+                        Default: the cheapest routed standard machine.
   --repo <owner/name>   Run one real job: mints a JIT runner there with \`gh\` (needs admin).
   --no-start            Only the rules that start nothing.
   --usage-wait <s>      How long to wait for final usage. Default: your price file's window + 120 s.
   --json                Print the report as JSON.
 
 Use a test key on your own account: the run starts one runner (two with --repo), each billed
-at most your minimum on that row.`;
+at most your minimum for that machine.`;
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     base: { type: "string" },
     prices: { type: "string" },
-    row: { type: "string" },
+    price: { type: "string" },
     repo: { type: "string" },
     "no-start": { type: "boolean" },
     "usage-wait": { type: "string" },
@@ -60,7 +60,7 @@ const report = await run({
   base: values.base,
   key,
   pricesUrl: values.prices,
-  row: values.row,
+  price: values.price,
   repo: values.repo,
   noStart: values["no-start"],
   usageWaitSeconds: values["usage-wait"] ? Number(values["usage-wait"]) : undefined,
