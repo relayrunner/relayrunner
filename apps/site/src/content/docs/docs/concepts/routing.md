@@ -37,7 +37,7 @@ If your machines are busy and nothing else fits, the job waits for one. See [Whe
 ## Pinning a runner
 
 :::caution
-Pinning limits the job to the providers you name. The Router no longer picks from your whole runner order, so it can't send the job to a cheaper or free runner, or move it when a named provider is busy or down. Prefer `os` unless the job truly needs a specific runner.
+A pinned job runs only on the runners you name, so the Router can't pick a cheaper or free one.
 :::
 
 To use a specific runner instead, the relay takes one input per provider:
@@ -52,7 +52,7 @@ with:
 - **`github`**: a GitHub-hosted label, such as `ubuntu-latest`.
 - **A hosted provider's input**, such as `depot` or `blacksmith`: one of that provider's labels, such as `depot-ubuntu-24.04`. See [Hosted providers](/docs/runners/hosted).
 
-With only these inputs, the job runs only on the providers you name. Set one to `auto`, such as `blacksmith: auto`, to pick the job's size on the Router page instead of in the file. See [Exact labels](/docs/reference/relay-inputs#exact-labels) for the details.
+Set one to `auto`, such as `blacksmith: auto`, to pick the job's size on the Router page instead of in the file. See [Exact labels](/docs/reference/relay-inputs#exact-labels) for the details.
 
 ## Which machine
 
