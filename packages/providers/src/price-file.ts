@@ -161,9 +161,13 @@ function parseVersion2(provider: string, file: Record<string, unknown>): FoundPr
   if (file.api !== undefined && !isObject(file.api)) throw new Error("api must be an object");
   if (!Array.isArray(file.prices) || file.prices.length === 0)
     throw new Error("prices must be a list with at least one row");
+  // A Provider API provider (its file has an `api` block) is priced from its file alone: the file is
+  // the record of truth, and its rates needn't be in code. A provider listed by label is priced in
+  // code, so its rows need their rate there too.
+  const pricedBy = file.api === undefined ? provider : null;
   const seen = new Set<string>();
   const prices = file.prices.flatMap((entry: unknown, i): FoundPrice[] => {
-    const row = priceRow(provider, entry);
+    const row = priceRow(pricedBy, entry);
     if ("dropped" in row) return [];
     const key = `${row.price.rate} ${row.price.from ?? ""}`;
     if (seen.has(key))

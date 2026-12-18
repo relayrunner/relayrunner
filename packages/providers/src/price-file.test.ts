@@ -99,6 +99,17 @@ describe("priceFileApi", () => {
     expect(priceFileApi("not json")).toBeNull();
   });
 
+  test("a Provider API file is read from the file alone, with rates code doesn't know", () => {
+    const body = JSON.stringify({
+      version: 2,
+      api: { spec_version: "1.0" },
+      prices: [row({ rate: "mock-2vcpu-linux" })],
+    });
+    expect(parsePriceFile("mock", body).map((p) => p.rate)).toEqual(["mock-2vcpu-linux"]);
+    // Without the api block, the provider is listed by label and its rates must be in code.
+    expect(() => parsePriceFile("mock", file(row({ rate: "mock-2vcpu-linux" })))).toThrow(/no row/);
+  });
+
   test("a file with an api block still parses its prices", () => {
     expect(parsePriceFile("groundbox", withApi({ spec_version: "1.0" }))).toHaveLength(1);
     expect(() => parsePriceFile("groundbox", withApi("nope"))).toThrow(/api/);
