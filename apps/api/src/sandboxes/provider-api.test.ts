@@ -1,13 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Env } from "../env.ts";
-import { createDb } from "../db/index.ts";
-import { createTestEnv } from "../testing.ts";
 import type { SandboxSpec } from "./adapter.ts";
 import {
   apiError,
   cancelRunner,
   customerId,
-  providerApiTerms,
   LEASE_ID,
   leaseCancelled,
   newRequestId,
@@ -269,28 +266,6 @@ describe("reads and cancel", () => {
     const { calls, fetcher } = fake(json(200, { status: "running" }));
     await runnerStatus({ ...account, baseUrl: "https://mock.example.com/rr" }, "req_1", fetcher);
     expect(calls[0].url).toBe("https://mock.example.com/rr/runners/req_1");
-  });
-
-  it("reads the api block of the provider's price file", async () => {
-    const env = await createTestEnv();
-    const db = createDb(env.DB);
-    await env.DB.prepare(
-      "insert or replace into provider (id, name, summary, labels, prefixes, status, price_url, updated_by, updated_at) values ('mock', 'Mock', '', '', '[]', 'live', 'https://mock.example.com/.well-known/runner-prices.json', 'ops', 0)",
-    ).run();
-    const file = {
-      version: 2,
-      api: { spec_version: "1.0", usage_final_within_seconds: 600 },
-      prices: [],
-    };
-    const { calls, fetcher } = fake(json(200, file), json(404, {}));
-    expect(await providerApiTerms(db, "mock", fetcher)).toEqual({
-      specVersion: "1.0",
-      finalWithinSeconds: 600,
-      maxRuntimeSeconds: null,
-    });
-    expect(calls[0].url).toBe("https://mock.example.com/.well-known/runner-prices.json");
-    expect(await providerApiTerms(db, "mock", fetcher)).toBe(null);
-    expect(await providerApiTerms(db, "nobody", fetcher)).toBe(null);
   });
 
   it("reads usage", async () => {

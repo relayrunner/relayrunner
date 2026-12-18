@@ -10,20 +10,20 @@
 // (src/receipts.ts).
 import {
   cheapestFit,
-  type PriceFileApi,
-  priceFileApi,
-  machinePrices,
   type MachinePrice,
+  machinePricesOf,
+  type PriceFileApi,
+  pricesAt,
 } from "@relayrunner/providers";
-import { eq } from "drizzle-orm";
 import type { SandboxProviderId } from "@relayrunner/providers/sandbox";
-import { type Db, schema } from "../db/index.ts";
+import type { Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import {
   hasProviderApi,
   providerApiCredentials,
 } from "../providers/connections/provider-api-config.ts";
 import { errorMessage } from "../errors.ts";
+import { readStoredPriceFiles, storedApiTerms } from "../providers/prices/listed-prices.ts";
 import type { SandboxAdapter, SandboxFailure, SandboxSpec } from "./adapter.ts";
 
 // Answer POST /runners within this long, a retry included.
@@ -415,45 +415,11 @@ export async function runnerUsage(
 }
 
 /**
- * The Provider API facts in the provider's price file (its `api` block): the URL an operator set in
- * Admin › Providers, read like the daily price check reads it. Null when there's no file or block.
+ * The Provider API facts in a provider's price file (its `api` block), as the daily check last read
+ * them. Null when there's no file or block.
  */
-/** A provider's price file as it serves it now, or null when it has no https price URL or fails. */
-async function providerPriceFile(
-  db: Db,
-  provider: string,
-  fetcher: Fetch,
-  timeoutMs = READ_TIMEOUT_MS,
-): Promise<string | null> {
-  const [row] = await db
-    .select({ priceUrl: schema.provider.priceUrl })
-    .from(schema.provider)
-    .where(eq(schema.provider.id, provider))
-    .limit(1);
-  if (!row?.priceUrl?.startsWith("https://")) return null;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetcher(row.priceUrl, {
-      headers: { accept: "application/json" },
-      signal: controller.signal,
-    });
-    if (!response.ok) return null;
-    return await boundedText(response, MAX_BODY_BYTES);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/** The Provider API facts in a provider's price file (its `api` block). */
-export async function providerApiTerms(
-  db: Db,
-  provider: string,
-  fetcher: Fetch = fetch,
-): Promise<PriceFileApi | null> {
-  const body = await providerPriceFile(db, provider, fetcher);
-  return body === null ? null : priceFileApi(body);
-}
+export const providerApiTerms = (db: Db, provider: string): Promise<PriceFileApi | null> =>
+  storedApiTerms(db, provider);
 
 /** What a lease asks a machine for: os and arch, and at least these cpus and GiB of memory. */
 export interface LeaseShape {
@@ -464,26 +430,19 @@ export interface LeaseShape {
 }
 
 /**
- * The listed price a lease asking for `want` gets: the cheapest machine in the provider's price
- * file in force on `day` that fits. `misfit` when none fits; null when the file can't be read now
- * or isn't version 2.
+ * The listed price a lease asking for `want` gets: the cheapest machine the provider's price file
+ * listed at `at` (as the daily check stored it) that fits. `misfit` when none fits; null when the
+ * provider has no stored version 2 file.
  */
 export async function providerLeasePrice(
   db: Db,
   provider: string,
   want: LeaseShape,
-  day: string,
-  options: { fetcher?: Fetch; timeoutMs?: number } = {},
+  at: number,
 ): Promise<{ price: MachinePrice } | { misfit: true } | null> {
-  const body = await providerPriceFile(
-    db,
-    provider,
-    options.fetcher ?? fetch,
-    options.timeoutMs ?? READ_TIMEOUT_MS,
-  );
-  const prices = body === null ? null : machinePrices(body, day);
-  if (!prices) return null;
-  const price = cheapestFit(prices, want);
+  const file = (await readStoredPriceFiles(db, provider)).get(provider);
+  if (!file) return null;
+  const price = cheapestFit(machinePricesOf(pricesAt(file.prices, file.readAt, at)), want);
   return price ? { price } : { misfit: true };
 }
 
