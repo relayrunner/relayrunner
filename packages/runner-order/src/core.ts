@@ -349,3 +349,26 @@ export function noSizeText(key: RunnerKey, vcpus: number | undefined, platform?:
   if (vcpus) return `${RUNNER_LABELS[key]} has no ${runner} with ${vcpus} vCPU or more`;
   return `${RUNNER_LABELS[key]} has no ${runner}${platform ? "" : " that size"}`;
 }
+
+/** The relay input that names the router config a job uses: `router: lite`. */
+export const ROUTER_INPUT = "router";
+
+/** The longest name a router config can have. */
+export const MAX_ROUTER_NAME_LENGTH = 40;
+
+// Lowercase letters and digits, with single hyphens between: `lite`, `free-only`, `relay-2`.
+const ROUTER_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/**
+ * A router config's name as a relay or a request gives it, ignoring case and blanks, or null
+ * when it isn't one: lowercase letters, digits and hyphens, at most MAX_ROUTER_NAME_LENGTH long.
+ */
+export function routerNameOf(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const name = raw.trim().toLowerCase();
+  return name.length <= MAX_ROUTER_NAME_LENGTH && ROUTER_NAME.test(name) ? name : null;
+}
+
+/** Why a relay failed when it asked for a router config the workspace doesn't have. */
+export const unknownRouterText = (name: string) =>
+  `This workspace has no router config named \`${name}\`. Add it on the Router page, or change the relay's \`router\` input.`;

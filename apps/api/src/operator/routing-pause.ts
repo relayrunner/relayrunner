@@ -5,7 +5,7 @@
 import type { RunnerOrder } from "@relayrunner/runner-order";
 import { eq } from "drizzle-orm";
 import { isMissingTable, schema, type Db } from "../db/index.ts";
-import { resolveRunnerOrder } from "../routing/runner-orders.ts";
+import { jobRunnerOrder } from "../routing/runner-orders.ts";
 
 const table = schema.workspaceRoutingPause;
 
@@ -16,15 +16,23 @@ export const ROUTING_PAUSED_TEXT =
   "An operator paused routing for this workspace, so only a GitHub-hosted runner can take its jobs.";
 
 /**
- * The order a new pick walks: the repository's or workspace's (resolveRunnerOrder), or only
- * GitHub-hosted, with no limits, while the workspace's routing is paused.
+ * The order a new pick walks: the router config's, repository's or workspace's (jobRunnerOrder), or only
+ * GitHub-hosted, with no limits, while the workspace's routing is paused. `{ missing }` when the
+ * relay asked for a router config the workspace doesn't have, paused or not.
  */
-export async function routingOrder(db: Db, workspaceId: string, repositoryId: number) {
+export async function routingOrder(
+  db: Db,
+  workspaceId: string,
+  repositoryId: number,
+  name?: string,
+) {
   const [resolved, paused] = await Promise.all([
-    resolveRunnerOrder(db, workspaceId, repositoryId),
+    jobRunnerOrder(db, workspaceId, repositoryId, name),
     routingPaused(db, workspaceId),
   ]);
-  return paused ? { ...resolved, order: PAUSED_ORDER, paused: true } : resolved;
+  return paused && !("missing" in resolved)
+    ? { ...resolved, order: PAUSED_ORDER, paused: true as const }
+    : resolved;
 }
 
 /** The workspace's pause, or null. Null too until the table's migration has run. */

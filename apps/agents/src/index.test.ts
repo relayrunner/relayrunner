@@ -210,6 +210,7 @@ describe("mcp server", () => {
     ).toEqual([
       "send_feedback",
       "set_runner_order",
+      "remove_router_config",
       "reset_provider_spend",
       "disconnect_provider",
       "use_workspace_order",
@@ -656,6 +657,8 @@ describe("mcp server", () => {
       steps: [{ key: "machine" }],
     });
     await call("use_workspace_order", { repository: "acme/api" });
+    await call("set_runner_order", { router: "lite", version: "new", steps: [{ key: "github" }] });
+    await call("remove_router_config", { router: "lite" });
     await call("set_job_size", { job: 7, first: null });
     await call("set_retries", { enabled: true });
     const paused = await call("pause_runner", { runner: "mac" });
@@ -666,14 +669,17 @@ describe("mcp server", () => {
       "PUT /api/workspaces/w1/runner-order",
       "PUT /api/workspaces/w1/runner-order?repo=acme%2Fapi",
       "DELETE /api/workspaces/w1/runner-order?repo=acme%2Fapi",
+      "PUT /api/workspaces/w1/runner-order?router=lite",
+      "DELETE /api/workspaces/w1/runner-order?router=lite",
       "PUT /api/workspaces/w1/auto-jobs/7",
       "PUT /api/workspaces/w1/retry-settings",
       "POST /api/machines/m1/pause @w1",
     ]);
     // What a call leaves out, the API keeps.
-    expect(posted.slice(0, 4)).toEqual([
+    expect(posted.slice(0, 5)).toEqual([
       { steps: [{ key: "github" }], version: "v1" },
       { steps: [{ key: "machine" }], version: "v2" },
+      { steps: [{ key: "github" }], version: "new" },
       { first: null },
       { enabled: true },
     ]);

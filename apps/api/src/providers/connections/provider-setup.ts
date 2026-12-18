@@ -85,7 +85,8 @@ export async function providerSetup(
   ]);
   const signIn: string[] = signInProviders(env);
   const ranOn = new Set<string>(ran.map((use) => use.key));
-  const workspaceSteps = orders.find((order) => order.repository === null)?.order.steps ?? [];
+  const workspaceSteps =
+    orders.find((order) => order.repository === null && order.name === null)?.order.steps ?? [];
 
   const status = (key: DisconnectableKey): ProviderSetupStatus => {
     const row = connections.find((c) => c.provider === key);
