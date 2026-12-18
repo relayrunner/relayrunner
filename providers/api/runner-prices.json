@@ -107,16 +107,7 @@
     "row": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "rate",
-        "item",
-        "basis",
-        "unit",
-        "price_usd",
-        "shape",
-        "minimum_seconds",
-        "increment_seconds"
-      ],
+      "required": ["rate", "item", "basis", "unit", "price_usd", "shape"],
       "properties": {
         "rate": {
           "type": "string",
@@ -149,11 +140,11 @@
           "anyOf": [
             {
               "enum": [
-                "machine_hour",
+                "machine_minute",
                 "machine_second",
-                "vcpu_hour",
+                "vcpu_minute",
                 "vcpu_second",
-                "gib_hour",
+                "gib_minute",
                 "gib_second",
                 "gib_month",
                 "gb",
@@ -165,12 +156,12 @@
               "type": "string"
             }
           ],
-          "description": "What price_usd is per, and it has to fit the item: machine_hour or machine_second for machine; vcpu_hour or vcpu_second for cpu; gib_hour or gib_second for memory; gib_month, gb, each and month for items RelayRunner doesn't route yet. Usage is in seconds, so an hour price is divided by 3600."
+          "description": "What price_usd is per, and it has to fit the item: machine_minute or machine_second for machine; vcpu_minute or vcpu_second for cpu; gib_minute or gib_second for memory; gib_month, gb, each and month for items RelayRunner doesn't route yet. Use the unit your pricing page lists, usually a minute. Usage is in seconds, so a minute price is divided by 60."
         },
         "price_usd": {
           "type": "string",
           "pattern": "^\\d+(\\.\\d{1,12})?$",
-          "description": "The list price of one unit in US dollars, as a decimal string with at most 12 decimals, such as \"0.48\"."
+          "description": "The list price of one unit in US dollars, as a decimal string with at most 12 decimals, such as \"0.008\"."
         },
         "shape": {
           "type": "object",
@@ -221,12 +212,12 @@
         "minimum_seconds": {
           "type": "integer",
           "minimum": 0,
-          "description": "The shortest time you charge for. RelayRunner routes a row only when it's at most 300."
+          "description": "The shortest time you charge for, 0 when left out. RelayRunner routes a row only when it's at most 300."
         },
         "increment_seconds": {
           "type": "integer",
           "minimum": 1,
-          "description": "The step a charge rounds up to. RelayRunner routes a row only when it's at most 60."
+          "description": "The step a charge rounds up to, 1 (per second) when left out. RelayRunner routes a row only when it's at most 60."
         },
         "included": {
           "type": "string",

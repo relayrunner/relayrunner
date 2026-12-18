@@ -92,10 +92,15 @@ const ROW_KEYS = new Set([
 ]);
 const SHAPE_KEYS = new Set(["os", "arch", "images", "cpus", "memory_gib"]);
 // Seconds a unit stands for, for the units a v1 route can be priced in, by the item it prices.
+// Runner clouds list prices a minute, so a minute unit lets a file repeat the pricing page; a
+// second unit fits a provider that bills and lists per second.
 const UNIT_SECONDS: Record<string, Record<string, number>> = {
-  machine: { machine_hour: 3600, machine_second: 1 },
-  cpu: { vcpu_hour: 3600, vcpu_second: 1 },
+  machine: { machine_minute: 60, machine_second: 1 },
+  cpu: { vcpu_minute: 60, vcpu_second: 1 },
 };
+/** A row's billing terms when it leaves them out: per second, with no minimum. */
+export const DEFAULT_MINIMUM_SECONDS = 0;
+export const DEFAULT_INCREMENT_SECONDS = 1;
 const ITEM_PER: Record<string, "runner" | "vcpu"> = { machine: "runner", cpu: "vcpu" };
 
 /** What a version 2 row is, or why RelayRunner drops it. */
@@ -107,8 +112,8 @@ function priceRow(
   const extra = Object.keys(entry).find((key) => !ROW_KEYS.has(key));
   if (extra) return { dropped: `unknown field "${extra}"` };
   const { rate, item, basis, unit, price_usd: usd, shape, from, scope, included } = entry;
-  const minimum = entry.minimum_seconds;
-  const increment = entry.increment_seconds;
+  const minimum = entry.minimum_seconds ?? DEFAULT_MINIMUM_SECONDS;
+  const increment = entry.increment_seconds ?? DEFAULT_INCREMENT_SECONDS;
   if (typeof rate !== "string" || !rate) return { dropped: "rate must be a string" };
   if (typeof item !== "string" || !ITEM_PER[item])
     return { dropped: `item ${String(item)} isn't routed` };
@@ -237,7 +242,7 @@ export interface LeaseRow {
   rate: string;
   item: "machine";
   basis: "fixed" | "allocated";
-  unit: "machine_hour" | "machine_second";
+  unit: "machine_minute" | "machine_second";
   /** USD for one `unit`, as the file writes it. */
   priceUsd: string;
   shape: RowShape;

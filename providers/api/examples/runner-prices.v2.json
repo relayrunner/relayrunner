@@ -11,8 +11,8 @@
       "rate": "example-4vcpu-ubuntu-2404",
       "item": "machine",
       "basis": "fixed",
-      "unit": "machine_hour",
-      "price_usd": "0.48",
+      "unit": "machine_minute",
+      "price_usd": "0.008",
       "shape": {
         "os": "linux",
         "arch": "x64",
@@ -20,8 +20,7 @@
         "cpus": 4,
         "memory_gib": 16
       },
-      "minimum_seconds": 60,
-      "increment_seconds": 1
+      "minimum_seconds": 60
     }
   ]
 }
