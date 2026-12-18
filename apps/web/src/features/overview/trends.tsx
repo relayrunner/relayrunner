@@ -384,6 +384,7 @@ const SKIPPED = {
   machine: "ran on your own machines",
   gpu: "ran on GPU runners",
   size: "ran on runners larger than GitHub offers",
+  unknown: "ran on runners of an unknown size",
 };
 
 const cents = (value: number) =>

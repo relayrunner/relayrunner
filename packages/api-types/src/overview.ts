@@ -1,8 +1,6 @@
 // GET /api/overview, as the dashboard's Overview page reads it: one range of a workspace's CI at a
-// glance. Times are epoch ms and durations ms; money is estimated USD at list prices.
-//
-// The API doesn't serve this yet. The dev preview answers it from sample data
-// (apps/web/src/lib/sample/overview.ts).
+// glance. Times are epoch ms and durations ms; money is USD, as each job's cost has it
+// (apps/api/src/reports/overview.ts).
 import type { RunnerPlatform } from "@relayrunner/providers";
 
 /** Every finished job in a range, or in one bucket of it. */
@@ -31,7 +29,10 @@ export interface OverviewTotals {
 /** One bar of the range: a day, or a week over long ranges. */
 export type OverviewBucket = OverviewTotals & { start: number };
 
-/** The jobs one provider ran: `machine` for connected machines, `github` for GitHub-hosted. */
+/**
+ * The jobs one provider ran: `machine` for connected machines and self-hosted runners, `github` for
+ * GitHub-hosted, `other` for a runner no provider owns.
+ */
 export interface OverviewProvider {
   provider: string;
   jobs: number;
@@ -46,7 +47,9 @@ export type OverviewSkipReason =
   /** It ran on a GPU runner, which has no GitHub price to compare with. */
   | "gpu"
   /** GitHub has no runner of its system with that many vCPUs. */
-  | "size";
+  | "size"
+  /** Its runner's system or size is unknown, so there's no GitHub runner to match it with. */
+  | "unknown";
 
 /**
  * How the range's spend compares with GitHub-hosted runners. Each job is priced at the GitHub-hosted

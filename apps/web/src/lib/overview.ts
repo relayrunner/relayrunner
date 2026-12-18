@@ -2,12 +2,17 @@
 import type { OverviewReport, OverviewTotals } from "@relayrunner/api-types";
 import { api } from "./api";
 import { getSignals } from "./signals";
-import { reportQuery, type TimeRange } from "./time-range";
+import { reportQuery, resolveRange, type TimeRange } from "./time-range";
+import { startOfDay } from "./time-zone";
 
-/** The page's own report, with the signals beside it. The page works without the signals. */
+/**
+ * The page's own report, a bar a day from the reader's midnight (a week past a month), with the
+ * signals beside it. The page works without the signals.
+ */
 export async function getOverview(range: TimeRange) {
+  const origin = String(startOfDay(resolveRange(range).from));
   const [report, signals] = await Promise.all([
-    api<OverviewReport>(`/overview?${reportQuery(range)}`),
+    api<OverviewReport>(`/overview?${reportQuery(range, { origin })}`),
     getSignals(range).catch(() => null),
   ]);
   return { report, signals };

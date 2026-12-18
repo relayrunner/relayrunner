@@ -9,35 +9,19 @@ import type {
   OverviewSkipReason,
   OverviewTotals,
 } from "@relayrunner/api-types";
-import {
-  BASE_BOOK,
-  RATES,
-  type RunnerPlatform,
-  runnerPlatform,
-  runnerSize,
-} from "@relayrunner/providers";
+import { BASE_BOOK, githubMatch, type RunnerPlatform } from "@relayrunner/providers";
 import { DAY_MS } from "@/lib/job-times";
 import { hasTrend, seededRandom } from "./shared";
 
 const S = 1000;
 
-// GitHub's hosted runners by system, smallest first. GPU runners have no system to match. Standard
-// macOS differs by image, so it counts as the 3 vCPUs of the Apple silicon one macos-latest picks.
-const GITHUB_RUNNERS = Object.keys(RATES.github)
-  .flatMap((rate) => {
-    const system = rate.includes("gpu") ? null : runnerPlatform("github", rate);
-    const vcpus = rate === "macos" ? 3 : runnerSize("github", rate)?.vcpus;
-    return system && vcpus ? [{ rate, system, vcpus }] : [];
-  })
-  .toSorted((a, b) => a.vcpus - b.vcpus);
-
 /**
- * A minute on the GitHub-hosted runner a job compares with: the same system, and the fewest vCPUs
- * that still has as many as the job's runner. Null when GitHub has no such runner.
+ * A minute on the GitHub-hosted runner a job compares with (githubMatch), or null when GitHub has
+ * no such runner.
  */
 export function githubPerMinute(system: RunnerPlatform | "gpu", vcpus: number, at: number) {
-  const match = GITHUB_RUNNERS.find((r) => r.system === system && r.vcpus >= vcpus);
-  return match ? BASE_BOOK.usd("github", match.rate, at) : null;
+  const match = system === "gpu" ? null : githubMatch(system, vcpus);
+  return match ? BASE_BOOK.usd("github", match, at) : null;
 }
 
 // Where 30 days of jobs ran: provider, system, vCPUs, jobs, billed minutes, USD per minute.
