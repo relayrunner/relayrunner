@@ -1912,7 +1912,7 @@ export const runnerRequest = sqliteTable(
 
 /**
  * One row of a provider's version 2 price file, as RelayRunner read it: when the daily check read
- * the file (see price_file_row) or when it priced a lease. Never edited: a changed row in the file
+ * the file (see published_price) or when it priced a lease. Never edited: a changed row in the file
  * is a new row here, so a lease keeps the price it was requested at. `id` is a hash of the provider and the row as written, so a row read again is
  * the same row, and every lease at one price points at it.
  */
@@ -1958,12 +1958,12 @@ export const leasePrice = sqliteTable(
 );
 
 /**
- * Which rows a provider's version 2 price file held each time the daily check read it: one row per
- * price row, with the first and last read it was in the file. The rows in force are those last read
- * at the provider's price_check.rows_read_at; the rest are its history.
+ * A price a provider published: a price_row its version 2 price file held, with the first and last
+ * time the daily check read it there. The prices in force are those last read at the provider's
+ * price_check.rows_read_at; the rest are its history.
  */
-export const priceFileRow = sqliteTable(
-  "price_file_row",
+export const publishedPrice = sqliteTable(
+  "published_price",
   {
     provider: text("provider").notNull(),
     priceRowId: text("price_row_id")
@@ -1974,7 +1974,7 @@ export const priceFileRow = sqliteTable(
   },
   (table) => [
     primaryKey({ columns: [table.provider, table.priceRowId] }),
-    index("price_file_row_read_idx").on(table.provider, table.lastReadAt),
+    index("published_price_read_idx").on(table.provider, table.lastReadAt),
   ],
 );
 
@@ -1984,7 +1984,7 @@ export const priceCheck = sqliteTable("price_check", {
   /** Why the last check couldn't read the page; null when it could. */
   error: text("error"),
   /**
-   * When the check last read a version 2 price file's rows into price_file_row, or null when the
+   * When the check last read a version 2 price file's rows into published_price, or null when the
    * provider's last read file had none (a version 1 file, a page, or no file). A failed read leaves
    * it as it was, so the rows last read stay in force.
    */

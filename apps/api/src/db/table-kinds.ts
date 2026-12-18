@@ -33,7 +33,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   runner_request: "own",
   price_row: "own",
   lease_price: "own",
-  price_file_row: "own",
+  published_price: "own",
   health_issue: "own",
   job_count_hour: "own",
   operator_ping_sent: "own",

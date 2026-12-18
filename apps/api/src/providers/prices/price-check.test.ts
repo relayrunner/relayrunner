@@ -243,7 +243,7 @@ describe("checkPrices", () => {
     await env.DB.prepare("delete from price_check").run();
     await env.DB.prepare("delete from provider_price").run();
     await env.DB.prepare("delete from provider").run();
-    await env.DB.prepare("delete from price_file_row").run();
+    await env.DB.prepare("delete from published_price").run();
     await env.DB.prepare("delete from price_row").run();
     forgetCatalog();
   });
@@ -476,7 +476,7 @@ describe("checkPrices", () => {
       const inForce = async (provider: string) =>
         (
           await env.DB.prepare(
-            `select r.rate, r.price_usd from price_file_row f join price_row r on r.id = f.price_row_id
+            `select r.rate, r.price_usd from published_price f join price_row r on r.id = f.price_row_id
              join price_check c on c.provider = f.provider and c.rows_read_at = f.last_read_at
              where f.provider = ? order by r.rate`,
           )
@@ -486,7 +486,7 @@ describe("checkPrices", () => {
       const history = async () =>
         (
           await env.DB.prepare(
-            "select r.price_usd, f.first_read_at, f.last_read_at from price_file_row f join price_row r on r.id = f.price_row_id order by f.first_read_at, r.price_usd",
+            "select r.price_usd, f.first_read_at, f.last_read_at from published_price f join price_row r on r.id = f.price_row_id order by f.first_read_at, r.price_usd",
           ).all()
         ).results;
       const day = (d: string) => new Date(`${d}T06:00:00Z`);
