@@ -157,7 +157,7 @@
         "shape": {
           "type": "object",
           "additionalProperties": false,
-          "description": "The machine the rate runs, named like a start request's shape. A row fits a lease when it has the same os and arch and at least the cpus and memory_gib asked for; a row that leaves cpus or memory_gib out fits any amount. RelayRunner prices each lease at the cheapest fitting machine row before it asks you, so serve a machine that fits.",
+          "description": "The machine the rate runs, named like a start request's shape. A row fits a lease when it has the same os and arch and at least the cpus and memory_gib asked for; a row that leaves cpus or memory_gib out fits any amount. RelayRunner prices each lease at the cheapest fitting machine row before it asks you. Serve a machine that fits; a bigger one is still charged at that row's rate.",
           "properties": {
             "os": {
               "type": "string",

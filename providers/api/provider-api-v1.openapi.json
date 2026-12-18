@@ -669,7 +669,7 @@
         "type": "object",
         "additionalProperties": false,
         "required": ["os", "arch"],
-        "description": "The machine the job needs. cpus, memory_gib and disk_gib are minimums: the machine needs at least that many. Serve it at the cheapest machine row of your price file whose shape fits.",
+        "description": "The machine the job needs. cpus, memory_gib and disk_gib are minimums: the machine needs at least that many. RelayRunner maps the job to the cheapest machine row of your price file whose shape fits, and a 202 agrees to serve the shape at that row's rate. A bigger machine is fine, but it's charged at the rate for the shape asked for.",
         "properties": {
           "os": {
             "type": "string",
