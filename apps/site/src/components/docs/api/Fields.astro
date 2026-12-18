@@ -1,7 +1,8 @@
 ---
 /*
  * An attribute or parameter list in the API reference: name, type and Required on one line, the
- * description under it, and an object's own fields behind "Show child attributes".
+ * description under it, and an object's own fields behind "Show child attributes". `open` shows
+ * this list's child attributes open; nested lists always start closed.
  */
 import type { Field } from "@/lib/api-reference/model";
 import { markdown } from "@/lib/api-reference/markdown";
@@ -9,9 +10,10 @@ import { markdown } from "@/lib/api-reference/markdown";
 interface Props {
   fields: Field[];
   nested?: boolean;
+  open?: boolean;
 }
 
-const { fields, nested = false } = Astro.props;
+const { fields, nested = false, open = false } = Astro.props;
 ---
 
 <ul class:list={["rr-fields", { nested }]}>
@@ -37,7 +39,7 @@ const { fields, nested = false } = Astro.props;
           </div>
         )}
         {f.children.length > 0 && (
-          <details class="children">
+          <details class="children" open={open}>
             <summary>Show child attributes</summary>
             <Astro.self fields={f.children} nested />
           </details>

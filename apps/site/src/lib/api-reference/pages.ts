@@ -57,6 +57,7 @@ export const PROVIDER_API_REFERENCE: ApiReferencePage = {
         doc: priceFileSchema,
         schema: "#/$defs/version2",
         example: priceFileExample,
+        expanded: true,
       },
     ],
   },
