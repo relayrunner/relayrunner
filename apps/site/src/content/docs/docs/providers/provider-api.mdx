@@ -30,7 +30,7 @@ Each start is a **lease**: one machine for one job, named by an id RelayRunner c
 2. **Start.** RelayRunner registers a one-job runner with GitHub and calls [`POST /runners`](/docs/providers/api#startrunner) with the shape and the runner's JIT config. You accept with `202` and boot the machine.
 3. **Run.** Your machine starts the runner, it shows online in GitHub, and it takes the job.
 4. **End.** The job finishes and you stop the machine. If RelayRunner no longer needs the runner, such as when another runner took the job first, it [cancels](/docs/providers/api#cancelrunner) the lease.
-5. **Usage.** RelayRunner reads the lease's [usage](/docs/providers/api#getusage) until you mark it final, and prices it at the row it matched in step 1.
+5. **Usage.** RelayRunner reads the lease's [usage](/docs/providers/api#getusage) until you mark it final, and prices it at the machine it matched in step 1.
 
 If you can't take a lease, answer with an error. The job moves on to the next step in the customer's runner order, so a refusal never strands a job.
 
@@ -93,7 +93,7 @@ Usage is `accruing` while the lease runs and turns `final` once it ends. A final
 
 ## Costs
 
-- **The price is locked when the lease starts.** A lease keeps the price of the row it was matched to, even if your file changes before it ends.
+- **The price is locked when the lease starts.** A lease keeps the listed price of the machine it was matched to, even if your file changes before it ends.
 - **Usage has a ceiling.** A lease counts up to roughly the job's own runtime plus a short allowance, so a machine left running past its job doesn't add to its cost. The [reference](/docs/providers/api) has the exact bound.
 
 Payment terms, such as how and when RelayRunner pays you, are agreed with each provider directly and aren't part of these docs.

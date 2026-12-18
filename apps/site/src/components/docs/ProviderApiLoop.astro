@@ -20,7 +20,7 @@ type Step = { from: number; to: number; text: string; code?: boolean; dashed?: b
 const steps: (Step & { group?: string })[] = [
   { from: api, to: rr, text: "price file, synced daily", dashed: true, group: "Before any job" },
   { from: gh, to: rr, text: "job queued", group: "Start" },
-  { from: rr, to: rr, text: "match the cheapest row that fits" },
+  { from: rr, to: rr, text: "match the cheapest machine that fits" },
   { from: rr, to: gh, text: "register a one-job runner" },
   { from: rr, to: api, text: "POST /runners", code: true },
   { from: api, to: rr, text: "202 accepted", dashed: true },

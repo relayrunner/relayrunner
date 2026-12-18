@@ -9,7 +9,7 @@ There's one format for every service, whether customers reach you by `runs-on` l
 
 ## The file
 
-Each row is one machine you run and what a minute or a second of it costs. A row has no id: its `shape`, and `tier` when it has one, say which machine it is, so list each one once for a day.
+Each price is one machine you run and what a minute or a second of it costs. A price has no id: its `shape`, and `tier` when it has one, say which machine it is, so list each one once for a day.
 
 ```json
 {
@@ -46,26 +46,26 @@ Each row is one machine you run and what a minute or a second of it costs. A row
 }
 ```
 
-| Field       | What it holds                                                                                                                                                                                                         |
-| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `version`   | Always `2`.                                                                                                                                                                                                           |
-| `labels`    | The `runs-on` labels that run this machine at this price. List every spelling that costs the same, so one row covers them, and each label on one row only. Leave it out for a machine you only lease through the API. |
-| `tier`      | Optional. Set it when the row isn't your standard machine of its shape, such as cheaper spot or flex capacity, or a premium line. A Provider API lease is priced at standard rows only.                               |
-| `price_usd` | The list price of one `unit` in US dollars, written as a string such as `"0.008"` so it isn't rounded.                                                                                                                |
-| `unit`      | `machine_minute` or `machine_second`. Use the one your pricing page lists, usually a minute.                                                                                                                          |
-| `shape`     | The machine: `os`, `arch`, and its `cpus` and `memory_gib`.                                                                                                                                                           |
-| `from`      | Optional. The UTC day the price starts, such as `"2027-02-01"`. Leave it out for a price that applies now.                                                                                                            |
+| Field       | What it holds                                                                                                                                                                                                             |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `version`   | Always `2`.                                                                                                                                                                                                               |
+| `labels`    | The `runs-on` labels that run this machine at this price. List every spelling that costs the same, so one price covers them, and each label on one price only. Leave it out for a machine you only lease through the API. |
+| `tier`      | Optional. Set it when the machine isn't your standard one of its shape, such as cheaper spot or flex capacity, or a premium line. A Provider API lease is priced at standard machines only.                               |
+| `price_usd` | The list price of one `unit` in US dollars, written as a string such as `"0.008"` so it isn't rounded.                                                                                                                    |
+| `unit`      | `machine_minute` or `machine_second`. Use the one your pricing page lists, usually a minute.                                                                                                                              |
+| `shape`     | The machine: `os`, `arch`, and its `cpus` and `memory_gib`.                                                                                                                                                               |
+| `from`      | Optional. The UTC day the price starts, such as `"2027-02-01"`. Leave it out for a price that applies now.                                                                                                                |
 
-The [price file in the API reference](/docs/providers/api#price-file) defines every field, including `basis`, the optional `minimum_seconds` and `increment_seconds` when you bill with a minimum or in steps, and the `api` block. Add the `api` block only if you also take jobs through the Provider API. The rows stay the same either way.
+The [price file in the API reference](/docs/providers/api#price-file) defines every field, including `basis`, the optional `minimum_seconds` and `increment_seconds` when you bill with a minimum or in steps, and the `api` block. Add the `api` block only if you also take jobs through the Provider API. The prices stay the same either way.
 
-You can announce a change ahead of time by listing the same machine again with the new price and its `from` day. Once that day comes, the dated price takes over from the undated one, so you can remove the old row whenever you like.
+You can announce a change ahead of time by listing the same machine again with the new price and its `from` day. Once that day comes, the dated price takes over from the undated one, so you can remove the old price whenever you like.
 
-The [JSON Schema](https://relayrunner.dev/schemas/runner-prices.json) describes the format, so your editor or CI can check the file before you publish it. A row the check can't use is skipped on its own and the rest of the file still applies. A file that isn't JSON, has a field outside the format at the top level, lists one machine twice for the same day, or puts a label on two rows for the same day is ignored until it's fixed, and your current prices stay as they are.
+The [JSON Schema](https://relayrunner.dev/schemas/runner-prices.json) describes the format, so your editor or CI can check the file before you publish it. A price the check can't use is skipped on its own and the rest of the file still applies. A file that isn't JSON, has a field outside the format at the top level, lists one machine twice for the same day, or puts a label on two prices for the same day is ignored until it's fixed, and your current prices stay as they are.
 
 ## How a job finds its price
 
-- **A job on a label** is priced at the row whose `labels` include it. The job's size still comes from its label, so if two rows give the same size two different prices, that size keeps its current price.
-- **A Provider API lease** is priced at the cheapest standard row whose `shape` fits what the job needs.
+- **A job on a label** is priced at the machine whose `labels` include it. The job's size still comes from its label, so if two machines give the same size two different prices, that size keeps its current price.
+- **A Provider API lease** is priced at the cheapest standard machine whose `shape` fits what the job needs.
 
 ## Set it up
 
