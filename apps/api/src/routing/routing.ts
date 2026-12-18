@@ -29,6 +29,7 @@ import {
 } from "@relayrunner/providers/sandbox";
 import {
   AUTO,
+  ROUTER_INPUT,
   byRunnerKey,
   noSizeText,
   notProviderLabelText,
@@ -607,6 +608,9 @@ export interface JobContext extends RelayInputs {
   sha?: string;
   // The relay's `os`, `arch` and `cpus` inputs (relayShape), left out when it sets none.
   shape?: RelayShape;
+  // The router config the relay asked for with `router` (ROUTER_INPUT), as given, trimmed. Left
+  // out when it asks for none. A batch entry's own `router` wins over its relay's.
+  router?: string;
   // Whether the run is on the repo's default branch (`github.ref` against the event's
   // `repository.default_branch`). Only such runs change what the Router page shows a job's relay
   // asks for, so a branch that edits it can't. Left out when it isn't, or can't be told.
@@ -646,8 +650,10 @@ export function jobContext(
   const runId = Number(scalar(github.get("run_id")));
   if (typeof repo !== "string" || !repo.includes("/") || !Number.isSafeInteger(runId) || runId <= 0)
     return null;
-  const inputs = entryInputs ?? context(contextData, "inputs");
+  const relay = context(contextData, "inputs");
+  const inputs = entryInputs ?? relay;
   const shape = relayShape(inputs);
+  const router = scalar(entryInputs?.get(ROUTER_INPUT) ?? relay?.get(ROUTER_INPUT));
   const runAttempt = Number(scalar(github.get("run_attempt")));
   const workflow = scalar(github.get("workflow"));
   const startedBy = actorOf(scalar(github.get("actor")), scalar(github.get("actor_id")));
@@ -671,6 +677,7 @@ export function jobContext(
     triggeredBy,
     ...(typeof sha === "string" && /^[0-9a-f]{40}$/i.test(sha) && { sha: sha.toLowerCase() }),
     ...(hasShape(shape) && { shape }),
+    ...(typeof router === "string" && router.trim() && { router: router.trim() }),
     ...(onDefaultBranch(github) && { onDefaultBranch: true as const }),
   };
 }
@@ -875,7 +882,8 @@ export type MachinePick =
 
 // `notInOrder` lists providers the job configured that the order leaves out, either way, so an
 // ignored input is never silent. `ownOrder` when the walk was the repo's own order rather than the
-// workspace's (src/routing/runner-orders.ts).
+// workspace's, and `router` the router config the relay asked for, found or not
+// (src/routing/runner-orders.ts).
 export type RouteDecision =
   // `step` answered with `runner`, after skipping `skipped` (in order). `waited` when the job
   // queued for a full machine's slot (waitingDecision) rather than getting a runner right away.
@@ -889,7 +897,7 @@ export type RouteDecision =
       }
     // Nothing fits: fail the relay with `reason`.
     | { runner: null; reason: string; skipped: SkippedStep[]; notInOrder: RunnerKey[] }
-  ) & { ownOrder?: true };
+  ) & { ownOrder?: true; router?: string };
 
 export interface RouteRequest extends RelayInputs {
   private: boolean;
@@ -906,6 +914,8 @@ export interface RouteRequest extends RelayInputs {
   batch?: true;
   // A leg after the batch's first: it doesn't count toward the workspace's relay limits again.
   uncounted?: true;
+  // The router config the relay asked for (JobContext.router).
+  router?: string;
 }
 
 /**
@@ -937,6 +947,7 @@ export function waitingDecision(
     notInOrder: decision.notInOrder,
     waited: true,
     ...(decision.ownOrder && { ownOrder: true }),
+    ...(decision.router && { router: decision.router }),
   };
 }
 

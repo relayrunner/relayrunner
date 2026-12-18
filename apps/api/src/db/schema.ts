@@ -1258,6 +1258,27 @@ export const repoRunnerOrder = sqliteTable(
   (table) => [primaryKey({ columns: [table.workspaceId, table.repositoryId] })],
 );
 
+// A router config a workspace keeps under a name, such as `lite`, which a relay asks for with its
+// `router` input (`router: lite`). Today it holds a runner order, which its jobs walk instead of
+// their repository's own order or the workspace's: a full copy, like a repository's
+// (repo_runner_order), with caps shared the same way (src/routing/runner-orders.ts). A relay that
+// names a config the workspace doesn't have fails.
+export const routerConfig = sqliteTable(
+  "router_config",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id, { onDelete: "cascade" }),
+    // Lowercase letters, digits and hyphens (routerNameOf in @relayrunner/runner-order).
+    name: text("name").notNull(),
+    // JSON RunnerOrder (@relayrunner/runner-order).
+    runnerOrder: text("runner_order").notNull(),
+    updatedBy: text("updated_by").references(() => user.id, { onDelete: "set null" }),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.workspaceId, table.name] })],
+);
+
 // How each pick walked its workspace's runner order (src/routing/routing.ts decideRoute), one row per pick
 // (a run attempt can have several relay jobs, each routing its own job), so the Activity page can
 // say why a run's jobs went where they did. Written by the PickRunner when it answers. A re-run of
@@ -1292,6 +1313,9 @@ export const routeDecision = sqliteTable(
     // Whether the walk was the repo's own runner order (repo_runner_order) instead of the
     // workspace's. False before #709.
     ownOrder: integer("own_order", { mode: "boolean" }).notNull().default(false),
+    // The router config the relay asked for with its `router` input (router_config), or null
+    // when it asked for none. Set too when the workspace had no config by that name.
+    router: text("router"),
     // The relay's `machine` and `github` inputs, and each hosted provider's input it set, by id.
     machine: text("machine", { mode: "json" }).$type<string[]>().notNull(),
     github: text("github", { mode: "json" }).$type<string[]>().notNull(),

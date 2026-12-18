@@ -978,8 +978,15 @@
     {
       "idx": 139,
       "version": "6",
-      "when": 1797555600000,
-      "tag": "20261218010000_allowance_month",
+      "when": 1797562800000,
+      "tag": "20261218030000_router_config",
+      "breakpoints": true
+    },
+    {
+      "idx": 140,
+      "version": "6",
+      "when": 1797566400000,
+      "tag": "20261218040000_allowance_month",
       "breakpoints": true
     }
   ]

@@ -129,6 +129,15 @@ const repoQuery = {
   schema: { type: "string" },
 };
 
+const routerNameQuery = {
+  name: "router",
+  in: "query",
+  required: false,
+  description:
+    "A router config's name, such as `lite`, which relays ask for with `router: lite`. Not with `repo`.",
+  schema: { type: "string" },
+};
+
 /**
  * A route that changes a setting. It works only where the person allowed the agent changes, and
  * only for a change they could make in the dashboard; it's logged in the workspace's Activity.
@@ -218,37 +227,40 @@ const spec = {
       ...read(
         "getRunnerOrder",
         "Get the runner order",
-        "The providers jobs are tried on, top to bottom. With `repo`, the order that repo's jobs walk: its own (`scope` is `repository`) or the workspace's. Without it, `ownOrders` lists the repos with their own. `version` changes whenever the order does.",
+        "The providers jobs are tried on, top to bottom. With `repo`, the order that repo's jobs walk: its own (`scope` is `repository`) or the workspace's. With `router`, that router config's order (`scope` is `router`), or 404 when there's none. Without either, `ownOrders` lists the repos with their own and `routerConfigs` the router configs. `version` changes whenever the order does.",
         object("The runner order.", {
           order: record,
-          scope: { type: "string", enum: ["workspace", "repository"] },
+          scope: { type: "string", enum: ["workspace", "repository", "router"] },
           isDefault: { type: "boolean" },
           version: { type: "string" },
         }),
-        [workspacePath, repoQuery],
+        [workspacePath, repoQuery, routerNameQuery],
       ),
       ...change(
         "setRunnerOrder",
         "Set the runner order",
-        "Replaces the workspace's runner order, or with `repo` gives that repo its own, which it keeps when the workspace's changes. With `version`, it fails with 409 RUNNER_ORDER_CHANGED if the order changed since that version was read. The workspace's order needs an owner or admin; a repo's, also anyone who can push to it on GitHub.",
+        "Replaces the workspace's runner order, or with `repo` gives that repo its own, which it keeps when the workspace's changes, or with `router` adds or replaces that router config's order. With `version`, it fails with 409 RUNNER_ORDER_CHANGED if the order changed since that version was read; `new` saves a router config only if it doesn't exist yet. The workspace's order and router configs need an owner or admin; a repo's, also anyone who can push to it on GitHub.",
         { steps: list, version: { type: "string" } },
         object("The new order and the one it replaced.", {
           order: record,
           version: { type: "string" },
           previous: record,
         }),
-        { required: ["steps"], parameters: [workspacePath, repoQuery] },
+        { required: ["steps"], parameters: [workspacePath, repoQuery, routerNameQuery] },
       ),
       ...change(
         "useWorkspaceOrder",
         "Use the workspace's runner order",
-        "Puts `repo` back on the workspace's runner order. The same people as setting the repo's order.",
+        "Puts `repo` back on the workspace's runner order, or removes the router config `router`, whose relays then fail. The same people as setting that order.",
         {},
-        object("The order the repo walks now and the one it had.", {
-          order: record,
-          previous: record,
-        }),
-        { method: "delete", parameters: [workspacePath, { ...repoQuery, required: true }] },
+        object(
+          "The order the repo walks now and the one it had, or the router config's order that went.",
+          {
+            order: record,
+            previous: record,
+          },
+        ),
+        { method: "delete", parameters: [workspacePath, repoQuery, routerNameQuery] },
       ),
     },
     "/workspaces/{workspaceId}/auto-jobs": read(

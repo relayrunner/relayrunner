@@ -1,5 +1,5 @@
-// Disconnecting a provider from a workspace: its steps leave every runner order (the workspace's
-// and repos' own), auto jobs set to try it first go back to the order as it is, and the token or
+// Disconnecting a provider from a workspace: its steps leave every runner order (the workspace's,
+// repos' own and router configs'), auto jobs set to try it first go back to the order as it is, and the token or
 // sign-in RelayRunner keeps for it is deleted. Past jobs, reports and the usage its connection
 // synced stay, so History, Usage and the provider's page still count them.
 //
@@ -14,22 +14,27 @@ import {
 } from "@relayrunner/runner-order";
 import { and, eq, like, or } from "drizzle-orm";
 import { type Db, schema } from "../../db/index.ts";
+import { listRouterConfigs } from "../../routing/runner-orders.ts";
 import type { Env } from "../../env.ts";
 import { revokeSignInKey } from "./groundbox-oauth.ts";
 import { hasModalConnection } from "./modal-connection.ts";
 import { deleteToken, hasProviderConnection } from "./provider-connections.ts";
 
-/** A saved order: the workspace's (repositoryId null) or a repo's own. */
+/** A saved order: the workspace's (repositoryId and name null), a repo's own, or a router config's. */
 interface SavedOrder {
   repositoryId: number | null;
   repository: string | null;
+  name: string | null;
   order: RunnerOrder;
 }
 
-/** The workspace's saved order and repos' own. A default order names no cloud, so it's left out. */
+/**
+ * The workspace's saved order, repos' own and its router configs'. A default order names no cloud, so
+ * it's left out.
+ */
 export async function savedOrders(db: Db, workspaceId: string): Promise<SavedOrder[]> {
   const own = schema.repoRunnerOrder;
-  const [[workspace], repos] = await Promise.all([
+  const [[workspace], repos, names] = await Promise.all([
     db
       .select({ stored: schema.workspace.runnerOrder })
       .from(schema.workspace)
@@ -44,13 +49,18 @@ export async function savedOrders(db: Db, workspaceId: string): Promise<SavedOrd
       .from(own)
       .where(eq(own.workspaceId, workspaceId))
       .orderBy(own.repository),
+    listRouterConfigs(db, workspaceId),
   ]);
   return [
-    ...(workspace?.stored ? [{ repositoryId: null, repository: null, ...workspace }] : []),
-    ...repos,
-  ].map(({ repositoryId, repository, stored }) => ({
+    ...(workspace?.stored
+      ? [{ repositoryId: null, repository: null, name: null, stored: workspace.stored }]
+      : []),
+    ...repos.map((repo) => ({ ...repo, name: null })),
+    ...names.map(({ name, stored }) => ({ repositoryId: null, repository: null, name, stored })),
+  ].map(({ repositoryId, repository, name, stored }) => ({
     repositoryId,
     repository,
+    name,
     order: readRunnerOrder(stored),
   }));
 }
@@ -96,8 +106,9 @@ export async function planDisconnect(db: Db, workspaceId: string, provider: Disc
   });
   const plan: ProviderDisconnect = {
     provider,
-    orders: changes.map(({ repository, order, removed }) => ({
+    orders: changes.map(({ repository, name, order, removed }) => ({
       repository,
+      ...(name && { router: name }),
       steps: removed,
       lastOn: !order.steps.some((step) => !step.skipped),
     })),
@@ -132,17 +143,23 @@ export async function disconnect(
 
   const now = new Date();
   const own = schema.repoRunnerOrder;
+  const named = schema.routerConfig;
   const jobs = schema.autoJob;
-  const orderWrites = changes.map(({ repositoryId, order }) =>
-    repositoryId === null
+  const orderWrites = changes.map(({ repositoryId, name, order }) =>
+    name !== null
       ? db
-          .update(schema.workspace)
-          .set({ runnerOrder: JSON.stringify(order) })
-          .where(eq(schema.workspace.id, workspaceId))
-      : db
-          .update(own)
+          .update(named)
           .set({ runnerOrder: JSON.stringify(order), updatedBy: userId, updatedAt: now })
-          .where(and(eq(own.workspaceId, workspaceId), eq(own.repositoryId, repositoryId))),
+          .where(and(eq(named.workspaceId, workspaceId), eq(named.name, name)))
+      : repositoryId === null
+        ? db
+            .update(schema.workspace)
+            .set({ runnerOrder: JSON.stringify(order) })
+            .where(eq(schema.workspace.id, workspaceId))
+        : db
+            .update(own)
+            .set({ runnerOrder: JSON.stringify(order), updatedBy: userId, updatedAt: now })
+            .where(and(eq(own.workspaceId, workspaceId), eq(own.repositoryId, repositoryId))),
   );
   const tokenWrites =
     provider === "modal"

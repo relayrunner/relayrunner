@@ -358,6 +358,7 @@ export async function jobTrace(db: Db, { jobId, runId }: { jobId?: number; runId
       skipped: row.skipped,
       notInOrder: row.notInOrder,
       ownOrder: row.ownOrder,
+      router: row.router,
       reason: row.reason,
       waitedAt: iso(row.waitedAt),
       triggeredBy: row.triggeredByLogin,

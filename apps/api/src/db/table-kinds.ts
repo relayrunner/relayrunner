@@ -78,6 +78,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   notification_setting: "own",
   notification_workspace_setting: "own",
   repo_runner_order: "own",
+  router_config: "own",
   provider_workspace: "own",
   provider_connection: "own",
   modal_connection: "own",

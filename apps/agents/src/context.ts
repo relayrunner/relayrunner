@@ -39,6 +39,13 @@ export const repositoryArg = z
   .optional()
   .describe("A repository in the workspace, as owner/name, for its own runner order.");
 
+export const routerNameArg = z
+  .string()
+  .optional()
+  .describe(
+    "A router config's name, such as 'lite': lowercase letters, digits and hyphens. Not with repository.",
+  );
+
 /** The item `query` names, by id or name (any case). NOT_FOUND names `listTool` to look in. */
 export function findNamed<T extends { id: string; name: string }>(
   items: T[],

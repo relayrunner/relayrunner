@@ -21,7 +21,7 @@ import {
 } from "@relayrunner/api-types";
 import { z } from "zod";
 import type { Api } from "./api.ts";
-import { answer, repositoryArg, type ToolContext, workspaceArg } from "./context.ts";
+import { answer, routerNameArg, repositoryArg, type ToolContext, workspaceArg } from "./context.ts";
 import {
   compactActivityPage,
   compactJobTimes,
@@ -126,12 +126,16 @@ export function registerTools(server: McpServer, context: ToolContext) {
     {
       title: "Runner order",
       description:
-        "The workspace's runner order: the providers RelayRunner tries for a job, top to bottom ('machine' for self-hosted machines, all of them or only runners: 'personal' or 'shared', 'github' for GitHub-hosted runners, optionally with a monthly minutes limit, and hosted providers by id: 'blacksmith', 'depot', 'namespace', 'warpbuild', 'ubicloud', 'boat', 'runs-on', 'starsling', 'monkci', 'runloft', 'latchkey', 'berrybox', 'celesto', 'instabox', 'lizard', 'groundbox', 'checklane', 'avrea', 'luxor', 'flamewill', 'homemade', 'jog', 'heaven', 'tuist', optionally with a monthly spendLimit in dollars, or a one-time limit with once: true that never starts over by itself). A step with skipped: true is turned off for now: it keeps its place and limits but gets no jobs. A job goes to the first provider it allows that can take it. A minutes limit counts the job's GitHub account's minutes, or its enterprise's shared minutes for an org in a GitHub enterprise. isDefault is true when nobody has changed it. A repository can have its own order, which its jobs walk instead: pass `repository` for the order its jobs walk (scope 'repository' for its own, 'workspace' when it uses the workspace's). Without it, ownOrders lists the repositories with their own. Caps count the GitHub account's minutes and spend whichever order a job walks.",
-      inputSchema: z.object({ workspace: workspaceArg, repository: repositoryArg }),
+        "The workspace's runner order: the providers RelayRunner tries for a job, top to bottom ('machine' for self-hosted machines, all of them or only runners: 'personal' or 'shared', 'github' for GitHub-hosted runners, optionally with a monthly minutes limit, and hosted providers by id: 'blacksmith', 'depot', 'namespace', 'warpbuild', 'ubicloud', 'boat', 'runs-on', 'starsling', 'monkci', 'runloft', 'latchkey', 'berrybox', 'celesto', 'instabox', 'lizard', 'groundbox', 'checklane', 'avrea', 'luxor', 'flamewill', 'homemade', 'jog', 'heaven', 'tuist', optionally with a monthly spendLimit in dollars, or a one-time limit with once: true that never starts over by itself). A step with skipped: true is turned off for now: it keeps its place and limits but gets no jobs. A job goes to the first provider it allows that can take it. A minutes limit counts the job's GitHub account's minutes, or its enterprise's shared minutes for an org in a GitHub enterprise. isDefault is true when nobody has changed it. A repository can have its own order, which its jobs walk instead: pass `repository` for the order its jobs walk (scope 'repository' for its own, 'workspace' when it uses the workspace's). Without it, ownOrders lists the repositories with their own and routerConfigs the workspace's router configs. A router config, such as 'lite', is one a relay asks for with `router: lite`: that job walks the config's order instead of its repository's or the workspace's, and the relay fails if the workspace has no config by that name. Pass `router` for a config's order. Caps count the GitHub account's minutes and spend whichever order a job walks.",
+      inputSchema: z.object({
+        workspace: workspaceArg,
+        repository: repositoryArg,
+        router: routerNameArg,
+      }),
       annotations: READ_ONLY,
     },
-    ({ workspace, repository }) =>
-      answer(() => workspaceRoute(workspace, "runner-order", { repo: repository })),
+    ({ workspace, repository, router }) =>
+      answer(() => workspaceRoute(workspace, "runner-order", { repo: repository, router })),
   );
 
   server.registerTool(

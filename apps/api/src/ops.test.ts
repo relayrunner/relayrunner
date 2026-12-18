@@ -256,16 +256,14 @@ describe("ops actions", () => {
     expect(await paused()).toMatchObject({ operatorId: op.user.id, reason: "runaway retries" });
     // New picks walk only GitHub-hosted while it lasts.
     const walked = await routingOrder(createDb(env.DB), op.workspace.id, 1);
-    expect(walked.order).toEqual({ steps: [{ key: "github" }] });
+    expect(walked).toMatchObject({ order: { steps: [{ key: "github" }] }, paused: true });
     // Pausing twice says so instead of doing nothing.
     expect(
       (await act(op.token, "pause_routing", { workspaceId: op.workspace.id, paused: true })).status,
     ).toBe(400);
     await confirmAct(op.token, "pause_routing", { workspaceId: op.workspace.id, paused: false });
     expect(await paused()).toBeNull();
-    expect((await routingOrder(createDb(env.DB), op.workspace.id, 1)).order.steps).not.toEqual([
-      { key: "github" },
-    ]);
+    expect(await routingOrder(createDb(env.DB), op.workspace.id, 1)).not.toHaveProperty("paused");
   });
 
   test("sets a workspace's plan, which sets its limits unless an operator set its own", async () => {
