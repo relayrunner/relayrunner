@@ -32,12 +32,12 @@ import {
   type PriceBook,
   PRICES_CHECKED,
   providerOfEnvironment,
-  ratePrices,
 } from "@relayrunner/providers";
 import { type SQL, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { cachedPrior } from "../report-cache.ts";
 import { loadPriceBook, loadWorkspacePriceBook } from "../providers/prices/prices.ts";
+import { loadStoredPriceFiles, providerPrices } from "../providers/prices/listed-prices.ts";
 import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
 import {
   type Buckets,
@@ -326,11 +326,12 @@ export async function providerReport(
   window: Window,
   now = Date.now(),
 ): Promise<ProviderReport> {
-  const [all, workflows, book] = await Promise.all([
+  const [all, workflows, book, files] = await Promise.all([
     runnerGroups(db, workspaceId, window, now),
     busiestWorkflows(db, workspaceId, provider, window),
     // Only for the provider's list prices, which no reported shape changes.
     loadPriceBook(db, now),
+    loadStoredPriceFiles(db, now),
   ]);
   const groups = all.filter((group) => group.provider === provider);
   return {
@@ -340,7 +341,7 @@ export async function providerReport(
     ...totalOf(groups),
     runners: runnersOf(groups),
     workflows,
-    prices: ratePrices(book, provider),
+    prices: providerPrices(book, files, provider),
   };
 }
 

@@ -628,6 +628,7 @@ export {
   listedPrice,
   listedLabelFor,
   listedLabelRate,
+  listedRatePrices,
   machinePricesOf,
   pricesAt,
   type StoredPrice,

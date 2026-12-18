@@ -10,7 +10,6 @@
  * Their changes show in the linked workspace's Activity when there is one, and in the audit log.
  */
 import { AppError } from "@relayrunner/errors";
-import { ratePrices } from "@relayrunner/providers";
 import { type CatalogProvider, FIXED_STATUS } from "@relayrunner/providers/catalog";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { type Context, Hono } from "hono";
@@ -29,6 +28,7 @@ import {
 } from "../connections/provider-api-config.ts";
 import { normalizeBaseUrl } from "../../sandboxes/provider-api.ts";
 import { readPriceBook } from "../prices/prices.ts";
+import { providerPrices, readStoredPriceFiles } from "../prices/listed-prices.ts";
 import { readCatalog } from "../catalog/provider-catalog.ts";
 import {
   ComplianceBody,
@@ -106,7 +106,7 @@ async function reread(c: Context<AppEnv>, id: string) {
 async function view(c: Context<AppEnv>, provider: CatalogProvider) {
   const { db } = c.var;
   const finding = schema.priceFinding;
-  const [[check], waiting, book] = await Promise.all([
+  const [[check], waiting, book, files] = await Promise.all([
     db
       .select({ checkedAt: schema.priceCheck.checkedAt, error: schema.priceCheck.error })
       .from(schema.priceCheck)
@@ -117,8 +117,14 @@ async function view(c: Context<AppEnv>, provider: CatalogProvider) {
       .where(and(eq(finding.provider, provider.id), isNull(finding.dismissedAt)))
       .orderBy(asc(finding.rate), asc(finding.from)),
     readPriceBook(db),
+    readStoredPriceFiles(db, provider.id),
   ]);
-  return { provider, check: check ?? null, prices: ratePrices(book, provider.id), waiting };
+  return {
+    provider,
+    check: check ?? null,
+    prices: providerPrices(book, files, provider.id),
+    waiting,
+  };
 }
 
 /**

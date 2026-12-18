@@ -3,8 +3,14 @@
 // file reads them here: the file itself is read live only by the check (price-check.ts).
 import type { CatalogProvider } from "@relayrunner/providers/catalog";
 import {
+  labelForSize,
+  listedLabelFor,
   listedLabelRate,
   listedPrice,
+  listedRatePrices,
+  type PriceBook,
+  type RatePrices,
+  ratePrices,
   type PriceFileApi,
   pricesAt,
   type StoredPrice,
@@ -179,3 +185,31 @@ export async function unpricedLabels(
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * A provider's prices as its pages show them: its stored price file's listed prices when it has
+ * one, else the book's rates.
+ */
+export function providerPrices(
+  book: PriceBook,
+  files: ReadonlyMap<string, StoredPriceFile>,
+  provider: string,
+): RatePrices[] {
+  const file = files.get(provider);
+  return file ? listedRatePrices(file) : ratePrices(book, provider);
+}
+
+/**
+ * The Linux x64 label of a provider's machine with at least `vcpus` vCPUs, as an evaluation runs
+ * it: one its stored price file lists when it has one (listedLabelFor), else the size table's.
+ */
+export function providerLabelForSize(
+  files: ReadonlyMap<string, StoredPriceFile>,
+  provider: string,
+  vcpus: number,
+  at = Date.now(),
+): string | null {
+  const file = files.get(provider);
+  if (!file) return labelForSize(provider, vcpus, 0);
+  return listedLabelFor(pricesAt(file.prices, file.readAt, at), "linux", vcpus);
+}
