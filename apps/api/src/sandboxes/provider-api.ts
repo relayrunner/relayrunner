@@ -9,11 +9,11 @@
 // (src/durable-objects/provider-runner.ts), charging a runner that took its job from its final usage
 // (src/receipts.ts).
 import {
-  cheapestRow,
+  cheapestFit,
   type PriceFileApi,
   priceFileApi,
-  priceFileLeaseRows,
-  type LeaseRow,
+  machinePrices,
+  type MachinePrice,
 } from "@relayrunner/providers";
 import { eq } from "drizzle-orm";
 import type { SandboxProviderId } from "@relayrunner/providers/sandbox";
@@ -214,7 +214,7 @@ export interface Accepted {
 
 /**
  * What an answer to POST /runners means to the Router. Any 200 or 202 is an acceptance: the
- * provider names no rate, since RelayRunner prices the lease at the row it picked before asking.
+ * provider names no rate, since RelayRunner prices the lease at the listed price it picked before asking.
  */
 export function startOutcome(
   status: number,
@@ -464,8 +464,8 @@ export interface LeaseShape {
 }
 
 /**
- * The price row a lease asking for `want` gets: the cheapest machine row of the provider's price
- * file in force on `day` that fits. `misfit` when no row fits; null when the file can't be read now
+ * The listed price a lease asking for `want` gets: the cheapest machine in the provider's price
+ * file in force on `day` that fits. `misfit` when none fits; null when the file can't be read now
  * or isn't version 2.
  */
 export async function providerLeasePrice(
@@ -474,16 +474,16 @@ export async function providerLeasePrice(
   want: LeaseShape,
   day: string,
   options: { fetcher?: Fetch; timeoutMs?: number } = {},
-): Promise<{ price: LeaseRow } | { misfit: true } | null> {
+): Promise<{ price: MachinePrice } | { misfit: true } | null> {
   const body = await providerPriceFile(
     db,
     provider,
     options.fetcher ?? fetch,
     options.timeoutMs ?? READ_TIMEOUT_MS,
   );
-  const rows = body === null ? null : priceFileLeaseRows(body, day);
-  if (!rows) return null;
-  const price = cheapestRow(rows, want);
+  const prices = body === null ? null : machinePrices(body, day);
+  if (!prices) return null;
+  const price = cheapestFit(prices, want);
   return price ? { price } : { misfit: true };
 }
 

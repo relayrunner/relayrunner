@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { parsePriceFile, priceFileApi, priceFileLeaseRows, rowKey } from "./price-file.ts";
+import { parsePriceFile, priceFileApi, machinePrices, priceKey } from "./price-file.ts";
 
 // A 2 vCPU Linux row; `size` makes it another machine.
 const row = (over: Record<string, unknown> = {}) => ({
@@ -23,15 +23,15 @@ const file = (...prices: unknown[]) => JSON.stringify({ version: 2, prices });
 const withApi = (...prices: unknown[]) =>
   JSON.stringify({ version: 2, api: { spec_version: "1.0" }, prices });
 
-describe("rowKey", () => {
+describe("priceKey", () => {
   test("names a row by its item, shape and tier", () => {
-    expect(rowKey("machine", { os: "linux", arch: "x64", cpus: 4, memory_gib: 16 }, null)).toBe(
+    expect(priceKey("machine", { os: "linux", arch: "x64", cpus: 4, memory_gib: 16 }, null)).toBe(
       "linux-x64-4cpu-16gib",
     );
-    expect(rowKey("machine", { os: "linux", arch: "x64", cpus: 4 }, "flex")).toBe(
+    expect(priceKey("machine", { os: "linux", arch: "x64", cpus: 4 }, "flex")).toBe(
       "linux-x64-4cpu-flex",
     );
-    expect(rowKey("cpu", { os: "macos", arch: "arm64" }, null)).toBe("cpu-macos-arm64");
+    expect(priceKey("cpu", { os: "macos", arch: "arm64" }, null)).toBe("cpu-macos-arm64");
   });
 });
 
@@ -73,7 +73,7 @@ describe("parsePriceFile version 2", () => {
     );
     expect(() =>
       parsePriceFile("groundbox", withApi(row(), size(4, { labels: ["groundbox-2vcpu"] }))),
-    ).toThrow(/groundbox-2vcpu is on two rows/);
+    ).toThrow(/groundbox-2vcpu is on two prices/);
     expect(() =>
       parsePriceFile("groundbox", JSON.stringify({ version: 3, prices: [row()] })),
     ).toThrow();
@@ -140,7 +140,7 @@ describe("parsePriceFile version 2 for a provider listed by label", () => {
   });
 
   test("a row without labels prices no label job", () => {
-    expect(() => parsePriceFile("groundbox", file(row({ labels: undefined })))).toThrow(/no row/);
+    expect(() => parsePriceFile("groundbox", file(row({ labels: undefined })))).toThrow(/no price/);
   });
 
   test("a dated row's labels price the rate from that day", () => {
@@ -190,7 +190,7 @@ describe("priceFileApi", () => {
     const body = withApi(row({ labels: undefined }));
     expect(parsePriceFile("mock", body).map((p) => p.rate)).toEqual(["linux-x64-2cpu-8gib"]);
     // Without the api block, the provider is listed by label and its labels must be in code.
-    expect(() => parsePriceFile("mock", file(row()))).toThrow(/no row/);
+    expect(() => parsePriceFile("mock", file(row()))).toThrow(/no price/);
   });
 
   test("a bad api block rejects the file", () => {
@@ -198,12 +198,12 @@ describe("priceFileApi", () => {
   });
 });
 
-describe("priceFileLeaseRows", () => {
+describe("machinePrices", () => {
   test("reads machine rows from the file alone, with their price, shape, terms and entry", () => {
     const entry = row();
-    expect(priceFileLeaseRows(file(entry), "2026-12-17")).toEqual([
+    expect(machinePrices(file(entry), "2026-12-17")).toEqual([
       {
-        rate: "linux-x64-2cpu-8gib",
+        key: "linux-x64-2cpu-8gib",
         item: "machine",
         basis: entry.basis,
         priceUsd: entry.price_usd,
@@ -225,7 +225,7 @@ describe("priceFileLeaseRows", () => {
 
   test("keeps a row's tier", () => {
     const body = file(row(), row({ labels: [], tier: "flex" }));
-    expect(priceFileLeaseRows(body, "2026-12-17")?.map((r) => [r.rate, r.tier])).toEqual([
+    expect(machinePrices(body, "2026-12-17")?.map((r) => [r.key, r.tier])).toEqual([
       ["linux-x64-2cpu-8gib", null],
       ["linux-x64-2cpu-8gib-flex", "flex"],
     ]);
@@ -233,8 +233,8 @@ describe("priceFileLeaseRows", () => {
 
   test("a row that leaves out its minimum and increment bills per second", () => {
     const { minimum_seconds: _m, increment_seconds: _i, ...entry } = row();
-    expect(priceFileLeaseRows(file(entry), "2026-12-17")).toMatchObject([
-      { rate: "linux-x64-2cpu-8gib", minimumSeconds: 0, incrementSeconds: 1 },
+    expect(machinePrices(file(entry), "2026-12-17")).toMatchObject([
+      { key: "linux-x64-2cpu-8gib", minimumSeconds: 0, incrementSeconds: 1 },
     ]);
   });
 
@@ -244,9 +244,9 @@ describe("priceFileLeaseRows", () => {
       row({ price_usd: "0.3", from: "2026-12-10" }),
       row({ price_usd: "0.4", from: "2026-12-20" }),
     );
-    expect(priceFileLeaseRows(body, "2026-12-01")?.map((r) => r.priceUsd)).toEqual(["0.2"]);
-    expect(priceFileLeaseRows(body, "2026-12-17")?.map((r) => r.priceUsd)).toEqual(["0.3"]);
-    expect(priceFileLeaseRows(body, "2026-12-20")?.map((r) => r.priceUsd)).toEqual(["0.4"]);
+    expect(machinePrices(body, "2026-12-01")?.map((r) => r.priceUsd)).toEqual(["0.2"]);
+    expect(machinePrices(body, "2026-12-17")?.map((r) => r.priceUsd)).toEqual(["0.3"]);
+    expect(machinePrices(body, "2026-12-20")?.map((r) => r.priceUsd)).toEqual(["0.4"]);
   });
 
   test("leaves out rows it can't use, and is null for a file that isn't version 2", () => {
@@ -255,10 +255,8 @@ describe("priceFileLeaseRows", () => {
       size(4, { minimum_seconds: 600 }),
       size(8, { item: "cpu", unit: "vcpu_minute" }),
     );
-    expect(priceFileLeaseRows(body, "2026-12-17")?.map((r) => r.rate)).toEqual([
-      "linux-x64-2cpu-8gib",
-    ]);
-    expect(priceFileLeaseRows(JSON.stringify({ version: 1, prices: [] }), "2026-12-17")).toBeNull();
-    expect(priceFileLeaseRows("not json", "2026-12-17")).toBeNull();
+    expect(machinePrices(body, "2026-12-17")?.map((r) => r.key)).toEqual(["linux-x64-2cpu-8gib"]);
+    expect(machinePrices(JSON.stringify({ version: 1, prices: [] }), "2026-12-17")).toBeNull();
+    expect(machinePrices("not json", "2026-12-17")).toBeNull();
   });
 });

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { asc, eq } from "drizzle-orm";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import type { LeasePrice, LeaseRow } from "@relayrunner/providers";
+import type { LeasePrice, MachinePrice } from "@relayrunner/providers";
 import { createTestEnv, MOCK_PRICE } from "../testing.ts";
 import { memoryState } from "./test-state.ts";
 
@@ -98,16 +98,18 @@ const queued = {
   installationId: 7,
   queuedAt: 1,
 };
-const rate = "mock-2vcpu-linux";
-// A price-file row as the pick reads it, for a price.
-const row_ = (price: LeasePrice): LeaseRow => ({
+const key = "mock-2vcpu-linux";
+// Any stored listed price, as a receipt or purchase names it.
+const listedPriceId = expect.stringMatching(/^lpr_[0-9a-f]{64}$/);
+// A listed price as the pick reads it from the price file, for a price.
+const listed = ({ listedPriceId: _id, ...price }: LeasePrice): MachinePrice => ({
   ...price,
   item: "machine",
   basis: "fixed",
   shape: { os: "linux", arch: "x64", cpus: 2, memoryGib: 8 },
   tier: null,
   from: null,
-  entry: { rate: price.rate, price_usd: price.priceUsd },
+  entry: { key: price.key, price_usd: price.priceUsd },
 });
 const usage = (status: "final" | "accruing", seconds: number, item = "machine") => ({
   status,
@@ -153,7 +155,7 @@ describe("ProviderRunner", () => {
     api.cancelRunner.mockResolvedValue("cancelled");
     api.runnerUsage.mockResolvedValue(finalUsage);
     api.providerApiTerms.mockResolvedValue(null);
-    api.providerLeasePrice.mockResolvedValue({ price: row_(MOCK_PRICE) });
+    api.providerLeasePrice.mockResolvedValue({ price: listed(MOCK_PRICE) });
     receipts.fail = 0;
     purchases.fail = 0;
     api.runnerStatus.mockResolvedValue("running");
@@ -218,23 +220,26 @@ describe("ProviderRunner", () => {
 
   test("records the request before asking, then waits three minutes for its job", async () => {
     await start();
-    expect(await row()).toMatchObject({ state: "accepted", rate, githubRunnerId: 6, jobId: 42 });
-    // The price row is kept as read and linked to the lease, for its item.
+    expect(await row()).toMatchObject({ state: "accepted", githubRunnerId: 6, jobId: 42 });
+    // The listed price is kept as read and linked to the lease, for its item.
     const db = createDb(env.DB);
     const [link] = await db.select().from(schema.leasePrice);
     expect(link).toMatchObject({ requestId: (await row())!.requestId, item: "machine" });
     expect(
-      await db.select().from(schema.priceRow).where(eq(schema.priceRow.id, link!.priceRowId)),
+      await db
+        .select()
+        .from(schema.providerListedPrice)
+        .where(eq(schema.providerListedPrice.id, link!.listedPriceId)),
     ).toEqual([
       expect.objectContaining({
         provider: "mock",
-        rate,
+        priceKey: key,
         item: "machine",
         unit: "machine_minute",
         priceUsd: "0.0036",
         minimumSeconds: 60,
         incrementSeconds: 1,
-        entry: expect.objectContaining({ rate, price_usd: "0.0036" }),
+        entry: expect.objectContaining({ key, price_usd: "0.0036" }),
       }),
     ]);
     expect(api.startRunner.mock.calls[0]![2]).toEqual({
@@ -277,7 +282,7 @@ describe("ProviderRunner", () => {
     expect(state.alarm()).toBeNull();
   });
 
-  test("charges a runner that took its job from the provider's final usage, at its price row", async () => {
+  test("charges a runner that took its job from the provider's final usage, at its listed price", async () => {
     await runToUsage();
     expect(await receipts_()).toEqual([
       expect.objectContaining({
@@ -285,7 +290,7 @@ describe("ProviderRunner", () => {
         workspaceId: "w1",
         githubAccountId: 7007,
         provider: "mock",
-        rate,
+        listedPriceId,
         billedSeconds: 90,
         // 90 s at $0.0036 a minute.
         microsPerMinute: 3600,
@@ -375,7 +380,7 @@ describe("ProviderRunner", () => {
     expect(await receipts_()).toEqual([]);
   });
 
-  test("records a purchase at the price row for a runner that took its job, beside its receipt", async () => {
+  test("records a purchase at the listed price for a runner that took its job, beside its receipt", async () => {
     await runToUsage();
     expect(await purchases_()).toEqual([
       expect.objectContaining({
@@ -383,7 +388,7 @@ describe("ProviderRunner", () => {
         workspaceId: "w1",
         githubAccountId: 7007,
         provider: "mock",
-        rate,
+        listedPriceId,
         billedSeconds: 90,
         microsPerMinute: 3600,
         amountMicros: 5400,
@@ -510,7 +515,7 @@ describe("ProviderRunner", () => {
       api.runnerUsage.mockResolvedValue(usage("final", 90, "egress"));
       await runToUsage();
       expect(await receipts_()).toEqual([
-        expect.objectContaining({ rate, billedSeconds: 0, amountMicros: 0 }),
+        expect.objectContaining({ listedPriceId, billedSeconds: 0, amountMicros: 0 }),
       ]);
     });
 
@@ -543,14 +548,18 @@ describe("ProviderRunner", () => {
       });
     });
 
-    test("a lease settles at the price row it was linked to, whatever the file says later", async () => {
+    test("a lease settles at the listed price it was linked to, whatever the file says later", async () => {
       api.providerLeasePrice
-        .mockResolvedValueOnce({ price: row_(MOCK_PRICE) })
-        .mockResolvedValueOnce({ price: row_(MOCK_PRICE) })
-        .mockResolvedValue({ price: row_({ ...MOCK_PRICE, priceUsd: "9" }) });
+        .mockResolvedValueOnce({ price: listed(MOCK_PRICE) })
+        .mockResolvedValueOnce({ price: listed(MOCK_PRICE) })
+        .mockResolvedValue({ price: listed({ ...MOCK_PRICE, priceUsd: "9" }) });
       await runToUsage();
-      expect(await receipts_()).toEqual([expect.objectContaining({ rate, amountMicros: 5400 })]);
-      expect(await purchases_()).toEqual([expect.objectContaining({ rate, amountMicros: 5400 })]);
+      expect(await receipts_()).toEqual([
+        expect.objectContaining({ listedPriceId, amountMicros: 5400 }),
+      ]);
+      expect(await purchases_()).toEqual([
+        expect.objectContaining({ listedPriceId, amountMicros: 5400 }),
+      ]);
     });
 
     test("a lease whose runner record has no price settles at its lease_price link", async () => {
@@ -563,7 +572,9 @@ describe("ProviderRunner", () => {
       await runner.completed(42, "success", label, { startedAt: now, completedAt: now + 60_000 });
       at(now + 90_000);
       await runner.alarm();
-      expect(await receipts_()).toEqual([expect.objectContaining({ rate, amountMicros: 5400 })]);
+      expect(await receipts_()).toEqual([
+        expect.objectContaining({ listedPriceId, amountMicros: 5400 }),
+      ]);
     });
 
     test("a late job the balance can't cover is handed to a takeover", async () => {

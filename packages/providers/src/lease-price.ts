@@ -1,41 +1,44 @@
-// The price-file row a Provider API lease is priced at: RelayRunner picks it before asking the
+// The listed price a Provider API lease is priced at: RelayRunner picks it before asking the
 // provider and keeps a copy linked to the lease, so the lease settles at the price in force when it
 // was requested.
 import { type BillingTerms, decimalUnits } from "./lease-terms.ts";
-import { type LeaseRow, shapeFits } from "./price-file.ts";
+import { type MachinePrice, shapeFits } from "./price-file.ts";
 
-/** The price a lease is charged at: the parts of its price row the money is worked out from. */
+/** The price a lease is charged at: the parts of its listed price the money is worked out from. */
 export interface LeasePrice extends BillingTerms {
-  rate: string;
+  /** The stored listed price (provider_listed_price.id). */
+  listedPriceId: string;
+  /** Its key, such as linux-x64-4cpu-16gib (priceKey). */
+  key: string;
   /** USD for one `unit`, as the price file writes it. */
   priceUsd: string;
-  unit: LeaseRow["unit"];
+  unit: MachinePrice["unit"];
 }
 
 /** Seconds one unit stands for. */
-const UNIT_SECONDS: Record<LeaseRow["unit"], bigint> = {
+const UNIT_SECONDS: Record<MachinePrice["unit"], bigint> = {
   machine_minute: 60n,
   machine_second: 1n,
 };
 
-// A row's price a minute, in 10^-12 dollars, to compare rows priced in different units.
-const perMinute = (row: Pick<LeaseRow, "priceUsd" | "unit">) =>
-  (decimalUnits(row.priceUsd) ?? 0n) * (60n / UNIT_SECONDS[row.unit]);
+// A price a minute, in 10^-12 dollars, to compare prices listed in different units.
+const perMinute = (price: Pick<MachinePrice, "priceUsd" | "unit">) =>
+  (decimalUnits(price.priceUsd) ?? 0n) * (60n / UNIT_SECONDS[price.unit]);
 
 /**
- * The row a lease asking for `want` is priced at: the cheapest standard row (no `tier`) whose
- * machine meets every minimum, the first by rate id when two tie. Null when no row fits. A tiered
- * row, such as cheaper interruptible capacity, is a different product a lease doesn't ask for yet.
+ * The listed price a lease asking for `want` is priced at: the cheapest standard machine (no
+ * `tier`) that meets every minimum, the first by key when two tie. Null when none fits. A tiered
+ * price, such as cheaper interruptible capacity, is a different product a lease doesn't ask for yet.
  */
-export function cheapestRow(
-  rows: LeaseRow[],
+export function cheapestFit(
+  prices: MachinePrice[],
   want: { os: string; arch: string; cpus?: number; memoryGib?: number },
-): LeaseRow | null {
-  const fitting = rows
-    .filter((row) => row.tier === null && shapeFits(row.shape, want))
+): MachinePrice | null {
+  const fitting = prices
+    .filter((price) => price.tier === null && shapeFits(price.shape, want))
     .sort((a, b) => {
       const diff = perMinute(a) - perMinute(b);
-      return diff < 0n ? -1 : diff > 0n ? 1 : a.rate.localeCompare(b.rate);
+      return diff < 0n ? -1 : diff > 0n ? 1 : a.key.localeCompare(b.key);
     });
   return fitting[0] ?? null;
 }

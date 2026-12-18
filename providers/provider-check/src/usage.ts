@@ -10,7 +10,7 @@ import {
   UNITS,
   USAGE_STATUSES,
 } from "./contract.ts";
-import type { ApiFacts, Row } from "./prices.ts";
+import type { ApiFacts, ListedPrice } from "./prices.ts";
 import { fail, warn } from "./report.ts";
 import type { Context } from "./context.ts";
 
@@ -56,8 +56,8 @@ export interface UsageTarget {
   acceptedAt: number;
   /** When the job completed, or when the run first cancelled the lease. */
   endRef: number;
-  /** The row RelayRunner prices the lease at: the cheapest machine row that fits the shape. */
-  row: Row | null;
+  /** The price the lease gets: the cheapest listed machine that fits the shape. */
+  price: ListedPrice | null;
   facts: ApiFacts | null;
   maxRuntimeSeconds: number;
 }
@@ -120,11 +120,11 @@ export async function checkUsage(ctx: Context, target: UsageTarget) {
   });
   await ctx.rule(`${prefix}5`, "Quantities stay within the usage ceiling", "introduction", () => {
     if (!final) fail("never final");
-    if (!target.row) warn("no price row for the bound");
+    if (!target.price) warn("no price for the bound");
     const bound = billableBound(
       target.acceptedAt,
       target.endRef,
-      target.row!,
+      target.price!,
       target.maxRuntimeSeconds,
     );
     const over: string[] = [];

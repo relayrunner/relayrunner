@@ -40,10 +40,7 @@ export type SandboxFailure = {
   message: string;
 };
 
-// rate: the price-file rate RelayRunner priced the lease at (Provider API providers).
-export type SandboxStart =
-  | { ok: true; sandboxId: string; running?: number; rate?: string }
-  | SandboxFailure;
+export type SandboxStart = { ok: true; sandboxId: string; running?: number } | SandboxFailure;
 
 // Why a runner is stopped before it ended by itself, for providers that take a reason.
 export type StopReason = "not_online" | "job_cancelled" | "job_taken";
