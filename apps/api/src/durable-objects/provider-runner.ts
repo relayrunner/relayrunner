@@ -38,7 +38,7 @@ import {
   dayOf,
   decimalUnits,
   type LeasePrice,
-  type MachinePrice,
+  type LeaseRow,
   secondsDecimal,
 } from "@relayrunner/providers";
 import {
@@ -122,9 +122,8 @@ interface Request {
   // job. done: refused, finished or cancelled.
   phase: "starting" | "waiting" | "online" | "done";
   startedAt: number;
-  // The listed price the lease was priced at when we asked (also linked in lease_price). Requests
-  // from before listed price ids were kept here have none, or one without an id; their price is read
-  // from the link.
+  // The price-file row the lease was priced at when we asked (also linked in lease_price). Requests
+  // from before lease_price have none here; their price is read from the link the migration added.
   price?: LeasePrice;
   acceptedAt?: number;
   job?: QueuedOnLabel;
@@ -224,7 +223,7 @@ export class ProviderRunner extends DurableObject<Env> {
       provider: job.provider,
       label: job.label,
       workspaceId: job.workspaceId,
-      priceKey: priced.price.key,
+      rate: priced.price.rate,
       heldMicros: hold.amountMicros,
     });
     return { ok: true };
@@ -406,8 +405,8 @@ export class ProviderRunner extends DurableObject<Env> {
       runAttempt: job.runAttempt,
       runnerName,
     };
-    // The lease is priced now, at the cheapest listed price in the provider's price file that fits
-    // its shape, and keeps that price whatever the file says later.
+    // The lease is priced now, at the cheapest row of the provider's price file that fits its
+    // shape, and keeps that price whatever the file says later.
     const priced = await this.leasePrice(job, startedAt);
     if ("refused" in priced) return { ok: false, refused: priced.refused };
     const { price } = priced;
@@ -415,9 +414,8 @@ export class ProviderRunner extends DurableObject<Env> {
     // runner the workspace can't pay for. A route's first request takes the hold its pick placed.
     const hold = await this.leaseHold(job, requestId, price, startedAt, !!queued);
     if ("refused" in hold) return { ok: false, refused: hold.refused };
-    let listedPriceId: string;
     try {
-      listedPriceId = await recordRequest(
+      await recordRequest(
         db,
         {
           requestId,
@@ -456,10 +454,9 @@ export class ProviderRunner extends DurableObject<Env> {
       runnerName,
       phase: "starting",
       startedAt,
-      // Only what the money needs: the full listed price is kept in provider_listed_price.
+      // Only what the money needs: the full row is kept in price_row.
       price: {
-        listedPriceId,
-        key: price.key,
+        rate: price.rate,
         priceUsd: price.priceUsd,
         unit: price.unit,
         minimumSeconds: price.minimumSeconds,
@@ -495,11 +492,11 @@ export class ProviderRunner extends DurableObject<Env> {
       );
       log.info("provider_api.start", "provider accepted a runner", {
         ...ids(job, request),
-        priceKey: price.key,
+        rate: price.rate,
         late: !!queued,
         waitMs,
       });
-      return { ok: true, priceKey: price.key };
+      return { ok: true, rate: price.rate };
     }
     const refused = startRefusal(answer?.status ?? null, answer?.body ?? null);
     await updateRequest(db, requestId, {
@@ -540,7 +537,7 @@ export class ProviderRunner extends DurableObject<Env> {
   private async leaseHold(
     job: LabelJob,
     requestId: string,
-    price: Pick<LeasePrice, "priceUsd" | "unit">,
+    price: LeasePrice,
     at: number,
     late: boolean,
   ) {
@@ -554,12 +551,12 @@ export class ProviderRunner extends DurableObject<Env> {
     return this.placeLeaseHold(job, { holdId: requestId, requestId }, price, at, late);
   }
 
-  // The price a lease for the job gets now: the cheapest listed price in the provider's price file
-  // that fits its shape. A file that can't be read, or has no price that fits, refuses the lease.
+  // The price a lease for the job gets now: the cheapest row of the provider's price file that fits
+  // its shape. A file that can't be read, or has no fitting row, refuses the lease.
   private async leasePrice(
     job: LabelJob,
     at: number,
-  ): Promise<{ price: MachinePrice } | { refused: ProviderRefusal }> {
+  ): Promise<{ price: LeaseRow } | { refused: ProviderRefusal }> {
     const want = leaseShape(job);
     const read = await providerLeasePrice(
       createDb(this.env.DB),
@@ -574,7 +571,7 @@ export class ProviderRunner extends DurableObject<Env> {
       label: job.label,
       workspaceId: job.workspaceId,
       want,
-      reason: read ? "no price fits" : "price file unreadable",
+      reason: read ? "no row fits" : "price file unreadable",
     });
     return {
       refused: read
@@ -587,7 +584,7 @@ export class ProviderRunner extends DurableObject<Env> {
   private async placeLeaseHold(
     job: LabelJob,
     keys: { holdId: string; requestId: string | null },
-    price: Pick<LeasePrice, "priceUsd" | "unit">,
+    price: LeasePrice,
     at: number,
     late: boolean,
   ): Promise<{ amountMicros: number } | { refused: ProviderRefusal }> {
@@ -814,7 +811,7 @@ export class ProviderRunner extends DurableObject<Env> {
     const sinceDone = now - state.doneAt;
     const charged = request.took === true;
     const price = await this.priceOf(request);
-    const reported = price ? finalUsage(usage) : null;
+    const reported = finalUsage(usage, price?.rate);
     if (final && !reported)
       log.error("provider_api.usage", "provider's final usage can't be recorded from", {
         ...ids(job, request),
@@ -834,12 +831,12 @@ export class ProviderRunner extends DurableObject<Env> {
         : reported
           ? capAtBound(reported, bound)
           : LATE_USAGE_SETTLES_AT_BOUND && bound !== null
-            ? settleAtBound(bound, request.acceptedAt ?? null, state.doneAt)
+            ? settleAtBound(price.rate, bound, request.acceptedAt ?? null, state.doneAt)
             : null;
       log.info("provider_api.usage", "provider runner usage", {
         ...ids(job, request),
         jobId: request.job?.jobId,
-        priceKey: price?.key,
+        rate: price?.rate,
         usage,
         final,
         settled: facts?.settled ?? "reported",
@@ -881,12 +878,12 @@ export class ProviderRunner extends DurableObject<Env> {
   // The price the lease is charged at: kept with the request, else read from its lease_price link
   // (a request from before the link was kept here). Null when neither has one.
   private async priceOf(request: Request): Promise<LeasePrice | null> {
-    if (request.price?.listedPriceId) return request.price;
+    if (request.price) return request.price;
     return requestPrice(createDb(this.env.DB), request.requestId).catch(() => null);
   }
 
   // Bound B in machine-seconds for an accepted lease (null when it was never accepted), at its
-  // listed price's minimum and increment. The lease ends at GitHub's completed_at for its job, else
+  // price row's minimum and increment. The lease ends at GitHub's completed_at for its job, else
   // when RelayRunner was done with it.
   private bound(request: Request, price: LeasePrice, doneAt: number) {
     if (request.acceptedAt === undefined) return null;
@@ -910,7 +907,7 @@ export class ProviderRunner extends DurableObject<Env> {
       const githubAccountId =
         request.githubAccountId ?? (await githubAccountOf(db, job.installationId));
       const price = await this.priceOf(request);
-      if (!price) throw new Error(`no listed price for ${request.requestId}`);
+      if (!price) throw new Error(`no price row for ${request.requestId}`);
       const lease = {
         requestId: request.requestId,
         workspaceId: job.workspaceId,
@@ -951,7 +948,7 @@ export class ProviderRunner extends DurableObject<Env> {
         ]);
         log.info("provider_api.receipt", "recorded a provider runner", {
           ...ids(job, request),
-          listedPriceId: bought.listedPriceId,
+          rate: bought.rate,
           billedSeconds: bought.billedSeconds,
           costMicros: bought.amountMicros,
           chargedMicros: sold?.amountMicros ?? 0,
@@ -1099,10 +1096,16 @@ function capAtBound(usage: FinalUsage, bound: number | null): FinalUsage {
   return { ...facts, quantity: secondsDecimal(bound), billedSeconds: bound, settled: "capped" };
 }
 
-// A lease whose usage never turned final settles at bound B, at its listed price.
-function settleAtBound(bound: number, acceptedAt: number | null, doneAt: number): FinalUsage {
+// A lease whose usage never turned final settles at bound B, at its price row's rate.
+function settleAtBound(
+  rate: string,
+  bound: number,
+  acceptedAt: number | null,
+  doneAt: number,
+): FinalUsage {
   const quantity = secondsDecimal(bound);
   return {
+    rate,
     quantity,
     billedSeconds: ceilSeconds(quantity),
     usageStartedAt: acceptedAt,

@@ -12,7 +12,7 @@ import {
   newCustomer,
   newLeaseId,
 } from "./contract.ts";
-import { type ApiFacts, pickPrice, readApi, readPrices, type ListedPrice } from "./prices.ts";
+import { type ApiFacts, pickRow, readApi, readRows, type Row } from "./prices.ts";
 import { fail, type Report, type RuleResult, skip, Verdict, warn } from "./report.ts";
 import { checkUsage } from "./usage.ts";
 import { runJob } from "./job.ts";
@@ -20,25 +20,25 @@ import { type Context, expectError, leaseProblems, type Options, startBody } fro
 
 export type { Options };
 
-/** Whether a price's machine fits a start's shape: same os and arch, at least its cpus and memory. */
-function fits(price: ListedPrice, shape: Record<string, unknown>): boolean {
+/** Whether a price row's machine fits a start's shape: same os and arch, at least its cpus and memory. */
+function fits(row: Row, shape: Record<string, unknown>): boolean {
   return (
-    price.shape.os === shape.os &&
-    price.shape.arch === shape.arch &&
+    row.shape.os === shape.os &&
+    row.shape.arch === shape.arch &&
     (typeof shape.cpus !== "number" ||
-      price.shape.cpus === undefined ||
-      price.shape.cpus >= shape.cpus) &&
+      row.shape.cpus === undefined ||
+      row.shape.cpus >= shape.cpus) &&
     (typeof shape.memory_gib !== "number" ||
-      price.shape.memory_gib === undefined ||
-      price.shape.memory_gib >= shape.memory_gib)
+      row.shape.memory_gib === undefined ||
+      row.shape.memory_gib >= shape.memory_gib)
   );
 }
 
-/** A price for one second of its unit, to compare prices listed per minute and per second. */
-const perSecond = (price: ListedPrice) => Number(price.priceUsd) / (UNIT_SECONDS[price.unit] ?? 1);
+/** A row's price for one second of its unit, to compare rows priced per hour and per second. */
+const perSecond = (row: Row) => Number(row.priceUsd) / (UNIT_SECONDS[row.unit] ?? 1);
 
-/** The price a lease gets: the cheapest routed standard machine that fits the shape. */
-function cheapestFit(routed: ListedPrice[], shape: Record<string, unknown>): ListedPrice | null {
+/** The row RelayRunner prices a lease at: the cheapest routed standard machine row that fits the shape. */
+function cheapestFit(routed: Row[], shape: Record<string, unknown>): Row | null {
   const fitting = routed.filter((r) => r.item === "machine" && r.tier === null && fits(r, shape));
   if (fitting.length === 0) return null;
   return fitting.reduce((best, r) =>
@@ -96,7 +96,7 @@ export async function run(options: Options): Promise<Report> {
   // Price file.
   let file: Record<string, unknown> | null = null;
   let facts: ApiFacts | null = null;
-  let price: ListedPrice | null = null;
+  let row: Row | null = null;
   const pricesUrl = options.pricesUrl ?? `${new URL(base).origin}${PRICE_FILE_PATH}`;
   await ctx.rule("PF1", "Price file is public and version 2", "price-file", async () => {
     const answer = await client.get(pricesUrl);
@@ -112,25 +112,25 @@ export async function run(options: Options): Promise<Report> {
     if (read.problems.length) fail(read.problems.join("; "));
     if (read.notes.length) warn(read.notes.join("; "));
   });
-  let routed: ListedPrice[] = [];
-  await ctx.rule("PF3", "Every price is well formed", "price-file", () => {
+  let routed: Row[] = [];
+  await ctx.rule("PF3", "Every price row is well formed", "price-file", () => {
     if (!file) skip("no price file");
     if (!Array.isArray(file!.prices) || file!.prices.length === 0)
-      fail("prices must be a list with at least one price");
-    const read = readPrices(file!.prices as unknown[]);
-    routed = read.listed;
+      fail("prices must be a list with at least one row");
+    const read = readRows(file!.prices as unknown[]);
+    routed = read.rows;
     if (read.broken.length) fail(read.broken.join("\n       "));
   });
-  await ctx.rule("PF4", "Prices RelayRunner can route", "price-file", () => {
-    if (!file || !Array.isArray(file.prices)) skip("no prices");
-    const read = readPrices(file!.prices as unknown[]);
-    if (read.listed.length === 0)
+  await ctx.rule("PF4", "Rows RelayRunner can route", "price-file", () => {
+    if (!file || !Array.isArray(file.prices)) skip("no price rows");
+    const read = readRows(file!.prices as unknown[]);
+    if (read.rows.length === 0)
       fail(
-        `no price RelayRunner can route${read.unrouted.length ? `:\n       ${read.unrouted.join("\n       ")}` : ""}`,
+        `no row RelayRunner can route${read.unrouted.length ? `:\n       ${read.unrouted.join("\n       ")}` : ""}`,
       );
-    price = pickPrice(routed, options.price);
-    if (!price) fail(`--price ${options.price} isn't a routed price in the price file`);
-    if (read.unrouted.length) warn(`using ${price!.key}; not routed: ${read.unrouted.join("; ")}`);
+    row = pickRow(routed, options.row);
+    if (!row) fail(`--row ${options.row} isn't a routed row in the price file`);
+    if (read.unrouted.length) warn(`using ${row!.key}; not routed: ${read.unrouted.join("; ")}`);
   });
 
   // Auth and lookups. These use lease ids nobody has started.
@@ -158,28 +158,23 @@ export async function run(options: Options): Promise<Report> {
     expectError(answer, code);
   };
   await ctx.rule("VA1", "Malformed lease_id → 400 invalid_request", "introduction", async () => {
-    const body = startBody(ctx, price, facts);
+    const body = startBody(ctx, row, facts);
     await badStart({ ...body, lease_id: "lse-NOT-A-LEASE" }, "invalid_request");
   });
   await ctx.rule("VA2", "Unknown request field → 400 invalid_request", "introduction", async () => {
     await badStart(
-      { ...startBody(ctx, price, facts), x_provider_check_unknown: true },
+      { ...startBody(ctx, row, facts), x_provider_check_unknown: true },
       "invalid_request",
     );
   });
   await ctx.rule("VA3", "Shape you don't offer → 422 unsupported", "startrunner", async () => {
-    const body = startBody(ctx, price, facts);
+    const body = startBody(ctx, row, facts);
     await badStart({ ...body, shape: { ...body.shape, os: "plan9" } }, "unsupported");
   });
-  await ctx.rule(
-    "VA4",
-    "Shape bigger than any listed machine → 422 unsupported",
-    "startrunner",
-    async () => {
-      const most = Math.max(0, ...routed.map((r) => r.shape.cpus ?? 0));
-      await badStart(startBody(ctx, price, facts, { cpus: most + 1024 }), "unsupported");
-    },
-  );
+  await ctx.rule("VA4", "Shape bigger than any row → 422 unsupported", "startrunner", async () => {
+    const most = Math.max(0, ...routed.map((r) => r.shape.cpus ?? 0));
+    await badStart(startBody(ctx, row, facts, { cpus: most + 1024 }), "unsupported");
+  });
 
   // Cancel before start: a tombstone.
   const tombstone = newLeaseId();
@@ -226,7 +221,7 @@ export async function run(options: Options): Promise<Report> {
     "startrunner",
     async () => {
       needsTombstone();
-      const body = startBody(ctx, price, facts, { leaseId: tombstone });
+      const body = startBody(ctx, row, facts, { leaseId: tombstone });
       const answer = await client.call("POST", "/runners", { body, idempotencyKey: tombstone });
       await stopIfStarted(answer, tombstone);
       expectError(answer, "conflict", "lease_cancelled");
@@ -262,11 +257,11 @@ export async function run(options: Options): Promise<Report> {
     ])
       results.push({ id, title, outcome: "skip", detail: "--no-start", doc: "startrunner" });
   } else {
-    await startAndCancel(ctx, price, facts, routed);
+    await startAndCancel(ctx, row, facts, routed);
   }
 
   if (options.repo) {
-    await runJob(ctx, options.repo, price, facts);
+    await runJob(ctx, options.repo, row, facts);
   } else {
     results.push({
       id: "JB1",
@@ -312,22 +307,22 @@ export async function run(options: Options): Promise<Report> {
 /** ST1–ST6 and US1–US5 on one lease started with a fake JIT config. */
 async function startAndCancel(
   ctx: Context,
-  price: ListedPrice | null,
+  row: Row | null,
   facts: ApiFacts | null,
-  routed: ListedPrice[],
+  routed: Row[],
 ) {
   const { client } = ctx;
-  if (!price) {
+  if (!row) {
     ctx.results.push({
       id: "ST1",
       title: "Start → 202 within 10 s",
       outcome: "skip",
-      detail: "no routed price to start at",
+      detail: "no routed price row to start at",
       doc: "startrunner",
     });
     return;
   }
-  const body = startBody(ctx, price, facts);
+  const body = startBody(ctx, row, facts);
   const leaseId = body.lease_id;
   let accepted: Record<string, unknown> | null = null;
   await ctx.rule("ST1", "Start → 202 within 10 s", "startrunner", async () => {
@@ -414,7 +409,7 @@ async function startAndCancel(
     leaseId,
     acceptedAt: Date.parse(String(first.accepted_at)),
     endRef: cancelledAt,
-    price: cheapestFit(routed, body.shape) ?? price,
+    row: cheapestFit(routed, body.shape) ?? row,
     facts,
     maxRuntimeSeconds: body.max_runtime_seconds,
   });

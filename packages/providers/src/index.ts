@@ -591,7 +591,7 @@ export {
   type PriceBook,
   priceBook,
   type PricedProvider,
-  type BookPrice,
+  type PriceRow,
   PRICES_CHECKED,
   type RatePrices,
   RATES,
@@ -607,7 +607,7 @@ export {
   sizeText,
 } from "./prices.ts";
 export {
-  cheapestFit,
+  cheapestRow,
   type LeasePrice,
   leaseCostMicros,
   microsPerMinute,
@@ -622,12 +622,12 @@ export {
   PRICE_FILE_PATH,
   type PriceFileApi,
   priceFileApi,
-  type MachinePrice,
-  machinePrices,
-  type ListedPrice,
-  listedPrices,
+  type LeaseRow,
+  priceFileLeaseRows,
+  type PriceFileRow,
+  priceFileRows,
   priceFileSource,
-  type MachineShape,
+  type RowShape,
   shapeFits,
 } from "./price-file.ts";
 export {

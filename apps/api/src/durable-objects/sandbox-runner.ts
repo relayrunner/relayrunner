@@ -53,6 +53,8 @@ interface Launched extends SandboxWork {
   sandboxId: string;
   startedAt: number;
   scope: RunnerScope;
+  // The rate a Provider API provider said it bills the runner at.
+  rate?: string;
   // When GitHub first listed the runner busy with the job, for the usage log.
   busyAt?: number;
 }
@@ -161,6 +163,7 @@ export class SandboxRunner extends DurableObject<Env> {
         sandboxId: started.sandboxId,
         startedAt,
         scope,
+        ...(started.rate && { rate: started.rate }),
       };
       await this.ctx.storage.delete("work");
       await this.ctx.storage.put("launched", state);
@@ -169,6 +172,7 @@ export class SandboxRunner extends DurableObject<Env> {
         runnerId: jit.runnerId,
         sandboxId: started.sandboxId,
         running: started.running,
+        rate: started.rate,
         cpus,
         cacheSave: saves?.scope ?? "none",
         launchMs: Date.now() - startedAt,

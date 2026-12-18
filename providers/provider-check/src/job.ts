@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { describe, isObject } from "./client.ts";
 import { ONLINE_BUDGET_MS, TERMINAL } from "./contract.ts";
-import type { ApiFacts, ListedPrice } from "./prices.ts";
+import type { ApiFacts, Row } from "./prices.ts";
 import { fail } from "./report.ts";
 import { type Context, type Gh, startBody } from "./context.ts";
 import { checkUsage } from "./usage.ts";
@@ -43,12 +43,7 @@ const notFound = (error: unknown) =>
       : String(error),
   );
 
-export async function runJob(
-  ctx: Context,
-  repo: string,
-  price: ListedPrice | null,
-  facts: ApiFacts | null,
-) {
+export async function runJob(ctx: Context, repo: string, row: Row | null, facts: ApiFacts | null) {
   const gh = ctx.options.gh ?? ghCli;
   const { client } = ctx;
   let branch = "main";
@@ -57,7 +52,7 @@ export async function runJob(
     `Repo ${repo} is ready for a real job`,
     "startrunner",
     async () => {
-      if (!price) fail("no routed price to start at");
+      if (!row) fail("no routed price row to start at");
       try {
         branch = String(
           ((await gh([`repos/${repo}`])) as { default_branch?: string })?.default_branch ?? "main",
@@ -101,7 +96,7 @@ export async function runJob(
           `labels[]=${label}`,
         ])) as { runner: { id: number }; encoded_jit_config: string };
         runnerId = jit.runner.id;
-        const body = startBody(ctx, price, facts, {
+        const body = startBody(ctx, row, facts, {
           jit: jit.encoded_jit_config,
           runnerName: label,
           repository: repo,
@@ -192,7 +187,7 @@ export async function runJob(
       leaseId,
       acceptedAt: Date.parse(String(first.accepted_at)),
       endRef: completedAt ?? ctx.now(),
-      price,
+      row,
       facts,
       maxRuntimeSeconds: Math.min(facts?.maxRuntimeSeconds ?? 900, 900),
     });

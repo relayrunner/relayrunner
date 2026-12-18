@@ -347,16 +347,9 @@ describe("GET /api/balance/ledger", () => {
     const created = at + minutesLater * 60_000;
     const statements = [
       env.DB.prepare(
-        `insert or ignore into provider_listed_price (id, provider, price_key, item, basis, unit,
-          price_usd, minimum_seconds, increment_seconds, entry, first_read_at)
-          values ('lpr_test', 'mock', 'linux-x64-2cpu-8gib', 'machine', 'fixed', 'machine_minute',
-          '0.0036', 60, 1, '{}', 0)`,
-      ),
-      env.DB.prepare(
-        `insert into receipt (request_id, workspace_id, github_account_id, provider,
-          listed_price_id, billed_seconds, micros_per_minute, amount_micros, job_id, accepted_at,
-          created_at)
-          values (?, ?, 77, 'mock', 'lpr_test', 90, 3600, ?, ?, ?, ?)`,
+        `insert into receipt (request_id, workspace_id, github_account_id, provider, rate,
+          billed_seconds, micros_per_minute, amount_micros, job_id, accepted_at, created_at)
+          values (?, ?, 77, 'mock', 'mock-2vcpu-linux', 90, 3600, ?, ?, ?, ?)`,
       ).bind(requestId, workspaceId, amountMicros, jobId, created - 120_000, created),
     ];
     if (!orphan)
@@ -439,7 +432,7 @@ describe("GET /api/balance/ledger", () => {
       amountMicros: -36,
       balanceAfterMicros: 3_994_564,
       provider: "mock",
-      machine: "linux-x64-2cpu-8gib",
+      rate: "mock-2vcpu-linux",
       microsPerMinute: 3600,
       billedSeconds: 90,
       run: {

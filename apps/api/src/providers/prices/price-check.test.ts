@@ -243,7 +243,8 @@ describe("checkPrices", () => {
     await env.DB.prepare("delete from price_check").run();
     await env.DB.prepare("delete from provider_price").run();
     await env.DB.prepare("delete from provider").run();
-    await env.DB.prepare("delete from provider_listed_price").run();
+    await env.DB.prepare("delete from provider_published_price").run();
+    await env.DB.prepare("delete from price_row").run();
     forgetCatalog();
   });
 
@@ -462,7 +463,7 @@ describe("checkPrices", () => {
       ]);
     });
 
-    describe("version 2 listed prices", () => {
+    describe("version 2 rows", () => {
       const row = (cpus: number, usd: string) => ({
         item: "machine",
         basis: "fixed",
@@ -475,9 +476,9 @@ describe("checkPrices", () => {
       const inForce = async (provider: string) =>
         (
           await env.DB.prepare(
-            `select p.price_key, p.price_usd from provider_listed_price p
-             join price_check c on c.provider = p.provider and c.prices_read_at = p.last_read_at
-             where p.provider = ? order by p.price_key`,
+            `select r.rate, r.price_usd from provider_published_price f join price_row r on r.id = f.price_row_id
+             join price_check c on c.provider = f.provider and c.rows_read_at = f.last_read_at
+             where f.provider = ? order by r.rate`,
           )
             .bind(provider)
             .all()
@@ -485,12 +486,12 @@ describe("checkPrices", () => {
       const history = async () =>
         (
           await env.DB.prepare(
-            "select price_usd, first_read_at, last_read_at from provider_listed_price order by first_read_at, price_usd",
+            "select r.price_usd, f.first_read_at, f.last_read_at from provider_published_price f join price_row r on r.id = f.price_row_id order by f.first_read_at, r.price_usd",
           ).all()
         ).results;
       const day = (d: string) => new Date(`${d}T06:00:00Z`);
 
-      test("stores each read's prices, keeps the ones that left the file, and keeps what a failed read had", async () => {
+      test("stores each read's rows, keeps the ones that left the file, and keeps what a failed read had", async () => {
         await setPriceUrl("mock", "hidden");
         const check = (body: string | null, at: Date) =>
           checkPrices(
@@ -505,15 +506,15 @@ describe("checkPrices", () => {
         const [first] = await check(v2(row(2, "0.0036"), row(4, "0.0066")), day("2026-12-18"));
         expect(first!.error).toBeNull();
         expect(await inForce("mock")).toEqual([
-          { price_key: "linux-x64-2cpu-8gib", price_usd: "0.0036" },
-          { price_key: "linux-x64-4cpu-16gib", price_usd: "0.0066" },
+          { rate: "linux-x64-2cpu-8gib", price_usd: "0.0036" },
+          { rate: "linux-x64-4cpu-16gib", price_usd: "0.0066" },
         ]);
 
-        // The 4 vCPU price changes: a new listed price, and the old one stays as history.
+        // The 4 vCPU price changes: a new row, and the old one stays as history.
         await check(v2(row(2, "0.0036"), row(4, "0.007")), day("2026-12-19"));
         expect(await inForce("mock")).toEqual([
-          { price_key: "linux-x64-2cpu-8gib", price_usd: "0.0036" },
-          { price_key: "linux-x64-4cpu-16gib", price_usd: "0.007" },
+          { rate: "linux-x64-2cpu-8gib", price_usd: "0.0036" },
+          { rate: "linux-x64-4cpu-16gib", price_usd: "0.007" },
         ]);
         const d18 = day("2026-12-18").getTime();
         const d19 = day("2026-12-19").getTime();
@@ -523,7 +524,7 @@ describe("checkPrices", () => {
           { price_usd: "0.007", first_read_at: d19, last_read_at: d19 },
         ]);
 
-        // A file that can't be read keeps the prices last read in force.
+        // A file that can't be read keeps the rows last read in force.
         const [failed] = await check(null, day("2026-12-20"));
         expect(failed!.error).toBe("answered 503");
         expect(await inForce("mock")).toHaveLength(2);
@@ -532,7 +533,7 @@ describe("checkPrices", () => {
         await check(v2(row(2, "0.0036"), row(2, "0.004")), day("2026-12-21"));
         expect(await inForce("mock")).toHaveLength(2);
 
-        // A file that went back to version 1 has no prices in force.
+        // A file that went back to version 1 has no rows in force.
         await check(
           file([{ rate: "x", per: "runner", usd_per_minute: "0.01" }]),
           day("2026-12-22"),
@@ -540,7 +541,7 @@ describe("checkPrices", () => {
         expect(await inForce("mock")).toEqual([]);
       });
 
-      test("stores a label provider's prices even when none maps onto a rate in code", async () => {
+      test("stores a label provider's rows even when none maps onto a rate in code", async () => {
         await setPriceUrl("groundbox");
         const body = JSON.stringify({
           version: 2,
@@ -552,9 +553,9 @@ describe("checkPrices", () => {
           fetcher(PAGES, { [url]: body }),
           "groundbox",
         );
-        expect(groundbox!.error).toBe("no price RelayRunner can use");
+        expect(groundbox!.error).toBe("no row RelayRunner can use");
         expect(await inForce("groundbox")).toEqual([
-          { price_key: "linux-x64-2cpu-8gib", price_usd: "0.0036" },
+          { rate: "linux-x64-2cpu-8gib", price_usd: "0.0036" },
         ]);
       });
     });

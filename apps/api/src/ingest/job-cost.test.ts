@@ -134,7 +134,7 @@ describe("estimateJobCost", () => {
     });
   });
 
-  test("a Credits job: the seconds it ran at the sell price of its lease's listed price", async () => {
+  test("a Credits job: the seconds it ran at the sell price of its lease's price row", async () => {
     const label = sandboxLabel("mock", 2, "abcdef0123456789");
     await db.insert(schema.runnerRequest).values({
       requestId: "req_cost",
@@ -150,6 +150,7 @@ describe("estimateJobCost", () => {
       maxRuntimeSeconds: 3600,
       customer: "w-cost",
       state: "ended",
+      rate: "mock-2vcpu-linux",
       requestedAt: startedAt,
       updatedAt: completedAt,
     });
