@@ -134,19 +134,19 @@ export async function run(options: Options): Promise<Report> {
   });
 
   // Auth and lookups. These use lease ids nobody has started.
-  await ctx.rule("AU1", "No key → 401 unauthenticated", "conventions", async () => {
+  await ctx.rule("AU1", "No key → 401 unauthenticated", "introduction", async () => {
     expectError(
       await client.call("GET", `/runners/${newLeaseId()}`, { key: null }),
       "unauthenticated",
     );
   });
-  await ctx.rule("AU2", "Wrong key → 401 unauthenticated", "conventions", async () => {
+  await ctx.rule("AU2", "Wrong key → 401 unauthenticated", "introduction", async () => {
     expectError(
       await client.call("GET", `/runners/${newLeaseId()}`, { key: "provider-check-wrong-key" }),
       "unauthenticated",
     );
   });
-  await ctx.rule("GT1", "Unknown lease → 404 not_found", "get-a-runners-status", async () => {
+  await ctx.rule("GT1", "Unknown lease → 404 not_found", "getrunner", async () => {
     expectError(await client.call("GET", `/runners/${newLeaseId()}`), "not_found");
   });
 
@@ -157,36 +157,31 @@ export async function run(options: Options): Promise<Report> {
     await stopIfStarted(answer, leaseId);
     expectError(answer, code);
   };
-  await ctx.rule("VA1", "Malformed lease_id → 400 invalid_request", "conventions", async () => {
+  await ctx.rule("VA1", "Malformed lease_id → 400 invalid_request", "introduction", async () => {
     const body = startBody(ctx, row, facts);
     await badStart({ ...body, lease_id: "lse-NOT-A-LEASE" }, "invalid_request");
   });
-  await ctx.rule("VA2", "Unknown request field → 400 invalid_request", "conventions", async () => {
+  await ctx.rule("VA2", "Unknown request field → 400 invalid_request", "introduction", async () => {
     await badStart(
       { ...startBody(ctx, row, facts), x_provider_check_unknown: true },
       "invalid_request",
     );
   });
-  await ctx.rule("VA3", "Shape you don't offer → 422 unsupported", "start-a-runner", async () => {
+  await ctx.rule("VA3", "Shape you don't offer → 422 unsupported", "startrunner", async () => {
     const body = startBody(ctx, row, facts);
     await badStart({ ...body, shape: { ...body.shape, os: "plan9" } }, "unsupported");
   });
-  await ctx.rule(
-    "VA4",
-    "Shape bigger than any row → 422 unsupported",
-    "start-a-runner",
-    async () => {
-      const most = Math.max(0, ...routed.map((r) => r.shape.cpus ?? 0));
-      await badStart(startBody(ctx, row, facts, { cpus: most + 1024 }), "unsupported");
-    },
-  );
+  await ctx.rule("VA4", "Shape bigger than any row → 422 unsupported", "startrunner", async () => {
+    const most = Math.max(0, ...routed.map((r) => r.shape.cpus ?? 0));
+    await badStart(startBody(ctx, row, facts, { cpus: most + 1024 }), "unsupported");
+  });
 
   // Cancel before start: a tombstone.
   const tombstone = newLeaseId();
   const tombstoned = await ctx.rule(
     "CN1",
     "DELETE of an unseen lease → 200 cancelled",
-    "cancel",
+    "cancelrunner",
     async () => {
       ctx.leases.push(tombstone);
       const answer = await client.call("DELETE", `/runners/${tombstone}?reason=not_needed`);
@@ -203,7 +198,7 @@ export async function run(options: Options): Promise<Report> {
   await ctx.rule(
     "CN2",
     "Tombstone reads back cancelled, usage final with no lines",
-    "cancel",
+    "cancelrunner",
     async () => {
       needsTombstone();
       const status = await client.call("GET", `/runners/${tombstone}`);
@@ -223,7 +218,7 @@ export async function run(options: Options): Promise<Report> {
   await ctx.rule(
     "CN3",
     "Start after the tombstone → 409 lease_cancelled",
-    "start-a-runner",
+    "startrunner",
     async () => {
       needsTombstone();
       const body = startBody(ctx, row, facts, { leaseId: tombstone });
@@ -232,22 +227,27 @@ export async function run(options: Options): Promise<Report> {
       expectError(answer, "conflict", "lease_cancelled");
     },
   );
-  await ctx.rule("CN4", "Second DELETE → 200, still cancelled", "cancel", async () => {
+  await ctx.rule("CN4", "Second DELETE → 200, still cancelled", "cancelrunner", async () => {
     needsTombstone();
     const again = await client.call("DELETE", `/runners/${tombstone}?reason=not_needed`);
     if (again.status !== 200 || (again.body as { status?: string })?.status !== "cancelled")
       fail(`expected 200 cancelled, ${describe(again)}`);
   });
-  await ctx.rule("CN5", "Unknown cancel reason → treated as not_needed", "cancel", async () => {
-    const leaseId = newLeaseId();
-    ctx.leases.push(leaseId);
-    const answer = await client.call(
-      "DELETE",
-      `/runners/${leaseId}?reason=provider_check_future_reason`,
-    );
-    if (answer.status !== 200 || (answer.body as { status?: string })?.status !== "cancelled")
-      fail(`expected 200 cancelled, ${describe(answer)}`);
-  });
+  await ctx.rule(
+    "CN5",
+    "Unknown cancel reason → treated as not_needed",
+    "cancelrunner",
+    async () => {
+      const leaseId = newLeaseId();
+      ctx.leases.push(leaseId);
+      const answer = await client.call(
+        "DELETE",
+        `/runners/${leaseId}?reason=provider_check_future_reason`,
+      );
+      if (answer.status !== 200 || (answer.body as { status?: string })?.status !== "cancelled")
+        fail(`expected 200 cancelled, ${describe(answer)}`);
+    },
+  );
 
   // One real start, with a JIT config no runner can register with, cancelled at once.
   if (options.noStart) {
@@ -255,7 +255,7 @@ export async function run(options: Options): Promise<Report> {
       ["ST1", "Start → 202 within 10 s"],
       ["US1", "Usage"],
     ])
-      results.push({ id, title, outcome: "skip", detail: "--no-start", doc: "start-a-runner" });
+      results.push({ id, title, outcome: "skip", detail: "--no-start", doc: "startrunner" });
   } else {
     await startAndCancel(ctx, row, facts, routed);
   }
@@ -268,12 +268,12 @@ export async function run(options: Options): Promise<Report> {
       title: "Real job",
       outcome: "skip",
       detail: "pass --repo owner/name to run one",
-      doc: "start-a-runner",
+      doc: "startrunner",
     });
   }
 
   // Across the whole run.
-  await ctx.rule("ER1", "Every error body has the v1 shape", "errors", () => {
+  await ctx.rule("ER1", "Every error body has the v1 shape", "introduction", () => {
     const problems = client.seen
       .filter((answer) => answer.status >= 400)
       .flatMap((answer) => {
@@ -293,7 +293,7 @@ export async function run(options: Options): Promise<Report> {
       });
     if (problems.length) fail([...new Set(problems)].join("\n       "));
   });
-  await ctx.rule("SE1", "No answer sends a JIT config back", "conventions", () => {
+  await ctx.rule("SE1", "No answer sends a JIT config back", "introduction", () => {
     const leaked = client.seen.filter((answer) =>
       ctx.secrets.some((secret) => answer.text.includes(secret)),
     );
@@ -318,14 +318,14 @@ async function startAndCancel(
       title: "Start → 202 within 10 s",
       outcome: "skip",
       detail: "no routed price row to start at",
-      doc: "start-a-runner",
+      doc: "startrunner",
     });
     return;
   }
   const body = startBody(ctx, row, facts);
   const leaseId = body.lease_id;
   let accepted: Record<string, unknown> | null = null;
-  await ctx.rule("ST1", "Start → 202 within 10 s", "start-a-runner", async () => {
+  await ctx.rule("ST1", "Start → 202 within 10 s", "startrunner", async () => {
     const answer = await client.call("POST", "/runners", { body, idempotencyKey: leaseId });
     if (answer.status >= 200 && answer.status < 300) ctx.leases.push(leaseId);
     if (answer.status !== 202) fail(`expected 202, ${describe(answer)}`);
@@ -348,12 +348,12 @@ async function startAndCancel(
       title: "Remaining start and usage rules",
       outcome: "skip",
       detail: "ST1 got no 202",
-      doc: "start-a-runner",
+      doc: "startrunner",
     });
     return;
   }
   const first = accepted as Record<string, unknown>;
-  await ctx.rule("ST2", "Same start again → the same 202", "start-a-runner", async () => {
+  await ctx.rule("ST2", "Same start again → the same 202", "startrunner", async () => {
     const again = await client.call("POST", "/runners", { body, idempotencyKey: leaseId });
     if (again.status !== 202) fail(`expected 202, ${describe(again)}`);
     const b = again.body as Record<string, unknown>;
@@ -361,20 +361,15 @@ async function startAndCancel(
       if (b?.[key] !== first[key])
         fail(`${key} changed: ${JSON.stringify(first[key])} → ${JSON.stringify(b?.[key])}`);
   });
-  await ctx.rule(
-    "ST3",
-    "Same lease, different body → 409 key_reused",
-    "start-a-runner",
-    async () => {
-      const other = { ...body, max_runtime_seconds: body.max_runtime_seconds - 1 };
-      expectError(
-        await client.call("POST", "/runners", { body: other, idempotencyKey: leaseId }),
-        "conflict",
-        "key_reused",
-      );
-    },
-  );
-  await ctx.rule("ST4", "Status reads back the lease", "get-a-runners-status", async () => {
+  await ctx.rule("ST3", "Same lease, different body → 409 key_reused", "startrunner", async () => {
+    const other = { ...body, max_runtime_seconds: body.max_runtime_seconds - 1 };
+    expectError(
+      await client.call("POST", "/runners", { body: other, idempotencyKey: leaseId }),
+      "conflict",
+      "key_reused",
+    );
+  });
+  await ctx.rule("ST4", "Status reads back the lease", "getrunner", async () => {
     const answer = await client.call("GET", `/runners/${leaseId}`);
     if (answer.status !== 200) fail(`expected 200, ${describe(answer)}`);
     const problems = leaseProblems(answer.body, leaseId);
@@ -383,7 +378,7 @@ async function startAndCancel(
     if (problems.length) fail(problems.join("; "));
   });
   let cancelledAt = ctx.now();
-  await ctx.rule("ST5", "Cancel → 200 and a final status", "cancel", async () => {
+  await ctx.rule("ST5", "Cancel → 200 and a final status", "cancelrunner", async () => {
     cancelledAt = ctx.now();
     const answer = await client.call("DELETE", `/runners/${leaseId}?reason=not_online`);
     if (answer.status !== 200) fail(`expected 200, ${describe(answer)}`);
