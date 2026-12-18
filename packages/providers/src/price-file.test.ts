@@ -69,6 +69,83 @@ describe("parsePriceFile version 2", () => {
   });
 });
 
+describe("parsePriceFile version 2 for a provider listed by label", () => {
+  const bs = (rate: string, cpus: number, usd: string, labels: string[]) =>
+    row({
+      rate,
+      labels,
+      price_usd: usd,
+      shape: { os: "linux", arch: "x64", cpus },
+      minimum_seconds: undefined,
+      increment_seconds: undefined,
+    });
+
+  test("a row's labels price the rate each label parses to, per vCPU when that rate is", () => {
+    const body = file(
+      bs("bs-linux-2", 2, "0.004", [
+        "blacksmith-2vcpu-ubuntu-2404",
+        "blacksmith-2vcpu-ubuntu-2204",
+      ]),
+      bs("bs-linux-4", 4, "0.008", ["blacksmith-4vcpu-ubuntu-2404"]),
+    );
+    expect(parsePriceFile("blacksmith", body)).toEqual([{ rate: "linux", usd: 0.002 }]);
+  });
+
+  test("rows that disagree on a rate in code leave it out", () => {
+    const body = file(
+      bs("bs-linux-2", 2, "0.004", ["blacksmith-2vcpu-ubuntu-2404"]),
+      bs("bs-linux-4", 4, "0.012", ["blacksmith-4vcpu-ubuntu-2404"]),
+      bs("bs-arm-2", 2, "0.0025", ["blacksmith-2vcpu-ubuntu-2404-arm"]),
+    );
+    expect(parsePriceFile("blacksmith", body)).toEqual([{ rate: "arm", usd: 0.00125 }]);
+  });
+
+  test("a per-runner rate takes the row's machine price, and a label it can't parse is skipped", () => {
+    const body = file(
+      row({
+        rate: "flex-4vcpu",
+        tier: "flex",
+        labels: ["groundbox-flex-4vcpu", "groundbox-flex", "groundbox-nope"],
+        price_usd: "0.0035",
+      }),
+    );
+    expect(parsePriceFile("groundbox", body)).toEqual([
+      { rate: "groundbox-flex-4vcpu", usd: 0.0035 },
+    ]);
+  });
+
+  test("a row without labels prices its rate id when code has it, as before", () => {
+    expect(parsePriceFile("groundbox", file(row()))).toEqual([
+      { rate: "groundbox-2vcpu", usd: 0.0036 },
+    ]);
+    expect(() => parsePriceFile("groundbox", file(row({ rate: "gb-2" })))).toThrow(/no row/);
+  });
+
+  test("a dated row's labels price the rate from that day", () => {
+    const body = file(
+      bs("a", 2, "0.004", ["blacksmith-2vcpu-ubuntu-2404"]),
+      bs("a", 2, "0.006", ["blacksmith-2vcpu-ubuntu-2404"]),
+    );
+    expect(() => parsePriceFile("blacksmith", body)).toThrow(/twice/);
+    const dated = file(bs("a", 2, "0.004", ["blacksmith-2vcpu-ubuntu-2404"]), {
+      ...bs("a", 2, "0.006", ["blacksmith-2vcpu-ubuntu-2404"]),
+      from: "2027-01-01",
+    });
+    expect(parsePriceFile("blacksmith", dated)).toEqual([
+      { rate: "linux", usd: 0.002 },
+      { rate: "linux", usd: 0.003, from: "2027-01-01" },
+    ]);
+  });
+
+  test("drops a row whose labels or tier aren't well formed", () => {
+    const body = file(
+      row({ labels: "groundbox-2vcpu" }),
+      row({ rate: "groundbox-4vcpu", tier: "" }),
+    );
+    expect(() => parsePriceFile("groundbox", body)).toThrow(/no row/);
+  });
+});
+
 describe("priceFileApi", () => {
   const withApi = (api: unknown) => JSON.stringify({ version: 2, api, prices: [row()] });
 
@@ -133,11 +210,20 @@ describe("priceFileLeaseRows", () => {
           cpus: entry.shape.cpus ?? null,
           memoryGib: entry.shape.memory_gib ?? null,
         },
+        tier: null,
         minimumSeconds: entry.minimum_seconds,
         incrementSeconds: entry.increment_seconds,
         from: null,
         entry,
       },
+    ]);
+  });
+
+  test("keeps a row's tier", () => {
+    const body = file(row({ rate: "a" }), row({ rate: "b", tier: "flex" }));
+    expect(priceFileLeaseRows(body, "2026-12-17")?.map((r) => [r.rate, r.tier])).toEqual([
+      ["a", null],
+      ["b", "flex"],
     ]);
   });
 

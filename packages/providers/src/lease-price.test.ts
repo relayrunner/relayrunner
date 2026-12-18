@@ -14,6 +14,7 @@ const row = (
   priceUsd,
   unit,
   shape: { os: "linux", arch: "x64", cpus, memoryGib: cpus * 4 },
+  tier: null,
   minimumSeconds: 60,
   incrementSeconds: 1,
   from: null,
@@ -34,6 +35,12 @@ describe("cheapestRow", () => {
     expect(cheapestRow(rows, { ...linux, cpus: 3 })).toBe(rows[2]);
     expect(cheapestRow(rows, { ...linux, cpus: 16 })).toBeNull();
     expect(cheapestRow(rows, { os: "windows", arch: "x64" })).toBeNull();
+  });
+
+  test("skips a tiered row, however cheap", () => {
+    const flex = { ...row("flex", 4, "0.0001"), tier: "flex" };
+    expect(cheapestRow([flex, row("std", 4, "0.007")], { ...linux, cpus: 4 })?.rate).toBe("std");
+    expect(cheapestRow([flex], { ...linux, cpus: 4 })).toBeNull();
   });
 
   test("breaks a tie by rate id", () => {

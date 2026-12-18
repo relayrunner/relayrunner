@@ -26,6 +26,8 @@ export interface Row {
   shape: { os: string; arch: string; images?: string[]; cpus?: number; memory_gib?: number };
   minimumSeconds: number;
   incrementSeconds: number;
+  /** The row's tier, or null for a standard row. RelayRunner leases standard rows only. */
+  tier: string | null;
 }
 
 const ROW_KEYS = new Set([
@@ -40,6 +42,8 @@ const ROW_KEYS = new Set([
   "included",
   "scope",
   "from",
+  "labels",
+  "tier",
 ]);
 const SHAPE_KEYS = new Set(["os", "arch", "images", "cpus", "memory_gib"]);
 
@@ -102,6 +106,7 @@ export function readRows(prices: unknown[]): { rows: Row[]; broken: string[]; un
     if (extra.length)
       return unrouted.push(`${where}: unknown field ${extra.map((k) => `"${k}"`).join(", ")}`);
     const { rate, item, basis, unit, price_usd: usd, shape, scope, included, from } = entry;
+    const { labels, tier } = entry;
     // Left out, a row bills per second with no minimum.
     const minimum = entry.minimum_seconds ?? 0;
     const increment = entry.increment_seconds ?? 1;
@@ -124,6 +129,13 @@ export function readRows(prices: unknown[]): { rows: Row[]; broken: string[]; un
       problems.push("increment_seconds must be a whole number ≥ 1");
     if (scope !== undefined && scope !== "lease" && scope !== "customer")
       problems.push(`scope ${JSON.stringify(scope)} isn't lease or customer`);
+    if (
+      labels !== undefined &&
+      (!Array.isArray(labels) || labels.some((label) => typeof label !== "string" || !label))
+    )
+      problems.push("labels must be a list of non-empty strings");
+    if (tier !== undefined && (typeof tier !== "string" || !tier))
+      problems.push("tier must be a non-empty string");
     if (from !== undefined && (typeof from !== "string" || !DAY.test(from)))
       problems.push('from must be a day, like "2026-12-01"');
     const key = `${String(rate)} ${String(item)} ${String(from ?? "")}`;
@@ -151,16 +163,20 @@ export function readRows(prices: unknown[]): { rows: Row[]; broken: string[]; un
       shape: shape as Row["shape"],
       minimumSeconds: minimum as number,
       incrementSeconds: increment as number,
+      tier: (tier as string | undefined) ?? null,
     });
   });
   return { rows, broken, unrouted };
 }
 
-/** The row the run starts its leases at: `rate` when given, else the cheapest machine row (or cpu row). */
+/**
+ * The row the run starts its leases at: `rate` when given, else the cheapest standard machine row
+ * (or cpu row), as RelayRunner leases a tiered row by label alone.
+ */
 export function pickRow(rows: Row[], rate?: string): Row | null {
   if (rate) return rows.find((row) => row.rate === rate) ?? null;
   const perSecond = (row: Row) => Number(row.priceUsd) / (UNIT_SECONDS[row.unit] ?? 1);
-  const machines = rows.filter((row) => row.item === "machine");
+  const machines = rows.filter((row) => row.item === "machine" && row.tier === null);
   const pool = machines.length ? machines : rows;
   return [...pool].sort((a, b) => perSecond(a) - perSecond(b))[0] ?? null;
 }

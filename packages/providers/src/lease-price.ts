@@ -23,15 +23,16 @@ const perMinute = (row: Pick<LeaseRow, "priceUsd" | "unit">) =>
   (decimalUnits(row.priceUsd) ?? 0n) * (60n / UNIT_SECONDS[row.unit]);
 
 /**
- * The row a lease asking for `want` is priced at: the cheapest whose machine meets every minimum,
- * the first by rate id when two tie. Null when no row fits.
+ * The row a lease asking for `want` is priced at: the cheapest standard row (no `tier`) whose
+ * machine meets every minimum, the first by rate id when two tie. Null when no row fits. A tiered
+ * row, such as cheaper interruptible capacity, is a different product a lease doesn't ask for yet.
  */
 export function cheapestRow(
   rows: LeaseRow[],
   want: { os: string; arch: string; cpus?: number; memoryGib?: number },
 ): LeaseRow | null {
   const fitting = rows
-    .filter((row) => shapeFits(row.shape, want))
+    .filter((row) => row.tier === null && shapeFits(row.shape, want))
     .sort((a, b) => {
       const diff = perMinute(a) - perMinute(b);
       return diff < 0n ? -1 : diff > 0n ? 1 : a.rate.localeCompare(b.rate);

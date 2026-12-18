@@ -105,6 +105,7 @@ const row_ = (price: LeasePrice): LeaseRow => ({
   item: "machine",
   basis: "fixed",
   shape: { os: "linux", arch: "x64", cpus: 2, memoryGib: 8 },
+  tier: null,
   from: null,
   entry: { rate: price.rate, price_usd: price.priceUsd },
 });

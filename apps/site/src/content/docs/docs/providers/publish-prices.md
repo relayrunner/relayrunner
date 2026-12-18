@@ -5,36 +5,71 @@ description: Keep your service's list prices current by hosting a price file on 
 
 If you run a runner service, you can publish your list prices in a small JSON file on your own site. A daily check reads it, so a price change reaches everyone's cost estimates within a day, with no pull request.
 
+There's one format for every service, whether customers reach you by `runs-on` label, through the [Provider API](/docs/providers/provider-api), or both. List the prices anyone pays without a plan or discount: users pay your list price.
+
 ## The file
+
+Each row is one machine you run and what a minute or a second of it costs.
 
 ```json
 {
   "$schema": "https://relayrunner.dev/schemas/runner-prices.json",
-  "version": 1,
+  "version": 2,
   "prices": [
-    { "rate": "example-4vcpu-ubuntu-2404", "per": "runner", "usd_per_minute": "0.006" },
     {
-      "rate": "example-4vcpu-ubuntu-2404",
-      "per": "runner",
-      "usd_per_minute": "0.0075",
-      "from": "2027-01-01"
+      "rate": "example-4vcpu",
+      "labels": ["example-4vcpu-ubuntu-2404", "example-4vcpu-ubuntu-2204"],
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.008",
+      "shape": { "os": "linux", "arch": "x64", "cpus": 4, "memory_gib": 16 }
     },
-    { "rate": "example-6vcpu-macos-15", "per": "runner", "usd_per_minute": "0.08" }
+    {
+      "rate": "example-4vcpu",
+      "labels": ["example-4vcpu-ubuntu-2404", "example-4vcpu-ubuntu-2204"],
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.009",
+      "shape": { "os": "linux", "arch": "x64", "cpus": 4, "memory_gib": 16 },
+      "from": "2027-02-01"
+    },
+    {
+      "rate": "example-spot-4vcpu",
+      "labels": ["example-spot-4vcpu-ubuntu-2404"],
+      "tier": "spot",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.004",
+      "shape": { "os": "linux", "arch": "x64", "cpus": 4, "memory_gib": 16 }
+    }
   ]
 }
 ```
 
-| Field            | What it holds                                                                                                                                                                                                                |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `version`        | Always `1`.                                                                                                                                                                                                                  |
-| `rate`           | The rate's id. Your service's ids are listed under `RATES` in [`packages/providers/src/prices.ts`](https://github.com/relayrunner/relayrunner/blob/main/packages/providers/src/prices.ts). Some are a platform, some a size. |
-| `per`            | `vcpu` when one minute of the rate is priced per vCPU, or `runner` when it's the whole runner. It has to match `RATES`.                                                                                                      |
-| `usd_per_minute` | The list price of one minute in US dollars, written as a string such as `"0.004"` so it isn't rounded.                                                                                                                       |
-| `from`           | Optional. The UTC day the price starts, such as `"2027-01-01"`. Leave it out for a price that applies now.                                                                                                                   |
+| Field       | What it holds                                                                                                                                                                           |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `version`   | Always `2`.                                                                                                                                                                             |
+| `rate`      | Your own stable id for the row. Jobs and leases record it, and its price history is kept under it. It's never matched against labels.                                                   |
+| `labels`    | The `runs-on` labels that run this machine at this price. List every spelling that costs the same, so one row covers them. Leave it out for a machine you only lease through the API.   |
+| `tier`      | Optional. Set it when the row isn't your standard machine of its shape, such as cheaper spot or flex capacity, or a premium line. A Provider API lease is priced at standard rows only. |
+| `price_usd` | The list price of one `unit` in US dollars, written as a string such as `"0.008"` so it isn't rounded.                                                                                  |
+| `unit`      | `machine_minute` or `machine_second`. Use the one your pricing page lists, usually a minute.                                                                                            |
+| `shape`     | The machine: `os`, `arch`, and its `cpus` and `memory_gib`.                                                                                                                             |
+| `from`      | Optional. The UTC day the price starts, such as `"2027-02-01"`. Leave it out for a price that applies now.                                                                              |
 
-List the prices anyone pays without a plan or discount. You can announce a change ahead of time by listing the new price with its `from` day next to the current one. Once that day comes, the dated price takes over from the undated one, so you can remove the old row whenever you like.
+The [price file in the API reference](/docs/providers/api#price-file) defines every field, including `basis`, the optional `minimum_seconds` and `increment_seconds` when you bill with a minimum or in steps, and the `api` block. Add the `api` block only if you also take jobs through the Provider API. The rows stay the same either way.
 
-The [JSON Schema](https://relayrunner.dev/schemas/runner-prices.json) describes both versions of the format, so your editor or CI can check the file before you publish it. The format is strict. Any field not in the table, a price written as a number, or a `per` that doesn't match makes the check ignore the whole file until it's fixed, and your current prices stay as they are.
+You can announce a change ahead of time by listing the new price with its `from` day next to the current one. Once that day comes, the dated price takes over from the undated one, so you can remove the old row whenever you like.
+
+The [JSON Schema](https://relayrunner.dev/schemas/runner-prices.json) describes the format, so your editor or CI can check the file before you publish it. A row the check can't use is skipped on its own and the rest of the file still applies. A file that isn't JSON, has a field outside the format at the top level, or lists one `rate` twice for the same day is ignored until it's fixed, and your current prices stay as they are.
+
+## How a job finds its price
+
+- **A job on a label** is priced at the row whose `labels` include it. The job's size still comes from its label, so if two rows give the same size two different prices, that size keeps its current price.
+- **A Provider API lease** is priced at the cheapest standard row whose `shape` fits what the job needs.
 
 ## Set it up
 
@@ -47,8 +82,8 @@ From then on the file is the only place you need to change. Your workspace gets 
 
 A change applies on its own when it starts today or later and is between half and double the current price. A bigger jump, or a price for a day that has already passed, waits for a maintainer to approve it, so a typo can't reprice everyone's jobs.
 
-A rate that isn't in `RATES` yet is skipped. To add a new size, see [Get listed](/docs/providers/get-listed).
+A label the check doesn't recognize yet is skipped. To add a new size, see [Get listed](/docs/providers/get-listed).
 
-## Version 2
+## Version 1 (deprecated)
 
-If you take jobs [on demand](/docs/providers/overview#on-demand) through the [Provider API](/docs/providers/provider-api), publish version 2 instead. Each row prices one item of a rate per unit, such as a machine-minute, and adds the rate's shape and, when you bill with a minimum or in steps, its minimum and increment. Its `api` block says you take jobs through the Provider API. The [price file in the API reference](/docs/providers/api#price-file) defines each field and the values RelayRunner reads today. Version 1 files still work for listings on the customer's own account.
+Version 1 files, a list of `rate`, `per` and `usd_per_minute` entries, are still read, so a file you already publish keeps working. New files should use version 2, and we'll ask services on version 1 to move over before it's retired.

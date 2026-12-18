@@ -169,6 +169,16 @@ describe("runner price file schema", () => {
     expect(priceFileApi(JSON.stringify(v2Example))).toMatchObject({ specVersion: "1.0" });
   });
 
+  it("accepts a label provider's file: rows with labels and a tier, no api block", () => {
+    const row = { ...v2.prices[0], labels: ["blacksmith-2vcpu-ubuntu-2404"] };
+    const file = { version: 2, prices: [row, { ...row, rate: "flex", tier: "flex" }] };
+    expect(checkPrices(file), ajv.errorsText(checkPrices.errors)).toBe(true);
+    expect(checkPrices({ version: 2, prices: [{ ...row, labels: "x" }] })).toBe(false);
+    expect(parsePriceFile("blacksmith", JSON.stringify(file)).map((p) => p.rate)).toEqual([
+      "linux",
+    ]);
+  });
+
   it("refuses what the parser refuses for the whole file", () => {
     const bad = [
       { ...v1, version: 3 },

@@ -8,7 +8,8 @@
   },
   "prices": [
     {
-      "rate": "example-4vcpu-ubuntu-2404",
+      "rate": "example-4vcpu",
+      "labels": ["example-4vcpu-ubuntu-2404", "example-4vcpu-ubuntu-2204"],
       "item": "machine",
       "basis": "fixed",
       "unit": "machine_minute",

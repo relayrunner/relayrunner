@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://relayrunner.dev/schemas/runner-prices.json",
   "title": "Runner price file",
-  "description": "List prices a CI runner service publishes on its own site, usually at /.well-known/runner-prices.json. Version 1 lists a price a minute per rate. Version 2 prices each item of a rate per unit with its shape, minimum and increment, and its api block states the Provider API facts of a provider that takes jobs through it. See https://relayrunner.dev/docs/providers/publish-prices and https://relayrunner.dev/docs/providers/api#price-file",
+  "description": "List prices a CI runner service publishes on its own site, usually at /.well-known/runner-prices.json. Version 2 is the format for every provider: it prices each item of a rate per unit with its shape, the runs-on labels it covers, its minimum and increment, and its api block states the Provider API facts of a provider that also takes jobs through it. Version 1, a price a minute per rate, is deprecated and still read. See https://relayrunner.dev/docs/providers/publish-prices and https://relayrunner.dev/docs/providers/api#price-file",
   "oneOf": [
     {
       "$ref": "#/$defs/version1"
@@ -13,6 +13,8 @@
   ],
   "$defs": {
     "version1": {
+      "deprecated": true,
+      "description": "Deprecated: publish version 2. RelayRunner still reads version 1 files.",
       "type": "object",
       "additionalProperties": false,
       "required": ["version", "prices"],
@@ -73,7 +75,7 @@
         "api": {
           "type": "object",
           "required": ["spec_version"],
-          "description": "Your Provider API facts. RelayRunner ignores fields here it doesn't know, so a later minor version can add some.",
+          "description": "Only if you take jobs through the Provider API: your Provider API facts. Leave it out when you only take jobs by runs-on label. RelayRunner ignores fields here it doesn't know, so a later minor version can add some.",
           "properties": {
             "spec_version": {
               "type": "string",
@@ -102,7 +104,7 @@
           "description": "The rows, at least one. Each prices one item of a rate per unit. RelayRunner skips a row it can't use and reads the rest."
         }
       },
-      "description": "Version 2 of the price file, for a provider that takes jobs through the Provider API. It says what machines you run, what each costs and how you bill it, and its api block states the Provider API facts RelayRunner needs before it calls you. No other top-level fields are allowed."
+      "description": "Version 2 of the price file, for every provider: one taking jobs by runs-on label, through the Provider API, or both. It says what machines you run, what each costs at list price and how you bill it. Rows carry labels for jobs that name a label; the api block, when present, states the Provider API facts RelayRunner needs before it leases from you. No other top-level fields are allowed."
     },
     "row": {
       "type": "object",
@@ -112,7 +114,20 @@
         "rate": {
           "type": "string",
           "minLength": 1,
-          "description": "Your id for the rate, such as example-4vcpu-ubuntu-2404. RelayRunner records it on each lease it prices at the row. For a provider listed by label rather than the Provider API, a row with a rate id RelayRunner doesn't know is skipped."
+          "description": "Your own stable id for the row, such as example-4vcpu. RelayRunner records it on each lease it prices at the row. It isn't matched against labels: list those in labels."
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "The runs-on labels that run this machine at this price, such as example-4vcpu-ubuntu-2404 and example-4vcpu-ubuntu-2204. List every spelling that costs the same, so one row covers them all. Leave it out for a machine only leased through the Provider API. RelayRunner prices a job on one of these labels at this row."
+        },
+        "tier": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Set when the row isn't your standard machine of its shape: cheaper interruptible capacity (spot, flex) or a premium line, such as \"flex\". A Provider API lease is priced at your standard rows only, so a tiered row is reached by label alone. Leave it out for a standard row."
         },
         "item": {
           "anyOf": [

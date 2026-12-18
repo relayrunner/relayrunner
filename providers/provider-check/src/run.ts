@@ -37,9 +37,9 @@ function fits(row: Row, shape: Record<string, unknown>): boolean {
 /** A row's price for one second of its unit, to compare rows priced per hour and per second. */
 const perSecond = (row: Row) => Number(row.priceUsd) / (UNIT_SECONDS[row.unit] ?? 1);
 
-/** The row RelayRunner prices a lease at: the cheapest routed machine row that fits the shape. */
+/** The row RelayRunner prices a lease at: the cheapest routed standard machine row that fits the shape. */
 function cheapestFit(routed: Row[], shape: Record<string, unknown>): Row | null {
-  const fitting = routed.filter((r) => r.item === "machine" && fits(r, shape));
+  const fitting = routed.filter((r) => r.item === "machine" && r.tier === null && fits(r, shape));
   if (fitting.length === 0) return null;
   return fitting.reduce((best, r) =>
     perSecond(r) < perSecond(best) || (perSecond(r) === perSecond(best) && r.rate < best.rate)
