@@ -154,7 +154,7 @@ jobs:
 - Self-hosted machines don't take these jobs. Give a job that should run on a machine a relay of its own. For a matrix job that only ever runs on your own runners, put their labels straight in `runs-on`: GitHub hands each leg to the first free runner, and the job still shows in your reports.
 - If any job has no runner, the relay fails with each job's reason, and none of its jobs start.
 - Each job shows on the Router page as `relay-<job>`, where a relay of its own would be, so a size you set there applies either way.
-- Automatic retries skip jobs routed this way.
+- Automatic retries skip jobs routed this way. After **Re-run failed jobs**, a job that went back to a provider the Router now skips runs the relay again, which re-runs all of its jobs.
 - Needs relay 1.3.0 or later.
 
 ## Output

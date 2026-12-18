@@ -1242,6 +1242,23 @@ export class Router extends DurableObject<Env> {
       .map(({ key, label, misses, retryAt }) => ({ key, label, misses, retryAt }));
   }
 
+  /**
+   * Whether the pick skips a hosted provider's runner type for the repo now: it isn't starting
+   * jobs, it missed the repo's jobs, or it refused them for its spend limit, and no trial is due.
+   * Doesn't take a trial.
+   */
+  async skipsProvider(key: HostedProviderId, label: string, repositoryId: number) {
+    const [health, miss, spend] = await Promise.all([
+      this.ctx.storage.get<LabelHealth>(HEALTH_KEY + healthId(key, label)),
+      this.ctx.storage.get<RepoMiss>(MISS_KEY + missId(key, repositoryId)),
+      this.ctx.storage.get<Refusal>(spendLimitKey(key)),
+    ]);
+    const now = Date.now();
+    // The pick's own gates: an object means it skips the step.
+    const gates = [healthGate(health, now), missGate(miss, now), refusalGate(spend, now)];
+    return gates.some((gate) => typeof gate === "object");
+  }
+
   /** "Try again now": clears a runner type, so jobs go to it again. */
   async clearHealth(key: string, label: string): Promise<void> {
     const id = HEALTH_KEY + healthId(key, label);
