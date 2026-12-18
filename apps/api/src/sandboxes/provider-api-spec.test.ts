@@ -133,8 +133,8 @@ describe("runner price file schema", () => {
         rate: "mock-2vcpu-linux",
         item: "machine",
         basis: "fixed",
-        unit: "machine_hour",
-        price_usd: "0.216",
+        unit: "machine_minute",
+        price_usd: "0.0036",
         shape: {
           os: "linux",
           arch: "x64",
@@ -177,7 +177,7 @@ describe("runner price file schema", () => {
       { ...v1, prices: [{ ...v1.prices[0], usd_per_minute: 0.002 }] },
       { ...v2, api: { spec_version: "2.0" } },
       { ...v2, api: { spec_version: "1.0", usage_final_within_seconds: 90_000 } },
-      { ...v2, prices: [{ ...v2.prices[0], price_usd: 0.216 }] },
+      { ...v2, prices: [{ ...v2.prices[0], price_usd: 0.0036 }] },
     ];
     for (const file of bad) expect(checkPrices(file), JSON.stringify(file)).toBe(false);
   });

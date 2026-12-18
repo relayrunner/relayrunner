@@ -72,7 +72,7 @@ const machinePrice = {
 type MachinePrice = { [K in keyof typeof machinePrice]: (typeof machinePrice)[K]["_"]["data"] };
 
 function leasePrice(row: MachinePrice | undefined): LeasePrice | null {
-  if (!row || (row.unit !== "machine_hour" && row.unit !== "machine_second")) return null;
+  if (!row || (row.unit !== "machine_minute" && row.unit !== "machine_second")) return null;
   return { ...row, unit: row.unit };
 }
 

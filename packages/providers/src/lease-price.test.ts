@@ -6,7 +6,7 @@ const row = (
   rate: string,
   cpus: number,
   priceUsd: string,
-  unit: LeaseRow["unit"] = "machine_hour",
+  unit: LeaseRow["unit"] = "machine_minute",
 ): LeaseRow => ({
   rate,
   item: "machine",
@@ -23,14 +23,14 @@ const linux = { os: "linux", arch: "x64" };
 
 describe("cheapestRow", () => {
   const rows = [
-    row("big", 8, "0.5"),
-    row("small", 2, "0.216"),
+    row("big", 8, "0.009"),
+    row("small", 2, "0.0036"),
     row("mid", 4, "0.00011", "machine_second"),
   ];
 
   test("is the cheapest row whose machine meets every minimum, across units", () => {
     expect(cheapestRow(rows, { ...linux, cpus: 2 })?.rate).toBe("small");
-    // 4 vCPU: mid is $0.396 an hour, big $0.5.
+    // 4 vCPU: mid is $0.0066 a minute, big $0.009.
     expect(cheapestRow(rows, { ...linux, cpus: 3 })).toBe(rows[2]);
     expect(cheapestRow(rows, { ...linux, cpus: 16 })).toBeNull();
     expect(cheapestRow(rows, { os: "windows", arch: "x64" })).toBeNull();
@@ -43,18 +43,18 @@ describe("cheapestRow", () => {
 
 describe("leaseCostMicros", () => {
   test("is exact, rounded half-up once", () => {
-    const hour = { priceUsd: "0.216", unit: "machine_hour" as const };
-    expect(leaseCostMicros("90", hour)).toBe(5400);
-    expect(leaseCostMicros("3600", hour)).toBe(216_000);
-    expect(leaseCostMicros("0.5", hour)).toBe(30);
-    expect(leaseCostMicros("1", { priceUsd: "0.0018", unit: "machine_hour" })).toBe(1);
-    expect(leaseCostMicros("1", { priceUsd: "0.00179", unit: "machine_hour" })).toBe(0);
+    const minute = { priceUsd: "0.0036", unit: "machine_minute" as const };
+    expect(leaseCostMicros("90", minute)).toBe(5400);
+    expect(leaseCostMicros("3600", minute)).toBe(216_000);
+    expect(leaseCostMicros("0.5", minute)).toBe(30);
+    expect(leaseCostMicros("1", { priceUsd: "0.00003", unit: "machine_minute" })).toBe(1);
+    expect(leaseCostMicros("1", { priceUsd: "0.0000299", unit: "machine_minute" })).toBe(0);
     expect(leaseCostMicros("384", { priceUsd: "0.00011", unit: "machine_second" })).toBe(42_240);
-    expect(leaseCostMicros("bad", hour)).toBe(0);
+    expect(leaseCostMicros("bad", minute)).toBe(0);
   });
 
   test("a minute's price, and the sale is the cost until a margin arrives", () => {
-    expect(microsPerMinute({ priceUsd: "0.216", unit: "machine_hour" })).toBe(3600);
+    expect(microsPerMinute({ priceUsd: "0.0036", unit: "machine_minute" })).toBe(3600);
     expect(sellMicros(5400)).toBe(5400);
   });
 });

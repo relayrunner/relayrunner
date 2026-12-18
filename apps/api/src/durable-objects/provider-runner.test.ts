@@ -229,11 +229,11 @@ describe("ProviderRunner", () => {
         provider: "mock",
         rate,
         item: "machine",
-        unit: "machine_hour",
-        priceUsd: "0.216",
+        unit: "machine_minute",
+        priceUsd: "0.0036",
         minimumSeconds: 60,
         incrementSeconds: 1,
-        entry: expect.objectContaining({ rate, price_usd: "0.216" }),
+        entry: expect.objectContaining({ rate, price_usd: "0.0036" }),
       }),
     ]);
     expect(api.startRunner.mock.calls[0]![2]).toEqual({
@@ -286,7 +286,7 @@ describe("ProviderRunner", () => {
         provider: "mock",
         rate,
         billedSeconds: 90,
-        // 90 s at $0.216 an hour.
+        // 90 s at $0.0036 a minute.
         microsPerMinute: 3600,
         amountMicros: 5400,
         jobId: 42,

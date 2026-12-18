@@ -14,13 +14,13 @@ export interface LeasePrice extends BillingTerms {
 
 /** Seconds one unit stands for. */
 const UNIT_SECONDS: Record<LeaseRow["unit"], bigint> = {
-  machine_hour: 3600n,
+  machine_minute: 60n,
   machine_second: 1n,
 };
 
-// A row's price an hour, in 10^-12 dollars, to compare rows priced in different units.
-const perHour = (row: Pick<LeaseRow, "priceUsd" | "unit">) =>
-  (decimalUnits(row.priceUsd) ?? 0n) * (3600n / UNIT_SECONDS[row.unit]);
+// A row's price a minute, in 10^-12 dollars, to compare rows priced in different units.
+const perMinute = (row: Pick<LeaseRow, "priceUsd" | "unit">) =>
+  (decimalUnits(row.priceUsd) ?? 0n) * (60n / UNIT_SECONDS[row.unit]);
 
 /**
  * The row a lease asking for `want` is priced at: the cheapest whose machine meets every minimum,
@@ -33,7 +33,7 @@ export function cheapestRow(
   const fitting = rows
     .filter((row) => shapeFits(row.shape, want))
     .sort((a, b) => {
-      const diff = perHour(a) - perHour(b);
+      const diff = perMinute(a) - perMinute(b);
       return diff < 0n ? -1 : diff > 0n ? 1 : a.rate.localeCompare(b.rate);
     });
   return fitting[0] ?? null;
