@@ -5,7 +5,7 @@ description: How the Provider API fits together, so RelayRunner can start your m
 
 import ProviderApiLoop from "@/components/docs/ProviderApiLoop.astro";
 
-The Provider API is the [on-demand way](/docs/providers/overview#on-demand) to take jobs from RelayRunner. The customer never needs an account with you. RelayRunner asks your API for a machine for one job, you start it with a one-job GitHub runner, you report what it used, and you invoice RelayRunner monthly. If your customers already have accounts with you, [listing your labels](/docs/providers/get-listed) is the simpler path.
+The Provider API is the [on-demand way](/docs/providers/overview#on-demand) to take jobs from RelayRunner. The customer never needs an account with you. RelayRunner asks your API for a machine for one job, you start it with a one-job GitHub runner, and you report what it used. If your customers already have accounts with you, [listing your labels](/docs/providers/get-listed) is the simpler path.
 
 This guide explains how the pieces fit. Every field, answer and error is in the [Provider API reference](/docs/providers/api).
 
@@ -17,7 +17,6 @@ This guide explains how the pieces fit. Every field, answer and error is in the 
 | **Router**          | RelayRunner                         | Picks a provider for each job in the customer's runner order, and maps the job to the cheapest of your machines that fits.                         |
 | **Your&nbsp;API**   | You&nbsp;build&nbsp;it              | Four endpoints under a base URL you choose, such as `https://api.example.com/v1`: start a runner, get its status, cancel it, and report its usage. |
 | **Runner**          | Your&nbsp;machine&nbsp;runs&nbsp;it | A one-job GitHub Actions runner, registered by RelayRunner and started on your machine with a JIT config.                                          |
-| **Invoice**         | You&nbsp;send&nbsp;it               | One CSV a month for the month's leases, matched against the usage you reported.                                                                    |
 
 A working example of all of it is [relayrunner/mock-provider](https://github.com/relayrunner/mock-provider), which RelayRunner tests against.
 
@@ -31,8 +30,7 @@ Each start is a **lease**: one machine for one job, named by an id RelayRunner c
 2. **Start.** RelayRunner registers a one-job runner with GitHub and calls [`POST /runners`](/docs/providers/api#startrunner) with the shape and the runner's JIT config. You accept with `202` and boot the machine.
 3. **Run.** Your machine starts the runner, it shows online in GitHub, and it takes the job.
 4. **End.** The job finishes and you stop the machine. If RelayRunner no longer needs the runner, such as when another runner took the job first, it [cancels](/docs/providers/api#cancelrunner) the lease.
-5. **Usage.** RelayRunner reads the lease's [usage](/docs/providers/api#getusage) until you mark it final, and prices it at the row it matched in step 1.
-6. **Invoice.** Each month you invoice RelayRunner, and it matches each row against the final usage.
+5. **Usage.** RelayRunner reads the lease's [usage](/docs/providers/api#getusage) until you mark it final, and prices it at the machine it matched in step 1.
 
 If you can't take a lease, answer with an error. The job moves on to the next step in the customer's runner order, so a refusal never strands a job.
 
@@ -91,14 +89,14 @@ Once the job is done, you report what the lease used as quantities, and RelayRun
 }
 ```
 
-Usage is `accruing` while the lease runs and turns `final` once it ends. A final report never changes, and it's what your invoice is checked against.
+Usage is `accruing` while the lease runs and turns `final` once it ends. A final report never changes, and it's what the lease's cost is worked out from.
 
-## Getting paid
+## Costs
 
-- **Every started machine is billable**, including one whose runner never took a job.
-- **The price is locked when the lease starts.** A lease keeps the price of the row it was matched to, even if your file changes before it ends.
-- **Usage has a ceiling.** A lease is owed up to roughly the job's own runtime plus a short allowance, so a machine left running past its job isn't billed. The [reference](/docs/providers/api) has the exact bound.
-- **You invoice monthly** as a CSV, one row per lease. RelayRunner matches each row to the final usage and raises any dispute by lease id.
+- **The price is locked when the lease starts.** A lease keeps the listed price of the machine it was matched to, even if your file changes before it ends.
+- **Usage has a ceiling.** A lease counts up to roughly the job's own runtime plus a short allowance, so a machine left running past its job doesn't add to its cost. The [reference](/docs/providers/api) has the exact bound.
+
+Payment terms, such as how and when RelayRunner pays you, are agreed with each provider directly and aren't part of these docs.
 
 ## Check your implementation
 

@@ -118,7 +118,7 @@ export async function checkUsage(ctx: Context, target: UsageTarget) {
     if (again.status !== 200 || JSON.stringify(before) !== JSON.stringify(after))
       fail(`re-read differs: ${describe(again)}`);
   });
-  await ctx.rule(`${prefix}5`, "Quantities stay within the billable bound", "introduction", () => {
+  await ctx.rule(`${prefix}5`, "Quantities stay within the usage ceiling", "introduction", () => {
     if (!final) fail("never final");
     if (!target.row) warn("no price row for the bound");
     const bound = billableBound(

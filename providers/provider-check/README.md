@@ -28,7 +28,7 @@ Use a test key on your own account. The run starts one runner with a JIT config 
 | VA1–VA4          | Bad lease id, unknown field → `400 invalid_request`; a shape no row fits → `422 unsupported`.                                                 |
 | CN1–CN5          | Cancel before start leaves a tombstone: `cancelled`, final empty usage, a later start → `409 lease_cancelled`; unknown reason → `not_needed`. |
 | ST1–ST5          | Start → `202` in 10 s, a repeat → the same `202`, another body → `409 key_reused`, status, cancel.                                            |
-| US1–US5          | Usage shape, never decreasing, final in time, final never changes, within the billable bound.                                                 |
+| US1–US5          | Usage shape, never decreasing, final in time, final never changes, within the usage ceiling.                                                  |
 | JB0–JB2, JU1–JU5 | Real job (with `--repo`): runner online in 3 min, job completes, usage checked as above.                                                      |
 | ER1              | Every error body is `{"error":{code,message,outcome}}` with the code's status.                                                                |
 | SE1              | No answer sends a JIT config back.                                                                                                            |

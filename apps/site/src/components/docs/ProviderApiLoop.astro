@@ -1,7 +1,7 @@
 ---
 /*
  * The Provider API's end-to-end loop as a sequence diagram: who calls whom, from a queued job to the
- * monthly invoice. Drawn in SVG with the docs theme's colors, so it follows light and dark mode.
+ * final usage. Drawn in SVG with the docs theme's colors, so it follows light and dark mode.
  *
  *   <ProviderApiLoop />
  */
@@ -20,16 +20,15 @@ type Step = { from: number; to: number; text: string; code?: boolean; dashed?: b
 const steps: (Step & { group?: string })[] = [
   { from: api, to: rr, text: "price file, synced daily", dashed: true, group: "Before any job" },
   { from: gh, to: rr, text: "job queued", group: "Start" },
-  { from: rr, to: rr, text: "match the cheapest row that fits" },
+  { from: rr, to: rr, text: "match the cheapest machine that fits" },
   { from: rr, to: gh, text: "register a one-job runner" },
   { from: rr, to: api, text: "POST /runners", code: true },
   { from: api, to: rr, text: "202 accepted", dashed: true },
   { from: api, to: vm, text: "boot a machine" },
   { from: vm, to: gh, text: "runner online, runs the job", group: "Run" },
   { from: vm, to: vm, text: "job done, machine stops" },
-  { from: rr, to: api, text: "GET /runners/{id}/usage", code: true, group: "Settle" },
+  { from: rr, to: api, text: "GET /runners/{id}/usage", code: true, group: "Usage" },
   { from: api, to: rr, text: "usage lines, final", dashed: true },
-  { from: api, to: rr, text: "monthly invoice", dashed: true },
 ];
 
 const top = 64;
@@ -55,7 +54,7 @@ const width = 790;
       xmlns="http://www.w3.org/2000/svg"
     >
       <title id="rr-loop-title">
-        How a job reaches a Provider API provider, from the queued job to the monthly invoice
+        How a job reaches a Provider API provider, from the queued job to its final usage
       </title>
       <defs>
         <marker

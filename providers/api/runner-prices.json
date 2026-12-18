@@ -101,10 +101,10 @@
           "items": {
             "$ref": "#/$defs/row"
           },
-          "description": "The rows, at least one. Each prices one machine (or other item) per unit. RelayRunner skips a row it can't use and reads the rest."
+          "description": "The prices, at least one. Each prices one machine (or other item) per unit. RelayRunner skips a price it can't use and reads the rest."
         }
       },
-      "description": "Version 2 of the price file, for every provider: one taking jobs by runs-on label, through the Provider API, or both. It says what machines you run, what each costs at list price and how you bill it. Rows carry labels for jobs that name a label; the api block, when present, states the Provider API facts RelayRunner needs before it leases from you. No other top-level fields are allowed."
+      "description": "Version 2 of the price file, for every provider: one taking jobs by runs-on label, through the Provider API, or both. It says what machines you run, what each costs at list price and how you bill it. Prices carry labels for jobs that name a label; the api block, when present, states the Provider API facts RelayRunner needs before it leases from you. No other top-level fields are allowed."
     },
     "row": {
       "type": "object",
@@ -117,12 +117,12 @@
             "type": "string",
             "minLength": 1
           },
-          "description": "The runs-on labels that run this machine at this price, such as example-4vcpu-ubuntu-2404 and example-4vcpu-ubuntu-2204. List every spelling that costs the same, so one row covers them all, and each label on one row only. Leave it out for a machine only leased through the Provider API. RelayRunner prices a job on one of these labels at this row."
+          "description": "The runs-on labels that run this machine at this price, such as example-4vcpu-ubuntu-2404 and example-4vcpu-ubuntu-2204. List every spelling that costs the same, so one price covers them all, and each label on one price only. Leave it out for a machine only leased through the Provider API. RelayRunner prices a job on one of these labels at this price."
         },
         "tier": {
           "type": "string",
           "minLength": 1,
-          "description": "Set when the row isn't your standard machine of its shape: cheaper interruptible capacity (spot, flex) or a premium line, such as \"flex\". A Provider API lease is priced at your standard rows only, so a tiered row is reached by label alone. Leave it out for a standard row."
+          "description": "Set when the machine isn't your standard one of its shape: cheaper interruptible capacity (spot, flex) or a premium line, such as \"flex\". A Provider API lease is priced at your standard machines only, so a tiered machine is reached by label alone. Leave it out for a standard machine."
         },
         "item": {
           "anyOf": [
@@ -133,7 +133,7 @@
               "type": "string"
             }
           ],
-          "description": "What the row prices: machine (a whole machine of the row's shape), cpu (a vCPU) or memory (a GiB of memory). RelayRunner routes machine and cpu today, and picks a lease's machine from machine rows, so publish one machine row for each machine you offer. Open: a minor version can add items."
+          "description": "What this prices: machine (a whole machine of this shape), cpu (a vCPU) or memory (a GiB of memory). RelayRunner routes machine and cpu today, and picks a lease's machine from machine prices, so publish one machine price for each machine you offer. Open: a minor version can add items."
         },
         "basis": {
           "anyOf": [
@@ -176,7 +176,7 @@
         "shape": {
           "type": "object",
           "additionalProperties": false,
-          "description": "The machine, named like a start request's shape. A row fits a lease when it has the same os and arch and at least the cpus and memory_gib asked for; a row that leaves cpus or memory_gib out fits any amount. RelayRunner prices each lease at the cheapest fitting machine row before it asks you. Serve a machine that fits; a bigger one is still charged at that row's price.",
+          "description": "The machine, named like a start request's shape. A machine fits a lease when it has the same os and arch and at least the cpus and memory_gib asked for; one that leaves cpus or memory_gib out fits any amount. RelayRunner prices each lease at the cheapest fitting machine before it asks you. Serve a machine that fits; a bigger one is still charged at the listed price of the one that fits.",
           "properties": {
             "os": {
               "anyOf": [
@@ -222,16 +222,16 @@
         "minimum_seconds": {
           "type": "integer",
           "minimum": 0,
-          "description": "The shortest time you charge for, 0 when left out. RelayRunner routes a row only when it's at most 300."
+          "description": "The shortest time you charge for, 0 when left out. RelayRunner routes a price only when it's at most 300."
         },
         "increment_seconds": {
           "type": "integer",
           "minimum": 1,
-          "description": "The step a charge rounds up to, 1 (per second) when left out. RelayRunner routes a row only when it's at most 60."
+          "description": "The step a charge rounds up to, 1 (per second) when left out. RelayRunner routes a price only when it's at most 60."
         },
         "included": {
           "type": "string",
-          "description": "Usage included at no charge, with price_usd \"0\". Reserved: RelayRunner skips these rows today."
+          "description": "Usage included at no charge, with price_usd \"0\". Reserved: RelayRunner skips these prices today."
         },
         "scope": {
           "anyOf": [
@@ -251,7 +251,7 @@
           "description": "The UTC day the price starts, such as 2027-02-01. Leave it out for a price that applies now."
         }
       },
-      "description": "One machine (or other item) and its price per unit. A row has no id of its own: its shape and tier say which machine it is, so list each shape and tier once for a day. No other fields are allowed."
+      "description": "One machine (or other item) and its price per unit. A price has no id of its own: its shape and tier say which machine it is, so list each shape and tier once for a day. No other fields are allowed."
     }
   }
 }
