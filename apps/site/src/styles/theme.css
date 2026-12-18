@@ -57,6 +57,15 @@
 .expressive-code .frame pre {
   border-radius: 10px;
 }
+/* A titled block: round the title bar's top corners instead, so the code meets it square. */
+.expressive-code .frame.has-title .header {
+  border-radius: 10px 10px 0 0;
+  overflow: hidden;
+}
+.expressive-code .frame.has-title pre {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
 
 .site-title img {
   border-radius: 6px;
