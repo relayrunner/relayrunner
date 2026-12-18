@@ -23,13 +23,17 @@ import { Row } from "./row";
  * The orders a provider's steps are in, by repository (null for the workspace's): "the runner
  * order and 2 repos' own orders". Activity says the same.
  */
-export function ordersText(repositories: (string | null)[], names: string[] = []) {
+export function ordersText(repositories: (string | null)[], routers: string[] = []) {
   const repos = repositories.filter((repo) => repo !== null).length;
   return [
     ...(repositories.includes(null) ? ["the runner order"] : []),
     ...(repos > 0 ? [repos === 1 ? "1 repo's own order" : `${repos} repos' own orders`] : []),
-    ...(names.length > 0
-      ? [names.length === 1 ? `the ${names[0]} order` : `${names.length} named orders`]
+    ...(routers.length > 0
+      ? [
+          routers.length === 1
+            ? `the ${routers[0]} router config`
+            : `${routers.length} router configs`,
+        ]
       : []),
   ].join(" and ");
 }
@@ -122,8 +126,8 @@ function DisconnectDialog({
     ...(plan.orders.length
       ? [
           `Its steps leave ${ordersText(
-            plan.orders.filter((o) => !o.name).map((o) => o.repository),
-            plan.orders.flatMap((o) => (o.name ? [o.name] : [])),
+            plan.orders.filter((o) => !o.router).map((o) => o.repository),
+            plan.orders.flatMap((o) => (o.router ? [o.router] : [])),
           )}, so the Router stops sending it jobs.`,
         ]
       : []),
@@ -191,8 +195,8 @@ function DisconnectDialog({
                 {name} is the only step turned on in{" "}
                 {blocked
                   .map((order) =>
-                    order.name
-                      ? `the ${order.name} order`
+                    order.router
+                      ? `the ${order.router} router config`
                       : order.repository
                         ? `${order.repository}'s own order`
                         : "the runner order",

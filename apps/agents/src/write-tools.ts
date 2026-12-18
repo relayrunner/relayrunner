@@ -15,7 +15,7 @@ import {
   answer,
   cloudArg,
   findNamed,
-  orderNameArg,
+  routerNameArg,
   repositoryArg,
   type ToolContext,
   workspaceArg,
@@ -103,14 +103,14 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
     "set_runner_order",
     {
       title: "Set runner order",
-      description: `Replaces the workspace's runner order with \`steps\`, top to bottom, or with \`repository\` gives that repository its own order (repositories with their own keep it when the workspace's changes), or with \`name\` adds or replaces a named order, which relays ask for with \`order: <name>\`. Read it first with get_runner_order (with the same \`repository\` or \`name\`) and pass its \`version\`, or 'new' for a named order that doesn't exist yet: if someone changed it since, this fails and you read it again. A provider left out never gets jobs. Answers the new order, its version and the previous order. The workspace's order and named ones need an owner or admin; a repository's, also anyone who can push to it. ${ALLOW_CHANGES}`,
+      description: `Replaces the workspace's runner order with \`steps\`, top to bottom, or with \`repository\` gives that repository its own order (repositories with their own keep it when the workspace's changes), or with \`router\` adds or replaces that router config's order, which relays ask for with \`router: <name>\`. Read it first with get_runner_order (with the same \`repository\` or \`router\`) and pass its \`version\`, or 'new' for a router config that doesn't exist yet: if someone changed it since, this fails and you read it again. A provider left out never gets jobs. Answers the new order, its version and the previous order. The workspace's order and router configs need an owner or admin; a repository's, also anyone who can push to it. ${ALLOW_CHANGES}`,
       inputSchema: z.object({
         workspace: workspaceArg,
         repository: repositoryArg,
-        name: orderNameArg,
+        router: routerNameArg,
         version: z
           .string()
-          .describe("The version get_runner_order answered, or 'new' for a new named order."),
+          .describe("The version get_runner_order answered, or 'new' for a new router config."),
         steps: z
           .array(runnerStepSchema)
           .min(1)
@@ -120,26 +120,26 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
       }),
       annotations: CHANGES,
     },
-    ({ workspace, repository, name, version, steps }) =>
+    ({ workspace, repository, router, version, steps }) =>
       answer(async () => {
-        return put(workspace, "runner-order", { steps, version }, { repo: repository, name });
+        return put(workspace, "runner-order", { steps, version }, { repo: repository, router });
       }),
   );
 
   server.registerTool(
-    "remove_runner_order",
+    "remove_router_config",
     {
-      title: "Remove a named order",
-      description: `Removes one of the workspace's named runner orders. Relays that ask for it with \`order: <name>\` fail from then on, until it's added again (set_runner_order with \`name\`). Read it first with get_runner_order and tell the person. Owners and admins. Answers the order that went. ${ALLOW_CHANGES}`,
+      title: "Remove a router config",
+      description: `Removes one of the workspace's router configs. Relays that ask for it with \`router: <name>\` fail from then on, until it's added again (set_runner_order with \`router\`). Read it first with get_runner_order and tell the person. Owners and admins. Answers the order that went. ${ALLOW_CHANGES}`,
       inputSchema: z.object({
         workspace: workspaceArg,
-        name: z.string().describe("The named order, such as 'lite'."),
+        router: z.string().describe("The router config's name, such as 'lite'."),
       }),
       annotations: CHANGES,
     },
-    ({ workspace, name }) =>
+    ({ workspace, router }) =>
       answer(async () => {
-        return request(route(workspace, "runner-order"), { method: "DELETE", query: { name } });
+        return request(route(workspace, "runner-order"), { method: "DELETE", query: { router } });
       }),
   );
 

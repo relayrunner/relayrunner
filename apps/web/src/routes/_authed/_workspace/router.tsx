@@ -45,7 +45,7 @@ import {
 import { useLiveRefresh } from "@/lib/live-refresh";
 import { canManage } from "@/lib/roles";
 import { cn } from "@/lib/utils";
-import { getNamedRunnerOrder, getRepoRunnerOrder, getRunnerOrder } from "@/lib/runner-order";
+import { getRouterConfigOrder, getRepoRunnerOrder, getRunnerOrder } from "@/lib/runner-order";
 import { textParam, useSetSearch } from "@/lib/search-params";
 import { allFreeMinutesQuery } from "@/lib/free-minutes";
 import { rejectedTokensQuery } from "@/lib/provider-connections";
@@ -55,9 +55,9 @@ import { loadPage, pageQuery, queryClient } from "@/lib/query";
 import { formatTime } from "@/lib/time-zone";
 import { getProviderSpend } from "@/lib/provider-spend";
 
-// `?repo=owner/name` shows and edits that repo's order instead of the workspace's, and `?order=lite`
-// the named order relays ask for with `order: lite`.
-type RouterSearch = { repo?: string; order?: string };
+// `?repo=owner/name` shows and edits that repo's order instead of the workspace's, and `?router=lite`
+// the order of the router config relays ask for with `router: lite`.
+type RouterSearch = { repo?: string; router?: string };
 
 // A repo's order, its own or the workspace's it follows. A repo that isn't in the workspace (an old
 // link) answers null, and the page shows the workspace's order.
@@ -66,15 +66,15 @@ const repoOrderQuery = (workspaceId: string, repo: string) =>
     getRepoRunnerOrder(workspaceId, repo).catch(() => null),
   );
 
-// A named order. One removed since (an old link) answers null, and the page shows the workspace's.
-const namedOrderQuery = (workspaceId: string, name: string) =>
-  pageQuery(["runner-order", workspaceId, "named", name], () =>
-    getNamedRunnerOrder(workspaceId, name).catch(() => null),
+// A router config's order. One removed since (an old link) answers null, and the page shows the workspace's.
+const routerConfigQuery = (workspaceId: string, name: string) =>
+  pageQuery(["runner-order", workspaceId, "router", name], () =>
+    getRouterConfigOrder(workspaceId, name).catch(() => null),
   );
 
 const validateSearch = (search: Record<string, unknown>): RouterSearch => {
-  const order = textParam(search.order);
-  return order ? { order } : { repo: textParam(search.repo) };
+  const router = textParam(search.router);
+  return router ? { router } : { repo: textParam(search.repo) };
 };
 
 export const Route = createFileRoute("/_authed/_workspace/router")({
@@ -85,14 +85,14 @@ export const Route = createFileRoute("/_authed/_workspace/router")({
     // Free minutes aren't either: Groundbox's are read from its API, so they fill in after.
     void queryClient.prefetchQuery(allFreeMinutesQuery);
     const workspaceId = context.current.workspace.id;
-    const { repo, order } = validateSearch(location.search);
+    const { repo, router } = validateSearch(location.search);
     const [workspaceOrder, , accounts, spend] = await Promise.all([
       getRunnerOrder(workspaceId),
       // Fills the cache for the first load: picking another repo reads its order in the page.
       repo
         ? loadPage(repoOrderQuery(workspaceId, repo))
-        : order
-          ? loadPage(namedOrderQuery(workspaceId, order))
+        : router
+          ? loadPage(routerConfigQuery(workspaceId, router))
           : null,
       // The minutes only explain the GitHub step's limit, so the page still loads without them.
       getActionsUsage()
@@ -132,29 +132,29 @@ function RouterPage() {
   // With `?repo=`, that repo's order: its own or the workspace's it follows. Its pushers can change
   // it too, and the first save gives it its own. Another repo's loads with the last one still up.
   const { workspaceOrder } = loaded;
-  const { repo, order: orderName } = Route.useSearch();
+  const { repo, router: routerName } = Route.useSearch();
   const repoQuery = useQuery({
     ...repoOrderQuery(current.workspace.id, repo ?? ""),
     enabled: !!repo,
     placeholderData: keepPreviousData,
   });
-  const namedQuery = useQuery({
-    ...namedOrderQuery(current.workspace.id, orderName ?? ""),
-    enabled: !!orderName,
+  const routerQuery = useQuery({
+    ...routerConfigQuery(current.workspace.id, routerName ?? ""),
+    enabled: !!routerName,
     placeholderData: keepPreviousData,
   });
   const repoOrder = repo ? (repoQuery.data ?? null) : null;
-  const namedOrder = orderName ? (namedQuery.data ?? null) : null;
+  const routerOrder = routerName ? (routerQuery.data ?? null) : null;
   const switching =
     (!!repo && (repoQuery.isPlaceholderData || repoQuery.isPending)) ||
-    (!!orderName && (namedQuery.isPlaceholderData || namedQuery.isPending));
+    (!!routerName && (routerQuery.isPlaceholderData || routerQuery.isPending));
   const setSearch = useSetSearch<RouterSearch>();
-  const pickOrder = (next: OrderPick) => setSearch({ repo: next.repo, order: next.order });
-  const orderEditable = namedOrder?.canEdit ?? repoOrder?.canEdit ?? editable;
+  const pickOrder = (next: OrderPick) => setSearch({ repo: next.repo, router: next.router });
+  const orderEditable = routerOrder?.canEdit ?? repoOrder?.canEdit ?? editable;
   const ownOrders = new Set((workspaceOrder.ownOrders ?? []).map((own) => own.repository));
-  const namedOrders = (workspaceOrder.namedOrders ?? []).map((named) => named.name);
-  // The order on show: a named one, the repo's, or the workspace's.
-  const shown = namedOrder ?? repoOrder ?? workspaceOrder;
+  const routerConfigs = (workspaceOrder.routerConfigs ?? []).map((config) => config.name);
+  // The order on show: a router config's, the repo's, or the workspace's.
+  const shown = routerOrder ?? repoOrder ?? workspaceOrder;
   // The machines' live status, for the Self-hosted step's badge. Null until it arrives.
   const [machines, setMachines] = useState<Machine[] | null>(loaded.machines);
   useEffect(() => {
@@ -203,7 +203,7 @@ function RouterPage() {
         title="Router"
         action={
           <div className="flex items-center gap-2">
-            {shown.isDefault && !repoOrder && !namedOrder && (
+            {shown.isDefault && !repoOrder && !routerOrder && (
               <span className="text-sm text-muted-foreground">Default</span>
             )}
             <Button variant="outline" size="sm" onClick={() => setSettingsOpen(true)}>
@@ -223,10 +223,10 @@ function RouterPage() {
         <SectionBoundary>
           <RunnerOrderEditor
             // The page can first show cached data, then fresh: remount when the saved order changes.
-            key={`${namedOrder?.name}:${repoOrder?.repository}:${repoOrder?.scope}:${shown.version}`}
+            key={`${routerOrder?.name}:${repoOrder?.repository}:${repoOrder?.scope}:${shown.version}`}
             workspaceId={current.workspace.id}
             repo={repoOrder?.repository}
-            name={namedOrder?.name}
+            name={routerOrder?.name}
             follows={repoOrder?.scope === "workspace"}
             switching={switching}
             order={shown.order}
@@ -240,15 +240,15 @@ function RouterPage() {
             installedApps={installedApps}
             spend={loaded.spend}
             above={
-              (repoNames.length > 0 || namedOrders.length > 0 || editable) && (
+              (repoNames.length > 0 || routerConfigs.length > 0 || editable) && (
                 <RepoOrderScope
                   workspaceId={current.workspace.id}
                   repos={repoNames}
                   ownOrders={ownOrders}
-                  namedOrders={namedOrders}
-                  picked={{ repo, order: orderName }}
+                  routerConfigs={routerConfigs}
+                  picked={{ repo, router: routerName }}
                   repo={switching ? null : repoOrder}
-                  named={switching ? null : namedOrder}
+                  config={switching ? null : routerOrder}
                   workspaceOrder={workspaceOrder.order}
                   canManage={editable}
                   onPick={pickOrder}

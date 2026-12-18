@@ -2,14 +2,14 @@
 // (src/durable-objects/router.ts) and the order routes (src/routes/workspaces.ts) alike.
 //
 // Each workspace has an order, workspace.runner_order, and a repository can have its own
-// (repo_runner_order, #709): a full copy its jobs walk instead. A workspace can also keep orders by
-// name (named_runner_order), which a relay asks for with `order: <name>`; that job walks the named
-// order whatever its repository's. Caps don't depend on the order:
+// (repo_runner_order, #709): a full copy its jobs walk instead. A workspace can also keep router
+// configs by name (router_config), which a relay asks for with `router: <name>`; that job walks
+// the config's order whatever its repository's. Caps don't depend on the order:
 // GitHub minutes and provider spend are counted per GitHub account, and free minutes per
 // workspace, so a repository with its own order shares them with the rest of the workspace.
 import {
   minutesLimitOf,
-  orderNameOf,
+  routerNameOf,
   readRunnerOrder,
   type RunnerOrder,
 } from "@relayrunner/runner-order";
@@ -17,28 +17,28 @@ import { and, asc, count, eq, inArray } from "drizzle-orm";
 import { type Db, isMissingTable, schema } from "../db/index.ts";
 import { sha256Hex } from "../machines/machines.ts";
 
-/** Where an order came from: the workspace's, the repository's own, or one kept by name. */
-export type RunnerOrderScope = "workspace" | "repository" | "named";
+/** Where an order came from: the workspace's, the repository's own, or a router config's. */
+export type RunnerOrderScope = "workspace" | "repository" | "router";
 
 export interface ResolvedRunnerOrder {
   order: RunnerOrder;
   scope: RunnerOrderScope;
   // The order as saved, or null when nobody saved one and the default applies.
   stored: string | null;
-  // A named order's name.
+  // A router config's name.
   name?: string;
 }
 
-/** A job's ask for a named order the workspace doesn't have. Its relay fails. */
-export interface MissingRunnerOrder {
+/** A job's ask for a router config the workspace doesn't have. Its relay fails. */
+export interface MissingRouterConfig {
   missing: string;
 }
 
 const own = schema.repoRunnerOrder;
-const named = schema.namedRunnerOrder;
+const named = schema.routerConfig;
 
 /**
- * The order a job walks: the named order its relay asked for (`order: <name>`), or else its
+ * The order a job walks: its relay's router config's (`router: <name>`), or else its
  * repository's own, or else the workspace's. `{ missing }` when it asked for a name the workspace
  * doesn't have, since walking another order could put its jobs where they were kept from.
  */
@@ -47,15 +47,15 @@ export async function jobRunnerOrder(
   workspaceId: string,
   repositoryId: number,
   name?: string | null,
-): Promise<ResolvedRunnerOrder | MissingRunnerOrder> {
+): Promise<ResolvedRunnerOrder | MissingRouterConfig> {
   if (!name) return resolveRunnerOrder(db, workspaceId, repositoryId);
   // A name no order can have is missing without a lookup.
-  const valid = orderNameOf(name);
-  return (valid && (await namedRunnerOrder(db, workspaceId, valid))) || { missing: name };
+  const valid = routerNameOf(name);
+  return (valid && (await routerConfigOrder(db, workspaceId, valid))) || { missing: name };
 }
 
-/** A named order, or null when the workspace has none by that name. */
-export async function namedRunnerOrder(
+/** A router config's order, or null when the workspace has none by that name. */
+export async function routerConfigOrder(
   db: Db,
   workspaceId: string,
   name: string,
@@ -66,7 +66,7 @@ export async function namedRunnerOrder(
     .where(and(eq(named.workspaceId, workspaceId), eq(named.name, name)))
     .limit(1);
   return row
-    ? { order: readRunnerOrder(row.order), scope: "named", stored: row.order, name }
+    ? { order: readRunnerOrder(row.order), scope: "router", stored: row.order, name }
     : null;
 }
 
@@ -109,8 +109,8 @@ export async function presentRunnerOrder({ order, scope, stored, name }: Resolve
   const hashed =
     scope === "repository"
       ? `repository:${stored}`
-      : scope === "named"
-        ? `named:${name}:${stored}`
+      : scope === "router"
+        ? `router:${name}:${stored}`
         : stored;
   return {
     order,
@@ -157,8 +157,8 @@ export function removeRepoRunnerOrder(db: Db, workspaceId: string, repositoryId:
     .where(and(eq(own.workspaceId, workspaceId), eq(own.repositoryId, repositoryId)));
 }
 
-/** The workspace's named orders, by name, as saved. None until the table's migration has run. */
-export function listNamedRunnerOrders(db: Db, workspaceId: string) {
+/** The workspace's router configs, by name, as saved. None until the table's migration has run. */
+export function listRouterConfigs(db: Db, workspaceId: string) {
   return orNone(
     db
       .select({ name: named.name, stored: named.runnerOrder })
@@ -168,8 +168,8 @@ export function listNamedRunnerOrders(db: Db, workspaceId: string) {
   );
 }
 
-/** How many named orders the workspace keeps. */
-export async function countNamedRunnerOrders(db: Db, workspaceId: string) {
+/** How many router configs the workspace keeps. */
+export async function countRouterConfigs(db: Db, workspaceId: string) {
   const [row] = await db
     .select({ n: count() })
     .from(named)
@@ -177,7 +177,7 @@ export async function countNamedRunnerOrders(db: Db, workspaceId: string) {
   return row?.n ?? 0;
 }
 
-// Named orders read before the table's migration has run: there are none yet.
+// Router configs read before the table's migration has run: there are none yet.
 async function orNone<T>(rows: Promise<T[]>): Promise<T[]> {
   try {
     return await rows;
@@ -187,8 +187,8 @@ async function orNone<T>(rows: Promise<T[]>): Promise<T[]> {
   }
 }
 
-/** Adds a named order, or replaces the one by that name. */
-export function saveNamedRunnerOrder(
+/** Adds a router config, or replaces the one by that name. */
+export function saveRouterConfig(
   db: Db,
   workspaceId: string,
   name: string,
@@ -202,8 +202,8 @@ export function saveNamedRunnerOrder(
     .onConflictDoUpdate({ target: [named.workspaceId, named.name], set: values });
 }
 
-/** Removes a named order. Relays that ask for it fail from then on. */
-export function removeNamedRunnerOrder(db: Db, workspaceId: string, name: string) {
+/** Removes a router config. Relays that ask for it fail from then on. */
+export function removeRouterConfig(db: Db, workspaceId: string, name: string) {
   return db.delete(named).where(and(eq(named.workspaceId, workspaceId), eq(named.name, name)));
 }
 
@@ -214,7 +214,7 @@ const limitsGitHubMinutes = (stored: string | null) =>
   );
 
 /**
- * The workspaces, of those given, whose order, any repository's own or any named one limits the
+ * The workspaces, of those given, whose order, any repository's own or any router config's limits the
  * GitHub step's minutes. Callers pass the few workspaces whose GitHub minutes can't be read.
  */
 export async function workspacesLimitingGitHubMinutes(db: Db, workspaceIds: string[]) {

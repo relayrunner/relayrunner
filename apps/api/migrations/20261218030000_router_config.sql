@@ -1,6 +1,6 @@
--- Runner orders a workspace keeps by name, which a relay asks for with `order: <name>`, and the
--- name each pick asked for.
-CREATE TABLE `named_runner_order` (
+-- Router configs a workspace keeps by name, which a relay asks for with `router: <name>`, and the
+-- config each pick asked for.
+CREATE TABLE `router_config` (
 	`workspace_id` text NOT NULL,
 	`name` text NOT NULL,
 	`runner_order` text NOT NULL,
@@ -11,4 +11,4 @@ CREATE TABLE `named_runner_order` (
 	FOREIGN KEY (`updated_by`) REFERENCES `user`(`id`) ON UPDATE no action ON DELETE set null
 );
 --> statement-breakpoint
-ALTER TABLE `route_decision` ADD `order_name` text;
+ALTER TABLE `route_decision` ADD `router` text;

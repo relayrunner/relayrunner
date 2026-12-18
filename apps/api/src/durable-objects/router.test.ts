@@ -1208,18 +1208,18 @@ describe("Router: hosted providers that can't see the repo", () => {
       .bind(now)
       .run();
     await env.DB.prepare(
-      `insert into named_runner_order (workspace_id, name, runner_order, updated_at) values ('w1', 'lite', '{"steps":[{"key":"github"}]}', ?1)`,
+      `insert into router_config (workspace_id, name, runner_order, updated_at) values ('w1', 'lite', '{"steps":[{"key":"github"}]}', ?1)`,
     )
       .bind(now)
       .run();
-    expect(await router.route({ ...groundboxJob, repositoryId: 2, order: "lite" })).toMatchObject({
+    expect(await router.route({ ...groundboxJob, repositoryId: 2, router: "lite" })).toMatchObject({
       runner: "ubuntu-latest",
       skipped: [],
-      orderName: "lite",
+      router: "lite",
     });
-    const missing = await router.route({ ...groundboxJob, order: "free" });
-    expect(missing).toMatchObject({ runner: null, skipped: [], orderName: "free" });
-    expect(missing.runner === null && missing.reason).toContain("no runner order named `free`");
+    const missing = await router.route({ ...groundboxJob, router: "free" });
+    expect(missing).toMatchObject({ runner: null, skipped: [], router: "free" });
+    expect(missing.runner === null && missing.reason).toContain("no router config named `free`");
   });
 
   test("a provider refusing jobs at its spend limit is skipped until a trial goes through", async () => {

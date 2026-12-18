@@ -16,9 +16,9 @@ export const ROUTING_PAUSED_TEXT =
   "An operator paused routing for this workspace, so only a GitHub-hosted runner can take its jobs.";
 
 /**
- * The order a new pick walks: the named, repository's or workspace's (jobRunnerOrder), or only
+ * The order a new pick walks: the router config's, repository's or workspace's (jobRunnerOrder), or only
  * GitHub-hosted, with no limits, while the workspace's routing is paused. `{ missing }` when the
- * relay asked for a named order the workspace doesn't have, paused or not.
+ * relay asked for a router config the workspace doesn't have, paused or not.
  */
 export async function routingOrder(
   db: Db,

@@ -1,4 +1,4 @@
-import { MAX_ORDER_NAME_LENGTH, orderNameOf, type RunnerOrder } from "@relayrunner/runner-order";
+import { MAX_ROUTER_NAME_LENGTH, routerNameOf, type RunnerOrder } from "@relayrunner/runner-order";
 import { useRouter } from "@tanstack/react-router";
 import { PlusIcon, RotateCcwIcon, Trash2Icon } from "lucide-react";
 import { type FormEvent, useState } from "react";
@@ -24,8 +24,8 @@ import {
 } from "@/components/ui/select";
 import { AppError } from "@relayrunner/errors";
 import {
-  type NamedRunnerOrder,
-  removeNamedOrder,
+  type RouterConfigOrder,
+  removeRouterConfig,
   removeRepoOrder,
   type RepoRunnerOrder,
   saveRunnerOrder,
@@ -33,26 +33,26 @@ import {
 
 const ALL = "*";
 const NEW = "+";
-// A named order's value in the menu. Repo names have a slash; order names can't.
-const NAMED = "order:";
+// A router config's value in the menu. Repo names have a slash; config names can't.
+const CONFIG = "router:";
 
-/** The order the editor shows: the workspace's, one repo's, or a named one. */
-export type OrderPick = { repo?: string; order?: string };
+/** The order the editor shows: the workspace's, one repo's, or a router config's. */
+export type OrderPick = { repo?: string; router?: string };
 
 /**
- * Which order the editor shows: the workspace's, one repo's (#709), or a named one a relay asks
- * for with `order: <name>`. A repo follows the workspace's until its first saved change gives it
+ * Which order the editor shows: the workspace's, one repo's (#709), or a router config's, which a
+ * relay asks for with `router: <name>`. A repo follows the workspace's until its first saved change gives it
  * its own, a full copy that keeps its steps when the workspace's change. One click puts it back.
- * Owners and admins add named orders here, starting from a copy of the workspace's.
+ * Owners and admins add router configs here, starting from a copy of the workspace's order.
  */
 export function RepoOrderScope({
   workspaceId,
   repos,
   ownOrders,
-  namedOrders,
+  routerConfigs,
   picked,
   repo,
-  named,
+  config,
   workspaceOrder,
   canManage,
   onPick,
@@ -62,17 +62,17 @@ export function RepoOrderScope({
   repos: string[];
   /** The repos with their own order, by name. */
   ownOrders: Set<string>;
-  /** The workspace's named orders, by name. */
-  namedOrders: string[];
+  /** The workspace's router configs, by name. */
+  routerConfigs: string[];
   /** What's picked, as soon as it's picked; neither for the workspace's. */
   picked: OrderPick;
   /** The picked repo's order once it's loaded. */
   repo: RepoRunnerOrder | null;
-  /** The picked named order once it's loaded. */
-  named: NamedRunnerOrder | null;
-  /** The workspace's order, which a new named order starts from. */
+  /** The picked router config's order once it's loaded. */
+  config: RouterConfigOrder | null;
+  /** The workspace's order, which a new router config starts from. */
   workspaceOrder: RunnerOrder;
-  /** Owners and admins add and remove named orders. */
+  /** Owners and admins add and remove router configs. */
   canManage: boolean;
   onPick: (pick: OrderPick) => void;
 }) {
@@ -95,11 +95,11 @@ export function RepoOrderScope({
     }
   }
 
-  const value = picked.order ? NAMED + picked.order : (picked.repo ?? ALL);
+  const value = picked.router ? CONFIG + picked.router : (picked.repo ?? ALL);
   function pick(next: string) {
     if (next === NEW) setCreating(true);
     else if (next === ALL) onPick({});
-    else if (next.startsWith(NAMED)) onPick({ order: next.slice(NAMED.length) });
+    else if (next.startsWith(CONFIG)) onPick({ router: next.slice(CONFIG.length) });
     else onPick({ repo: next });
     setConfirmRemove(false);
   }
@@ -110,7 +110,7 @@ export function RepoOrderScope({
     note = repo.canEdit
       ? "Uses the workspace order."
       : "Uses the workspace order. Owners, admins and people who can push to it can change it.";
-  } else if (!picked.repo && !picked.order && ownOrders.size > 0) {
+  } else if (!picked.repo && !picked.router && ownOrders.size > 0) {
     note =
       ownOrders.size === 1
         ? `${[...ownOrders][0]} has its own order.`
@@ -123,12 +123,12 @@ export function RepoOrderScope({
         <SelectTrigger size="sm" aria-label="Runner order for">
           {/* Just the name: the menu's "Own order" notes stay in the menu. */}
           <SelectValue>
-            {picked.order ? `${picked.order} order` : (picked.repo ?? "All repos")}
+            {picked.router ? `${picked.router} router config` : (picked.repo ?? "All repos")}
           </SelectValue>
         </SelectTrigger>
         <SelectContent
           align="start"
-          // Picking "New named order" opens a dialog: keep the closing menu from pulling focus
+          // Picking "New router config" opens a dialog: keep the closing menu from pulling focus
           // back to the picker, so the dialog's name box keeps it.
           onCloseAutoFocus={(event) => creating && event.preventDefault()}
         >
@@ -139,12 +139,12 @@ export function RepoOrderScope({
               {ownOrders.has(name) && <span className="text-muted-foreground">Own order</span>}
             </SelectItem>
           ))}
-          {(namedOrders.length > 0 || canManage) && <SelectSeparator />}
-          {namedOrders.length > 0 && (
+          {(routerConfigs.length > 0 || canManage) && <SelectSeparator />}
+          {routerConfigs.length > 0 && (
             <SelectGroup>
-              <SelectLabel>Named orders</SelectLabel>
-              {namedOrders.map((name) => (
-                <SelectItem key={name} value={NAMED + name}>
+              <SelectLabel>Router configs</SelectLabel>
+              {routerConfigs.map((name) => (
+                <SelectItem key={name} value={CONFIG + name}>
                   {name}
                 </SelectItem>
               ))}
@@ -153,17 +153,17 @@ export function RepoOrderScope({
           {canManage && (
             <SelectItem value={NEW}>
               <PlusIcon aria-hidden />
-              New named order
+              New router config
             </SelectItem>
           )}
         </SelectContent>
       </Select>
-      {named ? (
+      {config ? (
         <>
           <span className="text-muted-foreground">
-            Jobs whose relay sets <code>order: {named.name}</code> walk this order.
+            Jobs whose relay sets <code>router: {config.name}</code> walk this order.
           </span>
-          {named.canEdit &&
+          {config.canEdit &&
             (confirmRemove ? (
               <>
                 <span className="text-muted-foreground">Relays that ask for it will fail.</span>
@@ -174,12 +174,12 @@ export function RepoOrderScope({
                   disabled={busy}
                   onClick={() =>
                     void act(async () => {
-                      await removeNamedOrder(workspaceId, named.name);
+                      await removeRouterConfig(workspaceId, config.name);
                       onPick({});
                     }, "Couldn't remove it. Try again.")
                   }
                 >
-                  Remove {named.name}
+                  Remove {config.name}
                 </Button>
                 <Button variant="ghost" size="sm" onClick={() => setConfirmRemove(false)}>
                   Keep it
@@ -193,7 +193,7 @@ export function RepoOrderScope({
                 onClick={() => setConfirmRemove(true)}
               >
                 <Trash2Icon aria-hidden />
-                Remove order
+                Remove config
               </Button>
             ))}
         </>
@@ -227,13 +227,13 @@ export function RepoOrderScope({
       {creating && (
         <NewOrderDialog
           workspaceId={workspaceId}
-          taken={namedOrders}
+          taken={routerConfigs}
           from={workspaceOrder}
           onClose={() => setCreating(false)}
           onCreated={async (name) => {
             setCreating(false);
             await router.invalidate();
-            onPick({ order: name });
+            onPick({ router: name });
           }}
         />
       )}
@@ -241,7 +241,7 @@ export function RepoOrderScope({
   );
 }
 
-/** Names a new order, which starts as a copy of the workspace's. */
+/** Names a new router config, whose order starts as a copy of the workspace's. */
 function NewOrderDialog({
   workspaceId,
   taken,
@@ -258,29 +258,29 @@ function NewOrderDialog({
   const [text, setText] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const name = orderNameOf(text);
+  const name = routerNameOf(text);
 
   async function create(event: FormEvent) {
     event.preventDefault();
     if (!name) {
       setError(
-        `Use lowercase letters, digits and hyphens, up to ${MAX_ORDER_NAME_LENGTH} characters.`,
+        `Use lowercase letters, digits and hyphens, up to ${MAX_ROUTER_NAME_LENGTH} characters.`,
       );
       return;
     }
     if (taken.includes(name)) {
-      setError(`There's already an order named ${name}.`);
+      setError(`There's already a router config named ${name}.`);
       return;
     }
     setPending(true);
     setError(null);
     try {
-      await saveRunnerOrder(workspaceId, { ...from, version: "new" }, { name });
+      await saveRunnerOrder(workspaceId, { ...from, version: "new" }, { router: name });
       await onCreated(name);
     } catch (caught) {
       setError(
         caught instanceof AppError && caught.code === "RUNNER_ORDER_CHANGED"
-          ? `There's already an order named ${name}.`
+          ? `There's already a router config named ${name}.`
           : caught instanceof AppError
             ? caught.message
             : "Couldn't add it. Try again.",
@@ -294,10 +294,10 @@ function NewOrderDialog({
       <DialogContent>
         <form onSubmit={(event) => void create(event)} className="grid gap-4">
           <DialogHeader>
-            <DialogTitle>New named order</DialogTitle>
+            <DialogTitle>New router config</DialogTitle>
             <DialogDescription>
-              It starts as a copy of the workspace order. Jobs walk it when their relay sets{" "}
-              <code className="whitespace-nowrap">order: {name ?? "name"}</code>.
+              Its order starts as a copy of the workspace order. Jobs use it when their relay sets{" "}
+              <code className="whitespace-nowrap">router: {name ?? "name"}</code>.
             </DialogDescription>
           </DialogHeader>
           <Input
@@ -305,7 +305,7 @@ function NewOrderDialog({
             aria-label="Name"
             placeholder="lite"
             value={text}
-            maxLength={MAX_ORDER_NAME_LENGTH}
+            maxLength={MAX_ROUTER_NAME_LENGTH}
             onChange={(event) => setText(event.target.value)}
           />
           {error && (
@@ -318,7 +318,7 @@ function NewOrderDialog({
               Cancel
             </Button>
             <Button type="submit" disabled={pending || !text.trim()}>
-              Add order
+              Add config
             </Button>
           </DialogFooter>
         </form>

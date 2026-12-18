@@ -85,7 +85,7 @@ describe("resolveRunnerOrder", () => {
 });
 
 describe("jobRunnerOrder", () => {
-  test("a named order wins over the repository's own; a name not kept is missing", async () => {
+  test("a router config's order wins over the repository's own; a name not kept is missing", async () => {
     const db = createDb(env.DB);
     const id = await workspace(saved);
     const lite = JSON.stringify({ steps: [{ key: "github" }] });
@@ -97,16 +97,16 @@ describe("jobRunnerOrder", () => {
       updatedAt: new Date(),
     });
     await db
-      .insert(schema.namedRunnerOrder)
+      .insert(schema.routerConfig)
       .values({ workspaceId: id, name: "lite", runnerOrder: lite, updatedAt: new Date() });
     expect(await jobRunnerOrder(db, id, 42, "lite")).toEqual({
       order: JSON.parse(lite),
-      scope: "named",
+      scope: "router",
       stored: lite,
       name: "lite",
     });
     expect(await jobRunnerOrder(db, id, 42, "Lite")).toMatchObject({
-      scope: "named",
+      scope: "router",
       name: "lite",
     });
     expect(await jobRunnerOrder(db, id, 42, "free")).toEqual({ missing: "free" });
@@ -141,10 +141,10 @@ describe("presentRunnerOrder", () => {
     // The same steps as a repository's own order are a different version.
     const own = await presentRunnerOrder({ order, scope: "repository", stored: saved });
     expect(own.version).not.toBe(a.version);
-    // So are a named order's, and each name's.
-    const lite = await presentRunnerOrder({ order, scope: "named", stored: saved, name: "lite" });
-    const free = await presentRunnerOrder({ order, scope: "named", stored: saved, name: "free" });
-    expect(lite).toMatchObject({ scope: "named", name: "lite" });
+    // So are a router config's, and each name's.
+    const lite = await presentRunnerOrder({ order, scope: "router", stored: saved, name: "lite" });
+    const free = await presentRunnerOrder({ order, scope: "router", stored: saved, name: "free" });
+    expect(lite).toMatchObject({ scope: "router", name: "lite" });
     expect(new Set([a.version, own.version, lite.version, free.version]).size).toBe(4);
   });
 });
@@ -323,11 +323,11 @@ describe("a repo's own order through the API", () => {
   });
 });
 
-describe("named orders through the API", () => {
+describe("router configs through the API", () => {
   const send = (path: string, cookie: string, method: string, body?: unknown) =>
     testing.call(env, path, cookie, body, method);
 
-  test("an owner adds, changes and removes a named order; members read it", async () => {
+  test("an owner adds, changes and removes a router config; members read it", async () => {
     const { cookie } = await testing.signIn(env);
     const { workspace, cookie: owner } = await testing.createWorkspace(
       env,
@@ -336,7 +336,7 @@ describe("named orders through the API", () => {
       `named-${crypto.randomUUID().slice(0, 8)}`,
     );
     const order = (name?: string) =>
-      `/workspaces/${workspace.id}/runner-order${name ? `?name=${encodeURIComponent(name)}` : ""}`;
+      `/workspaces/${workspace.id}/runner-order${name ? `?router=${encodeURIComponent(name)}` : ""}`;
     const member = await testing.joinWorkspace(env, workspace.id, "member");
     const steps = [{ key: "github" }];
 
@@ -345,15 +345,15 @@ describe("named orders through the API", () => {
     expect((await send(order("lite"), owner, "PUT", { steps, version: "abc" })).status).toBe(409);
     const added = await send(order("Lite"), owner, "PUT", { steps, version: "new" });
     expect(added.status).toBe(200);
-    expect(await added.json()).toMatchObject({ scope: "named", name: "lite", previous: null });
+    expect(await added.json()).toMatchObject({ scope: "router", name: "lite", previous: null });
 
     const read = (await (await send(order("lite"), member.cookie, "GET")).json()) as {
       version: string;
       canEdit: boolean;
     };
-    expect(read).toMatchObject({ order: { steps }, scope: "named", name: "lite", canEdit: false });
+    expect(read).toMatchObject({ order: { steps }, scope: "router", name: "lite", canEdit: false });
     expect(await (await send(order(), member.cookie, "GET")).json()).toMatchObject({
-      namedOrders: [{ name: "lite" }],
+      routerConfigs: [{ name: "lite" }],
     });
     // Members can't change it; an owner can, from the version read.
     expect((await send(order("lite"), member.cookie, "PUT", { steps })).status).toBe(403);
@@ -369,7 +369,7 @@ describe("named orders through the API", () => {
     expect((await send(order("lite"), member.cookie, "DELETE")).status).toBe(403);
     const removed = await send(order("lite"), owner, "DELETE");
     expect(await removed.json()).toMatchObject({
-      name: "lite",
+      router: "lite",
       previous: { steps: [{ key: "machine" }] },
     });
     expect((await send(order("lite"), owner, "DELETE")).status).toBe(404);
@@ -382,9 +382,9 @@ describe("named orders through the API", () => {
         .all<{ type: string; data: string }>()
     ).results.map((row) => ({ type: row.type, data: JSON.parse(row.data) }));
     expect(events).toEqual([
-      { type: "settings.runner_order", data: expect.objectContaining({ name: "lite", steps }) },
-      { type: "settings.runner_order", data: expect.objectContaining({ name: "lite" }) },
-      { type: "settings.runner_order_removed", data: expect.objectContaining({ name: "lite" }) },
+      { type: "settings.runner_order", data: expect.objectContaining({ router: "lite", steps }) },
+      { type: "settings.runner_order", data: expect.objectContaining({ router: "lite" }) },
+      { type: "settings.runner_order_removed", data: expect.objectContaining({ router: "lite" }) },
     ]);
   });
 });
