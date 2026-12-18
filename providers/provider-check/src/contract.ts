@@ -1,8 +1,9 @@
-// What Provider API v1 says, as data the rules check against. The contract is the docs page
-// apps/site/src/content/docs/docs/providers/provider-api.md; keep the two in step.
+// What Provider API v1 says, as data the rules check against. The contract is the API reference
+// (providers/api/provider-api-v1.openapi.json, rendered at DOCS); keep the two in step. Each rule's
+// doc is an anchor on that page.
 import { randomBytes, randomInt } from "node:crypto";
 
-export const DOCS = "https://relayrunner.dev/docs/providers/provider-api";
+export const DOCS = "https://relayrunner.dev/docs/providers/api";
 export const PRICE_FILE_PATH = "/.well-known/runner-prices.json";
 
 /** A quantity or price: no sign, no exponent, at most 12 decimals. */
