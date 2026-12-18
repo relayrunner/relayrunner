@@ -623,6 +623,8 @@ export {
   type PriceFileApi,
   priceFileApi,
   type MachinePrice,
+  type ListedPrice,
+  listedPrices,
   machinePrices,
   priceFileSource,
   type MachineShape,
