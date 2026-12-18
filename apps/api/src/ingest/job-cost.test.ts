@@ -6,7 +6,13 @@ import { findInstallationAndWorkspace } from "../github/installations.ts";
 import { loadPriceBook } from "../providers/prices/prices.ts";
 import { minuteRate } from "../reports/provider-report.ts";
 import * as testing from "../testing.ts";
-import { COST_BASIS, type CostedJob, estimateJobCost, USAGE_TYPE } from "./job-cost.ts";
+import {
+  COST_BASIS,
+  type CostedJob,
+  estimateJobCost,
+  receiptJobCost,
+  USAGE_TYPE,
+} from "./job-cost.ts";
 import { recordJobTiming } from "./job-timings.ts";
 
 const completedAt = new Date("2026-12-15T12:00:00Z");
@@ -45,6 +51,7 @@ beforeAll(async () => {
 });
 
 const job = (overrides: Partial<CostedJob>): CostedJob => ({
+  id: 1,
   labels: ["ubuntu-latest"],
   runnerName: "runner",
   runnerGroupName: "GitHub Actions",
@@ -134,32 +141,68 @@ describe("estimateJobCost", () => {
     });
   });
 
-  test("a Credits job: the seconds it ran at the sell price of its lease's listed price", async () => {
+  describe("a Credits job", () => {
     const label = sandboxLabel("mock", 2, "abcdef0123456789");
-    await db.insert(schema.runnerRequest).values({
-      requestId: "req_cost",
-      provider: "mock",
-      workspaceId: "w-cost",
-      repositoryId: PRIVATE_REPO,
-      repo: "acme/private",
-      runId: 1,
-      runAttempt: 1,
-      label,
-      cpus: 2,
-      memoryGb: 4,
-      maxRuntimeSeconds: 3600,
-      customer: "w-cost",
-      state: "ended",
-      requestedAt: startedAt,
-      updatedAt: completedAt,
+    beforeAll(async () => {
+      await db.insert(schema.runnerRequest).values({
+        requestId: "req_cost",
+        provider: "mock",
+        workspaceId: "w-cost",
+        repositoryId: PRIVATE_REPO,
+        repo: "acme/private",
+        runId: 1,
+        runAttempt: 1,
+        label,
+        cpus: 2,
+        memoryGb: 4,
+        maxRuntimeSeconds: 3600,
+        customer: "w-cost",
+        state: "ended",
+        requestedAt: startedAt,
+        updatedAt: completedAt,
+      });
+      await testing.linkLeasePrice(db, "req_cost");
     });
-    await testing.linkLeasePrice(db, "req_cost");
-    expect(await estimate({ labels: [label], runnerGroupName: "Default" })).toEqual({
-      usageType: USAGE_TYPE.credits,
-      provider: "mock",
-      // 150 s at $0.0036 a minute.
-      costMicros: 9000,
-      costBasis: COST_BASIS.estimated,
+    const credits = (overrides: Partial<CostedJob>) =>
+      estimate({ labels: [label], runnerGroupName: "Default", ...overrides });
+
+    test("the seconds it ran at the sell price of its lease's listed price", async () => {
+      expect(await credits({})).toEqual({
+        usageType: USAGE_TYPE.credits,
+        provider: "mock",
+        // 150 s at $0.0036 a minute.
+        costMicros: 9000,
+        costBasis: COST_BASIS.estimated,
+      });
+    });
+
+    test("billed as the provider bills: never under the listed price's minimum", async () => {
+      // 20 s runs, but the mock's listed price bills at least 60 s: $0.0036.
+      expect(await credits({ startedAt: new Date(completedAt.getTime() - 20_000) })).toMatchObject({
+        costMicros: 3600,
+        costBasis: COST_BASIS.estimated,
+      });
+    });
+
+    test("its receipt's charge, once the receipt is written", async () => {
+      await db.insert(schema.receipt).values({
+        requestId: "req_cost",
+        workspaceId: "w-cost",
+        githubAccountId: INSTALLATION,
+        provider: "mock",
+        billedSeconds: 180,
+        microsPerMinute: 3600,
+        amountMicros: 10_800,
+        jobId: 77,
+        acceptedAt: startedAt,
+        createdAt: completedAt,
+      });
+      expect(await credits({ id: 77 })).toEqual({
+        usageType: USAGE_TYPE.credits,
+        provider: "mock",
+        costMicros: 10_800,
+        costBasis: COST_BASIS.receipt,
+      });
     });
   });
 
@@ -230,5 +273,27 @@ describe("recordJobTiming", () => {
       costBasis: COST_BASIS.receipt,
     });
     expect((await row(502)).completedAt).toEqual(completedAt);
+  });
+
+  test("a receipt written after the job finished replaces its estimate", async () => {
+    await deliver(503, "completed");
+    expect(await row(503)).toMatchObject({ costBasis: COST_BASIS.estimated });
+    await receiptJobCost(db, { jobId: 503, provider: "mock", amountMicros: 4321 });
+    expect(await row(503)).toMatchObject({
+      usageType: USAGE_TYPE.credits,
+      provider: "mock",
+      costMicros: 4321,
+      costBasis: COST_BASIS.receipt,
+    });
+    // A redelivered `completed` keeps it.
+    await deliver(503, "completed");
+    expect((await row(503)).costMicros).toBe(4321);
+  });
+
+  test("a receipt for a job with no row yet writes nothing", async () => {
+    await receiptJobCost(db, { jobId: 504, provider: "mock", amountMicros: 1 });
+    expect(await db.select().from(schema.jobTiming).where(eq(schema.jobTiming.id, 504))).toEqual(
+      [],
+    );
   });
 });

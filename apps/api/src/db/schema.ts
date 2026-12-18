@@ -2802,5 +2802,7 @@ export const receipt = sqliteTable(
   (table) => [
     index("receipt_workspace_id_created_at_idx").on(table.workspaceId, table.createdAt),
     index("receipt_github_account_id_idx").on(table.githubAccountId),
+    // A job's cost reads its receipt by job (src/ingest/job-cost.ts).
+    index("receipt_job_id_idx").on(table.jobId),
   ],
 );

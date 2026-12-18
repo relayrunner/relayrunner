@@ -642,6 +642,7 @@ export {
 export {
   amountMicros,
   type BillingTerms,
+  billableSeconds,
   boundSeconds,
   ceilSeconds,
   DECIMAL,
