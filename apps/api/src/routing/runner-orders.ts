@@ -7,8 +7,13 @@
 // order whatever its repository's. Caps don't depend on the order:
 // GitHub minutes and provider spend are counted per GitHub account, and free minutes per
 // workspace, so a repository with its own order shares them with the rest of the workspace.
-import { minutesLimitOf, readRunnerOrder, type RunnerOrder } from "@relayrunner/runner-order";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import {
+  minutesLimitOf,
+  orderNameOf,
+  readRunnerOrder,
+  type RunnerOrder,
+} from "@relayrunner/runner-order";
+import { and, asc, count, eq, inArray } from "drizzle-orm";
 import { type Db, isMissingTable, schema } from "../db/index.ts";
 import { sha256Hex } from "../machines/machines.ts";
 
@@ -44,7 +49,9 @@ export async function jobRunnerOrder(
   name?: string | null,
 ): Promise<ResolvedRunnerOrder | MissingRunnerOrder> {
   if (!name) return resolveRunnerOrder(db, workspaceId, repositoryId);
-  return (await namedRunnerOrder(db, workspaceId, name)) ?? { missing: name };
+  // A name no order can have is missing without a lookup.
+  const valid = orderNameOf(name);
+  return (valid && (await namedRunnerOrder(db, workspaceId, valid))) || { missing: name };
 }
 
 /** A named order, or null when the workspace has none by that name. */
@@ -150,13 +157,34 @@ export function removeRepoRunnerOrder(db: Db, workspaceId: string, repositoryId:
     .where(and(eq(own.workspaceId, workspaceId), eq(own.repositoryId, repositoryId)));
 }
 
-/** The workspace's named orders, by name. */
+/** The workspace's named orders, by name, as saved. None until the table's migration has run. */
 export function listNamedRunnerOrders(db: Db, workspaceId: string) {
-  return db
-    .select({ name: named.name })
+  return orNone(
+    db
+      .select({ name: named.name, stored: named.runnerOrder })
+      .from(named)
+      .where(eq(named.workspaceId, workspaceId))
+      .orderBy(asc(named.name)),
+  );
+}
+
+/** How many named orders the workspace keeps. */
+export async function countNamedRunnerOrders(db: Db, workspaceId: string) {
+  const [row] = await db
+    .select({ n: count() })
     .from(named)
-    .where(eq(named.workspaceId, workspaceId))
-    .orderBy(asc(named.name));
+    .where(eq(named.workspaceId, workspaceId));
+  return row?.n ?? 0;
+}
+
+// Named orders read before the table's migration has run: there are none yet.
+async function orNone<T>(rows: Promise<T[]>): Promise<T[]> {
+  try {
+    return await rows;
+  } catch (error) {
+    if (isMissingTable(error)) return [];
+    throw error;
+  }
 }
 
 /** Adds a named order, or replaces the one by that name. */
@@ -200,15 +228,12 @@ export async function workspacesLimitingGitHubMinutes(db: Db, workspaceIds: stri
       .select({ id: own.workspaceId, order: own.runnerOrder })
       .from(own)
       .where(inArray(own.workspaceId, workspaceIds)),
-    db
-      .select({ id: named.workspaceId, order: named.runnerOrder })
-      .from(named)
-      .where(inArray(named.workspaceId, workspaceIds))
-      // Until its migration has run, no workspace has a named order.
-      .catch((error: unknown) => {
-        if (isMissingTable(error)) return [];
-        throw error;
-      }),
+    orNone(
+      db
+        .select({ id: named.workspaceId, order: named.runnerOrder })
+        .from(named)
+        .where(inArray(named.workspaceId, workspaceIds)),
+    ),
   ]);
   return new Set(
     [...workspaces, ...repos, ...names]

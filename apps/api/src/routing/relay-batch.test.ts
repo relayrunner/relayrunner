@@ -68,7 +68,7 @@ describe("relayBatch", () => {
     const batch = relayBatch(withJobs("test: auto\nbig: { order: standard }"));
     if (!batch || "error" in batch) throw new Error("expected entries");
     const [test, big] = batch.entries;
-    expect(jobContext(ctx, test!.inputs)?.order).toBe("lite");
+    expect(jobContext(ctx, test!.inputs)?.order).toBe("Lite");
     expect(jobContext(ctx, big!.inputs)?.order).toBe("standard");
     expect(jobContext(withJobs("x"), test!.inputs)?.order).toBeUndefined();
   });

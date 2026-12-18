@@ -105,7 +105,12 @@ describe("jobRunnerOrder", () => {
       stored: lite,
       name: "lite",
     });
+    expect(await jobRunnerOrder(db, id, 42, "Lite")).toMatchObject({
+      scope: "named",
+      name: "lite",
+    });
     expect(await jobRunnerOrder(db, id, 42, "free")).toEqual({ missing: "free" });
+    expect(await jobRunnerOrder(db, id, 42, "free only!")).toEqual({ missing: "free only!" });
     expect(await jobRunnerOrder(db, id, 42)).toMatchObject({ scope: "repository" });
   });
 });

@@ -31,6 +31,7 @@ import { canManage, requireManager } from "../auth/roles.ts";
 import { assertCanEditRepo, canEditRepo, editableRepos } from "../github/repo-access.ts";
 import { findRepo, publicRepos } from "../github/repositories.ts";
 import {
+  countNamedRunnerOrders,
   listNamedRunnerOrders,
   listRepoRunnerOrders,
   namedRunnerOrder,
@@ -211,7 +212,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
       listRepoRunnerOrders(c.var.db, id),
       listNamedRunnerOrders(c.var.db, id),
     ]);
-    return c.json({ ...order, ownOrders, namedOrders });
+    return c.json({ ...order, ownOrders, namedOrders: namedOrders.map(({ name }) => ({ name })) });
   })
   // Saves the workspace's order, which repos with their own keep theirs through, or with `?repo=` gives
   // that repo its own, or with `?name=` adds or replaces a named order. The workspace's and named
@@ -765,7 +766,7 @@ const noOrderNamed = (name: string) =>
 const MAX_NAMED_ORDERS = 20;
 
 async function assertRoomForNamedOrder(db: Db, workspaceId: string) {
-  if ((await listNamedRunnerOrders(db, workspaceId)).length >= MAX_NAMED_ORDERS)
+  if ((await countNamedRunnerOrders(db, workspaceId)) >= MAX_NAMED_ORDERS)
     throw new AppError("INVALID_REQUEST", {
       message: `A workspace can keep ${MAX_NAMED_ORDERS} named orders. Remove one first.`,
     });

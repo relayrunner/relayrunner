@@ -13,7 +13,8 @@ import {
   readRunnerOrder,
 } from "@relayrunner/runner-order";
 import { and, eq, like, or } from "drizzle-orm";
-import { type Db, isMissingTable, schema } from "../../db/index.ts";
+import { type Db, schema } from "../../db/index.ts";
+import { listNamedRunnerOrders } from "../../routing/runner-orders.ts";
 import type { Env } from "../../env.ts";
 import { revokeSignInKey } from "./groundbox-oauth.ts";
 import { hasModalConnection } from "./modal-connection.ts";
@@ -33,7 +34,6 @@ interface SavedOrder {
  */
 export async function savedOrders(db: Db, workspaceId: string): Promise<SavedOrder[]> {
   const own = schema.repoRunnerOrder;
-  const named = schema.namedRunnerOrder;
   const [[workspace], repos, names] = await Promise.all([
     db
       .select({ stored: schema.workspace.runnerOrder })
@@ -49,16 +49,7 @@ export async function savedOrders(db: Db, workspaceId: string): Promise<SavedOrd
       .from(own)
       .where(eq(own.workspaceId, workspaceId))
       .orderBy(own.repository),
-    db
-      .select({ name: named.name, stored: named.runnerOrder })
-      .from(named)
-      .where(eq(named.workspaceId, workspaceId))
-      .orderBy(named.name)
-      // Until its migration has run, no workspace has a named order.
-      .catch((error: unknown) => {
-        if (isMissingTable(error)) return [];
-        throw error;
-      }),
+    listNamedRunnerOrders(db, workspaceId),
   ]);
   return [
     ...(workspace?.stored

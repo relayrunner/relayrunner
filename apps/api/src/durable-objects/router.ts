@@ -11,7 +11,7 @@ import {
 import { Recent } from "../recent.ts";
 import { accountUsage } from "../providers/minutes/actions-billing.ts";
 import { accountSpend } from "../providers/prices/provider-spend.ts";
-import { jobRunnerOrder } from "../routing/runner-orders.ts";
+import { namedRunnerOrder, resolveRunnerOrder } from "../routing/runner-orders.ts";
 import {
   blacksmithMinutes,
   type BlacksmithMinutes,
@@ -646,11 +646,11 @@ export class Router extends DurableObject<Env> {
     const decision: RouteDecision =
       "paused" in resolved && walked.runner === null
         ? { ...walked, reason: `${ROUTING_PAUSED_TEXT} ${walked.reason}` }
-        : scope === "repository"
-          ? { ...walked, ownOrder: true }
-          : scope === "named"
-            ? { ...walked, orderName: resolved.name! }
-            : walked;
+        : {
+            ...walked,
+            ...(scope === "repository" && { ownOrder: true as const }),
+            ...(resolved.name && { orderName: resolved.name }),
+          };
     if (decision.runner !== null && decision.step === "boat") this.boatStarts.took();
     if (refusal.gate === "trial" && decision.runner !== null && decision.step === "github")
       await this.markTrial(refusedKey(job.installationId), refusal.state!);
@@ -1962,20 +1962,19 @@ export class Router extends DurableObject<Env> {
     if (runAttempt <= 1) return null;
     const db = createDb(this.env.DB);
     const key = { repositoryId: queued.repositoryId, runId: queued.runId, runAttempt };
-    const [pick, repo] = await Promise.all([
+    const [pick, repo, usual] = await Promise.all([
       earlierPick(db, { ...key, label: routeLabel(routeId) }),
       findRepo(db, installationId, fullName),
+      resolveRunnerOrder(db, queued.workspaceId, queued.repositoryId),
     ]);
     if (!pick || !repo) return null;
     // A re-run keeps to the kind of machine the order its pick walked takes now, when it takes only
-    // one. A named order removed since takes any.
-    const resolved = await jobRunnerOrder(
-      db,
-      queued.workspaceId,
-      queued.repositoryId,
-      pick.orderName,
-    );
-    const machineRunners = "missing" in resolved ? undefined : orderMachineRunners(resolved.order);
+    // one: the named order its relay asked for, else the usual one. A named order removed since
+    // takes any.
+    const order = pick.orderName
+      ? (await namedRunnerOrder(db, queued.workspaceId, pick.orderName))?.order
+      : usual.order;
+    const machineRunners = order && orderMachineRunners(order);
     const rerun: Rerun = {
       routeId,
       jobId: queued.jobId,

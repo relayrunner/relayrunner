@@ -608,7 +608,7 @@ export interface JobContext extends RelayInputs {
   sha?: string;
   // The relay's `os`, `arch` and `cpus` inputs (relayShape), left out when it sets none.
   shape?: RelayShape;
-  // The named runner order the relay asked for with `order` (ORDER_INPUT), as given but lowercased.
+  // The named runner order the relay asked for with `order` (ORDER_INPUT), as given, trimmed.
   // Left out when it asks for none. A batch entry's own `order` wins over its relay's.
   order?: string;
   // Whether the run is on the repo's default branch (`github.ref` against the event's
@@ -677,7 +677,7 @@ export function jobContext(
     triggeredBy,
     ...(typeof sha === "string" && /^[0-9a-f]{40}$/i.test(sha) && { sha: sha.toLowerCase() }),
     ...(hasShape(shape) && { shape }),
-    ...(typeof order === "string" && order.trim() && { order: order.trim().toLowerCase() }),
+    ...(typeof order === "string" && order.trim() && { order: order.trim() }),
     ...(onDefaultBranch(github) && { onDefaultBranch: true as const }),
   };
 }
