@@ -11,13 +11,13 @@ This guide explains how the pieces fit. Every field, answer and error is in the 
 
 ## The pieces
 
-| Piece          | Who owns it          | What it does                                                                                                                                       |
-| -------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Price file** | You publish it       | Lists the machines you run, what each costs and how you bill it. RelayRunner syncs it each day.                                                    |
-| **Router**     | RelayRunner          | Picks a provider for each job in the customer's runner order, and maps the job to the cheapest of your machines that fits.                         |
-| **Your API**   | You build it         | Four endpoints under a base URL you choose, such as `https://api.example.com/v1`: start a runner, get its status, cancel it, and report its usage. |
-| **Runner**     | Your machine runs it | A one-job GitHub Actions runner, registered by RelayRunner and started on your machine with a JIT config.                                          |
-| **Invoice**    | You send it          | One CSV a month for the month's leases, matched against the usage you reported.                                                                    |
+| Piece               | Who&nbsp;owns&nbsp;it               | What it does                                                                                                                                       |
+| ------------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Price&nbsp;file** | You&nbsp;publish&nbsp;it            | Lists the machines you run, what each costs and how you bill it. RelayRunner syncs it each day.                                                    |
+| **Router**          | RelayRunner                         | Picks a provider for each job in the customer's runner order, and maps the job to the cheapest of your machines that fits.                         |
+| **Your&nbsp;API**   | You&nbsp;build&nbsp;it              | Four endpoints under a base URL you choose, such as `https://api.example.com/v1`: start a runner, get its status, cancel it, and report its usage. |
+| **Runner**          | Your&nbsp;machine&nbsp;runs&nbsp;it | A one-job GitHub Actions runner, registered by RelayRunner and started on your machine with a JIT config.                                          |
+| **Invoice**         | You&nbsp;send&nbsp;it               | One CSV a month for the month's leases, matched against the usage you reported.                                                                    |
 
 A working example of all of it is [relayrunner/mock-provider](https://github.com/relayrunner/mock-provider), which RelayRunner tests against.
 
