@@ -525,8 +525,7 @@ describe("ProviderRunner", () => {
         expect.anything(),
         "mock",
         { os: "linux", arch: "x64", cpus: 2, memoryGib: 4 },
-        "1970-01-01",
-        expect.anything(),
+        expect.any(Number),
       );
       expect(api.startRunner.mock.calls[0]![2]).toEqual({ requestId: (await row())!.requestId });
     });

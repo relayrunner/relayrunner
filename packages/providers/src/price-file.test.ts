@@ -1,5 +1,31 @@
 import { describe, expect, test } from "vitest";
-import { parsePriceFile, priceFileApi, machinePrices, priceKey } from "./price-file.ts";
+import {
+  type ListedPrice,
+  listedLabelRate,
+  listedPrices,
+  machinePricesOf,
+  parsePriceFile,
+  priceFileApi,
+  priceKey,
+  pricesAt,
+  type StoredPrice,
+  withListedPrices,
+} from "./price-file.ts";
+import { BASE_BOOK, dayMs, listRate } from "./prices.ts";
+
+// The machine prices a file lists on `day`, stored from one read: null when it isn't version 2 or
+// is broken.
+function machinePrices(body: string, day: string) {
+  let listed: ListedPrice[] | null;
+  try {
+    listed = listedPrices(body);
+  } catch {
+    return null;
+  }
+  if (listed === null) return null;
+  const stored = listed.map((price) => ({ price, firstReadAt: 0, lastReadAt: 0 }));
+  return machinePricesOf(pricesAt(stored, 0, dayMs(day)));
+}
 
 // A 2 vCPU Linux row; `size` makes it another machine.
 const row = (over: Record<string, unknown> = {}) => ({
@@ -198,7 +224,7 @@ describe("priceFileApi", () => {
   });
 });
 
-describe("machinePrices", () => {
+describe("machine prices in force", () => {
   test("reads machine rows from the file alone, with their price, shape, terms and entry", () => {
     const entry = row();
     expect(machinePrices(file(entry), "2026-12-17")).toEqual([
@@ -258,5 +284,78 @@ describe("machinePrices", () => {
     expect(machinePrices(body, "2026-12-17")?.map((r) => r.key)).toEqual(["linux-x64-2cpu-8gib"]);
     expect(machinePrices(JSON.stringify({ version: 1, prices: [] }), "2026-12-17")).toBeNull();
     expect(machinePrices("not json", "2026-12-17")).toBeNull();
+  });
+});
+
+describe("stored prices", () => {
+  const listed = (entry: Record<string, unknown>) => listedPrices(file(entry))![0]!;
+  const stored = (price: ListedPrice, firstReadAt: number, lastReadAt: number): StoredPrice => ({
+    price,
+    firstReadAt,
+    lastReadAt,
+  });
+
+  test("prices a time at the last read before it, and the earliest read before any", () => {
+    const old = stored(listed(row({ price_usd: "0.2" })), 10, 20);
+    const kept = stored(listed(size(4)), 10, 30);
+    const now = stored(listed(row({ price_usd: "0.3" })), 30, 30);
+    const at = (time: number) =>
+      pricesAt([old, kept, now], 30, time)
+        .map((price) => price.priceUsd)
+        .sort();
+    expect(at(5)).toEqual([kept.price.priceUsd, "0.2"].sort());
+    expect(at(25)).toEqual([kept.price.priceUsd, "0.2"].sort());
+    expect(at(31)).toEqual([kept.price.priceUsd, "0.3"].sort());
+  });
+
+  test("a last read that listed nothing usable has nothing in force", () => {
+    expect(pricesAt([stored(listed(row()), 10, 10)], 20, 25)).toEqual([]);
+  });
+
+  describe("listedLabelRate", () => {
+    const linux = (cpus: number, usd: string, extra: Record<string, unknown> = {}) =>
+      listed(
+        row({
+          price_usd: usd,
+          labels: [],
+          shape: { os: "linux", arch: "x64", cpus, memory_gib: cpus * 4 },
+          ...extra,
+        }),
+      );
+
+    test("prices a label the file names", () => {
+      const named = linux(4, "0.5", { labels: ["Blacksmith-4vcpu-ubuntu-2204"] });
+      expect(listedLabelRate([named], "blacksmith", "blacksmith-4vcpu-ubuntu-2204")).toBeCloseTo(
+        named.usdPerMinute,
+      );
+    });
+
+    test("prices a label it doesn't name at the standard price of the machine the label names", () => {
+      const prices = [linux(2, "0.1"), linux(4, "0.2"), linux(4, "0.05", { tier: "flex" })];
+      expect(listedLabelRate(prices, "blacksmith", "blacksmith-4vcpu-ubuntu-2404")).toBeCloseTo(
+        prices[1]!.usdPerMinute,
+      );
+    });
+
+    test("leaves a label unpriced when the file lists neither it nor its machine", () => {
+      expect(listedLabelRate([linux(2, "0.1")], "blacksmith", "blacksmith-8vcpu-ubuntu-2404")).toBe(
+        null,
+      );
+    });
+  });
+
+  test("a book prices a provider with a stored file from it alone, and the rest from code", () => {
+    const label = "blacksmith-4vcpu-ubuntu-2404";
+    const price = listed(row({ labels: [label] }));
+    const book = withListedPrices(
+      BASE_BOOK,
+      new Map([["blacksmith", { readAt: 10, prices: [stored(price, 10, 10)] }]]),
+    );
+    expect(listRate(book, "blacksmith", label, 20)).toBeCloseTo(price.usdPerMinute);
+    expect(listRate(book, "blacksmith", "blacksmith-16vcpu-ubuntu-2404", 20)).toBe(null);
+    expect(listRate(book, "depot", "depot-ubuntu-24.04-4", 20)).toBe(
+      listRate(BASE_BOOK, "depot", "depot-ubuntu-24.04-4", 20),
+    );
+    expect(book.changes).toContain(10);
   });
 });

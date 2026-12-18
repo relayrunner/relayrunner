@@ -5,7 +5,7 @@
 import { JOB_LOG_CHOICES, type MachineSharing } from "@relayrunner/activity";
 import { EVALUATION_STATES } from "@relayrunner/api-types";
 import type { JobUsage } from "@relayrunner/machine-protocol";
-import type { HostedProviderId, NamespaceShape } from "@relayrunner/providers";
+import type { HostedProviderId, NamespaceShape, PriceFileApi } from "@relayrunner/providers";
 import type {
   ProviderRegion,
   ProviderStatus,
@@ -1978,6 +1978,11 @@ export const priceCheck = sqliteTable("price_check", {
    * read leaves it as it was, so the prices last read stay in force.
    */
   pricesReadAt: integer("prices_read_at", { mode: "timestamp_ms" }),
+  /**
+   * The Provider API facts (`api` block) of the version 2 price file last read, or null when it had
+   * none. Kept like prices_read_at: a failed read leaves it as it was.
+   */
+  api: text("api", { mode: "json" }).$type<PriceFileApi>(),
 });
 
 /**

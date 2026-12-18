@@ -1009,6 +1009,13 @@
       "when": 1797634800000,
       "tag": "20261218230000_listed_price_reads",
       "breakpoints": true
+    },
+    {
+      "idx": 144,
+      "version": "6",
+      "when": 1797636600000,
+      "tag": "20261218233000_price_check_api",
+      "breakpoints": true
     }
   ]
 }

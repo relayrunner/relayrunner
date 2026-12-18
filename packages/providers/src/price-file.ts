@@ -5,7 +5,16 @@
 // The docs page "Publish your prices" (apps/site) describes it for providers.
 import { type FoundPrice, found, type PriceSource } from "./price-sources.ts";
 import type { ProviderId } from "./index.ts";
-import { isDay, labelRate, rateUnit } from "./prices.ts";
+import {
+  dayMs,
+  dayOf,
+  isDay,
+  labelRate,
+  type PriceBook,
+  rateUnit,
+  runnerPlatform,
+  runnerSize,
+} from "./prices.ts";
 import { DECIMAL, ROUTED_INCREMENT_SECONDS, ROUTED_MINIMUM_SECONDS } from "./lease-terms.ts";
 
 /** Where the docs suggest a provider puts its file. */
@@ -359,11 +368,17 @@ export interface ListedPrice {
   incrementSeconds: number;
   /** The day it takes effect, or null for an undated price. */
   from: string | null;
+  /** Dollars a minute of one `per`: the whole machine, or one of its vCPUs. */
+  usdPerMinute: number;
+  per: "runner" | "vcpu";
   entry: Record<string, unknown>;
 }
 
 /** A listed price for a `machine`, as a Provider API lease is priced from it. */
-export interface MachinePrice extends Omit<ListedPrice, "item" | "unit" | "labels"> {
+export interface MachinePrice extends Omit<
+  ListedPrice,
+  "item" | "unit" | "labels" | "usdPerMinute" | "per"
+> {
   item: "machine";
   unit: "machine_minute" | "machine_second";
 }
@@ -381,54 +396,159 @@ export function listedPrices(body: string): ListedPrice[] | null {
     return null;
   }
   if (!isObject(file) || file.version !== 2) return null;
-  return readVersion2(file).map((read) => {
-    const { entry } = read;
-    const shape = entry.shape as Record<string, unknown>;
-    return {
-      key: read.price.rate,
-      item: entry.item as string,
-      basis: entry.basis as ListedPrice["basis"],
-      unit: entry.unit as string,
-      priceUsd: entry.price_usd as string,
-      shape: {
-        os: typeof shape.os === "string" ? shape.os : null,
-        arch: typeof shape.arch === "string" ? shape.arch : null,
-        cpus: positive(shape.cpus),
-        memoryGib: positive(shape.memory_gib),
-      },
-      tier: read.tier,
-      labels: read.labels,
-      minimumSeconds: read.minimumSeconds,
-      incrementSeconds: read.incrementSeconds,
-      from: read.price.from ?? null,
-      entry,
-    };
-  });
+  return readVersion2(file).map((read) => toListed(read, read.entry));
 }
 
 /**
- * The `machine` prices of a version 2 price file in force on `day` (a UTC day): for each key
- * (priceKey), its latest dated price from `day` or before, else its undated price. A price
- * RelayRunner can't use is left out, as the daily check leaves it out. Null when the body isn't a
- * version 2 file, or the file as a whole is broken.
+ * One price as a version 2 file writes it, read as the daily check reads it, or null when
+ * RelayRunner can't use it. For a stored copy (provider_listed_price.entry).
  */
-export function machinePrices(body: string, day: string): MachinePrice[] | null {
-  let listed: ListedPrice[] | null;
-  try {
-    listed = listedPrices(body);
-  } catch {
-    return null;
-  }
-  if (listed === null) return null;
-  const byKey = new Map<string, MachinePrice>();
-  for (const { labels: _labels, ...listing } of listed) {
-    if (listing.item !== "machine" || (listing.from !== null && listing.from > day)) continue;
-    const price = listing as MachinePrice;
+export function listedPrice(entry: Record<string, unknown>): ListedPrice | null {
+  const read = readPrice(entry);
+  return "dropped" in read ? null : toListed(read, entry);
+}
+
+function toListed(read: ReadPrice, entry: Record<string, unknown>): ListedPrice {
+  const shape = entry.shape as Record<string, unknown>;
+  return {
+    key: read.price.rate,
+    item: entry.item as string,
+    basis: entry.basis as ListedPrice["basis"],
+    unit: entry.unit as string,
+    priceUsd: entry.price_usd as string,
+    shape: {
+      os: typeof shape.os === "string" ? shape.os : null,
+      arch: typeof shape.arch === "string" ? shape.arch : null,
+      cpus: positive(shape.cpus),
+      memoryGib: positive(shape.memory_gib),
+    },
+    tier: read.tier,
+    labels: read.labels,
+    minimumSeconds: read.minimumSeconds,
+    incrementSeconds: read.incrementSeconds,
+    from: read.price.from ?? null,
+    usdPerMinute: read.price.usd,
+    per: read.per,
+    entry,
+  };
+}
+
+/** A listed price RelayRunner stored, with the first and last time the daily check read it. */
+export interface StoredPrice {
+  price: ListedPrice;
+  firstReadAt: number;
+  lastReadAt: number;
+}
+
+/**
+ * The prices a provider's file listed at `at` (epoch ms), from what the daily check stored: those of
+ * its last read at or before `at` (the earliest read, for a time before any), each key at its latest
+ * dated price from that day or before, else its undated one. `readAt` is the provider's last read
+ * (price_check.prices_read_at), which may have listed nothing RelayRunner can use.
+ */
+export function pricesAt(stored: StoredPrice[], readAt: number, at: number): ListedPrice[] {
+  // A price is in every read from its first to its last, so the reads that changed what was listed
+  // are among these times.
+  const reads = [
+    ...new Set([readAt, ...stored.flatMap((each) => [each.firstReadAt, each.lastReadAt])]),
+  ].sort((a, b) => a - b);
+  const read = reads.findLast((time) => time <= at) ?? reads[0]!;
+  const day = dayOf(new Date(at));
+  const byKey = new Map<string, ListedPrice>();
+  for (const { price, firstReadAt, lastReadAt } of stored) {
+    if (firstReadAt > read || lastReadAt < read) continue;
+    if (price.from !== null && price.from > day) continue;
     // An undated price counts as the earliest, so a dated price that has started replaces it.
     const kept = byKey.get(price.key);
     if (!kept || (price.from ?? "") >= (kept.from ?? "")) byKey.set(price.key, price);
   }
   return [...byKey.values()];
+}
+
+/** The `machine` prices among listed prices, as a Provider API lease is priced from them. */
+export const machinePricesOf = (listed: ListedPrice[]): MachinePrice[] =>
+  listed.flatMap(({ labels: _labels, usdPerMinute: _usd, per: _per, ...price }) =>
+    price.item === "machine" ? [price as MachinePrice] : [],
+  );
+
+// The os and arch a runner platform runs, as a price file's shape writes them.
+const PLATFORM_SHAPE: Record<string, { os: string; arch: string }> = {
+  linux: { os: "linux", arch: "x64" },
+  arm: { os: "linux", arch: "arm64" },
+  windows: { os: "windows", arch: "x64" },
+  "windows-arm": { os: "windows", arch: "arm64" },
+  macos: { os: "macos", arch: "arm64" },
+};
+
+/**
+ * Dollars a minute of a runs-on label at a provider with a price file: the listed price that names
+ * the label, else the standard (untiered) price for exactly the machine the label names, by its
+ * platform and vCPUs. Null when neither is listed, so the job goes unpriced rather than priced from
+ * code.
+ */
+export function listedLabelRate(
+  listed: ListedPrice[],
+  provider: string,
+  label: string,
+): number | null {
+  const lower = label.toLowerCase();
+  const vcpus = runnerSize(provider, lower)?.vcpus ?? null;
+  const cost = (price: ListedPrice) => {
+    if (price.per === "runner") return price.usdPerMinute;
+    const cpus = price.shape.cpus ?? vcpus;
+    return cpus === null ? null : price.usdPerMinute * cpus;
+  };
+  const named = listed.find((price) => price.labels.some((each) => each.toLowerCase() === lower));
+  if (named) return cost(named);
+  const platform = runnerPlatform(provider, lower);
+  const shape = platform ? PLATFORM_SHAPE[platform] : undefined;
+  if (!shape || vcpus === null) return null;
+  const costs = listed
+    .filter(
+      (price) =>
+        price.tier === null &&
+        price.shape.os === shape.os &&
+        price.shape.arch === shape.arch &&
+        price.shape.cpus === vcpus,
+    )
+    .map(cost)
+    .filter((usd): usd is number => usd !== null);
+  return costs.length ? Math.min(...costs) : null;
+}
+
+/** What the daily check stored for one provider's price file: its prices and its last read. */
+export interface StoredPriceFile {
+  readAt: number;
+  prices: StoredPrice[];
+}
+
+/**
+ * A book that prices the labels of each provider with a stored price file from that file alone
+ * (listedLabelRate at the prices listed when the job ran), so listRate never falls back to code
+ * for them.
+ */
+export function withListedPrices(
+  book: PriceBook,
+  files: ReadonlyMap<string, StoredPriceFile>,
+): PriceBook {
+  if (!files.size) return book;
+  const changes = new Set(book.changes);
+  for (const { readAt, prices } of files.values()) {
+    changes.add(readAt);
+    for (const { price, firstReadAt, lastReadAt } of prices) {
+      changes.add(firstReadAt).add(lastReadAt);
+      if (price.from !== null) changes.add(dayMs(price.from));
+    }
+  }
+  return {
+    ...book,
+    changes: [...changes].sort((a, b) => a - b),
+    listedRate(provider, label, at) {
+      const file = files.get(provider);
+      if (!file) return undefined;
+      return listedLabelRate(pricesAt(file.prices, file.readAt, at), provider, label);
+    },
+  };
 }
 
 /**

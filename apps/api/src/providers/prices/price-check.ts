@@ -18,6 +18,8 @@ import {
   type PriceBook,
   type ListedPrice,
   listedPrices,
+  type PriceFileApi,
+  priceFileApi,
   priceFileSource,
   type PriceSource,
   providerName,
@@ -54,6 +56,8 @@ export interface PriceCheckResult {
    * of them; null when nothing was read or the file isn't version 2.
    */
   listed: ListedPrice[] | null;
+  /** The file's Provider API facts (`api` block), kept with its prices; null without one. */
+  api: PriceFileApi | null;
 }
 
 /** Who a book price from a provider's price file is recorded as created by. */
@@ -193,11 +197,15 @@ export async function checkPrices(
           found: [],
           applied: [],
           listed: null,
+          api: null,
         };
         try {
           const body = await fetchBody(source, fetcher);
           // A whole file that's broken throws here, so its prices are only kept when the file reads.
-          if (source.fromProvider) result.listed = listedPrices(body);
+          if (source.fromProvider) {
+            result.listed = listedPrices(body);
+            result.api = priceFileApi(body);
+          }
           const prices = inEffect(source.parse(body), today);
           for (const change of newFindings(source, prices, book, earlier, now)) {
             const auto = source.fromProvider && autoApplies(change, today);
@@ -216,11 +224,15 @@ export async function checkPrices(
   const applied = results.flatMap((result) => result.applied);
   const stored = await Promise.all(results.map((result) => storedPrices(result, now)));
   const [first, ...rest] = [
-    ...results.map(({ provider, error, listed }) => {
+    ...results.map(({ provider, error, listed, api }) => {
       // Prices read now are in force; a file read without prices has none; a failed read keeps the
       // prices it last read.
       const read =
-        listed !== null ? { pricesReadAt: now } : error === null ? { pricesReadAt: null } : {};
+        listed !== null
+          ? { pricesReadAt: now, api }
+          : error === null
+            ? { pricesReadAt: null, api: null }
+            : {};
       return db
         .insert(schema.priceCheck)
         .values({ provider, checkedAt: now, error, ...read })
