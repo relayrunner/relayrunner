@@ -66,7 +66,6 @@ describe("priceKey", () => {
 describe("parsePriceFile version 2", () => {
   test("reads minute and second prices as dollars a minute", () => {
     const prices = parsePriceFile(
-      "groundbox",
       withApi(row(), size(4, { unit: "machine_second", price_usd: "0.00011", from: "2026-12-20" })),
     );
     expect(prices[0]).toMatchObject({ rate: "linux-x64-2cpu-8gib" });
@@ -77,7 +76,6 @@ describe("parsePriceFile version 2", () => {
 
   test("drops a row it can't use, alone", () => {
     const prices = parsePriceFile(
-      "groundbox",
       withApi(
         row(),
         size(4, { rate: "groundbox-4vcpu" }),
@@ -95,32 +93,29 @@ describe("parsePriceFile version 2", () => {
   });
 
   test("rejects a file that isn't a list of rows, lists a machine twice, or a label on two rows", () => {
-    expect(() => parsePriceFile("groundbox", JSON.stringify({ version: 2, prices: [] }))).toThrow();
-    expect(() => parsePriceFile("groundbox", withApi(row(), row({ labels: [] })))).toThrow(
+    expect(() => parsePriceFile(JSON.stringify({ version: 2, prices: [] }))).toThrow();
+    expect(() => parsePriceFile(withApi(row(), row({ labels: [] })))).toThrow(
       /linux-x64-2cpu-8gib is listed twice/,
     );
-    expect(() =>
-      parsePriceFile("groundbox", withApi(row(), size(4, { labels: ["groundbox-2vcpu"] }))),
-    ).toThrow(/groundbox-2vcpu is on two prices/);
-    expect(() =>
-      parsePriceFile("groundbox", JSON.stringify({ version: 3, prices: [row()] })),
-    ).toThrow();
+    expect(() => parsePriceFile(withApi(row(), size(4, { labels: ["groundbox-2vcpu"] })))).toThrow(
+      /groundbox-2vcpu is on two prices/,
+    );
+    expect(() => parsePriceFile(JSON.stringify({ version: 3, prices: [row()] }))).toThrow();
   });
 
   test("the same shape with a tier is another machine", () => {
     const prices = parsePriceFile(
-      "groundbox",
       withApi(row(), row({ labels: ["groundbox-flex-2vcpu"], tier: "flex", price_usd: "0.002" })),
     );
     expect(prices.map((p) => p.rate)).toEqual(["linux-x64-2cpu-8gib", "linux-x64-2cpu-8gib-flex"]);
   });
 
-  test("version 1 files are read as before", () => {
+  test("version 1 files are no longer read", () => {
     const v1 = JSON.stringify({
       version: 1,
       prices: [{ rate: "groundbox-2vcpu", per: "runner", usd_per_minute: "0.0036" }],
     });
-    expect(parsePriceFile("groundbox", v1)).toEqual([{ rate: "groundbox-2vcpu", usd: 0.0036 }]);
+    expect(() => parsePriceFile(v1)).toThrow(/only version 2 is supported/);
   });
 });
 
@@ -130,7 +125,7 @@ describe("parsePriceFile version 2 for a provider listed by label", () => {
       row({ labels: ["blacksmith-2vcpu-ubuntu-2404"], price_usd: "0.004" }),
       row({ tier: "flex", labels: ["groundbox-nope"], price_usd: "0.002" }),
     );
-    expect(parsePriceFile("blacksmith", body).map((price) => price.rate)).toEqual([
+    expect(parsePriceFile(body).map((price) => price.rate)).toEqual([
       "linux-x64-2cpu-8gib",
       "linux-x64-2cpu-8gib-flex",
     ]);
@@ -170,11 +165,11 @@ describe("priceFileApi", () => {
 
   test("a Provider API file is priced from the file alone, by row key", () => {
     const body = withApi(row({ labels: undefined }));
-    expect(parsePriceFile("mock", body).map((p) => p.rate)).toEqual(["linux-x64-2cpu-8gib"]);
+    expect(parsePriceFile(body).map((p) => p.rate)).toEqual(["linux-x64-2cpu-8gib"]);
   });
 
   test("a bad api block rejects the file", () => {
-    expect(() => parsePriceFile("groundbox", api("nope"))).toThrow(/api/);
+    expect(() => parsePriceFile(api("nope"))).toThrow(/api/);
   });
 });
 

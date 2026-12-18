@@ -9,7 +9,7 @@ There are two ways to take jobs from RelayRunner. The [overview](https://relayru
 Your customers sign up with you, and jobs reach your GitHub App through your `runs-on` labels. You bill the customer as you do today.
 
 1. **Get listed.** Email the details or open a pull request against [`packages/providers`](../packages/providers), as [Get listed](https://relayrunner.dev/docs/providers/get-listed) describes.
-2. **Keep prices current.** Publish a version 1 [price file](https://relayrunner.dev/docs/providers/publish-prices) at `/.well-known/runner-prices.json`, starting from [`api/examples/runner-prices.v1.json`](api/examples/runner-prices.v1.json).
+2. **Keep prices current.** Publish a version 2 [price file](https://relayrunner.dev/docs/providers/publish-prices) at `/.well-known/runner-prices.json`, starting from [`api/examples/runner-prices.v2.json`](api/examples/runner-prices.v2.json).
 
 ## On demand, through the Provider API
 

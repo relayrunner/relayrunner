@@ -10,7 +10,6 @@ import {
   isDay,
   type PriceBook,
   type RatePrices,
-  rateUnit,
   runnerPlatform,
   runnerSize,
 } from "./prices.ts";
@@ -21,10 +20,8 @@ export const PRICE_FILE_PATH = "/.well-known/runner-prices.json";
 
 // The JSON Schema for the file, in providers/api/runner-prices.json and published by the site at /schemas/runner-prices.json so a
 // provider's editor or CI can check it. A file may name it in `$schema`. Keep the two in step.
-const ROOT_KEYS = new Set(["$schema", "version", "prices"]);
-// Version 2 adds `api`: the Provider API facts of a provider that takes jobs through it.
-const ROOT_KEYS_V2 = new Set([...ROOT_KEYS, "api"]);
-const PRICE_KEYS = new Set(["rate", "per", "usd_per_minute", "from"]);
+// `api` holds the Provider API facts of a provider that takes jobs through it.
+const ROOT_KEYS_V2 = new Set(["$schema", "version", "prices", "api"]);
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -35,11 +32,10 @@ function onlyKeys(value: Record<string, unknown>, allowed: Set<string>, where: s
 }
 
 /**
- * The prices in a provider's price file. Throws on anything that doesn't match the format, or on a
- * price whose `per` disagrees with how RelayRunner prices that rate. Rates RelayRunner doesn't have
- * yet are left out, since nothing could be priced with them.
+ * The prices in a provider's price file, under their keys. Throws on anything that isn't a version 2
+ * file RelayRunner can use. Version 1 (`rate`, `per`, `usd_per_minute`) is no longer read.
  */
-export function parsePriceFile(provider: string, body: string): FoundPrice[] {
+export function parsePriceFile(body: string): FoundPrice[] {
   let file: unknown;
   try {
     file = JSON.parse(body);
@@ -47,38 +43,9 @@ export function parsePriceFile(provider: string, body: string): FoundPrice[] {
     throw new Error("not JSON");
   }
   if (!isObject(file)) throw new Error("not a JSON object");
-  if (file.version === 2) return parseVersion2(file);
-  onlyKeys(file, ROOT_KEYS, "file");
-  if (file.version !== 1)
-    throw new Error(
-      `version is ${JSON.stringify(file.version)}, but only versions 1 and 2 are supported`,
-    );
-  if (!Array.isArray(file.prices) || file.prices.length === 0)
-    throw new Error("prices must be a list with at least one price");
-
-  const seen = new Set<string>();
-  return file.prices.flatMap((entry: unknown, i): FoundPrice[] => {
-    const where = `prices[${i}]`;
-    if (!isObject(entry)) throw new Error(`${where}: not an object`);
-    onlyKeys(entry, PRICE_KEYS, where);
-    const { rate, per, usd_per_minute: usd, from } = entry;
-    if (typeof rate !== "string" || !rate) throw new Error(`${where}: rate must be a string`);
-    if (per !== "vcpu" && per !== "runner")
-      throw new Error(`${where}: per must be "vcpu" or "runner"`);
-    // A string, so no price is rounded on its way through JSON.
-    if (typeof usd !== "string" || !/^\d+(\.\d+)?$/.test(usd))
-      throw new Error(`${where}: usd_per_minute must be a decimal string, like "0.004"`);
-    if (from !== undefined && (typeof from !== "string" || !isDay(from)))
-      throw new Error(`${where}: from must be a day, like "2026-12-01"`);
-    const key = `${rate} ${from ?? ""}`;
-    if (seen.has(key)) throw new Error(`${where}: ${rate} is listed twice for the same day`);
-    seen.add(key);
-
-    const unit = rateUnit(provider, rate);
-    if (unit === null) return [];
-    if (unit !== per) throw new Error(`${where}: ${rate} is priced per ${unit}, not per ${per}`);
-    return [found(rate, Number(usd), from)];
-  });
+  if (file.version !== 2)
+    throw new Error(`version is ${JSON.stringify(file.version)}, but only version 2 is supported`);
+  return parseVersion2(file);
 }
 
 // Version 2, the one format for every provider: one listed price per machine (or other item),
@@ -591,6 +558,6 @@ export const priceFileSource = (provider: string, url: string): PriceSource => (
   provider,
   url,
   page: url,
-  parse: (body) => parsePriceFile(provider, body),
+  parse: (body) => parsePriceFile(body),
   fromProvider: true,
 });

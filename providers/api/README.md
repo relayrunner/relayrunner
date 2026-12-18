@@ -6,7 +6,6 @@ The contract between RelayRunner and a service that takes jobs on demand. Read t
 | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
 | [`provider-api-v1.openapi.json`](provider-api-v1.openapi.json)           | [relayrunner.dev/schemas/provider-api-v1.openapi.json](https://relayrunner.dev/schemas/provider-api-v1.openapi.json) |
 | [`runner-prices.json`](runner-prices.json), the price file's JSON Schema | [relayrunner.dev/schemas/runner-prices.json](https://relayrunner.dev/schemas/runner-prices.json)                     |
-| [`examples/runner-prices.v1.json`](examples/runner-prices.v1.json)       | A version 1 price file, for a service listed on the customer's own account.                                          |
 | [`examples/runner-prices.v2.json`](examples/runner-prices.v2.json)       | A version 2 price file, for a service on the Provider API.                                                           |
 
 The site serves the spec and schema from these files (`apps/site/src/pages/schemas/`), and the [API reference](https://relayrunner.dev/docs/providers/api) renders from the same spec, so they can't drift apart. `apps/api/src/sandboxes/provider-api-spec.test.ts` checks that RelayRunner's client sends what the spec says, that the spec's examples parse, and that the example price files pass the schema.

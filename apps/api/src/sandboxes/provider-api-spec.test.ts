@@ -144,12 +144,10 @@ describe("runner price file schema", () => {
     ],
   };
 
-  it("accepts the files we parse, in both versions", () => {
-    // A version 1 file names the provider's known rates, so it's read as one we list. A version 2
-    // file prices Provider API leases on its own.
-    for (const file of [v1, v2])
-      expect(checkPrices(file), ajv.errorsText(checkPrices.errors)).toBe(true);
-    expect(parsePriceFile("blacksmith", JSON.stringify(v1)).length).toBeGreaterThan(0);
+  it("accepts the files we parse, and refuses version 1 as the parser does", () => {
+    expect(checkPrices(v2), ajv.errorsText(checkPrices.errors)).toBe(true);
+    expect(checkPrices(v1)).toBe(false);
+    expect(() => parsePriceFile(JSON.stringify(v1))).toThrow(/only version 2/);
     expect(listedPrices(JSON.stringify(v2))).toHaveLength(1);
     expect(priceFileApi(JSON.stringify(v2))).toMatchObject({
       specVersion: "1.0",
@@ -157,11 +155,9 @@ describe("runner price file schema", () => {
     });
   });
 
-  it("accepts the example files providers copy", () => {
-    const v1Example = contract("examples/runner-prices.v1.json");
+  it("accepts the example file providers copy", () => {
     const v2Example = contract("examples/runner-prices.v2.json");
-    for (const file of [v1Example, v2Example])
-      expect(checkPrices(file), ajv.errorsText(checkPrices.errors)).toBe(true);
+    expect(checkPrices(v2Example), ajv.errorsText(checkPrices.errors)).toBe(true);
     expect(priceFileApi(JSON.stringify(v2Example))).toMatchObject({ specVersion: "1.0" });
   });
 
@@ -181,10 +177,9 @@ describe("runner price file schema", () => {
 
   it("refuses what the parser refuses for the whole file", () => {
     const bad = [
-      { ...v1, version: 3 },
-      { ...v1, currency: "USD" },
-      { ...v1, prices: [] },
-      { ...v1, prices: [{ ...v1.prices[0], usd_per_minute: 0.002 }] },
+      { ...v2, version: 3 },
+      { ...v2, currency: "USD" },
+      { ...v2, prices: [] },
       { ...v2, api: { spec_version: "2.0" } },
       { ...v2, api: { spec_version: "1.0", usage_final_within_seconds: 90_000 } },
       { ...v2, prices: [{ ...v2.prices[0], price_usd: 0.0036 }] },

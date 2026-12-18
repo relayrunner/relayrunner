@@ -2,63 +2,9 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://relayrunner.dev/schemas/runner-prices.json",
   "title": "Runner price file",
-  "description": "List prices a CI runner service publishes on its own site, usually at /.well-known/runner-prices.json. Version 2 is the format for every provider: it prices each machine per unit with its shape, the runs-on labels it covers, its minimum and increment, and its api block states the Provider API facts of a provider that also takes jobs through it. Version 1, a price a minute per rate, is deprecated and still read. See https://relayrunner.dev/docs/providers/publish-prices and https://relayrunner.dev/docs/providers/api#price-file",
-  "oneOf": [
-    {
-      "$ref": "#/$defs/version1"
-    },
-    {
-      "$ref": "#/$defs/version2"
-    }
-  ],
+  "description": "List prices a CI runner service publishes on its own site, usually at /.well-known/runner-prices.json. Version 2 is the format for every provider: it prices each machine per unit with its shape, the runs-on labels it covers, its minimum and increment, and its api block states the Provider API facts of a provider that also takes jobs through it. Version 1, a price a minute per rate, is no longer read. See https://relayrunner.dev/docs/providers/publish-prices and https://relayrunner.dev/docs/providers/api#price-file",
+  "$ref": "#/$defs/version2",
   "$defs": {
-    "version1": {
-      "deprecated": true,
-      "description": "Deprecated: publish version 2. RelayRunner still reads version 1 files.",
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["version", "prices"],
-      "properties": {
-        "$schema": {
-          "type": "string"
-        },
-        "version": {
-          "const": 1,
-          "description": "The format version."
-        },
-        "prices": {
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["rate", "per", "usd_per_minute"],
-            "properties": {
-              "rate": {
-                "type": "string",
-                "minLength": 1,
-                "description": "The rate's id: a runner size or platform, such as linux or acme-4vcpu."
-              },
-              "per": {
-                "enum": ["vcpu", "runner"],
-                "description": "What one minute of the rate is priced per."
-              },
-              "usd_per_minute": {
-                "type": "string",
-                "pattern": "^\\d+(\\.\\d+)?$",
-                "description": "The list price of one minute in US dollars, as a decimal string."
-              },
-              "from": {
-                "type": "string",
-                "format": "date",
-                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
-                "description": "The UTC day the price starts. Leave it out for a price that applies now."
-              }
-            }
-          }
-        }
-      }
-    },
     "version2": {
       "type": "object",
       "additionalProperties": false,

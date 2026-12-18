@@ -184,43 +184,14 @@ describe("price sources", () => {
   });
 });
 
-// A price file holding these prices.
-const file = (prices: unknown[], extra: Record<string, unknown> = {}) =>
-  JSON.stringify({ version: 1, prices, ...extra });
-
 describe("price files", () => {
-  test("read each price, and leave out rates RelayRunner doesn't have", () => {
-    expect(
-      parsePriceFile(
-        "groundbox",
-        file([
-          { rate: "groundbox-4vcpu", per: "runner", usd_per_minute: "0.007", from: "2026-12-01" },
-          { rate: "macos", per: "runner", usd_per_minute: "0.05" },
-          { rate: "groundbox-64vcpu", per: "runner", usd_per_minute: "0.1" },
-        ]),
-      ),
-    ).toEqual([
-      { rate: "groundbox-4vcpu", usd: 0.007, from: "2026-12-01" },
-      { rate: "macos", usd: 0.05 },
-    ]);
-  });
-
-  test("reject the whole file on anything out of place", () => {
+  test("reject a version 1 file, or any version but 2", () => {
     const linux = { rate: "linux", per: "vcpu", usd_per_minute: "0.002" };
-    const bad: [string, string][] = [
-      ["not json", "not JSON"],
-      [JSON.stringify({ version: 3, prices: [linux] }), "only versions 1 and 2 are supported"],
-      [file([]), "at least one price"],
-      [file([linux], { currency: "USD" }), 'unknown field "currency"'],
-      [file([{ ...linux, note: "hi" }]), 'unknown field "note"'],
-      [file([{ ...linux, usd_per_minute: 0.002 }]), "decimal string"],
-      [file([{ ...linux, from: "Dec 1" }]), "from must be a day"],
-      [file([{ ...linux, per: "runner" }]), "priced per vcpu, not per runner"],
-      [file([linux, linux]), "listed twice"],
-      [file([{ ...linux, usd_per_minute: "2" }]), "unlikely price"],
-    ];
-    for (const [body, error] of bad)
-      expect(() => parsePriceFile("blacksmith", body), body).toThrow(error);
+    for (const version of [1, 3])
+      expect(() => parsePriceFile(JSON.stringify({ version, prices: [linux] }))).toThrow(
+        "only version 2 is supported",
+      );
+    expect(() => parsePriceFile("not json")).toThrow("not JSON");
   });
 });
 
@@ -352,12 +323,6 @@ describe("checkPrices", () => {
         .run();
       forgetCatalog();
     };
-    // Groundbox prices each runner whole.
-    const priceFile = (prices: { rate: string; usd: string; from?: string }[]) =>
-      file(
-        prices.map(({ rate, usd, from }) => ({ rate, per: "runner", usd_per_minute: usd, from })),
-      );
-
     test("keeps a hidden provider's unreadable file out of the email", async () => {
       await setPriceUrl("mock", "hidden");
       const results = await checkPrices(
@@ -366,80 +331,8 @@ describe("checkPrices", () => {
         fetcher(PAGES, { [url]: JSON.stringify({ version: 3, prices: [] }) }),
         "mock",
       );
-      expect(results[0]!.error).toContain("only versions 1 and 2 are supported");
+      expect(results[0]!.error).toContain("only version 2 is supported");
       expect(send).not.toHaveBeenCalled();
-    });
-
-    test("applies a change from today on, and holds a big jump or a backdated one", async () => {
-      await setPriceUrl("groundbox");
-      const results = await checkPrices(
-        env,
-        now,
-        fetcher(PAGES, {
-          [url]: priceFile([
-            { rate: "groundbox-4vcpu", usd: "0.0075", from: "2026-12-01" },
-            // Ten times today's price: a typo until someone looks.
-            { rate: "groundbox-8vcpu", usd: "0.055" },
-            // Already priced jobs don't change on their own.
-            { rate: "groundbox-2vcpu", usd: "0.004", from: "2026-11-01" },
-            // Matches: nothing to do.
-            { rate: "macos", usd: "0.05" },
-          ]),
-        }),
-      );
-      const groundbox = results.find((r) => r.provider === "groundbox")!;
-      expect(groundbox.applied.map(({ rate, usd }) => ({ rate, usd }))).toEqual([
-        { rate: "groundbox-4vcpu", usd: 0.0075 },
-      ]);
-      expect(await pendingRows()).toEqual([
-        { provider: "groundbox", rate: "groundbox-2vcpu", usd: 0.004, from: "2026-11-01" },
-        { provider: "groundbox", rate: "groundbox-8vcpu", usd: 0.055, from: "2026-11-20" },
-      ]);
-      const book = await readPriceBook(createDb(env.DB));
-      expect(book.usd("groundbox", "groundbox-4vcpu", Date.parse("2026-12-01"))).toBe(0.0075);
-      expect(book.usd("groundbox", "groundbox-4vcpu", now.getTime())).toBe(0.006);
-      expect(await env.DB.prepare("select created_by, source from provider_price").first()).toEqual(
-        { created_by: "price file", source: url },
-      );
-      expect(send).toHaveBeenCalledTimes(1);
-      expect(send.mock.calls[0]![0].subject).toBe("[prices] 3 prices changed");
-
-      // The provider changes the coming price again before it starts: its newest one wins.
-      await checkPrices(
-        env,
-        new Date("2026-11-21T06:00:00Z"),
-        fetcher(PAGES, {
-          [url]: priceFile([{ rate: "groundbox-4vcpu", usd: "0.008", from: "2026-12-01" }]),
-        }),
-      );
-      expect(
-        (await readPriceBook(createDb(env.DB))).usd(
-          "groundbox",
-          "groundbox-4vcpu",
-          Date.parse("2026-12-01"),
-        ),
-      ).toBe(0.008);
-    });
-
-    test("drops the current price once the file's dated one starts", async () => {
-      await setPriceUrl("groundbox");
-      // The file keeps the price it announced the change next to (BASE_PRICES has both).
-      const both = priceFile([
-        { rate: "groundbox-2vcpu", usd: "0.003" },
-        { rate: "groundbox-2vcpu", usd: "0.0035", from: "2026-12-01" },
-      ]);
-      for (const day of ["2026-11-30", "2026-12-01", "2026-12-02"]) {
-        const [groundbox] = await checkPrices(
-          env,
-          new Date(`${day}T06:30:00Z`),
-          fetcher(PAGES, { [url]: both }),
-          "groundbox",
-        );
-        expect(groundbox, day).toMatchObject({ error: null, found: [], applied: [] });
-      }
-      expect(await pendingRows()).toEqual([]);
-      const book = await readPriceBook(createDb(env.DB));
-      expect(book.usd("groundbox", "groundbox-2vcpu", Date.parse("2026-12-02"))).toBe(0.0035);
     });
 
     test("reads the file in place of the provider's page", async () => {
@@ -451,16 +344,26 @@ describe("checkPrices", () => {
         fetcher(
           { ...PAGES, depot: null },
           {
-            [url]: file([{ rate: "linux", per: "vcpu", usd_per_minute: "0.0032" }]),
+            [url]: JSON.stringify({
+              version: 2,
+              prices: [
+                {
+                  labels: ["depot-ubuntu-24.04"],
+                  item: "machine",
+                  basis: "fixed",
+                  unit: "machine_minute",
+                  price_usd: "0.004",
+                  shape: { os: "linux", arch: "x64", cpus: 2, memory_gib: 8 },
+                },
+              ],
+            }),
           },
         ),
       );
       const depot = results.filter((r) => r.provider === "depot");
       expect(depot).toHaveLength(1);
       expect(depot[0]!.error).toBeNull();
-      expect(depot[0]!.applied.map(({ rate, usd }) => ({ rate, usd }))).toEqual([
-        { rate: "linux", usd: 0.0032 },
-      ]);
+      expect(depot[0]!.listed?.map((price) => price.key)).toEqual(["linux-x64-2cpu-8gib"]);
     });
 
     describe("version 2 listed prices", () => {
@@ -540,12 +443,16 @@ describe("checkPrices", () => {
         await check(v2(price(2, "0.0036"), price(2, "0.004")), day("2026-12-21"));
         expect(await inForce("mock")).toHaveLength(2);
 
-        // A file that went back to version 1 has no prices in force.
-        await check(
-          file([{ rate: "x", per: "runner", usd_per_minute: "0.01" }]),
+        // A file that went back to version 1 can't be read, so it keeps them too.
+        const [v1] = await check(
+          JSON.stringify({
+            version: 1,
+            prices: [{ rate: "x", per: "runner", usd_per_minute: "0.01" }],
+          }),
           day("2026-12-22"),
         );
-        expect(await inForce("mock")).toEqual([]);
+        expect(v1!.error).toContain("only version 2 is supported");
+        expect(await inForce("mock")).toHaveLength(2);
       });
 
       test("stores a label provider's prices even when none maps onto a rate in code", async () => {
@@ -572,10 +479,10 @@ describe("checkPrices", () => {
       const results = await checkPrices(
         env,
         now,
-        fetcher(PAGES, { [url]: file([{ rate: "macos" }]) }),
+        fetcher(PAGES, { [url]: JSON.stringify({ version: 2, prices: [] }) }),
       );
       const groundbox = results.find((r) => r.provider === "groundbox")!;
-      expect(groundbox.error).toBe('prices[0]: per must be "vcpu" or "runner"');
+      expect(groundbox.error).toMatch(/prices/);
       expect(groundbox.applied).toEqual([]);
     });
   });

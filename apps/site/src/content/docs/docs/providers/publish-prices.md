@@ -81,6 +81,6 @@ From then on the file is the only place you need to change. Your workspace gets 
 
 The daily check applies your file's prices on their own when each is between half and double the price it replaces. If any price moves further than that, the whole file waits for a maintainer to approve it, and your current prices stay in force until then, so a typo can't reprice everyone's jobs.
 
-## Version 1 (deprecated)
+## Version 1
 
-Version 1 files, a list of `rate`, `per` and `usd_per_minute` entries, are still read, so a file you already publish keeps working. New files should use version 2, and we'll ask services on version 1 to move over before it's retired.
+Version 1 files, a list of `rate`, `per` and `usd_per_minute` entries, are no longer read. The check reports one as unreadable, and the prices it last applied stay in force until you publish version 2.
