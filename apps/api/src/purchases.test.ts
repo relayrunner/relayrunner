@@ -1,10 +1,8 @@
 import { describe, expect, test } from "vitest";
-import { costPrice } from "@relayrunner/providers";
 import { balanceMicros } from "./balance.ts";
 import { createDb, schema } from "./db/index.ts";
 import { purchaseRow, writePurchase } from "./purchases.ts";
-import { chargeMicros } from "./receipts.ts";
-import { createTestEnv } from "./testing.ts";
+import { createTestEnv, MOCK_PRICE } from "./testing.ts";
 
 const accepted = Date.parse("2026-12-15T10:00:00Z");
 const usage = {
@@ -23,17 +21,17 @@ const row = (requestId: string, tookJob = true, billedSeconds = usage.billedSeco
     acceptedAt: accepted,
     createdAt: accepted + 200_000,
     usage: { ...usage, billedSeconds, quantity: String(billedSeconds) },
+    price: MOCK_PRICE,
     tookJob,
-  })!;
+  });
 
 describe("purchaseRow", () => {
-  test("prices the provider's billed seconds at costPrice on the day the runner was accepted", () => {
-    const price = costPrice("mock", "mock-2vcpu-linux", "2026-12-15")!.microsPerMinute;
+  test("prices the provider's billed seconds at the row the lease is priced at", () => {
     expect(row("req_a")).toMatchObject({
       rate: "mock-2vcpu-linux",
       billedSeconds: 125,
-      microsPerMinute: price,
-      amountMicros: chargeMicros(125, price),
+      microsPerMinute: 3600,
+      amountMicros: 7500,
       tookJob: true,
       acceptedAt: new Date(accepted),
       usageStartedAt: new Date(accepted + 5_000),
@@ -43,20 +41,6 @@ describe("purchaseRow", () => {
   test("records a runner that never took its job, and a known zero as a zero", () => {
     expect(row("req_b", false)).toMatchObject({ tookJob: false, amountMicros: expect.any(Number) });
     expect(row("req_c", false, 0)).toMatchObject({ billedSeconds: 0, amountMicros: 0 });
-  });
-
-  test("is null for a rate without a cost price", () => {
-    const priced = purchaseRow({
-      requestId: "req_d",
-      workspaceId: "w",
-      githubAccountId: 1,
-      provider: "mock",
-      acceptedAt: accepted,
-      createdAt: accepted,
-      usage: { ...usage, rate: "mock-64vcpu-linux" },
-      tookJob: false,
-    });
-    expect(priced).toBeNull();
   });
 });
 

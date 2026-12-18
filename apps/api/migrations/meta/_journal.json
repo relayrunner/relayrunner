@@ -971,8 +971,15 @@
     {
       "idx": 138,
       "version": "6",
-      "when": 1797550546030,
-      "tag": "20261217233546_repo_activity",
+      "when": 1797552000000,
+      "tag": "20261218000000_lease_price_backfill",
+      "breakpoints": true
+    },
+    {
+      "idx": 139,
+      "version": "6",
+      "when": 1797552237514,
+      "tag": "20261218000357_repo_activity",
       "breakpoints": true
     }
   ]

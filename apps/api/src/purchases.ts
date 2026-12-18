@@ -2,10 +2,10 @@
 // ProviderRunner (src/durable-objects/provider-runner.ts) builds one for every runner it asked for
 // once the provider reports the runner's usage as final, whether or not the runner took its job,
 // and writes it through writePurchase until the insert lands. The amount is the provider's billed
-// seconds at costPrice(). It's the supplier side of the lease; the receipt (src/receipts.ts) is
+// seconds at the price-file row the lease is priced at. It's the supplier side of the lease; the receipt (src/receipts.ts) is
 // the customer side, and the two never read each other.
-import { costPrice, dayOf } from "@relayrunner/providers";
-import { chargeMicros, type FinalUsage } from "./receipts.ts";
+import { type LeasePrice, leaseCostMicros, microsPerMinute } from "@relayrunner/providers";
+import type { FinalUsage } from "./receipts.ts";
 import { type Db, schema } from "./db/index.ts";
 
 const table = schema.purchase;
@@ -13,9 +13,8 @@ const table = schema.purchase;
 export type PurchaseRow = typeof table.$inferInsert;
 
 /**
- * The purchase for a runner lease, priced at costPrice() on the UTC day the provider accepted it.
- * Null when the rate has no cost price. Every input is fixed once the usage is final, so building
- * it again for a retry gives the same row.
+ * The purchase for a runner lease, at the row it is priced at. Every input is fixed once the
+ * usage is final, so building it again for a retry gives the same row.
  */
 export function purchaseRow(input: {
   requestId: string;
@@ -25,11 +24,10 @@ export function purchaseRow(input: {
   acceptedAt: number;
   createdAt: number;
   usage: FinalUsage;
+  price: LeasePrice;
   tookJob: boolean;
-}): PurchaseRow | null {
-  const { usage } = input;
-  const price = costPrice(input.provider, usage.rate, dayOf(new Date(input.acceptedAt)));
-  if (!price) return null;
+}): PurchaseRow {
+  const { usage, price } = input;
   const date = (at: number | null) => (at == null ? null : new Date(at));
   return {
     requestId: input.requestId,
@@ -38,8 +36,8 @@ export function purchaseRow(input: {
     provider: input.provider,
     rate: usage.rate,
     billedSeconds: usage.billedSeconds,
-    microsPerMinute: price.microsPerMinute,
-    amountMicros: chargeMicros(usage.quantity, price.microsPerMinute),
+    microsPerMinute: microsPerMinute(price),
+    amountMicros: leaseCostMicros(usage.quantity, price),
     tookJob: input.tookJob,
     usageStartedAt: date(usage.usageStartedAt),
     usageEndedAt: date(usage.usageEndedAt),

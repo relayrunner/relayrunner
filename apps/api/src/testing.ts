@@ -4,6 +4,8 @@ import { expect } from "vitest";
 import { parseJsonc } from "../scripts/container-images.ts";
 import { app } from "./app.ts";
 import { createAuth } from "./auth/auth.ts";
+import type { LeasePrice } from "@relayrunner/providers";
+import { type Db, schema } from "./db/index.ts";
 import type { Env } from "./env.ts";
 import { createTestD1 } from "./testing-d1.ts";
 import { createTestR2 } from "./testing-r2.ts";
@@ -185,4 +187,36 @@ export function archiveFields(name: "ci_jobs" | "ci_runs"): string[] {
   const file = new URL(`../archive/${name}.schema.json`, import.meta.url);
   const { fields } = JSON.parse(readFileSync(file, "utf8")) as { fields: { name: string }[] };
   return fields.map((field) => field.name);
+}
+
+/** The mock provider's 2 vCPU price-file row (relayrunner/mock-provider src/rates.ts), as a lease is priced at it. */
+export const MOCK_PRICE = {
+  rate: "mock-2vcpu-linux",
+  priceUsd: "0.216",
+  unit: "machine_hour",
+  minimumSeconds: 60,
+  incrementSeconds: 1,
+} as const satisfies LeasePrice;
+
+/** Links a lease to a price row (MOCK_PRICE by default), as the pick does when it asks. */
+export async function linkLeasePrice(db: Db, requestId: string, price: LeasePrice = MOCK_PRICE) {
+  const id = `prw_test_${price.rate}_${price.priceUsd}`;
+  await db
+    .insert(schema.priceRow)
+    .values({
+      id,
+      provider: "mock",
+      rate: price.rate,
+      item: "machine",
+      basis: "fixed",
+      unit: price.unit,
+      priceUsd: price.priceUsd,
+      minimumSeconds: price.minimumSeconds,
+      incrementSeconds: price.incrementSeconds,
+      from: null,
+      entry: { rate: price.rate, price_usd: price.priceUsd },
+      firstSeenAt: new Date(0),
+    })
+    .onConflictDoNothing();
+  await db.insert(schema.leasePrice).values({ requestId, item: "machine", priceRowId: id });
 }

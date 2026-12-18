@@ -9,15 +9,11 @@
 // (src/durable-objects/provider-runner.ts), charging a runner that took its job from its final usage
 // (src/receipts.ts).
 import {
-  costPrice,
-  servableRates,
-  shapeFits,
+  cheapestRow,
   type PriceFileApi,
   priceFileApi,
   priceFileLeaseRows,
-  priceFileShapes,
   type LeaseRow,
-  type RowShape,
 } from "@relayrunner/providers";
 import { eq } from "drizzle-orm";
 import type { SandboxProviderId } from "@relayrunner/providers/sandbox";
@@ -462,32 +458,6 @@ export async function providerApiTerms(
   return body === null ? null : priceFileApi(body);
 }
 
-/** The machine each rate of a provider's price file runs on, or null when it can't be read now. */
-export async function providerRowShapes(
-  db: Db,
-  provider: string,
-  fetcher: Fetch = fetch,
-  timeoutMs = READ_TIMEOUT_MS,
-): Promise<Map<string, RowShape> | null> {
-  const body = await providerPriceFile(db, provider, fetcher, timeoutMs);
-  return body === null ? null : priceFileShapes(body);
-}
-
-/**
- * The machine rows of a provider's price file in force on `day`, or null when it can't be read now
- * or isn't version 2.
- */
-export async function providerLeaseRows(
-  db: Db,
-  provider: string,
-  day: string,
-  fetcher: Fetch = fetch,
-  timeoutMs = READ_TIMEOUT_MS,
-): Promise<LeaseRow[] | null> {
-  const body = await providerPriceFile(db, provider, fetcher, timeoutMs);
-  return body === null ? null : priceFileLeaseRows(body, day);
-}
-
 /** What a lease asks a machine for: os and arch, and at least these cpus and GiB of memory. */
 export interface LeaseShape {
   os: string;
@@ -497,23 +467,27 @@ export interface LeaseShape {
 }
 
 /**
- * The rates a provider may serve a lease at: the cheapest rows of its price file that we can buy
- * and sell and whose shape meets every minimum (more than one only when they tie on price). Empty
- * when no row fits.
+ * The price row a lease asking for `want` gets: the cheapest machine row of the provider's price
+ * file in force on `day` that fits. `misfit` when no row fits; null when the file can't be read now
+ * or isn't version 2.
  */
-export function cheapestFit(
+export async function providerLeasePrice(
+  db: Db,
   provider: string,
-  day: string,
-  shapes: Map<string, RowShape>,
   want: LeaseShape,
-): string[] {
-  const cost = (rate: string) => costPrice(provider, rate, day)?.microsPerMinute ?? Infinity;
-  const fitting = servableRates(provider, day).filter((rate) => {
-    const row = shapes.get(rate);
-    return row !== undefined && shapeFits(row, want);
-  });
-  const least = Math.min(...fitting.map(cost));
-  return fitting.filter((rate) => cost(rate) === least);
+  day: string,
+  options: { fetcher?: Fetch; timeoutMs?: number } = {},
+): Promise<{ price: LeaseRow } | { misfit: true } | null> {
+  const body = await providerPriceFile(
+    db,
+    provider,
+    options.fetcher ?? fetch,
+    options.timeoutMs ?? READ_TIMEOUT_MS,
+  );
+  const rows = body === null ? null : priceFileLeaseRows(body, day);
+  if (!rows) return null;
+  const price = cheapestRow(rows, want);
+  return price ? { price } : { misfit: true };
 }
 
 /** An adapter for one Provider API provider (src/sandboxes/adapter.ts). */
