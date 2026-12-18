@@ -42,7 +42,7 @@ export interface MintedRunner {
   jitConfig: string;
 }
 
-export type StartAnswer = { ok: true; rate: string } | { ok: false; refused: ProviderRefusal };
+export type StartAnswer = { ok: true; priceKey: string } | { ok: false; refused: ProviderRefusal };
 
 /** A queue-time route's answer: the hold fits and the label is kept, or why not. */
 export type RouteAnswer = { ok: true } | { ok: false; refused: ProviderRefusal };

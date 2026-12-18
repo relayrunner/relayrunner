@@ -46,7 +46,7 @@ export interface PriceCheckResult {
   applied: Finding[];
 }
 
-/** Who a price row from a provider's price file is recorded as created by. */
+/** Who a book price from a provider's price file is recorded as created by. */
 export const PRICE_FILE_AUTHOR = "price file";
 
 // How far a provider's own file can move a price before an operator has to look: catches a typo

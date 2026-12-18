@@ -31,7 +31,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   // Sealed with each environment's own key.
   provider_api: "own",
   runner_request: "own",
-  price_row: "own",
+  provider_listed_price: "own",
   lease_price: "own",
   health_issue: "own",
   job_count_hour: "own",

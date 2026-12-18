@@ -14,8 +14,7 @@ jobs:
   relay-test:
     uses: relayrunner/actions/.github/workflows/relay.yml@v1
     with:
-      machine: macOS, ARM64
-      github: macos-latest
+      os: linux
 
   test:
     needs: relay-test
@@ -23,25 +22,37 @@ jobs:
     steps: ...
 ```
 
-Tell the relay what the job needs with `os`, `arch` and `cpus`, such as `os: linux` and `cpus: 4`. Every provider in your runner order can then take the job, each with its smallest runner that fits, and a machine fits when it has the OS and enough cores.
-
-To use a specific runner instead, the relay takes one input per provider:
-
-- **`machine`**: labels a self-hosted machine must have, all of them. `self-hosted` accepts any machine.
-- **`github`**: a GitHub-hosted label, such as `ubuntu-latest`.
-- **A hosted provider's input**, such as `depot` or `blacksmith`: one of that provider's labels, such as `depot-ubuntu-24.04`. See [Hosted providers](/docs/runners/hosted).
-
-With only these inputs, the job runs only on the providers you name. Set one to `auto`, such as `blacksmith: auto`, to pick the job's size on the Router page instead of in the file. See [relay.yml inputs](/docs/reference/relay-inputs) for the details.
+Tell the relay what the job needs, and every provider in your runner order can take it. `os` is `linux`, `macos` or `windows`. Each hosted provider gets its smallest runner that fits, and a machine fits when it has the OS. Pick the job's size on the Router page, or add `cpus`, such as `cpus: 4`, to set it in the file. `arch` picks `x64` or `arm64`. See [What the job needs](/docs/reference/relay-inputs#what-the-job-needs).
 
 ## What happens on a push
 
 1. The relay job is queued on GitHub with `runs-on: relayrunner`.
 2. GitHub tells RelayRunner, which answers the relay itself. It runs no steps and bills no minutes. This takes about a second.
-3. The relay goes down your workspace's [runner order](/docs/concepts/runner-order) from the top. It skips any provider the job didn't name, and picks the first one that can take the job now.
+3. The relay goes down your workspace's [runner order](/docs/concepts/runner-order) from the top. It skips any provider with nothing that fits the job, or that a [pinned](#pinning-a-runner) relay didn't name, and picks the first one that can take the job now.
 4. The relay finishes with a `runner` output: a one-time label for a machine, or the job's own label for a hosted provider.
 5. Your job runs on that label. A machine gets a fresh one-job runner for it.
 
 If your machines are busy and nothing else fits, the job waits for one. See [When every machine is busy](#when-every-machine-is-busy). If nothing fits at all, the relay fails with the reason and the job doesn't start. See [When nothing fits](#when-nothing-fits).
+
+## Pinning a runner
+
+:::caution
+A pinned job runs only on the runners you name, so the Router can't pick a cheaper or free one.
+:::
+
+To use a specific runner instead, the relay takes one input per provider:
+
+```yaml
+with:
+  machine: macOS, ARM64
+  github: macos-latest
+```
+
+- **`machine`**: labels a self-hosted machine must have, all of them. `self-hosted` accepts any machine.
+- **`github`**: a GitHub-hosted label, such as `ubuntu-latest`.
+- **A hosted provider's input**, such as `depot` or `blacksmith`: one of that provider's labels, such as `depot-ubuntu-24.04`. See [Hosted providers](/docs/runners/hosted).
+
+Set one to `auto`, such as `blacksmith: auto`, to pick the job's size on the Router page instead of in the file. See [Exact labels](/docs/reference/relay-inputs#exact-labels) for the details.
 
 ## Which machine
 

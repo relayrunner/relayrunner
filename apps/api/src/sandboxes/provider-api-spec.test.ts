@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
-import { parsePriceFile, priceFileApi, priceFileLeaseRows } from "@relayrunner/providers";
+import { parsePriceFile, priceFileApi, machinePrices } from "@relayrunner/providers";
 import { describe, expect, it } from "vitest";
 import { finalUsage } from "../receipts.ts";
 import type { SandboxSpec } from "./adapter.ts";
@@ -102,10 +102,7 @@ describe("Provider API v1 OpenAPI file", () => {
     const accepted = startOutcome(202, example("POST /runners 202"));
     expect(accepted).toMatchObject({ ok: true, providerRef: "vm-8812" });
 
-    const usage = finalUsage(
-      example("GET /runners/{lease_id}/usage 200") as RunnerUsage,
-      "example-4vcpu-ubuntu-2404",
-    );
+    const usage = finalUsage(example("GET /runners/{lease_id}/usage 200") as RunnerUsage);
     expect(usage).toMatchObject({ quantity: "384", ignored: 0 });
 
     expect(apiError(503, example("POST /runners 503"))).toEqual({
@@ -130,7 +127,6 @@ describe("runner price file schema", () => {
     api: { spec_version: "1.0", usage_final_within_seconds: 60, max_runtime_seconds: 21600 },
     prices: [
       {
-        rate: "mock-2vcpu-linux",
         item: "machine",
         basis: "fixed",
         unit: "machine_minute",
@@ -154,7 +150,7 @@ describe("runner price file schema", () => {
     for (const file of [v1, v2])
       expect(checkPrices(file), ajv.errorsText(checkPrices.errors)).toBe(true);
     expect(parsePriceFile("blacksmith", JSON.stringify(v1)).length).toBeGreaterThan(0);
-    expect(priceFileLeaseRows(JSON.stringify(v2), "2026-12-17")).toHaveLength(1);
+    expect(machinePrices(JSON.stringify(v2), "2026-12-17")).toHaveLength(1);
     expect(priceFileApi(JSON.stringify(v2))).toMatchObject({
       specVersion: "1.0",
       finalWithinSeconds: 60,
@@ -167,6 +163,19 @@ describe("runner price file schema", () => {
     for (const file of [v1Example, v2Example])
       expect(checkPrices(file), ajv.errorsText(checkPrices.errors)).toBe(true);
     expect(priceFileApi(JSON.stringify(v2Example))).toMatchObject({ specVersion: "1.0" });
+  });
+
+  it("accepts a label provider's file: rows with labels and a tier, no api block", () => {
+    const row = { ...v2.prices[0], labels: ["blacksmith-2vcpu-ubuntu-2404"] };
+    const flex = { ...row, labels: ["blacksmith-flex-2vcpu"], tier: "flex" };
+    const file = { version: 2, prices: [row, flex] };
+    expect(checkPrices(file), ajv.errorsText(checkPrices.errors)).toBe(true);
+    expect(checkPrices({ version: 2, prices: [{ ...row, labels: "x" }] })).toBe(false);
+    // Rows have no id of their own: a shape and tier name a row.
+    expect(checkPrices({ version: 2, prices: [{ ...row, rate: "bs-2" }] })).toBe(false);
+    expect(parsePriceFile("blacksmith", JSON.stringify(file)).map((p) => p.rate)).toEqual([
+      "linux",
+    ]);
   });
 
   it("refuses what the parser refuses for the whole file", () => {

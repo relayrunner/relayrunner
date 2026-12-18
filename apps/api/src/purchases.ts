@@ -2,7 +2,7 @@
 // ProviderRunner (src/durable-objects/provider-runner.ts) builds one for every runner it asked for
 // once the provider reports the runner's usage as final, whether or not the runner took its job,
 // and writes it through writePurchase until the insert lands. The amount is the provider's billed
-// seconds at the price-file row the lease is priced at. It's the supplier side of the lease; the receipt (src/receipts.ts) is
+// seconds at the listed price the lease is priced at. It's the supplier side of the lease; the receipt (src/receipts.ts) is
 // the customer side, and the two never read each other.
 import { type LeasePrice, leaseCostMicros, microsPerMinute } from "@relayrunner/providers";
 import type { FinalUsage } from "./receipts.ts";
@@ -13,7 +13,7 @@ const table = schema.purchase;
 export type PurchaseRow = typeof table.$inferInsert;
 
 /**
- * The purchase for a runner lease, at the row it is priced at. Every input is fixed once the
+ * The purchase for a runner lease, at the listed price it is priced at. Every input is fixed once the
  * usage is final, so building it again for a retry gives the same row.
  */
 export function purchaseRow(input: {
@@ -34,7 +34,7 @@ export function purchaseRow(input: {
     workspaceId: input.workspaceId,
     githubAccountId: input.githubAccountId,
     provider: input.provider,
-    rate: usage.rate,
+    listedPriceId: price.listedPriceId,
     billedSeconds: usage.billedSeconds,
     microsPerMinute: microsPerMinute(price),
     amountMicros: leaseCostMicros(usage.quantity, price),

@@ -189,24 +189,36 @@ export function archiveFields(name: "ci_jobs" | "ci_runs"): string[] {
   return fields.map((field) => field.name);
 }
 
-/** The mock provider's 2 vCPU price-file row (relayrunner/mock-provider src/rates.ts), as a lease is priced at it. */
+/** A test listed price's id, from its key and price. */
+export const testListedPriceId = (price: Pick<LeasePrice, "key" | "priceUsd">) =>
+  `lpr_test_${price.key}_${price.priceUsd}`;
+
+/** The mock provider's 2 vCPU listed price (relayrunner/mock-provider src/rates.ts), as a lease is priced at it. */
 export const MOCK_PRICE = {
-  rate: "mock-2vcpu-linux",
+  listedPriceId: "lpr_test_mock-2vcpu-linux_0.0036",
+  key: "mock-2vcpu-linux",
   priceUsd: "0.0036",
   unit: "machine_minute",
   minimumSeconds: 60,
   incrementSeconds: 1,
 } as const satisfies LeasePrice;
 
-/** Links a lease to a price row (MOCK_PRICE by default), as the pick does when it asks. */
-export async function linkLeasePrice(db: Db, requestId: string, price: LeasePrice = MOCK_PRICE) {
-  const id = `prw_test_${price.rate}_${price.priceUsd}`;
+/**
+ * Links a lease to a listed price (MOCK_PRICE by default), as the pick does when it asks. The
+ * listed price's id comes from its key and price (testListedPriceId).
+ */
+export async function linkLeasePrice(
+  db: Db,
+  requestId: string,
+  price: Omit<LeasePrice, "listedPriceId"> = MOCK_PRICE,
+) {
+  const id = testListedPriceId(price);
   await db
-    .insert(schema.priceRow)
+    .insert(schema.providerListedPrice)
     .values({
       id,
       provider: "mock",
-      rate: price.rate,
+      priceKey: price.key,
       item: "machine",
       basis: "fixed",
       unit: price.unit,
@@ -214,9 +226,10 @@ export async function linkLeasePrice(db: Db, requestId: string, price: LeasePric
       minimumSeconds: price.minimumSeconds,
       incrementSeconds: price.incrementSeconds,
       from: null,
-      entry: { rate: price.rate, price_usd: price.priceUsd },
-      firstSeenAt: new Date(0),
+      entry: { key: price.key, price_usd: price.priceUsd },
+      firstReadAt: new Date(0),
     })
     .onConflictDoNothing();
-  await db.insert(schema.leasePrice).values({ requestId, item: "machine", priceRowId: id });
+  await db.insert(schema.leasePrice).values({ requestId, item: "machine", listedPriceId: id });
+  return id;
 }

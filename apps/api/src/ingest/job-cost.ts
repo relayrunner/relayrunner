@@ -3,7 +3,7 @@
 // ./job-timings.ts): an estimate from the runner's price and the job's time. Later steps make it
 // final from a better source (a Credits receipt, a provider's usage report) and never let an
 // estimate overwrite one. The cost is always what the job cost the workspace: on Credits the sale
-// at the lease's price row, never what RelayRunner paid its supplier.
+// at the lease's listed price, never what RelayRunner paid its supplier.
 import {
   leaseCostMicros,
   type PriceBook,
@@ -73,7 +73,7 @@ const MICROS = 1_000_000;
 /**
  * The estimate for a finished job, or null for one no runner ran (cancelled while queued) and for
  * the Router's pick jobs, which only route their run. Reads the repository's visibility for
- * GitHub's runners, and the lease's price row for a Credits job.
+ * GitHub's runners, and the lease's listed price for a Credits job.
  */
 export async function estimateJobCost(
   db: Db,
@@ -87,7 +87,7 @@ export async function estimateJobCost(
 
   const sandbox = sandboxOfLabels(labels);
   if (sandbox && isApiProvider(sandbox.provider)) {
-    // A Credits job: its lease's price row, sold, for the seconds it ran.
+    // A Credits job: its lease's listed price, sold, for the seconds it ran.
     const price = await labelPrice(db, sandbox.label);
     return {
       usageType: USAGE_TYPE.credits,

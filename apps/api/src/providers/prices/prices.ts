@@ -13,7 +13,7 @@ import { and, eq } from "drizzle-orm";
 import { cachedRead } from "../../d1-cache.ts";
 import { type Db, isMissingTable, schema } from "../../db/index.ts";
 
-const priceBookCache = cachedRead("price rows", readPriceBook, () => BASE_BOOK);
+const priceBookCache = cachedRead("book prices", readPriceBook, () => BASE_BOOK);
 
 /** The base prices with the rows operators recorded on top, read from D1 now. */
 export async function readPriceBook(db: Db): Promise<PriceBook> {
@@ -28,7 +28,7 @@ export async function readPriceBook(db: Db): Promise<PriceBook> {
 /** readPriceBook, cached per isolate; the base list alone if D1 can't be read (d1-cache.ts). */
 export const loadPriceBook = priceBookCache.load;
 
-/** Drops this isolate's cached book, after a price row is added or removed. */
+/** Drops this isolate's cached book, after a book price is added or removed. */
 export const forgetPriceBook = priceBookCache.forget;
 
 /** A workspace, by its id or its GitHub installation's. */

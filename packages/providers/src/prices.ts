@@ -3,10 +3,12 @@
 // out.
 //
 // Code says how prices are shaped: which rates a provider has and how a runner label turns into
-// one (a size times a per-vCPU rate, say). The numbers are dated price rows. The rows below are
-// the base list; the API adds rows operators record in D1 on top, so a price change needs no
-// deploy. A change is a new row from the day it took effect, and old rows stay, so a job is always
-// priced at what a minute cost on the day it ran.
+// one (a size times a per-vCPU rate, say). The numbers are dated book prices, keyed by rate. The
+// ones below are the base list; the API adds prices operators record in D1 on top, so a price
+// change needs no deploy. A change is a new price from the day it took effect, and old ones stay, so
+// a job is always priced at what a minute cost on the day it ran. Provider API leases aren't
+// priced from this book but from the prices a provider lists in its version 2 price file
+// (provider_listed_price).
 import type { ProviderId } from "./index.ts";
 
 /** When the base prices below were last checked against the services' pages. */
@@ -312,7 +314,7 @@ export function rateUnit(provider: string, rate: string): "vcpu" | "runner" | nu
  * YYYY-MM-DD) until the same rate's next row. A rate's first row also covers anything earlier,
  * since it's the oldest price we know.
  */
-export interface PriceRow {
+export interface BookPrice {
   /** A provider in RATES, or one operators added (base rows are all in RATES). */
   provider: string;
   rate: string;
@@ -326,7 +328,7 @@ export interface PriceRow {
 
 const vcpu = (perRunner: number, vcpus: number) => perRunner / vcpus;
 
-export const BASE_PRICES: PriceRow[] = [
+export const BASE_PRICES: BookPrice[] = [
   // Blacksmith: $0.004 x64, $0.0025 Arm, $0.008 Windows per 2 vCPU, $0.08 per 6 vCPU macOS.
   // https://www.blacksmith.sh/pricing
   { provider: "blacksmith", rate: "linux", usd: vcpu(0.004, 2), from: "2026-11-11" },
@@ -557,7 +559,7 @@ export interface PriceBook {
   /** USD for a minute of a rate at `at` (epoch ms), or null when it has no rows. */
   usd(provider: string, rate: string, at: number): number | null;
   /** A rate's rows in effect, oldest first. */
-  history(provider: string, rate: string): PriceRow[];
+  history(provider: string, rate: string): BookPrice[];
   /**
    * Every moment a price changed, oldest first, as epoch ms. Between two of these every price is
    * fixed, so a report can sum minutes per stretch and price each stretch once.
@@ -591,15 +593,15 @@ export function withRunnerShapes(
 }
 
 /**
- * Looks up price rows, leaving out any for a rate RATES doesn't list. Rows for the same rate and
- * day replace earlier ones in the list, so rows added on top of BASE_PRICES win.
+ * Looks up book prices, leaving out any for a rate RATES doesn't list. Prices for the same rate and
+ * day replace earlier ones in the list, so prices added on top of BASE_PRICES win.
  */
-export function priceBook(rows: PriceRow[]): PriceBook {
-  const byRate = new Map<string, Map<string, PriceRow>>();
+export function priceBook(rows: BookPrice[]): PriceBook {
+  const byRate = new Map<string, Map<string, BookPrice>>();
   for (const row of rows) {
     if (!isRate(row.provider, row.rate)) continue;
     const key = `${row.provider}:${row.rate}`;
-    const days = byRate.get(key) ?? new Map<string, PriceRow>();
+    const days = byRate.get(key) ?? new Map<string, BookPrice>();
     days.set(row.from, row);
     byRate.set(key, days);
   }
