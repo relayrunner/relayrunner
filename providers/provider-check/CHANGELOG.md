@@ -1,5 +1,11 @@
 # @relayrunner/provider-check
 
+## 0.3.0
+
+### Minor Changes
+
+- fa927c2: Stop checking `rates`: the 202, a runner's status and usage lines no longer carry a rate. Usage lines are `item` + `quantity` + `unit`, and the bound check prices the lease at your cheapest machine row that fits the shape, as RelayRunner does.
+
 ## 0.2.0
 
 ### Minor Changes
