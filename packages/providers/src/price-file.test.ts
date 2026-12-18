@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
   type ListedPrice,
+  listedLabelFor,
   listedLabelRate,
   listedPrices,
   machinePricesOf,
@@ -357,5 +358,34 @@ describe("stored prices", () => {
       listRate(BASE_BOOK, "depot", "depot-ubuntu-24.04-4", 20),
     );
     expect(book.changes).toContain(10);
+  });
+});
+
+describe("listedLabelFor", () => {
+  const listed = (entry: Record<string, unknown>) => listedPrices(file(entry))![0]!;
+  const machine = (os: string, arch: string, cpus: number, usd: string, more = {}) =>
+    listed(
+      row({
+        price_usd: usd,
+        shape: { os, arch, cpus },
+        labels: [`l-${os}-${arch}-${cpus}`],
+        ...more,
+      }),
+    );
+
+  test("picks the cheapest standard machine of the platform with enough vCPUs", () => {
+    const prices = [
+      machine("linux", "x64", 2, "0.01"),
+      machine("linux", "x64", 4, "0.02"),
+      machine("linux", "x64", 8, "0.04"),
+      machine("linux", "x64", 4, "0.005", { tier: "spot", labels: ["spot"] }),
+      machine("linux", "arm64", 4, "0.001"),
+      machine("macos", "arm64", 6, "0.1"),
+    ];
+    expect(listedLabelFor(prices, "linux", 3)).toBe("l-linux-x64-4");
+    expect(listedLabelFor(prices, "arm", 2)).toBe("l-linux-arm64-4");
+    expect(listedLabelFor(prices, "macos", 1)).toBe("l-macos-arm64-6");
+    expect(listedLabelFor(prices, "linux", 16)).toBe(null);
+    expect(listedLabelFor(prices, "windows", 2)).toBe(null);
   });
 });

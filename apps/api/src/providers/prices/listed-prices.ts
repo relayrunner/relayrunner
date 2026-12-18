@@ -13,6 +13,7 @@ import {
 import { and, eq, gte, inArray, isNotNull, isNull } from "drizzle-orm";
 import { type Db, schema } from "../../db/index.ts";
 import { cloudProviderFor } from "../catalog/cloud-providers.ts";
+import { cachedRead } from "../../d1-cache.ts";
 
 /**
  * Each provider's stored price file, for the providers whose last read file was version 2 (all of
@@ -67,6 +68,18 @@ export async function readStoredPriceFiles(
   return files;
 }
 
+const storedFilesCache = cachedRead(
+  "stored price files",
+  (db) => readStoredPriceFiles(db),
+  () => new Map<string, StoredPriceFile>(),
+);
+
+/** readStoredPriceFiles for every provider, cached per isolate (d1-cache.ts), for the Router. */
+export const loadStoredPriceFiles = storedFilesCache.load;
+
+/** Drops this isolate's cached stored price files, after the check or an operator changes them. */
+export const forgetStoredPriceFiles = storedFilesCache.forget;
+
 /** The Provider API facts (`api` block) of the provider's last read price file, or null. */
 export async function storedApiTerms(db: Db, provider: string): Promise<PriceFileApi | null> {
   const [row] = await db
@@ -114,6 +127,7 @@ export async function applyHeldRead(db: Db, provider: string): Promise<boolean> 
         ),
       ),
   ]);
+  forgetStoredPriceFiles();
   return true;
 }
 

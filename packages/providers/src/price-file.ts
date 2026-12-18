@@ -478,7 +478,39 @@ const PLATFORM_SHAPE: Record<string, { os: string; arch: string }> = {
   windows: { os: "windows", arch: "x64" },
   "windows-arm": { os: "windows", arch: "arm64" },
   macos: { os: "macos", arch: "arm64" },
+  "macos-intel": { os: "macos", arch: "x64" },
 };
+
+/**
+ * The runs-on label a relay asking for a platform and at least `vcpus` vCPUs gets at a label
+ * provider with a price file: a label of the cheapest standard (untiered) listed machine of that
+ * platform with at least that many vCPUs, the smaller machine on a tie. Null when the file lists
+ * none, so the Router skips the provider for the job.
+ */
+export function listedLabelFor(
+  listed: ListedPrice[],
+  platform: string,
+  vcpus: number,
+): string | null {
+  const shape = PLATFORM_SHAPE[platform];
+  if (!shape) return null;
+  const fits = listed.flatMap((price) => {
+    const cpus = price.shape.cpus;
+    if (
+      price.tier !== null ||
+      !price.labels.length ||
+      price.shape.os !== shape.os ||
+      price.shape.arch !== shape.arch ||
+      cpus === null ||
+      cpus < vcpus
+    )
+      return [];
+    const usd = price.per === "runner" ? price.usdPerMinute : price.usdPerMinute * cpus;
+    return [{ label: price.labels[0]!, usd, cpus }];
+  });
+  fits.sort((a, b) => a.usd - b.usd || a.cpus - b.cpus);
+  return fits[0]?.label ?? null;
+}
 
 /**
  * Dollars a minute of a runs-on label at a provider with a price file: the listed price that names
