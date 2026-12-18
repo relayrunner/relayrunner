@@ -173,8 +173,9 @@ describe("runner price file schema", () => {
     expect(checkPrices({ version: 2, prices: [{ ...row, labels: "x" }] })).toBe(false);
     // Rows have no id of their own: a shape and tier name a row.
     expect(checkPrices({ version: 2, prices: [{ ...row, rate: "bs-2" }] })).toBe(false);
-    expect(parsePriceFile("blacksmith", JSON.stringify(file)).map((p) => p.rate)).toEqual([
-      "linux",
+    expect(listedPrices(JSON.stringify(file))?.map((p) => [p.key, p.labels])).toEqual([
+      ["linux-x64-2cpu-8gib", row.labels],
+      ["linux-x64-2cpu-8gib-flex", flex.labels],
     ]);
   });
 

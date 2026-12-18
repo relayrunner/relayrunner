@@ -4,13 +4,12 @@
 // field out of place and the whole file is ignored, so a broken file never applies half its prices.
 // The docs page "Publish your prices" (apps/site) describes it for providers.
 import { type FoundPrice, found, type PriceSource } from "./price-sources.ts";
-import type { ProviderId } from "./index.ts";
 import {
   dayMs,
   dayOf,
   isDay,
-  labelRate,
   type PriceBook,
+  type RatePrices,
   rateUnit,
   runnerPlatform,
   runnerSize,
@@ -48,7 +47,7 @@ export function parsePriceFile(provider: string, body: string): FoundPrice[] {
     throw new Error("not JSON");
   }
   if (!isObject(file)) throw new Error("not a JSON object");
-  if (file.version === 2) return parseVersion2(provider, file);
+  if (file.version === 2) return parseVersion2(file);
   onlyKeys(file, ROOT_KEYS, "file");
   if (file.version !== 1)
     throw new Error(
@@ -215,31 +214,6 @@ function readPrice(entry: unknown): ReadPrice | { dropped: string } {
 }
 
 /**
- * What a version 2 price gives the rates a label provider is priced at in code (RATES): each of its
- * `labels` prices the rate the label parses to, per runner or per vCPU as that rate is priced.
- * Empty for a price without labels, or whose labels code doesn't know, so it's left to leases.
- */
-function codePrices(provider: string, row: ReadPrice): FoundPrice[] {
-  const { usd, from } = row.price;
-  return row.labels.flatMap((label): FoundPrice[] => {
-    const sized = labelRate(provider as ProviderId, label);
-    if (!sized || !(sized.vcpus > 0)) return [];
-    const unit = rateUnit(provider, sized.rate);
-    if (unit === null) return [];
-    const machine = row.per === "runner" ? usd : usd * sized.vcpus;
-    try {
-      return [found(sized.rate, unit === "runner" ? machine : machine / sized.vcpus, from)];
-    } catch {
-      return [];
-    }
-  });
-}
-
-// Two prices for one rate in code agree when they differ by under a millionth of a cent a minute:
-// a per-vCPU price worked out from different sizes can differ in the last float digits.
-const agree = (a: number, b: number) => Math.abs(a - b) < 1e-8;
-
-/**
  * The prices of a version 2 file RelayRunner can use, each with the entry it came from. Throws when
  * the file as a whole is broken: a top-level field out of place, no prices, one machine listed twice
  * for a day, or one label on two prices for a day.
@@ -271,28 +245,13 @@ function readVersion2(
   return rows;
 }
 
-function parseVersion2(provider: string, file: Record<string, unknown>): FoundPrice[] {
-  const rows = readVersion2(file);
-  // A Provider API provider (its file has an `api` block) is priced from its file alone: the file
-  // is the record of truth, and its rates needn't be in code.
-  const prices = file.api === undefined ? labelPrices(provider, rows) : rows.map((r) => r.price);
+// A version 2 file's prices under their keys (priceKey). Nothing in the price book is keyed so: the
+// daily check stores them as listed prices (listedPrices), which price leases and label jobs alike,
+// so a version 2 file changes no book price.
+function parseVersion2(file: Record<string, unknown>): FoundPrice[] {
+  const prices = readVersion2(file).map((row) => row.price);
   if (prices.length === 0) throw new Error("no price RelayRunner can use");
   return prices;
-}
-
-// A label provider's jobs are priced at the rates in code, so its listed prices are read onto
-// those. Prices that agree on a rate (2 and 4 vCPU at the same per-vCPU price) give it one price;
-// prices that disagree leave the rate out, since one price per rate can't say which is right, and
-// the rate keeps the price it has.
-function labelPrices(provider: string, rows: ReadPrice[]): FoundPrice[] {
-  const byKey = new Map<string, FoundPrice | null>();
-  for (const price of rows.flatMap((row) => codePrices(provider, row))) {
-    const key = `${price.rate} ${price.from ?? ""}`;
-    const kept = byKey.get(key);
-    if (kept === undefined) byKey.set(key, price);
-    else if (kept !== null && !agree(kept.usd, price.usd)) byKey.set(key, null);
-  }
-  return [...byKey.values()].filter((price): price is FoundPrice => price !== null);
 }
 
 // [CONFIRM] How long after a lease ends a provider may take to make its usage final: what its price
@@ -552,6 +511,32 @@ export function listedLabelRate(
 export interface StoredPriceFile {
   readAt: number;
   prices: StoredPrice[];
+}
+
+/**
+ * A provider's stored price file as the provider pages show prices: each machine its last read
+ * lists, by key, with every price the check has read for it, oldest first. An undated price counts
+ * from the day it was first read.
+ */
+export function listedRatePrices(file: StoredPriceFile): RatePrices[] {
+  const inRead = file.prices.filter(
+    ({ firstReadAt, lastReadAt }) => firstReadAt <= file.readAt && lastReadAt >= file.readAt,
+  );
+  const keys = [...new Set(inRead.map(({ price }) => price.key))].sort();
+  return keys.map((key) => {
+    const byDay = new Map<string, { usd: number; from: string }>();
+    for (const { price, firstReadAt } of file.prices) {
+      if (price.key !== key) continue;
+      const from = price.from ?? dayOf(new Date(firstReadAt));
+      byDay.set(from, { usd: price.usdPerMinute, from });
+    }
+    const per = inRead.find(({ price }) => price.key === key)!.price.per;
+    return {
+      rate: key,
+      per,
+      history: [...byDay.values()].sort((a, b) => a.from.localeCompare(b.from)),
+    };
+  });
 }
 
 /**

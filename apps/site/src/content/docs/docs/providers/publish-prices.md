@@ -64,8 +64,11 @@ The [JSON Schema](https://relayrunner.dev/schemas/runner-prices.json) describes 
 
 ## How a job finds its price
 
-- **A job on a label** is priced at the machine whose `labels` include it. The job's size still comes from its label, so if two machines give the same size two different prices, that size keeps its current price.
+- **A job on a label** is priced at the machine whose `labels` include it. A label you don't list is priced at your standard machine of the same size and platform, if you list one. Otherwise the job isn't priced, and we let you know.
+- **A job that asks for a size** (`os`, `arch`, `cpus`, or `auto`) runs on a label from your file: one of the cheapest standard machine with at least that many vCPUs.
 - **A Provider API lease** is priced at the cheapest standard machine whose `shape` fits what the job needs.
+
+Each job is priced at the prices your file listed when it ran.
 
 ## Set it up
 
@@ -76,9 +79,7 @@ From then on the file is the only place you need to change. Your workspace gets 
 
 ## When a change applies
 
-A change applies on its own when it starts today or later and is between half and double the current price. A bigger jump, or a price for a day that has already passed, waits for a maintainer to approve it, so a typo can't reprice everyone's jobs.
-
-A label the check doesn't recognize yet is skipped. To add a new size, see [Get listed](/docs/providers/get-listed).
+The daily check applies your file's prices on their own when each is between half and double the price it replaces. If any price moves further than that, the whole file waits for a maintainer to approve it, and your current prices stay in force until then, so a typo can't reprice everyone's jobs.
 
 ## Version 1 (deprecated)
 

@@ -3,6 +3,7 @@ import {
   type ListedPrice,
   listedLabelFor,
   listedLabelRate,
+  listedRatePrices,
   listedPrices,
   machinePricesOf,
   parsePriceFile,
@@ -124,60 +125,14 @@ describe("parsePriceFile version 2", () => {
 });
 
 describe("parsePriceFile version 2 for a provider listed by label", () => {
-  const bs = (cpus: number, usd: string, labels: string[], over: Record<string, unknown> = {}) =>
-    row({
-      labels,
-      price_usd: usd,
-      shape: { os: "linux", arch: "x64", cpus },
-      minimum_seconds: undefined,
-      increment_seconds: undefined,
-      ...over,
-    });
-
-  test("a row's labels price the rate each label parses to, per vCPU when that rate is", () => {
+  test("reads its prices by key, as listed prices, not onto the rates in code", () => {
     const body = file(
-      bs(2, "0.004", ["blacksmith-2vcpu-ubuntu-2404", "blacksmith-2vcpu-ubuntu-2204"]),
-      bs(4, "0.008", ["blacksmith-4vcpu-ubuntu-2404"]),
+      row({ labels: ["blacksmith-2vcpu-ubuntu-2404"], price_usd: "0.004" }),
+      row({ tier: "flex", labels: ["groundbox-nope"], price_usd: "0.002" }),
     );
-    expect(parsePriceFile("blacksmith", body)).toEqual([{ rate: "linux", usd: 0.002 }]);
-  });
-
-  test("rows that disagree on a rate in code leave it out", () => {
-    const body = file(
-      bs(2, "0.004", ["blacksmith-2vcpu-ubuntu-2404"]),
-      bs(4, "0.012", ["blacksmith-4vcpu-ubuntu-2404"]),
-      bs(2, "0.0025", ["blacksmith-2vcpu-ubuntu-2404-arm"], {
-        shape: { os: "linux", arch: "arm64", cpus: 2 },
-      }),
-    );
-    expect(parsePriceFile("blacksmith", body)).toEqual([{ rate: "arm", usd: 0.00125 }]);
-  });
-
-  test("a per-runner rate takes the row's machine price, and a label it can't parse is skipped", () => {
-    const body = file(
-      row({
-        tier: "flex",
-        labels: ["groundbox-flex-4vcpu", "groundbox-flex", "groundbox-nope"],
-        price_usd: "0.0035",
-      }),
-    );
-    expect(parsePriceFile("groundbox", body)).toEqual([
-      { rate: "groundbox-flex-4vcpu", usd: 0.0035 },
-    ]);
-  });
-
-  test("a row without labels prices no label job", () => {
-    expect(() => parsePriceFile("groundbox", file(row({ labels: undefined })))).toThrow(/no price/);
-  });
-
-  test("a dated row's labels price the rate from that day", () => {
-    const dated = file(
-      bs(2, "0.004", ["blacksmith-2vcpu-ubuntu-2404"]),
-      bs(2, "0.006", ["blacksmith-2vcpu-ubuntu-2404"], { from: "2027-01-01" }),
-    );
-    expect(parsePriceFile("blacksmith", dated)).toEqual([
-      { rate: "linux", usd: 0.002 },
-      { rate: "linux", usd: 0.003, from: "2027-01-01" },
+    expect(parsePriceFile("blacksmith", body).map((price) => price.rate)).toEqual([
+      "linux-x64-2cpu-8gib",
+      "linux-x64-2cpu-8gib-flex",
     ]);
   });
 });
@@ -216,8 +171,6 @@ describe("priceFileApi", () => {
   test("a Provider API file is priced from the file alone, by row key", () => {
     const body = withApi(row({ labels: undefined }));
     expect(parsePriceFile("mock", body).map((p) => p.rate)).toEqual(["linux-x64-2cpu-8gib"]);
-    // Without the api block, the provider is listed by label and its labels must be in code.
-    expect(() => parsePriceFile("mock", file(row()))).toThrow(/no price/);
   });
 
   test("a bad api block rejects the file", () => {
@@ -387,5 +340,36 @@ describe("listedLabelFor", () => {
     expect(listedLabelFor(prices, "macos", 1)).toBe("l-macos-arm64-6");
     expect(listedLabelFor(prices, "linux", 16)).toBe(null);
     expect(listedLabelFor(prices, "windows", 2)).toBe(null);
+  });
+});
+
+describe("listedRatePrices", () => {
+  test("lists each machine the last read lists, with every price read for it", () => {
+    const listed = (entry: Record<string, unknown>) => listedPrices(file(entry))![0]!;
+    const day = (d: string) => dayMs(d) + 6 * 3_600_000;
+    const old = listed(row({ price_usd: "0.002" }));
+    const now = listed(row({ price_usd: "0.003" }));
+    const next = listed(row({ price_usd: "0.004", from: "2027-01-01" }));
+    const gone = listed(size(4));
+    const prices = listedRatePrices({
+      readAt: day("2026-12-19"),
+      prices: [
+        { price: old, firstReadAt: day("2026-12-10"), lastReadAt: day("2026-12-18") },
+        { price: now, firstReadAt: day("2026-12-19"), lastReadAt: day("2026-12-19") },
+        { price: next, firstReadAt: day("2026-12-19"), lastReadAt: day("2026-12-19") },
+        { price: gone, firstReadAt: day("2026-12-10"), lastReadAt: day("2026-12-18") },
+      ],
+    });
+    expect(prices).toEqual([
+      {
+        rate: "linux-x64-2cpu-8gib",
+        per: "runner",
+        history: [
+          { usd: 0.002, from: "2026-12-10" },
+          { usd: 0.003, from: "2026-12-19" },
+          { usd: 0.004, from: "2027-01-01" },
+        ],
+      },
+    ]);
   });
 });
