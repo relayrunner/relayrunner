@@ -1,4 +1,4 @@
-// Providers that implement RelayRunner's Provider API v1: four endpoints under {base}/v1, called with a key the provider issued to RelayRunner's partner account. RelayRunner mints
+// Providers that implement RelayRunner's Provider API v1: four endpoints under the base URL it gives us (such as https://api.example.com/v1), called with a key the provider issued to RelayRunner's partner account. RelayRunner mints
 // the one-job runner and the provider starts a VM with it, like any sandbox provider, except the
 // account is RelayRunner's own rather than the workspace's: each workspace is an opaque `customer`
 // inside it.
@@ -108,7 +108,7 @@ export const LEASE_ID = /^lse-[0-9a-hjkmnp-tv-z]{26}$/;
  */
 export const newRequestId = (now = Date.now()) => `lse-${ulid(now)}`;
 
-/** The body of POST /v1/runners for one job. */
+/** The body of POST /runners for one job. */
 export function startBody(
   spec: SandboxSpec,
   requestId: string,
@@ -139,9 +139,6 @@ export function startBody(
 }
 
 type Fetch = typeof fetch;
-
-/** Every v1 path sits under {base}/v1; a base URL saved with /v1 on the end already has it. */
-export const v1Root = (baseUrl: string) => (baseUrl.endsWith("/v1") ? baseUrl : `${baseUrl}/v1`);
 
 // The most of a provider's answer RelayRunner reads: every answer in the guide is a few hundred
 // bytes, and a larger one is cut off (and then fails to parse) rather than held in memory.
@@ -216,7 +213,7 @@ export interface Accepted {
 }
 
 /**
- * What an answer to POST /v1/runners means to the Router. Any 200 or 202 is an acceptance: the
+ * What an answer to POST /runners means to the Router. Any 200 or 202 is an acceptance: the
  * provider names no rate, since RelayRunner prices the lease at the row it picked before asking.
  */
 export function startOutcome(
@@ -275,7 +272,7 @@ async function send(
   options: { body?: unknown; idempotencyKey?: string },
   signal: AbortSignal,
 ) {
-  const response = await fetcher(`${v1Root(account.baseUrl)}${path}`, {
+  const response = await fetcher(`${account.baseUrl}${path}`, {
     method,
     headers: {
       authorization: `Bearer ${account.key}`,
@@ -297,7 +294,7 @@ async function send(
 }
 
 /**
- * Calls POST /v1/runners, retrying once with the same Idempotency-Key when the first try times out or
+ * Calls POST /runners, retrying once with the same Idempotency-Key when the first try times out or
  * the connection drops, all inside START_BUDGET_MS.
  */
 export async function startRunner(

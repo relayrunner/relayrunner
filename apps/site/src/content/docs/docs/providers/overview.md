@@ -18,7 +18,7 @@ You can offer one or both. A service that does both shows up once in the dashboa
 | ------------------------- | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | **Who has the account**   | The customer, with you.                                                                   | RelayRunner, with you. The customer needs none.                                                    |
 | **Who pays you**          | The customer, on your plan, credits and discounts.                                        | RelayRunner, from a monthly invoice.                                                               |
-| **How a job reaches you** | The job's `runs-on` gets one of your labels, and your GitHub App picks it up.             | RelayRunner calls `POST /v1/runners` with a one-job JIT runner config.                             |
+| **How a job reaches you** | The job's `runs-on` gets one of your labels, and your GitHub App picks it up.             | RelayRunner calls `POST /runners` with a one-job JIT runner config.                                |
 | **What you build**        | Nothing new. Optionally, a read-only usage API so customers see what they paid.           | Four HTTPS endpoints: start, status, cancel and usage.                                             |
 | **What you publish**      | Your labels and list prices, in a [version 1 price file](/docs/providers/publish-prices). | Your rates, shapes and billing rules, in a [version 2 price file](/docs/providers/api#price-file). |
 | **Who starts the runner** | Your service, when GitHub sends your App the job.                                         | Your service, when RelayRunner calls your API.                                                     |
@@ -42,7 +42,7 @@ To start, [get listed](/docs/providers/get-listed) and [publish your prices](/do
 Here the account with you belongs to RelayRunner, and each job buys one machine from you. Any workspace can add your step the day you go live, and you send one invoice a month instead of billing each customer.
 
 1. A job's relay asks RelayRunner where to run it, and RelayRunner picks your step.
-2. RelayRunner prices the lease at the cheapest row of your price file that fits the shape the job needs, registers a one-job runner with GitHub, and calls `POST /v1/runners` with its JIT config and that shape.
+2. RelayRunner prices the lease at the cheapest row of your price file that fits the shape the job needs, registers a one-job runner with GitHub, and calls `POST /runners` with its JIT config and that shape.
 3. You answer `202` within 10 seconds and boot a machine that starts the runner.
 4. The runner takes the job and runs it. When it ends, you stop the machine.
 5. RelayRunner reads the lease's usage from your API and prices it at the row it picked in step 2.

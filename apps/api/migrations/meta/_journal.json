@@ -981,6 +981,13 @@
       "when": 1797562800000,
       "tag": "20261218030000_router_config",
       "breakpoints": true
+    },
+    {
+      "idx": 140,
+      "version": "6",
+      "when": 1797570000000,
+      "tag": "20261218170000_provider_api_base_url",
+      "breakpoints": true
     }
   ]
 }
