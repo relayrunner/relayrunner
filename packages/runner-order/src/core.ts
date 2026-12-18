@@ -119,8 +119,8 @@ export const FREE_MINUTES: Record<FreeMinutesProvider, number> = {
   checklane: 3_000,
   // Counted in 2-vCPU minutes too, while the account has credit. https://usejog.com/docs/runners/
   jog: 5_000,
-  // Its free tier, until its billing_usage connection says (free_tier_minutes_total).
-  // https://avrea.com/pricing
+  // Its $12 monthly credit, in minutes of its 2-vCPU Linux runner ($0.004), until its billing_usage
+  // connection says what's left. https://avrea.com/pricing
   avrea: 3_000,
 };
 

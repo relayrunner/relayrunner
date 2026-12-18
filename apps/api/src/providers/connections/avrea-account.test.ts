@@ -19,6 +19,18 @@ describe("freeMinutesOf", () => {
     ).toEqual({ total: 3000, used: 1200, periodStart: "2026-12-01T00:00:00.000Z" });
   });
 
+  test("counts the $12 credit left, in 2-vCPU minutes, over the minutes fields", () => {
+    expect(
+      freeMinutesOf({
+        free_tier_minutes_total: 3000,
+        free_tier_minutes_remaining: 2900,
+        // $4.80 of the $12 spent, some of it on bigger runners or Git Mirroring.
+        free_tier_cents_total: 1200,
+        free_tier_cents_remaining: "720",
+      }),
+    ).toEqual({ total: 3000, used: 1200, periodStart: null });
+  });
+
   test("never counts more used than the free tier, or less than none", () => {
     expect(
       freeMinutesOf({ free_tier_minutes_total: 3000, free_tier_minutes_remaining: 3200 })?.used,

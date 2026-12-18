@@ -1,11 +1,12 @@
-// Avrea's free-tier minutes, for the Router's Avrea step. A step with a minutes limit
-// (`limit.percent`) stops at a share of the free minutes Avrea itself says the organization has this
-// billing period (free_tier_minutes_total and free_tier_minutes_remaining on
-// GET /orgs/{id}/billing/current-usage, src/providers/connections/billing/avrea.ts).
+// Avrea's free tier, for the Router's Avrea step. Avrea's free tier is $12 of credit a month, which a
+// step with a minutes limit (`limit.percent`) counts as 3,000 2-vCPU minutes: it stops at a share of
+// the credit Avrea itself says is left this billing period (free_tier_cents_total and
+// free_tier_cents_remaining on GET /orgs/{id}/billing/current-usage,
+// src/providers/connections/billing/avrea.ts).
 //
 // The count is read with the workspace's Avrea connection right before the step takes a job, and
-// reused for a minute. Avrea's own number is the only one used: how it weights a bigger runner's
-// minute isn't published, so RelayRunner doesn't estimate one from the jobs it sees. Without a
+// reused for a minute. Avrea's own number is the only one used: the credit also pays for Git
+// Mirroring and other usage RelayRunner never sees, so it doesn't estimate one from jobs. Without a
 // connection, with a token Avrea refuses, or when the read fails, the step goes on taking jobs: a
 // missing number shouldn't stall CI.
 import { FREE_MINUTES } from "@relayrunner/runner-order";

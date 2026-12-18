@@ -143,15 +143,30 @@ export interface AvreaFreeMinutes {
   periodStart: string | null;
 }
 
-/** The free-tier minutes in an Avrea usage answer, or null when it doesn't say. */
+/**
+ * What one free minute is worth: a minute of Avrea's 2-vCPU Linux x86 runner, $0.004
+ * (https://avrea.com/pricing, checked 2026-12-18). Avrea's free tier is $12 of monthly credit,
+ * which current-usage also reports as 3,000 minutes, the credit at this rate.
+ */
+const FREE_MINUTE_CENTS = 0.4;
+
+/**
+ * The free tier in an Avrea usage answer, in 2-vCPU minutes, or null when it doesn't say. The tier
+ * is credit, spent by any usage at its own rate (a bigger runner, macOS, Git Mirroring), so the
+ * credit left (free_tier_cents_*) is what counts; the minutes fields are only read without it.
+ */
 export function freeMinutesOf(usage: AvreaCurrentUsage): AvreaFreeMinutes | null {
-  const total = num(usage.free_tier_minutes_total);
-  const left = num(usage.free_tier_minutes_remaining);
+  const cents = num(usage.free_tier_cents_total);
+  const centsLeft = num(usage.free_tier_cents_remaining);
+  const [total, left] =
+    cents !== null && centsLeft !== null && cents > 0
+      ? [cents / FREE_MINUTE_CENTS, centsLeft / FREE_MINUTE_CENTS]
+      : [num(usage.free_tier_minutes_total), num(usage.free_tier_minutes_remaining)];
   if (total === null || left === null || total <= 0) return null;
   const start = date(usage.period_start);
   return {
-    total,
-    used: Math.max(0, total - left),
+    total: Math.round(total),
+    used: Math.round(Math.min(total, Math.max(0, total - left))),
     periodStart: start ? start.toISOString() : null,
   };
 }

@@ -91,7 +91,7 @@ A Jog step can be capped at a share of Jog's 5,000 free minutes a month, counted
 
 ## Avrea's free minutes
 
-An Avrea step can be capped at a share of Avrea's free minutes this billing period, 3,000 on its free tier, such as 90%. Connect Avrea first, on its Connection tab (**Providers › Avrea › Connection**), with an organization service token made with `--billing-usage`. The Router then reads the free minutes Avrea reports right before it sends a job there, so the count is Avrea's own. Without a connection, or if Avrea stops accepting the token or can't be reached, an Avrea step takes every job it can, and the cap never blocks.
+An Avrea step can be capped at a share of Avrea's $12 monthly credit, such as 90%. The Router shows the credit as 3,000 minutes of Avrea's 2-vCPU Linux runner, so a bigger runner, or anything else the credit pays for, uses it faster. Connect Avrea first, on its Connection tab (**Providers › Avrea › Connection**), with an organization service token made with `--billing-usage`. The Router then reads the credit Avrea says is left right before it sends a job there, so the count is Avrea's own. Without a connection, or if Avrea stops accepting the token or can't be reached, an Avrea step takes every job it can, and the cap never blocks.
 
 ## Spend limits
 
