@@ -993,7 +993,14 @@
       "idx": 141,
       "version": "6",
       "when": 1797573600000,
-      "tag": "20261218180000_allowance_month",
+      "tag": "20261218180000_price_row_minute_units",
+      "breakpoints": true
+    },
+    {
+      "idx": 142,
+      "version": "6",
+      "when": 1797577200000,
+      "tag": "20261218190000_allowance_month",
       "breakpoints": true
     }
   ]

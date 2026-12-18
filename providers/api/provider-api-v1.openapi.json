@@ -5,7 +5,7 @@
   "info": {
     "title": "RelayRunner Provider API",
     "version": "1.0.0",
-    "description": "The four endpoints a runner provider implements to take GitHub Actions jobs from RelayRunner **on demand**: RelayRunner registers a one-job GitHub runner and sends you its JIT config, you start a machine with it and report usage, and you invoice RelayRunner monthly. The customer never needs an account with you.\n\nRead [Ways to work with RelayRunner](https://relayrunner.dev/docs/providers/overview) for how this differs from a listing on the customer's own account, and the [Provider API guide](https://relayrunner.dev/docs/providers/provider-api) for how to build it step by step. Your Provider API facts (`spec_version`, `usage_final_within_seconds`, `max_runtime_seconds`) live in the `api` block of your [price file](https://relayrunner.dev/docs/providers/api#price-file).\n\n## Conventions\n\n- **Auth.** Every call carries `Authorization: Bearer <key>`, a key you issue to RelayRunner's partner account. Answer `401 unauthenticated` to any other key.\n- **Times** are RFC 3339 in UTC, such as `2026-12-16T18:04:11Z`.\n- **Quantities and prices** are decimal strings with no sign or exponent and at most 12 decimals, such as `\"384\"` or `\"0.216\"`.\n- **Lease ids** are chosen by RelayRunner: `lse-` and a lowercase ULID. The start sends it as the `Idempotency-Key` too. Keep each lease id for 24 hours after its lease ends, and keep the lease and its usage readable for 90 days.\n- **Customers** are opaque, stable ids, one per RelayRunner workspace. Scope caches and limits by them. Never bill or key anything on the `github` object.\n- **JIT configs** are secrets: never log them, keep them after the runner starts, or send them back.\n- **Unknown fields.** Answer `400 invalid_request` to a request field you don't know. Name extra fields in your answers `x-<your id>-<name>`; RelayRunner ignores fields it doesn't know.\n- **Versions.** Your price file's `api.spec_version` names the version you speak. A minor version only adds optional fields or new values of open enums, so handle values you don't know. A new lease status, usage status, error code or `outcome` needs a new major version, which you can serve under its own base URL.\n\n## Errors\n\nEvery answer but a `2xx` carries an `Error` body. `outcome` is `failed` when nothing started and nothing is billed, or `unknown` when something may have started. `unavailable`, `timeout` and `provider_error` count against your health; the rest don't.\n\n| Code | Status | When |\n| --- | --- | --- |\n| `invalid_request` | 400 | The body or a field is wrong. |\n| `unauthenticated` | 401 | The key is missing or unknown. |\n| `quota_exceeded` | 402 | The customer or the partner account is over a limit. |\n| `forbidden` | 403 | The key can't do this. |\n| `not_found` | 404 | No such lease. Never for a `DELETE`. |\n| `conflict` | 409 | `key_reused` or `lease_cancelled`. |\n| `unsupported` | 422 | You don't offer this shape, image or rate. |\n| `rate_limited` | 429 | RelayRunner is calling too often. |\n| `provider_error` | 500 | Anything else on your side. |\n| `unavailable` | 503 | You have no capacity right now. |\n| `timeout` | 504 | You couldn't finish in time. |\n",
+    "description": "The four endpoints a runner provider implements to take GitHub Actions jobs from RelayRunner **on demand**: RelayRunner registers a one-job GitHub runner and sends you its JIT config, you start a machine with it and report usage, and you invoice RelayRunner monthly. The customer never needs an account with you.\n\nRead [Ways to work with RelayRunner](https://relayrunner.dev/docs/providers/overview) for how this differs from a listing on the customer's own account, and the [Provider API guide](https://relayrunner.dev/docs/providers/provider-api) for how to build it step by step. Your Provider API facts (`spec_version`, `usage_final_within_seconds`, `max_runtime_seconds`) live in the `api` block of your [price file](https://relayrunner.dev/docs/providers/api#price-file).\n\n## Conventions\n\n- **Auth.** Every call carries `Authorization: Bearer <key>`, a key you issue to RelayRunner's partner account. Answer `401 unauthenticated` to any other key.\n- **Times** are RFC 3339 in UTC, such as `2026-12-16T18:04:11Z`.\n- **Quantities and prices** are decimal strings with no sign or exponent and at most 12 decimals, such as `\"384\"` or `\"0.0036\"`.\n- **Lease ids** are chosen by RelayRunner: `lse-` and a lowercase ULID. The start sends it as the `Idempotency-Key` too. Keep each lease id for 24 hours after its lease ends, and keep the lease and its usage readable for 90 days.\n- **Customers** are opaque, stable ids, one per RelayRunner workspace. Scope caches and limits by them. Never bill or key anything on the `github` object.\n- **JIT configs** are secrets: never log them, keep them after the runner starts, or send them back.\n- **Unknown fields.** Answer `400 invalid_request` to a request field you don't know. Name extra fields in your answers `x-<your id>-<name>`; RelayRunner ignores fields it doesn't know.\n- **Versions.** Your price file's `api.spec_version` names the version you speak. A minor version only adds optional fields or new values of open enums, so handle values you don't know. A new lease status, usage status, error code or `outcome` needs a new major version, which you can serve under its own base URL.\n\n## Errors\n\nEvery answer but a `2xx` carries an `Error` body. `outcome` is `failed` when nothing started and nothing is billed, or `unknown` when something may have started. `unavailable`, `timeout` and `provider_error` count against your health; the rest don't.\n\n| Code | Status | When |\n| --- | --- | --- |\n| `invalid_request` | 400 | The body or a field is wrong. |\n| `unauthenticated` | 401 | The key is missing or unknown. |\n| `quota_exceeded` | 402 | The customer or the partner account is over a limit. |\n| `forbidden` | 403 | The key can't do this. |\n| `not_found` | 404 | No such lease. Never for a `DELETE`. |\n| `conflict` | 409 | `key_reused` or `lease_cancelled`. |\n| `unsupported` | 422 | You don't offer this shape, image or rate. |\n| `rate_limited` | 429 | RelayRunner is calling too often. |\n| `provider_error` | 500 | Anything else on your side. |\n| `unavailable` | 503 | You have no capacity right now. |\n| `timeout` | 504 | You couldn't finish in time. |\n",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
@@ -413,9 +413,15 @@
             "in": "query",
             "required": true,
             "schema": {
-              "type": "string",
-              "description": "Why RelayRunner cancels. Treat a value you don't know as not_needed. Open: a minor version can add values, so handle ones you don't know.",
-              "examples": ["not_online", "not_needed", "job_cancelled", "job_taken"]
+              "anyOf": [
+                {
+                  "enum": ["not_online", "not_needed", "job_cancelled", "job_taken"]
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "description": "Why RelayRunner cancels. Treat a value you don't know as not_needed. Open: a minor version can add values, so handle ones you don't know."
             }
           }
         ],
@@ -669,17 +675,29 @@
         "type": "object",
         "additionalProperties": false,
         "required": ["os", "arch"],
-        "description": "The machine the job needs. cpus, memory_gib and disk_gib are minimums: the machine needs at least that many. Serve it at the cheapest machine row of your price file whose shape fits.",
+        "description": "The machine the job needs. cpus, memory_gib and disk_gib are minimums: the machine needs at least that many. RelayRunner maps the job to the cheapest machine row of your price file whose shape fits, and a 202 agrees to serve the shape at that row's rate. A bigger machine is fine, but it's charged at the rate for the shape asked for.",
         "properties": {
           "os": {
-            "type": "string",
-            "description": "Operating system. Open: a minor version can add values, so handle ones you don't know.",
-            "examples": ["linux", "windows", "macos"]
+            "anyOf": [
+              {
+                "enum": ["linux", "windows", "macos"]
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Operating system. Open: a minor version can add values, so handle ones you don't know."
           },
           "arch": {
-            "type": "string",
-            "description": "CPU architecture. Open: a minor version can add values, so handle ones you don't know.",
-            "examples": ["x64", "arm64"]
+            "anyOf": [
+              {
+                "enum": ["x64", "arm64"]
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "CPU architecture. Open: a minor version can add values, so handle ones you don't know."
           },
           "image": {
             "type": "string",
@@ -743,9 +761,15 @@
         }
       },
       "Item": {
-        "type": "string",
-        "description": "What a rate prices. Open: a minor version can add values, so handle ones you don't know.",
-        "examples": ["machine", "cpu", "memory"]
+        "anyOf": [
+          {
+            "enum": ["machine", "cpu", "memory"]
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What a rate prices. Open: a minor version can add values, so handle ones you don't know."
       },
       "StartRequest": {
         "type": "object",
@@ -858,9 +882,10 @@
           "end_reason": {
             "anyOf": [
               {
-                "type": "string",
-                "description": "Why the lease ended. Open: a minor version can add values, so handle ones you don't know.",
-                "examples": ["completed", "max_runtime", "cancelled", "expired", "error"]
+                "enum": ["completed", "max_runtime", "cancelled", "expired", "error"]
+              },
+              {
+                "type": "string"
               },
               {
                 "type": "null"
@@ -904,9 +929,15 @@
             "description": "After your minimum and increment. \"0\" is a true zero."
           },
           "unit": {
-            "type": "string",
-            "description": "The unit the quantity counts. Open: a minor version can add values, so handle ones you don't know.",
-            "examples": ["machine_second", "vcpu_second", "gib_second"]
+            "anyOf": [
+              {
+                "enum": ["machine_second", "vcpu_second", "gib_second"]
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "The unit the quantity counts. Open: a minor version can add values, so handle ones you don't know."
           },
           "start": {
             "type": ["string", "null"],

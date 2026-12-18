@@ -102,8 +102,9 @@ export function readRows(prices: unknown[]): { rows: Row[]; broken: string[]; un
     if (extra.length)
       return unrouted.push(`${where}: unknown field ${extra.map((k) => `"${k}"`).join(", ")}`);
     const { rate, item, basis, unit, price_usd: usd, shape, scope, included, from } = entry;
-    const minimum = entry.minimum_seconds;
-    const increment = entry.increment_seconds;
+    // Left out, a row bills per second with no minimum.
+    const minimum = entry.minimum_seconds ?? 0;
+    const increment = entry.increment_seconds ?? 1;
     const problems: string[] = [];
     if (typeof rate !== "string" || !rate) problems.push("rate must be a non-empty string");
     if (typeof item !== "string" || !item) problems.push("item must be a string");

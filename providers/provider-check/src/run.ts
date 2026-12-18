@@ -8,6 +8,7 @@ import {
   RFC3339,
   START_BUDGET_MS,
   TERMINAL,
+  UNIT_SECONDS,
   newCustomer,
   newLeaseId,
 } from "./contract.ts";
@@ -34,7 +35,7 @@ function fits(row: Row, shape: Record<string, unknown>): boolean {
 }
 
 /** A row's price for one second of its unit, to compare rows priced per hour and per second. */
-const perSecond = (row: Row) => Number(row.priceUsd) / (row.unit.endsWith("_hour") ? 3600 : 1);
+const perSecond = (row: Row) => Number(row.priceUsd) / (UNIT_SECONDS[row.unit] ?? 1);
 
 /** The row RelayRunner prices a lease at: the cheapest routed machine row that fits the shape. */
 function cheapestFit(routed: Row[], shape: Record<string, unknown>): Row | null {

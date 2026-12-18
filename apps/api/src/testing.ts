@@ -192,8 +192,8 @@ export function archiveFields(name: "ci_jobs" | "ci_runs"): string[] {
 /** The mock provider's 2 vCPU price-file row (relayrunner/mock-provider src/rates.ts), as a lease is priced at it. */
 export const MOCK_PRICE = {
   rate: "mock-2vcpu-linux",
-  priceUsd: "0.216",
-  unit: "machine_hour",
+  priceUsd: "0.0036",
+  unit: "machine_minute",
   minimumSeconds: 60,
   incrementSeconds: 1,
 } as const satisfies LeasePrice;

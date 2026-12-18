@@ -5,8 +5,8 @@ const entry = {
   rate: "mock-2vcpu-linux",
   item: "machine",
   basis: "fixed",
-  unit: "machine_hour",
-  price_usd: "0.216",
+  unit: "machine_minute",
+  price_usd: "0.0036",
   shape: { os: "linux", arch: "x64", cpus: 2, memory_gib: 8 },
   minimum_seconds: 60,
   increment_seconds: 1,
@@ -22,7 +22,7 @@ describe("priceRowId", () => {
 
   it("is new for a changed row, or another provider's", async () => {
     const id = await priceRowId("mock", entry);
-    expect(await priceRowId("mock", { ...entry, price_usd: "0.24" })).not.toBe(id);
+    expect(await priceRowId("mock", { ...entry, price_usd: "0.004" })).not.toBe(id);
     expect(await priceRowId("mock", { ...entry, from: "2027-01-01" })).not.toBe(id);
     expect(await priceRowId("other", entry)).not.toBe(id);
   });
