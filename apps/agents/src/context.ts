@@ -39,11 +39,11 @@ export const repositoryArg = z
   .optional()
   .describe("A repository in the workspace, as owner/name, for its own runner order.");
 
-export const orderNameArg = z
+export const routerNameArg = z
   .string()
   .optional()
   .describe(
-    "A named runner order, such as 'lite': lowercase letters, digits and hyphens. Not with repository.",
+    "A router config's name, such as 'lite': lowercase letters, digits and hyphens. Not with repository.",
   );
 
 /** The item `query` names, by id or name (any case). NOT_FOUND names `listTool` to look in. */

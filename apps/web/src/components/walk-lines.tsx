@@ -17,7 +17,7 @@ export function WalkLines({ walk, runner }: { walk: RouteWalk; runner: string | 
       className="mt-1 grid gap-0.5 font-mono text-xs text-muted-foreground"
     >
       {/* The workspace's order needs no saying; a repo's own or a named one does. */}
-      {(walk.ownOrder || walk.orderName) && <li>{order}</li>}
+      {(walk.ownOrder || walk.router) && <li>{order}</li>}
       {lines.map((line, index) => (
         <li
           key={index}

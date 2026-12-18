@@ -6,12 +6,12 @@ import {
   preferFirst,
   type RelayInputs,
   type RunnerKey,
-  unknownOrderText,
+  unknownRouterText,
 } from "@relayrunner/runner-order";
 import { Recent } from "../recent.ts";
 import { accountUsage } from "../providers/minutes/actions-billing.ts";
 import { accountSpend } from "../providers/prices/provider-spend.ts";
-import { namedRunnerOrder, resolveRunnerOrder } from "../routing/runner-orders.ts";
+import { routerConfigOrder, resolveRunnerOrder } from "../routing/runner-orders.ts";
 import {
   blacksmithMinutes,
   type BlacksmithMinutes,
@@ -217,8 +217,8 @@ export interface PickedJob extends JobStarters, RelayInputs {
   // A shaped relay's platform and `cpus` input (RouteRequest).
   platform?: ShapePlatform;
   cpus?: number;
-  // The named runner order the relay asked for (RouteRequest.order).
-  order?: string;
+  // The router config the relay asked for (RouteRequest.router).
+  router?: string;
   // Only this kind of machine may take the job: set on a job that waits for (or is re-run on) a
   // Self-hosted step narrowed to personal or shared runners, so it keeps to that step's machines.
   machineRunners?: MachineRunners;
@@ -544,7 +544,7 @@ export class Router extends DurableObject<Env> {
         )
         .where(eq(schema.workspace.id, job.workspaceId))
         .limit(1),
-      routingOrder(db, job.workspaceId, job.repositoryId, job.order),
+      routingOrder(db, job.workspaceId, job.repositoryId, job.router),
       // Jobs already waiting get a free slot before this one can.
       this.drain(),
       // A relay that routes several jobs counts once, on its first leg (RouteRequest.uncounted).
@@ -553,15 +553,15 @@ export class Router extends DurableObject<Env> {
       freeOnGitHub(job) ? NO_REFUSAL : this.githubRefusal(job.installationId),
       this.spendLimits(),
     ]);
-    // A relay that asks for an order the workspace doesn't have fails rather than walk another:
-    // the named order may be there to keep its jobs off steps the others have.
+    // A relay that asks for a router config the workspace doesn't have fails rather than walk
+    // another order: the config may be there to keep its jobs off steps the others have.
     if ("missing" in resolved)
       return {
         runner: null,
-        reason: `${NO_RUNNER}: ${unknownOrderText(resolved.missing)}`,
+        reason: `${NO_RUNNER}: ${unknownRouterText(resolved.missing)}`,
         skipped: [],
         notInOrder: [],
-        orderName: resolved.missing,
+        router: resolved.missing,
       };
     const { order, scope } = resolved;
     const ordered = retryOrder(preferFirst(order, job.first), job.retry);
@@ -649,7 +649,7 @@ export class Router extends DurableObject<Env> {
         : {
             ...walked,
             ...(scope === "repository" && { ownOrder: true as const }),
-            ...(resolved.name && { orderName: resolved.name }),
+            ...(resolved.name && { router: resolved.name }),
           };
     if (decision.runner !== null && decision.step === "boat") this.boatStarts.took();
     if (refusal.gate === "trial" && decision.runner !== null && decision.step === "github")
@@ -1969,10 +1969,10 @@ export class Router extends DurableObject<Env> {
     ]);
     if (!pick || !repo) return null;
     // A re-run keeps to the kind of machine the order its pick walked takes now, when it takes only
-    // one: the named order its relay asked for, else the usual one. A named order removed since
+    // one: its relay's router config's, else the usual one. A router config removed since
     // takes any.
-    const order = pick.orderName
-      ? (await namedRunnerOrder(db, queued.workspaceId, pick.orderName))?.order
+    const order = pick.router
+      ? (await routerConfigOrder(db, queued.workspaceId, pick.router))?.order
       : usual.order;
     const machineRunners = order && orderMachineRunners(order);
     const rerun: Rerun = {
@@ -2242,7 +2242,7 @@ function logDecision(job: PickedJob, decision: RouteDecision, decideMs: number) 
           : undefined,
     skipped: decision.skipped.map(({ key, reason }) => `${key}:${reason}`),
     ownOrder: Boolean(decision.ownOrder),
-    ...(decision.orderName && { orderName: decision.orderName }),
+    ...(decision.router && { router: decision.router }),
     retry: Boolean(job.retry),
     private: job.private,
     size: job.size,

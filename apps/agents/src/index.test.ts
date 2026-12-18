@@ -210,7 +210,7 @@ describe("mcp server", () => {
     ).toEqual([
       "send_feedback",
       "set_runner_order",
-      "remove_runner_order",
+      "remove_router_config",
       "reset_provider_spend",
       "disconnect_provider",
       "use_workspace_order",
@@ -657,8 +657,8 @@ describe("mcp server", () => {
       steps: [{ key: "machine" }],
     });
     await call("use_workspace_order", { repository: "acme/api" });
-    await call("set_runner_order", { name: "lite", version: "new", steps: [{ key: "github" }] });
-    await call("remove_runner_order", { name: "lite" });
+    await call("set_runner_order", { router: "lite", version: "new", steps: [{ key: "github" }] });
+    await call("remove_router_config", { router: "lite" });
     await call("set_job_size", { job: 7, first: null });
     await call("set_retries", { enabled: true });
     const paused = await call("pause_runner", { runner: "mac" });
@@ -669,8 +669,8 @@ describe("mcp server", () => {
       "PUT /api/workspaces/w1/runner-order",
       "PUT /api/workspaces/w1/runner-order?repo=acme%2Fapi",
       "DELETE /api/workspaces/w1/runner-order?repo=acme%2Fapi",
-      "PUT /api/workspaces/w1/runner-order?name=lite",
-      "DELETE /api/workspaces/w1/runner-order?name=lite",
+      "PUT /api/workspaces/w1/runner-order?router=lite",
+      "DELETE /api/workspaces/w1/runner-order?router=lite",
       "PUT /api/workspaces/w1/auto-jobs/7",
       "PUT /api/workspaces/w1/retry-settings",
       "POST /api/machines/m1/pause @w1",

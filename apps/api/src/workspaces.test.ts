@@ -123,7 +123,7 @@ describe("runner order", () => {
       isDefault: true,
       version: "default",
       ownOrders: [],
-      namedOrders: [],
+      routerConfigs: [],
     });
   });
 
@@ -149,7 +149,7 @@ describe("runner order", () => {
       isDefault: false,
       version: body.version,
       ownOrders: [],
-      namedOrders: [],
+      routerConfigs: [],
     });
     const row = await env.DB.prepare("select runner_order from workspace where id = ?")
       .bind(workspace.id)
@@ -571,7 +571,7 @@ describe("skipping runners that stop picking up jobs", () => {
         "insert into repo_runner_order (workspace_id, repository_id, repository, runner_order, updated_at) values (?, 7, 'acme/app', ?, ?)",
       ).bind(id, JSON.stringify({ steps: [{ key: "machine" }, { key: "depot" }] }), now),
       env.DB.prepare(
-        "insert into named_runner_order (workspace_id, name, runner_order, updated_at) values (?, 'lite', ?, ?)",
+        "insert into router_config (workspace_id, name, runner_order, updated_at) values (?, 'lite', ?, ?)",
       ).bind(id, JSON.stringify({ steps: [{ key: "depot" }, { key: "github" }] }), now),
       env.DB.prepare(
         "insert into auto_job (workspace_id, repository_id, repository, workflow_path, relay_job, first, last_seen_at) values (?, 7, 'acme/app', 'ci.yml', 'relay-test', 'depot', ?)",
@@ -590,7 +590,7 @@ describe("skipping runners that stop picking up jobs", () => {
       orders: [
         { repository: null, steps: 2, lastOn: false },
         { repository: "acme/app", steps: 1, lastOn: false },
-        { repository: null, name: "lite", steps: 1, lastOn: false },
+        { repository: null, router: "lite", steps: 1, lastOn: false },
       ],
       firstJobs: 1,
       pinnedJobs: [{ repository: "acme/app", workflow: null, job: "relay-build", only: true }],
@@ -615,7 +615,7 @@ describe("skipping runners that stop picking up jobs", () => {
       .bind(id)
       .first<{ runner_order: string }>();
     expect(JSON.parse(repoOrder!.runner_order)).toEqual({ steps: [{ key: "machine" }] });
-    expect(await (await request(`${id}/runner-order?name=lite`, jar)).json()).toMatchObject({
+    expect(await (await request(`${id}/runner-order?router=lite`, jar)).json()).toMatchObject({
       order: { steps: [{ key: "github" }] },
     });
     const first = await env.DB.prepare(
@@ -638,7 +638,7 @@ describe("skipping runners that stop picking up jobs", () => {
     expect(JSON.parse(logged!.data)).toMatchObject({
       provider: "depot",
       orders: [null, "acme/app"],
-      names: ["lite"],
+      routers: ["lite"],
       firstJobs: 1,
       account: false,
     });

@@ -106,20 +106,20 @@ jobs:
 - Auto sizes are Linux x64 unless the relay sets `os` or `arch`.
 - **Linux jobs run Ubuntu 24.04** on every provider, GitHub included (`ubuntu-24.04`, not `ubuntu-latest`, which is 26.04), so a job gets the same image wherever it lands. For 26.04, name the label in the relay.
 
-## Which runner order
+## Which router config
 
-| Input   | Default         | What it is                                                                                                              |
-| ------- | --------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `order` | the usual order | One of your workspace's [named orders](/docs/concepts/runner-order#named-orders), such as `lite`, for this job to walk. |
+| Input    | Default         | What it is                                                                                                          |
+| -------- | --------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `router` | the usual order | One of your workspace's [router configs](/docs/concepts/runner-order#router-configs), such as `lite`, for this job. |
 
 ```yaml
 with:
-  order: lite
+  router: lite
 ```
 
-- **The job walks that order** instead of its repo's own or the workspace's.
-- **An order the workspace doesn't have fails the relay** with the reason, rather than send the job somewhere the named order was meant to keep it from.
-- **A job under `jobs` can set its own `order`.** Otherwise it uses the relay's.
+- **The job walks that config's order** instead of its repo's own or the workspace's.
+- **A config the workspace doesn't have fails the relay** with the reason, rather than send the job somewhere the config was meant to keep it from.
+- **A job under `jobs` can set its own `router`.** Otherwise it uses the relay's.
 - **Needs relay 1.7.0 or later.**
 
 ## Several jobs from one relay
