@@ -317,6 +317,7 @@ export const OPS_ACTIONS = {
         amountCents,
         operatorId,
         key,
+        reason: args.reason,
       });
       if (!granted)
         throw new AppError("INVALID_REQUEST", { message: "This grant was already applied." });

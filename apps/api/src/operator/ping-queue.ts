@@ -50,6 +50,8 @@ export type OperatorPingMessage =
       totalRouted: number;
       jobs: number;
     }
+  // An operator granted balance credit (grant-credit.ts). Pinged for every workspace, ours too.
+  | { kind: "credit_granted"; creditId: string; reason: string }
   // Already written, for an uninstall: its workspace is gone by the time the consumer runs.
   | { kind: "text"; text: string };
 

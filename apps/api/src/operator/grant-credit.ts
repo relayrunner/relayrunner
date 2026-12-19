@@ -6,6 +6,7 @@ import { AppError } from "@relayrunner/errors";
 import { schema, type Db } from "../db/index.ts";
 import { readBalance } from "../balance.ts";
 import { log } from "../log.ts";
+import { enqueueOperatorPing } from "./ping-queue.ts";
 
 /** balance_credit.source for an operator's grant. */
 export const GRANT_SOURCE = "grant";
@@ -43,11 +44,18 @@ export async function grantTarget(db: Db, workspaceId: string) {
 
 /**
  * Writes the grant once per `key`: the ops action keys it by its confirm token, so confirming the
- * same preview twice adds the credit once. Answers whether it wrote it.
+ * same preview twice adds the credit once. Answers whether it wrote it, and pings the ops Slack
+ * when it did.
  */
 export async function writeGrant(
   db: Db,
-  grant: { workspaceId: string; amountCents: number; operatorId: string; key: string },
+  grant: {
+    workspaceId: string;
+    amountCents: number;
+    operatorId: string;
+    key: string;
+    reason: string;
+  },
 ): Promise<boolean> {
   const { accountId } = await grantTarget(db, grant.workspaceId);
   const table = schema.balanceCredit;
@@ -65,14 +73,16 @@ export async function writeGrant(
     })
     .onConflictDoNothing({ target: table.idempotencyKey })
     .returning({ id: table.id });
-  const granted = inserted.length > 0;
-  if (granted)
-    log.info("balance.granted", "an operator granted balance credit", {
-      workspaceId: grant.workspaceId,
-      userId: grant.operatorId,
-      amountCents: grant.amountCents,
-    });
-  return granted;
+  const [row] = inserted;
+  if (!row) return false;
+  log.info("balance.granted", "an operator granted balance credit", {
+    workspaceId: grant.workspaceId,
+    userId: grant.operatorId,
+    amountCents: grant.amountCents,
+  });
+  // Every grant goes to the ops Slack, so the other operators see it.
+  await enqueueOperatorPing({ kind: "credit_granted", creditId: row.id, reason: grant.reason });
+  return true;
 }
 
 /** The workspace's balance and its latest credits, for Admin › Workspaces' detail page. */
