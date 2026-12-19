@@ -8,7 +8,7 @@
 // (src/routing/api-provider-pick.ts) and a ProviderRunner watches it after
 // (src/durable-objects/provider-runner.ts), charging a runner that took its job from its final usage
 // (src/receipts.ts). Both call the provider through its adapter (src/sandboxes/provider-adapters.ts);
-// the HTTP calls themselves are apiAdapter (src/sandboxes/provider-api-adapter.ts).
+// the HTTP calls themselves are providerApiAdapter (providers/adapter/provider-api.ts).
 import {
   cheapestFit,
   type MachinePrice,
@@ -31,8 +31,10 @@ import {
   leaseCancelled,
   type StartResult,
 } from "@relayrunner/provider-adapter";
-import { apiAdapter } from "./provider-api-adapter.ts";
+import { providerApiAdapter } from "@relayrunner/provider-adapter/provider-api";
 import type { SandboxAdapter, SandboxFailure, SandboxSpec } from "./adapter.ts";
+
+const apiAdapter = providerApiAdapter();
 
 export type {
   CancelReason,
@@ -204,7 +206,7 @@ export async function providerLeasePrice(
 }
 
 /** An adapter for one Provider API provider (src/sandboxes/adapter.ts). */
-export function providerApiAdapter(id: SandboxProviderId): SandboxAdapter<ProviderApiAccount> {
+export function providerApiSandbox(id: SandboxProviderId): SandboxAdapter<ProviderApiAccount> {
   return {
     id,
     // Every workspace can use it once the provider is configured: RelayRunner's partner account
@@ -215,7 +217,7 @@ export function providerApiAdapter(id: SandboxProviderId): SandboxAdapter<Provid
     // No local cap: the ProviderRunner asks the provider when GitHub queues the job, and it says full with a 429
     // (src/routing/api-provider-pick.ts).
     limit: async (db, workspaceId, env) =>
-      (await providerApiAdapter(id).connected(db, workspaceId, env))
+      (await providerApiSandbox(id).connected(db, workspaceId, env))
         ? Number.POSITIVE_INFINITY
         : null,
     account: async (env, db, workspaceId) => {

@@ -173,6 +173,9 @@ importers:
       '@relayrunner/provider-adapter':
         specifier: workspace:*
         version: link:../../providers/adapter
+      '@relayrunner/provider-catalog':
+        specifier: workspace:*
+        version: link:../../providers/catalog
       '@relayrunner/providers':
         specifier: workspace:*
         version: link:../../packages/providers
@@ -550,6 +553,10 @@ importers:
   providers/api: {}
 
   providers/catalog:
+    dependencies:
+      '@relayrunner/provider-adapter':
+        specifier: workspace:*
+        version: link:../adapter
     devDependencies:
       zod:
         specifier: 'catalog:'

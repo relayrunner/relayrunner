@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Env } from "../env.ts";
 import type { SandboxSpec } from "./adapter.ts";
-import { startAnswer } from "./provider-api-adapter.ts";
+import { startAnswer } from "@relayrunner/provider-adapter/provider-api";
 import {
   customerId,
   LEASE_ID,

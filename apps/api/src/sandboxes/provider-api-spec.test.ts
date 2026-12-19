@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { finalUsage } from "../receipts.ts";
 import type { SandboxSpec } from "./adapter.ts";
 import type { Usage as RunnerUsage } from "@relayrunner/provider-adapter";
-import { apiError, leaseBody, startAnswer } from "./provider-api-adapter.ts";
+import { apiError, leaseBody, startAnswer } from "@relayrunner/provider-adapter/provider-api";
 import { leaseFor, newRequestId } from "./provider-api.ts";
 
 // The machine-readable spec we hand providers lives in providers/api, and the site publishes it at

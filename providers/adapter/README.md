@@ -13,11 +13,12 @@ The types are the Provider API v1 contract's, so the Router and the ledger can't
 
 ## Two ways in
 
-- **Implement the Provider API.** RelayRunner already has the adapter for its own spec, in [`apps/api/src/sandboxes/provider-api-adapter.ts`](../../apps/api/src/sandboxes/provider-api-adapter.ts). You write no adapter. The mock provider works this way.
+- **Implement the Provider API.** The adapter for that spec is here, in [`provider-api.ts`](provider-api.ts). Your catalog folder's `adapter.ts` is just `export default providerApiAdapter()`, like [the mock's](../catalog/mock/adapter.ts).
 - **Write an adapter.** If you already have an API for starting machines, implement `ProviderAdapter` against your own endpoints. Translate the lease into your request, and your answers and errors back into these types. An adapter gets an `AdapterContext` (`fetch` and a clock) and nothing else from RelayRunner: no database, no Worker bindings.
 
 ## Files
 
 - [`index.ts`](index.ts): the interface and its types (`@relayrunner/provider-adapter`).
+- [`provider-api.ts`](provider-api.ts): the shared adapter for providers that implement the Provider API (`@relayrunner/provider-adapter/provider-api`).
 
-`apps/api/src/sandboxes/provider-adapters.ts` lists which adapter each provider uses.
+Each provider's adapter is its catalog folder's `adapter.ts` ([`providers/catalog/<id>/adapter.ts`](../catalog)).

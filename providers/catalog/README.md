@@ -1,8 +1,8 @@
 # Provider catalog
 
-Everything RelayRunner knows about a runner cloud, one folder per provider. To see what's defined for Blacksmith, open [`blacksmith/`](blacksmith). To add a provider, add a folder.
+Everything RelayRunner knows about a provider, one folder per provider. To see what's defined for Blacksmith, open [`blacksmith/`](blacksmith). To add a provider, add a folder.
 
-Every runner cloud lives here. GitHub's own runners, RelayRunner's Cloudflare Container, Modal and the mock provider stay in code in [`packages/providers`](../../packages/providers), since they aren't runner clouds a contributor adds.
+A folder is a runner cloud (jobs reach it by its `runs-on` labels, `routing` in `provider.json`), a provider RelayRunner starts compute on through an `adapter.ts`, or both. `ls */adapter.ts` lists every provider RelayRunner can start compute on. GitHub's own runners, RelayRunner's Cloudflare Container and Modal stay in code in [`packages/providers`](../../packages/providers) for now.
 
 ## A provider's folder
 
@@ -14,6 +14,15 @@ Every runner cloud lives here. GitHub's own runners, RelayRunner's Cloudflare Co
 | `plans.json`    | The plans it sells for GitHub Actions: fee, what's included, limits, free minutes, trial. Optional.                                             | Manifest |
 | `labels.ts`     | How a runs-on label turns into a rate and size. Code, because labels have images and bare names a list can't hold.                              | Code     |
 | `price-page.ts` | How the daily price check reads its pricing page, for a provider that doesn't publish a price file. Optional.                                   | Code     |
+| `adapter.ts`    | How RelayRunner starts, watches, cancels and reads usage for a runner (the [adapter interface](../adapter)). Only for compute providers.        | Code     |
+
+`runners.json` and `labels.ts` are for runner clouds, and a folder without `routing` has neither.
+
+## Adapters
+
+`adapter.ts` default-exports a `ProviderAdapter`. A provider that implements the [Provider API](../api) writes two lines, like [`mock/adapter.ts`](mock/adapter.ts): `export default providerApiAdapter()`. A provider with its own API implements the four calls against it. `generate` lists every `adapter.ts` in [`adapters.ts`](adapters.ts), which only the API imports, so adapter code never reaches the dashboard or site.
+
+Code in this folder imports only other `providers/*` packages and npm packages, never `apps/` or `packages/` (a lint rule checks). The API runs adapters and `labels.ts`, so they're reviewed like API code.
 
 Each manifest names its JSON Schema in `$schema`, so your editor checks it as you type. The schemas are written from [`schema/schema.ts`](schema/schema.ts).
 

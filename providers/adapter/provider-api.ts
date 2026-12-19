@@ -1,7 +1,8 @@
-// The adapter (@relayrunner/provider-adapter) for providers that implement RelayRunner's own
-// Provider API v1 (providers/api): four endpoints under the base URL the provider gives RelayRunner,
-// called with the key it issued to RelayRunner's partner account. It only fits providers that speak
-// that spec; a provider with an API of its own gets an adapter of its own.
+// The adapter for providers that implement RelayRunner's own Provider API v1 (providers/api): four
+// endpoints under the base URL the provider gives RelayRunner, called with the key it issued to
+// RelayRunner's partner account. Every provider that speaks the spec uses it; its catalog folder's
+// adapter.ts is just `export default providerApiAdapter()`. A provider with an API of its own
+// writes an adapter of its own instead.
 import {
   type AdapterContext,
   ERROR_CODES,
@@ -10,7 +11,7 @@ import {
   type Refusal,
   type StartResult,
   type Usage,
-} from "@relayrunner/provider-adapter";
+} from "./index.ts";
 
 /** Where a Provider API provider is and the key RelayRunner calls it with. */
 export interface ApiAccount {
@@ -171,7 +172,7 @@ async function call(
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-export const apiAdapter: ProviderAdapter<ApiAccount> = {
+const apiAdapter: ProviderAdapter<ApiAccount> = {
   // POST /runners, retried once with the same Idempotency-Key when the first try times out or the
   // connection drops, all inside START_BUDGET_MS.
   async start(ctx, account, lease) {
@@ -233,3 +234,6 @@ export const apiAdapter: ProviderAdapter<ApiAccount> = {
     return usage as Usage;
   },
 };
+
+/** The adapter for a provider that implements the Provider API. */
+export const providerApiAdapter = (): ProviderAdapter<ApiAccount> => apiAdapter;

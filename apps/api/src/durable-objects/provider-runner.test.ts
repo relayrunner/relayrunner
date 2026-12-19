@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { asc, eq } from "drizzle-orm";
-import { startAnswer } from "../sandboxes/provider-api-adapter.ts";
+import { startAnswer } from "@relayrunner/provider-adapter/provider-api";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { COST_BASIS, USAGE_TYPE } from "../ingest/job-cost.ts";

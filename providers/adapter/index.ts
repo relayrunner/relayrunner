@@ -1,17 +1,17 @@
 // The interface between RelayRunner's routing and a provider's compute. RelayRunner owns everything
 // on the GitHub side and the money: it picks the job, mints the one-job runner, prices and holds the
 // lease, watches the job and settles the purchase from the usage the adapter reports
-// (apps/api/src/durable-objects/provider-runner.ts). An adapter only turns five calls into the
+// (apps/api/src/durable-objects/provider-runner.ts). An adapter only turns four calls into the
 // provider's own API.
 //
 // Each adapter calls its own provider's API however that API works; what they share is what they
-// hand back. A provider that implements RelayRunner's Provider API v1 (providers/api) needs no
-// adapter of its own: RelayRunner already has one for that spec
-// (apps/api/src/sandboxes/provider-api-adapter.ts). Either way the lifecycle, the refusals and the
+// hand back. A provider that implements RelayRunner's Provider API v1 (providers/api) writes no
+// adapter code: its catalog folder's adapter.ts is the shared one for that spec, providerApiAdapter()
+// (provider-api.ts). Either way the lifecycle, the refusals and the
 // usage lines are the v1 contract's, so the Router and the ledger can't tell them apart.
 //
 // An adapter only sees what's in this file: no database, no Worker bindings, nothing from
-// apps/api. That's what lets it live in the open next to the provider's manifests.
+// apps/api. That's what lets it live in the provider's catalog folder (providers/catalog/<id>/).
 
 /** What an adapter can reach. RelayRunner sets the timeouts; the adapter just calls `fetch`. */
 export interface AdapterContext {
