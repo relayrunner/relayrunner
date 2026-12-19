@@ -122,6 +122,7 @@ async function topUpRows(
       id: credit.id,
       amountMicros: credit.amountMicros,
       createdAt: credit.createdAt,
+      source: credit.source,
       name: schema.user.name,
       image: schema.user.image,
     })
@@ -140,6 +141,7 @@ async function topUpRows(
     id: row.id,
     createdAt: row.createdAt.toISOString(),
     amountMicros: row.amountMicros,
+    auto: row.source === "auto_top_up",
     createdBy: row.name === null ? null : { name: row.name, image: row.image },
   }));
 }

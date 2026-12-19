@@ -148,6 +148,16 @@ describe("crediting a top-up", () => {
       lowFor: [],
       minTopUpUsd: 1,
       maxTopUpUsd: 500,
+      autoTopUp: {
+        enabled: false,
+        thresholdUsd: 10,
+        amountUsd: 25,
+        maxThresholdUsd: 1000,
+        card: null,
+        failure: null,
+        monthUsd: 0,
+        monthMaxUsd: 1000,
+      },
     });
     const ledger = (await (
       await testing.call(env, "/balance/ledger", cookie)
@@ -161,6 +171,7 @@ describe("crediting a top-up", () => {
           createdAt: expect.any(String),
           amountMicros: 25_000_000,
           balanceAfterMicros: 25_000_000,
+          auto: false,
           createdBy: { name: user.name, image: user.image ?? null },
         },
       ],
