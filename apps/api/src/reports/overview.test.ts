@@ -1,9 +1,13 @@
 import type { OverviewReport } from "@relayrunner/api-types";
 import { BASE_BOOK } from "@relayrunner/providers";
 import { beforeAll, describe, expect, test } from "vitest";
+import { sql } from "drizzle-orm";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import { histogramOf, histogramPercentile } from "../ingest/job-histogram.ts";
+import { runJobRollup } from "../ingest/job-rollup.ts";
 import * as testing from "../testing.ts";
+import { DAY_MS, HOUR_MS, utcDay } from "../time.ts";
 
 let env: Env;
 
@@ -13,6 +17,9 @@ beforeAll(async () => {
 
 let jobIds = 990_000;
 const COMPLETED = Date.now() - 3_600_000;
+
+// The median the report gives one job time: the middle of its histogram bucket.
+const median = (ms: number) => Math.round(histogramPercentile(histogramOf([ms]), 0.5)!);
 
 type Timing = typeof schema.jobTiming.$inferInsert;
 
@@ -112,8 +119,8 @@ describe("overview", () => {
     expect(report.totals).toMatchObject({
       jobs: 6,
       failed: 1,
-      runP50Ms: 120_000,
-      waitP50Ms: 10_000,
+      runP50Ms: median(120_000),
+      waitP50Ms: median(10_000),
       minutes: 12,
     });
     expect(report.totals.cost).toBeCloseTo(0.036 + imported + 0.008, 2);
@@ -139,6 +146,72 @@ describe("overview", () => {
     expect(report.jobs[0]).toMatchObject({ job: "test", workflow: "CI", runs: 2, avgMs: 120_000 });
     expect(report.jobs[0]!.cost).toBeCloseTo(0.024, 2);
     expect(report.jobs.map((job) => job.job)).toContain("deploy");
+  });
+
+  test("reads the same from the built rollup as from job_timing", async () => {
+    const installationId = 8412;
+    const { db, cookie } = await setUp("overview-rollup", installationId, 813);
+    const now = Date.now();
+    // Noon UTC two and three days ago: hours and days the rollup has built once it's caught up.
+    const days = [2, 3].map((ago) => utcDay(now) - ago * DAY_MS + 12 * HOUR_MS);
+    for (const [i, at] of days.entries())
+      for (const job of [
+        timing(installationId, { name: "test (node 22)", repositoryId: 813 }),
+        timing(installationId, { name: "lint", repositoryId: 813, conclusion: "failure" }),
+        timing(installationId, {
+          name: "build",
+          repositoryId: 813,
+          labels: ["blacksmith-4vcpu-ubuntu-2404"],
+          usageType: 2,
+          provider: "blacksmith",
+          costMicros: null,
+          costBasis: null,
+        }),
+      ])
+        await db.insert(schema.jobTiming).values({
+          ...job,
+          queuedAt: new Date(at - (i + 3) * 60_000),
+          startedAt: new Date(at - (i + 2) * 60_000),
+          completedAt: new Date(at),
+        });
+
+    const read = async () => {
+      const from = utcDay(now) - 7 * DAY_MS;
+      const res = await testing.call(
+        env,
+        `/overview?from=${from}&to=${now}&origin=${from}`,
+        cookie,
+      );
+      expect(res.status).toBe(200);
+      return (await res.json()) as OverviewReport;
+    };
+    const fromJobs = await read();
+    expect(fromJobs.totals.jobs).toBe(6);
+
+    // Built from four days back, it reads the same.
+    await db.insert(schema.jobRollupState).values({
+      installationId,
+      builtThrough: new Date(utcDay(now) - 4 * DAY_MS),
+      detailBuiltThrough: new Date(utcDay(now) - 4 * DAY_MS),
+    });
+    while (await runJobRollup(db, installationId, now));
+    expect(await db.$count(schema.jobDetailDay, sql`installation_id = ${installationId}`)).toBe(6);
+    expect(await read()).toEqual(fromJobs);
+
+    // A job written to a built day counts before the day is built again.
+    const late = timing(installationId, { name: "lint", repositoryId: 813 });
+    await db.insert(schema.jobTiming).values({ ...late, completedAt: new Date(days[0]!) });
+    await db
+      .update(schema.jobRollupState)
+      .set({ dirtyDays: [utcDay(days[0]!)] })
+      .where(sql`installation_id = ${installationId}`);
+    const dirty = await read();
+    expect(dirty.totals.jobs).toBe(7);
+    await runJobRollup(db, installationId, now);
+
+    // Once it is, the jobs can go: every row comes from the rollup.
+    await db.run(sql`delete from job_timing where installation_id = ${installationId}`);
+    expect(await read()).toEqual(dirty);
   });
 
   test("is behind the overview flag", async () => {

@@ -10,9 +10,9 @@ import { loadPage, pageQuery, usePageReport } from "@/lib/query";
 import { type RangeSearch, rangeSearch, useSetSearch } from "@/lib/search-params";
 import { type RangeOptions, rangePhrase, type TimeRange, trendPhrase } from "@/lib/time-range";
 
-// As far back as the API keeps single jobs (RAW_RETENTION_DAYS).
+// As far back as the API's job rollup keeps hours (JOB_ROLLUP_HOURLY_DAYS).
 const RANGES: RangeOptions = {
-  presets: ["7d", "14d", "30d", "week", "lastweek", "month", "lastmonth"],
+  presets: ["7d", "14d", "30d", "90d", "week", "lastweek", "month", "lastmonth"],
 };
 const ranges = rangeSearch(RANGES, "30d");
 const overviewQuery = (range: TimeRange) =>

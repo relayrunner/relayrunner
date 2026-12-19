@@ -74,6 +74,8 @@ type Key = Pick<typeof hourly.$inferSelect, (typeof KEYS)[number] | (typeof SAMP
 type Histograms = Record<(typeof HISTOGRAMS)[number], Histogram>;
 /** A row of either level: the key, `at` (the hour or the day, epoch ms) and its measures. */
 type RollupRow = Key & { installationId: number; at: number } & Counts & Histograms;
+/** A job_rollup_hour or job_rollup_day row, with `at` for its hour or day (epoch ms). */
+export type JobRollupRow = RollupRow;
 type Head = Omit<RollupRow, keyof Counts | keyof Histograms>;
 
 const keyOf = (row: Head) =>
@@ -111,14 +113,15 @@ function sumRows(rows: RollupRow[], at: (row: RollupRow) => number = (row) => ro
 }
 
 const FIELDS = [...SAMPLE, ...COUNTERS, ...HISTOGRAMS] as const;
-const HOURLY: Level<RollupRow> = {
+/** job_rollup_hour and job_rollup_day, for the writer and the reader (src/reports/job-rollup-read.ts). */
+export const HOURLY: Level<RollupRow> = {
   table: hourly,
   at: hourly.hour,
   atField: "hour",
   keys: KEYS,
   fields: FIELDS,
 };
-const DAILY: Level<RollupRow> = {
+export const DAILY: Level<RollupRow> = {
   table: daily,
   at: daily.day,
   atField: "day",
@@ -137,7 +140,7 @@ const times = (list: string | null) => (list ? list.split(",").map(Number) : [])
  * them per hour and job_timing's runner columns, and lists each group's times, which are counted
  * into histograms here. Reads job_timing_installation_idx and each job's pick by key.
  */
-async function jobRollupRows(
+export async function jobRollupRows(
   db: Db,
   installationId: number,
   from: number,

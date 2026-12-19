@@ -2,13 +2,14 @@
 // job and queue times and spend a bar at a time, what the same jobs would have cost on GitHub-hosted
 // runners, which providers ran them, and the jobs that cost the most.
 //
-// Spend is each job's stored cost (src/ingest/job-cost.ts). A job with none, such as one the run
-// history import read (src/ingest/run-history.ts), is priced here at its runner's rate, as the
-// Providers page prices it.
+// Read from the shared job rollup (src/reports/job-rollup-read.ts): the bars, totals, comparison
+// and providers from its hour rows, so bars start at the reader's own midnight, and the top jobs
+// from job_detail_day. Only jobs a runner ran count (ran = 1). Percentiles come from the rollup's
+// histograms, within about 5%.
 //
-// Database cost: two statements over one range of job_timing_installation_idx, three with a trend.
-// One groups by bar and runner, the other by job and runner, with each group's run and queue times
-// concatenated so the percentiles are exact, as provider-trends.ts does.
+// Spend is each job's stored cost (src/ingest/job-cost.ts). A job with none, such as one the run
+// history import read (src/ingest/run-history.ts), is priced here at its runner's rate for the hour
+// or day it ran, as the Providers page prices it.
 import {
   GITHUB_LABELS,
   githubMatch,
@@ -26,68 +27,39 @@ import type {
   OverviewSkipReason,
   OverviewTotals,
 } from "@relayrunner/api-types";
-import { sql } from "drizzle-orm";
-import { type Db, schema } from "../db/index.ts";
+import type { Db } from "../db/index.ts";
+import { addHistogram, type Histogram, histogramPercentile } from "../ingest/job-histogram.ts";
 import { loadWorkspacePriceBook } from "../providers/prices/prices.ts";
-import { environmentFor } from "./environments.ts";
-import {
-  BILLED_MINUTES,
-  DURATION_MS,
-  FAILED,
-  matrixName,
-  OK,
-  WAIT_MS,
-  windowWhere,
-} from "./job-sql.ts";
-import { quantile } from "./job-times.ts";
-import { labelProviders, minuteRate, PUBLIC } from "./provider-report.ts";
-import { jobOs, pricePeriods } from "./runner-rates.ts";
+import { environmentFor, MACHINE } from "./environments.ts";
+import { readJobDetail, readJobRollup, rollupReachesBack } from "./job-rollup-read.ts";
+import { labelProviders, minuteRate } from "./provider-report.ts";
+import { jobOs } from "./runner-rates.ts";
 import {
   type Buckets,
   bucketStarts,
-  hasTrend,
   type ReportWindow,
   type Window,
   windowDays,
 } from "./report-window.ts";
 
-const table = schema.jobTiming;
-const repo = schema.githubRepository;
-
 /** The jobs that cost the most, at most this many. */
 export const TOP_JOBS = 5;
+
 const MICROS = 1_000_000;
 
-/** One runner's jobs in a group: the columns its cost and its GitHub comparison read. */
+/** A rollup row's runner and spend: what its cost and its GitHub comparison read. */
 interface RunnerRow {
+  // The rollup's runner key (environmentFor) and a sample of its jobs' labels and runner group.
+  runner: string;
   labels: string;
-  runner_group_name: string | null;
-  on_machine: number;
-  provider: string | null;
+  runnerGroupName: string;
+  provider: string;
   public: number;
-  jobs: number;
-  minutes: number;
-  cost_micros: number | null;
-  /** The billed minutes of jobs with no stored cost. */
-  unpriced_minutes: number;
+  roundedMinutes: number;
+  costMicros: number;
+  unpricedMinutes: number;
 }
 
-interface BucketRow extends RunnerRow {
-  bucket: number;
-  failed: number;
-  runs: string | null;
-  waits: string | null;
-}
-
-interface JobRow extends RunnerRow {
-  period: number;
-  repository: string;
-  workflow: string | null;
-  name: string;
-  run_ms: number;
-}
-
-const numbers = (list: string | null) => (list ? list.split(",").map(Number) : []);
 const usd = (value: number) => Math.round(value * 100) / 100;
 
 /** What a runner row's jobs cost, and what they would have cost on GitHub-hosted runners. */
@@ -105,17 +77,17 @@ function pricer(book: PriceBook) {
   const providerOf = labelProviders();
   return (row: RunnerRow, at: number): Priced => {
     const labels = JSON.parse(row.labels) as string[];
-    const provider = row.on_machine
+    const group = row.runnerGroupName || null;
+    const provider = row.runner.startsWith(MACHINE)
       ? "machine"
-      : (row.provider ?? providerOf(row.labels, row.runner_group_name));
+      : row.provider || providerOf(row.labels, group);
     const isPrivate = row.public ? false : null;
-    const rate =
-      provider === "machine" ? 0 : minuteRate(book, labels, row.runner_group_name, isPrivate, at);
-    const cost = Number(row.cost_micros ?? 0) / MICROS + Number(row.unpriced_minutes) * rate;
+    const rate = provider === "machine" ? 0 : minuteRate(book, labels, group, isPrivate, at);
+    const cost = row.costMicros / MICROS + row.unpricedMinutes * rate;
     const base = { provider, cost, github: null, system: null };
     if (provider === "machine") return { ...base, skipped: "machine" };
 
-    const env = environmentFor(labels, row.runner_group_name, null);
+    const env = environmentFor(labels, group, null);
     const label = labelOfEnvironment(env.key);
     if (provider === "github") {
       // The same runner on both sides. A larger runner's label may not name its rate.
@@ -131,9 +103,18 @@ function pricer(book: PriceBook) {
     // GitHub's standard runners are free in public repos; its larger runners never are.
     const standard = match === "macos" || Object.hasOwn(GITHUB_LABELS, match);
     const githubRate = row.public && standard ? 0 : (book.usd("github", match, at) ?? 0);
-    return { ...base, github: Number(row.minutes) * githubRate, system, skipped: null };
+    return { ...base, github: row.roundedMinutes * githubRate, system, skipped: null };
   };
 }
+
+/** A rollup row of jobs that ran, as the bars read it. */
+type HourRow = RunnerRow & {
+  at: number;
+  jobs: number;
+  failed: number;
+  okRunHist: Histogram;
+  waitHist: Histogram;
+};
 
 /** A bar's or the range's sums, before percentiles. */
 interface Sums {
@@ -143,8 +124,8 @@ interface Sums {
   cost: number;
   compared: number | null;
   github: number | null;
-  runs: number[];
-  waits: number[];
+  runs: Histogram;
+  waits: Histogram;
 }
 
 const emptySums = (): Sums => ({
@@ -154,33 +135,37 @@ const emptySums = (): Sums => ({
   cost: 0,
   compared: null,
   github: null,
-  runs: [],
-  waits: [],
+  runs: {},
+  waits: {},
 });
 
-function add(sums: Sums, row: BucketRow, priced: Priced) {
-  sums.jobs += Number(row.jobs);
-  sums.failed += Number(row.failed);
-  sums.minutes += Number(row.minutes);
+function add(sums: Sums, row: HourRow, priced: Priced) {
+  sums.jobs += row.jobs;
+  sums.failed += row.failed;
+  sums.minutes += row.roundedMinutes;
   sums.cost += priced.cost;
   if (priced.github !== null) {
     sums.compared = (sums.compared ?? 0) + priced.cost;
     sums.github = (sums.github ?? 0) + priced.github;
   }
-  for (const value of numbers(row.runs)) sums.runs.push(value);
-  for (const value of numbers(row.waits)) sums.waits.push(value);
+  addHistogram(sums.runs, row.okRunHist);
+  addHistogram(sums.waits, row.waitHist);
+}
+
+// A percentile in whole ms: the middle of the histogram bucket it lands in.
+function percentile(histogram: Histogram, p: number) {
+  const ms = histogramPercentile(histogram, p);
+  return ms === null ? null : Math.round(ms);
 }
 
 function totalsOf(sums: Sums): OverviewTotals {
-  const runs = sums.runs.toSorted((a, b) => a - b);
-  const waits = sums.waits.filter((wait) => wait >= 0).toSorted((a, b) => a - b);
   return {
     jobs: sums.jobs,
     failed: sums.failed,
-    runP50Ms: quantile(runs, 0.5),
-    runP90Ms: quantile(runs, 0.9),
-    waitP50Ms: quantile(waits, 0.5),
-    waitP90Ms: quantile(waits, 0.9),
+    runP50Ms: percentile(sums.runs, 0.5),
+    runP90Ms: percentile(sums.runs, 0.9),
+    waitP50Ms: percentile(sums.waits, 0.5),
+    waitP90Ms: percentile(sums.waits, 0.9),
     minutes: sums.minutes,
     cost: usd(sums.cost),
     comparedCost: sums.compared === null ? null : usd(sums.compared),
@@ -188,123 +173,112 @@ function totalsOf(sums: Sums): OverviewTotals {
   };
 }
 
-// The runner columns both statements group by, and their sums.
-const RUNNER_COLUMNS = sql`${table.labels} as labels, ${table.runnerGroupName} as runner_group_name,
-  ${table.machineId} is not null as on_machine, ${table.provider} as provider, ${PUBLIC} as public,
-  count(*) as jobs, sum(${BILLED_MINUTES}) as minutes, sum(${table.costMicros}) as cost_micros,
-  sum(case when ${table.costMicros} is null then ${BILLED_MINUTES} else 0 end) as unpriced_minutes`;
-const RUNNER_GROUPING = sql`${table.labels}, ${table.runnerGroupName}, ${table.machineId} is not null,
-  ${table.provider}, ${PUBLIC}`;
-
-/** `window`'s jobs a bar at a time, by runner. */
-function bucketRows(db: Db, workspaceId: string, window: Window, { bucketMs, origin }: Buckets) {
-  return db.all<BucketRow>(sql`
-    select cast((${table.completedAt} - ${origin}) / ${bucketMs} as integer) as bucket,
-      ${RUNNER_COLUMNS}, sum(${FAILED}) as failed,
-      group_concat(case when ${OK} then ${DURATION_MS} end) as runs,
-      group_concat(${WAIT_MS}) as waits
-    from ${table} left join ${repo} on ${repo.id} = ${table.repositoryId}
-    where ${windowWhere(workspaceId, new Date(window.from), window.to)}
-    group by 1, ${RUNNER_GROUPING}`);
+/** The installation's rollup rows of jobs that ran in `window`. */
+async function ranRows(db: Db, installationId: number, { from, to }: Window, now: number) {
+  return (await readJobRollup(db, installationId, from, to, now)).filter((row) => row.ran === 1);
 }
 
-/** The window's totals, for the trend: the same sums with one bar. */
-async function windowTotals(db: Db, workspaceId: string, window: Window, book: PriceBook) {
-  const rows = await bucketRows(db, workspaceId, window, {
-    origin: window.from,
-    bucketMs: window.to - window.from + 1,
-  });
+/** The window's totals, for the trend. */
+async function windowTotals(
+  db: Db,
+  installationId: number,
+  window: Window,
+  book: PriceBook,
+  now: number,
+) {
   const price = pricer(book);
   const sums = emptySums();
-  for (const row of rows) add(sums, row, price(row, window.from));
+  for (const row of await ranRows(db, installationId, window, now))
+    add(sums, row, price(row, row.at));
   return totalsOf(sums);
 }
 
 export async function overviewReport(
   db: Db,
   workspaceId: string,
+  installationId: number | null,
   window: ReportWindow,
   buckets: Buckets,
   now = Date.now(),
 ): Promise<OverviewReport> {
-  const book = await loadWorkspacePriceBook(db, { workspaceId }, now);
-  const prices = pricePeriods(book, table.completedAt, window.from, window.to);
-  const [rows, jobRows, prior] = await Promise.all([
-    bucketRows(db, workspaceId, window, buckets),
-    db.all<JobRow>(sql`
-      select ${prices.period} as period, ${table.repositoryFullName} as repository,
-        ${table.workflowName} as workflow, ${table.name} as name, ${RUNNER_COLUMNS},
-        sum(${DURATION_MS}) as run_ms
-      from ${table} left join ${repo} on ${repo.id} = ${table.repositoryId}
-      where ${windowWhere(workspaceId, new Date(window.from), window.to)}
-      group by ${sql.join([...prices.groupBy, table.repositoryFullName, table.workflowName, table.name], sql`, `)},
-        ${RUNNER_GROUPING}`),
-    hasTrend(window, now) ? windowTotals(db, workspaceId, window.prior, book) : null,
-  ]);
-
   const starts = bucketStarts(window, buckets);
   const bars = starts.map(emptySums);
   const total = emptySums();
-  const price = pricer(book);
   const providers = new Map<string, OverviewProvider>();
   const systems = new Map<RunnerPlatform, OverviewComparison["systems"][number]>();
   const skipped = new Map<OverviewSkipReason, OverviewComparison["skipped"][number]>();
-  for (const row of rows) {
-    const i = Math.min(starts.length - 1, Math.max(0, Number(row.bucket)));
-    // Priced at the bar's start: a price change inside a day moves a day's jobs, at most.
-    const priced = price(row, starts[i]!);
-    add(bars[i]!, row, priced);
-    add(total, row, priced);
-    const jobs = Number(row.jobs);
-    const provider = providers.get(priced.provider) ?? {
-      provider: priced.provider,
-      jobs: 0,
-      minutes: 0,
-      cost: 0,
-    };
-    provider.jobs += jobs;
-    provider.minutes += Number(row.minutes);
-    provider.cost += priced.cost;
-    providers.set(priced.provider, provider);
-    if (priced.skipped) {
-      const reason = priced.skipped;
-      const skip = skipped.get(reason) ?? { reason, jobs: 0, cost: 0 };
-      skip.jobs += jobs;
-      skip.cost += priced.cost;
-      skipped.set(reason, skip);
-    } else if (priced.system && priced.github !== null) {
-      const system = systems.get(priced.system) ?? {
-        system: priced.system,
+  const byJob = new Map<string, OverviewJob & { runMs: number }>();
+  let prior: OverviewTotals | null = null;
+
+  if (installationId !== null) {
+    const book = await loadWorkspacePriceBook(db, { workspaceId }, now);
+    const price = pricer(book);
+    const [rows, detail, reach] = await Promise.all([
+      ranRows(db, installationId, window, now),
+      readJobDetail(db, installationId, window.from, window.to),
+      rollupReachesBack(db, installationId, now),
+    ]);
+    if (window.prior.from >= reach)
+      prior = await windowTotals(db, installationId, window.prior, book, now);
+
+    for (const row of rows) {
+      const i = Math.min(
+        starts.length - 1,
+        Math.max(0, Math.floor((row.at - buckets.origin) / buckets.bucketMs)),
+      );
+      const priced = price(row, row.at);
+      add(bars[i]!, row, priced);
+      add(total, row, priced);
+      const provider = providers.get(priced.provider) ?? {
+        provider: priced.provider,
         jobs: 0,
+        minutes: 0,
         cost: 0,
-        githubCost: 0,
       };
-      system.jobs += jobs;
-      system.cost += priced.cost;
-      system.githubCost += priced.github;
-      systems.set(priced.system, system);
+      provider.jobs += row.jobs;
+      provider.minutes += row.roundedMinutes;
+      provider.cost += priced.cost;
+      providers.set(priced.provider, provider);
+      if (priced.skipped) {
+        const reason = priced.skipped;
+        const skip = skipped.get(reason) ?? { reason, jobs: 0, cost: 0 };
+        skip.jobs += row.jobs;
+        skip.cost += priced.cost;
+        skipped.set(reason, skip);
+      } else if (priced.system && priced.github !== null) {
+        const system = systems.get(priced.system) ?? {
+          system: priced.system,
+          jobs: 0,
+          cost: 0,
+          githubCost: 0,
+        };
+        system.jobs += row.jobs;
+        system.cost += priced.cost;
+        system.githubCost += priced.github;
+        systems.set(priced.system, system);
+      }
+    }
+
+    for (const row of detail) {
+      // A day's least busy jobs, summed past job_detail_day's cap: in no job of their own.
+      if (row.repositoryId === 0 && !row.job) continue;
+      const key = JSON.stringify([row.repositoryId, row.workflow, row.job]);
+      const entry = byJob.get(key) ?? {
+        repository: row.repository,
+        workflow: row.workflow,
+        job: row.job,
+        runs: 0,
+        avgMs: 0,
+        cost: 0,
+        runMs: 0,
+      };
+      entry.runs += row.jobs;
+      entry.runMs += row.runMs;
+      entry.cost += price(row, row.at).cost;
+      byJob.set(key, entry);
     }
   }
 
-  const byJob = new Map<string, OverviewJob & { runMs: number }>();
-  for (const row of jobRows) {
-    const priced = price(row, prices.at(Number(row.period)));
-    const job = matrixName(row.name) ?? row.name;
-    const key = JSON.stringify([row.repository, row.workflow, job]);
-    const entry = byJob.get(key) ?? {
-      repository: row.repository,
-      workflow: row.workflow ?? "",
-      job,
-      runs: 0,
-      avgMs: 0,
-      cost: 0,
-      runMs: 0,
-    };
-    entry.runs += Number(row.jobs);
-    entry.runMs += Number(row.run_ms);
-    entry.cost += priced.cost;
-    byJob.set(key, entry);
-  }
   const jobs = [...byJob.values()]
     .sort((a, b) => b.cost - a.cost || b.runs - a.runs)
     .slice(0, TOP_JOBS)
