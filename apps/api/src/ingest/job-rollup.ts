@@ -1,7 +1,7 @@
 /**
  * The shared job rollup (job_rollup_hour, job_rollup_day and job_rollup_state in src/db/schema.ts):
- * every finished job that wasn't skipped and isn't a pick, summed per installation, UTC hour, runner,
- * route step and whether a runner ran it, with histograms of run and wait times
+ * every finished job that wasn't skipped and isn't a pick, summed per installation, UTC hour, runner
+ * environment (environmentFor), route step and whether a runner ran it, with histograms of run and wait times
  * (src/ingest/job-histogram.ts).
  *
  * Each installation's rows are built by its `job-rollup` installation task, queued hourly by
@@ -13,9 +13,12 @@
  *    starts at the oldest day job_timing holds whole, so this is the backfill). Otherwise it is the
  *    hours since built_through, plus the ROLLUP_REBUILD_HOURS before it again for jobs that finish
  *    a little late.
- * 2. Builds one dirty day again (src/ingest/job-rollup-dirty.ts): a day whose jobs changed after it
- *    was built.
- * 3. Moves the oldest day of hours older than JOB_ROLLUP_HOURLY_DAYS into job_rollup_day.
+ * 2. Builds the next whole UTC day of job_detail_day (src/ingest/job-detail.ts), the same jobs per
+ *    repo, workflow and job, a little behind the hours.
+ * 3. Builds one dirty day again (src/ingest/job-rollup-dirty.ts), at both grains: a day whose jobs
+ *    changed after it was built.
+ * 4. Moves the oldest day of hours older than JOB_ROLLUP_HOURLY_DAYS into job_rollup_day, and
+ *    deletes job_detail_day's days past JOB_DETAIL_DAYS.
  *
  * job_rollup_day outlives the installation (src/db/schema.ts): jobRollupFlush writes everything the
  * rollup would hold into it, for the batch that deletes the installation.
@@ -28,22 +31,25 @@ import { sql } from "drizzle-orm";
 import { type Db, createDb, isMissingTable, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { enqueueInstallationTasks } from "../github/installation-queue.ts";
-import {
-  BILLED_MINUTES,
-  DURATION_MS,
-  FAILED,
-  OK,
-  PICK,
-  RAN_ON_RUNNER,
-  RUNNER_FAILED,
-  WAIT_MS,
-} from "../reports/job-sql.ts";
+import { DURATION_MS, OK, PICK, WAIT_MS } from "../reports/job-sql.ts";
+import { environmentFor } from "../reports/environments.ts";
 import { jobRoutingPick } from "../reports/routed-jobs.ts";
-import { SHORT_JOB_SECONDS } from "../reports/runner-rates.ts";
 import { DAY_MS, HOUR_MS, utcDay } from "../time.ts";
-import { COST_BASIS } from "./job-cost.ts";
 import { addHistogram, type Histogram, histogramOf } from "./job-histogram.ts";
+import { purgeJobDetail, rebuildJobDetail } from "./job-detail.ts";
 import { oldestRollupDay, ROLLUP_REBUILD_HOURS } from "./job-rollup-dirty.ts";
+import {
+  COUNTER_COLUMNS,
+  COUNTERS,
+  type Counts,
+  countsOf,
+  labelsOf,
+  type Level,
+  QUEUED,
+  RAN,
+  replaceRows,
+  selectRows,
+} from "./job-rollup-rows.ts";
 
 const hourly = schema.jobRollupHour;
 const daily = schema.jobRollupDay;
@@ -59,80 +65,72 @@ const SPREAD_SECONDS = 20 * 60;
 // installation at once (after a deploy) reads job_timing over about an hour instead of in a burst
 // that holds up webhook writes. D1 runs one query at a time.
 const CATCH_UP_DELAY_SECONDS = 60;
-// Statements per D1 batch. Each row's statement binds about 30 values, under D1's 100 per statement.
-const BATCH = 50;
-
-const KEYS = [
-  "labels",
-  "runnerGroupName",
-  "machineId",
-  "provider",
-  "usageType",
-  "public",
-  "step",
-  "ran",
-] as const;
-const COUNTERS = [
-  "jobs",
-  "succeeded",
-  "failed",
-  "cancelled",
-  "runnerFailures",
-  "shortJobs",
-  "runMs",
-  "roundedMinutes",
-  "shortRoundedMinutes",
-  "waitMs",
-  "waitedJobs",
-  "costMicros",
-  "includedMicros",
-  "costedJobs",
-  "estimatedJobs",
-  "unpricedMinutes",
-] as const;
+const KEYS = ["runner", "provider", "usageType", "public", "step", "ran"] as const;
 const HISTOGRAMS = ["okRunHist", "otherRunHist", "waitHist"] as const;
+// A row's representative runner, outside the key (src/db/schema.ts).
+const SAMPLE = ["labels", "runnerGroupName"] as const;
 
-type Key = Pick<typeof hourly.$inferSelect, (typeof KEYS)[number]>;
-type Counts = Record<(typeof COUNTERS)[number], number>;
+type Key = Pick<typeof hourly.$inferSelect, (typeof KEYS)[number] | (typeof SAMPLE)[number]>;
 type Histograms = Record<(typeof HISTOGRAMS)[number], Histogram>;
 /** A row of either level: the key, `at` (the hour or the day, epoch ms) and its measures. */
 type RollupRow = Key & { installationId: number; at: number } & Counts & Histograms;
+/** A job_rollup_hour or job_rollup_day row, with `at` for its hour or day (epoch ms). */
+export type JobRollupRow = RollupRow;
+type Head = Omit<RollupRow, keyof Counts | keyof Histograms>;
 
-const keyOf = (row: Omit<RollupRow, keyof Counts | keyof Histograms>) =>
+const keyOf = (row: Head) =>
   JSON.stringify([row.installationId, row.at, ...KEYS.map((key) => row[key])]);
 
-const emptyRow = (key: Omit<RollupRow, keyof Counts | keyof Histograms>): RollupRow => ({
-  ...key,
+const emptyRow = (head: Head): RollupRow => ({
+  ...head,
   ...(Object.fromEntries(COUNTERS.map((c) => [c, 0])) as Counts),
   okRunHist: {},
   otherRunHist: {},
   waitHist: {},
 });
 
-function addRow(into: RollupRow, from: Counts & Histograms) {
+const sampleOf = (row: Key) => JSON.stringify(SAMPLE.map((field) => row[field]));
+
+// Adds `from` into `into`, which keeps the lower of the two samples, so a row's sample doesn't
+// depend on the order its jobs were read in.
+function addRow(into: RollupRow, from: RollupRow) {
   for (const counter of COUNTERS) into[counter] += from[counter];
   for (const histogram of HISTOGRAMS) addHistogram(into[histogram], from[histogram]);
+  if (sampleOf(from) < sampleOf(into)) for (const field of SAMPLE) into[field] = from[field];
 }
 
-// The same measures and histograms. JSON.stringify writes a histogram's integer keys in order.
-const sameMeasures = (a: RollupRow, b: RollupRow) =>
-  COUNTERS.every((c) => a[c] === b[c]) &&
-  HISTOGRAMS.every((h) => JSON.stringify(a[h]) === JSON.stringify(b[h]));
+// Rows summed per key, at the time `at` gives each.
+function sumRows(rows: RollupRow[], at: (row: RollupRow) => number = (row) => row.at) {
+  const sums = new Map<string, RollupRow>();
+  for (const row of rows) {
+    const head = { ...row, at: at(row) };
+    const id = keyOf(head);
+    const sum = sums.get(id) ?? emptyRow(head);
+    addRow(sum, row);
+    sums.set(id, sum);
+  }
+  return [...sums.values()];
+}
+
+const FIELDS = [...SAMPLE, ...COUNTERS, ...HISTOGRAMS] as const;
+/** job_rollup_hour and job_rollup_day, for the writer and the reader (src/reports/job-rollup-read.ts). */
+export const HOURLY: Level<RollupRow> = {
+  table: hourly,
+  at: hourly.hour,
+  atField: "hour",
+  keys: KEYS,
+  fields: FIELDS,
+};
+export const DAILY: Level<RollupRow> = {
+  table: daily,
+  at: daily.day,
+  atField: "day",
+  keys: KEYS,
+  fields: FIELDS,
+};
 
 // Hour rows summed per UTC day.
-function toDays(rows: RollupRow[]) {
-  const days = new Map<string, RollupRow>();
-  for (const row of rows) {
-    const key = { installationId: row.installationId, at: utcDay(row.at), ...pickKey(row) };
-    const id = keyOf(key);
-    const sum = days.get(id) ?? emptyRow(key);
-    addRow(sum, row);
-    days.set(id, sum);
-  }
-  return [...days.values()];
-}
-
-const pickKey = (row: Key): Key => Object.fromEntries(KEYS.map((key) => [key, row[key]])) as Key;
+const toDays = (rows: RollupRow[]) => sumRows(rows, (row) => utcDay(row.at));
 
 // group_concat's list of ms values, as numbers.
 const times = (list: string | null) => (list ? list.split(",").map(Number) : []);
@@ -142,7 +140,7 @@ const times = (list: string | null) => (list ? list.split(",").map(Number) : [])
  * them per hour and job_timing's runner columns, and lists each group's times, which are counted
  * into histograms here. Reads job_timing_installation_idx and each job's pick by key.
  */
-async function jobRollupRows(
+export async function jobRollupRows(
   db: Db,
   installationId: number,
   from: number,
@@ -150,13 +148,10 @@ async function jobRollupRows(
 ): Promise<RollupRow[]> {
   const t = schema.jobTiming;
   const repo = schema.githubRepository;
-  const ran = sql`(${RAN_ON_RUNNER})`;
-  const ranFor = (value: unknown) => sql`case when ${ran} then ${value} else 0 end`;
-  const isShort = sql`(${DURATION_MS} < ${SHORT_JOB_SECONDS * 1000})`;
-  const queued = sql`${t.queuedAt} is not null`;
   const groups = await db.all<
-    Key &
+    Omit<Key, "runner"> &
       Counts & {
+        machineId: string;
         hour: number;
         okRuns: string | null;
         otherRuns: string | null;
@@ -171,28 +166,11 @@ async function jobRollupRows(
       coalesce(${t.usageType}, 0) as usageType,
       coalesce(${repo.private} = 0, 0) as public,
       case when rd.id is null then '' else coalesce(rd.step, 'unknown') end as step,
-      ${ran} as ran,
-      count(*) as jobs,
-      sum(${OK}) as succeeded,
-      sum(${FAILED}) as failed,
-      sum(not ${OK} and not ${FAILED}) as cancelled,
-      coalesce(sum(${RUNNER_FAILED}), 0) as runnerFailures,
-      sum(${ranFor(isShort)}) as shortJobs,
-      sum(${ranFor(DURATION_MS)}) as runMs,
-      sum(${ranFor(BILLED_MINUTES)}) as roundedMinutes,
-      sum(${ranFor(sql`case when ${isShort} then ${BILLED_MINUTES} else 0 end`)})
-        as shortRoundedMinutes,
-      sum(case when ${ran} and ${queued} then max(0, ${WAIT_MS}) else 0 end) as waitMs,
-      sum(${ran} and ${queued}) as waitedJobs,
-      coalesce(sum(${t.costMicros}), 0) as costMicros,
-      coalesce(sum(${t.includedMicros}), 0) as includedMicros,
-      count(${t.costMicros}) as costedJobs,
-      sum(coalesce(${t.costBasis} = ${COST_BASIS.estimated}, 0)) as estimatedJobs,
-      sum(case when ${ran} and ${t.costMicros} is null then ${BILLED_MINUTES} else 0 end)
-        as unpricedMinutes,
-      group_concat(case when ${ran} and ${OK} then ${DURATION_MS} end) as okRuns,
-      group_concat(case when ${ran} and not ${OK} then ${DURATION_MS} end) as otherRuns,
-      group_concat(case when ${ran} and ${queued} then max(0, ${WAIT_MS}) end) as waits
+      ${RAN} as ran,
+      ${COUNTER_COLUMNS},
+      group_concat(case when ${RAN} and ${OK} then ${DURATION_MS} end) as okRuns,
+      group_concat(case when ${RAN} and not ${OK} then ${DURATION_MS} end) as otherRuns,
+      group_concat(case when ${RAN} and ${QUEUED} then max(0, ${WAIT_MS}) end) as waits
     from ${t}
       left join ${repo} on ${repo.id} = ${t.repositoryId}
       left join route_decision as rd on rd.id = ${jobRoutingPick}
@@ -200,100 +178,30 @@ async function jobRollupRows(
       and ${t.completedAt} >= ${from} and ${t.completedAt} < ${to}
       and coalesce(${t.conclusion}, '') <> 'skipped' and not ${PICK}
     group by 1, 2, 3, 4, 5, 6, 7, 8, 9`);
-  return groups.map((group) => {
-    const row = emptyRow({
+  // Groups whose labels differ can share a runner (each machine-routed job has its own labels):
+  // summed into one row per runner here.
+  return sumRows(
+    groups.map((group) => ({
       installationId,
       at: Number(group.hour),
-      ...(Object.fromEntries(KEYS.map((key) => [key, group[key]])) as Key),
+      runner: environmentFor(
+        labelsOf(group.labels),
+        group.runnerGroupName || null,
+        group.machineId || null,
+      ).key,
+      labels: group.labels,
+      runnerGroupName: group.runnerGroupName,
+      provider: group.provider,
       usageType: Number(group.usageType),
       public: Number(group.public),
+      step: group.step,
       ran: Number(group.ran),
-    });
-    addRow(row, {
-      ...(Object.fromEntries(COUNTERS.map((c) => [c, Number(group[c] ?? 0)])) as Counts),
+      ...countsOf(group),
       okRunHist: histogramOf(times(group.okRuns)),
       otherRunHist: histogramOf(times(group.otherRuns)),
       waitHist: histogramOf(times(group.waits)),
-    });
-    return row;
-  });
-}
-
-type Level = typeof hourly | typeof daily;
-const atColumn = (table: Level) => (table === hourly ? hourly.hour : daily.day);
-
-async function selectRows(db: Db, table: Level, installationId: number, from: number, to: number) {
-  const at = atColumn(table);
-  const rows = await db
-    .select()
-    .from(table)
-    .where(sql`${table.installationId} = ${installationId} and ${at} >= ${from} and ${at} < ${to}`);
-  return rows.map((row): RollupRow => {
-    const { hour, day, ...rest } = row as typeof row & { hour?: Date; day?: Date };
-    return { ...rest, at: (hour ?? day)!.getTime() };
-  });
-}
-
-/**
- * Writes `rows` over the level's rows for the installation in [from, to): rows that changed or are
- * new are upserted, rows no longer there are deleted, and the rest aren't touched. Returns the
- * statements written.
- */
-async function replaceRows(
-  db: Db,
-  table: Level,
-  installationId: number,
-  from: number,
-  to: number,
-  rows: RollupRow[],
-  // job_rollup_day's github_account_id.
-  githubAccountId?: number,
-) {
-  const at = atColumn(table);
-  const account = table === daily ? { githubAccountId } : {};
-  const existing = new Map(
-    (await selectRows(db, table, installationId, from, to)).map((row) => [keyOf(row), row]),
+    })),
   );
-  const fresh = new Set(rows.map(keyOf));
-  const keyWhere = (row: RollupRow) =>
-    sql.join(
-      [
-        sql`${table.installationId} = ${row.installationId}`,
-        sql`${at} = ${row.at}`,
-        ...KEYS.map((key) => sql`${table[key]} = ${row[key]}`),
-      ],
-      sql` and `,
-    );
-  const statements = [
-    ...[...existing.values()]
-      .filter((row) => !fresh.has(keyOf(row)))
-      .map((row) => db.delete(table).where(keyWhere(row))),
-    ...rows
-      .filter((row) => {
-        const before = existing.get(keyOf(row));
-        return !before || !sameMeasures(before, row);
-      })
-      .map(({ at: when, ...row }) =>
-        db
-          .insert(table)
-          .values({
-            ...row,
-            ...account,
-            [table === hourly ? "hour" : "day"]: new Date(when),
-          } as never)
-          .onConflictDoUpdate({
-            target: [table.installationId, at, ...KEYS.map((key) => table[key])],
-            set: Object.fromEntries(
-              [...COUNTERS, ...HISTOGRAMS].map((c) => [c, sql.raw(`excluded.${table[c].name}`)]),
-            ),
-          }),
-      ),
-  ];
-  for (let start = 0; start < statements.length; start += BATCH) {
-    const [first, ...rest] = statements.slice(start, start + BATCH);
-    if (first) await db.batch([first, ...rest]);
-  }
-  return statements.length;
 }
 
 /**
@@ -309,7 +217,7 @@ export async function rebuildJobRollup(
 ) {
   if (from < oldestRollupDay(now)) throw new Error("job_timing no longer holds the whole range");
   const rows = await jobRollupRows(db, installationId, from, to);
-  return replaceRows(db, hourly, installationId, from, to, rows);
+  return replaceRows(db, HOURLY, installationId, from, to, rows);
 }
 
 /**
@@ -325,10 +233,12 @@ export async function compactJobRollup(db: Db, installationId: number, now = Dat
     .where(sql`${hourly.installationId} = ${installationId} and ${hourly.hour} < ${cutoff}`);
   if (oldest?.hour == null) return null;
   const day = utcDay(Number(oldest.hour));
-  const hours = await selectRows(db, hourly, installationId, day, day + DAY_MS);
+  const hours = await selectRows(db, HOURLY, installationId, day, day + DAY_MS);
   const account = await accountOf(db, installationId);
   if (account === null) return null;
-  await replaceRows(db, daily, installationId, day, day + DAY_MS, toDays(hours), account);
+  await replaceRows(db, DAILY, installationId, day, day + DAY_MS, toDays(hours), {
+    githubAccountId: account,
+  });
   await db.delete(hourly).where(
     sql`${hourly.installationId} = ${installationId} and ${hourly.hour} >= ${day}
         and ${hourly.hour} < ${day + DAY_MS}`,
@@ -352,6 +262,7 @@ const DAY_FIELDS = [
   "githubAccountId",
   "day",
   ...KEYS,
+  ...SAMPLE,
   ...COUNTERS,
   ...HISTOGRAMS,
 ] as const;
@@ -363,6 +274,7 @@ const FLUSH_SQL = `insert into job_rollup_day (${DAY_COLUMNS.map((c) => c.name).
     .join(", ")})
   do update set ${[
     daily.githubAccountId,
+    ...SAMPLE.map((s) => daily[s]),
     ...COUNTERS.map((c) => daily[c]),
     ...HISTOGRAMS.map((h) => daily[h]),
   ]
@@ -415,7 +327,7 @@ async function flushStatements(db: Db, installationId: number, now: number) {
   const rows: RollupRow[] = [];
   for (const day of fromRaw)
     rows.push(...(await jobRollupRows(db, installationId, day, day + DAY_MS)));
-  const hours = await selectRows(db, hourly, installationId, 0, Number.MAX_SAFE_INTEGER);
+  const hours = await selectRows(db, HOURLY, installationId, 0, Number.MAX_SAFE_INTEGER);
   rows.push(...hours.filter((row) => !fromRaw.has(utcDay(row.at))));
   const days = toDays(rows).map((row) =>
     DAY_FIELDS.map((field) =>
@@ -432,8 +344,9 @@ async function flushStatements(db: Db, installationId: number, now: number) {
 
 /**
  * One run of an installation's rollup: builds forward from built_through (a day at a time while
- * behind today), builds one dirty day again, and compacts one old day. Returns whether days
- * before today are still to build. Dirty days wait for the hourly runs.
+ * behind today), builds the next day of job_detail_day, builds one dirty day again, compacts one
+ * old day and purges job_detail_day's old days. Returns whether days are still to build. Dirty
+ * days wait for the hourly runs.
  */
 export async function runJobRollup(
   db: Db,
@@ -446,7 +359,11 @@ export async function runJobRollup(
     .values({ installationId, builtThrough: new Date(floor) })
     .onConflictDoNothing();
   const [current] = await db
-    .select({ builtThrough: sql<number>`${state.builtThrough}`, dirtyDays: state.dirtyDays })
+    .select({
+      builtThrough: sql<number>`${state.builtThrough}`,
+      detailBuiltThrough: sql<number | null>`${state.detailBuiltThrough}`,
+      dirtyDays: state.dirtyDays,
+    })
     .from(state)
     .where(sql`${state.installationId} = ${installationId}`);
   if (!current) return false;
@@ -476,6 +393,20 @@ export async function runJobRollup(
     })
     .where(sql`${state.installationId} = ${installationId}`);
 
+  // job_detail_day builds whole UTC days, one a run, once the hours they end in are built and past
+  // the ROLLUP_REBUILD_HOURS that are built again on every run: from then on, a write to the day's
+  // jobs marks it dirty (src/ingest/job-rollup-dirty.ts).
+  const detailTo = Math.min(today, utcDay(built - ROLLUP_REBUILD_HOURS * HOUR_MS));
+  let detail = Math.max(Number(current.detailBuiltThrough ?? floor), floor);
+  if (detail < detailTo) {
+    await rebuildJobDetail(db, installationId, detail, now);
+    detail += DAY_MS;
+    await db
+      .update(state)
+      .set({ detailBuiltThrough: sql`max(coalesce(${state.detailBuiltThrough}, 0), ${detail})` })
+      .where(sql`${state.installationId} = ${installationId}`);
+  }
+
   // The newest dirty day first. Its mark goes before the jobs are read, so a write while it's built
   // marks it again; days job_timing no longer holds whole are dropped.
   const dirty = current.dirtyDays
@@ -495,6 +426,7 @@ export async function runJobRollup(
   if (day !== undefined) {
     try {
       await rebuildJobRollup(db, installationId, day, Math.min(day + DAY_MS, built), now);
+      if (day < detail) await rebuildJobDetail(db, installationId, day, now);
     } catch (error) {
       await db
         .update(state)
@@ -508,7 +440,8 @@ export async function runJobRollup(
   }
 
   await compactJobRollup(db, installationId, now);
-  return built < today;
+  await purgeJobDetail(db, installationId, now);
+  return built < today || detail < detailTo;
 }
 
 /**
@@ -542,6 +475,8 @@ export async function enqueueJobRollups(env: Env, now = Date.now()) {
         where ${schema.workspace.installationId} = ${installation.id})
       and (${state.installationId} is null or ${state.dirtyDays} <> '[]'
         or ${state.builtThrough} < ${utcDay(now)}
+        or coalesce(${state.detailBuiltThrough}, 0)
+          < ${utcDay(now - ROLLUP_REBUILD_HOURS * HOUR_MS)}
         or exists (select 1 from ${t} where ${t.installationId} = ${installation.id}
           and ${t.completedAt} >= ${state.builtThrough} - ${ROLLUP_REBUILD_HOURS * HOUR_MS}))`,
     )

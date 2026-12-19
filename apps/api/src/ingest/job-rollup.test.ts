@@ -3,10 +3,12 @@ import { beforeAll, describe, expect, test } from "vitest";
 import { createDb, schema, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { findInstallationAndWorkspace } from "../github/installations.ts";
+import { environmentFor } from "../reports/environments.ts";
 import { jobRoutingPick } from "../reports/routed-jobs.ts";
 import { DAY_MS, HOUR_MS, utcDay } from "../time.ts";
 import * as testing from "../testing.ts";
 import { histogramBucket } from "./job-histogram.ts";
+import { capRows, JOB_DETAIL_DAYS, purgeJobDetail, rebuildJobDetail } from "./job-detail.ts";
 import {
   applyMark,
   markJobDirty,
@@ -48,6 +50,9 @@ interface Job {
   waitMs?: number;
   // No runner ever took it.
   unstarted?: boolean;
+  // The machine that ran it.
+  machineId?: string;
+  name?: string;
 }
 
 async function finish(db: Db, installationId: number, repo: number, job: Job) {
@@ -66,7 +71,7 @@ async function finish(db: Db, installationId: number, repo: number, job: Job) {
         id: ids,
         runId: job.runId,
         runAttempt: 1,
-        name: "test",
+        name: job.name ?? "test",
         workflowName: "CI",
         status: "completed",
         conclusion: job.conclusion ?? "success",
@@ -82,6 +87,9 @@ async function finish(db: Db, installationId: number, repo: number, job: Job) {
     },
     await findInstallationAndWorkspace(db, installationId),
   );
+  if (job.machineId)
+    await db.run(sql`update job_timing set machine_id = ${job.machineId}
+      where id = ${ids}`);
   return ids;
 }
 
@@ -104,7 +112,13 @@ function pick(workspaceId: string, repo: number, runId: number, step: string, ru
 const hours = (db: Db, installationId: number) =>
   db.query.jobRollupHour.findMany({
     where: (t, { eq }) => eq(t.installationId, installationId),
-    orderBy: (t, { asc }) => [asc(t.hour), asc(t.step), asc(t.ran), asc(t.labels)],
+    orderBy: (t, { asc }) => [asc(t.hour), asc(t.step), asc(t.ran), asc(t.runner)],
+  });
+
+const details = (db: Db, installationId: number) =>
+  db.query.jobDetailDay.findMany({
+    where: (t, { eq }) => eq(t.installationId, installationId),
+    orderBy: (t, { asc }) => [asc(t.day), asc(t.routed), asc(t.job)],
   });
 
 const stateOf = (db: Db, installationId: number) =>
@@ -141,8 +155,8 @@ describe("job rollup", () => {
     const rows = await hours(db, ws.installationId);
     const runner = {
       hour: new Date(hour),
+      runner: environmentFor(["ubuntu-latest"], "Default", null).key,
       labels: '["ubuntu-latest"]',
-      machineId: "",
       public: 0,
     };
     expect(rows).toMatchObject([
@@ -179,6 +193,140 @@ describe("job rollup", () => {
       and run_id = 2`);
     await rebuildJobRollup(db, ws.installationId, hour, hour + HOUR_MS);
     expect((await hours(db, ws.installationId)).map((row) => row.step)).toEqual(["github"]);
+  });
+
+  test("sums jobs on the same runner into one row, whatever their labels", async () => {
+    const ws = await workspace();
+    const repo = (repos += 1);
+    const db = createDb(env.DB);
+    const hour = Math.floor(Date.now() / HOUR_MS) * HOUR_MS - 5 * HOUR_MS;
+    const at = hour + 10 * 60_000;
+    // A machine route gives each job labels of its own.
+    for (const label of ["rr-a1", "rr-b2", "rr-c3"])
+      await finish(db, ws.installationId, repo, {
+        runId: 1,
+        labels: ["self-hosted", label],
+        completedAt: at,
+        machineId: "m1",
+      });
+
+    await rebuildJobRollup(db, ws.installationId, hour, hour + HOUR_MS);
+    expect(await hours(db, ws.installationId)).toMatchObject([
+      { runner: "machine:m1", labels: '["self-hosted","rr-a1"]', jobs: 3, succeeded: 3 },
+    ]);
+  });
+
+  test("sums the jobs that ran per day, repo, workflow, job and whether a pick routed them", async () => {
+    const ws = await workspace();
+    const repo = (repos += 1);
+    const db = createDb(env.DB);
+    const day = utcDay(Date.now()) - DAY_MS;
+    const at = day + 10 * HOUR_MS;
+    await db.insert(schema.routeDecision).values([pick(ws.id, repo, 1, "github", "ubuntu-latest")]);
+    for (const job of [
+      // The pick: never in the rollup.
+      { runId: 1, labels: ["relayrunner"], completedAt: at },
+      // Matrix legs of one routed job.
+      {
+        runId: 1,
+        name: "test (ubuntu, 20)",
+        labels: ["ubuntu-latest"],
+        minutes: 3,
+        completedAt: at,
+      },
+      {
+        runId: 1,
+        name: "test (ubuntu, 22)",
+        labels: ["ubuntu-latest"],
+        minutes: 2,
+        completedAt: at,
+      },
+      // The same job, observed.
+      {
+        runId: 2,
+        name: "test (ubuntu, 20)",
+        labels: ["ubuntu-latest"],
+        minutes: 1,
+        completedAt: at,
+      },
+      // No runner took it.
+      { runId: 2, name: "lint", labels: ["ubuntu-latest"], completedAt: at, unstarted: true },
+    ])
+      await finish(db, ws.installationId, repo, job);
+
+    await rebuildJobDetail(db, ws.installationId, day);
+    const row = {
+      day: new Date(day),
+      repositoryId: repo,
+      repository: "acme/app",
+      workflow: "CI",
+      job: "test",
+      runner: environmentFor(["ubuntu-latest"], "Default", null).key,
+      labels: '["ubuntu-latest"]',
+    };
+    expect(await details(db, ws.installationId)).toMatchObject([
+      { ...row, routed: 0, jobs: 1, roundedMinutes: 1 },
+      { ...row, routed: 1, jobs: 2, succeeded: 2, roundedMinutes: 5, runMs: 300_000 },
+    ]);
+    expect(await rebuildJobDetail(db, ws.installationId, day)).toBe(0);
+  });
+
+  test("sums a day's least busy rows past the cap into one row per runner", () => {
+    const row = (job: string, runner: string, roundedMinutes: number) =>
+      ({
+        installationId: 1,
+        at: 0,
+        repositoryId: 7,
+        workflow: "CI",
+        job,
+        runner,
+        provider: "",
+        usageType: 0,
+        routed: 0,
+        repository: "acme/app",
+        public: 0,
+        labels: "[]",
+        runnerGroupName: "",
+        jobs: 1,
+        roundedMinutes,
+      }) as Parameters<typeof capRows>[0][number];
+    const capped = capRows(
+      [row("a", "x", 1), row("b", "x", 9), row("c", "y", 2), row("d", "x", 3), row("e", "y", 1)],
+      2,
+    );
+    expect(
+      capped.map(({ job, runner, jobs, roundedMinutes }) => [job, runner, jobs, roundedMinutes]),
+    ).toEqual([
+      ["b", "x", 1, 9],
+      ["d", "x", 1, 3],
+      ["", "y", 2, 3],
+      ["", "x", 1, 1],
+    ]);
+  });
+
+  test("deletes days of job_detail_day past its range", async () => {
+    const ws = await workspace();
+    const db = createDb(env.DB);
+    const now = Date.now();
+    const row = {
+      installationId: ws.installationId,
+      repositoryId: 1,
+      workflow: "CI",
+      job: "test",
+      runner: "github:ubuntu-latest",
+      provider: "",
+      usageType: 0,
+      routed: 0,
+      repository: "acme/app",
+      public: 0,
+      labels: "[]",
+      runnerGroupName: "",
+    };
+    const kept = utcDay(now) - JOB_DETAIL_DAYS * DAY_MS;
+    await db.insert(schema.jobDetailDay).values({ ...row, day: new Date(kept - DAY_MS) });
+    await db.insert(schema.jobDetailDay).values({ ...row, day: new Date(kept) });
+    await purgeJobDetail(db, ws.installationId, now);
+    expect((await details(db, ws.installationId)).map((r) => r.day.getTime())).toEqual([kept]);
   });
 
   test("reads one installation's jobs by its index and each job's pick by key", async () => {
@@ -219,7 +367,7 @@ describe("job rollup", () => {
     // Pretend it caught up to two days ago.
     await db
       .update(schema.jobRollupState)
-      .set({ builtThrough: new Date(twoDaysAgo) })
+      .set({ builtThrough: new Date(twoDaysAgo), detailBuiltThrough: new Date(twoDaysAgo) })
       .where(sql`installation_id = ${ws.installationId}`);
     await runJobRollup(db, ws.installationId, now);
     expect((await stateOf(db, ws.installationId))?.builtThrough.getTime()).toBe(
@@ -237,12 +385,15 @@ describe("job rollup", () => {
     await markJobDirty(db, late);
     expect((await stateOf(db, ws.installationId))?.dirtyDays).toEqual([twoDaysAgo]);
 
-    // The next run builds yesterday, then the marked day.
+    // The next run builds yesterday's hours, the detail of the day before, which the hours now
+    // pass, and the marked day.
     await runJobRollup(db, ws.installationId, now);
     const state = await stateOf(db, ws.installationId);
     expect(state?.builtThrough.getTime()).toBe(today);
+    expect(state?.detailBuiltThrough?.getTime()).toBe(today - DAY_MS);
     expect(state?.dirtyDays).toEqual([]);
     expect((await hours(db, ws.installationId)).map((row) => row.jobs)).toEqual([1, 1]);
+    expect((await details(db, ws.installationId)).map((row) => row.jobs)).toEqual([2]);
 
     // At today, it builds the hours up to the current one, and is caught up.
     expect(await runJobRollup(db, ws.installationId, now)).toBe(false);
@@ -275,7 +426,10 @@ describe("job rollup", () => {
     const db = createDb(env.DB);
     await db
       .update(schema.jobRollupState)
-      .set({ builtThrough: new Date(utcDay(Date.now())) })
+      .set({
+        builtThrough: new Date(utcDay(Date.now())),
+        detailBuiltThrough: new Date(utcDay(Date.now())),
+      })
       .where(sql`installation_id = ${ws.installationId}`);
     sent.length = 0;
     await jobRollupTask(queued, ws.installationId);
@@ -290,8 +444,8 @@ describe("job rollup", () => {
     const row = {
       installationId: ws.installationId,
       labels: '["ubuntu-latest"]',
+      runner: "github:ubuntu-latest",
       runnerGroupName: "",
-      machineId: "",
       provider: "github",
       usageType: 3,
       public: 0,
@@ -362,8 +516,8 @@ describe("job rollup", () => {
       installationId,
       hour: new Date(old + HOUR_MS),
       labels: '["ubuntu-latest"]',
+      runner: "github:ubuntu-latest",
       runnerGroupName: "",
-      machineId: "",
       provider: "mock",
       usageType: 1,
       public: 0,

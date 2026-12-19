@@ -1,0 +1,222 @@
+import type { OverviewReport } from "@relayrunner/api-types";
+import { BASE_BOOK } from "@relayrunner/providers";
+import { beforeAll, describe, expect, test } from "vitest";
+import { sql } from "drizzle-orm";
+import { createDb, schema } from "../db/index.ts";
+import type { Env } from "../env.ts";
+import { histogramOf, histogramPercentile } from "../ingest/job-histogram.ts";
+import { runJobRollup } from "../ingest/job-rollup.ts";
+import * as testing from "../testing.ts";
+import { DAY_MS, HOUR_MS, utcDay } from "../time.ts";
+
+let env: Env;
+
+beforeAll(async () => {
+  env = { ...(await testing.createTestEnv()), FLAGS_ALL_ON: "on" };
+});
+
+let jobIds = 990_000;
+const COMPLETED = Date.now() - 3_600_000;
+
+// The median the report gives one job time: the middle of its histogram bucket.
+const median = (ms: number) => Math.round(histogramPercentile(histogramOf([ms]), 0.5)!);
+
+type Timing = typeof schema.jobTiming.$inferInsert;
+
+// A two-minute job ending an hour ago, on GitHub's ubuntu-latest at a stored cost of $0.012.
+function timing(installationId: number, job: Partial<Timing> = {}): Timing {
+  jobIds += 1;
+  return {
+    id: jobIds,
+    installationId,
+    repositoryId: 811,
+    repositoryFullName: "acme/app",
+    runId: jobIds,
+    runAttempt: 1,
+    workflowName: "CI",
+    name: "test",
+    labels: ["ubuntu-latest"],
+    conclusion: "success",
+    runnerName: "runner",
+    queuedAt: new Date(COMPLETED - 130_000),
+    startedAt: new Date(COMPLETED - 120_000),
+    completedAt: new Date(COMPLETED),
+    usageType: 3,
+    provider: "github",
+    costMicros: 12_000,
+    costBasis: 1,
+    ...job,
+  };
+}
+
+async function setUp(slug: string, installationId: number, repositoryId = 811) {
+  const { cookie: signedIn } = await testing.signIn(env);
+  const { workspace, cookie } = await testing.createWorkspace(env, signedIn, slug, slug);
+  const db = createDb(env.DB);
+  await db.insert(schema.githubInstallation).values({
+    id: installationId,
+    accountId: installationId,
+    accountLogin: slug,
+    accountType: "Organization",
+  });
+  await testing.useInstallation(env, workspace.id, installationId);
+  await db.insert(schema.githubRepository).values({
+    id: repositoryId,
+    installationId,
+    fullName: "acme/app",
+    private: true,
+    githubStateAt: new Date(),
+  });
+  return { db, cookie };
+}
+
+describe("overview", () => {
+  test("sums the range's jobs, spend and providers, and compares spend with GitHub", async () => {
+    const installationId = 8410;
+    const { db, cookie } = await setUp("overview", installationId);
+    const jobs = [
+      // Two legs of one matrix job, and a failure.
+      timing(installationId, { name: "test (node 22)" }),
+      timing(installationId, { name: "test (node 24)" }),
+      timing(installationId, { name: "lint", conclusion: "failure" }),
+      // Read by the run history import: no stored cost, so the report prices it.
+      timing(installationId, {
+        name: "build",
+        usageType: null,
+        provider: null,
+        costMicros: null,
+        costBasis: null,
+      }),
+      // A Blacksmith 4 vCPU runner compares with GitHub's 4-core Linux runner.
+      timing(installationId, {
+        name: "e2e",
+        labels: ["blacksmith-4vcpu-ubuntu-2404"],
+        usageType: 2,
+        provider: "blacksmith",
+        costMicros: 8_000,
+      }),
+      // A connected machine's job is free and left out of the comparison.
+      timing(installationId, {
+        name: "deploy",
+        labels: ["rr-abc"],
+        machineId: "machine-1",
+        usageType: 4,
+        provider: "machine",
+        costMicros: 0,
+      }),
+    ];
+    // One at a time: a job_timing row has more columns than D1 takes variables for six.
+    for (const job of jobs) await db.insert(schema.jobTiming).values(job);
+
+    const res = await testing.call(env, "/overview?days=7", cookie);
+    expect(res.status).toBe(200);
+    const report = (await res.json()) as OverviewReport;
+
+    const linux2 = BASE_BOOK.usd("github", "linux-2-core", COMPLETED)!;
+    const linux4 = BASE_BOOK.usd("github", "linux-4-core", COMPLETED)!;
+    const imported = 2 * linux2;
+    expect(report.days).toBe(7);
+    expect(report.totals).toMatchObject({
+      jobs: 6,
+      failed: 1,
+      runP50Ms: median(120_000),
+      waitP50Ms: median(10_000),
+      minutes: 12,
+    });
+    expect(report.totals.cost).toBeCloseTo(0.036 + imported + 0.008, 2);
+    expect(report.totals.githubCost).toBeCloseTo(0.036 + imported + 2 * linux4, 2);
+    // Nothing ran in the week before.
+    expect(report.prior).toMatchObject({ jobs: 0, cost: 0, runP50Ms: null, githubCost: null });
+
+    expect(report.buckets.reduce((sum, bucket) => sum + bucket.jobs, 0)).toBe(6);
+    expect(report.buckets.at(-1)!.jobs).toBe(6);
+
+    expect(report.comparison.systems).toEqual([
+      expect.objectContaining({ system: "linux", jobs: 5 }),
+    ]);
+    expect(report.comparison.skipped).toEqual([{ reason: "machine", jobs: 1, cost: 0 }]);
+
+    expect(report.providers.map((p) => [p.provider, p.jobs])).toEqual([
+      ["github", 4],
+      ["blacksmith", 1],
+      ["machine", 1],
+    ]);
+
+    // The matrix legs are one job, with both runs' spend.
+    expect(report.jobs[0]).toMatchObject({ job: "test", workflow: "CI", runs: 2, avgMs: 120_000 });
+    expect(report.jobs[0]!.cost).toBeCloseTo(0.024, 2);
+    expect(report.jobs.map((job) => job.job)).toContain("deploy");
+  });
+
+  test("reads the same from the built rollup as from job_timing", async () => {
+    const installationId = 8412;
+    const { db, cookie } = await setUp("overview-rollup", installationId, 813);
+    const now = Date.now();
+    // Noon UTC two and three days ago: hours and days the rollup has built once it's caught up.
+    const days = [2, 3].map((ago) => utcDay(now) - ago * DAY_MS + 12 * HOUR_MS);
+    for (const [i, at] of days.entries())
+      for (const job of [
+        timing(installationId, { name: "test (node 22)", repositoryId: 813 }),
+        timing(installationId, { name: "lint", repositoryId: 813, conclusion: "failure" }),
+        timing(installationId, {
+          name: "build",
+          repositoryId: 813,
+          labels: ["blacksmith-4vcpu-ubuntu-2404"],
+          usageType: 2,
+          provider: "blacksmith",
+          costMicros: null,
+          costBasis: null,
+        }),
+      ])
+        await db.insert(schema.jobTiming).values({
+          ...job,
+          queuedAt: new Date(at - (i + 3) * 60_000),
+          startedAt: new Date(at - (i + 2) * 60_000),
+          completedAt: new Date(at),
+        });
+
+    const read = async () => {
+      const from = utcDay(now) - 7 * DAY_MS;
+      const res = await testing.call(
+        env,
+        `/overview?from=${from}&to=${now}&origin=${from}`,
+        cookie,
+      );
+      expect(res.status).toBe(200);
+      return (await res.json()) as OverviewReport;
+    };
+    const fromJobs = await read();
+    expect(fromJobs.totals.jobs).toBe(6);
+
+    // Built from four days back, it reads the same.
+    await db.insert(schema.jobRollupState).values({
+      installationId,
+      builtThrough: new Date(utcDay(now) - 4 * DAY_MS),
+      detailBuiltThrough: new Date(utcDay(now) - 4 * DAY_MS),
+    });
+    while (await runJobRollup(db, installationId, now));
+    expect(await db.$count(schema.jobDetailDay, sql`installation_id = ${installationId}`)).toBe(6);
+    expect(await read()).toEqual(fromJobs);
+
+    // A job written to a built day counts before the day is built again.
+    const late = timing(installationId, { name: "lint", repositoryId: 813 });
+    await db.insert(schema.jobTiming).values({ ...late, completedAt: new Date(days[0]!) });
+    await db
+      .update(schema.jobRollupState)
+      .set({ dirtyDays: [utcDay(days[0]!)] })
+      .where(sql`installation_id = ${installationId}`);
+    const dirty = await read();
+    expect(dirty.totals.jobs).toBe(7);
+    await runJobRollup(db, installationId, now);
+
+    // Once it is, the jobs can go: every row comes from the rollup.
+    await db.run(sql`delete from job_timing where installation_id = ${installationId}`);
+    expect(await read()).toEqual(dirty);
+  });
+
+  test("is behind the overview flag", async () => {
+    const { cookie } = await setUp("overview-off", 8411, 812);
+    const res = await testing.call({ ...env, FLAGS_ALL_ON: undefined }, "/overview", cookie);
+    expect(res.status).toBe(404);
+  });
+});

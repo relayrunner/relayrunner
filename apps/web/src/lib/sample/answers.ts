@@ -48,6 +48,8 @@ import {
   sampleRunJobs,
   sampleRuns,
 } from "./runs";
+import { sampleNewOverview, sampleNewSignals, sampleStage } from "./new-account";
+import { sampleOverview } from "./overview";
 import { sampleSignalRuns, sampleSignals } from "./signals";
 import { sampleLogBucket, sampleTelemetry } from "./telemetry";
 import { sampleActivityOptions, sampleActivityPage } from "./activity";
@@ -166,6 +168,13 @@ const ANSWERS: [RegExp, Answer][] = [
       kept: [{ id: "sample-acme", name: "Acme" }],
       machines: 2,
     }),
+  ],
+  [
+    /^\/overview$/,
+    (_, q) => {
+      const stage = sampleStage();
+      return stage ? sampleNewOverview(stage, windowOf(q)) : sampleOverview(windowOf(q));
+    },
   ],
   [/^\/usage$/, (_, q) => sampleUsageReport(daysOf(q))],
   [/^\/usage\/checks$/, (_, q) => sampleCheckSavings(daysOf(q))],
@@ -333,7 +342,14 @@ const ANSWERS: [RegExp, Answer][] = [
       return answer;
     },
   ],
-  [/^\/signals$/, (_, q) => sampleSignals(daysOf(q), filterOf(q))],
+  [
+    /^\/signals$/,
+    (_, q) => {
+      const stage = sampleStage();
+      const report = sampleSignals(daysOf(q), filterOf(q));
+      return stage ? sampleNewSignals(stage, report) : report;
+    },
+  ],
   [
     /^\/signals\/runs$/,
     (_, q) =>
