@@ -70,3 +70,31 @@ describe("provider catalog", () => {
     expect(prefixProblem(BASE_CATALOG, "acme", prefixes)).toBe(problem);
   });
 });
+
+describe("ways to use a provider", () => {
+  const find = (catalog: ReturnType<typeof providerCatalog>, id: string) =>
+    catalog.find((p) => p.id === id)!;
+
+  test("code builds subscription for label providers, key for Modal, balance for API providers", () => {
+    const catalog = providerCatalog([]);
+    expect(find(catalog, "blacksmith").ways).toEqual({ subscription: true });
+    expect(find(catalog, "modal").ways).toEqual({ key: true });
+    expect(find(catalog, "mock").ways).toEqual({ balance: true });
+    expect(find(catalog, "github").ways).toEqual({});
+    expect(find(catalog, "other").ways).toEqual({});
+  });
+
+  test("an operator's switch turns a built way off, and does nothing for one that isn't built", () => {
+    const catalog = providerCatalog([
+      { ...row, id: "blacksmith", prefixes: [], waySubscription: false, wayBalance: true },
+    ]);
+    expect(find(catalog, "blacksmith")).toMatchObject({
+      ways: { subscription: false },
+      wayOverrides: { subscription: false, balance: true },
+    });
+  });
+
+  test("an added provider counts its labels as its subscription", () => {
+    expect(find(providerCatalog([row]), "acme").ways).toEqual({ subscription: true });
+  });
+});

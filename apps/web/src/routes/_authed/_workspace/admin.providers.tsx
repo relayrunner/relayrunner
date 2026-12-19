@@ -2,8 +2,10 @@ import {
   type CatalogProvider,
   FIXED_STATUS,
   PROVIDER_STATUSES,
+  PROVIDER_WAYS,
   type ProviderStatus,
   type ProviderTrust,
+  type ProviderWay,
 } from "@relayrunner/providers/catalog";
 import { PRICE_FILE_PATH } from "@relayrunner/providers";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -81,6 +83,19 @@ const STATUS: Record<ProviderStatus, { label: string; hint: string; dot: string 
 
 type Filter = ProviderStatus | "all";
 
+// The ways to use a provider. Only the ways code has built for it get a switch.
+const WAYS: Record<ProviderWay, { label: string; hint: string }> = {
+  subscription: {
+    label: "Subscription",
+    hint: "Their own plan, through its GitHub App and labels.",
+  },
+  key: {
+    label: "Your key",
+    hint: "Their own account, through our adapter with a key they connect.",
+  },
+  balance: { label: "Balance", hint: "Our account there, paid from the workspace's balance." },
+};
+
 // Verified or Community is an operator's call, never worked out from what a provider says.
 const TRUST: Record<ProviderTrust | "unset", { label: string; hint: string }> = {
   unset: { label: "Not set", hint: "Shows neither label." },
@@ -123,17 +138,26 @@ function ProvidersAdminPage() {
   async function setFlags(provider: CatalogProvider, flags: ProviderFlags) {
     setNotice(null);
     // Show it at once; the reload puts back what the API kept.
-    setProviders((list) => list.map((p) => (p.id === provider.id ? { ...p, ...flags } : p)));
+    const { way, ...rest } = flags;
+    setProviders((list) =>
+      list.map((p) =>
+        p.id !== provider.id
+          ? p
+          : { ...p, ...rest, ...(way && { ways: { ...p.ways, [way.way]: way.on ?? false } }) },
+      ),
+    );
     try {
       await setProviderFlags(provider.id, flags);
       await reload(
-        flags.status
-          ? `${provider.name} is ${STATUS[flags.status].label}.`
-          : flags.trust !== undefined
-            ? `${provider.name} is ${TRUST[flags.trust ?? "unset"].label}.`
-            : flags.featured
-              ? `Featured ${provider.name}.`
-              : `${provider.name} is no longer featured.`,
+        way
+          ? `${WAYS[way.way].label} is ${way.on ? "on" : "off"} for ${provider.name}.`
+          : flags.status
+            ? `${provider.name} is ${STATUS[flags.status].label}.`
+            : flags.trust !== undefined
+              ? `${provider.name} is ${TRUST[flags.trust ?? "unset"].label}.`
+              : flags.featured
+                ? `Featured ${provider.name}.`
+                : `${provider.name} is no longer featured.`,
       );
     } catch (caught) {
       await reload(errorText(caught));
@@ -154,8 +178,10 @@ function ProvidersAdminPage() {
         Every provider we know, and which ones users are offered. Live ones are listed on the
         Providers page, and Featured ones come first there. Hidden ones aren't offered, but jobs on
         their labels still count as them. Trust marks a provider Verified or Community; Not set
-        shows neither. Changes show up right away. A provider you add starts Hidden, counts jobs by
-        its label prefixes, and you can give it a price on the{" "}
+        shows neither. Ways are how each can be used: its subscription, a key the workspace
+        connects, or the balance; a way you turn off is never routed. Changes show up right away. A
+        provider you add starts Hidden, counts jobs by its label prefixes, and you can give it a
+        price on the{" "}
         <Link to="/admin/prices" className="underline">
           Prices
         </Link>{" "}
@@ -215,6 +241,12 @@ const columns = column.columns([
       PROVIDER_STATUSES.indexOf(a.original.status) - PROVIDER_STATUSES.indexOf(b.original.status),
     meta: { className: "py-2 align-top" },
     cell: ({ row }) => <StatusCell provider={row.original} />,
+  }),
+  column.display({
+    id: "ways",
+    header: "Ways",
+    meta: { className: "py-2 align-top" },
+    cell: ({ row }) => <WaysCell provider={row.original} />,
   }),
   column.accessor((provider) => provider.trust ?? "unset", {
     id: "trust",
@@ -295,6 +327,39 @@ function StatusCell({ provider }: { provider: CatalogProvider }) {
         ))}
       </SelectContent>
     </Select>
+  );
+}
+
+// One outline chip per way code has built: on is solid text, off is faint and dashed. A click
+// turns it on or off; an operator's off way is never routed.
+function WaysCell({ provider }: { provider: CatalogProvider }) {
+  const { setFlags } = useProviderActions();
+  const built = PROVIDER_WAYS.filter((way) => provider.ways[way] !== undefined);
+  if (built.length === 0) return <span className="text-sm text-muted-foreground">—</span>;
+  return (
+    <div className="flex flex-wrap gap-1.5 pt-0.5">
+      {built.map((way) => {
+        const on = provider.ways[way] === true;
+        return (
+          <button
+            key={way}
+            type="button"
+            aria-pressed={on}
+            aria-label={`${WAYS[way].label} for ${provider.name}`}
+            title={`${WAYS[way].hint} ${on ? "On: click to turn off." : "Off: never routed. Click to turn on."}`}
+            onClick={() => setFlags(provider, { way: { way, on: !on } })}
+            className={cn(
+              "rounded-full border px-2 py-0.5 text-xs whitespace-nowrap transition-colors",
+              on
+                ? "border-border text-foreground hover:bg-muted"
+                : "border-dashed border-border text-muted-foreground/70 hover:text-muted-foreground",
+            )}
+          >
+            {WAYS[way].label}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 

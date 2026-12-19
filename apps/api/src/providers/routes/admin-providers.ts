@@ -10,6 +10,8 @@ import {
   NO_COMPLIANCE,
   PROVIDER_STATUSES,
   PROVIDER_TRUST,
+  PROVIDER_WAYS,
+  type ProviderWays,
   prefixProblem,
   providerIdProblem,
 } from "@relayrunner/providers/catalog";
@@ -58,12 +60,29 @@ const WorkspaceBody = z.object({ workspace: z.string().trim().toLowerCase().max(
 
 const NewProviderBody = ProviderBody.extend({ id: z.string().trim().toLowerCase() });
 
-// What the table changes in place. Trust null clears it.
+// What the table changes in place. Trust null clears it; a way set to null follows the code again.
 const ProviderFlags = z
-  .object({ status: status.optional(), featured: z.boolean().optional(), trust: trust.optional() })
+  .object({
+    status: status.optional(),
+    featured: z.boolean().optional(),
+    trust: trust.optional(),
+    way: z.object({ way: z.enum(PROVIDER_WAYS), on: z.boolean().nullable() }).optional(),
+  })
   .refine(
-    (body) => body.status !== undefined || body.featured !== undefined || body.trust !== undefined,
+    (body) =>
+      body.status !== undefined ||
+      body.featured !== undefined ||
+      body.trust !== undefined ||
+      body.way !== undefined,
   );
+
+/** The switches with one way set, or dropped when null puts it back to the code's choice. */
+function withWay(overrides: ProviderWays, way: { way: keyof ProviderWays; on: boolean | null }) {
+  const next = { ...overrides };
+  if (way.on === null) delete next[way.way];
+  else next[way.way] = way.on;
+  return next;
+}
 
 // Saves a provider's row, replacing any it had, and logs who did it.
 async function save(c: Context<AppEnv>, id: string, fields: ProviderFields, msg: string) {
@@ -121,7 +140,7 @@ export const adminProviderRoutes = new Hono<AppEnv>()
     await save(
       c,
       id,
-      { ...fields, status, featured, trust: null, compliance: NO_COMPLIANCE },
+      { ...fields, status, featured, trust: null, compliance: NO_COMPLIANCE, wayOverrides: {} },
       "provider added",
     );
     return c.json({ ok: true }, 201);
@@ -142,14 +161,16 @@ export const adminProviderRoutes = new Hono<AppEnv>()
     await save(c, id, { ...kept, ...fields, status, featured }, "provider saved");
     return c.json({ ok: true });
   })
-  // Status, Featured and Verified or Community, from the table.
+  // Status, Featured, Verified or Community, and the ways to use it, from the table.
   .patch("/:id", async (c) => {
     const id = c.req.param("id");
     const parsed = ProviderFlags.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) throw new AppError("PROVIDER_INVALID");
     const provider = (await readCatalog(createDb(c.env.DB))).find((p) => p.id === id);
     if (!provider) throw new AppError("NOT_FOUND");
-    const { status, featured, trust } = parsed.data;
+    const { status, featured, trust, way } = parsed.data;
+    // A way code hasn't built has no switch: it would do nothing.
+    if (way && provider.ways[way.way] === undefined) throw new AppError("PROVIDER_INVALID");
     const fields = fieldsOf(provider);
     await save(
       c,
@@ -159,14 +180,17 @@ export const adminProviderRoutes = new Hono<AppEnv>()
         status: status ?? fields.status,
         featured: featured ?? fields.featured,
         trust: trust === undefined ? fields.trust : trust,
+        wayOverrides: way ? withWay(fields.wayOverrides, way) : fields.wayOverrides,
       },
-      status
-        ? `provider ${status}`
-        : trust !== undefined
-          ? `provider trust ${trust ?? "unset"}`
-          : featured
-            ? "provider featured"
-            : "provider unfeatured",
+      way
+        ? `provider ${way.way} ${way.on === null ? "default" : way.on ? "on" : "off"}`
+        : status
+          ? `provider ${status}`
+          : trust !== undefined
+            ? `provider trust ${trust ?? "unset"}`
+            : featured
+              ? "provider featured"
+              : "provider unfeatured",
     );
     return c.json({ ok: true });
   })

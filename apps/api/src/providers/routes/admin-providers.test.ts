@@ -229,4 +229,25 @@ describe("/api/admin/providers", () => {
     expect((await find("depot")).trust).toBeNull();
     expect((await send(op.cookie, "PATCH", "/depot", { trust: "official" })).status).toBe(400);
   });
+
+  test("operators turn a provider's ways on and off, keeping its status", async () => {
+    const op = await operator();
+    const find = async (id: string) => (await providers(op.cookie)).find((p) => p.id === id)!;
+    const way = (id: string, body: object) => send(op.cookie, "PATCH", `/${id}`, { way: body });
+    forgetCatalog();
+    expect((await find("boat")).ways).toEqual({ subscription: true });
+    expect((await way("boat", { way: "subscription", on: false })).status).toBe(200);
+    expect(await find("boat")).toMatchObject({
+      status: "live",
+      ways: { subscription: false },
+      wayOverrides: { subscription: false },
+    });
+    // Status changes keep it, and null follows the code again.
+    expect((await send(op.cookie, "PATCH", "/boat", { status: "hidden" })).status).toBe(200);
+    expect((await find("boat")).ways).toEqual({ subscription: false });
+    expect((await way("boat", { way: "subscription", on: null })).status).toBe(200);
+    expect(await find("boat")).toMatchObject({ ways: { subscription: true }, wayOverrides: {} });
+    // A way code hasn't built has no switch.
+    expect((await way("boat", { way: "balance", on: true })).status).toBe(400);
+  });
 });

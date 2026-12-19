@@ -13,6 +13,7 @@ import {
   PROVIDER_REGIONS,
   type ProviderStatus,
   type ProviderTrust,
+  type ProviderWays,
   SOC2_STATUSES,
   YEAR_MONTH,
   ZERO_DATA_RETENTION,
@@ -85,6 +86,8 @@ export interface ProviderFields {
   /** Set by operators only. */
   trust: ProviderTrust | null;
   compliance: ProviderCompliance;
+  /** Operators' switches for the ways to use it; a way left out keeps the code's choice. */
+  wayOverrides: ProviderWays;
 }
 
 /** A provider's fields as saved now, so a change to some of them keeps the rest. */
@@ -104,18 +107,22 @@ export const fieldsOf = (provider: CatalogProvider): ProviderFields => ({
   featured: provider.builtIn && !provider.updatedBy ? null : provider.featured,
   trust: provider.trust,
   compliance: provider.compliance ?? NO_COMPLIANCE,
+  wayOverrides: provider.wayOverrides,
 });
 
 /** Saves a provider's row, replacing any it had, and answers the status it was saved with. */
 export async function saveProvider(
   db: Db,
   id: string,
-  { compliance, ...fields }: ProviderFields,
+  { compliance, wayOverrides, ...fields }: ProviderFields,
   by: string,
 ) {
   const values = {
     ...fields,
     ...compliance,
+    waySubscription: wayOverrides.subscription ?? null,
+    wayKey: wayOverrides.key ?? null,
+    wayBalance: wayOverrides.balance ?? null,
     // Providers in code keep their matching in code, and can't be turned off: code matches their
     // labels in more places than the list.
     prefixes: isProviderId(id) ? [] : fields.prefixes,
