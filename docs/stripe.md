@@ -60,14 +60,14 @@ Settings › Balance also lets owners and admins save a card and refill the bala
 - **Limits.** Auto top-up charges at most $1,000 a UTC month (`AUTO_TOP_UP_MONTHLY_MAX_CENTS`). Past that it stops until the next month and logs `auto_top_up.month_max`.
 - **Failures.** A declined card, or a bank that asks the cardholder to authenticate (`authentication_required`), turns auto top-up off, keeps the reason on the row, shows it on the Balance page, and emails the workspace's owners and admins (`auto-top-up-failed`). An error that says nothing about the card (a network error, Stripe being down) leaves auto top-up on and keeps the lock until it passes, so the webhook can credit a charge that went through.
 
-The webhook destination needs `payment_intent.succeeded` for auto top-up, beside the events listed below.
+Auto top-up adds `payment_intent.succeeded` to the webhook events and **Write** on PaymentMethods to the restricted key; both are in the setup steps below.
 
 Use test mode only until legal, tax and Stripe have signed off on live payments.
 
 ## Set up a Stripe sandbox
 
 1. In the Stripe dashboard, open the RelayRunner sandbox.
-2. Create a restricted key (Developers › API keys › Create restricted key). Give it **Write** on Customers, Checkout Sessions, SetupIntents, PaymentIntents and Customer portal, and **Read** on Prices, Subscriptions, PaymentMethods and Charges.
+2. Create a restricted key (Developers › API keys › Create restricted key). Give it **Write** on Customers, Checkout Sessions, SetupIntents, PaymentIntents, PaymentMethods and Customer portal, and **Read** on Prices, Subscriptions and Charges. Auto top-up needs SetupIntents and PaymentIntents (save the card, charge it off-session) and PaymentMethods write (detach a replaced or removed card).
 3. Add a webhook endpoint (Developers › Webhooks › Add destination):
    - URL: `https://api.relayrunner.dev/api/stripe/webhook`
    - API version: the one `GET /api/admin/stripe` shows as `apiVersion`.
