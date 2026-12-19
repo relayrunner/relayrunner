@@ -67,6 +67,9 @@ export async function routerSetup(
         id: repo.id,
         fullName: repo.fullName,
         private: repo.private,
+        pushedAt: repo.pushedAt,
+        archived: repo.archived,
+        fork: repo.fork,
       })
       .from(repo)
       .where(sql`${inWorkspace(workspaceId, repo.installationId)} and ${repo.removedAt} is null`),
@@ -105,7 +108,9 @@ export async function routerSetup(
           a.workflow.localeCompare(b.workflow),
       ),
     labels,
-    repos: repos.sort((a, b) => a.fullName.localeCompare(b.fullName)),
+    repos: repos
+      .sort((a, b) => a.fullName.localeCompare(b.fullName))
+      .map((row) => ({ ...row, pushedAt: row.pushedAt?.toISOString() ?? null })),
     accessUrl: installation ? installationSettingsUrl(installation) : null,
   };
 }

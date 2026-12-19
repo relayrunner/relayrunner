@@ -118,8 +118,8 @@ test("lists each workflow's jobs, with matrix legs as one, and the repos the App
     { name: "lint", legs: 1, label: "ubuntu-latest", runs: 2, minutes: 1 },
   ]);
   expect(setup.repos).toEqual([
-    { id: 1, fullName: "acme/app", private: true },
-    { id: 2, fullName: "acme/docs", private: false },
+    { id: 1, fullName: "acme/app", private: true, pushedAt: null, archived: null, fork: null },
+    { id: 2, fullName: "acme/docs", private: false, pushedAt: null, archived: null, fork: null },
   ]);
   expect(setup.accessUrl).toBe(
     `https://github.com/organizations/jobs-org/settings/installations/${installationId}`,

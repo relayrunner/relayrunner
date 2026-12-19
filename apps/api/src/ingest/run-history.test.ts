@@ -192,3 +192,37 @@ test("while importing, the workflow list adds the workflows GitHub lists", async
     [".github/workflows/e2e.yml", 0, null],
   ]);
 });
+
+test("reads the repo list first, then imports the most recently pushed repos and skips archived ones", async () => {
+  await db.insert(schema.runHistoryImport).values({ installationId: 8, state: "queued" });
+  const listed = [
+    {
+      id: 5,
+      full_name: "acme/web",
+      private: true,
+      pushed_at: at(200),
+      archived: false,
+      fork: false,
+    },
+    { id: 6, full_name: "acme/api", private: true, pushed_at: at(2), archived: false, fork: false },
+    { id: 7, full_name: "acme/old", private: true, pushed_at: at(1), archived: true, fork: false },
+  ];
+  const calls: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.includes("/installation/repositories"))
+        return Response.json({ total_count: listed.length, repositories: listed });
+      if (url.includes("/actions/runs?")) return Response.json({ workflow_runs: [] });
+      return new Response("not found", { status: 404 });
+    }),
+  );
+  await importRunHistory(env, 8, NOW);
+  const runReads = calls
+    .filter((url) => url.includes("/actions/runs?"))
+    .map((url) => url.split("/").slice(4, 6).join("/"));
+  expect(runReads).toEqual(["acme/api", "acme/web"]);
+  expect(await runHistoryState(db, 8)).toEqual({ state: "done", runs: 0 });
+});

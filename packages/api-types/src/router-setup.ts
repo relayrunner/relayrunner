@@ -31,6 +31,11 @@ export interface SetupRepo {
   id: number;
   fullName: string;
   private: boolean;
+  /** GitHub's last push, or null when it hasn't been read yet (apps/api/src/github/repo-sync.ts). */
+  pushedAt?: string | null;
+  /** Null, like pushedAt, until read. */
+  archived?: boolean | null;
+  fork?: boolean | null;
 }
 
 /** A hosted provider label the workspace's jobs ran on, and how many jobs. */
