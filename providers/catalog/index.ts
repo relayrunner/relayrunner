@@ -1,7 +1,4 @@
-// The providers whose facts live in their own folder here, as manifests (provider.json,
-// runners.json, prices.json, plans.json) and, only where a label or a pricing page needs reading,
-// a little code (labels.ts, price-page.ts). @relayrunner/providers builds what the apps read from
-// this list. To add a provider, add its folder and list it below; catalog.test.ts checks both.
+// Written by generate.ts from the folders here and order.json: don't edit it by hand.
 import type {
   PlansManifest,
   PricesManifest,
@@ -167,7 +164,7 @@ export interface CatalogProvider {
   pricePage?: PricePage;
 }
 
-/** The providers in the catalog, by id, in the order lists show them. */
+/** The providers in the catalog, by id, in the order lists show them (order.json). */
 export const CATALOG_IDS = [
   "blacksmith",
   "depot",
@@ -387,28 +384,4 @@ export const CATALOG: Record<CatalogId, CatalogProvider> = {
 export const isCatalogId = (id: string): id is CatalogId =>
   (CATALOG_IDS as readonly string[]).includes(id);
 
-export type {
-  PlansManifest,
-  PricesManifest,
-  ProviderManifest,
-  RunnersManifest,
-} from "./schema/schema.ts";
-export type {
-  FoundPrice,
-  LabelRate,
-  Labels,
-  PricePage,
-  RunnerPlatform,
-  RunnerSize,
-} from "./types.ts";
-export {
-  dollars,
-  found,
-  labelPlatform,
-  platformOf,
-  priceCell,
-  runnerIs,
-  tableRow,
-  vcpusIn,
-} from "./types.ts";
-export { isNamespaceProfile, type NamespaceShape, namespaceUnits } from "./namespace/labels.ts";
+export * from "./exports.ts";

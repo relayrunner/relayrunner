@@ -1,5 +1,5 @@
 // What each manifest in a provider's folder may hold. The JSON Schemas beside this file are written
-// from these (`pnpm --filter @relayrunner/provider-catalog schemas`), so an editor can check a
+// from these (`pnpm --filter @relayrunner/provider-catalog generate`), so an editor can check a
 // manifest as it's typed, and catalog.test.ts checks every manifest against them.
 import { z } from "zod";
 

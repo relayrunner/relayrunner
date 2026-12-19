@@ -3,7 +3,7 @@
 // workspace shares, so they live here in code and change by pull request. The API's label matching
 // (apps/api/src/providers/catalog/cloud-providers.ts) and the dashboard's logos and colours build on this list.
 
-import { CATALOG, type CatalogId, isCatalogId } from "@relayrunner/provider-catalog";
+import { CATALOG, CATALOG_IDS, type CatalogId, isCatalogId } from "@relayrunner/provider-catalog";
 import relay from "./relay.json" with { type: "json" };
 
 import { PROVIDER_IDS, type ProviderId } from "./ids.ts";
@@ -101,34 +101,9 @@ export const isProviderId = (value: string): value is ProviderId =>
  * The hosted runner services a relay can send a job to. Each runs a job under the customer's own
  * account through its own GitHub App, which picks up any job queued with one of its labels, so
  * routing to one only means answering one of its labels. Each is a step in the runner order and an
- * input on the relay, both named by its id.
+ * input on the relay, both named by its id. They're the runner clouds in providers/catalog.
  */
-export const HOSTED_PROVIDER_IDS = [
-  "blacksmith",
-  "depot",
-  "namespace",
-  "warpbuild",
-  "ubicloud",
-  "boat",
-  "runs-on",
-  "starsling",
-  "monkci",
-  "runloft",
-  "latchkey",
-  "berrybox",
-  "celesto",
-  "instabox",
-  "lizard",
-  "groundbox",
-  "checklane",
-  "avrea",
-  "luxor",
-  "flamewill",
-  "homemade",
-  "jog",
-  "heaven",
-  "tuist",
-] as const satisfies readonly ProviderId[];
+export const HOSTED_PROVIDER_IDS = CATALOG_IDS;
 
 export type HostedProviderId = (typeof HOSTED_PROVIDER_IDS)[number];
 

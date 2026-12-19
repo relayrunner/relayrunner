@@ -8,7 +8,7 @@
     ".": "./index.ts"
   },
   "scripts": {
-    "schemas": "node schema/write.ts"
+    "generate": "node generate.ts"
   },
   "devDependencies": {
     "zod": "catalog:"

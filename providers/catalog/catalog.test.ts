@@ -1,14 +1,11 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { BILLING_IDS, CATALOG, CATALOG_IDS } from "./index.ts";
 import { MANIFESTS } from "./schema/schema.ts";
-import { jsonSchema } from "./schema/write.ts";
+import { folders as providerFolders, outputs } from "./generate.ts";
 
 const here = new URL("./", import.meta.url);
-const folders = readdirSync(here).filter(
-  (name) =>
-    !["schema", "node_modules"].includes(name) && statSync(new URL(name, here)).isDirectory(),
-);
+const folders = providerFolders();
 const read = (path: string) => readFileSync(new URL(path, here), "utf8");
 
 test("every provider folder is listed in index.ts, and every listed provider has a folder", () => {
@@ -19,9 +16,13 @@ test("BILLING_IDS lists the providers whose provider.json has billing", () => {
   expect([...BILLING_IDS]).toEqual(CATALOG_IDS.filter((id) => CATALOG[id].provider.billing));
 });
 
-test("the JSON Schemas match schema.ts (pnpm --filter @relayrunner/provider-catalog schemas)", () => {
-  for (const [file, schema] of Object.entries(MANIFESTS))
-    expect(JSON.parse(read(`schema/${file}`)), file).toEqual(JSON.parse(jsonSchema(schema)));
+test("what generate.ts writes is up to date (pnpm --filter @relayrunner/provider-catalog generate)", () => {
+  for (const [url, body] of outputs()) {
+    const file = readFileSync(url, "utf8");
+    if (url.pathname.endsWith(".json"))
+      expect(JSON.parse(file), url.pathname).toEqual(JSON.parse(body));
+    else expect(file, url.pathname).toBe(body);
+  }
 });
 
 describe.each(folders)("%s", (id) => {

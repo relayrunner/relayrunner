@@ -22,11 +22,11 @@ Each manifest names its JSON Schema in `$schema`, so your editor checks it as yo
 1. Copy a folder that looks like yours: [`blacksmith/`](blacksmith) prices per vCPU, [`groundbox/`](groundbox) prices each runner on its own, [`latchkey/`](latchkey) names runners by size (`latchkey-small`) and lists their `sizes` in `runners.json`, [`namespace/`](namespace) prices a shape the label spells out, and [`runs-on/`](runs-on) has no list prices at all.
 2. Fill in the manifests from the provider's pricing and docs pages. Put a `source` on each price.
 3. Write `labels.ts` so every label in `runners.json` turns into one of the rates in `prices.json`.
-4. List the folder in [`index.ts`](index.ts) (and in `BILLING_IDS` if its `provider.json` has `billing`), and add its id to `PROVIDER_IDS` and `HOSTED_PROVIDER_IDS` in [`packages/providers`](../../packages/providers/src).
-5. Add its label prefixes to [`relay.json`](../../packages/providers/src/relay.json), which the CLI reads, and its input to the relay in [relayrunner/actions](https://github.com/relayrunner/actions).
-6. Run `pnpm check`. [`catalog.test.ts`](catalog.test.ts) checks every manifest against its schema, that every listed runner has a price, and that the folder is listed.
+4. Run `pnpm --filter @relayrunner/provider-catalog generate`. It adds the folder to the end of [`order.json`](order.json) (the order lists show providers in; move it if it belongs elsewhere), writes [`index.ts`](index.ts), and copies its label prefixes into the [`relay.json`](../../packages/providers/src/relay.json) the CLI reads.
+5. Add its input to the relay in [relayrunner/actions](https://github.com/relayrunner/actions).
+6. Run `pnpm check`. [`catalog.test.ts`](catalog.test.ts) checks every manifest against its schema, that every listed runner has a price, and that what `generate` writes is up to date.
 
-Steps 4 and 5 are next to go: those lists will be built from this folder.
+The apps pick the provider up from there: `PROVIDER_IDS`, `HOSTED_PROVIDER_IDS`, the billing list and the agents' tool descriptions are all built from this folder.
 
 ## Fixing a price
 
