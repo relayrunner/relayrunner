@@ -17,6 +17,7 @@ import { schema, type Db } from "./db/index.ts";
 import { heldMicros } from "./holds.ts";
 import { stripeCustomerId } from "./stripe-customer.ts";
 import { log } from "./log.ts";
+import { enqueueOperatorPing } from "./operator/ping-queue.ts";
 
 const table = schema.balanceCredit;
 
@@ -150,15 +151,17 @@ export async function writeCredit(
     })
     .onConflictDoNothing({ target: table.idempotencyKey })
     .returning({ id: table.id });
-  const credited = inserted.length > 0;
-  if (credited)
+  const [row] = inserted;
+  if (row) {
     log.info("balance.credited", "a top-up was credited", {
       workspaceId,
       paymentIntentId,
       amountCents: credit.amountCents,
       source: credit.source,
     });
-  return credited;
+    await enqueueOperatorPing({ kind: "balance_funded", creditId: row.id });
+  }
+  return Boolean(row);
 }
 
 // The user who started the top-up, if they still have an account: a deleted one leaves the credit
