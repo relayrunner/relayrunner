@@ -1,6 +1,6 @@
 -- The shared job rollup (src/ingest/job-rollup.ts): finished jobs summed per installation, UTC hour
 -- (or day, past 90 days), runner, route step and whether a runner ran them, and how far each
--- installation is built.
+-- installation is built. job_rollup_day has no foreign key: it outlives an uninstall, like cost_day.
 CREATE TABLE `job_rollup_hour` (
 	`installation_id` integer NOT NULL,
 	`labels` text NOT NULL,
@@ -37,6 +37,7 @@ CREATE TABLE `job_rollup_hour` (
 --> statement-breakpoint
 CREATE TABLE `job_rollup_day` (
 	`installation_id` integer NOT NULL,
+	`github_account_id` integer NOT NULL,
 	`labels` text NOT NULL,
 	`runner_group_name` text NOT NULL,
 	`machine_id` text NOT NULL,
@@ -65,9 +66,10 @@ CREATE TABLE `job_rollup_day` (
 	`ok_run_hist` text DEFAULT '{}' NOT NULL,
 	`other_run_hist` text DEFAULT '{}' NOT NULL,
 	`wait_hist` text DEFAULT '{}' NOT NULL,
-	PRIMARY KEY(`installation_id`, `day`, `labels`, `runner_group_name`, `machine_id`, `provider`, `usage_type`, `public`, `step`, `ran`),
-	FOREIGN KEY (`installation_id`) REFERENCES `github_installation`(`id`) ON UPDATE no action ON DELETE cascade
+	PRIMARY KEY(`installation_id`, `day`, `labels`, `runner_group_name`, `machine_id`, `provider`, `usage_type`, `public`, `step`, `ran`)
 );
+--> statement-breakpoint
+CREATE INDEX `job_rollup_day_account_idx` ON `job_rollup_day` (`github_account_id`,`day`);
 --> statement-breakpoint
 CREATE TABLE `job_rollup_state` (
 	`installation_id` integer PRIMARY KEY NOT NULL,

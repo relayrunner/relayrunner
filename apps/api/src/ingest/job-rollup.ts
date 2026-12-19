@@ -16,6 +16,9 @@
  *    was built.
  * 3. Moves the oldest day of hours older than JOB_ROLLUP_HOURLY_DAYS into job_rollup_day.
  *
+ * job_rollup_day outlives the installation (src/db/schema.ts): jobRollupFlush writes everything the
+ * rollup would hold into it, for the batch that deletes the installation.
+ *
  * A build reads the range's jobs from job_timing and writes only rows that changed, deleting rows
  * no job is left in. It never builds a day job_timing no longer holds, since it would find no jobs
  * there and delete good rows.
@@ -110,6 +113,21 @@ function addRow(into: RollupRow, from: Counts & Histograms) {
 const sameMeasures = (a: RollupRow, b: RollupRow) =>
   COUNTERS.every((c) => a[c] === b[c]) &&
   HISTOGRAMS.every((h) => JSON.stringify(a[h]) === JSON.stringify(b[h]));
+
+// Hour rows summed per UTC day.
+function toDays(rows: RollupRow[]) {
+  const days = new Map<string, RollupRow>();
+  for (const row of rows) {
+    const key = { installationId: row.installationId, at: utcDay(row.at), ...pickKey(row) };
+    const id = keyOf(key);
+    const sum = days.get(id) ?? emptyRow(key);
+    addRow(sum, row);
+    days.set(id, sum);
+  }
+  return [...days.values()];
+}
+
+const pickKey = (row: Key): Key => Object.fromEntries(KEYS.map((key) => [key, row[key]])) as Key;
 
 // group_concat's list of ms values, as numbers.
 const times = (list: string | null) => (list ? list.split(",").map(Number) : []);
@@ -223,8 +241,11 @@ async function replaceRows(
   from: number,
   to: number,
   rows: RollupRow[],
+  // job_rollup_day's github_account_id.
+  githubAccountId?: number,
 ) {
   const at = atColumn(table);
+  const account = table === daily ? { githubAccountId } : {};
   const existing = new Map(
     (await selectRows(db, table, installationId, from, to)).map((row) => [keyOf(row), row]),
   );
@@ -250,7 +271,11 @@ async function replaceRows(
       .map(({ at: when, ...row }) =>
         db
           .insert(table)
-          .values({ ...row, [table === hourly ? "hour" : "day"]: new Date(when) } as never)
+          .values({
+            ...row,
+            ...account,
+            [table === hourly ? "hour" : "day"]: new Date(when),
+          } as never)
           .onConflictDoUpdate({
             target: [table.installationId, at, ...KEYS.map((key) => table[key])],
             set: Object.fromEntries(
@@ -295,20 +320,99 @@ export async function compactJobRollup(db: Db, installationId: number, now = Dat
     .where(sql`${hourly.installationId} = ${installationId} and ${hourly.hour} < ${cutoff}`);
   if (oldest?.hour == null) return null;
   const day = utcDay(Number(oldest.hour));
-  const days = new Map<string, RollupRow>();
-  for (const row of await selectRows(db, hourly, installationId, day, day + DAY_MS)) {
-    const key = { ...row, at: day };
-    const id = keyOf(key);
-    const sum = days.get(id) ?? emptyRow(key);
-    addRow(sum, row);
-    days.set(id, sum);
-  }
-  await replaceRows(db, daily, installationId, day, day + DAY_MS, [...days.values()]);
+  const hours = await selectRows(db, hourly, installationId, day, day + DAY_MS);
+  const account = await accountOf(db, installationId);
+  if (account === null) return null;
+  await replaceRows(db, daily, installationId, day, day + DAY_MS, toDays(hours), account);
   await db.delete(hourly).where(
     sql`${hourly.installationId} = ${installationId} and ${hourly.hour} >= ${day}
         and ${hourly.hour} < ${day + DAY_MS}`,
   );
   return day;
+}
+
+// The installation's GitHub account id, or null once it's gone.
+async function accountOf(db: Db, installationId: number) {
+  const [row] = await db
+    .select({ accountId: schema.githubInstallation.accountId })
+    .from(schema.githubInstallation)
+    .where(sql`${schema.githubInstallation.id} = ${installationId}`);
+  return row ? row.accountId : null;
+}
+
+// Rows per statement when a flush writes job_rollup_day, as one JSON array each.
+const FLUSH_ROWS = 100;
+const DAY_FIELDS = [
+  "installationId",
+  "githubAccountId",
+  "day",
+  ...KEYS,
+  ...COUNTERS,
+  ...HISTOGRAMS,
+] as const;
+const DAY_COLUMNS = DAY_FIELDS.map((field) => daily[field]);
+const FLUSH_SQL = `insert into job_rollup_day (${DAY_COLUMNS.map((c) => c.name).join(", ")})
+  select ${DAY_COLUMNS.map((_, i) => `json_extract(value, '$[${i}]')`).join(", ")} from json_each(?1) where true
+  on conflict (${[daily.installationId, daily.day, ...KEYS.map((key) => daily[key])]
+    .map((c) => c.name)
+    .join(", ")})
+  do update set ${[
+    daily.githubAccountId,
+    ...COUNTERS.map((c) => daily[c]),
+    ...HISTOGRAMS.map((h) => daily[h]),
+  ]
+    .map((c) => `${c.name} = excluded.${c.name}`)
+    .join(", ")}`;
+
+/**
+ * Statements that write everything the installation's rollup would hold into job_rollup_day, for
+ * the batch that deletes the installation (src/operator/admin-delete.ts), so its spend history
+ * outlives it like cost_day's. Days job_timing still holds and the rollup hasn't built, or has
+ * marked dirty, are read from job_timing; the other days from job_rollup_hour. Each day's rows are
+ * set, never added to, so the flush can run again.
+ */
+export async function jobRollupFlush(
+  db: Db,
+  installationId: number,
+  now = Date.now(),
+): Promise<D1PreparedStatement[]> {
+  const account = await accountOf(db, installationId);
+  if (account === null) return [];
+  const t = schema.jobTiming;
+  const [[oldest], [current]] = await Promise.all([
+    db
+      .select({ at: sql<number | null>`min(${t.completedAt})` })
+      .from(t)
+      .where(sql`${t.installationId} = ${installationId}`),
+    db
+      .select({ builtThrough: sql<number>`${state.builtThrough}`, dirtyDays: state.dirtyDays })
+      .from(state)
+      .where(sql`${state.installationId} = ${installationId}`),
+  ]);
+  // job_timing drops whole days, so every day from its oldest one on is whole.
+  const rawFrom = oldest?.at == null ? Infinity : utcDay(Number(oldest.at));
+  const today = utcDay(now);
+  const fromRaw = new Set(current ? current.dirtyDays.filter((day) => day >= rawFrom) : []);
+  const unbuilt = current
+    ? Math.max(rawFrom, utcDay(Number(current.builtThrough) - ROLLUP_REBUILD_HOURS * HOUR_MS))
+    : rawFrom;
+  for (let day = unbuilt; day <= today; day += DAY_MS) fromRaw.add(day);
+  const rows: RollupRow[] = [];
+  for (const day of fromRaw)
+    rows.push(...(await jobRollupRows(db, installationId, day, day + DAY_MS)));
+  const hours = await selectRows(db, hourly, installationId, 0, Number.MAX_SAFE_INTEGER);
+  rows.push(...hours.filter((row) => !fromRaw.has(utcDay(row.at))));
+  const days = toDays(rows).map((row) =>
+    DAY_FIELDS.map((field) =>
+      field === "githubAccountId" ? account : field === "day" ? row.at : row[field],
+    ),
+  );
+  const statements: D1PreparedStatement[] = [];
+  for (let start = 0; start < days.length; start += FLUSH_ROWS)
+    statements.push(
+      db.$client.prepare(FLUSH_SQL).bind(JSON.stringify(days.slice(start, start + FLUSH_ROWS))),
+    );
+  return statements;
 }
 
 /**

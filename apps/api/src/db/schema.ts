@@ -731,11 +731,9 @@ export const routedJobDay = sqliteTable(
 // job_rollup_state says how far each installation is built and which days to build again. Each
 // installation's rows are rebuilt from job_timing by its installation task, writing only rows that
 // changed, never from the webhook path. Every measure adds up across rows, histograms included
-// (src/ingest/job-histogram.ts). Goes away with its installation.
+// (src/ingest/job-histogram.ts). The hour and state rows go away with their installation;
+// job_rollup_day is spend history, like cost_day, and outlives it.
 const jobRollupKey = {
-  installationId: integer("installation_id")
-    .notNull()
-    .references(() => githubInstallation.id, { onDelete: "cascade" }),
   // The runner, as job_timing has it. Key columns are never null ('' or 0 instead): SQLite's
   // primary key treats each null as different, so an upsert would never find its row.
   // The job's runs-on labels, job_timing's JSON text as it is.
@@ -803,6 +801,9 @@ const jobRollupMeasures = {
 export const jobRollupHour = sqliteTable(
   "job_rollup_hour",
   {
+    installationId: integer("installation_id")
+      .notNull()
+      .references(() => githubInstallation.id, { onDelete: "cascade" }),
     ...jobRollupKey,
     // The UTC hour the jobs finished in.
     hour: integer("hour", { mode: "timestamp_ms" }).notNull(),
@@ -826,9 +827,17 @@ export const jobRollupHour = sqliteTable(
   ],
 );
 
+// job_rollup_hour's rows past JOB_ROLLUP_HOURLY_DAYS, per UTC day, and with cost_day the record of
+// what workspaces spent (REL-50): cost_micros and included_micros are job_timing's, so on Credits
+// the sale price charged, never what RelayRunner paid. Never purged, and no foreign key: before an
+// installation is deleted, everything its rollup would hold is written here in the same batch
+// (jobRollupFlush), and a reinstall finds it again by github_account_id, like cost_day and receipt.
 export const jobRollupDay = sqliteTable(
   "job_rollup_day",
   {
+    installationId: integer("installation_id").notNull(),
+    // The installation's GitHub account, to find the history after a reinstall.
+    githubAccountId: integer("github_account_id").notNull(),
     ...jobRollupKey,
     // The UTC midnight starting the day the jobs finished on.
     day: integer("day", { mode: "timestamp_ms" }).notNull(),
@@ -849,6 +858,8 @@ export const jobRollupDay = sqliteTable(
         table.ran,
       ],
     }),
+    // An account's spend history, across reinstalls.
+    index("job_rollup_day_account_idx").on(table.githubAccountId, table.day),
   ],
 );
 

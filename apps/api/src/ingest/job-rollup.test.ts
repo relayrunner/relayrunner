@@ -14,6 +14,7 @@ import {
   rebuildJobRollup,
   runJobRollup,
 } from "./job-rollup.ts";
+import { forgetInstallation } from "../operator/admin-delete.ts";
 import { recordJobTiming } from "./job-timings.ts";
 
 let env: Env;
@@ -279,5 +280,85 @@ describe("job rollup", () => {
     ]);
     expect(await hours(db, ws.installationId)).toEqual([]);
     expect(await compactJobRollup(db, ws.installationId, now)).toBeNull();
+  });
+
+  test("an uninstall keeps everything the rollup holds in job_rollup_day, by GitHub account", async () => {
+    const db = createDb(env.DB);
+    const installationId = 9_123;
+    const account = 91_230;
+    await db.insert(schema.githubInstallation).values({
+      id: installationId,
+      accountId: account,
+      accountLogin: "rollup-uninstall",
+      accountType: "Organization",
+    });
+    const now = Date.now();
+    const today = utcDay(now);
+    const job = async (completedAt: number, costMicros: number) => {
+      ids += 1;
+      await db.insert(schema.jobTiming).values({
+        id: ids,
+        installationId,
+        repositoryId: 1,
+        repositoryFullName: "acme/api",
+        runId: ids,
+        runAttempt: 1,
+        name: "test",
+        labels: ["ubuntu-latest"],
+        conclusion: "success",
+        runnerName: "runner",
+        startedAt: new Date(completedAt - 60_000),
+        completedAt: new Date(completedAt),
+        usageType: 1,
+        provider: "mock",
+        costMicros,
+      });
+      return ids;
+    };
+    const built = await job(today - 3 * DAY_MS + HOUR_MS, 1_000);
+    await job(today - DAY_MS + HOUR_MS, 2_000);
+    // Built from job_timing up to two days ago.
+    await db
+      .insert(schema.jobRollupState)
+      .values({ installationId, builtThrough: new Date(today - 3 * DAY_MS) });
+    await runJobRollup(db, installationId, now);
+    // Then a receipt changes the built job's cost, and marks its day.
+    await db.run(sql`update job_timing set cost_micros = 1500 where id = ${built}`);
+    await markJobDirty(db, built);
+    // And a day job_timing no longer holds, only in the hours.
+    const old = today - 80 * DAY_MS;
+    await db.insert(schema.jobRollupHour).values({
+      installationId,
+      hour: new Date(old + HOUR_MS),
+      labels: '["ubuntu-latest"]',
+      runnerGroupName: "",
+      machineId: "",
+      provider: "mock",
+      usageType: 1,
+      public: 0,
+      step: "",
+      ran: 1,
+      jobs: 4,
+      costMicros: 900,
+      okRunHist: { 40: 4 },
+    });
+
+    await forgetInstallation({} as Env, db, installationId);
+    expect(await hours(db, installationId)).toEqual([]);
+    expect(await stateOf(db, installationId)).toBeUndefined();
+    const days = await db.query.jobRollupDay.findMany({
+      where: (t, { eq }) => eq(t.githubAccountId, account),
+      orderBy: (t, { asc }) => [asc(t.day)],
+    });
+    expect(days).toMatchObject([
+      { installationId, day: new Date(old), jobs: 4, costMicros: 900, okRunHist: { 40: 4 } },
+      { day: new Date(today - 3 * DAY_MS), jobs: 1, costMicros: 1_500, costedJobs: 1 },
+      {
+        day: new Date(today - DAY_MS),
+        jobs: 1,
+        costMicros: 2_000,
+        okRunHist: { [histogramBucket(60_000)]: 1 },
+      },
+    ]);
   });
 });
