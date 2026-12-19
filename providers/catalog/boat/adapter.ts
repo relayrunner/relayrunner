@@ -219,15 +219,31 @@ async function call(
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** The sandbox RelayRunner started for a lease, or null when Boat has none. Throws on errors. */
-async function findSandbox(ctx: AdapterContext, account: BoatAccount, leaseId: string) {
-  const query = `label=${encodeURIComponent(`lease=${leaseId}`)}&limit=1`;
+async function listSandbox(
+  ctx: AdapterContext,
+  account: BoatAccount,
+  leaseId: string,
+  state?: string,
+) {
+  const query = `label=${encodeURIComponent(`lease=${leaseId}`)}&limit=1${state ? `&state=${state}` : ""}`;
   const { status, body } = await call(ctx, account, "GET", `/sandboxes?${query}`, {
     timeoutMs: READ_TIMEOUT_MS,
   });
   if (status !== 200) throw new Error(`Boat answered ${status} to a sandbox lookup`);
   const first = (body as { sandboxes?: unknown[] } | null)?.sandboxes?.[0];
   return isSandbox(first) ? first : null;
+}
+
+/**
+ * The sandbox RelayRunner started for a lease, or null when Boat has none. Throws on errors. Boat's
+ * list leaves stopped sandboxes out unless asked, so a lease with none up is looked up again among
+ * the stopped ones (after a release, usage is read from there).
+ */
+async function findSandbox(ctx: AdapterContext, account: BoatAccount, leaseId: string) {
+  return (
+    (await listSandbox(ctx, account, leaseId)) ??
+    (await listSandbox(ctx, account, leaseId, "archiving,archived"))
+  );
 }
 
 /** GET /sandboxes/{id}/usage, the fields the adapter reads. */
@@ -243,9 +259,10 @@ export interface SandboxUsage {
 }
 
 /**
- * What a sandbox used: one machine line, in the sandbox's own seconds (Boat's figure divided by its
- * size's multiplier, since RelayRunner prices each size per machine-second). Final once the sandbox
- * stopped and its meter did.
+ * What a sandbox used: one machine line, in the sandbox's own seconds. Boat's figure is in seconds of
+ * a `default` sandbox at the sandbox rate, so its multiplier carries both the size and the CI rate (a
+ * `small` CI sandbox reads about 2.92); dividing by it gives the seconds the machine ran, which
+ * RelayRunner prices per size. Final once the sandbox stopped and its meter did.
  */
 export function sandboxUsage(sandbox: Sandbox, usage: SandboxUsage, now: number): Usage {
   const final = !usage.running && !UP.has(sandbox.state) && !STARTING.has(sandbox.state);

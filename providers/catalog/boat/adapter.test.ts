@@ -197,7 +197,7 @@ describe("status", () => {
   });
 
   it("is unknown when Boat has no sandbox for the lease, and throws when it can't say", async () => {
-    expect(await boat.status(fake(list()).ctx, account, lease.leaseId)).toBe("unknown");
+    expect(await boat.status(fake(list(), list()).ctx, account, lease.leaseId)).toBe("unknown");
     await expect(boat.status(fake(json(500, {})).ctx, account, lease.leaseId)).rejects.toThrow();
   });
 });
@@ -220,7 +220,7 @@ describe("cancel and release", () => {
     expect(await boat.release!(fake(json(503, {})).ctx, account, lease.leaseId)).toBe(false);
     const { ctx } = fake(list(sandbox({ state: "idle" })), json(500, {}));
     expect(await boat.release!(ctx, account, lease.leaseId)).toBe(false);
-    expect(await boat.cancel(fake(list()).ctx, account, lease.leaseId, "not_needed")).toBe(
+    expect(await boat.cancel(fake(list(), list()).ctx, account, lease.leaseId, "not_needed")).toBe(
       "unknown",
     );
   });
@@ -267,16 +267,27 @@ describe("usage", () => {
     ).toBe("18");
   });
 
-  it("reads the meter of the lease's sandbox", async () => {
-    const { calls, ctx } = fake(list(sandbox({ state: "archived" })), json(200, meter()));
+  it("reads the meter of the lease's sandbox, looking among stopped ones once it's stopped", async () => {
+    // As Boat answered for a small CI sandbox that ran about 137 s.
+    const { calls, ctx } = fake(
+      list(),
+      list(sandbox({ state: "archived" })),
+      json(
+        200,
+        meter({ sandboxType: "small", seconds: 398, billingMultiplier: 2.9166666666666665 }),
+      ),
+    );
     expect(await boat.usage(ctx, account, lease.leaseId)).toMatchObject({
       status: "final",
-      lines: [{ quantity: "300" }],
+      lines: [{ quantity: "137" }],
     });
-    expect(calls[1].url).toBe(`${BOAT_API}/sandboxes/bx_23456789/usage`);
+    expect(calls[1].url).toBe(
+      `${BOAT_API}/sandboxes?label=lease%3D${lease.leaseId}&limit=1&state=archiving,archived`,
+    );
+    expect(calls[2].url).toBe(`${BOAT_API}/sandboxes/bx_23456789/usage`);
   });
 
   it("is null when Boat has no sandbox for the lease", async () => {
-    expect(await boat.usage(fake(list()).ctx, account, lease.leaseId)).toBeNull();
+    expect(await boat.usage(fake(list(), list()).ctx, account, lease.leaseId)).toBeNull();
   });
 });
