@@ -2,6 +2,7 @@
 // and size, so a relay can ask for a shape (`os`, `arch`, `cpus`, or an input of `auto`) rather
 // than a provider's own label. A size the provider doesn't sell rounds up to its next one: the size
 // is "at least N vCPUs".
+import { CATALOG, CATALOG_IDS } from "@relayrunner/provider-catalog";
 import type { ProviderId } from "./index.ts";
 
 /** The relay's `os` input values. */
@@ -53,115 +54,11 @@ interface Sized {
   label: (vcpus: number, runId: number) => string;
 }
 
-// Each provider's Linux x64 sizes, smallest first, and the label for one.
+const one = (vcpus: number, label: string): Sized => ({ sizes: [vcpus], label: () => label });
+
+// Each provider's Linux x64 sizes, smallest first, and the label for one. The runner clouds' come
+// from the `auto` sizes in their runners.json, below; GitHub's are here.
 const LABELS: Partial<Record<ProviderId, Sized>> = {
-  blacksmith: {
-    sizes: [2, 4, 8, 16, 32],
-    label: (n) => `blacksmith-${n}vcpu-ubuntu-2404`,
-  },
-  depot: {
-    sizes: [2, 4, 8, 16, 32, 64],
-    label: (n) => (n === 2 ? "depot-ubuntu-24.04" : `depot-ubuntu-24.04-${n}`),
-  },
-  namespace: {
-    sizes: [2, 4, 8, 16, 32],
-    label: (n) => `nscloud-ubuntu-24.04-amd64-${n}x${n * 4}`,
-  },
-  warpbuild: {
-    sizes: [2, 4, 8, 16, 32],
-    label: (n) => `warp-ubuntu-latest-x64-${n}x`,
-  },
-  ubicloud: {
-    sizes: [2, 4, 8, 16, 30],
-    label: (n) => `ubicloud-standard-${n}`,
-  },
-  // boat-xlarge (16 vCPU) needs Boat's $100 plan and is refused on the $20 one, so auto stops at 8.
-  boat: {
-    sizes: [2, 4, 8],
-    label: (n) => ({ 2: "boat-small", 4: "boat" })[n] ?? "boat-large",
-  },
-  "runs-on": {
-    sizes: [2, 4, 8, 16, 32, 64],
-    label: (n, runId) => `runs-on=${runId}/runner=${n}cpu-linux-x64`,
-  },
-  // The runner clouds below stop at sizes every account can run, since a label the account's
-  // plan or settings don't allow sits queued on GitHub.
-  // starsling-ubuntu-24.04 with no size is 4 vCPU.
-  starsling: {
-    sizes: [2, 4, 8, 16, 32, 64],
-    label: (n) => (n === 4 ? "starsling-ubuntu-24.04" : `starsling-ubuntu-24.04-${n}`),
-  },
-  monkci: {
-    sizes: [2, 4, 8, 16, 32],
-    label: (n) => `monkci-ubuntu-24.04-${n}`,
-  },
-  // Runloft serves 2 and 4 vCPU only for now; bigger sizes are listed but not served.
-  runloft: {
-    sizes: [2, 4],
-    label: (n) => (n === 2 ? "runloft-ubuntu-24.04" : `runloft-ubuntu-24.04-${n}cpu`),
-  },
-  latchkey: {
-    sizes: [2, 4, 8, 16],
-    label: (n) =>
-      ({ 2: "latchkey-small", 4: "latchkey-medium", 8: "latchkey-large" })[n] ?? "latchkey-xlarge",
-  },
-  berrybox: {
-    sizes: [2, 4, 8, 16],
-    label: (n) => `berrybox-${n}vcpu-ubuntu-2404`,
-  },
-  // celesto-micro and -small (1 vCPU) are below the smallest size the dashboard offers.
-  celesto: {
-    sizes: [2, 4, 8],
-    label: (n) => ({ 2: "celesto-standard", 4: "celesto-large" })[n] ?? "celesto-xl",
-  },
-  // instabox-medium (4 vCPU) is the one size every plan runs, so it also answers 2 vCPU.
-  instabox: {
-    sizes: [4, 8, 16, 32],
-    label: (n) =>
-      ({ 4: "instabox-medium", 8: "instabox-large", 16: "instabox-xlarge" })[n] ??
-      "instabox-2xlarge",
-  },
-  lizard: {
-    sizes: [2, 4, 8],
-    label: (n) => `lizard-${{ 2: "small", 4: "medium" }[n] ?? "large"}-ubuntu-2404`,
-  },
-  // Pinned to Ubuntu 24.04, like the rest: a label with no version can be a newer image.
-  groundbox: {
-    sizes: [2, 4, 8, 16, 32],
-    label: (n) => `groundbox-${n}vcpu-ubuntu-2404`,
-  },
-  // Always a sized label: a bare `checklane` is whatever default the org picked. Pinned to Ubuntu
-  // 24.04, since a plain size label is 26.04, which tools such as Playwright before 1.61 refuse.
-  checklane: {
-    sizes: [2, 4, 8, 16],
-    label: (n) => `checklane-${n}vcpu-ubuntu-2404`,
-  },
-  // Pinned to Ubuntu 24.04: avrea-ubuntu-latest is moving to 26.04 org by org.
-  avrea: {
-    sizes: [2, 4, 8, 16, 32],
-    label: (n) => `avrea-ubuntu-24.04-${n}-vcpu`,
-  },
-  // Luxor's Starter plan runs up to 4 cores and 8 GB.
-  luxor: {
-    sizes: [2, 4],
-    label: (n) => (n === 2 ? "luxor-ubuntu-small-2c-4g" : "luxor-ubuntu-medium-4c-8g"),
-  },
-  // Homemade's free Hobby plan runs nano and tiny only, so auto stops at tiny (2 vCPU).
-  homemade: {
-    sizes: [2],
-    label: () => "homemade-tiny",
-  },
-  // Plain Jog only: Jog Max costs twice as much, so it's a label people pin themselves.
-  jog: {
-    sizes: [2, 4, 8, 16, 32],
-    label: (n) => `jog-${n}vcpu`,
-  },
-  heaven: {
-    sizes: [2, 4, 8],
-    label: (n) => `heaven-${n}vcpu-ubuntu-2404`,
-  },
-  // Tuist's default Linux profile. Other sizes are profiles each account names itself.
-  tuist: { sizes: [2], label: () => "tuist-linux" },
   // GitHub's standard runners. Bigger ones are larger runners each org names itself. Pinned to
   // Ubuntu 24.04 like the other providers: ubuntu-latest moved to 26.04 in November 2026, and a job
   // shouldn't change image when it moves between providers.
@@ -171,64 +68,15 @@ const LABELS: Partial<Record<ProviderId, Sized>> = {
   },
 };
 
-const UP_TO_16 = [2, 4, 8, 16];
-const one = (vcpus: number, label: string): Sized => ({ sizes: [vcpus], label: () => label });
-
-// The other platforms' sizes, for the providers that sell them to every account. macOS runners
-// come in one size each. Runloft turns on Windows per account, so it's under Arm only.
+// The other platforms' sizes. GitHub is the only one that sells Windows Arm and Intel macOS to
+// every account: without it a relay that asks for either has no hosted runner at all, only a
+// machine.
 const OTHER_LABELS: Partial<Record<ShapePlatform, Partial<Record<ProviderId, Sized>>>> = {
-  arm: {
-    blacksmith: { sizes: UP_TO_16, label: (n) => `blacksmith-${n}vcpu-ubuntu-2404-arm` },
-    depot: {
-      sizes: UP_TO_16,
-      label: (n) => (n === 2 ? "depot-ubuntu-24.04-arm" : `depot-ubuntu-24.04-arm-${n}`),
-    },
-    warpbuild: { sizes: UP_TO_16, label: (n) => `warp-ubuntu-latest-arm64-${n}x` },
-    ubicloud: { sizes: UP_TO_16, label: (n) => `ubicloud-standard-${n}-arm` },
-    "runs-on": {
-      sizes: [2, 4, 8, 16, 32, 64],
-      label: (n, runId) => `runs-on=${runId}/runner=${n}cpu-linux-arm64`,
-    },
-    avrea: { sizes: UP_TO_16, label: (n) => `avrea-ubuntu-24.04-arm-${n}-vcpu` },
-    flamewill: { sizes: UP_TO_16, label: (n) => `flamewill-${n}vcpu-${n * 4}gb-ubuntu-2404` },
-    github: one(2, "ubuntu-24.04-arm"),
-  },
-  windows: {
-    blacksmith: { sizes: UP_TO_16, label: (n) => `blacksmith-${n}vcpu-windows-2025` },
-    depot: {
-      sizes: UP_TO_16,
-      label: (n) => (n === 2 ? "depot-windows-2025" : `depot-windows-2025-${n}`),
-    },
-    // WarpBuild's Windows runners start at 4 vCPU.
-    warpbuild: { sizes: [4, 8, 16], label: (n) => `warp-windows-latest-x64-${n}x` },
-    avrea: { sizes: UP_TO_16, label: (n) => `avrea-windows-2025-${n}-vcpu` },
-    github: one(2, "windows-latest"),
-  },
-  macos: {
-    blacksmith: one(6, "blacksmith-6vcpu-macos-latest"),
-    depot: one(8, "depot-macos-15"),
-    warpbuild: one(6, "warp-macos-latest-arm64-6x"),
-    groundbox: one(12, "groundbox-macos"),
-    // Tuist's default macOS profile, 8 vCPU on an M5 Pro.
-    tuist: one(8, "tuist-macos"),
-    avrea: one(8, "avrea-macos-26-8-vcpu"),
-    // Luxor's Full macOS size (18 vCPU) is past the Starter plan's 16 cores.
-    luxor: one(9, "luxor-macos-26-half"),
-    // InstaBox's macOS runners need a paid plan; the Free plan leaves them queued.
-    instabox: {
-      sizes: [6, 12],
-      label: (n) => (n === 6 ? "instabox-macos" : "instabox-macos-large"),
-    },
-    github: one(3, "macos-latest"),
-  },
-  // Only GitHub sells these two to every account. Without them a relay that asks for Windows Arm
-  // or Intel macOS has no hosted runner at all, only a machine.
-  "windows-arm": {
-    github: one(2, "windows-11-arm"),
-  },
-  "macos-intel": {
-    github: one(4, "macos-15-intel"),
-  },
+  arm: { github: one(2, "ubuntu-24.04-arm") },
+  windows: { github: one(2, "windows-latest") },
+  macos: { github: one(3, "macos-latest") },
+  "windows-arm": { github: one(2, "windows-11-arm") },
+  "macos-intel": { github: one(4, "macos-15-intel") },
 };
 
 // GitHub gives public repos bigger standard runners: 4 vCPU on Linux, Linux Arm and Windows (x64
@@ -239,6 +87,21 @@ const GITHUB_PUBLIC: Partial<Record<ShapePlatform, Sized>> = {
   windows: one(4, "windows-latest"),
   "windows-arm": one(4, "windows-11-arm"),
 };
+
+// The runner clouds' sizes, from the `auto` sizes in their runners.json. `{runId}` in a label
+// (RunsOn's) stands for the run's id.
+for (const id of CATALOG_IDS)
+  for (const [platform, labels] of Object.entries(CATALOG[id].runners.auto)) {
+    const sizes = Object.keys(labels)
+      .map(Number)
+      .sort((a, b) => a - b);
+    const sized: Sized = {
+      sizes,
+      label: (n, runId) => labels[String(n)]!.replace("{runId}", String(runId)),
+    };
+    if (platform === "linux") LABELS[id] = sized;
+    else (OTHER_LABELS[platform as ShapePlatform] ??= {})[id] = sized;
+  }
 
 function sizedFor(provider: string, platform: ShapePlatform, publicRepo: boolean) {
   if (provider === "github" && publicRepo && GITHUB_PUBLIC[platform])

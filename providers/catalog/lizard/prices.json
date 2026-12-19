@@ -1,0 +1,37 @@
+{
+  "$schema": "../schema/prices.json",
+  "rates": {
+    "lizard-small": "runner",
+    "lizard-medium": "runner",
+    "lizard-large": "runner",
+    "lizard-big": "runner"
+  },
+  "prices": [
+    {
+      "rate": "lizard-small",
+      "usdPerHour": 0.0162,
+      "from": "2026-11-18",
+      "source": "https://lizard.build/ci",
+      "note": "Sandbox prices."
+    },
+    {
+      "rate": "lizard-medium",
+      "usdPerHour": 0.0324,
+      "from": "2026-11-18",
+      "source": "https://lizard.build/ci"
+    },
+    {
+      "rate": "lizard-large",
+      "usdPerHour": 0.0648,
+      "from": "2026-11-18",
+      "source": "https://lizard.build/ci"
+    },
+    {
+      "rate": "lizard-big",
+      "usdPerHour": 0.1296,
+      "from": "2026-12-16",
+      "source": "https://lizard.build/pricing",
+      "note": "Paid plans only."
+    }
+  ]
+}

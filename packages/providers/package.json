@@ -9,5 +9,8 @@
     "./catalog": "./src/catalog.ts",
     "./runner-table": "./src/runner-table.ts",
     "./sandbox": "./src/sandbox.ts"
+  },
+  "dependencies": {
+    "@relayrunner/provider-catalog": "workspace:*"
   }
 }

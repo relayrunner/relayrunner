@@ -2,7 +2,7 @@
  * Per-installation work the crons hand out: reading each account's Actions usage
  * (src/providers/minutes/actions-billing.ts), removing leftover pick runners in each org or repo
  * (src/routing/pick-sweep.ts), and, hourly, syncing each connected provider account (src/providers/connections/provider-sync.ts)
- * and working out each installation's signals (src/reports/signals.ts). The cron only lists the installations and queues one message each, so the
+ * and working out each installation's signals (src/reports/signals.ts) and job rollup (src/ingest/job-rollup.ts). The cron only lists the installations and queues one message each, so the
  * work spreads over consumer invocations and runs in parallel instead of in one invocation, one
  * installation after another, that grows with every org that connects.
  *
@@ -23,6 +23,7 @@ import { classifyJobTypes } from "../ai/job-type.ts";
 import { repoJobTypesHour, syncRepoJobTypes } from "../ai/job-type-settings.ts";
 import { type Outcome, recordOutcomes } from "../operator/health-issues.ts";
 import { importRunHistory } from "../ingest/run-history.ts";
+import { jobRollupTask } from "../ingest/job-rollup.ts";
 import { log } from "../log.ts";
 import { retryDelaySeconds } from "../queue-retry.ts";
 import { sendWeeklyDigest } from "../reports/weekly-digest.ts";
@@ -38,6 +39,8 @@ export function runInstallationTask(env: Env, task: InstallationTask): Promise<v
       return syncConnection(env, task.workspaceId, task.provider);
     case "signals":
       return signals(env, task.installationId);
+    case "job-rollup":
+      return jobRollupTask(env, task.installationId);
     case "run-history":
       return importRunHistory(env, task.installationId);
     case "weekly-digest":

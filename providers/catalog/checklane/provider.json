@@ -1,0 +1,16 @@
+{
+  "$schema": "../schema/provider.json",
+  "id": "checklane",
+  "name": "Checklane",
+  "summary": "Linux x64 runners for GitHub Actions on bare-metal AMD Ryzen, each job on a fresh VM, billed per second.",
+  "labels": "checklane, checklane-2vcpu, -4vcpu, -8vcpu, -16vcpu",
+  "example": "checklane-4vcpu",
+  "setup": "Sign in to Checklane and install its GitHub App on an organization or a personal account.",
+  "dashboardUrl": "https://checklane.sh",
+  "docsUrl": "https://checklane.sh/docs",
+  "hidden": true,
+  "routing": {
+    "labelPrefixes": ["checklane-"],
+    "appSlug": "checklane"
+  }
+}

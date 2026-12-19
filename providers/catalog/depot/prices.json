@@ -1,0 +1,39 @@
+{
+  "$schema": "../schema/prices.json",
+  "rates": {
+    "linux": "vcpu",
+    "arm": "vcpu",
+    "windows": "vcpu",
+    "macos": "vcpu"
+  },
+  "prices": [
+    {
+      "rate": "linux",
+      "usd": 0.006,
+      "forVcpus": 2,
+      "from": "2026-11-11",
+      "source": "https://depot.dev/docs/github-actions/runner-types"
+    },
+    {
+      "rate": "arm",
+      "usd": 0.006,
+      "forVcpus": 2,
+      "from": "2026-11-11",
+      "source": "https://depot.dev/docs/github-actions/runner-types"
+    },
+    {
+      "rate": "windows",
+      "usd": 0.008,
+      "forVcpus": 2,
+      "from": "2026-11-11",
+      "source": "https://depot.dev/docs/github-actions/runner-types"
+    },
+    {
+      "rate": "macos",
+      "usd": 0.08,
+      "forVcpus": 8,
+      "from": "2026-11-11",
+      "source": "https://depot.dev/docs/github-actions/runner-types"
+    }
+  ]
+}

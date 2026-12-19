@@ -1,0 +1,30 @@
+{
+  "$schema": "../schema/plans.json",
+  "plans": [
+    {
+      "name": "Hobby",
+      "feeUsd": 0,
+      "included": "25 VM-hours a month",
+      "limits": "1 VM at once, nano and tiny only",
+      "trial": true
+    },
+    {
+      "name": "Pro",
+      "feeUsd": 20,
+      "included": "$20 credit a month",
+      "limits": "No cap, every size"
+    },
+    {
+      "name": "Enterprise",
+      "feeUsd": null,
+      "included": "Custom",
+      "limits": "Custom"
+    }
+  ],
+  "note": "Runners count toward the plan's VM limits, and a job over a limit waits in the queue. Billed per second. Pro is $20 a month for each extra member. Linux x64 only, for organizations.",
+  "platforms": ["x64"],
+  "connectUrl": "https://docs.homemade.dev/ci-runners",
+  "free": "25 VM-hours a month, 1 VM",
+  "source": "https://docs.homemade.dev/pricing",
+  "checked": "2026-11-29"
+}

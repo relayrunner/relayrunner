@@ -1,0 +1,16 @@
+{
+  "$schema": "../schema/provider.json",
+  "id": "monkci",
+  "name": "Monk CI",
+  "summary": "Hosted Linux runners for GitHub Actions.",
+  "labels": "monkci-ubuntu-24.04-<vcpus>",
+  "example": "monkci-ubuntu-24.04-2",
+  "setup": "Sign up for Monk CI and have an organization owner install its GitHub App on the repos that should use it. It doesn't run personal accounts' repos.",
+  "dashboardUrl": "https://app.monkci.com",
+  "docsUrl": "https://monkci.com/docs",
+  "routing": {
+    "labelPrefixes": ["monkci-"],
+    "appSlug": "monk-?ci",
+    "skipsPersonalAccounts": true
+  }
+}

@@ -724,6 +724,158 @@ export const routedJobDay = sqliteTable(
   (table) => [primaryKey({ columns: [table.installationId, table.day] })],
 );
 
+// The shared job rollup (src/ingest/job-rollup.ts): every finished job that wasn't skipped and isn't
+// a pick, summed per installation, UTC hour, runner, route step and whether a runner ran it, so
+// reports read a few rows instead of every job. job_rollup_hour holds the last
+// JOB_ROLLUP_HOURLY_DAYS days, then each day moves to job_rollup_day, which is kept for good.
+// job_rollup_state says how far each installation is built and which days to build again. Each
+// installation's rows are rebuilt from job_timing by its installation task, writing only rows that
+// changed, never from the webhook path. Every measure adds up across rows, histograms included
+// (src/ingest/job-histogram.ts). The hour and state rows go away with their installation;
+// job_rollup_day is spend history, like cost_day, and outlives it.
+const jobRollupKey = {
+  // The runner, as job_timing has it. Key columns are never null ('' or 0 instead): SQLite's
+  // primary key treats each null as different, so an upsert would never find its row.
+  // The job's runs-on labels, job_timing's JSON text as it is.
+  labels: text("labels").notNull(),
+  runnerGroupName: text("runner_group_name").notNull(),
+  // The machine that ran it, or ''.
+  machineId: text("machine_id").notNull(),
+  // job_timing's cost provider and usage type (USAGE_TYPE), or '' and 0 when it has none.
+  provider: text("provider").notNull(),
+  usageType: integer("usage_type").notNull(),
+  // 1 when the repo is public, 0 when it's private or RelayRunner has no row for it. Read when the
+  // row is built.
+  public: integer("public").notNull(),
+  // The runner order step of the pick that routed the job ('machine', 'github', ...), 'unknown'
+  // for a pick that named no step, and '' for a job RelayRunner only observed.
+  step: text("step").notNull(),
+  // 1 when a runner started the job (RAN_ON_RUNNER); 0 when it ended without one. The job cap
+  // counts both; most reports read 1 only.
+  ran: integer("ran").notNull(),
+};
+const jobRollupMeasures = {
+  jobs: integer("jobs").notNull().default(0),
+  succeeded: integer("succeeded").notNull().default(0),
+  // Failed or timed out.
+  failed: integer("failed").notNull().default(0),
+  // Anything else that ended: cancelled, mostly.
+  cancelled: integer("cancelled").notNull().default(0),
+  // Failed before any of its own steps ran (RUNNER_FAILED).
+  runnerFailures: integer("runner_failures").notNull().default(0),
+  // Ran under SHORT_JOB_SECONDS.
+  shortJobs: integer("short_jobs").notNull().default(0),
+  // Start to finish, summed.
+  runMs: integer("run_ms").notNull().default(0),
+  // Each job's run time rounded up to a whole minute, at least one (BILLED_MINUTES), summed, and
+  // the same for short jobs only.
+  roundedMinutes: integer("rounded_minutes").notNull().default(0),
+  shortRoundedMinutes: integer("short_rounded_minutes").notNull().default(0),
+  // Queued to started, summed over the jobs that ran and whose queue time is known (waited_jobs).
+  waitMs: integer("wait_ms").notNull().default(0),
+  waitedJobs: integer("waited_jobs").notNull().default(0),
+  // job_timing's cost_micros and included_micros, summed over the jobs that have them
+  // (costed_jobs); estimated_jobs of those are still estimates (COST_BASIS.estimated).
+  costMicros: integer("cost_micros").notNull().default(0),
+  includedMicros: integer("included_micros").notNull().default(0),
+  costedJobs: integer("costed_jobs").notNull().default(0),
+  estimatedJobs: integer("estimated_jobs").notNull().default(0),
+  // Rounded minutes of jobs that ran with no cost, for a reader to price with its minute rate.
+  unpricedMinutes: integer("unpriced_minutes").notNull().default(0),
+  // Histograms over JOB_HISTOGRAM_EDGES: bucket index to jobs, non-empty buckets only. Run times
+  // of jobs that succeeded, of jobs that ran and didn't, and waits of jobs that ran.
+  okRunHist: text("ok_run_hist", { mode: "json" })
+    .$type<Record<number, number>>()
+    .notNull()
+    .default({}),
+  otherRunHist: text("other_run_hist", { mode: "json" })
+    .$type<Record<number, number>>()
+    .notNull()
+    .default({}),
+  waitHist: text("wait_hist", { mode: "json" })
+    .$type<Record<number, number>>()
+    .notNull()
+    .default({}),
+};
+
+export const jobRollupHour = sqliteTable(
+  "job_rollup_hour",
+  {
+    installationId: integer("installation_id")
+      .notNull()
+      .references(() => githubInstallation.id, { onDelete: "cascade" }),
+    ...jobRollupKey,
+    // The UTC hour the jobs finished in.
+    hour: integer("hour", { mode: "timestamp_ms" }).notNull(),
+    ...jobRollupMeasures,
+  },
+  (table) => [
+    primaryKey({
+      columns: [
+        table.installationId,
+        table.hour,
+        table.labels,
+        table.runnerGroupName,
+        table.machineId,
+        table.provider,
+        table.usageType,
+        table.public,
+        table.step,
+        table.ran,
+      ],
+    }),
+  ],
+);
+
+// job_rollup_hour's rows past JOB_ROLLUP_HOURLY_DAYS, per UTC day, and with cost_day the record of
+// what workspaces spent (REL-50): cost_micros and included_micros are job_timing's, so on Credits
+// the sale price charged, never what RelayRunner paid. Never purged, and no foreign key: before an
+// installation is deleted, everything its rollup would hold is written here in the same batch
+// (jobRollupFlush), and a reinstall finds it again by github_account_id, like cost_day and receipt.
+export const jobRollupDay = sqliteTable(
+  "job_rollup_day",
+  {
+    installationId: integer("installation_id").notNull(),
+    // The installation's GitHub account, to find the history after a reinstall.
+    githubAccountId: integer("github_account_id").notNull(),
+    ...jobRollupKey,
+    // The UTC midnight starting the day the jobs finished on.
+    day: integer("day", { mode: "timestamp_ms" }).notNull(),
+    ...jobRollupMeasures,
+  },
+  (table) => [
+    primaryKey({
+      columns: [
+        table.installationId,
+        table.day,
+        table.labels,
+        table.runnerGroupName,
+        table.machineId,
+        table.provider,
+        table.usageType,
+        table.public,
+        table.step,
+        table.ran,
+      ],
+    }),
+    // An account's spend history, across reinstalls.
+    index("job_rollup_day_account_idx").on(table.githubAccountId, table.day),
+  ],
+);
+
+export const jobRollupState = sqliteTable("job_rollup_state", {
+  installationId: integer("installation_id")
+    .primaryKey({ autoIncrement: false })
+    .references(() => githubInstallation.id, { onDelete: "cascade" }),
+  // Every hour before this is built. Starts at the oldest day job_timing still holds whole and
+  // moves forward a day per run until it reaches today.
+  builtThrough: integer("built_through", { mode: "timestamp_ms" }).notNull(),
+  // UTC days before built_through whose jobs changed after they were built (a late `completed`, a
+  // receipt, an import, a runner claimed), as day-start epoch ms: built again one per run.
+  dirtyDays: text("dirty_days", { mode: "json" }).$type<number[]>().notNull().default([]),
+  ...timestamps,
+});
+
 // How many jobs finished, by result, for Admin › Jobs (src/ingest/job-counts.ts). The hourly cron
 // rebuilds the last few hours of job_count (each installation per hour) from job_timing, so no
 // read grows with jobs. Kept as long as job_timing_daily. job_count_hour and job_count_day are no

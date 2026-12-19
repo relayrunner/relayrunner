@@ -1,0 +1,113 @@
+{
+  "$schema": "../schema/runners.json",
+  "source": "https://depot.dev/docs/github-actions/runner-types",
+  "grid": [
+    {
+      "platform": "linux",
+      "runners": [
+        {
+          "label": "depot-ubuntu-24.04"
+        },
+        {
+          "label": "depot-ubuntu-24.04-4"
+        },
+        {
+          "label": "depot-ubuntu-24.04-8"
+        },
+        {
+          "label": "depot-ubuntu-24.04-16"
+        },
+        {
+          "label": "depot-ubuntu-24.04-32"
+        },
+        {
+          "label": "depot-ubuntu-24.04-64"
+        }
+      ]
+    },
+    {
+      "platform": "arm",
+      "runners": [
+        {
+          "label": "depot-ubuntu-24.04-arm"
+        },
+        {
+          "label": "depot-ubuntu-24.04-arm-4"
+        },
+        {
+          "label": "depot-ubuntu-24.04-arm-8"
+        },
+        {
+          "label": "depot-ubuntu-24.04-arm-16"
+        },
+        {
+          "label": "depot-ubuntu-24.04-arm-32"
+        },
+        {
+          "label": "depot-ubuntu-24.04-arm-64"
+        }
+      ]
+    },
+    {
+      "platform": "windows",
+      "runners": [
+        {
+          "label": "depot-windows-2025"
+        },
+        {
+          "label": "depot-windows-2025-4"
+        },
+        {
+          "label": "depot-windows-2025-8"
+        },
+        {
+          "label": "depot-windows-2025-16"
+        },
+        {
+          "label": "depot-windows-2025-32"
+        },
+        {
+          "label": "depot-windows-2025-64"
+        }
+      ]
+    },
+    {
+      "platform": "macos",
+      "runners": [
+        {
+          "label": "depot-macos-latest",
+          "size": {
+            "vcpus": 8,
+            "memoryGb": 24
+          }
+        }
+      ]
+    }
+  ],
+  "auto": {
+    "linux": {
+      "2": "depot-ubuntu-24.04",
+      "4": "depot-ubuntu-24.04-4",
+      "8": "depot-ubuntu-24.04-8",
+      "16": "depot-ubuntu-24.04-16",
+      "32": "depot-ubuntu-24.04-32",
+      "64": "depot-ubuntu-24.04-64"
+    },
+    "arm": {
+      "2": "depot-ubuntu-24.04-arm",
+      "4": "depot-ubuntu-24.04-arm-4",
+      "8": "depot-ubuntu-24.04-arm-8",
+      "16": "depot-ubuntu-24.04-arm-16"
+    },
+    "windows": {
+      "2": "depot-windows-2025",
+      "4": "depot-windows-2025-4",
+      "8": "depot-windows-2025-8",
+      "16": "depot-windows-2025-16"
+    },
+    "macos": {
+      "8": "depot-macos-15"
+    }
+  },
+  "quote": "depot-ubuntu-24.04"
+}

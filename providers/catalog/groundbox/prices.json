@@ -1,0 +1,235 @@
+{
+  "$schema": "../schema/prices.json",
+  "rates": {
+    "groundbox-2vcpu": "runner",
+    "groundbox-4vcpu": "runner",
+    "groundbox-8vcpu": "runner",
+    "groundbox-16vcpu": "runner",
+    "groundbox-32vcpu": "runner",
+    "groundbox-flex-2vcpu": "runner",
+    "groundbox-flex-4vcpu": "runner",
+    "groundbox-flex-8vcpu": "runner",
+    "groundbox-flex-16vcpu": "runner",
+    "macos": "runner",
+    "macos-6vcpu": "runner",
+    "groundbox-windows-2vcpu": "runner",
+    "groundbox-windows-4vcpu": "runner",
+    "groundbox-windows-8vcpu": "runner",
+    "groundbox-windows-16vcpu": "runner",
+    "groundbox-2vcpu-arm": "runner",
+    "groundbox-4vcpu-arm": "runner",
+    "groundbox-8vcpu-arm": "runner",
+    "groundbox-16vcpu-arm": "runner",
+    "groundbox-32vcpu-arm": "runner"
+  },
+  "prices": [
+    {
+      "rate": "groundbox-2vcpu",
+      "usd": 0.003,
+      "from": "2026-11-21",
+      "source": "https://groundbox.dev/pricing"
+    },
+    {
+      "rate": "groundbox-4vcpu",
+      "usd": 0.006,
+      "from": "2026-11-21",
+      "source": "https://groundbox.dev/pricing"
+    },
+    {
+      "rate": "groundbox-8vcpu",
+      "usd": 0.011,
+      "from": "2026-11-21",
+      "source": "https://groundbox.dev/pricing"
+    },
+    {
+      "rate": "groundbox-16vcpu",
+      "usd": 0.021,
+      "from": "2026-11-21",
+      "source": "https://groundbox.dev/pricing"
+    },
+    {
+      "rate": "groundbox-flex-2vcpu",
+      "usd": 0.0015,
+      "from": "2026-11-21",
+      "source": "https://groundbox.dev/pricing",
+      "note": "Flex runners wait for spare room, at half price."
+    },
+    {
+      "rate": "groundbox-flex-4vcpu",
+      "usd": 0.003,
+      "from": "2026-11-21",
+      "source": "https://groundbox.dev/pricing",
+      "note": "Flex runners wait for spare room, at half price."
+    },
+    {
+      "rate": "groundbox-flex-8vcpu",
+      "usd": 0.0055,
+      "from": "2026-11-21",
+      "source": "https://groundbox.dev/pricing",
+      "note": "Flex runners wait for spare room, at half price."
+    },
+    {
+      "rate": "groundbox-flex-16vcpu",
+      "usd": 0.0105,
+      "from": "2026-11-21",
+      "source": "https://groundbox.dev/pricing",
+      "note": "Flex runners wait for spare room, at half price."
+    },
+    {
+      "rate": "groundbox-2vcpu",
+      "usd": 0.0035,
+      "from": "2026-12-01",
+      "source": "https://groundbox.dev/docs/ci.md",
+      "note": "Groundbox teams made before Dec 1, 2026 keep the earlier prices until March 1, 2027."
+    },
+    {
+      "rate": "groundbox-4vcpu",
+      "usd": 0.007,
+      "from": "2026-12-01",
+      "source": "https://groundbox.dev/docs/ci.md",
+      "note": "Groundbox teams made before Dec 1, 2026 keep the earlier prices until March 1, 2027."
+    },
+    {
+      "rate": "groundbox-8vcpu",
+      "usd": 0.013,
+      "from": "2026-12-01",
+      "source": "https://groundbox.dev/docs/ci.md",
+      "note": "Groundbox teams made before Dec 1, 2026 keep the earlier prices until March 1, 2027."
+    },
+    {
+      "rate": "groundbox-16vcpu",
+      "usd": 0.0245,
+      "from": "2026-12-01",
+      "source": "https://groundbox.dev/docs/ci.md",
+      "note": "Groundbox teams made before Dec 1, 2026 keep the earlier prices until March 1, 2027."
+    },
+    {
+      "rate": "groundbox-flex-2vcpu",
+      "usd": 0.00175,
+      "from": "2026-12-01",
+      "source": "https://groundbox.dev/docs/ci.md",
+      "note": "Groundbox teams made before Dec 1, 2026 keep the earlier prices until March 1, 2027."
+    },
+    {
+      "rate": "groundbox-flex-4vcpu",
+      "usd": 0.0035,
+      "from": "2026-12-01",
+      "source": "https://groundbox.dev/docs/ci.md",
+      "note": "Groundbox teams made before Dec 1, 2026 keep the earlier prices until March 1, 2027."
+    },
+    {
+      "rate": "groundbox-flex-8vcpu",
+      "usd": 0.0065,
+      "from": "2026-12-01",
+      "source": "https://groundbox.dev/docs/ci.md",
+      "note": "Groundbox teams made before Dec 1, 2026 keep the earlier prices until March 1, 2027."
+    },
+    {
+      "rate": "groundbox-flex-16vcpu",
+      "usd": 0.01225,
+      "from": "2026-12-01",
+      "source": "https://groundbox.dev/docs/ci.md",
+      "note": "Groundbox teams made before Dec 1, 2026 keep the earlier prices until March 1, 2027."
+    },
+    {
+      "rate": "macos",
+      "usd": 0.05,
+      "from": "2026-11-22",
+      "source": "https://groundbox.dev/docs/ci/macos.md"
+    },
+    {
+      "rate": "macos-6vcpu",
+      "usd": 0.025,
+      "from": "2026-12-16",
+      "source": "https://groundbox.dev/docs/ci/macos.md"
+    },
+    {
+      "rate": "groundbox-windows-2vcpu",
+      "usd": 0.006,
+      "from": "2026-11-22",
+      "source": "https://groundbox.dev/windows-ci"
+    },
+    {
+      "rate": "groundbox-windows-4vcpu",
+      "usd": 0.012,
+      "from": "2026-11-22",
+      "source": "https://groundbox.dev/windows-ci"
+    },
+    {
+      "rate": "groundbox-windows-8vcpu",
+      "usd": 0.022,
+      "from": "2026-11-22",
+      "source": "https://groundbox.dev/windows-ci"
+    },
+    {
+      "rate": "groundbox-windows-16vcpu",
+      "usd": 0.042,
+      "from": "2026-11-22",
+      "source": "https://groundbox.dev/windows-ci"
+    },
+    {
+      "rate": "groundbox-windows-2vcpu",
+      "usd": 0.007,
+      "from": "2026-12-01",
+      "source": "https://groundbox.dev/windows-ci",
+      "note": "Groundbox teams made before Dec 1, 2026 keep the earlier prices until March 1, 2027."
+    },
+    {
+      "rate": "groundbox-windows-4vcpu",
+      "usd": 0.014,
+      "from": "2026-12-01",
+      "source": "https://groundbox.dev/windows-ci",
+      "note": "Groundbox teams made before Dec 1, 2026 keep the earlier prices until March 1, 2027."
+    },
+    {
+      "rate": "groundbox-windows-8vcpu",
+      "usd": 0.026,
+      "from": "2026-12-01",
+      "source": "https://groundbox.dev/windows-ci",
+      "note": "Groundbox teams made before Dec 1, 2026 keep the earlier prices until March 1, 2027."
+    },
+    {
+      "rate": "groundbox-windows-16vcpu",
+      "usd": 0.049,
+      "from": "2026-12-01",
+      "source": "https://groundbox.dev/windows-ci",
+      "note": "Groundbox teams made before Dec 1, 2026 keep the earlier prices until March 1, 2027."
+    },
+    {
+      "rate": "groundbox-2vcpu-arm",
+      "usd": 0.003,
+      "from": "2026-11-30",
+      "source": "https://groundbox.dev/docs/ci/arm64"
+    },
+    {
+      "rate": "groundbox-4vcpu-arm",
+      "usd": 0.006,
+      "from": "2026-11-30",
+      "source": "https://groundbox.dev/docs/ci/arm64"
+    },
+    {
+      "rate": "groundbox-8vcpu-arm",
+      "usd": 0.012,
+      "from": "2026-11-30",
+      "source": "https://groundbox.dev/docs/ci/arm64"
+    },
+    {
+      "rate": "groundbox-16vcpu-arm",
+      "usd": 0.024,
+      "from": "2026-11-30",
+      "source": "https://groundbox.dev/docs/ci/arm64"
+    },
+    {
+      "rate": "groundbox-32vcpu",
+      "usd": 0.049,
+      "from": "2026-12-18",
+      "source": "https://groundbox.dev/.well-known/runner-prices.json"
+    },
+    {
+      "rate": "groundbox-32vcpu-arm",
+      "usd": 0.045,
+      "from": "2026-12-18",
+      "source": "https://groundbox.dev/.well-known/runner-prices.json"
+    }
+  ]
+}

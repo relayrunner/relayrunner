@@ -1,0 +1,47 @@
+{
+  "$schema": "../schema/plans.json",
+  "plans": [
+    {
+      "name": "$20 plan",
+      "feeUsd": 20,
+      "included": "$20 of VM time",
+      "limits": "100"
+    },
+    {
+      "name": "$100 plan",
+      "feeUsd": 100,
+      "included": "$105 of VM time",
+      "limits": "330"
+    },
+    {
+      "name": "$250 plan",
+      "feeUsd": 250,
+      "included": "$268 of VM time",
+      "limits": "672"
+    },
+    {
+      "name": "$500 plan",
+      "feeUsd": 500,
+      "included": "$545 of VM time",
+      "limits": "1,150"
+    },
+    {
+      "name": "$1,000 plan",
+      "feeUsd": 1000,
+      "included": "$1,110 of VM time",
+      "limits": "1,661"
+    },
+    {
+      "name": "$2,000 plan",
+      "feeUsd": 2000,
+      "included": "$2,250 of VM time",
+      "limits": "2,400"
+    }
+  ],
+  "limitsLabel": "Sandboxes at once",
+  "note": "CI needs the $20 plan or higher: on the free trial, or with no plan, Boat refuses each CI job. Organizations get no trial and pay the plan price once per seat. CI jobs are billed at Boat's CI rates out of the plan's VM time, then from the wallet at the same rates; unused time ends with the month. CI job starts are free and don't count toward start limits, only sandboxes at once. boat-large needs the $100 plan or higher, and boat-xlarge the $250 plan (accounts from before December 2026 keep xlarge from $100).",
+  "platforms": ["x64"],
+  "connectUrl": "https://boat.dev/dashboard?tab=ci",
+  "source": "https://docs.boat.dev/ci",
+  "checked": "2026-12-16"
+}
