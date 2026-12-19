@@ -298,7 +298,7 @@ describe("POST /api/balance/top-up", () => {
       expect(body).toContain(`${prefix}[user_id]=${user.id}`);
       expect(body).toContain(`${prefix}[purpose]=balance_top_up`);
     }
-    expect(body).toContain("/settings/balance?session_id={CHECKOUT_SESSION_ID}");
+    expect(body).toContain("/billing?session_id={CHECKOUT_SESSION_ID}");
   });
 
   test("refuses amounts outside $1 to $500 before calling Stripe", async () => {

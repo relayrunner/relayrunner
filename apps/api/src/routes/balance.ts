@@ -31,7 +31,7 @@ import { requireUser } from "../middleware/session.ts";
 import { requireWorkspace } from "../middleware/workspace.ts";
 import { ensureStripeCustomer } from "../stripe-customer.ts";
 
-const balancePage = (env: Env) => `${dashboardUrl(env)}/settings/balance`;
+const balancePage = (env: Env) => `${dashboardUrl(env)}/billing`;
 
 // Whole dollars. checkTopUpAmount answers BALANCE_TOP_UP_AMOUNT for anything out of range.
 const TopUpBody = z.object({ amountUsd: z.number() });

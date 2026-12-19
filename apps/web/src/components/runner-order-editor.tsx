@@ -857,7 +857,7 @@ function StepRow({
               />
               <span>
                 {`Your balance is too low for ${label}, so the Router skips it.`}{" "}
-                <Link to="/settings/balance" className="text-go hover:text-go-hover">
+                <Link to="/billing" className="text-go hover:text-go-hover">
                   Add funds
                 </Link>
               </span>

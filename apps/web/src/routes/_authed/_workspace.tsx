@@ -45,11 +45,17 @@ import {
   WaypointsIcon,
   WebhookIcon,
 } from "lucide-react";
-import { lazy, type ReactNode, Suspense, useEffect, useMemo, useState } from "react";
+import { Fragment, lazy, type ReactNode, Suspense, useEffect, useMemo, useState } from "react";
 import { SectionBoundary } from "@/components/error-boundary";
 import { FeedbackPopover } from "@/components/feedback-popover";
 import { PagePending } from "@/components/page-pending";
-import { HISTORY_TABS, PERFORMANCE_TABS, type Tab, USAGE_TABS } from "@/components/page-tabs";
+import {
+  billingTabs,
+  HISTORY_TABS,
+  PERFORMANCE_TABS,
+  type Tab,
+  USAGE_TABS,
+} from "@/components/page-tabs";
 import { GithubIcon } from "@/components/provider-logos";
 import { ProviderMark } from "@/components/providers";
 import { DOCS_URL, SiteFooter } from "@/components/site-footer";
@@ -227,15 +233,8 @@ const settingsNav = [
     items: [
       { to: "/settings/general", label: "General", icon: SlidersHorizontalIcon },
       { to: "/settings/members", label: "Members", icon: UsersIcon },
-      { to: "/settings/plan", label: "Plan", icon: GaugeIcon },
-      // Partner compute's prepaid balance: owners and admins, behind its flag.
-      {
-        to: "/settings/balance",
-        label: "Balance",
-        icon: WalletIcon,
-        flag: "provider-api",
-        managers: true,
-      },
+      // Until paid plans launch; then the plan is Billing's Plan tab.
+      { to: "/settings/plan", label: "Plan", icon: GaugeIcon, hiddenBy: "billing" },
     ],
   },
   {
@@ -259,7 +258,12 @@ const settingsNav = [
 }[];
 
 /** A settings page that shows only while its flag is on, or only to owners and admins. */
-type SettingsNavItem = NavItem & { flag?: FlagKey; managers?: boolean };
+type SettingsNavItem = NavItem & {
+  flag?: FlagKey;
+  /** A flag that, when on, hides the page because it has moved. */
+  hiddenBy?: FlagKey;
+  managers?: boolean;
+};
 
 // The provider console's pages, shown in place of the workspace nav under /provider.
 const providerNav = [
@@ -440,16 +444,6 @@ function PageNav({
 }) {
   return (
     <>
-      {loopProto()?.v === "c" && !collapsed && (
-        <div className="px-1">
-          <span className="flex items-center gap-2.5 rounded-md border border-sidebar-border px-2.5 py-2 text-sm">
-            <WalletIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-            <span className="text-muted-foreground">Balance</span>
-            <span className="font-mono tabular-nums">$42.10</span>
-            <span className="ml-auto text-xs whitespace-nowrap text-go">Add</span>
-          </span>
-        </div>
-      )}
       <nav className="flex flex-col gap-0.5 px-1 group-data-[collapsed]/sidebar:px-0">
         <Flag name="overview">
           <NavLink
@@ -457,19 +451,18 @@ function PageNav({
             collapsed={collapsed}
           />
         </Flag>
-        {loopProto() && !collapsed ? (
-          <LoopProtoNav items={nav} />
-        ) : (
-          nav.map((item) => <NavLink key={item.to} item={item} collapsed={collapsed} />)
-        )}
+        {nav.map((item) => (
+          <Fragment key={item.to}>
+            <NavLink item={item} collapsed={collapsed} />
+            {item.to === "/providers" && <BillingNavLink collapsed={collapsed} />}
+          </Fragment>
+        ))}
       </nav>
       <nav aria-label="Analytics" className="px-1 group-data-[collapsed]/sidebar:px-0">
         <NavGroup label="Analytics">
-          {loopProto() && !collapsed ? (
-            <LoopProtoNav items={analyticsNav} />
-          ) : (
-            analyticsNav.map((item) => <NavLink key={item.to} item={item} collapsed={collapsed} />)
-          )}
+          {analyticsNav.map((item) => (
+            <NavLink key={item.to} item={item} collapsed={collapsed} />
+          ))}
         </NavGroup>
       </nav>
       <ProviderConsoles own={provider} all={showAdmin} collapsed={collapsed} />
@@ -673,7 +666,9 @@ function OwnerPending({ current }: { current: CurrentWorkspace }) {
 function SettingsNav({ workspace }: { workspace: { name: string; logo: string | null } }) {
   const { flags, current } = Route.useRouteContext();
   const shown = (item: SettingsNavItem) =>
-    (!item.flag || flags[item.flag]) && (!item.managers || canManage(current.role));
+    (!item.flag || flags[item.flag]) &&
+    (!item.hiddenBy || !flags[item.hiddenBy]) &&
+    (!item.managers || canManage(current.role));
   return (
     <div className="grid gap-5 px-1">
       <Link
@@ -760,82 +755,24 @@ function ComingSoonNavItem({ icon: Icon, label }: { icon: LucideIcon; label: str
 const navItem =
   "flex items-center gap-2.5 group-data-[collapsed]/sidebar:justify-center group-data-[collapsed]/sidebar:px-0";
 
-// PROTOTYPE ONLY (branch claude/project-thread-lrpoiq): /proto-loop?v=a|b|c&page=… draws the
-// sidebar each direction would have, with the page it shows highlighted.
-type LoopProto = { v: string; active: string; tab?: string };
-function loopProto(): LoopProto | null {
-  if (typeof window === "undefined" || !window.location.pathname.startsWith("/proto-loop"))
-    return null;
-  const q = new URLSearchParams(window.location.search);
-  const v = q.get("v") ?? "a";
-  const page = q.get("page") ?? "providers";
-  const active: Record<string, [string, string?]> = {
-    providers: ["Providers", v === "a" ? "Runner clouds" : undefined],
-    balance:
-      v === "a"
-        ? ["Providers", "Balance"]
-        : v === "b"
-          ? ["Billing", "Balance"]
-          : ["Usage", "Spend"],
-    spend: v === "b" ? ["Billing", "Spend"] : ["Usage", "Spend"],
-    groundbox: ["Providers", v === "a" ? "Runner clouds" : undefined],
-    router: ["Router"],
-  };
-  const [label, tab] = active[page] ?? ["Providers"];
-  return { v, active: label, tab };
-}
-
-function LoopProtoNav({ items }: { items: readonly NavItem[] }) {
-  const proto = loopProto();
-  if (!proto) return null;
-  const list: { label: string; icon: NavItem["icon"]; tabs?: string[] }[] = [];
-  for (const item of items) {
-    let tabs = item.tabs?.map((t) => t.label);
-    if (proto.v === "a" && item.label === "Providers") tabs = ["Runner clouds", "Balance"];
-    if (proto.v === "c" && item.label === "Usage") tabs = [...(tabs ?? []), "Spend"];
-    list.push({ label: item.label, icon: item.icon, tabs });
-    if (proto.v === "b" && item.label === "Providers")
-      list.push({ label: "Billing", icon: WalletIcon, tabs: ["Balance", "Spend", "Plan"] });
-  }
+/**
+ * Billing, under Providers: the balance and spend that pay for partner runners, and the plan. Only
+ * while one of its tabs' flags is on, and with those tabs listed when there's more than one.
+ */
+function BillingNavLink({ collapsed }: { collapsed: boolean }) {
+  const { flags, current } = Route.useRouteContext();
+  const tabs = billingTabs(flags, canManage(current.role));
+  if (tabs.length === 0) return null;
   return (
-    <>
-      {list.map(({ label, icon: Icon, tabs }) => {
-        const on = label === proto.active;
-        const open = on && tabs;
-        return (
-          <div key={label}>
-            <span
-              className={cn(
-                navLink,
-                navItem,
-                on && (open ? navActiveParent.className : navActive.className),
-              )}
-            >
-              <Icon aria-hidden className="size-4 shrink-0" />
-              <span>{label}</span>
-              {tabs && (
-                <ChevronRightIcon
-                  aria-hidden
-                  className={cn("ml-auto size-3.5 text-muted-foreground", open && "rotate-90")}
-                />
-              )}
-            </span>
-            {open && (
-              <div className="ml-[17px] flex flex-col gap-0.5 border-l border-sidebar-border pl-2">
-                {tabs.map((t) => (
-                  <span
-                    key={t}
-                    className={cn(navLink, "py-1 text-sm", t === proto.tab && navActive.className)}
-                  >
-                    {t}
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-        );
-      })}
-    </>
+    <NavLink
+      item={{
+        to: "/billing",
+        label: "Billing",
+        icon: WalletIcon,
+        tabs: tabs.length > 1 ? tabs : undefined,
+      }}
+      collapsed={collapsed}
+    />
   );
 }
 
