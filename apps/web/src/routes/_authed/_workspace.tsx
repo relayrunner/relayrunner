@@ -440,6 +440,16 @@ function PageNav({
 }) {
   return (
     <>
+      {loopProto()?.v === "c" && !collapsed && (
+        <div className="px-1">
+          <span className="flex items-center gap-2.5 rounded-md border border-sidebar-border px-2.5 py-2 text-sm">
+            <WalletIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            <span className="text-muted-foreground">Balance</span>
+            <span className="font-mono tabular-nums">$42.10</span>
+            <span className="ml-auto text-xs whitespace-nowrap text-go">Add</span>
+          </span>
+        </div>
+      )}
       <nav className="flex flex-col gap-0.5 px-1 group-data-[collapsed]/sidebar:px-0">
         <Flag name="overview">
           <NavLink
@@ -447,15 +457,19 @@ function PageNav({
             collapsed={collapsed}
           />
         </Flag>
-        {nav.map((item) => (
-          <NavLink key={item.to} item={item} collapsed={collapsed} />
-        ))}
+        {loopProto() && !collapsed ? (
+          <LoopProtoNav items={nav} />
+        ) : (
+          nav.map((item) => <NavLink key={item.to} item={item} collapsed={collapsed} />)
+        )}
       </nav>
       <nav aria-label="Analytics" className="px-1 group-data-[collapsed]/sidebar:px-0">
         <NavGroup label="Analytics">
-          {analyticsNav.map((item) => (
-            <NavLink key={item.to} item={item} collapsed={collapsed} />
-          ))}
+          {loopProto() && !collapsed ? (
+            <LoopProtoNav items={analyticsNav} />
+          ) : (
+            analyticsNav.map((item) => <NavLink key={item.to} item={item} collapsed={collapsed} />)
+          )}
         </NavGroup>
       </nav>
       <ProviderConsoles own={provider} all={showAdmin} collapsed={collapsed} />
@@ -745,6 +759,85 @@ function ComingSoonNavItem({ icon: Icon, label }: { icon: LucideIcon; label: str
 
 const navItem =
   "flex items-center gap-2.5 group-data-[collapsed]/sidebar:justify-center group-data-[collapsed]/sidebar:px-0";
+
+// PROTOTYPE ONLY (branch claude/project-thread-lrpoiq): /proto-loop?v=a|b|c&page=… draws the
+// sidebar each direction would have, with the page it shows highlighted.
+type LoopProto = { v: string; active: string; tab?: string };
+function loopProto(): LoopProto | null {
+  if (typeof window === "undefined" || !window.location.pathname.startsWith("/proto-loop"))
+    return null;
+  const q = new URLSearchParams(window.location.search);
+  const v = q.get("v") ?? "a";
+  const page = q.get("page") ?? "providers";
+  const active: Record<string, [string, string?]> = {
+    providers: ["Providers", v === "a" ? "Runner clouds" : undefined],
+    balance:
+      v === "a"
+        ? ["Providers", "Balance"]
+        : v === "b"
+          ? ["Billing", "Balance"]
+          : ["Usage", "Spend"],
+    spend: v === "b" ? ["Billing", "Spend"] : ["Usage", "Spend"],
+    groundbox: ["Providers", v === "a" ? "Runner clouds" : undefined],
+    router: ["Router"],
+  };
+  const [label, tab] = active[page] ?? ["Providers"];
+  return { v, active: label, tab };
+}
+
+function LoopProtoNav({ items }: { items: readonly NavItem[] }) {
+  const proto = loopProto();
+  if (!proto) return null;
+  const list: { label: string; icon: NavItem["icon"]; tabs?: string[] }[] = [];
+  for (const item of items) {
+    let tabs = item.tabs?.map((t) => t.label);
+    if (proto.v === "a" && item.label === "Providers") tabs = ["Runner clouds", "Balance"];
+    if (proto.v === "c" && item.label === "Usage") tabs = [...(tabs ?? []), "Spend"];
+    list.push({ label: item.label, icon: item.icon, tabs });
+    if (proto.v === "b" && item.label === "Providers")
+      list.push({ label: "Billing", icon: WalletIcon, tabs: ["Balance", "Spend", "Plan"] });
+  }
+  return (
+    <>
+      {list.map(({ label, icon: Icon, tabs }) => {
+        const on = label === proto.active;
+        const open = on && tabs;
+        return (
+          <div key={label}>
+            <span
+              className={cn(
+                navLink,
+                navItem,
+                on && (open ? navActiveParent.className : navActive.className),
+              )}
+            >
+              <Icon aria-hidden className="size-4 shrink-0" />
+              <span>{label}</span>
+              {tabs && (
+                <ChevronRightIcon
+                  aria-hidden
+                  className={cn("ml-auto size-3.5 text-muted-foreground", open && "rotate-90")}
+                />
+              )}
+            </span>
+            {open && (
+              <div className="ml-[17px] flex flex-col gap-0.5 border-l border-sidebar-border pl-2">
+                {tabs.map((t) => (
+                  <span
+                    key={t}
+                    className={cn(navLink, "py-1 text-sm", t === proto.tab && navActive.className)}
+                  >
+                    {t}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+}
 
 /** A page in the sidebar: icon and name, or just the icon with the name on hover when collapsed. */
 function NavLink({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
