@@ -219,13 +219,9 @@ async function call(
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-async function listSandbox(
-  ctx: AdapterContext,
-  account: BoatAccount,
-  leaseId: string,
-  state?: string,
-) {
-  const query = `label=${encodeURIComponent(`lease=${leaseId}`)}&limit=1${state ? `&state=${state}` : ""}`;
+/** The sandbox RelayRunner started for a lease, by its lease label, or null. Throws on errors. */
+async function listSandbox(ctx: AdapterContext, account: BoatAccount, leaseId: string) {
+  const query = `label=${encodeURIComponent(`lease=${leaseId}`)}&limit=1`;
   const { status, body } = await call(ctx, account, "GET", `/sandboxes?${query}`, {
     timeoutMs: READ_TIMEOUT_MS,
   });
@@ -234,16 +230,25 @@ async function listSandbox(
   return isSandbox(first) ? first : null;
 }
 
+/** A sandbox by its id, or "deleted" once Boat no longer has it. Throws on errors. */
+async function getSandbox(ctx: AdapterContext, account: BoatAccount, id: string) {
+  const { status, body } = await call(ctx, account, "GET", `/sandboxes/${encodeURIComponent(id)}`, {
+    timeoutMs: READ_TIMEOUT_MS,
+  });
+  if (status === 404) return "deleted" as const;
+  if (status !== 200) throw new Error(`Boat answered ${status} to a sandbox read`);
+  const sandbox = (body as { sandbox?: unknown } | null)?.sandbox ?? body;
+  if (!isSandbox(sandbox)) throw new Error("Boat answered without a sandbox");
+  return sandbox;
+}
+
 /**
- * The sandbox RelayRunner started for a lease, or null when Boat has none. Throws on errors. Boat's
- * list leaves stopped sandboxes out unless asked, so a lease with none up is looked up again among
- * the stopped ones (after a release, usage is read from there).
+ * The lease's sandbox: by the id its start answered with (`ref`), else by its lease label. Stopping
+ * a CI sandbox deletes it, and a deleted one is gone from the list and from GET by id, so with a ref
+ * it reads "deleted"; without one it reads null, the same as a sandbox never made. Throws on errors.
  */
-async function findSandbox(ctx: AdapterContext, account: BoatAccount, leaseId: string) {
-  return (
-    (await listSandbox(ctx, account, leaseId)) ??
-    (await listSandbox(ctx, account, leaseId, "archiving,archived"))
-  );
+function findSandbox(ctx: AdapterContext, account: BoatAccount, leaseId: string, ref?: string) {
+  return ref ? getSandbox(ctx, account, ref) : listSandbox(ctx, account, leaseId);
 }
 
 /** GET /sandboxes/{id}/usage, the fields the adapter reads. */
@@ -256,16 +261,21 @@ export interface SandboxUsage {
   until: string;
   /** The meter is still moving. */
   running: boolean;
+  /** When Boat deleted the sandbox (a stopped CI sandbox is deleted), with `include=deletedAt`. */
+  deletedAt?: string | null;
 }
 
 /**
  * What a sandbox used: one machine line, in the sandbox's own seconds. Boat's figure is in seconds of
  * a `default` sandbox at the sandbox rate, so its multiplier carries both the size and the CI rate (a
  * `small` CI sandbox reads about 2.92); dividing by it gives the seconds the machine ran, which
- * RelayRunner prices per size. Final once the sandbox stopped and its meter did.
+ * RelayRunner prices per size. Final once the sandbox stopped (or was deleted) and its meter did;
+ * `sandbox` is null when the meter alone was read.
  */
-export function sandboxUsage(sandbox: Sandbox, usage: SandboxUsage, now: number): Usage {
-  const final = !usage.running && !UP.has(sandbox.state) && !STARTING.has(sandbox.state);
+export function sandboxUsage(sandbox: Sandbox | null, usage: SandboxUsage, now: number): Usage {
+  const stopped =
+    !!usage.deletedAt || (!!sandbox && !UP.has(sandbox.state) && !STARTING.has(sandbox.state));
+  const final = !usage.running && stopped;
   const multiplier = usage.billingMultiplier > 0 ? usage.billingMultiplier : 1;
   const seconds = Math.max(0, Math.ceil(usage.seconds / multiplier - 1e-9));
   return {
@@ -300,14 +310,19 @@ async function stopLease(
   ctx: AdapterContext,
   account: BoatAccount,
   leaseId: string,
+  ref?: string,
 ): Promise<CancelResult> {
-  const sandbox = await findSandbox(ctx, account, leaseId).catch(() => undefined);
+  const sandbox = await findSandbox(ctx, account, leaseId, ref).catch(() => undefined);
   if (sandbox === undefined) return false;
   if (sandbox === null) return "unknown";
-  // Already stopped, failed, or never given a machine: nothing runs.
-  if (!UP.has(sandbox.state) && !STARTING.has(sandbox.state)) return "cancelled";
+  // Deleted, stopped, failed, or never given a machine: nothing runs.
+  if (sandbox === "deleted" || (!UP.has(sandbox.state) && !STARTING.has(sandbox.state)))
+    return "cancelled";
   const status = await stopSandbox(ctx, account, sandbox.id).catch(() => null);
-  return status === 200 || status === 202 ? "cancelled" : status === 404 ? "unknown" : false;
+  if (status === 200 || status === 202) return "cancelled";
+  // Deleted between the read and the stop: it existed, so it's gone, not unknown.
+  if (status === 404) return ref ? "cancelled" : "unknown";
+  return false;
 }
 
 const boatAdapter: ProviderAdapter<BoatAccount> = {
@@ -353,33 +368,54 @@ const boatAdapter: ProviderAdapter<BoatAccount> = {
     }
   },
 
-  async status(ctx, account, leaseId) {
-    const sandbox = await findSandbox(ctx, account, leaseId);
+  async status(ctx, account, leaseId, ref) {
+    const sandbox = await findSandbox(ctx, account, leaseId, ref);
+    // A sandbox it started and Boat since deleted: its machine is gone.
+    if (sandbox === "deleted") return "ended";
     return sandbox ? leaseStatus(sandbox) : "unknown";
   },
 
   // Stopping a sandbox that's already stopped answers 200 and changes nothing. A cancel that beats
   // a slow create finds nothing ("unknown") and RelayRunner tries again.
-  cancel: (ctx, account, leaseId) => stopLease(ctx, account, leaseId),
+  cancel: (ctx, account, leaseId, _reason, ref) => stopLease(ctx, account, leaseId, ref),
 
-  async release(ctx, account, leaseId) {
-    const result = await stopLease(ctx, account, leaseId);
+  async release(ctx, account, leaseId, ref) {
+    const result = await stopLease(ctx, account, leaseId, ref);
     // No sandbox: nothing left to stop.
     return result === "cancelled" || result === "unknown";
   },
 
-  async usage(ctx, account, leaseId) {
-    const sandbox = await findSandbox(ctx, account, leaseId).catch(() => null);
-    if (!sandbox) return null;
+  // The meter answers by id for 30 days, also after Boat deleted the sandbox, so a lease with a ref
+  // reads it directly; one without (an older lease) finds its sandbox by label while it's listed.
+  async usage(ctx, account, leaseId, ref) {
+    let sandbox: Sandbox | null = null;
+    let id = ref;
+    if (!id) {
+      sandbox = await listSandbox(ctx, account, leaseId).catch(() => null);
+      if (!sandbox) return null;
+      id = sandbox.id;
+    }
     const { status, body } = await call(
       ctx,
       account,
       "GET",
-      `/sandboxes/${encodeURIComponent(sandbox.id)}/usage`,
+      `/sandboxes/${encodeURIComponent(id)}/usage?include=deletedAt`,
       { timeoutMs: READ_TIMEOUT_MS },
     ).catch(() => ({ status: 0, body: null }));
     const usage = body as SandboxUsage | null;
     if (status !== 200 || typeof usage?.seconds !== "number") return null;
+    // A stopped meter on a sandbox not deleted yet: its state says whether it stopped for good.
+    if (!sandbox && !usage.running && !usage.deletedAt) {
+      const read = await getSandbox(ctx, account, id).catch(() => null);
+      if (read === null) return sandboxUsage(null, usage, ctx.now());
+      if (read === "deleted")
+        return sandboxUsage(
+          null,
+          { ...usage, deletedAt: new Date(ctx.now()).toISOString() },
+          ctx.now(),
+        );
+      sandbox = read;
+    }
     return sandboxUsage(sandbox, usage, ctx.now());
   },
 };

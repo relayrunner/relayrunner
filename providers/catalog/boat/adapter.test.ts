@@ -197,8 +197,19 @@ describe("status", () => {
   });
 
   it("is unknown when Boat has no sandbox for the lease, and throws when it can't say", async () => {
-    expect(await boat.status(fake(list(), list()).ctx, account, lease.leaseId)).toBe("unknown");
+    expect(await boat.status(fake(list()).ctx, account, lease.leaseId)).toBe("unknown");
     await expect(boat.status(fake(json(500, {})).ctx, account, lease.leaseId)).rejects.toThrow();
+  });
+
+  it("reads the sandbox by the id its start answered with", async () => {
+    const { calls, ctx } = fake(json(200, { ok: true, sandbox: sandbox({ state: "idle" }) }));
+    expect(await boat.status(ctx, account, lease.leaseId, "bx_23456789")).toBe("starting");
+    expect(calls[0].url).toBe(`${BOAT_API}/sandboxes/bx_23456789`);
+  });
+
+  it("has ended once Boat deleted the sandbox it started", async () => {
+    const gone = json(404, { ok: false, code: "not_found" });
+    expect(await boat.status(fake(gone).ctx, account, lease.leaseId, "bx_23456789")).toBe("ended");
   });
 });
 
@@ -220,9 +231,26 @@ describe("cancel and release", () => {
     expect(await boat.release!(fake(json(503, {})).ctx, account, lease.leaseId)).toBe(false);
     const { ctx } = fake(list(sandbox({ state: "idle" })), json(500, {}));
     expect(await boat.release!(ctx, account, lease.leaseId)).toBe(false);
-    expect(await boat.cancel(fake(list(), list()).ctx, account, lease.leaseId, "not_needed")).toBe(
+    expect(await boat.cancel(fake(list()).ctx, account, lease.leaseId, "not_needed")).toBe(
       "unknown",
     );
+  });
+
+  it("stops the sandbox by its id, and is done once Boat deleted it", async () => {
+    const { calls, ctx } = fake(
+      json(200, { ok: true, sandbox: sandbox({ state: "running" }) }),
+      json(202, { ok: true }),
+    );
+    expect(await boat.release!(ctx, account, lease.leaseId, "bx_23456789")).toBe(true);
+    expect(calls.map((c) => c.url)).toEqual([
+      `${BOAT_API}/sandboxes/bx_23456789`,
+      `${BOAT_API}/sandboxes/bx_23456789/stop`,
+    ]);
+    const gone = fake(json(404, { ok: false, code: "not_found" }));
+    expect(await boat.cancel(gone.ctx, account, lease.leaseId, "not_needed", "bx_23456789")).toBe(
+      "cancelled",
+    );
+    expect(gone.calls).toHaveLength(1);
   });
 });
 
@@ -267,27 +295,46 @@ describe("usage", () => {
     ).toBe("18");
   });
 
-  it("reads the meter of the lease's sandbox, looking among stopped ones once it's stopped", async () => {
-    // As Boat answered for a small CI sandbox that ran about 137 s.
+  it("reads the meter by the sandbox's id, also after Boat deleted it", async () => {
+    // As Boat answered for a small CI sandbox that ran about 137 s, then was stopped (deleted).
     const { calls, ctx } = fake(
-      list(),
-      list(sandbox({ state: "archived" })),
-      json(
-        200,
-        meter({ sandboxType: "small", seconds: 398, billingMultiplier: 2.9166666666666665 }),
-      ),
+      json(200, {
+        ...meter({ sandboxType: "small", seconds: 398, billingMultiplier: 2.9166666666666665 }),
+        deletedAt: "2026-12-19T00:04:00.000Z",
+      }),
     );
-    expect(await boat.usage(ctx, account, lease.leaseId)).toMatchObject({
+    expect(await boat.usage(ctx, account, lease.leaseId, "bx_23456789")).toMatchObject({
       status: "final",
       lines: [{ quantity: "137" }],
     });
-    expect(calls[1].url).toBe(
-      `${BOAT_API}/sandboxes?label=lease%3D${lease.leaseId}&limit=1&state=archiving,archived`,
+    expect(calls.map((c) => c.url)).toEqual([
+      `${BOAT_API}/sandboxes/bx_23456789/usage?include=deletedAt`,
+    ]);
+  });
+
+  it("accrues while the meter runs, and asks the sandbox's state once it stops", async () => {
+    const running = fake(json(200, meter({ running: true, deletedAt: null })));
+    expect(await boat.usage(running.ctx, account, lease.leaseId, "bx_23456789")).toMatchObject({
+      status: "accruing",
+    });
+    expect(running.calls).toHaveLength(1);
+    const idle = fake(
+      json(200, meter({ deletedAt: null })),
+      json(200, { ok: true, sandbox: sandbox({ state: "idle" }) }),
     );
-    expect(calls[2].url).toBe(`${BOAT_API}/sandboxes/bx_23456789/usage`);
+    expect(await boat.usage(idle.ctx, account, lease.leaseId, "bx_23456789")).toMatchObject({
+      status: "accruing",
+    });
+    expect(idle.calls[1].url).toBe(`${BOAT_API}/sandboxes/bx_23456789`);
+  });
+
+  it("finds a lease without an id by its label", async () => {
+    const { calls, ctx } = fake(list(sandbox({ state: "archived" })), json(200, meter()));
+    expect(await boat.usage(ctx, account, lease.leaseId)).toMatchObject({ status: "final" });
+    expect(calls[1].url).toBe(`${BOAT_API}/sandboxes/bx_23456789/usage?include=deletedAt`);
   });
 
   it("is null when Boat has no sandbox for the lease", async () => {
-    expect(await boat.usage(fake(list(), list()).ctx, account, lease.leaseId)).toBeNull();
+    expect(await boat.usage(fake(list()).ctx, account, lease.leaseId)).toBeNull();
   });
 });

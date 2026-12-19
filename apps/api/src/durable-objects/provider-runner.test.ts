@@ -79,12 +79,16 @@ vi.mock("../providers/compute/adapters.ts", () => ({
         customer: account.customer,
         adapter: {
           start: (_ctx: unknown, a: unknown, lease: unknown) => api.startRunner(a, lease),
-          status: (_ctx: unknown, a: unknown, id: string) => api.runnerStatus(a, id),
-          cancel: (_ctx: unknown, a: unknown, id: string, reason: string) =>
-            api.cancelRunner(a, id, reason),
-          usage: (_ctx: unknown, a: unknown, id: string) => api.runnerUsage(a, id),
+          // The provider's ref for the machine is passed on last, only when the start named one.
+          status: (_ctx: unknown, a: unknown, id: string, ...ref: unknown[]) =>
+            api.runnerStatus(a, id, ...ref.filter((r) => r !== undefined)),
+          cancel: (_ctx: unknown, a: unknown, id: string, reason: string, ...ref: unknown[]) =>
+            api.cancelRunner(a, id, reason, ...ref.filter((r) => r !== undefined)),
+          usage: (_ctx: unknown, a: unknown, id: string, ...ref: unknown[]) =>
+            api.runnerUsage(a, id, ...ref.filter((r) => r !== undefined)),
           ...(releasing.on && {
-            release: (_ctx: unknown, a: unknown, id: string) => api.releaseRunner(a, id),
+            release: (_ctx: unknown, a: unknown, id: string, ...ref: unknown[]) =>
+              api.releaseRunner(a, id, ...ref.filter((r) => r !== undefined)),
           }),
         },
       }
@@ -255,6 +259,15 @@ describe("ProviderRunner", () => {
     await runner.alarm();
     expect(api.releaseRunner).toHaveBeenCalledTimes(2);
     expect(api.cancelRunner).not.toHaveBeenCalled();
+  });
+
+  test("hands the provider's ref for the machine back on every later call", async () => {
+    releasing.on = true;
+    api.startRunner.mockResolvedValue({ ok: true, providerRef: "bx_23456789", acceptedAt: null });
+    await runToUsage();
+    const { requestId } = (await row())!;
+    expect(api.releaseRunner).toHaveBeenCalledWith(expect.anything(), requestId, "bx_23456789");
+    expect(api.runnerUsage).toHaveBeenCalledWith(expect.anything(), requestId, "bx_23456789");
   });
 
   test("a job's end asks nothing more of an adapter without release()", async () => {

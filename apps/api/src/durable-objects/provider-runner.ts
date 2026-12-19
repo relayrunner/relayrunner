@@ -130,6 +130,9 @@ interface Request {
   // from the link.
   price?: LeasePrice;
   acceptedAt?: number;
+  // The provider's own id for the machine, from its start answer, handed back on every later call
+  // (a provider may stop listing a machine once it ends, but still answer for it by id).
+  providerRef?: string;
   job?: QueuedOnLabel;
   // The GitHub account the receipt is kept under, read when the request was recorded.
   githubAccountId?: number;
@@ -498,6 +501,7 @@ export class ProviderRunner extends DurableObject<Env> {
         state: "accepted",
         answeredAt: new Date(answeredAt),
       });
+      const providerRef = result.providerRef ?? undefined;
       await this.patch(requestId, (current) =>
         current.phase === "starting"
           ? {
@@ -505,8 +509,9 @@ export class ProviderRunner extends DurableObject<Env> {
               acceptedAt,
               deadlineAt: answeredAt + ONLINE_DEADLINE_MS,
               busyTries: 0,
+              ...(providerRef && { providerRef }),
             }
-          : {},
+          : { ...(providerRef && { providerRef }) },
       );
       log.info("provider_api.start", "provider accepted a runner", {
         ...ids(job, request),
@@ -736,7 +741,7 @@ export class ProviderRunner extends DurableObject<Env> {
     const account = await this.account(job);
     const status = account
       ? await account.adapter
-          .status(adapterContext(), account.account, request.requestId)
+          .status(adapterContext(), account.account, request.requestId, request.providerRef)
           .catch(() => null)
       : null;
     const running = status === null || status === "starting" || status === "running";
@@ -779,7 +784,13 @@ export class ProviderRunner extends DurableObject<Env> {
     const account = await this.account(job);
     const answer = account
       ? await account.adapter
-          .cancel(adapterContext(), account.account, request.requestId, cancel.reason)
+          .cancel(
+            adapterContext(),
+            account.account,
+            request.requestId,
+            cancel.reason,
+            request.providerRef,
+          )
           .catch(() => false as const)
       : false;
     // A runner the provider never answered for may still be starting there: a 404 only settles it
@@ -827,7 +838,7 @@ export class ProviderRunner extends DurableObject<Env> {
     const account = await this.account(job);
     const done = account?.adapter.release
       ? await account.adapter
-          .release(adapterContext(), account.account, request.requestId)
+          .release(adapterContext(), account.account, request.requestId, request.providerRef)
           .catch(() => false)
       : false;
     const tries = release.tries + 1;
@@ -859,7 +870,7 @@ export class ProviderRunner extends DurableObject<Env> {
         ?.finalWithinSeconds ?? FINAL_WITHIN_DEFAULT_SECONDS) * 1000;
     const usage = account
       ? await account.adapter
-          .usage(adapterContext(), account.account, request.requestId)
+          .usage(adapterContext(), account.account, request.requestId, request.providerRef)
           .catch(() => null)
       : null;
     const tries = state.tries + 1;

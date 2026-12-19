@@ -86,25 +86,29 @@ try {
   log(`start: ${JSON.stringify(started)}`);
   if (!started.ok) process.exitCode = 1;
   else {
+    // As RelayRunner does, the provider's ref for the machine goes back on every later call.
+    const ref = started.providerRef ?? undefined;
     const waitUntil = Date.now() + Number(values.wait) * 1000;
     let last = "";
     for (const until = Date.now() + 10 * 60_000; Date.now() < until;) {
-      const status = await adapter.status(ctx, account, lease.leaseId).catch((e) => `error: ${e}`);
+      const status = await adapter
+        .status(ctx, account, lease.leaseId, ref)
+        .catch((e) => `error: ${e}`);
       if (status !== last) log(`status: ${(last = status)}`);
       if (["ended", "cancelled", "failed"].includes(status)) break;
       if (status === "running" && Date.now() >= waitUntil) break;
       await sleep(5000);
     }
     if (!["ended", "cancelled", "failed"].includes(last)) {
-      log(`cancel: ${await adapter.cancel(ctx, account, lease.leaseId, "not_needed")}`);
+      log(`cancel: ${await adapter.cancel(ctx, account, lease.leaseId, "not_needed", ref)}`);
       await sleep(5000);
-      log(`status: ${await adapter.status(ctx, account, lease.leaseId).catch((e) => e)}`);
+      log(`status: ${await adapter.status(ctx, account, lease.leaseId, ref).catch((e) => e)}`);
     } else if (adapter.release) {
       // The runner exited but its machine outlives it, as RelayRunner's release after a job.
-      log(`release: ${await adapter.release(ctx, account, lease.leaseId)}`);
+      log(`release: ${await adapter.release(ctx, account, lease.leaseId, ref)}`);
       await sleep(5000);
     }
-    log(`usage: ${JSON.stringify(await adapter.usage(ctx, account, lease.leaseId))}`);
+    log(`usage: ${JSON.stringify(await adapter.usage(ctx, account, lease.leaseId, ref))}`);
   }
 } finally {
   // A runner that never took a job stays registered; a one-job runner that did is gone already.
