@@ -44,6 +44,8 @@ describe("hosted provider labels", () => {
     ["heaven-16vcpu-ubuntu-2404", "heaven"],
     ["tuist-macos", "tuist"],
     ["tuist-xcode-26-4", "tuist"],
+    ["bead", "bead"],
+    ["bead-xlarge", "bead"],
     ["groundbox-macos", "groundbox"],
     ["groundbox-windows", "groundbox"],
     ["groundbox-windows-8vcpu", "groundbox"],

@@ -1,0 +1,13 @@
+{
+  "$schema": "../schema/prices.json",
+  "rates": { "linux": "vcpu" },
+  "prices": [
+    {
+      "rate": "linux",
+      "usd": 0.0015,
+      "from": "2026-12-12",
+      "source": "https://bead.run/pricing",
+      "note": "Per vCPU-minute at every size, memory and disk included, billed per second."
+    }
+  ]
+}

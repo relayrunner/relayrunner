@@ -75,6 +75,7 @@ Any input can say `auto` instead of a label. The Router then picks that provider
 | `jog`        | none    | One Jog label, such as `jog-4vcpu` or `jog-max`. Private repos only.                                                                                                                                         |
 | `heaven`     | none    | A Heaven label, such as `heaven-4vcpu-ubuntu-2404`: 2, 4 or 8 vCPU.                                                                                                                                          |
 | `tuist`      | none    | One Tuist profile label, such as `tuist-macos` or `tuist-linux`. Organizations' repos only.                                                                                                                  |
+| `bead`       | none    | One bead label, such as `bead` or `bead-large`. Skipped for public repos.                                                                                                                                    |
 | `runs-on`    | none    | One RunsOn label, such as `runs-on=${{ github.run_id }}/runner=2cpu-linux-x64`.                                                                                                                              |
 
 ## Auto sizes

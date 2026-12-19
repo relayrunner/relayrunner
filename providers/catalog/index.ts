@@ -154,6 +154,12 @@ import tuistPrices from "./tuist/prices.json" with { type: "json" };
 import tuistPlans from "./tuist/plans.json" with { type: "json" };
 import tuistLabels from "./tuist/labels.ts";
 
+import bead from "./bead/provider.json" with { type: "json" };
+import beadRunners from "./bead/runners.json" with { type: "json" };
+import beadPrices from "./bead/prices.json" with { type: "json" };
+import beadPlans from "./bead/plans.json" with { type: "json" };
+import beadLabels from "./bead/labels.ts";
+
 export interface CatalogProvider {
   provider: ProviderManifest;
   runners: RunnersManifest;
@@ -190,6 +196,7 @@ export const CATALOG_IDS = [
   "jog",
   "heaven",
   "tuist",
+  "bead",
 ] as const;
 export type CatalogId = (typeof CATALOG_IDS)[number];
 
@@ -378,6 +385,13 @@ export const CATALOG: Record<CatalogId, CatalogProvider> = {
     prices: tuistPrices as PricesManifest,
     plans: tuistPlans as PlansManifest,
     labels: tuistLabels,
+  },
+  bead: {
+    provider: bead as ProviderManifest,
+    runners: beadRunners as RunnersManifest,
+    prices: beadPrices as PricesManifest,
+    plans: beadPlans as PlansManifest,
+    labels: beadLabels,
   },
 };
 
