@@ -83,13 +83,13 @@ export function WorkspaceMenu({
       // Reload it in place for the new workspace, guards included. Forced pending, the reload
       // waits for the new data rather than showing the old while it loads.
       await router.invalidate({ forcePending: true, filter: isWorkspacePage });
-      // A page that can't show in the new workspace falls back to Runners.
+      // A page that can't show in the new workspace falls back to Overview.
       if (
         router.state.matches.some(
           (match) => match.status === "error" || match.status === "notFound",
         )
       ) {
-        await router.navigate({ to: "/runners", replace: true });
+        await router.navigate({ to: "/overview", replace: true });
       }
     } finally {
       setSwitching(false);

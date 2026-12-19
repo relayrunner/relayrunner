@@ -169,6 +169,25 @@ export function chargeSavedCard(
   );
 }
 
+/**
+ * Finds the PaymentIntent one refill attempt created, by its metadata attempt_id, among the
+ * customer's PaymentIntents created since the attempt began. Null when the attempt never created
+ * one.
+ */
+export async function findAttemptIntent(
+  stripe: Stripe,
+  { customerId, attemptId, since }: { customerId: string; attemptId: string; since: Date },
+): Promise<Stripe.PaymentIntent | null> {
+  const page = stripe.paymentIntents.list({
+    customer: customerId,
+    // A minute of slack for clocks.
+    created: { gte: Math.floor(since.getTime() / 1000) - 60 },
+    limit: 100,
+  });
+  for await (const intent of page) if (intent.metadata?.attempt_id === attemptId) return intent;
+  return null;
+}
+
 /** Reads a PaymentIntent from Stripe now. */
 export function readPaymentIntent(stripe: Stripe, id: string) {
   return stripe.paymentIntents.retrieve(id);

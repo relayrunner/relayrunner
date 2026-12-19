@@ -2,7 +2,7 @@
 // and when the workspace's spendable balance (credits minus receipts minus active holds) falls
 // below the threshold, the card is charged off-session for the amount. ProviderRunner asks for a
 // check after it places or can't place a hold, the only thing that lowers the spendable balance;
-// the hourly cron is the backstop. Only one refill runs at a time per workspace (chargingUntil), the credit is keyed
+// the hourly cron is the backstop. Only one refill runs at a time per workspace (chargingAttemptId), the credit is keyed
 // by the PaymentIntent id like a Checkout top-up's, and a declined card or a bank that asks the
 // cardholder to authenticate turns auto top-up off and emails the workspace's owners and admins.
 import {
@@ -15,6 +15,7 @@ import {
   confirmAutoTopUp,
   confirmSavedCard,
   detachCard,
+  findAttemptIntent,
   readPaymentIntent,
   readSaveCardSession,
   type CardFailure,
@@ -22,7 +23,7 @@ import {
   stripeClient,
 } from "@relayrunner/billing";
 import type { AutoTopUp } from "@relayrunner/api-types";
-import { and, eq, gte, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { createDb, schema, type Db } from "./db/index.ts";
 import type { Env } from "./env.ts";
 import { existingUser, writeCredit } from "./balance.ts";
@@ -36,7 +37,7 @@ const table = schema.autoTopUp;
 /** Micros in a US cent. */
 const MICROS_PER_CENT = 10_000;
 /** How long one refill holds the workspace's lock: past any charge, short enough to recover. */
-export const CHARGE_LOCK_MS = 5 * 60_000;
+export const CHARGE_LOCK_MS = 10 * 60_000;
 
 type Row = typeof table.$inferSelect;
 
@@ -221,7 +222,8 @@ export type AutoTopUpOutcome =
 /**
  * Refills the workspace's balance when auto top-up is on and the spendable balance is below its
  * threshold. Safe to call as often as anything changes the balance: it does nothing unless a
- * refill is due, and only one runs at a time.
+ * refill is due, and only one runs at a time. A refill whose outcome was never seen (the Worker
+ * died, or Stripe's answer never came) is settled from Stripe before anything is charged again.
  */
 export async function runAutoTopUp(
   env: Env,
@@ -229,38 +231,41 @@ export async function runAutoTopUp(
   workspaceId: string,
   now = Date.now(),
 ): Promise<AutoTopUpOutcome> {
-  const row = await readRow(db, workspaceId);
-  if (!row?.enabled || !row.paymentMethodId) return "off";
-  if ((await spendableMicros(db, workspaceId)) >= row.thresholdCents * MICROS_PER_CENT)
-    return "above_threshold";
-  const month = await monthCents(db, workspaceId, new Date(now));
-  if (month + row.amountCents > AUTO_TOP_UP_MONTHLY_MAX_CENTS) {
-    log.warn("auto_top_up.month_max", "auto top-up reached this month's most", {
-      workspaceId,
-      monthCents: month,
-    });
-    return "month_max";
+  const first = await readRow(db, workspaceId);
+  if (first?.chargingAttemptId) {
+    if (first.chargingUntil && first.chargingUntil.getTime() > now) return "busy";
+    return settleAttempt(env, db, first, now);
   }
+  if (!first?.enabled || !first.paymentMethodId) return "off";
+  if (await aboveThreshold(db, first)) return "above_threshold";
+  if (await overMonthMax(db, first, now)) return "month_max";
   const customerId = await stripeCustomerId(db, workspaceId);
   if (!customerId) return "off";
 
   // Take the lock: only one refill in flight, however many jobs end together.
+  const attemptId = crypto.randomUUID();
   const locked = await db
     .update(table)
-    .set({ chargingUntil: new Date(now + CHARGE_LOCK_MS) })
+    .set({
+      chargingUntil: new Date(now + CHARGE_LOCK_MS),
+      chargingAttemptId: attemptId,
+      chargingStartedAt: new Date(now),
+    })
     .where(
       and(
         eq(table.workspaceId, workspaceId),
         eq(table.enabled, true),
-        eq(table.paymentMethodId, row.paymentMethodId),
+        eq(table.paymentMethodId, first.paymentMethodId),
+        isNull(table.chargingAttemptId),
         or(isNull(table.chargingUntil), lt(table.chargingUntil, new Date(now))),
       ),
     )
-    .returning({ workspaceId: table.workspaceId });
-  if (!locked.length) return "busy";
-  // Another refill may have landed between the first read and the lock.
-  if ((await spendableMicros(db, workspaceId)) >= row.thresholdCents * MICROS_PER_CENT) {
-    await unlock(db, workspaceId);
+    .returning();
+  const row = locked[0];
+  if (!row?.paymentMethodId) return "busy";
+  // Another refill may have landed, or the settings changed, between the first read and the lock.
+  if ((await aboveThreshold(db, row)) || (await overMonthMax(db, row, now))) {
+    await release(db, workspaceId, attemptId);
     return "above_threshold";
   }
 
@@ -272,39 +277,138 @@ export async function runAutoTopUp(
       paymentMethodId: row.paymentMethodId,
       workspaceId,
       amountCents: row.amountCents,
-      attemptId: crypto.randomUUID(),
+      attemptId,
     });
   } catch (error) {
     const failure = cardFailure(error);
     if (!failure) {
-      // Says nothing about the card, and the charge may even have gone through: keep the lock
-      // until it passes, and let the webhook credit a payment that did.
+      // Says nothing about the card, and the charge may even have gone through: keep the attempt.
+      // The webhook credits a payment that did; otherwise, once the lock passes, the next check
+      // looks the attempt up on Stripe before charging again.
       log.error("auto_top_up.charge_error", "couldn't charge the saved card", {
         workspaceId,
         error: error instanceof Error ? error.message : String(error),
       });
       return "error";
     }
-    await recordFailure(env, db, workspaceId, failure, new Date(now));
+    await recordFailure(env, db, workspaceId, attemptId, failure, new Date(now));
     return "failed";
   }
-
-  if (intent.status !== "succeeded") {
-    // A card payment that's still processing: the webhook credits it once it succeeds.
-    log.info("auto_top_up.pending", "an auto top-up is waiting on Stripe", {
-      workspaceId,
-      paymentIntentId: intent.id,
-      status: intent.status,
-    });
-    return "pending";
-  }
-  const credited = await creditIntent(db, intent, workspaceId);
-  await unlock(db, workspaceId);
-  return credited ? "credited" : "error";
+  return finishAttempt(env, db, workspaceId, attemptId, intent, now);
 }
 
-async function unlock(db: Db, workspaceId: string) {
-  await db.update(table).set({ chargingUntil: null }).where(eq(table.workspaceId, workspaceId));
+/** Whether the spendable balance is already at or above the threshold. */
+async function aboveThreshold(db: Db, row: Row) {
+  return (await spendableMicros(db, row.workspaceId)) >= row.thresholdCents * MICROS_PER_CENT;
+}
+
+/** Whether one more refill would pass this month's most. */
+async function overMonthMax(db: Db, row: Row, now: number) {
+  const month = await monthCents(db, row.workspaceId, new Date(now));
+  if (month + row.amountCents <= AUTO_TOP_UP_MONTHLY_MAX_CENTS) return false;
+  log.warn("auto_top_up.month_max", "auto top-up reached this month's most", {
+    workspaceId: row.workspaceId,
+    monthCents: month,
+  });
+  return true;
+}
+
+/** Acts on an attempt's PaymentIntent: credits it, waits on it, or records why it failed. */
+async function finishAttempt(
+  env: Env,
+  db: Db,
+  workspaceId: string,
+  attemptId: string,
+  intent: Stripe.PaymentIntent,
+  now: number,
+): Promise<AutoTopUpOutcome> {
+  if (intent.status === "succeeded") {
+    const credited = await creditIntent(db, intent, workspaceId);
+    await release(db, workspaceId, attemptId);
+    return credited ? "credited" : "error";
+  }
+  if (intent.status === "requires_action" || intent.status === "requires_payment_method") {
+    await recordFailure(
+      env,
+      db,
+      workspaceId,
+      attemptId,
+      intent.status === "requires_action"
+        ? { kind: "action_required", message: "Your bank asked you to confirm this payment." }
+        : {
+            kind: "declined",
+            message: intent.last_payment_error?.message || "Your card was declined.",
+          },
+      new Date(now),
+    );
+    return "failed";
+  }
+  if (intent.status === "canceled") {
+    await release(db, workspaceId, attemptId);
+    return "error";
+  }
+  // Still processing: the attempt stays, so nothing charges again until it's settled.
+  log.info("auto_top_up.pending", "an auto top-up is waiting on Stripe", {
+    workspaceId,
+    paymentIntentId: intent.id,
+    status: intent.status,
+  });
+  return "pending";
+}
+
+/**
+ * An attempt whose lock passed without an outcome: takes the lock back, finds the attempt's
+ * PaymentIntent on Stripe and settles it. Only an attempt that never created a PaymentIntent is
+ * dropped, and then a fresh check runs.
+ */
+async function settleAttempt(env: Env, db: Db, row: Row, now: number): Promise<AutoTopUpOutcome> {
+  const { workspaceId } = row;
+  const attemptId = row.chargingAttemptId!;
+  const taken = await db
+    .update(table)
+    .set({ chargingUntil: new Date(now + CHARGE_LOCK_MS) })
+    .where(
+      and(
+        eq(table.workspaceId, workspaceId),
+        eq(table.chargingAttemptId, attemptId),
+        or(isNull(table.chargingUntil), lt(table.chargingUntil, new Date(now))),
+      ),
+    )
+    .returning({ workspaceId: table.workspaceId });
+  if (!taken.length) return "busy";
+
+  const customerId = await stripeCustomerId(db, workspaceId);
+  let intent: Stripe.PaymentIntent | null = null;
+  if (customerId) {
+    try {
+      intent = await findAttemptIntent(await stripeClient(env), {
+        customerId,
+        attemptId,
+        since: row.chargingStartedAt ?? new Date(now - CHARGE_LOCK_MS * 2),
+      });
+    } catch (error) {
+      // Stripe can't say: keep the attempt and look again once the lock passes.
+      log.error("auto_top_up.settle_error", "couldn't look up an auto top-up on Stripe", {
+        workspaceId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return "error";
+    }
+  }
+  if (intent) return finishAttempt(env, db, workspaceId, attemptId, intent, now);
+  log.info("auto_top_up.attempt_dropped", "an auto top-up attempt never reached Stripe", {
+    workspaceId,
+  });
+  await release(db, workspaceId, attemptId);
+  return runAutoTopUp(env, db, workspaceId, now);
+}
+
+/** Frees the lock, only if this attempt still holds it. */
+async function release(db: Db, workspaceId: string, attemptId: string) {
+  await db
+    .update(table)
+    .set({ chargingUntil: null, chargingAttemptId: null, chargingStartedAt: null })
+    .where(and(eq(table.workspaceId, workspaceId), eq(table.chargingAttemptId, attemptId)));
 }
 
 async function creditIntent(db: Db, intent: Stripe.PaymentIntent, workspaceId: string) {
@@ -345,7 +449,10 @@ export async function onAutoTopUpIntent(
   const workspaceId = event.metadata?.workspace_id;
   if (event.metadata?.purpose !== "auto_top_up" || !workspaceId) return;
   const intent = await readPaymentIntent(stripe, event.id);
-  if (await creditIntent(db, intent, workspaceId)) await unlock(db, workspaceId);
+  if (!(await creditIntent(db, intent, workspaceId))) return;
+  // Frees the lock only for the attempt that made this payment, never a later refill's.
+  const attemptId = intent.metadata?.attempt_id;
+  if (attemptId) await release(db, workspaceId, attemptId);
 }
 
 /**
@@ -369,19 +476,24 @@ async function recordFailure(
   env: Env,
   db: Db,
   workspaceId: string,
+  attemptId: string,
   failure: CardFailure,
   at: Date,
 ): Promise<void> {
-  await db
+  const mine = await db
     .update(table)
     .set({
       enabled: false,
       chargingUntil: null,
+      chargingAttemptId: null,
+      chargingStartedAt: null,
       failure: failure.kind,
       failureMessage: failure.message,
       failedAt: at,
     })
-    .where(eq(table.workspaceId, workspaceId));
+    .where(and(eq(table.workspaceId, workspaceId), eq(table.chargingAttemptId, attemptId)))
+    .returning({ workspaceId: table.workspaceId });
+  if (!mine.length) return;
   log.warn("auto_top_up.failed", "auto top-up couldn't charge the saved card", {
     workspaceId,
     kind: failure.kind,
@@ -444,7 +556,7 @@ export async function runAutoTopUps(env: Env, db: Db): Promise<void> {
   const rows = await db
     .select({ workspaceId: table.workspaceId })
     .from(table)
-    .where(eq(table.enabled, true));
+    .where(or(eq(table.enabled, true), isNotNull(table.chargingAttemptId)));
   for (const { workspaceId } of rows)
     await runAutoTopUp(env, db, workspaceId).catch((error: unknown) =>
       log.error("auto_top_up.check_failed", "couldn't check auto top-up", {

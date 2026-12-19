@@ -31,6 +31,7 @@ export {
   confirmAutoTopUp,
   confirmSavedCard,
   detachCard,
+  findAttemptIntent,
   readPaymentIntent,
   readSaveCardSession,
   type SavedCard,

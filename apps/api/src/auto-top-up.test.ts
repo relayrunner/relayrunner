@@ -158,7 +158,13 @@ const read = async (cookie: string) =>
   ((await (await testing.call(env, "/balance", cookie)).json()) as Balance).autoTopUp;
 
 /** A successful off-session charge of `amount` cents, as Stripe answers it. */
-const paid = (id: string, workspaceId: string, customer: string, amount = 2500) => ({
+const paid = (
+  id: string,
+  workspaceId: string,
+  customer: string,
+  attemptId = "attempt",
+  amount = 2500,
+) => ({
   id,
   object: "payment_intent",
   status: "succeeded",
@@ -166,7 +172,23 @@ const paid = (id: string, workspaceId: string, customer: string, amount = 2500) 
   currency: "usd",
   amount,
   amount_received: amount,
-  metadata: { purpose: "auto_top_up", workspace_id: workspaceId },
+  metadata: { purpose: "auto_top_up", workspace_id: workspaceId, attempt_id: attemptId },
+});
+
+/** The refill attempt holding the workspace's lock, if any. */
+const attemptOf = async (workspaceId: string) =>
+  (
+    await env.DB.prepare("select charging_attempt_id as id from auto_top_up where workspace_id = ?")
+      .bind(workspaceId)
+      .first<{ id: string | null }>()
+  )?.id ?? null;
+
+/** Stripe's answer to listing PaymentIntents. */
+const list = (...data: object[]) => ({
+  object: "list",
+  data,
+  has_more: false,
+  url: "/v1/payment_intents",
 });
 
 describe("saving a card", () => {
@@ -463,15 +485,106 @@ describe("refilling", () => {
     // Locked until it passes.
     expect(await runAutoTopUp(env, db(), workspace.id, now + 1000)).toBe("busy");
 
-    const intent = paid("pi_late", workspace.id, customer);
+    const intent = paid("pi_late", workspace.id, customer, (await attemptOf(workspace.id))!);
     stubStripe({ "/v1/payment_intents/pi_late": intent });
     expect((await deliver("payment_intent.succeeded", intent)).status).toBe(200);
     expect(await credits(workspace.id)).toEqual([
       { amount_micros: 25_000_000, source: "auto_top_up", idempotency_key: "pi_late" },
     ]);
-    // The credit unlocked it; $25 is above the $10 threshold.
+    // The credit freed its attempt; $25 is above the $10 threshold.
+    expect(await attemptOf(workspace.id)).toBeNull();
     expect(await runAutoTopUp(env, db(), workspace.id, now + 2000)).toBe("above_threshold");
-    expect(CHARGE_LOCK_MS).toBeGreaterThan(60_000);
+  });
+
+  test("a webhook for an earlier payment never frees a later refill's lock", async () => {
+    const { workspace, customer } = await withCard("refill-old-webhook");
+    stubStripe({
+      "POST /v1/payment_intents": (body: string) =>
+        paid("pi_first", workspace.id, customer, /attempt_id]=([\w-]+)/.exec(body)![1]),
+    });
+    const now = Date.now();
+    expect(await runAutoTopUp(env, db(), workspace.id, now)).toBe("credited");
+    const first = paid("pi_first", workspace.id, customer, "first-attempt");
+
+    // Jobs spend it down again, and the next refill's answer never comes back.
+    await env.DB.prepare(
+      "insert into balance_hold (hold_id, request_id, workspace_id, provider, label, amount_micros, state, created_at) values ('h-old', 'r-old', ?, 'mock', 'l', ?, 'active', ?)",
+    )
+      .bind(workspace.id, 20_000_000, now)
+      .run();
+    stubStripe({
+      "POST /v1/payment_intents": { status: 500, body: { error: { type: "api_error" } } },
+    });
+    expect(await runAutoTopUp(env, db(), workspace.id, now + 1000)).toBe("error");
+    const second = await attemptOf(workspace.id);
+    expect(second).not.toBeNull();
+
+    // The first payment's webhook arrives late (or again): it adds nothing and frees nothing.
+    let charges = 0;
+    stubStripe({
+      "/v1/payment_intents/pi_first": first,
+      "POST /v1/payment_intents": () => {
+        charges += 1;
+        return paid("pi_third", workspace.id, customer);
+      },
+    });
+    await deliver("payment_intent.succeeded", first);
+    expect(await attemptOf(workspace.id)).toBe(second);
+    expect(await runAutoTopUp(env, db(), workspace.id, now + 2000)).toBe("busy");
+    expect(charges).toBe(0);
+  });
+
+  test("once the lock passes, a charge whose answer was lost is found on Stripe and credited, not charged again", async () => {
+    const { workspace, customer } = await withCard("refill-lost");
+    stubStripe({
+      "POST /v1/payment_intents": { status: 500, body: { error: { type: "api_error" } } },
+    });
+    const now = Date.now();
+    expect(await runAutoTopUp(env, db(), workspace.id, now)).toBe("error");
+    const attempt = (await attemptOf(workspace.id))!;
+
+    let charges = 0;
+    const calls = stubStripe({
+      "GET /v1/payment_intents": list(
+        paid("pi_other_attempt", workspace.id, customer, "someone-else"),
+        paid("pi_lost", workspace.id, customer, attempt),
+      ),
+      "POST /v1/payment_intents": () => {
+        charges += 1;
+        return paid("pi_again", workspace.id, customer);
+      },
+    });
+    expect(await runAutoTopUp(env, db(), workspace.id, now + CHARGE_LOCK_MS + 1)).toBe("credited");
+    expect(charges).toBe(0);
+    expect(calls[0]!.path).toBe("/v1/payment_intents");
+    expect(await credits(workspace.id)).toEqual([
+      { amount_micros: 25_000_000, source: "auto_top_up", idempotency_key: "pi_lost" },
+    ]);
+    expect(await attemptOf(workspace.id)).toBeNull();
+  });
+
+  test("once the lock passes, an attempt that never reached Stripe is dropped and charged once", async () => {
+    const { workspace, customer } = await withCard("refill-never");
+    stubStripe({
+      "POST /v1/payment_intents": { status: 500, body: { error: { type: "api_error" } } },
+    });
+    const now = Date.now();
+    expect(await runAutoTopUp(env, db(), workspace.id, now)).toBe("error");
+
+    let charges = 0;
+    stubStripe({
+      "GET /v1/payment_intents": list(),
+      "POST /v1/payment_intents": () => {
+        charges += 1;
+        return paid(`pi_retry_${charges}`, workspace.id, customer);
+      },
+    });
+    const later = now + CHARGE_LOCK_MS + 1;
+    const outcomes = await Promise.all(
+      Array.from({ length: 3 }, () => runAutoTopUp(env, db(), workspace.id, later)),
+    );
+    expect(charges).toBe(1);
+    expect(outcomes.filter((o) => o === "credited")).toHaveLength(1);
   });
 
   test("the webhook never credits an auto top-up for another workspace's customer", async () => {

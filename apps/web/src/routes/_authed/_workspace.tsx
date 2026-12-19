@@ -663,7 +663,7 @@ function SettingsNav({ workspace }: { workspace: { name: string; logo: string | 
   return (
     <div className="grid gap-5 px-1">
       <Link
-        to="/runners"
+        to="/overview"
         className="inline-flex items-center gap-1.5 px-2.5 text-sm text-muted-foreground hover:text-foreground"
       >
         <ArrowLeftIcon aria-hidden className="size-4" />
@@ -692,7 +692,7 @@ function ProviderNav({ provider }: { provider: string }) {
   return (
     <div className="grid gap-5 px-1">
       <Link
-        to="/runners"
+        to="/overview"
         className="inline-flex items-center gap-1.5 px-2.5 text-sm text-muted-foreground hover:text-foreground"
       >
         <ArrowLeftIcon aria-hidden className="size-4" />
