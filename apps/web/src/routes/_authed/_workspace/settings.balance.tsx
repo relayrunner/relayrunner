@@ -418,11 +418,13 @@ function TopUpDescription({ topUp }: { topUp: LedgerTopUp }) {
         <PlusIcon className="size-3" />
       </span>
       <span className="grid leading-tight">
-        <span>{topUp.auto ? "Auto top-up" : "Top-up"}</span>
+        <span>{topUp.granted ? "Credit" : topUp.auto ? "Auto top-up" : "Top-up"}</span>
         <span className="text-xs text-muted-foreground">
-          {topUp.auto
-            ? "Charged to the saved card"
-            : `Added by ${topUp.createdBy?.name ?? "a former member"}`}
+          {topUp.granted
+            ? "From RelayRunner"
+            : topUp.auto
+              ? "Charged to the saved card"
+              : `Added by ${topUp.createdBy?.name ?? "a former member"}`}
         </span>
       </span>
     </span>

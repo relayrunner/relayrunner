@@ -47,8 +47,8 @@ function sampleCharges(now: number): Unbalanced[] {
 }
 
 /**
- * Small top-ups between the charges, the oldest from someone who has since left, and the newest
- * two charged by auto top-up.
+ * Small top-ups between the charges, the oldest a grant from RelayRunner, and the newest two
+ * charged by auto top-up.
  */
 function sampleTopUps(now: number): Unbalanced[] {
   const topUp = (
@@ -56,21 +56,22 @@ function sampleTopUps(now: number): Unbalanced[] {
     usd: number,
     minutesAgo: number,
     name: string | null,
-    auto = false,
+    from: "member" | "auto" | "grant" = "member",
   ): Unbalanced => ({
     kind: "top-up",
     id,
     createdAt: new Date(now - minutesAgo * MINUTE_MS).toISOString(),
     amountMicros: usd * 1_000_000,
-    auto,
+    auto: from === "auto",
+    granted: from === "grant",
     createdBy: name ? { name, image: null } : null,
   });
   return [
-    topUp("credit-5", 25, 3 * 97 + 40, null, true),
-    topUp("credit-4", 25, 6 * 97 + 40, null, true),
+    topUp("credit-5", 25, 3 * 97 + 40, null, "auto"),
+    topUp("credit-4", 25, 6 * 97 + 40, null, "auto"),
     topUp("credit-3", 25, 9 * 97 + 40, "Maya Chen"),
     topUp("credit-2", 1, 27 * 97 + 40, "Sam Ortiz"),
-    topUp("credit-1", 1, (4 * DAY_MS) / MINUTE_MS, null),
+    topUp("credit-1", 1, (4 * DAY_MS) / MINUTE_MS, null, "grant"),
   ];
 }
 

@@ -3,17 +3,21 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowLeftIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts";
+import { GrantCreditDialog } from "@/components/admin-grant-credit-dialog";
 import { Count } from "@/components/count";
 import { monthName, PlanMeters, planDetails } from "@/components/plan-usage";
 import { OptionPicker } from "@/components/range-picker";
 import { StatTile } from "@/components/stat-tile";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ChartContainer, ChartTooltip } from "@/components/ui/chart";
 import { UserAvatar, WorkspaceMark } from "@/components/workspace-menu";
 import {
+  type AdminBalance,
   type AdminWorkspaceDetail,
   getAdminWorkspace,
+  getWorkspaceBalance,
   getWorkspaceJobs,
   getWorkspaceRateLimit,
   type JobsOverTime,
@@ -50,6 +54,12 @@ function WorkspacePage() {
   const [jobs, setJobs] = useState(firstJobs);
   const [limits, setLimits] = useState<WorkspaceRateLimit | "loading" | "error">("loading");
   const [plan, setPlan] = useState<PlanUsage | "loading" | "error">("loading");
+  const [balance, setBalance] = useState<AdminBalance | "loading" | "error">("loading");
+  const [granting, setGranting] = useState(false);
+
+  function readBalance() {
+    getWorkspaceBalance(workspace.id).then(setBalance, () => setBalance("error"));
+  }
 
   useEffect(() => {
     let live = true;
@@ -61,6 +71,10 @@ function WorkspacePage() {
     api<PlanUsage>(`/admin/workspaces/${encodeURIComponent(workspace.id)}/plan`).then(
       (next) => live && setPlan(next),
       () => live && setPlan("error"),
+    );
+    getWorkspaceBalance(workspace.id).then(
+      (next) => live && setBalance(next),
+      () => live && setBalance("error"),
     );
     return () => {
       live = false;
@@ -108,9 +122,16 @@ function WorkspacePage() {
       <JobsCard jobs={jobs} onRange={chooseRange} />
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-2">
         <PlanCard plan={plan} />
+        <BalanceCard balance={balance} onGrant={() => setGranting(true)} />
         <RateLimitCard limits={limits} />
         <MembersCard workspace={workspace} />
       </div>
+      <GrantCreditDialog
+        workspaceId={workspace.id}
+        open={granting}
+        onOpenChange={setGranting}
+        onGranted={readBalance}
+      />
       <MachinesCard workspace={workspace} />
     </section>
   );
@@ -389,6 +410,70 @@ function PlanCard({ plan }: { plan: PlanUsage | "loading" | "error" }) {
             </span>
           </p>
           <PlanMeters usage={plan} />
+        </div>
+      )}
+    </Section>
+  );
+}
+
+const CREDIT_SOURCES: Record<string, string> = {
+  stripe: "Top-up",
+  auto_top_up: "Auto top-up",
+  grant: "Grant",
+  staging: "Staging",
+};
+
+const dollars = (micros: number) =>
+  `${micros < 0 ? "-" : ""}$${(Math.abs(micros) / 1_000_000).toFixed(2)}`;
+
+function BalanceCard({
+  balance,
+  onGrant,
+}: {
+  balance: AdminBalance | "loading" | "error";
+  onGrant: () => void;
+}) {
+  return (
+    <Section
+      title="Balance"
+      action={
+        <Button size="sm" variant="outline" onClick={onGrant}>
+          Grant credit
+        </Button>
+      }
+    >
+      {balance === "loading" ? (
+        <p className="text-sm text-muted-foreground">Reading…</p>
+      ) : balance === "error" ? (
+        <p className="text-sm text-muted-foreground">Couldn't read the balance.</p>
+      ) : (
+        <div className="grid gap-3">
+          <p className="text-sm">
+            <span className="text-lg font-semibold tabular-nums">
+              {dollars(balance.balanceMicros)}
+            </span>
+            <span className="text-muted-foreground">
+              {" "}
+              · {dollars(balance.heldMicros)} held · {dollars(balance.spendableMicros)} spendable
+            </span>
+          </p>
+          {balance.credits.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No credits yet.</p>
+          ) : (
+            <ul className="grid divide-y text-sm">
+              {balance.credits.map((credit) => (
+                <li key={credit.id} className="flex items-center justify-between gap-3 py-2">
+                  <span className="min-w-0 truncate">
+                    {CREDIT_SOURCES[credit.source] ?? credit.source}
+                    <span className="text-muted-foreground">
+                      {credit.by && ` · ${credit.by}`} · {timeAgo(credit.createdAt)}
+                    </span>
+                  </span>
+                  <span className="tabular-nums">+{dollars(credit.amountMicros)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
     </Section>

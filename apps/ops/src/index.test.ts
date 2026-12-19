@@ -134,6 +134,7 @@ describe("ops MCP server", () => {
       "pause_routing",
       "set_usage_limits",
       "set_plan",
+      "grant_credit",
       "check_price_file",
       "set_feedback_status",
       "email_feedback_sender",

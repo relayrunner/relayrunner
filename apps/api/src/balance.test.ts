@@ -172,6 +172,7 @@ describe("crediting a top-up", () => {
           amountMicros: 25_000_000,
           balanceAfterMicros: 25_000_000,
           auto: false,
+          granted: false,
           createdBy: { name: user.name, image: user.image ?? null },
         },
       ],
