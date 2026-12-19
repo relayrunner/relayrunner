@@ -30,13 +30,24 @@ import { cn } from "@/lib/utils";
 
 /** off: flag off. on: flag on with a funded balance. new: flag on, nothing funded or added yet. */
 type Flag = "off" | "on" | "new";
-type Search = { flag: Flag; off: "a" | "b"; page: "index" | "groundbox" | "router" };
+/** solid: round 3 (green fill). outline: no green. text: words, no pills. icons: icon trio. used: only what's in use. */
+type ChipStyle = "solid" | "outline" | "text" | "icons" | "used";
+const CHIP_STYLES: ChipStyle[] = ["solid", "outline", "text", "icons", "used"];
+type Search = {
+  flag: Flag;
+  off: "a" | "b";
+  page: "index" | "groundbox" | "router";
+  chip: ChipStyle;
+  busy: boolean;
+};
 
 export const Route = createFileRoute("/_authed/_workspace/proto-flag")({
   validateSearch: (s: Record<string, unknown>): Search => ({
     flag: s.flag === "off" || s.flag === "new" ? s.flag : "on",
     off: s.off === "a" ? "a" : "b",
     page: s.page === "groundbox" || s.page === "router" ? s.page : "index",
+    chip: CHIP_STYLES.find((c) => c === s.chip) ?? "solid",
+    busy: s.busy === true || s.busy === "1" || s.busy === 1,
   }),
   component: Proto,
 });
@@ -105,7 +116,16 @@ const ROWS: Row[] = [
 ];
 
 /** The rows as each flag state sees them. */
-function rowsFor(flag: Flag): Row[] {
+// A busy workspace: most providers connected and the balance in use almost everywhere.
+const BUSY: Record<string, Way[]> = {
+  groundbox: ["sub", "bal"],
+  luxor: ["sub"],
+  ubicloud: ["sub"],
+  modal: ["key", "bal"],
+};
+
+function rowsFor(flag: Flag, busy = false): Row[] {
+  if (busy && flag === "on") return ROWS.map((r) => ({ ...r, set: BUSY[r.id] ?? r.set }));
   if (flag === "off")
     // Only subscriptions exist; a provider with none drops off the list.
     return ROWS.map((r) => ({
@@ -126,13 +146,13 @@ const CHIP =
 const GREEN = "text-emerald-600 dark:text-emerald-400";
 
 function Proto() {
-  const { flag, off, page } = Route.useSearch();
+  const { flag, off, page, chip, busy } = Route.useSearch();
   if (page === "router") return <RouterPage flag={flag} />;
   if (page === "groundbox") return <ProviderPage flag={flag} off={off} />;
   return (
     <section>
       <PageHeader title="Providers" />
-      <Index flag={flag} off={off} />
+      <Index flag={flag} off={off} chip={chip} busy={busy} />
     </section>
   );
 }
@@ -197,6 +217,93 @@ function WayChip({ way, on }: { way: Way; on: boolean }) {
   );
 }
 
+/** The ways cell, in each chip style. */
+function Ways({ row, style }: { row: Row; style: ChipStyle }) {
+  const offered = inOrder(row.offers);
+  const on = (w: Way) => row.set.includes(w);
+  if (style === "solid")
+    return (
+      <span className="flex flex-wrap gap-1.5">
+        {offered.map((w) => (
+          <WayChip key={w} way={w} on={on(w)} />
+        ))}
+      </span>
+    );
+  if (style === "outline")
+    return (
+      <span className="flex flex-wrap gap-1.5">
+        {offered.map((w) => (
+          <span
+            key={w}
+            className={cn(
+              CHIP,
+              "gap-1",
+              on(w) ? "text-foreground" : "border-dashed border-border/60 text-muted-foreground/60",
+            )}
+          >
+            <WayIcon way={w} className="size-3.5" />
+            {WAY[w].short}
+          </span>
+        ))}
+      </span>
+    );
+  if (style === "text")
+    return (
+      <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
+        {offered.map((w) => (
+          <span
+            key={w}
+            className={cn(
+              "inline-flex items-center gap-1.5",
+              on(w) ? "text-foreground" : "text-muted-foreground/50",
+            )}
+          >
+            <WayIcon way={w} className="size-3.5" />
+            {WAY[w].short}
+          </span>
+        ))}
+      </span>
+    );
+  if (style === "icons")
+    return (
+      <span className="flex items-center gap-3">
+        {WAYS.map((w) => (
+          <span
+            key={w}
+            title={WAY[w].name}
+            className={cn(
+              "inline-flex size-6 items-center justify-center",
+              !row.offers.includes(w)
+                ? "opacity-0"
+                : on(w)
+                  ? "text-foreground"
+                  : "text-muted-foreground/35",
+            )}
+          >
+            <WayIcon way={w} className="size-4" />
+          </span>
+        ))}
+      </span>
+    );
+  // used: only what's in use, in order; what else it offers is a quiet count.
+  const used = offered.filter(on);
+  const more = offered.length - used.length;
+  return (
+    <span className="flex items-center gap-2 text-[13px]">
+      {used.length > 0 ? (
+        <span className="text-foreground">{used.map((w) => WAY[w].short).join(", then ")}</span>
+      ) : (
+        <span className="text-muted-foreground">
+          {offered.map((w) => WAY[w].short).join(" or ")}
+        </span>
+      )}
+      {used.length > 0 && more > 0 && (
+        <span className="text-xs text-muted-foreground/70">+{more} more</span>
+      )}
+    </span>
+  );
+}
+
 function WayButton({ way, primary }: { way: Way; primary?: boolean }) {
   return (
     <Button size="sm" variant={primary ? "default" : "outline"}>
@@ -226,8 +333,20 @@ function Balance({ flag }: { flag: Flag }) {
 
 // ---- Providers list ---------------------------------------------------------------------------
 
-function Index({ flag, off }: { flag: Flag; off: "a" | "b" }) {
-  const rows = rowsFor(flag);
+function Index({
+  flag,
+  off,
+  chip,
+  busy,
+}: {
+  flag: Flag;
+  off: "a" | "b";
+  chip: ChipStyle;
+  busy: boolean;
+}) {
+  const rows = rowsFor(flag, busy);
+  // The group header already says Ready; only the round 3 style repeats it on every row.
+  const readyMark = chip === "solid";
   // Off, there's only one way, so variant B leaves the chips out: the table is today's.
   const chips = flag !== "off" || off === "a";
   const cols = chips ? 4 : 3;
@@ -249,14 +368,12 @@ function Index({ flag, off }: { flag: Flag; off: "a" | "b" }) {
         </TableCell>
         {chips && (
           <TableCell className="pl-10">
-            <span className="flex flex-wrap gap-1.5">
-              {inOrder(r.offers).map((w) => (
-                <WayChip key={w} way={w} on={r.set.includes(w)} />
-              ))}
-            </span>
+            <Ways row={r} style={chip} />
           </TableCell>
         )}
-        <TableCell className="text-right">{ready(r) ? <ReadyChip /> : action(r)}</TableCell>
+        <TableCell className="text-right">
+          {ready(r) ? readyMark && <ReadyChip /> : action(r)}
+        </TableCell>
       </TableRow>
     ));
   return (
@@ -278,7 +395,11 @@ function Index({ flag, off }: { flag: Flag; off: "a" | "b" }) {
           <TableRow>
             <TableHead>Provider</TableHead>
             <TableHead className="text-right">Per minute</TableHead>
-            {chips && <TableHead className="pl-10">Ways to use it</TableHead>}
+            {chips && (
+              <TableHead className="pl-10">
+                {chip === "used" ? "Runs on" : "Ways to use it"}
+              </TableHead>
+            )}
             <TableHead />
           </TableRow>
         </TableHeader>
