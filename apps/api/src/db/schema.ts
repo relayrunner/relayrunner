@@ -2864,6 +2864,35 @@ export const workspaceBilling = sqliteTable("workspace_billing", {
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
 });
 
+// A workspace's auto top-up (src/auto-top-up.ts, docs/stripe.md): the card saved for it and when to
+// charge it. One row per workspace, written when someone saves a card or changes the settings. A
+// refill charges the card off-session when the spendable balance falls below the threshold.
+export const autoTopUp = sqliteTable("auto_top_up", {
+  workspaceId: text("workspace_id")
+    .primaryKey()
+    .references(() => workspace.id, { onDelete: "cascade" }),
+  enabled: integer("enabled", { mode: "boolean" }).notNull(),
+  // Whole US dollars, in cents. A refill runs when the spendable balance is below the threshold.
+  thresholdCents: integer("threshold_cents").notNull(),
+  amountCents: integer("amount_cents").notNull(),
+  // The saved card: a Stripe PaymentMethod on the workspace's customer. Null once it's removed.
+  paymentMethodId: text("payment_method_id"),
+  cardBrand: text("card_brand"),
+  cardLast4: text("card_last4"),
+  cardExpMonth: integer("card_exp_month"),
+  cardExpYear: integer("card_exp_year"),
+  // Only one refill at a time: set while a charge is in flight, and treated as free once passed,
+  // so a Worker that dies mid-charge doesn't stop refills for good.
+  chargingUntil: integer("charging_until", { mode: "timestamp_ms" }),
+  // Why the last refill didn't go through, which turned auto top-up off: "declined" or
+  // "action_required" (the bank asked to authenticate). Cleared when it's turned on again.
+  failure: text("failure", { enum: ["declined", "action_required"] }),
+  failureMessage: text("failure_message"),
+  failedAt: integer("failed_at", { mode: "timestamp_ms" }),
+  updatedBy: text("updated_by").references(() => user.id, { onDelete: "set null" }),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+});
+
 // The plan a workspace is on (@relayrunner/billing plans.ts, src/workspace-plan.ts). A workspace
 // with no row is on free. An operator sets it with the set_plan action; a Stripe subscription sets it
 // with reason "stripe" (src/billing.ts).
@@ -2895,7 +2924,7 @@ export const balanceCredit = sqliteTable(
     githubAccountId: integer("github_account_id").notNull(),
     // Millionths of a US dollar, like provider_spend_month.usd_micros. Always above zero.
     amountMicros: integer("amount_micros").notNull(),
-    // "stripe" for a top-up through Checkout.
+    // "stripe" for a top-up through Checkout, "auto_top_up" for a refill charged to the saved card.
     source: text("source").notNull(),
     // Makes writing a credit safe to repeat: the PaymentIntent id for Stripe.
     idempotencyKey: text("idempotency_key").notNull().unique(),

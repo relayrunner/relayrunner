@@ -7,6 +7,7 @@ export {
   type EmailCardInput,
   type RenderedEmail,
 } from "./card.ts";
+export { renderAutoTopUpFailedEmail } from "./auto-top-up-failed.ts";
 export { renderFeedbackEmail } from "./feedback.ts";
 export { renderFeedbackReplyEmail } from "./feedback-reply.ts";
 export { renderDeadLetterAlertEmail } from "./dead-letter-alert.ts";

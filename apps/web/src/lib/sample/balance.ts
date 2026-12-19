@@ -1,5 +1,5 @@
 // The prepaid balance for the dev preview (lib/sample/answers.ts).
-import type { Balance, BalanceLedger, LedgerEntry, LedgerHold } from "@/lib/balance";
+import type { AutoTopUp, Balance, BalanceLedger, LedgerEntry, LedgerHold } from "@/lib/balance";
 import { sampleParam } from "./param.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -46,16 +46,28 @@ function sampleCharges(now: number): Unbalanced[] {
   });
 }
 
-/** Three small top-ups between the charges, the oldest from someone who has since left. */
+/**
+ * Small top-ups between the charges, the oldest from someone who has since left, and the newest
+ * two charged by auto top-up.
+ */
 function sampleTopUps(now: number): Unbalanced[] {
-  const topUp = (id: string, usd: number, minutesAgo: number, name: string | null): Unbalanced => ({
+  const topUp = (
+    id: string,
+    usd: number,
+    minutesAgo: number,
+    name: string | null,
+    auto = false,
+  ): Unbalanced => ({
     kind: "top-up",
     id,
     createdAt: new Date(now - minutesAgo * MINUTE_MS).toISOString(),
     amountMicros: usd * 1_000_000,
+    auto,
     createdBy: name ? { name, image: null } : null,
   });
   return [
+    topUp("credit-5", 25, 3 * 97 + 40, null, true),
+    topUp("credit-4", 25, 6 * 97 + 40, null, true),
     topUp("credit-3", 25, 9 * 97 + 40, "Maya Chen"),
     topUp("credit-2", 1, 27 * 97 + 40, "Sam Ortiz"),
     topUp("credit-1", 1, (4 * DAY_MS) / MINUTE_MS, null),
@@ -132,6 +144,36 @@ export function sampleLedgerPage(before: string | null): BalanceLedger {
  * A workspace with jobs on the mock, some still running with money held for them. With
  * `?sample=low-balance`, one whose balance can't cover another mock runner.
  */
+/**
+ * Auto top-up for the preview: on with a saved card, or `?sample=auto-top-up-off` with no card, or
+ * `?sample=auto-top-up-failed` after a declined refill.
+ */
+export function sampleAutoTopUp(): AutoTopUp {
+  const base: AutoTopUp = {
+    enabled: true,
+    thresholdUsd: 10,
+    amountUsd: 25,
+    maxThresholdUsd: 1000,
+    card: { brand: "visa", last4: "4242", expMonth: 8, expYear: 2029 },
+    failure: null,
+    monthUsd: 50,
+    monthMaxUsd: 1000,
+  };
+  const param = sampleParam();
+  if (param === "auto-top-up-off") return { ...base, enabled: false, card: null, monthUsd: 0 };
+  if (param === "auto-top-up-failed")
+    return {
+      ...base,
+      enabled: false,
+      failure: {
+        kind: "declined",
+        message: "Your card has insufficient funds.",
+        at: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
+      },
+    };
+  return base;
+}
+
 export function sampleBalance(): Balance {
   if (sampleParam() === "low-balance")
     return {
@@ -141,6 +183,7 @@ export function sampleBalance(): Balance {
       lowFor: ["mock"],
       minTopUpUsd: 1,
       maxTopUpUsd: 500,
+      autoTopUp: sampleAutoTopUp(),
     };
   const now = Date.now();
   const balanceMicros = sampleLedger(now)[0]!.balanceAfterMicros;
@@ -152,5 +195,6 @@ export function sampleBalance(): Balance {
     lowFor: [],
     minTopUpUsd: 1,
     maxTopUpUsd: 500,
+    autoTopUp: sampleAutoTopUp(),
   };
 }

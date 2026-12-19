@@ -55,7 +55,7 @@ import { sampleLogBucket, sampleTelemetry } from "./telemetry";
 import { sampleActivityOptions, sampleActivityPage } from "./activity";
 import { sampleJobRuns } from "./job-runs";
 import { samplePullRequests } from "./pull-requests";
-import { sampleBalance, sampleLedgerPage } from "./balance";
+import { sampleAutoTopUp, sampleBalance, sampleLedgerPage } from "./balance";
 import { sampleCheckSavings, samplePlanUsage, sampleUsageReport } from "./usage";
 import {
   sampleProviderSpend,
@@ -466,6 +466,9 @@ const CHANGES: [RegExp, (body: Record<string, unknown>) => unknown][] = [
   // A top-up comes back to the Balance page instead of opening Stripe.
   [/^\/balance\/top-up$/, () => ({ url: "/settings/balance" })],
   [/^\/balance\/confirm$/, () => ({ credited: false })],
+  // Auto top-up comes back as asked; saving a card comes back to the Balance page.
+  [/^\/balance\/auto-top-up$/, (body) => ({ ...sampleAutoTopUp(), ...body, failure: null })],
+  [/^\/balance\/card$/, () => ({ url: "/settings/balance" })],
   // Planned sizes come back as asked.
   [/\/planned-sizes$/, (body) => ({ planned: body.jobs })],
   // A new evaluation opens the running sample.

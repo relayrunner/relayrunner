@@ -1058,6 +1058,13 @@
       "when": 1798070400000,
       "tag": "20261224000000_provider_connection_plan",
       "breakpoints": true
+    },
+    {
+      "idx": 151,
+      "version": "6",
+      "when": 1798156800000,
+      "tag": "20261225000000_auto_top_up",
+      "breakpoints": true
     }
   ]
 }
