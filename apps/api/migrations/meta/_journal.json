@@ -1030,6 +1030,13 @@
       "when": 1797724800000,
       "tag": "20261220000000_job_rollup",
       "breakpoints": true
+    },
+    {
+      "idx": 147,
+      "version": "6",
+      "when": 1797728400000,
+      "tag": "20261220010000_rollup_usage_sent",
+      "breakpoints": true
     }
   ]
 }

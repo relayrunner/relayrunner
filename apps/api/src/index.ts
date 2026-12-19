@@ -18,6 +18,7 @@ import { handleOperatorPingBatch, sendOperatorPings } from "./operator/operator-
 import { pingOutsizedWorkspaces } from "./operator/outsized-workspaces.ts";
 import { OPERATOR_PINGS_QUEUE, type OperatorPingMessage } from "./operator/ping-queue.ts";
 import { sendProductEvents } from "./operator/product-events.ts";
+import { sendRoutedUsage } from "./operator/routed-usage-events.ts";
 import { checkPrices } from "./providers/prices/price-check.ts";
 import { purgeExpiredAiAnswers, purgeOldActivity } from "./ingest/retention.ts";
 import { purgeOldWorkflowRuns } from "./reports/runs.ts";
@@ -108,8 +109,8 @@ export default {
   // window's rolled-up operator pings to Slack (src/operator/operator-pings.ts) and its product events to PostHog
   // (src/operator/product-events.ts), check shared runners and unroutable jobs for their
   // workspace's alerts (src/alerts), then send the health alerts that are due. Hourly: alert when
-  // webhook dead letters pile up, roll up routed jobs and send them to PostHog
-  // (src/ingest/routed-usage.ts), drop job timings, workflow runs and Activity rows past retention, reconcile
+  // webhook dead letters pile up, send routed usage from the job rollup to PostHog
+  // (src/operator/routed-usage-events.ts), drop job timings, workflow runs and Activity rows past retention, reconcile
   // which orgs installed the Spend App (src/github/spend-app.ts) and which enterprises installed the App
   // (src/github/enterprise.ts), and queue a sync of each connected
   // provider account and drop its old usage (src/providers/connections/provider-sync.ts), drop expired cached AI
@@ -145,10 +146,7 @@ export default {
               checkDeadLetterGrowth: checkDeadLetterGrowth(env),
               purgeOldJobTimings: purgeOldJobTimings(db, at.getTime(), archive),
               rebuildJobCounts: rebuildJobCounts(db, at.getTime()),
-              // Sends to PostHog only once the rebuild finished, so it never reads a half-written hour.
-              routedUsage: refreshRoutedUsage(db, at.getTime()).then(() =>
-                sendRoutedUsage(env, at),
-              ),
+              sendRoutedUsage: sendRoutedUsage(env, at),
               // Rebuilds whole days before today, so once a day is enough.
               ...(at.getUTCHours() === RUNNER_WAITS_HOUR && {
                 rebuildRunnerWaits: rebuildRunnerWaits(db, at.getTime()),
