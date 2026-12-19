@@ -49,16 +49,29 @@ Partner compute runs jobs on partner providers' runners and takes their cost fro
 - **Balance.** `GET /api/balance` answers the workspace's credits minus its receipts (`balanceMicros`), its active holds (`heldMicros`) and what's left for new runners (`spendableMicros`), computed when read. `GET /api/balance/ledger` lists the top-ups and charges together, newest first, with the balance after each, a page at a time by a cursor of time, kind and id (`apps/api/src/ledger.ts`). Receipts from before holds may have taken a balance below zero.
 - **Deleted workspaces.** `balance_credit`, `receipt` and `purchase` have no foreign key to the workspace, so credits and charges stay when the App is uninstalled or the workspace is deleted. Each row keeps the GitHub account id, and each credit its Stripe customer id, so an operator can find them again to refund or move them. A runner still waiting on its final usage when its workspace goes is charged anyway, since the provider bills for it.
 
+## Auto top-up
+
+Settings › Balance also lets owners and admins save a card and refill the balance automatically (`apps/api/src/auto-top-up.ts`, `packages/billing/src/auto-top-up.ts`). The `auto_top_up` table keeps one row per workspace: on or off, the threshold, the amount, the saved card's PaymentMethod id and its brand, last four digits and expiry.
+
+- **Saving a card.** `POST /api/balance/card` answers a Checkout Session URL in `setup` mode, cards only, on the workspace's customer, with `purpose: auto_top_up_card`. Checkout returns to `/settings/balance?setup_session_id=…`, and the page calls `POST /api/balance/card/confirm`; `checkout.session.completed` does the same from the webhook. Either re-reads the session with its SetupIntent and keeps the card only when the SetupIntent succeeded for off-session use on the workspace's own customer. Saving a card turns auto top-up on and detaches the card it replaced. `DELETE /api/balance/card` detaches the card and turns auto top-up off.
+- **Settings.** `PUT /api/balance/auto-top-up` takes `enabled`, `thresholdUsd` (whole dollars, $0 to $1,000) and `amountUsd` (the manual top-up range, $1 to $500). Turning it on needs a saved card and clears the last failure. `GET /api/balance` answers them under `autoTopUp`.
+- **When it runs.** A refill is due when the spendable balance (credits minus receipts minus active holds) is below the threshold. A hold is the only thing that lowers it, so the `ProviderRunner` asks for a check in the background each time it places a hold or finds one doesn't fit. The hourly cron checks every workspace with auto top-up on as a backstop. The job whose hold didn't fit still skips the step; the jobs after the refill see the new money.
+- **Charging.** The refill creates an off-session PaymentIntent on the saved card with `confirm: true`, `purpose: auto_top_up` and an idempotency key per attempt. `auto_top_up.charging_until` is a five-minute lock taken with a conditional update, so jobs ending together start one charge. A charge that succeeds is credited at once from the PaymentIntent as Stripe answers it, with `source: auto_top_up` and the PaymentIntent id as the idempotency key. `payment_intent.succeeded` credits the same payment from the webhook, for a charge whose answer the Worker never saw.
+- **Limits.** Auto top-up charges at most $1,000 a UTC month (`AUTO_TOP_UP_MONTHLY_MAX_CENTS`). Past that it stops until the next month and logs `auto_top_up.month_max`.
+- **Failures.** A declined card, or a bank that asks the cardholder to authenticate (`authentication_required`), turns auto top-up off, keeps the reason on the row, shows it on the Balance page, and emails the workspace's owners and admins (`auto-top-up-failed`). An error that says nothing about the card (a network error, Stripe being down) leaves auto top-up on and keeps the lock until it passes, so the webhook can credit a charge that went through.
+
+Auto top-up adds `payment_intent.succeeded` to the webhook events and **Write** on PaymentMethods to the restricted key; both are in the setup steps below.
+
 Use test mode only until legal, tax and Stripe have signed off on live payments.
 
 ## Set up a Stripe sandbox
 
 1. In the Stripe dashboard, open the RelayRunner sandbox.
-2. Create a restricted key (Developers › API keys › Create restricted key). Give it **Write** on Customers, Checkout Sessions, SetupIntents, PaymentIntents and Customer portal, and **Read** on Prices, Subscriptions, PaymentMethods and Charges.
+2. Create a restricted key (Developers › API keys › Create restricted key). Give it **Write** on Customers, Checkout Sessions, SetupIntents, PaymentIntents, PaymentMethods and Customer portal, and **Read** on Prices, Subscriptions and Charges. Auto top-up needs SetupIntents and PaymentIntents (save the card, charge it off-session) and PaymentMethods write (detach a replaced or removed card).
 3. Add a webhook endpoint (Developers › Webhooks › Add destination):
    - URL: `https://api.relayrunner.dev/api/stripe/webhook`
    - API version: the one `GET /api/admin/stripe` shows as `apiVersion`.
-   - Events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`.
+   - Events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `payment_intent.succeeded`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`.
 4. Save both secrets in the account's Secrets Store (`eac3493b9fef4234a832f5f3fdcc8a41`), where the GitHub App keys are. `apps/api/wrangler.jsonc` binds them to `relayrunner-api` by name:
 
    ```sh

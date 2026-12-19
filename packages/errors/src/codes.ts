@@ -255,6 +255,19 @@ export const ERRORS = {
     status: 409,
     message: "Stripe hasn't confirmed this payment yet. Your balance updates once it does.",
   },
+  AUTO_TOP_UP_SETTINGS: {
+    status: 400,
+    message:
+      "Set a threshold from $0 to $1,000 and a top-up amount from $1 to $500, in whole dollars.",
+  },
+  AUTO_TOP_UP_NO_CARD: {
+    status: 409,
+    message: "Save a card before you turn on auto top-up.",
+  },
+  AUTO_TOP_UP_CARD_UNCONFIRMED: {
+    status: 409,
+    message: "Stripe hasn't confirmed this card yet. Try again in a moment.",
+  },
   STRIPE_SIGNATURE_INVALID: {
     status: 400,
     message: "The Stripe-Signature header doesn't match this endpoint's signing secret.",

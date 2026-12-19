@@ -1062,8 +1062,15 @@
     {
       "idx": 151,
       "version": "6",
-      "when": 1797705224395,
-      "tag": "20261224000100_repo_activity",
+      "when": 1798156800000,
+      "tag": "20261225000000_auto_top_up",
+      "breakpoints": true
+    },
+    {
+      "idx": 152,
+      "version": "6",
+      "when": 1797706927504,
+      "tag": "20261225000100_repo_activity",
       "breakpoints": true
     }
   ]
