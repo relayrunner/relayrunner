@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { asc, eq } from "drizzle-orm";
+import { startAnswer } from "@relayrunner/provider-adapter/provider-api";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { COST_BASIS, USAGE_TYPE } from "../ingest/job-cost.ts";
@@ -65,13 +66,27 @@ vi.mock("../purchases.ts", async (importOriginal) => {
     },
   };
 });
-vi.mock("../sandboxes/provider-api.ts", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../sandboxes/provider-api.ts")>()),
-  providerApiAdapter: () => ({ account: api.account }),
-  startRunner: api.startRunner,
-  cancelRunner: api.cancelRunner,
-  runnerUsage: api.runnerUsage,
-  runnerStatus: api.runnerStatus,
+vi.mock("../providers/compute/adapters.ts", () => ({
+  // The provider's adapter, reduced to the api spies: each gets (account, lease or lease id, ...).
+  providerConnection: async () => {
+    const account = await api.account();
+    return (
+      account && {
+        account,
+        customer: account.customer,
+        adapter: {
+          start: (_ctx: unknown, a: unknown, lease: unknown) => api.startRunner(a, lease),
+          status: (_ctx: unknown, a: unknown, id: string) => api.runnerStatus(a, id),
+          cancel: (_ctx: unknown, a: unknown, id: string, reason: string) =>
+            api.cancelRunner(a, id, reason),
+          usage: (_ctx: unknown, a: unknown, id: string) => api.runnerUsage(a, id),
+        },
+      }
+    );
+  },
+}));
+vi.mock("../providers/compute/provider-api.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../providers/compute/provider-api.ts")>()),
   providerApiTerms: api.providerApiTerms,
   providerLeasePrice: api.providerLeasePrice,
 }));
@@ -117,14 +132,8 @@ const usage = (status: "final" | "accruing", seconds: number, item = "machine") 
   lines: [{ item, quantity: String(seconds), unit: "machine_second" }],
 });
 const finalUsage = usage("final", 90);
-const accepted = {
-  answer: { status: 202, body: {} },
-  outcome: { ok: true, providerRef: null, acceptedAt: null },
-};
-const noAnswer = {
-  answer: null,
-  outcome: { ok: false, reason: "error", message: "timeout" },
-};
+const accepted = startAnswer(202, {});
+const noAnswer = { ok: false, refusal: null, message: "timeout" };
 
 describe("ProviderRunner", () => {
   let env: Env;
@@ -243,8 +252,8 @@ describe("ProviderRunner", () => {
         entry: expect.objectContaining({ key, price_usd: "0.0036" }),
       }),
     ]);
-    expect(api.startRunner.mock.calls[0]![2]).toEqual({
-      requestId: (await row())!.requestId,
+    expect(api.startRunner.mock.calls[0]![1]).toMatchObject({
+      leaseId: (await row())!.requestId,
     });
     expect(state.alarm()).toBe(now + ONLINE_DEADLINE_MS);
   });
@@ -505,10 +514,7 @@ describe("ProviderRunner", () => {
     });
 
     test("a refused start releases its hold", async () => {
-      api.startRunner.mockResolvedValue({
-        answer: { status: 429, body: null },
-        outcome: { ok: false, reason: "status", message: "429" },
-      });
+      api.startRunner.mockResolvedValue(startAnswer(429, null));
       await start();
       expect(await holds_()).toEqual([expect.objectContaining({ state: "released" })]);
     });
@@ -551,7 +557,9 @@ describe("ProviderRunner", () => {
         { os: "linux", arch: "x64", cpus: 2, memoryGib: 4 },
         expect.any(Number),
       );
-      expect(api.startRunner.mock.calls[0]![2]).toEqual({ requestId: (await row())!.requestId });
+      expect(api.startRunner.mock.calls[0]![1]).toMatchObject({
+        leaseId: (await row())!.requestId,
+      });
     });
 
     test("a route no row fits is refused before anything is held", async () => {
@@ -737,10 +745,7 @@ describe("ProviderRunner", () => {
     });
 
     test("a provider that refuses the queued job releases the hold and hands the job to a takeover", async () => {
-      api.startRunner.mockResolvedValue({
-        answer: { status: 429, body: null },
-        outcome: { ok: false, reason: "status", message: "429" },
-      });
+      api.startRunner.mockResolvedValue(startAnswer(429, null));
       await runner.route(job);
       await runner.queued(queued);
       expect(takeover).toHaveBeenCalledTimes(1);
@@ -749,10 +754,7 @@ describe("ProviderRunner", () => {
     });
 
     test("tells the Router's backoff what the provider answered at queue time", async () => {
-      api.startRunner.mockResolvedValue({
-        answer: { status: 500, body: null },
-        outcome: { ok: false, reason: "status", message: "500" },
-      });
+      api.startRunner.mockResolvedValue(startAnswer(500, null));
       await runner.route(job);
       await runner.queued(queued);
       expect(providerAnswered).toHaveBeenCalledWith(
@@ -837,10 +839,9 @@ describe("ProviderRunner", () => {
   });
 
   test("an answered refusal is followed by a DELETE, unless the provider already cancelled the lease", async () => {
-    api.startRunner.mockResolvedValue({
-      answer: { status: 504, body: { error: { code: "timeout", outcome: "unknown" } } },
-      outcome: { ok: false, reason: "error", message: "504" },
-    });
+    api.startRunner.mockResolvedValue(
+      startAnswer(504, { error: { code: "timeout", outcome: "unknown" } }),
+    );
     await start();
     await runner.alarm();
     expect(api.cancelRunner).toHaveBeenCalledWith(
@@ -852,10 +853,7 @@ describe("ProviderRunner", () => {
 
     api.cancelRunner.mockClear();
     const body = { error: { code: "conflict", outcome: "failed", detail_code: "lease_cancelled" } };
-    api.startRunner.mockResolvedValue({
-      answer: { status: 409, body },
-      outcome: { ok: false, reason: "error", message: "409" },
-    });
+    api.startRunner.mockResolvedValue(startAnswer(409, body));
     const other = new ProviderRunner(memoryState().ctx as never, env);
     await other.route(job);
     await other.queued(queued);

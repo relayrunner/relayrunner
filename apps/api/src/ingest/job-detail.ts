@@ -43,12 +43,15 @@ const KEYS = [
 // A row's representative repo and runner, outside the key.
 const SAMPLE = ["repository", "public", "labels", "runnerGroupName"] as const;
 
+/** A job_detail_day row, with `at` for its day (epoch ms). */
+export type JobDetailRow = DetailRow;
 type DetailRow = Pick<
   typeof detail.$inferSelect,
   (typeof KEYS)[number] | (typeof SAMPLE)[number]
 > & { installationId: number; at: number } & Counts;
 
-const LEVEL: Level<DetailRow> = {
+/** job_detail_day, for the writer and the reader (src/reports/job-rollup-read.ts). */
+export const DETAIL: Level<DetailRow> = {
   table: detail,
   at: detail.day,
   atField: "day",
@@ -96,8 +99,17 @@ export function capRows(rows: DetailRow[], limit = JOB_DETAIL_ROWS) {
   return [...ranked.slice(0, limit), ...sumRows(rest)];
 }
 
-/** One installation's job_detail_day rows for the UTC day starting at `day`, from job_timing. */
-async function jobDetailRows(db: Db, installationId: number, day: number): Promise<DetailRow[]> {
+/**
+ * One installation's job_detail_day rows for the jobs that finished in [from, to), a row set per UTC
+ * day, from job_timing: what a build writes, and what the rollup's reader reads for days not built
+ * yet (src/reports/job-rollup-read.ts).
+ */
+export async function jobDetailRows(
+  db: Db,
+  installationId: number,
+  from: number,
+  to: number,
+): Promise<DetailRow[]> {
   const t = schema.jobTiming;
   const repo = schema.githubRepository;
   const groups = await db.all<
@@ -113,6 +125,7 @@ async function jobDetailRows(db: Db, installationId: number, day: number): Promi
       provider: string;
       usageType: number;
       routed: number;
+      day: number;
     }
   >(sql`
     select ${t.repositoryId} as repositoryId,
@@ -126,38 +139,42 @@ async function jobDetailRows(db: Db, installationId: number, day: number): Promi
       coalesce(${t.provider}, '') as provider,
       coalesce(${t.usageType}, 0) as usageType,
       rd.id is not null as routed,
+      ${t.completedAt} - ${t.completedAt} % ${sql.raw(String(DAY_MS))} as day,
       ${COUNTER_COLUMNS}
     from ${t}
       left join ${repo} on ${repo.id} = ${t.repositoryId}
       left join route_decision as rd on rd.id = ${jobRoutingPick}
     where ${t.installationId} = ${installationId}
-      and ${t.completedAt} >= ${day} and ${t.completedAt} < ${day + DAY_MS}
+      and ${t.completedAt} >= ${from} and ${t.completedAt} < ${to}
       and coalesce(${t.conclusion}, '') <> 'skipped' and not ${PICK} and ${RAN}
-    group by 1, 4, 5, 6, 7, 8, 9, 10, 11`);
-  return capRows(
-    sumRows(
-      groups.map((group) => ({
-        installationId,
-        at: day,
-        repositoryId: Number(group.repositoryId),
-        workflow: group.workflow,
-        job: matrixName(group.name) ?? group.name,
-        runner: environmentFor(
-          labelsOf(group.labels),
-          group.runnerGroupName || null,
-          group.machineId || null,
-        ).key,
-        provider: group.provider,
-        usageType: Number(group.usageType),
-        routed: Number(group.routed),
-        repository: group.repository,
-        public: Number(group.public),
-        labels: group.labels,
-        runnerGroupName: group.runnerGroupName,
-        ...countsOf(group),
-      })),
-    ),
-  );
+    group by 1, 4, 5, 6, 7, 8, 9, 10, 11, 12`);
+  const days = new Map<number, DetailRow[]>();
+  for (const group of groups) {
+    const day = Number(group.day);
+    const rows = days.get(day) ?? [];
+    rows.push({
+      installationId,
+      at: day,
+      repositoryId: Number(group.repositoryId),
+      workflow: group.workflow,
+      job: matrixName(group.name) ?? group.name,
+      runner: environmentFor(
+        labelsOf(group.labels),
+        group.runnerGroupName || null,
+        group.machineId || null,
+      ).key,
+      provider: group.provider,
+      usageType: Number(group.usageType),
+      routed: Number(group.routed),
+      repository: group.repository,
+      public: Number(group.public),
+      labels: group.labels,
+      runnerGroupName: group.runnerGroupName,
+      ...countsOf(group),
+    });
+    days.set(day, rows);
+  }
+  return [...days.values()].flatMap((rows) => capRows(sumRows(rows)));
 }
 
 /**
@@ -171,8 +188,8 @@ export async function rebuildJobDetail(
   now = Date.now(),
 ) {
   if (day < oldestRollupDay(now)) throw new Error("job_timing no longer holds the whole day");
-  const rows = await jobDetailRows(db, installationId, day);
-  return replaceRows(db, LEVEL, installationId, day, day + DAY_MS, rows);
+  const rows = await jobDetailRows(db, installationId, day, day + DAY_MS);
+  return replaceRows(db, DETAIL, installationId, day, day + DAY_MS, rows);
 }
 
 /** Deletes the installation's job_detail_day days older than JOB_DETAIL_DAYS. */

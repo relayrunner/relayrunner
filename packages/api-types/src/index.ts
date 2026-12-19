@@ -11,6 +11,7 @@ export * from "./failure-cause.ts";
 export * from "./flags.ts";
 export * from "./job-times.ts";
 export * from "./machine-disk.ts";
+export * from "./overview.ts";
 export * from "./phases.ts";
 export * from "./providers.ts";
 export * from "./pull-requests.ts";

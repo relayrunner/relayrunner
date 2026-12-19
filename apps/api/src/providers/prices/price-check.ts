@@ -36,7 +36,7 @@ import { forgetPriceBook, readPriceBook } from "./prices.ts";
 import { forgetStoredPriceFiles, readStoredPriceFiles, unpricedLabels } from "./listed-prices.ts";
 import { loadCatalog } from "../catalog/provider-catalog.ts";
 import { errorMessage } from "../../errors.ts";
-import { listedPriceId } from "../../sandboxes/provider-api-store.ts";
+import { listedPriceId } from "../compute/provider-api-store.ts";
 import { log } from "../../log.ts";
 
 const FETCH_TIMEOUT_MS = 15_000;

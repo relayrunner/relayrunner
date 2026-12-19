@@ -1,10 +1,10 @@
 // What RelayRunner asked Provider API providers for: runner_request, one row per runner, kept
-// current as it goes. See src/sandboxes/provider-api.ts for the calls themselves.
+// current as it goes. See src/providers/compute/provider-api.ts for the calls themselves.
 import type { LeasePrice, MachinePrice } from "@relayrunner/providers";
 import { and, desc, eq } from "drizzle-orm";
-import { type Db, schema } from "../db/index.ts";
-import { errorMessage } from "../errors.ts";
-import { log } from "../log.ts";
+import { type Db, schema } from "../../db/index.ts";
+import { errorMessage } from "../../errors.ts";
+import { log } from "../../log.ts";
 
 type RequestRow = typeof schema.runnerRequest.$inferInsert;
 export type RunnerRequestState = RequestRow["state"];

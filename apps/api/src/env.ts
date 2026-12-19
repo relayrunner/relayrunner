@@ -93,7 +93,7 @@ export interface Env extends AccessEnv {
   // One per runner a Provider API provider accepted, by its label: the online deadline, cancel
   // retries and usage reads (src/durable-objects/provider-runner.ts). Optional so tests run without.
   PROVIDER_RUNNER?: DurableObjectNamespace<ProviderRunner>;
-  // The mock Provider API provider (src/sandboxes/provider-api.ts, relayrunner/mock-provider): its
+  // The mock Provider API provider (src/providers/compute/provider-api.ts, relayrunner/mock-provider): its
   // HTTPS base URL (a var) and the key it issued RelayRunner (a secret). Unset turns it off.
   MOCK_PROVIDER_API_URL?: string;
   MOCK_PROVIDER_API_KEY?: string;

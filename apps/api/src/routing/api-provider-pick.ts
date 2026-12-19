@@ -16,11 +16,8 @@ import { installationRunnerScope } from "../github/installations.ts";
 import { log } from "../log.ts";
 import { mintRepoFirst } from "./repo-runner.ts";
 import { newRouteId, type ProviderRefusal } from "./routing.ts";
-import {
-  apiError,
-  providerApiAdapter,
-  type ProviderApiAccount,
-} from "../sandboxes/provider-api.ts";
+import type { StartResult } from "@relayrunner/provider-adapter";
+import { providerApiAccount, type ProviderApiAccount } from "../providers/compute/provider-api.ts";
 
 /** The job a label was picked for, and the size picked. */
 export interface LabelJob {
@@ -72,13 +69,12 @@ export async function mintLabelRunner(
 }
 
 /**
- * What a refused POST /runners means to the Router: an outcome, and the code the provider gave
- * (its detail_code when it names one). A 2xx is only here when it named a rate we didn't offer.
+ * What a refused start means to the Router: an outcome, and the code the provider gave (its
+ * detail_code when it names one).
  */
-export function startRefusal(status: number | null, body: unknown): ProviderRefusal {
-  if (status === null) return { outcome: "no_answer" };
-  if (status >= 200 && status < 300) return { outcome: "failed", code: "rate_not_accepted" };
-  const error = apiError(status, body);
+export function startRefusal(result: StartResult & { ok: false }): ProviderRefusal {
+  const error = result.refusal;
+  if (!error) return { outcome: "no_answer" };
   const code = { code: error.detailCode ?? error.code };
   if (error.code === "unavailable" || error.code === "rate_limited")
     return { outcome: "full", ...code };
@@ -147,11 +143,9 @@ export async function apiProviderPick(
   deps: ApiPickDeps,
 ): Promise<string | { refused: ProviderRefusal } | null> {
   const now = deps.now ?? Date.now;
-  const account = await (deps.account ?? providerApiAdapter(provider).account)(
-    env,
-    db,
-    job.workspaceId,
-  ).catch(() => null);
+  const account = await (
+    deps.account ?? ((env, db, workspaceId) => providerApiAccount(env, db, provider, workspaceId))
+  )(env, db, job.workspaceId).catch(() => null);
   if (!account) return null;
   if (deps.backoff.blocked(provider, now()))
     return { refused: { outcome: "failed", code: "backing_off" } };

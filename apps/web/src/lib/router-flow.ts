@@ -37,6 +37,9 @@ export const ROUTE_LABELS: Record<FlowRoute, string> = {
 /** Repos past this many, fewest jobs first, share one node. */
 const REPO_LIMIT = 5;
 export const OTHER_REPOS = "Other repos";
+/** Providers past this many, fewest jobs first, join the unrecognized labels in "other". */
+const PROVIDER_LIMIT = 6;
+export const OTHER_PROVIDER = "other";
 
 export type FlowColumn = "repository" | "route" | FlowRanOn;
 
@@ -51,7 +54,7 @@ export interface FlowNode {
 }
 
 export interface FlowRibbon {
-  /** The links it carries: one, unless repos were folded into OTHER_REPOS. */
+  /** The links it carries: one, unless repos or providers were folded into "other" nodes. */
   links: FlowLink[];
   repository: string;
   route: FlowRoute;
@@ -64,7 +67,7 @@ export interface FlowRibbon {
 
 export interface FlowLayout {
   total: number;
-  /** Provider ids in providerOrder, for their colours. */
+  /** Provider ids in providerOrder, the quiet ones folded into OTHER_PROVIDER, for their colours. */
   providers: string[];
   /** Size keys, smallest first and unknown last, for their colours. */
   sizes: string[];
@@ -80,8 +83,20 @@ export function providerOrder(links: FlowLink[]) {
   const jobs = new Map<string, number>();
   for (const link of links) jobs.set(link.provider, (jobs.get(link.provider) ?? 0) + link.jobs);
   return [...jobs]
-    .sort(([a, x], [b, y]) => Number(a === "other") - Number(b === "other") || y - x)
+    .sort(([a, x], [b, y]) => Number(a === OTHER_PROVIDER) - Number(b === OTHER_PROVIDER) || y - x)
     .map(([provider]) => provider);
+}
+
+/**
+ * The providers with the most jobs, in providerOrder, with OTHER_PROVIDER last for the rest (unless
+ * it's just one). A long tail of providers would leave each label no room.
+ */
+function shownProviders(links: FlowLink[]) {
+  const order = providerOrder(links).filter((provider) => provider !== OTHER_PROVIDER);
+  const folds = order.length > PROVIDER_LIMIT + 1;
+  const shown = folds ? order.slice(0, PROVIDER_LIMIT) : order;
+  const other = folds || links.some((link) => link.provider === OTHER_PROVIDER);
+  return other ? [...shown, OTHER_PROVIDER] : shown;
 }
 
 /** Size keys smallest first, unknown last. */
@@ -135,10 +150,12 @@ export function flowLayout({
   nodeWidth: number;
   gap: number;
 }): FlowLayout {
-  const providers = providerOrder(links);
+  const providers = shownProviders(links);
   const sizes = sizeOrder(links);
   const repos = shownRepos(links);
   const repoOf = (link: FlowLink) => (repos.has(link.repository) ? link.repository : OTHER_REPOS);
+  const providerOf = (link: FlowLink) =>
+    providers.includes(link.provider) ? link.provider : OTHER_PROVIDER;
 
   // One ribbon per shown repo, route, provider and size.
   const byKey = new Map<string, FlowRibbon>();
@@ -146,13 +163,14 @@ export function flowLayout({
     const value = link[measure];
     if (value <= 0) continue;
     const repository = repoOf(link);
+    const provider = providerOf(link);
     const size = sizeKey(link);
-    const key = `${repository}\0${link.route}\0${link.provider}\0${size}`;
+    const key = `${repository}\0${link.route}\0${provider}\0${size}`;
     const ribbon = byKey.get(key) ?? {
       links: [],
       repository,
       route: link.route,
-      provider: link.provider,
+      provider,
       size,
       value: 0,
       paths: [],

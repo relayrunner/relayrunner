@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   BASE_PRICES,
   githubLargerRate,
+  githubMatch,
   isRate,
   labelRate,
   listRate,
@@ -149,5 +150,19 @@ describe("Groundbox 32 vCPU", () => {
     expect(labelRate("groundbox", "groundbox-windows-32vcpu")).toBeNull();
     expect(isRate("groundbox", "groundbox-32vcpu")).toBe(true);
     expect(isRate("groundbox", "groundbox-32vcpu-arm")).toBe(true);
+  });
+});
+
+describe("githubMatch", () => {
+  test("picks the smallest GitHub runner of the same system with enough vCPUs", () => {
+    expect(githubMatch("linux", 2)).toBe("linux-2-core");
+    expect(githubMatch("linux", 6)).toBe("linux-8-core");
+    expect(githubMatch("arm", 4)).toBe("linux-arm-4-core");
+    expect(githubMatch("macos", 3)).toBe("macos");
+    expect(githubMatch("windows", 2)).toBe("windows-2-core");
+  });
+
+  test("has no match past GitHub's biggest runner", () => {
+    expect(githubMatch("arm", 96)).toBeNull();
   });
 });

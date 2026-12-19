@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { createDb, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import { startAnswer } from "@relayrunner/provider-adapter/provider-api";
 import { createTestEnv } from "../testing.ts";
 import {
   apiProviderPick,
@@ -141,8 +142,13 @@ describe("startRefusal", () => {
       { error: { code: "timeout", outcome: "unknown" } },
       { outcome: "failed", code: "timeout" },
     ],
-    [202, {}, { outcome: "failed", code: "rate_not_accepted" }],
+    [201, {}, { outcome: "failed", code: "rate_not_accepted" }],
   ])("%s", (status, body, refusal) => {
-    expect(startRefusal(status, body)).toEqual(refusal);
+    const result =
+      status === null
+        ? { ok: false as const, refusal: null, message: "" }
+        : startAnswer(status, body);
+    if (result.ok) throw new Error("accepted");
+    expect(startRefusal(result)).toEqual(refusal);
   });
 });

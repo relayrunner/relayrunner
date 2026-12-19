@@ -1048,8 +1048,15 @@
     {
       "idx": 149,
       "version": "6",
-      "when": 1797901200000,
-      "tag": "20261222010000_rollup_usage_sent",
+      "when": 1797984000000,
+      "tag": "20261223000000_provider_api_optional_base_url",
+      "breakpoints": true
+    },
+    {
+      "idx": 150,
+      "version": "6",
+      "when": 1797987600000,
+      "tag": "20261223010000_rollup_usage_sent",
       "breakpoints": true
     }
   ]

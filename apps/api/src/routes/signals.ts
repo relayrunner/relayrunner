@@ -1,6 +1,7 @@
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../app.ts";
+import type { schema } from "../db/index.ts";
 import { requireUser } from "../middleware/session.ts";
 import { requireWorkspace } from "../middleware/workspace.ts";
 import {
@@ -43,6 +44,17 @@ function days(query: Record<string, string>) {
   return query.from === undefined ? lastUtcDays(windowDays(window)) : utcDaysOf(window);
 }
 
+/** `workspace`'s signals for the request's query, also served to the admin routes (admin.ts). */
+export async function signalsResponse(
+  c: Context<AppEnv>,
+  workspace: typeof schema.workspace.$inferSelect,
+) {
+  const query = c.req.query();
+  const breakdown = query.breakdown !== "0";
+  const filter = parseFilter(query);
+  return c.json(await signalsReport(c.var.db, workspace, days(query), { breakdown, filter }));
+}
+
 // One signal row: ?signal=, with the row's ?in= repo and ?subject=.
 const RowQuery = z.object({
   signal: z.enum(Object.keys(SIGNALS) as [SignalId, ...SignalId[]]),
@@ -55,14 +67,7 @@ const RowQuery = z.object({
 // leaves out the Breakdown, for agents that only want the signals. A filter narrows the page to
 // its runs over at most the last 30 days, and adds its trend.
 export const signalRoutes = new Hono<AppEnv>()
-  .get("/", requireUser, requireWorkspace, async (c) => {
-    const query = c.req.query();
-    const breakdown = query.breakdown !== "0";
-    const filter = parseFilter(query);
-    return c.json(
-      await signalsReport(c.var.db, c.var.workspace, days(query), { breakdown, filter }),
-    );
-  })
+  .get("/", requireUser, requireWorkspace, (c) => signalsResponse(c, c.var.workspace))
   // The runs behind one signal row, newest first, within the page's filter.
   .get("/runs", requireUser, requireWorkspace, async (c) => {
     const query = c.req.query();

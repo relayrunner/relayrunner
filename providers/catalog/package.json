@@ -5,10 +5,14 @@
   "version": "0.0.0",
   "type": "module",
   "exports": {
-    ".": "./index.ts"
+    ".": "./index.ts",
+    "./adapters": "./adapters.ts"
   },
   "scripts": {
     "generate": "node generate.ts"
+  },
+  "dependencies": {
+    "@relayrunner/provider-adapter": "workspace:*"
   },
   "devDependencies": {
     "zod": "catalog:"

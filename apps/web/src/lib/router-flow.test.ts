@@ -90,6 +90,28 @@ describe("router flow layout", () => {
     expect(repos.at(-1)!.value).toBe(95 + 94);
   });
 
+  test("folds the quietest providers into other, with the unrecognized labels", () => {
+    const providers = ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8"];
+    const links = [
+      ...providers.map((provider, i) => link("a", "first", provider, 100 - i)),
+      link("a", "first", "other", 1),
+    ];
+    const result = layout(links);
+    const nodes = result.nodes.filter((n) => n.column === "provider");
+    expect(result.providers).toEqual(["p1", "p2", "p3", "p4", "p5", "p6", "other"]);
+    expect(nodes.map((n) => n.key)).toEqual(result.providers);
+    expect(nodes.at(-1)!.value).toBe(94 + 93 + 1);
+    const other = result.ribbons.find((r) => r.provider === "other")!;
+    expect(other.links.map((l) => l.provider)).toEqual(["p7", "p8", "other"]);
+  });
+
+  test("keeps a single extra provider rather than folding it", () => {
+    const links = ["p1", "p2", "p3", "p4", "p5", "p6", "p7"].map((provider, i) =>
+      link("a", "first", provider, 100 - i),
+    );
+    expect(layout(links).providers).toEqual(["p1", "p2", "p3", "p4", "p5", "p6", "p7"]);
+  });
+
   test("leaves out what costs nothing when sized by spend", () => {
     const { total, nodes } = layout(
       [link("a", "first", "machine", 50, 0), link("a", "limit", "github", 5, 0.8)],
