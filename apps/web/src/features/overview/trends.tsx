@@ -1,4 +1,4 @@
-import type { OverviewReport } from "@relayrunner/api-types";
+import type { OverviewIncluded, OverviewReport } from "@relayrunner/api-types";
 import type { RunnerPlatform } from "@relayrunner/providers";
 import { Link } from "@tanstack/react-router";
 import { ArrowDownIcon, ArrowUpIcon, ChevronRightIcon } from "lucide-react";
@@ -401,7 +401,16 @@ const cents = (value: number) =>
 const TRIGGER =
   "rounded-sm text-[13px] text-muted-foreground underline decoration-dotted underline-offset-4 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring";
 
-// The minutes each provider's plan includes a month, and what they covered of the range's spend.
+const SYSTEM_NAMES = { x64: "Linux", arm: "Linux", mac: "macOS", win: "Windows" } as const;
+
+/** "3,000 min", "2,500 Linux min" or "$12 credit": what a plan includes a month. */
+function allowanceText({ minutes, usd: credit, platforms }: OverviewIncluded) {
+  if (minutes === null) return `${cents(credit ?? 0)} credit`;
+  const systems = platforms ? [...new Set(platforms.map((p) => SYSTEM_NAMES[p]))] : [];
+  return [exact(minutes), systems.join(" and "), "min"].filter(Boolean).join(" ");
+}
+
+// What each provider's plan includes a month, and what it covered of the range's spend.
 function Included({ report: { included, totals } }: { report: OverviewReport }) {
   const github = totals.githubIncludedCost ?? 0;
   return (
@@ -430,7 +439,7 @@ function Included({ report: { included, totals } }: { report: OverviewReport }) 
                 <th scope="row" className="py-1.5 text-left font-normal">
                   {providerStyle(p.provider).name}
                 </th>
-                <td>{exact(p.minutes)} min</td>
+                <td>{allowanceText(p)}</td>
                 <td>{cents(p.cost)}</td>
               </tr>
             ))}
@@ -447,7 +456,8 @@ function Included({ report: { included, totals } }: { report: OverviewReport }) 
         </table>
         <p className="border-t pt-3 text-muted-foreground">
           GitHub's minutes are Linux 2-core minutes, so a macOS minute uses about ten, and larger
-          runners don't use them. Blacksmith's are 2-vCPU minutes.
+          runners don't use them. Most runner clouds count 2 vCPU minutes, so a 4 vCPU minute uses
+          two.
           {github > 0 &&
             ` The GitHub-hosted line takes off the ${cents(github)} GitHub's minutes would have covered.`}
         </p>

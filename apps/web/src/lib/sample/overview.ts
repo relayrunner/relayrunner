@@ -234,6 +234,8 @@ export function sampleOverview({ from, to }: { from: number; to: number }): Over
     included: Object.entries(INCLUDED).map(([provider, [minutes, cost]]) => ({
       provider,
       minutes,
+      usd: null,
+      platforms: null,
       cost: cents(cost * scale),
     })),
     jobs: topJobs,

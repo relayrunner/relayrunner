@@ -9,8 +9,8 @@
 //
 // Spend is each job's stored cost (src/ingest/job-cost.ts). A job with none, such as one the run
 // history import read (src/ingest/run-history.ts), is priced here at its runner's rate for the hour
-// or day it ran, as the Providers page prices it. Then the minutes GitHub's and Blacksmith's plans
-// include each month come off it (./included-minutes.ts), counted in the order jobs ran from the
+// or day it ran, as the Providers page prices it. Then what providers' plans include each month
+// (minutes, or a credit) comes off it (./included-minutes.ts), counted in the order jobs ran from the
 // start of each month, so the rows from the month's start to the range's are read too. The GitHub
 // side of the comparison gets GitHub's included minutes the same way. The top jobs stay at list
 // price: which of them the included minutes covered only says which ran first.
@@ -39,12 +39,11 @@ import { loadWorkspacePriceBook } from "../providers/prices/prices.ts";
 import { HOUR_MS } from "../time.ts";
 import { environmentFor, MACHINE } from "./environments.ts";
 import {
-  type Allowances,
-  blacksmithIncludedMinutes,
-  githubIncludedMinutes,
   includedLedger,
-  type IncludedProvider,
-  loadAllowances,
+  type JobUse,
+  loadPools,
+  platformOf,
+  type Pool,
 } from "./included-minutes.ts";
 import { readJobDetail, readJobRollup, rollupReachesBack } from "./job-rollup-read.ts";
 import { labelProviders, minuteRate } from "./provider-report.ts";
@@ -88,9 +87,9 @@ interface Priced {
   github: number | null;
   system: RunnerPlatform | null;
   skipped: OverviewSkipReason | null;
-  /** The provider's included minutes the jobs used where they ran, and would on GitHub-hosted. */
-  included: number;
-  githubIncluded: number;
+  /** The jobs as included minutes read them where they ran, and on GitHub-hosted runners. */
+  use: JobUse | null;
+  githubUse: JobUse | null;
 }
 
 /** Prices runner rows at `at`, remembering what each runner's labels say. */
@@ -105,22 +104,32 @@ function pricer(book: PriceBook) {
     const isPrivate = row.public ? false : null;
     const rate = provider === "machine" ? 0 : minuteRate(book, labels, group, isPrivate, at);
     const cost = row.costMicros / MICROS + row.unpricedMinutes * rate;
-    const base = { provider, cost, github: null, system: null, included: 0, githubIncluded: 0 };
-    if (provider === "machine") return { ...base, skipped: "machine" };
+    const none = { github: null, system: null, use: null, githubUse: null };
+    if (provider === "machine") return { provider, cost, ...none, skipped: "machine" };
 
     const env = environmentFor(labels, group, null);
     const label = labelOfEnvironment(env.key);
     const vcpus = env.size?.vcpus;
-    if (provider === "github") {
-      // The same runner on both sides. A larger runner's label may not name its rate.
-      const system = runnerPlatform("github", label) ?? jobOs(labels);
-      const included = githubIncludedMinutes(cost, freeInPublicRepos(labels, group));
-      return { ...base, github: cost, system, skipped: null, included, githubIncluded: included };
-    }
-    if (provider === "blacksmith")
-      base.included = blacksmithIncludedMinutes(row.roundedMinutes, vcpus);
-    if (labels.some((l) => l.toLowerCase().includes("gpu"))) return { ...base, skipped: "gpu" };
     const system = runnerPlatform(provider, label);
+    const use: JobUse = {
+      provider,
+      cost,
+      minutes: row.roundedMinutes,
+      vcpus,
+      platform: platformOf(system ?? jobOs(labels)),
+      standard: provider === "github" && freeInPublicRepos(labels, group),
+    };
+    const base = { provider, cost, ...none, use };
+    if (provider === "github")
+      // The same runner on both sides. A larger runner's label may not name its rate.
+      return {
+        ...base,
+        github: cost,
+        system: system ?? jobOs(labels),
+        skipped: null,
+        githubUse: use,
+      };
+    if (labels.some((l) => l.toLowerCase().includes("gpu"))) return { ...base, skipped: "gpu" };
     if (!system || !vcpus) return { ...base, skipped: "unknown" };
     const match = githubMatch(system, vcpus);
     if (!match) return { ...base, skipped: "size" };
@@ -128,31 +137,34 @@ function pricer(book: PriceBook) {
     const standard = match === "macos" || Object.hasOwn(GITHUB_LABELS, match);
     const githubRate = row.public && standard ? 0 : (book.usd("github", match, at) ?? 0);
     const github = row.roundedMinutes * githubRate;
-    const githubIncluded = githubIncludedMinutes(github, standard);
-    return { ...base, github, system, skipped: null, githubIncluded };
+    const githubUse = { ...use, provider: "github", cost: github, standard };
+    return { ...base, github, system, skipped: null, githubUse };
   };
 }
 
-/** A priced row with what included minutes covered of it, in USD, where it ran and on GitHub. */
-type Counted = Priced & { covered: number; githubCovered: number };
+/**
+ * A priced row with what included minutes covered of it in USD, where it ran and on GitHub, and
+ * the pool (an index into the pools) it drew on.
+ */
+type Counted = Priced & { covered: number; githubCovered: number; pool: number | null };
 
 /**
  * Prices rows and takes off what included minutes covered. Give it rows oldest first, from the
  * start of the first one's month: the count of each month's minutes runs across calls.
  */
-function counter(price: ReturnType<typeof pricer>, allowances: Allowances) {
-  const ledger = includedLedger(allowances);
+function counter(price: ReturnType<typeof pricer>, pools: Pool[]) {
+  const ledger = includedLedger(pools);
   // What GitHub's included minutes would have covered had every compared job run there.
-  const githubLedger = includedLedger({ github: allowances.github });
+  const githubLedger = includedLedger(pools.filter((p) => p.provider === "github"));
   return (row: RunnerRow, at: number): Counted => {
     const priced = price(row, at);
-    const share = ledger(priced.provider, at, priced.included);
-    const githubShare =
-      priced.github === null ? 0 : githubLedger("github", at, priced.githubIncluded);
+    const drew = priced.use && ledger(priced.use, at);
+    const githubShare = (priced.githubUse && githubLedger(priced.githubUse, at)?.share) ?? 0;
     return {
       ...priced,
-      covered: priced.cost * share,
+      covered: priced.cost * (drew?.share ?? 0),
       githubCovered: (priced.github ?? 0) * githubShare,
+      pool: drew?.pool ?? null,
     };
   };
 }
@@ -257,6 +269,8 @@ export async function overviewReport(
   window: ReportWindow,
   buckets: Buckets,
   now = Date.now(),
+  /** The plan a provider says the workspace is on, by provider, for its included minutes. */
+  plans: Partial<Record<string, string | null>> = {},
 ): Promise<OverviewReport> {
   const starts = bucketStarts(window, buckets);
   const bars = starts.map(emptySums);
@@ -266,8 +280,10 @@ export async function overviewReport(
   const skipped = new Map<OverviewSkipReason, OverviewComparison["skipped"][number]>();
   const byJob = new Map<string, OverviewJob & { runMs: number }>();
   let prior: OverviewTotals | null = null;
-  let allowances: Allowances = {};
-  const covered = new Map<string, number>();
+  let pools: Pool[] = [];
+  // What each pool covered in the range, and the providers that ran jobs.
+  const covered = new Map<number, number>();
+  const ran = new Set<string>();
 
   if (installationId !== null) {
     const book = await loadWorkspacePriceBook(db, { workspaceId }, now);
@@ -276,9 +292,9 @@ export async function overviewReport(
       ranRows(db, installationId, window, now),
       readJobDetail(db, installationId, window.from, window.to),
       rollupReachesBack(db, installationId, now),
-      loadAllowances(db, installationId),
+      loadPools(db, installationId, plans),
     ]);
-    allowances = loaded;
+    pools = loaded;
     const withPrior = window.prior.from >= reach;
     const first = withPrior ? window.prior.from : window.from;
     const [lead, priorRows, gap] = await Promise.all([
@@ -289,7 +305,7 @@ export async function overviewReport(
         : [],
     ]);
     // One count of included minutes, oldest rows first, from the first range's month on.
-    const count = counter(price, allowances);
+    const count = counter(price, pools);
     for (const row of byTime(lead)) count(row, row.at);
     if (withPrior) {
       const sums = emptySums();
@@ -319,7 +335,9 @@ export async function overviewReport(
       provider.cost += net;
       provider.includedCost += counted.covered;
       providers.set(counted.provider, provider);
-      covered.set(counted.provider, (covered.get(counted.provider) ?? 0) + counted.covered);
+      ran.add(counted.provider);
+      if (counted.pool !== null)
+        covered.set(counted.pool, (covered.get(counted.pool) ?? 0) + counted.covered);
       if (counted.skipped) {
         const reason = counted.skipped;
         const skip = skipped.get(reason) ?? { reason, jobs: 0, cost: 0 };
@@ -369,14 +387,16 @@ export async function overviewReport(
       cost: usd(job.cost),
     }));
 
-  // The providers with included minutes that ran jobs in the range.
-  const included: OverviewIncluded[] = Object.entries(allowances)
-    .filter(([provider]) => covered.has(provider))
-    .map(([provider, minutes]) => ({
-      provider: provider as IncludedProvider,
+  // The allowances of providers that ran jobs in the range.
+  const included: OverviewIncluded[] = pools
+    .map(({ provider, minutes, usd: credit, platforms }, i) => ({
+      provider,
       minutes,
-      cost: usd(covered.get(provider)!),
+      usd: credit,
+      platforms,
+      cost: usd(covered.get(i) ?? 0),
     }))
+    .filter((pool) => ran.has(pool.provider))
     .sort((a, b) => b.cost - a.cost);
 
   return {

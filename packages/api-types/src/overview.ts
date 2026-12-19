@@ -47,16 +47,20 @@ export interface OverviewProvider {
 }
 
 /**
- * A provider's included minutes: what its plan gives each month (UTC calendar month) before it
- * bills. Jobs use them in the order they ran, from the start of each month, so the first jobs of a
- * month cost nothing. GitHub's depend on the account's plan and count Linux 2-core minutes (a macOS
- * minute uses about ten), on standard runners only; Blacksmith's count 2-vCPU minutes.
+ * What a provider's plan includes each month (the UTC calendar month) before it bills: minutes, or
+ * a dollar credit. Jobs use it in the order they ran, from the start of each month, so the first
+ * jobs of a month cost nothing. GitHub's minutes depend on the account's plan and count Linux
+ * 2-core minutes (a macOS minute uses about ten), on standard runners only. A runner cloud's come
+ * from its plans.json, from a plan every account is on or the one its connection reads.
  */
 export interface OverviewIncluded {
   provider: string;
-  /** Included minutes a month. */
-  minutes: number;
-  /** What they covered in the range. */
+  /** Minutes a month, or a dollar credit a month. */
+  minutes: number | null;
+  usd: number | null;
+  /** The systems it covers, when not every one (Tuist's macOS and Linux minutes are apart). */
+  platforms: readonly ("x64" | "arm" | "mac" | "win")[] | null;
+  /** What it covered in the range. */
   cost: number;
 }
 
@@ -106,7 +110,7 @@ export interface OverviewReport {
   comparison: OverviewComparison;
   /** The most jobs first. */
   providers: OverviewProvider[];
-  /** Providers whose included minutes the spend takes off, the most covered first. */
+  /** The allowances of providers that ran jobs in the range, the most covered first. */
   included: OverviewIncluded[];
   /** The most spend first, at most 5. */
   jobs: OverviewJob[];

@@ -4,6 +4,7 @@ import type { schema } from "../db/index.ts";
 import { requireFlag } from "../flags.ts";
 import { requireUser } from "../middleware/session.ts";
 import { requireWorkspace } from "../middleware/workspace.ts";
+import { readGroundboxAccount } from "../providers/connections/groundbox-account.ts";
 import { overviewReport } from "../reports/overview.ts";
 import { chartBuckets, requireWindow } from "../reports/report-window.ts";
 import { JOB_ROLLUP_HOURLY_DAYS } from "../ingest/job-rollup.ts";
@@ -30,5 +31,10 @@ export async function overviewResponse(
   const query = c.req.query();
   const window = requireWindow(query, RANGE);
   const buckets = chartBuckets(window, query.origin);
-  return c.json(await overviewReport(c.var.db, id, installationId, window, buckets));
+  // Groundbox's included minutes come with its Free plan, which only its connection can tell.
+  const groundbox = await readGroundboxAccount(c.env, c.var.db, id);
+  const plans = { groundbox: groundbox.ok ? groundbox.account.plan : null };
+  return c.json(
+    await overviewReport(c.var.db, id, installationId, window, buckets, Date.now(), plans),
+  );
 }

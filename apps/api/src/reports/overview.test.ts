@@ -129,7 +129,9 @@ describe("overview", () => {
     expect(report.totals.includedCost).toBeCloseTo(0.008, 2);
     expect(report.totals.githubCost).toBeCloseTo(0.036 + imported + 2 * linux4, 2);
     expect(report.totals.githubIncludedCost).toBe(0);
-    expect(report.included).toEqual([{ provider: "blacksmith", minutes: 3000, cost: 0.01 }]);
+    expect(report.included).toEqual([
+      { provider: "blacksmith", minutes: 3000, usd: null, platforms: null, cost: 0.01 },
+    ]);
     // Nothing ran in the week before.
     expect(report.prior).toMatchObject({ jobs: 0, cost: 0, runP50Ms: null, githubCost: null });
 
@@ -243,7 +245,9 @@ describe("overview", () => {
     expect(report.providers).toEqual([
       expect.objectContaining({ provider: "github", cost: 2, includedCost: 12 }),
     ]);
-    expect(report.included).toEqual([{ provider: "github", minutes: 2000, cost: 12 }]);
+    expect(report.included).toEqual([
+      { provider: "github", minutes: 2000, usd: null, platforms: null, cost: 12 },
+    ]);
     // The top jobs stay at list price.
     expect(report.jobs[0]!.cost).toBe(14);
   });
