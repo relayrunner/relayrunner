@@ -1069,8 +1069,15 @@
     {
       "idx": 152,
       "version": "6",
-      "when": 1798160400000,
-      "tag": "20261225010000_allowance_month",
+      "when": 1798243200000,
+      "tag": "20261226000000_auto_top_up_attempt",
+      "breakpoints": true
+    },
+    {
+      "idx": 153,
+      "version": "6",
+      "when": 1798246800000,
+      "tag": "20261226010000_allowance_month",
       "breakpoints": true
     }
   ]

@@ -24,7 +24,7 @@ export const Route = createFileRoute("/login")({
   }),
   beforeLoad: async ({ search }) => {
     if (authDisabled || (await getSession())) {
-      throw redirect({ to: search.redirect ?? "/runners" });
+      throw redirect({ to: search.redirect ?? "/overview" });
     }
   },
   component: LoginPage,
@@ -48,7 +48,7 @@ function LoginPage() {
     setError(null);
     const { error } = await signIn.social({
       provider: "github",
-      callbackURL: next ?? "/runners",
+      callbackURL: next ?? "/overview",
       errorCallbackURL: signInErrorURL(),
     });
     if (error) {
