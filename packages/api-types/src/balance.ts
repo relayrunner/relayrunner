@@ -14,6 +14,28 @@ export interface Balance {
   /** The smallest and largest top-up, in whole US dollars. */
   minTopUpUsd: number;
   maxTopUpUsd: number;
+  autoTopUp: AutoTopUp;
+}
+
+/** Refilling the balance from a saved card when it runs low. */
+export interface AutoTopUp {
+  enabled: boolean;
+  /** A refill runs when the spendable balance falls below this, in whole US dollars. */
+  thresholdUsd: number;
+  /** How much each refill adds, in whole US dollars. */
+  amountUsd: number;
+  /** The highest threshold, in whole US dollars. */
+  maxThresholdUsd: number;
+  /** The card refills charge, or null when none is saved. */
+  card: { brand: string; last4: string; expMonth: number; expYear: number } | null;
+  /**
+   * Why the last refill didn't go through, which turned auto top-up off. `action_required`: the
+   * bank asked the cardholder to confirm the payment.
+   */
+  failure: { kind: "declined" | "action_required"; message: string; at: string } | null;
+  /** Refills charged this UTC month, and the most a month allows, in whole US dollars. */
+  monthUsd: number;
+  monthMaxUsd: number;
 }
 
 /** The run a charge's runner was asked for, so the dashboard can open it. */
@@ -43,7 +65,9 @@ interface LedgerEntryBase {
 /** Money someone added through Checkout. */
 export interface LedgerTopUp extends LedgerEntryBase {
   kind: "top-up";
-  /** Who made it, or null when their account is gone. */
+  /** Charged to the saved card by auto top-up, with nobody present. */
+  auto: boolean;
+  /** Who made it, or null when their account is gone or it was an auto top-up. */
   createdBy: { name: string; image: string | null } | null;
 }
 

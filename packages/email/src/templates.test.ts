@@ -7,6 +7,7 @@ import {
   renderWorkspaceProblemEmail,
   renderPriceCheckEmail,
   renderMachineConnectedEmail,
+  renderAutoTopUpFailedEmail,
   renderMachineTakenOverEmail,
   renderWelcomeEmail,
   renderWeeklyDigestEmail,
@@ -15,6 +16,26 @@ import {
 import { compact, limitText, usd } from "./weekly-digest.ts";
 
 describe("templates", () => {
+  it("an auto top-up failure says it's off and why, escaped", () => {
+    const declined = renderAutoTopUpFailedEmail({
+      workspace: "<acme>",
+      kind: "declined",
+      message: "Your card has insufficient funds.",
+      balanceUrl: "https://app.example/settings/balance?workspace=acme",
+    });
+    expect(declined.subject).toBe("Auto top-up is off for <acme>");
+    expect(declined.html).not.toContain("<acme>");
+    expect(declined.text).toContain("The charge was declined: Your card has insufficient funds.");
+    expect(declined.text).toContain("https://app.example/settings/balance?workspace=acme");
+    const confirm = renderAutoTopUpFailedEmail({
+      workspace: "acme",
+      kind: "action_required",
+      message: "",
+      balanceUrl: "https://app.example/settings/balance",
+    });
+    expect(confirm.text).toContain("Your bank wants you to confirm the payment yourself");
+  });
+
   it("a reply to feedback shows the operator's message and quotes the feedback, escaped", () => {
     const email = renderFeedbackReplyEmail({
       subject: "About your feedback",
