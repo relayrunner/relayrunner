@@ -62,24 +62,36 @@ Settings › Balance also lets owners and admins save a card and refill the bala
 
 Auto top-up adds `payment_intent.succeeded` to the webhook events and **Write** on PaymentMethods to the restricted key; both are in the setup steps below.
 
-Use test mode only until legal, tax and Stripe have signed off on live payments.
+## Where each mode runs
+
+| Environment | Stripe              | Secrets Store names                                          | Webhook endpoint                                               |
+| ----------- | ------------------- | ------------------------------------------------------------ | -------------------------------------------------------------- |
+| Production  | Live only           | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`                 | `https://api.relayrunner.dev/api/stripe/webhook` (live)        |
+| Staging     | RelayRunner sandbox | `STAGING_STRIPE_SECRET_KEY`, `STAGING_STRIPE_WEBHOOK_SECRET` | `https://staging.relayrunner.dev/api/stripe/webhook` (sandbox) |
+| Local       | RelayRunner sandbox | the local Secrets Store (below)                              | `stripe listen`                                                |
+
+Production never takes sandbox keys. Stripe keeps customers, cards and payments apart per mode, so a `cus_…` saved under one mode doesn't exist under the other. To test production, pay a small real top-up on an operator's own card and refund it.
+
+Staging's webhook path is in the **relayrunner staging bypass** Access app, since Stripe can't pass Access; the endpoint checks its own signature.
 
 ## Set up a Stripe sandbox
+
+These steps set up staging. For production, follow them in the live account with live keys under the production names.
 
 1. In the Stripe dashboard, open the RelayRunner sandbox.
 2. Create a restricted key (Developers › API keys › Create restricted key). Give it **Write** on Customers, Checkout Sessions, SetupIntents, PaymentIntents, PaymentMethods and Customer portal, and **Read** on Prices, Subscriptions and Charges. Auto top-up needs SetupIntents and PaymentIntents (save the card, charge it off-session) and PaymentMethods write (detach a replaced or removed card).
 3. Add a webhook endpoint (Developers › Webhooks › Add destination):
-   - URL: `https://api.relayrunner.dev/api/stripe/webhook`
+   - URL: `https://staging.relayrunner.dev/api/stripe/webhook` (production's live endpoint: `https://api.relayrunner.dev/api/stripe/webhook`)
    - API version: the one `GET /api/admin/stripe` shows as `apiVersion`.
    - Events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `payment_intent.succeeded`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`.
-4. Save both secrets in the account's Secrets Store (`eac3493b9fef4234a832f5f3fdcc8a41`), where the GitHub App keys are. `apps/api/wrangler.jsonc` binds them to `relayrunner-api` by name:
+4. Save both secrets in the account's Secrets Store (`eac3493b9fef4234a832f5f3fdcc8a41`), where the GitHub App keys are. `apps/api/wrangler.jsonc` binds `STAGING_STRIPE_SECRET_KEY` and `STAGING_STRIPE_WEBHOOK_SECRET` to `relayrunner-api-staging`, and `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` (live) to `relayrunner-api`:
 
    ```sh
    set -a; source .env; set +a
    cf secrets-store secrets create eac3493b9fef4234a832f5f3fdcc8a41 \
-     --body "$(jq -n --arg v "rk_test_..." '[{name: "STRIPE_SECRET_KEY", value: $v, scopes: ["workers"]}]')"
+     --body "$(jq -n --arg v "rk_test_..." '[{name: "STAGING_STRIPE_SECRET_KEY", value: $v, scopes: ["workers"]}]')"
    cf secrets-store secrets create eac3493b9fef4234a832f5f3fdcc8a41 \
-     --body "$(jq -n --arg v "whsec_..." '[{name: "STRIPE_WEBHOOK_SECRET", value: $v, scopes: ["workers"]}]')"
+     --body "$(jq -n --arg v "whsec_..." '[{name: "STAGING_STRIPE_WEBHOOK_SECRET", value: $v, scopes: ["workers"]}]')"
    ```
 
    Or add them in the Cloudflare dashboard under Secrets Store, with the Workers scope. Create them before this PR deploys: a Worker that binds a Secrets Store secret that doesn't exist may fail to deploy.
@@ -92,9 +104,9 @@ Use test mode only until legal, tax and Stripe have signed off on live payments.
      -d "recurring[interval]=month" -d "metadata[plan]=paid" --lookup-key paid
    ```
 
-6. Open `/api/admin/stripe`. It should show `mode: "test"` and `keyWorks: true`. Send a test event from the endpoint's page in Stripe and reload: it shows up under `recentEvents`.
+6. Open `/api/admin/stripe` on staging. It should show `mode: "test"` and `keyWorks: true`. Send a test event from the endpoint's page in Stripe and reload: it shows up under `recentEvents`.
 
-Live mode is the same steps with a live restricted key and a live webhook endpoint. Both secrets are replaced together in the store, since the signing secret belongs to one endpoint in one mode.
+Production is the same steps in the live account, under the production names, and `/api/admin/stripe` on production shows `mode: "live"`. Both secrets are replaced together, since the signing secret belongs to one endpoint in one mode.
 
 ## Locally
 
