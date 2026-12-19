@@ -63,7 +63,8 @@ export function forgetFlags() {
 
 /**
  * A `beforeLoad` for a page that's only there while flag `key` is on: anyone else lands on
- * Runners, as if the page didn't exist. For routes under the workspace layout.
+ * Runners, as if the page didn't exist. For routes under the workspace layout. Runners, not
+ * Overview, since Overview is behind a flag of its own and the dashboard opens on it.
  * @public
  */
 export function requireFlagRoute(key: FlagKey) {

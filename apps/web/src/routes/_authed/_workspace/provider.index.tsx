@@ -4,7 +4,7 @@ import { createFileRoute, redirect } from "@tanstack/react-router";
 export const Route = createFileRoute("/_authed/_workspace/provider/")({
   beforeLoad: ({ context }) => {
     const provider = context.current.provider;
-    if (!provider) throw redirect({ to: "/runners", replace: true });
+    if (!provider) throw redirect({ to: "/overview", replace: true });
     throw redirect({ to: "/provider/$provider/listing", params: { provider }, replace: true });
   },
 });
