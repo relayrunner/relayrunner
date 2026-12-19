@@ -31,6 +31,7 @@ import { deliverWebhookEvents } from "./event-webhooks.ts";
 import { feedbackBot, postFeedback } from "./slack-feedback.ts";
 import { feedbackRoutine, fireRoutine, triageText } from "./feedback-routine.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
+import { readBalance } from "../balance.ts";
 import { usdText } from "./grant-credit.ts";
 import {
   adminWorkspaceUrl,
@@ -141,6 +142,8 @@ function noticeKind(
       return "outsized";
     case "credit_granted":
       return "grant";
+    case "balance_funded":
+      return "funding";
     default:
       return "milestone";
   }
@@ -168,6 +171,8 @@ export function pingKey(message: OperatorPingMessage): string | null {
       return `${message.kind}:${message.workspaceId}:${message.day}`;
     case "credit_granted":
       return `credit_granted:${message.creditId}`;
+    case "balance_funded":
+      return `balance_funded:${message.creditId}`;
     case "text":
     case "event_delivery":
       return null;
@@ -228,6 +233,35 @@ export async function renderOperatorPing(
         : "An operator";
       const where = named(grant.workspaceId, grant.workspace ?? grant.workspaceId);
       return `:moneybag: ${who} granted ${usdText(grant.amountMicros)} of balance credit to ${where}: ${esc(clip(message.reason, 300))}`;
+    }
+
+    // Every payment, our own workspaces included: it's money coming in.
+    case "balance_funded": {
+      const credit = schema.balanceCredit;
+      const [funded] = await db
+        .select({
+          workspaceId: credit.workspaceId,
+          workspace: schema.workspace.name,
+          amountMicros: credit.amountMicros,
+          source: credit.source,
+          member: schema.user.name,
+          email: schema.user.email,
+        })
+        .from(credit)
+        .leftJoin(schema.workspace, eq(schema.workspace.id, credit.workspaceId))
+        .leftJoin(schema.user, eq(schema.user.id, credit.createdBy))
+        .where(eq(credit.id, message.creditId))
+        .limit(1);
+      if (!funded) return null;
+      const where = named(funded.workspaceId, funded.workspace ?? funded.workspaceId);
+      const amount = usdText(funded.amountMicros);
+      const now = `Its balance is now ${usdText((await readBalance(db, funded.workspaceId)).balanceMicros)}.`;
+      if (funded.source === "auto_top_up")
+        return `:repeat: ${where}'s auto top-up charged ${amount} to its saved card. ${now}`;
+      const who = funded.member
+        ? `*${esc(funded.member)}* (${esc(funded.email ?? "")})`
+        : "A member";
+      return `:moneybag: ${who} added ${amount} to ${where}'s balance. ${now}`;
     }
 
     case "usage_limited": {

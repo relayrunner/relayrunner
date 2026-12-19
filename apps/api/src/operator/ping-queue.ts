@@ -52,6 +52,9 @@ export type OperatorPingMessage =
     }
   // An operator granted balance credit (grant-credit.ts). Pinged for every workspace, ours too.
   | { kind: "credit_granted"; creditId: string; reason: string }
+  // A paid top-up or auto top-up was credited (balance.ts writeCredit). Pinged for every workspace,
+  // ours too.
+  | { kind: "balance_funded"; creditId: string }
   // Already written, for an uninstall: its workspace is gone by the time the consumer runs.
   | { kind: "text"; text: string };
 

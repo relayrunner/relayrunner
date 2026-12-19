@@ -3,11 +3,13 @@
 // APIs, so they stay out of the dashboard's and site's bundles.
 import type { ProviderAdapter } from "@relayrunner/provider-adapter";
 
+import boat from "./boat/adapter.ts";
 import groundbox from "./groundbox/adapter.ts";
 import mock from "./mock/adapter.ts";
 
 /** Each provider's adapter, by its folder's name: how RelayRunner starts compute there. */
 export const ADAPTERS = {
+  boat,
   groundbox,
   mock,
 } as const satisfies Record<string, ProviderAdapter<never>>;
