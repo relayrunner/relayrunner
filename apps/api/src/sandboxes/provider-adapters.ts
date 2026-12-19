@@ -4,7 +4,7 @@
 // implementing the Provider API. Every provider here implements the Provider API today, so they
 // all run through apiAdapter.
 import type { ProviderAdapter } from "@relayrunner/provider-adapter";
-import { apiAdapter } from "@relayrunner/provider-adapter/api";
+import { apiAdapter } from "./provider-api-adapter.ts";
 import type { SandboxProviderId } from "@relayrunner/providers/sandbox";
 import type { Db } from "../db/index.ts";
 import type { Env } from "../env.ts";

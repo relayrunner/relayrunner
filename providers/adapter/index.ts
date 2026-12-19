@@ -4,10 +4,11 @@
 // (apps/api/src/durable-objects/provider-runner.ts). An adapter only turns five calls into the
 // provider's own API.
 //
-// A provider that implements the Provider API v1 (providers/api) needs no adapter of its own: it
-// runs through `apiAdapter` (./api.ts). One with an API of its own can be reached by writing an
-// adapter against it instead. Either way the lifecycle, the refusals and the usage lines are the
-// v1 contract's, so the Router and the ledger can't tell the two apart.
+// Each adapter calls its own provider's API however that API works; what they share is what they
+// hand back. A provider that implements RelayRunner's Provider API v1 (providers/api) needs no
+// adapter of its own: RelayRunner already has one for that spec
+// (apps/api/src/sandboxes/provider-api-adapter.ts). Either way the lifecycle, the refusals and the
+// usage lines are the v1 contract's, so the Router and the ledger can't tell them apart.
 //
 // An adapter only sees what's in this file: no database, no Worker bindings, nothing from
 // apps/api. That's what lets it live in the open next to the provider's manifests.

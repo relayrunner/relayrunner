@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { type AdapterContext, type Lease, leaseCancelled } from "./index.ts";
-import { apiAdapter, apiError, leaseBody, startAnswer, type ApiAccount } from "./api.ts";
+import { type AdapterContext, type Lease, leaseCancelled } from "@relayrunner/provider-adapter";
+import {
+  apiAdapter,
+  apiError,
+  leaseBody,
+  startAnswer,
+  type ApiAccount,
+} from "./provider-api-adapter.ts";
 
 const account: ApiAccount = { baseUrl: "https://mock.example.com/v1", key: "sk_test" };
 

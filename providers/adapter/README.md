@@ -13,12 +13,11 @@ The types are the Provider API v1 contract's, so the Router and the ledger can't
 
 ## Two ways in
 
-- **Implement the Provider API.** Your provider runs through [`apiAdapter`](api.ts), which calls the four v1 endpoints. You write no code here. The mock provider works this way.
-- **Write an adapter.** If you already have an API for starting machines, implement `ProviderAdapter` against it instead. It gets an `AdapterContext` (`fetch` and a clock) and nothing else from RelayRunner: no database, no Worker bindings.
+- **Implement the Provider API.** RelayRunner already has the adapter for its own spec, in [`apps/api/src/sandboxes/provider-api-adapter.ts`](../../apps/api/src/sandboxes/provider-api-adapter.ts). You write no adapter. The mock provider works this way.
+- **Write an adapter.** If you already have an API for starting machines, implement `ProviderAdapter` against your own endpoints. Translate the lease into your request, and your answers and errors back into these types. An adapter gets an `AdapterContext` (`fetch` and a clock) and nothing else from RelayRunner: no database, no Worker bindings.
 
 ## Files
 
 - [`index.ts`](index.ts): the interface and its types (`@relayrunner/provider-adapter`).
-- [`api.ts`](api.ts): `apiAdapter`, the Provider API v1 client (`@relayrunner/provider-adapter/api`).
 
 `apps/api/src/sandboxes/provider-adapters.ts` lists which adapter each provider uses.

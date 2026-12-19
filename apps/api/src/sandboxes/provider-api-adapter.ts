@@ -1,6 +1,7 @@
-// The adapter for every provider that implements the Provider API v1 (providers/api): four
-// endpoints under the base URL the provider gives RelayRunner, called with the key it issued to
-// RelayRunner's partner account.
+// The adapter (@relayrunner/provider-adapter) for providers that implement RelayRunner's own
+// Provider API v1 (providers/api): four endpoints under the base URL the provider gives RelayRunner,
+// called with the key it issued to RelayRunner's partner account. It only fits providers that speak
+// that spec; a provider with an API of its own gets an adapter of its own.
 import {
   type AdapterContext,
   ERROR_CODES,
@@ -9,7 +10,7 @@ import {
   type Refusal,
   type StartResult,
   type Usage,
-} from "./index.ts";
+} from "@relayrunner/provider-adapter";
 
 /** Where a Provider API provider is and the key RelayRunner calls it with. */
 export interface ApiAccount {

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { createDb, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import { startAnswer } from "@relayrunner/provider-adapter/api";
+import { startAnswer } from "../sandboxes/provider-api-adapter.ts";
 import { createTestEnv } from "../testing.ts";
 import {
   apiProviderPick,

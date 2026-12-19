@@ -8,7 +8,7 @@
 // (src/routing/api-provider-pick.ts) and a ProviderRunner watches it after
 // (src/durable-objects/provider-runner.ts), charging a runner that took its job from its final usage
 // (src/receipts.ts). Both call the provider through its adapter (src/sandboxes/provider-adapters.ts);
-// the HTTP calls themselves are apiAdapter in providers/adapter.
+// the HTTP calls themselves are apiAdapter (src/sandboxes/provider-api-adapter.ts).
 import {
   cheapestFit,
   type MachinePrice,
@@ -31,7 +31,7 @@ import {
   leaseCancelled,
   type StartResult,
 } from "@relayrunner/provider-adapter";
-import { apiAdapter } from "@relayrunner/provider-adapter/api";
+import { apiAdapter } from "./provider-api-adapter.ts";
 import type { SandboxAdapter, SandboxFailure, SandboxSpec } from "./adapter.ts";
 
 export type {
