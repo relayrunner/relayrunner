@@ -11,6 +11,7 @@ import {
   PROVIDERS,
   type ProviderInfo,
 } from "./index.ts";
+import { ADAPTER_IDS } from "@relayrunner/provider-catalog";
 import { isApiProvider, isSandboxProvider } from "./sandbox-ids.ts";
 
 /**
@@ -56,21 +57,19 @@ export type ProviderWay = (typeof PROVIDER_WAYS)[number];
 export type ProviderWays = Partial<Record<ProviderWay, boolean>>;
 
 /**
- * The ways code can route a provider's jobs, each on unless an operator turns it off. A way whose
- * routing ships before it should be offered goes in WAYS_OFF_BY_DEFAULT, so an operator turns it on.
+ * The ways built for a provider and whether each starts on. Subscription: it has label prefixes.
+ * Key: a sandbox provider the workspace connects its own account to (Modal). Balance: it has an
+ * adapter (ADAPTER_IDS), on once the Router sends it jobs (API_PROVIDER_IDS) and off until then, so
+ * an operator turns a new adapter on when it's ready.
  */
 export function builtWays(id: string, prefixes: readonly string[]): ProviderWays {
   if (FIXED_STATUS.has(id)) return {};
   const ways: ProviderWays = {};
   if (prefixes.length > 0) ways.subscription = true;
-  if (isApiProvider(id)) ways.balance = true;
-  else if (isSandboxProvider(id)) ways.key = true;
-  for (const way of WAYS_OFF_BY_DEFAULT[id] ?? []) if (way in ways) ways[way] = false;
+  if (isSandboxProvider(id) && !isApiProvider(id)) ways.key = true;
+  if (isApiProvider(id) || ADAPTER_IDS.includes(id)) ways.balance = isApiProvider(id);
   return ways;
 }
-
-/** Ways that are built but start off until an operator turns them on, by provider id. */
-const WAYS_OFF_BY_DEFAULT: Record<string, readonly ProviderWay[]> = {};
 
 /** The built ways with an operator's switches on top. A switch for a way that isn't built does nothing. */
 export function resolveWays(built: ProviderWays, overrides: ProviderWays): ProviderWays {

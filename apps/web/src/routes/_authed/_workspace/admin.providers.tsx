@@ -6,10 +6,20 @@ import {
   type ProviderStatus,
   type ProviderTrust,
   type ProviderWay,
+  type ProviderWays,
 } from "@relayrunner/providers/catalog";
 import { PRICE_FILE_PATH } from "@relayrunner/providers";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { PencilIcon, PlusIcon, RotateCcwIcon, StarIcon, Trash2Icon } from "lucide-react";
+import {
+  KeyRoundIcon,
+  PencilIcon,
+  PlusIcon,
+  RotateCcwIcon,
+  StarIcon,
+  Trash2Icon,
+  TicketIcon,
+  WalletIcon,
+} from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { PageHeader } from "@/components/page-header";
 import { Seal } from "@/components/provider-trust";
@@ -83,6 +93,8 @@ const STATUS: Record<ProviderStatus, { label: string; hint: string; dot: string 
 
 type Filter = ProviderStatus | "all";
 
+const WAY_ICONS = { subscription: TicketIcon, key: KeyRoundIcon, balance: WalletIcon } as const;
+
 // The ways to use a provider. Only the ways code has built for it get a switch.
 const WAYS: Record<ProviderWay, { label: string; hint: string }> = {
   subscription: {
@@ -138,26 +150,17 @@ function ProvidersAdminPage() {
   async function setFlags(provider: CatalogProvider, flags: ProviderFlags) {
     setNotice(null);
     // Show it at once; the reload puts back what the API kept.
-    const { way, ...rest } = flags;
-    setProviders((list) =>
-      list.map((p) =>
-        p.id !== provider.id
-          ? p
-          : { ...p, ...rest, ...(way && { ways: { ...p.ways, [way.way]: way.on ?? false } }) },
-      ),
-    );
+    setProviders((list) => list.map((p) => (p.id !== provider.id ? p : { ...p, ...flags })));
     try {
       await setProviderFlags(provider.id, flags);
       await reload(
-        way
-          ? `${WAYS[way.way].label} is ${way.on ? "on" : "off"} for ${provider.name}.`
-          : flags.status
-            ? `${provider.name} is ${STATUS[flags.status].label}.`
-            : flags.trust !== undefined
-              ? `${provider.name} is ${TRUST[flags.trust ?? "unset"].label}.`
-              : flags.featured
-                ? `Featured ${provider.name}.`
-                : `${provider.name} is no longer featured.`,
+        flags.status
+          ? `${provider.name} is ${STATUS[flags.status].label}.`
+          : flags.trust !== undefined
+            ? `${provider.name} is ${TRUST[flags.trust ?? "unset"].label}.`
+            : flags.featured
+              ? `Featured ${provider.name}.`
+              : `${provider.name} is no longer featured.`,
       );
     } catch (caught) {
       await reload(errorText(caught));
@@ -179,9 +182,9 @@ function ProvidersAdminPage() {
         Providers page, and Featured ones come first there. Hidden ones aren't offered, but jobs on
         their labels still count as them. Trust marks a provider Verified or Community; Not set
         shows neither. Ways are how each can be used: its subscription, a key the workspace
-        connects, or the balance; a way you turn off is never routed. Changes show up right away. A
-        provider you add starts Hidden, counts jobs by its label prefixes, and you can give it a
-        price on the{" "}
+        connects, or the balance; edit a provider to turn them on or off, and an off way is never
+        routed. Changes show up right away. A provider you add starts Hidden, counts jobs by its
+        label prefixes, and you can give it a price on the{" "}
         <Link to="/admin/prices" className="underline">
           Prices
         </Link>{" "}
@@ -246,7 +249,7 @@ const columns = column.columns([
     id: "ways",
     header: "Ways",
     meta: { className: "py-2 align-top" },
-    cell: ({ row }) => <WaysCell provider={row.original} />,
+    cell: ({ row }) => <WayIconsCell provider={row.original} />,
   }),
   column.accessor((provider) => provider.trust ?? "unset", {
     id: "trust",
@@ -259,11 +262,6 @@ const columns = column.columns([
     header: () => <span className="sr-only">Featured</span>,
     meta: { className: "py-2 align-top" },
     cell: ({ row }) => <FeaturedCell provider={row.original} />,
-  }),
-  column.accessor("labels", {
-    header: "Labels",
-    sortFn: "text",
-    meta: { className: "py-3 align-top font-mono text-xs" },
   }),
   column.accessor((provider) => provider.updatedAt ?? undefined, {
     id: "changed",
@@ -330,36 +328,61 @@ function StatusCell({ provider }: { provider: CatalogProvider }) {
   );
 }
 
-// One outline chip per way code has built: on is solid text, off is faint and dashed. A click
-// turns it on or off; an operator's off way is never routed.
-function WaysCell({ provider }: { provider: CatalogProvider }) {
-  const { setFlags } = useProviderActions();
-  const built = PROVIDER_WAYS.filter((way) => provider.ways[way] !== undefined);
-  if (built.length === 0) return <span className="text-sm text-muted-foreground">—</span>;
+function Switch({
+  on,
+  label,
+  onChange,
+}: {
+  on: boolean;
+  label: string;
+  onChange: (on: boolean) => void;
+}) {
   return (
-    <div className="flex flex-wrap gap-1.5 pt-0.5">
-      {built.map((way) => {
-        const on = provider.ways[way] === true;
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      onClick={() => onChange(!on)}
+      className={cn(
+        "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors",
+        on ? "bg-foreground" : "bg-muted-foreground/30",
+      )}
+    >
+      <span
+        className={cn(
+          "inline-block size-4 rounded-full bg-background shadow transition-transform",
+          on ? "translate-x-4.5" : "translate-x-0.5",
+        )}
+      />
+    </button>
+  );
+}
+
+// Three icons, one per way: solid when on, dashed when off, faint when not built. The switches are
+// in the edit dialog.
+function WayIconsCell({ provider }: { provider: CatalogProvider }) {
+  return (
+    <span className="flex gap-1.5 pt-1.5">
+      {PROVIDER_WAYS.map((way) => {
+        const state = provider.ways[way];
+        const Icon = WAY_ICONS[way];
         return (
-          <button
+          <span
             key={way}
-            type="button"
-            aria-pressed={on}
-            aria-label={`${WAYS[way].label} for ${provider.name}`}
-            title={`${WAYS[way].hint} ${on ? "On: click to turn off." : "Off: never routed. Click to turn on."}`}
-            onClick={() => setFlags(provider, { way: { way, on: !on } })}
+            title={`${WAYS[way].label}: ${state === undefined ? "not built" : state ? "on" : "off"}`}
             className={cn(
-              "rounded-full border px-2 py-0.5 text-xs whitespace-nowrap transition-colors",
-              on
-                ? "border-border text-foreground hover:bg-muted"
-                : "border-dashed border-border text-muted-foreground/70 hover:text-muted-foreground",
+              "grid size-6 place-items-center rounded-md border",
+              state === true && "border-border text-foreground",
+              state === false && "border-dashed border-border text-muted-foreground/50",
+              state === undefined && "border-transparent text-muted-foreground/20",
             )}
           >
-            {WAYS[way].label}
-          </button>
+            <Icon aria-hidden className="size-3.5" />
+          </span>
         );
       })}
-    </div>
+    </span>
   );
 }
 
@@ -515,6 +538,7 @@ function ProviderForm({
   const [workspace, setWorkspace] = useState(linked);
   const isNew = editing === "new";
   const [fields, setFields] = useState<ProviderFields>(isNew ? EMPTY : providerFields(editing));
+  const [ways, setWays] = useState<ProviderWays>(isNew ? {} : editing.ways);
   const [id, setId] = useState<string | null>(null);
   const [prefixes, setPrefixes] = useState(fields.prefixes.join(", "));
   const [error, setError] = useState<string | null>(null);
@@ -548,6 +572,9 @@ function ProviderForm({
       } else {
         if (relink) await link(editing.id);
         await saveProvider(editing.id, body);
+        for (const way of PROVIDER_WAYS)
+          if (ways[way] !== undefined && ways[way] !== editing.ways[way])
+            await setProviderFlags(editing.id, { way: { way, on: ways[way] } });
       }
       await onSaved(isNew ? `Added ${fields.name}.` : `Saved ${fields.name}.`);
     } catch (caught) {
@@ -615,6 +642,7 @@ function ProviderForm({
           </span>
         </label>
       </div>
+      {!isNew && <DialogWays ways={ways} onChange={setWays} />}
       <Field label="Summary" hint="One line, shown under its name.">
         <Input required value={fields.summary} onChange={(e) => set("summary")(e.target.value)} />
       </Field>
@@ -707,5 +735,46 @@ function ProviderForm({
         </Button>
       </DialogFooter>
     </form>
+  );
+}
+
+// The ways to use a provider, each with a switch where it's built. Saved with the rest.
+function DialogWays({
+  ways,
+  onChange,
+}: {
+  ways: ProviderWays;
+  onChange: (ways: ProviderWays) => void;
+}) {
+  return (
+    <div className="grid gap-1.5">
+      <span className="text-sm font-medium">Ways to use it</span>
+      <div className="divide-y rounded-md border">
+        {PROVIDER_WAYS.map((way) => {
+          const state = ways[way];
+          const Icon = WAY_ICONS[way];
+          return (
+            <div key={way} className="flex items-center gap-3 px-3 py-2.5">
+              <Icon aria-hidden className="size-4 text-muted-foreground" />
+              <span className="grid flex-1 leading-tight">
+                <span className={cn("text-sm", state === undefined && "text-muted-foreground")}>
+                  {WAYS[way].label}
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  {state === undefined ? "Not built yet" : WAYS[way].hint}
+                </span>
+              </span>
+              {state !== undefined && (
+                <Switch
+                  on={state}
+                  label={WAYS[way].label}
+                  onChange={(on) => onChange({ ...ways, [way]: on })}
+                />
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
   );
 }

@@ -207,6 +207,12 @@ export const BILLING_IDS = [
 ] as const satisfies readonly CatalogId[];
 export type BillingId = (typeof BILLING_IDS)[number];
 
+/**
+ * The folders with an adapter.ts: RelayRunner can start compute there on its own account, paid
+ * from a workspace's balance. Just the ids, for code that can't bring in the adapters themselves.
+ */
+export const ADAPTER_IDS: readonly string[] = ["boat", "groundbox", "mock"];
+
 export const CATALOG: Record<CatalogId, CatalogProvider> = {
   blacksmith: {
     provider: blacksmith as ProviderManifest,

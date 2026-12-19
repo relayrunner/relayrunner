@@ -235,19 +235,24 @@ describe("/api/admin/providers", () => {
     const find = async (id: string) => (await providers(op.cookie)).find((p) => p.id === id)!;
     const way = (id: string, body: object) => send(op.cookie, "PATCH", `/${id}`, { way: body });
     forgetCatalog();
-    expect((await find("boat")).ways).toEqual({ subscription: true });
+    // Boat has an adapter, so its balance way is built, off until an operator turns it on.
+    expect((await find("boat")).ways).toEqual({ subscription: true, balance: false });
     expect((await way("boat", { way: "subscription", on: false })).status).toBe(200);
+    expect((await way("boat", { way: "balance", on: true })).status).toBe(200);
     expect(await find("boat")).toMatchObject({
       status: "live",
-      ways: { subscription: false },
-      wayOverrides: { subscription: false },
+      ways: { subscription: false, balance: true },
+      wayOverrides: { subscription: false, balance: true },
     });
-    // Status changes keep it, and null follows the code again.
+    // Status changes keep them, and null follows the code again.
     expect((await send(op.cookie, "PATCH", "/boat", { status: "hidden" })).status).toBe(200);
-    expect((await find("boat")).ways).toEqual({ subscription: false });
+    expect((await find("boat")).ways).toEqual({ subscription: false, balance: true });
     expect((await way("boat", { way: "subscription", on: null })).status).toBe(200);
-    expect(await find("boat")).toMatchObject({ ways: { subscription: true }, wayOverrides: {} });
+    expect(await find("boat")).toMatchObject({
+      ways: { subscription: true, balance: true },
+      wayOverrides: { balance: true },
+    });
     // A way code hasn't built has no switch.
-    expect((await way("boat", { way: "balance", on: true })).status).toBe(400);
+    expect((await way("blacksmith", { way: "balance", on: true })).status).toBe(400);
   });
 });

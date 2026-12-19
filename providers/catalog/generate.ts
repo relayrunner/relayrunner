@@ -54,7 +54,7 @@ const name = (id: string) => id.replace(/-(\w)/g, (_, c: string) => c.toUpperCas
 const key = (id: string) => (/^[a-z]+$/.test(id) ? id : `"${id}"`);
 
 /** index.ts as it should be for these ids. */
-export function index(ids: readonly string[]): string {
+export function index(ids: readonly string[], adapterIds: readonly string[] = []): string {
   const imports: string[] = [];
   const entries: string[] = [];
   for (const id of ids) {
@@ -115,6 +115,12 @@ export const BILLING_IDS = [
 ${list(billing)}] as const satisfies readonly CatalogId[];
 export type BillingId = (typeof BILLING_IDS)[number];
 
+/**
+ * The folders with an adapter.ts: RelayRunner can start compute there on its own account, paid
+ * from a workspace's balance. Just the ids, for code that can't bring in the adapters themselves.
+ */
+export const ADAPTER_IDS: readonly string[] = [${adapterIds.map((id) => `"${id}"`).join(", ")}];
+
 export const CATALOG: Record<CatalogId, CatalogProvider> = {
 ${entries.join("\n")}
 };
@@ -161,7 +167,7 @@ export function outputs(): [URL, string][] {
   const ids = order();
   return [
     [new URL("order.json", here), `${JSON.stringify(ids, null, 2)}\n`],
-    [new URL("index.ts", here), index(ids)],
+    [new URL("index.ts", here), index(ids, adapterFolders())],
     [new URL("adapters.ts", here), adapters(adapterFolders())],
     [RELAY, relay(ids)],
     ...Object.entries(MANIFESTS).map(([file, schema]): [URL, string] => [

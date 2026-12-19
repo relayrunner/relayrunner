@@ -75,9 +75,11 @@ describe("ways to use a provider", () => {
   const find = (catalog: ReturnType<typeof providerCatalog>, id: string) =>
     catalog.find((p) => p.id === id)!;
 
-  test("code builds subscription for label providers, key for Modal, balance for API providers", () => {
+  test("code builds subscription for label providers, key for Modal, balance for adapters", () => {
     const catalog = providerCatalog([]);
     expect(find(catalog, "blacksmith").ways).toEqual({ subscription: true });
+    // An adapter the Router doesn't send jobs to yet starts off.
+    expect(find(catalog, "groundbox").ways).toEqual({ subscription: true, balance: false });
     expect(find(catalog, "modal").ways).toEqual({ key: true });
     expect(find(catalog, "mock").ways).toEqual({ balance: true });
     expect(find(catalog, "github").ways).toEqual({});
