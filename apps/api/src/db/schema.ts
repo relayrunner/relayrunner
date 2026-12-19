@@ -730,7 +730,7 @@ export const routedJobDay = sqliteTable(
 // hourly cron rebuilds the last few hours from job_timing, and the last few days once a day for
 // late jobs and final costs, so it costs a write per row that changed, never one per job. Any range
 // still in job_timing can be rebuilt (rebuildRoutedUsage) when a cost rule changes; past that, a
-// row's billed minutes by step and size can be priced again. Rows past ROUTED_USAGE_HOURLY_DAYS
+// row's run time by step and size can be priced again. Rows past ROUTED_USAGE_HOURLY_DAYS
 // move to routed_usage_day. Holds no repo, workflow or label text. Goes away with its installation.
 const routedUsageCounters = {
   jobs: integer("jobs").notNull().default(0),
@@ -741,8 +741,10 @@ const routedUsageCounters = {
   cancelled: integer("cancelled").notNull().default(0),
   // Start to finish, summed.
   runMs: integer("run_ms").notNull().default(0),
-  // Each job's run time rounded up to a whole minute, at least one, summed.
-  billedMinutes: integer("billed_minutes").notNull().default(0),
+  // Each job's run time rounded up to a whole minute, at least one, summed: what a provider that
+  // bills per started minute (GitHub, Ubicloud) would count. Providers that bill per second count
+  // run_ms instead. Neither is what RelayRunner charges.
+  roundedMinutes: integer("rounded_minutes").notNull().default(0),
   // Queued to started, summed over the jobs whose queue time is known (waited_jobs).
   waitMs: integer("wait_ms").notNull().default(0),
   waitedJobs: integer("waited_jobs").notNull().default(0),

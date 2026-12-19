@@ -62,9 +62,10 @@ export async function usageEvent(row: Row & { workspaceId: string }): Promise<Pr
       succeeded: row.succeeded,
       failed: row.failed,
       cancelled: row.cancelled,
-      // Each job's run time rounded up to a whole minute, as GitHub bills.
-      minutes: row.billedMinutes,
-      run_minutes: round(row.runMs / 60_000),
+      // How long the jobs ran. rounded_minutes rounds each job up to a whole minute (at least
+      // one), as GitHub counts; providers that bill per second count minutes.
+      minutes: round(row.runMs / 60_000),
+      rounded_minutes: row.roundedMinutes,
       wait_seconds: round(row.waitMs / 1_000),
       waited_jobs: row.waitedJobs,
       cost_usd: round(row.costMicros / 1e6, 6),

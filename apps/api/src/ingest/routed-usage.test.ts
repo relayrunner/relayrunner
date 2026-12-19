@@ -136,9 +136,9 @@ describe("routed usage", () => {
         hour: new Date(hour),
         jobs: 1,
         succeeded: 1,
-        billedMinutes: 2,
+        roundedMinutes: 2,
       },
-      { step: "github", platform: "linux", vcpus: 2, jobs: 1, cancelled: 1, billedMinutes: 5 },
+      { step: "github", platform: "linux", vcpus: 2, jobs: 1, cancelled: 1, roundedMinutes: 5 },
       {
         step: "machine",
         platform: "other",
@@ -146,7 +146,7 @@ describe("routed usage", () => {
         jobs: 2,
         succeeded: 1,
         failed: 1,
-        billedMinutes: 4,
+        roundedMinutes: 4,
         waitedJobs: 2,
         waitMs: 35_000,
       },
@@ -187,7 +187,7 @@ describe("routed usage", () => {
       platform: "linux",
       vcpus: 2,
       jobs: 3,
-      billedMinutes: 7,
+      roundedMinutes: 7,
     };
     await db.insert(schema.routedUsageHour).values([
       { ...row, hour: new Date(old + HOUR_MS) },
@@ -198,7 +198,7 @@ describe("routed usage", () => {
     const days = await db.query.routedUsageDay.findMany({
       where: (t, { eq }) => eq(t.installationId, ws.installationId),
     });
-    expect(days).toMatchObject([{ ...row, day: new Date(old), jobs: 6, billedMinutes: 14 }]);
+    expect(days).toMatchObject([{ ...row, day: new Date(old), jobs: 6, roundedMinutes: 14 }]);
     expect(await rowsFor(db, ws.installationId)).toEqual([]);
     expect(await compactRoutedUsage(db, now)).toBeNull();
   });
@@ -209,9 +209,16 @@ describe("routed usage", () => {
     const now = Math.floor(Date.now() / HOUR_MS) * HOUR_MS + 5 * 60_000;
     const row = { installationId: ws.installationId, step: "machine", platform: "other", vcpus: 0 };
     await db.insert(schema.routedUsageHour).values([
-      { ...row, hour: new Date(now - 10 * HOUR_MS), jobs: 4, billedMinutes: 9, costMicros: 1_500 },
+      {
+        ...row,
+        hour: new Date(now - 10 * HOUR_MS),
+        jobs: 4,
+        runMs: 500_000,
+        roundedMinutes: 9,
+        costMicros: 1_500,
+      },
       // Still inside the hourly rebuild: waits.
-      { ...row, hour: new Date(now - HOUR_MS), jobs: 1, billedMinutes: 1 },
+      { ...row, hour: new Date(now - HOUR_MS), jobs: 1, roundedMinutes: 1 },
     ]);
     const sent: ProductEvent[] = [];
     const fetcher = (async (_url: string, init: RequestInit) => {
@@ -234,7 +241,8 @@ describe("routed usage", () => {
           $groups: { workspace: ws.id },
           step: "machine",
           jobs: 4,
-          minutes: 9,
+          minutes: 8.33,
+          rounded_minutes: 9,
           cost_usd: 0.0015,
         }),
       },

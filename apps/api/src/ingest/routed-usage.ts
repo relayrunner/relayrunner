@@ -1,6 +1,6 @@
 /**
  * What RelayRunner routed, kept per installation, UTC hour, runner order step and runner size in
- * routed_usage_hour (src/db/schema.ts): jobs, how they ended, run and billed minutes, waits and
+ * routed_usage_hour (src/db/schema.ts): jobs, how they ended, run time and rounded minutes, waits and
  * costs. Admin views and the hourly PostHog summary (src/operator/routed-usage-events.ts) read it,
  * so neither reads single jobs.
  *
@@ -40,7 +40,7 @@ const COUNTERS = [
   "failed",
   "cancelled",
   "runMs",
-  "billedMinutes",
+  "roundedMinutes",
   "waitMs",
   "waitedJobs",
   "costMicros",
@@ -94,7 +94,7 @@ export async function routedUsage(db: Db, from: number, to: number): Promise<Rou
       rd.step as step, ${t.labels} as labels, ${t.runnerGroupName} as runnerGroupName,
       count(*) as jobs, sum(${OK}) as succeeded, sum(${FAILED}) as failed,
       sum(not ${OK} and not ${FAILED}) as cancelled,
-      sum(${DURATION_MS}) as runMs, sum(${BILLED_MINUTES}) as billedMinutes,
+      sum(${DURATION_MS}) as runMs, sum(${BILLED_MINUTES}) as roundedMinutes,
       sum(case when ${queued} then max(0, ${WAIT_MS}) else 0 end) as waitMs,
       sum(${queued}) as waitedJobs,
       coalesce(sum(${t.costMicros}), 0) as costMicros,
