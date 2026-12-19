@@ -203,8 +203,8 @@ describe("job rollup", () => {
       completedAt: twoDaysAgo + HOUR_MS,
     });
 
-    // A new installation starts at the oldest day job_timing holds whole.
-    await runJobRollup(db, ws.installationId, now);
+    // A new installation starts at the oldest day job_timing holds whole, and has more to build.
+    expect(await runJobRollup(db, ws.installationId, now)).toBe(true);
     expect((await stateOf(db, ws.installationId))?.builtThrough.getTime()).toBe(
       oldestRollupDay(now) + DAY_MS,
     );
@@ -236,8 +236,8 @@ describe("job rollup", () => {
     expect(state?.dirtyDays).toEqual([]);
     expect((await hours(db, ws.installationId)).map((row) => row.jobs)).toEqual([1, 1]);
 
-    // At today, it builds the hours up to the current one.
-    await runJobRollup(db, ws.installationId, now);
+    // At today, it builds the hours up to the current one, and is caught up.
+    expect(await runJobRollup(db, ws.installationId, now)).toBe(false);
     expect((await stateOf(db, ws.installationId))?.builtThrough.getTime()).toBe(
       Math.floor(now / HOUR_MS) * HOUR_MS,
     );

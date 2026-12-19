@@ -23,7 +23,7 @@ import { classifyJobTypes } from "../ai/job-type.ts";
 import { repoJobTypesHour, syncRepoJobTypes } from "../ai/job-type-settings.ts";
 import { type Outcome, recordOutcomes } from "../operator/health-issues.ts";
 import { importRunHistory } from "../ingest/run-history.ts";
-import { runJobRollup } from "../ingest/job-rollup.ts";
+import { jobRollupTask } from "../ingest/job-rollup.ts";
 import { log } from "../log.ts";
 import { retryDelaySeconds } from "../queue-retry.ts";
 import { sendWeeklyDigest } from "../reports/weekly-digest.ts";
@@ -40,7 +40,7 @@ export function runInstallationTask(env: Env, task: InstallationTask): Promise<v
     case "signals":
       return signals(env, task.installationId);
     case "job-rollup":
-      return runJobRollup(createDb(env.DB), task.installationId);
+      return jobRollupTask(env, task.installationId);
     case "run-history":
       return importRunHistory(env, task.installationId);
     case "weekly-digest":

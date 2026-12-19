@@ -5,8 +5,8 @@
  * (src/ingest/job-histogram.ts).
  *
  * Each installation's rows are built by its `job-rollup` installation task, queued hourly by
- * enqueueJobRollups. A run does at most this much, so it stays small however long an installation
- * waited:
+ * enqueueJobRollups, and queued again at once by a run that is still catching up (jobRollupTask).
+ * A run does at most this much, so it stays small however long an installation waited:
  *
  * 1. Builds forward from built_through. Behind today, that is one whole UTC day (a new installation
  *    starts at the oldest day job_timing holds whole, so this is the backfill). Otherwise it is the
@@ -416,10 +416,15 @@ export async function jobRollupFlush(
 }
 
 /**
- * One installation's `job-rollup` task: builds forward from built_through (a day at a time while
- * behind today), builds one dirty day again, and compacts one old day.
+ * One run of an installation's rollup: builds forward from built_through (a day at a time while
+ * behind today), builds one dirty day again, and compacts one old day. Returns whether there's
+ * more to catch up on: days before today still to build, or dirty days left.
  */
-export async function runJobRollup(db: Db, installationId: number, now = Date.now()) {
+export async function runJobRollup(
+  db: Db,
+  installationId: number,
+  now = Date.now(),
+): Promise<boolean> {
   const floor = oldestRollupDay(now);
   await db
     .insert(state)
@@ -429,7 +434,7 @@ export async function runJobRollup(db: Db, installationId: number, now = Date.no
     .select({ builtThrough: sql<number>`${state.builtThrough}`, dirtyDays: state.dirtyDays })
     .from(state)
     .where(sql`${state.installationId} = ${installationId}`);
-  if (!current) return;
+  if (!current) return false;
   const today = utcDay(now);
   const hour = Math.floor(now / HOUR_MS) * HOUR_MS;
   // An installation idle past job_timing's retention starts again from what it still holds.
@@ -488,6 +493,17 @@ export async function runJobRollup(db: Db, installationId: number, now = Date.no
   }
 
   await compactJobRollup(db, installationId, now);
+  return built < today || dirty.length > 1;
+}
+
+/**
+ * The `job-rollup` installation task. A run that is still catching up queues the next one right
+ * away instead of waiting for the hourly cron, so a new installation's 61-day backfill takes
+ * minutes, while each run still builds at most a day or two.
+ */
+export async function jobRollupTask(env: Env, installationId: number) {
+  if (await runJobRollup(createDb(env.DB), installationId))
+    await enqueueInstallationTasks(env, [{ kind: "job-rollup", installationId }]);
 }
 
 /**
