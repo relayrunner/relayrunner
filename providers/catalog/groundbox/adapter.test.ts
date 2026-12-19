@@ -270,6 +270,20 @@ describe("usage", () => {
     });
   });
 
+  it("owes nothing for a machine Groundbox lost mid-job", () => {
+    expect(
+      runnerUsage(
+        runner({
+          status: "failed",
+          end_reason: "worker_lost",
+          started_at: "2026-12-19T00:00:04.000Z",
+          finished_at: "2026-12-19T00:03:04.000Z",
+        }),
+        now,
+      ),
+    ).toMatchObject({ status: "final", lines: [] });
+  });
+
   it("is null when Groundbox has no runner for the lease", async () => {
     expect(await groundbox.usage(fake(list()).ctx, account, lease.leaseId)).toBeNull();
   });

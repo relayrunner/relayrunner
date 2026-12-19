@@ -223,9 +223,12 @@ const ENDED = new Set<CiRunner["status"]>(["completed", "failed", "canceled", "t
 /**
  * What a runner used: one machine line, in seconds from the command's start (Groundbox bills from
  * there; waiting and booting are free) to its end, or to now while it runs. Final once it ended.
+ * None for a machine Groundbox lost mid-job, which it doesn't bill.
  */
 export function runnerUsage(runner: CiRunner, now: number): Usage {
   const ended = ENDED.has(runner.status);
+  if (runner.end_reason === "worker_lost")
+    return { status: "final", as_of: new Date(now).toISOString(), lines: [] };
   const start = runner.started_at ? Date.parse(runner.started_at) : Number.NaN;
   const end = runner.finished_at ? Date.parse(runner.finished_at) : ended ? start : now;
   const seconds =
