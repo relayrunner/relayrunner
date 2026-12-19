@@ -1,9 +1,8 @@
-import type { AdapterContext, Lease } from "@relayrunner/provider-adapter";
+import type { AdapterAccount, AdapterContext, Lease } from "@relayrunner/provider-adapter";
 import { describe, expect, it } from "vitest";
 import groundbox, {
   type CiRunner,
   GROUNDBOX_API,
-  type GroundboxAccount,
   groundboxError,
   leaseStatus,
   platformOf,
@@ -11,7 +10,7 @@ import groundbox, {
   runnerUsage,
 } from "./adapter.ts";
 
-const account: GroundboxAccount = { key: "gbx_test", customer: "cus-abc" };
+const account: AdapterAccount = { key: "gbx_test", customer: "cus-abc" };
 
 const lease: Lease = {
   leaseId: "lse-01jfy3c6m4a2b3c4d5e6f7g8h9",

@@ -10,6 +10,7 @@
 // Reference: https://groundbox.dev/docs/api/runners. Every call needs a key starting `gbx_`;
 // creating and canceling need the ci:write scope, reading needs ci:read.
 import type {
+  AdapterAccount,
   AdapterContext,
   CancelResult,
   ErrorCode,
@@ -22,11 +23,8 @@ import type {
   Usage,
 } from "@relayrunner/provider-adapter";
 
-/** The Groundbox key RelayRunner starts runners with, and the workspace's customer id. */
-export interface GroundboxAccount {
-  key: string;
-  customer: string;
-}
+/** The Groundbox key the provider console holds (a `gbx_` key), and the workspace's customer id. */
+type GroundboxAccount = AdapterAccount;
 
 export const GROUNDBOX_API = "https://api.groundbox.dev/v1";
 
