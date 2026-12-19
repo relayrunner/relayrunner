@@ -19,7 +19,7 @@ import { environmentFor } from "../reports/environments.ts";
 import { minuteRate } from "../reports/provider-report.ts";
 import { billedMinutes, freeInPublicRepos, runnerClass } from "../reports/runner-rates.ts";
 import { usesRelayRunner } from "../routing/labels.ts";
-import { labelPrice } from "../sandboxes/provider-api-store.ts";
+import { labelPrice } from "../providers/compute/provider-api-store.ts";
 
 /** How a job was paid for. Stored as an integer; byok is reserved, nothing writes it yet. */
 export const USAGE_TYPE = {

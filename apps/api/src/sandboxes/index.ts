@@ -2,7 +2,7 @@
 import type { SandboxProviderId } from "@relayrunner/providers/sandbox";
 import type { SandboxAdapter } from "./adapter.ts";
 import { modalAdapter } from "./modal.ts";
-import { providerApiSandbox } from "./provider-api.ts";
+import { providerApiSandbox } from "./provider-api-sandbox.ts";
 
 // oxlint-disable-next-line typescript/no-explicit-any -- each adapter has its own account type
 const SANDBOX_ADAPTERS: Record<SandboxProviderId, SandboxAdapter<any>> = {

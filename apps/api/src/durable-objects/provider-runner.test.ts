@@ -66,7 +66,7 @@ vi.mock("../purchases.ts", async (importOriginal) => {
     },
   };
 });
-vi.mock("../sandboxes/provider-adapters.ts", () => ({
+vi.mock("../providers/compute/adapters.ts", () => ({
   // The provider's adapter, reduced to the api spies: each gets (account, lease or lease id, ...).
   providerConnection: async () => {
     const account = await api.account();
@@ -85,8 +85,8 @@ vi.mock("../sandboxes/provider-adapters.ts", () => ({
     );
   },
 }));
-vi.mock("../sandboxes/provider-api.ts", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../sandboxes/provider-api.ts")>()),
+vi.mock("../providers/compute/provider-api.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../providers/compute/provider-api.ts")>()),
   providerApiTerms: api.providerApiTerms,
   providerLeasePrice: api.providerLeasePrice,
 }));

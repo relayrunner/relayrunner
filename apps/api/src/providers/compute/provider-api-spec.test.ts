@@ -3,8 +3,8 @@ import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import { parsePriceFile, priceFileApi, listedPrices } from "@relayrunner/providers";
 import { describe, expect, it } from "vitest";
-import { finalUsage } from "../receipts.ts";
-import type { SandboxSpec } from "./adapter.ts";
+import { finalUsage } from "../../receipts.ts";
+import type { SandboxSpec } from "../../sandboxes/adapter.ts";
 import type { Usage as RunnerUsage } from "@relayrunner/provider-adapter";
 import { apiError, leaseBody, startAnswer } from "@relayrunner/provider-adapter/provider-api";
 import { leaseFor, newRequestId } from "./provider-api.ts";
@@ -13,7 +13,9 @@ import { leaseFor, newRequestId } from "./provider-api.ts";
 // /schemas/. These tests keep it honest: what our client sends must match it, and what it shows a
 // provider answering must parse here.
 const contract = (name: string) =>
-  JSON.parse(readFileSync(new URL(`../../../../providers/api/${name}`, import.meta.url), "utf8"));
+  JSON.parse(
+    readFileSync(new URL(`../../../../../providers/api/${name}`, import.meta.url), "utf8"),
+  );
 const openapi = contract("provider-api-v1.openapi.json");
 const prices = contract("runner-prices.json");
 

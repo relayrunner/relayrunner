@@ -6,9 +6,9 @@
 import type { ProviderAdapter } from "@relayrunner/provider-adapter";
 import { ADAPTERS, type AdapterId } from "@relayrunner/provider-catalog/adapters";
 import type { SandboxProviderId } from "@relayrunner/providers/sandbox";
-import type { Db } from "../db/index.ts";
-import type { Env } from "../env.ts";
-import { providerApiSandbox } from "./provider-api.ts";
+import type { Db } from "../../db/index.ts";
+import type { Env } from "../../env.ts";
+import { providerApiAccount } from "./provider-api.ts";
 
 // Typed this way, an adapter folder that isn't a provider RelayRunner knows fails to compile.
 const ADAPTER_IDS: readonly SandboxProviderId[] = Object.keys(ADAPTERS) as AdapterId[];
@@ -37,6 +37,6 @@ export async function providerConnection(
 ): Promise<ProviderConnection | null> {
   const adapter = adapterOf(provider);
   if (!adapter) return null;
-  const account = await providerApiSandbox(provider).account(env, db, workspaceId);
+  const account = await providerApiAccount(env, db, provider, workspaceId);
   return account ? { adapter, account, customer: account.customer } : null;
 }

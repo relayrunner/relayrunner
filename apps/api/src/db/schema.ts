@@ -2051,7 +2051,7 @@ export const providerPrice = sqliteTable(
 
 /** The daily price check's last run per provider's price page (apps/api/src/providers/prices/price-check.ts). */
 /**
- * Where RelayRunner calls a provider that implements the Provider API (src/sandboxes/provider-api.ts):
+ * Where RelayRunner calls a provider that implements the Provider API (src/providers/compute/provider-api.ts):
  * its base URL and the key it issued RelayRunner's partner account, sealed like provider tokens. Set in
  * the provider's console.
  */

@@ -4,10 +4,11 @@
 // inside it.
 //
 // The provider's base URL and key come from its console (provider_api); for `mock` alone, Worker
-// vars stand in until the console has them. The Router asks for the runner during the pick
+// vars stand in until the console has them. The older sandbox lifecycle's mock adapter is
+// src/sandboxes/provider-api-sandbox.ts. The Router asks for the runner during the pick
 // (src/routing/api-provider-pick.ts) and a ProviderRunner watches it after
 // (src/durable-objects/provider-runner.ts), charging a runner that took its job from its final usage
-// (src/receipts.ts). Both call the provider through its adapter (src/sandboxes/provider-adapters.ts);
+// (src/receipts.ts). Both call the provider through its adapter (src/providers/compute/adapters.ts);
 // the HTTP calls themselves are providerApiAdapter (providers/adapter/provider-api.ts).
 import {
   cheapestFit,
@@ -17,24 +18,12 @@ import {
   pricesAt,
 } from "@relayrunner/providers";
 import type { SandboxProviderId } from "@relayrunner/providers/sandbox";
-import type { Db } from "../db/index.ts";
-import type { Env } from "../env.ts";
-import {
-  hasProviderApi,
-  providerApiCredentials,
-} from "../providers/connections/provider-api-config.ts";
-import { errorMessage } from "../errors.ts";
-import { readStoredPriceFiles, storedApiTerms } from "../providers/prices/listed-prices.ts";
-import {
-  type AdapterContext,
-  type Lease,
-  leaseCancelled,
-  type StartResult,
-} from "@relayrunner/provider-adapter";
-import { providerApiAdapter } from "@relayrunner/provider-adapter/provider-api";
-import type { SandboxAdapter, SandboxFailure, SandboxSpec } from "./adapter.ts";
-
-const apiAdapter = providerApiAdapter();
+import type { Db } from "../../db/index.ts";
+import type { Env } from "../../env.ts";
+import { providerApiCredentials } from "../connections/provider-api-config.ts";
+import { readStoredPriceFiles, storedApiTerms } from "../prices/listed-prices.ts";
+import type { AdapterContext, Lease } from "@relayrunner/provider-adapter";
+import type { SandboxSpec } from "../../sandboxes/adapter.ts";
 
 export type {
   CancelReason,
@@ -157,22 +146,6 @@ export function leaseFor(
   };
 }
 
-/** What a refused start means to the sandbox lifecycle (src/sandboxes/adapter.ts). */
-export function sandboxFailure(result: StartResult & { ok: false }): SandboxFailure {
-  const { refusal } = result;
-  if (!refusal) return { ok: false, reason: "error", message: result.message };
-  const said = ` (${refusal.detailCode ?? refusal.code})`;
-  if (refusal.code === "unavailable" || refusal.code === "rate_limited")
-    return { ok: false, reason: "full", message: `the provider is full${said}` };
-  if (refusal.code === "unauthenticated" || refusal.code === "forbidden")
-    return { ok: false, reason: "auth", message: "the provider refused our key" };
-  if (refusal.code === "unsupported")
-    return { ok: false, reason: "error", message: `the provider can't serve this job${said}` };
-  if (refusal.code === "quota_exceeded")
-    return { ok: false, reason: "error", message: `the partner account can't pay${said}` };
-  return { ok: false, reason: "error", message: result.message };
-}
-
 /**
  * The Provider API facts in a provider's price file (its `api` block), as the daily check last read
  * them. Null when there's no file or block.
@@ -205,52 +178,14 @@ export async function providerLeasePrice(
   return price ? { price } : { misfit: true };
 }
 
-/** An adapter for one Provider API provider (src/sandboxes/adapter.ts). */
-export function providerApiSandbox(id: SandboxProviderId): SandboxAdapter<ProviderApiAccount> {
-  return {
-    id,
-    // Every workspace can use it once the provider is configured: RelayRunner's partner account
-    // pays, so there's nothing for the workspace to connect. Adding the step to the runner order is
-    // what opts it in (the dashboard offers it behind `provider-api`).
-    connected: async (db, _workspaceId, env) =>
-      providerApiConfig(env, id) !== null || (await hasProviderApi(db, id)),
-    // No local cap: the ProviderRunner asks the provider when GitHub queues the job, and it says full with a 429
-    // (src/routing/api-provider-pick.ts).
-    limit: async (db, workspaceId, env) =>
-      (await providerApiSandbox(id).connected(db, workspaceId, env))
-        ? Number.POSITIVE_INFINITY
-        : null,
-    account: async (env, db, workspaceId) => {
-      const config = await providerApiSettings(env, db, id);
-      if (!config) return null;
-      return { provider: id, ...config, customer: await customerId(id, workspaceId) };
-    },
-    async start(_env, account, spec) {
-      const requestId = newRequestId();
-      const result = await apiAdapter.start(
-        adapterContext(),
-        account,
-        leaseFor(spec, requestId, account.customer),
-      );
-      // Anything but a 202 is cancelled, so a start the provider half made is stopped.
-      if (!result.ok && !leaseCancelled(result))
-        await apiAdapter
-          .cancel(adapterContext(), account, requestId, "not_online")
-          .catch(() => undefined);
-      if (!result.ok) return sandboxFailure(result);
-      return { ok: true, sandboxId: requestId };
-    },
-    async status(_env, account, { sandboxId }) {
-      try {
-        const status = await apiAdapter.status(adapterContext(), account, sandboxId);
-        if (status === "starting" || status === "running") return { ok: true, exitCode: null };
-        return { ok: true, exitCode: status === "ended" ? 0 : 1 };
-      } catch (error) {
-        return { ok: false, reason: "error", message: errorMessage(error) };
-      }
-    },
-    async stop(_env, account, { sandboxId, reason }) {
-      await apiAdapter.cancel(adapterContext(), account, sandboxId, reason ?? "job_taken");
-    },
-  };
+/** The account RelayRunner calls a Provider API provider with for a workspace, or null if unset. */
+export async function providerApiAccount(
+  env: Env,
+  db: Db,
+  provider: SandboxProviderId,
+  workspaceId: string,
+): Promise<ProviderApiAccount | null> {
+  const config = await providerApiSettings(env, db, provider);
+  if (!config) return null;
+  return { provider, ...config, customer: await customerId(provider, workspaceId) };
 }

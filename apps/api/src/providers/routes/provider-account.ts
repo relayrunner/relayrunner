@@ -26,7 +26,7 @@ import {
   readProviderApiSettings,
   saveProviderApiSettings,
 } from "../connections/provider-api-config.ts";
-import { normalizeBaseUrl } from "../../sandboxes/provider-api.ts";
+import { normalizeBaseUrl } from "../compute/provider-api.ts";
 import { readPriceBook } from "../prices/prices.ts";
 import { providerPrices, readStoredPriceFiles } from "../prices/listed-prices.ts";
 import { readCatalog } from "../catalog/provider-catalog.ts";
@@ -186,7 +186,7 @@ function consoleRoutes(resolve: (c: Context<AppEnv>) => Promise<Console>) {
         }
         return c.json(await view(c, await reread(c, provider.id)));
       })
-      // The Provider API connection (src/sandboxes/provider-api.ts). The key never comes back.
+      // The Provider API connection (src/providers/compute/provider-api.ts). The key never comes back.
       .get("/api", async (c) => {
         const { provider } = await resolve(c);
         return c.json(await readProviderApiSettings(c.var.db, provider.id));

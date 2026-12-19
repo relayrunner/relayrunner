@@ -1,4 +1,4 @@
-// Where RelayRunner calls a Provider API provider (src/sandboxes/provider-api.ts): its base URL and
+// Where RelayRunner calls a Provider API provider (src/providers/compute/provider-api.ts): its base URL and
 // the key it issued RelayRunner's partner account, kept in provider_api and set in the provider's
 // console (routes/provider-account.ts). The key is sealed like provider tokens; only its last four
 // characters ever leave the API.

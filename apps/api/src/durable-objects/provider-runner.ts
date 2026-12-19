@@ -25,9 +25,13 @@ import {
   type LeaseShape,
   providerLeasePrice,
   newRequestId,
-} from "../sandboxes/provider-api.ts";
-import { providerConnection, type ProviderConnection } from "../sandboxes/provider-adapters.ts";
-import { recordRequest, requestPrice, updateRequest } from "../sandboxes/provider-api-store.ts";
+} from "../providers/compute/provider-api.ts";
+import { providerConnection, type ProviderConnection } from "../providers/compute/adapters.ts";
+import {
+  recordRequest,
+  requestPrice,
+  updateRequest,
+} from "../providers/compute/provider-api-store.ts";
 import {
   FINAL_WITHIN_DEFAULT_SECONDS,
   boundSeconds,

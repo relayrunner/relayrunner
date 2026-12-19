@@ -17,7 +17,7 @@ import { log } from "../log.ts";
 import { mintRepoFirst } from "./repo-runner.ts";
 import { newRouteId, type ProviderRefusal } from "./routing.ts";
 import type { StartResult } from "@relayrunner/provider-adapter";
-import { providerApiSandbox, type ProviderApiAccount } from "../sandboxes/provider-api.ts";
+import { providerApiAccount, type ProviderApiAccount } from "../providers/compute/provider-api.ts";
 
 /** The job a label was picked for, and the size picked. */
 export interface LabelJob {
@@ -143,11 +143,9 @@ export async function apiProviderPick(
   deps: ApiPickDeps,
 ): Promise<string | { refused: ProviderRefusal } | null> {
   const now = deps.now ?? Date.now;
-  const account = await (deps.account ?? providerApiSandbox(provider).account)(
-    env,
-    db,
-    job.workspaceId,
-  ).catch(() => null);
+  const account = await (
+    deps.account ?? ((env, db, workspaceId) => providerApiAccount(env, db, provider, workspaceId))
+  )(env, db, job.workspaceId).catch(() => null);
   if (!account) return null;
   if (deps.backoff.blocked(provider, now()))
     return { refused: { outcome: "failed", code: "backing_off" } };

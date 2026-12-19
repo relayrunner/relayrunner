@@ -4,7 +4,7 @@ import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { app } from "../../app.ts";
 import { createDb } from "../../db/index.ts";
 import type { Env } from "../../env.ts";
-import { providerApiSettings } from "../../sandboxes/provider-api.ts";
+import { providerApiSettings } from "../compute/provider-api.ts";
 import { providerApiCredentials } from "../connections/provider-api-config.ts";
 import { findIntegrationProblems } from "../../operator/integration-issues.ts";
 import * as testing from "../../testing.ts";
