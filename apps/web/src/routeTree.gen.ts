@@ -24,6 +24,7 @@ import { Route as AuthedWorkspaceHistoryRouteImport } from './routes/_authed/_wo
 import { Route as AuthedWorkspaceJobTimesRouteImport } from './routes/_authed/_workspace/job-times'
 import { Route as AuthedWorkspaceOverviewRouteImport } from './routes/_authed/_workspace/overview'
 import { Route as AuthedWorkspacePerformanceRouteImport } from './routes/_authed/_workspace/performance'
+import { Route as AuthedWorkspaceProtoAccessRouteImport } from './routes/_authed/_workspace/proto-access'
 import { Route as AuthedWorkspaceRouterRouteImport } from './routes/_authed/_workspace/router'
 import { Route as AuthedWorkspaceRunnersRouteImport } from './routes/_authed/_workspace/runners'
 import { Route as AuthedWorkspaceRunsRouteImport } from './routes/_authed/_workspace/runs'
@@ -135,6 +136,12 @@ const AuthedWorkspacePerformanceRoute =
   AuthedWorkspacePerformanceRouteImport.update({
     id: '/performance',
     path: '/performance',
+    getParentRoute: () => AuthedWorkspaceRoute,
+  } as any)
+const AuthedWorkspaceProtoAccessRoute =
+  AuthedWorkspaceProtoAccessRouteImport.update({
+    id: '/proto-access',
+    path: '/proto-access',
     getParentRoute: () => AuthedWorkspaceRoute,
   } as any)
 const AuthedWorkspaceRouterRoute = AuthedWorkspaceRouterRouteImport.update({
@@ -374,6 +381,7 @@ export interface FileRoutesByFullPath {
   '/job-times': typeof AuthedWorkspaceJobTimesRoute
   '/overview': typeof AuthedWorkspaceOverviewRoute
   '/performance': typeof AuthedWorkspacePerformanceRoute
+  '/proto-access': typeof AuthedWorkspaceProtoAccessRoute
   '/router': typeof AuthedWorkspaceRouterRoute
   '/runners': typeof AuthedWorkspaceRunnersRoute
   '/runs': typeof AuthedWorkspaceRunsRoute
@@ -427,6 +435,7 @@ export interface FileRoutesByTo {
   '/job-times': typeof AuthedWorkspaceJobTimesRoute
   '/overview': typeof AuthedWorkspaceOverviewRoute
   '/performance': typeof AuthedWorkspacePerformanceRoute
+  '/proto-access': typeof AuthedWorkspaceProtoAccessRoute
   '/router': typeof AuthedWorkspaceRouterRoute
   '/runners': typeof AuthedWorkspaceRunnersRoute
   '/runs': typeof AuthedWorkspaceRunsRoute
@@ -482,6 +491,7 @@ export interface FileRoutesById {
   '/_authed/_workspace/job-times': typeof AuthedWorkspaceJobTimesRoute
   '/_authed/_workspace/overview': typeof AuthedWorkspaceOverviewRoute
   '/_authed/_workspace/performance': typeof AuthedWorkspacePerformanceRoute
+  '/_authed/_workspace/proto-access': typeof AuthedWorkspaceProtoAccessRoute
   '/_authed/_workspace/router': typeof AuthedWorkspaceRouterRoute
   '/_authed/_workspace/runners': typeof AuthedWorkspaceRunnersRoute
   '/_authed/_workspace/runs': typeof AuthedWorkspaceRunsRoute
@@ -537,6 +547,7 @@ export interface FileRouteTypes {
     | '/job-times'
     | '/overview'
     | '/performance'
+    | '/proto-access'
     | '/router'
     | '/runners'
     | '/runs'
@@ -590,6 +601,7 @@ export interface FileRouteTypes {
     | '/job-times'
     | '/overview'
     | '/performance'
+    | '/proto-access'
     | '/router'
     | '/runners'
     | '/runs'
@@ -644,6 +656,7 @@ export interface FileRouteTypes {
     | '/_authed/_workspace/job-times'
     | '/_authed/_workspace/overview'
     | '/_authed/_workspace/performance'
+    | '/_authed/_workspace/proto-access'
     | '/_authed/_workspace/router'
     | '/_authed/_workspace/runners'
     | '/_authed/_workspace/runs'
@@ -800,6 +813,13 @@ declare module '@tanstack/react-router' {
       path: '/performance'
       fullPath: '/performance'
       preLoaderRoute: typeof AuthedWorkspacePerformanceRouteImport
+      parentRoute: typeof AuthedWorkspaceRoute
+    }
+    '/_authed/_workspace/proto-access': {
+      id: '/_authed/_workspace/proto-access'
+      path: '/proto-access'
+      fullPath: '/proto-access'
+      preLoaderRoute: typeof AuthedWorkspaceProtoAccessRouteImport
       parentRoute: typeof AuthedWorkspaceRoute
     }
     '/_authed/_workspace/router': {
@@ -1101,6 +1121,7 @@ interface AuthedWorkspaceRouteChildren {
   AuthedWorkspaceJobTimesRoute: typeof AuthedWorkspaceJobTimesRoute
   AuthedWorkspaceOverviewRoute: typeof AuthedWorkspaceOverviewRoute
   AuthedWorkspacePerformanceRoute: typeof AuthedWorkspacePerformanceRoute
+  AuthedWorkspaceProtoAccessRoute: typeof AuthedWorkspaceProtoAccessRoute
   AuthedWorkspaceRouterRoute: typeof AuthedWorkspaceRouterRoute
   AuthedWorkspaceRunnersRoute: typeof AuthedWorkspaceRunnersRoute
   AuthedWorkspaceRunsRoute: typeof AuthedWorkspaceRunsRoute
@@ -1143,6 +1164,7 @@ const AuthedWorkspaceRouteChildren: AuthedWorkspaceRouteChildren = {
   AuthedWorkspaceJobTimesRoute: AuthedWorkspaceJobTimesRoute,
   AuthedWorkspaceOverviewRoute: AuthedWorkspaceOverviewRoute,
   AuthedWorkspacePerformanceRoute: AuthedWorkspacePerformanceRoute,
+  AuthedWorkspaceProtoAccessRoute: AuthedWorkspaceProtoAccessRoute,
   AuthedWorkspaceRouterRoute: AuthedWorkspaceRouterRoute,
   AuthedWorkspaceRunnersRoute: AuthedWorkspaceRunnersRoute,
   AuthedWorkspaceRunsRoute: AuthedWorkspaceRunsRoute,
