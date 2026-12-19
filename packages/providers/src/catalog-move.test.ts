@@ -1,6 +1,7 @@
 // A guard for moving providers out of code and into their manifests in providers/catalog: every
 // table this package exports, and what it answers for a set of labels, must come out the same as
 // before the move. Delete this test, and its snapshot, once every provider has moved.
+import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import {
   APP_SLUG_PATTERNS,
@@ -134,8 +135,14 @@ function snapshot() {
   };
 }
 
-test("moving providers to the catalog changes nothing this package exports", async () => {
-  await expect(JSON.stringify(snapshot(), null, 1)).toMatchFileSnapshot(
-    "./__snapshots__/catalog-move.json",
-  );
+// Written on main before the move, with JSON.stringify(snapshot()); the formatter has since
+// reflowed it, so it's compared as JSON, keys in order.
+const BEFORE = JSON.parse(
+  readFileSync(new URL("./__snapshots__/catalog-move.json", import.meta.url), "utf8"),
+);
+
+test("moving providers to the catalog changes nothing this package exports", () => {
+  const after = JSON.parse(JSON.stringify(snapshot()));
+  expect(after).toEqual(BEFORE);
+  expect(JSON.stringify(after)).toBe(JSON.stringify(BEFORE));
 });

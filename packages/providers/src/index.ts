@@ -3,41 +3,12 @@
 // workspace shares, so they live here in code and change by pull request. The API's label matching
 // (apps/api/src/providers/catalog/cloud-providers.ts) and the dashboard's logos and colours build on this list.
 
+import { CATALOG, type CatalogId, isCatalogId } from "@relayrunner/provider-catalog";
 import relay from "./relay.json" with { type: "json" };
 
-export const PROVIDER_IDS = [
-  "blacksmith",
-  "depot",
-  "namespace",
-  "warpbuild",
-  "ubicloud",
-  "boat",
-  "runs-on",
-  "starsling",
-  "monkci",
-  "runloft",
-  "latchkey",
-  "berrybox",
-  "celesto",
-  "instabox",
-  "lizard",
-  "groundbox",
-  "checklane",
-  "avrea",
-  "luxor",
-  "flamewill",
-  "homemade",
-  "jog",
-  "heaven",
-  "tuist",
-  "github",
-  "cloudflare",
-  "modal",
-  "mock",
-  "other",
-] as const;
+import { PROVIDER_IDS, type ProviderId } from "./ids.ts";
 
-export type ProviderId = (typeof PROVIDER_IDS)[number];
+export { PROVIDER_IDS, type ProviderId };
 
 export interface ProviderInfo {
   name: string;
@@ -63,21 +34,8 @@ export interface ProviderInfo {
   cache?: { text: string; url: string };
 }
 
-export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
-  blacksmith: {
-    name: "Blacksmith",
-    summary: "Hosted runners for GitHub Actions.",
-    labels: "blacksmith-*",
-    example: "blacksmith-4vcpu-ubuntu-2404",
-    setup: "Sign up for Blacksmith and install its GitHub App on your organization.",
-    dashboardUrl: "https://app.blacksmith.sh",
-    docsUrl: "https://docs.blacksmith.sh",
-    featured: true,
-    cache: {
-      text: "Next to its runners",
-      url: "https://docs.blacksmith.sh/blacksmith-caching/dependencies-actions",
-    },
-  },
+// The providers not yet in providers/catalog. The rest come from their provider.json.
+const CODE_PROVIDERS: Record<Exclude<ProviderId, CatalogId>, ProviderInfo> = {
   depot: {
     name: "Depot",
     summary: "Hosted runners for GitHub Actions.",
@@ -239,19 +197,6 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     docsUrl: "https://lizard.build/ci",
     hidden: true,
   },
-  groundbox: {
-    name: "Groundbox",
-    summary:
-      "Linux x64, Linux arm64, Windows and macOS runners for GitHub Actions, each job on a fresh single-use VM, billed per second.",
-    labels:
-      "groundbox, groundbox-2vcpu, -4vcpu, -8vcpu, -16vcpu, groundbox-flex-*, groundbox-arm, groundbox-*vcpu-arm, groundbox-windows-*, groundbox-macos",
-    example: "groundbox-4vcpu",
-    setup:
-      "Sign up for Groundbox and install its GitHub App on an organization or a personal account.",
-    dashboardUrl: "https://app.groundbox.dev",
-    docsUrl: "https://groundbox.dev/docs/ci",
-    hidden: true,
-  },
   checklane: {
     name: "Checklane",
     summary:
@@ -400,6 +345,16 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
   },
 };
 
+// A provider.json's listing, without what the other exports carry (routing, billing).
+function listing(id: CatalogId): ProviderInfo {
+  const { $schema: _, id: __, routing: ___, billing: ____, ...info } = CATALOG[id].provider;
+  return info;
+}
+
+export const PROVIDERS = Object.fromEntries(
+  PROVIDER_IDS.map((id) => [id, isCatalogId(id) ? listing(id) : CODE_PROVIDERS[id]]),
+) as Record<ProviderId, ProviderInfo>;
+
 export const isProviderId = (value: string): value is ProviderId =>
   (PROVIDER_IDS as readonly string[]).includes(value);
 
@@ -442,7 +397,14 @@ export type HostedProviderId = (typeof HOSTED_PROVIDER_IDS)[number];
 // matches the bare name (`ubicloud`). RunsOn's carry the run id, `runs-on=<run id>/runner=...`.
 // Boat's take options after a `/`, as in `boat-large/debug`. The list lives in relay.json, which
 // the CLI reads too.
-export const LABEL_PREFIXES: Record<HostedProviderId, string[]> = relay.labelPrefixes;
+// Catalog providers' come from their provider.json; relay.json repeats them for the CLI until every
+// provider has moved (catalog.test.ts keeps the two in step).
+export const LABEL_PREFIXES: Record<HostedProviderId, string[]> = Object.fromEntries(
+  Object.entries(relay.labelPrefixes).map(([id, prefixes]) => [
+    id,
+    isCatalogId(id) ? CATALOG[id].provider.routing.labelPrefixes : prefixes,
+  ]),
+) as Record<HostedProviderId, string[]>;
 
 /** The relay version `relayrunner init` writes and the skills and agent guide show. */
 export const RELAY_REF = relay.relayRef;
@@ -468,8 +430,7 @@ export function hostedProviderOf(label: string): HostedProviderId | null {
 
 // How each service's GitHub App slug reads, as listed in an org's installed apps. Matched loosely:
 // RunsOn's app is one each customer creates from its stack, so its slug varies.
-export const APP_SLUG_PATTERNS: Record<HostedProviderId, RegExp> = {
-  blacksmith: /blacksmith/,
+const CODE_APP_SLUGS: Record<Exclude<HostedProviderId, CatalogId>, RegExp> = {
   depot: /depot/,
   namespace: /namespace|nscloud/,
   warpbuild: /warpbuild/,
@@ -484,7 +445,6 @@ export const APP_SLUG_PATTERNS: Record<HostedProviderId, RegExp> = {
   celesto: /celesto/,
   instabox: /instabox/,
   lizard: /lizard/,
-  groundbox: /groundbox/,
   checklane: /checklane/,
   avrea: /avrea/,
   luxor: /luxor|tenki/,
@@ -495,6 +455,22 @@ export const APP_SLUG_PATTERNS: Record<HostedProviderId, RegExp> = {
   tuist: /tuist/,
 };
 
+export const APP_SLUG_PATTERNS = Object.fromEntries(
+  HOSTED_PROVIDER_IDS.map((id) => [
+    id,
+    isCatalogId(id) ? new RegExp(CATALOG[id].provider.routing.appSlug) : CODE_APP_SLUGS[id],
+  ]),
+) as Record<HostedProviderId, RegExp>;
+
+// Whether a hosted provider skips a kind of repo, by its provider.json or by the code list.
+const skips = (
+  code: readonly HostedProviderId[],
+  flag: "skipsPublicRepos" | "skipsPersonalAccounts",
+): readonly HostedProviderId[] =>
+  HOSTED_PROVIDER_IDS.filter((id) =>
+    isCatalogId(id) ? CATALOG[id].provider.routing[flag] === true : code.includes(id),
+  );
+
 /**
  * Hosted providers that refuse public repos' jobs, so the Router skips them for public repos
  * instead of leaving the job queued. Boat unless the GitHub account allows them and lists whoever
@@ -504,7 +480,7 @@ export const APP_SLUG_PATTERNS: Record<HostedProviderId, RegExp> = {
  * that someone without write access caused, such as fork pull requests, and never hands them back
  * to GitHub's runners (https://usejog.com/docs/runners/#public-repositories).
  */
-export const SKIPS_PUBLIC_REPOS: readonly HostedProviderId[] = ["boat", "berrybox", "jog"];
+export const SKIPS_PUBLIC_REPOS = skips(["boat", "berrybox", "jog"], "skipsPublicRepos");
 
 /**
  * Hosted providers whose runners only serve GitHub organizations, so the Router skips them for a
@@ -515,16 +491,10 @@ export const SKIPS_PUBLIC_REPOS: readonly HostedProviderId[] = ["boat", "berrybo
  * https://flamewill.com/docs/, https://docs.homemade.dev/ci-runners,
  * https://tuist.dev/en/docs/guides/features/runners/ci-providers/github-actions
  */
-export const SKIPS_PERSONAL_ACCOUNTS: readonly HostedProviderId[] = [
-  "starsling",
-  "monkci",
-  "latchkey",
-  "berrybox",
-  "lizard",
-  "flamewill",
-  "homemade",
-  "tuist",
-];
+export const SKIPS_PERSONAL_ACCOUNTS = skips(
+  ["starsling", "monkci", "latchkey", "berrybox", "lizard", "flamewill", "homemade", "tuist"],
+  "skipsPersonalAccounts",
+);
 
 /** The hosted providers whose GitHub App is among these installed app slugs. */
 export function providersOfAppSlugs(slugs: string[]): HostedProviderId[] {

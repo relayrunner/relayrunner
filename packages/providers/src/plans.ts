@@ -7,6 +7,13 @@
 // These live in code only as a small starting point. They will move to the database, so plans can
 // be edited without a deploy and a workspace's own plan can be saved against them.
 import { BASE_BOOK, listRate } from "./prices.ts";
+import {
+  CATALOG,
+  type CatalogId,
+  isCatalogId,
+  type PlansManifest,
+} from "@relayrunner/provider-catalog";
+import { PROVIDER_IDS } from "./ids.ts";
 import type { ProviderId } from "./index.ts";
 
 export const PLATFORMS = ["x64", "arm", "mac", "win"] as const;
@@ -59,19 +66,8 @@ export interface ProviderPlans {
  * Plans for the third-party runner clouds you add by connecting their GitHub App and using their
  * label, plus GitHub's own. Read from each provider's pricing page on `checked`.
  */
-export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
-  blacksmith: {
-    plans: [
-      { name: "Pay as you go", feeUsd: 0, included: "3,000 min a month" },
-      { name: "Enterprise", feeUsd: null, included: "Custom" },
-    ],
-    note: "No concurrency limits on any plan.",
-    platforms: ["x64", "arm", "mac", "win"],
-    connectUrl: "https://app.blacksmith.sh",
-    free: "3,000 min a month",
-    source: "https://www.blacksmith.sh/pricing",
-    checked: "2026-11-29",
-  },
+// The providers not yet in providers/catalog. The rest come from their plans.json.
+const CODE_PLANS: Partial<Record<Exclude<ProviderId, CatalogId>, ProviderPlans>> = {
   depot: {
     plans: [
       { name: "Developer", feeUsd: 20, included: "2,000 min a month" },
@@ -289,35 +285,6 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
     source: "https://lizard.build/pricing",
     checked: "2026-12-16",
   },
-  groundbox: {
-    plans: [
-      {
-        name: "Free",
-        feeUsd: 0,
-        included: "3,000 min a month, and $5 usage once",
-        limits: "20 jobs at once, up to 1 hour, no card",
-      },
-      {
-        name: "Starter",
-        feeUsd: 20,
-        included: "$20 usage a month",
-        limits: "20 jobs at once (60 when there's room), up to 6 hours",
-      },
-      {
-        name: "Team",
-        feeUsd: 200,
-        included: "$240 usage a month",
-        limits: "40 jobs at once, up to 6 hours",
-      },
-      { name: "Enterprise", feeUsd: null, included: "Custom", limits: "Custom" },
-    ],
-    note: "Minutes count in 2 vCPU minutes, so a 4 vCPU minute uses 2. Usage past the plan's is pay as you go at Starter rates, billed per second. Starter is also $200 a year and Team $2,000 a year. Linux x64, Linux arm64, Windows and macOS, in public and private repos, for organizations and personal accounts. On the Free plan a Windows minute uses free minutes at 2x its size, so a 4 vCPU minute uses 4; a groundbox-macos minute uses 15 and a groundbox-macos-6vcpu minute 7.",
-    platforms: ["x64", "arm", "mac", "win"],
-    connectUrl: "https://app.groundbox.dev",
-    free: "3,000 min a month",
-    source: "https://groundbox.dev/pricing",
-    checked: "2026-12-16",
-  },
   checklane: {
     plans: [
       {
@@ -475,6 +442,19 @@ export const PLANS: Partial<Record<ProviderId, ProviderPlans>> = {
   },
 };
 
+function withoutSchema(manifest: PlansManifest | undefined): ProviderPlans | undefined {
+  if (!manifest) return undefined;
+  const { $schema: _, ...plans } = manifest;
+  return plans;
+}
+
+export const PLANS = Object.fromEntries(
+  PROVIDER_IDS.flatMap((id) => {
+    const plans = isCatalogId(id) ? withoutSchema(CATALOG[id].plans) : CODE_PLANS[id];
+    return plans ? [[id, plans]] : [];
+  }),
+) as Partial<Record<ProviderId, ProviderPlans>>;
+
 /** The runner clouds the Providers page offers to add: GitHub's own runners need no adding. */
 export const RUNNER_CLOUD_IDS = (Object.keys(PLANS) as ProviderId[]).filter(
   (id) => id !== "github",
@@ -484,8 +464,7 @@ export const providerPlans = (provider: string): ProviderPlans | undefined =>
   Object.hasOwn(PLANS, provider) ? PLANS[provider as ProviderId] : undefined;
 
 // The 2 vCPU Linux runner each provider's per-minute price is quoted for.
-const TWO_VCPU_LABEL: Partial<Record<ProviderId, string>> = {
-  blacksmith: "blacksmith-2vcpu-ubuntu-2404",
+const TWO_VCPU_LABEL: Partial<Record<Exclude<ProviderId, CatalogId>, string>> = {
   depot: "depot-ubuntu-24.04",
   warpbuild: "warp-ubuntu-latest-x64-2x",
   ubicloud: "ubicloud-standard-2",
@@ -498,7 +477,6 @@ const TWO_VCPU_LABEL: Partial<Record<ProviderId, string>> = {
   celesto: "celesto-standard",
   instabox: "instabox-small",
   lizard: "lizard-small-ubuntu-2404",
-  groundbox: "groundbox-2vcpu",
   checklane: "checklane-2vcpu",
   avrea: "avrea-ubuntu-24.04-2-vcpu",
   luxor: "luxor-ubuntu-small-2c-4g",
@@ -513,7 +491,9 @@ const TWO_VCPU_LABEL: Partial<Record<ProviderId, string>> = {
 
 /** USD for a 2 vCPU Linux minute at list price, or null when unknown. */
 export function twoVcpuMinute(provider: string): number | null {
-  const label = TWO_VCPU_LABEL[provider as ProviderId];
+  const label = isCatalogId(provider)
+    ? CATALOG[provider].runners.quote
+    : TWO_VCPU_LABEL[provider as Exclude<ProviderId, CatalogId>];
   if (label) return listRate(BASE_BOOK, provider as ProviderId, label);
   return providerPlans(provider)?.perMinute ?? null;
 }

@@ -2,6 +2,11 @@
 // one row per system (Linux x64, Linux Arm, Windows, macOS, GPU, or a variant such as
 // memory-heavy), each runner with its label, size and list price. Prices come from the price book,
 // so rows operators record in D1 show here too; sizes come from runnerSize where the label says.
+import {
+  CATALOG as PROVIDER_CATALOG,
+  CATALOG_IDS,
+  type CatalogId,
+} from "@relayrunner/provider-catalog";
 import type { ProviderId } from "./index.ts";
 import {
   GITHUB_LABELS,
@@ -98,16 +103,9 @@ const githubRows = (): Row[] =>
     ],
   }));
 
-const CATALOG: Partial<Record<ProviderId, Row[]>> = {
+const CODE_CATALOG: Partial<Record<Exclude<ProviderId, CatalogId>, Row[]>> = {
   // https://docs.github.com/en/billing/reference/actions-runner-pricing
   github: githubRows(),
-  // https://docs.blacksmith.sh/blacksmith-runners/overview
-  blacksmith: [
-    { platform: "linux", runners: sizes(UP_TO_32, (n) => `blacksmith-${n}vcpu-ubuntu-2404`) },
-    { platform: "arm", runners: sizes(UP_TO_32, (n) => `blacksmith-${n}vcpu-ubuntu-2404-arm`) },
-    { platform: "windows", runners: sizes(UP_TO_32, (n) => `blacksmith-${n}vcpu-windows-2025`) },
-    { platform: "macos", runners: sizes([6, 12], (n) => `blacksmith-${n}vcpu-macos-latest`) },
-  ],
   // https://depot.dev/docs/github-actions/runner-types
   depot: [
     { platform: "linux", runners: sizes(UP_TO_64, (n) => depotLabel("ubuntu-24.04", n)) },
@@ -195,26 +193,6 @@ const CATALOG: Partial<Record<ProviderId, Row[]>> = {
       runners: ["small", "medium", "large", "big"].map((size) => ({
         label: `lizard-${size}-ubuntu-2404`,
       })),
-    },
-  ],
-  // https://groundbox.dev/pricing (flex runners wait for spare room, at half price),
-  // https://groundbox.dev/docs/ci/arm64, https://groundbox.dev/windows-ci and
-  // https://groundbox.dev/macos-ci
-  groundbox: [
-    {
-      platform: "linux",
-      runners: sizes(UP_TO_32, (n) => `groundbox-${n}vcpu-ubuntu-2404`),
-    },
-    {
-      platform: "linux",
-      variant: "Flex",
-      runners: sizes([2, 4, 8, 16], (n) => `groundbox-flex-${n}vcpu`),
-    },
-    { platform: "arm", runners: sizes(UP_TO_32, (n) => `groundbox-${n}vcpu-arm`) },
-    { platform: "windows", runners: sizes([2, 4, 8, 16], (n) => `groundbox-windows-${n}vcpu`) },
-    {
-      platform: "macos",
-      runners: [{ label: "groundbox-macos-6vcpu" }, { label: "groundbox-macos", note: "M6" }],
     },
   ],
   // https://checklane.sh/docs/runners
@@ -336,6 +314,12 @@ export interface CatalogRow {
   name: string;
   runners: CatalogRunner[];
 }
+
+// The providers not yet in providers/catalog are above; the rest list theirs in runners.json's grid.
+const CATALOG: Partial<Record<ProviderId, Row[]>> = {
+  ...CODE_CATALOG,
+  ...Object.fromEntries(CATALOG_IDS.map((id) => [id, PROVIDER_CATALOG[id].runners.grid])),
+};
 
 /** Every provider with runners listed. */
 export const CATALOG_PROVIDERS = Object.keys(CATALOG) as ProviderId[];

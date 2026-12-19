@@ -2,6 +2,7 @@
 // these once a day (apps/api/src/providers/prices/price-check.ts) and holds any change for an operator to approve.
 // Parsers return what they found and throw when the page no longer looks the way they expect, so
 // a redesign shows up as a failed check instead of a wrong price.
+import { CATALOG, CATALOG_IDS } from "@relayrunner/provider-catalog";
 import { GITHUB_LARGER } from "./prices.ts";
 
 /** A price read off a provider's page: USD a minute per vCPU or per runner, as RATES says. */
@@ -55,26 +56,8 @@ export function found(rate: string, usd: number, from?: string): FoundPrice {
   return from ? { rate, usd, from } : { rate, usd };
 }
 
-export const PRICE_SOURCES: PriceSource[] = [
-  {
-    provider: "blacksmith",
-    url: "https://www.blacksmith.sh/pricing",
-    page: "https://www.blacksmith.sh/pricing",
-    // Each price sits in an element by id: per 2 vCPU on Linux and Windows, per 6 on macOS.
-    parse(html) {
-      const price = (id: string) => {
-        const match = new RegExp(`id="${id}"[^>]*>\\s*([^<]+)`).exec(html);
-        if (!match) throw new Error(`#${id} not found`);
-        return dollars(match[1]!);
-      };
-      return [
-        found("linux", price("base-price") / 2),
-        found("arm", price("arm-price") / 2),
-        found("windows", price("win-price") / 2),
-        found("macos", price("mac-price") / 6),
-      ];
-    },
-  },
+// The providers not yet in providers/catalog. A catalog provider's is its price-page.ts.
+const CODE_SOURCES: PriceSource[] = [
   {
     provider: "depot",
     url: "https://depot.dev/docs/github-actions/runner-types.md",
@@ -201,4 +184,12 @@ export const PRICE_SOURCES: PriceSource[] = [
       ];
     },
   },
+];
+
+export const PRICE_SOURCES: PriceSource[] = [
+  ...CATALOG_IDS.flatMap((provider) => {
+    const page = CATALOG[provider].pricePage;
+    return page ? [{ provider, ...page }] : [];
+  }),
+  ...CODE_SOURCES,
 ];

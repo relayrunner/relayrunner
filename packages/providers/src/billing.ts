@@ -2,21 +2,27 @@
 // actually billed instead of estimating it from job times. The API's adapters
 // (apps/api/src/providers/connections/billing) and the dashboard's Settings → Providers page share this list.
 
+import { CATALOG, CATALOG_IDS, type CatalogId, isCatalogId } from "@relayrunner/provider-catalog";
 import type { ProviderId } from "./index.ts";
 
-export const BILLING_PROVIDER_IDS = [
+// The ones not yet in providers/catalog; a catalog provider says so with `billing` in its provider.json.
+const CODE_BILLING_IDS = [
   "avrea",
-  "blacksmith",
   "boat",
   "depot",
-  "groundbox",
   "jog",
   "namespace",
   "ubicloud",
   "warpbuild",
 ] as const satisfies readonly ProviderId[];
 
-export type BillingProviderId = (typeof BILLING_PROVIDER_IDS)[number];
+export type BillingProviderId = (typeof CODE_BILLING_IDS)[number] | CatalogId;
+
+/** In alphabetical order. */
+export const BILLING_PROVIDER_IDS: readonly BillingProviderId[] = [
+  ...CODE_BILLING_IDS,
+  ...CATALOG_IDS.filter((id) => CATALOG[id].provider.billing),
+].sort();
 
 export const isBillingProvider = (id: string): id is BillingProviderId =>
   (BILLING_PROVIDER_IDS as readonly string[]).includes(id);
@@ -67,7 +73,7 @@ export interface BillingProviderInfo {
   monthTotals?: boolean;
 }
 
-export const BILLING_PROVIDERS: Record<BillingProviderId, BillingProviderInfo> = {
+const CODE_BILLING: Record<(typeof CODE_BILLING_IDS)[number], BillingProviderInfo> = {
   avrea: {
     token: "Service token",
     tokenUrl: "https://console.avrea.com",
@@ -77,15 +83,6 @@ export const BILLING_PROVIDERS: Record<BillingProviderId, BillingProviderInfo> =
     reads:
       "Avrea's own bill for this billing period so far: runner minutes and what they cost after the free tier and credits.",
     monthTotals: true,
-  },
-  blacksmith: {
-    token: "Organization token",
-    tokenUrl: "https://docs.blacksmith.sh/blacksmith-cli/overview",
-    tokenHelp:
-      "As a Blacksmith org admin, run `blacksmith org-token create`, approve it for this workspace's GitHub organization, and paste the token it prints.",
-    command: "npx relayrunner blacksmith connect",
-    reads: "Billable minutes and cost per day, and each job's billable minutes.",
-    githubOrganization: true,
   },
   boat: {
     token: "API key",
@@ -101,19 +98,6 @@ export const BILLING_PROVIDERS: Record<BillingProviderId, BillingProviderInfo> =
     tokenUrl: "https://depot.dev/orgs/_/settings",
     tokenHelp: "Create an organization token in your Depot organization settings.",
     reads: "Billable and queue time for each job.",
-  },
-  groundbox: {
-    token: "API key",
-    tokenUrl: "https://app.groundbox.dev",
-    tokenHelp:
-      "In Groundbox's dashboard, create an API key with only these two scopes, and paste it. It starts with `gbx_`.",
-    scopes: [
-      { scope: "account:read", for: "your plan, minutes used this month and any holds" },
-      { scope: "billing:read", for: "what each job cost and your spend, synced hourly" },
-    ],
-    reads:
-      "Your Groundbox usage from Groundbox's own billing: minutes used this month, what each job cost, your spend, and whether Groundbox is holding jobs.",
-    costOnly: true,
   },
   jog: {
     token: "API token",
@@ -166,6 +150,13 @@ export const BILLING_PROVIDERS: Record<BillingProviderId, BillingProviderInfo> =
 };
 
 /** Each choice option's first choice, as a provider's defaults. Typed options have none. */
+export const BILLING_PROVIDERS = Object.fromEntries(
+  BILLING_PROVIDER_IDS.map((id) => [
+    id,
+    isCatalogId(id) ? CATALOG[id].provider.billing! : CODE_BILLING[id as keyof typeof CODE_BILLING],
+  ]),
+) as Record<BillingProviderId, BillingProviderInfo>;
+
 export function defaultBillingOptions(id: BillingProviderId): Record<string, string> {
   return Object.fromEntries(
     (BILLING_PROVIDERS[id].options ?? []).flatMap((option) =>

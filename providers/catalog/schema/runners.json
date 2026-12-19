@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "source": {
+      "type": "string",
+      "format": "uri"
+    },
+    "grid": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "platform": {
+            "type": "string",
+            "enum": ["linux", "arm", "windows", "windows-arm", "macos", "gpu"]
+          },
+          "variant": {
+            "type": "string"
+          },
+          "runners": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "note": {
+                  "type": "string"
+                },
+                "size": {
+                  "type": "object",
+                  "properties": {
+                    "vcpus": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "memoryGb": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  },
+                  "required": ["vcpus"],
+                  "additionalProperties": false
+                }
+              },
+              "required": ["label"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["platform", "runners"],
+        "additionalProperties": false
+      },
+      "description": "The Machine prices grid on its provider page, one row per system."
+    },
+    "auto": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "enum": ["linux", "arm", "windows", "windows-arm", "macos", "macos-intel"]
+      },
+      "additionalProperties": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string",
+          "pattern": "^\\d+$"
+        },
+        "additionalProperties": {
+          "type": "string"
+        },
+        "description": "vCPUs → the label that asks for that size."
+      },
+      "description": "The label RelayRunner answers for each size when a job asks only for a shape."
+    },
+    "quote": {
+      "description": "The 2 vCPU Linux runner its per-minute price is quoted for.",
+      "type": "string"
+    }
+  },
+  "required": ["grid", "auto"],
+  "additionalProperties": false
+}

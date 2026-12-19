@@ -2,6 +2,7 @@
 // and size, so a relay can ask for a shape (`os`, `arch`, `cpus`, or an input of `auto`) rather
 // than a provider's own label. A size the provider doesn't sell rounds up to its next one: the size
 // is "at least N vCPUs".
+import { CATALOG, CATALOG_IDS } from "@relayrunner/provider-catalog";
 import type { ProviderId } from "./index.ts";
 
 /** The relay's `os` input values. */
@@ -55,10 +56,6 @@ interface Sized {
 
 // Each provider's Linux x64 sizes, smallest first, and the label for one.
 const LABELS: Partial<Record<ProviderId, Sized>> = {
-  blacksmith: {
-    sizes: [2, 4, 8, 16, 32],
-    label: (n) => `blacksmith-${n}vcpu-ubuntu-2404`,
-  },
   depot: {
     sizes: [2, 4, 8, 16, 32, 64],
     label: (n) => (n === 2 ? "depot-ubuntu-24.04" : `depot-ubuntu-24.04-${n}`),
@@ -125,11 +122,6 @@ const LABELS: Partial<Record<ProviderId, Sized>> = {
     sizes: [2, 4, 8],
     label: (n) => `lizard-${{ 2: "small", 4: "medium" }[n] ?? "large"}-ubuntu-2404`,
   },
-  // Pinned to Ubuntu 24.04, like the rest: a label with no version can be a newer image.
-  groundbox: {
-    sizes: [2, 4, 8, 16, 32],
-    label: (n) => `groundbox-${n}vcpu-ubuntu-2404`,
-  },
   // Always a sized label: a bare `checklane` is whatever default the org picked. Pinned to Ubuntu
   // 24.04, since a plain size label is 26.04, which tools such as Playwright before 1.61 refuse.
   checklane: {
@@ -178,7 +170,6 @@ const one = (vcpus: number, label: string): Sized => ({ sizes: [vcpus], label: (
 // come in one size each. Runloft turns on Windows per account, so it's under Arm only.
 const OTHER_LABELS: Partial<Record<ShapePlatform, Partial<Record<ProviderId, Sized>>>> = {
   arm: {
-    blacksmith: { sizes: UP_TO_16, label: (n) => `blacksmith-${n}vcpu-ubuntu-2404-arm` },
     depot: {
       sizes: UP_TO_16,
       label: (n) => (n === 2 ? "depot-ubuntu-24.04-arm" : `depot-ubuntu-24.04-arm-${n}`),
@@ -194,7 +185,6 @@ const OTHER_LABELS: Partial<Record<ShapePlatform, Partial<Record<ProviderId, Siz
     github: one(2, "ubuntu-24.04-arm"),
   },
   windows: {
-    blacksmith: { sizes: UP_TO_16, label: (n) => `blacksmith-${n}vcpu-windows-2025` },
     depot: {
       sizes: UP_TO_16,
       label: (n) => (n === 2 ? "depot-windows-2025" : `depot-windows-2025-${n}`),
@@ -205,10 +195,8 @@ const OTHER_LABELS: Partial<Record<ShapePlatform, Partial<Record<ProviderId, Siz
     github: one(2, "windows-latest"),
   },
   macos: {
-    blacksmith: one(6, "blacksmith-6vcpu-macos-latest"),
     depot: one(8, "depot-macos-15"),
     warpbuild: one(6, "warp-macos-latest-arm64-6x"),
-    groundbox: one(12, "groundbox-macos"),
     // Tuist's default macOS profile, 8 vCPU on an M5 Pro.
     tuist: one(8, "tuist-macos"),
     avrea: one(8, "avrea-macos-26-8-vcpu"),
@@ -239,6 +227,17 @@ const GITHUB_PUBLIC: Partial<Record<ShapePlatform, Sized>> = {
   windows: one(4, "windows-latest"),
   "windows-arm": one(4, "windows-11-arm"),
 };
+
+// Catalog providers' sizes, from the `auto` sizes in their runners.json.
+for (const id of CATALOG_IDS)
+  for (const [platform, labels] of Object.entries(CATALOG[id].runners.auto)) {
+    const sizes = Object.keys(labels)
+      .map(Number)
+      .sort((a, b) => a - b);
+    const sized: Sized = { sizes, label: (n) => labels[String(n)]! };
+    if (platform === "linux") LABELS[id] = sized;
+    else (OTHER_LABELS[platform as ShapePlatform] ??= {})[id] = sized;
+  }
 
 function sizedFor(provider: string, platform: ShapePlatform, publicRepo: boolean) {
   if (provider === "github" && publicRepo && GITHUB_PUBLIC[platform])
