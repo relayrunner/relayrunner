@@ -20,6 +20,7 @@ import { Route as AgentsConsentRouteImport } from './routes/agents.consent'
 import { Route as AgentsWorkspaceRouteImport } from './routes/agents.workspace'
 import { Route as EvaluateProviderRouteImport } from './routes/evaluate.$provider'
 import { Route as AuthedWorkspaceActivityRouteImport } from './routes/_authed/_workspace/activity'
+import { Route as AuthedWorkspaceBillingRouteImport } from './routes/_authed/_workspace/billing'
 import { Route as AuthedWorkspaceHistoryRouteImport } from './routes/_authed/_workspace/history'
 import { Route as AuthedWorkspaceJobTimesRouteImport } from './routes/_authed/_workspace/job-times'
 import { Route as AuthedWorkspaceOverviewRouteImport } from './routes/_authed/_workspace/overview'
@@ -114,6 +115,11 @@ const EvaluateProviderRoute = EvaluateProviderRouteImport.update({
 const AuthedWorkspaceActivityRoute = AuthedWorkspaceActivityRouteImport.update({
   id: '/activity',
   path: '/activity',
+  getParentRoute: () => AuthedWorkspaceRoute,
+} as any)
+const AuthedWorkspaceBillingRoute = AuthedWorkspaceBillingRouteImport.update({
+  id: '/billing',
+  path: '/billing',
   getParentRoute: () => AuthedWorkspaceRoute,
 } as any)
 const AuthedWorkspaceHistoryRoute = AuthedWorkspaceHistoryRouteImport.update({
@@ -370,6 +376,7 @@ export interface FileRoutesByFullPath {
   '/agents/workspace': typeof AgentsWorkspaceRoute
   '/evaluate/$provider': typeof EvaluateProviderRoute
   '/activity': typeof AuthedWorkspaceActivityRoute
+  '/billing': typeof AuthedWorkspaceBillingRoute
   '/history': typeof AuthedWorkspaceHistoryRoute
   '/job-times': typeof AuthedWorkspaceJobTimesRoute
   '/overview': typeof AuthedWorkspaceOverviewRoute
@@ -423,6 +430,7 @@ export interface FileRoutesByTo {
   '/agents/workspace': typeof AgentsWorkspaceRoute
   '/evaluate/$provider': typeof EvaluateProviderRoute
   '/activity': typeof AuthedWorkspaceActivityRoute
+  '/billing': typeof AuthedWorkspaceBillingRoute
   '/history': typeof AuthedWorkspaceHistoryRoute
   '/job-times': typeof AuthedWorkspaceJobTimesRoute
   '/overview': typeof AuthedWorkspaceOverviewRoute
@@ -478,6 +486,7 @@ export interface FileRoutesById {
   '/agents/workspace': typeof AgentsWorkspaceRoute
   '/evaluate/$provider': typeof EvaluateProviderRoute
   '/_authed/_workspace/activity': typeof AuthedWorkspaceActivityRoute
+  '/_authed/_workspace/billing': typeof AuthedWorkspaceBillingRoute
   '/_authed/_workspace/history': typeof AuthedWorkspaceHistoryRoute
   '/_authed/_workspace/job-times': typeof AuthedWorkspaceJobTimesRoute
   '/_authed/_workspace/overview': typeof AuthedWorkspaceOverviewRoute
@@ -533,6 +542,7 @@ export interface FileRouteTypes {
     | '/agents/workspace'
     | '/evaluate/$provider'
     | '/activity'
+    | '/billing'
     | '/history'
     | '/job-times'
     | '/overview'
@@ -586,6 +596,7 @@ export interface FileRouteTypes {
     | '/agents/workspace'
     | '/evaluate/$provider'
     | '/activity'
+    | '/billing'
     | '/history'
     | '/job-times'
     | '/overview'
@@ -640,6 +651,7 @@ export interface FileRouteTypes {
     | '/agents/workspace'
     | '/evaluate/$provider'
     | '/_authed/_workspace/activity'
+    | '/_authed/_workspace/billing'
     | '/_authed/_workspace/history'
     | '/_authed/_workspace/job-times'
     | '/_authed/_workspace/overview'
@@ -772,6 +784,13 @@ declare module '@tanstack/react-router' {
       path: '/activity'
       fullPath: '/activity'
       preLoaderRoute: typeof AuthedWorkspaceActivityRouteImport
+      parentRoute: typeof AuthedWorkspaceRoute
+    }
+    '/_authed/_workspace/billing': {
+      id: '/_authed/_workspace/billing'
+      path: '/billing'
+      fullPath: '/billing'
+      preLoaderRoute: typeof AuthedWorkspaceBillingRouteImport
       parentRoute: typeof AuthedWorkspaceRoute
     }
     '/_authed/_workspace/history': {
@@ -1097,6 +1116,7 @@ const AuthedWorkspaceProviderProviderRouteWithChildren =
 
 interface AuthedWorkspaceRouteChildren {
   AuthedWorkspaceActivityRoute: typeof AuthedWorkspaceActivityRoute
+  AuthedWorkspaceBillingRoute: typeof AuthedWorkspaceBillingRoute
   AuthedWorkspaceHistoryRoute: typeof AuthedWorkspaceHistoryRoute
   AuthedWorkspaceJobTimesRoute: typeof AuthedWorkspaceJobTimesRoute
   AuthedWorkspaceOverviewRoute: typeof AuthedWorkspaceOverviewRoute
@@ -1139,6 +1159,7 @@ interface AuthedWorkspaceRouteChildren {
 
 const AuthedWorkspaceRouteChildren: AuthedWorkspaceRouteChildren = {
   AuthedWorkspaceActivityRoute: AuthedWorkspaceActivityRoute,
+  AuthedWorkspaceBillingRoute: AuthedWorkspaceBillingRoute,
   AuthedWorkspaceHistoryRoute: AuthedWorkspaceHistoryRoute,
   AuthedWorkspaceJobTimesRoute: AuthedWorkspaceJobTimesRoute,
   AuthedWorkspaceOverviewRoute: AuthedWorkspaceOverviewRoute,
