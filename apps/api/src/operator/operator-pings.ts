@@ -31,6 +31,7 @@ import { deliverWebhookEvents } from "./event-webhooks.ts";
 import { feedbackBot, postFeedback } from "./slack-feedback.ts";
 import { feedbackRoutine, fireRoutine, triageText } from "./feedback-routine.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
+import { readBalance } from "../balance.ts";
 import { usdText } from "./grant-credit.ts";
 import {
   adminWorkspaceUrl,
@@ -254,12 +255,13 @@ export async function renderOperatorPing(
       if (!funded) return null;
       const where = named(funded.workspaceId, funded.workspace ?? funded.workspaceId);
       const amount = usdText(funded.amountMicros);
+      const now = `Its balance is now ${usdText((await readBalance(db, funded.workspaceId)).balanceMicros)}.`;
       if (funded.source === "auto_top_up")
-        return `:repeat: ${where}'s auto top-up charged ${amount} to its saved card`;
+        return `:repeat: ${where}'s auto top-up charged ${amount} to its saved card. ${now}`;
       const who = funded.member
         ? `*${esc(funded.member)}* (${esc(funded.email ?? "")})`
         : "A member";
-      return `:moneybag: ${who} added ${amount} to ${where}'s balance`;
+      return `:moneybag: ${who} added ${amount} to ${where}'s balance. ${now}`;
     }
 
     case "usage_limited": {

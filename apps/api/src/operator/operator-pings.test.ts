@@ -314,13 +314,13 @@ describe("operator pings", () => {
     expect(await pay("stripe", 500, user.id)).toBe(true);
     const manual = { kind: "balance_funded", creditId: await creditId("stripe") } as const;
     expect(await render(manual)).toBe(
-      `:moneybag: *${user.name}* (${user.email}) added $5.00 to *Fund Co*'s balance`,
+      `:moneybag: *${user.name}* (${user.email}) added $5.00 to *Fund Co*'s balance. Its balance is now $5.00.`,
     );
     expect(pingKey(manual)).toBe(`balance_funded:${manual.creditId}`);
 
     expect(await pay("auto_top_up", 2500, null)).toBe(true);
     expect(await render({ kind: "balance_funded", creditId: await creditId("auto_top_up") })).toBe(
-      ":repeat: *Fund Co*'s auto top-up charged $25.00 to its saved card",
+      ":repeat: *Fund Co*'s auto top-up charged $25.00 to its saved card. Its balance is now $30.00.",
     );
     expect(await render({ ...manual, creditId: "gone" })).toBeNull();
   });
