@@ -42,6 +42,12 @@ const RUNNERS: Runner[] = [
   ["namespace", "gpu", 4, 40, 160, 0.09],
 ];
 
+// What included minutes cover in 30 days: GitHub Team's 3,000 Linux 2-core minutes ($18), and
+// Blacksmith's 3,000 2-vCPU minutes ($12). They cover the month's first jobs, all of them compared
+// with GitHub-hosted runners, where GitHub's would cover the same $18.
+const INCLUDED = { github: [3000, 18], blacksmith: [3000, 12] } as const;
+const COVERED = INCLUDED.github[1] + INCLUDED.blacksmith[1];
+
 // repo, workflow, job, runs over 30 days, mean time (s), USD per minute where it ran.
 const JOBS: [string, string, string, number, number, number][] = [
   ["acme/web", "CI", "e2e", 480, 372, 0.032],
@@ -88,6 +94,14 @@ function compare(scale: number, at: number): OverviewComparison {
       githubCost: cents(row.githubCost + minutes * scale * github),
     });
   }
+  // The included minutes come off Linux, where the month's first jobs ran.
+  const linux = systems.get("linux");
+  if (linux)
+    systems.set("linux", {
+      ...linux,
+      cost: cents(linux.cost - COVERED * scale),
+      githubCost: cents(linux.githubCost - INCLUDED.github[1] * scale),
+    });
   return {
     systems: [...systems.values()].toSorted((a, b) => b.githubCost - a.githubCost),
     skipped: [...skipped.values()],
@@ -108,9 +122,11 @@ export function sampleOverview({ from, to }: { from: number; to: number }): Over
   const total = {
     jobs: Math.round(sum(RUNNERS, (r) => r[3]) * scale),
     minutes: Math.round(sum(RUNNERS, (r) => r[4]) * scale),
-    cost: cents(sum(RUNNERS, (r) => r[4] * r[5]) * scale),
+    cost: cents((sum(RUNNERS, (r) => r[4] * r[5]) - COVERED) * scale),
+    includedCost: cents(COVERED * scale),
     comparedCost: cents(sum(comparison.systems, (s) => s.cost)),
     githubCost: cents(sum(comparison.systems, (s) => s.githubCost)),
+    githubIncludedCost: cents(INCLUDED.github[1] * scale),
   };
 
   // Weekdays busy, weekends quiet; weeks all alike.
@@ -125,8 +141,10 @@ export function sampleOverview({ from, to }: { from: number; to: number }): Over
   // Spend falls as more jobs move to machines; the same jobs on GitHub would have cost the same.
   const falling = weights.map((w, i) => w * (1.15 - 0.3 * along(i)));
   const cost = spread(total.cost, falling, 0.01);
+  const includedCost = spread(total.includedCost, weights, 0.01);
   const comparedCost = spread(total.comparedCost, falling, 0.01);
   const githubCost = spread(total.githubCost, weights, 0.01);
+  const githubIncludedCost = spread(total.githubIncludedCost, weights, 0.01);
   // One busy day when every machine was taken and jobs queued.
   const busy = Math.round(count * 0.42);
 
@@ -146,19 +164,25 @@ export function sampleOverview({ from, to }: { from: number; to: number }): Over
       ),
       minutes: minutes[i]!,
       cost: cents(cost[i]!),
+      includedCost: cents(includedCost[i]!),
       comparedCost: cents(comparedCost[i]!),
       githubCost: cents(githubCost[i]!),
+      githubIncludedCost: cents(githubIncludedCost[i]!),
     };
   });
 
   const providers = [...new Set(RUNNERS.map(([provider]) => provider))]
     .map((provider) => {
       const rows = RUNNERS.filter((r) => r[0] === provider);
+      const included = Object.hasOwn(INCLUDED, provider)
+        ? INCLUDED[provider as keyof typeof INCLUDED][1] * scale
+        : 0;
       return {
         provider,
         jobs: Math.round(sum(rows, (r) => r[3]) * scale),
         minutes: Math.round(sum(rows, (r) => r[4]) * scale),
-        cost: cents(sum(rows, (r) => r[4] * r[5]) * scale),
+        cost: cents(sum(rows, (r) => r[4] * r[5]) * scale - included),
+        includedCost: cents(included),
       };
     })
     .toSorted((a, b) => b.jobs - a.jobs);
@@ -193,8 +217,10 @@ export function sampleOverview({ from, to }: { from: number; to: number }): Over
     waitP90Ms: 83 * S,
     minutes: Math.round(totals.minutes * 0.95),
     cost: cents(totals.cost * 1.12),
+    includedCost: totals.includedCost,
     comparedCost: cents(total.comparedCost * 1.1),
     githubCost: cents(total.githubCost * 1.02),
+    githubIncludedCost: totals.githubIncludedCost,
   };
 
   return {
@@ -205,6 +231,13 @@ export function sampleOverview({ from, to }: { from: number; to: number }): Over
     buckets,
     comparison,
     providers,
+    included: Object.entries(INCLUDED).map(([provider, [minutes, cost]]) => ({
+      provider,
+      minutes,
+      usd: null,
+      platforms: null,
+      cost: cents(cost * scale),
+    })),
     jobs: topJobs,
   };
 }

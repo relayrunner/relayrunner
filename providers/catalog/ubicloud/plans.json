@@ -4,7 +4,12 @@
     {
       "name": "Pay as you go",
       "feeUsd": 0,
-      "included": "$2.50 credit a month"
+      "included": "$2.50 credit a month",
+      "allowances": [
+        {
+          "usd": 2.5
+        }
+      ]
     }
   ],
   "note": "Needs a card on file before it runs anything. New accounts get premium x64 runners by default, which cost more than standard, so RelayRunner prices x64 at premium. Premium can be turned off in Ubicloud's settings.",

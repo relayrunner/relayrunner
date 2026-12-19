@@ -4,7 +4,13 @@
     {
       "name": "Pay as you go",
       "feeUsd": 0,
-      "included": "3,000 min a month"
+      "included": "3,000 min a month",
+      "allowances": [
+        {
+          "minutes": 3000,
+          "unit": "vcpu"
+        }
+      ]
     },
     {
       "name": "Enterprise",

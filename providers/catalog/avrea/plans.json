@@ -4,7 +4,12 @@
     {
       "name": "Pay as you go",
       "feeUsd": 0,
-      "included": "$12 credit a month"
+      "included": "$12 credit a month",
+      "allowances": [
+        {
+          "usd": 12
+        }
+      ]
     },
     {
       "name": "Enterprise",

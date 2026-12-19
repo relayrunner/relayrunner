@@ -133,8 +133,10 @@ function totalsOf(entries: Entry[]): OverviewTotals {
     ),
     minutes: Math.round(sum(entries, (e) => e.minutes)),
     cost: cents(sum(entries, (e) => e.cost)),
+    includedCost: 0,
     comparedCost: compared.length ? cents(sum(compared, (e) => e.cost)) : null,
     githubCost: compared.length ? cents(sum(compared, (e) => e.github!)) : null,
+    githubIncludedCost: compared.length ? 0 : null,
   };
 }
 /** `rows` in groups by `key`, in the order each key first shows up. */
@@ -253,6 +255,7 @@ export function sampleNewOverview(
       jobs: Math.round(sum(rows, (e) => e.jobs)),
       minutes: Math.round(sum(rows, (e) => e.minutes)),
       cost: cents(sum(rows, (e) => e.cost)),
+      includedCost: 0,
     }))
     .filter((p) => p.jobs > 0)
     .toSorted((a, b) => b.jobs - a.jobs);
@@ -287,6 +290,7 @@ export function sampleNewOverview(
       skipped: [...skipped.values()].map(round),
     },
     providers,
+    included: [],
     jobs,
   };
 }

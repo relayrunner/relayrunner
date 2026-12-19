@@ -41,7 +41,7 @@ export async function readGroundboxAccount(
   const connections = schema.providerConnection;
   const key = and(eq(connections.workspaceId, workspaceId), eq(connections.provider, "groundbox"));
   const [connection] = await db
-    .select({ token: connections.token, failure: connections.failure })
+    .select({ token: connections.token, failure: connections.failure, plan: connections.plan })
     .from(connections)
     .where(key)
     .limit(1);
@@ -51,6 +51,9 @@ export async function readGroundboxAccount(
   try {
     const token = await openToken(env, workspaceId, "groundbox", connection.token);
     const account = await groundboxAccount({ token, options: {}, fetch: fetcher });
+    // Kept for the Overview, which counts the Free plan's minutes without reading Groundbox.
+    if (account.plan && account.plan !== connection.plan)
+      await db.update(connections).set({ plan: account.plan }).where(key);
     return { ok: true, account, readAt: now.getTime() };
   } catch (error) {
     log.warn("provider.groundbox_unreadable", "groundbox account unreadable", {

@@ -4,7 +4,14 @@
     {
       "name": "Pay as you go",
       "feeUsd": 0,
-      "included": "3,000 Linux min a month"
+      "included": "3,000 Linux min a month",
+      "allowances": [
+        {
+          "minutes": 3000,
+          "unit": "vcpu",
+          "platforms": ["x64", "arm"]
+        }
+      ]
     }
   ],
   "note": "Credit is prepaid from $5. Only Linux x64 at 2 and 4 vCPU runs today, up to 200 jobs at once. Larger sizes, Arm, Windows and macOS are priced on Runloft's page but not served yet; access is on request. Free minutes count in 2 vCPU minutes and don't cover Windows or macOS.",

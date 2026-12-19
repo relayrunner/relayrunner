@@ -16,14 +16,18 @@ export interface OverviewTotals {
   waitP90Ms: number | null;
   /** Billed minutes, each job rounded up as its provider bills it. */
   minutes: number;
-  /** What every job cost. */
+  /** What every job cost, after the included minutes that covered some of them (OverviewIncluded). */
   cost: number;
+  /** What included minutes covered: the jobs' list price is `cost` plus this. */
+  includedCost: number;
   /**
    * What the compared jobs (see OverviewComparison) cost where they ran, and what they would have
-   * cost on GitHub-hosted runners. Null when no job could be compared.
+   * cost on GitHub-hosted runners, each after included minutes. Null when no job could be compared.
    */
   comparedCost: number | null;
   githubCost: number | null;
+  /** What GitHub's included minutes would have covered of `githubCost`. */
+  githubIncludedCost: number | null;
 }
 
 /** One bar of the range: a day, or a week over long ranges. */
@@ -37,6 +41,26 @@ export interface OverviewProvider {
   provider: string;
   jobs: number;
   minutes: number;
+  /** After included minutes. */
+  cost: number;
+  includedCost: number;
+}
+
+/**
+ * What a provider's plan includes each month (the UTC calendar month) before it bills: minutes, or
+ * a dollar credit. Jobs use it in the order they ran, from the start of each month, so the first
+ * jobs of a month cost nothing. GitHub's minutes depend on the account's plan and count Linux
+ * 2-core minutes (a macOS minute uses about ten), on standard runners only. A runner cloud's come
+ * from its plans.json, from a plan every account is on or the one its connection reads.
+ */
+export interface OverviewIncluded {
+  provider: string;
+  /** Minutes a month, or a dollar credit a month. */
+  minutes: number | null;
+  usd: number | null;
+  /** The systems it covers, when not every one (Tuist's macOS and Linux minutes are apart). */
+  platforms: readonly ("x64" | "arm" | "mac" | "win")[] | null;
+  /** What it covered in the range. */
   cost: number;
 }
 
@@ -64,7 +88,7 @@ export interface OverviewComparison {
   skipped: { reason: OverviewSkipReason; jobs: number; cost: number }[];
 }
 
-/** A job (a workflow's job, matrix legs together) with the spend behind it. */
+/** A job (a workflow's job, matrix legs together) with the spend behind it, at list price. */
 export interface OverviewJob {
   repository: string;
   workflow: string;
@@ -86,6 +110,8 @@ export interface OverviewReport {
   comparison: OverviewComparison;
   /** The most jobs first. */
   providers: OverviewProvider[];
+  /** The allowances of providers that ran jobs in the range, the most covered first. */
+  included: OverviewIncluded[];
   /** The most spend first, at most 5. */
   jobs: OverviewJob[];
 }

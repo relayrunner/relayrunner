@@ -5,6 +5,12 @@
       "name": "Pay as you go",
       "feeUsd": 0,
       "included": "5,000 min a month",
+      "allowances": [
+        {
+          "minutes": 5000,
+          "unit": "price"
+        }
+      ],
       "limits": "Needs prepaid credit"
     }
   ],

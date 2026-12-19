@@ -5,6 +5,13 @@
       "name": "Pay as you go",
       "feeUsd": 0,
       "included": "3,000 min a month",
+      "allowances": [
+        {
+          "minutes": 3000,
+          "unit": "vcpu",
+          "platforms": ["x64"]
+        }
+      ],
       "limits": "64 vCPUs at once"
     },
     {

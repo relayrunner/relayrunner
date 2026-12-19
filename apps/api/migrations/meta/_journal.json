@@ -1055,8 +1055,15 @@
     {
       "idx": 150,
       "version": "6",
-      "when": 1797704033775,
-      "tag": "20261223000100_repo_activity",
+      "when": 1798070400000,
+      "tag": "20261224000000_provider_connection_plan",
+      "breakpoints": true
+    },
+    {
+      "idx": 151,
+      "version": "6",
+      "when": 1797705224395,
+      "tag": "20261224000100_repo_activity",
       "breakpoints": true
     }
   ]
