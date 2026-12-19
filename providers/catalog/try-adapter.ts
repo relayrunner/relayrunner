@@ -1,6 +1,7 @@
 // Runs one lease through a provider's adapter.ts against the provider's real API, without the
 // Router: mint a one-job runner on a repository you admin, start it, follow it, read its usage and
-// cancel it. Use it to try an adapter before RelayRunner routes jobs to it.
+// cancel it (or release it, after a job, for an adapter whose machine outlives its runner). Use it to
+// try an adapter before RelayRunner routes jobs to it.
 //
 //   PROVIDER_KEY=gbx_... pnpm --filter @relayrunner/provider-catalog try groundbox \
 //     --repo relayrunner/relayrunner-staging-ci-tests [--os linux] [--arch x64] [--cpus 2] [--wait 600]
@@ -98,6 +99,10 @@ try {
       log(`cancel: ${await adapter.cancel(ctx, account, lease.leaseId, "not_needed")}`);
       await sleep(5000);
       log(`status: ${await adapter.status(ctx, account, lease.leaseId).catch((e) => e)}`);
+    } else if (adapter.release) {
+      // The runner exited but its machine outlives it, as RelayRunner's release after a job.
+      log(`release: ${await adapter.release(ctx, account, lease.leaseId)}`);
+      await sleep(5000);
     }
     log(`usage: ${JSON.stringify(await adapter.usage(ctx, account, lease.leaseId))}`);
   }
