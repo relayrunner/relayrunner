@@ -17,6 +17,7 @@ This guide explains how the pieces fit. Every field, answer and error is in the 
 | **Router**          | RelayRunner                         | Picks a provider for each job in the customer's runner order, and maps the job to the cheapest of your machines that fits.                         |
 | **Your&nbsp;API**   | You&nbsp;build&nbsp;it              | Four endpoints under a base URL you choose, such as `https://api.example.com/v1`: start a runner, get its status, cancel it, and report its usage. |
 | **Runner**          | Your&nbsp;machine&nbsp;runs&nbsp;it | A one-job GitHub Actions runner, registered by RelayRunner and started on your machine with a JIT config.                                          |
+| **API&nbsp;key**    | You&nbsp;issue&nbsp;it              | RelayRunner's account with you. Every call carries it, so all the compute RelayRunner starts is tied to that one account.                          |
 
 A working example of all of it is [relayrunner/mock-provider](https://github.com/relayrunner/mock-provider), which RelayRunner tests against.
 
@@ -91,6 +92,16 @@ Once the job is done, you report what the lease used as quantities, and RelayRun
 
 Usage is `accruing` while the lease runs and turns `final` once it ends. A final report never changes, and it's what the lease's cost is worked out from.
 
+## Tracking usage back to RelayRunner
+
+On your side, RelayRunner is one account, like any other customer of yours. Each start tells you whose account it is, which RelayRunner customer it's for, and which lease it is, so you can tie every machine back to RelayRunner.
+
+- **The API key is RelayRunner's account.** When you go live, you set up an account for RelayRunner on your platform and issue it an API key. RelayRunner sends that key on every call, so every machine started with it is compute RelayRunner used. Track it as you would any account's usage, such as in your dashboard or usage exports.
+- **`customer` is the RelayRunner workspace behind a lease.** It's an opaque, stable id, such as `cus-7f2a9c41d0b3e8a51c6f0d92`, one for each workspace. Tag machines with it to break RelayRunner's usage down by customer, and to keep one customer's caches and limits apart from another's. It isn't an account with you: the customer never signs up.
+- **`lease_id` is one machine for one job.** Tag each machine with it, and report its usage under it. RelayRunner works out costs per lease, so the lease id is what ties your records to RelayRunner's.
+
+So each machine rolls up three ways: by lease, by customer, and in total under RelayRunner's key. The `github` object in a start describes the job for your logs; don't key anything on it.
+
 ## Costs
 
 - **The price is locked when the lease starts.** A lease keeps the listed price of the machine it was matched to, even if your file changes before it ends.
@@ -110,7 +121,7 @@ It prints a pass or fail line for each rule, with a link to where the rule is wr
 
 ## Go live
 
-Once the check passes, including a real job, email [feedback@relayrunner.app](mailto:feedback@relayrunner.app) with your base URL, your price file URL and the check's output. A maintainer sets up RelayRunner's partner account with you, runs a job through your API, and then turns on your step for every workspace.
+Once the check passes, including a real job, email [feedback@relayrunner.app](mailto:feedback@relayrunner.app) with your base URL, your price file URL and the check's output. A maintainer sets up RelayRunner's account with you and takes the API key you issue for it, runs a job through your API, and then turns on your step for every workspace.
 
 ## Next
 
