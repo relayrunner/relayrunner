@@ -1,9 +1,10 @@
-import type { OverviewReport } from "@relayrunner/api-types";
+import type { OverviewIncluded, OverviewReport } from "@relayrunner/api-types";
 import type { RunnerPlatform } from "@relayrunner/providers";
 import { Link } from "@tanstack/react-router";
 import { ArrowDownIcon, ArrowUpIcon, ChevronRightIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Count } from "@/components/count";
+import { providerStyle } from "@/components/providers";
 import { type Line, LineChart } from "@/components/line-chart";
 import { StackedBars, Swatch } from "@/components/stacked-bars";
 import { Card } from "@/components/ui/card";
@@ -61,9 +62,13 @@ export function Headlines({ report }: { report: OverviewReport }) {
         better="down"
       />
       <Headline
-        label="CI spend"
+        label="CI spend*"
         value={usd(totals.cost)}
-        detail={`${count(totals.minutes)} billed minutes`}
+        detail={
+          totals.includedCost > 0
+            ? `${usd(totals.cost + totals.includedCost)} at list price`
+            : `${count(totals.minutes)} billed minutes`
+        }
         change={changeOf(totals.cost, prior?.cost)}
         better="down"
       />
@@ -315,13 +320,16 @@ function SpendCard({ report, range }: { report: OverviewReport; range: TimeRange
     });
   return (
     <TrendCard
-      title="CI spend"
+      title="CI spend*"
       to="/usage"
       range={range}
       footer={
         <>
           <LineLegend lines={lines} className="text-[13px]" />
-          {saved !== null && <Comparison report={report} />}
+          <div className="ml-auto flex items-center gap-3">
+            {report.included.length > 0 && <Included report={report} />}
+            {saved !== null && <Comparison report={report} />}
+          </div>
         </>
       }
     >
@@ -390,15 +398,82 @@ const SKIPPED = {
 const cents = (value: number) =>
   `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
+const TRIGGER =
+  "rounded-sm text-[13px] text-muted-foreground underline decoration-dotted underline-offset-4 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring";
+
+const SYSTEM_NAMES = { x64: "Linux", arm: "Linux", mac: "macOS", win: "Windows" } as const;
+
+/** "3,000 min", "2,500 Linux min" or "$12 credit": what a plan includes a month. */
+function allowanceText({ minutes, usd: credit, platforms }: OverviewIncluded) {
+  if (minutes === null) return `${cents(credit ?? 0)} credit`;
+  const systems = platforms ? [...new Set(platforms.map((p) => SYSTEM_NAMES[p]))] : [];
+  return [exact(minutes), systems.join(" and "), "min"].filter(Boolean).join(" ");
+}
+
+// What each provider's plan includes a month, and what it covered of the range's spend.
+// Tuist has two rows, its macOS minutes and its Linux minutes.
+function Included({ report: { included, totals } }: { report: OverviewReport }) {
+  const github = totals.githubIncludedCost ?? 0;
+  return (
+    <Popover>
+      <PopoverTrigger className={TRIGGER}>Included usage</PopoverTrigger>
+      <PopoverContent
+        align="end"
+        className="grid w-[22rem] max-w-[calc(100vw-2rem)] gap-3 text-sm"
+        data-testid="included-minutes"
+      >
+        <p className="text-muted-foreground">
+          Each month's first jobs run on the minutes or credit your plans include, so they cost you
+          nothing. Spend leaves them out.
+        </p>
+        <table className="w-full text-right tabular-nums">
+          <thead className="text-xs text-muted-foreground">
+            <tr className="[&_th]:pb-1.5 [&_th]:font-normal">
+              <th className="text-left">Provider</th>
+              <th>A month</th>
+              <th>Covered</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line-soft border-t border-line-soft">
+            {included.map((p) => (
+              <tr key={`${p.provider}:${p.platforms}`} className="[&_td]:py-1.5 [&_td]:pl-3">
+                <th scope="row" className="py-1.5 text-left font-normal">
+                  {providerStyle(p.provider).name}
+                </th>
+                <td>{allowanceText(p)}</td>
+                <td>{cents(p.cost)}</td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot className="border-t font-medium">
+            <tr className="[&_td]:pt-1.5 [&_td]:pl-3">
+              <th scope="row" className="pt-1.5 text-left">
+                List price
+              </th>
+              <td />
+              <td>{cents(totals.cost + totals.includedCost)}</td>
+            </tr>
+          </tfoot>
+        </table>
+        <p className="border-t pt-3 text-muted-foreground">
+          GitHub's minutes are Linux 2-core minutes, so a macOS minute uses about ten, and larger
+          runners don't use them. Most runner clouds count 2 vCPU minutes, so a 4 vCPU minute uses
+          two.
+          {github > 0 &&
+            ` The GitHub-hosted line takes off the ${cents(github)} GitHub's minutes would have covered.`}
+        </p>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 // Which jobs the GitHub-hosted line prices, system by system, and which it leaves out.
 function Comparison({ report: { comparison, totals } }: { report: OverviewReport }) {
   const { systems, skipped } = comparison;
   const compared = systems.reduce((sum, s) => sum + s.jobs, 0);
   return (
     <Popover>
-      <PopoverTrigger className="ml-auto rounded-sm text-[13px] text-muted-foreground underline decoration-dotted underline-offset-4 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-        By system
-      </PopoverTrigger>
+      <PopoverTrigger className={TRIGGER}>By system</PopoverTrigger>
       <PopoverContent
         align="end"
         className="grid w-[22rem] max-w-[calc(100vw-2rem)] gap-3 text-sm"

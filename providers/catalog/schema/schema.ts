@@ -208,6 +208,41 @@ export const PricesManifest = z
   })
   .strict();
 
+const platform = z.enum(["x64", "arm", "mac", "win"]);
+
+/**
+ * What a plan includes each month that pays for jobs before the provider bills: minutes, or a
+ * dollar credit. The Overview takes it off jobs' list price, the month's first jobs first.
+ */
+const Allowance = z
+  .object({
+    minutes: z.number().positive().optional(),
+    usd: z.number().positive().optional().describe("A dollar credit, used at jobs' list price."),
+    unit: z
+      .enum(["minute", "vcpu", "price"])
+      .optional()
+      .describe(
+        "How a job uses the minutes: `minute`, one per minute of job time; `vcpu`, 2 vCPU minutes, so a 4 vCPU minute uses 2; `price`, in proportion to its price, at the 2 vCPU Linux runner's.",
+      ),
+    platforms: z
+      .array(platform)
+      .optional()
+      .describe("The systems it covers, when not every one. Jobs on others don't use it."),
+    multipliers: z
+      .partialRecord(platform, z.number().positive())
+      .optional()
+      .describe(
+        "Systems whose minutes use it faster than `unit` counts, and by how much: `win: 2` for a Windows minute that uses twice its 2 vCPU minutes.",
+      ),
+  })
+  .strict()
+  .refine((a) => (a.minutes === undefined) !== (a.usd === undefined), {
+    message: "Give `minutes` or `usd`, not both.",
+  })
+  .refine((a) => (a.minutes === undefined) === (a.unit === undefined), {
+    message: "Give `unit` with `minutes`, and only then.",
+  });
+
 /** plans.json: the plans it sells for GitHub Actions. */
 export const PlansManifest = z
   .object({
@@ -219,6 +254,12 @@ export const PlansManifest = z
             name: z.string(),
             feeUsd: z.number().nonnegative().nullable().optional(),
             included: z.string(),
+            allowances: z
+              .array(Allowance)
+              .optional()
+              .describe(
+                "`included` as numbers, for what RelayRunner counts. Several when systems have their own.",
+              ),
             limits: z.string().optional(),
             trial: z.boolean().optional(),
           })
@@ -228,7 +269,7 @@ export const PlansManifest = z
       .describe("Cheapest first. The first is the one the list shows."),
     limitsLabel: z.string().optional(),
     note: z.string().optional(),
-    platforms: z.array(z.enum(["x64", "arm", "mac", "win"])),
+    platforms: z.array(platform),
     connectUrl: url.optional(),
     perMinute: z.number().positive().optional(),
     free: z.string().optional(),
