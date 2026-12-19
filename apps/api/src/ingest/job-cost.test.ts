@@ -255,9 +255,36 @@ describe("recordJobTiming", () => {
       usageType: USAGE_TYPE.github,
       provider: "github",
       costBasis: COST_BASIS.estimated,
-      includedMicros: null,
+      // No GitHub plan read yet: nothing covered.
+      includedMicros: 0,
     });
     expect((await row(501)).costMicros).toBeGreaterThan(0);
+  });
+
+  test("splits the cost into included and paid, and a retry after a reopen keeps the split", async () => {
+    await db.insert(schema.actionsBilling).values({
+      installationId: INSTALLATION,
+      plan: "free",
+      checkedAt: completedAt,
+      readAt: completedAt,
+    });
+    await deliver(503, "completed");
+    const { costMicros, includedMicros } = await row(503);
+    expect(costMicros).toBe(0);
+    expect(includedMicros).toBeGreaterThan(0);
+    // A failed write reopens the row for the queue's retry.
+    await db
+      .update(schema.jobTiming)
+      .set({ completedAt: null })
+      .where(eq(schema.jobTiming.id, 503));
+    await deliver(503, "completed");
+    expect(await row(503)).toMatchObject({ costMicros: 0, includedMicros });
+    const [month] = await db
+      .select()
+      .from(schema.allowanceMonth)
+      .where(eq(schema.allowanceMonth.provider, "github"));
+    // Counted once, beside job 501's.
+    expect(month!.grossMicros).toBe(includedMicros! + (await row(501)).costMicros!);
   });
 
   test("never overwrites a final cost that landed before the job's `completed`", async () => {
