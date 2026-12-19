@@ -1,0 +1,44 @@
+{
+  "$schema": "../schema/prices.json",
+  "rates": {
+    "standard": "vcpu",
+    "premium": "vcpu"
+  },
+  "prices": [
+    {
+      "rate": "standard",
+      "usd": 0.0008,
+      "forVcpus": 2,
+      "from": "2023-01-01",
+      "source": "https://github.com/ubicloud/ubicloud/blob/main/config/billing_rates/github.yml"
+    },
+    {
+      "rate": "standard",
+      "usd": 0.001,
+      "forVcpus": 2,
+      "from": "2026-05-01",
+      "source": "https://github.com/ubicloud/ubicloud/blob/main/config/billing_rates/github.yml"
+    },
+    {
+      "rate": "standard",
+      "usd": 0.00125,
+      "forVcpus": 2,
+      "from": "2026-09-01",
+      "source": "https://github.com/ubicloud/ubicloud/blob/main/config/billing_rates/github.yml"
+    },
+    {
+      "rate": "premium",
+      "usd": 0.0016,
+      "forVcpus": 2,
+      "from": "2025-05-01",
+      "source": "https://github.com/ubicloud/ubicloud/blob/main/config/billing_rates/github.yml"
+    },
+    {
+      "rate": "premium",
+      "usd": 0.002,
+      "forVcpus": 2,
+      "from": "2026-09-01",
+      "source": "https://github.com/ubicloud/ubicloud/blob/main/config/billing_rates/github.yml"
+    }
+  ]
+}

@@ -19,7 +19,34 @@ export interface Labels {
   rate(label: string): LabelRate | null;
   /** Its size, when it says more than `rate` does (memory). Defaults to `rate`'s vCPUs. */
   size?(label: string): RunnerSize | null;
+  /**
+   * The system it runs, when the label's words don't say (platformOf reads `macos`, `windows`
+   * and `arm`). Null when the label can't tell, such as a profile its owner named.
+   */
+  platform?(label: string): RunnerPlatform | null;
 }
+
+/** The systems runners come in. */
+export type RunnerPlatform = "linux" | "arm" | "windows" | "windows-arm" | "macos";
+
+/** The platform a lowercase runner label names: macos, windows, arm or (otherwise) linux. */
+export const platformOf = (label: string) => {
+  if (label.includes("macos")) return "macos";
+  if (label.includes("windows")) return "windows";
+  return label.includes("arm") ? "arm" : "linux";
+};
+
+/** The platform a label names, with Windows on Arm told apart. */
+export function labelPlatform(label: string): RunnerPlatform {
+  const platform = platformOf(label);
+  return platform === "windows" && label.includes("arm") ? "windows-arm" : platform;
+}
+
+/** The size a label's `pattern` finds (its first group), or `fallback` when it finds none. */
+export const vcpusIn = (label: string, pattern: RegExp, fallback: number) => {
+  const match = pattern.exec(label);
+  return match ? Number(match[1]) : fallback;
+};
 
 /** A price read off a provider's page: USD a minute per vCPU or per runner, as `rates` says. */
 export interface FoundPrice {
@@ -52,4 +79,45 @@ export function dollars(text: string): number {
   const match = /\$\s*(\d+(?:\.\d+)?)/.exec(text);
   if (!match) throw new Error(`no price in "${text.slice(0, 80)}"`);
   return Number(match[1]);
+}
+
+/** The cells of the first Markdown table row with a cell that `matches`, trimmed. */
+export function tableRow(body: string, matches: (cell: string) => boolean): string[] {
+  for (const line of body.split("\n")) {
+    if (!line.trim().startsWith("|")) continue;
+    const cells = line
+      .split("|")
+      .slice(1, -1)
+      .map((cell) => cell.trim());
+    if (cells.some(matches)) return cells;
+  }
+  throw new Error("row not found");
+}
+
+/** The first price in a table row's cells. */
+export const priceCell = (cells: string[]) =>
+  dollars(cells.find((cell) => cell.includes("$")) ?? "");
+
+/** Whether a cell names `label` in its first `code` span. */
+export const runnerIs = (label: string) => (cell: string) => /`([^`]+)`/.exec(cell)?.[1] === label;
+
+/**
+ * Labels for a provider whose runners are named by size (latchkey-small) rather than vCPU count.
+ * `name` turns a label into the size's name, a key of `sizes` and of prices.json's `rates`.
+ */
+export function namedSizes(
+  sizes: Record<string, { vcpus: number; memoryGb: number }>,
+  name: (label: string) => string = (label) => label.split("-").slice(0, 2).join("-"),
+): Labels {
+  const size = (label: string) => {
+    const key = name(label);
+    return Object.hasOwn(sizes, key) ? { key, size: sizes[key]! } : null;
+  };
+  return {
+    rate(label) {
+      const found = size(label);
+      return found ? { rate: found.key, vcpus: found.size.vcpus } : null;
+    },
+    size: (label) => size(label)?.size ?? null,
+  };
 }

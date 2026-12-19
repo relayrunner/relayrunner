@@ -131,6 +131,63 @@
         },
         "monthTotals": {
           "type": "boolean"
+        },
+        "options": {
+          "description": "Settings a connection takes besides the token.",
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "choices": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "value": {
+                          "type": "string"
+                        },
+                        "label": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["value", "label"],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": ["key", "label", "choices"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "pattern": {
+                    "type": "string",
+                    "description": "A regular expression; the value is its first group."
+                  },
+                  "placeholder": {
+                    "type": "string"
+                  }
+                },
+                "required": ["key", "label", "pattern", "placeholder"],
+                "additionalProperties": false
+              }
+            ]
+          }
         }
       },
       "required": ["token", "tokenUrl", "tokenHelp", "reads"],

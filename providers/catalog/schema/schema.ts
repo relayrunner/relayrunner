@@ -60,6 +60,30 @@ export const ProviderManifest = z
         limitsOnly: z.boolean().optional(),
         costOnly: z.boolean().optional(),
         monthTotals: z.boolean().optional(),
+        options: z
+          .array(
+            z.union([
+              z
+                .object({
+                  key: z.string(),
+                  label: z.string(),
+                  choices: z.array(z.object({ value: z.string(), label: z.string() }).strict()),
+                })
+                .strict(),
+              z
+                .object({
+                  key: z.string(),
+                  label: z.string(),
+                  pattern: z
+                    .string()
+                    .describe("A regular expression; the value is its first group."),
+                  placeholder: z.string(),
+                })
+                .strict(),
+            ]),
+          )
+          .optional()
+          .describe("Settings a connection takes besides the token."),
       })
       .strict()
       .optional()
@@ -70,13 +94,14 @@ export const ProviderManifest = z
 const PLATFORM = z.enum(["linux", "arm", "windows", "windows-arm", "macos"]);
 const SIZE_MAP = z
   .record(z.string().regex(/^\d+$/), z.string())
-  .describe("vCPUs → the label that asks for that size.");
+  .describe("vCPUs → the label that asks for that size. `{runId}` stands for the run's id.");
 
 /** runners.json: every runner it sells, and the ones RelayRunner picks by size. */
 export const RunnersManifest = z
   .object({
     $schema: z.string().optional(),
     source: url.optional(),
+    note: z.string().optional().describe("Why the grid, auto sizes or quote are what they are."),
     grid: z
       .array(
         z
@@ -101,7 +126,15 @@ export const RunnersManifest = z
           })
           .strict(),
       )
+      .optional()
       .describe("The Machine prices grid on its provider page, one row per system."),
+    sizes: z
+      .record(
+        z.string(),
+        z.object({ vcpus: z.number().positive(), memoryGb: z.number().positive() }).strict(),
+      )
+      .optional()
+      .describe("Runners named by size rather than vCPU count, and how big each is."),
     auto: z
       .partialRecord(z.enum([...PLATFORM.options, "macos-intel"]), SIZE_MAP)
       .describe("The label RelayRunner answers for each size when a job asks only for a shape."),
@@ -109,6 +142,20 @@ export const RunnersManifest = z
       .string()
       .optional()
       .describe("The 2 vCPU Linux runner its per-minute price is quoted for."),
+    table: z
+      .object({
+        macos: z
+          .string()
+          .nullable()
+          .optional()
+          .describe("The macOS runner the hosted runners table shows, or null to leave it out."),
+        unpriced: z
+          .string()
+          .optional()
+          .describe("Why the hosted runners table can't price it per runner."),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -123,7 +170,12 @@ export const PricesManifest = z
       z
         .object({
           rate: z.string(),
-          usd: z.number().positive().lt(1).describe("USD a minute."),
+          usd: z.number().positive().lt(1).optional().describe("USD a minute."),
+          usdPerHour: z
+            .number()
+            .positive()
+            .optional()
+            .describe("USD an hour, for a provider that quotes hourly. Give this or `usd`."),
           forVcpus: z
             .number()
             .int()
@@ -134,7 +186,10 @@ export const PricesManifest = z
           source: url.optional(),
           note: z.string().optional(),
         })
-        .strict(),
+        .strict()
+        .refine((price) => (price.usd === undefined) !== (price.usdPerHour === undefined), {
+          message: "Give `usd` or `usdPerHour`, not both.",
+        }),
     ),
   })
   .strict();

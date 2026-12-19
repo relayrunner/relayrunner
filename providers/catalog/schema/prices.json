@@ -25,10 +25,15 @@
             "type": "string"
           },
           "usd": {
+            "description": "USD a minute.",
             "type": "number",
             "exclusiveMinimum": 0,
-            "exclusiveMaximum": 1,
-            "description": "USD a minute."
+            "exclusiveMaximum": 1
+          },
+          "usdPerHour": {
+            "description": "USD an hour, for a provider that quotes hourly. Give this or `usd`.",
+            "type": "number",
+            "exclusiveMinimum": 0
           },
           "forVcpus": {
             "description": "For a per-vCPU rate quoted per runner: the runner's vCPUs `usd` is for.",
@@ -48,7 +53,7 @@
             "type": "string"
           }
         },
-        "required": ["rate", "usd", "from"],
+        "required": ["rate", "from"],
         "additionalProperties": false
       }
     }

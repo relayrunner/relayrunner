@@ -1,0 +1,16 @@
+{
+  "$schema": "../schema/plans.json",
+  "plans": [
+    {
+      "name": "Pay as you go",
+      "feeUsd": 0,
+      "included": "3,000 Linux min a month"
+    }
+  ],
+  "note": "Credit is prepaid from $5. Only Linux x64 at 2 and 4 vCPU runs today, up to 200 jobs at once. Larger sizes, Arm, Windows and macOS are priced on Runloft's page but not served yet; access is on request. Free minutes count in 2 vCPU minutes and don't cover Windows or macOS.",
+  "platforms": ["x64"],
+  "connectUrl": "https://runloft.dev/app/",
+  "free": "3,000 Linux min a month",
+  "source": "https://runloft.dev/pricing/",
+  "checked": "2026-11-29"
+}

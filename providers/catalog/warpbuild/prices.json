@@ -1,0 +1,77 @@
+{
+  "$schema": "../schema/prices.json",
+  "rates": {
+    "linux": "vcpu",
+    "arm": "vcpu",
+    "xfast": "vcpu",
+    "xfast-x64-2x": "runner",
+    "xfast-x64-4x": "runner",
+    "xfast-x64-8x": "runner",
+    "xfast-x64-16x": "runner",
+    "windows": "vcpu",
+    "macos": "vcpu"
+  },
+  "prices": [
+    {
+      "rate": "linux",
+      "usd": 0.004,
+      "forVcpus": 2,
+      "from": "2026-11-11",
+      "source": "https://www.warpbuild.com/pricing"
+    },
+    {
+      "rate": "arm",
+      "usd": 0.003,
+      "forVcpus": 2,
+      "from": "2026-11-11",
+      "source": "https://www.warpbuild.com/pricing"
+    },
+    {
+      "rate": "xfast",
+      "usd": 0.08,
+      "forVcpus": 6,
+      "from": "2026-11-27",
+      "source": "https://www.warpbuild.com/pricing",
+      "note": "Arm xfast runners (Linux on Apple Silicon), such as warp-ubuntu-2604-arm64-6x-xfast."
+    },
+    {
+      "rate": "xfast-x64-2x",
+      "usd": 0.006,
+      "from": "2026-11-27",
+      "source": "https://www.warpbuild.com/pricing",
+      "note": "x64 xfast runners are priced per runner: warp-ubuntu-latest-x64-2x-xfast is 4 vCPU."
+    },
+    {
+      "rate": "xfast-x64-4x",
+      "usd": 0.012,
+      "from": "2026-11-27",
+      "source": "https://www.warpbuild.com/pricing"
+    },
+    {
+      "rate": "xfast-x64-8x",
+      "usd": 0.024,
+      "from": "2026-11-27",
+      "source": "https://www.warpbuild.com/pricing"
+    },
+    {
+      "rate": "xfast-x64-16x",
+      "usd": 0.048,
+      "from": "2026-11-27",
+      "source": "https://www.warpbuild.com/pricing"
+    },
+    {
+      "rate": "windows",
+      "usd": 0.016,
+      "forVcpus": 4,
+      "from": "2026-11-11",
+      "source": "https://www.warpbuild.com/pricing"
+    },
+    {
+      "rate": "macos",
+      "usd": 0.08,
+      "forVcpus": 6,
+      "from": "2026-11-11",
+      "source": "https://www.warpbuild.com/pricing"
+    }
+  ]
+}

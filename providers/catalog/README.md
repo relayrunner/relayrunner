@@ -2,7 +2,7 @@
 
 Everything RelayRunner knows about a runner cloud, one folder per provider. To see what's defined for Blacksmith, open [`blacksmith/`](blacksmith). To add a provider, add a folder.
 
-> **Pilot.** Blacksmith and Groundbox live here so far. The other providers are still in [`packages/providers`](../../packages/providers), and move here one by one.
+Every runner cloud lives here. GitHub's own runners, RelayRunner's Cloudflare Container, Modal and the mock provider stay in code in [`packages/providers`](../../packages/providers), since they aren't runner clouds a contributor adds.
 
 ## A provider's folder
 
@@ -10,7 +10,7 @@ Everything RelayRunner knows about a runner cloud, one folder per provider. To s
 | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
 | `provider.json` | Name, summary, links, setup, how its labels start, its GitHub App's slug, which repos it skips, and a billing connection if it has one.         | Manifest |
 | `runners.json`  | Every runner it sells (the Machine prices grid), the label RelayRunner answers for each size when a job asks for a shape, and its 2 vCPU quote. | Manifest |
-| `prices.json`   | Its rates, and list prices for each, dated from the day they took effect. A price change is a new row with a new `from`. Old rows stay.         | Manifest |
+| `prices.json`   | Its rates, and list prices for each (`usd` a minute or `usdPerHour`), dated from the day they took effect. A change is a new row. Optional.     | Manifest |
 | `plans.json`    | The plans it sells for GitHub Actions: fee, what's included, limits, free minutes, trial. Optional.                                             | Manifest |
 | `labels.ts`     | How a runs-on label turns into a rate and size. Code, because labels have images and bare names a list can't hold.                              | Code     |
 | `price-page.ts` | How the daily price check reads its pricing page, for a provider that doesn't publish a price file. Optional.                                   | Code     |
@@ -19,14 +19,14 @@ Each manifest names its JSON Schema in `$schema`, so your editor checks it as yo
 
 ## Adding a provider
 
-1. Copy a folder that looks like yours: [`groundbox/`](groundbox) prices each runner on its own, [`blacksmith/`](blacksmith) prices per vCPU.
+1. Copy a folder that looks like yours: [`blacksmith/`](blacksmith) prices per vCPU, [`groundbox/`](groundbox) prices each runner on its own, [`latchkey/`](latchkey) names runners by size (`latchkey-small`) and lists their `sizes` in `runners.json`, [`namespace/`](namespace) prices a shape the label spells out, and [`runs-on/`](runs-on) has no list prices at all.
 2. Fill in the manifests from the provider's pricing and docs pages. Put a `source` on each price.
 3. Write `labels.ts` so every label in `runners.json` turns into one of the rates in `prices.json`.
-4. List the folder in [`index.ts`](index.ts), and add its id to `PROVIDER_IDS` and `HOSTED_PROVIDER_IDS` in [`packages/providers`](../../packages/providers/src).
+4. List the folder in [`index.ts`](index.ts) (and in `BILLING_IDS` if its `provider.json` has `billing`), and add its id to `PROVIDER_IDS` and `HOSTED_PROVIDER_IDS` in [`packages/providers`](../../packages/providers/src).
 5. Add its label prefixes to [`relay.json`](../../packages/providers/src/relay.json), which the CLI reads, and its input to the relay in [relayrunner/actions](https://github.com/relayrunner/actions).
 6. Run `pnpm check`. [`catalog.test.ts`](catalog.test.ts) checks every manifest against its schema, that every listed runner has a price, and that the folder is listed.
 
-Steps 4 and 5 go away once every provider has moved here.
+Steps 4 and 5 are next to go: those lists will be built from this folder.
 
 ## Fixing a price
 

@@ -1,0 +1,55 @@
+{
+  "$schema": "../schema/prices.json",
+  "rates": {
+    "heaven-2vcpu": "runner",
+    "heaven-4vcpu": "runner",
+    "heaven-8vcpu": "runner",
+    "heaven-16vcpu": "runner"
+  },
+  "prices": [
+    {
+      "rate": "heaven-2vcpu",
+      "usdPerHour": 0.04,
+      "from": "2026-12-14",
+      "source": "https://pools.heaven.dev/pricing",
+      "note": "Heaven's old pool service, closing 2026-12-24."
+    },
+    {
+      "rate": "heaven-4vcpu",
+      "usdPerHour": 0.08,
+      "from": "2026-12-14",
+      "source": "https://pools.heaven.dev/pricing"
+    },
+    {
+      "rate": "heaven-8vcpu",
+      "usdPerHour": 0.16,
+      "from": "2026-12-14",
+      "source": "https://pools.heaven.dev/pricing"
+    },
+    {
+      "rate": "heaven-16vcpu",
+      "usdPerHour": 0.32,
+      "from": "2026-12-14",
+      "source": "https://pools.heaven.dev/pricing"
+    },
+    {
+      "rate": "heaven-2vcpu",
+      "usdPerHour": 0.018,
+      "from": "2026-12-16",
+      "source": "https://heaven.dev/docs/spending",
+      "note": "Heaven Runtime, billed per second."
+    },
+    {
+      "rate": "heaven-4vcpu",
+      "usdPerHour": 0.0324,
+      "from": "2026-12-16",
+      "source": "https://heaven.dev/docs/spending"
+    },
+    {
+      "rate": "heaven-8vcpu",
+      "usdPerHour": 0.0648,
+      "from": "2026-12-16",
+      "source": "https://heaven.dev/docs/spending"
+    }
+  ]
+}

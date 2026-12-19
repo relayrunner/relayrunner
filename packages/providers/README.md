@@ -4,7 +4,7 @@ What RelayRunner knows about each place a job can run, as plain data and pure fu
 
 ## Where providers are defined
 
-A provider's facts live in its own folder in [`providers/catalog`](../../providers/catalog): `provider.json`, `runners.json`, `prices.json`, `plans.json`, and a little code for reading its labels. This package builds the tables below from them, the same way for every provider. Providers that haven't moved there yet are still listed in the files below.
+A provider's facts live in its own folder in [`providers/catalog`](../../providers/catalog): `provider.json`, `runners.json`, `prices.json`, `plans.json`, and a little code for reading its labels. This package builds the tables below from them, the same way for every provider. GitHub, the Cloudflare Container, Modal and the mock provider aren't runner clouds, so theirs stay in the files below.
 
 ## What's in it
 

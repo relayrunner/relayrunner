@@ -1,0 +1,49 @@
+{
+  "$schema": "../schema/plans.json",
+  "plans": [
+    {
+      "name": "Trial",
+      "feeUsd": 0,
+      "included": "$5 usage for 7 days",
+      "limits": "5 jobs",
+      "trial": true
+    },
+    {
+      "name": "Pro",
+      "feeUsd": 19,
+      "included": "$19 usage a month",
+      "limits": "40 vCPU"
+    },
+    {
+      "name": "Pro 5x",
+      "feeUsd": 99,
+      "included": "$99 usage a month",
+      "limits": "220 vCPU"
+    },
+    {
+      "name": "Pro 10x",
+      "feeUsd": 199,
+      "included": "$199 usage a month",
+      "limits": "440 vCPU"
+    },
+    {
+      "name": "Pro 25x",
+      "feeUsd": 499,
+      "included": "$499 usage a month",
+      "limits": "1,200 vCPU"
+    },
+    {
+      "name": "Enterprise",
+      "feeUsd": null,
+      "included": "Custom",
+      "limits": "Custom"
+    }
+  ],
+  "limitsLabel": "Running at once",
+  "note": "Plans cover all of Lizard (apps, databases, Sandboxes), and usage past the plan's is pay as you go, per second. The trial needs a card and runs 50 small, 20 medium and 10 large jobs, up to 5 at once. lizard-big (16 vCPU) runs on paid plans only. For organizations, and for personal accounts through the Lizard Personal Runners app.",
+  "platforms": ["x64"],
+  "connectUrl": "https://lizard.build/ci",
+  "trialDays": 7,
+  "source": "https://lizard.build/pricing",
+  "checked": "2026-12-16"
+}

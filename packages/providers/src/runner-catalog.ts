@@ -51,12 +51,6 @@ interface Row {
   runners: Entry[];
 }
 
-const sizes = (list: number[], label: (n: number) => string): Entry[] =>
-  list.map((n) => ({ label: label(n) }));
-
-const UP_TO_32 = [2, 4, 8, 16, 32];
-const UP_TO_64 = [...UP_TO_32, 64];
-
 // GitHub's standard runners, by the rate jobs are priced at. macOS's size differs by image; this
 // is the Apple silicon one macos-latest runs on.
 const GITHUB_STANDARD: [CatalogPlatform, GitHubRunner, RunnerSize?][] = [
@@ -103,196 +97,11 @@ const githubRows = (): Row[] =>
     ],
   }));
 
+// GitHub's. The runner clouds list theirs in runners.json's grid.
 const CODE_CATALOG: Partial<Record<Exclude<ProviderId, CatalogId>, Row[]>> = {
   // https://docs.github.com/en/billing/reference/actions-runner-pricing
   github: githubRows(),
-  // https://depot.dev/docs/github-actions/runner-types
-  depot: [
-    { platform: "linux", runners: sizes(UP_TO_64, (n) => depotLabel("ubuntu-24.04", n)) },
-    { platform: "arm", runners: sizes(UP_TO_64, (n) => depotLabel("ubuntu-24.04-arm", n)) },
-    { platform: "windows", runners: sizes(UP_TO_64, (n) => depotLabel("windows-2025", n)) },
-    {
-      platform: "macos",
-      runners: [{ label: "depot-macos-latest", size: { vcpus: 8, memoryGb: 24 } }],
-    },
-  ],
-  // https://www.warpbuild.com/pricing.json (Arm "xfast" runners are a separate line, left out)
-  warpbuild: [
-    { platform: "linux", runners: sizes(UP_TO_32, (n) => `warp-ubuntu-latest-x64-${n}x`) },
-    { platform: "arm", runners: sizes(UP_TO_32, (n) => `warp-ubuntu-latest-arm64-${n}x`) },
-    { platform: "windows", runners: sizes([4, 8, 16, 32], (n) => `warp-windows-latest-x64-${n}x`) },
-    { platform: "macos", runners: sizes([6, 12], (n) => `warp-macos-latest-arm64-${n}x`) },
-  ],
-  // https://www.ubicloud.com/docs/github-actions-integration/runner-types (premium runners take
-  // jobs on their own when free, so they're not a separate choice; x64 is priced at premium, the
-  // default for new accounts)
-  ubicloud: [
-    { platform: "linux", runners: sizes([2, 4, 8, 16, 30], (n) => `ubicloud-standard-${n}`) },
-    { platform: "arm", runners: sizes([2, 4, 8, 16, 30], (n) => `ubicloud-standard-${n}-arm`) },
-  ],
-  // https://docs.boat.dev/machines
-  boat: [
-    {
-      platform: "linux",
-      runners: ["boat-small", "boat", "boat-large", "boat-xlarge"].map((label) => ({ label })),
-    },
-  ],
-  // https://starsling.dev/pricing
-  starsling: [
-    { platform: "linux", runners: sizes(UP_TO_64, (n) => `starsling-ubuntu-24.04-${n}`) },
-  ],
-  // https://monkci.com/pricing
-  monkci: [{ platform: "linux", runners: sizes(UP_TO_32, (n) => `monkci-ubuntu-24.04-${n}`) }],
-  // https://runloft.dev/pricing/
-  // Only Linux x64 at 2 and 4 vCPU is served today; the rest is priced but "not yet available".
-  runloft: [{ platform: "linux", runners: sizes([2, 4], (n) => runloftLabel("ubuntu-24.04", n)) }],
-  // https://docs.berrybox.io/docs/teams-and-billing/billing
-  berrybox: [
-    { platform: "linux", runners: sizes([2, 4, 8, 16], (n) => `berrybox-${n}vcpu-ubuntu-2404`) },
-    {
-      platform: "linux",
-      variant: "Memory-heavy",
-      runners: sizes([2, 4, 8, 16], (n) => `berrybox-memory-${n}vcpu-ubuntu-2404`),
-    },
-  ],
-  latchkey: [
-    {
-      platform: "linux",
-      runners: ["small", "medium", "large", "xlarge"].map((size) => ({
-        label: `latchkey-${size}`,
-      })),
-    },
-  ],
-  celesto: [
-    {
-      platform: "linux",
-      runners: ["micro", "standard", "large", "xl"].map((size) => ({ label: `celesto-${size}` })),
-    },
-    {
-      platform: "linux",
-      variant: "More memory",
-      runners: [{ label: "celesto-small" }, { label: "celesto-memory" }],
-    },
-  ],
-  instabox: [
-    {
-      platform: "linux",
-      runners: ["small", "medium", "large", "xlarge", "2xlarge"].map((size) => ({
-        label: `instabox-${size}`,
-      })),
-    },
-    // https://instabox.sh/docs/use-cases/ci (paid plans only)
-    {
-      platform: "macos",
-      runners: ["instabox-macos", "instabox-macos-large"].map((label) => ({ label, note: "M6" })),
-    },
-  ],
-  lizard: [
-    {
-      platform: "linux",
-      runners: ["small", "medium", "large", "big"].map((size) => ({
-        label: `lizard-${size}-ubuntu-2404`,
-      })),
-    },
-  ],
-  // https://checklane.sh/docs/runners
-  checklane: [
-    { platform: "linux", runners: sizes([2, 4, 8, 16], (n) => `checklane-${n}vcpu-ubuntu-2404`) },
-  ],
-  // https://docs.avrea.com/runners/ and https://avrea.com/pricing
-  avrea: [
-    {
-      platform: "linux",
-      runners: sizes([1, 2, 4, 8, 16, 32], (n) => `avrea-ubuntu-24.04-${n}-vcpu`),
-    },
-    {
-      platform: "linux",
-      variant: "Half memory",
-      runners: [
-        { label: "avrea-ubuntu-24.04-4-vcpu-8gb" },
-        { label: "avrea-ubuntu-24.04-8-vcpu-16gb" },
-      ],
-    },
-    {
-      platform: "arm",
-      runners: sizes([1, 2, 4, 8, 16], (n) => `avrea-ubuntu-24.04-arm-${n}-vcpu`),
-    },
-    {
-      platform: "arm",
-      variant: "Half memory",
-      runners: [
-        { label: "avrea-ubuntu-24.04-arm-4-vcpu-8gb" },
-        { label: "avrea-ubuntu-24.04-arm-8-vcpu-16gb" },
-      ],
-    },
-    { platform: "windows", runners: sizes([2, 4, 8, 16], (n) => `avrea-windows-2025-${n}-vcpu`) },
-    {
-      platform: "macos",
-      runners: [8, 16].map((n) => ({ label: `avrea-macos-26-${n}-vcpu`, note: "M5 Max" })),
-    },
-  ],
-  // https://luxor.ai/docs/runners/sizes
-  luxor: [
-    {
-      platform: "linux",
-      runners: ["small-2c-4g", "medium-4c-8g", "large-8c-16g", "large-plus-16c-32g"].map(
-        (size) => ({ label: `luxor-ubuntu-${size}` }),
-      ),
-    },
-    {
-      platform: "macos",
-      runners: ["half", "full"].map((size) => ({
-        label: `luxor-macos-26-${size}`,
-        note: "M4 Pro",
-      })),
-    },
-  ],
-  // https://flamewill.com/pricing/
-  flamewill: [
-    {
-      platform: "arm",
-      runners: sizes([2, 4, 8, 16], (n) => `flamewill-${n}vcpu-${n * 4}gb-ubuntu-2404`),
-    },
-  ],
-  // https://docs.homemade.dev/ci-runners
-  homemade: [
-    {
-      platform: "linux",
-      runners: ["nano", "tiny", "small", "medium", "large"].map((size) => ({
-        label: `homemade-${size}`,
-      })),
-    },
-  ],
-  // https://usejog.com/docs/runners/
-  jog: [
-    { platform: "linux", runners: sizes([2, 4, 8, 16, 32], (n) => `jog-${n}vcpu`) },
-    {
-      platform: "linux",
-      variant: "Jog Max",
-      runners: sizes([2, 4, 8, 16, 32], (n) => `jog-max-${n}vcpu`),
-    },
-  ],
-  // The profiles every Tuist account starts with. https://tuist.dev/en/docs/guides/features/runners/profiles
-  tuist: [
-    { platform: "linux", runners: [{ label: "tuist-linux" }] },
-    { platform: "macos", runners: [{ label: "tuist-macos", note: "M5 Pro" }] },
-  ],
-  // https://heaven.dev/docs/github-actions-runners
-  heaven: [
-    {
-      platform: "linux",
-      runners: [2, 4, 8].map((n) => ({ label: `heaven-${n}vcpu-ubuntu-2404` })),
-    },
-  ],
 };
-
-function depotLabel(image: string, n: number) {
-  return n === 2 ? `depot-${image}` : `depot-${image}-${n}`;
-}
-
-function runloftLabel(image: string, n: number) {
-  return n === 2 ? `runloft-${image}` : `runloft-${image}-${n}cpu`;
-}
 
 export interface CatalogRunner {
   /** The runs-on label, or for GitHub the rate, the key a provider report's runner goes by. */
@@ -315,10 +124,14 @@ export interface CatalogRow {
   runners: CatalogRunner[];
 }
 
-// The providers not yet in providers/catalog are above; the rest list theirs in runners.json's grid.
 const CATALOG: Partial<Record<ProviderId, Row[]>> = {
   ...CODE_CATALOG,
-  ...Object.fromEntries(CATALOG_IDS.map((id) => [id, PROVIDER_CATALOG[id].runners.grid])),
+  ...Object.fromEntries(
+    CATALOG_IDS.flatMap((id) => {
+      const { grid } = PROVIDER_CATALOG[id].runners;
+      return grid ? [[id, grid]] : [];
+    }),
+  ),
 };
 
 /** Every provider with runners listed. */

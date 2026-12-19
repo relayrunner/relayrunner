@@ -34,270 +34,9 @@ export interface ProviderInfo {
   cache?: { text: string; url: string };
 }
 
-// The providers not yet in providers/catalog. The rest come from their provider.json.
+// The places a job runs that aren't a runner cloud in providers/catalog. The rest come from
+// their provider.json.
 const CODE_PROVIDERS: Record<Exclude<ProviderId, CatalogId>, ProviderInfo> = {
-  depot: {
-    name: "Depot",
-    summary: "Hosted runners for GitHub Actions.",
-    labels: "depot-*",
-    example: "depot-ubuntu-24.04",
-    setup: "Sign up for Depot and install its GitHub App on your organization.",
-    dashboardUrl: "https://depot.dev/orgs",
-    docsUrl: "https://depot.dev/docs/github-actions/overview",
-    featured: true,
-    cache: {
-      text: "Next to its runners",
-      url: "https://depot.dev/docs/cache/integrations/github-actions",
-    },
-  },
-  namespace: {
-    name: "Namespace",
-    summary: "Hosted runners for GitHub Actions, sized by runner profile.",
-    labels: "namespace-profile-*, nscloud-*",
-    example: "namespace-profile-default",
-    setup: "Sign up for Namespace and connect it to your GitHub organization.",
-    dashboardUrl: "https://cloud.namespace.so",
-    docsUrl: "https://namespace.so/docs",
-    featured: true,
-    cache: {
-      text: "Disk kept between jobs",
-      url: "https://namespace.so/docs/solutions/github-actions/caching",
-    },
-  },
-  warpbuild: {
-    name: "WarpBuild",
-    summary: "Hosted runners for GitHub Actions.",
-    labels: "warp-*",
-    example: "warp-ubuntu-latest-x64-2x",
-    setup: "Sign up for WarpBuild and install its GitHub App on your organization.",
-    dashboardUrl: "https://app.warpbuild.com",
-    docsUrl: "https://docs.warpbuild.com",
-    featured: true,
-    cache: {
-      text: "GitHub's or WarpBuild's",
-      url: "https://www.warpbuild.com/docs/ci/features/caching",
-    },
-  },
-  ubicloud: {
-    name: "Ubicloud",
-    summary: "Hosted runners for GitHub Actions.",
-    labels: "ubicloud, ubicloud-*",
-    example: "ubicloud-standard-2",
-    setup: "Sign up for Ubicloud and install its GitHub App on your organization.",
-    dashboardUrl: "https://console.ubicloud.com",
-    featured: true,
-    cache: {
-      text: "Near its runners",
-      url: "https://www.ubicloud.com/docs/github-actions-integration/ubicloud-cache",
-    },
-  },
-  boat: {
-    name: "Boat",
-    summary: "Hosted Linux runners for GitHub Actions, billed per second.",
-    labels: "boat, boat-*",
-    example: "boat",
-    setup:
-      "Get Boat's $20 plan or higher, then run boat ci connect to install the boat CI GitHub App on your organization.",
-    dashboardUrl: "https://boat.dev",
-    docsUrl: "https://docs.boat.dev/ci",
-  },
-  "runs-on": {
-    name: "RunsOn",
-    summary: "Runners started in your own AWS account.",
-    labels: "runs-on=<run id>/runner=<type>",
-    example: "runs-on=${{ github.run_id }}/runner=2cpu-linux-x64",
-    setup: "Deploy RunsOn into your AWS account and install the GitHub App it creates.",
-    docsUrl: "https://runs-on.com/docs/",
-    cache: {
-      text: "S3 in your AWS account",
-      url: "https://runs-on.com/docs/performance/caching/actions/",
-    },
-  },
-  // Runner clouds added 2026-11-17, read from each one's own docs then and on 2026-11-18.
-  starsling: {
-    name: "StarSling",
-    summary: "Hosted Linux runners for GitHub Actions, with GPU runners on request.",
-    labels: "starsling-ubuntu-<version>-<vcpus>",
-    example: "starsling-ubuntu-24.04-2",
-    setup:
-      "Sign up for StarSling with GitHub and install its GitHub App on your organization from its dashboard. It doesn't run personal accounts' repos.",
-    dashboardUrl: "https://runners.starsling.dev",
-    docsUrl: "https://docs.starsling.dev",
-  },
-  monkci: {
-    name: "Monk CI",
-    summary: "Hosted Linux runners for GitHub Actions.",
-    labels: "monkci-ubuntu-24.04-<vcpus>",
-    example: "monkci-ubuntu-24.04-2",
-    setup:
-      "Sign up for Monk CI and have an organization owner install its GitHub App on the repos that should use it. It doesn't run personal accounts' repos.",
-    dashboardUrl: "https://app.monkci.com",
-    docsUrl: "https://monkci.com/docs",
-  },
-  runloft: {
-    name: "Runloft",
-    summary: "Hosted runners for GitHub Actions, billed per second.",
-    labels: "runloft-*",
-    example: "runloft-ubuntu-24.04",
-    setup:
-      "Sign in to Runloft with GitHub and install its GitHub App. Windows and macOS runners run once Runloft turns them on for your account.",
-    dashboardUrl: "https://runloft.dev/app/",
-    docsUrl: "https://runloft.dev/docs/",
-  },
-  latchkey: {
-    name: "Latchkey",
-    summary: "Hosted Linux runners for GitHub Actions.",
-    labels: "latchkey-small, -medium, -large, -xlarge",
-    example: "latchkey-small",
-    setup:
-      "Sign up for Latchkey and install its GitHub App on your organization. Its runners don't take personal accounts' repos, and its $5 plan covers one repo.",
-    dashboardUrl: "https://latchkey.dev/sign-in",
-    docsUrl: "https://latchkey.dev/documentation",
-  },
-  berrybox: {
-    name: "BerryBox",
-    summary: "Hosted Linux runners for GitHub Actions, billed per second.",
-    labels: "berrybox-<vcpus>vcpu-ubuntu-2404",
-    example: "berrybox-2vcpu-ubuntu-2404",
-    setup:
-      "Sign up for BerryBox, install its GitHub App on your organization, add credit and turn on the sizes you want in team settings. It runs organizations' private repos only.",
-    dashboardUrl: "https://berrybox.io/login",
-    docsUrl: "https://docs.berrybox.io",
-  },
-  celesto: {
-    name: "Celesto",
-    summary: "Linux runners for GitHub Actions on Celesto's sandboxes.",
-    labels: "celesto, celesto-*",
-    example: "celesto-standard",
-    setup:
-      "Sign up for Celesto and install the celesto-ci GitHub App, then add credit for sizes past celesto-standard: the trial runs up to 2 vCPU.",
-    dashboardUrl: "https://celesto.ai/dashboard",
-    docsUrl: "https://celesto.ai/docs/ci",
-  },
-  instabox: {
-    name: "InstaBox",
-    summary:
-      "Linux runners for GitHub Actions on InstaBox's sandboxes, and M6 macOS runners on paid plans.",
-    labels:
-      "instabox-small, -medium, -large, -xlarge, -2xlarge, instabox-macos, instabox-macos-large",
-    example: "instabox-medium",
-    setup:
-      "Sign up for InstaBox and connect GitHub from the CI page of its dashboard. The Free plan runs instabox-medium only, and macOS runners need a paid plan.",
-    dashboardUrl: "https://instabox.sh",
-    docsUrl: "https://instabox.sh/docs/use-cases/ci",
-  },
-  lizard: {
-    name: "Lizard",
-    summary: "Linux runners for GitHub Actions on Lizard's Firecracker VMs, billed per second.",
-    labels: "lizard-small, -medium, -large-ubuntu-2404",
-    example: "lizard-medium-ubuntu-2404",
-    setup:
-      "Sign up for Lizard, open GitHub Actions in its dashboard and connect your organization. Its runners don't take personal accounts' repos.",
-    dashboardUrl: "https://lizard.build",
-    docsUrl: "https://lizard.build/ci",
-    hidden: true,
-  },
-  checklane: {
-    name: "Checklane",
-    summary:
-      "Linux x64 runners for GitHub Actions on bare-metal AMD Ryzen, each job on a fresh VM, billed per second.",
-    labels: "checklane, checklane-2vcpu, -4vcpu, -8vcpu, -16vcpu",
-    example: "checklane-4vcpu",
-    setup:
-      "Sign in to Checklane and install its GitHub App on an organization or a personal account.",
-    dashboardUrl: "https://checklane.sh",
-    docsUrl: "https://checklane.sh/docs",
-    hidden: true,
-  },
-  avrea: {
-    name: "Avrea",
-    summary:
-      "Runners for GitHub Actions on Linux x64 and Arm, Windows and macOS, on dedicated hardware, billed per second.",
-    labels:
-      "avrea-ubuntu-24.04-<n>-vcpu, -arm-<n>-vcpu, avrea-windows-2025-<n>-vcpu, avrea-macos-26-8-vcpu",
-    example: "avrea-ubuntu-24.04-4-vcpu",
-    setup:
-      "Sign in to Avrea and install its GitHub App: the Organization App on an organization, or the Repository App on a personal account.",
-    dashboardUrl: "https://console.avrea.com",
-    docsUrl: "https://docs.avrea.com/runners/",
-    hidden: true,
-  },
-  luxor: {
-    name: "Luxor",
-    summary:
-      "Linux x64 runners for GitHub Actions on bare-metal AMD Ryzen, and Apple silicon macOS runners, billed per second.",
-    labels: "luxor-ubuntu-small-2c-4g, -medium-4c-8g, -large-8c-16g, luxor-macos-26-half, -full",
-    example: "luxor-ubuntu-medium-4c-8g",
-    setup:
-      "Sign up for Luxor Agent Cloud, open Runners and connect your GitHub organization. The free credit needs a card on file.",
-    dashboardUrl: "https://luxor.ai",
-    docsUrl: "https://luxor.ai/docs/runners/quickstart",
-    hidden: true,
-  },
-  flamewill: {
-    name: "FlameWill",
-    summary:
-      "Linux Arm runners for GitHub Actions, a fresh machine with local NVMe per job, billed per minute from prepaid credit.",
-    labels: "flamewill-2vcpu-8gb, -4vcpu-16gb, -8vcpu-32gb, -16vcpu-64gb-ubuntu-2404",
-    example: "flamewill-4vcpu-16gb-ubuntu-2404",
-    setup:
-      "Sign up for FlameWill with GitHub, install its GitHub App on your organization and add prepaid credit. Its runners don't take personal accounts' repos.",
-    dashboardUrl: "https://flamewill.com",
-    docsUrl: "https://flamewill.com/docs/",
-    hidden: true,
-  },
-  homemade: {
-    name: "Homemade",
-    summary:
-      "Linux x64 runners for GitHub Actions on Homemade's VMs, a fresh one per job, billed per second.",
-    labels: "homemade-nano, -tiny, -small, -medium, -large",
-    example: "homemade-small",
-    setup:
-      "Sign up for Homemade, then install its GitHub App on your organization from Team settings › Integrations. Its runners don't take personal accounts' repos.",
-    dashboardUrl: "https://homemade.dev",
-    docsUrl: "https://docs.homemade.dev/ci-runners",
-    hidden: true,
-  },
-  jog: {
-    name: "Jog",
-    summary:
-      "Linux x64 runners for GitHub Actions, a fresh Ubuntu 24.04 VM per job, billed per second from prepaid credit.",
-    labels: "jog, jog-2vcpu, -4vcpu, -8vcpu, -16vcpu, -32vcpu, jog-max[-<n>vcpu]",
-    example: "jog-4vcpu",
-    setup:
-      "Sign in to Jog, add your organization or personal account, install its GitHub App and load prepaid credits. New organizations may wait on Jog's waitlist; personal accounts start right away.",
-    dashboardUrl: "https://usejog.com/account",
-    docsUrl: "https://usejog.com/docs/runners/",
-    hidden: true,
-    cache: {
-      text: "On the runner's host first",
-      url: "https://usejog.com/docs/runners/",
-    },
-  },
-  heaven: {
-    name: "Heaven",
-    summary:
-      "Linux x64 runners for GitHub Actions on a fresh Heaven Computer per job, billed per second while jobs run.",
-    labels: "heaven-<n>vcpu-ubuntu-2404",
-    example: "heaven-4vcpu-ubuntu-2404",
-    setup:
-      "Sign up for Heaven and add funds, then run heaven runner connect with your GitHub organization or username. An organization approves the link it shows and installs the Heaven Runners GitHub App; a personal account installs the Heaven GitHub App on its repos.",
-    dashboardUrl: "https://heaven.dev",
-    docsUrl: "https://heaven.dev/docs/github-actions-runners",
-    hidden: true,
-  },
-  tuist: {
-    name: "Tuist",
-    summary:
-      "Apple silicon macOS and Linux x64 runners for GitHub Actions, next to Tuist's build cache, billed per minute.",
-    labels: "tuist-<profile>, such as tuist-macos or tuist-linux",
-    example: "tuist-macos",
-    setup:
-      "Create a Tuist organization at tuist.dev, install the Tuist GitHub App on your GitHub organization from its Integrations tab, and connect a Tuist project to the repository. Every organization starts with the tuist-macos and tuist-linux profiles.",
-    dashboardUrl: "https://tuist.dev",
-    docsUrl: "https://tuist.dev/en/docs/guides/features/runners/ci-providers/github-actions",
-    hidden: true,
-  },
   github: {
     name: "GitHub",
     summary: "GitHub's own hosted runners, billed per minute in private repos.",
@@ -399,11 +138,9 @@ export type HostedProviderId = (typeof HOSTED_PROVIDER_IDS)[number];
 // the CLI reads too.
 // Catalog providers' come from their provider.json; relay.json repeats them for the CLI until every
 // provider has moved (catalog.test.ts keeps the two in step).
-export const LABEL_PREFIXES: Record<HostedProviderId, string[]> = Object.fromEntries(
-  Object.entries(relay.labelPrefixes).map(([id, prefixes]) => [
-    id,
-    isCatalogId(id) ? CATALOG[id].provider.routing.labelPrefixes : prefixes,
-  ]),
+// relay.json repeats these for the CLI, which reads that file; relay.test.ts keeps the two equal.
+export const LABEL_PREFIXES = Object.fromEntries(
+  HOSTED_PROVIDER_IDS.map((id) => [id, CATALOG[id].provider.routing.labelPrefixes]),
 ) as Record<HostedProviderId, string[]>;
 
 /** The relay version `relayrunner init` writes and the skills and agent guide show. */
@@ -430,46 +167,13 @@ export function hostedProviderOf(label: string): HostedProviderId | null {
 
 // How each service's GitHub App slug reads, as listed in an org's installed apps. Matched loosely:
 // RunsOn's app is one each customer creates from its stack, so its slug varies.
-const CODE_APP_SLUGS: Record<Exclude<HostedProviderId, CatalogId>, RegExp> = {
-  depot: /depot/,
-  namespace: /namespace|nscloud/,
-  warpbuild: /warpbuild/,
-  ubicloud: /ubicloud/,
-  boat: /boat/,
-  "runs-on": /runs-?on/,
-  starsling: /starsling/,
-  monkci: /monk-?ci/,
-  runloft: /runloft/,
-  latchkey: /latchkey/,
-  berrybox: /berrybox/,
-  celesto: /celesto/,
-  instabox: /instabox/,
-  lizard: /lizard/,
-  checklane: /checklane/,
-  avrea: /avrea/,
-  luxor: /luxor|tenki/,
-  flamewill: /flamewill/,
-  homemade: /homemade/,
-  jog: /jog/,
-  heaven: /heaven/,
-  tuist: /tuist/,
-};
-
 export const APP_SLUG_PATTERNS = Object.fromEntries(
-  HOSTED_PROVIDER_IDS.map((id) => [
-    id,
-    isCatalogId(id) ? new RegExp(CATALOG[id].provider.routing.appSlug) : CODE_APP_SLUGS[id],
-  ]),
+  HOSTED_PROVIDER_IDS.map((id) => [id, new RegExp(CATALOG[id].provider.routing.appSlug)]),
 ) as Record<HostedProviderId, RegExp>;
 
 // Whether a hosted provider skips a kind of repo, by its provider.json or by the code list.
-const skips = (
-  code: readonly HostedProviderId[],
-  flag: "skipsPublicRepos" | "skipsPersonalAccounts",
-): readonly HostedProviderId[] =>
-  HOSTED_PROVIDER_IDS.filter((id) =>
-    isCatalogId(id) ? CATALOG[id].provider.routing[flag] === true : code.includes(id),
-  );
+const skips = (flag: "skipsPublicRepos" | "skipsPersonalAccounts"): readonly HostedProviderId[] =>
+  HOSTED_PROVIDER_IDS.filter((id) => CATALOG[id].provider.routing[flag] === true);
 
 /**
  * Hosted providers that refuse public repos' jobs, so the Router skips them for public repos
@@ -480,7 +184,7 @@ const skips = (
  * that someone without write access caused, such as fork pull requests, and never hands them back
  * to GitHub's runners (https://usejog.com/docs/runners/#public-repositories).
  */
-export const SKIPS_PUBLIC_REPOS = skips(["boat", "berrybox", "jog"], "skipsPublicRepos");
+export const SKIPS_PUBLIC_REPOS = skips("skipsPublicRepos");
 
 /**
  * Hosted providers whose runners only serve GitHub organizations, so the Router skips them for a
@@ -491,10 +195,7 @@ export const SKIPS_PUBLIC_REPOS = skips(["boat", "berrybox", "jog"], "skipsPubli
  * https://flamewill.com/docs/, https://docs.homemade.dev/ci-runners,
  * https://tuist.dev/en/docs/guides/features/runners/ci-providers/github-actions
  */
-export const SKIPS_PERSONAL_ACCOUNTS = skips(
-  ["starsling", "monkci", "latchkey", "berrybox", "lizard", "flamewill", "homemade", "tuist"],
-  "skipsPersonalAccounts",
-);
+export const SKIPS_PERSONAL_ACCOUNTS = skips("skipsPersonalAccounts");
 
 /** The hosted providers whose GitHub App is among these installed app slugs. */
 export function providersOfAppSlugs(slugs: string[]): HostedProviderId[] {

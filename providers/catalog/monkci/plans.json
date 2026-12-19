@@ -1,0 +1,32 @@
+{
+  "$schema": "../schema/plans.json",
+  "plans": [
+    {
+      "name": "Free trial",
+      "feeUsd": 0,
+      "included": "5,000 min for 14 days",
+      "trial": true
+    },
+    {
+      "name": "Pro",
+      "feeUsd": 20,
+      "included": "5,000 min a month"
+    },
+    {
+      "name": "Max",
+      "feeUsd": 100,
+      "included": "20,000 min a month"
+    },
+    {
+      "name": "Custom",
+      "feeUsd": null,
+      "included": "Custom"
+    }
+  ],
+  "note": "The free plan is a 14-day trial, not a monthly allowance: builds stop when it ends or its minutes run out, unless you upgrade. On Pro and Max, jobs keep running past the included minutes and the rest is billed as extra usage. Pro shows $25 struck through next to $20, so $20 may be an offer. Users are unlimited. GitHub organizations only.",
+  "platforms": ["x64"],
+  "connectUrl": "https://app.monkci.com",
+  "trialDays": 14,
+  "source": "https://monkci.com/pricing",
+  "checked": "2026-12-17"
+}

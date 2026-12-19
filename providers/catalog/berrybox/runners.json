@@ -1,0 +1,50 @@
+{
+  "$schema": "../schema/runners.json",
+  "source": "https://docs.berrybox.io/docs/teams-and-billing/billing",
+  "grid": [
+    {
+      "platform": "linux",
+      "runners": [
+        {
+          "label": "berrybox-2vcpu-ubuntu-2404"
+        },
+        {
+          "label": "berrybox-4vcpu-ubuntu-2404"
+        },
+        {
+          "label": "berrybox-8vcpu-ubuntu-2404"
+        },
+        {
+          "label": "berrybox-16vcpu-ubuntu-2404"
+        }
+      ]
+    },
+    {
+      "platform": "linux",
+      "variant": "Memory-heavy",
+      "runners": [
+        {
+          "label": "berrybox-memory-2vcpu-ubuntu-2404"
+        },
+        {
+          "label": "berrybox-memory-4vcpu-ubuntu-2404"
+        },
+        {
+          "label": "berrybox-memory-8vcpu-ubuntu-2404"
+        },
+        {
+          "label": "berrybox-memory-16vcpu-ubuntu-2404"
+        }
+      ]
+    }
+  ],
+  "auto": {
+    "linux": {
+      "2": "berrybox-2vcpu-ubuntu-2404",
+      "4": "berrybox-4vcpu-ubuntu-2404",
+      "8": "berrybox-8vcpu-ubuntu-2404",
+      "16": "berrybox-16vcpu-ubuntu-2404"
+    }
+  },
+  "quote": "berrybox-2vcpu-ubuntu-2404"
+}

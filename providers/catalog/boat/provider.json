@@ -1,0 +1,23 @@
+{
+  "$schema": "../schema/provider.json",
+  "id": "boat",
+  "name": "Boat",
+  "summary": "Hosted Linux runners for GitHub Actions, billed per second.",
+  "labels": "boat, boat-*",
+  "example": "boat",
+  "setup": "Get Boat's $20 plan or higher, then run boat ci connect to install the boat CI GitHub App on your organization.",
+  "dashboardUrl": "https://boat.dev",
+  "docsUrl": "https://docs.boat.dev/ci",
+  "routing": {
+    "labelPrefixes": ["boat-", "boat/"],
+    "appSlug": "boat",
+    "skipsPublicRepos": true
+  },
+  "billing": {
+    "token": "API key",
+    "tokenUrl": "https://docs.boat.dev/api-keys",
+    "tokenHelp": "Create a Boat API key allowed only the account.read action, and paste it. It starts with boat_.",
+    "reads": "How many job starts your plan has left this hour and day, so jobs go to the next step in your runner order when Boat has none left.",
+    "limitsOnly": true
+  }
+}

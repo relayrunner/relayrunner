@@ -1,0 +1,28 @@
+{
+  "$schema": "../schema/provider.json",
+  "id": "jog",
+  "name": "Jog",
+  "summary": "Linux x64 runners for GitHub Actions, a fresh Ubuntu 24.04 VM per job, billed per second from prepaid credit.",
+  "labels": "jog, jog-2vcpu, -4vcpu, -8vcpu, -16vcpu, -32vcpu, jog-max[-<n>vcpu]",
+  "example": "jog-4vcpu",
+  "setup": "Sign in to Jog, add your organization or personal account, install its GitHub App and load prepaid credits. New organizations may wait on Jog's waitlist; personal accounts start right away.",
+  "dashboardUrl": "https://usejog.com/account",
+  "docsUrl": "https://usejog.com/docs/runners/",
+  "hidden": true,
+  "cache": {
+    "text": "On the runner's host first",
+    "url": "https://usejog.com/docs/runners/"
+  },
+  "routing": {
+    "labelPrefixes": ["jog-"],
+    "appSlug": "jog",
+    "skipsPublicRepos": true
+  },
+  "billing": {
+    "token": "API token",
+    "tokenUrl": "https://usejog.com/account",
+    "tokenHelp": "As an owner of this workspace's account on Jog, open the account's API page, create a token, and paste it. It starts with jog_pat_. Only an owner's token can read billing.",
+    "reads": "What Jog charged each day, each job's billed time, and your credit and free minutes left. When your Jog credit runs out, jobs go to the next step in your runner order instead of failing.",
+    "githubOrganization": true
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "$schema": "../schema/prices.json",
+  "rates": {
+    "homemade-nano": "runner",
+    "homemade-tiny": "runner",
+    "homemade-small": "runner",
+    "homemade-medium": "runner",
+    "homemade-large": "runner"
+  },
+  "prices": [
+    {
+      "rate": "homemade-nano",
+      "usdPerHour": 0.012,
+      "from": "2026-11-29",
+      "source": "https://docs.homemade.dev/ci-runners"
+    },
+    {
+      "rate": "homemade-tiny",
+      "usdPerHour": 0.0162,
+      "from": "2026-11-29",
+      "source": "https://docs.homemade.dev/ci-runners"
+    },
+    {
+      "rate": "homemade-small",
+      "usdPerHour": 0.0324,
+      "from": "2026-11-29",
+      "source": "https://docs.homemade.dev/ci-runners"
+    },
+    {
+      "rate": "homemade-medium",
+      "usdPerHour": 0.0648,
+      "from": "2026-11-29",
+      "source": "https://docs.homemade.dev/ci-runners"
+    },
+    {
+      "rate": "homemade-large",
+      "usdPerHour": 0.18,
+      "from": "2026-11-29",
+      "source": "https://docs.homemade.dev/ci-runners"
+    }
+  ]
+}
