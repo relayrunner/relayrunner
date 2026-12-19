@@ -2051,13 +2051,14 @@ export const providerPrice = sqliteTable(
 
 /** The daily price check's last run per provider's price page (apps/api/src/providers/prices/price-check.ts). */
 /**
- * Where RelayRunner calls a provider that implements the Provider API (src/providers/compute/provider-api.ts):
- * its base URL and the key it issued RelayRunner's partner account, sealed like provider tokens. Set in
- * the provider's console.
+ * How RelayRunner reaches a provider's compute (src/providers/compute/): the key it issued
+ * RelayRunner's partner account, sealed like provider tokens, and for a provider that implements the
+ * Provider API its base URL. Set in the provider's console.
  */
 export const providerApi = sqliteTable("provider_api", {
   provider: text("provider").primaryKey(),
-  baseUrl: text("base_url").notNull(),
+  /** Where a Provider API provider is called. Null for one whose own adapter knows its API. */
+  baseUrl: text("base_url"),
   /** The key, sealed (src/providers/connections/provider-tokens.ts); null until one is saved. */
   apiKey: text("api_key"),
   /** Its last four characters, to show which key is saved. */

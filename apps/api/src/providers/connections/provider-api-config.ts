@@ -1,7 +1,8 @@
-// Where RelayRunner calls a Provider API provider (src/providers/compute/provider-api.ts): its base URL and
-// the key it issued RelayRunner's partner account, kept in provider_api and set in the provider's
-// console (routes/provider-account.ts). The key is sealed like provider tokens; only its last four
-// characters ever leave the API.
+// How RelayRunner reaches a provider's compute (src/providers/compute/): the key the provider issued
+// RelayRunner's partner account and, for a provider that implements the Provider API, the base URL to
+// call. Kept in provider_api and set in the provider's console (routes/provider-account.ts). A
+// provider whose own adapter knows its API saves only the key. The key is sealed like provider
+// tokens; only its last four characters ever leave the API.
 import { eq } from "drizzle-orm";
 import { type Db, schema } from "../../db/index.ts";
 import { openToken, sealToken, type TokenKeys, tokenHint } from "./provider-tokens.ts";
@@ -36,14 +37,14 @@ export async function readProviderApiSettings(
 }
 
 /**
- * Saves the base URL, and the key when one is given (a blank key keeps the saved one). Returns
- * what changed.
+ * Saves the key when one is given (a blank key keeps the saved one), and the base URL when one is
+ * given (left out, the saved one stays). Returns what changed.
  */
 export async function saveProviderApiSettings(
   db: Db,
   env: TokenKeys,
   provider: string,
-  input: { baseUrl: string; apiKey?: string },
+  input: { baseUrl?: string; apiKey?: string },
   by: string,
 ): Promise<{ url: boolean; key: boolean }> {
   const before = await readProviderApiSettings(db, provider);
@@ -51,7 +52,7 @@ export async function saveProviderApiSettings(
   const sealed = key ? await sealToken(env, SEAL_SCOPE, provider, key) : null;
   const now = new Date();
   const values = {
-    baseUrl: input.baseUrl,
+    ...(input.baseUrl !== undefined && { baseUrl: input.baseUrl }),
     ...(sealed && { apiKey: sealed, keyHint: tokenHint(key) }),
     updatedAt: now,
     updatedBy: by,
@@ -60,15 +61,18 @@ export async function saveProviderApiSettings(
     .insert(schema.providerApi)
     .values({ provider, ...values })
     .onConflictDoUpdate({ target: schema.providerApi.provider, set: values });
-  return { url: before.baseUrl !== input.baseUrl, key: !!sealed };
+  return {
+    url: input.baseUrl !== undefined && before.baseUrl !== input.baseUrl,
+    key: !!sealed,
+  };
 }
 
-/** The base URL and the opened key, or null until both are saved. */
+/** The opened key and the saved base URL (null when there's none), or null until a key is saved. */
 export async function providerApiCredentials(
   db: Db,
   env: TokenKeys,
   provider: string,
-): Promise<{ baseUrl: string; key: string } | null> {
+): Promise<{ baseUrl: string | null; key: string } | null> {
   const [row] = await db
     .select({ baseUrl: schema.providerApi.baseUrl, apiKey: schema.providerApi.apiKey })
     .from(schema.providerApi)
@@ -77,7 +81,7 @@ export async function providerApiCredentials(
   return { baseUrl: row.baseUrl, key: await openToken(env, SEAL_SCOPE, provider, row.apiKey) };
 }
 
-/** Whether a provider has both a URL and a key saved, read cheaply for every pick. */
+/** Whether a provider has a key saved, read cheaply for every pick. */
 export async function hasProviderApi(db: Db, provider: string) {
   const [row] = await db
     .select({ apiKey: schema.providerApi.apiKey })
