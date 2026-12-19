@@ -1,0 +1,184 @@
+/**
+ * job_detail_day (src/db/schema.ts): the job rollup's jobs that a runner ran, per installation, UTC
+ * day, repo, workflow, job (matrix legs merged), runner and whether a pick routed them. Built by the
+ * job rollup's runs (runJobRollup in src/ingest/job-rollup.ts), a whole day at a time, from
+ * job_timing, writing only rows that changed.
+ */
+import { sql } from "drizzle-orm";
+import { type Db, schema } from "../db/index.ts";
+import { environmentFor } from "../reports/environments.ts";
+import { matrixName, PICK } from "../reports/job-sql.ts";
+import { jobRoutingPick } from "../reports/routed-jobs.ts";
+import { DAY_MS, utcDay } from "../time.ts";
+import { oldestRollupDay } from "./job-rollup-dirty.ts";
+import {
+  COUNTER_COLUMNS,
+  COUNTERS,
+  type Counts,
+  countsOf,
+  labelsOf,
+  type Level,
+  RAN,
+  replaceRows,
+} from "./job-rollup-rows.ts";
+
+/** Days job_detail_day keeps. */
+export const JOB_DETAIL_DAYS = 90;
+/**
+ * Rows a day keeps before the rest are summed into one row per runner. A day's rows grow with the
+ * distinct jobs a workspace runs, not with how often it runs them, so few workspaces reach it.
+ */
+export const JOB_DETAIL_ROWS = 2_000;
+
+const detail = schema.jobDetailDay;
+const KEYS = [
+  "repositoryId",
+  "workflow",
+  "job",
+  "runner",
+  "provider",
+  "usageType",
+  "routed",
+] as const;
+// A row's representative repo and runner, outside the key.
+const SAMPLE = ["repository", "public", "labels", "runnerGroupName"] as const;
+
+type DetailRow = Pick<
+  typeof detail.$inferSelect,
+  (typeof KEYS)[number] | (typeof SAMPLE)[number]
+> & { installationId: number; at: number } & Counts;
+
+const LEVEL: Level<DetailRow> = {
+  table: detail,
+  at: detail.day,
+  atField: "day",
+  keys: KEYS,
+  fields: [...SAMPLE, ...COUNTERS],
+};
+
+const keyOf = (row: DetailRow) => JSON.stringify(KEYS.map((key) => row[key]));
+const sampleOf = (row: DetailRow) => JSON.stringify(SAMPLE.map((field) => row[field]));
+
+// Rows summed per key. A sum keeps the lowest sample, so it doesn't depend on read order.
+function sumRows(rows: DetailRow[]) {
+  const sums = new Map<string, DetailRow>();
+  for (const row of rows) {
+    const id = keyOf(row);
+    const sum = sums.get(id);
+    if (!sum) {
+      sums.set(id, { ...row });
+      continue;
+    }
+    for (const counter of COUNTERS) sum[counter] += row[counter];
+    if (sampleOf(row) < sampleOf(sum))
+      for (const field of SAMPLE) Object.assign(sum, { [field]: row[field] });
+  }
+  return [...sums.values()];
+}
+
+/**
+ * The day's rows past JOB_DETAIL_ROWS, the least busy by rounded minutes, summed into one row per
+ * runner, provider, usage type and routed flag, with repository_id 0 and an empty workflow, job and
+ * repository.
+ */
+export function capRows(rows: DetailRow[], limit = JOB_DETAIL_ROWS) {
+  if (rows.length <= limit) return rows;
+  const ranked = [...rows].sort(
+    (a, b) =>
+      b.roundedMinutes - a.roundedMinutes ||
+      b.costMicros - a.costMicros ||
+      b.jobs - a.jobs ||
+      (keyOf(a) < keyOf(b) ? -1 : 1),
+  );
+  const rest = ranked
+    .slice(limit)
+    .map((row) => ({ ...row, repositoryId: 0, workflow: "", job: "", repository: "", public: 0 }));
+  return [...ranked.slice(0, limit), ...sumRows(rest)];
+}
+
+/** One installation's job_detail_day rows for the UTC day starting at `day`, from job_timing. */
+async function jobDetailRows(db: Db, installationId: number, day: number): Promise<DetailRow[]> {
+  const t = schema.jobTiming;
+  const repo = schema.githubRepository;
+  const groups = await db.all<
+    Counts & {
+      repositoryId: number;
+      repository: string;
+      public: number;
+      workflow: string;
+      name: string;
+      labels: string;
+      runnerGroupName: string;
+      machineId: string;
+      provider: string;
+      usageType: number;
+      routed: number;
+    }
+  >(sql`
+    select ${t.repositoryId} as repositoryId,
+      min(${t.repositoryFullName}) as repository,
+      max(coalesce(${repo.private} = 0, 0)) as public,
+      coalesce(${t.workflowName}, '') as workflow,
+      ${t.name} as name,
+      ${t.labels} as labels,
+      coalesce(${t.runnerGroupName}, '') as runnerGroupName,
+      coalesce(${t.machineId}, '') as machineId,
+      coalesce(${t.provider}, '') as provider,
+      coalesce(${t.usageType}, 0) as usageType,
+      rd.id is not null as routed,
+      ${COUNTER_COLUMNS}
+    from ${t}
+      left join ${repo} on ${repo.id} = ${t.repositoryId}
+      left join route_decision as rd on rd.id = ${jobRoutingPick}
+    where ${t.installationId} = ${installationId}
+      and ${t.completedAt} >= ${day} and ${t.completedAt} < ${day + DAY_MS}
+      and coalesce(${t.conclusion}, '') <> 'skipped' and not ${PICK} and ${RAN}
+    group by 1, 4, 5, 6, 7, 8, 9, 10, 11`);
+  return capRows(
+    sumRows(
+      groups.map((group) => ({
+        installationId,
+        at: day,
+        repositoryId: Number(group.repositoryId),
+        workflow: group.workflow,
+        job: matrixName(group.name) ?? group.name,
+        runner: environmentFor(
+          labelsOf(group.labels),
+          group.runnerGroupName || null,
+          group.machineId || null,
+        ).key,
+        provider: group.provider,
+        usageType: Number(group.usageType),
+        routed: Number(group.routed),
+        repository: group.repository,
+        public: Number(group.public),
+        labels: group.labels,
+        runnerGroupName: group.runnerGroupName,
+        ...countsOf(group),
+      })),
+    ),
+  );
+}
+
+/**
+ * Builds one installation's job_detail_day rows for the UTC day starting at `day`. Refuses a day
+ * before the oldest one job_timing holds whole.
+ */
+export async function rebuildJobDetail(
+  db: Db,
+  installationId: number,
+  day: number,
+  now = Date.now(),
+) {
+  if (day < oldestRollupDay(now)) throw new Error("job_timing no longer holds the whole day");
+  const rows = await jobDetailRows(db, installationId, day);
+  return replaceRows(db, LEVEL, installationId, day, day + DAY_MS, rows);
+}
+
+/** Deletes the installation's job_detail_day days older than JOB_DETAIL_DAYS. */
+export async function purgeJobDetail(db: Db, installationId: number, now = Date.now()) {
+  const cutoff = utcDay(now) - JOB_DETAIL_DAYS * DAY_MS;
+  await db
+    .delete(detail)
+    .where(sql`${detail.installationId} = ${installationId} and ${detail.day} < ${cutoff}`);
+}

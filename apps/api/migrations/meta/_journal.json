@@ -1041,8 +1041,15 @@
     {
       "idx": 148,
       "version": "6",
-      "when": 1797814800000,
-      "tag": "20261221010000_rollup_usage_sent",
+      "when": 1797897600000,
+      "tag": "20261222000000_job_detail_day",
+      "breakpoints": true
+    },
+    {
+      "idx": 149,
+      "version": "6",
+      "when": 1797901200000,
+      "tag": "20261222010000_rollup_usage_sent",
       "breakpoints": true
     }
   ]
