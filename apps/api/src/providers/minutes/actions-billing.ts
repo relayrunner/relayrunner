@@ -79,7 +79,7 @@ export const ENTERPRISE_QUOTA_MINUTES = 50_000;
 
 // USD per Linux 2-core minute (Nov 2026). Converts what a cycle's usage is worth into quota minutes,
 // so a macOS minute counts as the ~10 Linux minutes of quota it uses.
-const LINUX_MINUTE_USD = 0.006;
+export const LINUX_MINUTE_USD = 0.006;
 
 const HOUR_MS = 3_600_000;
 // Burn rate looks at this much recent history.

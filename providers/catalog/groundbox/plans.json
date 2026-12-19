@@ -5,6 +5,16 @@
       "name": "Free",
       "feeUsd": 0,
       "included": "3,000 min a month, and $5 usage once",
+      "allowances": [
+        {
+          "minutes": 3000,
+          "unit": "vcpu",
+          "multipliers": {
+            "win": 2,
+            "mac": 2.5
+          }
+        }
+      ],
       "limits": "20 jobs at once, up to 1 hour, no card"
     },
     {

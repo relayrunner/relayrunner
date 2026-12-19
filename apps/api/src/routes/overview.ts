@@ -1,6 +1,7 @@
 import { type Context, Hono } from "hono";
 import type { AppEnv } from "../app.ts";
-import type { schema } from "../db/index.ts";
+import { eq } from "drizzle-orm";
+import { schema } from "../db/index.ts";
 import { requireFlag } from "../flags.ts";
 import { requireUser } from "../middleware/session.ts";
 import { requireWorkspace } from "../middleware/workspace.ts";
@@ -30,5 +31,13 @@ export async function overviewResponse(
   const query = c.req.query();
   const window = requireWindow(query, RANGE);
   const buckets = chartBuckets(window, query.origin);
-  return c.json(await overviewReport(c.var.db, id, installationId, window, buckets));
+  // A provider's included minutes can depend on its plan, which only its connection knows.
+  const connections = await c.var.db
+    .select({ provider: schema.providerConnection.provider, plan: schema.providerConnection.plan })
+    .from(schema.providerConnection)
+    .where(eq(schema.providerConnection.workspaceId, id));
+  const plans = Object.fromEntries(connections.map((row) => [row.provider, row.plan]));
+  return c.json(
+    await overviewReport(c.var.db, id, installationId, window, buckets, Date.now(), plans),
+  );
 }

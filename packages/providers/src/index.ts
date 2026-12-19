@@ -310,6 +310,8 @@ export {
   isBillingProvider,
 } from "./billing.ts";
 export {
+  type Allowance,
+  includedAllowances,
   type Platform,
   PLATFORMS,
   PLANS,

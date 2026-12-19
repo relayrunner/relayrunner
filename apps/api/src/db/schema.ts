@@ -2365,6 +2365,10 @@ export const providerConnection = sqliteTable(
     options: text("options", { mode: "json" }).$type<Record<string, string>>().notNull(),
     // The account the token belongs to, as the provider names it, when it says.
     accountName: text("account_name"),
+    // The plan the account is on, as the provider names it (Groundbox's "free"), when it says: read
+    // on connect and kept up to date by the account reads that return it. The Overview counts the
+    // plan's included minutes (src/reports/included-minutes.ts).
+    plan: text("plan"),
     connectedBy: text("connected_by").references(() => user.id, { onDelete: "set null" }),
     // The end of the window the last successful sync read, so the next starts there.
     syncedThrough: integer("synced_through", { mode: "timestamp_ms" }),
