@@ -134,6 +134,12 @@ export interface ProviderAdapter<Account> {
   ): Promise<CancelResult>;
   /** What the lease used so far, or null when the provider can't say yet. */
   usage(ctx: AdapterContext, account: Account, leaseId: string): Promise<Usage | null>;
+  /**
+   * The lease's job finished: end its machine. Only for a provider whose machine outlives the runner
+   * (a sandbox that keeps billing until it's stopped); one that ends the machine when the runner
+   * exits leaves this out. True once the provider confirms, false to have RelayRunner try again.
+   */
+  release?(ctx: AdapterContext, account: Account, leaseId: string): Promise<boolean>;
 }
 
 /** The provider already cancelled the lease itself, so no cancel needs to follow a refusal. */
