@@ -8,7 +8,7 @@ There are two ways to take jobs from RelayRunner. The [overview](https://relayru
 
 Your customers sign up with you, and jobs reach your GitHub App through your `runs-on` labels. You bill the customer as you do today.
 
-1. **Get listed.** Email the details or open a pull request against [`packages/providers`](../packages/providers), as [Get listed](https://relayrunner.dev/docs/providers/get-listed) describes.
+1. **Get listed.** Email the details or open a pull request that adds your folder to [`catalog/`](catalog), as [Get listed](https://relayrunner.dev/docs/providers/get-listed) describes.
 2. **Keep prices current.** Publish a version 1 [price file](https://relayrunner.dev/docs/providers/publish-prices) at `/.well-known/runner-prices.json`, starting from [`api/examples/runner-prices.v1.json`](api/examples/runner-prices.v1.json).
 
 ## On demand, through the Provider API
@@ -24,10 +24,11 @@ The customer has no account with you. RelayRunner calls your API for a machine p
 
 | Folder                              | What it is                                                               | Package                                                                                           |
 | ----------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| [`catalog/`](catalog)               | One folder per provider: its listing, runners, list prices and plans.    | `@relayrunner/provider-catalog` (workspace only)                                                  |
 | [`api/`](api)                       | The Provider API v1 contract: OpenAPI spec, price file schema, examples. | `@relayrunner/provider-api` (workspace only), published at `relayrunner.dev/schemas/`             |
 | [`provider-check/`](provider-check) | The conformance check for a Provider API implementation.                 | [`@relayrunner/provider-check`](https://www.npmjs.com/package/@relayrunner/provider-check) on npm |
 
-The provider listings, labels and list prices the app reads are in [`packages/providers`](../packages/providers). The API's own provider code, which reads D1 and calls provider APIs, is in [`apps/api/src/providers`](../apps/api/src/providers) and [`apps/api/src/sandboxes`](../apps/api/src/sandboxes).
+The code that reads the catalog (label matching, the price book, auto sizes, the runner table) is in [`packages/providers`](../packages/providers), along with the providers that haven't moved to `catalog/` yet. The API's own provider code, which reads D1 and calls provider APIs, is in [`apps/api/src/providers`](../apps/api/src/providers) and [`apps/api/src/sandboxes`](../apps/api/src/sandboxes).
 
 ## Contributing
 

@@ -1,0 +1,35 @@
+{
+  "$schema": "../schema/prices.json",
+  "rates": {
+    "latchkey-small": "runner",
+    "latchkey-medium": "runner",
+    "latchkey-large": "runner",
+    "latchkey-xlarge": "runner"
+  },
+  "prices": [
+    {
+      "rate": "latchkey-small",
+      "usd": 0.0025,
+      "from": "2026-11-17",
+      "source": "https://latchkey.dev/pricing"
+    },
+    {
+      "rate": "latchkey-medium",
+      "usd": 0.005,
+      "from": "2026-11-17",
+      "source": "https://latchkey.dev/pricing"
+    },
+    {
+      "rate": "latchkey-large",
+      "usd": 0.01,
+      "from": "2026-11-17",
+      "source": "https://latchkey.dev/pricing"
+    },
+    {
+      "rate": "latchkey-xlarge",
+      "usd": 0.02,
+      "from": "2026-11-17",
+      "source": "https://latchkey.dev/pricing"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "$schema": "../schema/provider.json",
+  "id": "latchkey",
+  "name": "Latchkey",
+  "summary": "Hosted Linux runners for GitHub Actions.",
+  "labels": "latchkey-small, -medium, -large, -xlarge",
+  "example": "latchkey-small",
+  "setup": "Sign up for Latchkey and install its GitHub App on your organization. Its runners don't take personal accounts' repos, and its $5 plan covers one repo.",
+  "dashboardUrl": "https://latchkey.dev/sign-in",
+  "docsUrl": "https://latchkey.dev/documentation",
+  "routing": {
+    "labelPrefixes": ["latchkey-"],
+    "appSlug": "latchkey",
+    "skipsPersonalAccounts": true
+  }
+}

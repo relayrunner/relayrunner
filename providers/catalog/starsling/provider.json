@@ -1,0 +1,16 @@
+{
+  "$schema": "../schema/provider.json",
+  "id": "starsling",
+  "name": "StarSling",
+  "summary": "Hosted Linux runners for GitHub Actions, with GPU runners on request.",
+  "labels": "starsling-ubuntu-<version>-<vcpus>",
+  "example": "starsling-ubuntu-24.04-2",
+  "setup": "Sign up for StarSling with GitHub and install its GitHub App on your organization from its dashboard. It doesn't run personal accounts' repos.",
+  "dashboardUrl": "https://runners.starsling.dev",
+  "docsUrl": "https://docs.starsling.dev",
+  "routing": {
+    "labelPrefixes": ["starsling-"],
+    "appSlug": "starsling",
+    "skipsPersonalAccounts": true
+  }
+}

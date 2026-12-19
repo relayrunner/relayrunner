@@ -1,0 +1,16 @@
+{
+  "$schema": "../schema/plans.json",
+  "plans": [
+    {
+      "name": "Pay as you go",
+      "feeUsd": 0,
+      "included": "$5 trial credit, up to Memory (2 vCPU, 8 GB)"
+    }
+  ],
+  "note": "Credit is prepaid from $2.01. The trial credit lasts 30 days.",
+  "platforms": ["x64"],
+  "connectUrl": "https://celesto.ai/sign-up",
+  "free": "$5 once, for 30 days",
+  "source": "https://celesto.ai/pricing",
+  "checked": "2026-11-29"
+}

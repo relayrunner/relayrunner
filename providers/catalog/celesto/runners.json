@@ -1,0 +1,70 @@
+{
+  "$schema": "../schema/runners.json",
+  "source": "https://celesto.ai/docs/ci/runner-sizes.md",
+  "note": "celesto-micro and -small (1 vCPU) are below the smallest size the dashboard offers.",
+  "grid": [
+    {
+      "platform": "linux",
+      "runners": [
+        {
+          "label": "celesto-micro"
+        },
+        {
+          "label": "celesto-standard"
+        },
+        {
+          "label": "celesto-large"
+        },
+        {
+          "label": "celesto-xl"
+        }
+      ]
+    },
+    {
+      "platform": "linux",
+      "variant": "More memory",
+      "runners": [
+        {
+          "label": "celesto-small"
+        },
+        {
+          "label": "celesto-memory"
+        }
+      ]
+    }
+  ],
+  "sizes": {
+    "celesto-micro": {
+      "vcpus": 1,
+      "memoryGb": 2
+    },
+    "celesto-small": {
+      "vcpus": 1,
+      "memoryGb": 4
+    },
+    "celesto-standard": {
+      "vcpus": 2,
+      "memoryGb": 4
+    },
+    "celesto-memory": {
+      "vcpus": 2,
+      "memoryGb": 8
+    },
+    "celesto-large": {
+      "vcpus": 4,
+      "memoryGb": 16
+    },
+    "celesto-xl": {
+      "vcpus": 8,
+      "memoryGb": 32
+    }
+  },
+  "auto": {
+    "linux": {
+      "2": "celesto-standard",
+      "4": "celesto-large",
+      "8": "celesto-xl"
+    }
+  },
+  "quote": "celesto-standard"
+}

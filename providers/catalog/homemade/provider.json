@@ -1,0 +1,17 @@
+{
+  "$schema": "../schema/provider.json",
+  "id": "homemade",
+  "name": "Homemade",
+  "summary": "Linux x64 runners for GitHub Actions on Homemade's VMs, a fresh one per job, billed per second.",
+  "labels": "homemade-nano, -tiny, -small, -medium, -large",
+  "example": "homemade-small",
+  "setup": "Sign up for Homemade, then install its GitHub App on your organization from Team settings › Integrations. Its runners don't take personal accounts' repos.",
+  "dashboardUrl": "https://homemade.dev",
+  "docsUrl": "https://docs.homemade.dev/ci-runners",
+  "hidden": true,
+  "routing": {
+    "labelPrefixes": ["homemade-"],
+    "appSlug": "homemade",
+    "skipsPersonalAccounts": true
+  }
+}

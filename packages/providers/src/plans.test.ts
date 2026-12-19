@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { PLANS, RUNNER_CLOUD_IDS, startsAt, twoVcpuMinute } from "./plans.ts";
+import { HOSTED_PROVIDER_IDS } from "./index.ts";
 
 // Prices change on set days, so pin the clock: these tests check the prices in force on this day.
 // Bump it when a test needs a price that starts later.
@@ -7,31 +8,8 @@ vi.hoisted(() => vi.setSystemTime(new Date("2026-12-01T12:00:00Z")));
 
 describe("plans", () => {
   it("offers the third-party runner clouds, not GitHub", () => {
-    expect(RUNNER_CLOUD_IDS).toEqual([
-      "blacksmith",
-      "depot",
-      "namespace",
-      "warpbuild",
-      "ubicloud",
-      "boat",
-      "starsling",
-      "monkci",
-      "runloft",
-      "latchkey",
-      "berrybox",
-      "celesto",
-      "instabox",
-      "lizard",
-      "groundbox",
-      "checklane",
-      "avrea",
-      "luxor",
-      "flamewill",
-      "homemade",
-      "jog",
-      "heaven",
-      "tuist",
-    ]);
+    // Every runner cloud in providers/catalog that sells plans, in its order; RunsOn sells none.
+    expect(RUNNER_CLOUD_IDS).toEqual(HOSTED_PROVIDER_IDS.filter((id) => id !== "runs-on"));
   });
 
   it("lists each provider's plans cheapest first", () => {
