@@ -55,7 +55,7 @@ import { sampleLogBucket, sampleTelemetry } from "./telemetry";
 import { sampleActivityOptions, sampleActivityPage } from "./activity";
 import { sampleJobRuns } from "./job-runs";
 import { samplePullRequests } from "./pull-requests";
-import { sampleAutoTopUp, sampleBalance, sampleLedgerPage } from "./balance";
+import { sampleAutoTopUp, sampleBalance, sampleLedgerPage, sampleSpend } from "./balance";
 import { sampleCheckSavings, samplePlanUsage, sampleUsageReport } from "./usage";
 import {
   sampleProviderSpend,
@@ -193,6 +193,7 @@ const ANSWERS: [RegExp, Answer][] = [
   [/^\/usage\/plan$/, () => samplePlanUsage()],
   [/^\/balance$/, () => sampleBalance()],
   [/^\/balance\/ledger$/, (_, q) => sampleLedgerPage(q.get("before"))],
+  [/^\/balance\/spend$/, (_, q) => sampleSpend(q.get("month"))],
   [/^\/usage\/breakdown$/, (_, q) => sampleBreakdown(q, windowOf(q))],
   [/^\/usage\/flow$/, (_, q) => sampleRouterFlow(windowOf(q))],
   [/^\/usage\/pull-requests$/, (_, q) => samplePullRequests(windowOf(q), q)],

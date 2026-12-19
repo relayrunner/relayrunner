@@ -1,5 +1,13 @@
 // The prepaid balance for the dev preview (lib/sample/answers.ts).
-import type { AutoTopUp, Balance, BalanceLedger, LedgerEntry, LedgerHold } from "@/lib/balance";
+import type {
+  AutoTopUp,
+  Balance,
+  BalanceLedger,
+  LedgerEntry,
+  LedgerHold,
+  SpendMonth,
+  SpendRow,
+} from "@/lib/balance";
 import { sampleParam } from "./param.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -198,4 +206,34 @@ export function sampleBalance(): Balance {
     maxTopUpUsd: 500,
     autoTopUp: sampleAutoTopUp(),
   };
+}
+
+const SAMPLE_SPEND_ROWS: SpendRow[] = [
+  { provider: "blacksmith", method: "subscription", jobs: 1_284, costMicros: 38_420_000 },
+  { provider: "groundbox", method: "balance", jobs: 412, costMicros: 12_870_000 },
+  { provider: "groundbox", method: "subscription", jobs: 318, costMicros: 7_150_000 },
+  { provider: "modal", method: "byok", jobs: 96, costMicros: 4_310_000 },
+  { provider: "depot", method: "subscription", jobs: 157, costMicros: 3_960_000 },
+  { provider: "mock", method: "balance", jobs: 38, costMicros: 760_000 },
+];
+
+/** A month's sample spend: this month's rows, scaled for earlier months. `?sample=empty-spend` has none. */
+export function sampleSpend(month: string | null): SpendMonth {
+  const now = new Date();
+  const months = [0, 1, 2].map((back) =>
+    new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - back, 1)).toISOString().slice(0, 7),
+  );
+  const at = Math.max(0, months.indexOf(month ?? months[0]!));
+  const scale = [1, 1.6, 1.3][at]!;
+  const rows =
+    sampleParam() === "empty-spend"
+      ? []
+      : SAMPLE_SPEND_ROWS.map((row) => ({
+          ...row,
+          jobs: Math.round(row.jobs * scale),
+          costMicros: Math.round(row.costMicros * scale),
+        }));
+  const totals = { balance: 0, byok: 0, subscription: 0 };
+  for (const row of rows) totals[row.method] += row.costMicros;
+  return { month: months[at]!, months, totals, rows };
 }
