@@ -17,8 +17,8 @@
       "description": "One line on what it is, shown under its name."
     },
     "labels": {
-      "type": "string",
-      "description": "How its labels look, e.g. `depot-*`."
+      "description": "How its labels look, e.g. `depot-*`. Needed with `routing`.",
+      "type": "string"
     },
     "example": {
       "description": "A runs-on value that asks for one of its runners.",
@@ -59,6 +59,7 @@
       "additionalProperties": false
     },
     "routing": {
+      "description": "How jobs reach its runners by label. Left out for a provider that only has an adapter.",
       "type": "object",
       "properties": {
         "labelPrefixes": {
@@ -194,6 +195,6 @@
       "additionalProperties": false
     }
   },
-  "required": ["id", "name", "summary", "labels", "routing"],
+  "required": ["id", "name", "summary"],
   "additionalProperties": false
 }

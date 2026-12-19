@@ -6,14 +6,20 @@ import { z } from "zod";
 const url = z.url();
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "a day, like 2026-12-01");
 
-/** provider.json: who the provider is, how its labels look and how RelayRunner routes to it. */
-export const ProviderManifest = z
+/**
+ * provider.json: who the provider is, and how RelayRunner routes to it by its labels (`routing`).
+ * A provider RelayRunner only starts compute on, through its adapter.ts, leaves out `routing`.
+ */
+export const ProviderFile = z
   .object({
     $schema: z.string().optional(),
     id: z.string().regex(/^[a-z0-9-]+$/),
     name: z.string(),
     summary: z.string().describe("One line on what it is, shown under its name."),
-    labels: z.string().describe("How its labels look, e.g. `depot-*`."),
+    labels: z
+      .string()
+      .optional()
+      .describe("How its labels look, e.g. `depot-*`. Needed with `routing`."),
     example: z.string().optional().describe("A runs-on value that asks for one of its runners."),
     setup: z
       .string()
@@ -47,7 +53,11 @@ export const ProviderManifest = z
         skipsPublicRepos: z.boolean().optional(),
         skipsPersonalAccounts: z.boolean().optional(),
       })
-      .strict(),
+      .strict()
+      .optional()
+      .describe(
+        "How jobs reach its runners by label. Left out for a provider that only has an adapter.",
+      ),
     billing: z
       .object({
         token: z.string(),
@@ -89,7 +99,11 @@ export const ProviderManifest = z
       .optional()
       .describe("A read-only token a workspace can connect, so RelayRunner reads what was billed."),
   })
-  .strict();
+  .strict()
+  .refine((provider) => !provider.routing || provider.labels !== undefined, {
+    message: "A provider with `routing` says how its labels look in `labels`.",
+    path: ["labels"],
+  });
 
 const PLATFORM = z.enum(["linux", "arm", "windows", "windows-arm", "macos"]);
 const SIZE_MAP = z
@@ -225,13 +239,15 @@ export const PlansManifest = z
   .strict();
 
 export const MANIFESTS = {
-  "provider.json": ProviderManifest,
+  "provider.json": ProviderFile,
   "runners.json": RunnersManifest,
   "prices.json": PricesManifest,
   "plans.json": PlansManifest,
 } as const;
 
-export type ProviderManifest = z.infer<typeof ProviderManifest>;
+export type ProviderFile = z.infer<typeof ProviderFile>;
+/** A runner cloud's provider.json: one with `routing`, as every provider in CATALOG has. */
+export type ProviderManifest = ProviderFile & Required<Pick<ProviderFile, "labels" | "routing">>;
 export type RunnersManifest = z.infer<typeof RunnersManifest>;
 export type PricesManifest = z.infer<typeof PricesManifest>;
 export type PlansManifest = z.infer<typeof PlansManifest>;

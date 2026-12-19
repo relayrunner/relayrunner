@@ -385,6 +385,28 @@ export const rateText = (perMinute: number | null) =>
 export const githubRate = (book: PriceBook, runner: GitHubRunner, at = Date.now()) =>
   book.usd("github", runner, at);
 
+// GitHub's hosted runners a job on another runner compares with, smallest first. GPU runners have
+// no system to match. Standard macOS differs by image, so it counts as the 3 vCPUs of the Apple
+// silicon one macos-latest picks. Built on first use: the sizes it reads are defined further down.
+let githubMatches: { rate: string; platform: RunnerPlatform; vcpus: number }[] | undefined;
+const matchesOf = () =>
+  (githubMatches ??= Object.keys(RATES.github)
+    .flatMap((rate) => {
+      const platform = rate.includes("gpu") ? null : runnerPlatform("github", rate);
+      const vcpus = rate === "macos" ? 3 : runnerSize("github", rate)?.vcpus;
+      return platform && vcpus ? [{ rate, platform, vcpus }] : [];
+    })
+    .toSorted((a, b) => a.vcpus - b.vcpus));
+
+/**
+ * The GitHub-hosted runner rate a job on another runner compares with: the same system, and the
+ * fewest vCPUs that still has as many as the job's runner, standard runners before larger ones.
+ * Null when GitHub has no runner of that system that big.
+ */
+export function githubMatch(platform: RunnerPlatform, vcpus: number): string | null {
+  return matchesOf().find((r) => r.platform === platform && r.vcpus >= vcpus)?.rate ?? null;
+}
+
 /**
  * The larger runner rate (GITHUB_LARGER) a GitHub-hosted job's label names, or null when it names
  * none RelayRunner can price. The larger macOS sizes have fixed labels (`macos-latest-xlarge`);

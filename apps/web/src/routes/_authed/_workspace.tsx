@@ -24,6 +24,7 @@ import {
   GaugeIcon,
   ReceiptTextIcon,
   HistoryIcon,
+  LayoutDashboardIcon,
   LoaderCircleIcon,
   type LucideIcon,
   MailIcon,
@@ -74,7 +75,7 @@ import type { FlagKey } from "@relayrunner/api-types";
 import { textParam } from "@/lib/search-params";
 import { rangeOrDaysParam, type TimeRange, timeRangeParam } from "@/lib/time-range";
 import { readChoice, readFlag, saveChoice, saveFlag } from "@/lib/stored-flag";
-import { useFlag } from "@/lib/use-flag";
+import { Flag, useFlag } from "@/lib/use-flag";
 import { cn } from "@/lib/utils";
 import {
   awaitingOwner,
@@ -440,6 +441,12 @@ function PageNav({
   return (
     <>
       <nav className="flex flex-col gap-0.5 px-1 group-data-[collapsed]/sidebar:px-0">
+        <Flag name="overview">
+          <NavLink
+            item={{ to: "/overview", label: "Overview", icon: LayoutDashboardIcon }}
+            collapsed={collapsed}
+          />
+        </Flag>
         {nav.map((item) => (
           <NavLink key={item.to} item={item} collapsed={collapsed} />
         ))}
