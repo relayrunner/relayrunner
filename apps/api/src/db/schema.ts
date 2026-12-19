@@ -734,13 +734,12 @@ export const routedJobDay = sqliteTable(
 // (src/ingest/job-histogram.ts). The hour and state rows go away with their installation;
 // job_rollup_day is spend history, like cost_day, and outlives it.
 const jobRollupKey = {
-  // The runner, as job_timing has it. Key columns are never null ('' or 0 instead): SQLite's
-  // primary key treats each null as different, so an upsert would never find its row.
-  // The job's runs-on labels, job_timing's JSON text as it is.
-  labels: text("labels").notNull(),
-  runnerGroupName: text("runner_group_name").notNull(),
-  // The machine that ran it, or ''.
-  machineId: text("machine_id").notNull(),
+  // Key columns are never null ('' or 0 instead): SQLite's primary key treats each null as
+  // different, so an upsert would never find its row.
+  // The runner environment, environmentFor(labels, runner group, machine).key: `machine:<id>`,
+  // `github:linux-2-core`, `blacksmith:<label>`, `modal:4cpu`... Never the raw labels, which a
+  // machine route or a sandbox provider makes unique to each job.
+  runner: text("runner").notNull(),
   // job_timing's cost provider and usage type (USAGE_TYPE), or '' and 0 when it has none.
   provider: text("provider").notNull(),
   usageType: integer("usage_type").notNull(),
@@ -755,6 +754,11 @@ const jobRollupKey = {
   ran: integer("ran").notNull(),
 };
 const jobRollupMeasures = {
+  // The runs-on labels (job_timing's JSON text) and runner group of one of the row's jobs, the
+  // lowest in sort order: what a reader prices unpriced minutes with (minuteRate) and shows. Not
+  // part of the key.
+  labels: text("labels").notNull(),
+  runnerGroupName: text("runner_group_name").notNull(),
   jobs: integer("jobs").notNull().default(0),
   succeeded: integer("succeeded").notNull().default(0),
   // Failed or timed out.
@@ -814,9 +818,7 @@ export const jobRollupHour = sqliteTable(
       columns: [
         table.installationId,
         table.hour,
-        table.labels,
-        table.runnerGroupName,
-        table.machineId,
+        table.runner,
         table.provider,
         table.usageType,
         table.public,
@@ -848,9 +850,7 @@ export const jobRollupDay = sqliteTable(
       columns: [
         table.installationId,
         table.day,
-        table.labels,
-        table.runnerGroupName,
-        table.machineId,
+        table.runner,
         table.provider,
         table.usageType,
         table.public,

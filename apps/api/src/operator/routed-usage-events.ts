@@ -125,8 +125,9 @@ async function routedUsageRows(
     .select({
       hour: sql<number>`${hourly.hour}`,
       step: hourly.step,
-      labels: hourly.labels,
-      runnerGroupName: hourly.runnerGroupName,
+      // One of the runner's jobs' labels: every row of a runner has the same environment.
+      labels: sql<string>`min(${hourly.labels})`,
+      runnerGroupName: sql<string>`min(${hourly.runnerGroupName})`,
       ...sums,
     })
     .from(hourly)
@@ -139,7 +140,7 @@ async function routedUsageRows(
         eq(hourly.ran, 1),
       ),
     )
-    .groupBy(hourly.hour, hourly.step, hourly.labels, hourly.runnerGroupName);
+    .groupBy(hourly.hour, hourly.step, hourly.runner);
   const rows = new Map<string, UsageRow>();
   for (const group of groups) {
     const key: UsageKey = {

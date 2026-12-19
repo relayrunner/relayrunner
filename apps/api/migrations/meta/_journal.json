@@ -1034,8 +1034,15 @@
     {
       "idx": 147,
       "version": "6",
-      "when": 1797728400000,
-      "tag": "20261220010000_rollup_usage_sent",
+      "when": 1797811200000,
+      "tag": "20261221000000_job_rollup_runner_key",
+      "breakpoints": true
+    },
+    {
+      "idx": 148,
+      "version": "6",
+      "when": 1797814800000,
+      "tag": "20261221010000_rollup_usage_sent",
       "breakpoints": true
     }
   ]

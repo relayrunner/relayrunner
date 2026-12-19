@@ -53,6 +53,7 @@ describe("routed usage events", () => {
       // Two label sets on the same GitHub size add up.
       {
         ...row,
+        runner: "github:linux-2-core",
         labels: '["ubuntu-latest"]',
         step: "github",
         jobs: 2,
@@ -61,6 +62,9 @@ describe("routed usage events", () => {
       },
       {
         ...row,
+        // Another row for the same runner: a public repo's.
+        runner: "github:linux-2-core",
+        public: 1,
         labels: '["ubuntu-24.04"]',
         step: "github",
         jobs: 1,
@@ -68,12 +72,27 @@ describe("routed usage events", () => {
         roundedMinutes: 4,
         costMicros: 1_500,
       },
-      { ...row, labels: '["rr-abc"]', step: "machine", jobs: 1, runMs: 60_000, roundedMinutes: 1 },
+      {
+        ...row,
+        runner: "machine:abc",
+        labels: '["rr-abc"]',
+        step: "machine",
+        jobs: 1,
+        runMs: 60_000,
+        roundedMinutes: 1,
+      },
       // Observed only, and routed but never started: not sent.
-      { ...row, labels: '["self-hosted"]', step: "", jobs: 9 },
-      { ...row, labels: '["rr-abc"]', step: "machine", ran: 0, jobs: 4 },
+      { ...row, runner: "self-hosted", labels: '["self-hosted"]', step: "", jobs: 9 },
+      { ...row, runner: "machine:abc", labels: '["rr-abc"]', step: "machine", ran: 0, jobs: 4 },
       // Inside the rollup's rebuild window: waits.
-      { ...row, labels: '["rr-abc"]', step: "machine", hour: new Date(now - HOUR_MS), jobs: 1 },
+      {
+        ...row,
+        runner: "machine:abc",
+        labels: '["rr-abc"]',
+        step: "machine",
+        hour: new Date(now - HOUR_MS),
+        jobs: 1,
+      },
     ])
       await db.insert(schema.jobRollupHour).values(value);
 
@@ -135,9 +154,15 @@ describe("routed usage events", () => {
     });
     const row = { installationId: ws.installationId, ...runner, ran: 1, step: "machine" };
     await db.insert(schema.jobRollupHour).values([
-      { ...row, labels: '["rr-a"]', hour: new Date(floor + HOUR_MS), jobs: 1 },
+      { ...row, runner: "machine:a", labels: '["rr-a"]', hour: new Date(floor + HOUR_MS), jobs: 1 },
       // Past the first week: the next run.
-      { ...row, labels: '["rr-a"]', hour: new Date(floor + 8 * 24 * HOUR_MS), jobs: 2 },
+      {
+        ...row,
+        runner: "machine:a",
+        labels: '["rr-a"]',
+        hour: new Date(floor + 8 * 24 * HOUR_MS),
+        jobs: 2,
+      },
     ]);
     const first = capture();
     await sendRoutedUsage({ ...env, POSTHOG_TOKEN: "phc_test" }, new Date(now), first.fetcher);
