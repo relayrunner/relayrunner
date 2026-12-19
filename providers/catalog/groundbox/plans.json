@@ -9,7 +9,10 @@
         {
           "minutes": 3000,
           "unit": "vcpu",
-          "platforms": ["x64", "arm"]
+          "multipliers": {
+            "win": 2,
+            "mac": 2.5
+          }
         }
       ],
       "limits": "20 jobs at once, up to 1 hour, no card"

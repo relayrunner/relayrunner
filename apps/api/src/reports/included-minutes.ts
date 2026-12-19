@@ -38,6 +38,8 @@ export interface Pool {
   unit: NonNullable<Allowance["unit"]> | "usd" | "github";
   /** The systems it covers, or null for every one. */
   platforms: readonly Platform[] | null;
+  /** Systems whose minutes use it faster than `unit` counts, and by how much. */
+  multipliers: Partial<Record<Platform, number>>;
 }
 
 /** A row of jobs as a pool reads it. */
@@ -69,6 +71,7 @@ const poolOf = (provider: string, allowance: Allowance): Pool => ({
   usd: allowance.usd ?? null,
   unit: allowance.unit ?? "usd",
   platforms: allowance.platforms ?? null,
+  multipliers: allowance.multipliers ?? {},
 });
 
 /**
@@ -98,6 +101,7 @@ export async function loadPools(
             usd: null,
             unit: "github",
             platforms: null,
+            multipliers: {},
           } as const,
         ]
       : []),
@@ -107,6 +111,10 @@ export async function loadPools(
 
 /** How much of a pool a row of jobs uses: minutes, or dollars for a credit. */
 export function poolUse(pool: Pool, job: JobUse): number {
+  return unitUse(pool, job) * (pool.multipliers[job.platform] ?? 1);
+}
+
+function unitUse(pool: Pool, job: JobUse): number {
   const vcpuMinutes = (job.minutes * (job.vcpus ?? 2)) / 2;
   switch (pool.unit) {
     case "minute":

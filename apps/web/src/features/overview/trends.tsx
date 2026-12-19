@@ -62,11 +62,11 @@ export function Headlines({ report }: { report: OverviewReport }) {
         better="down"
       />
       <Headline
-        label="CI spend"
+        label="CI spend*"
         value={usd(totals.cost)}
         detail={
           totals.includedCost > 0
-            ? `${usd(totals.includedCost)} covered by included minutes`
+            ? `${usd(totals.cost + totals.includedCost)} at list price`
             : `${count(totals.minutes)} billed minutes`
         }
         change={changeOf(totals.cost, prior?.cost)}
@@ -320,7 +320,7 @@ function SpendCard({ report, range }: { report: OverviewReport; range: TimeRange
     });
   return (
     <TrendCard
-      title="CI spend"
+      title="CI spend*"
       to="/usage"
       range={range}
       footer={
@@ -411,19 +411,20 @@ function allowanceText({ minutes, usd: credit, platforms }: OverviewIncluded) {
 }
 
 // What each provider's plan includes a month, and what it covered of the range's spend.
+// Tuist has two rows, its macOS minutes and its Linux minutes.
 function Included({ report: { included, totals } }: { report: OverviewReport }) {
   const github = totals.githubIncludedCost ?? 0;
   return (
     <Popover>
-      <PopoverTrigger className={TRIGGER}>Included minutes</PopoverTrigger>
+      <PopoverTrigger className={TRIGGER}>Included usage</PopoverTrigger>
       <PopoverContent
         align="end"
         className="grid w-[22rem] max-w-[calc(100vw-2rem)] gap-3 text-sm"
         data-testid="included-minutes"
       >
         <p className="text-muted-foreground">
-          Each month's first jobs run on the minutes your plans include, so they cost you nothing.
-          Spend leaves them out.
+          Each month's first jobs run on the minutes or credit your plans include, so they cost you
+          nothing. Spend leaves them out.
         </p>
         <table className="w-full text-right tabular-nums">
           <thead className="text-xs text-muted-foreground">
@@ -435,7 +436,7 @@ function Included({ report: { included, totals } }: { report: OverviewReport }) 
           </thead>
           <tbody className="divide-y divide-line-soft border-t border-line-soft">
             {included.map((p) => (
-              <tr key={p.provider} className="[&_td]:py-1.5 [&_td]:pl-3">
+              <tr key={`${p.provider}:${p.platforms}`} className="[&_td]:py-1.5 [&_td]:pl-3">
                 <th scope="row" className="py-1.5 text-left font-normal">
                   {providerStyle(p.provider).name}
                 </th>

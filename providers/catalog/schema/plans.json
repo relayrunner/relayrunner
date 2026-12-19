@@ -55,6 +55,18 @@
                     "type": "string",
                     "enum": ["x64", "arm", "mac", "win"]
                   }
+                },
+                "multipliers": {
+                  "description": "Systems whose minutes use it faster than `unit` counts, and by how much: `win: 2` for a Windows minute that uses twice its 2 vCPU minutes.",
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string",
+                    "enum": ["x64", "arm", "mac", "win"]
+                  },
+                  "additionalProperties": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
                 }
               },
               "additionalProperties": false

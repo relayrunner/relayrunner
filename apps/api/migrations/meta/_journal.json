@@ -1051,6 +1051,13 @@
       "when": 1797984000000,
       "tag": "20261223000000_provider_api_optional_base_url",
       "breakpoints": true
+    },
+    {
+      "idx": 150,
+      "version": "6",
+      "when": 1798070400000,
+      "tag": "20261224000000_provider_connection_plan",
+      "breakpoints": true
     }
   ]
 }

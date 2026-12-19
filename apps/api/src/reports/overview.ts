@@ -251,15 +251,21 @@ async function ranRows(db: Db, installationId: number, { from, to }: Window, now
 }
 
 /**
- * The rows between the start of `from`'s month and `from`, which used included minutes before the
- * range: the count of them starts there. None when `from` is the month's start.
+ * The rows from the start of `from`'s month up to `edge`, where the range's own rows start: the
+ * range before, and the jobs before both that used the month's included minutes first. Read as
+ * one span and cut at `edge`, so no row is read twice where two ranges meet.
  */
-async function leadRows(db: Db, installationId: number, from: number, now: number) {
+async function earlierRows(
+  db: Db,
+  installationId: number,
+  from: number,
+  edge: number,
+  now: number,
+) {
   const start = cycleStart(new Date(from)).getTime();
-  const to = Math.floor(from / HOUR_MS) * HOUR_MS;
-  if (start >= to) return [];
-  const rows = await ranRows(db, installationId, { from: start, to }, now);
-  return rows.filter((row) => row.at < to);
+  if (start >= edge) return [];
+  const rows = await ranRows(db, installationId, { from: start, to: edge }, now);
+  return rows.filter((row) => row.at < edge);
 }
 
 export async function overviewReport(
@@ -296,23 +302,29 @@ export async function overviewReport(
     ]);
     pools = loaded;
     const withPrior = window.prior.from >= reach;
-    const first = withPrior ? window.prior.from : window.from;
-    const [lead, priorRows, gap] = await Promise.all([
-      leadRows(db, installationId, first, now),
-      withPrior ? ranRows(db, installationId, window.prior, now) : [],
-      withPrior && window.prior.to < window.from
-        ? ranRows(db, installationId, { from: window.prior.to, to: window.from }, now)
-        : [],
-    ]);
-    // One count of included minutes, oldest rows first, from the first range's month on.
+    // The range's rows start at the hour (or UTC day, past the hourly rollup) its start is in.
+    const edge = rows.reduce(
+      (min, row) => Math.min(min, row.at),
+      Math.floor(window.from / HOUR_MS) * HOUR_MS,
+    );
+    const earlier = await earlierRows(
+      db,
+      installationId,
+      withPrior ? window.prior.from : window.from,
+      edge,
+      now,
+    );
+    const priorFrom = Math.floor(window.prior.from / HOUR_MS) * HOUR_MS;
+    const inPrior = (at: number) => withPrior && at >= priorFrom && at < window.prior.to;
+    // One count of included minutes, oldest rows first, from the first range's month on. Only the
+    // range before's rows add up to its totals; the rest only use included minutes.
     const count = counter(price, pools);
-    for (const row of byTime(lead)) count(row, row.at);
-    if (withPrior) {
-      const sums = emptySums();
-      for (const row of byTime(priorRows)) add(sums, row, count(row, row.at));
-      prior = totalsOf(sums);
+    const priorSums = emptySums();
+    for (const row of byTime(earlier)) {
+      const counted = count(row, row.at);
+      if (inPrior(row.at)) add(priorSums, row, counted);
     }
-    for (const row of byTime(gap)) count(row, row.at);
+    if (withPrior) prior = totalsOf(priorSums);
 
     for (const row of byTime(rows)) {
       const i = Math.min(

@@ -42,8 +42,11 @@ export interface UsageWindow {
 }
 
 export interface BillingAdapter {
-  /** One cheap read that proves the token works. Names the account when the provider says. */
-  verify(ctx: AdapterContext): Promise<{ accountName: string | null }>;
+  /**
+   * One cheap read that proves the token works. Names the account, and the plan it's on, when the
+   * provider says.
+   */
+  verify(ctx: AdapterContext): Promise<{ accountName: string | null; plan?: string | null }>;
   /** Jobs and daily totals in the window. */
   usage(ctx: AdapterContext, window: UsageWindow): Promise<Usage>;
 }

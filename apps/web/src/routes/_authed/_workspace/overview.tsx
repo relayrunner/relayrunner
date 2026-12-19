@@ -110,6 +110,11 @@ function OverviewPage() {
               range={range}
             />
           </SectionBoundary>
+          <p className="text-xs text-muted-foreground">
+            * Spend is an estimate. It prices each job at its provider's list price and takes off
+            the minutes or credit that provider's plan includes each month, so your bills may
+            differ.
+          </p>
         </div>
       )}
     </section>

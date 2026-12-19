@@ -282,6 +282,68 @@ describe("overview", () => {
     },
   );
 
+  // Needs a few hours of this month before the range.
+  test.skipIf(Date.now() - cycleStart(new Date()).getTime() < 6 * HOUR_MS)(
+    "counts the hour where the range before ends once",
+    async () => {
+      const installationId = 8415;
+      const { db, cookie } = await setUp("overview-included-edge", installationId, 816);
+      await db
+        .insert(schema.actionsBilling)
+        .values({ installationId, plan: "free", checkedAt: new Date() });
+      // The range starts half an hour into an hour, so that hour's row is in both ranges' reads.
+      const hour = Math.floor(Date.now() / HOUR_MS) * HOUR_MS - 2 * HOUR_MS;
+      const from = hour + 30 * 60_000;
+      const job = (completed: number, costMicros: number) => ({
+        ...timing(installationId, { repositoryId: 816, costMicros }),
+        queuedAt: new Date(completed - 130_000),
+        startedAt: new Date(completed - 120_000),
+        completedAt: new Date(completed),
+      });
+      await db.insert(schema.jobTiming).values(job(hour + 40 * 60_000, 10_000_000));
+      await db.insert(schema.jobTiming).values(job(hour + 70 * 60_000, 4_000_000));
+      // Built into hour rows, which a read takes whole.
+      await db.insert(schema.jobRollupState).values({
+        installationId,
+        builtThrough: new Date(utcDay(hour)),
+        detailBuiltThrough: new Date(utcDay(hour)),
+      });
+      while (await runJobRollup(db, installationId, Date.now()));
+
+      const res = await testing.call(
+        env,
+        `/overview?from=${from}&to=${Date.now()}&origin=${from}`,
+        cookie,
+      );
+      const report = (await res.json()) as OverviewReport;
+      // $12 of GitHub Free's minutes cover the first $10 and $2 of the next $4.
+      expect(report.totals).toMatchObject({ jobs: 2, cost: 2, includedCost: 12 });
+    },
+  );
+
+  test("counts Tuist's macOS and Linux minutes apart", async () => {
+    const installationId = 8416;
+    const { db, cookie } = await setUp("overview-included-tuist", installationId, 817);
+    for (const labels of [["tuist-macos"], ["tuist-linux"]])
+      await db.insert(schema.jobTiming).values(
+        timing(installationId, {
+          repositoryId: 817,
+          labels,
+          usageType: 2,
+          provider: "tuist",
+          costMicros: 100_000,
+        }),
+      );
+
+    const res = await testing.call(env, "/overview?days=7", cookie);
+    const report = (await res.json()) as OverviewReport;
+    expect(report.totals).toMatchObject({ cost: 0, includedCost: 0.2 });
+    expect(report.included).toEqual([
+      expect.objectContaining({ provider: "tuist", minutes: 100, platforms: ["mac"], cost: 0.1 }),
+      expect.objectContaining({ provider: "tuist", minutes: 2500, platforms: ["x64", "arm"] }),
+    ]);
+  });
+
   test("is behind the overview flag", async () => {
     const { cookie } = await setUp("overview-off", 8411, 812);
     const res = await testing.call({ ...env, FLAGS_ALL_ON: undefined }, "/overview", cookie);

@@ -31,6 +31,8 @@ export interface Allowance {
   unit?: "minute" | "vcpu" | "price";
   /** The systems it covers, when not every one. */
   platforms?: readonly Platform[];
+  /** Systems whose minutes use it faster than `unit` counts, and by how much. */
+  multipliers?: Partial<Record<Platform, number>>;
 }
 
 export interface ProviderPlan {

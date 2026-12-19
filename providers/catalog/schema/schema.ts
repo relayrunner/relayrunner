@@ -228,6 +228,12 @@ const Allowance = z
       .array(platform)
       .optional()
       .describe("The systems it covers, when not every one. Jobs on others don't use it."),
+    multipliers: z
+      .partialRecord(platform, z.number().positive())
+      .optional()
+      .describe(
+        "Systems whose minutes use it faster than `unit` counts, and by how much: `win: 2` for a Windows minute that uses twice its 2 vCPU minutes.",
+      ),
   })
   .strict()
   .refine((a) => (a.minutes === undefined) !== (a.usd === undefined), {
