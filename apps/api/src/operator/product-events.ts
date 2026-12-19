@@ -28,6 +28,8 @@ const MACHINE_ARRIVALS = ["machine.enrolled", "machine.connected"];
 
 export type ProductEvent = {
   event: string;
+  /** Set for an event that must not count twice if it's sent again. */
+  uuid?: string;
   distinct_id: string;
   timestamp: string;
   properties: Record<string, unknown>;
@@ -38,14 +40,14 @@ export type ProductEvent = {
  * (one per workspace): PostHog drops the group from personless events, so without one a job routed
  * to GitHub would belong to no workspace.
  */
-const workspaceActor = (workspaceId: string) => `workspace:${workspaceId}`;
+export const workspaceActor = (workspaceId: string) => `workspace:${workspaceId}`;
 
 /**
  * The properties every server event carries, putting it in its workspace's group. None is
  * personless (`$process_person_profile: false`): PostHog drops the group from personless events,
  * and discards a personless `$groupidentify` outright.
  */
-function base(workspaceId: string | null) {
+export function base(workspaceId: string | null) {
   return {
     app: "api",
     ...(workspaceId ? { $groups: { workspace: workspaceId } } : {}),
@@ -390,7 +392,7 @@ export async function sendUninstallEvent(
 }
 
 /** Posts a batch to PostHog. Throws when PostHog refuses it. */
-async function postBatch(token: string, batch: ProductEvent[], fetcher: typeof fetch) {
+export async function postBatch(token: string, batch: ProductEvent[], fetcher: typeof fetch) {
   const response = await fetcher(POSTHOG_BATCH_URL, {
     method: "POST",
     headers: { "content-type": "application/json" },

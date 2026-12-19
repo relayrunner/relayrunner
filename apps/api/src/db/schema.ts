@@ -933,6 +933,9 @@ export const jobRollupState = sqliteTable("job_rollup_state", {
   // UTC days before built_through whose jobs changed after they were built (a late `completed`, a
   // receipt, an import, a runner claimed), as day-start epoch ms: built again one per run.
   dirtyDays: text("dirty_days", { mode: "json" }).$type<number[]>().notNull().default([]),
+  // Every hour before this went to PostHog as routed_usage events (src/operator/routed-usage-events.ts).
+  // Null until the first send, which starts at the installation's oldest hour.
+  usageSentThrough: integer("usage_sent_through", { mode: "timestamp_ms" }),
   ...timestamps,
 });
 
