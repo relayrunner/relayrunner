@@ -5,7 +5,8 @@
  * (src/ingest/job-histogram.ts).
  *
  * Each installation's rows are built by its `job-rollup` installation task, queued hourly by
- * enqueueJobRollups, and queued again at once by a run that is still catching up (jobRollupTask).
+ * enqueueJobRollups, and queued again a minute later by a run that is still backfilling
+ * (jobRollupTask).
  * A run does at most this much, so it stays small however long an installation waited:
  *
  * 1. Builds forward from built_through. Behind today, that is one whole UTC day (a new installation
@@ -54,6 +55,10 @@ export const JOB_ROLLUP_DIRTY_HOUR = 2;
 export const JOB_ROLLUP_HOURLY_DAYS = 90;
 // Queued tasks are spread over this many seconds, as signals' are.
 const SPREAD_SECONDS = 20 * 60;
+// While an installation backfills, the next day waits this long, so the backfill of every
+// installation at once (after a deploy) reads job_timing over about an hour instead of in a burst
+// that holds up webhook writes. D1 runs one query at a time.
+const CATCH_UP_DELAY_SECONDS = 60;
 // Statements per D1 batch. Each row's statement binds about 30 values, under D1's 100 per statement.
 const BATCH = 50;
 
@@ -417,8 +422,8 @@ export async function jobRollupFlush(
 
 /**
  * One run of an installation's rollup: builds forward from built_through (a day at a time while
- * behind today), builds one dirty day again, and compacts one old day. Returns whether there's
- * more to catch up on: days before today still to build, or dirty days left.
+ * behind today), builds one dirty day again, and compacts one old day. Returns whether days
+ * before today are still to build. Dirty days wait for the hourly runs.
  */
 export async function runJobRollup(
   db: Db,
@@ -493,17 +498,20 @@ export async function runJobRollup(
   }
 
   await compactJobRollup(db, installationId, now);
-  return built < today || dirty.length > 1;
+  return built < today;
 }
 
 /**
- * The `job-rollup` installation task. A run that is still catching up queues the next one right
- * away instead of waiting for the hourly cron, so a new installation's 61-day backfill takes
- * minutes, while each run still builds at most a day or two.
+ * The `job-rollup` installation task. A run that is still backfilling queues the next one
+ * CATCH_UP_DELAY_SECONDS later instead of waiting for the hourly cron, so a new installation's
+ * 61-day backfill takes about an hour, a day per run.
  */
 export async function jobRollupTask(env: Env, installationId: number) {
   if (await runJobRollup(createDb(env.DB), installationId))
-    await enqueueInstallationTasks(env, [{ kind: "job-rollup", installationId }]);
+    await env.INSTALLATION_TASKS.send(
+      { kind: "job-rollup", installationId },
+      { delaySeconds: CATCH_UP_DELAY_SECONDS },
+    );
 }
 
 /**

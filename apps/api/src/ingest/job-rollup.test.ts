@@ -11,6 +11,7 @@ import { markJobDirty, markRecentDaysDirty, oldestRollupDay } from "./job-rollup
 import {
   compactJobRollup,
   JOB_ROLLUP_HOURLY_DAYS,
+  jobRollupTask,
   rebuildJobRollup,
   runJobRollup,
 } from "./job-rollup.ts";
@@ -249,6 +250,29 @@ describe("job rollup", () => {
       today - 2 * DAY_MS,
       today - DAY_MS,
     ]);
+  });
+
+  test("a backfilling run queues the next a minute later, and a caught-up one doesn't", async () => {
+    const ws = await workspace();
+    const sent: [unknown, unknown][] = [];
+    const queued = {
+      ...env,
+      INSTALLATION_TASKS: {
+        send: async (body: unknown, options: unknown) => sent.push([body, options]),
+      },
+    } as unknown as Env;
+    await jobRollupTask(queued, ws.installationId);
+    expect(sent).toEqual([
+      [{ kind: "job-rollup", installationId: ws.installationId }, { delaySeconds: 60 }],
+    ]);
+    const db = createDb(env.DB);
+    await db
+      .update(schema.jobRollupState)
+      .set({ builtThrough: new Date(utcDay(Date.now())) })
+      .where(sql`installation_id = ${ws.installationId}`);
+    sent.length = 0;
+    await jobRollupTask(queued, ws.installationId);
+    expect(sent).toEqual([]);
   });
 
   test("moves days past the hourly window to job_rollup_day", async () => {
