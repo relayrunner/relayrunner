@@ -191,6 +191,8 @@ export function Signals({ signals, range }: { signals: SignalsReport | null } & 
   );
 }
 
+// The jobs and `cost`, the range's spend, are at list price: included minutes cover whichever jobs
+// ran first in a month, which says nothing about the job.
 export function TopJobs({ jobs, cost, range }: { jobs: OverviewJob[]; cost: number } & Period) {
   const shown = jobs.filter((j) => j.cost > 0);
   const share = cost ? shown.reduce((sum, j) => sum + j.cost, 0) / cost : 0;

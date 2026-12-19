@@ -104,7 +104,11 @@ function OverviewPage() {
             </SectionBoundary>
           </div>
           <SectionBoundary>
-            <TopJobs jobs={report.jobs} cost={report.totals.cost} range={range} />
+            <TopJobs
+              jobs={report.jobs}
+              cost={report.totals.cost + report.totals.includedCost}
+              range={range}
+            />
           </SectionBoundary>
         </div>
       )}

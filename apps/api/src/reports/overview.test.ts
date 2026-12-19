@@ -3,6 +3,7 @@ import { BASE_BOOK } from "@relayrunner/providers";
 import { beforeAll, describe, expect, test } from "vitest";
 import { sql } from "drizzle-orm";
 import { createDb, schema } from "../db/index.ts";
+import { cycleStart } from "../providers/minutes/actions-billing.ts";
 import type { Env } from "../env.ts";
 import { histogramOf, histogramPercentile } from "../ingest/job-histogram.ts";
 import { runJobRollup } from "../ingest/job-rollup.ts";
@@ -123,8 +124,12 @@ describe("overview", () => {
       waitP50Ms: median(10_000),
       minutes: 12,
     });
-    expect(report.totals.cost).toBeCloseTo(0.036 + imported + 0.008, 2);
+    // Blacksmith's included minutes cover its job; the account's GitHub plan isn't known.
+    expect(report.totals.cost).toBeCloseTo(0.036 + imported, 2);
+    expect(report.totals.includedCost).toBeCloseTo(0.008, 2);
     expect(report.totals.githubCost).toBeCloseTo(0.036 + imported + 2 * linux4, 2);
+    expect(report.totals.githubIncludedCost).toBe(0);
+    expect(report.included).toEqual([{ provider: "blacksmith", minutes: 3000, cost: 0.01 }]);
     // Nothing ran in the week before.
     expect(report.prior).toMatchObject({ jobs: 0, cost: 0, runP50Ms: null, githubCost: null });
 
@@ -213,6 +218,65 @@ describe("overview", () => {
     await db.run(sql`delete from job_timing where installation_id = ${installationId}`);
     expect(await read()).toEqual(dirty);
   });
+
+  test("takes GitHub's included minutes off what its jobs cost, on both lines", async () => {
+    const installationId = 8413;
+    const { db, cookie } = await setUp("overview-included", installationId, 814);
+    // GitHub Free includes 2,000 minutes a month: $12 of ubuntu-latest.
+    await db
+      .insert(schema.actionsBilling)
+      .values({ installationId, plan: "free", checkedAt: new Date() });
+    for (const costMicros of [10_000_000, 4_000_000])
+      await db
+        .insert(schema.jobTiming)
+        .values(timing(installationId, { repositoryId: 814, costMicros }));
+
+    const res = await testing.call(env, "/overview?days=7", cookie);
+    const report = (await res.json()) as OverviewReport;
+    expect(report.totals).toMatchObject({
+      cost: 2,
+      includedCost: 12,
+      comparedCost: 2,
+      githubCost: 2,
+      githubIncludedCost: 12,
+    });
+    expect(report.providers).toEqual([
+      expect.objectContaining({ provider: "github", cost: 2, includedCost: 12 }),
+    ]);
+    expect(report.included).toEqual([{ provider: "github", minutes: 2000, cost: 12 }]);
+    // The top jobs stay at list price.
+    expect(report.jobs[0]!.cost).toBe(14);
+  });
+
+  // Needs a few hours of this month before the range.
+  test.skipIf(Date.now() - cycleStart(new Date()).getTime() < 6 * HOUR_MS)(
+    "counts the minutes jobs used earlier in the month, before the range",
+    async () => {
+      const installationId = 8414;
+      const { db, cookie } = await setUp("overview-included-lead", installationId, 815);
+      await db
+        .insert(schema.actionsBilling)
+        .values({ installationId, plan: "free", checkedAt: new Date() });
+      const from = Math.floor(Date.now() / HOUR_MS) * HOUR_MS - HOUR_MS;
+      const job = (completed: number, costMicros: number) => ({
+        ...timing(installationId, { repositoryId: 815, costMicros }),
+        queuedAt: new Date(completed - 130_000),
+        startedAt: new Date(completed - 120_000),
+        completedAt: new Date(completed),
+      });
+      // Three hours before the range, out of the range before it too.
+      await db.insert(schema.jobTiming).values(job(from - 3 * HOUR_MS, 10_000_000));
+      await db.insert(schema.jobTiming).values(job(from + 60_000, 4_000_000));
+
+      const res = await testing.call(
+        env,
+        `/overview?from=${from}&to=${Date.now()}&origin=${from}`,
+        cookie,
+      );
+      const report = (await res.json()) as OverviewReport;
+      expect(report.totals).toMatchObject({ jobs: 1, cost: 2, includedCost: 2 });
+    },
+  );
 
   test("is behind the overview flag", async () => {
     const { cookie } = await setUp("overview-off", 8411, 812);
