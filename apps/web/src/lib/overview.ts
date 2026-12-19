@@ -7,13 +7,15 @@ import { startOfDay } from "./time-zone";
 
 /**
  * The page's own report, a bar a day from the reader's midnight (a week past a month), with the
- * signals beside it. The page works without the signals.
+ * signals beside it. The page works without the signals. `workspaceId` is another workspace an
+ * operator picked (GET /api/admin/workspaces/:id/overview); without it, the signed-in workspace's.
  */
-export async function getOverview(range: TimeRange) {
+export async function getOverview(range: TimeRange, workspaceId?: string) {
   const origin = String(startOfDay(resolveRange(range).from));
+  const base = workspaceId ? `/admin/workspaces/${encodeURIComponent(workspaceId)}` : "";
   const [report, signals] = await Promise.all([
-    api<OverviewReport>(`/overview?${reportQuery(range, { origin })}`),
-    getSignals(range).catch(() => null),
+    api<OverviewReport>(`${base}/overview?${reportQuery(range, { origin })}`),
+    getSignals(range, {}, base).catch(() => null),
   ]);
   return { report, signals };
 }

@@ -1,5 +1,6 @@
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import type { AppEnv } from "../app.ts";
+import type { schema } from "../db/index.ts";
 import { requireFlag } from "../flags.ts";
 import { requireUser } from "../middleware/session.ts";
 import { requireWorkspace } from "../middleware/workspace.ts";
@@ -18,11 +19,16 @@ export const overviewRoutes = new Hono<AppEnv>().get(
   requireUser,
   requireWorkspace,
   requireFlag("overview"),
-  async (c) => {
-    const query = c.req.query();
-    const window = requireWindow(query, RANGE);
-    const buckets = chartBuckets(window, query.origin);
-    const { id, installationId } = c.var.workspace;
-    return c.json(await overviewReport(c.var.db, id, installationId, window, buckets));
-  },
+  (c) => overviewResponse(c, c.var.workspace),
 );
+
+/** `workspace`'s report for the request's query, also served to the admin routes (admin.ts). */
+export async function overviewResponse(
+  c: Context<AppEnv>,
+  { id, installationId }: Pick<typeof schema.workspace.$inferSelect, "id" | "installationId">,
+) {
+  const query = c.req.query();
+  const window = requireWindow(query, RANGE);
+  const buckets = chartBuckets(window, query.origin);
+  return c.json(await overviewReport(c.var.db, id, installationId, window, buckets));
+}
