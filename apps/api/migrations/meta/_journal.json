@@ -1065,6 +1065,13 @@
       "when": 1798156800000,
       "tag": "20261225000000_auto_top_up",
       "breakpoints": true
+    },
+    {
+      "idx": 152,
+      "version": "6",
+      "when": 1798243200000,
+      "tag": "20261226000000_auto_top_up_attempt",
+      "breakpoints": true
     }
   ]
 }

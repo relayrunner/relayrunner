@@ -2881,9 +2881,13 @@ export const autoTopUp = sqliteTable("auto_top_up", {
   cardLast4: text("card_last4"),
   cardExpMonth: integer("card_exp_month"),
   cardExpYear: integer("card_exp_year"),
-  // Only one refill at a time: set while a charge is in flight, and treated as free once passed,
-  // so a Worker that dies mid-charge doesn't stop refills for good.
+  // Only one refill at a time. A refill sets all three when it takes the lock and clears them only
+  // once its charge has a known outcome, and only if the attempt is still its own. A lock that
+  // passes with an attempt still set means the outcome was never seen: the next check finds that
+  // attempt's PaymentIntent on Stripe (metadata attempt_id) before anything is charged again.
   chargingUntil: integer("charging_until", { mode: "timestamp_ms" }),
+  chargingAttemptId: text("charging_attempt_id"),
+  chargingStartedAt: integer("charging_started_at", { mode: "timestamp_ms" }),
   // Why the last refill didn't go through, which turned auto top-up off: "declined" or
   // "action_required" (the bank asked to authenticate). Cleared when it's turned on again.
   failure: text("failure", { enum: ["declined", "action_required"] }),
