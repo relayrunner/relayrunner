@@ -3,10 +3,12 @@
 // APIs, so they stay out of the dashboard's and site's bundles.
 import type { ProviderAdapter } from "@relayrunner/provider-adapter";
 
+import groundbox from "./groundbox/adapter.ts";
 import mock from "./mock/adapter.ts";
 
 /** Each provider's adapter, by its folder's name: how RelayRunner starts compute there. */
 export const ADAPTERS = {
+  groundbox,
   mock,
 } as const satisfies Record<string, ProviderAdapter<never>>;
 export type AdapterId = keyof typeof ADAPTERS;
