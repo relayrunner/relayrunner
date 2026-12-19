@@ -1,20 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { Env } from "../env.ts";
 import type { SandboxSpec } from "./adapter.ts";
+import { startAnswer } from "@relayrunner/provider-adapter/api";
 import {
-  apiError,
-  cancelRunner,
   customerId,
   LEASE_ID,
-  leaseCancelled,
+  leaseFor,
   newRequestId,
   providerApiConfig,
-  runnerStatus,
-  runnerUsage,
-  startBody,
-  startOutcome,
-  startRunner,
-  type ProviderApiAccount,
+  sandboxFailure,
 } from "./provider-api.ts";
 
 const spec: SandboxSpec = {
@@ -30,30 +24,6 @@ const spec: SandboxSpec = {
   runId: 99,
   runAttempt: 2,
 };
-
-const account: ProviderApiAccount = {
-  provider: "mock",
-  baseUrl: "https://mock.example.com/v1",
-  key: "sk_test",
-  customer: "cus_abc",
-};
-
-type Call = { url: string; init: RequestInit };
-
-function fake(...answers: (Response | Error)[]) {
-  const calls: Call[] = [];
-  const fetcher = (async (url: string, init: RequestInit) => {
-    calls.push({ url, init });
-    const next = answers.shift();
-    if (!next) throw new Error("no more answers");
-    if (next instanceof Error) throw next;
-    return next;
-  }) as unknown as typeof fetch;
-  return { calls, fetcher };
-}
-
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 describe("providerApiConfig", () => {
   it("needs an HTTPS URL and a key", () => {
@@ -90,208 +60,52 @@ describe("newRequestId", () => {
   });
 });
 
-describe("startBody", () => {
-  it("sends the shape and the GitHub runner, never rates or a billing object", () => {
-    const body = startBody(
+describe("leaseFor", () => {
+  it("leases the job's size and runner, with the expiry and max runtime", () => {
+    const lease = leaseFor(
       { ...spec, runnerName: "relayrunner-mock-abc" },
       "lse-1",
       "cus-abc",
       Date.parse("2026-12-11T00:00:00Z"),
     );
-    expect(body).toEqual({
-      lease_id: "lse-1",
+    expect(lease).toEqual({
+      leaseId: "lse-1",
       customer: "cus-abc",
-      shape: { os: "linux", arch: "x64", cpus: 4, memory_gib: 8 },
+      shape: { os: "linux", arch: "x64", cpus: 4, memoryGib: 8 },
       github: {
         repository: "acme/api",
-        workflow_run_id: 99,
-        run_attempt: 2,
-        workflow_job_id: 7,
-        runner_name: "relayrunner-mock-abc",
-        jit_config: "jit-secret",
+        workflowRunId: 99,
+        runAttempt: 2,
+        workflowJobId: 7,
+        runnerName: "relayrunner-mock-abc",
+        jitConfig: "jit-secret",
       },
-      expires_at: "2026-12-11T00:05:00.000Z",
-      max_runtime_seconds: 3600,
+      expiresAt: "2026-12-11T00:05:00.000Z",
+      maxRuntimeSeconds: 3600,
     });
   });
 });
 
-const accepted = (over: Record<string, unknown> = {}) => ({
-  lease_id: "lse-1",
-  customer: "cus-abc",
-  status: "starting",
-  provider_ref: "vm_1",
-  accepted_at: "2026-12-16T00:00:01Z",
-  ...over,
-});
-
-describe("startOutcome", () => {
-  it("accepts a 202 without a rate: the lease is priced before the provider is asked", () => {
-    expect(startOutcome(202, accepted())).toEqual({
-      ok: true,
-      providerRef: "vm_1",
-      acceptedAt: "2026-12-16T00:00:01Z",
-    });
-    // A provider still on the earlier draft may name rates: they're ignored.
-    const older = accepted({ rates: [{ item: "machine", rate: "other", allocated: "1" }] });
-    expect(startOutcome(202, older)).toMatchObject({ ok: true });
-  });
-
+describe("sandboxFailure", () => {
   it.each([
-    [202, accepted(), { ok: true, providerRef: "vm_1" }],
-    [202, null, { ok: true, providerRef: null, acceptedAt: null }],
-    [503, { error: { code: "unavailable", outcome: "failed" } }, { ok: false, reason: "full" }],
-    [429, null, { ok: false, reason: "full" }],
-    [422, { error: { code: "unsupported", outcome: "failed" } }, { ok: false, reason: "error" }],
-    [402, { error: { code: "quota_exceeded", outcome: "failed" } }, { ok: false, reason: "error" }],
-    [401, null, { ok: false, reason: "auth" }],
-    [403, { error: { code: "forbidden", outcome: "failed" } }, { ok: false, reason: "auth" }],
-    [500, null, { ok: false, reason: "error" }],
-  ])("maps %i", (status, body, expected) => {
-    expect(startOutcome(status, body)).toMatchObject(expected);
+    [503, { error: { code: "unavailable", outcome: "failed" } }, "full"],
+    [429, null, "full"],
+    [422, { error: { code: "unsupported", outcome: "failed" } }, "error"],
+    [402, { error: { code: "quota_exceeded", outcome: "failed" } }, "error"],
+    [401, null, "auth"],
+    [403, { error: { code: "forbidden", outcome: "failed" } }, "auth"],
+    [500, null, "error"],
+  ])("maps %i", (status, body, reason) => {
+    const result = startAnswer(status, body);
+    if (result.ok) throw new Error("accepted");
+    expect(sandboxFailure(result)).toMatchObject({ ok: false, reason });
   });
 
-  it("names the provider's detail code, else its code", () => {
-    const detail = startOutcome(422, {
-      error: { code: "unsupported", outcome: "failed", detail_code: "image_unavailable" },
+  it("reads an unanswered start as an error", () => {
+    expect(sandboxFailure({ ok: false, refusal: null, message: "no answer" })).toEqual({
+      ok: false,
+      reason: "error",
+      message: "no answer",
     });
-    expect(!detail.ok && detail.message).toContain("image_unavailable");
-  });
-});
-
-describe("apiError", () => {
-  it("reads the contract's error, and an unknown or missing one as provider_error/unknown", () => {
-    expect(
-      apiError(409, {
-        error: {
-          code: "conflict",
-          outcome: "failed",
-          detail_code: "lease_cancelled",
-          retry_after_seconds: 5,
-        },
-      }),
-    ).toEqual({
-      code: "conflict",
-      outcome: "failed",
-      detailCode: "lease_cancelled",
-      retryAfterSeconds: 5,
-    });
-    expect(apiError(500, { error: { code: "made_up", outcome: "failed" } })).toMatchObject({
-      code: "provider_error",
-      outcome: "unknown",
-    });
-    expect(apiError(502, "<html>")).toMatchObject({ code: "provider_error", outcome: "unknown" });
-  });
-
-  it("knows a lease the provider already cancelled", () => {
-    const body = { error: { code: "conflict", outcome: "failed", detail_code: "lease_cancelled" } };
-    expect(leaseCancelled({ status: 409, body })).toBe(true);
-    expect(leaseCancelled({ status: 409, body: { error: { code: "conflict" } } })).toBe(false);
-    expect(leaseCancelled(null)).toBe(false);
-  });
-});
-
-describe("startRunner", () => {
-  it("sends the key and the request id as the idempotency key", async () => {
-    const { calls, fetcher } = fake(json(202, accepted()));
-    const result = await startRunner(account, spec, { fetcher, requestId: "req_1" });
-    expect(result.outcome).toEqual({
-      ok: true,
-      providerRef: "vm_1",
-      acceptedAt: "2026-12-16T00:00:01Z",
-    });
-    expect(calls[0].url).toBe("https://mock.example.com/v1/runners");
-    const headers = calls[0].init.headers as Record<string, string>;
-    expect(headers.authorization).toBe("Bearer sk_test");
-    expect(headers["idempotency-key"]).toBe("req_1");
-    expect(JSON.parse(String(calls[0].init.body)).lease_id).toBe("req_1");
-  });
-
-  it("retries once with the same request id when the first try drops", async () => {
-    const { calls, fetcher } = fake(new Error("reset"), json(202, accepted()));
-    const result = await startRunner(account, spec, { fetcher, requestId: "req_1" });
-    expect(result.outcome.ok).toBe(true);
-    expect(calls).toHaveLength(2);
-    expect(calls.map((c) => (c.init.headers as Record<string, string>)["idempotency-key"])).toEqual(
-      ["req_1", "req_1"],
-    );
-  });
-
-  it("gives up after two failed tries", async () => {
-    const { calls, fetcher } = fake(new Error("reset"), new Error("reset"), json(202, {}));
-    const result = await startRunner(account, spec, { fetcher });
-    expect(result.outcome).toMatchObject({ ok: false, reason: "error" });
-    expect(calls).toHaveLength(2);
-  });
-
-  it("doesn't retry an answer, only a failed call", async () => {
-    const { calls, fetcher } = fake(json(429, {}));
-    const result = await startRunner(account, spec, { fetcher });
-    expect(result.outcome).toMatchObject({ ok: false, reason: "full" });
-    expect(calls).toHaveLength(1);
-  });
-
-  it("doesn't retry once the budget is spent", async () => {
-    let t = 0;
-    const { calls, fetcher } = fake(new Error("timeout"), json(202, accepted()));
-    const slow = (async (url: string, init: RequestInit) => {
-      t += 10_000;
-      return fetcher(url, init);
-    }) as unknown as typeof fetch;
-    const result = await startRunner(account, spec, { fetcher: slow, now: () => t });
-    expect(result.outcome.ok).toBe(false);
-    expect(calls).toHaveLength(1);
-  });
-});
-
-describe("reads and cancel", () => {
-  it("reads status, treating 404 as unknown", async () => {
-    const { fetcher } = fake(json(200, { status: "running" }), json(404, {}));
-    expect(await runnerStatus(account, "req_1", fetcher)).toBe("running");
-    expect(await runnerStatus(account, "req_1", fetcher)).toBe("unknown");
-  });
-
-  it("cancels with the reason in the query, and tells a cancel from a runner it has no record of", async () => {
-    const { calls, fetcher } = fake(json(200, {}), json(404, {}), json(500, {}));
-    expect(await cancelRunner(account, "req_1", "not_online", fetcher)).toBe("cancelled");
-    expect(await cancelRunner(account, "req_1", "job_taken", fetcher)).toBe("unknown");
-    expect(await cancelRunner(account, "req_1", "job_taken", fetcher)).toBe(false);
-    expect(calls[0].init.method).toBe("DELETE");
-    expect(calls[0].url).toBe("https://mock.example.com/v1/runners/req_1?reason=not_online");
-    expect(calls[0].init.body).toBeUndefined();
-    expect(calls).toHaveLength(3);
-  });
-
-  it("calls paths under the base URL as given, without adding /v1", async () => {
-    const { calls, fetcher } = fake(json(200, { status: "running" }));
-    await runnerStatus({ ...account, baseUrl: "https://mock.example.com/rr" }, "req_1", fetcher);
-    expect(calls[0].url).toBe("https://mock.example.com/rr/runners/req_1");
-  });
-
-  it("reads usage", async () => {
-    const usage = {
-      lease_id: "req_1",
-      status: "final",
-      lines: [{ item: "machine", quantity: "384", unit: "machine_second" }],
-    };
-    const { calls, fetcher } = fake(
-      json(200, usage),
-      json(404, {}),
-      json(200, { status: "final" }),
-    );
-    expect(await runnerUsage(account, "req_1", fetcher)).toEqual(usage);
-    expect(await runnerUsage(account, "req_1", fetcher)).toBe(null);
-    expect(await runnerUsage(account, "req_1", fetcher)).toBe(null);
-    expect(calls[0].url).toBe("https://mock.example.com/v1/runners/req_1/usage");
-  });
-
-  it("ignores an answer body over 64 KB", async () => {
-    const big = JSON.stringify({
-      status: "final",
-      lines: [],
-      pad: "x".repeat(70_000),
-    });
-    const { fetcher } = fake(new Response(big, { status: 200 }));
-    expect(await runnerUsage(account, "req_1", fetcher)).toBe(null);
   });
 });

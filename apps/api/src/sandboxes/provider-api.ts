@@ -7,7 +7,8 @@
 // vars stand in until the console has them. The Router asks for the runner during the pick
 // (src/routing/api-provider-pick.ts) and a ProviderRunner watches it after
 // (src/durable-objects/provider-runner.ts), charging a runner that took its job from its final usage
-// (src/receipts.ts).
+// (src/receipts.ts). Both call the provider through its adapter (src/sandboxes/provider-adapters.ts);
+// the HTTP calls themselves are apiAdapter in providers/adapter.
 import {
   cheapestFit,
   type MachinePrice,
@@ -24,12 +25,28 @@ import {
 } from "../providers/connections/provider-api-config.ts";
 import { errorMessage } from "../errors.ts";
 import { readStoredPriceFiles, storedApiTerms } from "../providers/prices/listed-prices.ts";
+import {
+  type AdapterContext,
+  type Lease,
+  leaseCancelled,
+  type StartResult,
+} from "@relayrunner/provider-adapter";
+import { apiAdapter } from "@relayrunner/provider-adapter/api";
 import type { SandboxAdapter, SandboxFailure, SandboxSpec } from "./adapter.ts";
 
-// Answer POST /runners within this long, a retry included.
-export const START_BUDGET_MS = 10_000;
-// Status, cancel and usage reads.
-const READ_TIMEOUT_MS = 10_000;
+export type {
+  CancelReason,
+  LeaseStatus as RunnerStatus,
+  Usage as RunnerUsage,
+  UsageLine,
+} from "@relayrunner/provider-adapter";
+
+/** What every adapter call gets: the Worker's fetch and clock. */
+export const adapterContext = (): AdapterContext => ({
+  fetch: (input, init) => fetch(input, init),
+  now: Date.now,
+});
+
 // How long the provider may wait before starting the runner: a JIT config is only good for a bit.
 const EXPIRES_MS = 5 * 60_000;
 
@@ -108,310 +125,50 @@ export const LEASE_ID = /^lse-[0-9a-hjkmnp-tv-z]{26}$/;
  */
 export const newRequestId = (now = Date.now()) => `lse-${ulid(now)}`;
 
-/** The body of POST /runners for one job. */
-export function startBody(
+/** A job's lease, as every adapter takes it (@relayrunner/provider-adapter). */
+export function leaseFor(
   spec: SandboxSpec,
   requestId: string,
   customer: string,
   now = Date.now(),
-) {
+): Lease {
   return {
-    lease_id: requestId,
+    leaseId: requestId,
     customer,
+    // Every relay asks for Linux x64 today; os/arch from the job come with #538.
     shape: {
-      // Every relay asks for Linux x64 today; os/arch from the job come with #538.
       os: "linux",
       arch: "x64",
       cpus: spec.cpus,
-      memory_gib: Math.round(spec.memoryMiB / 1024),
+      memoryGib: Math.round(spec.memoryMiB / 1024),
     },
     github: {
       repository: spec.repo,
-      ...(spec.runId !== undefined && { workflow_run_id: spec.runId }),
-      ...(spec.runAttempt !== undefined && { run_attempt: spec.runAttempt }),
-      ...(spec.jobId ? { workflow_job_id: spec.jobId } : {}),
-      ...(spec.runnerName && { runner_name: spec.runnerName }),
-      jit_config: spec.jitConfig,
+      ...(spec.runId !== undefined && { workflowRunId: spec.runId }),
+      ...(spec.runAttempt !== undefined && { runAttempt: spec.runAttempt }),
+      ...(spec.jobId ? { workflowJobId: spec.jobId } : {}),
+      ...(spec.runnerName && { runnerName: spec.runnerName }),
+      jitConfig: spec.jitConfig,
     },
-    expires_at: new Date(now + EXPIRES_MS).toISOString(),
-    max_runtime_seconds: Math.floor(spec.timeoutMs / 1000),
+    expiresAt: new Date(now + EXPIRES_MS).toISOString(),
+    maxRuntimeSeconds: Math.floor(spec.timeoutMs / 1000),
   };
 }
 
-type Fetch = typeof fetch;
-
-// The most of a provider's answer RelayRunner reads: every answer in the guide is a few hundred
-// bytes, and a larger one is cut off (and then fails to parse) rather than held in memory.
-const MAX_BODY_BYTES = 64 * 1024;
-
-async function boundedText(response: Response, max: number) {
-  if (!response.body) return "";
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  while (size <= max) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    size += value.byteLength;
-  }
-  if (size > max) {
-    await reader.cancel().catch(() => undefined);
-    return "";
-  }
-  const bytes = new Uint8Array(size);
-  let at = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, at);
-    at += chunk.byteLength;
-  }
-  return new TextDecoder().decode(bytes);
-}
-
-// The contract's error codes (closed: a new one needs v2). outcome failed: nothing started and
-// nothing is billed; unknown: something may have started.
-const ERROR_CODES = new Set([
-  "invalid_request",
-  "unauthenticated",
-  "forbidden",
-  "not_found",
-  "conflict",
-  "unsupported",
-  "quota_exceeded",
-  "rate_limited",
-  "unavailable",
-  "timeout",
-  "provider_error",
-]);
-
-export interface ApiError {
-  code: string;
-  outcome: "failed" | "unknown";
-  detailCode: string | null;
-  retryAfterSeconds: number | null;
-}
-
-/** The error in an answer, by the contract's shape; a body without one reads as provider_error. */
-export function apiError(status: number, body: unknown): ApiError {
-  const error = (body as { error?: Record<string, unknown> } | null)?.error;
-  const code = typeof error?.code === "string" && ERROR_CODES.has(error.code) ? error.code : null;
-  const retry = error?.retry_after_seconds;
-  return {
-    code:
-      code ??
-      (status === 401 ? "unauthenticated" : status === 429 ? "rate_limited" : "provider_error"),
-    outcome: code && error?.outcome === "failed" ? "failed" : "unknown",
-    detailCode: typeof error?.detail_code === "string" ? error.detail_code : null,
-    retryAfterSeconds: typeof retry === "number" && retry >= 0 ? retry : null,
-  };
-}
-
-/** The rate a provider accepted a lease at, from its 202. */
-export interface Accepted {
-  providerRef: string | null;
-  acceptedAt: string | null;
-}
-
-/**
- * What an answer to POST /runners means to the Router. Any 200 or 202 is an acceptance: the
- * provider names no rate, since RelayRunner prices the lease at the listed price it picked before asking.
- */
-export function startOutcome(
-  status: number,
-  body: unknown,
-): ({ ok: true } & Accepted) | SandboxFailure {
-  if (status === 202 || status === 200) {
-    const ref = (body as { provider_ref?: unknown } | null)?.provider_ref;
-    const at = (body as { accepted_at?: unknown } | null)?.accepted_at;
-    return {
-      ok: true,
-      providerRef: typeof ref === "string" ? ref : null,
-      acceptedAt: typeof at === "string" && Number.isFinite(Date.parse(at)) ? at : null,
-    };
-  }
-  const { code, detailCode } = apiError(status, body);
-  // A 2xx other than 200/202 still isn't an acceptance.
-  const said = ` (${detailCode ?? code})`;
-  if (code === "unavailable" || code === "rate_limited")
+/** What a refused start means to the sandbox lifecycle (src/sandboxes/adapter.ts). */
+export function sandboxFailure(result: StartResult & { ok: false }): SandboxFailure {
+  const { refusal } = result;
+  if (!refusal) return { ok: false, reason: "error", message: result.message };
+  const said = ` (${refusal.detailCode ?? refusal.code})`;
+  if (refusal.code === "unavailable" || refusal.code === "rate_limited")
     return { ok: false, reason: "full", message: `the provider is full${said}` };
-  if (code === "unauthenticated" || code === "forbidden")
+  if (refusal.code === "unauthenticated" || refusal.code === "forbidden")
     return { ok: false, reason: "auth", message: "the provider refused our key" };
-  if (code === "unsupported")
+  if (refusal.code === "unsupported")
     return { ok: false, reason: "error", message: `the provider can't serve this job${said}` };
-  if (code === "quota_exceeded")
+  if (refusal.code === "quota_exceeded")
     return { ok: false, reason: "error", message: `the partner account can't pay${said}` };
-  return { ok: false, reason: "error", message: `the provider answered ${status}${said}` };
-}
-
-async function call(
-  fetcher: Fetch,
-  account: Pick<ProviderApiAccount, "baseUrl" | "key">,
-  method: string,
-  path: string,
-  options: { body?: unknown; idempotencyKey?: string; timeoutMs: number },
-) {
-  // Not AbortSignal.timeout: its timer can't be cancelled, so after an answer it would keep the
-  // calling Durable Object (Router, ProviderRunner) awake, and billed, until it fired.
-  const controller = new AbortController();
-  const timer = setTimeout(
-    () => controller.abort(new DOMException("The call timed out.", "TimeoutError")),
-    options.timeoutMs,
-  );
-  try {
-    return await send(fetcher, account, method, path, options, controller.signal);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function send(
-  fetcher: Fetch,
-  account: Pick<ProviderApiAccount, "baseUrl" | "key">,
-  method: string,
-  path: string,
-  options: { body?: unknown; idempotencyKey?: string },
-  signal: AbortSignal,
-) {
-  const response = await fetcher(`${account.baseUrl}${path}`, {
-    method,
-    headers: {
-      authorization: `Bearer ${account.key}`,
-      accept: "application/json",
-      ...(options.body !== undefined && { "content-type": "application/json" }),
-      ...(options.idempotencyKey && { "idempotency-key": options.idempotencyKey }),
-    },
-    ...(options.body !== undefined && { body: JSON.stringify(options.body) }),
-    signal,
-  });
-  const text = await boundedText(response, MAX_BODY_BYTES);
-  let body: unknown = null;
-  try {
-    body = text ? JSON.parse(text) : null;
-  } catch {
-    body = null;
-  }
-  return { status: response.status, body };
-}
-
-/**
- * Calls POST /runners, retrying once with the same Idempotency-Key when the first try times out or
- * the connection drops, all inside START_BUDGET_MS.
- */
-export async function startRunner(
-  account: ProviderApiAccount,
-  spec: SandboxSpec,
-  options: {
-    fetcher?: Fetch;
-    requestId?: string;
-    now?: () => number;
-  } = {},
-) {
-  const fetcher = options.fetcher ?? fetch;
-  const now = options.now ?? Date.now;
-  const requestId = options.requestId ?? newRequestId();
-  const body = startBody(spec, requestId, account.customer, now());
-  const deadline = now() + START_BUDGET_MS;
-  let lastError = "";
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const left = deadline - now();
-    if (left <= 0) break;
-    try {
-      const answer = await call(fetcher, account, "POST", "/runners", {
-        body,
-        idempotencyKey: requestId,
-        timeoutMs: left,
-      });
-      return {
-        requestId,
-        answer,
-        outcome: startOutcome(answer.status, answer.body),
-      };
-    } catch (error) {
-      lastError = errorMessage(error);
-    }
-  }
-  return {
-    requestId,
-    answer: null,
-    outcome: {
-      ok: false,
-      reason: "error",
-      message: `no answer from the provider in ${START_BUDGET_MS / 1000} s${lastError ? `: ${lastError}` : ""}`,
-    } satisfies SandboxFailure,
-  };
-}
-
-export type RunnerStatus = "starting" | "running" | "ended" | "cancelled" | "failed";
-
-/** One line of a lease's usage: a quantity of one rate's unit, after the provider's minimum. */
-export interface UsageLine {
-  item: string;
-  quantity: string;
-  unit: string;
-  start?: string | null;
-  end?: string | null;
-}
-
-export interface RunnerUsage {
-  status: "accruing" | "final";
-  as_of?: string;
-  lines: UsageLine[];
-}
-
-export async function runnerStatus(
-  account: ProviderApiAccount,
-  requestId: string,
-  fetcher: Fetch = fetch,
-) {
-  const { status, body } = await call(fetcher, account, "GET", `/runners/${requestId}`, {
-    timeoutMs: READ_TIMEOUT_MS,
-  });
-  if (status === 404) return "unknown" as const;
-  if (status !== 200) throw new Error(`the provider answered ${status} to a status read`);
-  return (body as { status: RunnerStatus }).status;
-}
-
-/** The provider already cancelled the lease (conflict/lease_cancelled): no DELETE follows. */
-export const leaseCancelled = (answer: { status: number; body: unknown } | null) =>
-  !!answer &&
-  apiError(answer.status, answer.body).code === "conflict" &&
-  apiError(answer.status, answer.body).detailCode === "lease_cancelled";
-
-/** Why RelayRunner cancels a runner (DELETE /runners/{id}). */
-export type CancelReason = "not_online" | "not_needed" | "job_cancelled" | "job_taken";
-
-export async function cancelRunner(
-  account: ProviderApiAccount,
-  requestId: string,
-  reason: CancelReason,
-  fetcher: Fetch = fetch,
-) {
-  // The provider remembers a lease it never saw (a tombstone) and answers 200, so a start that
-  // arrives after its cancel is refused. A provider takes a reason it doesn't know as not_needed.
-  const { status } = await call(
-    fetcher,
-    account,
-    "DELETE",
-    `/runners/${requestId}?reason=${encodeURIComponent(reason)}`,
-    { timeoutMs: READ_TIMEOUT_MS },
-  );
-  // 404 breaks the contract, but may only mean a start the provider hasn't finished yet.
-  return status === 200 ? "cancelled" : status === 404 ? "unknown" : false;
-}
-
-export async function runnerUsage(
-  account: ProviderApiAccount,
-  requestId: string,
-  fetcher: Fetch = fetch,
-): Promise<RunnerUsage | null> {
-  const { status, body } = await call(fetcher, account, "GET", `/runners/${requestId}/usage`, {
-    timeoutMs: READ_TIMEOUT_MS,
-  });
-  if (status !== 200) return null;
-  const usage = body as Partial<RunnerUsage> | null;
-  if ((usage?.status !== "accruing" && usage?.status !== "final") || !Array.isArray(usage.lines))
-    return null;
-  return usage as RunnerUsage;
+  return { ok: false, reason: "error", message: result.message };
 }
 
 /**
@@ -467,16 +224,23 @@ export function providerApiAdapter(id: SandboxProviderId): SandboxAdapter<Provid
       return { provider: id, ...config, customer: await customerId(id, workspaceId) };
     },
     async start(_env, account, spec) {
-      const { requestId, answer, outcome } = await startRunner(account, spec);
+      const requestId = newRequestId();
+      const result = await apiAdapter.start(
+        adapterContext(),
+        account,
+        leaseFor(spec, requestId, account.customer),
+      );
       // Anything but a 202 is cancelled, so a start the provider half made is stopped.
-      if (!outcome.ok && !leaseCancelled(answer))
-        await cancelRunner(account, requestId, "not_online").catch(() => undefined);
-      if (!outcome.ok) return outcome;
+      if (!result.ok && !leaseCancelled(result))
+        await apiAdapter
+          .cancel(adapterContext(), account, requestId, "not_online")
+          .catch(() => undefined);
+      if (!result.ok) return sandboxFailure(result);
       return { ok: true, sandboxId: requestId };
     },
     async status(_env, account, { sandboxId }) {
       try {
-        const status = await runnerStatus(account, sandboxId);
+        const status = await apiAdapter.status(adapterContext(), account, sandboxId);
         if (status === "starting" || status === "running") return { ok: true, exitCode: null };
         return { ok: true, exitCode: status === "ended" ? 0 : 1 };
       } catch (error) {
@@ -484,7 +248,7 @@ export function providerApiAdapter(id: SandboxProviderId): SandboxAdapter<Provid
       }
     },
     async stop(_env, account, { sandboxId, reason }) {
-      await cancelRunner(account, sandboxId, reason ?? "job_taken");
+      await apiAdapter.cancel(adapterContext(), account, sandboxId, reason ?? "job_taken");
     },
   };
 }
