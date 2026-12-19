@@ -316,6 +316,9 @@ describe("ops actions", () => {
     expect((await act(op.token, "grant_credit", args, body.confirm)).status).toBe(200);
     // Confirming the same preview again grants nothing more.
     expect((await act(op.token, "grant_credit", args, body.confirm)).status).toBe(400);
+    // Nor does the same token spelled another way that decodes to the same bytes.
+    for (const respelled of [`${body.confirm}=`, ` ${body.confirm}`])
+      expect((await act(op.token, "grant_credit", args, respelled)).status).toBe(409);
     expect(await balanceMicros(db, op.workspace.id)).toBe(25_000_000);
 
     const row = await env.DB.prepare(
@@ -335,6 +338,7 @@ describe("ops actions", () => {
     // Whole cents, above zero, at most $500, with a reason.
     for (const bad of [
       { ...args, amountUsd: 0.005 },
+      { ...args, amountUsd: 1e-9 },
       { ...args, amountUsd: -1 },
       { ...args, amountUsd: 501 },
       { ...args, reason: " " },

@@ -296,7 +296,8 @@ export const OPS_ACTIONS = {
         .number()
         .positive()
         .max(MAX_GRANT_USD)
-        .refine((usd) => Math.abs(usd * 100 - Math.round(usd * 100)) < 1e-6, "Whole cents only."),
+        .refine((usd) => Math.abs(usd * 100 - Math.round(usd * 100)) < 1e-6, "Whole cents only.")
+        .refine((usd) => Math.round(usd * 100) >= 1, "At least one cent."),
       reason: z.string().trim().min(1).max(500),
     }),
     async preview({ db }, args) {
@@ -522,9 +523,12 @@ function confirmKey(env: Env) {
   );
 }
 
+// Only the token's one spelling counts: atob also takes padding, whitespace and other last
+// characters for the same bytes, and grant_credit keys its credit by the token as given.
 function decodeToken(token: string) {
   try {
-    return fromBase64url(token);
+    const mac = fromBase64url(token);
+    return base64url(mac) === token ? mac : null;
   } catch {
     return null;
   }
