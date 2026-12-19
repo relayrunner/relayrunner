@@ -30,6 +30,10 @@ export const GROUNDBOX_API = "https://api.groundbox.dev/v1";
 
 // Answer a start within this long, a retry included: the pick waits on it.
 export const START_BUDGET_MS = 10_000;
+// The first try gets this much of it, so a try that times out still leaves time for the retry. A
+// simple split for now: worth revisiting with real answer times (or a shared retry policy for every
+// adapter) once Groundbox takes real jobs.
+const FIRST_TRY_MS = 6_000;
 const READ_TIMEOUT_MS = 10_000;
 // Groundbox takes max_seconds from 60 to 21,600 (6 hours).
 const MIN_SECONDS = 60;
@@ -268,7 +272,7 @@ async function cancelRunner(ctx: AdapterContext, account: GroundboxAccount, id: 
 
 const groundboxAdapter: ProviderAdapter<GroundboxAccount> = {
   // POST /ci/runners with the lease id as the Idempotency-Key, retried once when the first try
-  // times out or the connection drops, all inside START_BUDGET_MS. The retry sends the same body
+  // times out (after FIRST_TRY_MS) or the connection drops, all inside START_BUDGET_MS. The retry sends the same body
   // (the same JIT config), as Groundbox needs for the key to replay.
   async start(ctx, account, lease): Promise<StartResult> {
     const body = runnerBody(lease);
@@ -292,7 +296,7 @@ const groundboxAdapter: ProviderAdapter<GroundboxAccount> = {
         const answer = await call(ctx, account, "POST", "/ci/runners", {
           body,
           idempotencyKey: lease.leaseId,
-          timeoutMs: left,
+          timeoutMs: attempt === 0 ? Math.min(left, FIRST_TRY_MS) : left,
         });
         if (answer.status === 200 || answer.status === 201) {
           if (!isRunner(answer.body))

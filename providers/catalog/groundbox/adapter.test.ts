@@ -1,5 +1,5 @@
 import type { AdapterAccount, AdapterContext, Lease } from "@relayrunner/provider-adapter";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import groundbox, {
   type CiRunner,
   GROUNDBOX_API,
@@ -139,6 +139,32 @@ describe("start", () => {
     expect((await groundbox.start(ctx, account, lease)).ok).toBe(true);
     expect(calls).toHaveLength(2);
     expect(calls[1].init.body).toBe(calls[0].init.body);
+  });
+
+  it("leaves time for the retry when the first try times out", async () => {
+    let clock = 0;
+    const timeouts: number[] = [];
+    const fetcher = (async (_url: string, init: RequestInit) => {
+      const signal = init.signal as AbortSignal;
+      return new Promise<Response>((resolve, reject) => {
+        const started = Date.now();
+        signal.addEventListener("abort", () => {
+          timeouts.push(Date.now() - started);
+          clock += Date.now() - started;
+          reject(signal.reason);
+        });
+        if (timeouts.length === 1) resolve(json(200, runner()));
+      });
+    }) as unknown as typeof fetch;
+    vi.useFakeTimers();
+    try {
+      const pending = groundbox.start({ fetch: fetcher, now: () => clock }, account, lease);
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect((await pending).ok).toBe(true);
+      expect(timeouts).toEqual([6_000]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("answers with no refusal when Groundbox never answered", async () => {
