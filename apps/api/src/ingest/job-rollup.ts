@@ -1,7 +1,7 @@
 /**
  * The shared job rollup (job_rollup_hour, job_rollup_day and job_rollup_state in src/db/schema.ts):
- * every finished job that wasn't skipped and isn't a pick, summed per installation, UTC hour, runner,
- * route step and whether a runner ran it, with histograms of run and wait times
+ * every finished job that wasn't skipped and isn't a pick, summed per installation, UTC hour, runner
+ * environment (environmentFor), route step and whether a runner ran it, with histograms of run and wait times
  * (src/ingest/job-histogram.ts).
  *
  * Each installation's rows are built by its `job-rollup` installation task, queued hourly by
@@ -38,6 +38,7 @@ import {
   RUNNER_FAILED,
   WAIT_MS,
 } from "../reports/job-sql.ts";
+import { environmentFor } from "../reports/environments.ts";
 import { jobRoutingPick } from "../reports/routed-jobs.ts";
 import { SHORT_JOB_SECONDS } from "../reports/runner-rates.ts";
 import { DAY_MS, HOUR_MS, utcDay } from "../time.ts";
@@ -62,16 +63,7 @@ const CATCH_UP_DELAY_SECONDS = 60;
 // Statements per D1 batch. Each row's statement binds about 30 values, under D1's 100 per statement.
 const BATCH = 50;
 
-const KEYS = [
-  "labels",
-  "runnerGroupName",
-  "machineId",
-  "provider",
-  "usageType",
-  "public",
-  "step",
-  "ran",
-] as const;
+const KEYS = ["runner", "provider", "usageType", "public", "step", "ran"] as const;
 const COUNTERS = [
   "jobs",
   "succeeded",
@@ -91,48 +83,59 @@ const COUNTERS = [
   "unpricedMinutes",
 ] as const;
 const HISTOGRAMS = ["okRunHist", "otherRunHist", "waitHist"] as const;
+// A row's representative runner, outside the key (src/db/schema.ts).
+const SAMPLE = ["labels", "runnerGroupName"] as const;
 
-type Key = Pick<typeof hourly.$inferSelect, (typeof KEYS)[number]>;
+type Key = Pick<typeof hourly.$inferSelect, (typeof KEYS)[number] | (typeof SAMPLE)[number]>;
 type Counts = Record<(typeof COUNTERS)[number], number>;
 type Histograms = Record<(typeof HISTOGRAMS)[number], Histogram>;
 /** A row of either level: the key, `at` (the hour or the day, epoch ms) and its measures. */
 type RollupRow = Key & { installationId: number; at: number } & Counts & Histograms;
+type Head = Omit<RollupRow, keyof Counts | keyof Histograms>;
 
-const keyOf = (row: Omit<RollupRow, keyof Counts | keyof Histograms>) =>
+const keyOf = (row: Head) =>
   JSON.stringify([row.installationId, row.at, ...KEYS.map((key) => row[key])]);
 
-const emptyRow = (key: Omit<RollupRow, keyof Counts | keyof Histograms>): RollupRow => ({
-  ...key,
+const emptyRow = (head: Head): RollupRow => ({
+  ...head,
   ...(Object.fromEntries(COUNTERS.map((c) => [c, 0])) as Counts),
   okRunHist: {},
   otherRunHist: {},
   waitHist: {},
 });
 
-function addRow(into: RollupRow, from: Counts & Histograms) {
+const sampleOf = (row: Key) => JSON.stringify(SAMPLE.map((field) => row[field]));
+
+// Adds `from` into `into`, which keeps the lower of the two samples, so a row's sample doesn't
+// depend on the order its jobs were read in.
+function addRow(into: RollupRow, from: RollupRow) {
   for (const counter of COUNTERS) into[counter] += from[counter];
   for (const histogram of HISTOGRAMS) addHistogram(into[histogram], from[histogram]);
+  if (sampleOf(from) < sampleOf(into)) for (const field of SAMPLE) into[field] = from[field];
 }
 
-// The same measures and histograms. JSON.stringify writes a histogram's integer keys in order.
+// Rows summed per key, at the time `at` gives each.
+function sumRows(rows: RollupRow[], at: (row: RollupRow) => number = (row) => row.at) {
+  const sums = new Map<string, RollupRow>();
+  for (const row of rows) {
+    const head = { ...row, at: at(row) };
+    const id = keyOf(head);
+    const sum = sums.get(id) ?? emptyRow(head);
+    addRow(sum, row);
+    sums.set(id, sum);
+  }
+  return [...sums.values()];
+}
+
+// The same sample, measures and histograms. JSON.stringify writes a histogram's integer keys in
+// order.
 const sameMeasures = (a: RollupRow, b: RollupRow) =>
+  sampleOf(a) === sampleOf(b) &&
   COUNTERS.every((c) => a[c] === b[c]) &&
   HISTOGRAMS.every((h) => JSON.stringify(a[h]) === JSON.stringify(b[h]));
 
 // Hour rows summed per UTC day.
-function toDays(rows: RollupRow[]) {
-  const days = new Map<string, RollupRow>();
-  for (const row of rows) {
-    const key = { installationId: row.installationId, at: utcDay(row.at), ...pickKey(row) };
-    const id = keyOf(key);
-    const sum = days.get(id) ?? emptyRow(key);
-    addRow(sum, row);
-    days.set(id, sum);
-  }
-  return [...days.values()];
-}
-
-const pickKey = (row: Key): Key => Object.fromEntries(KEYS.map((key) => [key, row[key]])) as Key;
+const toDays = (rows: RollupRow[]) => sumRows(rows, (row) => utcDay(row.at));
 
 // group_concat's list of ms values, as numbers.
 const times = (list: string | null) => (list ? list.split(",").map(Number) : []);
@@ -155,8 +158,9 @@ async function jobRollupRows(
   const isShort = sql`(${DURATION_MS} < ${SHORT_JOB_SECONDS * 1000})`;
   const queued = sql`${t.queuedAt} is not null`;
   const groups = await db.all<
-    Key &
+    Omit<Key, "runner"> &
       Counts & {
+        machineId: string;
         hour: number;
         okRuns: string | null;
         otherRuns: string | null;
@@ -200,23 +204,40 @@ async function jobRollupRows(
       and ${t.completedAt} >= ${from} and ${t.completedAt} < ${to}
       and coalesce(${t.conclusion}, '') <> 'skipped' and not ${PICK}
     group by 1, 2, 3, 4, 5, 6, 7, 8, 9`);
-  return groups.map((group) => {
-    const row = emptyRow({
+  // Groups whose labels differ can share a runner (each machine-routed job has its own labels):
+  // summed into one row per runner here.
+  return sumRows(
+    groups.map((group) => ({
       installationId,
       at: Number(group.hour),
-      ...(Object.fromEntries(KEYS.map((key) => [key, group[key]])) as Key),
+      runner: environmentFor(
+        labelsOf(group.labels),
+        group.runnerGroupName || null,
+        group.machineId || null,
+      ).key,
+      labels: group.labels,
+      runnerGroupName: group.runnerGroupName,
+      provider: group.provider,
       usageType: Number(group.usageType),
       public: Number(group.public),
+      step: group.step,
       ran: Number(group.ran),
-    });
-    addRow(row, {
       ...(Object.fromEntries(COUNTERS.map((c) => [c, Number(group[c] ?? 0)])) as Counts),
       okRunHist: histogramOf(times(group.okRuns)),
       otherRunHist: histogramOf(times(group.otherRuns)),
       waitHist: histogramOf(times(group.waits)),
-    });
-    return row;
-  });
+    })),
+  );
+}
+
+// job_timing's labels JSON, as a list.
+function labelsOf(json: string): string[] {
+  try {
+    const labels: unknown = JSON.parse(json);
+    return Array.isArray(labels) ? labels.map(String) : [];
+  } catch {
+    return [];
+  }
 }
 
 type Level = typeof hourly | typeof daily;
@@ -284,7 +305,10 @@ async function replaceRows(
           .onConflictDoUpdate({
             target: [table.installationId, at, ...KEYS.map((key) => table[key])],
             set: Object.fromEntries(
-              [...COUNTERS, ...HISTOGRAMS].map((c) => [c, sql.raw(`excluded.${table[c].name}`)]),
+              [...SAMPLE, ...COUNTERS, ...HISTOGRAMS].map((c) => [
+                c,
+                sql.raw(`excluded.${table[c].name}`),
+              ]),
             ),
           }),
       ),
@@ -352,6 +376,7 @@ const DAY_FIELDS = [
   "githubAccountId",
   "day",
   ...KEYS,
+  ...SAMPLE,
   ...COUNTERS,
   ...HISTOGRAMS,
 ] as const;
@@ -363,6 +388,7 @@ const FLUSH_SQL = `insert into job_rollup_day (${DAY_COLUMNS.map((c) => c.name).
     .join(", ")})
   do update set ${[
     daily.githubAccountId,
+    ...SAMPLE.map((s) => daily[s]),
     ...COUNTERS.map((c) => daily[c]),
     ...HISTOGRAMS.map((h) => daily[h]),
   ]
