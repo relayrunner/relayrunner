@@ -1,4 +1,5 @@
 import { writeGrant } from "./grant-credit.ts";
+import { writeCredit } from "../balance.ts";
 import { recordEvent } from "../ingest/activity-log.ts";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, test, vi } from "vitest";
@@ -290,6 +291,37 @@ describe("operator pings", () => {
     );
     expect(pingKey(granted)).toBe(`credit_granted:${row!.id}`);
     expect(await render({ ...granted, creditId: "gone" })).toBeNull();
+  });
+
+  test("pings every top-up, by card or auto top-up, with the new balance", async () => {
+    const { workspace: ws, user } = await workspace("Fund Co");
+    const db = createDb(env.DB);
+    const fund = async (source: "stripe" | "auto_top_up", amountCents: number) => {
+      const paymentIntentId = `pi_${source}_${ids}`;
+      await writeCredit(db, {
+        workspaceId: ws.id,
+        amountCents,
+        source,
+        paymentIntentId,
+        checkoutSessionId: null,
+        customerId: "cus_fund",
+        createdBy: source === "stripe" ? user.id : null,
+      });
+      const row = await env.DB.prepare("select id from balance_credit where idempotency_key = ?")
+        .bind(paymentIntentId)
+        .first<{ id: string }>();
+      return { kind: "balance_funded", creditId: row!.id } as const;
+    };
+    const card = await fund("stripe", 2500);
+    expect(await render(card)).toBe(
+      `:moneybag: *${user.name}* (${user.email}) added $25.00 to the balance of *Fund Co*. Its balance is now $25.00.`,
+    );
+    const auto = await fund("auto_top_up", 1000);
+    expect(await render(auto)).toBe(
+      ":moneybag: *Fund Co* auto topped up $10.00 from its saved card. Its balance is now $35.00.",
+    );
+    expect(pingKey(auto)).toBe(`balance_funded:${auto.creditId}`);
+    expect(await render({ ...auto, creditId: "gone" })).toBeNull();
   });
 
   test("pings each evaluation started, and not one an operator started", async () => {
