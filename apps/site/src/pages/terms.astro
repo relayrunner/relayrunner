@@ -53,14 +53,14 @@ const site = Astro.site!.origin;
     <main id="main" class="wrap legal">
       <h1>Terms of Service</h1>
       {/* For a change people should agree to again, also bump LEGAL_VERSIONS.terms (packages/activity/src/legal.ts). */}
-      <p class="updated">Last updated November 9, 2026</p>
+      <p class="updated">Last updated December 19, 2026</p>
 
       <p class="intro">
-        RelayRunner is an open source project run by its maintainers, not a company. These terms
-        cover the hosted service they operate: the dashboard at app.relayrunner.dev, its API and
+        RelayRunner is an open source project. The hosted service is operated by AW Labs, LLC, a
+        Delaware limited liability company. These terms cover the hosted service: the dashboard at app.relayrunner.dev, its API and
         webhooks, the RelayRunner GitHub Apps, RelayRunner's hosted runners, and the
         <code>relayrunner</code> CLI when it talks to that service. "RelayRunner", "we" and "us"
-        mean those maintainers. By using the service you agree to these terms and to our
+        mean AW Labs, LLC, and any successor under "Transfer" below. By using the service you agree to these terms and to our
         <a href="/privacy">Privacy Policy</a>. If you use it for an organization, you confirm you're
         allowed to accept these terms for it.
       </p>
@@ -77,8 +77,9 @@ const site = Astro.site!.origin;
       <p>
         The service is new and still changing. Features may change or go away, it may be unavailable
         at times, and we may shut it down. Keep a GitHub-hosted fallback in your relay jobs so CI
-        keeps running when RelayRunner can't route a job. The service is free during early access.
-        If we ever charge for it, we'll tell you before you're billed anything.
+        keeps running when RelayRunner can't route a job. Routing jobs to your own machines, GitHub
+        and the runner providers you connect yourself is free. Runners we bill for are covered under
+        "Payments" below.
       </p>
 
       <h2>Your account</h2>
@@ -111,6 +112,57 @@ const site = Astro.site!.origin;
         GitHub-hosted runners, is between you and them. The minutes and savings RelayRunner shows
         are estimates.
       </p>
+
+      <h2>Payments</h2>
+      <p>
+        Some runners are billed through RelayRunner instead of by the provider. You pay for them from
+        a prepaid balance on your workspace. Card payments are processed by Stripe and appear on your
+        statement as RELAYRUNNER. We don't store your card number.
+      </p>
+      <ul>
+        <li>
+          <strong>Balance.</strong> Money you add to a workspace's balance can only be spent on
+          RelayRunner, by jobs in that workspace. It isn't a bank account, earns no interest, and
+          can't be moved to another workspace or person. Prices for each runner are shown in the
+          dashboard, in US dollars. We may change prices going forward, never for jobs that have
+          already run.
+        </li>
+        <li><strong>No expiry.</strong> Your balance doesn't expire while the workspace exists.</li>
+        <li>
+          <strong>Refunds.</strong> Payments to your balance aren't refundable, except where the law
+          requires a refund or where we charged you in error. If you close your workspace or account,
+          you can ask for the unused balance back within 30 days by emailing
+          <a href="mailto:billing@relayrunner.app">billing@relayrunner.app</a>.
+        </li>
+        <li>
+          <strong>Closing a workspace.</strong> Uninstalling the RelayRunner GitHub App or deleting
+          your account deletes the workspace, including its balance. Ask for a refund (above) before
+          or soon after you do.
+        </li>
+        <li>
+          <strong>Auto top-up.</strong> If you turn on auto top-up, you authorize us to charge the
+          card saved on the workspace the amount you chose each time the balance falls below the
+          threshold you set, up to US$1,000 per calendar month, without asking you each time. You can
+          change it or turn it off at any time in Settings › Billing, which stops any charge that
+          hasn't started yet. If a charge fails, we turn auto top-up off and email the workspace's
+          owners and admins.
+        </li>
+        <li>
+          <strong>Taxes.</strong> Prices don't include taxes. If we're required to collect tax, we'll
+          add it to the charge and show it before you pay.
+        </li>
+        <li>
+          <strong>Disputes.</strong> If you think a charge is wrong, email
+          <a href="mailto:billing@relayrunner.app">billing@relayrunner.app</a> first and we'll look
+          into it. If a payment is reversed or charged back, we may take the amount off your balance
+          and pause paid runners until it's settled.
+        </li>
+        <li>
+          <strong>Who you're paying.</strong> Your saved card and your auto top-up authorization are
+          with RelayRunner, so they stay in place if the service moves to a successor under
+          "Transfer" below.
+        </li>
+      </ul>
 
       <h2>Acceptable use</h2>
       <p>Don't use the service to:</p>
@@ -160,6 +212,15 @@ const site = Astro.site!.origin;
         these terms, you'll cover the reasonable costs of that claim.
       </p>
 
+      <h2>Transfer</h2>
+      <p>
+        We may transfer these terms, your account and your balance to an affiliate or to a company
+        that takes over the service, such as a company formed to run RelayRunner. The new operator
+        takes on our obligations to you, including your unused balance, and can keep using the card
+        and auto top-up authorization you gave us. We'll tell you when that happens. You may not
+        transfer these terms without our written consent.
+      </p>
+
       <h2>Changes</h2>
       <p>
         If we change these terms, we'll post the new version here and update the date above. Using
@@ -168,7 +229,8 @@ const site = Astro.site!.origin;
 
       <h2>Contact</h2>
       <p>
-        Questions about these terms or your data:
+        Billing: <a href="mailto:billing@relayrunner.app">billing@relayrunner.app</a>. Questions
+        about these terms or your data:
         <a href="mailto:privacy@relayrunner.app">privacy@relayrunner.app</a>. Security reports:
         <a href="mailto:security@relayrunner.app">security@relayrunner.app</a>. Anything else:
         <a href="https://github.com/relayrunner/relayrunner/issues">GitHub issues</a>.
