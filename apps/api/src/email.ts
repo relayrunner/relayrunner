@@ -5,6 +5,7 @@
  * only logs, so a sign-in, a machine claim or the hourly cron never fails because of mail.
  */
 import {
+  renderAutoTopUpFailedEmail,
   renderFeedbackEmail,
   renderFeedbackReplyEmail,
   renderDeadLetterAlertEmail,
@@ -90,6 +91,16 @@ export type EmailArgs = (
     }
   | {
       to: string;
+      template: "auto-top-up-failed";
+      context: {
+        workspace: string;
+        slug: string;
+        kind: "declined" | "action_required";
+        message: string;
+      };
+    }
+  | {
+      to: string;
       template: "feedback";
       context: Parameters<typeof renderFeedbackEmail>[0];
     }
@@ -148,6 +159,13 @@ function render(env: Env, args: EmailArgs): RenderedEmail {
         failures: args.context.failures,
         unpriced: args.context.unpriced,
         pricesUrl: `${dashboard}/admin/prices`,
+      });
+    }
+    case "auto-top-up-failed": {
+      const { slug, ...context } = args.context;
+      return renderAutoTopUpFailedEmail({
+        ...context,
+        balanceUrl: `${dashboard}/settings/balance?workspace=${encodeURIComponent(slug)}`,
       });
     }
     case "feedback":

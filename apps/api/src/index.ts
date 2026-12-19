@@ -46,6 +46,7 @@ import { handleJobLogBatch, JOB_LOG_QUEUE, type JobLogMessage } from "./telemetr
 import { handleWebhookBatch } from "./ingest/webhook-queue.ts";
 import { wellKnown } from "./auth/well-known.ts";
 import { sweepHolds } from "./holds.ts";
+import { runAutoTopUps } from "./auto-top-up.ts";
 
 export { ContainerRunner } from "./durable-objects/container-runner.ts";
 export { BlacksmithSyncer } from "./durable-objects/blacksmith-syncer.ts";
@@ -156,6 +157,8 @@ export default {
               purgeOldProviderUsage: purgeOldProviderUsage(db, at),
               purgeExpiredAiAnswers: purgeExpiredAiAnswers(db, at.getTime()),
               sweepHolds: sweepHolds(db, at.getTime()),
+              // Backstop for refills a missed check left due (src/auto-top-up.ts).
+              runAutoTopUps: runAutoTopUps(env, db),
               enqueueSignalRollups: enqueueSignalRollups(env),
               // Once a day, the last days are built again in case a writer changed them unmarked.
               enqueueJobRollups: (at.getUTCHours() === JOB_ROLLUP_DIRTY_HOUR

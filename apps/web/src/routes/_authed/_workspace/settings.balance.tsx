@@ -2,6 +2,7 @@ import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { AppError } from "@relayrunner/errors";
 import { PlusIcon } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
+import { AutoTopUpCard } from "@/components/auto-top-up-card";
 import { PageHeader } from "@/components/page-header";
 import { ProviderMark, providerStyle, TILE } from "@/components/providers";
 import { RunLink } from "@/components/run-sheet";
@@ -20,6 +21,7 @@ import { errorText } from "@/lib/api";
 import {
   type Balance,
   type BalanceLedger,
+  confirmSavedCard,
   confirmTopUp,
   formatBilledSeconds,
   formatMicros,
@@ -39,9 +41,16 @@ import { canManage } from "@/lib/roles";
 import { formatDateTime } from "@/lib/time-zone";
 
 export const Route = createFileRoute("/_authed/_workspace/settings/balance")({
-  // Back from Stripe Checkout with ?session_id=cs_… (routes/balance.ts in the API).
-  validateSearch: (search: Record<string, unknown>): { session_id?: string } =>
-    typeof search.session_id === "string" ? { session_id: search.session_id } : {},
+  // Back from Stripe Checkout with ?session_id=cs_… after a top-up, or ?setup_session_id=cs_… after
+  // saving a card for auto top-up (routes/balance.ts in the API).
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { session_id?: string; setup_session_id?: string } => ({
+    ...(typeof search.session_id === "string" && { session_id: search.session_id }),
+    ...(typeof search.setup_session_id === "string" && {
+      setup_session_id: search.setup_session_id,
+    }),
+  }),
   beforeLoad: requireFlagRoute("provider-api"),
   // Only owners and admins may read it; members see a note instead.
   loader: async ({ context }) => {
@@ -68,6 +77,7 @@ function BalancePage() {
         {data ? (
           <>
             <BalanceCard balance={data.balance} />
+            <AutoTopUpSection balance={data.balance} />
             <LedgerCard
               // A fresh first page, such as after a top-up, starts the list over.
               key={ledgerKey(data.ledger.entries[0])}
@@ -115,6 +125,49 @@ function BalanceCard({ balance }: { balance: Balance }) {
       </CardHeader>
     </Card>
   );
+}
+
+function AutoTopUpSection({ balance }: { balance: Balance }) {
+  const saving = useReturnFromSaveCard();
+  return (
+    <AutoTopUpCard
+      autoTopUp={balance.autoTopUp}
+      min={balance.minTopUpUsd}
+      max={balance.maxTopUpUsd}
+      saving={saving}
+    />
+  );
+}
+
+/**
+ * Back from saving a card: asks the API to keep it, since the webhook may not have arrived, and
+ * again every few seconds until Stripe confirms it. Answers whether it's still waiting.
+ */
+function useReturnFromSaveCard() {
+  const { setup_session_id: sessionId } = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const router = useRouter();
+  const [waiting, setWaiting] = useState(Boolean(sessionId));
+
+  const check = async () => {
+    if (!sessionId) return;
+    try {
+      await confirmSavedCard(sessionId);
+    } catch (caught) {
+      if (caught instanceof AppError && caught.code === "AUTO_TOP_UP_CARD_UNCONFIRMED") return;
+    }
+    setWaiting(false);
+    await router.invalidate();
+    await navigate({ search: {}, replace: true });
+  };
+
+  useEffect(() => {
+    void check();
+    // Once per return from Checkout.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionId]);
+  useLiveRefresh(check, { intervalMs: 3000, enabled: waiting });
+  return waiting;
 }
 
 /**
@@ -365,9 +418,11 @@ function TopUpDescription({ topUp }: { topUp: LedgerTopUp }) {
         <PlusIcon className="size-3" />
       </span>
       <span className="grid leading-tight">
-        <span>Top-up</span>
+        <span>{topUp.auto ? "Auto top-up" : "Top-up"}</span>
         <span className="text-xs text-muted-foreground">
-          Added by {topUp.createdBy?.name ?? "a former member"}
+          {topUp.auto
+            ? "Charged to the saved card"
+            : `Added by ${topUp.createdBy?.name ?? "a former member"}`}
         </span>
       </span>
     </span>

@@ -49,6 +49,7 @@ import {
   receiptRow,
   insertReceipt,
 } from "../receipts.ts";
+import { autoTopUpSoon } from "../auto-top-up.ts";
 import {
   closeHold,
   closeHoldQuery,
@@ -609,6 +610,9 @@ export class ProviderRunner extends DurableObject<Env> {
       return null;
     });
     if (!hold) return { refused: { outcome: "failed", code: "hold_unavailable" } };
+    // A hold is the only thing that lowers the spendable balance (a receipt settles one for no
+    // more than it held), so placing one, or finding it doesn't fit, is when a refill may be due.
+    autoTopUpSoon(this.env, (promise) => this.ctx.waitUntil(promise), job.workspaceId);
     if (hold.placed) return { amountMicros: hold.amountMicros };
     log.info("provider_api.hold", "the balance can't cover a hold", {
       provider: job.provider,
