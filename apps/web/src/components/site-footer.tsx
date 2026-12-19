@@ -12,8 +12,8 @@ const LINKS = [
   { label: "Changelog", href: `${DOCS_URL}/changelog` },
   { label: "Download", href: DOWNLOAD_URL },
   { label: "GitHub App", href: "https://github.com/apps/relayrunner" },
-  { label: "Privacy", href: LEGAL_LINKS.privacy.href },
-  { label: "Terms", href: LEGAL_LINKS.terms.href },
+  ...(LEGAL_LINKS.privacy ? [{ label: "Privacy", href: LEGAL_LINKS.privacy.href }] : []),
+  ...(LEGAL_LINKS.terms ? [{ label: "Terms", href: LEGAL_LINKS.terms.href }] : []),
 ];
 
 // Shown as icons at the end of the row.

@@ -1,4 +1,5 @@
 import { api } from "./api";
+import { SPEND_APP_SLUG } from "./instance";
 import { shortDate, utcShortDate } from "./time-zone";
 import { count, exact } from "./utils";
 import type { AccountUsage, MinutesProjection } from "@relayrunner/api-types";
@@ -25,11 +26,14 @@ export const hasQuota = (account: AccountUsage) =>
   account.status === "ok" && account.quotaMinutes !== null;
 
 /** Installs the RelayRunner Spend App, which reads an org's billing. */
-export const SPEND_APP_INSTALL_URL = "https://github.com/apps/relayrunner-spend/installations/new";
+export const SPEND_APP_INSTALL_URL = `https://github.com/apps/${SPEND_APP_SLUG}/installations/new`;
 
-/** Whether GitHub refused this org's billing and the Spend App would fix it. */
+/**
+ * Whether GitHub refused this org's billing and the Spend App would fix it. Never on a dashboard
+ * built without a Spend App (lib/instance.ts).
+ */
 export const needsSpendApp = (account: AccountUsage) =>
-  account.spendApp === false && account.reason === "missing_permission";
+  SPEND_APP_SLUG !== null && account.spendApp === false && account.reason === "missing_permission";
 
 /** Why an account's minutes can't be judged, and what fixes it. Null when they can. */
 export function unavailableText(account: AccountUsage): string | null {

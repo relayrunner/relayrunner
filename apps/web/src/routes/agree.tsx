@@ -1,4 +1,4 @@
-import { legalToAgree, type LegalDocument } from "@relayrunner/activity";
+import type { LegalDocument } from "@relayrunner/activity";
 import { createFileRoute, redirect, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { BrandedPage } from "@/components/agent-sign-in";
@@ -7,7 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { errorText } from "@/lib/api";
 import { authDisabled, getSession } from "@/lib/auth-client";
 import { signOut } from "@/lib/session";
-import { agreeToLegal, LEGAL_LINKS } from "@/lib/legal";
+import { agreeToLegal, documentsToAgree, LEGAL_LINKS } from "@/lib/legal";
 import { usePageTitle } from "@/lib/page-title";
 
 type AgreeSearch = { redirect?: string };
@@ -24,7 +24,7 @@ export const Route = createFileRoute("/agree")({
     if (authDisabled) throw redirect({ to: next });
     const session = await getSession();
     if (!session) throw redirect({ to: "/login", search: { redirect: location.href } });
-    const documents = legalToAgree(session.user);
+    const documents = documentsToAgree(session.user);
     if (documents.length === 0) throw redirect({ to: next });
     const updated = Boolean(session.user.termsVersion || session.user.privacyVersion);
     return { next, documents, updated };
@@ -111,5 +111,7 @@ function AgreePage() {
 }
 
 function titleOf(documents: LegalDocument[]) {
-  return documents.length === 1 ? LEGAL_LINKS[documents[0]!].label : "Terms and Privacy Policy";
+  return documents.length === 1
+    ? (LEGAL_LINKS[documents[0]!]?.label ?? "Terms")
+    : "Terms and Privacy Policy";
 }

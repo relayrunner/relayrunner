@@ -21,3 +21,9 @@ apps/api/wrangler.deploy.jsonc
 
 # Tear model test failures (pnpm test:tear).
 .tear-failures/
+
+# A self-hosted deploy's settings and the configs `pnpm self-host` writes (docs/self-hosting.md).
+self-host.json
+.self-host/
+apps/*/wrangler.self-host.jsonc
+apps/api/wrangler.self-host.deploy.jsonc

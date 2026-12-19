@@ -1,0 +1,10 @@
+{
+  "accountId": "your 32-character Cloudflare account ID",
+  "hostname": "ci.example.com",
+  "github": {
+    "owner": "your-github-org",
+    "public": false
+  },
+  "containers": ["blacksmith"],
+  "links": {}
+}

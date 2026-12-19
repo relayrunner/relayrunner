@@ -42,6 +42,10 @@ Use a Cloudflare Flagship flag when unreleased work changes what existing users 
 
 To try a branch end to end before it merges (webhooks, Durable Objects, containers, migrations), add the `deploy:staging` label to its PR. The Staging workflow deploys it to https://staging.relayrunner.dev and comments when it's live; push to `relayrunner/relayrunner-staging-ci-tests` to run jobs through it. Add `staging:reset` to start from a fresh database. When you add a D1 table, list it in `apps/api/src/db/table-kinds.ts`; when you add a binding to a `wrangler.jsonc`, add it to that file's `env.staging` too, or note why staging leaves it out. See [docs/staging.md](docs/staging.md).
 
+## Self-hosting
+
+`pnpm self-host` builds a self-hosted deploy's Wrangler configs from the api, webhooks and web `wrangler.jsonc` files ([docs/self-hosting.md](docs/self-hosting.md)). When you add a top-level key, var, secret or container to one of them, add a rule for it in `apps/api/scripts/self-host-config.ts`: keep it, replace it with the deploy's own value, or drop it. Its test fails until you do, so production's values never reach a self-hosted deploy by default.
+
 ## Releasing the CLI
 
 The `relayrunner` npm package (the Rust CLI in `apps/cli`, shipped as a launcher plus one binary package per platform) is released with [changesets](https://github.com/changesets/changesets). A PR that changes what the CLI does for people who install it adds a `.changeset/*.md` file (`pnpm changeset`) naming `"relayrunner"`. A PR that changes the Mac app (`apps/mac`) names `"@relayrunner/mac"`, which has its own version; those are the only two names a changeset may use. Merging it makes the Release workflow open a `chore: version packages` PR, and merging that one publishes the CLI to npm (the Mac app ships with `pnpm release:mac` (`apps/mac/scripts/release.sh` in a clean worktree of main), run on a Mac that holds the signing certificate; it publishes a GitHub release, the Homebrew cask and an appcast PR, so run it only on a maintainer's explicit go). Don't bump either `package.json` version by hand. See [.changeset/README.md](.changeset/README.md).

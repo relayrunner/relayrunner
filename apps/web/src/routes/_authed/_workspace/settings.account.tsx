@@ -225,13 +225,15 @@ function AnalyticsCard({ offAt: loaded }: { offAt: Date | null }) {
             </span>
             <span className="text-muted-foreground">
               Page views and product events, by account ID. Never repo, runner or people names.{" "}
-              <a
-                href={LEGAL_LINKS.privacy.href}
-                className="inline-flex items-center gap-0.5 text-go hover:text-go-hover"
-              >
-                Privacy Policy
-                <ArrowUpRightIcon aria-hidden className="size-3" />
-              </a>
+              {LEGAL_LINKS.privacy && (
+                <a
+                  href={LEGAL_LINKS.privacy.href}
+                  className="inline-flex items-center gap-0.5 text-go hover:text-go-hover"
+                >
+                  Privacy Policy
+                  <ArrowUpRightIcon aria-hidden className="size-3" />
+                </a>
+              )}
             </span>
           </span>
         </label>

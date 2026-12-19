@@ -26,7 +26,7 @@ import { type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { sha256Hex } from "../machines/machines.ts";
 import { openToken, sealToken } from "../providers/connections/provider-tokens.ts";
-import { endpointProblem } from "../telemetry/settings.ts";
+import { endpointProblem, instanceHosts } from "../telemetry/settings.ts";
 import { hmacKey, hmacSign, timingSafeEqual } from "../hmac.ts";
 import { log } from "../log.ts";
 import {
@@ -202,7 +202,7 @@ export async function subscribeWebhook(
   now = Date.now(),
 ) {
   const sub = schema.opsEventSubscription;
-  const problem = endpointProblem(input.url, "in the secret");
+  const problem = endpointProblem(input.url, "in the secret", instanceHosts(env));
   if (problem) throw new AppError("INVALID_REQUEST", { message: problem });
   const secret = secretBytes(input.secret);
   if (!secret)

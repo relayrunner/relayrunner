@@ -1,12 +1,24 @@
-import { LEGAL_VERSIONS, legalToAgree } from "@relayrunner/activity";
+import { LEGAL_VERSIONS, legalToAgree, type LegalDocument } from "@relayrunner/activity";
 import { redirect } from "@tanstack/react-router";
 import { api } from "@/lib/api";
+import { PRIVACY_URL, TERMS_URL } from "@/lib/instance";
 import { cachedSession, forgetSession } from "@/lib/session";
 
-export const LEGAL_LINKS = {
-  terms: { label: "Terms of Service", href: "https://relayrunner.dev/terms" },
-  privacy: { label: "Privacy Policy", href: "https://relayrunner.dev/privacy" },
-} as const;
+type LegalLink = { label: string; href: string };
+
+/**
+ * The documents people agree to, each with its link. A self-hosted dashboard built without one
+ * (lib/instance.ts) leaves it out, and never asks anyone to agree to it.
+ */
+export const LEGAL_LINKS: Partial<Record<LegalDocument, LegalLink>> = {
+  ...(TERMS_URL && { terms: { label: "Terms of Service", href: TERMS_URL } }),
+  ...(PRIVACY_URL && { privacy: { label: "Privacy Policy", href: PRIVACY_URL } }),
+};
+
+/** The documents with a link that this user hasn't agreed to the current version of. */
+export function documentsToAgree(user: Parameters<typeof legalToAgree>[0]): LegalDocument[] {
+  return legalToAgree(user).filter((document) => LEGAL_LINKS[document]);
+}
 
 /**
  * The session, for route guards: null when signed out. Someone signed in who hasn't agreed to the
@@ -15,7 +27,7 @@ export const LEGAL_LINKS = {
  */
 export async function agreedSession(href: string) {
   const session = await cachedSession();
-  if (session && legalToAgree(session.user).length > 0) {
+  if (session && documentsToAgree(session.user).length > 0) {
     throw redirect({ to: "/agree", search: { redirect: href } });
   }
   return session;
