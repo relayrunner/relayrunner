@@ -2,6 +2,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { RotateCwIcon } from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { PageHeader } from "@/components/page-header";
+import { DOCS_URL } from "@/components/site-footer";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -33,6 +35,7 @@ function ApiPage() {
 
 function ConnectionSection() {
   const { consoleApi, current, operatorConsole } = Route.useRouteContext();
+  const { provider } = Route.useParams();
   const manager = operatorConsole || canManage(current.role);
   const [saved, setSaved] = useState<ProviderApiSettings>(Route.useLoaderData());
   const [baseUrl, setBaseUrl] = useState(saved.baseUrl ?? "");
@@ -70,6 +73,7 @@ function ConnectionSection() {
       <Card className="py-4">
         <CardContent className="px-4">
           <form onSubmit={submit} className="grid gap-4 text-sm">
+            <ModeRow kind={saved.kind} provider={provider} />
             {spec && (
               <Field
                 label="API base URL"
@@ -151,6 +155,39 @@ function ConnectionSection() {
         </CardContent>
       </Card>
     </Section>
+  );
+}
+
+// Which path the provider's catalog folder (providers/catalog/<id>/adapter.ts) puts it on.
+const CATALOG = "https://github.com/relayrunner/relayrunner/tree/main/providers/catalog";
+
+function ModeRow({ kind, provider }: { kind: ProviderApiSettings["kind"]; provider: string }) {
+  return (
+    <div className="grid gap-1.5">
+      <span className="font-medium">Mode</span>
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge variant="secondary">{kind === "api" ? "Provider API" : "Adapter"}</Badge>
+        {kind === "adapter" ? (
+          <a
+            href={`${CATALOG}/${provider}/adapter.ts`}
+            target="_blank"
+            rel="noreferrer"
+            className="font-mono text-[13px] text-muted-foreground underline-offset-4 hover:underline"
+          >
+            providers/catalog/{provider}/adapter.ts
+          </a>
+        ) : (
+          <a
+            href={`${DOCS_URL}/providers/provider-api`}
+            target="_blank"
+            rel="noreferrer"
+            className="text-muted-foreground underline-offset-4 hover:underline"
+          >
+            Read the spec
+          </a>
+        )}
+      </div>
+    </div>
   );
 }
 
