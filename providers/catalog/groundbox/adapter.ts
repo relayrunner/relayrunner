@@ -272,8 +272,8 @@ async function cancelRunner(ctx: AdapterContext, account: GroundboxAccount, id: 
 
 const groundboxAdapter: ProviderAdapter<GroundboxAccount> = {
   // POST /ci/runners with the lease id as the Idempotency-Key, retried once when the first try
-  // times out (after FIRST_TRY_MS) or the connection drops, all inside START_BUDGET_MS. The retry sends the same body
-  // (the same JIT config), as Groundbox needs for the key to replay.
+  // times out (after FIRST_TRY_MS) or the connection drops, all inside START_BUDGET_MS. The retry
+  // sends the same body (the same JIT config), as Groundbox needs for the key to replay.
   async start(ctx, account, lease): Promise<StartResult> {
     const body = runnerBody(lease);
     if (!body)
