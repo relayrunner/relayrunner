@@ -66,7 +66,7 @@ export async function providerApiSettings(
   provider: SandboxProviderId,
 ): Promise<ProviderApiConfig | null> {
   const saved = await providerApiCredentials(db, env, provider).catch(() => null);
-  const baseUrl = saved && normalizeBaseUrl(saved.baseUrl);
+  const baseUrl = saved?.baseUrl ? normalizeBaseUrl(saved.baseUrl) : null;
   if (saved && baseUrl) return { baseUrl, key: saved.key };
   return providerApiConfig(env, provider);
 }

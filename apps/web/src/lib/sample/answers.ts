@@ -151,14 +151,24 @@ function sampleProviderAccount(fields: Record<string, unknown> = {}, id = "groun
 const ANSWERS: [RegExp, Answer][] = [
   [/^\/provider-account$/, () => sampleProviderAccount()],
   [/^\/admin\/provider-account\/([^/]+)$/, ([, id]) => sampleProviderAccount({}, id)],
-  // The Provider API connection: a saved URL, and which key (never the key itself).
+  // How RelayRunner calls the provider: a saved URL (Provider API providers only), and which key
+  // (never the key itself). Groundbox stands in for a provider with its own adapter.
   [
     /^(\/admin)?\/provider-account(\/[^/]+)?\/api$/,
-    () => ({
-      baseUrl: "https://api.example.com/v1/partners/relayrunner",
-      keyHint: "3f9a",
-      updatedAt: Date.now() - 2 * 86_400_000,
-    }),
+    ([, , id]) =>
+      id === "/groundbox"
+        ? {
+            kind: "adapter",
+            baseUrl: null,
+            keyHint: "3f9a",
+            updatedAt: Date.now() - 2 * 86_400_000,
+          }
+        : {
+            kind: "api",
+            baseUrl: "https://api.example.com/v1/partners/relayrunner",
+            keyHint: "3f9a",
+            updatedAt: Date.now() - 2 * 86_400_000,
+          },
   ],
   [
     /^\/me\/deletion$/,
@@ -490,7 +500,8 @@ const CHANGES: [RegExp, (body: Record<string, unknown>) => unknown][] = [
   [
     /^(\/admin)?\/provider-account(\/[^/]+)?\/api$/,
     (body) => ({
-      baseUrl: String(body.baseUrl).replace(/\/+$/, ""),
+      kind: body.baseUrl === undefined ? "adapter" : "api",
+      baseUrl: body.baseUrl === undefined ? null : String(body.baseUrl).replace(/\/+$/, ""),
       keyHint: body.apiKey ? String(body.apiKey).slice(-4) : "3f9a",
       updatedAt: Date.now(),
     }),

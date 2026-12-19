@@ -109,6 +109,15 @@ export interface Usage {
 }
 
 /**
+ * The account an adapter gets when it calls its provider's own API (anything but the Provider API
+ * spec): the key the provider saved in its RelayRunner console, and the workspace's opaque id there.
+ */
+export interface AdapterAccount {
+  key: string;
+  customer: string;
+}
+
+/**
  * A provider's compute, reached with `Account`: whatever credentials the adapter needs, looked up
  * by RelayRunner (from the provider's console, or the workspace's own connection).
  */

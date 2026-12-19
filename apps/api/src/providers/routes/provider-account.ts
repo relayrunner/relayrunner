@@ -17,7 +17,7 @@ import { z } from "zod";
 import type { AppEnv } from "../../app.ts";
 import { recordChange } from "../../auth/changes.ts";
 import { requireManager } from "../../auth/roles.ts";
-import { schema } from "../../db/index.ts";
+import { type Db, schema } from "../../db/index.ts";
 import { requireUser } from "../../middleware/session.ts";
 import { requireWorkspace } from "../../middleware/workspace.ts";
 import { audit } from "../../middleware/admin.ts";
@@ -26,6 +26,7 @@ import {
   readProviderApiSettings,
   saveProviderApiSettings,
 } from "../connections/provider-api-config.ts";
+import { computeKind } from "../compute/adapters.ts";
 import { normalizeBaseUrl } from "../compute/provider-api.ts";
 import { readPriceBook } from "../prices/prices.ts";
 import { providerPrices, readStoredPriceFiles } from "../prices/listed-prices.ts";
@@ -40,11 +41,17 @@ import {
   url,
 } from "../catalog/provider-listing.ts";
 
-// The Provider API connection: the base URL RelayRunner calls, and the key the provider issued it.
-// A blank key keeps the saved one.
+// How RelayRunner calls the provider: the key the provider issued it and, for a Provider API
+// provider, the base URL. A blank key keeps the saved one.
 const ApiBody = z.object({
-  baseUrl: z.string().trim().max(500),
+  baseUrl: z.string().trim().max(500).optional(),
   apiKey: z.string().trim().max(500).optional(),
+});
+
+/** What the console's API page shows: what's saved, and whether it needs a base URL. */
+const apiSettings = async (db: Db, provider: string) => ({
+  ...(await readProviderApiSettings(db, provider)),
+  kind: computeKind(provider),
 });
 
 // How soon after the last check Check now can run again.
@@ -186,17 +193,21 @@ function consoleRoutes(resolve: (c: Context<AppEnv>) => Promise<Console>) {
         }
         return c.json(await view(c, await reread(c, provider.id)));
       })
-      // The Provider API connection (src/providers/compute/provider-api.ts). The key never comes back.
+      // How RelayRunner calls the provider (src/providers/compute/). The key never comes back.
       .get("/api", async (c) => {
         const { provider } = await resolve(c);
-        return c.json(await readProviderApiSettings(c.var.db, provider.id));
+        return c.json(await apiSettings(c.var.db, provider.id));
       })
       .put("/api", async (c) => {
         const parsed = ApiBody.safeParse(await c.req.json().catch(() => null));
-        const baseUrl = parsed.success ? normalizeBaseUrl(parsed.data.baseUrl) : null;
-        if (!parsed.success || !baseUrl) throw new AppError("PROVIDER_INVALID");
+        if (!parsed.success) throw new AppError("PROVIDER_INVALID");
         const target = await resolve(c);
         const { provider } = target;
+        // A provider with its own adapter only saves a key, so any base URL sent is ignored.
+        const kind = computeKind(provider.id);
+        const baseUrl =
+          kind === "api" ? (normalizeBaseUrl(parsed.data.baseUrl ?? "") ?? null) : undefined;
+        if (baseUrl === null) throw new AppError("PROVIDER_INVALID");
         // The first save needs a key; later ones may keep the saved key.
         if (!parsed.data.apiKey?.trim()) {
           const { keyHint } = await readProviderApiSettings(c.var.db, provider.id);
@@ -210,7 +221,7 @@ function consoleRoutes(resolve: (c: Context<AppEnv>) => Promise<Console>) {
           c.var.user!.email,
         );
         if (saved.url || saved.key) await changed(c, target, "api");
-        return c.json(await readProviderApiSettings(c.var.db, provider.id));
+        return c.json(await apiSettings(c.var.db, provider.id));
       })
       // Reads the provider's price file now, at most once a minute.
       .post("/check", async (c) => {
@@ -230,9 +241,7 @@ export const providerAccountRoutes = new Hono<AppEnv>()
   .use("*", requireUser, requireWorkspace)
   .get("/", async (c) => c.json(await view(c, await ownProvider(c))))
   // Members see which URL and key are saved too; only managers change them.
-  .get("/api", async (c) =>
-    c.json(await readProviderApiSettings(c.var.db, (await ownProvider(c)).id)),
-  )
+  .get("/api", async (c) => c.json(await apiSettings(c.var.db, (await ownProvider(c)).id)))
   .use("*", requireManager)
   .route("/", consoleRoutes(own));
 
