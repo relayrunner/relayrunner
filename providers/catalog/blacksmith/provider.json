@@ -1,0 +1,28 @@
+{
+  "$schema": "../schema/provider.json",
+  "id": "blacksmith",
+  "name": "Blacksmith",
+  "summary": "Hosted runners for GitHub Actions.",
+  "labels": "blacksmith-*",
+  "example": "blacksmith-4vcpu-ubuntu-2404",
+  "setup": "Sign up for Blacksmith and install its GitHub App on your organization.",
+  "dashboardUrl": "https://app.blacksmith.sh",
+  "docsUrl": "https://docs.blacksmith.sh",
+  "featured": true,
+  "cache": {
+    "text": "Next to its runners",
+    "url": "https://docs.blacksmith.sh/blacksmith-caching/dependencies-actions"
+  },
+  "routing": {
+    "labelPrefixes": ["blacksmith-"],
+    "appSlug": "blacksmith"
+  },
+  "billing": {
+    "token": "Organization token",
+    "tokenUrl": "https://docs.blacksmith.sh/blacksmith-cli/overview",
+    "tokenHelp": "As a Blacksmith org admin, run `blacksmith org-token create`, approve it for this workspace's GitHub organization, and paste the token it prints.",
+    "command": "npx relayrunner blacksmith connect",
+    "reads": "Billable minutes and cost per day, and each job's billable minutes.",
+    "githubOrganization": true
+  }
+}

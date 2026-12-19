@@ -1,0 +1,52 @@
+{
+  "$schema": "../schema/prices.json",
+  "rates": {
+    "linux": "vcpu",
+    "linux-half-memory": "vcpu",
+    "arm": "vcpu",
+    "arm-half-memory": "vcpu",
+    "windows": "vcpu",
+    "macos": "vcpu"
+  },
+  "prices": [
+    {
+      "rate": "linux",
+      "usd": 0.002,
+      "from": "2026-11-29",
+      "source": "https://avrea.com/pricing",
+      "note": "4 GB a vCPU, billed per second."
+    },
+    {
+      "rate": "linux-half-memory",
+      "usd": 0.0015,
+      "from": "2026-11-29",
+      "source": "https://avrea.com/pricing",
+      "note": "The half-memory sizes (-4-vcpu-8gb, -8-vcpu-16gb)."
+    },
+    {
+      "rate": "arm",
+      "usd": 0.006,
+      "from": "2026-11-29",
+      "source": "https://avrea.com/pricing",
+      "note": "Linux Arm on M5 Max."
+    },
+    {
+      "rate": "arm-half-memory",
+      "usd": 0.0045,
+      "from": "2026-11-29",
+      "source": "https://avrea.com/pricing"
+    },
+    {
+      "rate": "windows",
+      "usd": 0.004,
+      "from": "2026-11-29",
+      "source": "https://avrea.com/pricing"
+    },
+    {
+      "rate": "macos",
+      "usd": 0.01,
+      "from": "2026-11-29",
+      "source": "https://avrea.com/pricing"
+    }
+  ]
+}

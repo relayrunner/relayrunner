@@ -15,6 +15,8 @@ export type InstallationTask =
   | ProviderSyncTask
   // One installation's last days of signals (src/reports/signals.ts), hourly.
   | { kind: "signals"; installationId: number }
+  // One installation's job rollup (src/ingest/job-rollup.ts), hourly while it has work.
+  | { kind: "job-rollup"; installationId: number }
   // A new installation's recent runs, read from GitHub once (src/ingest/run-history.ts).
   | { kind: "run-history"; installationId: number }
   // One workspace's weekly CI digest for the week starting at `from` (src/reports/weekly-digest.ts).

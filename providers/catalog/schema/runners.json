@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "source": {
+      "type": "string",
+      "format": "uri"
+    },
+    "note": {
+      "description": "Why the grid, auto sizes or quote are what they are.",
+      "type": "string"
+    },
+    "grid": {
+      "description": "The Machine prices grid on its provider page, one row per system.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "platform": {
+            "type": "string",
+            "enum": ["linux", "arm", "windows", "windows-arm", "macos", "gpu"]
+          },
+          "variant": {
+            "type": "string"
+          },
+          "runners": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "note": {
+                  "type": "string"
+                },
+                "size": {
+                  "type": "object",
+                  "properties": {
+                    "vcpus": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "memoryGb": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  },
+                  "required": ["vcpus"],
+                  "additionalProperties": false
+                }
+              },
+              "required": ["label"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["platform", "runners"],
+        "additionalProperties": false
+      }
+    },
+    "sizes": {
+      "description": "Runners named by size rather than vCPU count, and how big each is.",
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "vcpus": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "memoryGb": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        },
+        "required": ["vcpus", "memoryGb"],
+        "additionalProperties": false
+      }
+    },
+    "auto": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "enum": ["linux", "arm", "windows", "windows-arm", "macos", "macos-intel"]
+      },
+      "additionalProperties": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string",
+          "pattern": "^\\d+$"
+        },
+        "additionalProperties": {
+          "type": "string"
+        },
+        "description": "vCPUs → the label that asks for that size. `{runId}` stands for the run's id."
+      },
+      "description": "The label RelayRunner answers for each size when a job asks only for a shape."
+    },
+    "quote": {
+      "description": "The 2 vCPU Linux runner its per-minute price is quoted for.",
+      "type": "string"
+    },
+    "table": {
+      "type": "object",
+      "properties": {
+        "macos": {
+          "description": "The macOS runner the hosted runners table shows, or null to leave it out.",
+          "type": ["string", "null"]
+        },
+        "unpriced": {
+          "description": "Why the hosted runners table can't price it per runner.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "required": ["auto"],
+  "additionalProperties": false
+}

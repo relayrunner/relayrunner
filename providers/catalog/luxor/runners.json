@@ -1,0 +1,47 @@
+{
+  "$schema": "../schema/runners.json",
+  "source": "https://luxor.ai/docs/runners/sizes",
+  "note": "Luxor's Starter plan runs up to 4 cores and 8 GB, and its Full macOS size (18 vCPU) is past its 16 cores, so auto stops below them.",
+  "grid": [
+    {
+      "platform": "linux",
+      "runners": [
+        {
+          "label": "luxor-ubuntu-small-2c-4g"
+        },
+        {
+          "label": "luxor-ubuntu-medium-4c-8g"
+        },
+        {
+          "label": "luxor-ubuntu-large-8c-16g"
+        },
+        {
+          "label": "luxor-ubuntu-large-plus-16c-32g"
+        }
+      ]
+    },
+    {
+      "platform": "macos",
+      "runners": [
+        {
+          "label": "luxor-macos-26-half",
+          "note": "M4 Pro"
+        },
+        {
+          "label": "luxor-macos-26-full",
+          "note": "M4 Pro"
+        }
+      ]
+    }
+  ],
+  "auto": {
+    "linux": {
+      "2": "luxor-ubuntu-small-2c-4g",
+      "4": "luxor-ubuntu-medium-4c-8g"
+    },
+    "macos": {
+      "9": "luxor-macos-26-half"
+    }
+  },
+  "quote": "luxor-ubuntu-small-2c-4g"
+}

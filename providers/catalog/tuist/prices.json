@@ -1,0 +1,22 @@
+{
+  "$schema": "../schema/prices.json",
+  "rates": {
+    "tuist-linux": "runner",
+    "tuist-macos": "runner"
+  },
+  "prices": [
+    {
+      "rate": "tuist-linux",
+      "usd": 0.0024,
+      "from": "2026-12-17",
+      "source": "https://tuist.dev/pricing"
+    },
+    {
+      "rate": "tuist-macos",
+      "usd": 0.05,
+      "from": "2026-12-17",
+      "source": "https://tuist.dev/pricing",
+      "note": "Half an M5 Pro."
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "$schema": "../schema/runners.json",
+  "source": "https://flamewill.com/pricing/",
+  "note": "FlameWill has no x64, so its 2 vCPU Arm runner is the one its price is quoted for.",
+  "grid": [
+    {
+      "platform": "arm",
+      "runners": [
+        {
+          "label": "flamewill-2vcpu-8gb-ubuntu-2404"
+        },
+        {
+          "label": "flamewill-4vcpu-16gb-ubuntu-2404"
+        },
+        {
+          "label": "flamewill-8vcpu-32gb-ubuntu-2404"
+        },
+        {
+          "label": "flamewill-16vcpu-64gb-ubuntu-2404"
+        }
+      ]
+    }
+  ],
+  "auto": {
+    "arm": {
+      "2": "flamewill-2vcpu-8gb-ubuntu-2404",
+      "4": "flamewill-4vcpu-16gb-ubuntu-2404",
+      "8": "flamewill-8vcpu-32gb-ubuntu-2404",
+      "16": "flamewill-16vcpu-64gb-ubuntu-2404"
+    }
+  },
+  "quote": "flamewill-2vcpu-8gb-ubuntu-2404"
+}

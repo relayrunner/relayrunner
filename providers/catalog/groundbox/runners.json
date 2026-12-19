@@ -1,0 +1,106 @@
+{
+  "$schema": "../schema/runners.json",
+  "source": "https://groundbox.dev/pricing",
+  "grid": [
+    {
+      "platform": "linux",
+      "runners": [
+        {
+          "label": "groundbox-2vcpu-ubuntu-2404"
+        },
+        {
+          "label": "groundbox-4vcpu-ubuntu-2404"
+        },
+        {
+          "label": "groundbox-8vcpu-ubuntu-2404"
+        },
+        {
+          "label": "groundbox-16vcpu-ubuntu-2404"
+        },
+        {
+          "label": "groundbox-32vcpu-ubuntu-2404"
+        }
+      ]
+    },
+    {
+      "platform": "linux",
+      "variant": "Flex",
+      "runners": [
+        {
+          "label": "groundbox-flex-2vcpu"
+        },
+        {
+          "label": "groundbox-flex-4vcpu"
+        },
+        {
+          "label": "groundbox-flex-8vcpu"
+        },
+        {
+          "label": "groundbox-flex-16vcpu"
+        }
+      ]
+    },
+    {
+      "platform": "arm",
+      "runners": [
+        {
+          "label": "groundbox-2vcpu-arm"
+        },
+        {
+          "label": "groundbox-4vcpu-arm"
+        },
+        {
+          "label": "groundbox-8vcpu-arm"
+        },
+        {
+          "label": "groundbox-16vcpu-arm"
+        },
+        {
+          "label": "groundbox-32vcpu-arm"
+        }
+      ]
+    },
+    {
+      "platform": "windows",
+      "runners": [
+        {
+          "label": "groundbox-windows-2vcpu"
+        },
+        {
+          "label": "groundbox-windows-4vcpu"
+        },
+        {
+          "label": "groundbox-windows-8vcpu"
+        },
+        {
+          "label": "groundbox-windows-16vcpu"
+        }
+      ]
+    },
+    {
+      "platform": "macos",
+      "runners": [
+        {
+          "label": "groundbox-macos-6vcpu"
+        },
+        {
+          "label": "groundbox-macos",
+          "note": "M6"
+        }
+      ]
+    }
+  ],
+  "auto": {
+    "linux": {
+      "2": "groundbox-2vcpu-ubuntu-2404",
+      "4": "groundbox-4vcpu-ubuntu-2404",
+      "8": "groundbox-8vcpu-ubuntu-2404",
+      "16": "groundbox-16vcpu-ubuntu-2404",
+      "32": "groundbox-32vcpu-ubuntu-2404"
+    },
+    "macos": {
+      "12": "groundbox-macos"
+    }
+  },
+  "quote": "groundbox-2vcpu"
+}

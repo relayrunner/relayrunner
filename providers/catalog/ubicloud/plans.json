@@ -1,0 +1,16 @@
+{
+  "$schema": "../schema/plans.json",
+  "plans": [
+    {
+      "name": "Pay as you go",
+      "feeUsd": 0,
+      "included": "$2.50 credit a month"
+    }
+  ],
+  "note": "Needs a card on file before it runs anything. New accounts get premium x64 runners by default, which cost more than standard, so RelayRunner prices x64 at premium. Premium can be turned off in Ubicloud's settings.",
+  "platforms": ["x64", "arm"],
+  "connectUrl": "https://console.ubicloud.com/?setup=github_actions",
+  "free": "$2.50 a month",
+  "source": "https://www.ubicloud.com/docs/about/pricing",
+  "checked": "2026-11-29"
+}

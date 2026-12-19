@@ -1,0 +1,426 @@
+import { sql } from "drizzle-orm";
+import { beforeAll, describe, expect, test } from "vitest";
+import { createDb, schema, type Db } from "../db/index.ts";
+import type { Env } from "../env.ts";
+import { findInstallationAndWorkspace } from "../github/installations.ts";
+import { jobRoutingPick } from "../reports/routed-jobs.ts";
+import { DAY_MS, HOUR_MS, utcDay } from "../time.ts";
+import * as testing from "../testing.ts";
+import { histogramBucket } from "./job-histogram.ts";
+import {
+  applyMark,
+  markJobDirty,
+  markJobsDirty,
+  markRecentDaysDirty,
+  oldestRollupDay,
+} from "./job-rollup-dirty.ts";
+import {
+  compactJobRollup,
+  enqueueJobRollups,
+  JOB_ROLLUP_HOURLY_DAYS,
+  jobRollupTask,
+  rebuildJobRollup,
+  runJobRollup,
+} from "./job-rollup.ts";
+import { forgetInstallation } from "../operator/admin-delete.ts";
+import { recordJobTiming } from "./job-timings.ts";
+
+let env: Env;
+let ids = 990_000;
+let repos = 9_900;
+
+beforeAll(async () => {
+  env = await testing.createTestEnv();
+});
+
+async function workspace() {
+  const { cookie } = await testing.signIn(env);
+  const slug = `rollup-${crypto.randomUUID().slice(0, 8)}`;
+  return (await testing.createWorkspace(env, cookie, slug, slug)).workspace;
+}
+
+interface Job {
+  runId: number;
+  labels: string[];
+  completedAt: number;
+  minutes?: number;
+  conclusion?: string;
+  waitMs?: number;
+  // No runner ever took it.
+  unstarted?: boolean;
+}
+
+async function finish(db: Db, installationId: number, repo: number, job: Job) {
+  ids += 1;
+  const startedAt = job.completedAt - (job.minutes ?? 2) * 60_000;
+  await recordJobTiming(
+    db,
+    {
+      event: "workflow_job",
+      deliveryId: `rollup-${ids}`,
+      action: "completed",
+      installationId,
+      receivedAt: new Date().toISOString(),
+      repository: { id: repo, fullName: "acme/app" },
+      job: {
+        id: ids,
+        runId: job.runId,
+        runAttempt: 1,
+        name: "test",
+        workflowName: "CI",
+        status: "completed",
+        conclusion: job.conclusion ?? "success",
+        labels: job.labels,
+        headBranch: "main",
+        headSha: "abc",
+        runnerName: job.unstarted ? null : "runner",
+        runnerGroupName: job.unstarted ? null : "Default",
+        createdAt: new Date(startedAt - (job.waitMs ?? 5_000)).toISOString(),
+        startedAt: job.unstarted ? null : new Date(startedAt).toISOString(),
+        completedAt: new Date(job.completedAt).toISOString(),
+      },
+    },
+    await findInstallationAndWorkspace(db, installationId),
+  );
+  return ids;
+}
+
+function pick(workspaceId: string, repo: number, runId: number, step: string, runner: string) {
+  return {
+    workspaceId,
+    repositoryId: repo,
+    runId,
+    runAttempt: 1,
+    pickJobId: `pick-${runId}`,
+    step,
+    runner,
+    skipped: [],
+    notInOrder: [],
+    machine: [],
+    github: [],
+  } satisfies typeof schema.routeDecision.$inferInsert;
+}
+
+const hours = (db: Db, installationId: number) =>
+  db.query.jobRollupHour.findMany({
+    where: (t, { eq }) => eq(t.installationId, installationId),
+    orderBy: (t, { asc }) => [asc(t.hour), asc(t.step), asc(t.ran), asc(t.labels)],
+  });
+
+const stateOf = (db: Db, installationId: number) =>
+  db.query.jobRollupState.findFirst({ where: (t, { eq }) => eq(t.installationId, installationId) });
+
+describe("job rollup", () => {
+  test("sums jobs per hour, runner, route step and whether they ran", async () => {
+    const ws = await workspace();
+    const repo = (repos += 1);
+    const db = createDb(env.DB);
+    const hour = Math.floor(Date.now() / HOUR_MS) * HOUR_MS - 5 * HOUR_MS;
+    await db.insert(schema.routeDecision).values([pick(ws.id, repo, 1, "github", "ubuntu-latest")]);
+    const at = hour + 10 * 60_000;
+    for (const job of [
+      // The pick: never in the rollup.
+      { runId: 1, labels: ["relayrunner"], completedAt: at },
+      // Routed.
+      { runId: 1, labels: ["ubuntu-latest"], minutes: 3, completedAt: at, waitMs: 30_000 },
+      { runId: 1, labels: ["ubuntu-latest"], minutes: 1, completedAt: at, conclusion: "failure" },
+      // Observed: no pick in its run.
+      { runId: 2, labels: ["ubuntu-latest"], minutes: 2, completedAt: at },
+      // Cancelled before a runner took it.
+      {
+        runId: 2,
+        labels: ["ubuntu-latest"],
+        completedAt: at,
+        conclusion: "cancelled",
+        unstarted: true,
+      },
+    ])
+      await finish(db, ws.installationId, repo, job);
+
+    await rebuildJobRollup(db, ws.installationId, hour, hour + HOUR_MS);
+    const rows = await hours(db, ws.installationId);
+    const runner = {
+      hour: new Date(hour),
+      labels: '["ubuntu-latest"]',
+      machineId: "",
+      public: 0,
+    };
+    expect(rows).toMatchObject([
+      { ...runner, step: "", ran: 0, jobs: 1, cancelled: 1, runMs: 0, okRunHist: {}, waitHist: {} },
+      {
+        ...runner,
+        step: "",
+        ran: 1,
+        jobs: 1,
+        succeeded: 1,
+        runMs: 120_000,
+        roundedMinutes: 2,
+        okRunHist: { [histogramBucket(120_000)]: 1 },
+      },
+      {
+        ...runner,
+        step: "github",
+        ran: 1,
+        jobs: 2,
+        succeeded: 1,
+        failed: 1,
+        roundedMinutes: 4,
+        waitedJobs: 2,
+        waitMs: 35_000,
+        okRunHist: { [histogramBucket(180_000)]: 1 },
+        otherRunHist: { [histogramBucket(60_000)]: 1 },
+        waitHist: { [histogramBucket(30_000)]: 1, [histogramBucket(5_000)]: 1 },
+      },
+    ]);
+
+    // Nothing new writes nothing; a job gone deletes its row.
+    expect(await rebuildJobRollup(db, ws.installationId, hour, hour + HOUR_MS)).toBe(0);
+    await db.run(sql`delete from job_timing where installation_id = ${ws.installationId}
+      and run_id = 2`);
+    await rebuildJobRollup(db, ws.installationId, hour, hour + HOUR_MS);
+    expect((await hours(db, ws.installationId)).map((row) => row.step)).toEqual(["github"]);
+  });
+
+  test("reads one installation's jobs by its index and each job's pick by key", async () => {
+    const db = createDb(env.DB);
+    const t = schema.jobTiming;
+    const plan = await db.all<{ detail: string }>(sql`explain query plan
+      select count(*) from ${t} left join route_decision as rd on rd.id = ${jobRoutingPick}
+      where ${t.installationId} = 1 and ${t.completedAt} >= 0 and ${t.completedAt} < 1`);
+    const details = plan.map((row) => row.detail);
+    expect(details[0]).toMatch(/job_timing USING INDEX job_timing_installation_idx/);
+    expect(details.some((d) => /rd USING INTEGER PRIMARY KEY/.test(d))).toBe(true);
+  });
+
+  test("refuses to build a day job_timing no longer holds whole", async () => {
+    const db = createDb(env.DB);
+    const before = oldestRollupDay(Date.now()) - DAY_MS;
+    await expect(rebuildJobRollup(db, 1, before, before + DAY_MS)).rejects.toThrow();
+  });
+
+  test("backfills a day per run, then builds hours, and builds marked days again", async () => {
+    const ws = await workspace();
+    const repo = (repos += 1);
+    const db = createDb(env.DB);
+    const now = Date.now();
+    const today = utcDay(now);
+    const twoDaysAgo = today - 2 * DAY_MS;
+    await finish(db, ws.installationId, repo, {
+      runId: 1,
+      labels: ["ubuntu-latest"],
+      completedAt: twoDaysAgo + HOUR_MS,
+    });
+
+    // A new installation starts at the oldest day job_timing holds whole, and has more to build.
+    expect(await runJobRollup(db, ws.installationId, now)).toBe(true);
+    expect((await stateOf(db, ws.installationId))?.builtThrough.getTime()).toBe(
+      oldestRollupDay(now) + DAY_MS,
+    );
+    // Pretend it caught up to two days ago.
+    await db
+      .update(schema.jobRollupState)
+      .set({ builtThrough: new Date(twoDaysAgo) })
+      .where(sql`installation_id = ${ws.installationId}`);
+    await runJobRollup(db, ws.installationId, now);
+    expect((await stateOf(db, ws.installationId))?.builtThrough.getTime()).toBe(
+      twoDaysAgo + DAY_MS,
+    );
+    expect((await hours(db, ws.installationId)).map((row) => row.jobs)).toEqual([1]);
+
+    // A late job on a built day marks it; so does a receipt on a job there.
+    const late = await finish(db, ws.installationId, repo, {
+      runId: 2,
+      labels: ["ubuntu-latest"],
+      completedAt: twoDaysAgo + 2 * HOUR_MS,
+    });
+    expect((await stateOf(db, ws.installationId))?.dirtyDays).toEqual([twoDaysAgo]);
+    await markJobDirty(db, late);
+    expect((await stateOf(db, ws.installationId))?.dirtyDays).toEqual([twoDaysAgo]);
+
+    // The next run builds yesterday, then the marked day.
+    await runJobRollup(db, ws.installationId, now);
+    const state = await stateOf(db, ws.installationId);
+    expect(state?.builtThrough.getTime()).toBe(today);
+    expect(state?.dirtyDays).toEqual([]);
+    expect((await hours(db, ws.installationId)).map((row) => row.jobs)).toEqual([1, 1]);
+
+    // At today, it builds the hours up to the current one, and is caught up.
+    expect(await runJobRollup(db, ws.installationId, now)).toBe(false);
+    expect((await stateOf(db, ws.installationId))?.builtThrough.getTime()).toBe(
+      Math.floor(now / HOUR_MS) * HOUR_MS,
+    );
+
+    // The daily safety net marks the last three days.
+    await markRecentDaysDirty(db, now);
+    expect((await stateOf(db, ws.installationId))?.dirtyDays).toEqual([
+      today - 3 * DAY_MS,
+      today - 2 * DAY_MS,
+      today - DAY_MS,
+    ]);
+  });
+
+  test("a backfilling run queues the next a minute later, and a caught-up one doesn't", async () => {
+    const ws = await workspace();
+    const sent: [unknown, unknown][] = [];
+    const queued = {
+      ...env,
+      INSTALLATION_TASKS: {
+        send: async (body: unknown, options: unknown) => sent.push([body, options]),
+      },
+    } as unknown as Env;
+    await jobRollupTask(queued, ws.installationId);
+    expect(sent).toEqual([
+      [{ kind: "job-rollup", installationId: ws.installationId }, { delaySeconds: 60 }],
+    ]);
+    const db = createDb(env.DB);
+    await db
+      .update(schema.jobRollupState)
+      .set({ builtThrough: new Date(utcDay(Date.now())) })
+      .where(sql`installation_id = ${ws.installationId}`);
+    sent.length = 0;
+    await jobRollupTask(queued, ws.installationId);
+    expect(sent).toEqual([]);
+  });
+
+  test("moves days past the hourly window to job_rollup_day", async () => {
+    const ws = await workspace();
+    const db = createDb(env.DB);
+    const now = Date.now();
+    const old = utcDay(now) - (JOB_ROLLUP_HOURLY_DAYS + 2) * DAY_MS;
+    const row = {
+      installationId: ws.installationId,
+      labels: '["ubuntu-latest"]',
+      runnerGroupName: "",
+      machineId: "",
+      provider: "github",
+      usageType: 3,
+      public: 0,
+      step: "",
+      ran: 1,
+    };
+    await db.insert(schema.jobRollupHour).values([
+      { ...row, hour: new Date(old + HOUR_MS), jobs: 3, runMs: 1_000, okRunHist: { 5: 2, 9: 1 } },
+      { ...row, hour: new Date(old + 5 * HOUR_MS), jobs: 2, runMs: 500, okRunHist: { 9: 2 } },
+    ]);
+    expect(await compactJobRollup(db, ws.installationId, now)).toBe(old);
+    const days = await db.query.jobRollupDay.findMany({
+      where: (t, { eq }) => eq(t.installationId, ws.installationId),
+    });
+    expect(days).toMatchObject([
+      { ...row, day: new Date(old), jobs: 5, runMs: 1_500, okRunHist: { 5: 2, 9: 3 } },
+    ]);
+    expect(await hours(db, ws.installationId)).toEqual([]);
+    expect(await compactJobRollup(db, ws.installationId, now)).toBeNull();
+  });
+
+  test("an uninstall keeps everything the rollup holds in job_rollup_day, by GitHub account", async () => {
+    const db = createDb(env.DB);
+    const installationId = 9_123;
+    const account = 91_230;
+    await db.insert(schema.githubInstallation).values({
+      id: installationId,
+      accountId: account,
+      accountLogin: "rollup-uninstall",
+      accountType: "Organization",
+    });
+    const now = Date.now();
+    const today = utcDay(now);
+    const job = async (completedAt: number, costMicros: number) => {
+      ids += 1;
+      await db.insert(schema.jobTiming).values({
+        id: ids,
+        installationId,
+        repositoryId: 1,
+        repositoryFullName: "acme/api",
+        runId: ids,
+        runAttempt: 1,
+        name: "test",
+        labels: ["ubuntu-latest"],
+        conclusion: "success",
+        runnerName: "runner",
+        startedAt: new Date(completedAt - 60_000),
+        completedAt: new Date(completedAt),
+        usageType: 1,
+        provider: "mock",
+        costMicros,
+      });
+      return ids;
+    };
+    const built = await job(today - 3 * DAY_MS + HOUR_MS, 1_000);
+    await job(today - DAY_MS + HOUR_MS, 2_000);
+    // Built from job_timing up to two days ago.
+    await db
+      .insert(schema.jobRollupState)
+      .values({ installationId, builtThrough: new Date(today - 3 * DAY_MS) });
+    await runJobRollup(db, installationId, now);
+    // Then a receipt changes the built job's cost, and marks its day.
+    await db.run(sql`update job_timing set cost_micros = 1500 where id = ${built}`);
+    await markJobDirty(db, built);
+    // And a day job_timing no longer holds, only in the hours.
+    const old = today - 80 * DAY_MS;
+    await db.insert(schema.jobRollupHour).values({
+      installationId,
+      hour: new Date(old + HOUR_MS),
+      labels: '["ubuntu-latest"]',
+      runnerGroupName: "",
+      machineId: "",
+      provider: "mock",
+      usageType: 1,
+      public: 0,
+      step: "",
+      ran: 1,
+      jobs: 4,
+      costMicros: 900,
+      okRunHist: { 40: 4 },
+    });
+
+    await forgetInstallation({} as Env, db, installationId);
+    expect(await hours(db, installationId)).toEqual([]);
+    expect(await stateOf(db, installationId)).toBeUndefined();
+    const days = await db.query.jobRollupDay.findMany({
+      where: (t, { eq }) => eq(t.githubAccountId, account),
+      orderBy: (t, { asc }) => [asc(t.day)],
+    });
+    expect(days).toMatchObject([
+      { installationId, day: new Date(old), jobs: 4, costMicros: 900, okRunHist: { 40: 4 } },
+      { day: new Date(today - 3 * DAY_MS), jobs: 1, costMicros: 1_500, costedJobs: 1 },
+      {
+        day: new Date(today - DAY_MS),
+        jobs: 1,
+        costMicros: 2_000,
+        okRunHist: { [histogramBucket(60_000)]: 1 },
+      },
+    ]);
+  });
+
+  test("runs as before while a deploy is ahead of the migration that adds the tables", async () => {
+    const early = await testing.createTestEnv();
+    const db = createDb(early.DB);
+    for (const table of ["job_rollup_hour", "job_rollup_day", "job_rollup_state"])
+      await db.run(sql.raw(`drop table ${table}`));
+    const ws = (
+      await testing.createWorkspace(early, (await testing.signIn(early)).cookie, "early", "early")
+    ).workspace;
+    // A late job, a receipt, a runner's past jobs and the cron.
+    const late = await finish(db, ws.installationId, (repos += 1), {
+      runId: 1,
+      labels: ["ubuntu-latest"],
+      completedAt: Date.now() - 2 * DAY_MS,
+    });
+    await applyMark(markJobDirty(db, late));
+    await applyMark(markJobsDirty(db, ws.installationId, sql`1`));
+    await applyMark(markRecentDaysDirty(db));
+    expect(await enqueueJobRollups(early)).toBe(0);
+    // An uninstall still deletes the installation.
+    await db.insert(schema.githubInstallation).values({
+      id: 9_124,
+      accountId: 91_240,
+      accountLogin: "rollup-early",
+      accountType: "Organization",
+    });
+    await forgetInstallation({} as Env, db, 9_124);
+    expect(
+      await db.query.githubInstallation.findFirst({ where: (t, { eq }) => eq(t.id, 9_124) }),
+    ).toBeUndefined();
+  });
+});

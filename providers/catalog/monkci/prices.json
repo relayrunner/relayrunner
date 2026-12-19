@@ -1,0 +1,15 @@
+{
+  "$schema": "../schema/prices.json",
+  "rates": {
+    "linux": "vcpu"
+  },
+  "prices": [
+    {
+      "rate": "linux",
+      "usd": 0.002,
+      "from": "2026-11-17",
+      "source": "https://monkci.com/pricing",
+      "note": "Past the plan's minutes."
+    }
+  ]
+}

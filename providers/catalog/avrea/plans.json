@@ -1,0 +1,22 @@
+{
+  "$schema": "../schema/plans.json",
+  "plans": [
+    {
+      "name": "Pay as you go",
+      "feeUsd": 0,
+      "included": "$12 credit a month"
+    },
+    {
+      "name": "Enterprise",
+      "feeUsd": null,
+      "included": "Custom",
+      "limits": "Custom"
+    }
+  ],
+  "note": "Billed per second, with no per-seat fees. Concurrency caps start lower on the free credit and rise with paid usage. For organizations and personal accounts.",
+  "platforms": ["x64", "arm", "mac", "win"],
+  "connectUrl": "https://console.avrea.com",
+  "free": "$12 a month",
+  "source": "https://avrea.com/pricing",
+  "checked": "2026-11-29"
+}

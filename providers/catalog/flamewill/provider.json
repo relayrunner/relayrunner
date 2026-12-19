@@ -1,0 +1,17 @@
+{
+  "$schema": "../schema/provider.json",
+  "id": "flamewill",
+  "name": "FlameWill",
+  "summary": "Linux Arm runners for GitHub Actions, a fresh machine with local NVMe per job, billed per minute from prepaid credit.",
+  "labels": "flamewill-2vcpu-8gb, -4vcpu-16gb, -8vcpu-32gb, -16vcpu-64gb-ubuntu-2404",
+  "example": "flamewill-4vcpu-16gb-ubuntu-2404",
+  "setup": "Sign up for FlameWill with GitHub, install its GitHub App on your organization and add prepaid credit. Its runners don't take personal accounts' repos.",
+  "dashboardUrl": "https://flamewill.com",
+  "docsUrl": "https://flamewill.com/docs/",
+  "hidden": true,
+  "routing": {
+    "labelPrefixes": ["flamewill-"],
+    "appSlug": "flamewill",
+    "skipsPersonalAccounts": true
+  }
+}

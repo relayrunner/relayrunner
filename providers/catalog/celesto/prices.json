@@ -1,0 +1,49 @@
+{
+  "$schema": "../schema/prices.json",
+  "rates": {
+    "celesto-micro": "runner",
+    "celesto-small": "runner",
+    "celesto-standard": "runner",
+    "celesto-memory": "runner",
+    "celesto-large": "runner",
+    "celesto-xl": "runner"
+  },
+  "prices": [
+    {
+      "rate": "celesto-micro",
+      "usdPerHour": 0.015,
+      "from": "2026-11-17",
+      "source": "https://celesto.ai/pricing"
+    },
+    {
+      "rate": "celesto-small",
+      "usdPerHour": 0.02,
+      "from": "2026-11-17",
+      "source": "https://celesto.ai/pricing"
+    },
+    {
+      "rate": "celesto-standard",
+      "usdPerHour": 0.03,
+      "from": "2026-11-17",
+      "source": "https://celesto.ai/pricing"
+    },
+    {
+      "rate": "celesto-memory",
+      "usdPerHour": 0.04,
+      "from": "2026-11-17",
+      "source": "https://celesto.ai/pricing"
+    },
+    {
+      "rate": "celesto-large",
+      "usdPerHour": 0.08,
+      "from": "2026-11-17",
+      "source": "https://celesto.ai/pricing"
+    },
+    {
+      "rate": "celesto-xl",
+      "usdPerHour": 0.16,
+      "from": "2026-11-17",
+      "source": "https://celesto.ai/pricing"
+    }
+  ]
+}

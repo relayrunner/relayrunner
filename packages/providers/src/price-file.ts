@@ -4,7 +4,8 @@
 // field out of place and the whole file is ignored, so a broken file never applies half its prices.
 // The docs page "Publish your prices" (apps/site) describes it for providers.
 import type { ProviderId } from "./index.ts";
-import { type FoundPrice, found, type PriceSource } from "./price-sources.ts";
+import { found } from "@relayrunner/provider-catalog";
+import type { FoundPrice, PriceSource } from "./price-sources.ts";
 import {
   dayMs,
   dayOf,

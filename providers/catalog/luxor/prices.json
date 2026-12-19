@@ -1,0 +1,30 @@
+{
+  "$schema": "../schema/prices.json",
+  "rates": {
+    "linux": "vcpu",
+    "macos-half": "runner",
+    "macos-full": "runner"
+  },
+  "prices": [
+    {
+      "rate": "linux",
+      "usd": 0.002,
+      "from": "2026-11-29",
+      "source": "https://luxor.ai/docs/pricing"
+    },
+    {
+      "rate": "macos-half",
+      "usd": 0.08,
+      "from": "2026-11-29",
+      "source": "https://luxor.ai/docs/runners/sizes",
+      "note": "macOS Half, 9 vCPU."
+    },
+    {
+      "rate": "macos-full",
+      "usd": 0.16,
+      "from": "2026-11-29",
+      "source": "https://luxor.ai/docs/runners/sizes",
+      "note": "macOS Full, 18 vCPU."
+    }
+  ]
+}

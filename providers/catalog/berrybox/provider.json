@@ -1,0 +1,17 @@
+{
+  "$schema": "../schema/provider.json",
+  "id": "berrybox",
+  "name": "BerryBox",
+  "summary": "Hosted Linux runners for GitHub Actions, billed per second.",
+  "labels": "berrybox-<vcpus>vcpu-ubuntu-2404",
+  "example": "berrybox-2vcpu-ubuntu-2404",
+  "setup": "Sign up for BerryBox, install its GitHub App on your organization, add credit and turn on the sizes you want in team settings. It runs organizations' private repos only.",
+  "dashboardUrl": "https://berrybox.io/login",
+  "docsUrl": "https://docs.berrybox.io",
+  "routing": {
+    "labelPrefixes": ["berrybox-"],
+    "appSlug": "berrybox",
+    "skipsPublicRepos": true,
+    "skipsPersonalAccounts": true
+  }
+}

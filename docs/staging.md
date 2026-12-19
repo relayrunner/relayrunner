@@ -28,6 +28,7 @@ Staging keeps its own data and copies only the settings operators keep on top of
 
 - **Copied on reset:** `provider`, `provider_price`, `price_finding` and `ai_setting`. Most provider setup lives in code (`packages/providers`), so staging already has it.
 - **Never copied:** users, workspaces, installations, machines, jobs and everything else. Those rows belong to the production GitHub App, provider tokens are sealed with production's key, and customer data stays out of an environment that runs unreviewed branches.
+- **Built on staging:** the job rollup (`job_rollup_hour`, `job_rollup_day` and `job_rollup_state`) is built by staging's own hourly cron and installation tasks from staging's jobs. After `staging:reset`, each installation's rollup starts again at the next hourly cron and catches up to today in about an hour, one day per task a minute apart. To try it on a branch, run jobs through `relayrunner/relayrunner-staging-ci-tests` and wait for the next hour's task.
 - **Operators:** after each deploy, staging users whose GitHub account is an operator in production become operators. Sign in to staging once, then deploy again (or run the step below) to see Admin.
 
 To run a step yourself (with `CLOUDFLARE_API_TOKEN` set):

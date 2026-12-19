@@ -1,0 +1,15 @@
+{
+  "$schema": "../schema/prices.json",
+  "rates": {
+    "linux": "vcpu"
+  },
+  "prices": [
+    {
+      "rate": "linux",
+      "usd": 0.001,
+      "from": "2026-11-29",
+      "source": "https://checklane.sh/docs/billing",
+      "note": "Every size, billed per second."
+    }
+  ]
+}

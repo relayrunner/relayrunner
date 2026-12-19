@@ -1,0 +1,26 @@
+{
+  "$schema": "../schema/runners.json",
+  "source": "https://runs-on.com/runners/linux/",
+  "note": "RunsOn labels carry the run's id: {runId} stands for it.",
+  "auto": {
+    "linux": {
+      "2": "runs-on={runId}/runner=2cpu-linux-x64",
+      "4": "runs-on={runId}/runner=4cpu-linux-x64",
+      "8": "runs-on={runId}/runner=8cpu-linux-x64",
+      "16": "runs-on={runId}/runner=16cpu-linux-x64",
+      "32": "runs-on={runId}/runner=32cpu-linux-x64",
+      "64": "runs-on={runId}/runner=64cpu-linux-x64"
+    },
+    "arm": {
+      "2": "runs-on={runId}/runner=2cpu-linux-arm64",
+      "4": "runs-on={runId}/runner=4cpu-linux-arm64",
+      "8": "runs-on={runId}/runner=8cpu-linux-arm64",
+      "16": "runs-on={runId}/runner=16cpu-linux-arm64",
+      "32": "runs-on={runId}/runner=32cpu-linux-arm64",
+      "64": "runs-on={runId}/runner=64cpu-linux-arm64"
+    }
+  },
+  "table": {
+    "unpriced": "Runs in your own AWS account"
+  }
+}

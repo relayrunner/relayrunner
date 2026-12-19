@@ -1,0 +1,17 @@
+{
+  "$schema": "../schema/provider.json",
+  "id": "lizard",
+  "name": "Lizard",
+  "summary": "Linux runners for GitHub Actions on Lizard's Firecracker VMs, billed per second.",
+  "labels": "lizard-small, -medium, -large-ubuntu-2404",
+  "example": "lizard-medium-ubuntu-2404",
+  "setup": "Sign up for Lizard, open GitHub Actions in its dashboard and connect your organization. Its runners don't take personal accounts' repos.",
+  "dashboardUrl": "https://lizard.build",
+  "docsUrl": "https://lizard.build/ci",
+  "hidden": true,
+  "routing": {
+    "labelPrefixes": ["lizard-"],
+    "appSlug": "lizard",
+    "skipsPersonalAccounts": true
+  }
+}

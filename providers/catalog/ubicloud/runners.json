@@ -1,0 +1,63 @@
+{
+  "$schema": "../schema/runners.json",
+  "source": "https://www.ubicloud.com/docs/github-actions-integration/runner-types",
+  "note": "Premium runners take jobs on their own when free, so they aren't a separate choice; x64 is priced at premium, the default for new accounts.",
+  "grid": [
+    {
+      "platform": "linux",
+      "runners": [
+        {
+          "label": "ubicloud-standard-2"
+        },
+        {
+          "label": "ubicloud-standard-4"
+        },
+        {
+          "label": "ubicloud-standard-8"
+        },
+        {
+          "label": "ubicloud-standard-16"
+        },
+        {
+          "label": "ubicloud-standard-30"
+        }
+      ]
+    },
+    {
+      "platform": "arm",
+      "runners": [
+        {
+          "label": "ubicloud-standard-2-arm"
+        },
+        {
+          "label": "ubicloud-standard-4-arm"
+        },
+        {
+          "label": "ubicloud-standard-8-arm"
+        },
+        {
+          "label": "ubicloud-standard-16-arm"
+        },
+        {
+          "label": "ubicloud-standard-30-arm"
+        }
+      ]
+    }
+  ],
+  "auto": {
+    "linux": {
+      "2": "ubicloud-standard-2",
+      "4": "ubicloud-standard-4",
+      "8": "ubicloud-standard-8",
+      "16": "ubicloud-standard-16",
+      "30": "ubicloud-standard-30"
+    },
+    "arm": {
+      "2": "ubicloud-standard-2-arm",
+      "4": "ubicloud-standard-4-arm",
+      "8": "ubicloud-standard-8-arm",
+      "16": "ubicloud-standard-16-arm"
+    }
+  },
+  "quote": "ubicloud-standard-2"
+}

@@ -1,0 +1,15 @@
+{
+  "$schema": "../schema/provider.json",
+  "id": "runloft",
+  "name": "Runloft",
+  "summary": "Hosted runners for GitHub Actions, billed per second.",
+  "labels": "runloft-*",
+  "example": "runloft-ubuntu-24.04",
+  "setup": "Sign in to Runloft with GitHub and install its GitHub App. Windows and macOS runners run once Runloft turns them on for your account.",
+  "dashboardUrl": "https://runloft.dev/app/",
+  "docsUrl": "https://runloft.dev/docs/",
+  "routing": {
+    "labelPrefixes": ["runloft-"],
+    "appSlug": "runloft"
+  }
+}
