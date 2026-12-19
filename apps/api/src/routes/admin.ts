@@ -17,7 +17,7 @@ import {
 } from "../operator/admin-workspace.ts";
 import { deleteUser, deleteWorkspaces } from "../operator/admin-delete.ts";
 import type { AppEnv } from "../app.ts";
-import { createDb, schema } from "../db/index.ts";
+import { createDb, type Db, schema } from "../db/index.ts";
 import { internalWorkspaceIds } from "../operator/internal-workspaces.ts";
 import { JOB_COUNT_RANGES, jobCountReport } from "../ingest/job-counts.ts";
 import { requireOperator, who } from "../middleware/admin.ts";
@@ -32,6 +32,8 @@ import { setUserRole } from "../operator/user-role.ts";
 import { AppError } from "@relayrunner/errors";
 import { log } from "../log.ts";
 import { planUsage } from "../usage-meter.ts";
+import { overviewResponse } from "./overview.ts";
+import { signalsResponse } from "./signals.ts";
 
 const RoleBody = z.object({ role: z.enum(USER_ROLES).nullable() });
 const DeleteBody = z.object({ uninstallGitHubApp: z.boolean().default(false) });
@@ -45,6 +47,16 @@ const JobsQuery = z.object({
   // "1" counts our own workspaces too.
   internal: z.enum(["0", "1"]).default("0"),
 });
+
+async function workspaceRow(db: Db, id: string) {
+  const [workspace] = await db
+    .select()
+    .from(schema.workspace)
+    .where(eq(schema.workspace.id, id))
+    .limit(1);
+  if (!workspace) throw new AppError("NOT_FOUND");
+  return workspace;
+}
 
 async function deleteOptions(request: Request) {
   // A body is optional; without one nothing is uninstalled.
@@ -148,6 +160,14 @@ export const adminRoutes = new Hono<AppEnv>()
     if (!query.success) throw new AppError("INVALID_REQUEST");
     return c.json(await workspaceJobsOverTime(createDb(c.env.DB), c.req.param("id"), query.data));
   })
+  // Its Overview report and signals, the same ones its members get, so an operator helping with a
+  // support question can open the workspace's Overview from the picker on that page.
+  .get("/workspaces/:id/overview", async (c) =>
+    overviewResponse(c, await workspaceRow(c.var.db, c.req.param("id"))),
+  )
+  .get("/workspaces/:id/signals", async (c) =>
+    signalsResponse(c, await workspaceRow(c.var.db, c.req.param("id"))),
+  )
   // Its plan, limits and this month's usage, as the workspace's own Settings › Plan shows them.
   .get("/workspaces/:id/plan", async (c) => {
     const db = createDb(c.env.DB);

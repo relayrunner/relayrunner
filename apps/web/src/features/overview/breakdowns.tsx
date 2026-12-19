@@ -1,8 +1,9 @@
 import type { OverviewJob, OverviewProvider } from "@relayrunner/api-types";
 import { Link } from "@tanstack/react-router";
 import { ArrowRightIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { ProviderMark, providerStyle } from "@/components/providers";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { SIGNAL_COPY, type SignalsReport } from "@/lib/signals";
 import { rangePhrase, type TimeRange } from "@/lib/time-range";
@@ -61,9 +62,14 @@ function Share({ value, total, jobs = false }: { value: number; total: number; j
 
 type Period = { range: TimeRange };
 
+/** Providers listed in the routing mix before "Show more". */
+const PROVIDERS_SHOWN = 5;
+
 // Where jobs ran: each provider's share of the jobs and of the spend, side by side, so a provider
-// that runs few jobs but costs most of the money stands out.
+// that runs few jobs but costs most of the money stands out. The busiest providers come first.
 export function Providers({ providers, range }: { providers: OverviewProvider[] } & Period) {
+  const [all, setAll] = useState(false);
+  const shown = all ? providers : providers.slice(0, PROVIDERS_SHOWN);
   const jobs = providers.reduce((sum, p) => sum + p.jobs, 0);
   const cost = providers.reduce((sum, p) => sum + p.cost, 0);
   return (
@@ -84,7 +90,7 @@ export function Providers({ providers, range }: { providers: OverviewProvider[] 
           </tr>
         </thead>
         <tbody className="divide-y divide-line-soft border-t border-line-soft">
-          {providers.map((p) => (
+          {shown.map((p) => (
             <tr key={p.provider}>
               <th scope="row" className="py-2.5 pl-4 text-left font-medium">
                 <span className="flex items-center gap-2">
@@ -105,6 +111,18 @@ export function Providers({ providers, range }: { providers: OverviewProvider[] 
           ))}
         </tbody>
       </table>
+      {providers.length > PROVIDERS_SHOWN && (
+        <div className="border-t border-line-soft px-2 py-1.5">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 text-xs text-muted-foreground"
+            onClick={() => setAll(!all)}
+          >
+            {all ? "Show fewer" : `Show ${providers.length - PROVIDERS_SHOWN} more`}
+          </Button>
+        </div>
+      )}
     </Panel>
   );
 }
