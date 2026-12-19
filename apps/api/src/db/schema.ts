@@ -753,12 +753,9 @@ const jobRollupKey = {
   // counts both; most reports read 1 only.
   ran: integer("ran").notNull(),
 };
-const jobRollupMeasures = {
-  // The runs-on labels (job_timing's JSON text) and runner group of one of the row's jobs, the
-  // lowest in sort order: what a reader prices unpriced minutes with (minuteRate) and shows. Not
-  // part of the key.
-  labels: text("labels").notNull(),
-  runnerGroupName: text("runner_group_name").notNull(),
+
+// The rollup's counters (COUNTERS in src/ingest/job-rollup-rows.ts), on every one of its tables.
+const jobRollupCounters = {
   jobs: integer("jobs").notNull().default(0),
   succeeded: integer("succeeded").notNull().default(0),
   // Failed or timed out.
@@ -786,6 +783,15 @@ const jobRollupMeasures = {
   estimatedJobs: integer("estimated_jobs").notNull().default(0),
   // Rounded minutes of jobs that ran with no cost, for a reader to price with its minute rate.
   unpricedMinutes: integer("unpriced_minutes").notNull().default(0),
+};
+
+const jobRollupMeasures = {
+  // The runs-on labels (job_timing's JSON text) and runner group of one of the row's jobs, the
+  // lowest in sort order: what a reader prices unpriced minutes with (minuteRate) and shows. Not
+  // part of the key.
+  labels: text("labels").notNull(),
+  runnerGroupName: text("runner_group_name").notNull(),
+  ...jobRollupCounters,
   // Histograms over JOB_HISTOGRAM_EDGES: bucket index to jobs, non-empty buckets only. Run times
   // of jobs that succeeded, of jobs that ran and didn't, and waits of jobs that ran.
   okRunHist: text("ok_run_hist", { mode: "json" })
@@ -863,6 +869,57 @@ export const jobRollupDay = sqliteTable(
   ],
 );
 
+// The same jobs as job_rollup_hour that a runner ran (ran = 1), per UTC day and per repo, workflow
+// and job (src/ingest/job-detail.ts): what the jobs were, where job_rollup_hour says when. Matrix
+// legs share one row (matrixName). A day keeps its JOB_DETAIL_ROWS busiest rows by rounded
+// minutes; the rest are summed into one row per runner with repository_id 0 and empty workflow and
+// job, so the day's totals still add up. Built a day at a time once the day is over, and kept
+// JOB_DETAIL_DAYS. Goes away with its installation.
+export const jobDetailDay = sqliteTable(
+  "job_detail_day",
+  {
+    installationId: integer("installation_id")
+      .notNull()
+      .references(() => githubInstallation.id, { onDelete: "cascade" }),
+    // The UTC midnight starting the day the jobs finished on.
+    day: integer("day", { mode: "timestamp_ms" }).notNull(),
+    // Key columns are never null, as in job_rollup_hour.
+    repositoryId: integer("repository_id").notNull(),
+    // The workflow's name, or '' when GitHub sent none.
+    workflow: text("workflow").notNull(),
+    // The job's name, without a matrix leg's values.
+    job: text("job").notNull(),
+    // As in job_rollup_hour.
+    runner: text("runner").notNull(),
+    provider: text("provider").notNull(),
+    usageType: integer("usage_type").notNull(),
+    // 1 when a pick routed the jobs, 0 when RelayRunner only observed them.
+    routed: integer("routed").notNull(),
+    // Not part of the key: the repo's full name and whether it's public, and the runs-on labels and
+    // runner group of one of the row's jobs, as in job_rollup_hour.
+    repository: text("repository").notNull(),
+    public: integer("public").notNull(),
+    labels: text("labels").notNull(),
+    runnerGroupName: text("runner_group_name").notNull(),
+    ...jobRollupCounters,
+  },
+  (table) => [
+    primaryKey({
+      columns: [
+        table.installationId,
+        table.day,
+        table.repositoryId,
+        table.workflow,
+        table.job,
+        table.runner,
+        table.provider,
+        table.usageType,
+        table.routed,
+      ],
+    }),
+  ],
+);
+
 export const jobRollupState = sqliteTable("job_rollup_state", {
   installationId: integer("installation_id")
     .primaryKey({ autoIncrement: false })
@@ -870,6 +927,9 @@ export const jobRollupState = sqliteTable("job_rollup_state", {
   // Every hour before this is built. Starts at the oldest day job_timing still holds whole and
   // moves forward a day per run until it reaches today.
   builtThrough: integer("built_through", { mode: "timestamp_ms" }).notNull(),
+  // Every UTC day of job_detail_day before this is built, a little behind built_through; null
+  // until its first day is.
+  detailBuiltThrough: integer("detail_built_through", { mode: "timestamp_ms" }),
   // UTC days before built_through whose jobs changed after they were built (a late `completed`, a
   // receipt, an import, a runner claimed), as day-start epoch ms: built again one per run.
   dirtyDays: text("dirty_days", { mode: "json" }).$type<number[]>().notNull().default([]),
