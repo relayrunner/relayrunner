@@ -25,7 +25,7 @@
  * there and delete good rows.
  */
 import { sql } from "drizzle-orm";
-import { type Db, createDb, schema } from "../db/index.ts";
+import { type Db, createDb, isMissingTable, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { enqueueInstallationTasks } from "../github/installation-queue.ts";
 import {
@@ -381,6 +381,16 @@ export async function jobRollupFlush(
   installationId: number,
   now = Date.now(),
 ): Promise<D1PreparedStatement[]> {
+  try {
+    return await flushStatements(db, installationId, now);
+  } catch (error) {
+    // A deploy ahead of its migration: there's no rollup to keep yet.
+    if (isMissingTable(error)) return [];
+    throw error;
+  }
+}
+
+async function flushStatements(db: Db, installationId: number, now: number) {
   const account = await accountOf(db, installationId);
   if (account === null) return [];
   const t = schema.jobTiming;
@@ -522,7 +532,9 @@ export async function enqueueJobRollups(env: Env, now = Date.now()) {
   const db = createDb(env.DB);
   const installation = schema.githubInstallation;
   const t = schema.jobTiming;
-  const rows = await db.all<{ id: number }>(sql`
+  const rows = await db
+    .all<{ id: number }>(
+      sql`
     select ${installation.id} as id from ${installation}
       left join ${state} on ${state.installationId} = ${installation.id}
     where ${installation.suspendedAt} is null
@@ -531,7 +543,13 @@ export async function enqueueJobRollups(env: Env, now = Date.now()) {
       and (${state.installationId} is null or ${state.dirtyDays} <> '[]'
         or ${state.builtThrough} < ${utcDay(now)}
         or exists (select 1 from ${t} where ${t.installationId} = ${installation.id}
-          and ${t.completedAt} >= ${state.builtThrough} - ${ROLLUP_REBUILD_HOURS * HOUR_MS}))`);
+          and ${t.completedAt} >= ${state.builtThrough} - ${ROLLUP_REBUILD_HOURS * HOUR_MS}))`,
+    )
+    // A deploy ahead of its migration: nothing to build until the tables exist.
+    .catch((error: unknown) => {
+      if (isMissingTable(error)) return [];
+      throw error;
+    });
   await enqueueInstallationTasks(
     env,
     rows.map(({ id }) => ({ kind: "job-rollup", installationId: Number(id) })),

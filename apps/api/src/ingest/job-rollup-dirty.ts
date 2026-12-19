@@ -8,7 +8,7 @@
  * holds whole are marked. The rest are built from scratch anyway, or can't be built again.
  */
 import { type SQL, sql } from "drizzle-orm";
-import { type Db, schema } from "../db/index.ts";
+import { type Db, isMissingTable, schema } from "../db/index.ts";
 import { DAY_MS, HOUR_MS, RAW_RETENTION_DAYS, utcDay } from "../time.ts";
 
 const state = schema.jobRollupState;
@@ -41,6 +41,18 @@ function markTimes(db: Db, installations: SQL, times: SQL, now: number) {
         select value as day from json_each(${state.dirtyDays}) union ${fresh} order by day))`,
     })
     .where(sql`${state.installationId} in (${installations}) and exists (${fresh})`);
+}
+
+/**
+ * Runs a mark (or several), and does nothing while the rollup's tables don't exist: a deploy can
+ * run before its migration lands.
+ */
+export async function applyMark(mark: PromiseLike<unknown> | null) {
+  try {
+    await mark;
+  } catch (error) {
+    if (!isMissingTable(error)) throw error;
+  }
 }
 
 /**

@@ -7,9 +7,16 @@ import { jobRoutingPick } from "../reports/routed-jobs.ts";
 import { DAY_MS, HOUR_MS, utcDay } from "../time.ts";
 import * as testing from "../testing.ts";
 import { histogramBucket } from "./job-histogram.ts";
-import { markJobDirty, markRecentDaysDirty, oldestRollupDay } from "./job-rollup-dirty.ts";
+import {
+  applyMark,
+  markJobDirty,
+  markJobsDirty,
+  markRecentDaysDirty,
+  oldestRollupDay,
+} from "./job-rollup-dirty.ts";
 import {
   compactJobRollup,
+  enqueueJobRollups,
   JOB_ROLLUP_HOURLY_DAYS,
   jobRollupTask,
   rebuildJobRollup,
@@ -384,5 +391,36 @@ describe("job rollup", () => {
         okRunHist: { [histogramBucket(60_000)]: 1 },
       },
     ]);
+  });
+
+  test("runs as before while a deploy is ahead of the migration that adds the tables", async () => {
+    const early = await testing.createTestEnv();
+    const db = createDb(early.DB);
+    for (const table of ["job_rollup_hour", "job_rollup_day", "job_rollup_state"])
+      await db.run(sql.raw(`drop table ${table}`));
+    const ws = (
+      await testing.createWorkspace(early, (await testing.signIn(early)).cookie, "early", "early")
+    ).workspace;
+    // A late job, a receipt, a runner's past jobs and the cron.
+    const late = await finish(db, ws.installationId, (repos += 1), {
+      runId: 1,
+      labels: ["ubuntu-latest"],
+      completedAt: Date.now() - 2 * DAY_MS,
+    });
+    await applyMark(markJobDirty(db, late));
+    await applyMark(markJobsDirty(db, ws.installationId, sql`1`));
+    await applyMark(markRecentDaysDirty(db));
+    expect(await enqueueJobRollups(early)).toBe(0);
+    // An uninstall still deletes the installation.
+    await db.insert(schema.githubInstallation).values({
+      id: 9_124,
+      accountId: 91_240,
+      accountLogin: "rollup-early",
+      accountType: "Organization",
+    });
+    await forgetInstallation({} as Env, db, 9_124);
+    expect(
+      await db.query.githubInstallation.findFirst({ where: (t, { eq }) => eq(t.id, 9_124) }),
+    ).toBeUndefined();
   });
 });

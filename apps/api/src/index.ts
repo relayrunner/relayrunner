@@ -9,7 +9,7 @@ import type { Env } from "./env.ts";
 import { purgeOldJobTimings } from "./ingest/job-timings.ts";
 import { rebuildJobCounts } from "./ingest/job-counts.ts";
 import { enqueueJobRollups, JOB_ROLLUP_DIRTY_HOUR } from "./ingest/job-rollup.ts";
-import { markRecentDaysDirty } from "./ingest/job-rollup-dirty.ts";
+import { applyMark, markRecentDaysDirty } from "./ingest/job-rollup-dirty.ts";
 import { rebuildRunnerWaits, RUNNER_WAITS_HOUR } from "./ingest/runner-waits.ts";
 import { loadCatalog } from "./providers/catalog/provider-catalog.ts";
 import { sendOperatorDigests } from "./operator/operator-digest.ts";
@@ -159,7 +159,7 @@ export default {
               enqueueSignalRollups: enqueueSignalRollups(env),
               // Once a day, the last days are built again in case a writer changed them unmarked.
               enqueueJobRollups: (at.getUTCHours() === JOB_ROLLUP_DIRTY_HOUR
-                ? markRecentDaysDirty(db, at.getTime())
+                ? applyMark(markRecentDaysDirty(db, at.getTime()))
                 : Promise.resolve()
               ).then(() => enqueueJobRollups(env, at.getTime())),
               checkIntegrations: checkIntegrations(env, db, at),

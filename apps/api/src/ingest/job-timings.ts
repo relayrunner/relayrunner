@@ -36,7 +36,7 @@ import { appInstallationToken } from "../github/github-app.ts";
 import { addProviderSpend } from "../providers/prices/provider-spend.ts";
 import { estimateJobCost, FINAL_BASES } from "./job-cost.ts";
 import { costDayRollup } from "./cost-days.ts";
-import { markDirtyTimes, markJobsDirty } from "./job-rollup-dirty.ts";
+import { applyMark, markDirtyTimes, markJobsDirty } from "./job-rollup-dirty.ts";
 import { hostedRunner } from "./runner-waits.ts";
 import type { InstallationLookup } from "../github/installations.ts";
 import { parseDate } from "./jobs.ts";
@@ -107,10 +107,8 @@ export async function claimRunnerJobs(
       : eq(table.repositoryId, machine.githubRepositoryId),
   )!;
   // The job rollup keys jobs by machine, so the days these jobs finished on are built again.
-  await db.batch([
-    markJobsDirty(db, machine.installationId, jobs),
-    db.update(table).set({ machineId: machine.id }).where(jobs),
-  ]);
+  await applyMark(markJobsDirty(db, machine.installationId, jobs));
+  await db.update(table).set({ machineId: machine.id }).where(jobs);
 }
 
 // The runner's annotation on a job that ran past its `timeout-minutes`.
@@ -232,8 +230,7 @@ export async function recordJobTiming(
     .returning({ id: table.id });
   // A job that finished in an hour the job rollup already built has it built again.
   if (written && completedAt && !usesRelayRunner(job.labels)) {
-    const mark = markDirtyTimes(db, installationId, [completedAt.getTime()], Date.now());
-    if (mark) await mark;
+    await applyMark(markDirtyTimes(db, installationId, [completedAt.getTime()], Date.now()));
   }
   if (written && book && completedAt && !usesRelayRunner(job.labels)) {
     try {
