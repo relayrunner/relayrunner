@@ -2888,9 +2888,10 @@ export const autoTopUp = sqliteTable("auto_top_up", {
   chargingUntil: integer("charging_until", { mode: "timestamp_ms" }),
   chargingAttemptId: text("charging_attempt_id"),
   chargingStartedAt: integer("charging_started_at", { mode: "timestamp_ms" }),
-  // Why the last refill didn't go through, which turned auto top-up off: "declined" or
-  // "action_required" (the bank asked to authenticate). Cleared when it's turned on again.
-  failure: text("failure", { enum: ["declined", "action_required"] }),
+  // Why auto top-up turned itself off: the last refill was "declined" or "action_required" (the
+  // bank asked to authenticate), or a balance payment was refunded or disputed ("reversed",
+  // src/reversals.ts). Cleared when it's turned on again.
+  failure: text("failure", { enum: ["declined", "action_required", "reversed"] }),
   failureMessage: text("failure_message"),
   failedAt: integer("failed_at", { mode: "timestamp_ms" }),
   updatedBy: text("updated_by").references(() => user.id, { onDelete: "set null" }),
@@ -2941,6 +2942,34 @@ export const balanceCredit = sqliteTable(
   },
   (table) => [
     index("balance_credit_workspace_id_created_at_idx").on(table.workspaceId, table.createdAt),
+  ],
+);
+
+// Money a payment's refund or dispute took off a workspace's balance, or a won dispute put back
+// (src/reversals.ts, docs/stripe.md): one row per refund, dispute or won dispute, never updated or
+// deleted. Only payments that credited the balance get one; a plan's payments don't touch it.
+// Like balance_credit, workspaceId has no foreign key, so it outlives a deleted workspace.
+export const balanceAdjustment = sqliteTable(
+  "balance_adjustment",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id").notNull(),
+    githubAccountId: integer("github_account_id").notNull(),
+    // Millionths of a US dollar, signed: below zero for a refund or dispute, above for a won dispute.
+    amountMicros: integer("amount_micros").notNull(),
+    reason: text("reason", { enum: ["refund", "dispute", "dispute_won"] }).notNull(),
+    // The balance_credit the refunded or disputed payment wrote.
+    creditId: text("credit_id").notNull(),
+    // Makes writing one safe to repeat: the Refund's id, or `dispute:` / `dispute_won:` and the
+    // Dispute's id.
+    idempotencyKey: text("idempotency_key").notNull().unique(),
+    stripeChargeId: text("stripe_charge_id").notNull(),
+    // The Refund's or the Dispute's id.
+    stripeObjectId: text("stripe_object_id").notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("balance_adjustment_workspace_id_created_at_idx").on(table.workspaceId, table.createdAt),
   ],
 );
 

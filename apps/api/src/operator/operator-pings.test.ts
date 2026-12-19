@@ -325,6 +325,32 @@ describe("operator pings", () => {
     expect(await render({ ...manual, creditId: "gone" })).toBeNull();
   });
 
+  test("pings every refund and dispute, a top-up's or a plan's", async () => {
+    const { workspace: ws } = await workspace("Refund Co");
+    const reversal = {
+      kind: "payment_reversed",
+      reason: "refund",
+      objectId: "re_1",
+      workspaceId: ws.id,
+      customerId: "cus_1",
+      amountCents: 2000,
+      balance: true,
+      dueBy: null,
+    } as const;
+    expect(await render(reversal)).toBe(
+      ":leftwards_arrow_with_hook: Refunded $20.00 of a top-up for *Refund Co*. It came off the balance and auto top-up is off. Its balance is now $0.00.",
+    );
+    expect(pingKey(reversal)).toBe("payment_reversed:re_1:refund");
+    expect(
+      await render({ ...reversal, reason: "dispute", balance: false, dueBy: 1767225600 }),
+    ).toBe(
+      ":rotating_light: A $20.00 plan payment for *Refund Co* was disputed. Stripe took the money back. Evidence is due 2026-01-01. Respond in Stripe.",
+    );
+    expect(await render({ ...reversal, workspaceId: null, reason: "dispute_lost" })).toBe(
+      ":x: Lost the dispute on a $20.00 top-up for customer cus_1.",
+    );
+  });
+
   test("pings each evaluation started, and not one an operator started", async () => {
     const { workspace: ws, user } = await workspace("Eval Co");
     const id = await startEvaluation(ws.id, user.id, new Date(Date.now() - 1_000));

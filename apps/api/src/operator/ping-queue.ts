@@ -12,6 +12,21 @@ import { log } from "../log.ts";
 
 export const OPERATOR_PINGS_QUEUE = "relayrunner-operator-pings";
 
+/**
+ * A payment's refund or dispute (src/reversals.ts). `balance` is true for a top-up's payment, whose
+ * money came off the balance, and false for a plan's. `objectId` is the Refund's or Dispute's id.
+ */
+export interface PaymentReversal {
+  reason: "refund" | "dispute" | "inquiry" | "dispute_won" | "dispute_lost";
+  objectId: string;
+  workspaceId: string | null;
+  customerId: string | null;
+  amountCents: number;
+  balance: boolean;
+  /** When a dispute's evidence is due, in Unix seconds. */
+  dueBy: number | null;
+}
+
 export type OperatorPingMessage =
   | { kind: "signup"; userId: string }
   | { kind: "install"; workspaceId: string }
@@ -55,6 +70,8 @@ export type OperatorPingMessage =
   // A paid top-up or auto top-up was credited (balance.ts writeCredit). Pinged for every workspace,
   // ours too.
   | { kind: "balance_funded"; creditId: string }
+  // A payment was refunded or disputed, a top-up's or a plan's. Pinged for every workspace, ours too.
+  | ({ kind: "payment_reversed" } & PaymentReversal)
   // Already written, for an uninstall: its workspace is gone by the time the consumer runs.
   | { kind: "text"; text: string };
 

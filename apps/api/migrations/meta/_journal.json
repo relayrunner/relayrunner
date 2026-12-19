@@ -1072,6 +1072,13 @@
       "when": 1798243200000,
       "tag": "20261226000000_auto_top_up_attempt",
       "breakpoints": true
+    },
+    {
+      "idx": 153,
+      "version": "6",
+      "when": 1798329600000,
+      "tag": "20261227000000_balance_adjustment",
+      "breakpoints": true
     }
   ]
 }
