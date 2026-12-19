@@ -59,6 +59,7 @@ import {
 } from "../holds.ts";
 import { insertPurchase, purchaseRow } from "../purchases.ts";
 import { receiptJobCost } from "../ingest/job-cost.ts";
+import { markJobDirty } from "../ingest/job-rollup-dirty.ts";
 import type { SandboxSpec } from "../sandboxes/adapter.ts";
 
 // A runner the provider accepted has this long to come online in GitHub with its job. A label with
@@ -945,7 +946,13 @@ export class ProviderRunner extends DurableObject<Env> {
           insertPurchase(db, bought),
           ...(sold ? [insertReceipt(db, sold)] : []),
           // The receipt is the job's final cost, in place of the estimate its `completed` wrote.
-          ...(sold?.jobId != null ? [receiptJobCost(db, { ...sold, jobId: sold.jobId })] : []),
+          ...(sold?.jobId != null
+            ? [
+                receiptJobCost(db, { ...sold, jobId: sold.jobId }),
+                // The job rollup builds the job's day again with its final cost.
+                markJobDirty(db, sold.jobId, now),
+              ]
+            : []),
           closeHoldQuery(db, request.requestId, sold ? "settled" : "released", now),
         ]);
         log.info("provider_api.receipt", "recorded a provider runner", {

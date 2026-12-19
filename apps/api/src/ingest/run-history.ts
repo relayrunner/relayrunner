@@ -29,6 +29,7 @@ import { repoDefaultBranch } from "../github/repos-api.ts";
 import { BASELINE_DAYS, BASELINE_RUNS } from "../reports/evaluations.ts";
 import { workflowRunValues } from "../reports/runs.ts";
 import { DAY_MS } from "../time.ts";
+import { markDirtyTimes } from "./job-rollup-dirty.ts";
 import { jobTimingValues } from "./job-timings.ts";
 import { log } from "../log.ts";
 import type { EvaluationWorkflow } from "@relayrunner/api-types";
@@ -231,15 +232,21 @@ async function importRuns(env: Env, db: Db, installationId: number, now: number)
         if (message && message.job.conclusion !== "skipped") jobs.push(message);
       }
     }
+    const rows = jobs.map(
+      (message) => jobTimingValues(installationId, message.repository, message.job).values,
+    );
     await writeInBatches(
       db,
-      jobs.map((message) =>
-        db
-          .insert(schema.jobTiming)
-          .values(jobTimingValues(installationId, message.repository, message.job).values)
-          .onConflictDoNothing(),
-      ),
+      rows.map((values) => db.insert(schema.jobTiming).values(values).onConflictDoNothing()),
     );
+    // Days the job rollup already built get these jobs too.
+    const mark = markDirtyTimes(
+      db,
+      installationId,
+      rows.flatMap((values) => (values.completedAt ? [values.completedAt.getTime()] : [])),
+      now,
+    );
+    if (mark) await mark;
     await setState(db, installationId, { runs: written });
   }
   return written;
