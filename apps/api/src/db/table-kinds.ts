@@ -112,6 +112,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   job_rollup_hour: "own",
   job_rollup_day: "own",
   job_rollup_state: "own",
+  job_detail_day: "own",
   runner_wait_day: "own",
   activity_event: "own",
   evaluation: "own",
