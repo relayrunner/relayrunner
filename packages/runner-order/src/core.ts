@@ -84,6 +84,7 @@ export const MINUTES_LIMIT_PROVIDERS = [
   "groundbox",
   "checklane",
   "jog",
+  "avrea",
 ] as const;
 export type MinutesLimitProvider = (typeof MINUTES_LIMIT_PROVIDERS)[number];
 
@@ -92,7 +93,13 @@ export const hasMinutesLimit = (key: RunnerKey): key is MinutesLimitProvider =>
   (MINUTES_LIMIT_PROVIDERS as readonly string[]).includes(key);
 
 /** The hosted providers whose monthly free minutes a connection counts, for their steps' limits. */
-export const FREE_MINUTES_PROVIDERS = ["blacksmith", "groundbox", "checklane", "jog"] as const;
+export const FREE_MINUTES_PROVIDERS = [
+  "blacksmith",
+  "groundbox",
+  "checklane",
+  "jog",
+  "avrea",
+] as const;
 export type FreeMinutesProvider = (typeof FREE_MINUTES_PROVIDERS)[number];
 
 export const isFreeMinutesProvider = (key: string): key is FreeMinutesProvider =>
@@ -112,6 +119,9 @@ export const FREE_MINUTES: Record<FreeMinutesProvider, number> = {
   checklane: 3_000,
   // Counted in 2-vCPU minutes too, while the account has credit. https://usejog.com/docs/runners/
   jog: 5_000,
+  // Its $12 monthly credit, in minutes of its 2-vCPU Linux runner ($0.004), until its billing_usage
+  // connection says what's left. https://avrea.com/pricing
+  avrea: 3_000,
 };
 
 /** A step's minutes limit, if it's a provider that takes one and has one. */
