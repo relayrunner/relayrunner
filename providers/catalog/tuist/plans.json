@@ -5,12 +5,36 @@
       "name": "Air",
       "feeUsd": 0,
       "included": "100 macOS and 2,500 Linux min a month",
+      "allowances": [
+        {
+          "minutes": 100,
+          "unit": "minute",
+          "platforms": ["mac"]
+        },
+        {
+          "minutes": 2500,
+          "unit": "vcpu",
+          "platforms": ["x64", "arm"]
+        }
+      ],
       "limits": "Stops at the free minutes, with no card. 2 macOS jobs and 16 vCPU on Linux at once"
     },
     {
       "name": "Pro",
       "feeUsd": 0,
       "included": "100 macOS and 2,500 Linux min a month",
+      "allowances": [
+        {
+          "minutes": 100,
+          "unit": "minute",
+          "platforms": ["mac"]
+        },
+        {
+          "minutes": 2500,
+          "unit": "vcpu",
+          "platforms": ["x64", "arm"]
+        }
+      ],
       "limits": "Then per minute: from $0.05 on macOS and $0.001 on Linux. 6 macOS jobs and 64 vCPU on Linux at once to start, growing with use"
     }
   ],

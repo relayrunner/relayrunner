@@ -170,7 +170,7 @@ export const groundbox: BillingAdapter = {
     ]);
     if (!account.team && !account.status)
       throw new ProviderApiError("Groundbox's /account answer had no team");
-    return { accountName: account.team };
+    return { accountName: account.team, plan: account.plan };
   },
 
   async usage(ctx, window) {

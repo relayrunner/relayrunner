@@ -190,7 +190,7 @@ function organizationMismatch(given: string, login: string) {
 }
 
 export type VerifyResult =
-  | { ok: true; accountName: string | null }
+  | { ok: true; accountName: string | null; plan: string | null }
   | {
       ok: false;
       error: "PROVIDER_TOKEN_REJECTED" | "PROVIDER_UNREACHABLE" | "PROVIDER_ORGANIZATION_MISMATCH";
@@ -205,8 +205,8 @@ export async function verifyToken(
   tools: Pick<AdapterContext, "fetch" | "cli"> = { fetch },
 ): Promise<VerifyResult> {
   try {
-    const { accountName } = await ADAPTERS[provider].verify({ token, options, ...tools });
-    return { ok: true, accountName };
+    const { accountName, plan } = await ADAPTERS[provider].verify({ token, options, ...tools });
+    return { ok: true, accountName, plan: plan ?? null };
   } catch (error) {
     const message = errorMessage(error);
     return error instanceof ProviderAuthError
@@ -266,6 +266,7 @@ export async function connectProvider(
     tokenHint: tokenHint(token),
     options,
     accountName: verified.accountName,
+    plan: verified.plan,
     connectedBy: userId,
     syncedThrough: null,
     lastSyncedAt: null,
@@ -305,7 +306,7 @@ export async function testConnection(
   const token = await connectionBearer(env, db, workspaceId, provider, row.token);
   const verified = await verifyToken(provider, token, row.options, adapterTools(env, workspaceId));
   const update = verified.ok
-    ? { accountName: verified.accountName, ...NO_FAILURE }
+    ? { accountName: verified.accountName, plan: verified.plan, ...NO_FAILURE }
     : verified.error === "PROVIDER_TOKEN_REJECTED"
       ? { failure: "token_rejected", error: verified.message, failedAt: new Date() }
       : null;
