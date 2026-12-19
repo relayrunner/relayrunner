@@ -1,0 +1,199 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]+$"
+    },
+    "name": {
+      "type": "string"
+    },
+    "summary": {
+      "type": "string",
+      "description": "One line on what it is, shown under its name."
+    },
+    "labels": {
+      "type": "string",
+      "description": "How its labels look, e.g. `depot-*`."
+    },
+    "example": {
+      "description": "A runs-on value that asks for one of its runners.",
+      "type": "string"
+    },
+    "setup": {
+      "description": "What to do before a job can run there, shown until it has been used.",
+      "type": "string"
+    },
+    "dashboardUrl": {
+      "type": "string",
+      "format": "uri"
+    },
+    "docsUrl": {
+      "type": "string",
+      "format": "uri"
+    },
+    "hidden": {
+      "description": "Starts Hidden: recognised by its labels but not offered until an operator makes it Live.",
+      "type": "boolean"
+    },
+    "featured": {
+      "type": "boolean"
+    },
+    "cache": {
+      "description": "Where actions/cache goes on its runners, and its docs page that says so.",
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string",
+          "format": "uri"
+        }
+      },
+      "required": ["text", "url"],
+      "additionalProperties": false
+    },
+    "routing": {
+      "type": "object",
+      "properties": {
+        "labelPrefixes": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "How its labels start. A prefix ending in `-` also matches the bare name."
+        },
+        "appSlug": {
+          "type": "string",
+          "description": "A regular expression its GitHub App's slug matches, as installed apps list it."
+        },
+        "skipsPublicRepos": {
+          "type": "boolean"
+        },
+        "skipsPersonalAccounts": {
+          "type": "boolean"
+        }
+      },
+      "required": ["labelPrefixes", "appSlug"],
+      "additionalProperties": false
+    },
+    "billing": {
+      "description": "A read-only token a workspace can connect, so RelayRunner reads what was billed.",
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string"
+        },
+        "tokenUrl": {
+          "type": "string",
+          "format": "uri"
+        },
+        "tokenHelp": {
+          "type": "string"
+        },
+        "reads": {
+          "type": "string"
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "scope": {
+                "type": "string"
+              },
+              "for": {
+                "type": "string"
+              }
+            },
+            "required": ["scope", "for"],
+            "additionalProperties": false
+          }
+        },
+        "githubOrganization": {
+          "type": "boolean"
+        },
+        "command": {
+          "type": "string"
+        },
+        "limitsOnly": {
+          "type": "boolean"
+        },
+        "costOnly": {
+          "type": "boolean"
+        },
+        "monthTotals": {
+          "type": "boolean"
+        },
+        "options": {
+          "description": "Settings a connection takes besides the token.",
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "choices": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "value": {
+                          "type": "string"
+                        },
+                        "label": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["value", "label"],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": ["key", "label", "choices"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "pattern": {
+                    "type": "string",
+                    "description": "A regular expression; the value is its first group."
+                  },
+                  "placeholder": {
+                    "type": "string"
+                  }
+                },
+                "required": ["key", "label", "pattern", "placeholder"],
+                "additionalProperties": false
+              }
+            ]
+          }
+        }
+      },
+      "required": ["token", "tokenUrl", "tokenHelp", "reads"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["id", "name", "summary", "labels", "routing"],
+  "additionalProperties": false
+}

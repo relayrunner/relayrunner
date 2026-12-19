@@ -1,0 +1,21 @@
+{
+  "$schema": "../schema/plans.json",
+  "plans": [
+    {
+      "name": "Pay as you go",
+      "feeUsd": 0,
+      "included": "3,000 min a month"
+    },
+    {
+      "name": "Enterprise",
+      "feeUsd": null,
+      "included": "Custom"
+    }
+  ],
+  "note": "No concurrency limits on any plan.",
+  "platforms": ["x64", "arm", "mac", "win"],
+  "connectUrl": "https://app.blacksmith.sh",
+  "free": "3,000 min a month",
+  "source": "https://www.blacksmith.sh/pricing",
+  "checked": "2026-11-29"
+}

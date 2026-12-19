@@ -2,21 +2,12 @@
 // actually billed instead of estimating it from job times. The API's adapters
 // (apps/api/src/providers/connections/billing) and the dashboard's Settings → Providers page share this list.
 
-import type { ProviderId } from "./index.ts";
+import { BILLING_IDS, type BillingId, CATALOG } from "@relayrunner/provider-catalog";
 
-export const BILLING_PROVIDER_IDS = [
-  "avrea",
-  "blacksmith",
-  "boat",
-  "depot",
-  "groundbox",
-  "jog",
-  "namespace",
-  "ubicloud",
-  "warpbuild",
-] as const satisfies readonly ProviderId[];
+export type BillingProviderId = BillingId;
 
-export type BillingProviderId = (typeof BILLING_PROVIDER_IDS)[number];
+/** In alphabetical order. */
+export const BILLING_PROVIDER_IDS: readonly BillingProviderId[] = [...BILLING_IDS].sort();
 
 export const isBillingProvider = (id: string): id is BillingProviderId =>
   (BILLING_PROVIDER_IDS as readonly string[]).includes(id);
@@ -67,105 +58,23 @@ export interface BillingProviderInfo {
   monthTotals?: boolean;
 }
 
-export const BILLING_PROVIDERS: Record<BillingProviderId, BillingProviderInfo> = {
-  avrea: {
-    token: "Service token",
-    tokenUrl: "https://console.avrea.com",
-    tokenHelp:
-      "As a billing admin, run `avr service-token create --name relayrunner --billing-usage`, or make an organization access token in Avrea's console with only the billing usage grant, and paste it. It starts with `avt_`.",
-    scopes: [{ scope: "billing_usage", for: "your usage and cost this billing period" }],
-    reads:
-      "Avrea's own bill for this billing period so far: runner minutes and what they cost after the free tier and credits.",
-    monthTotals: true,
-  },
-  blacksmith: {
-    token: "Organization token",
-    tokenUrl: "https://docs.blacksmith.sh/blacksmith-cli/overview",
-    tokenHelp:
-      "As a Blacksmith org admin, run `blacksmith org-token create`, approve it for this workspace's GitHub organization, and paste the token it prints.",
-    command: "npx relayrunner blacksmith connect",
-    reads: "Billable minutes and cost per day, and each job's billable minutes.",
-    githubOrganization: true,
-  },
-  boat: {
-    token: "API key",
-    tokenUrl: "https://docs.boat.dev/api-keys",
-    tokenHelp:
-      "Create a Boat API key allowed only the account.read action, and paste it. It starts with boat_.",
-    reads:
-      "How many job starts your plan has left this hour and day, so jobs go to the next step in your runner order when Boat has none left.",
-    limitsOnly: true,
-  },
-  depot: {
-    token: "Organization token",
-    tokenUrl: "https://depot.dev/orgs/_/settings",
-    tokenHelp: "Create an organization token in your Depot organization settings.",
-    reads: "Billable and queue time for each job.",
-  },
-  groundbox: {
-    token: "API key",
-    tokenUrl: "https://app.groundbox.dev",
-    tokenHelp:
-      "In Groundbox's dashboard, create an API key with only these two scopes, and paste it. It starts with `gbx_`.",
-    scopes: [
-      { scope: "account:read", for: "your plan, minutes used this month and any holds" },
-      { scope: "billing:read", for: "what each job cost and your spend, synced hourly" },
-    ],
-    reads:
-      "Your Groundbox usage from Groundbox's own billing: minutes used this month, what each job cost, your spend, and whether Groundbox is holding jobs.",
-    costOnly: true,
-  },
-  jog: {
-    token: "API token",
-    tokenUrl: "https://usejog.com/account",
-    tokenHelp:
-      "As an owner of this workspace's account on Jog, open the account's API page, create a token, and paste it. It starts with jog_pat_. Only an owner's token can read billing.",
-    reads:
-      "What Jog charged each day, each job's billed time, and your credit and free minutes left. When your Jog credit runs out, jobs go to the next step in your runner order instead of failing.",
-    githubOrganization: true,
-  },
-  namespace: {
-    token: "Revokable token",
-    tokenUrl: "https://namespace.so/docs/reference/cli/token-create",
-    tokenHelp: "Run `nsc token create` and paste the token it prints.",
-    reads: "Unit minutes per day, and how long each job's instance ran.",
-    options: [
-      {
-        key: "region",
-        label: "Region",
-        choices: [
-          { value: "us", label: "US" },
-          { value: "eu", label: "EU" },
-        ],
-      },
-    ],
-  },
-  ubicloud: {
-    token: "Personal access token",
-    tokenUrl: "https://www.ubicloud.com/docs/api-reference/overview#authentication",
-    tokenHelp:
-      "On your Ubicloud project's Tokens page, create a personal access token and paste it. For the project ID, paste the project's console URL or its ID (it starts with pj). The token needs to see billing, which Admin can by default.",
-    reads:
-      "Ubicloud's own invoice for this month so far: runner minutes and what they cost, including the monthly credit and premium runners.",
-    options: [
-      {
-        key: "project",
-        label: "Project ID",
-        pattern: /(?:^|\/project\/)(pj[0-9a-hj-km-np-tv-z]{24})(?:$|[/?#])/,
-        placeholder: "pj…",
-      },
-    ],
-    monthTotals: true,
-  },
-  warpbuild: {
-    token: "API key",
-    tokenUrl: "https://app.warpbuild.com",
-    tokenHelp: "Create an API key with the ci scope in your WarpBuild dashboard.",
-    reads: "What each job cost, and daily spend.",
-  },
-};
+// A provider.json writes a typed option's pattern as a string.
+function billingInfo(id: BillingProviderId): BillingProviderInfo {
+  const info = CATALOG[id].provider.billing!;
+  if (!info.options) return info as BillingProviderInfo;
+  return {
+    ...info,
+    options: info.options.map((option) =>
+      "pattern" in option ? { ...option, pattern: new RegExp(option.pattern) } : option,
+    ),
+  };
+}
 
 /** Each choice option's first choice, as a provider's defaults. Typed options have none. */
+export const BILLING_PROVIDERS = Object.fromEntries(
+  BILLING_PROVIDER_IDS.map((id) => [id, billingInfo(id)]),
+) as Record<BillingProviderId, BillingProviderInfo>;
+
 export function defaultBillingOptions(id: BillingProviderId): Record<string, string> {
   return Object.fromEntries(
     (BILLING_PROVIDERS[id].options ?? []).flatMap((option) =>

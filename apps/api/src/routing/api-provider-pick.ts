@@ -42,7 +42,7 @@ export interface MintedRunner {
   jitConfig: string;
 }
 
-export type StartAnswer = { ok: true; rate: string } | { ok: false; refused: ProviderRefusal };
+export type StartAnswer = { ok: true; priceKey: string } | { ok: false; refused: ProviderRefusal };
 
 /** A queue-time route's answer: the hold fits and the label is kept, or why not. */
 export type RouteAnswer = { ok: true } | { ok: false; refused: ProviderRefusal };
@@ -72,7 +72,7 @@ export async function mintLabelRunner(
 }
 
 /**
- * What a refused POST /v1/runners means to the Router: an outcome, and the code the provider gave
+ * What a refused POST /runners means to the Router: an outcome, and the code the provider gave
  * (its detail_code when it names one). A 2xx is only here when it named a rate we didn't offer.
  */
 export function startRefusal(status: number | null, body: unknown): ProviderRefusal {

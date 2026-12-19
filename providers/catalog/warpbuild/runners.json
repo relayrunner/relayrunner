@@ -1,0 +1,99 @@
+{
+  "$schema": "../schema/runners.json",
+  "source": "https://www.warpbuild.com/pricing.json",
+  "note": "Arm xfast runners are a separate line, left out of the grid. Windows runners start at 4 vCPU.",
+  "grid": [
+    {
+      "platform": "linux",
+      "runners": [
+        {
+          "label": "warp-ubuntu-latest-x64-2x"
+        },
+        {
+          "label": "warp-ubuntu-latest-x64-4x"
+        },
+        {
+          "label": "warp-ubuntu-latest-x64-8x"
+        },
+        {
+          "label": "warp-ubuntu-latest-x64-16x"
+        },
+        {
+          "label": "warp-ubuntu-latest-x64-32x"
+        }
+      ]
+    },
+    {
+      "platform": "arm",
+      "runners": [
+        {
+          "label": "warp-ubuntu-latest-arm64-2x"
+        },
+        {
+          "label": "warp-ubuntu-latest-arm64-4x"
+        },
+        {
+          "label": "warp-ubuntu-latest-arm64-8x"
+        },
+        {
+          "label": "warp-ubuntu-latest-arm64-16x"
+        },
+        {
+          "label": "warp-ubuntu-latest-arm64-32x"
+        }
+      ]
+    },
+    {
+      "platform": "windows",
+      "runners": [
+        {
+          "label": "warp-windows-latest-x64-4x"
+        },
+        {
+          "label": "warp-windows-latest-x64-8x"
+        },
+        {
+          "label": "warp-windows-latest-x64-16x"
+        },
+        {
+          "label": "warp-windows-latest-x64-32x"
+        }
+      ]
+    },
+    {
+      "platform": "macos",
+      "runners": [
+        {
+          "label": "warp-macos-latest-arm64-6x"
+        },
+        {
+          "label": "warp-macos-latest-arm64-12x"
+        }
+      ]
+    }
+  ],
+  "auto": {
+    "linux": {
+      "2": "warp-ubuntu-latest-x64-2x",
+      "4": "warp-ubuntu-latest-x64-4x",
+      "8": "warp-ubuntu-latest-x64-8x",
+      "16": "warp-ubuntu-latest-x64-16x",
+      "32": "warp-ubuntu-latest-x64-32x"
+    },
+    "arm": {
+      "2": "warp-ubuntu-latest-arm64-2x",
+      "4": "warp-ubuntu-latest-arm64-4x",
+      "8": "warp-ubuntu-latest-arm64-8x",
+      "16": "warp-ubuntu-latest-arm64-16x"
+    },
+    "windows": {
+      "4": "warp-windows-latest-x64-4x",
+      "8": "warp-windows-latest-x64-8x",
+      "16": "warp-windows-latest-x64-16x"
+    },
+    "macos": {
+      "6": "warp-macos-latest-arm64-6x"
+    }
+  },
+  "quote": "warp-ubuntu-latest-x64-2x"
+}

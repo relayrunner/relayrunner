@@ -54,6 +54,7 @@ import {
 import { appInstallationToken } from "../github/github-app.ts";
 import { repoDefaultBranch } from "../github/repos-api.ts";
 import { loadWorkspacePriceBook } from "../providers/prices/prices.ts";
+import { loadStoredPriceFiles, providerLabelForSize } from "../providers/prices/listed-prices.ts";
 import { hostedRunner } from "../ingest/runner-waits.ts";
 import { DAY_MS } from "../time.ts";
 import type { JobContext } from "../routing/routing.ts";
@@ -182,7 +183,11 @@ export interface StartRequest {
 export async function startEvaluation(env: Env, db: Db, request: StartRequest) {
   if (!isEvaluable(request.provider))
     throw new AppError("INVALID_REQUEST", { message: "That provider can't be evaluated." });
-  const label = labelForSize(request.provider, request.vcpus, 0);
+  const label = providerLabelForSize(
+    await loadStoredPriceFiles(db),
+    request.provider,
+    request.vcpus,
+  );
   if (!label) throw new AppError("INVALID_REQUEST", { message: "That size isn't offered." });
   const repo = await db
     .select({ fullName: schema.githubRepository.fullName })

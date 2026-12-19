@@ -1,0 +1,49 @@
+{
+  "$schema": "../schema/runners.json",
+  "source": "https://lizard.build/ci",
+  "grid": [
+    {
+      "platform": "linux",
+      "runners": [
+        {
+          "label": "lizard-small-ubuntu-2404"
+        },
+        {
+          "label": "lizard-medium-ubuntu-2404"
+        },
+        {
+          "label": "lizard-large-ubuntu-2404"
+        },
+        {
+          "label": "lizard-big-ubuntu-2404"
+        }
+      ]
+    }
+  ],
+  "sizes": {
+    "lizard-small": {
+      "vcpus": 2,
+      "memoryGb": 4
+    },
+    "lizard-medium": {
+      "vcpus": 4,
+      "memoryGb": 8
+    },
+    "lizard-large": {
+      "vcpus": 8,
+      "memoryGb": 16
+    },
+    "lizard-big": {
+      "vcpus": 16,
+      "memoryGb": 32
+    }
+  },
+  "auto": {
+    "linux": {
+      "2": "lizard-small-ubuntu-2404",
+      "4": "lizard-medium-ubuntu-2404",
+      "8": "lizard-large-ubuntu-2404"
+    }
+  },
+  "quote": "lizard-small-ubuntu-2404"
+}

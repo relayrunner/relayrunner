@@ -1,0 +1,36 @@
+{
+  "$schema": "../schema/prices.json",
+  "rates": {
+    "flamewill-2vcpu": "runner",
+    "flamewill-4vcpu": "runner",
+    "flamewill-8vcpu": "runner",
+    "flamewill-16vcpu": "runner"
+  },
+  "prices": [
+    {
+      "rate": "flamewill-2vcpu",
+      "usd": 0.0009,
+      "from": "2026-11-29",
+      "source": "https://flamewill.com/pricing/",
+      "note": "Billed per minute."
+    },
+    {
+      "rate": "flamewill-4vcpu",
+      "usd": 0.0022,
+      "from": "2026-11-29",
+      "source": "https://flamewill.com/pricing/"
+    },
+    {
+      "rate": "flamewill-8vcpu",
+      "usd": 0.005,
+      "from": "2026-11-29",
+      "source": "https://flamewill.com/pricing/"
+    },
+    {
+      "rate": "flamewill-16vcpu",
+      "usd": 0.0096,
+      "from": "2026-11-29",
+      "source": "https://flamewill.com/pricing/"
+    }
+  ]
+}

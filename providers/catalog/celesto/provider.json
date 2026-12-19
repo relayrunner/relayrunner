@@ -1,0 +1,15 @@
+{
+  "$schema": "../schema/provider.json",
+  "id": "celesto",
+  "name": "Celesto",
+  "summary": "Linux runners for GitHub Actions on Celesto's sandboxes.",
+  "labels": "celesto, celesto-*",
+  "example": "celesto-standard",
+  "setup": "Sign up for Celesto and install the celesto-ci GitHub App, then add credit for sizes past celesto-standard: the trial runs up to 2 vCPU.",
+  "dashboardUrl": "https://celesto.ai/dashboard",
+  "docsUrl": "https://celesto.ai/docs/ci",
+  "routing": {
+    "labelPrefixes": ["celesto-"],
+    "appSlug": "celesto"
+  }
+}

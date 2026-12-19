@@ -6,7 +6,6 @@ import { createTestEnv, MOCK_PRICE } from "./testing.ts";
 
 const accepted = Date.parse("2026-12-15T10:00:00Z");
 const usage = {
-  rate: "mock-2vcpu-linux",
   quantity: "125",
   billedSeconds: 125,
   usageStartedAt: accepted + 5_000,
@@ -26,9 +25,9 @@ const row = (requestId: string, tookJob = true, billedSeconds = usage.billedSeco
   });
 
 describe("purchaseRow", () => {
-  test("prices the provider's billed seconds at the row the lease is priced at", () => {
+  test("prices the provider's billed seconds at the listed price the lease is priced at", () => {
     expect(row("req_a")).toMatchObject({
-      rate: "mock-2vcpu-linux",
+      listedPriceId: MOCK_PRICE.listedPriceId,
       billedSeconds: 125,
       microsPerMinute: 3600,
       amountMicros: 7500,

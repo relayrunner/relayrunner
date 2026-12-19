@@ -25,7 +25,7 @@ const charge = (id: string, seconds: number, amountMicros = -3600): UnbalancedEn
   createdAt: new Date(at + seconds * 1000).toISOString(),
   amountMicros,
   provider: "mock",
-  rate: "mock-2vcpu-linux",
+  machine: "linux-x64-2cpu-8gib",
   microsPerMinute: 3600,
   billedSeconds: 60,
   run: null,

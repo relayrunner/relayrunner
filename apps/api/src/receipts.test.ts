@@ -7,7 +7,6 @@ import { createTestEnv, MOCK_PRICE } from "./testing.ts";
 
 const accepted = Date.parse("2026-12-15T10:00:00Z");
 const usage = {
-  rate: "mock-2vcpu-linux",
   quantity: "125",
   billedSeconds: 125,
   usageStartedAt: accepted + 5_000,
@@ -36,17 +35,13 @@ const line = (over: Record<string, unknown> = {}) => ({
 });
 
 describe("finalUsage", () => {
-  test("sums the machine lines of a final report, at the lease's rate", () => {
+  test("sums the machine lines of a final report, at the lease's listed price", () => {
     expect(
-      finalUsage(
-        {
-          status: "final",
-          lines: [line(), line({ quantity: "0.5", start: null, end: "2026-12-15T10:01:00Z" })],
-        },
-        "mock-2vcpu-linux",
-      ),
+      finalUsage({
+        status: "final",
+        lines: [line(), line({ quantity: "0.5", start: null, end: "2026-12-15T10:01:00Z" })],
+      }),
     ).toEqual({
-      rate: "mock-2vcpu-linux",
       quantity: "60.5",
       billedSeconds: 61,
       usageStartedAt: accepted,
@@ -55,52 +50,43 @@ describe("finalUsage", () => {
     });
   });
 
-  test("leaves out lines of another item or unit, ignores a rate a line still names, and reads hours as seconds", () => {
-    const facts = finalUsage(
-      {
-        status: "final",
-        lines: [
-          line({ rate: "mock-4vcpu-linux" }),
-          line({ item: "egress", unit: "gb" }),
-          line({ item: "machine", unit: "gb" }),
-          line({ unit: "machine_hour", quantity: "0.01" }),
-        ],
-      } as never,
-      "mock-2vcpu-linux",
-    );
+  test("leaves out lines of another item or unit, ignores a rate a line still names, and reads only seconds", () => {
+    const facts = finalUsage({
+      status: "final",
+      lines: [
+        line({ rate: "mock-4vcpu-linux" }),
+        line({ item: "egress", unit: "gb" }),
+        line({ item: "machine", unit: "gb" }),
+        line({ unit: "machine_minute", quantity: "1" }),
+      ],
+    } as never);
     expect(facts).toMatchObject({
-      rate: "mock-2vcpu-linux",
-      quantity: "96",
-      billedSeconds: 96,
-      ignored: 2,
+      quantity: "60",
+      billedSeconds: 60,
+      ignored: 3,
     });
   });
 
   test("a final report with no lines owes nothing", () => {
-    expect(finalUsage({ status: "final", lines: [] }, "r")).toMatchObject({
+    expect(finalUsage({ status: "final", lines: [] })).toMatchObject({
       quantity: "0",
       billedSeconds: 0,
     });
   });
 
   test("is null for usage still accruing or a report it can't charge from", () => {
-    expect(finalUsage(null, "r")).toBeNull();
-    expect(finalUsage({ status: "accruing", lines: [line()] }, "mock-2vcpu-linux")).toBeNull();
-    expect(finalUsage({ status: "final", lines: [line()] }, undefined)).toBeNull();
-    expect(
-      finalUsage({ status: "final", lines: [line({ quantity: "-1" })] }, "mock-2vcpu-linux"),
-    ).toBeNull();
-    expect(
-      finalUsage({ status: "final", lines: [line({ quantity: 60 })] }, "mock-2vcpu-linux"),
-    ).toBeNull();
+    expect(finalUsage(null)).toBeNull();
+    expect(finalUsage({ status: "accruing", lines: [line()] })).toBeNull();
+    expect(finalUsage({ status: "final", lines: [line({ quantity: "-1" })] })).toBeNull();
+    expect(finalUsage({ status: "final", lines: [line({ quantity: 60 })] })).toBeNull();
   });
 });
 
 describe("receiptRow", () => {
-  test("prices the provider's billed seconds at the lease's row, exactly", () => {
-    // 125 s at $0.216 an hour is $0.0075.
+  test("prices the provider's billed seconds at the lease's listed price, exactly", () => {
+    // 125 s at $0.0036 a minute is $0.0075.
     expect(row("req_a")).toMatchObject({
-      rate: "mock-2vcpu-linux",
+      listedPriceId: MOCK_PRICE.listedPriceId,
       billedSeconds: 125,
       microsPerMinute: 3600,
       amountMicros: 7500,
@@ -122,10 +108,10 @@ describe("receiptRow", () => {
         price: { ...MOCK_PRICE, priceUsd },
         job: null,
       }).amountMicros;
-    // 1 s at $0.0018 an hour is 0.5 micros: up.
-    expect(at("1", "0.0018")).toBe(1);
-    expect(at("1", "0.00179")).toBe(0);
-    expect(at("0.5", "0.216")).toBe(30);
+    // 1 s at $0.00003 a minute is 0.5 micros: up.
+    expect(at("1", "0.00003")).toBe(1);
+    expect(at("1", "0.0000299")).toBe(0);
+    expect(at("0.5", "0.0036")).toBe(30);
   });
 });
 

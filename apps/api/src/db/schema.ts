@@ -5,7 +5,7 @@
 import { JOB_LOG_CHOICES, type MachineSharing } from "@relayrunner/activity";
 import { EVALUATION_STATES } from "@relayrunner/api-types";
 import type { JobUsage } from "@relayrunner/machine-protocol";
-import type { HostedProviderId, NamespaceShape } from "@relayrunner/providers";
+import type { HostedProviderId, NamespaceShape, PriceFileApi } from "@relayrunner/providers";
 import type {
   ProviderRegion,
   ProviderStatus,
@@ -1887,8 +1887,6 @@ export const runnerRequest = sqliteTable(
     }).notNull(),
     /** Why it was refused (full, cannot_serve, payment_required, unauthorized, no_answer, failed). */
     refusal: text("refusal"),
-    /** The price-file rate the lease is priced at, picked before asking (see lease_price). */
-    rate: text("rate"),
     /** not_needed: no job queued on the label in time; a later job gets a runner of its own. */
     cancelReason: text("cancel_reason", {
       enum: ["not_online", "not_needed", "job_cancelled", "job_taken"],
@@ -1911,18 +1909,19 @@ export const runnerRequest = sqliteTable(
 );
 
 /**
- * One row of a Provider API provider's version 2 price file, as RelayRunner read it when it priced
- * a lease. Never edited: a changed row in the file is a new row here, so a lease keeps the price it
- * was requested at. `id` is a hash of the provider and the row as written, so a row read again is
- * the same row, and every lease at one price points at it.
+ * A price a provider listed in its version 2 price file, as RelayRunner read it when it priced a
+ * lease. Never edited: a changed price in the file is a new listed price here, so a lease keeps the
+ * price it was requested at. `id` is a hash of the provider and the price as written, so a price
+ * read again is the same one, and every lease at it points at it.
  */
-export const priceRow = sqliteTable(
-  "price_row",
+export const providerListedPrice = sqliteTable(
+  "provider_listed_price",
   {
     id: text("id").primaryKey(),
     provider: text("provider").notNull(),
-    rate: text("rate").notNull(),
-    /** What the row prices: machine today; cpu, memory, storage and the like later. */
+    /** Which machine (or other item) it prices, such as linux-x64-4cpu-16gib (priceKey). */
+    priceKey: text("price_key").notNull(),
+    /** What it prices: machine today; cpu, memory, storage and the like later. */
     item: text("item").notNull(),
     basis: text("basis").notNull(),
     unit: text("unit").notNull(),
@@ -1930,18 +1929,29 @@ export const priceRow = sqliteTable(
     priceUsd: text("price_usd").notNull(),
     minimumSeconds: integer("minimum_seconds").notNull(),
     incrementSeconds: integer("increment_seconds").notNull(),
-    /** The day the row takes effect, or null for an undated row. */
+    /** Its tier, such as flex, or null for the standard machine of its shape. */
+    tier: text("tier"),
+    /** The day it takes effect, or null for an undated price. */
     from: text("effective_from"),
-    /** The row exactly as the file wrote it, shape and any fields RelayRunner doesn't read yet included. */
+    /** The price exactly as the file wrote it, shape and any fields RelayRunner doesn't read yet included. */
     entry: text("entry", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
-    firstSeenAt: integer("first_seen_at", { mode: "timestamp_ms" }).notNull(),
+    /** When RelayRunner first read it. */
+    firstReadAt: integer("first_read_at", { mode: "timestamp_ms" }).notNull(),
+    /**
+     * When the daily check last read it in the provider's price file, or null when only a lease
+     * pick has read it. It is in force while this is the provider's price_check.prices_read_at.
+     */
+    lastReadAt: integer("last_read_at", { mode: "timestamp_ms" }),
   },
-  (table) => [index("price_row_provider_rate_idx").on(table.provider, table.rate)],
+  (table) => [
+    index("provider_listed_price_key_idx").on(table.provider, table.priceKey),
+    index("provider_listed_price_read_idx").on(table.provider, table.lastReadAt),
+  ],
 );
 
 /**
- * The price rows a lease is priced at, one per item, linked when RelayRunner asks the provider for
- * it. A new priced item is a new row here, not a new column on runner_request.
+ * The listed prices a lease is priced at, one per item, linked when RelayRunner asks the provider for
+ * it. A new priced item is a new link here, not a new column on runner_request.
  */
 export const leasePrice = sqliteTable(
   "lease_price",
@@ -1950,9 +1960,9 @@ export const leasePrice = sqliteTable(
       .notNull()
       .references(() => runnerRequest.requestId, { onDelete: "cascade" }),
     item: text("item").notNull(),
-    priceRowId: text("price_row_id")
+    listedPriceId: text("listed_price_id")
       .notNull()
-      .references(() => priceRow.id),
+      .references(() => providerListedPrice.id),
   },
   (table) => [primaryKey({ columns: [table.requestId, table.item] })],
 );
@@ -1962,7 +1972,33 @@ export const priceCheck = sqliteTable("price_check", {
   checkedAt: integer("checked_at", { mode: "timestamp_ms" }).notNull(),
   /** Why the last check couldn't read the page; null when it could. */
   error: text("error"),
+  /**
+   * When the check last read a version 2 price file's prices into provider_listed_price, or null
+   * when the provider's last read file had none (a version 1 file, a page, or no file). A failed
+   * read leaves it as it was, so the prices last read stay in force.
+   */
+  pricesReadAt: integer("prices_read_at", { mode: "timestamp_ms" }),
+  /**
+   * The Provider API facts (`api` block) of the version 2 price file last read, or null when it had
+   * none. Kept like prices_read_at: a failed read leaves it as it was.
+   */
+  api: text("api", { mode: "json" }).$type<PriceFileApi>(),
+  /**
+   * The newest read held for an operator because a price moved more than 2x against the one in
+   * force: when it was read, the listed prices it held, and its `api` block. The prices last read
+   * stay in force until an operator approves it in Admin › Prices; a read that passes clears it.
+   */
+  held: text("held", { mode: "json" }).$type<HeldRead>(),
 });
+
+/** A price file read the 2x guard held (price_check.held). */
+export interface HeldRead {
+  /** Epoch ms of the read. */
+  at: number;
+  /** The provider_listed_price ids it listed. */
+  ids: string[];
+  api: PriceFileApi | null;
+}
 
 /**
  * A price the daily check found that differs from the one jobs are priced at. It prices nothing:
@@ -1978,6 +2014,12 @@ export const priceFinding = sqliteTable("price_finding", {
   source: text("source").notNull(),
   foundAt: integer("found_at", { mode: "timestamp_ms" }).notNull(),
   dismissedAt: integer("dismissed_at", { mode: "timestamp_ms" }),
+  /**
+   * For a price in a version 2 file's read held by the 2x guard: the listed price that moved, whose
+   * key is `rate`. Approving it puts the held read in force (price_check.held); null for a book
+   * price.
+   */
+  listedPriceId: text("listed_price_id"),
 });
 
 /**
@@ -2655,7 +2697,7 @@ export const balanceCredit = sqliteTable(
 // What RelayRunner owes a partner provider for one runner lease (src/purchases.ts): one row per
 // runner it asked for, keyed by its request, whether or not the runner took a job. Written by
 // ProviderRunner once the provider reports the runner's usage as final, and never updated or
-// deleted. The amount is the provider's billed seconds at the lease's price row (lease_price). It's the supplier side of the
+// deleted. The amount is the provider's billed seconds at the lease's listed price (lease_price). It's the supplier side of the
 // lease; the receipt is the customer side, and only runners that took their job have one. Like
 // receipt, workspaceId has no foreign key, so a purchase outlives a deleted workspace.
 export const purchase = sqliteTable(
@@ -2665,12 +2707,13 @@ export const purchase = sqliteTable(
     workspaceId: text("workspace_id").notNull(),
     githubAccountId: integer("github_account_id").notNull(),
     provider: text("provider").notNull(),
-    // The price-file rate the lease is priced at.
-    rate: text("rate").notNull(),
+    // The listed price the lease is priced at (provider_listed_price.id); null for a purchase
+    // written before listed prices were linked.
+    listedPriceId: text("listed_price_id"),
     billedSeconds: integer("billed_seconds").notNull(),
-    // The price row's price a minute, rounded (the amount is exact).
+    // The listed price a minute, rounded (the amount is exact).
     microsPerMinute: integer("micros_per_minute").notNull(),
-    // Millionths of a US dollar: billed seconds at the price row, exact and rounded half-up once. A runner the
+    // Millionths of a US dollar: billed seconds at the listed price, exact and rounded half-up once. A runner the
     // provider billed nothing for has a row with 0, so a known zero never reads as a missing one.
     amountMicros: integer("amount_micros").notNull(),
     // The runner took its job, so the lease also has a receipt.
@@ -2723,7 +2766,7 @@ export const balanceHold = sqliteTable(
 // What a workspace paid for a partner runner that took its job (src/receipts.ts): one row per
 // runner, keyed by its request, written by ProviderRunner once the provider reports the runner's
 // usage as final, and never updated or deleted. The amount is the provider's billed seconds at
-// the lease's price row, sold (sellMicros), so a user pays from the same meter the provider invoices from. GitHub's job id and
+// the lease's listed price, sold (sellMicros), so a user pays from the same meter the provider invoices from. GitHub's job id and
 // times are copied as evidence only and never set an amount. The balance is a workspace's credits
 // minus its receipts, read when needed. Like balance_credit, workspaceId has no foreign key, so a
 // charge outlives a deleted workspace; an operator finds it again by githubAccountId.
@@ -2734,12 +2777,13 @@ export const receipt = sqliteTable(
     workspaceId: text("workspace_id").notNull(),
     githubAccountId: integer("github_account_id").notNull(),
     provider: text("provider").notNull(),
-    // The price-file rate the lease is priced at.
-    rate: text("rate").notNull(),
+    // The listed price the lease is priced at (provider_listed_price.id); null for a receipt
+    // written before listed prices were linked.
+    listedPriceId: text("listed_price_id"),
     billedSeconds: integer("billed_seconds").notNull(),
-    // The price row's sale price a minute, rounded (the amount is exact).
+    // The listed price's sale price a minute, rounded (the amount is exact).
     microsPerMinute: integer("micros_per_minute").notNull(),
-    // Millionths of a US dollar: billed seconds at the price row, sold, exact and rounded half-up once.
+    // Millionths of a US dollar: billed seconds at the listed price, sold, exact and rounded half-up once.
     amountMicros: integer("amount_micros").notNull(),
     // What the usage priced at before the charge was capped at the lease's hold or quoted rate.
     // Null when no cap applied, so amount_micros is the uncapped price.
@@ -2758,5 +2802,7 @@ export const receipt = sqliteTable(
   (table) => [
     index("receipt_workspace_id_created_at_idx").on(table.workspaceId, table.createdAt),
     index("receipt_github_account_id_idx").on(table.githubAccountId),
+    // A job's cost reads its receipt by job (src/ingest/job-cost.ts).
+    index("receipt_job_id_idx").on(table.jobId),
   ],
 );

@@ -1,0 +1,35 @@
+{
+  "$schema": "../schema/plans.json",
+  "plans": [
+    {
+      "name": "Free",
+      "feeUsd": 0,
+      "included": "3,000 min a month, and $5 usage once",
+      "limits": "20 jobs at once, up to 1 hour, no card"
+    },
+    {
+      "name": "Starter",
+      "feeUsd": 20,
+      "included": "$20 usage a month",
+      "limits": "20 jobs at once (60 when there's room), up to 6 hours"
+    },
+    {
+      "name": "Team",
+      "feeUsd": 200,
+      "included": "$240 usage a month",
+      "limits": "40 jobs at once, up to 6 hours"
+    },
+    {
+      "name": "Enterprise",
+      "feeUsd": null,
+      "included": "Custom",
+      "limits": "Custom"
+    }
+  ],
+  "note": "Minutes count in 2 vCPU minutes, so a 4 vCPU minute uses 2. Usage past the plan's is pay as you go at Starter rates, billed per second. Starter is also $200 a year and Team $2,000 a year. Linux x64, Linux arm64, Windows and macOS, in public and private repos, for organizations and personal accounts. On the Free plan a Windows minute uses free minutes at 2x its size, so a 4 vCPU minute uses 4; a groundbox-macos minute uses 15 and a groundbox-macos-6vcpu minute 7.",
+  "platforms": ["x64", "arm", "mac", "win"],
+  "connectUrl": "https://app.groundbox.dev",
+  "free": "3,000 min a month",
+  "source": "https://groundbox.dev/pricing",
+  "checked": "2026-12-16"
+}

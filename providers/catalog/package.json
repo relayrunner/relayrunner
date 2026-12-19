@@ -1,0 +1,16 @@
+{
+  "name": "@relayrunner/provider-catalog",
+  "private": true,
+  "license": "Apache-2.0",
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "scripts": {
+    "generate": "node generate.ts"
+  },
+  "devDependencies": {
+    "zod": "catalog:"
+  }
+}

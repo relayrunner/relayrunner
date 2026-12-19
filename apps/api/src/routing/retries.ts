@@ -11,10 +11,12 @@
 // GitHub refuses any re-run while a job of the run is still going, which is why this waits for
 // the `workflow_run` `completed` event rather than the job's own.
 //
-// "Re-run failed jobs" reuses the relay's earlier pick, so a job sent to a runner added from GitHub
-// goes straight back to it. When that runner failed it in setup and the Router skips it (its disk
-// is full, or its jobs keep failing setup), the relay is re-run so the job picks again, with
-// retries on or off (rerunOffSkippedRunner).
+// "Re-run failed jobs" reuses the relay's earlier pick, so a job goes straight back to the runner
+// it had. When that runner failed it in setup and the Router skips it (a runner added from GitHub
+// whose disk is full or whose jobs keep failing setup, or a hosted provider that isn't starting
+// jobs), the relay is re-run so the job picks again, with retries on or off
+// (rerunOffSkippedRunner). That holds for a relay that routed several jobs (`jobs`) too, though
+// re-running it re-runs every job it routed: "Re-run all jobs" would do the same.
 //
 // A hosted provider that refused a job because the spend limit set there was reached
 // (src/routing/provider-spend-limits.ts) gets the same treatment: its steps are skipped, and the
@@ -40,7 +42,7 @@ import { routingLabelFromLabels } from "../github/github-runners.ts";
 import { diskFull } from "./machine-health.ts";
 import { strandedJob } from "./stranded-jobs.ts";
 import { refusesForSpend, spendLimitedJob } from "./provider-spend-limits.ts";
-import type { HostedProviderId } from "@relayrunner/providers";
+import { hostedProviderOf, type HostedProviderId } from "@relayrunner/providers";
 
 import { failedStep } from "../ingest/job-timings.ts";
 import { errorMessage } from "../errors.ts";
@@ -77,6 +79,8 @@ export interface FailedJob {
   machineId: string | null;
   // The job ran on a runner added from GitHub, by its `rr-runner-` label.
   added?: boolean;
+  // The pick's step and label the job ran on, when it ran on one (not a machine's route).
+  leg?: Leg;
   startedAt: Date | null;
   completedAt: Date | null;
 }
@@ -147,9 +151,12 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
   );
   // A re-run that reused an earlier attempt's relay: its jobs skipped the pick.
   const bypassed = routed.relay.runAttempt < run.runAttempt && workspace.skipUnhealthy !== false;
+  // A relay that routed several jobs is only re-run to move a job off a runner the Router skips.
+  const enabled = settings.enabled && !routed.batch;
   // A provider that refuses jobs at the spend limit set there: its refused job is re-routed.
-  const spendStep = routed.step && refusesForSpend(routed.step) ? routed.step : null;
-  if (!settings.enabled && !bypassed && !spendStep) return;
+  const [first] = routed.legs;
+  const spendStep = !routed.batch && first.step && refusesForSpend(first.step) ? first.step : null;
+  if (!enabled && !bypassed && !spendStep) return;
 
   const jobs = await failedRoutedJobs(
     db,
@@ -157,9 +164,9 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
     repository.fullName,
     run.id,
     run.runAttempt,
-    routed.label,
+    routed.legs,
   );
-  const retrying = settings.enabled || bypassed;
+  const retrying = enabled || bypassed;
   const unstarted = spendStep ? jobs.filter(neverStarted) : [];
   if (!retrying && unstarted.length === 0) return;
   // With retries off, only the jobs the provider may have refused are read further.
@@ -177,10 +184,16 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
       await annotations,
     );
   if (!skipped && bypassed)
-    skipped = await rerunOffSkippedRunner(env, workspace.id, jobs, await annotations);
+    skipped = await rerunOffSkippedRunner(
+      env,
+      workspace.id,
+      repository.id,
+      jobs,
+      await annotations,
+    );
   const found =
     skipped ??
-    (settings.enabled
+    (enabled
       ? await decideWithAi(
           env,
           db,
@@ -196,7 +209,9 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
   // A full disk fails the retry too if it goes back to the same machine, and so does a runner
   // the Router skips.
   const runner = skipped || found.kind === "disk_full" ? "other" : settings.runner;
-  const max = settings.enabled ? settings.max : SKIPPED_RUNNER_MAX;
+  const max = enabled ? settings.max : SKIPPED_RUNNER_MAX;
+  // The pick that sent the job where it failed: in a relay that routed several jobs, its own.
+  const leg = found.job.leg ?? first;
   if (!(await underCaps(db, workspace.id, repository.id, run.id, max))) {
     log.info("retry.cap_reached", "retry skipped: cap reached", ids);
     return;
@@ -216,7 +231,7 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
       relayJobId: routed.relay.id,
       kind: found.kind,
       runner,
-      failedStep: routed.step,
+      failedStep: leg.step,
       failedMachineId: found.job.machineId,
       triggeredById: triggeredBy?.id ?? null,
       triggeredByLogin: triggeredBy?.login ?? null,
@@ -258,7 +273,7 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
       job: found.job.name,
       kind: found.kind,
       runner,
-      failedOn: await failedOn(db, found.job.machineId, routed.label),
+      failedOn: await failedOn(db, found.job.machineId, leg.label),
     },
   });
 }
@@ -309,32 +324,66 @@ async function attemptPicks(db: Db, repositoryId: number, runId: number, runAtte
 }
 
 // A relay that routes several jobs (`jobs`, src/routing/relay-batch.ts) records one decision per
-// job, named `<job id>:<job name>` (pick-runner.ts). Re-running it would re-run every job it
-// routed, so its jobs aren't retried yet.
+// job, named `<job id>:<job name>` (pick-runner.ts). Re-running it re-runs every job it routed, so
+// its jobs are only re-run off a runner the Router skips, after "Re-run failed jobs" sent one back.
 const isBatchPick = (pick: { pickJobId: string | null }) => !!pick.pickJobId?.includes(":");
+
+type Picks = Awaited<ReturnType<typeof attemptPicks>>;
+
+/** Where a pick sent a job: its runner order step and label. */
+interface Leg {
+  step: string | null;
+  label: string;
+}
+
+/** A relay to re-run, and where its pick sent each job: one leg, or one per job of a batch. */
+interface RoutedRun {
+  relay: Picks["relays"][number];
+  legs: [Leg, ...Leg[]];
+  batch: boolean;
+}
 
 // A run with one relay: that relay, when it routed one job. A second decision in the attempt means
 // it routed several.
-function singleRelay({ relays, decisions }: Awaited<ReturnType<typeof attemptPicks>>) {
+function singleRelay({ relays, decisions }: Picks): RoutedRun | null {
   const [decision] = decisions;
   if (relays.length !== 1 || decisions.length !== 1 || !decision?.runner) return null;
-  return { relay: relays[0]!, step: decision.step, label: decision.runner };
+  return {
+    relay: relays[0]!,
+    legs: [{ step: decision.step, label: decision.runner }],
+    batch: false,
+  };
+}
+
+// A run with one relay that routed several jobs, when `runAttempt` reused it ("Re-run failed
+// jobs"): that relay, with where it sent each job.
+function reusedBatch({ relays, decisions }: Picks, runAttempt: number): RoutedRun | null {
+  const [relay] = relays;
+  if (relays.length !== 1 || relay!.runAttempt >= runAttempt || !decisions.every(isBatchPick))
+    return null;
+  const [first, ...rest] = decisions.flatMap((pick) =>
+    pick.runner ? [{ step: pick.step, label: pick.runner }] : [],
+  );
+  return first ? { relay: relay!, legs: [first, ...rest], batch: true } : null;
 }
 
 /**
  * The relay job to re-run and where its pick sent the run's jobs. Null when there's nothing to
- * retry: no pick, more than one (each would need its own retry), or one that routed several jobs.
+ * retry: no pick, more than one (each would need its own retry), or one that routed several jobs
+ * in this same attempt.
  */
-export async function routedRun(db: Db, repositoryId: number, runId: number, runAttempt: number) {
-  return singleRelay(await attemptPicks(db, repositoryId, runId, runAttempt));
+async function routedRun(db: Db, repositoryId: number, runId: number, runAttempt: number) {
+  const picks = await attemptPicks(db, repositoryId, runId, runAttempt);
+  return singleRelay(picks) ?? reusedBatch(picks, runAttempt);
 }
 
 /**
  * The relay whose pick sent a job to `label`, for a run whose job a provider missed
  * (ProviderTakeover). A run with one relay is routedRun's. A run with several relays still has one
  * to re-run when only one of the attempt's relays answered with a runner and its pick sent jobs to
- * `label`: the others failed, so nothing else could have routed the job. Null when that can't be
- * told, or when a relay routed several jobs (`jobs`), whose re-run would re-run all of them.
+ * `label`: the others failed, so nothing else could have routed the job. A relay that routed
+ * several jobs (`jobs`) is re-run only in an attempt that reused it ("Re-run failed jobs"), since
+ * its re-run re-runs all of them. Null when that can't be told.
  */
 export async function missedRelay(
   db: Db,
@@ -346,6 +395,8 @@ export async function missedRelay(
   const picks = await attemptPicks(db, repositoryId, runId, runAttempt);
   const single = singleRelay(picks);
   if (single) return single.relay;
+  const batch = reusedBatch(picks, runAttempt);
+  if (batch) return batch.legs.some((leg) => leg.label === label) ? batch.relay : null;
   const answered = picks.relays.filter((job) => job.conclusion === "success");
   const routed = picks.decisions.filter((pick) => pick.runner !== null);
   if (answered.length !== 1 || routed.length !== 1 || routed[0]!.runner !== label) return null;
@@ -365,13 +416,14 @@ async function failedRoutedJobs(
   repo: string,
   runId: number,
   runAttempt: number,
-  label: string,
+  legs: Leg[],
 ): Promise<FailedJob[]> {
+  const legOf = (labels: string[]) => legs.find((leg) => labels.includes(leg.label));
   const failed = (await attemptJobs(token, repo, runId, runAttempt)).filter(
     (job) =>
       job.run_attempt === runAttempt &&
       job.conclusion === "failure" &&
-      (job.labels.includes(label) || routeIdFromLabels(job.labels) !== null),
+      (legOf(job.labels) !== undefined || routeIdFromLabels(job.labels) !== null),
   );
   if (failed.length === 0) return [];
   const labels = new Map(failed.map((job) => [job.id, routingLabelFromLabels(job.labels)]));
@@ -398,6 +450,7 @@ async function failedRoutedJobs(
   const date = (at: string | null) => (at ? new Date(at) : null);
   return failed.map((job) => {
     const label = labels.get(job.id);
+    const leg = legOf(job.labels);
     return {
       id: job.id,
       name: job.name,
@@ -408,6 +461,7 @@ async function failedRoutedJobs(
         added.find((row) => row.label === label)?.id ??
         null,
       ...(label ? { added: true } : {}),
+      ...(leg ? { leg } : {}),
       startedAt: date(job.started_at),
       completedAt: date(job.completed_at),
     };
@@ -459,22 +513,35 @@ async function spendLimitedOn(
   return null;
 }
 
-// The first job a re-run sent straight back to an added runner that failed it in setup and that
-// the Router now skips. A full disk trips the runner on that one job, so it counts even if the
-// Router hasn't heard of the job yet (the job's own webhook can come after the run's).
+// The first job a re-run sent straight back to a runner that failed it in setup and that the
+// Router now skips: an added runner, or a hosted provider's runner type. A full disk trips an added
+// runner on that one job, so it counts even if the Router hasn't heard of the job yet (the job's
+// own webhook can come after the run's).
 async function rerunOffSkippedRunner(
   env: Env,
   workspaceId: string,
+  repositoryId: number,
   jobs: FailedJob[],
   annotations: (string[] | null)[],
 ): Promise<Found> {
   const added = jobs.filter((job) => job.added && job.machineId);
   const full = added.find((job) => diskFull(annotations[jobs.indexOf(job)] ?? []));
   if (full) return { job: full, kind: "disk_full" };
-  const setup = added.filter((job) => job.ranSteps === false);
-  if (setup.length === 0) return null;
-  const unhealthy = await env.ROUTER.getByName(workspaceId).unhealthyMachines();
-  const skipped = setup.find((job) => unhealthy[job.machineId!]);
+  const addedSetup = added.filter((job) => job.ranSteps === false);
+  const hosted = jobs.flatMap((job) => {
+    const key =
+      job.ranSteps === false && !job.machineId && job.leg && hostedProviderOf(job.leg.label);
+    return key ? [{ job, key, label: job.leg!.label }] : [];
+  });
+  if (addedSetup.length === 0 && hosted.length === 0) return null;
+  const router = env.ROUTER.getByName(workspaceId);
+  const [unhealthy, skips] = await Promise.all([
+    addedSetup.length > 0 ? router.unhealthyMachines() : ({} as Record<string, unknown>),
+    Promise.all(hosted.map(({ key, label }) => router.skipsProvider(key, label, repositoryId))),
+  ]);
+  const skipped =
+    addedSetup.find((job) => unhealthy[job.machineId!]) ??
+    hosted.find((_, index) => skips[index])?.job;
   return skipped ? { job: skipped, kind: "runner_start" } : null;
 }
 

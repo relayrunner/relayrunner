@@ -245,6 +245,9 @@ importers:
 
   apps/site:
     dependencies:
+      '@astrojs/mdx':
+        specifier: 8.1.3
+        version: 8.1.3(@astrojs/markdown-satteri@0.4.8)(astro@7.4.10(@types/node@22.20.5)(aws4fetch@1.0.20)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
       '@astrojs/sitemap':
         specifier: ^3.7.4
         version: 3.7.4
@@ -524,7 +527,11 @@ importers:
 
   packages/posthog-proxy: {}
 
-  packages/providers: {}
+  packages/providers:
+    dependencies:
+      '@relayrunner/provider-catalog':
+        specifier: workspace:*
+        version: link:../../providers/catalog
 
   packages/runner-order:
     dependencies:
@@ -536,6 +543,12 @@ importers:
         version: 4.6.7
 
   providers/api: {}
+
+  providers/catalog:
+    devDependencies:
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
 
   providers/provider-check: {}
 
@@ -6580,6 +6593,13 @@ snapshots:
     dependencies:
       '@astrojs/internal-helpers': 0.13.1
       '@astrojs/markdown-satteri': 0.4.7
+      astro: 7.4.10(@types/node@22.20.5)(aws4fetch@1.0.20)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
+      es-module-lexer: 3.0.4
+
+  '@astrojs/mdx@8.1.3(@astrojs/markdown-satteri@0.4.8)(astro@7.4.10(@types/node@22.20.5)(aws4fetch@1.0.20)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))':
+    dependencies:
+      '@astrojs/internal-helpers': 0.13.1
+      '@astrojs/markdown-satteri': 0.4.8
       astro: 7.4.10(@types/node@22.20.5)(aws4fetch@1.0.20)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
       es-module-lexer: 3.0.4
 

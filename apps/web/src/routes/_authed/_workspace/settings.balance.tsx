@@ -351,7 +351,7 @@ function ChargeDescription({ charge }: { charge: LedgerCharge }) {
           <span className="text-muted-foreground">No run on record</span>
         )}
         <span className="truncate text-xs text-muted-foreground">
-          {`${providerStyle(charge.provider).name} · ${charge.rate}`}
+          {[providerStyle(charge.provider).name, charge.machine].filter(Boolean).join(" · ")}
         </span>
       </span>
     </span>

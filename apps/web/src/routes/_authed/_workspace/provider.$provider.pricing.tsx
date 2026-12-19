@@ -1,4 +1,11 @@
-import { dayMs, PRICE_FILE_PATH, priceAt, type RatePrices, rateText } from "@relayrunner/providers";
+import {
+  dayMs,
+  PRICE_FILE_PATH,
+  priceAt,
+  priceFileExample,
+  type RatePrices,
+  rateText,
+} from "@relayrunner/providers";
 import { createFileRoute } from "@tanstack/react-router";
 import { ArrowUpRightIcon, CircleAlertIcon, ShieldCheckIcon } from "lucide-react";
 import { type FormEvent, useState } from "react";
@@ -56,7 +63,7 @@ function PricingPage() {
             {waiting.length > 0 && <WaitingSection account={account} />}
           </>
         ) : (
-          <FormatSection prices={prices} />
+          <FormatSection provider={provider.id} prices={prices} />
         )}
       </div>
     </section>
@@ -270,30 +277,7 @@ function WaitingSection({ account: { prices, waiting } }: { account: ProviderAcc
   );
 }
 
-const SAMPLE_RATES = [
-  { rate: "example-4vcpu-ubuntu-2404", per: "runner", usd: "0.006" },
-  { rate: "example-4vcpu-ubuntu-2404-arm", per: "runner", usd: "0.005" },
-] as const;
-
-/** The file's shape, filled with up to three of the provider's own rates and prices. */
-function priceFileExample(prices: RatePrices[]) {
-  const own = prices.flatMap(({ rate, per, history }) => {
-    const usd = priceAt(history)?.usd;
-    return usd === undefined ? [] : [{ rate, per, usd: String(usd) }];
-  });
-  const rows = own.length > 0 ? own.slice(0, 3) : SAMPLE_RATES;
-  return JSON.stringify(
-    {
-      $schema: "https://relayrunner.dev/schemas/runner-prices.json",
-      version: 1,
-      prices: rows.map(({ rate, per, usd }) => ({ rate, per, usd_per_minute: usd })),
-    },
-    null,
-    2,
-  );
-}
-
-function FormatSection({ prices }: { prices: RatePrices[] }) {
+function FormatSection({ provider, prices }: { provider: string; prices: RatePrices[] }) {
   return (
     <div className="grid gap-2 text-sm">
       <h2 className="text-base font-medium">File format</h2>
@@ -301,7 +285,7 @@ function FormatSection({ prices }: { prices: RatePrices[] }) {
         Serve it at <span className="font-mono text-[13px]">{PRICE_FILE_PATH}</span>. Add a{" "}
         <span className="font-mono">from</span> day to announce a change ahead of time.
       </p>
-      <CodeBlock lang="json" code={priceFileExample(prices)} />
+      <CodeBlock lang="json" code={JSON.stringify(priceFileExample(provider, prices), null, 2)} />
     </div>
   );
 }

@@ -107,6 +107,7 @@ type SaveStatus =
 export function RunnerOrderEditor({
   workspaceId,
   repo,
+  name,
   follows = false,
   switching = false,
   order,
@@ -126,6 +127,8 @@ export function RunnerOrderEditor({
   workspaceId: string;
   /** The repo whose order this is, or none for the workspace's. */
   repo?: string;
+  /** The router config whose order this is (`router: <name>` on a relay), or none. */
+  name?: string;
   /** The repo follows the workspace's order: saving a change gives it its own. */
   follows?: boolean;
   /** Another repo's order is loading: this one stays up, dimmed. */
@@ -208,7 +211,7 @@ export function RunnerOrderEditor({
   async function save() {
     setStatus({ kind: "saving" });
     try {
-      const result = await saveRunnerOrder(workspaceId, { steps }, repo);
+      const result = await saveRunnerOrder(workspaceId, { steps }, { repo, router: name });
       setSaved({ steps: result.order.steps, isDefault: result.isDefault });
       setStatus({ kind: "saved" });
       // Cached loader data (this page's, the Runners page's) still holds the old order.
@@ -419,7 +422,9 @@ export function RunnerOrderEditor({
                 These changes apply only to {repo}, and it stops using the workspace order.
               </span>
             ) : (
-              <span className="text-muted-foreground">You changed the runner order.</span>
+              <span className="text-muted-foreground">
+                You changed {name ? `the ${name} router config` : "the runner order"}.
+              </span>
             )}
           </span>
           {dirty && (

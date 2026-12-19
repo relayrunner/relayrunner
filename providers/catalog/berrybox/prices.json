@@ -1,0 +1,25 @@
+{
+  "$schema": "../schema/prices.json",
+  "rates": {
+    "linux": "vcpu",
+    "memory": "vcpu"
+  },
+  "prices": [
+    {
+      "rate": "linux",
+      "usd": 0.002,
+      "forVcpus": 2,
+      "from": "2026-11-17",
+      "source": "https://docs.berrybox.io/docs/teams-and-billing/billing",
+      "note": "4 GiB a vCPU."
+    },
+    {
+      "rate": "memory",
+      "usd": 0.003,
+      "forVcpus": 2,
+      "from": "2026-11-17",
+      "source": "https://docs.berrybox.io/docs/teams-and-billing/billing",
+      "note": "Memory-heavy, 8 GiB a vCPU."
+    }
+  ]
+}

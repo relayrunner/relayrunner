@@ -1,60 +1,67 @@
 import { describe, expect, test } from "vitest";
-import { cheapestRow, leaseCostMicros, microsPerMinute, sellMicros } from "./lease-price.ts";
-import type { LeaseRow } from "./price-file.ts";
+import { cheapestFit, leaseCostMicros, microsPerMinute, sellMicros } from "./lease-price.ts";
+import type { MachinePrice } from "./price-file.ts";
 
-const row = (
-  rate: string,
+const price = (
+  key: string,
   cpus: number,
   priceUsd: string,
-  unit: LeaseRow["unit"] = "machine_hour",
-): LeaseRow => ({
-  rate,
+  unit: MachinePrice["unit"] = "machine_minute",
+): MachinePrice => ({
+  key,
   item: "machine",
   basis: "fixed",
   priceUsd,
   unit,
   shape: { os: "linux", arch: "x64", cpus, memoryGib: cpus * 4 },
+  tier: null,
   minimumSeconds: 60,
   incrementSeconds: 1,
   from: null,
-  entry: { rate },
+  entry: { key },
 });
 const linux = { os: "linux", arch: "x64" };
 
-describe("cheapestRow", () => {
-  const rows = [
-    row("big", 8, "0.5"),
-    row("small", 2, "0.216"),
-    row("mid", 4, "0.00011", "machine_second"),
+describe("cheapestFit", () => {
+  const prices = [
+    price("big", 8, "0.009"),
+    price("small", 2, "0.0036"),
+    price("mid", 4, "0.00011", "machine_second"),
   ];
 
-  test("is the cheapest row whose machine meets every minimum, across units", () => {
-    expect(cheapestRow(rows, { ...linux, cpus: 2 })?.rate).toBe("small");
-    // 4 vCPU: mid is $0.396 an hour, big $0.5.
-    expect(cheapestRow(rows, { ...linux, cpus: 3 })).toBe(rows[2]);
-    expect(cheapestRow(rows, { ...linux, cpus: 16 })).toBeNull();
-    expect(cheapestRow(rows, { os: "windows", arch: "x64" })).toBeNull();
+  test("is the cheapest price whose machine meets every minimum, across units", () => {
+    expect(cheapestFit(prices, { ...linux, cpus: 2 })?.key).toBe("small");
+    // 4 vCPU: mid is $0.0066 a minute, big $0.009.
+    expect(cheapestFit(prices, { ...linux, cpus: 3 })).toBe(prices[2]);
+    expect(cheapestFit(prices, { ...linux, cpus: 16 })).toBeNull();
+    expect(cheapestFit(prices, { os: "windows", arch: "x64" })).toBeNull();
   });
 
-  test("breaks a tie by rate id", () => {
-    expect(cheapestRow([row("b", 2, "0.2"), row("a", 2, "0.2")], linux)?.rate).toBe("a");
+  test("skips a tiered price, however cheap", () => {
+    const flex = { ...price("flex", 4, "0.0001"), tier: "flex" };
+    expect(cheapestFit([flex, price("std", 4, "0.007")], { ...linux, cpus: 4 })?.key).toBe("std");
+    expect(cheapestFit([flex], { ...linux, cpus: 4 })).toBeNull();
+  });
+
+  test("breaks a tie by key", () => {
+    expect(cheapestFit([price("b", 2, "0.2"), price("a", 2, "0.2")], linux)?.key).toBe("a");
   });
 });
 
 describe("leaseCostMicros", () => {
   test("is exact, rounded half-up once", () => {
-    const hour = { priceUsd: "0.216", unit: "machine_hour" as const };
-    expect(leaseCostMicros("90", hour)).toBe(5400);
-    expect(leaseCostMicros("3600", hour)).toBe(216_000);
-    expect(leaseCostMicros("0.5", hour)).toBe(30);
-    expect(leaseCostMicros("1", { priceUsd: "0.0018", unit: "machine_hour" })).toBe(1);
-    expect(leaseCostMicros("1", { priceUsd: "0.00179", unit: "machine_hour" })).toBe(0);
+    const minute = { priceUsd: "0.0036", unit: "machine_minute" as const };
+    expect(leaseCostMicros("90", minute)).toBe(5400);
+    expect(leaseCostMicros("3600", minute)).toBe(216_000);
+    expect(leaseCostMicros("0.5", minute)).toBe(30);
+    expect(leaseCostMicros("1", { priceUsd: "0.00003", unit: "machine_minute" })).toBe(1);
+    expect(leaseCostMicros("1", { priceUsd: "0.0000299", unit: "machine_minute" })).toBe(0);
     expect(leaseCostMicros("384", { priceUsd: "0.00011", unit: "machine_second" })).toBe(42_240);
-    expect(leaseCostMicros("bad", hour)).toBe(0);
+    expect(leaseCostMicros("bad", minute)).toBe(0);
   });
 
   test("a minute's price, and the sale is the cost until a margin arrives", () => {
-    expect(microsPerMinute({ priceUsd: "0.216", unit: "machine_hour" })).toBe(3600);
+    expect(microsPerMinute({ priceUsd: "0.0036", unit: "machine_minute" })).toBe(3600);
     expect(sellMicros(5400)).toBe(5400);
   });
 });

@@ -1,0 +1,40 @@
+{
+  "$schema": "../schema/prices.json",
+  "rates": {
+    "linux": "vcpu",
+    "arm": "vcpu",
+    "windows": "vcpu",
+    "macos": "runner"
+  },
+  "prices": [
+    {
+      "rate": "linux",
+      "usd": 0.003,
+      "forVcpus": 2,
+      "from": "2026-11-17",
+      "source": "https://runloft.dev/pricing/"
+    },
+    {
+      "rate": "arm",
+      "usd": 0.0024,
+      "forVcpus": 2,
+      "from": "2026-11-17",
+      "source": "https://runloft.dev/pricing/",
+      "note": "20% less than x64."
+    },
+    {
+      "rate": "windows",
+      "usd": 0.007,
+      "forVcpus": 2,
+      "from": "2026-11-17",
+      "source": "https://runloft.dev/pricing/"
+    },
+    {
+      "rate": "macos",
+      "usd": 0.06,
+      "from": "2026-11-17",
+      "source": "https://runloft.dev/pricing/",
+      "note": "macOS 15, one size."
+    }
+  ]
+}

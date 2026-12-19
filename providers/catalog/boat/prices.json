@@ -1,0 +1,36 @@
+{
+  "$schema": "../schema/prices.json",
+  "rates": {
+    "boat-small": "runner",
+    "boat": "runner",
+    "boat-large": "runner",
+    "boat-xlarge": "runner"
+  },
+  "prices": [
+    {
+      "rate": "boat-small",
+      "usd": 0.00175,
+      "from": "2026-11-16",
+      "source": "https://docs.boat.dev/ci#cost",
+      "note": "Boat's CI rate per minute, not the sandbox hourly rate on its pricing page. CI needs the $20 plan or higher."
+    },
+    {
+      "rate": "boat",
+      "usd": 0.0035,
+      "from": "2026-11-16",
+      "source": "https://docs.boat.dev/ci#cost"
+    },
+    {
+      "rate": "boat-large",
+      "usd": 0.007,
+      "from": "2026-11-16",
+      "source": "https://docs.boat.dev/ci#cost"
+    },
+    {
+      "rate": "boat-xlarge",
+      "usd": 0.01944,
+      "from": "2026-11-16",
+      "source": "https://docs.boat.dev/ci#cost"
+    }
+  ]
+}

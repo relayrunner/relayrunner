@@ -1,0 +1,58 @@
+{
+  "$schema": "../schema/prices.json",
+  "rates": {
+    "instabox-small": "runner",
+    "instabox-medium": "runner",
+    "instabox-large": "runner",
+    "instabox-xlarge": "runner",
+    "instabox-2xlarge": "runner",
+    "instabox-macos": "runner",
+    "instabox-macos-large": "runner"
+  },
+  "prices": [
+    {
+      "rate": "instabox-small",
+      "usdPerHour": 0.017,
+      "from": "2026-11-17",
+      "source": "https://instabox.sh/docs/account/pricing",
+      "note": "$0.004 per vCPU-hour plus $0.00225 per GiB-hour."
+    },
+    {
+      "rate": "instabox-medium",
+      "usdPerHour": 0.034,
+      "from": "2026-11-17",
+      "source": "https://instabox.sh/docs/account/pricing"
+    },
+    {
+      "rate": "instabox-large",
+      "usdPerHour": 0.068,
+      "from": "2026-11-17",
+      "source": "https://instabox.sh/docs/account/pricing"
+    },
+    {
+      "rate": "instabox-xlarge",
+      "usdPerHour": 0.136,
+      "from": "2026-11-17",
+      "source": "https://instabox.sh/docs/account/pricing"
+    },
+    {
+      "rate": "instabox-2xlarge",
+      "usdPerHour": 0.272,
+      "from": "2026-11-17",
+      "source": "https://instabox.sh/docs/account/pricing"
+    },
+    {
+      "rate": "instabox-macos",
+      "usd": 0.04,
+      "from": "2026-12-08",
+      "source": "https://instabox.sh/docs/use-cases/ci",
+      "note": "M6 macOS CI jobs, per minute, billed per second with no Mac lease."
+    },
+    {
+      "rate": "instabox-macos-large",
+      "usd": 0.08,
+      "from": "2026-12-08",
+      "source": "https://instabox.sh/docs/use-cases/ci"
+    }
+  ]
+}

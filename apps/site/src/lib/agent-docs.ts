@@ -59,16 +59,22 @@ function stripMdx(body: string) {
 
 /** The docs' MDX components, written out as the Markdown they show. */
 function componentsToMarkdown(body: string) {
-  return body
-    .replace(/^<ProviderTable\s*\/>[ \t]*$/gm, providerTableMarkdown)
-    .replace(/^<ErrorTable\s*\/>[ \t]*$/gm, errorTableMarkdown)
-    .replace(/^<Provider id="([\w-]+)"\s*\/>[ \t]*$/gm, (tag, id: string) =>
-      isProviderId(id) ? providerMarkdown(id) : tag,
-    )
-    .replace(
-      /^<Screenshot\s+name="(\w+)"\s+alt="([^"]*)"[^>]*\/>[ \t]*$/gm,
-      (_, name: string, alt: string) => `![${alt}](/screenshots/${name}-light.webp)`,
-    );
+  return (
+    body
+      .replace(/^<ProviderTable\s*\/>[ \t]*$/gm, providerTableMarkdown)
+      .replace(/^<ErrorTable\s*\/>[ \t]*$/gm, errorTableMarkdown)
+      // A diagram of the steps the page lists right after it.
+      .replace(/^<ProviderApiLoop\s*\/>[ \t]*$/gm, "")
+      // Non-breaking spaces that keep a table cell on one line read as plain spaces in Markdown.
+      .replace(/&nbsp;/g, " ")
+      .replace(/^<Provider id="([\w-]+)"\s*\/>[ \t]*$/gm, (tag, id: string) =>
+        isProviderId(id) ? providerMarkdown(id) : tag,
+      )
+      .replace(
+        /^<Screenshot\s+name="(\w+)"\s+alt="([^"]*)"[^>]*\/>[ \t]*$/gm,
+        (_, name: string, alt: string) => `![${alt}](/screenshots/${name}-light.webp)`,
+      )
+  );
 }
 
 export function toMarkdown(entry: DocsEntry) {

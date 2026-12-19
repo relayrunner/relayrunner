@@ -981,6 +981,48 @@
       "when": 1797562800000,
       "tag": "20261218030000_router_config",
       "breakpoints": true
+    },
+    {
+      "idx": 140,
+      "version": "6",
+      "when": 1797570000000,
+      "tag": "20261218170000_provider_api_base_url",
+      "breakpoints": true
+    },
+    {
+      "idx": 141,
+      "version": "6",
+      "when": 1797573600000,
+      "tag": "20261218180000_price_row_minute_units",
+      "breakpoints": true
+    },
+    {
+      "idx": 142,
+      "version": "6",
+      "when": 1797631200000,
+      "tag": "20261218220000_provider_listed_price",
+      "breakpoints": true
+    },
+    {
+      "idx": 143,
+      "version": "6",
+      "when": 1797634800000,
+      "tag": "20261218230000_listed_price_reads",
+      "breakpoints": true
+    },
+    {
+      "idx": 144,
+      "version": "6",
+      "when": 1797636600000,
+      "tag": "20261218233000_stored_price_reads",
+      "breakpoints": true
+    },
+    {
+      "idx": 145,
+      "version": "6",
+      "when": 1797638400000,
+      "tag": "20261219000000_receipt_job_id",
+      "breakpoints": true
     }
   ]
 }

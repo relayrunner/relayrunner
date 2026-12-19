@@ -15,19 +15,9 @@ import {
   type ProviderId,
 } from "@relayrunner/providers";
 
-/** The runner clouds added on 2026-11-17, named here so their pages exist whichever list holds them. */
-export const NEWER_CLOUD_IDS = [
-  "starsling",
-  "monkci",
-  "runloft",
-  "latchkey",
-  "berrybox",
-  "celesto",
-  "instabox",
-] as const satisfies readonly ProviderId[];
-
 export const INTEGRATION_IDS = [
-  ...new Set([...HOSTED_PROVIDER_IDS, ...NEWER_CLOUD_IDS, "github"] as const),
+  ...HOSTED_PROVIDER_IDS,
+  "github",
 ] as const satisfies readonly ProviderId[];
 
 export type IntegrationId = (typeof INTEGRATION_IDS)[number];

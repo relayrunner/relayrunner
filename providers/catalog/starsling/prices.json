@@ -1,0 +1,15 @@
+{
+  "$schema": "../schema/prices.json",
+  "rates": {
+    "linux": "vcpu"
+  },
+  "prices": [
+    {
+      "rate": "linux",
+      "usd": 0.004,
+      "forVcpus": 2,
+      "from": "2026-11-17",
+      "source": "https://starsling.dev/pricing"
+    }
+  ]
+}

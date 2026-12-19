@@ -7,28 +7,37 @@ import {
   priceBook,
   type PricedProvider,
   isNamespaceProfile,
+  withListedPrices,
   withRunnerShapes,
 } from "@relayrunner/providers";
 import { and, eq } from "drizzle-orm";
 import { cachedRead } from "../../d1-cache.ts";
 import { type Db, isMissingTable, schema } from "../../db/index.ts";
+import { readStoredPriceFiles } from "./listed-prices.ts";
 
-const priceBookCache = cachedRead("price rows", readPriceBook, () => BASE_BOOK);
+const priceBookCache = cachedRead("book prices", readPriceBook, () => BASE_BOOK);
 
-/** The base prices with the rows operators recorded on top, read from D1 now. */
+/**
+ * The base prices with the rows operators recorded on top, read from D1 now. A provider with a
+ * stored version 2 price file has its labels priced from that file alone (withListedPrices).
+ */
 export async function readPriceBook(db: Db): Promise<PriceBook> {
-  const recorded = await db.select().from(schema.providerPrice);
+  const [recorded, files] = await Promise.all([
+    db.select().from(schema.providerPrice),
+    readStoredPriceFiles(db),
+  ]);
   // priceBook drops rows for rates it doesn't know.
-  return priceBook([
+  const book = priceBook([
     ...BASE_PRICES,
     ...recorded.map((row) => ({ ...row, provider: row.provider as PricedProvider })),
   ]);
+  return withListedPrices(book, files);
 }
 
 /** readPriceBook, cached per isolate; the base list alone if D1 can't be read (d1-cache.ts). */
 export const loadPriceBook = priceBookCache.load;
 
-/** Drops this isolate's cached book, after a price row is added or removed. */
+/** Drops this isolate's cached book, after a book price is added or removed. */
 export const forgetPriceBook = priceBookCache.forget;
 
 /** A workspace, by its id or its GitHub installation's. */

@@ -1,8 +1,9 @@
-// What Provider API v1 says, as data the rules check against. The contract is the docs page
-// apps/site/src/content/docs/docs/providers/provider-api.md; keep the two in step.
+// What Provider API v1 says, as data the rules check against. The contract is the API reference
+// (providers/api/provider-api-v1.openapi.json, rendered at DOCS); keep the two in step. Each rule's
+// doc is an anchor on that page.
 import { randomBytes, randomInt } from "node:crypto";
 
-export const DOCS = "https://relayrunner.dev/docs/providers/provider-api";
+export const DOCS = "https://relayrunner.dev/docs/providers/api";
 export const PRICE_FILE_PATH = "/.well-known/runner-prices.json";
 
 /** A quantity or price: no sign, no exponent, at most 12 decimals. */
@@ -33,11 +34,11 @@ export const USAGE_STATUSES = ["accruing", "final"];
 // Open in v1 (a minor version can add values), so an unknown one is a warning, not a failure.
 export const END_REASONS = ["completed", "max_runtime", "cancelled", "expired", "error"];
 export const UNITS = [
-  "machine_hour",
+  "machine_minute",
   "machine_second",
-  "vcpu_hour",
+  "vcpu_minute",
   "vcpu_second",
-  "gib_hour",
+  "gib_minute",
   "gib_second",
   "gib_month",
   "gb",
@@ -46,18 +47,18 @@ export const UNITS = [
 ];
 /** Seconds one unit stands for, for the units a usage line's quantity can be bounded in. */
 export const UNIT_SECONDS: Record<string, number> = {
-  machine_hour: 3600,
+  machine_minute: 60,
   machine_second: 1,
-  vcpu_hour: 3600,
+  vcpu_minute: 60,
   vcpu_second: 1,
-  gib_hour: 3600,
+  gib_minute: 60,
   gib_second: 1,
 };
 
-// What RelayRunner routes in v1, and the caps on a routed row's terms.
+// What RelayRunner routes in v1, and the caps on a routed price's terms.
 export const ROUTED_ITEMS: Record<string, string[]> = {
-  machine: ["machine_hour", "machine_second"],
-  cpu: ["vcpu_hour", "vcpu_second"],
+  machine: ["machine_minute", "machine_second"],
+  cpu: ["vcpu_minute", "vcpu_second"],
 };
 export const ROUTED_MINIMUM_SECONDS = 300;
 export const ROUTED_INCREMENT_SECONDS = 60;

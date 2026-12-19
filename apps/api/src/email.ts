@@ -17,6 +17,8 @@ import {
   renderWorkspaceProblemEmail,
   type ConnectionPlace,
   type PriceFailure,
+  type PriceRecovery,
+  type UnpricedLabelsNews,
   type RenderedEmail,
   type WorkspaceProblemEmailInput,
 } from "@relayrunner/email";
@@ -72,11 +74,14 @@ export type EmailArgs = (
   | {
       to: string;
       template: "price-check";
-      context: {
-        changes: PriceChange[];
-        applied: PriceChange[];
-        failures: PriceFailure[];
-      };
+      context:
+        | {
+            changes: PriceChange[];
+            applied: PriceChange[];
+            failures: PriceFailure[];
+            unpriced?: UnpricedLabelsNews[];
+          }
+        | { recovered: PriceRecovery };
     }
   | {
       to: string;
@@ -131,6 +136,7 @@ function render(env: Env, args: EmailArgs): RenderedEmail {
     case "health-alert":
       return renderHealthAlertEmail(args.context);
     case "price-check": {
+      if ("recovered" in args.context) return renderPriceCheckEmail(args.context);
       const change = ({ provider, rate, usd, from }: PriceChange) => ({
         name: `${providerName(provider)} ${rate}`,
         price: rateText(usd),
@@ -140,6 +146,7 @@ function render(env: Env, args: EmailArgs): RenderedEmail {
         changes: args.context.changes.map(change),
         applied: args.context.applied.map(change),
         failures: args.context.failures,
+        unpriced: args.context.unpriced,
         pricesUrl: `${dashboard}/admin/prices`,
       });
     }

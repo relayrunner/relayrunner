@@ -1,5 +1,23 @@
 # relayrunner
 
+## 0.39.0
+
+### Minor Changes
+
+- b3f35d8: `relayrunner order set` and `order reset` take `--json` with `--yes`: they save without a prompt and print only the order the API saved, as JSON in the same shape `order --json` reads.
+
+## 0.38.1
+
+### Patch Changes
+
+- ec23b78: Isolated jobs on Linux can use the repo's tool caches when `relayrunner connect` runs with a strict umask, such as a systemd service with `UMask=0077`. Each repo's cache folder now lets the job's runner user in, so setup no longer fails until you pass `--no-cache`.
+
+## 0.38.0
+
+### Minor Changes
+
+- b38e378: `relayrunner order --router NAME` reads a router config, `order set --router NAME` adds or replaces one, and `order remove --router NAME` deletes it. The workspace's order lists its router configs.
+
 ## 0.37.0
 
 ### Minor Changes
