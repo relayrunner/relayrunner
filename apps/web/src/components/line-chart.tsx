@@ -21,7 +21,14 @@ import {
 import { Swatch } from "@/components/stacked-bars";
 import { ChartContainer, ChartTooltip } from "@/components/ui/chart";
 
-export type Line = { key: string; label: string; color: string; values: (number | null)[] };
+export type Line = {
+  key: string;
+  label: string;
+  color: string;
+  values: (number | null)[];
+  /** Draw it dashed, for a line to compare the others with. */
+  dashed?: boolean;
+};
 
 /**
  * Lines through `starts` (each point's bar start), from zero up to a round step past the highest
@@ -141,6 +148,7 @@ export function LineChart({
             dataKey={(row: Row) => line.values[row.i]}
             stroke={line.color}
             strokeWidth={2}
+            strokeDasharray={line.dashed ? "4 4" : undefined}
             strokeLinejoin="round"
             strokeLinecap="round"
             dot={lonely(line.values, line.color)}

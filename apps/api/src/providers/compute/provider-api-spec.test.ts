@@ -3,21 +3,19 @@ import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import { parsePriceFile, priceFileApi, listedPrices } from "@relayrunner/providers";
 import { describe, expect, it } from "vitest";
-import { finalUsage } from "../receipts.ts";
-import type { SandboxSpec } from "./adapter.ts";
-import {
-  apiError,
-  newRequestId,
-  startBody,
-  startOutcome,
-  type RunnerUsage,
-} from "./provider-api.ts";
+import { finalUsage } from "../../receipts.ts";
+import type { SandboxSpec } from "../../sandboxes/adapter.ts";
+import type { Usage as RunnerUsage } from "@relayrunner/provider-adapter";
+import { apiError, leaseBody, startAnswer } from "@relayrunner/provider-adapter/provider-api";
+import { leaseFor, newRequestId } from "./provider-api.ts";
 
 // The machine-readable spec we hand providers lives in providers/api, and the site publishes it at
 // /schemas/. These tests keep it honest: what our client sends must match it, and what it shows a
 // provider answering must parse here.
 const contract = (name: string) =>
-  JSON.parse(readFileSync(new URL(`../../../../providers/api/${name}`, import.meta.url), "utf8"));
+  JSON.parse(
+    readFileSync(new URL(`../../../../../providers/api/${name}`, import.meta.url), "utf8"),
+  );
 const openapi = contract("provider-api-v1.openapi.json");
 const prices = contract("runner-prices.json");
 
@@ -82,7 +80,7 @@ describe("Provider API v1 OpenAPI file", () => {
   });
 
   it("matches the start body our client really sends", () => {
-    const body = startBody(spec, newRequestId(), "cus-7f2a9c41d0b3e8a51c6f0d92");
+    const body = leaseBody(leaseFor(spec, newRequestId(), "cus-7f2a9c41d0b3e8a51c6f0d92"));
     expect(valid("StartRequest", body)).toBeNull();
     // And a body with a field the spec doesn't name is refused, as providers are told to.
     expect(valid("StartRequest", { ...body, billing: {} })).not.toBeNull();
@@ -99,7 +97,7 @@ describe("Provider API v1 OpenAPI file", () => {
   });
 
   it("shows answers our client reads the way the guide says", () => {
-    const accepted = startOutcome(202, example("POST /runners 202"));
+    const accepted = startAnswer(202, example("POST /runners 202"));
     expect(accepted).toMatchObject({ ok: true, providerRef: "vm-8812" });
 
     const usage = finalUsage(example("GET /runners/{lease_id}/usage 200") as RunnerUsage);

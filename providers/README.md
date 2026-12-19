@@ -24,8 +24,9 @@ The customer has no account with you. RelayRunner calls your API for a machine p
 
 | Folder                              | What it is                                                               | Package                                                                                           |
 | ----------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
-| [`catalog/`](catalog)               | One folder per provider: its listing, runners, list prices and plans.    | `@relayrunner/provider-catalog` (workspace only)                                                  |
+| [`catalog/`](catalog)               | One folder per provider: its listing, runners, prices, plans, adapter.   | `@relayrunner/provider-catalog` (workspace only)                                                  |
 | [`api/`](api)                       | The Provider API v1 contract: OpenAPI spec, price file schema, examples. | `@relayrunner/provider-api` (workspace only), published at `relayrunner.dev/schemas/`             |
+| [`adapter/`](adapter)               | The adapter interface, and the shared adapter for the Provider API.      | `@relayrunner/provider-adapter` (workspace only)                                                  |
 | [`provider-check/`](provider-check) | The conformance check for a Provider API implementation.                 | [`@relayrunner/provider-check`](https://www.npmjs.com/package/@relayrunner/provider-check) on npm |
 
 The code that reads the catalog (label matching, the price book, auto sizes, the runner table) is in [`packages/providers`](../packages/providers), along with the providers that haven't moved to `catalog/` yet. The API's own provider code, which reads D1 and calls provider APIs, is in [`apps/api/src/providers`](../apps/api/src/providers) and [`apps/api/src/sandboxes`](../apps/api/src/sandboxes).

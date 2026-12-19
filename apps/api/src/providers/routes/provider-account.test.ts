@@ -4,7 +4,7 @@ import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { app } from "../../app.ts";
 import { createDb } from "../../db/index.ts";
 import type { Env } from "../../env.ts";
-import { providerApiSettings } from "../../sandboxes/provider-api.ts";
+import { providerApiSettings } from "../compute/provider-api.ts";
 import { providerApiCredentials } from "../connections/provider-api-config.ts";
 import { findIntegrationProblems } from "../../operator/integration-issues.ts";
 import * as testing from "../../testing.ts";
@@ -292,7 +292,12 @@ describe("/api/provider-account", () => {
   test("owners save the API base URL and key; and the key never comes back", async () => {
     const { workspace, cookie } = await providerWorkspace("ubicloud");
     const empty = await account(cookie, undefined, "GET", "/api");
-    expect(await empty.json()).toEqual({ baseUrl: null, keyHint: null, updatedAt: null });
+    expect(await empty.json()).toEqual({
+      kind: "api",
+      baseUrl: null,
+      keyHint: null,
+      updatedAt: null,
+    });
     // The first save needs a key, and only https.
     const url = "https://api.ubicloud.example/v1/relayrunner/";
     expect((await account(cookie, { baseUrl: url }, "PUT", "/api")).status).toBe(400);

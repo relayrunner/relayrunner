@@ -1,0 +1,25 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "overrides": [
+    {
+      "files": ["providers/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@relayrunner/*", "!@relayrunner/provider-*"],
+                "message": "Code under providers/ imports only other providers/* packages and npm packages, so a contributor can read a provider's folder on its own."
+              },
+              {
+                "group": ["**/apps/**", "**/packages/**"],
+                "message": "Code under providers/ imports only other providers/* packages and npm packages, so a contributor can read a provider's folder on its own."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

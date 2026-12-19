@@ -48,6 +48,8 @@ import {
   sampleRunJobs,
   sampleRuns,
 } from "./runs";
+import { sampleNewOverview, sampleNewSignals, sampleStage } from "./new-account";
+import { sampleOverview } from "./overview";
 import { sampleSignalRuns, sampleSignals } from "./signals";
 import { sampleLogBucket, sampleTelemetry } from "./telemetry";
 import { sampleActivityOptions, sampleActivityPage } from "./activity";
@@ -149,14 +151,24 @@ function sampleProviderAccount(fields: Record<string, unknown> = {}, id = "groun
 const ANSWERS: [RegExp, Answer][] = [
   [/^\/provider-account$/, () => sampleProviderAccount()],
   [/^\/admin\/provider-account\/([^/]+)$/, ([, id]) => sampleProviderAccount({}, id)],
-  // The Provider API connection: a saved URL, and which key (never the key itself).
+  // How RelayRunner calls the provider: a saved URL (Provider API providers only), and which key
+  // (never the key itself). Groundbox stands in for a provider with its own adapter.
   [
     /^(\/admin)?\/provider-account(\/[^/]+)?\/api$/,
-    () => ({
-      baseUrl: "https://api.example.com/v1/partners/relayrunner",
-      keyHint: "3f9a",
-      updatedAt: Date.now() - 2 * 86_400_000,
-    }),
+    ([, , id]) =>
+      id === "/groundbox"
+        ? {
+            kind: "adapter",
+            baseUrl: null,
+            keyHint: "3f9a",
+            updatedAt: Date.now() - 2 * 86_400_000,
+          }
+        : {
+            kind: "api",
+            baseUrl: "https://api.example.com/v1/partners/relayrunner",
+            keyHint: "3f9a",
+            updatedAt: Date.now() - 2 * 86_400_000,
+          },
   ],
   [
     /^\/me\/deletion$/,
@@ -166,6 +178,13 @@ const ANSWERS: [RegExp, Answer][] = [
       kept: [{ id: "sample-acme", name: "Acme" }],
       machines: 2,
     }),
+  ],
+  [
+    /^\/overview$/,
+    (_, q) => {
+      const stage = sampleStage();
+      return stage ? sampleNewOverview(stage, windowOf(q)) : sampleOverview(windowOf(q));
+    },
   ],
   [/^\/usage$/, (_, q) => sampleUsageReport(daysOf(q))],
   [/^\/usage\/checks$/, (_, q) => sampleCheckSavings(daysOf(q))],
@@ -333,7 +352,14 @@ const ANSWERS: [RegExp, Answer][] = [
       return answer;
     },
   ],
-  [/^\/signals$/, (_, q) => sampleSignals(daysOf(q), filterOf(q))],
+  [
+    /^\/signals$/,
+    (_, q) => {
+      const stage = sampleStage();
+      const report = sampleSignals(daysOf(q), filterOf(q));
+      return stage ? sampleNewSignals(stage, report) : report;
+    },
+  ],
   [
     /^\/signals\/runs$/,
     (_, q) =>
@@ -474,7 +500,8 @@ const CHANGES: [RegExp, (body: Record<string, unknown>) => unknown][] = [
   [
     /^(\/admin)?\/provider-account(\/[^/]+)?\/api$/,
     (body) => ({
-      baseUrl: String(body.baseUrl).replace(/\/+$/, ""),
+      kind: body.baseUrl === undefined ? "adapter" : "api",
+      baseUrl: body.baseUrl === undefined ? null : String(body.baseUrl).replace(/\/+$/, ""),
       keyHint: body.apiKey ? String(body.apiKey).slice(-4) : "3f9a",
       updatedAt: Date.now(),
     }),

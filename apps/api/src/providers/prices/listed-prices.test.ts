@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from "vitest";
 import { createDb } from "../../db/index.ts";
-import { providerApiTerms, providerLeasePrice } from "../../sandboxes/provider-api.ts";
+import { providerApiTerms, providerLeasePrice } from "../compute/provider-api.ts";
 import { createTestEnv } from "../../testing.ts";
 import { checkPrices } from "./price-check.ts";
 import {

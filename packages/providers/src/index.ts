@@ -245,6 +245,7 @@ export {
   ratePrices,
   rateText,
   rateUnit,
+  githubMatch,
   platformOf,
   runnerPlatform,
   type RunnerPlatform,

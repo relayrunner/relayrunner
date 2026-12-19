@@ -1,7 +1,9 @@
 // Writes what the catalog's folders imply, so adding a provider is adding its folder:
-// - order.json: every folder, in the order lists show providers. A new folder goes at the end;
-//   reorder it by hand.
-// - index.ts: imports each folder's manifests and code, in that order.
+// - order.json: every runner cloud's folder (one whose provider.json has `routing`), in the order
+//   lists show them. A new folder goes at the end; reorder it by hand.
+// - index.ts: imports each runner cloud's manifests and code, in that order.
+// - adapters.ts: every folder's adapter.ts, for the API alone (it calls providers' APIs, so it
+//   stays out of the dashboard's and site's bundles).
 // - schema/*.json: the JSON Schemas from schema/schema.ts.
 // - packages/providers/src/relay.json's labelPrefixes, which the CLI reads.
 // Run it with `pnpm --filter @relayrunner/provider-catalog generate`; catalog.test.ts fails while
@@ -19,7 +21,7 @@ const RELAY = new URL("../../packages/providers/src/relay.json", import.meta.url
 
 const has = (id: string, file: string) => existsSync(new URL(`${id}/${file}`, here));
 
-/** Every provider's folder. */
+/** Every provider's folder, runner clouds and adapter-only providers alike. */
 export const folders = () =>
   readdirSync(here)
     .filter(
@@ -28,10 +30,22 @@ export const folders = () =>
     )
     .sort();
 
+const manifest = (id: string) =>
+  JSON.parse(readFileSync(new URL(`${id}/provider.json`, here), "utf8")) as {
+    routing?: { labelPrefixes: string[] };
+    billing?: unknown;
+  };
+
+/** The folders of providers RelayRunner routes to by label: the ones CATALOG lists. */
+export const runnerClouds = () => folders().filter((id) => manifest(id).routing);
+
+/** The folders with an adapter.ts: the providers RelayRunner can start compute on. */
+export const adapterFolders = () => folders().filter((id) => has(id, "adapter.ts"));
+
 /** order.json as it should be: its ids still with a folder, then new folders by name. */
 export function order(): string[] {
   const listed = JSON.parse(readFileSync(new URL("order.json", here), "utf8")) as string[];
-  const all = folders();
+  const all = runnerClouds();
   return [...listed.filter((id) => all.includes(id)), ...all.filter((id) => !listed.includes(id))];
 }
 
@@ -69,9 +83,7 @@ export function index(ids: readonly string[]): string {
     imports.push("");
     entries.push(`  ${key(id)}: {\n${fields.join("\n")}\n  },`);
   }
-  const billing = ids.filter(
-    (id) => JSON.parse(readFileSync(new URL(`${id}/provider.json`, here), "utf8")).billing,
-  );
+  const billing = ids.filter((id) => manifest(id).billing);
   const list = (items: readonly string[]) => items.map((id) => `  "${id}",\n`).join("");
   return `// Written by generate.ts from the folders here and order.json: don't edit it by hand.
 import type {
@@ -118,12 +130,30 @@ export * from "./exports.ts";
 export function relay(ids: readonly string[]): string {
   const current = JSON.parse(readFileSync(RELAY, "utf8"));
   const labelPrefixes = Object.fromEntries(
-    ids.map((id) => [
-      id,
-      JSON.parse(readFileSync(new URL(`${id}/provider.json`, here), "utf8")).routing.labelPrefixes,
-    ]),
+    ids.map((id) => [id, manifest(id).routing!.labelPrefixes]),
   );
   return `${JSON.stringify({ ...current, labelPrefixes }, null, 2)}\n`;
+}
+
+/** adapters.ts as it should be for these ids. */
+export function adapters(ids: readonly string[]): string {
+  const imports = ids.map((id) => `import ${name(id)} from "./${id}/adapter.ts";`);
+  const entries = ids.map((id) =>
+    key(id) === name(id) ? `  ${id},` : `  ${key(id)}: ${name(id)},`,
+  );
+  return `// Written by generate.ts from the folders with an adapter.ts: don't edit it by hand.
+// The API alone imports this (@relayrunner/provider-catalog/adapters): adapters call providers'
+// APIs, so they stay out of the dashboard's and site's bundles.
+import type { ProviderAdapter } from "@relayrunner/provider-adapter";
+
+${imports.join("\n")}
+
+/** Each provider's adapter, by its folder's name: how RelayRunner starts compute there. */
+export const ADAPTERS = {
+${entries.join("\n")}
+} as const satisfies Record<string, ProviderAdapter<never>>;
+export type AdapterId = keyof typeof ADAPTERS;
+`;
 }
 
 /** Each file generate writes, with what it should hold. */
@@ -132,6 +162,7 @@ export function outputs(): [URL, string][] {
   return [
     [new URL("order.json", here), `${JSON.stringify(ids, null, 2)}\n`],
     [new URL("index.ts", here), index(ids)],
+    [new URL("adapters.ts", here), adapters(adapterFolders())],
     [RELAY, relay(ids)],
     ...Object.entries(MANIFESTS).map(([file, schema]): [URL, string] => [
       new URL(`schema/${file}`, here),

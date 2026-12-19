@@ -27,6 +27,7 @@ import {
   FLOW_RAN_ON,
   type FlowRanOn,
   getRouterFlow,
+  OTHER_PROVIDER,
   ROUTE_LABELS,
   type RouterFlow,
   sizeKey,
@@ -233,7 +234,7 @@ function FlowPlot({
   }, [columns, layout]);
   // Ribbons take the colour of where they end: a provider, or a size from smallest up.
   const colorOf = (key: string) =>
-    key === "other" || key === UNKNOWN_SIZE
+    key === OTHER_PROVIDER || key === UNKNOWN_SIZE
       ? "var(--job-none)"
       : seriesColor((ranOn === "size" ? layout.sizes : layout.providers).indexOf(key));
   const through = (node: FlowNode) => layout.ribbons.filter((r) => r[node.column] === node.key);
@@ -272,8 +273,15 @@ function FlowPlot({
     const by: FlowColumn =
       node.column === "route" ? ranOn : node.column === "size" ? "provider" : "route";
     const parts = new Map<string, number>();
-    for (const ribbon of through(node))
-      parts.set(ribbon[by], (parts.get(ribbon[by]) ?? 0) + ribbon.value);
+    // "Other" holds the providers folded into it, so it lists them instead of routes.
+    const folded = node.column === "provider" && node.key === OTHER_PROVIDER;
+    if (folded) {
+      for (const link of through(node).flatMap((ribbon) => ribbon.links))
+        parts.set(link.provider, (parts.get(link.provider) ?? 0) + link[measure]);
+    } else {
+      for (const ribbon of through(node))
+        parts.set(ribbon[by], (parts.get(ribbon[by]) ?? 0) + ribbon.value);
+    }
     return (
       <>
         <TipHead
@@ -283,7 +291,11 @@ function FlowPlot({
         {[...parts]
           .sort(([, a], [, b]) => b - a)
           .map(([part, v]) => (
-            <TipRow key={part} label={nodeName(by, part)} value={format(v, measure)} />
+            <TipRow
+              key={part}
+              label={nodeName(folded ? "provider" : by, part)}
+              value={format(v, measure)}
+            />
           ))}
       </>
     );

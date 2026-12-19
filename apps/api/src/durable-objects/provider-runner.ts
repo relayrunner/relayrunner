@@ -16,21 +16,22 @@ import {
 import type { ProviderRefusal } from "../routing/routing.ts";
 import { takeoverName } from "../routing/provider-takeover.ts";
 import { memoryFor, SANDBOX_TIMEOUT_MS } from "../routing/sandbox-runner.ts";
+import { leaseCancelled } from "@relayrunner/provider-adapter";
 import {
+  adapterContext,
   type CancelReason,
-  cancelRunner,
+  leaseFor,
   providerApiTerms,
   type LeaseShape,
   providerLeasePrice,
-  leaseCancelled,
   newRequestId,
-  providerApiAdapter,
-  type ProviderApiAccount,
-  runnerStatus,
-  runnerUsage,
-  startRunner,
-} from "../sandboxes/provider-api.ts";
-import { recordRequest, requestPrice, updateRequest } from "../sandboxes/provider-api-store.ts";
+} from "../providers/compute/provider-api.ts";
+import { providerConnection, type ProviderConnection } from "../providers/compute/adapters.ts";
+import {
+  recordRequest,
+  requestPrice,
+  updateRequest,
+} from "../providers/compute/provider-api-store.ts";
 import {
   FINAL_WITHIN_DEFAULT_SECONDS,
   boundSeconds,
@@ -473,12 +474,16 @@ export class ProviderRunner extends DurableObject<Env> {
     const state = (await this.read()) ?? { job, requests: [] };
     await this.write({ ...state, requests: [...state.requests, request] });
 
-    const { answer, outcome } = await startRunner(account, spec, { requestId });
+    const result = await account.adapter.start(
+      adapterContext(),
+      account.account,
+      leaseFor(spec, requestId, account.customer),
+    );
     const answeredAt = Date.now();
     const waitMs = answeredAt - startedAt;
-    if (outcome.ok) {
+    if (result.ok) {
       // The provider's accepted_at, kept within the call: bound B counts from it.
-      const said = outcome.acceptedAt ? Date.parse(outcome.acceptedAt) : answeredAt;
+      const said = result.acceptedAt ? Date.parse(result.acceptedAt) : answeredAt;
       const acceptedAt = Math.min(Math.max(said, startedAt), answeredAt);
       await updateRequest(db, requestId, {
         state: "accepted",
@@ -502,11 +507,11 @@ export class ProviderRunner extends DurableObject<Env> {
       });
       return { ok: true, priceKey: price.key };
     }
-    const refused = startRefusal(answer?.status ?? null, answer?.body ?? null);
+    const refused = startRefusal(result);
     await updateRequest(db, requestId, {
       state: "refused",
       refusal: refused.code ? `${refused.outcome}:${refused.code}` : refused.outcome,
-      ...(answer && { answeredAt: new Date(answeredAt) }),
+      ...(result.refusal && { answeredAt: new Date(answeredAt) }),
     });
     await this.releaseHold(requestId, answeredAt);
     // Every answer but a 202 is followed by a DELETE, so a start the provider half made is
@@ -515,7 +520,7 @@ export class ProviderRunner extends DurableObject<Env> {
     await this.patch(requestId, () => ({
       phase: "done",
       deadlineAt: undefined,
-      ...(!leaseCancelled(answer) && {
+      ...(!leaseCancelled(result) && {
         cancel: {
           reason: unanswered ? ("not_online" as const) : ("not_needed" as const),
           firstAt: answeredAt,
@@ -527,7 +532,7 @@ export class ProviderRunner extends DurableObject<Env> {
     }));
     log.info("provider_api.start", "provider refused a runner", {
       ...ids(job, request),
-      status: answer?.status ?? null,
+      answered: result.refusal !== null,
       outcome: refused.outcome,
       code: refused.code,
       late: !!queued,
@@ -718,7 +723,9 @@ export class ProviderRunner extends DurableObject<Env> {
   private async check(job: LabelJob, request: Request, now: number) {
     const account = await this.account(job);
     const status = account
-      ? await runnerStatus(account, request.requestId).catch(() => null)
+      ? await account.adapter
+          .status(adapterContext(), account.account, request.requestId)
+          .catch(() => null)
       : null;
     const running = status === null || status === "starting" || status === "running";
     if (running && now - (request.acceptedAt ?? request.startedAt) < ONLINE_CHECK_FOR_MS)
@@ -757,7 +764,9 @@ export class ProviderRunner extends DurableObject<Env> {
     const cancel = request.cancel!;
     const account = await this.account(job);
     const answer = account
-      ? await cancelRunner(account, request.requestId, cancel.reason).catch(() => false as const)
+      ? await account.adapter
+          .cancel(adapterContext(), account.account, request.requestId, cancel.reason)
+          .catch(() => false as const)
       : false;
     // A runner the provider never answered for may still be starting there: a 404 only settles it
     // once the start could no longer happen (its JIT config expired).
@@ -798,7 +807,11 @@ export class ProviderRunner extends DurableObject<Env> {
       state.finalWithinMs ??
       ((await providerApiTerms(createDb(this.env.DB), job.provider).catch(() => null))
         ?.finalWithinSeconds ?? FINAL_WITHIN_DEFAULT_SECONDS) * 1000;
-    const usage = account ? await runnerUsage(account, request.requestId).catch(() => null) : null;
+    const usage = account
+      ? await account.adapter
+          .usage(adapterContext(), account.account, request.requestId)
+          .catch(() => null)
+      : null;
     const tries = state.tries + 1;
     // Saved when it changes, not on every read. runner_request.usage is a record; the charge
     // comes from the receipt below.
@@ -1083,10 +1096,11 @@ export class ProviderRunner extends DurableObject<Env> {
     return workspaceInstallationToken(this.env, job.workspaceId, job.installationId);
   }
 
-  private account(job: LabelJob): Promise<ProviderApiAccount | null> {
-    return providerApiAdapter(job.provider)
-      .account(this.env, createDb(this.env.DB), job.workspaceId)
-      .catch(() => null);
+  // The provider's adapter and the credentials to call it with.
+  private account(job: LabelJob): Promise<ProviderConnection | null> {
+    return providerConnection(this.env, createDb(this.env.DB), job.provider, job.workspaceId).catch(
+      () => null,
+    );
   }
 }
 
