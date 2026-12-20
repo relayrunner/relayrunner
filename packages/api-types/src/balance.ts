@@ -62,12 +62,14 @@ interface LedgerEntryBase {
   balanceAfterMicros: number;
 }
 
-/** Money someone added through Checkout. */
+/** Money added to the balance: a member's payment, or credit from RelayRunner. */
 export interface LedgerTopUp extends LedgerEntryBase {
   kind: "top-up";
   /** Charged to the saved card by auto top-up, with nobody present. */
   auto: boolean;
-  /** Who made it, or null when their account is gone or it was an auto top-up. */
+  /** Credit RelayRunner gave, such as an operator's grant, rather than a payment. */
+  granted: boolean;
+  /** Who paid, or null when their account is gone, it was an auto top-up, or it was granted. */
   createdBy: { name: string; image: string | null } | null;
 }
 

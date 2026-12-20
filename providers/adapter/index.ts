@@ -124,16 +124,36 @@ export interface AdapterAccount {
 export interface ProviderAdapter<Account> {
   /** Ask for a runner. Answer within the context's budget (10 s): the pick waits on it. */
   start(ctx: AdapterContext, account: Account, lease: Lease): Promise<StartResult>;
-  /** Where the lease is, or "unknown" when the provider doesn't know it. Throws when it can't say. */
-  status(ctx: AdapterContext, account: Account, leaseId: string): Promise<LeaseStatus | "unknown">;
+  /**
+   * Where the lease is, or "unknown" when the provider doesn't know it. Throws when it can't say.
+   * `ref` (here and below) is the `providerRef` the start answered with, when it named one.
+   */
+  status(
+    ctx: AdapterContext,
+    account: Account,
+    leaseId: string,
+    ref?: string,
+  ): Promise<LeaseStatus | "unknown">;
   cancel(
     ctx: AdapterContext,
     account: Account,
     leaseId: string,
     reason: CancelReason,
+    ref?: string,
   ): Promise<CancelResult>;
   /** What the lease used so far, or null when the provider can't say yet. */
-  usage(ctx: AdapterContext, account: Account, leaseId: string): Promise<Usage | null>;
+  usage(
+    ctx: AdapterContext,
+    account: Account,
+    leaseId: string,
+    ref?: string,
+  ): Promise<Usage | null>;
+  /**
+   * The lease's job finished: end its machine. Only for a provider whose machine outlives the runner
+   * (a sandbox that keeps billing until it's stopped); one that ends the machine when the runner
+   * exits leaves this out. True once the provider confirms, false to have RelayRunner try again.
+   */
+  release?(ctx: AdapterContext, account: Account, leaseId: string, ref?: string): Promise<boolean>;
 }
 
 /** The provider already cancelled the lease itself, so no cancel needs to follow a refusal. */

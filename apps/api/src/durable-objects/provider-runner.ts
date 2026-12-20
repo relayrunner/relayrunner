@@ -130,6 +130,9 @@ interface Request {
   // from the link.
   price?: LeasePrice;
   acceptedAt?: number;
+  // The provider's own id for the machine, from its start answer, handed back on every later call
+  // (a provider may stop listing a machine once it ends, but still answer for it by id).
+  providerRef?: string;
   job?: QueuedOnLabel;
   // The GitHub account the receipt is kept under, read when the request was recorded.
   githubAccountId?: number;
@@ -149,6 +152,9 @@ interface Request {
     tries: number;
     unanswered?: true;
   };
+  // done after its job: end the machine, for a provider whose machine outlives the runner (its
+  // adapter has release()). Retried with the cancel's backoff until the provider confirms.
+  release?: { firstAt: number; nextAt: number; tries: number };
   usage?: {
     doneAt: number;
     nextAt: number;
@@ -319,6 +325,7 @@ export class ProviderRunner extends DurableObject<Env> {
     // pays for it however the job concluded, a cancel included.
     if (request.phase === "online" || sameName(runnerName, request.runnerName)) {
       await updateRequest(db, request.requestId, { state: "ended", endedAt: new Date(now) });
+      const release = await this.releaseAfterJob(state.job, now);
       return this.patch(request.requestId, () => ({
         phase: "done",
         deadlineAt: undefined,
@@ -326,6 +333,7 @@ export class ProviderRunner extends DurableObject<Env> {
         took: true,
         evidence: { jobId, ...times },
         usage,
+        ...(release && { release }),
       }));
     }
     await this.endedFirst(state, request, conclusion, now);
@@ -368,6 +376,9 @@ export class ProviderRunner extends DurableObject<Env> {
       request = await this.request(requestId);
       if (request?.cancel && due(request.cancel.nextAt, now))
         await this.tryCancel(state.job, request, now);
+      request = await this.request(requestId);
+      if (request?.release && due(request.release.nextAt, now))
+        await this.tryRelease(state.job, request, now);
       request = await this.request(requestId);
       if (request?.usage && due(request.usage.nextAt, now))
         await this.readUsage(state.job, request, now);
@@ -490,6 +501,7 @@ export class ProviderRunner extends DurableObject<Env> {
         state: "accepted",
         answeredAt: new Date(answeredAt),
       });
+      const providerRef = result.providerRef ?? undefined;
       await this.patch(requestId, (current) =>
         current.phase === "starting"
           ? {
@@ -497,8 +509,9 @@ export class ProviderRunner extends DurableObject<Env> {
               acceptedAt,
               deadlineAt: answeredAt + ONLINE_DEADLINE_MS,
               busyTries: 0,
+              ...(providerRef && { providerRef }),
             }
-          : {},
+          : { ...(providerRef && { providerRef }) },
       );
       log.info("provider_api.start", "provider accepted a runner", {
         ...ids(job, request),
@@ -728,7 +741,7 @@ export class ProviderRunner extends DurableObject<Env> {
     const account = await this.account(job);
     const status = account
       ? await account.adapter
-          .status(adapterContext(), account.account, request.requestId)
+          .status(adapterContext(), account.account, request.requestId, request.providerRef)
           .catch(() => null)
       : null;
     const running = status === null || status === "starting" || status === "running";
@@ -743,12 +756,14 @@ export class ProviderRunner extends DurableObject<Env> {
       endedAt: new Date(now),
     });
     // It was online with its job, so the user pays for what the provider reports.
+    const release = await this.releaseAfterJob(job, now);
     await this.patch(request.requestId, () => ({
       phase: "done",
       checkAt: undefined,
       took: true,
       evidence: { jobId: request.job?.jobId ?? null, startedAt: null, completedAt: null },
       usage: { doneAt: now, nextAt: now, tries: 0 },
+      ...(release && { release }),
     }));
   }
 
@@ -769,7 +784,13 @@ export class ProviderRunner extends DurableObject<Env> {
     const account = await this.account(job);
     const answer = account
       ? await account.adapter
-          .cancel(adapterContext(), account.account, request.requestId, cancel.reason)
+          .cancel(
+            adapterContext(),
+            account.account,
+            request.requestId,
+            cancel.reason,
+            request.providerRef,
+          )
           .catch(() => false as const)
       : false;
     // A runner the provider never answered for may still be starting there: a 404 only settles it
@@ -804,6 +825,42 @@ export class ProviderRunner extends DurableObject<Env> {
     }));
   }
 
+  // A release to schedule once a runner's job finished, for a provider whose machine outlives its
+  // runner (its adapter has release()). One whose adapter has none ends the machine by itself.
+  private async releaseAfterJob(job: LabelJob, now: number) {
+    const account = await this.account(job);
+    return account?.adapter.release ? { firstAt: now, nextAt: now, tries: 0 } : undefined;
+  }
+
+  // The job finished on this runner: end the machine.
+  private async tryRelease(job: LabelJob, request: Request, now: number) {
+    const release = request.release!;
+    const account = await this.account(job);
+    const done = account?.adapter.release
+      ? await account.adapter
+          .release(adapterContext(), account.account, request.requestId, request.providerRef)
+          .catch(() => false)
+      : false;
+    const tries = release.tries + 1;
+    if (done) {
+      log.info("provider_api.release", "provider ended the machine after its job", {
+        ...ids(job, request),
+        tries,
+      });
+      return this.patch(request.requestId, () => ({ release: undefined }));
+    }
+    if (now - release.firstAt >= CANCEL_FOR_MS) {
+      log.error("provider_api.release", "provider never confirmed ending the machine", {
+        ...ids(job, request),
+        tries,
+      });
+      return this.patch(request.requestId, () => ({ release: undefined }));
+    }
+    await this.patch(request.requestId, () => ({
+      release: { ...release, tries, nextAt: now + cancelRetryMs(tries) },
+    }));
+  }
+
   private async readUsage(job: LabelJob, request: Request, now: number) {
     const state = request.usage!;
     const account = await this.account(job);
@@ -813,7 +870,7 @@ export class ProviderRunner extends DurableObject<Env> {
         ?.finalWithinSeconds ?? FINAL_WITHIN_DEFAULT_SECONDS) * 1000;
     const usage = account
       ? await account.adapter
-          .usage(adapterContext(), account.account, request.requestId)
+          .usage(adapterContext(), account.account, request.requestId, request.providerRef)
           .catch(() => null)
       : null;
     const tries = state.tries + 1;
@@ -1081,6 +1138,7 @@ export class ProviderRunner extends DurableObject<Env> {
         r.phase === "starting" || r.phase === "waiting" ? r.deadlineAt : undefined,
         r.phase === "online" ? r.checkAt : undefined,
         r.cancel?.nextAt,
+        r.release?.nextAt,
         r.usage?.nextAt,
         r.receipt?.nextAt,
       ].filter((at): at is number => at !== undefined),

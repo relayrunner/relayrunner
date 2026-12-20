@@ -371,7 +371,7 @@
   // branch by .github/workflows/staging.yml with `pnpm deploy:staging`. Most keys don't inherit
   // from the top level, so every binding is repeated here pointing at staging's own resources.
   // A binding added above must be added here too, or left out on purpose with a note.
-  // Left out on purpose: the Checks and Spend Apps (no staging twins yet), Boat OAuth, Stripe,
+  // Left out on purpose: the Checks and Spend Apps (no staging twins yet), Boat OAuth,
   // email, Workers AI, the CI archive pipelines, PostHog and the Flagship binding (FLAGS_ALL_ON
   // turns every flag on instead) and the operator flag tools' Flagship vars.
   "env": {
@@ -433,6 +433,19 @@
           "binding": "PROVIDER_TOKEN_KEY",
           "store_id": "eac3493b9fef4234a832f5f3fdcc8a41",
           "secret_name": "STAGING_PROVIDER_TOKEN_KEY",
+        },
+        // Stripe on the RelayRunner SANDBOX, never live keys (docs/stripe.md): a sandbox
+        // restricted key and the signing secret of the sandbox endpoint that points at
+        // https://staging.relayrunner.dev/api/stripe/webhook.
+        {
+          "binding": "STRIPE_SECRET_KEY",
+          "store_id": "eac3493b9fef4234a832f5f3fdcc8a41",
+          "secret_name": "STAGING_STRIPE_SECRET_KEY",
+        },
+        {
+          "binding": "STRIPE_WEBHOOK_SECRET",
+          "store_id": "eac3493b9fef4234a832f5f3fdcc8a41",
+          "secret_name": "STAGING_STRIPE_WEBHOOK_SECRET",
         },
       ],
       "d1_databases": [
