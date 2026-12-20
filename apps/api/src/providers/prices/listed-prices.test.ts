@@ -18,6 +18,7 @@ const env = await createTestEnv();
 const db = createDb(env.DB);
 const URL = "https://prices.example.com/runner-prices.json";
 const day = (d: string) => new Date(`${d}T06:00:00Z`);
+const fetchFails: typeof fetch = async () => new Response("", { status: 503 });
 
 const price = (cpus: number, usd: string, over: Record<string, unknown> = {}) => ({
   item: "machine",
@@ -89,7 +90,11 @@ describe("Provider API leases", () => {
   });
 
   test("price from our own copy of the file when the provider publishes no version 2 file", async () => {
-    // Boat publishes no price file: its leases are priced from providers/catalog/boat/prices.json.
+    // Nothing is priced until the check has stored our copy.
+    expect(await providerLeasePrice(db, "boat", want, Date.now())).toBe(null);
+    // Boat publishes no price file: its leases are priced from providers/catalog/boat/prices.json,
+    // as the check stores it.
+    await checkPrices(env, day("2026-12-18"), fetchFails, "boat");
     const boat = await providerLeasePrice(db, "boat", want, Date.now());
     expect(boat && "price" in boat && boat.price).toMatchObject({
       key: "linux-x64-2cpu-4gib",
@@ -121,6 +126,38 @@ describe("Provider API leases", () => {
     expect(await providerLeasePrice(db, "groundbox", { ...want, cpus: 4 }, at)).toEqual({
       misfit: true,
     });
+  });
+
+  test("store our copy only while the provider has no version 2 file of its own in force", async () => {
+    const copy = async () =>
+      (await readStoredPriceFiles(db, "groundbox", { withCopies: true })).get("groundbox")?.source;
+    await checkPrices(env, day("2026-12-17"), fetchFails, "groundbox");
+    expect(await copy()).toBe("catalog");
+    await sync("groundbox", { version: 2, prices: [price(2, "0.004")] }, day("2026-12-18"));
+    expect(await copy()).toBe("provider");
+    // Its own file failing to read keeps its own prices in force, as any failed read does.
+    await checkPrices(env, day("2026-12-19"), fetchFails, "groundbox");
+    expect(await copy()).toBe("provider");
+    // Back on version 1, our copy stands in again.
+    const v1 = {
+      version: 1,
+      prices: [{ rate: "groundbox-2vcpu", per: "runner", usd_per_minute: "0.0035" }],
+    };
+    await sync("groundbox", v1, day("2026-12-20"));
+    expect(await copy()).toBe("catalog");
+  });
+
+  test("leave our copies out of everything but lease pricing, so label jobs keep the book", async () => {
+    await checkPrices(env, day("2026-12-18"), fetchFails);
+    const all = await readStoredPriceFiles(db, undefined, { withCopies: true });
+    expect(all.get("blacksmith")?.source).toBe("catalog");
+    expect(all.get("namespace")?.source).toBe("catalog");
+    expect((await readStoredPriceFiles(db)).size).toBe(0);
+    const book = await loadPriceBook(db);
+    expect(listRate(book, "blacksmith", "blacksmith-4vcpu-ubuntu-2404", Date.now())).toBeCloseTo(
+      0.008,
+      10,
+    );
   });
 
   test("read the file's api block as the check stored it, and keep it through a failed read", async () => {

@@ -159,6 +159,9 @@ function consoleRoutes(resolve: (c: Context<AppEnv>) => Promise<Console>) {
           listing && changed(c, target, "listing"),
           priceFile && changed(c, target, after.priceUrl ? "price_file" : "price_file_removed"),
         ]);
+        // Read the new file (or our copy, without one) now, so its prices are in force at once
+        // rather than at the next daily check.
+        if (priceFile) await checkPrices(c.env, new Date(), fetch, provider.id);
         return c.json(await view(c, await reread(c, provider.id)));
       })
       // Its policy links, data retention, SOC 2 status and subprocessors.

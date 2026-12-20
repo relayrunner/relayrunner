@@ -519,25 +519,30 @@ export function listedLabelRate(
 export interface StoredPriceFile {
   readAt: number;
   prices: StoredPrice[];
+  /**
+   * Whose file the last read was: the provider's own, or our copy of it (catalogListedPrices),
+   * which the check stores for a provider that publishes no version 2 file of its own.
+   */
+  source: PriceFileSource;
 }
 
+/** Whose price file a stored read came from: the provider's own, or our copy in the catalog. */
+export type PriceFileSource = "provider" | "catalog";
+
 /**
- * Our own copy of a provider's price file: its prices.json when that is a version 2 price file, as
- * if the daily check had read it once, long ago. It stands in for a provider that publishes no
- * version 2 file of its own (none, a version 1 file, or one that can't be read), so a lease there is
- * still priced by machine. Null when it has no prices.json.
+ * The prices our own copy of a provider's price file lists (its prices.json, a version 2 price
+ * file), as the daily check reads them for a provider that publishes no version 2 file of its own
+ * (none, a version 1 file, or one that can't be read). Null when it has no prices.json.
  */
-export function catalogPriceFile(provider: string): StoredPriceFile | null {
+export function catalogListedPrices(provider: string): ListedPrice[] | null {
   const prices = isCatalogId(provider) ? CATALOG[provider].prices : undefined;
   if (!prices) return null;
-  const file = priceFileOf(prices);
-  const listed = listedPrices(JSON.stringify(file));
-  if (!listed?.length) return null;
-  return {
-    readAt: 0,
-    prices: listed.map((price) => ({ price, firstReadAt: 0, lastReadAt: 0 })),
-  };
+  return listedPrices(JSON.stringify(priceFileOf(prices)));
 }
+
+/** Where our copy of a provider's price file lives, as the check names it in a finding. */
+export const catalogPriceFileUrl = (provider: string) =>
+  `providers/catalog/${provider}/prices.json`;
 
 /**
  * A provider's stored price file as the provider pages show prices: each machine its last read

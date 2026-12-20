@@ -6,10 +6,14 @@
  * other change is saved as a price_finding, for an operator to approve into provider_price or
  * dismiss in Admin → Prices. The prices a version 2 file lists are also stored as read
  * (provider_listed_price, with when each was last read), so price files are read live only here.
+ * A provider that publishes no version 2 file of its own gets our copy of one stored the same way
+ * (providers/catalog/<id>/prices.json, source catalog), under the same 2x guard.
  * Tells operators (src/operator/notify.ts) when it finds a change, or a page stops reading or reads
  * again.
  */
 import {
+  catalogListedPrices,
+  catalogPriceFileUrl,
   dayMs,
   dayOf,
   type FoundPrice,
@@ -20,10 +24,12 @@ import {
   listedPrices,
   pricesAt,
   type PriceFileApi,
+  type PriceFileSource,
   priceFileApi,
   priceFileSource,
   type PriceSource,
   providerName,
+  type StoredPriceFile,
   rateText,
 } from "@relayrunner/providers";
 import { eq } from "drizzle-orm";
@@ -60,6 +66,11 @@ export interface PriceCheckResult {
   listed: ListedPrice[] | null;
   /** The file's Provider API facts (`api` block), kept with its prices; null without one. */
   api: PriceFileApi | null;
+  /**
+   * Whose file `listed` came from: the provider's own, or our copy of it when the provider has no
+   * version 2 file of its own that read (catalog); null when nothing was listed.
+   */
+  source: PriceFileSource | null;
   /**
    * The listed prices that moved more than 2x against the ones in force, which hold the whole read
    * for an operator; empty when the read applies.
@@ -190,7 +201,7 @@ export async function checkPrices(
       .from(schema.priceCheck)
       .where(only ? eq(schema.priceCheck.provider, only) : undefined),
     loadCatalog(db),
-    readStoredPriceFiles(db, only),
+    readStoredPriceFiles(db, only, { withCopies: true }),
   ]);
   const today = dayOf(now);
 
@@ -207,6 +218,7 @@ export async function checkPrices(
           applied: [],
           listed: null,
           api: null,
+          source: null,
           jumped: [],
         };
         try {
@@ -215,12 +227,10 @@ export async function checkPrices(
           if (source.fromProvider) {
             result.listed = listedPrices(body);
             result.api = priceFileApi(body);
-            const before = files.get(provider);
-            if (result.listed && before)
-              result.jumped = jumps(
-                result.listed,
-                pricesAt(before.prices, before.readAt, now.getTime()),
-              );
+            if (result.listed) {
+              result.source = "provider";
+              result.jumped = jumpsFrom(result.listed, files.get(provider), now);
+            }
           }
           const prices = inEffect(source.parse(body), today);
           for (const change of newFindings(source, prices, book, earlier, now)) {
@@ -234,7 +244,37 @@ export async function checkPrices(
       }),
   );
 
-  // A provider with neither a price file nor a page to read has nothing to check.
+  // A provider with no version 2 file of its own that read gets our copy of one instead. Its own
+  // file that couldn't be read this time stays in force, as any failed read does.
+  for (const { id } of catalog) {
+    if (only && id !== only) continue;
+    const copy = catalogListedPrices(id);
+    if (!copy) continue;
+    let result = results.find((each) => each.provider === id);
+    if (result?.listed) continue;
+    const before = files.get(id);
+    if (result?.error && before?.source === "provider") continue;
+    if (!result) {
+      result = {
+        provider: id,
+        url: catalogPriceFileUrl(id),
+        error: null,
+        found: [],
+        applied: [],
+        listed: null,
+        api: null,
+        source: null,
+        jumped: [],
+      };
+      results.push(result);
+    }
+    result.listed = copy;
+    result.api = null;
+    result.source = "catalog";
+    result.jumped = jumpsFrom(copy, before, now);
+  }
+
+  // A provider with no price file, no page to read and no copy of ours has nothing to check.
   if (!results.length) return [];
   const stored = await Promise.all(results.map((result) => storedPrices(result, now)));
   results.forEach((result, i) => {
@@ -243,18 +283,24 @@ export async function checkPrices(
   const found = results.flatMap((result) => result.found);
   const applied = results.flatMap((result) => result.applied);
   const [first, ...rest] = [
-    ...results.map(({ provider, error, listed, api, jumped }, i) => {
+    ...results.map(({ provider, error, listed, api, source, jumped }, i) => {
       // Prices read now are in force; a read the 2x guard held waits for an operator, the prices
       // last read staying in force; a file read without prices has none; a failed read keeps
       // everything as it was.
-      const held = { at: now.getTime(), ids: stored[i]!.map((price) => price.id), api };
+      const pricesSource = source ?? "provider";
+      const held = {
+        at: now.getTime(),
+        ids: stored[i]!.map((price) => price.id),
+        api,
+        source: pricesSource,
+      };
       const read =
         listed !== null
           ? jumped.length
             ? { held }
-            : { pricesReadAt: now, api, held: null }
+            : { pricesReadAt: now, pricesSource, api, held: null }
           : error === null
-            ? { pricesReadAt: null, api: null, held: null }
+            ? { pricesReadAt: null, pricesSource: null, api: null, held: null }
             : {};
       return db
         .insert(schema.priceCheck)
@@ -402,6 +448,15 @@ async function storedPrices({ provider, listed }: PriceCheckResult, now: Date) {
   );
 }
 
+/** jumps against the prices the provider's stored file has in force now, if it has one. */
+function jumpsFrom(
+  listed: ListedPrice[],
+  before: StoredPriceFile | undefined,
+  now: Date,
+): ListedPrice[] {
+  return before ? jumps(listed, pricesAt(before.prices, before.readAt, now.getTime())) : [];
+}
+
 /**
  * The listed prices in a read that moved more than 2x (either way) against the price in force for
  * the same machine: a likely typo, like a missing zero, that an operator should see first.
@@ -420,7 +475,7 @@ function jumps(listed: ListedPrice[], inForce: ListedPrice[]): ListedPrice[] {
  * raised before, pending or dismissed, isn't raised again, so a held file alerts once.
  */
 function heldFindings(
-  { provider, url, listed, jumped }: PriceCheckResult,
+  { provider, url, listed, source, jumped }: PriceCheckResult,
   stored: { id: string; priceKey: string }[],
   earlier: Finding[],
   now: Date,
@@ -436,7 +491,7 @@ function heldFindings(
         rate: price.key,
         usd: price.usdPerMinute,
         from: price.from ?? dayOf(now),
-        source: url,
+        source: source === "catalog" ? catalogPriceFileUrl(provider) : url,
         foundAt: now,
         dismissedAt: null,
         listedPriceId: id,
