@@ -241,7 +241,6 @@ describe("checkPrices", () => {
     forgetPriceBook();
     await env.DB.prepare("delete from price_finding").run();
     await env.DB.prepare("delete from price_check").run();
-    await env.DB.prepare("delete from provider_price").run();
     await env.DB.prepare("delete from provider").run();
     await env.DB.prepare("delete from lease_price").run();
     await env.DB.prepare("delete from provider_listed_price").run();
@@ -393,9 +392,6 @@ describe("checkPrices", () => {
       ]);
       const book = await readPriceBook(createDb(env.DB));
       expect(book.usd("groundbox", "groundbox-4vcpu", Date.parse("2026-12-01"))).toBe(0.007);
-      expect(await env.DB.prepare("select count(*) n from provider_price").first()).toEqual({
-        n: 0,
-      });
       expect(send).toHaveBeenCalledTimes(1);
       expect(send.mock.calls[0]![0].subject).toBe("[prices] 3 prices to look at");
     });

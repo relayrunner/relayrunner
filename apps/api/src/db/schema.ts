@@ -2030,30 +2030,6 @@ export const opsEventSubscription = sqliteTable(
   ],
 );
 
-// Runner prices operators record, on top of the base list in @relayrunner/providers
-// (BASE_PRICES): USD for a minute of one provider rate from a UTC day (YYYY-MM-DD), until the same
-// rate's next row. Global, not per workspace. A wrong row is deleted and added again; a real
-// change is a new row from its own day, so past jobs keep the price they ran at.
-export const providerPrice = sqliteTable(
-  "provider_price",
-  {
-    id: text("id").primaryKey(),
-    provider: text("provider").notNull(),
-    rate: text("rate").notNull(),
-    usd: real("usd").notNull(),
-    from: text("effective_from").notNull(),
-    /** Where the price came from: a pricing page URL or a note. */
-    source: text("source"),
-    createdBy: text("created_by").notNull(),
-    createdAt: integer("created_at", { mode: "timestamp_ms" })
-      .notNull()
-      .$defaultFn(() => new Date()),
-  },
-  (table) => [
-    uniqueIndex("provider_price_rate_from_idx").on(table.provider, table.rate, table.from),
-  ],
-);
-
 /** The daily price check's last run per provider's price page (apps/api/src/providers/prices/price-check.ts). */
 /**
  * How RelayRunner reaches a provider's compute (src/providers/compute/): the key it issued
@@ -2228,8 +2204,8 @@ export interface HeldRead {
 
 /**
  * A price the daily check found that differs from the one jobs are priced at. It prices nothing:
- * an operator approves it into provider_price or dismisses it, and a dismissed one stays so the
- * check doesn't raise the same price again.
+ * a held read's finding is approved into force (listed_price_id), any other is fixed in our copy by
+ * a pull request or dismissed, and a dismissed one stays so the check doesn't raise it again.
  */
 export const priceFinding = sqliteTable("price_finding", {
   id: text("id").primaryKey(),

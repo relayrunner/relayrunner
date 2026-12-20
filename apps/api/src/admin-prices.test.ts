@@ -61,12 +61,6 @@ describe("/api/admin/prices", () => {
     const price = { provider: "depot", rate: "linux", usd: 0.002, from: today };
     expect((await add(op.cookie, price)).status).toBe(404);
     expect((await call("/some-id", op.cookie, { method: "DELETE" })).status).toBe(404);
-    // A provider_price row an operator once recorded doesn't price jobs any more.
-    await env.DB.prepare(
-      "insert into provider_price (id, provider, rate, usd, effective_from, source, created_by, created_at) values ('d1', 'depot', 'linux', 0.002, ?, null, 'ops', 0)",
-    )
-      .bind(today)
-      .run();
     expect((await rateOf(op.cookie, "depot", "linux")).current).toBe(0.003);
     const book = await loadPriceBook(createDb(env.DB));
     expect(book.usd("depot", "linux", Date.now())).toBe(0.003);
