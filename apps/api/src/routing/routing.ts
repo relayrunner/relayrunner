@@ -38,7 +38,7 @@ import {
   BATCH_RELAY_TEXT,
   GITHUB_REFUSED_TEXT,
   providerSpendLimitText,
-  wayOffText,
+  methodDisabledText,
   RUNNER_KEYS,
   RUNNER_LABELS,
   type RelayInputs,
@@ -807,15 +807,15 @@ export interface SkippedStep {
  * `githubRefused`, set on GitHub steps while GitHub refuses the job's account's jobs
  * (src/routing/github-refusals.ts), or `providerSpendLimit`, set on a hosted provider's steps while
  * the provider refuses jobs for the spend limit set there (src/routing/provider-spend-limits.ts), or
- * `wayOff`, set on a provider's steps while operators have that way to use it turned off
- * (src/routing/provider-ways.ts).
+ * `methodDisabled`, set on a provider's steps while operators have that method to use it turned off
+ * (src/routing/provider-methods.ts).
  */
 export type WalkOrder = Omit<RunnerOrder, "steps"> & {
   steps: (RunnerOrder["steps"][number] & {
     limited?: UsageOver;
     githubRefused?: { at: number; retryAt: number };
     providerSpendLimit?: { at: number; retryAt: number };
-    wayOff?: boolean;
+    methodDisabled?: boolean;
   })[];
 };
 
@@ -1039,7 +1039,7 @@ export async function decideRoute(
     const { key } = step;
     if (step.limited) skipped.push({ key, reason: "usage_limit", usage: step.limited });
     else if (step.skipped) skipped.push({ key, reason: "turned_off" });
-    else if (step.wayOff) skipped.push({ key, reason: "way_off" });
+    else if (step.methodDisabled) skipped.push({ key, reason: "method_disabled" });
     else if (key === "machine") {
       const { runners } = step;
       const skip = (skip: Omit<SkippedStep, "key">) =>
@@ -1316,8 +1316,8 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
           return GITHUB_REFUSED_TEXT;
         case "provider_spend_limit":
           return providerSpendLimitText(RUNNER_LABELS[key]);
-        case "way_off":
-          return wayOffText(RUNNER_LABELS[key]);
+        case "method_disabled":
+          return methodDisabledText(RUNNER_LABELS[key]);
       }
     },
   );

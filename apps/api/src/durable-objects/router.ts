@@ -125,7 +125,7 @@ import {
   refusedOrder,
 } from "../routing/github-refusals.ts";
 import { SPEND_LIMIT_PROVIDERS, spendLimitedOrder } from "../routing/provider-spend-limits.ts";
-import { wayOffOrder } from "../routing/provider-ways.ts";
+import { methodDisabledOrder } from "../routing/provider-methods.ts";
 import { loadCatalog } from "../providers/catalog/provider-catalog.ts";
 import { cycleStart } from "../providers/minutes/actions-billing.ts";
 import { sandboxAdapter } from "../sandboxes/index.ts";
@@ -569,7 +569,7 @@ export class Router extends DurableObject<Env> {
       };
     const { order, scope } = resolved;
     const ordered = retryOrder(preferFirst(order, job.first), job.retry);
-    const limited = wayOffOrder(
+    const limited = methodDisabledOrder(
       spendLimitedOrder(over ? limitedOrder(ordered, over) : ordered, spendLimits.skip),
       catalog,
     );

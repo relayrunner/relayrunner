@@ -2,11 +2,11 @@ import {
   type CatalogProvider,
   FIXED_STATUS,
   PROVIDER_STATUSES,
-  PROVIDER_WAYS,
+  USAGE_METHODS,
   type ProviderStatus,
   type ProviderTrust,
-  type ProviderWay,
-  type ProviderWays,
+  type UsageMethod,
+  type UsageMethods,
 } from "@relayrunner/providers/catalog";
 import { PRICE_FILE_PATH } from "@relayrunner/providers";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -93,15 +93,15 @@ const STATUS: Record<ProviderStatus, { label: string; hint: string; dot: string 
 
 type Filter = ProviderStatus | "all";
 
-const WAY_ICONS = { subscription: TicketIcon, key: KeyRoundIcon, balance: WalletIcon } as const;
+const METHOD_ICONS = { subscription: TicketIcon, byok: KeyRoundIcon, balance: WalletIcon } as const;
 
-// The ways to use a provider. Only the ways code has built for it get a switch.
-const WAYS: Record<ProviderWay, { label: string; hint: string }> = {
+// The methods to use a provider. Only the methods code has built for it get a switch.
+const METHODS: Record<UsageMethod, { label: string; hint: string }> = {
   subscription: {
     label: "Subscription",
     hint: "Their own plan, through its GitHub App and labels.",
   },
-  key: {
+  byok: {
     label: "Your key",
     hint: "Their own account, through our adapter with a key they connect.",
   },
@@ -181,8 +181,8 @@ function ProvidersAdminPage() {
         Every provider we know, and which ones users are offered. Live ones are listed on the
         Providers page, and Featured ones come first there. Hidden ones aren't offered, but jobs on
         their labels still count as them. Trust marks a provider Verified or Community; Not set
-        shows neither. Ways are how each can be used: its subscription, a key the workspace
-        connects, or the balance; edit a provider to turn them on or off, and an off way is never
+        shows neither. Methods are how each can be used: its subscription, a key the workspace
+        connects, or the balance; edit a provider to turn them on or off, and an off method is never
         routed. Changes show up right away. A provider you add starts Hidden, counts jobs by its
         label prefixes, and you can give it a price on the{" "}
         <Link to="/admin/prices" className="underline">
@@ -246,10 +246,10 @@ const columns = column.columns([
     cell: ({ row }) => <StatusCell provider={row.original} />,
   }),
   column.display({
-    id: "ways",
-    header: "Ways",
+    id: "methods",
+    header: "Methods",
     meta: { className: "py-2 align-top" },
-    cell: ({ row }) => <WayIconsCell provider={row.original} />,
+    cell: ({ row }) => <MethodIconsCell provider={row.original} />,
   }),
   column.accessor((provider) => provider.trust ?? "unset", {
     id: "trust",
@@ -359,18 +359,18 @@ function Switch({
   );
 }
 
-// Three icons, one per way: solid when on, dashed when off, faint when not built. The switches are
+// Three icons, one per method: solid when on, dashed when off, faint when not built. The switches are
 // in the edit dialog.
-function WayIconsCell({ provider }: { provider: CatalogProvider }) {
+function MethodIconsCell({ provider }: { provider: CatalogProvider }) {
   return (
     <span className="flex gap-1.5 pt-1.5">
-      {PROVIDER_WAYS.map((way) => {
-        const state = provider.ways[way];
-        const Icon = WAY_ICONS[way];
+      {USAGE_METHODS.map((method) => {
+        const state = provider.methods[method];
+        const Icon = METHOD_ICONS[method];
         return (
           <span
-            key={way}
-            title={`${WAYS[way].label}: ${state === undefined ? "not built" : state ? "on" : "off"}`}
+            key={method}
+            title={`${METHODS[method].label}: ${state === undefined ? "not built" : state ? "on" : "off"}`}
             className={cn(
               "grid size-6 place-items-center rounded-md border",
               state === true && "border-border text-foreground",
@@ -538,7 +538,7 @@ function ProviderForm({
   const [workspace, setWorkspace] = useState(linked);
   const isNew = editing === "new";
   const [fields, setFields] = useState<ProviderFields>(isNew ? EMPTY : providerFields(editing));
-  const [ways, setWays] = useState<ProviderWays>(isNew ? {} : editing.ways);
+  const [methods, setMethods] = useState<UsageMethods>(isNew ? {} : editing.methods);
   const [id, setId] = useState<string | null>(null);
   const [prefixes, setPrefixes] = useState(fields.prefixes.join(", "));
   const [error, setError] = useState<string | null>(null);
@@ -572,9 +572,9 @@ function ProviderForm({
       } else {
         if (relink) await link(editing.id);
         await saveProvider(editing.id, body);
-        for (const way of PROVIDER_WAYS)
-          if (ways[way] !== undefined && ways[way] !== editing.ways[way])
-            await setProviderFlags(editing.id, { way: { way, on: ways[way] } });
+        for (const method of USAGE_METHODS)
+          if (methods[method] !== undefined && methods[method] !== editing.methods[method])
+            await setProviderFlags(editing.id, { method: { method, on: methods[method] } });
       }
       await onSaved(isNew ? `Added ${fields.name}.` : `Saved ${fields.name}.`);
     } catch (caught) {
@@ -642,7 +642,7 @@ function ProviderForm({
           </span>
         </label>
       </div>
-      {!isNew && <DialogWays ways={ways} onChange={setWays} />}
+      {!isNew && <DialogMethods methods={methods} onChange={setMethods} />}
       <Field label="Summary" hint="One line, shown under its name.">
         <Input required value={fields.summary} onChange={(e) => set("summary")(e.target.value)} />
       </Field>
@@ -738,37 +738,37 @@ function ProviderForm({
   );
 }
 
-// The ways to use a provider, each with a switch where it's built. Saved with the rest.
-function DialogWays({
-  ways,
+// The methods to use a provider, each with a switch where it's built. Saved with the rest.
+function DialogMethods({
+  methods,
   onChange,
 }: {
-  ways: ProviderWays;
-  onChange: (ways: ProviderWays) => void;
+  methods: UsageMethods;
+  onChange: (methods: UsageMethods) => void;
 }) {
   return (
     <div className="grid gap-1.5">
-      <span className="text-sm font-medium">Ways to use it</span>
+      <span className="text-sm font-medium">Usage methods</span>
       <div className="divide-y rounded-md border">
-        {PROVIDER_WAYS.map((way) => {
-          const state = ways[way];
-          const Icon = WAY_ICONS[way];
+        {USAGE_METHODS.map((method) => {
+          const state = methods[method];
+          const Icon = METHOD_ICONS[method];
           return (
-            <div key={way} className="flex items-center gap-3 px-3 py-2.5">
+            <div key={method} className="flex items-center gap-3 px-3 py-2.5">
               <Icon aria-hidden className="size-4 text-muted-foreground" />
               <span className="grid flex-1 leading-tight">
                 <span className={cn("text-sm", state === undefined && "text-muted-foreground")}>
-                  {WAYS[way].label}
+                  {METHODS[method].label}
                 </span>
                 <span className="text-xs text-muted-foreground">
-                  {state === undefined ? "Not built yet" : WAYS[way].hint}
+                  {state === undefined ? "Not built yet" : METHODS[method].hint}
                 </span>
               </span>
               {state !== undefined && (
                 <Switch
                   on={state}
-                  label={WAYS[way].label}
-                  onChange={(on) => onChange({ ...ways, [way]: on })}
+                  label={METHODS[method].label}
+                  onChange={(on) => onChange({ ...methods, [method]: on })}
                 />
               )}
             </div>

@@ -46,42 +46,44 @@ export const PROVIDER_TRUST = ["verified", "community"] as const;
 export type ProviderTrust = (typeof PROVIDER_TRUST)[number];
 
 /**
- * The ways someone can use a provider. Subscription: their own plan there, through the provider's
- * GitHub App and its runner labels. Key: their own account, through RelayRunner's adapter with a key
+ * The methods someone can use a provider. Subscription: their own plan there, through the provider's
+ * GitHub App and its runner labels. BYOK: their own account, through RelayRunner's adapter with a key
  * they connect. Balance: RelayRunner's account there, paid from the workspace's balance.
  */
-export const PROVIDER_WAYS = ["subscription", "key", "balance"] as const;
-export type ProviderWay = (typeof PROVIDER_WAYS)[number];
+export const USAGE_METHODS = ["subscription", "byok", "balance"] as const;
+export type UsageMethod = (typeof USAGE_METHODS)[number];
 
-/** Whether each way is on, for the ways code has built for a provider. A way left out isn't built. */
-export type ProviderWays = Partial<Record<ProviderWay, boolean>>;
+/** Whether each method is on, for the methods code has built for a provider. A method left out isn't built. */
+export type UsageMethods = Partial<Record<UsageMethod, boolean>>;
 
 /**
- * The ways built for a provider and whether each starts on. Subscription: it has label prefixes.
+ * The methods built for a provider and whether each starts on. Subscription: it has label prefixes.
  * Key: a sandbox provider the workspace connects its own account to (Modal). Balance: it has an
  * adapter (ADAPTER_IDS), on once the Router sends it jobs (API_PROVIDER_IDS) and off until then, so
  * an operator turns a new adapter on when it's ready.
  */
-export function builtWays(id: string, prefixes: readonly string[]): ProviderWays {
+export function builtMethods(id: string, prefixes: readonly string[]): UsageMethods {
   if (FIXED_STATUS.has(id)) return {};
-  const ways: ProviderWays = {};
-  if (prefixes.length > 0) ways.subscription = true;
-  if (isSandboxProvider(id) && !isApiProvider(id)) ways.key = true;
-  if (isApiProvider(id) || ADAPTER_IDS.includes(id)) ways.balance = isApiProvider(id);
-  return ways;
+  const methods: UsageMethods = {};
+  if (prefixes.length > 0) methods.subscription = true;
+  if (isSandboxProvider(id) && !isApiProvider(id)) methods.byok = true;
+  if (isApiProvider(id) || ADAPTER_IDS.includes(id)) methods.balance = isApiProvider(id);
+  return methods;
 }
 
-/** The built ways with an operator's switches on top. A switch for a way that isn't built does nothing. */
-export function resolveWays(built: ProviderWays, overrides: ProviderWays): ProviderWays {
-  const ways: ProviderWays = {};
-  for (const way of PROVIDER_WAYS)
-    if (built[way] !== undefined) ways[way] = overrides[way] ?? built[way];
-  return ways;
+/** The built methods with an operator's switches on top. A switch for a method that isn't built does nothing. */
+export function resolveMethods(built: UsageMethods, overrides: UsageMethods): UsageMethods {
+  const methods: UsageMethods = {};
+  for (const method of USAGE_METHODS)
+    if (built[method] !== undefined) methods[method] = overrides[method] ?? built[method];
+  return methods;
 }
 
-/** Whether a provider's jobs may go through this way: built and not turned off. */
-export const wayOn = (provider: Pick<CatalogProvider, "ways"> | undefined, way: ProviderWay) =>
-  provider?.ways[way] === true;
+/** Whether a provider's jobs may go through this method: built and not turned off. */
+export const usageMethodOn = (
+  provider: Pick<CatalogProvider, "methods"> | undefined,
+  method: UsageMethod,
+) => provider?.methods[method] === true;
 
 /** A year and month, as YYYY-MM. */
 export const YEAR_MONTH = /^(19|20)\d\d-(0[1-9]|1[0-2])$/;
@@ -131,10 +133,10 @@ export interface CatalogProvider extends ProviderInfo {
   featured: boolean;
   /** Verified or Community, as an operator set it; null when none has. */
   trust: ProviderTrust | null;
-  /** The ways built for it and whether each is on, with operators' switches applied. */
-  ways: ProviderWays;
+  /** The methods built for it and whether each is on, with operators' switches applied. */
+  methods: UsageMethods;
   /** The switches operators set, over the code's choice. Empty when none has. */
-  wayOverrides: ProviderWays;
+  methodOverrides: UsageMethods;
   /** Who last saved it in the admin, or null when it's as in code. */
   updatedBy: string | null;
   updatedAt: string | null;
@@ -167,10 +169,10 @@ export interface ProviderRow {
   subprocessors?: string | null;
   operatingSince?: string | null;
   trust?: ProviderTrust | null;
-  /** An operator's switch for each way; null keeps the code's choice. */
-  waySubscription?: boolean | null;
-  wayKey?: boolean | null;
-  wayBalance?: boolean | null;
+  /** An operator's switch for each method; null keeps the code's choice. */
+  subscriptionMethodEnabled?: boolean | null;
+  byokMethodEnabled?: boolean | null;
+  balanceMethodEnabled?: boolean | null;
   updatedBy: string;
   updatedAt: string;
 }
@@ -186,8 +188,8 @@ const fromCode = (id: (typeof PROVIDER_IDS)[number]): CatalogProvider => ({
   status: PROVIDERS[id].hidden ? "hidden" : "live",
   featured: PROVIDERS[id].featured ?? false,
   trust: null,
-  ways: builtWays(id, prefixesOf(id)),
-  wayOverrides: {},
+  methods: builtMethods(id, prefixesOf(id)),
+  methodOverrides: {},
   updatedBy: null,
   updatedAt: null,
 });
@@ -196,12 +198,13 @@ export const BASE_CATALOG: CatalogProvider[] = PROVIDER_IDS.map(fromCode);
 
 const optional = (value: string | null) => value || undefined;
 
-/** A row's way switches, leaving out the ones it doesn't set. */
-function overridesOf(row: ProviderRow): ProviderWays {
-  const overrides: ProviderWays = {};
-  if (typeof row.waySubscription === "boolean") overrides.subscription = row.waySubscription;
-  if (typeof row.wayKey === "boolean") overrides.key = row.wayKey;
-  if (typeof row.wayBalance === "boolean") overrides.balance = row.wayBalance;
+/** A row's method switches, leaving out the ones it doesn't set. */
+function overridesOf(row: ProviderRow): UsageMethods {
+  const overrides: UsageMethods = {};
+  if (typeof row.subscriptionMethodEnabled === "boolean")
+    overrides.subscription = row.subscriptionMethodEnabled;
+  if (typeof row.byokMethodEnabled === "boolean") overrides.byok = row.byokMethodEnabled;
+  if (typeof row.balanceMethodEnabled === "boolean") overrides.balance = row.balanceMethodEnabled;
   return overrides;
 }
 
@@ -213,7 +216,7 @@ export function providerCatalog(rows: ProviderRow[]): CatalogProvider[] {
   const saved = new Map(rows.map((row) => [row.id, row]));
   const entry = (row: ProviderRow, base?: CatalogProvider): CatalogProvider => {
     const prefixes = base ? base.prefixes : row.prefixes;
-    const wayOverrides = overridesOf(row);
+    const methodOverrides = overridesOf(row);
     return {
       id: row.id,
       name: row.name,
@@ -248,8 +251,8 @@ export function providerCatalog(rows: ProviderRow[]): CatalogProvider[] {
           : row.status,
       featured: row.featured ?? base?.featured ?? false,
       trust: row.trust ?? null,
-      ways: resolveWays(builtWays(row.id, prefixes), wayOverrides),
-      wayOverrides,
+      methods: resolveMethods(builtMethods(row.id, prefixes), methodOverrides),
+      methodOverrides,
       updatedBy: row.updatedBy,
       updatedAt: row.updatedAt,
     };

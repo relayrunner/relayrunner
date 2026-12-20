@@ -71,32 +71,38 @@ describe("provider catalog", () => {
   });
 });
 
-describe("ways to use a provider", () => {
+describe("methods to use a provider", () => {
   const find = (catalog: ReturnType<typeof providerCatalog>, id: string) =>
     catalog.find((p) => p.id === id)!;
 
   test("code builds subscription for label providers, key for Modal, balance for adapters", () => {
     const catalog = providerCatalog([]);
-    expect(find(catalog, "blacksmith").ways).toEqual({ subscription: true });
+    expect(find(catalog, "blacksmith").methods).toEqual({ subscription: true });
     // An adapter the Router doesn't send jobs to yet starts off.
-    expect(find(catalog, "groundbox").ways).toEqual({ subscription: true, balance: false });
-    expect(find(catalog, "modal").ways).toEqual({ key: true });
-    expect(find(catalog, "mock").ways).toEqual({ balance: true });
-    expect(find(catalog, "github").ways).toEqual({});
-    expect(find(catalog, "other").ways).toEqual({});
+    expect(find(catalog, "groundbox").methods).toEqual({ subscription: true, balance: false });
+    expect(find(catalog, "modal").methods).toEqual({ byok: true });
+    expect(find(catalog, "mock").methods).toEqual({ balance: true });
+    expect(find(catalog, "github").methods).toEqual({});
+    expect(find(catalog, "other").methods).toEqual({});
   });
 
-  test("an operator's switch turns a built way off, and does nothing for one that isn't built", () => {
+  test("an operator's switch turns a built method off, and does nothing for one that isn't built", () => {
     const catalog = providerCatalog([
-      { ...row, id: "blacksmith", prefixes: [], waySubscription: false, wayBalance: true },
+      {
+        ...row,
+        id: "blacksmith",
+        prefixes: [],
+        subscriptionMethodEnabled: false,
+        balanceMethodEnabled: true,
+      },
     ]);
     expect(find(catalog, "blacksmith")).toMatchObject({
-      ways: { subscription: false },
-      wayOverrides: { subscription: false, balance: true },
+      methods: { subscription: false },
+      methodOverrides: { subscription: false, balance: true },
     });
   });
 
   test("an added provider counts its labels as its subscription", () => {
-    expect(find(providerCatalog([row]), "acme").ways).toEqual({ subscription: true });
+    expect(find(providerCatalog([row]), "acme").methods).toEqual({ subscription: true });
   });
 });

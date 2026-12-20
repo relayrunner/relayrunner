@@ -230,29 +230,30 @@ describe("/api/admin/providers", () => {
     expect((await send(op.cookie, "PATCH", "/depot", { trust: "official" })).status).toBe(400);
   });
 
-  test("operators turn a provider's ways on and off, keeping its status", async () => {
+  test("operators turn a provider's methods on and off, keeping its status", async () => {
     const op = await operator();
     const find = async (id: string) => (await providers(op.cookie)).find((p) => p.id === id)!;
-    const way = (id: string, body: object) => send(op.cookie, "PATCH", `/${id}`, { way: body });
+    const method = (id: string, body: object) =>
+      send(op.cookie, "PATCH", `/${id}`, { method: body });
     forgetCatalog();
-    // Boat has an adapter, so its balance way is built, off until an operator turns it on.
-    expect((await find("boat")).ways).toEqual({ subscription: true, balance: false });
-    expect((await way("boat", { way: "subscription", on: false })).status).toBe(200);
-    expect((await way("boat", { way: "balance", on: true })).status).toBe(200);
+    // Boat has an adapter, so its balance method is built, off until an operator turns it on.
+    expect((await find("boat")).methods).toEqual({ subscription: true, balance: false });
+    expect((await method("boat", { method: "subscription", on: false })).status).toBe(200);
+    expect((await method("boat", { method: "balance", on: true })).status).toBe(200);
     expect(await find("boat")).toMatchObject({
       status: "live",
-      ways: { subscription: false, balance: true },
-      wayOverrides: { subscription: false, balance: true },
+      methods: { subscription: false, balance: true },
+      methodOverrides: { subscription: false, balance: true },
     });
     // Status changes keep them, and null follows the code again.
     expect((await send(op.cookie, "PATCH", "/boat", { status: "hidden" })).status).toBe(200);
-    expect((await find("boat")).ways).toEqual({ subscription: false, balance: true });
-    expect((await way("boat", { way: "subscription", on: null })).status).toBe(200);
+    expect((await find("boat")).methods).toEqual({ subscription: false, balance: true });
+    expect((await method("boat", { method: "subscription", on: null })).status).toBe(200);
     expect(await find("boat")).toMatchObject({
-      ways: { subscription: true, balance: true },
-      wayOverrides: { balance: true },
+      methods: { subscription: true, balance: true },
+      methodOverrides: { balance: true },
     });
-    // A way code hasn't built has no switch.
-    expect((await way("blacksmith", { way: "balance", on: true })).status).toBe(400);
+    // A method code hasn't built has no switch.
+    expect((await method("blacksmith", { method: "balance", on: true })).status).toBe(400);
   });
 });

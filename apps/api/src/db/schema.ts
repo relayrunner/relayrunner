@@ -2287,11 +2287,11 @@ export const provider = sqliteTable("provider", {
   operatingSince: text("operating_since"),
   /** verified | community (ProviderTrust), set by operators only. Null shows neither. */
   trust: text("trust").$type<ProviderTrust>(),
-  // Whether each way to use the provider (ProviderWay in @relayrunner/providers/catalog) is on, as
-  // an operator set it. Null keeps the code's choice; a way code hasn't built stays off whatever.
-  waySubscription: integer("way_subscription", { mode: "boolean" }),
-  wayKey: integer("way_key", { mode: "boolean" }),
-  wayBalance: integer("way_balance", { mode: "boolean" }),
+  // Whether each method to use the provider (UsageMethod in @relayrunner/providers/catalog) is on, as
+  // an operator set it. Null keeps the code's choice; a method code hasn't built stays off whatever.
+  subscriptionMethodEnabled: integer("subscription_method_enabled", { mode: "boolean" }),
+  byokMethodEnabled: integer("byok_method_enabled", { mode: "boolean" }),
+  balanceMethodEnabled: integer("balance_method_enabled", { mode: "boolean" }),
   updatedBy: text("updated_by").notNull(),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" })
     .notNull()

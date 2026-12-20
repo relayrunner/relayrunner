@@ -219,8 +219,8 @@ export const GITHUB_REFUSED_TEXT =
 export const providerSpendLimitText = (provider: string) =>
   `${provider} is refusing new jobs because the spend limit set in ${provider} was reached`;
 
-/** Why a provider's step skipped a job while RelayRunner has that way to use it turned off (way_off). */
-export const wayOffText = (provider: string) =>
+/** Why a provider's step skipped a job while RelayRunner has that method to use it turned off (method_disabled). */
+export const methodDisabledText = (provider: string) =>
   `${provider} isn't available through RelayRunner right now`;
 
 /** Why a machine sat out a job routed by a relay's `jobs` input. */
