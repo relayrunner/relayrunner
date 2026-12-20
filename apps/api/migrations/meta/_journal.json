@@ -1083,8 +1083,15 @@
     {
       "idx": 154,
       "version": "6",
-      "when": 1798333200000,
-      "tag": "20261227010000_allowance_month",
+      "when": 1798416000000,
+      "tag": "20261228000000_price_check_source",
+      "breakpoints": true
+    },
+    {
+      "idx": 155,
+      "version": "6",
+      "when": 1798419600000,
+      "tag": "20261228010000_allowance_month",
       "breakpoints": true
     }
   ]

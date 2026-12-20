@@ -1,50 +1,111 @@
 {
   "$schema": "../schema/prices.json",
-  "rates": {
-    "linux": "vcpu",
-    "linux-half-memory": "vcpu",
-    "arm": "vcpu",
-    "arm-half-memory": "vcpu",
-    "windows": "vcpu",
-    "macos": "vcpu"
-  },
+  "version": 2,
   "prices": [
     {
       "rate": "linux",
-      "usd": 0.002,
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.002",
+      "shape": {
+        "os": "linux",
+        "arch": "x64"
+      },
+      "labels": [
+        "avrea-ubuntu-24.04-1-vcpu",
+        "avrea-ubuntu-24.04-16-vcpu",
+        "avrea-ubuntu-24.04-2-vcpu",
+        "avrea-ubuntu-24.04-32-vcpu",
+        "avrea-ubuntu-24.04-4-vcpu",
+        "avrea-ubuntu-24.04-8-vcpu"
+      ],
       "from": "2026-11-29",
       "source": "https://avrea.com/pricing",
       "note": "4 GB a vCPU, billed per second."
     },
     {
       "rate": "linux-half-memory",
-      "usd": 0.0015,
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.0015",
+      "shape": {
+        "os": "linux",
+        "arch": "x64"
+      },
+      "tier": "half-memory",
+      "labels": ["avrea-ubuntu-24.04-4-vcpu-8gb", "avrea-ubuntu-24.04-8-vcpu-16gb"],
       "from": "2026-11-29",
       "source": "https://avrea.com/pricing",
       "note": "The half-memory sizes (-4-vcpu-8gb, -8-vcpu-16gb)."
     },
     {
       "rate": "arm",
-      "usd": 0.006,
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.006",
+      "shape": {
+        "os": "linux",
+        "arch": "arm64"
+      },
+      "labels": [
+        "avrea-ubuntu-24.04-arm-1-vcpu",
+        "avrea-ubuntu-24.04-arm-16-vcpu",
+        "avrea-ubuntu-24.04-arm-2-vcpu",
+        "avrea-ubuntu-24.04-arm-4-vcpu",
+        "avrea-ubuntu-24.04-arm-8-vcpu"
+      ],
       "from": "2026-11-29",
       "source": "https://avrea.com/pricing",
       "note": "Linux Arm on M5 Max."
     },
     {
       "rate": "arm-half-memory",
-      "usd": 0.0045,
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.0045",
+      "shape": {
+        "os": "linux",
+        "arch": "arm64"
+      },
+      "tier": "half-memory",
+      "labels": ["avrea-ubuntu-24.04-arm-4-vcpu-8gb", "avrea-ubuntu-24.04-arm-8-vcpu-16gb"],
       "from": "2026-11-29",
       "source": "https://avrea.com/pricing"
     },
     {
       "rate": "windows",
-      "usd": 0.004,
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.004",
+      "shape": {
+        "os": "windows",
+        "arch": "x64"
+      },
+      "labels": [
+        "avrea-windows-2025-16-vcpu",
+        "avrea-windows-2025-2-vcpu",
+        "avrea-windows-2025-4-vcpu",
+        "avrea-windows-2025-8-vcpu"
+      ],
       "from": "2026-11-29",
       "source": "https://avrea.com/pricing"
     },
     {
       "rate": "macos",
-      "usd": 0.01,
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.01",
+      "shape": {
+        "os": "macos",
+        "arch": "arm64"
+      },
+      "labels": ["avrea-macos-26-16-vcpu", "avrea-macos-26-8-vcpu"],
       "from": "2026-11-29",
       "source": "https://avrea.com/pricing"
     }

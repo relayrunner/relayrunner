@@ -1,37 +1,74 @@
 {
   "$schema": "../schema/prices.json",
-  "rates": {
-    "lizard-small": "runner",
-    "lizard-medium": "runner",
-    "lizard-large": "runner",
-    "lizard-big": "runner"
-  },
+  "version": 2,
   "prices": [
     {
       "rate": "lizard-small",
-      "usdPerHour": 0.0162,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.00027",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 2,
+        "memory_gib": 4
+      },
+      "labels": ["lizard-small", "lizard-small-ubuntu-2404"],
       "from": "2026-11-18",
       "source": "https://lizard.build/ci",
-      "note": "Sandbox prices."
+      "note": "Sandbox prices. List price $0.0162 an hour."
     },
     {
       "rate": "lizard-medium",
-      "usdPerHour": 0.0324,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.00054",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 4,
+        "memory_gib": 8
+      },
+      "labels": ["lizard-medium", "lizard-medium-ubuntu-2404"],
       "from": "2026-11-18",
-      "source": "https://lizard.build/ci"
+      "source": "https://lizard.build/ci",
+      "note": "List price $0.0324 an hour."
     },
     {
       "rate": "lizard-large",
-      "usdPerHour": 0.0648,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.00108",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 8,
+        "memory_gib": 16
+      },
+      "labels": ["lizard-large", "lizard-large-ubuntu-2404"],
       "from": "2026-11-18",
-      "source": "https://lizard.build/ci"
+      "source": "https://lizard.build/ci",
+      "note": "List price $0.0648 an hour."
     },
     {
       "rate": "lizard-big",
-      "usdPerHour": 0.1296,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.00216",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 16,
+        "memory_gib": 32
+      },
+      "labels": ["lizard-big", "lizard-big-ubuntu-2404"],
       "from": "2026-12-16",
       "source": "https://lizard.build/pricing",
-      "note": "Paid plans only."
+      "note": "Paid plans only. List price $0.1296 an hour."
     }
   ]
 }

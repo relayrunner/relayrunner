@@ -331,3 +331,15 @@ export function prefixProblem(
   }
   return null;
 }
+
+/**
+ * The method a runner order step uses its provider: a Provider API provider runs on RelayRunner's
+ * account and the balance, a sandbox provider on the workspace's connected key, and a hosted one
+ * on the workspace's own subscription through its labels. Machines and GitHub have none.
+ */
+export function stepMethod(key: string): UsageMethod | null {
+  if (key === "machine" || key === "github") return null;
+  if (isApiProvider(key)) return "balance";
+  if (isSandboxProvider(key)) return "byok";
+  return "subscription";
+}

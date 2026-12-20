@@ -4,7 +4,11 @@
 // (`groundbox`, `groundbox-auto-<name>`) picks a size per job, so its label doesn't say.
 // https://groundbox.dev/pricing, https://groundbox.dev/docs/ci/arm64, https://groundbox.dev/windows-ci
 import type { Labels, RunnerSize } from "../types.ts";
+import { ratesOf } from "../prices.ts";
+import type { PricesManifest } from "../schema/schema.ts";
 import prices from "./prices.json" with { type: "json" };
+
+const RATES = ratesOf(prices as PricesManifest);
 
 // Labels with no size in them, and the rate each is.
 const BARE: Record<string, string> = {
@@ -27,7 +31,7 @@ function rate(label: string) {
   const rate =
     BARE[label] ??
     (label.includes("windows") ? label : label.replace(/-ubuntu-2[46]04(?=-arm$|$)/, ""));
-  if (!Object.hasOwn(prices.rates, rate)) return null;
+  if (!Object.hasOwn(RATES, rate)) return null;
   return { rate, vcpus: MACOS[rate]?.vcpus ?? Number(/(\d+)vcpu/.exec(rate)![1]) };
 }
 

@@ -7,6 +7,8 @@ import type {
   LedgerEntry,
   LedgerHold,
   LedgerTopUp,
+  SpendMonth,
+  SpendRow,
 } from "@relayrunner/api-types";
 import { queryOptions } from "@tanstack/react-query";
 import { api } from "./api";
@@ -19,9 +21,15 @@ export type {
   LedgerEntry,
   LedgerHold,
   LedgerTopUp,
+  SpendMonth,
+  SpendRow,
 };
 
 export const readBalance = () => api<Balance>("/balance");
+
+/** What the workspace's provider jobs cost in a UTC month (YYYY-MM), this one when left out. */
+export const readSpend = (month?: string) =>
+  api<SpendMonth>(month ? `/balance/spend?month=${encodeURIComponent(month)}` : "/balance/spend");
 
 /**
  * Partner providers the balance can't cover, for the Router's steps. Empty when it can't be read,
