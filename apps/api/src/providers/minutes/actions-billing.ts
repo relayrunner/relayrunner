@@ -453,6 +453,7 @@ export async function pollInstallation(
       installationId: installation.id,
       account: org,
       cycleStart: start,
+      // The event's netAmount has always meant the minutes overage.
       netAmount: totals.overageAmount,
     });
 }
@@ -596,6 +597,7 @@ async function enterpriseRepoPrivacy(db: Db, installationId: number) {
 }
 
 // Runner minutes, as against storage (GigabyteHours), which GitHub bills under Actions too.
+// latestTotals has the same test in SQL.
 const isMinutes = (row: Pick<UsageRow, "unitType">) => row.unitType.toLowerCase() === "minutes";
 
 // Runner minutes count toward the quota only in private repos. A repo we don't mirror (a
@@ -689,7 +691,11 @@ function logFailure(installationId: number, error: unknown) {
   );
 }
 
-/** One installation's usage this cycle, or null when there's no such installation. */
+/**
+ * One installation's usage this cycle, or null when there's no such installation. `withProjection`
+ * is the dashboard's and digest's read: it adds the run-out projection, and an enterprise's minutes
+ * overage (routing's read leaves it 0).
+ */
 export async function accountUsage(
   db: Db,
   installationId: number,
@@ -765,7 +771,9 @@ export async function accountUsage(
   const [totals, readings, days] = await Promise.all([
     // An enterprise's report spans every org's repos, so its routing reads take the totals the
     // last poll worked out rather than adding them up again on every job.
-    enterprise ? latestTotals(db, installationId, start) : currentTotals(db, installation, start),
+    enterprise
+      ? latestTotals(db, installationId, start, withProjection)
+      : currentTotals(db, installation, start),
     db
       .select({
         readAt: schema.actionsUsageReading.readAt,
@@ -886,39 +894,39 @@ async function orgShareOfEnterprise(
   return cycleTotals(rows, privacy).usedMinutes;
 }
 
-// The cycle's totals as the last successful poll stored them, and its minutes overage from the
-// stored rows (one sum, not the per-repo walk currentTotals does).
-async function latestTotals(db: Db, installationId: number, start: Date) {
+// The cycle's totals as the last successful poll stored them. With `withOverage` (the dashboard's
+// read), also its minutes overage, summed from the stored rows: routing reads this on every job
+// and only needs netAmount, so it skips the sum and gets 0.
+async function latestTotals(db: Db, installationId: number, start: Date, withOverage: boolean) {
+  const reading = schema.actionsUsageReading;
   const usage = schema.actionsUsage;
-  const [[reading], [overage]] = await Promise.all([
+  const [[totals], [overage]] = await Promise.all([
     db
       .select({
-        usedMinutes: schema.actionsUsageReading.usedMinutes,
-        grossAmount: schema.actionsUsageReading.grossAmount,
-        netAmount: schema.actionsUsageReading.netAmount,
+        usedMinutes: reading.usedMinutes,
+        grossAmount: reading.grossAmount,
+        netAmount: reading.netAmount,
       })
-      .from(schema.actionsUsageReading)
-      .where(
-        and(
-          eq(schema.actionsUsageReading.installationId, installationId),
-          eq(schema.actionsUsageReading.cycleStart, start),
-        ),
-      )
-      .orderBy(desc(schema.actionsUsageReading.readAt))
+      .from(reading)
+      .where(and(eq(reading.installationId, installationId), eq(reading.cycleStart, start)))
+      .orderBy(desc(reading.readAt))
       .limit(1),
-    db
-      .select({ amount: sql<number | null>`sum(${usage.netAmount})` })
-      .from(usage)
-      .where(
-        and(
-          eq(usage.installationId, installationId),
-          eq(usage.cycleStart, start),
-          sql`lower(${usage.unitType}) = 'minutes'`,
-        ),
-      ),
+    withOverage
+      ? db
+          .select({ amount: sql<number | null>`sum(${usage.netAmount})` })
+          .from(usage)
+          .where(
+            and(
+              eq(usage.installationId, installationId),
+              eq(usage.cycleStart, start),
+              // isMinutes, in SQL.
+              sql`lower(${usage.unitType}) = 'minutes'`,
+            ),
+          )
+      : [],
   ]);
   return {
-    ...(reading ?? { usedMinutes: 0, grossAmount: 0, netAmount: 0 }),
+    ...(totals ?? { usedMinutes: 0, grossAmount: 0, netAmount: 0 }),
     overageAmount: round(overage?.amount ?? 0, 4),
   };
 }

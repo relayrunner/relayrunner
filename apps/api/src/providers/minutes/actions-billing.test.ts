@@ -452,6 +452,14 @@ describe("enterprise", () => {
         enterpriseItem(other.org, "app", 500),
         // An org without the App still counts, as private.
         enterpriseItem("not-installed", "tools", 250),
+        // Billed overage, and billed storage that isn't.
+        { ...enterpriseItem(other.org, "app", 0), sku: "Actions macOS", netAmount: 1.5 },
+        {
+          ...enterpriseItem(other.org, "app", 900),
+          sku: "Actions Storage",
+          unitType: "GigabyteHours",
+          netAmount: 0.3,
+        },
       ],
       budgets: [{ ...actionsBudget, budget_scope: "enterprise", budget_amount: 50 }],
     });
@@ -482,8 +490,13 @@ describe("enterprise", () => {
     );
     expect(
       await accountUsage(db, other.installationId, NOW, { withProjection: true }),
-    ).toMatchObject({ orgUsedMinutes: 500 });
+    ).toMatchObject({ orgUsedMinutes: 500, netAmount: 1.8, overageAmount: 1.5 });
     expect(await accountUsage(db, org.installationId, NOW)).not.toHaveProperty("orgUsedMinutes");
+    // Routing's read skips the overage sum.
+    expect(await accountUsage(db, org.installationId, NOW)).toMatchObject({
+      netAmount: 1.8,
+      overageAmount: 0,
+    });
   });
 
   test("a refused enterprise read asks the enterprise to accept the permission", async () => {
