@@ -162,9 +162,11 @@ export interface LeaseShape {
 }
 
 /**
- * The listed price a lease asking for `want` gets: the cheapest machine the provider's price file
- * listed at `at` (as the daily check stored it) that fits. `misfit` when none fits; null when the
- * provider has no stored version 2 file.
+ * The listed price a lease asking for `want` gets: the cheapest machine the provider's stored price
+ * file listed at `at` that fits. That is the provider's own version 2 file when it publishes one,
+ * else our copy of it, which the daily check stores in its place. A file of its own wins outright:
+ * when it lists nothing that fits, our copy doesn't fill in. `misfit` when none fits; null when the
+ * check has stored neither.
  */
 export async function providerLeasePrice(
   db: Db,
@@ -172,7 +174,7 @@ export async function providerLeasePrice(
   want: LeaseShape,
   at: number,
 ): Promise<{ price: MachinePrice } | { misfit: true } | null> {
-  const file = (await readStoredPriceFiles(db, provider)).get(provider);
+  const file = (await readStoredPriceFiles(db, provider, { withCopies: true })).get(provider);
   if (!file) return null;
   const price = cheapestFit(machinePricesOf(pricesAt(file.prices, file.readAt, at)), want);
   return price ? { price } : { misfit: true };

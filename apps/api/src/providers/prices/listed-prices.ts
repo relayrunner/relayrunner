@@ -16,7 +16,7 @@ import {
   type StoredPrice,
   type StoredPriceFile,
 } from "@relayrunner/providers";
-import { and, eq, gte, inArray, isNotNull, isNull } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull, isNull, ne, or } from "drizzle-orm";
 import { type Db, schema } from "../../db/index.ts";
 import { cloudProviderFor } from "../catalog/cloud-providers.ts";
 import { cachedRead } from "../../d1-cache.ts";
@@ -24,19 +24,26 @@ import { cachedRead } from "../../d1-cache.ts";
 /**
  * Each provider's stored price file, for the providers whose last read file was version 2 (all of
  * them, or only `provider`). A provider whose file is version 1, a page, or unread has none.
+ *
+ * Our copies of providers' files (source catalog) are left out unless `withCopies`: only lease
+ * pricing reads them for now. Label jobs, the provider pages and the Router keep the book for a
+ * provider with no file of its own until the book goes.
  */
 export async function readStoredPriceFiles(
   db: Db,
   provider?: string,
+  { withCopies = false }: { withCopies?: boolean } = {},
 ): Promise<Map<string, StoredPriceFile>> {
   const check = schema.priceCheck;
   const reads = await db
-    .select({ provider: check.provider, readAt: check.pricesReadAt })
+    .select({ provider: check.provider, readAt: check.pricesReadAt, source: check.pricesSource })
     .from(check)
     .where(
-      provider
-        ? and(eq(check.provider, provider), isNotNull(check.pricesReadAt))
-        : isNotNull(check.pricesReadAt),
+      and(
+        provider ? eq(check.provider, provider) : undefined,
+        isNotNull(check.pricesReadAt),
+        withCopies ? undefined : or(isNull(check.pricesSource), ne(check.pricesSource, "catalog")),
+      ),
     );
   if (!reads.length) return new Map();
   const listed = schema.providerListedPrice;
@@ -58,7 +65,10 @@ export async function readStoredPriceFiles(
       ),
     );
   const files = new Map<string, StoredPriceFile>(
-    reads.map((read) => [read.provider, { readAt: read.readAt!.getTime(), prices: [] }]),
+    reads.map((read) => [
+      read.provider,
+      { readAt: read.readAt!.getTime(), prices: [], source: read.source ?? "provider" },
+    ]),
   );
   for (const row of rows) {
     // Stored as the check read it, so it reads again unless the format has since moved on.
@@ -122,7 +132,7 @@ export async function applyHeldRead(db: Db, provider: string): Promise<boolean> 
     db.update(listed).set({ lastReadAt: at }).where(inArray(listed.id, ids)),
     db
       .update(schema.priceCheck)
-      .set({ pricesReadAt: at, api: held.api, held: null })
+      .set({ pricesReadAt: at, pricesSource: held.source ?? "provider", api: held.api, held: null })
       .where(eq(schema.priceCheck.provider, provider)),
     db
       .delete(schema.priceFinding)

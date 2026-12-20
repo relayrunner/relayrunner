@@ -173,38 +173,67 @@ export const RunnersManifest = z
   })
   .strict();
 
-/** prices.json: its list prices, by rate, with the day each took effect. */
+const decimal = z.string().regex(/^\d+(\.\d+)?$/, "a decimal string, like 0.0035");
+
+/**
+ * prices.json: our own copy of the provider's price file, in the version 2 format providers publish
+ * (relayrunner.dev/schemas/runner-prices.json). RelayRunner prices leases and labels from it when
+ * the provider publishes no version 2 file of its own. Each price also names the rate it is in the
+ * price book (`rate`), and may say where it came from (`source`, `note`): only our copy has these,
+ * and they're left out of the price file it stands for.
+ */
 export const PricesManifest = z
   .object({
     $schema: z.string().optional(),
-    rates: z
-      .record(z.string(), z.enum(["vcpu", "runner"]))
-      .describe("Each rate, and whether a minute of it is per vCPU or per runner."),
-    prices: z.array(
-      z
-        .object({
-          rate: z.string(),
-          usd: z.number().positive().lt(1).optional().describe("USD a minute."),
-          usdPerHour: z
-            .number()
-            .positive()
-            .optional()
-            .describe("USD an hour, for a provider that quotes hourly. Give this or `usd`."),
-          forVcpus: z
-            .number()
-            .int()
-            .positive()
-            .optional()
-            .describe("For a per-vCPU rate quoted per runner: the runner's vCPUs `usd` is for."),
-          from: day,
-          source: url.optional(),
-          note: z.string().optional(),
-        })
-        .strict()
-        .refine((price) => (price.usd === undefined) !== (price.usdPerHour === undefined), {
-          message: "Give `usd` or `usdPerHour`, not both.",
-        }),
-    ),
+    version: z.literal(2),
+    api: z
+      .object({
+        spec_version: z.string(),
+        usage_final_within_seconds: z.number().int().positive().optional(),
+        max_runtime_seconds: z.number().int().positive().optional(),
+      })
+      .strict()
+      .optional(),
+    prices: z
+      .array(
+        z
+          .object({
+            rate: z.string().describe("The rate this price is in the price book."),
+            item: z
+              .enum(["machine", "cpu"])
+              .describe("`machine`: a whole runner. `cpu`: one vCPU of a runner of any size."),
+            basis: z.enum(["fixed", "allocated"]),
+            unit: z.enum(["machine_minute", "machine_second", "vcpu_minute", "vcpu_second"]),
+            price_usd: decimal.describe("USD for one `unit`."),
+            shape: z
+              .object({
+                os: z.enum(["linux", "windows", "macos"]),
+                arch: z.enum(["x64", "arm64"]),
+                images: z.array(z.string()).optional(),
+                cpus: z.number().positive().optional(),
+                memory_gib: z.number().positive().optional(),
+              })
+              .strict(),
+            labels: z.array(z.string()).optional(),
+            tier: z.string().optional(),
+            minimum_seconds: z.number().int().nonnegative().optional(),
+            increment_seconds: z.number().int().positive().optional(),
+            from: day.describe("The day it took effect: our copy dates every price."),
+            source: url.optional(),
+            note: z.string().optional(),
+          })
+          .strict()
+          .refine((price) => price.item === "cpu" || price.shape.cpus !== undefined, {
+            message: "A machine price names its machine's cpus.",
+            path: ["shape", "cpus"],
+          })
+          .refine((price) => price.unit.startsWith(price.item === "cpu" ? "vcpu_" : "machine_"), {
+            message:
+              "A machine price is per machine_minute or machine_second, a cpu price per vcpu_.",
+            path: ["unit"],
+          }),
+      )
+      .min(1),
   })
   .strict();
 

@@ -23,6 +23,7 @@ import {
   saveAutoTopUpSettings,
 } from "../auto-top-up.ts";
 import { readBalance, recordTopUp } from "../balance.ts";
+import { readSpend, spendMonths } from "../spend.ts";
 import { log } from "../log.ts";
 import { dashboardUrl } from "../email.ts";
 import { requireFlag } from "../flags.ts";
@@ -70,6 +71,14 @@ export const balanceRoutes = new Hono<AppEnv>()
     if (before !== undefined && !cursor) throw new AppError("INVALID_REQUEST");
     const body: BalanceLedger = await readLedger(c.var.db, c.var.workspace.id, cursor);
     return c.json(body);
+  })
+  // What the workspace's provider jobs cost in a UTC month (`month`, YYYY-MM; this month when left
+  // out), by provider and how they were paid for.
+  .get("/spend", async (c) => {
+    const months = spendMonths();
+    const month = c.req.query("month") ?? months[0]!;
+    if (!months.includes(month)) throw new AppError("INVALID_REQUEST");
+    return c.json(await readSpend(c.var.db, c.var.workspace.installationId, month));
   })
   .post("/top-up", async (c) => {
     const body = TopUpBody.safeParse(await c.req.json().catch(() => null));

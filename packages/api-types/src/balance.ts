@@ -1,3 +1,5 @@
+import type { UsageMethod } from "@relayrunner/providers/catalog";
+
 /** GET /api/balance: the workspace's balance and the top-up range. */
 export interface Balance {
   /** Millionths of a US dollar: top-ups minus partner runner charges. */
@@ -115,4 +117,25 @@ export interface BalanceLedger {
   entries: LedgerEntry[];
   /** Pass as `before` for the next page; null on the last one. */
   next: string | null;
+}
+
+/** One provider's spend through one usage method in the month. */
+export interface SpendRow {
+  provider: string;
+  method: UsageMethod;
+  jobs: number;
+  /** Millionths of a US dollar the workspace paid, after included minutes. */
+  costMicros: number;
+}
+
+/** GET /api/balance/spend: what the workspace's provider jobs cost in a UTC month. */
+export interface SpendMonth {
+  /** YYYY-MM. */
+  month: string;
+  /** The months it can ask for, newest first. */
+  months: string[];
+  /** Millionths of a US dollar, by usage method. */
+  totals: Record<UsageMethod, number>;
+  /** Highest spend first. */
+  rows: SpendRow[];
 }
