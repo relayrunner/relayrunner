@@ -1,12 +1,11 @@
 // The Router step for lease providers (isLeaseProvider): Provider API providers, and hosted runner
-// clouds used through the balance with their adapter. Asks the provider for a runner
-// during the pick and waits for its answer, so a provider that can't take the job is skipped right
-// away instead of after the job queued on its label.
+// clouds used through the balance with their adapter. At the pick it mints nothing and calls no
+// provider: the label's ProviderRunner (src/durable-objects/provider-runner.ts) prices the lease and
+// places its balance hold, and a hold that doesn't fit skips the step right away.
 //
-// The Router mints the one-job runner (it holds the workspace's GitHub token) and hands it to the
-// label's ProviderRunner (src/durable-objects/provider-runner.ts), which records the request,
-// calls POST /runners and owns the runner from then on. A 202 answers the label; any other answer,
-// or none in START_BUDGET_MS, skips the step with `refused`.
+// Once GitHub queues the job on the label, the ProviderRunner mints the one-job runner, asks the
+// provider to start it, and owns it from then on. A start the provider refuses then ends the job
+// and re-runs its relay on the next runner in the order.
 import { sandboxLabel } from "@relayrunner/providers/sandbox";
 import type { Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
