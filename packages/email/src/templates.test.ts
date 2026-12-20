@@ -358,21 +358,22 @@ describe("templates", () => {
 
   it("price check lists changes and unreadable pages", () => {
     const email = renderPriceCheckEmail({
-      changes: [{ name: "Depot linux", price: "$0.0035/min", from: "2026-11-20" }],
-      applied: [],
+      held: [],
+      drift: [{ name: "Depot linux", price: "$0.0035/min", from: "2026-11-20" }],
       failures: [failure],
       pricesUrl: "https://app.example/admin/prices",
     });
-    expect(email.subject).toBe("[prices] 1 price changed");
+    expect(email.subject).toBe("[prices] 1 price to look at");
     expect(email.text).toContain("Depot linux: $0.0035/min from 2026-11-20");
+    expect(email.text).toContain("fix our copy (providers/catalog/<id>/prices.json) with a PR");
     expect(email.text).toContain("Acme (acme) couldn't be read: answered 404");
     expect(email.text).toContain("https://app.example/admin/prices");
   });
 
   it("price check lists the labels a provider's price file doesn't price", () => {
     const email = renderPriceCheckEmail({
-      changes: [],
-      applied: [],
+      held: [],
+      drift: [],
       failures: [],
       unpriced: [{ name: "Groundbox", labels: ["groundbox-16vcpu", "groundbox-gpu"] }],
       pricesUrl: "https://app.example/admin/prices",
@@ -383,8 +384,8 @@ describe("templates", () => {
 
   it("price check gives what to act on for a page that stopped reading", () => {
     const email = renderPriceCheckEmail({
-      changes: [],
-      applied: [],
+      held: [],
+      drift: [],
       failures: [failure],
       pricesUrl: "https://app.example/admin/prices",
     });
@@ -397,8 +398,8 @@ describe("templates", () => {
 
   it("price check answers a page that reads again in its stopped-reading conversation", () => {
     const failed = renderPriceCheckEmail({
-      changes: [],
-      applied: [],
+      held: [],
+      drift: [],
       failures: [failure],
       pricesUrl: "https://app.example/admin/prices",
     });
@@ -415,16 +416,16 @@ describe("templates", () => {
     });
   });
 
-  it("price check separates prices that already apply from ones waiting", () => {
+  it("price check separates held reads waiting for approval from prices that only differ", () => {
     const email = renderPriceCheckEmail({
-      changes: [],
-      applied: [{ name: "Groundbox groundbox-4vcpu", price: "$0.007/min", from: "2026-12-01" }],
+      held: [{ name: "Mock linux-x64-2cpu-8gib", price: "$0.04/min", from: "2026-12-20" }],
+      drift: [],
       failures: [],
       pricesUrl: "https://app.example/admin/prices",
     });
-    expect(email.subject).toBe("[prices] 1 price changed");
-    expect(email.text).toContain("Applied from the providers' own price files:");
-    expect(email.text).not.toContain("Waiting for your approval");
+    expect(email.subject).toBe("[prices] 1 price to look at");
+    expect(email.text).toContain("waits for your approval");
+    expect(email.text).not.toContain("fix our copy");
   });
 
   describe("weekly digest", () => {

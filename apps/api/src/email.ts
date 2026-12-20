@@ -77,8 +77,8 @@ export type EmailArgs = (
       template: "price-check";
       context:
         | {
-            changes: PriceChange[];
-            applied: PriceChange[];
+            held: PriceChange[];
+            drift: PriceChange[];
             failures: PriceFailure[];
             unpriced?: UnpricedLabelsNews[];
           }
@@ -154,8 +154,8 @@ function render(env: Env, args: EmailArgs): RenderedEmail {
         from,
       });
       return renderPriceCheckEmail({
-        changes: args.context.changes.map(change),
-        applied: args.context.applied.map(change),
+        held: args.context.held.map(change),
+        drift: args.context.drift.map(change),
         failures: args.context.failures,
         unpriced: args.context.unpriced,
         pricesUrl: `${dashboard}/admin/prices`,

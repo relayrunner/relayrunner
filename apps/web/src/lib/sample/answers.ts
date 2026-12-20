@@ -226,6 +226,7 @@ const ANSWERS: [RegExp, Answer][] = [
     }),
   ],
   [/^\/admin\/providers$/, () => ({ providers: SAMPLE_CATALOG, workspaces: {} })],
+  [/^\/admin\/prices$/, () => sampleAdminPrices()],
   [/^\/admin\/workspaces$/, () => sampleAdminWorkspaces()],
   [
     /^\/admin\/workspaces\/routed$/,
@@ -610,6 +611,61 @@ function filterOf(query: URLSearchParams): SignalFilter {
 }
 
 /** The sample answer to an API call, as the gateway would send it. */
+// Admin › Prices: a few providers' rates from our copies, one price file read the 2x guard held and
+// one price a page shows that differs from ours.
+function sampleAdminPrices() {
+  const now = Date.now();
+  const checkedAt = new Date(now - 3 * 3_600_000).toISOString();
+  const rates = ["blacksmith", "depot", "ubicloud", "warpbuild"].flatMap((provider) =>
+    ratePrices(BASE_BOOK, provider).map(({ rate, per, history }) => ({
+      provider,
+      rate,
+      per,
+      current: BASE_BOOK.usd(provider, rate, now),
+      rows: history.map(({ usd, from }) => ({
+        id: null,
+        usd,
+        from,
+        source: null,
+        createdBy: null,
+      })),
+    })),
+  );
+  const today = new Date(now).toISOString().slice(0, 10);
+  return {
+    rates,
+    pending: [
+      {
+        id: "held-1",
+        provider: "mock",
+        rate: "linux-x64-2cpu-8gib",
+        per: "runner",
+        usd: 0.04,
+        from: today,
+        source: "https://mock.example/.well-known/runner-prices.json",
+        current: 0.004,
+        held: true,
+      },
+      {
+        id: "drift-1",
+        provider: "depot",
+        rate: "linux",
+        per: "vcpu",
+        usd: 0.0035,
+        from: today,
+        source: "https://depot.dev/docs/github-actions/runner-types",
+        current: 0.003,
+        held: false,
+      },
+    ],
+    checks: ["blacksmith", "depot", "ubicloud", "warpbuild"].map((provider) => ({
+      provider,
+      checkedAt,
+      error: null,
+    })),
+  };
+}
+
 export function sampleAnswer(path: string, init?: RequestInit): unknown {
   const url = new URL(path, "http://sample");
   if (init?.method && init.method !== "GET") {
