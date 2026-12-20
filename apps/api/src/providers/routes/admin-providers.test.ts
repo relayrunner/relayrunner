@@ -116,7 +116,7 @@ describe("/api/admin/providers", () => {
     expect(environmentFor(["acme-4cpu"], null, null).key).not.toMatch(/^acme:/);
   });
 
-  test("an added provider keeps its logo and takes a per-runner price", async () => {
+  test("an added provider keeps its logo, and has no price until it gets a copy in the catalog", async () => {
     const op = await operator();
     const logoUrl = "https://acme.example/logo.png";
     const added = { ...acme, id: "acme-two", name: "Acme Two", prefixes: ["acmetwo-"], logoUrl };
@@ -127,22 +127,12 @@ describe("/api/admin/providers", () => {
     expect(list.find((p) => p.id === "acme-two")?.logoUrl).toBe(logoUrl);
     expect(list.find((p) => p.id === "depot")?.logoUrl).toBeUndefined();
 
-    const prices = (init: RequestInit = {}) => call("", op.cookie, init, "prices");
-    const price = (provider: string, rate: string) =>
-      prices({
-        method: "POST",
-        body: JSON.stringify({ provider, rate, usd: 0.004, from: "2026-11-01" }),
-      });
-    expect((await price("acme-two", "runner")).status).toBe(201);
-    expect((await price("acme-two", "linux")).status).toBe(400);
-    expect((await price("namespace", "runner")).status).toBe(400);
-    expect((await price("nobody", "runner")).status).toBe(400);
-    const { rates } = (await (await prices()).json()) as {
+    const prices = (await (await call("", op.cookie, {}, "prices")).json()) as {
       rates: { provider: string; rate: string; current: number | null }[];
     };
-    expect(rates.find((r) => r.provider === "acme-two")).toMatchObject({
+    expect(prices.rates.find((r) => r.provider === "acme-two")).toMatchObject({
       rate: "runner",
-      current: 0.004,
+      current: null,
     });
   });
 

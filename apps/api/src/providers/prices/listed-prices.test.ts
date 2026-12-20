@@ -52,7 +52,6 @@ async function sync(provider: string, body: unknown, at: Date) {
 beforeEach(async () => {
   await env.DB.prepare("delete from price_check").run();
   await env.DB.prepare("delete from price_finding").run();
-  await env.DB.prepare("delete from provider_price").run();
   await env.DB.prepare("delete from lease_price").run();
   await env.DB.prepare("delete from provider_listed_price").run();
   await env.DB.prepare("delete from provider").run();

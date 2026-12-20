@@ -1090,8 +1090,15 @@
     {
       "idx": 155,
       "version": "6",
-      "when": 1798416000001,
-      "tag": "20261228010000_rollup_usage_sent",
+      "when": 1798502400000,
+      "tag": "20261229000000_drop_provider_price",
+      "breakpoints": true
+    },
+    {
+      "idx": 156,
+      "version": "6",
+      "when": 1798502400001,
+      "tag": "20261229010000_rollup_usage_sent",
       "breakpoints": true
     }
   ]
