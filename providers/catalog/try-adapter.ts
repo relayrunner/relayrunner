@@ -5,7 +5,6 @@
 //
 //   PROVIDER_KEY=gbx_... pnpm --filter @relayrunner/provider-catalog try groundbox \
 //     --repo relayrunner/relayrunner-staging-ci-tests [--os linux] [--arch x64] [--cpus 2] [--wait 600]
-//     [--watch-after 90]
 //
 // The runner registers with the label `relayrunner-try`. It cancels the lease once the runner is
 // running, unless --wait gives a job that many seconds to pick it up (push a workflow with
@@ -27,9 +26,6 @@ const { positionals, values } = parseArgs({
     arch: { type: "string", default: "x64" },
     cpus: { type: "string", default: "2" },
     wait: { type: "string", default: "0" },
-    // Seconds to watch the machine after its job ended before releasing it, to see whether it stops
-    // (and stops billing) by itself.
-    "watch-after": { type: "string", default: "0" },
   },
 });
 
@@ -108,16 +104,6 @@ try {
       await sleep(5000);
       log(`status: ${await adapter.status(ctx, account, lease.leaseId, ref).catch((e) => e)}`);
     } else if (adapter.release) {
-      const watchUntil = Date.now() + Number(values["watch-after"]) * 1000;
-      while (Date.now() < watchUntil) {
-        // Without a release, does the machine stop by itself, and does its usage stop growing?
-        const [status, usage] = await Promise.all([
-          adapter.status(ctx, account, lease.leaseId, ref).catch((e) => `error: ${e}`),
-          adapter.usage(ctx, account, lease.leaseId, ref).catch(() => null),
-        ]);
-        log(`watch: status ${status}, usage ${JSON.stringify(usage)}`);
-        await sleep(5000);
-      }
       // The runner exited but its machine outlives it, as RelayRunner's release after a job.
       log(`release: ${await adapter.release(ctx, account, lease.leaseId, ref)}`);
       await sleep(5000);

@@ -60,9 +60,7 @@ export function sizeFor(shape: LeaseShape): SandboxType | null {
 // Runs as the sandbox's `user`, with the sandbox's env (so $JIT_CONFIG). The runner is installed only
 // when the image has none: the latest release's tag comes from github.com's redirect, not the API,
 // so it doesn't spend GitHub's per-IP API quota. The runner's own exit (a failed job included) ends
-// the script cleanly; only a failed install fails it, so `failed` means the runner never ran. Once
-// the runner exits the machine powers itself off, a second later so the script is seen as done, so
-// it stops without waiting for GitHub's completed webhook and our release call.
+// the script cleanly; only a failed install fails it, so `failed` means the runner never ran.
 export const SETUP_SCRIPT = `set -euo pipefail
 dir="$HOME/actions-runner"
 if [ ! -x "$dir/run.sh" ]; then
@@ -73,7 +71,6 @@ if [ ! -x "$dir/run.sh" ]; then
 fi
 cd "$dir"
 ./run.sh --jitconfig "$JIT_CONFIG" || true
-nohup sh -c 'sleep 1; sudo poweroff' >/dev/null 2>&1 &
 `;
 
 /** The body of POST /sandboxes for a lease, or null when Boat has no machine that fits. */
