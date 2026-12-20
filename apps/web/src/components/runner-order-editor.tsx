@@ -716,9 +716,12 @@ function StepRow({
   const free = isFreeMinutesProvider(step.key) ? (freeMinutes[step.key] ?? null) : null;
   const skip = verdict?.skip ?? null;
   const limited = "limit" in step && !!step.limit;
+  // Through the balance, the provider's own free minutes don't apply, so they aren't warned about.
+  const byBalance = method === "balance";
   const warning =
-    (limited && isFreeMinutesProvider(step.key) ? freeMinutesWarning(step.key, free) : null) ??
-    (tokenRejected ? rejectedTokenWarning(step.key) : null);
+    (limited && isFreeMinutesProvider(step.key) && !byBalance
+      ? freeMinutesWarning(step.key, free)
+      : null) ?? (tokenRejected ? rejectedTokenWarning(step.key) : null);
   const account = githubAccount(accounts);
   const unapplied =
     limited &&
@@ -781,7 +784,14 @@ function StepRow({
           </div>
         </div>
         <div className="flex min-w-0 items-center gap-2">
-          <UsageCell step={step} account={account} machines={machines} free={free} spend={spend} />
+          <UsageCell
+            step={step}
+            account={account}
+            machines={machines}
+            free={free}
+            spend={spend}
+            byBalance={byBalance}
+          />
         </div>
         <div className="min-w-0">
           <CapCell
@@ -790,6 +800,7 @@ function StepRow({
             account={account}
             limits={limits}
             free={free}
+            byBalance={byBalance}
             total={spend ? (spend.totals[step.key as HostedProviderId] ?? 0) : null}
             onChange={onChange}
             onResetSpend={onResetSpend}
@@ -1063,12 +1074,15 @@ function UsageCell({
   machines,
   free,
   spend,
+  byBalance,
 }: {
   step: RunnerStep;
   account: AccountUsage | null;
   machines: Machine[] | null;
   free: FreeMinutes | null;
   spend: ProviderSpend | null;
+  /** The step runs through the workspace balance, where the provider's free minutes don't count. */
+  byBalance: boolean;
 }) {
   if (step.key === "machine") return <Slots machines={machines} runners={step.runners} />;
   const cap = capOf(step);
@@ -1082,7 +1096,7 @@ function UsageCell({
     return <Spent spent={billed} included={quota} />;
   }
   const spent = spend && !isSandboxProvider(step.key) ? (stepSpend(spend, step) ?? 0) : null;
-  if (isFreeMinutesProvider(step.key)) {
+  if (isFreeMinutesProvider(step.key) && !byBalance) {
     const reason = free?.reason;
     if (cap.kind === "usd")
       return spent === null ? <Spent spent={null} /> : <DollarBar spent={spent} cap={cap.usd} />;
@@ -1220,6 +1234,7 @@ function CapCell({
   account,
   limits,
   free,
+  byBalance,
   total,
   onChange,
   onResetSpend,
@@ -1229,6 +1244,8 @@ function CapCell({
   account: AccountUsage | null;
   limits: LimitAvailability;
   free: FreeMinutes | null;
+  /** The step runs through the workspace balance, so it caps dollars, not free minutes. */
+  byBalance: boolean;
   /** What the provider's one-time limit has used since its last reset, or null when unread. */
   total: number | null;
   onChange: (step: RunnerStep) => void;
@@ -1237,7 +1254,7 @@ function CapCell({
   const cap = capOf(step);
   const text = <span className="px-1.5 text-[13px] text-muted-foreground">{capLabel(cap)}</span>;
   if (step.key === "machine") return text;
-  const options = capOptions(step, account, limits, free);
+  const options = capOptions(step, account, limits, free, byBalance);
   if (!editable || (!options.zero.allowed && !options.usd)) return text;
   return (
     <Popover>
@@ -1284,6 +1301,7 @@ function capOptions(
   account: AccountUsage | null,
   limits: LimitAvailability,
   free: FreeMinutes | null,
+  byBalance: boolean,
 ): CapOptions {
   if (step.key === "github")
     return {
@@ -1299,7 +1317,7 @@ function capOptions(
       included: account && hasQuota(account) ? account.quotaMinutes! : null,
       noun: "included",
     };
-  if (isFreeMinutesProvider(step.key)) {
+  if (isFreeMinutesProvider(step.key) && !byBalance) {
     const label = RUNNER_LABELS[step.key];
     const none = noFreeMinutes(free);
     const connected = free && free.reason !== "not_connected";
