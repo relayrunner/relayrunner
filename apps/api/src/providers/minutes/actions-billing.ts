@@ -425,7 +425,9 @@ export async function pollInstallation(
         installationId: installation.id,
         readAt: now,
         cycleStart: start,
-        ...totals,
+        usedMinutes: totals.usedMinutes,
+        grossAmount: totals.grossAmount,
+        netAmount: totals.netAmount,
       }),
     ),
     prepare(
@@ -443,14 +445,15 @@ export async function pollInstallation(
   await saveDays(db, installation.id, dailyMinutes(items, privacy));
 
   // GitHub billed overage: the account went past its included minutes. The Activity log says so
-  // once per cycle, and the dashboard shows a banner while netAmount stays above 0 (#117).
-  if (totals.netAmount > 0 && installation.workspaceId)
+  // once per cycle, and the dashboard shows a banner while overageAmount stays above 0 (#117).
+  // Storage past its included GB-hours is billed under Actions too, but isn't minutes overage.
+  if (totals.overageAmount > 0 && installation.workspaceId)
     await recordOverage(db, {
       workspaceId: installation.workspaceId,
       installationId: installation.id,
       account: org,
       cycleStart: start,
-      netAmount: totals.netAmount,
+      netAmount: totals.overageAmount,
     });
 }
 
@@ -592,14 +595,15 @@ async function enterpriseRepoPrivacy(db: Db, installationId: number) {
   return new Map(repos.map((repo) => [repo.fullName.toLowerCase(), repo.private]));
 }
 
+// Runner minutes, as against storage (GigabyteHours), which GitHub bills under Actions too.
+const isMinutes = (row: Pick<UsageRow, "unitType">) => row.unitType.toLowerCase() === "minutes";
+
 // Runner minutes count toward the quota only in private repos. A repo we don't mirror (a
 // select-repos install) counts as private, so a gap never hides usage.
 const countsTowardQuota = (
   row: Pick<UsageRow, "repositoryName" | "unitType">,
   privacy: Map<string, boolean>,
-) =>
-  row.unitType.toLowerCase() === "minutes" &&
-  privacy.get(row.repositoryName.toLowerCase()) !== false;
+) => isMinutes(row) && privacy.get(row.repositoryName.toLowerCase()) !== false;
 
 // Each day's quota minutes, for the run-out projection.
 function dailyMinutes(items: CycleItem[], privacy: Map<string, boolean>): DayUsage[] {
@@ -621,14 +625,17 @@ function cycleTotals(
 ) {
   let grossAmount = 0;
   let netAmount = 0;
+  let overageAmount = 0;
   for (const row of rows) {
     netAmount += row.netAmount;
+    if (isMinutes(row)) overageAmount += row.netAmount;
     if (countsTowardQuota(row, privacy)) grossAmount += row.grossAmount;
   }
   return {
     usedMinutes: round(grossAmount / LINUX_MINUTE_USD, 1),
     grossAmount: round(grossAmount, 4),
     netAmount: round(netAmount, 4),
+    overageAmount: round(overageAmount, 4),
   };
 }
 
@@ -879,24 +886,41 @@ async function orgShareOfEnterprise(
   return cycleTotals(rows, privacy).usedMinutes;
 }
 
-// The cycle's totals as the last successful poll stored them.
+// The cycle's totals as the last successful poll stored them, and its minutes overage from the
+// stored rows (one sum, not the per-repo walk currentTotals does).
 async function latestTotals(db: Db, installationId: number, start: Date) {
-  const [reading] = await db
-    .select({
-      usedMinutes: schema.actionsUsageReading.usedMinutes,
-      grossAmount: schema.actionsUsageReading.grossAmount,
-      netAmount: schema.actionsUsageReading.netAmount,
-    })
-    .from(schema.actionsUsageReading)
-    .where(
-      and(
-        eq(schema.actionsUsageReading.installationId, installationId),
-        eq(schema.actionsUsageReading.cycleStart, start),
+  const usage = schema.actionsUsage;
+  const [[reading], [overage]] = await Promise.all([
+    db
+      .select({
+        usedMinutes: schema.actionsUsageReading.usedMinutes,
+        grossAmount: schema.actionsUsageReading.grossAmount,
+        netAmount: schema.actionsUsageReading.netAmount,
+      })
+      .from(schema.actionsUsageReading)
+      .where(
+        and(
+          eq(schema.actionsUsageReading.installationId, installationId),
+          eq(schema.actionsUsageReading.cycleStart, start),
+        ),
+      )
+      .orderBy(desc(schema.actionsUsageReading.readAt))
+      .limit(1),
+    db
+      .select({ amount: sql<number | null>`sum(${usage.netAmount})` })
+      .from(usage)
+      .where(
+        and(
+          eq(usage.installationId, installationId),
+          eq(usage.cycleStart, start),
+          sql`lower(${usage.unitType}) = 'minutes'`,
+        ),
       ),
-    )
-    .orderBy(desc(schema.actionsUsageReading.readAt))
-    .limit(1);
-  return reading ?? { usedMinutes: 0, grossAmount: 0, netAmount: 0 };
+  ]);
+  return {
+    ...(reading ?? { usedMinutes: 0, grossAmount: 0, netAmount: 0 }),
+    overageAmount: round(overage?.amount ?? 0, 4),
+  };
 }
 
 // A refresh reads an account again only when its last read is older than this, so repeated clicks

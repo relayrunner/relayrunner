@@ -1106,7 +1106,10 @@ function UsageCell({
     const quota = hasQuota(account) ? account.quotaMinutes! : null;
     const billed = account.netAmount;
     if (cap.kind === "usd") return <DollarBar spent={billed} cap={cap.usd} />;
-    if (quota !== null && (cap.kind === "zero" || cap.kind === "percent" || billed === 0))
+    if (
+      quota !== null &&
+      (cap.kind === "zero" || cap.kind === "percent" || account.overageAmount === 0)
+    )
       return <MinutesBar used={account.usedMinutes} quota={quota} />;
     return <Spent spent={billed} included={quota} />;
   }

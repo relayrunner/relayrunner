@@ -23,7 +23,7 @@ Drop step 3 if you'd rather a job fail than ever bill overage. A job that finds 
 
 Open the cap on the GitHub-hosted card and choose **Included minutes**. The cap is a share of the plan's included minutes for the month. 80% leaves room for jobs you haven't routed.
 
-If you'd rather cap what GitHub bills you past the included minutes, choose **Monthly spend** instead. It reads what GitHub has billed the account for Actions this month.
+If you'd rather cap what GitHub bills you past the included minutes, choose **Monthly spend** instead. It reads what GitHub has billed the account for Actions this month, which includes artifact and cache storage past what the plan includes.
 
 Each GitHub account is checked on its own.
 

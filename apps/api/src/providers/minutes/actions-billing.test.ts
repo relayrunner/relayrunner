@@ -341,6 +341,32 @@ describe("pollInstallation", () => {
     expect(await overageEvents()).toHaveLength(2);
   });
 
+  test("billed storage isn't minutes overage", async () => {
+    const { db, installationId, org, workspaceId } = await connectedOrg();
+    const storage = {
+      ...item("2026-11-08", "app", 1961),
+      sku: "Actions Storage",
+      unitType: "GigabyteHours",
+      grossAmount: 0.659,
+      discountAmount: 0,
+      netAmount: 0.659,
+    };
+    fakeGitHub({ plan: "free", usage: [item("2026-11-08", "app", 100), storage] });
+    await pollInstallation(db, "tok", { id: installationId, accountLogin: org, workspaceId }, NOW);
+
+    // The whole Actions bill still counts toward a GitHub-hosted spend cap.
+    expect(await accountUsage(db, installationId, NOW)).toMatchObject({
+      usedMinutes: 100,
+      netAmount: 0.659,
+      overageAmount: 0,
+    });
+    const events = await db
+      .select()
+      .from(schema.activityEvent)
+      .where(eq(schema.activityEvent.workspaceId, workspaceId));
+    expect(events).toEqual([]);
+  });
+
   test("stores hundreds of repos in one poll", async () => {
     const { db, installationId, org } = await connectedOrg();
     const usage = Array.from({ length: 500 }, (_, i) => item("2026-11-08", `repo-${i}`, 1));
