@@ -1,233 +1,540 @@
 {
   "$schema": "../schema/prices.json",
-  "rates": {
-    "groundbox-2vcpu": "runner",
-    "groundbox-4vcpu": "runner",
-    "groundbox-8vcpu": "runner",
-    "groundbox-16vcpu": "runner",
-    "groundbox-32vcpu": "runner",
-    "groundbox-flex-2vcpu": "runner",
-    "groundbox-flex-4vcpu": "runner",
-    "groundbox-flex-8vcpu": "runner",
-    "groundbox-flex-16vcpu": "runner",
-    "macos": "runner",
-    "macos-6vcpu": "runner",
-    "groundbox-windows-2vcpu": "runner",
-    "groundbox-windows-4vcpu": "runner",
-    "groundbox-windows-8vcpu": "runner",
-    "groundbox-windows-16vcpu": "runner",
-    "groundbox-2vcpu-arm": "runner",
-    "groundbox-4vcpu-arm": "runner",
-    "groundbox-8vcpu-arm": "runner",
-    "groundbox-16vcpu-arm": "runner",
-    "groundbox-32vcpu-arm": "runner"
-  },
+  "version": 2,
   "prices": [
     {
       "rate": "groundbox-2vcpu",
-      "usd": 0.003,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.003",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 2,
+        "memory_gib": 8
+      },
+      "labels": ["groundbox-2vcpu"],
       "from": "2026-11-21",
       "source": "https://groundbox.dev/pricing"
     },
     {
       "rate": "groundbox-4vcpu",
-      "usd": 0.006,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.006",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 4,
+        "memory_gib": 16
+      },
+      "labels": ["groundbox-4vcpu"],
       "from": "2026-11-21",
       "source": "https://groundbox.dev/pricing"
     },
     {
       "rate": "groundbox-8vcpu",
-      "usd": 0.011,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.011",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 8,
+        "memory_gib": 32
+      },
+      "labels": ["groundbox-8vcpu"],
       "from": "2026-11-21",
       "source": "https://groundbox.dev/pricing"
     },
     {
       "rate": "groundbox-16vcpu",
-      "usd": 0.021,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.021",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 16,
+        "memory_gib": 64
+      },
+      "labels": ["groundbox-16vcpu"],
       "from": "2026-11-21",
       "source": "https://groundbox.dev/pricing"
     },
     {
       "rate": "groundbox-flex-2vcpu",
-      "usd": 0.0015,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.0015",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 2,
+        "memory_gib": 8
+      },
+      "tier": "flex",
+      "labels": ["groundbox-flex-2vcpu"],
       "from": "2026-11-21",
       "source": "https://groundbox.dev/pricing",
       "note": "Flex runners wait for spare room, at half price."
     },
     {
       "rate": "groundbox-flex-4vcpu",
-      "usd": 0.003,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.003",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 4,
+        "memory_gib": 16
+      },
+      "tier": "flex",
+      "labels": ["groundbox-flex-4vcpu"],
       "from": "2026-11-21",
       "source": "https://groundbox.dev/pricing",
       "note": "Flex runners wait for spare room, at half price."
     },
     {
       "rate": "groundbox-flex-8vcpu",
-      "usd": 0.0055,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.0055",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 8,
+        "memory_gib": 32
+      },
+      "tier": "flex",
+      "labels": ["groundbox-flex-8vcpu"],
       "from": "2026-11-21",
       "source": "https://groundbox.dev/pricing",
       "note": "Flex runners wait for spare room, at half price."
     },
     {
       "rate": "groundbox-flex-16vcpu",
-      "usd": 0.0105,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.0105",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 16,
+        "memory_gib": 64
+      },
+      "tier": "flex",
+      "labels": ["groundbox-flex-16vcpu"],
       "from": "2026-11-21",
       "source": "https://groundbox.dev/pricing",
       "note": "Flex runners wait for spare room, at half price."
     },
     {
       "rate": "groundbox-2vcpu",
-      "usd": 0.0035,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.0035",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 2,
+        "memory_gib": 8
+      },
+      "labels": ["groundbox-2vcpu"],
       "from": "2026-12-01",
       "source": "https://groundbox.dev/docs/ci.md",
       "note": "Groundbox teams made before Dec 1, 2026 keep the earlier prices until March 1, 2027."
     },
     {
       "rate": "groundbox-4vcpu",
-      "usd": 0.007,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.007",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 4,
+        "memory_gib": 16
+      },
+      "labels": ["groundbox-4vcpu"],
       "from": "2026-12-01",
       "source": "https://groundbox.dev/docs/ci.md",
       "note": "Groundbox teams made before Dec 1, 2026 keep the earlier prices until March 1, 2027."
     },
     {
       "rate": "groundbox-8vcpu",
-      "usd": 0.013,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.013",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 8,
+        "memory_gib": 32
+      },
+      "labels": ["groundbox-8vcpu"],
       "from": "2026-12-01",
       "source": "https://groundbox.dev/docs/ci.md",
       "note": "Groundbox teams made before Dec 1, 2026 keep the earlier prices until March 1, 2027."
     },
     {
       "rate": "groundbox-16vcpu",
-      "usd": 0.0245,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.0245",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 16,
+        "memory_gib": 64
+      },
+      "labels": ["groundbox-16vcpu"],
       "from": "2026-12-01",
       "source": "https://groundbox.dev/docs/ci.md",
       "note": "Groundbox teams made before Dec 1, 2026 keep the earlier prices until March 1, 2027."
     },
     {
       "rate": "groundbox-flex-2vcpu",
-      "usd": 0.00175,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.00175",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 2,
+        "memory_gib": 8
+      },
+      "tier": "flex",
+      "labels": ["groundbox-flex-2vcpu"],
       "from": "2026-12-01",
       "source": "https://groundbox.dev/docs/ci.md",
       "note": "Groundbox teams made before Dec 1, 2026 keep the earlier prices until March 1, 2027."
     },
     {
       "rate": "groundbox-flex-4vcpu",
-      "usd": 0.0035,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.0035",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 4,
+        "memory_gib": 16
+      },
+      "tier": "flex",
+      "labels": ["groundbox-flex-4vcpu"],
       "from": "2026-12-01",
       "source": "https://groundbox.dev/docs/ci.md",
       "note": "Groundbox teams made before Dec 1, 2026 keep the earlier prices until March 1, 2027."
     },
     {
       "rate": "groundbox-flex-8vcpu",
-      "usd": 0.0065,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.0065",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 8,
+        "memory_gib": 32
+      },
+      "tier": "flex",
+      "labels": ["groundbox-flex-8vcpu"],
       "from": "2026-12-01",
       "source": "https://groundbox.dev/docs/ci.md",
       "note": "Groundbox teams made before Dec 1, 2026 keep the earlier prices until March 1, 2027."
     },
     {
       "rate": "groundbox-flex-16vcpu",
-      "usd": 0.01225,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.01225",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 16,
+        "memory_gib": 64
+      },
+      "tier": "flex",
+      "labels": ["groundbox-flex-16vcpu"],
       "from": "2026-12-01",
       "source": "https://groundbox.dev/docs/ci.md",
       "note": "Groundbox teams made before Dec 1, 2026 keep the earlier prices until March 1, 2027."
     },
     {
       "rate": "macos",
-      "usd": 0.05,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.05",
+      "shape": {
+        "os": "macos",
+        "arch": "arm64",
+        "cpus": 12,
+        "memory_gib": 12
+      },
+      "labels": ["groundbox-macos"],
       "from": "2026-11-22",
       "source": "https://groundbox.dev/docs/ci/macos.md"
     },
     {
       "rate": "macos-6vcpu",
-      "usd": 0.025,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.025",
+      "shape": {
+        "os": "macos",
+        "arch": "arm64",
+        "cpus": 6,
+        "memory_gib": 7
+      },
+      "labels": ["groundbox-macos-6vcpu"],
       "from": "2026-12-16",
       "source": "https://groundbox.dev/docs/ci/macos.md"
     },
     {
       "rate": "groundbox-windows-2vcpu",
-      "usd": 0.006,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.006",
+      "shape": {
+        "os": "windows",
+        "arch": "x64",
+        "cpus": 2,
+        "memory_gib": 8
+      },
+      "labels": ["groundbox-windows-2vcpu"],
       "from": "2026-11-22",
       "source": "https://groundbox.dev/windows-ci"
     },
     {
       "rate": "groundbox-windows-4vcpu",
-      "usd": 0.012,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.012",
+      "shape": {
+        "os": "windows",
+        "arch": "x64",
+        "cpus": 4,
+        "memory_gib": 16
+      },
+      "labels": ["groundbox-windows-4vcpu"],
       "from": "2026-11-22",
       "source": "https://groundbox.dev/windows-ci"
     },
     {
       "rate": "groundbox-windows-8vcpu",
-      "usd": 0.022,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.022",
+      "shape": {
+        "os": "windows",
+        "arch": "x64",
+        "cpus": 8,
+        "memory_gib": 32
+      },
+      "labels": ["groundbox-windows-8vcpu"],
       "from": "2026-11-22",
       "source": "https://groundbox.dev/windows-ci"
     },
     {
       "rate": "groundbox-windows-16vcpu",
-      "usd": 0.042,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.042",
+      "shape": {
+        "os": "windows",
+        "arch": "x64",
+        "cpus": 16,
+        "memory_gib": 64
+      },
+      "labels": ["groundbox-windows-16vcpu"],
       "from": "2026-11-22",
       "source": "https://groundbox.dev/windows-ci"
     },
     {
       "rate": "groundbox-windows-2vcpu",
-      "usd": 0.007,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.007",
+      "shape": {
+        "os": "windows",
+        "arch": "x64",
+        "cpus": 2,
+        "memory_gib": 8
+      },
+      "labels": ["groundbox-windows-2vcpu"],
       "from": "2026-12-01",
       "source": "https://groundbox.dev/windows-ci",
       "note": "Groundbox teams made before Dec 1, 2026 keep the earlier prices until March 1, 2027."
     },
     {
       "rate": "groundbox-windows-4vcpu",
-      "usd": 0.014,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.014",
+      "shape": {
+        "os": "windows",
+        "arch": "x64",
+        "cpus": 4,
+        "memory_gib": 16
+      },
+      "labels": ["groundbox-windows-4vcpu"],
       "from": "2026-12-01",
       "source": "https://groundbox.dev/windows-ci",
       "note": "Groundbox teams made before Dec 1, 2026 keep the earlier prices until March 1, 2027."
     },
     {
       "rate": "groundbox-windows-8vcpu",
-      "usd": 0.026,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.026",
+      "shape": {
+        "os": "windows",
+        "arch": "x64",
+        "cpus": 8,
+        "memory_gib": 32
+      },
+      "labels": ["groundbox-windows-8vcpu"],
       "from": "2026-12-01",
       "source": "https://groundbox.dev/windows-ci",
       "note": "Groundbox teams made before Dec 1, 2026 keep the earlier prices until March 1, 2027."
     },
     {
       "rate": "groundbox-windows-16vcpu",
-      "usd": 0.049,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.049",
+      "shape": {
+        "os": "windows",
+        "arch": "x64",
+        "cpus": 16,
+        "memory_gib": 64
+      },
+      "labels": ["groundbox-windows-16vcpu"],
       "from": "2026-12-01",
       "source": "https://groundbox.dev/windows-ci",
       "note": "Groundbox teams made before Dec 1, 2026 keep the earlier prices until March 1, 2027."
     },
     {
       "rate": "groundbox-2vcpu-arm",
-      "usd": 0.003,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.003",
+      "shape": {
+        "os": "linux",
+        "arch": "arm64",
+        "cpus": 2,
+        "memory_gib": 8
+      },
+      "labels": ["groundbox-2vcpu-arm"],
       "from": "2026-11-30",
       "source": "https://groundbox.dev/docs/ci/arm64"
     },
     {
       "rate": "groundbox-4vcpu-arm",
-      "usd": 0.006,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.006",
+      "shape": {
+        "os": "linux",
+        "arch": "arm64",
+        "cpus": 4,
+        "memory_gib": 16
+      },
+      "labels": ["groundbox-4vcpu-arm"],
       "from": "2026-11-30",
       "source": "https://groundbox.dev/docs/ci/arm64"
     },
     {
       "rate": "groundbox-8vcpu-arm",
-      "usd": 0.012,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.012",
+      "shape": {
+        "os": "linux",
+        "arch": "arm64",
+        "cpus": 8,
+        "memory_gib": 32
+      },
+      "labels": ["groundbox-8vcpu-arm"],
       "from": "2026-11-30",
       "source": "https://groundbox.dev/docs/ci/arm64"
     },
     {
       "rate": "groundbox-16vcpu-arm",
-      "usd": 0.024,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.024",
+      "shape": {
+        "os": "linux",
+        "arch": "arm64",
+        "cpus": 16,
+        "memory_gib": 64
+      },
+      "labels": ["groundbox-16vcpu-arm"],
       "from": "2026-11-30",
       "source": "https://groundbox.dev/docs/ci/arm64"
     },
     {
       "rate": "groundbox-32vcpu",
-      "usd": 0.049,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.049",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 32,
+        "memory_gib": 128
+      },
+      "labels": ["groundbox-32vcpu"],
       "from": "2026-12-18",
       "source": "https://groundbox.dev/.well-known/runner-prices.json"
     },
     {
       "rate": "groundbox-32vcpu-arm",
-      "usd": 0.045,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.045",
+      "shape": {
+        "os": "linux",
+        "arch": "arm64",
+        "cpus": 32,
+        "memory_gib": 128
+      },
+      "labels": ["groundbox-32vcpu-arm"],
       "from": "2026-12-18",
       "source": "https://groundbox.dev/.well-known/runner-prices.json"
     }

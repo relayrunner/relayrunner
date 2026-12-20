@@ -1,42 +1,91 @@
 {
   "$schema": "../schema/prices.json",
-  "rates": {
-    "homemade-nano": "runner",
-    "homemade-tiny": "runner",
-    "homemade-small": "runner",
-    "homemade-medium": "runner",
-    "homemade-large": "runner"
-  },
+  "version": 2,
   "prices": [
     {
       "rate": "homemade-nano",
-      "usdPerHour": 0.012,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.0002",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 0.5,
+        "memory_gib": 1
+      },
+      "labels": ["homemade-nano"],
       "from": "2026-11-29",
-      "source": "https://docs.homemade.dev/ci-runners"
+      "source": "https://docs.homemade.dev/ci-runners",
+      "note": "List price $0.012 an hour."
     },
     {
       "rate": "homemade-tiny",
-      "usdPerHour": 0.0162,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.00027",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 2,
+        "memory_gib": 4
+      },
+      "labels": ["homemade-tiny"],
       "from": "2026-11-29",
-      "source": "https://docs.homemade.dev/ci-runners"
+      "source": "https://docs.homemade.dev/ci-runners",
+      "note": "List price $0.0162 an hour."
     },
     {
       "rate": "homemade-small",
-      "usdPerHour": 0.0324,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.00054",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 4,
+        "memory_gib": 8
+      },
+      "labels": ["homemade-small"],
       "from": "2026-11-29",
-      "source": "https://docs.homemade.dev/ci-runners"
+      "source": "https://docs.homemade.dev/ci-runners",
+      "note": "List price $0.0324 an hour."
     },
     {
       "rate": "homemade-medium",
-      "usdPerHour": 0.0648,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.00108",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 8,
+        "memory_gib": 16
+      },
+      "labels": ["homemade-medium"],
       "from": "2026-11-29",
-      "source": "https://docs.homemade.dev/ci-runners"
+      "source": "https://docs.homemade.dev/ci-runners",
+      "note": "List price $0.0648 an hour."
     },
     {
       "rate": "homemade-large",
-      "usdPerHour": 0.18,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.003",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 16,
+        "memory_gib": 32
+      },
+      "labels": ["homemade-large"],
       "from": "2026-11-29",
-      "source": "https://docs.homemade.dev/ci-runners"
+      "source": "https://docs.homemade.dev/ci-runners",
+      "note": "List price $0.18 an hour."
     }
   ]
 }

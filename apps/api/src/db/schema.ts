@@ -5,7 +5,12 @@
 import { JOB_LOG_CHOICES, type MachineSharing } from "@relayrunner/activity";
 import { EVALUATION_STATES } from "@relayrunner/api-types";
 import type { JobUsage } from "@relayrunner/machine-protocol";
-import type { HostedProviderId, NamespaceShape, PriceFileApi } from "@relayrunner/providers";
+import type {
+  HostedProviderId,
+  NamespaceShape,
+  PriceFileApi,
+  PriceFileSource,
+} from "@relayrunner/providers";
 import type {
   ProviderRegion,
   ProviderStatus,
@@ -2192,6 +2197,12 @@ export const priceCheck = sqliteTable("price_check", {
    */
   pricesReadAt: integer("prices_read_at", { mode: "timestamp_ms" }),
   /**
+   * Whose file prices_read_at read: `provider` for the provider's own version 2 file, `catalog` for
+   * our copy of it (providers/catalog/<id>/prices.json), which the check stores for a provider that
+   * publishes none. Null when prices_read_at is.
+   */
+  pricesSource: text("prices_source").$type<PriceFileSource>(),
+  /**
    * The Provider API facts (`api` block) of the version 2 price file last read, or null when it had
    * none. Kept like prices_read_at: a failed read leaves it as it was.
    */
@@ -2211,6 +2222,8 @@ export interface HeldRead {
   /** The provider_listed_price ids it listed. */
   ids: string[];
   api: PriceFileApi | null;
+  /** Whose file it was; absent on reads held before our copies were stored (the provider's). */
+  source?: PriceFileSource;
 }
 
 /**

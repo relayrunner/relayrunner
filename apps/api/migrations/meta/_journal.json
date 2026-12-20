@@ -1084,7 +1084,14 @@
       "idx": 154,
       "version": "6",
       "when": 1798416000000,
-      "tag": "20261228000000_balance_adjustment",
+      "tag": "20261228000000_price_check_source",
+      "breakpoints": true
+    },
+    {
+      "idx": 155,
+      "version": "6",
+      "when": 1798502400000,
+      "tag": "20261229000000_balance_adjustment",
       "breakpoints": true
     }
   ]

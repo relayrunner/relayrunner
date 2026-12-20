@@ -1,39 +1,87 @@
 {
   "$schema": "../schema/prices.json",
-  "rates": {
-    "linux": "vcpu",
-    "arm": "vcpu",
-    "windows": "vcpu",
-    "macos": "vcpu"
-  },
+  "version": 2,
   "prices": [
     {
       "rate": "linux",
-      "usd": 0.006,
-      "forVcpus": 2,
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.003",
+      "shape": {
+        "os": "linux",
+        "arch": "x64"
+      },
+      "labels": [
+        "depot-ubuntu-24.04",
+        "depot-ubuntu-24.04-16",
+        "depot-ubuntu-24.04-32",
+        "depot-ubuntu-24.04-4",
+        "depot-ubuntu-24.04-64",
+        "depot-ubuntu-24.04-8"
+      ],
       "from": "2026-11-11",
-      "source": "https://depot.dev/docs/github-actions/runner-types"
+      "source": "https://depot.dev/docs/github-actions/runner-types",
+      "note": "Listed as $0.006 a minute for a 2 vCPU runner."
     },
     {
       "rate": "arm",
-      "usd": 0.006,
-      "forVcpus": 2,
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.003",
+      "shape": {
+        "os": "linux",
+        "arch": "arm64"
+      },
+      "labels": [
+        "depot-ubuntu-24.04-arm",
+        "depot-ubuntu-24.04-arm-16",
+        "depot-ubuntu-24.04-arm-32",
+        "depot-ubuntu-24.04-arm-4",
+        "depot-ubuntu-24.04-arm-64",
+        "depot-ubuntu-24.04-arm-8"
+      ],
       "from": "2026-11-11",
-      "source": "https://depot.dev/docs/github-actions/runner-types"
+      "source": "https://depot.dev/docs/github-actions/runner-types",
+      "note": "Listed as $0.006 a minute for a 2 vCPU runner."
     },
     {
       "rate": "windows",
-      "usd": 0.008,
-      "forVcpus": 2,
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.004",
+      "shape": {
+        "os": "windows",
+        "arch": "x64"
+      },
+      "labels": [
+        "depot-windows-2025",
+        "depot-windows-2025-16",
+        "depot-windows-2025-32",
+        "depot-windows-2025-4",
+        "depot-windows-2025-64",
+        "depot-windows-2025-8"
+      ],
       "from": "2026-11-11",
-      "source": "https://depot.dev/docs/github-actions/runner-types"
+      "source": "https://depot.dev/docs/github-actions/runner-types",
+      "note": "Listed as $0.008 a minute for a 2 vCPU runner."
     },
     {
       "rate": "macos",
-      "usd": 0.08,
-      "forVcpus": 8,
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.01",
+      "shape": {
+        "os": "macos",
+        "arch": "arm64"
+      },
+      "labels": ["depot-macos-15", "depot-macos-latest"],
       "from": "2026-11-11",
-      "source": "https://depot.dev/docs/github-actions/runner-types"
+      "source": "https://depot.dev/docs/github-actions/runner-types",
+      "note": "Listed as $0.08 a minute for a 8 vCPU runner."
     }
   ]
 }

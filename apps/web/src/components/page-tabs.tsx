@@ -34,6 +34,7 @@ export const USAGE_TABS = [
 // to owners and admins, who are the only ones who can read or add to it.
 export const BILLING_TABS = [
   { value: "balance", label: "Balance", flag: "provider-api" },
+  { value: "spend", label: "Spend", flag: "provider-api" },
   { value: "plan", label: "Plan", flag: "billing" },
 ] as const satisfies (Tab<string> & { flag: FlagKey })[];
 
@@ -41,7 +42,7 @@ export type BillingView = (typeof BILLING_TABS)[number]["value"];
 
 /** Billing's tabs this person can open. None means there's no Billing page for them. */
 export const billingTabs = (flags: Record<FlagKey, boolean>, manager: boolean) =>
-  BILLING_TABS.filter((tab) => flags[tab.flag] && (tab.value !== "balance" || manager));
+  BILLING_TABS.filter((tab) => flags[tab.flag] && (tab.value === "plan" || manager));
 
 /** `?view=` from the URL when it names one of the page's tabs. The first tab is the default. */
 export function viewOf<V extends string>(tabs: readonly Tab<V>[], value: unknown): V | undefined {

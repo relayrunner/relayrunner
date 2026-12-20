@@ -1,27 +1,56 @@
 {
   "$schema": "../schema/prices.json",
-  "rates": {
-    "linux": "vcpu",
-    "macos-half": "runner",
-    "macos-full": "runner"
-  },
+  "version": 2,
   "prices": [
     {
       "rate": "linux",
-      "usd": 0.002,
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.002",
+      "shape": {
+        "os": "linux",
+        "arch": "x64"
+      },
+      "labels": [
+        "luxor-ubuntu-large-8c-16g",
+        "luxor-ubuntu-large-plus-16c-32g",
+        "luxor-ubuntu-medium-4c-8g",
+        "luxor-ubuntu-small-2c-4g"
+      ],
       "from": "2026-11-29",
       "source": "https://luxor.ai/docs/pricing"
     },
     {
       "rate": "macos-half",
-      "usd": 0.08,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.08",
+      "shape": {
+        "os": "macos",
+        "arch": "arm64",
+        "cpus": 9,
+        "memory_gib": 19
+      },
+      "labels": ["luxor-macos-26-half"],
       "from": "2026-11-29",
       "source": "https://luxor.ai/docs/runners/sizes",
       "note": "macOS Half, 9 vCPU."
     },
     {
       "rate": "macos-full",
-      "usd": 0.16,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.16",
+      "shape": {
+        "os": "macos",
+        "arch": "arm64",
+        "cpus": 18,
+        "memory_gib": 38
+      },
+      "labels": ["luxor-macos-26-full"],
       "from": "2026-11-29",
       "source": "https://luxor.ai/docs/runners/sizes",
       "note": "macOS Full, 18 vCPU."
