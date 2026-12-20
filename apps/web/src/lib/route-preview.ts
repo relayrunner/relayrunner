@@ -6,6 +6,7 @@ import {
   turnedOffText,
   usedPercent,
 } from "@relayrunner/activity";
+import { viaBalance } from "@/lib/usage-methods";
 import { type HostedProviderId, isSandboxProvider } from "@relayrunner/providers";
 import {
   isOneTimeLimit,
@@ -161,7 +162,9 @@ export function previewRoute(
     step.key !== "github" &&
     !isSandboxProvider(step.key) &&
     !!installedApps &&
-    !installedApps.includes(step.key);
+    !installedApps.includes(step.key) &&
+    // Without its app, the Router can still lease a machine there and pay from the balance.
+    !viaBalance(step.key, installedApps);
   // What sends jobs past a step whether or not one above takes them: turned off, its GitHub App
   // missing, or its own cap used up until the month resets.
   const standingSkip = (step: RunnerStep) =>

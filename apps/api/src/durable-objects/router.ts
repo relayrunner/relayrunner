@@ -106,10 +106,11 @@ import { log as baseLog, logDispatch, withLogContext } from "../log.ts";
 import { traced } from "../tracing.ts";
 import { providersOfAppSlugs, type HostedProviderId } from "@relayrunner/providers";
 import {
-  isApiProvider,
+  isLeaseProvider,
   isSandboxProvider,
   type SandboxProviderId,
   sandboxLabel,
+  sandboxOfLabels,
 } from "@relayrunner/providers/sandbox";
 import { SANDBOX_TIMEOUT_MS } from "../routing/sandbox-runner.ts";
 import { apiProviderPick, ProviderBackoff } from "../routing/api-provider-pick.ts";
@@ -655,7 +656,9 @@ export class Router extends DurableObject<Env> {
             ...(scope === "repository" && { ownOrder: true as const }),
             ...(resolved.name && { router: resolved.name }),
           };
-    if (decision.runner !== null && decision.step === "boat") this.boatStarts.took();
+    // A Boat job leased through the balance runs on RelayRunner's account, not the workspace's plan.
+    if (decision.runner !== null && decision.step === "boat" && !sandboxOfLabels([decision.runner]))
+      this.boatStarts.took();
     if (refusal.gate === "trial" && decision.runner !== null && decision.step === "github")
       await this.markTrial(refusedKey(job.installationId), refusal.state!);
     const spendTrial = decision.runner !== null && spendLimits.trials.get(decision.step ?? "");
@@ -665,7 +668,7 @@ export class Router extends DurableObject<Env> {
       decision.runner !== null &&
       decision.step !== null &&
       isSandboxProvider(decision.step) &&
-      !isApiProvider(decision.step)
+      !isLeaseProvider(decision.step)
     )
       await this.ctx.storage.put(SANDBOX_KEY + decision.runner, {
         provider: decision.step,
@@ -2118,10 +2121,11 @@ export class Router extends DurableObject<Env> {
    */
   // A sandbox step's pick: a label made for the job, that label with the pool's count when the
   // workspace's pool is full, or null when the workspace hasn't connected the provider.
-  // An API provider (API_PROVIDER_IDS) is asked for a runner right here (src/routing/api-provider-pick.ts).
-  private async sandboxPick(db: Db, job: PickedJob, key: SandboxProviderId, cpus: number) {
+  // A lease provider (an API provider, or a hosted one through the balance) is asked for a runner
+  // right here (src/routing/api-provider-pick.ts).
+  private async sandboxPick(db: Db, job: PickedJob, key: string, cpus: number) {
     const { workspaceId } = job;
-    if (isApiProvider(key)) {
+    if (isLeaseProvider(key)) {
       // A relay that routes several jobs would wait on the provider once per job: not yet.
       const runners = this.env.PROVIDER_RUNNER;
       if (job.batch || !runners) return null;
@@ -2132,6 +2136,7 @@ export class Router extends DurableObject<Env> {
         fits: (_provider, workspace) => holdFits(db, workspace),
       });
     }
+    if (!isSandboxProvider(key)) return null;
     const max = await sandboxAdapter(key).limit(db, workspaceId, this.env);
     if (max === null) return null;
     const label = sandboxLabel(key, cpus, newRouteId());

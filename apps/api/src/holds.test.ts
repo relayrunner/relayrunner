@@ -62,7 +62,7 @@ describe("holds", () => {
       balanceMicros: amount * 2,
       heldMicros: amount * 2,
       spendableMicros: 0,
-      lowFor: ["mock"],
+      lowFor: ["mock", "boat", "groundbox"],
     });
 
     await closeHold(db, "a", "released", at);

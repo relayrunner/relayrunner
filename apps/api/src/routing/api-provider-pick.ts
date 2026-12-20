@@ -1,4 +1,5 @@
-// The Router step for Provider API providers (API_PROVIDER_IDS): asks the provider for a runner
+// The Router step for lease providers (isLeaseProvider): Provider API providers, and hosted runner
+// clouds used through the balance with their adapter. Asks the provider for a runner
 // during the pick and waits for its answer, so a provider that can't take the job is skipped right
 // away instead of after the job queued on its label.
 //
@@ -6,7 +7,6 @@
 // label's ProviderRunner (src/durable-objects/provider-runner.ts), which records the request,
 // calls POST /runners and owns the runner from then on. A 202 answers the label; any other answer,
 // or none in START_BUDGET_MS, skips the step with `refused`.
-import type { SandboxProviderId } from "@relayrunner/providers/sandbox";
 import { sandboxLabel } from "@relayrunner/providers/sandbox";
 import type { Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
@@ -17,11 +17,11 @@ import { log } from "../log.ts";
 import { mintRepoFirst } from "./repo-runner.ts";
 import { newRouteId, type ProviderRefusal } from "./routing.ts";
 import type { StartResult } from "@relayrunner/provider-adapter";
-import { providerApiAccount, type ProviderApiAccount } from "../providers/compute/provider-api.ts";
+import { providerConnection } from "../providers/compute/adapters.ts";
 
 /** The job a label was picked for, and the size picked. */
 export interface LabelJob {
-  provider: SandboxProviderId;
+  provider: string;
   label: string;
   cpus: number;
   workspaceId: string;
@@ -124,27 +124,28 @@ export interface ApiPickDeps {
   route: (job: LabelJob) => Promise<RouteAnswer>;
   backoff: ProviderBackoff;
   /** Whether the workspace's balance covers the lease's hold, checked before routing. */
-  fits?: (provider: SandboxProviderId, workspaceId: string) => Promise<boolean>;
-  account?: (env: Env, db: Db, workspaceId: string) => Promise<ProviderApiAccount | null>;
+  fits?: (provider: string, workspaceId: string) => Promise<boolean>;
+  /** Whether RelayRunner can reach the provider for the workspace: an adapter with its key saved. */
+  account?: (env: Env, db: Db, workspaceId: string) => Promise<unknown>;
   now?: () => number;
 }
 
 /**
- * Routes the job to an API provider: the label it runs on once the label's ProviderRunner holds the
- * lease's money, `refused` when it can't, or null when RelayRunner has no base URL and key for the
- * provider. The provider itself is asked when GitHub queues the job.
+ * Routes the job to a lease provider: the label it runs on once the label's ProviderRunner holds
+ * the lease's money, `refused` when it can't, or null when RelayRunner can't reach the provider (no
+ * adapter, or no key saved for it). The provider itself is asked when GitHub queues the job.
  */
 export async function apiProviderPick(
   env: Env,
   db: Db,
-  provider: SandboxProviderId,
+  provider: string,
   job: Omit<LabelJob, "provider" | "label" | "cpus">,
   cpus: number,
   deps: ApiPickDeps,
 ): Promise<string | { refused: ProviderRefusal } | null> {
   const now = deps.now ?? Date.now;
   const account = await (
-    deps.account ?? ((env, db, workspaceId) => providerApiAccount(env, db, provider, workspaceId))
+    deps.account ?? ((env, db, workspaceId) => providerConnection(env, db, provider, workspaceId))
   )(env, db, job.workspaceId).catch(() => null);
   if (!account) return null;
   if (deps.backoff.blocked(provider, now()))

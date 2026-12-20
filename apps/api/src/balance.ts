@@ -11,7 +11,7 @@ import {
   type TopUpRefusal,
 } from "@relayrunner/billing";
 import type { Balance } from "@relayrunner/api-types";
-import { API_PROVIDER_IDS } from "@relayrunner/providers/sandbox";
+import { API_PROVIDER_IDS, LEASED_HOSTED_IDS } from "@relayrunner/providers/sandbox";
 import { eq, sql } from "drizzle-orm";
 import { schema, type Db } from "./db/index.ts";
 import { heldMicros } from "./holds.ts";
@@ -54,7 +54,7 @@ export async function readBalance(
   const spendable = balance - held;
   // The same test the pick makes before pricing a lease (holdFits in src/holds.ts), so the Router
   // page warns about what it skips. A hold's size depends on the job's shape, so this is the floor.
-  const lowFor = spendable > 0 ? [] : [...API_PROVIDER_IDS];
+  const lowFor = spendable > 0 ? [] : [...API_PROVIDER_IDS, ...LEASED_HOSTED_IDS];
   return { balanceMicros: balance, heldMicros: held, spendableMicros: spendable, lowFor };
 }
 

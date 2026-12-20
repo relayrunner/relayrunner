@@ -8,7 +8,7 @@ import {
   type DragEndEvent,
 } from "@dnd-kit/core";
 import { stepMethod, USAGE_METHODS, type UsageMethod } from "@relayrunner/providers/catalog";
-import { METHOD_LABELS } from "@/lib/usage-methods";
+import { METHOD_LABELS, viaBalance } from "@/lib/usage-methods";
 import {
   SortableContext,
   arrayMove,
@@ -37,6 +37,7 @@ import {
 import {
   HOSTED_PROVIDER_IDS,
   type HostedProviderId,
+  isApiProvider,
   isSandboxProvider,
   SANDBOX_PROVIDER_IDS,
 } from "@relayrunner/providers";
@@ -302,8 +303,11 @@ export function RunnerOrderEditor({
                       machines={machines}
                       freeMinutes={freeMinutes}
                       tokenRejected={rejectedTokens.includes(step.key)}
-                      balanceLow={lowBalance.includes(step.key)}
-                      method={methods ? shownMethod(step.key) : null}
+                      balanceLow={
+                        lowBalance.includes(step.key) &&
+                        (isApiProvider(step.key) || viaBalance(step.key, installedApps))
+                      }
+                      method={methods ? shownMethod(step.key, installedApps) : null}
                       spend={spend}
                       appMissing={appMissing(step.key, installedApps)}
                       onChange={(next) =>
@@ -885,7 +889,8 @@ function StepRow({
  * The usage method a step runs through, worth naming: a provider used only by subscription is
  * the usual case and says nothing, so it shows none.
  */
-function shownMethod(key: string): UsageMethod | null {
+function shownMethod(key: string, installedApps: HostedProviderId[] | null): UsageMethod | null {
+  if (viaBalance(key, installedApps)) return "balance";
   const method = stepMethod(key);
   if (!method) return null;
   const { methods } = providerInfo(key);
@@ -955,7 +960,7 @@ function withoutSkipped(step: RunnerStep): RunnerStep {
 /** Whether a step is a hosted provider the org hasn't installed. False when we can't tell. */
 function appMissing(key: RunnerKey, installed: HostedProviderId[] | null) {
   if (!installed || key === "machine" || key === "github" || isSandboxProvider(key)) return false;
-  return !installed.includes(key);
+  return !installed.includes(key) && !viaBalance(key, installed);
 }
 
 const n = (x: number) => Math.round(x).toLocaleString("en-US");
