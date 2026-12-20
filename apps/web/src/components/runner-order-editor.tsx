@@ -190,6 +190,7 @@ export function RunnerOrderEditor({
   const preview = previewRoute(steps, machines, accounts, freeMinutes, {
     spend,
     installedApps,
+    viaBalance: (key) => viaBalance(key, installedApps),
   });
   const limits = limitAvailability(accounts);
   // Every cloud step has a cap, so jobs past the last one have nowhere to go. Read from the order
