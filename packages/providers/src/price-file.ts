@@ -4,7 +4,7 @@
 // field out of place and the whole file is ignored, so a broken file never applies half its prices.
 // The docs page "Publish your prices" (apps/site) describes it for providers.
 import type { ProviderId } from "./index.ts";
-import { found } from "@relayrunner/provider-catalog";
+import { CATALOG, found, isCatalogId, priceFileOf } from "@relayrunner/provider-catalog";
 import type { FoundPrice, PriceSource } from "./price-sources.ts";
 import {
   dayMs,
@@ -519,6 +519,24 @@ export function listedLabelRate(
 export interface StoredPriceFile {
   readAt: number;
   prices: StoredPrice[];
+}
+
+/**
+ * Our own copy of a provider's price file: its prices.json when that is a version 2 price file, as
+ * if the daily check had read it once, long ago. It stands in for a provider that publishes no
+ * version 2 file of its own (none, a version 1 file, or one that can't be read), so a lease there is
+ * still priced by machine. Null when the provider's prices.json is by rate, or it has none.
+ */
+export function catalogPriceFile(provider: string): StoredPriceFile | null {
+  const prices = isCatalogId(provider) ? CATALOG[provider].prices : undefined;
+  const file = prices && priceFileOf(prices);
+  if (!file) return null;
+  const listed = listedPrices(JSON.stringify(file));
+  if (!listed?.length) return null;
+  return {
+    readAt: 0,
+    prices: listed.map((price) => ({ price, firstReadAt: 0, lastReadAt: 0 })),
+  };
 }
 
 /**

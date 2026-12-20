@@ -1,7 +1,9 @@
 // What the catalog exports besides its providers (index.ts, which generate.ts writes).
 export type {
+  ListedPricesManifest,
   PlansManifest,
   PricesManifest,
+  RatePricesManifest,
   ProviderManifest,
   RunnersManifest,
 } from "./schema/schema.ts";
@@ -24,3 +26,4 @@ export {
   vcpusIn,
 } from "./types.ts";
 export { isNamespaceProfile, type NamespaceShape, namespaceUnits } from "./namespace/labels.ts";
+export { bookPricesOf, type CatalogBookPrice, priceFileOf, ratesOf } from "./prices.ts";

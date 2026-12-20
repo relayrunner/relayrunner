@@ -280,6 +280,7 @@ export {
   pricesAt,
   type StoredPrice,
   type StoredPriceFile,
+  catalogPriceFile,
   withListedPrices,
   priceFileExample,
   priceFileSource,

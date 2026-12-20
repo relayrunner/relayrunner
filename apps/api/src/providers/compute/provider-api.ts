@@ -11,6 +11,7 @@
 // (src/receipts.ts). Both call the provider through its adapter (src/providers/compute/adapters.ts);
 // the HTTP calls themselves are providerApiAdapter (providers/adapter/provider-api.ts).
 import {
+  catalogPriceFile,
   cheapestFit,
   type MachinePrice,
   machinePricesOf,
@@ -163,8 +164,10 @@ export interface LeaseShape {
 
 /**
  * The listed price a lease asking for `want` gets: the cheapest machine the provider's price file
- * listed at `at` (as the daily check stored it) that fits. `misfit` when none fits; null when the
- * provider has no stored version 2 file.
+ * listed at `at` (as the daily check stored it) that fits. A provider with no stored version 2 file
+ * (none, a version 1 file, or one that can't be read) is priced from our own copy of its file
+ * (catalogPriceFile) instead. A file of its own wins outright: when it lists nothing that fits, our
+ * copy doesn't fill in. `misfit` when none fits; null when there's no file of either kind.
  */
 export async function providerLeasePrice(
   db: Db,
@@ -172,7 +175,8 @@ export async function providerLeasePrice(
   want: LeaseShape,
   at: number,
 ): Promise<{ price: MachinePrice } | { misfit: true } | null> {
-  const file = (await readStoredPriceFiles(db, provider)).get(provider);
+  const file =
+    (await readStoredPriceFiles(db, provider)).get(provider) ?? catalogPriceFile(provider);
   if (!file) return null;
   const price = cheapestFit(machinePricesOf(pricesAt(file.prices, file.readAt, at)), want);
   return price ? { price } : { misfit: true };

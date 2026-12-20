@@ -88,6 +88,41 @@ describe("Provider API leases", () => {
     expect(await providerLeasePrice(db, "mock", want, Date.now())).toBe(null);
   });
 
+  test("price from our own copy of the file when the provider publishes no version 2 file", async () => {
+    // Boat publishes no price file: its leases are priced from providers/catalog/boat/prices.json.
+    const boat = await providerLeasePrice(db, "boat", want, Date.now());
+    expect(boat && "price" in boat && boat.price).toMatchObject({
+      key: "linux-x64-2cpu-4gib",
+      priceUsd: "0.00175",
+    });
+    // Groundbox's file is version 1, which prices no machine, so our copy stands in for it.
+    await sync(
+      "groundbox",
+      {
+        version: 1,
+        prices: [{ rate: "groundbox-2vcpu", per: "runner", usd_per_minute: "0.0035" }],
+      },
+      day("2026-12-18"),
+    );
+    const groundbox = await providerLeasePrice(
+      db,
+      "groundbox",
+      { ...want, memoryGib: 8 },
+      day("2026-12-19").getTime(),
+    );
+    expect(groundbox && "price" in groundbox && groundbox.price.priceUsd).toBe("0.0035");
+  });
+
+  test("a version 2 file of the provider's own wins over our copy, even when nothing fits", async () => {
+    await sync("groundbox", { version: 2, prices: [price(2, "0.001")] }, day("2026-12-18"));
+    const at = day("2026-12-19").getTime();
+    const two = await providerLeasePrice(db, "groundbox", { ...want, memoryGib: 8 }, at);
+    expect(two && "price" in two && two.price.priceUsd).toBe("0.001");
+    expect(await providerLeasePrice(db, "groundbox", { ...want, cpus: 4 }, at)).toEqual({
+      misfit: true,
+    });
+  });
+
   test("read the file's api block as the check stored it, and keep it through a failed read", async () => {
     expect(await providerApiTerms(db, "mock")).toBe(null);
     await sync(

@@ -6,15 +6,15 @@ A folder is a runner cloud (jobs reach it by its `runs-on` labels, `routing` in 
 
 ## A provider's folder
 
-| File            | What it holds                                                                                                                                   | Kind     |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
-| `provider.json` | Name, summary, links, setup, how its labels start, its GitHub App's slug, which repos it skips, and a billing connection if it has one.         | Manifest |
-| `runners.json`  | Every runner it sells (the Machine prices grid), the label RelayRunner answers for each size when a job asks for a shape, and its 2 vCPU quote. | Manifest |
-| `prices.json`   | Its rates, and list prices for each (`usd` a minute or `usdPerHour`), dated from the day they took effect. A change is a new row. Optional.     | Manifest |
-| `plans.json`    | The plans it sells for GitHub Actions: fee, what's included, limits, free minutes, trial. Optional.                                             | Manifest |
-| `labels.ts`     | How a runs-on label turns into a rate and size. Code, because labels have images and bare names a list can't hold.                              | Code     |
-| `price-page.ts` | How the daily price check reads its pricing page, for a provider that doesn't publish a price file. Optional.                                   | Code     |
-| `adapter.ts`    | How RelayRunner starts, watches, cancels and reads usage for a runner (the [adapter interface](../adapter)). Only for compute providers.        | Code     |
+| File            | What it holds                                                                                                                                                                                                                                                          | Kind     |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| `provider.json` | Name, summary, links, setup, how its labels start, its GitHub App's slug, which repos it skips, and a billing connection if it has one.                                                                                                                                | Manifest |
+| `runners.json`  | Every runner it sells (the Machine prices grid), the label RelayRunner answers for each size when a job asks for a shape, and its 2 vCPU quote.                                                                                                                        | Manifest |
+| `prices.json`   | Its list prices, dated from the day each took effect. Either by rate (`rates`, then `usd` a minute or `usdPerHour`), or as our own version 2 price file (`version: 2`, a machine `shape` for each price, plus the book `rate` it is). A change is a new row. Optional. | Manifest |
+| `plans.json`    | The plans it sells for GitHub Actions: fee, what's included, limits, free minutes, trial. Optional.                                                                                                                                                                    | Manifest |
+| `labels.ts`     | How a runs-on label turns into a rate and size. Code, because labels have images and bare names a list can't hold.                                                                                                                                                     | Code     |
+| `price-page.ts` | How the daily price check reads its pricing page, for a provider that doesn't publish a price file. Optional.                                                                                                                                                          | Code     |
+| `adapter.ts`    | How RelayRunner starts, watches, cancels and reads usage for a runner (the [adapter interface](../adapter)). Only for compute providers.                                                                                                                               | Code     |
 
 `runners.json` and `labels.ts` are for runner clouds, and a folder without `routing` has neither.
 
@@ -42,3 +42,5 @@ The apps pick the provider up from there: `PROVIDER_IDS`, `HOSTED_PROVIDER_IDS`,
 ## Fixing a price
 
 Add a row to the provider's `prices.json` with the new price and the day it takes effect in `from`. Don't edit the old row: jobs that ran before that day are still priced at it. A provider that publishes its own [price file](https://relayrunner.dev/docs/providers/publish-prices) doesn't need this. RelayRunner reads theirs each day, and these rows are only the fallback.
+
+A `prices.json` written as a version 2 price file is our own copy of the provider's file. A Provider API lease (a provider with an `adapter.ts`) needs one, because a lease is priced by machine shape and a rate has no shape. It stands in whenever the provider has no version 2 file of its own in force: no file, a version 1 file, or one that can't be read. When the provider's own version 2 file is in force, that file wins outright, and our copy doesn't fill in a machine it leaves out.

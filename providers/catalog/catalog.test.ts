@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { BILLING_IDS, CATALOG, CATALOG_IDS } from "./index.ts";
-import { MANIFESTS } from "./schema/schema.ts";
+import { ratesOf } from "./prices.ts";
+import { type ListedPricesManifest, MANIFESTS, type RatePricesManifest } from "./schema/schema.ts";
 import { ADAPTERS } from "./adapters.ts";
 import { adapterFolders, folders as providerFolders, outputs, runnerClouds } from "./generate.ts";
 
@@ -71,12 +72,28 @@ describe.each(CATALOG_IDS)("%s", (id) => {
   const entry = CATALOG[id];
 
   const { prices: listed } = entry;
-  test.runIf(listed)("every rate has a price, and every price a rate", () => {
-    const { rates, prices } = listed!;
-    expect(new Set(prices.map((price) => price.rate))).toEqual(new Set(Object.keys(rates)));
-    for (const price of prices)
-      if (price.forVcpus) expect(rates[price.rate], price.rate).toBe("vcpu");
-  });
+  test.runIf(listed && !("version" in listed))(
+    "every rate has a price, and every price a rate",
+    () => {
+      const { rates, prices } = listed as RatePricesManifest;
+      expect(new Set(prices.map((price) => price.rate))).toEqual(new Set(Object.keys(rates)));
+      for (const price of prices)
+        if (price.forVcpus) expect(rates[price.rate], price.rate).toBe("vcpu");
+    },
+  );
+
+  test.runIf(listed && "version" in listed)(
+    "each rate's prices in its copy are for one machine",
+    () => {
+      const { prices } = listed as ListedPricesManifest;
+      const keys = new Map<string, string>();
+      for (const price of prices) {
+        const machine = JSON.stringify([price.shape, price.tier ?? null]);
+        expect(keys.get(price.rate) ?? machine, price.rate).toBe(machine);
+        keys.set(price.rate, machine);
+      }
+    },
+  );
 
   const { grid = [], auto, quote } = entry.runners;
   const labels = [
@@ -89,7 +106,7 @@ describe.each(CATALOG_IDS)("%s", (id) => {
     for (const label of labels) {
       const rate = entry.labels.rate(label);
       expect(rate, label).not.toBeNull();
-      expect(Object.keys(listed!.rates), label).toContain(rate!.rate);
+      expect(Object.keys(ratesOf(listed!)), label).toContain(rate!.rate);
     }
   });
 
