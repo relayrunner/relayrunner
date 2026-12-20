@@ -1,6 +1,6 @@
 // The book from what the daily check stored prices every rate and every runs-on label exactly as the
-// book from the code did, on every day since prices started counting. runner-labels.json is the
-// provider labels jobs ran on in production through Dec 20, 2026, less ones that name a customer.
+// book from the code did, on every day since prices started counting. fixtures/prod-runs-on-labels.json
+// (test data only) holds the provider labels jobs ran on in production through Dec 20, 2026, less ones that name a customer.
 import {
   BASE_BOOK,
   catalogListedPrices,
@@ -18,7 +18,7 @@ import { createDb } from "../../db/index.ts";
 import { createTestEnv } from "../../testing.ts";
 import { checkPrices } from "./price-check.ts";
 import { forgetPriceBook, readPriceBook } from "./prices.ts";
-import LABELS from "./runner-labels.json" with { type: "json" };
+import LABELS from "./fixtures/prod-runs-on-labels.json" with { type: "json" };
 
 const env = await createTestEnv();
 const db = createDb(env.DB);
