@@ -76,7 +76,7 @@ describe.each(CATALOG_IDS)("%s", (id) => {
     const { prices } = listed!;
     const keys = new Map<string, string>();
     for (const price of prices) {
-      const machine = JSON.stringify([price.shape, price.tier ?? null]);
+      const machine = JSON.stringify([price.item, price.shape, price.tier ?? null]);
       expect(keys.get(price.rate) ?? machine, price.rate).toBe(machine);
       keys.set(price.rate, machine);
     }

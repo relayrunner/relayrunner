@@ -7,7 +7,7 @@
       "item": "machine",
       "basis": "fixed",
       "unit": "machine_minute",
-      "price_usd": "0.0006666667",
+      "price_usd": "0.000666666667",
       "shape": {
         "os": "linux",
         "arch": "x64",
@@ -24,7 +24,7 @@
       "item": "machine",
       "basis": "fixed",
       "unit": "machine_minute",
-      "price_usd": "0.0013333333",
+      "price_usd": "0.001333333333",
       "shape": {
         "os": "linux",
         "arch": "x64",
@@ -41,7 +41,7 @@
       "item": "machine",
       "basis": "fixed",
       "unit": "machine_minute",
-      "price_usd": "0.0026666667",
+      "price_usd": "0.002666666667",
       "shape": {
         "os": "linux",
         "arch": "x64",
@@ -58,7 +58,7 @@
       "item": "machine",
       "basis": "fixed",
       "unit": "machine_minute",
-      "price_usd": "0.0053333333",
+      "price_usd": "0.005333333333",
       "shape": {
         "os": "linux",
         "arch": "x64",

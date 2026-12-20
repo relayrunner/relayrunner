@@ -7,7 +7,7 @@
       "item": "machine",
       "basis": "fixed",
       "unit": "machine_minute",
-      "price_usd": "0.0002833333",
+      "price_usd": "0.000283333333",
       "shape": {
         "os": "linux",
         "arch": "x64",
@@ -24,7 +24,7 @@
       "item": "machine",
       "basis": "fixed",
       "unit": "machine_minute",
-      "price_usd": "0.0005666667",
+      "price_usd": "0.000566666667",
       "shape": {
         "os": "linux",
         "arch": "x64",
@@ -41,7 +41,7 @@
       "item": "machine",
       "basis": "fixed",
       "unit": "machine_minute",
-      "price_usd": "0.0011333333",
+      "price_usd": "0.001133333333",
       "shape": {
         "os": "linux",
         "arch": "x64",
@@ -58,7 +58,7 @@
       "item": "machine",
       "basis": "fixed",
       "unit": "machine_minute",
-      "price_usd": "0.0022666667",
+      "price_usd": "0.002266666667",
       "shape": {
         "os": "linux",
         "arch": "x64",
@@ -75,7 +75,7 @@
       "item": "machine",
       "basis": "fixed",
       "unit": "machine_minute",
-      "price_usd": "0.0045333333",
+      "price_usd": "0.004533333333",
       "shape": {
         "os": "linux",
         "arch": "x64",

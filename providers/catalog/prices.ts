@@ -28,7 +28,8 @@ export const ratesOf = (prices: PricesManifest): Record<string, "vcpu" | "runner
 export const bookPricesOf = (prices: PricesManifest): CatalogBookPrice[] =>
   prices.prices.map(({ rate, price_usd, unit, from }) => ({
     rate,
-    usd: (Number(price_usd) * 60) / UNIT_SECONDS[unit],
+    // A minute's price as written, so 0.015 stays 0.015 rather than (0.015 * 60) / 60.
+    usd: UNIT_SECONDS[unit] === 60 ? Number(price_usd) : Number(price_usd) * 60,
     from,
   }));
 

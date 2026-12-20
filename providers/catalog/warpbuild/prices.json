@@ -49,7 +49,7 @@
       "item": "cpu",
       "basis": "fixed",
       "unit": "vcpu_minute",
-      "price_usd": "0.0133333333",
+      "price_usd": "0.013333333333",
       "shape": {
         "os": "linux",
         "arch": "arm64"
@@ -149,7 +149,7 @@
       "item": "cpu",
       "basis": "fixed",
       "unit": "vcpu_minute",
-      "price_usd": "0.0133333333",
+      "price_usd": "0.013333333333",
       "shape": {
         "os": "macos",
         "arch": "arm64"
