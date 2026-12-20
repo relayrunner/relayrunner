@@ -7,7 +7,7 @@ import { HostedRunnersTable, type ProviderMethodsState } from "@/components/host
 import { useQuery } from "@tanstack/react-query";
 import { WalletIcon } from "lucide-react";
 import { USAGE_METHODS } from "@relayrunner/providers/catalog";
-import { formatMicros, readBalance } from "@/lib/balance";
+import { balanceQuery, balanceText } from "@/lib/usage-methods";
 import { OptionPicker, TimeRangePicker } from "@/components/range-picker";
 import { Legend, StackedBars, useSeriesPick } from "@/components/stacked-bars";
 import { useHistoryDrill } from "@/lib/history-link";
@@ -117,11 +117,7 @@ function ProvidersPage() {
   const modalOn = useFlag("provider-modal");
   const apiOn = useFlag("provider-api");
   // Members can't read the balance: then the Balance chips stay unset and the heading shows none.
-  const { data: balance } = useQuery({
-    queryKey: ["balance"],
-    queryFn: () => readBalance().catch(() => null),
-    enabled: apiOn,
-  });
+  const { data: balance } = useQuery({ ...balanceQuery, enabled: apiOn });
   const funded = (balance?.balanceMicros ?? 0) > 0;
   const methods = apiOn
     ? (id: string): ProviderMethodsState => {
@@ -180,7 +176,7 @@ function ProvidersPage() {
                   <WalletIcon aria-hidden className="size-4" />
                   Balance
                   <span className="font-mono text-foreground tabular-nums">
-                    {formatMicros(Math.floor(balance.balanceMicros / 10_000) * 10_000)}
+                    {balanceText(balance.balanceMicros)}
                   </span>
                 </span>
                 <Link to="/billing" className="text-foreground underline-offset-4 hover:underline">

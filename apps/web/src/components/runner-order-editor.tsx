@@ -7,6 +7,8 @@ import {
   useSensors,
   type DragEndEvent,
 } from "@dnd-kit/core";
+import { stepMethod, USAGE_METHODS, type UsageMethod } from "@relayrunner/providers/catalog";
+import { METHOD_LABELS } from "@/lib/usage-methods";
 import {
   SortableContext,
   arrayMove,
@@ -120,6 +122,7 @@ export function RunnerOrderEditor({
   lowBalance = [],
   installedApps = null,
   spend = null,
+  methods = false,
   above = null,
   below = null,
   aside = null,
@@ -157,6 +160,8 @@ export function RunnerOrderEditor({
    * prices, or null when it couldn't be read (those steps then show no spend).
    */
   spend?: ProviderSpend | null;
+  /** Under each provider step, the usage method it runs through (behind `provider-api`). */
+  methods?: boolean;
   /** Over the order and the aside: which order it is. */
   above?: ReactNode;
   /** Under the order, in its column: the page's jobs. */
@@ -298,6 +303,7 @@ export function RunnerOrderEditor({
                       freeMinutes={freeMinutes}
                       tokenRejected={rejectedTokens.includes(step.key)}
                       balanceLow={lowBalance.includes(step.key)}
+                      method={methods ? shownMethod(step.key) : null}
                       spend={spend}
                       appMissing={appMissing(step.key, installedApps)}
                       onChange={(next) =>
@@ -652,6 +658,7 @@ function StepRow({
   tokenRejected,
   balanceLow,
   spend,
+  method,
   appMissing,
   onChange,
   onResetSpend,
@@ -680,6 +687,8 @@ function StepRow({
   tokenRejected: boolean;
   /** A partner provider whose runner the workspace's balance can't cover, so the Router skips it. */
   balanceLow: boolean;
+  /** The usage method the step runs its provider through, or null for none to show. */
+  method: UsageMethod | null;
   spend: ProviderSpend | null;
   /** A hosted provider whose GitHub App the org doesn't have, so its runners never start. */
   appMissing: boolean;
@@ -750,7 +759,10 @@ function StepRow({
         <div className={cn("flex min-w-0 items-center gap-2.5", step.skipped && "opacity-60")}>
           <ProviderMark provider={step.key} />
           <div className="grid min-w-0">
-            <h2 className="truncate text-sm font-medium">{label}</h2>
+            <div className="flex min-w-0 items-baseline gap-2">
+              <h2 className="truncate text-sm font-medium">{label}</h2>
+              {method && <StepMethod method={method} />}
+            </div>
             {verdict?.state === "next" ? (
               <span className="text-[11.5px] whitespace-nowrap text-go">Next job</span>
             ) : skip !== null ? (
@@ -866,6 +878,29 @@ function StepRow({
         </div>
       )}
     </li>
+  );
+}
+
+/**
+ * The usage method a step runs through, worth naming: a provider used only by subscription is
+ * the usual case and says nothing, so it shows none.
+ */
+function shownMethod(key: string): UsageMethod | null {
+  const method = stepMethod(key);
+  if (!method) return null;
+  const { methods } = providerInfo(key);
+  const others = USAGE_METHODS.some((m) => m !== method && methods[m] === true);
+  return method === "subscription" && !others ? null : method;
+}
+
+/** Beside a provider step's name: how the Router pays for its jobs there. */
+function StepMethod({ method }: { method: UsageMethod }) {
+  const { label, icon: Icon } = METHOD_LABELS[method];
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1 text-[11.5px] text-muted-foreground">
+      <Icon aria-hidden className="size-3" />
+      {label}
+    </span>
   );
 }
 

@@ -17,7 +17,7 @@ import {
 } from "@relayrunner/providers/runner-table";
 import { Link } from "@tanstack/react-router";
 import type { UsageMethod } from "@relayrunner/providers/catalog";
-import { ArrowUpRightIcon, CheckIcon, KeyRoundIcon, TicketIcon, WalletIcon } from "lucide-react";
+import { ArrowUpRightIcon, CheckIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { ProviderMark } from "@/components/providers";
 import { TrustSeal } from "@/components/provider-trust";
@@ -34,6 +34,7 @@ import {
 } from "@/components/ui/table";
 import { isKnownProvider, providerInfo } from "@/lib/provider-catalog";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { METHOD_LABELS, METHOD_ORDER } from "@/lib/usage-methods";
 import { cn } from "@/lib/utils";
 
 const PLATFORM_OPTIONS = TABLE_PLATFORMS.map((p) => ({ value: p.id, label: p.label }));
@@ -326,15 +327,6 @@ function ConnectButton({ id }: { id: string }) {
   );
 }
 
-const METHOD_CHIPS: Record<UsageMethod, { label: string; icon: typeof WalletIcon }> = {
-  subscription: { label: "Subscription", icon: TicketIcon },
-  byok: { label: "Your key", icon: KeyRoundIcon },
-  balance: { label: "Balance", icon: WalletIcon },
-};
-
-// Subscription, then your key, then the balance: the order the Router tries them in.
-const CHIP_ORDER: UsageMethod[] = ["subscription", "byok", "balance"];
-
 /**
  * The methods switched on for a provider, in full when set up and faded when not. Subscription's
  * hover has the provider's cheapest plan and what it includes.
@@ -348,8 +340,8 @@ function MethodChips({
 }) {
   return (
     <span className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] sm:pl-6">
-      {CHIP_ORDER.filter((m) => state.on.includes(m)).map((m) => {
-        const { label, icon: Icon } = METHOD_CHIPS[m];
+      {METHOD_ORDER.filter((m) => state.on.includes(m)).map((m) => {
+        const { label, icon: Icon } = METHOD_LABELS[m];
         const set = state.set.includes(m);
         const word = (
           <span

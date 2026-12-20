@@ -1,5 +1,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { RAIL_HEADING, RAIL_LINE } from "@/components/rail-text";
+import { balanceQuery, balanceText } from "@/lib/usage-methods";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { RotateCwIcon, Settings2Icon, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RunnerLink } from "@/components/runner-link";
@@ -125,10 +127,8 @@ function RouterPage() {
   const editable = canManage(current.role);
   // Partner providers the balance can't cover, so their steps warn. Only owners and admins can
   // read the balance.
-  const lowBalance = useQuery({
-    ...lowBalanceQuery,
-    enabled: useFlag("provider-api") && editable,
-  }).data;
+  const apiOn = useFlag("provider-api");
+  const lowBalance = useQuery({ ...lowBalanceQuery, enabled: apiOn && editable }).data;
   // With `?repo=`, that repo's order: its own or the workspace's it follows. Its pushers can change
   // it too, and the first save gives it its own. Another repo's loads with the last one still up.
   const { workspaceOrder } = loaded;
@@ -239,6 +239,7 @@ function RouterPage() {
             lowBalance={lowBalance}
             installedApps={installedApps}
             spend={loaded.spend}
+            methods={apiOn}
             above={
               (repoNames.length > 0 || routerConfigs.length > 0 || editable) && (
                 <RepoOrderScope
@@ -282,6 +283,7 @@ function RouterPage() {
                   <UnroutableCard workspaceId={current.workspace.id} />
                 </SectionBoundary>
                 <SetupCard progress={progress} onRoute={() => setRouteStart({ repoId: null })} />
+                {apiOn && editable && <BalanceCard />}
               </div>
             }
           />
@@ -322,6 +324,23 @@ function RouterPage() {
           </div>
         </SheetContent>
       </Sheet>
+    </section>
+  );
+}
+
+/** In the rail: the balance that pays for Balance steps, and where to add to it. */
+function BalanceCard() {
+  const { data: balance } = useQuery(balanceQuery);
+  if (!balance) return null;
+  return (
+    <section aria-label="Balance" className="grid gap-1.5">
+      <h2 className={RAIL_HEADING}>Balance</h2>
+      <p className={RAIL_LINE}>
+        <span className="truncate">{balanceText(balance.balanceMicros)}</span>
+        <Link to="/billing" className="text-sm text-go hover:text-go-hover">
+          Add funds
+        </Link>
+      </p>
     </section>
   );
 }
