@@ -1162,6 +1162,9 @@ export async function decideRoute(
           if (step.balance) {
             const picked = await leased();
             if (picked) return picked;
+            // An empty balance keeps the app's reason: most workspaces have never funded one.
+            if (skipped.at(-1)?.refused?.outcome === "balance_low")
+              skipped[skipped.length - 1] = { key, reason: "provider_no_access", access: cannot };
           } else skipped.push({ key, reason: "provider_no_access", access: cannot });
           continue;
         }
