@@ -4,7 +4,7 @@
 // field out of place and the whole file is ignored, so a broken file never applies half its prices.
 // The docs page "Publish your prices" (apps/site) describes it for providers.
 import type { ProviderId } from "./index.ts";
-import { found } from "@relayrunner/provider-catalog";
+import { CATALOG, found, isCatalogId, priceFileOf } from "@relayrunner/provider-catalog";
 import type { FoundPrice, PriceSource } from "./price-sources.ts";
 import {
   dayMs,
@@ -519,7 +519,30 @@ export function listedLabelRate(
 export interface StoredPriceFile {
   readAt: number;
   prices: StoredPrice[];
+  /**
+   * Whose file the last read was: the provider's own, or our copy of it (catalogListedPrices),
+   * which the check stores for a provider that publishes no version 2 file of its own.
+   */
+  source: PriceFileSource;
 }
+
+/** Whose price file a stored read came from: the provider's own, or our copy in the catalog. */
+export type PriceFileSource = "provider" | "catalog";
+
+/**
+ * The prices our own copy of a provider's price file lists (its prices.json, a version 2 price
+ * file), as the daily check reads them for a provider that publishes no version 2 file of its own
+ * (none, a version 1 file, or one that can't be read). Null when it has no prices.json.
+ */
+export function catalogListedPrices(provider: string): ListedPrice[] | null {
+  const prices = isCatalogId(provider) ? CATALOG[provider].prices : undefined;
+  if (!prices) return null;
+  return listedPrices(JSON.stringify(priceFileOf(prices)));
+}
+
+/** Where our copy of a provider's price file lives, as the check names it in a finding. */
+export const catalogPriceFileUrl = (provider: string) =>
+  `providers/catalog/${provider}/prices.json`;
 
 /**
  * A provider's stored price file as the provider pages show prices: each machine its last read

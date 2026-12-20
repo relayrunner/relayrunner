@@ -1,12 +1,24 @@
 {
   "$schema": "../schema/prices.json",
-  "rates": {
-    "linux": "vcpu"
-  },
+  "version": 2,
   "prices": [
     {
       "rate": "linux",
-      "usd": 0.001,
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.001",
+      "shape": {
+        "os": "linux",
+        "arch": "x64"
+      },
+      "labels": [
+        "checklane-16vcpu-ubuntu-2404",
+        "checklane-2vcpu",
+        "checklane-2vcpu-ubuntu-2404",
+        "checklane-4vcpu-ubuntu-2404",
+        "checklane-8vcpu-ubuntu-2404"
+      ],
       "from": "2026-11-29",
       "source": "https://checklane.sh/docs/billing",
       "note": "Every size, billed per second."

@@ -1083,8 +1083,15 @@
     {
       "idx": 154,
       "version": "6",
-      "when": 1798329600001,
-      "tag": "20261227010000_rollup_usage_sent",
+      "when": 1798416000000,
+      "tag": "20261228000000_price_check_source",
+      "breakpoints": true
+    },
+    {
+      "idx": 155,
+      "version": "6",
+      "when": 1798416000001,
+      "tag": "20261228010000_rollup_usage_sent",
       "breakpoints": true
     }
   ]

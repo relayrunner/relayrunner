@@ -106,7 +106,7 @@ export const adminPriceRoutes = new Hono<AppEnv>()
         ),
       db.select().from(schema.priceCheck).orderBy(asc(schema.priceCheck.provider)),
       allRates(c),
-      readStoredPriceFiles(db),
+      readStoredPriceFiles(db, undefined, { withCopies: true }),
     ]);
     const now = Date.now();
     const rates: AdminRate[] = priced.map(({ provider, rate, per }) => ({

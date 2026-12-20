@@ -1,25 +1,47 @@
 {
   "$schema": "../schema/prices.json",
-  "rates": {
-    "linux": "vcpu",
-    "memory": "vcpu"
-  },
+  "version": 2,
   "prices": [
     {
       "rate": "linux",
-      "usd": 0.002,
-      "forVcpus": 2,
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.001",
+      "shape": {
+        "os": "linux",
+        "arch": "x64"
+      },
+      "labels": [
+        "berrybox-16vcpu-ubuntu-2404",
+        "berrybox-2vcpu-ubuntu-2404",
+        "berrybox-4vcpu-ubuntu-2404",
+        "berrybox-8vcpu-ubuntu-2404"
+      ],
       "from": "2026-11-17",
       "source": "https://docs.berrybox.io/docs/teams-and-billing/billing",
-      "note": "4 GiB a vCPU."
+      "note": "4 GiB a vCPU. Listed as $0.002 a minute for a 2 vCPU runner."
     },
     {
       "rate": "memory",
-      "usd": 0.003,
-      "forVcpus": 2,
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.0015",
+      "shape": {
+        "os": "linux",
+        "arch": "x64"
+      },
+      "tier": "memory",
+      "labels": [
+        "berrybox-memory-16vcpu-ubuntu-2404",
+        "berrybox-memory-2vcpu-ubuntu-2404",
+        "berrybox-memory-4vcpu-ubuntu-2404",
+        "berrybox-memory-8vcpu-ubuntu-2404"
+      ],
       "from": "2026-11-17",
       "source": "https://docs.berrybox.io/docs/teams-and-billing/billing",
-      "note": "Memory-heavy, 8 GiB a vCPU."
+      "note": "Memory-heavy, 8 GiB a vCPU. Listed as $0.003 a minute for a 2 vCPU runner."
     }
   ]
 }

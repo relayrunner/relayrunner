@@ -1,34 +1,64 @@
 {
   "$schema": "../schema/prices.json",
-  "rates": {
-    "linux": "vcpu",
-    "arm": "vcpu",
-    "windows": "vcpu",
-    "macos": "vcpu"
-  },
+  "version": 2,
   "prices": [
     {
       "rate": "linux",
-      "usd": 0.0015,
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.0015",
+      "shape": {
+        "os": "linux",
+        "arch": "x64"
+      },
+      "labels": [
+        "nscloud-ubuntu-24.04-amd64-16x64",
+        "nscloud-ubuntu-24.04-amd64-2x8",
+        "nscloud-ubuntu-24.04-amd64-32x128",
+        "nscloud-ubuntu-24.04-amd64-4x16",
+        "nscloud-ubuntu-24.04-amd64-8x32"
+      ],
       "from": "2026-12-16",
       "source": "https://namespace.so/pricing",
       "note": "Per unit minute on the pay-as-you-go plan (a third less inside a paid plan's minutes). Windows is 2 units, macOS 10."
     },
     {
       "rate": "arm",
-      "usd": 0.0015,
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.0015",
+      "shape": {
+        "os": "linux",
+        "arch": "arm64"
+      },
       "from": "2026-12-16",
       "source": "https://namespace.so/pricing"
     },
     {
       "rate": "windows",
-      "usd": 0.003,
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.003",
+      "shape": {
+        "os": "windows",
+        "arch": "x64"
+      },
       "from": "2026-12-16",
       "source": "https://namespace.so/pricing"
     },
     {
       "rate": "macos",
-      "usd": 0.015,
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.015",
+      "shape": {
+        "os": "macos",
+        "arch": "arm64"
+      },
       "from": "2026-12-16",
       "source": "https://namespace.so/pricing"
     }

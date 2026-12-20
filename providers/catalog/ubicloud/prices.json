@@ -1,44 +1,111 @@
 {
   "$schema": "../schema/prices.json",
-  "rates": {
-    "standard": "vcpu",
-    "premium": "vcpu"
-  },
+  "version": 2,
   "prices": [
     {
       "rate": "standard",
-      "usd": 0.0008,
-      "forVcpus": 2,
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.0004",
+      "shape": {
+        "os": "linux",
+        "arch": "arm64"
+      },
+      "labels": [
+        "ubicloud-standard-16-arm",
+        "ubicloud-standard-2-arm",
+        "ubicloud-standard-30-arm",
+        "ubicloud-standard-4-arm",
+        "ubicloud-standard-8-arm"
+      ],
       "from": "2023-01-01",
-      "source": "https://github.com/ubicloud/ubicloud/blob/main/config/billing_rates/github.yml"
+      "source": "https://github.com/ubicloud/ubicloud/blob/main/config/billing_rates/github.yml",
+      "note": "Listed as $0.0008 a minute for a 2 vCPU runner."
     },
     {
       "rate": "standard",
-      "usd": 0.001,
-      "forVcpus": 2,
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.0005",
+      "shape": {
+        "os": "linux",
+        "arch": "arm64"
+      },
+      "labels": [
+        "ubicloud-standard-16-arm",
+        "ubicloud-standard-2-arm",
+        "ubicloud-standard-30-arm",
+        "ubicloud-standard-4-arm",
+        "ubicloud-standard-8-arm"
+      ],
       "from": "2026-05-01",
-      "source": "https://github.com/ubicloud/ubicloud/blob/main/config/billing_rates/github.yml"
+      "source": "https://github.com/ubicloud/ubicloud/blob/main/config/billing_rates/github.yml",
+      "note": "Listed as $0.001 a minute for a 2 vCPU runner."
     },
     {
       "rate": "standard",
-      "usd": 0.00125,
-      "forVcpus": 2,
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.000625",
+      "shape": {
+        "os": "linux",
+        "arch": "arm64"
+      },
+      "labels": [
+        "ubicloud-standard-16-arm",
+        "ubicloud-standard-2-arm",
+        "ubicloud-standard-30-arm",
+        "ubicloud-standard-4-arm",
+        "ubicloud-standard-8-arm"
+      ],
       "from": "2026-09-01",
-      "source": "https://github.com/ubicloud/ubicloud/blob/main/config/billing_rates/github.yml"
+      "source": "https://github.com/ubicloud/ubicloud/blob/main/config/billing_rates/github.yml",
+      "note": "Listed as $0.00125 a minute for a 2 vCPU runner."
     },
     {
       "rate": "premium",
-      "usd": 0.0016,
-      "forVcpus": 2,
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.0008",
+      "shape": {
+        "os": "linux",
+        "arch": "x64"
+      },
+      "labels": [
+        "ubicloud-standard-16",
+        "ubicloud-standard-2",
+        "ubicloud-standard-30",
+        "ubicloud-standard-4",
+        "ubicloud-standard-8"
+      ],
       "from": "2025-05-01",
-      "source": "https://github.com/ubicloud/ubicloud/blob/main/config/billing_rates/github.yml"
+      "source": "https://github.com/ubicloud/ubicloud/blob/main/config/billing_rates/github.yml",
+      "note": "Listed as $0.0016 a minute for a 2 vCPU runner."
     },
     {
       "rate": "premium",
-      "usd": 0.002,
-      "forVcpus": 2,
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.001",
+      "shape": {
+        "os": "linux",
+        "arch": "x64"
+      },
+      "labels": [
+        "ubicloud-standard-16",
+        "ubicloud-standard-2",
+        "ubicloud-standard-30",
+        "ubicloud-standard-4",
+        "ubicloud-standard-8"
+      ],
       "from": "2026-09-01",
-      "source": "https://github.com/ubicloud/ubicloud/blob/main/config/billing_rates/github.yml"
+      "source": "https://github.com/ubicloud/ubicloud/blob/main/config/billing_rates/github.yml",
+      "note": "Listed as $0.002 a minute for a 2 vCPU runner."
     }
   ]
 }
