@@ -1,56 +1,122 @@
 {
   "$schema": "../schema/prices.json",
-  "rates": {
-    "instabox-small": "runner",
-    "instabox-medium": "runner",
-    "instabox-large": "runner",
-    "instabox-xlarge": "runner",
-    "instabox-2xlarge": "runner",
-    "instabox-macos": "runner",
-    "instabox-macos-large": "runner"
-  },
+  "version": 2,
   "prices": [
     {
       "rate": "instabox-small",
-      "usdPerHour": 0.017,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.000283333333",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 2,
+        "memory_gib": 4
+      },
+      "labels": ["instabox-small"],
       "from": "2026-11-17",
       "source": "https://instabox.sh/docs/account/pricing",
-      "note": "$0.004 per vCPU-hour plus $0.00225 per GiB-hour."
+      "note": "$0.004 per vCPU-hour plus $0.00225 per GiB-hour. List price $0.017 an hour."
     },
     {
       "rate": "instabox-medium",
-      "usdPerHour": 0.034,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.000566666667",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 4,
+        "memory_gib": 8
+      },
+      "labels": ["instabox-medium"],
       "from": "2026-11-17",
-      "source": "https://instabox.sh/docs/account/pricing"
+      "source": "https://instabox.sh/docs/account/pricing",
+      "note": "List price $0.034 an hour."
     },
     {
       "rate": "instabox-large",
-      "usdPerHour": 0.068,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.001133333333",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 8,
+        "memory_gib": 16
+      },
+      "labels": ["instabox-large"],
       "from": "2026-11-17",
-      "source": "https://instabox.sh/docs/account/pricing"
+      "source": "https://instabox.sh/docs/account/pricing",
+      "note": "List price $0.068 an hour."
     },
     {
       "rate": "instabox-xlarge",
-      "usdPerHour": 0.136,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.002266666667",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 16,
+        "memory_gib": 32
+      },
+      "labels": ["instabox-xlarge"],
       "from": "2026-11-17",
-      "source": "https://instabox.sh/docs/account/pricing"
+      "source": "https://instabox.sh/docs/account/pricing",
+      "note": "List price $0.136 an hour."
     },
     {
       "rate": "instabox-2xlarge",
-      "usdPerHour": 0.272,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.004533333333",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 32,
+        "memory_gib": 64
+      },
+      "labels": ["instabox-2xlarge"],
       "from": "2026-11-17",
-      "source": "https://instabox.sh/docs/account/pricing"
+      "source": "https://instabox.sh/docs/account/pricing",
+      "note": "List price $0.272 an hour."
     },
     {
       "rate": "instabox-macos",
-      "usd": 0.04,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.04",
+      "shape": {
+        "os": "macos",
+        "arch": "arm64",
+        "cpus": 6,
+        "memory_gib": 8
+      },
+      "labels": ["instabox-macos"],
       "from": "2026-12-08",
       "source": "https://instabox.sh/docs/use-cases/ci",
       "note": "M6 macOS CI jobs, per minute, billed per second with no Mac lease."
     },
     {
       "rate": "instabox-macos-large",
-      "usd": 0.08,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.08",
+      "shape": {
+        "os": "macos",
+        "arch": "arm64",
+        "cpus": 12,
+        "memory_gib": 16
+      },
+      "labels": ["instabox-macos-large"],
       "from": "2026-12-08",
       "source": "https://instabox.sh/docs/use-cases/ci"
     }

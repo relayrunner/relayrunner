@@ -174,10 +174,10 @@ export const ERRORS = {
     status: 502,
     message: "The provider's API didn't answer. Try again shortly.",
   },
-  PRICE_INVALID: { status: 400, message: "Check the price and date." },
-  PRICE_EXISTS: {
-    status: 409,
-    message: "That rate already has a price from that day. Remove it first to correct it.",
+  PRICE_NOT_HELD: {
+    status: 400,
+    message:
+      "Only a held price file read can be approved. To change this price, change our copy of the provider's prices in a pull request.",
   },
   TOKEN_STORAGE_UNAVAILABLE: {
     status: 503,

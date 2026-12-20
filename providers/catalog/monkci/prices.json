@@ -1,12 +1,24 @@
 {
   "$schema": "../schema/prices.json",
-  "rates": {
-    "linux": "vcpu"
-  },
+  "version": 2,
   "prices": [
     {
       "rate": "linux",
-      "usd": 0.002,
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.002",
+      "shape": {
+        "os": "linux",
+        "arch": "x64"
+      },
+      "labels": [
+        "monkci-ubuntu-24.04-16",
+        "monkci-ubuntu-24.04-2",
+        "monkci-ubuntu-24.04-32",
+        "monkci-ubuntu-24.04-4",
+        "monkci-ubuntu-24.04-8"
+      ],
       "from": "2026-11-17",
       "source": "https://monkci.com/pricing",
       "note": "Past the plan's minutes."

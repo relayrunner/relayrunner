@@ -53,18 +53,16 @@ A user delete also removes their sessions, GitHub sign-in and device codes, so a
 
 ## Runner prices
 
-`/admin/prices` lists each provider rate's prices by the day they took effect: the base list in code (`packages/providers/src/prices.ts`) and the rows operators add here (D1 `provider_price`). Jobs are priced at the rate on the day they ran, so a price change is a new row from its own day, never an edit. A new row applies to reports within a minute. To correct a mistake, remove the row and add it again. Operator session and Access, as above:
+`/admin/prices` lists each provider rate's prices by the day they took effect, from our copy of each provider's prices (`providers/catalog/<id>/prices.json`, plus GitHub's in `packages/providers/src/prices.ts`). Jobs are priced at the rate on the day they ran, so a price change is a new dated price in the copy, never an edit. Prices change only in a pull request to the copy: operators no longer add or remove rows here, and D1 `provider_price` prices nothing. Operator session and Access, as above:
 
-| Route                                | What it does                                                                                                       |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| `GET /api/admin/prices`              | Every rate, with today's price and its rows, oldest first.                                                         |
-| `POST /api/admin/prices`             | Adds `{ "provider", "rate", "usd", "from", "source" }`. `usd` is per vCPU or per runner, as the rate says. Logged. |
-| `DELETE /api/admin/prices/:id`       | Removes a row operators added. Logged.                                                                             |
-| `POST /api/admin/prices/:id/approve` | Adds a found price as a row, from the day it was found. Logged.                                                    |
-| `POST /api/admin/prices/:id/dismiss` | Turns a found price down. The check won't raise the same price again. Logged.                                      |
-| `POST /api/admin/prices/check`       | Runs the price check now.                                                                                          |
+| Route                                | What it does                                                                                           |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| `GET /api/admin/prices`              | Every rate, with today's price and its prices, oldest first, and what the check found.                 |
+| `POST /api/admin/prices/:id/approve` | Puts a price file read the 2x guard held in force. Any other finding answers `PRICE_NOT_HELD`. Logged. |
+| `POST /api/admin/prices/:id/dismiss` | Turns a found price down. The check won't raise the same price again. Logged.                          |
+| `POST /api/admin/prices/check`       | Runs the price check now.                                                                              |
 
-Once a day (06:30 UTC, its own cron in `wrangler.jsonc`) the API reads each provider's price page, listed with its parser in `packages/providers/src/price-sources.ts`. A price that differs from the one jobs are priced at is saved to D1 `price_finding`, which prices nothing until an operator approves it on `/admin/prices`. The check tells operators when it finds a change or when a page stops reading (a parser throws rather than guess when a page changes shape). A page that stops reading is reported once, with the URL it read, the error, when it last read and a link to that provider's Pricing page in the console. A hidden provider (a test cloud, or one still being set up) shows its error only in its console. Each page's last check and error are in D1 `price_check`.
+Once a day (06:30 UTC, its own cron in `wrangler.jsonc`) the API reads each provider's price page, listed with its parser in `packages/providers/src/price-sources.ts`, or the price file it publishes. A price a page or version 1 file shows that differs from ours is saved to D1 `price_finding` and raised once to operators. It prices nothing: to take it, change our copy in a pull request, or dismiss it. A version 2 file's prices are stored as read and price that provider's jobs, unless one moved more than 2x, which holds the read until an operator approves it here. The check tells operators when it finds a difference or when a page stops reading (a parser throws rather than guess when a page changes shape). A page that stops reading is reported once, with the URL it read, the error, when it last read and a link to that provider's Pricing page in the console. A hidden provider (a test cloud, or one still being set up) shows its error only in its console. Each page's last check and error are in D1 `price_check`.
 
 ## Webhook dead letters
 

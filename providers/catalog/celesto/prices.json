@@ -1,49 +1,108 @@
 {
   "$schema": "../schema/prices.json",
-  "rates": {
-    "celesto-micro": "runner",
-    "celesto-small": "runner",
-    "celesto-standard": "runner",
-    "celesto-memory": "runner",
-    "celesto-large": "runner",
-    "celesto-xl": "runner"
-  },
+  "version": 2,
   "prices": [
     {
       "rate": "celesto-micro",
-      "usdPerHour": 0.015,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.00025",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 1,
+        "memory_gib": 2
+      },
+      "labels": ["celesto-micro"],
       "from": "2026-11-17",
-      "source": "https://celesto.ai/pricing"
+      "source": "https://celesto.ai/pricing",
+      "note": "List price $0.015 an hour."
     },
     {
       "rate": "celesto-small",
-      "usdPerHour": 0.02,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.000333333333",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 1,
+        "memory_gib": 4
+      },
+      "labels": ["celesto-small"],
       "from": "2026-11-17",
-      "source": "https://celesto.ai/pricing"
+      "source": "https://celesto.ai/pricing",
+      "note": "List price $0.02 an hour."
     },
     {
       "rate": "celesto-standard",
-      "usdPerHour": 0.03,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.0005",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 2,
+        "memory_gib": 4
+      },
+      "labels": ["celesto-standard"],
       "from": "2026-11-17",
-      "source": "https://celesto.ai/pricing"
+      "source": "https://celesto.ai/pricing",
+      "note": "List price $0.03 an hour."
     },
     {
       "rate": "celesto-memory",
-      "usdPerHour": 0.04,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.000666666667",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 2,
+        "memory_gib": 8
+      },
+      "labels": ["celesto-memory"],
       "from": "2026-11-17",
-      "source": "https://celesto.ai/pricing"
+      "source": "https://celesto.ai/pricing",
+      "note": "List price $0.04 an hour."
     },
     {
       "rate": "celesto-large",
-      "usdPerHour": 0.08,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.001333333333",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 4,
+        "memory_gib": 16
+      },
+      "labels": ["celesto-large"],
       "from": "2026-11-17",
-      "source": "https://celesto.ai/pricing"
+      "source": "https://celesto.ai/pricing",
+      "note": "List price $0.08 an hour."
     },
     {
       "rate": "celesto-xl",
-      "usdPerHour": 0.16,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.002666666667",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 8,
+        "memory_gib": 32
+      },
+      "labels": ["celesto-xl"],
       "from": "2026-11-17",
-      "source": "https://celesto.ai/pricing"
+      "source": "https://celesto.ai/pricing",
+      "note": "List price $0.16 an hour."
     }
   ]
 }

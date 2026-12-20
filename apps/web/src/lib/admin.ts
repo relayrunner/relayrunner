@@ -8,7 +8,6 @@ import { api } from "@/lib/api";
 import type { Setup } from "@/lib/admin-setup";
 import type { WorkspaceRange } from "@/lib/admin-workspace";
 import type {
-  AdminPriceRow,
   AdminRate,
   DeletedWorkspace,
   PendingPrice,
@@ -112,8 +111,8 @@ export function listPrices() {
 }
 
 export function approvePrice(id: string) {
-  // null when it put a held price file read in force, rather than recording one price.
-  return api<{ price: AdminPriceRow | null }>(`/admin/prices/${encodeURIComponent(id)}/approve`, {
+  // Puts the price file read the price held in force.
+  return api<{ price: null }>(`/admin/prices/${encodeURIComponent(id)}/approve`, {
     method: "POST",
   });
 }
@@ -124,25 +123,6 @@ export function dismissPrice(id: string) {
 
 export function runPriceCheck() {
   return api<{ ok: true }>("/admin/prices/check", { method: "POST" });
-}
-
-export type NewPrice = {
-  provider: string;
-  rate: string;
-  usd: number;
-  from: string;
-  source?: string;
-};
-
-export function addPrice(price: NewPrice) {
-  return api<{ price: AdminPriceRow }>("/admin/prices", {
-    method: "POST",
-    body: JSON.stringify(price),
-  });
-}
-
-export function removePrice(id: string) {
-  return api<{ ok: true }>(`/admin/prices/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
 /** What an operator saves for a provider (apps/api/src/providers/routes/admin-providers.ts). */

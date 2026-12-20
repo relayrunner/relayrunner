@@ -189,23 +189,25 @@ describe("/api/provider-account", () => {
     expect(((await res.json()) as Account).provider.status).toBe("hidden");
   });
 
-  test("Check now reads the price file, at most once a minute, and a broken file is a problem to tell", async () => {
+  test("saving a price file reads it, Check now reads it at most once a minute, and a broken file is a problem to tell", async () => {
     const { workspace, cookie } = await providerWorkspace("namespace");
     const current = ((await (await account(cookie)).json()) as Account).provider;
-    await account(cookie, {
-      summary: current.summary,
-      priceUrl: "https://namespace.example/.well-known/runner-prices.json",
-    });
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response("not json", { status: 200 })),
     );
+    const saved = await account(cookie, {
+      summary: current.summary,
+      priceUrl: "https://namespace.example/.well-known/runner-prices.json",
+    });
+    expect(((await saved.json()) as Account).check?.error).toBeTruthy();
+    expect((await account(cookie, {}, "POST", "/check")).status).toBe(429);
+
+    vi.setSystemTime(Date.now() + 61_000);
     const res = await account(cookie, {}, "POST", "/check");
     expect(res.status).toBe(200);
-    const body = (await res.json()) as Account;
-    expect(body.check?.error).toBeTruthy();
-
-    expect((await account(cookie, {}, "POST", "/check")).status).toBe(429);
+    expect(((await res.json()) as Account).check?.error).toBeTruthy();
+    vi.useRealTimers();
 
     const problems = await findIntegrationProblems(createDb(env.DB));
     expect(problems).toContainEqual(

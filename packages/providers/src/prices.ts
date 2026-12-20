@@ -10,6 +10,7 @@
 // priced from this book but from the prices a provider lists in its version 2 price file
 // (provider_listed_price).
 import {
+  bookPricesOf,
   CATALOG,
   CATALOG_IDS,
   type CatalogId,
@@ -18,6 +19,7 @@ import {
   type NamespaceShape,
   namespaceUnits,
   platformOf,
+  ratesOf,
 } from "@relayrunner/provider-catalog";
 import type { ProviderId } from "./index.ts";
 
@@ -146,7 +148,7 @@ export const GITHUB_LARGER: GitHubLargerRunner[] = [
   },
 ];
 
-// GitHub's. The runner clouds' come from the `rates` in their prices.json.
+// GitHub's. The runner clouds' come from the prices in their prices.json (ratesOf).
 const CODE_RATES = {
   github: {
     "linux-1-core": "runner",
@@ -167,7 +169,7 @@ export const RATES: Record<PricedProvider, Readonly<Record<string, "vcpu" | "run
   ...(Object.fromEntries(
     CATALOG_IDS.flatMap((id) => {
       const prices = CATALOG[id].prices;
-      return prices ? [[id, prices.rates]] : [];
+      return prices ? [[id, ratesOf(prices)]] : [];
     }),
   ) as Record<CatalogId, Record<string, "vcpu" | "runner">>),
 };
@@ -228,8 +230,6 @@ export interface BookPrice {
   createdBy?: string;
 }
 
-const vcpu = (perRunner: number, vcpus: number) => perRunner / vcpus;
-
 // GitHub's. The runner clouds' come from their prices.json.
 const CODE_PRICES: BookPrice[] = [
   // GitHub, in a private repo; standard runners are free in public ones.
@@ -243,13 +243,11 @@ const CODE_PRICES: BookPrice[] = [
   ...GITHUB_LARGER.map(({ rate, usd }) => ({ provider: "github", rate, usd, from: "2026-11-20" })),
 ];
 
-// A runner cloud's price, as a book row: a minute's, per vCPU when it's quoted for a runner of
-// `forVcpus`.
-const catalogPrices = (id: CatalogId): BookPrice[] =>
-  (CATALOG[id].prices?.prices ?? []).map(({ rate, usd, usdPerHour, forVcpus, from }) => {
-    const minute = usd ?? usdPerHour! / 60;
-    return { provider: id, rate, usd: forVcpus ? vcpu(minute, forVcpus) : minute, from };
-  });
+// A runner cloud's prices, as book rows: USD a minute, per vCPU for a `cpu` price.
+const catalogPrices = (id: CatalogId): BookPrice[] => {
+  const prices = CATALOG[id].prices;
+  return prices ? bookPricesOf(prices).map((price) => ({ provider: id, ...price })) : [];
+};
 
 export const BASE_PRICES: BookPrice[] = [...CODE_PRICES, ...CATALOG_IDS.flatMap(catalogPrices)];
 
